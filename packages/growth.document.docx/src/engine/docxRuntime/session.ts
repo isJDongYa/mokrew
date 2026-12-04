@@ -15,8 +15,9 @@ import {
   parseDocxDocumentAst,
   projectDocxDocumentAst,
 } from './ast/documentAst.js';
-import { applyWordDocumentCommand, projectWordReviewArchive } from './engine/wordDocumentEditor.js';
+import { applyWordDocumentCommand, projectWordReviewNodes } from './engine/wordDocumentEditor.js';
 import { editDocxMainPart, supportsDocxMainPartEdit } from './ast/editor.js';
+import { createDocxMainPartDraft, readDocxMainPart } from './ast/mainPart.js';
 import { exportWordMailMerge } from './wordMailMergeOutput.js';
 import { projectWordMailMergeRecord } from './wordMailMergeRuntime.js';
 import { readWordFontPart } from './preview/wordFontPart.js';
@@ -288,9 +289,13 @@ export function createDocxDocumentSession(filePath, input, options = {}) {
       if (!previews) reviewProjections.set(documentAst, previews = new Map());
       let projection = previews.get(reviewMode);
       if (!projection) {
-        const projected = projectWordReviewArchive(materializedEntries(), documentAst.word.revisions,
-          reviewMode === 'final' ? 'accept' : 'reject');
-        projection = parseDocxDocumentAst(projected, filePath);
+        const hasPendingEdits = documentAst.dirtyNodeIds.length > 0;
+        const entries = hasPendingEdits ? materializedEntries() : sourceEntries;
+        const path = documentAst.mainPart.path;
+        const source = hasPendingEdits ? readDocxMainPart(path, entries) : documentAst.mainPart;
+        const draft = createDocxMainPartDraft(source);
+        projectWordReviewNodes(entries, path, draft.tree, documentAst.word.revisions, reviewMode === 'final' ? 'accept' : 'reject');
+        projection = parseDocxDocumentAst(entries, filePath, draft.commit());
         previews.set(reviewMode, projection);
       }
       const result = projectDocxDocumentAst(projection, filePath, resourceUrlBuilder);

@@ -2,9 +2,10 @@ import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { unzipSync } from 'fflate';
-import { fullText, selectedText, sharedCommandFixtures, wordFormatCommand } from './docx-shared-command-cases.mjs';
+import { fullText, selectedText, sharedCommandFixtures as formatFixtures, wordFormatCommand } from './docx-shared-command-cases.mjs';
 
-export { sharedCommandFixtures };
+const revisionFixture = 'docx-05-tracked-changes-comments.docx';
+export const sharedCommandFixtures = [...formatFixtures, revisionFixture];
 
 export async function checkDocxSharedCommand(context) {
   const { openOffice, reopenSavedOffice, saveDocument, evaluate, until, shot, passed, hit, activeDocument,
@@ -137,6 +138,60 @@ export async function checkDocxSharedCommand(context) {
   await until(() => visibleTable(3), 'The compiler output reopens with the same rendered three-row table');
   await until(async () => (await paperWidth()) > oldPaperWidth, 'Reopened page retains the edited dimensions');
   await shot('docx-83-reopened-shared-native-run');
-  await toggleMax(false);
   passed('DOCX-E025', 'DOCX-E028', 'DOCX-E150', 'DOCX-E503', 'DOCX-E504', 'DOCX-E512', 'DOCX-R402', 'DOCX-R403');
+
+  const focusedText = text => evaluate(`[...document.querySelectorAll('.document-body p[data-paragraph]')]
+    .some(node => node.innerText === ${q(text)} && node.getBoundingClientRect().height > 0)`);
+  const reviewMenu = 'button[aria-label="修订显示"]';
+  const reviewFile = join(project, revisionFixture);
+  const reviewBytes = readFileSync(reviewFile);
+  await toggleMax(false);
+  await openOffice(revisionFixture, paper);
+  await until(() => evaluate(`(() => {
+    const page = document.querySelector(${q(paper)});
+    const visibleMark = (id, text, decoration) => {
+      const mark = page?.querySelector('[data-word-revision="' + id + '"]');
+      return Boolean(mark?.getClientRects().length && mark.textContent === text
+        && getComputedStyle(mark).textDecorationLine.includes(decoration));
+    };
+    return visibleMark('10', '未复核', 'line-through') && visibleMark('11', '复核通过', 'underline');
+  })()`), 'The markup view paints both tracked text ranges in the source paragraph');
+  await shot('docx-05-review-markup');
+  await hit('Open Word review modes', reviewMenu);
+  await hit('Display final revisions', '[role=menuitem][aria-label="最终稿"]');
+  await until(() => focusedText('报告已记录 复核通过'), 'Final review view renders the accepted wording');
+  await shot('docx-05-review-final');
+  await hit('Open Word review modes again', reviewMenu);
+  await hit('Display original revisions', '[role=menuitem][aria-label="原稿"]');
+  await until(() => focusedText('报告已记录 未复核'), 'Original review view renders the pre-edit wording');
+  await shot('docx-05-review-original');
+  assert.deepEqual(readFileSync(reviewFile), reviewBytes);
+
+  const reviewId = await activeDocument();
+  await hit('Edit the review document', editMode);
+  const reviewBefore = await host.runtime.dispatch('document.preview', { id: reviewId });
+  assert.deepEqual(reviewBefore.content.word.revisions.map(revision => revision.id), ['10', '11']);
+  const resolved = await invoke('document_edit', {
+    id: reviewId,
+    revision: reviewBefore.document.revision,
+    command: { kind: 'document.batch', commands: [
+      { kind: 'word.resolveRevision', revisionId: '11', resolution: 'accept' },
+      { kind: 'word.resolveRevision', revisionId: '10', resolution: 'reject' },
+    ] },
+  });
+  assert.equal(resolved.ok, true);
+  await until(() => focusedText('报告已记录 未复核复核通过'), 'The rendered draft reflects both native revision resolutions');
+  assert.deepEqual(readFileSync(reviewFile), reviewBytes);
+  await saveDocument();
+  await reopenSavedOffice(revisionFixture, paper);
+  await until(() => focusedText('报告已记录 未复核复核通过'), 'Resolved wording persists after reopening the DOCX');
+  const reopenedReview = await host.runtime.dispatch('document.preview', { id: await activeDocument() });
+  assert.equal(reopenedReview.content.word.revisions.length, 0);
+  assert.equal(reopenedReview.content.word.comments.length, reviewBefore.content.word.comments.length);
+  if (savedChecklistSamples) {
+    writeFileSync(join(savedChecklistSamples, 'docx-05-resolved-review.docx'), readFileSync(reviewFile));
+  }
+  await shot('docx-05-reopened-resolved-review');
+  await toggleMax(false);
+  passed('DOCX-R061', 'DOCX-R062', 'DOCX-R063', 'DOCX-E253', 'DOCX-E254');
 }

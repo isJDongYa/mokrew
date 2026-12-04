@@ -173,3 +173,42 @@ test('DOCX native parser and compiler retain Strict main part and unrelated pack
     writeFileSync(join(output, 'docx-37-direct-ast-strict.docx'), saved);
   }
 });
+
+test('DOCX original and final views use scratch ASTs and preserve comments when text revisions are resolved', () => {
+  const name = 'docx-05-tracked-changes-comments.docx';
+  const input = readFileSync(fixture(name));
+  const session = open(name, input);
+  const baseline = session.ast();
+  const reviewText = (word) => paragraph(word.blocks, '报告已记录').text;
+  assert.equal(reviewText(session.preview({ reviewMode: 'original' }).word), '报告已记录 未复核');
+  assert.equal(reviewText(session.preview({ reviewMode: 'final' }).word), '报告已记录 复核通过');
+  assert.strictEqual(session.ast(), baseline);
+  assert.deepEqual(session.serialize(), input);
+  const { revision, changedParts } = session.apply({ kind: 'document.batch', commands: [
+    { kind: 'word.resolveRevision', revisionId: '11', resolution: 'accept' },
+    { kind: 'word.resolveRevision', revisionId: '10', resolution: 'reject' },
+  ] });
+  assert.equal(revision, 1);
+  assert.deepEqual(changedParts, [baseline.mainPart.path]);
+  const edited = session.ast();
+  assert.equal(edited.mainPart.modified, true);
+  assert.equal(edited.word.revisions.length, 0);
+  assert.equal(reviewText(session.preview({ reviewMode: 'final' }).word), '报告已记录 未复核复核通过');
+  assert.equal(edited.word.comments.length, baseline.word.comments.length);
+  assert.equal(baseline.word.revisions.length, 2);
+
+  const saved = session.serialize();
+  const originalEntries = unzipSync(input);
+  const savedEntries = unzipSync(saved);
+  assert.deepEqual(savedEntries['word/comments.xml'], originalEntries['word/comments.xml']);
+  const reopened = open(name, saved);
+  assert.equal(reviewText(reopened.ast().word), '报告已记录 未复核复核通过');
+  assert.equal(reopened.ast().word.revisions.length, 0);
+  assert.ok(session.undo());
+  assert.strictEqual(session.ast(), baseline);
+  assert.equal(reviewText(session.preview({ reviewMode: 'original' }).word), '报告已记录 未复核');
+  if (output) {
+    mkdirSync(output, { recursive: true });
+    writeFileSync(join(output, 'docx-05-review-ast.docx'), saved);
+  }
+});

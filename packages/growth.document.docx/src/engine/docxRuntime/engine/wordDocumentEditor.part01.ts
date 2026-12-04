@@ -52,16 +52,12 @@ const wordNamespaces = new Set([
     OOXML_NAMESPACE.strictWordprocessingml,
 ]);
 
-export function projectWordReviewArchive(entries, revisions, resolution) {
-    const partPath = resolveOfficeDocumentPart(officePackageFromArchive(entries), 'word/document.xml');
-    const context = parseWordAst(readArchiveText(entries, partPath), partPath, entries);
+export function projectWordReviewNodes(entries, partPath, document, revisions, resolution) {
+    const context = parseWordAst(document, partPath, entries);
     ensureStableContextStructuralIdentifiers(context, ensureStableParagraphIdentifiers(context));
     for (const id of new Set(revisions.map(({ id }) => id))) {
         resolveWordRevision(context, id, resolution, { projection: true });
     }
-    const projected = new Map(entries);
-    writeArchiveText(projected, partPath, serializeOoxmlXml(context.document));
-    return projected;
 }
 
 export function applyWordDocumentCommand(entries, command, clock, mainPartDraft) {
