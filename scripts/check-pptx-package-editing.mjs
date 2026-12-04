@@ -1,0 +1,182 @@
+import assert from 'node:assert/strict';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { test } from 'node:test';
+
+const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
+const fixtures = resolve(process.argv[2] ?? '../../test_echo_code/test1/__echoink_document_fixtures__/pptx');
+const artifacts = resolve(process.argv[3] ?? 'dist/test-results/pptx-package-editing');
+const packageModule = (name, file) => import(pathToFileURL(join(tree, 'node_modules/@mokrew', name, 'dist', file)));
+const { RunningTree } = await packageModule('tree', 'startup.js');
+const { createPptxDocumentSession } = await packageModule('growth.document.pptx', 'engine/pptxRuntime/session.js');
+const { readOoxmlArchive, readArchiveText } = await packageModule('document', 'opc/opc/package.js');
+const { ooxmlContentTypeForPart, parseOoxmlPackageModel } = await packageModule('document', 'opc/ooxml/packageModel.js');
+const { OOXML_NAMESPACE: namespaces } = await packageModule('document', 'opc/ooxml/namespaces.js');
+
+const signed = 'pptx-39-signed-dispatch-register.pptx';
+const strict = 'pptx-37-strict-channel-survey.pptx';
+const opaque = 'comparison-36-opaque-mce-lexicals.pptx';
+const slidePart = 'package/hall/inspection.xml';
+const title = 'Dock transfer inspection';
+const edited = 'Transfer inspection approved';
+const native = (file, bytes = readFileSync(join(fixtures, file))) => createPptxDocumentSession(file, bytes);
+const revise = (from, to, slideId = '256') => ({ kind: 'presentation.replaceText', slideId, search: from, replacement: to });
+function artifact(name, bytes) {
+  mkdirSync(artifacts, { recursive: true });
+  writeFileSync(join(artifacts, name), bytes);
+}
+function branch(source, start = '<mc:Fallback>', end = '</mc:Fallback>') {
+  const first = source.indexOf(start);
+  assert.ok(first >= 0);
+  const last = source.indexOf(end, first);
+  assert.ok(last > first);
+  return Buffer.from(source.slice(first, last + end.length));
+}
+
+test('PPTX-V017 retains exact opaque fallback bytes after an edit to the active branch of the same slide part', () => {
+  const original = readFileSync(join(fixtures, opaque));
+  const before = readArchiveText(readOoxmlArchive(original), slidePart);
+  const fallback = branch(before);
+  const futureChoice = branch(before, '<mc:Choice Requires="a q">', '</mc:Choice>');
+  assert.match(fallback.toString(), /q:stamp = '&#x41;'/u);
+  assert.match(fallback.toString(), /<!\[CDATA\[FR-91: preserve & transfer\]\]>/u);
+  const opened = native(opaque);
+  try {
+    const result = opened.apply(revise(title, edited));
+    assert.equal(result.changed, true);
+    assert.equal(opened.state().legacyFallbackCount, 0);
+    const written = opened.serialize();
+    const after = readArchiveText(readOoxmlArchive(written), slidePart);
+    assert.notEqual(before, after);
+    assert.deepEqual(branch(after), fallback);
+    assert.deepEqual(branch(after, '<mc:Choice Requires="a q">', '</mc:Choice>'), futureChoice);
+    const active = branch(after, '<mc:Choice Requires="a">', '</mc:Choice>');
+    assert.match(active.toString(), /Transfer inspection approved/u);
+    assert.equal(opened.undo(), true);
+    assert.deepEqual(opened.serialize(), original);
+    assert.equal(opened.redo(), true);
+    assert.deepEqual(opened.serialize(), written);
+    artifact('pptx-36-opaque-fallback-reopened.pptx', written);
+    const reopened = native(opaque, written);
+    assert.equal(reopened.ast().presentation.slides[0].elements.find(element => element.id === '2').text, edited);
+    assert.deepEqual(reopened.serialize(), written);
+    reopened.close();
+  } finally { opened.close() }
+});
+
+test('PPTX-E337 creates, updates and removes native typed custom properties within the source conformance family', async () => {
+  const opened = native(strict);
+  const custom = session => session.ast().presentation.package.properties.custom;
+  const property = (name, valueType, value) => ({ kind: 'presentation.setCustomProperty', name, valueType, value });
+  try {
+    const original = readFileSync(join(fixtures, strict));
+    for (const [name, type, value] of [['Dispatch reference', 'lpwstr', 'Blue station'],
+      ['Checks complete', 'bool', true], ['Reviewed rows', 'i4', 18],
+      ['Mean flow', 'r8', 12.25], ['Verified at', 'filetime', '2026-03-18T12:52:00+08:00']]) {
+      assert.ok(opened.apply(property(name, type, value)).changed);
+    }
+    const register = custom(opened);
+    assert.deepEqual(register.map(({ name, valueType, value }) => [name, valueType, value]), [
+      ['Dispatch reference', 'lpwstr', 'Blue station'], ['Checks complete', 'bool', true],
+      ['Reviewed rows', 'i4', 18], ['Mean flow', 'r8', 12.25], ['Verified at', 'filetime', '2026-03-18T04:52:00.000Z'],
+    ]);
+    const id = register.find(item => item.name === 'Reviewed rows').propertyId;
+    assert.equal(opened.apply(property('Reviewed rows', 'i4', 21)).changed, true);
+    assert.equal(opened.apply(property('Reviewed rows', 'i4', 21)).changed, false);
+    assert.throws(() => opened.apply(property('Reviewed rows', 'i4', 2 ** 31)), /值与选定类型不匹配/u);
+    assert.equal(opened.apply({ kind: 'presentation.setCustomProperty', name: 'Checks complete', remove: true }).changed, true);
+    assert.equal(opened.state().legacyFallbackCount, 0);
+    const file = opened.serialize();
+    artifact('pptx-37-native-custom-properties-reopened.pptx', file);
+    const entries = readOoxmlArchive(file);
+    const before = readOoxmlArchive(original);
+    for (const [path, bytes] of before) {
+      if (path !== '[Content_Types].xml' && path !== '_rels/.rels') assert.deepEqual(entries.get(path), bytes, path);
+    }
+    const model = parseOoxmlPackageModel(entries);
+    const customPart = model.propertyParts.custom;
+    const relation = model.relationshipSets.find(({ sourcePart }) => !sourcePart).relationships.find(({ resolvedTarget }) => resolvedTarget === customPart);
+    assert.equal(relation.type, namespaces.strictRelationshipAttributes + '/customProperties');
+    assert.equal(ooxmlContentTypeForPart(model.contentTypes, customPart), 'application/vnd.openxmlformats-officedocument.custom-properties+xml');
+    const xml = readArchiveText(entries, customPart);
+    assert.match(xml, /purl\.oclc\.org\/ooxml\/officeDocument\/docPropsVTypes/u);
+    assert.match(xml, /<vt:i4>21<\/vt:i4>/u);
+    const reopened = native(strict, file);
+    assert.equal(custom(reopened).length, 4);
+    assert.equal(custom(reopened).find(item => item.name === 'Reviewed rows').propertyId, id);
+    assert.equal(custom(reopened).find(item => item.name === 'Reviewed rows').value, 21);
+    const schema = await reopened.validateSchema({});
+    assert.deepEqual([schema.family, schema.invalidParts], ['strict', 0]);
+    reopened.close();
+  } finally { opened.close() }
+});
+
+test('PPTX-E333/E334/E336 retain signed saved history and restore an independent original snapshot', async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'mokrew-pptx-saved-history-')));
+  const prior = process.env.MOKREW_DEFAULT_WORKSPACE_DIR;
+  process.env.MOKREW_DEFAULT_WORKSPACE_DIR = join(root, 'home');
+  const runtime = new RunningTree(join(root, 'state'));
+  try {
+    const source = join(root, signed);
+    const restored = join(root, 'pptx-39-recovered-signed-register.pptx');
+    copyFileSync(join(fixtures, signed), source);
+    const original = readFileSync(source);
+    const workspace = await runtime.dispatch('workspace.add', { path: root, name: 'Dispatch review' });
+    const call = (action, args) => runtime.dispatch(action, { workspace: workspace.id, homeWorkspace: workspace.id, ...args });
+    const { id } = await call('document.open', { path: source });
+    const signatures = async (document = id) => (await call('document.preview', {
+      id: document, view: 'presentation-package', section: 'signatures',
+    })).content;
+    const history = async () => (await call('document.preview', { id, view: 'pptx-file-versions' })).content;
+    await call('document.mode', { id, edit: true });
+    const originalReport = await signatures();
+    assert.equal(originalReport.signatureState, 'present');
+    assert.ok(originalReport.rows.some(item => item.detail.status === 'integrity-valid'));
+    await assert.rejects(() => call('document.command', { id, command: revise(title, edited) }), /digitally signed/u);
+    const remove = { kind: 'document.removeDigitalSignatures' };
+    assert.equal((await call('document.command', { id, command: remove })).dirty, true);
+    assert.equal((await signatures()).signatureState, 'removal-pending');
+    assert.deepEqual(readFileSync(source), original);
+    assert.equal((await call('document.command', { id, direction: 'undo' })).dirty, false);
+    assert.deepEqual(await signatures(), originalReport);
+    assert.equal((await call('document.command', { id, direction: 'redo' })).dirty, true);
+    assert.equal((await signatures()).signatureState, 'removal-pending');
+    assert.equal((await call('document.command', { id, command: revise(title, edited) })).dirty, true);
+    const displayed = await history();
+    assert.equal(displayed.disk.state, 'available');
+    assert.equal(displayed.dirty, true);
+    assert.equal(displayed.backup, undefined);
+    await call('document.save', { id });
+    const saved = readFileSync(source);
+    assert.equal((await signatures()).signatureState, 'removed');
+    const report = await history();
+    assert.equal(report.dirty, false);
+    assert.equal(report.backup.version, displayed.disk.file.version);
+    assert.notEqual(report.backup.version, report.disk.file.version);
+    await call('document.save', { id });
+    assert.equal((await history()).backup.version, report.backup.version);
+    const restore = { id, copy: 'pptx-backup', revision: report.revision, version: report.backup.version };
+    await assert.rejects(() => call('document.save', { ...restore, version: 'incorrect', path: restored }), /备份已变更/u);
+    await assert.rejects(() => call('document.save', { ...restore, path: source }), /独立的演示文稿副本路径/u);
+    assert.equal((await call('document.save', { ...restore, path: restored })).path, restored);
+    assert.deepEqual(readFileSync(source), saved);
+    assert.deepEqual(readFileSync(restored), original);
+    const incoming = (await call('document.open', { path: restored })).id;
+    assert.deepEqual(await signatures(incoming), originalReport);
+    const viewed = (await call('document.preview', { id: incoming })).content.presentation;
+    assert.equal(viewed.slides[0].elements.find(item => item.id === '2').text, title);
+    const unsigned = native(signed, saved);
+    assert.equal(unsigned.ast().presentation.slides[0].elements.find(item => item.id === '2').text, edited);
+    assert.deepEqual(unsigned.inspectPackage({ section: 'signatures' }).rows, []);
+    unsigned.close();
+    artifact('pptx-39-saved-unsigned-register.pptx', saved);
+    artifact('pptx-39-recovered-exact-legacy-signature.pptx', original);
+  } finally {
+    await runtime.close();
+    if (prior === undefined) delete process.env.MOKREW_DEFAULT_WORKSPACE_DIR;
+    else process.env.MOKREW_DEFAULT_WORKSPACE_DIR = prior;
+    rmSync(root, { recursive: true, force: true });
+  }
+});

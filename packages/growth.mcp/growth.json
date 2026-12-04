@@ -1,0 +1,101 @@
+{
+  "id": "mokrew.mcp",
+  "version": "0.5.0",
+  "entry": "./dist/index.js",
+  "provides": [
+    {
+      "id": "mokrew.mcp.operations",
+      "version": 1,
+      "interaction": "mixed",
+      "operations": [
+        "mcp.list",
+        "mcp.configure"
+      ]
+    },
+    {
+      "id": "mokrew.mcp",
+      "version": 1,
+      "interaction": "call",
+      "operations": [
+        "list",
+        "configurations",
+        "writeConfigurations",
+        "validateConnections"
+      ]
+    }
+  ],
+  "needs": [
+    {
+      "trait": {
+        "id": "mokrew.tools",
+        "version": 1,
+        "interaction": "mixed",
+        "operations": [
+          "available",
+          "prepare",
+          "compactResult",
+          "isReadOnly",
+          "scope",
+          "setOutput",
+          "register",
+          "path",
+          "plan",
+          "output"
+        ]
+      }
+    },
+    {
+      "trait": {
+        "id": "mokrew.resources",
+        "version": 1,
+        "interaction": "mixed",
+        "operations": [
+          "create",
+          "addPath",
+          "get",
+          "bytes",
+          "describe",
+          "movedIn",
+          "stream",
+          "snapshot",
+          "prepareRead"
+        ]
+      }
+    }
+  ],
+  "environment": [
+    {
+      "trait": {
+        "id": "sand.credentials",
+        "version": 1,
+        "interaction": "call",
+        "operations": [
+          "get",
+          "put"
+        ]
+      }
+    },
+    {
+      "trait": {
+        "id": "sand.network",
+        "version": 1,
+        "interaction": "stream",
+        "operations": [
+          "request"
+        ]
+      }
+    }
+  ],
+  "dependencies": [],
+  "optionalDependencies": [],
+  "tools": [
+    "mcp_tool_list",
+    "mcp_tool_call",
+    "mcp_resource_list",
+    "mcp_resource_read"
+  ],
+  "actions": [
+    "mcp.list",
+    "mcp.configure"
+  ]
+}

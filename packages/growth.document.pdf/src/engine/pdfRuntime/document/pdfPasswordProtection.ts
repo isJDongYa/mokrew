@@ -1,0 +1,121 @@
+import * as cryptography from 'node:crypto';
+import type { PdfAccessPermission, PdfPasswordProtectionSettings } from '@mokrew/contracts/document-engine';
+import { isPdfDict, isPdfRef, isPdfStream, objectKey } from '../syntax/pdfValues.js';
+import { pdfNameValue } from '../syntax/pdfValueAccessors.js';
+import { countPdfSignatures } from '../editing/pdfSignatureEditingPolicy.js';
+import { pdfDict, pdfName, pdfRef } from '../editing/pdfSessionMutationValues.js';
+import { parsePdfDocumentModel } from './pdfDocumentModel.js';
+import { writePdfWithFullCrossReference } from './pdfIncrementalUpdate.js';
+import { preparePdfPassword } from './pdfPasswordPreparation.js';
+import { buildPdfStandardAes256Entries } from './pdfStandardAes256Security.js';
+
+export const pdfCryptographyOptions = { environmentBonds: { requireById: (id: string) => id === 'mokrew.trait.environment.cryptography' ? cryptography : undefined } };
+const bits = { print: 3, content: 4, copy: 5, annotations: 6, form: 9, assembly: 11, printHigh: 12 } as const;
+const basePermissionBits = 0xFFFFF0C0 | (1 << 9);
+const hex = (data: Buffer) => ({ kind: 'hex-bytes', data });
+
+export function pdfPermissionBits(permissions: readonly PdfAccessPermission[]) {
+  let value = basePermissionBits;
+  for (const permission of permissions) {
+    const bit = Object.hasOwn(bits, permission) ? bits[permission] : undefined;
+    if (!bit) throw new Error('Unknown PDF permission');
+    value |= 1 << (bit - 1);
+  }
+  if (permissions.includes('printHigh') && !permissions.includes('print')) throw new Error('High quality printing requires printing permission');
+  return value;
+}
+
+function officeOwnerPassword(owner: string, user: string) {
+  const preparedOwner = preparePdfPassword(owner);
+  const preparedUser = preparePdfPassword(user);
+  try {
+    if (!preparedOwner.length || preparedOwner.equals(preparedUser) || preparedOwner.length > 127 || preparedUser.length > 127)
+      throw new Error('The owner password must differ from the open password and use no more than 127 UTF-8 bytes.');
+  } finally { preparedOwner.fill(0); preparedUser.fill(0) }
+}
+
+export function pdfProtectionSource(input: Uint8Array, currentPassword?: string) {
+  const source = parsePdfDocumentModel(Buffer.from(input), { ...pdfCryptographyOptions, ...(currentPassword !== undefined ? {password:currentPassword} : {}) });
+  if (source.security.integrity || source.security.extensionAlgorithms?.includes('AES-GCM'))
+    throw new Error('Changing protection would remove the PDF AES-GCM or document integrity protections.');
+  if (source.trailer.entries.Encrypt !== undefined && (!source.security.encrypted || source.security.filter !== 'Standard'
+    || source.security.decryption.status !== 'authenticated' || source.security.decryption.authenticatedAs !== 'owner')) throw new Error('The PDF owner password is required to change document protection.');
+  if (countPdfSignatures(source)) throw new Error('Changing encryption would invalidate a digital signature.');
+  if (!isPdfRef(source.trailer.entries.Root) || source.getPages().length < 1) throw new Error('The PDF does not have a readable document and page tree.');
+  return source;
+}
+
+export function writePdfAes256ProtectedCopy(source: ReturnType<typeof parsePdfDocumentModel>, fileKey: Buffer, encryptMetadata: boolean,
+  encryptionDictionary: ReturnType<typeof pdfDict>) {
+  const { Root, Info } = source.trailer.entries;
+  const remaining = [Root,Info];
+  const objects = new Map<string,{ ref:typeof Root; value:unknown }>();
+  while (remaining.length) {
+    const entry = remaining.pop();
+    if (isPdfRef(entry)) {
+      const key = objectKey(entry.objectNumber,entry.generationNumber);
+      if (objects.has(key)) continue;
+      const object = source.objects.get(key);
+      if (!object) throw new Error('Unresolved reachable PDF reference ' + key);
+      if (entry === source.trailer.entries.Encrypt || isPdfStream(object.value) && ['XRef','ObjStm'].includes(pdfNameValue(object.value.dict.entries.Type)))
+        throw new Error('An internal PDF object cannot be carried into the protected copy');
+      objects.set(key,{ ref:entry, value:object.value });
+      remaining.push(object.value);
+    } else if (Array.isArray(entry)) remaining.push(...entry);
+    else if (isPdfStream(entry)) remaining.push(entry.dict);
+    else if (isPdfDict(entry)) remaining.push(...Object.values(entry.entries));
+  }
+  const id = cryptography.randomBytes(16);
+  const encrypt = (clear: Buffer) => {
+    const iv = cryptography.randomBytes(16);
+    const cipher = cryptography.createCipheriv('aes-256-cbc',fileKey,iv);
+    return Buffer.concat([iv,cipher.update(clear),cipher.final()]);
+  };
+  const protect = (value: any): unknown => {
+    if (typeof value === 'string') return hex(encrypt(Buffer.from(value,'latin1')));
+    if (Array.isArray(value)) return value.map(protect);
+    if (isPdfStream(value)) {
+      const filters = source.resolve(value.dict.entries.Filter);
+      if ((Array.isArray(filters) ? filters : [filters]).some(filter => pdfNameValue(source.resolve(filter)) === 'Crypt') || value.dict.entries.F !== undefined)
+        throw new Error('This PDF stream has an explicit crypt filter or external source.');
+      const dict = protect(value.dict) as ReturnType<typeof pdfDict>;
+      if (!encryptMetadata && pdfNameValue(value.dict.entries.Type) === 'Metadata') {
+        const additional = (Array.isArray(filters) ? filters : [filters]).filter(Boolean);
+        const rawParams = source.resolve(value.dict.entries.DecodeParms);
+        const params = Array.isArray(rawParams) ? rawParams : additional.length ? [rawParams ?? null] : [];
+        dict.entries.Filter = [pdfName('Crypt'), ...additional];
+        dict.entries.DecodeParms = [pdfDict({ Type: pdfName('CryptFilterDecodeParms'), Name: pdfName('Identity') }), ...params];
+        return {...value,dict,data:value.data};
+      }
+      return {...value,dict,data:encrypt(value.data)};
+    }
+    if (isPdfDict(value)) return pdfDict(Object.fromEntries(Object.entries(value.entries).map(([name,item]) => [name,protect(item)])));
+    return value;
+  };
+  const entries = [...objects.values()].map(({ref,value})=>({ref,value:protect(value)}));
+  const next = () => pdfRef(entries.reduce((last, entry) => Math.max(last, entry.ref.objectNumber), 0) + 1);
+  let info = Info;
+  if (isPdfDict(Info)) { info = next(); entries.push({ref:info,value:protect(Info)}); }
+  const encryption = next();
+  entries.push({ref:encryption,value:encryptionDictionary});
+  return writePdfWithFullCrossReference(entries, {Root,...(isPdfRef(info) ? {Info:info} : {}),Encrypt:encryption, ID:[hex(id),hex(id)]});
+}
+
+export function protectPdfPassword(input: Uint8Array, plan: PdfPasswordProtectionSettings) {
+  const source = pdfProtectionSource(input, plan.currentPassword);
+  officeOwnerPassword(plan.ownerPassword, plan.userPassword);
+  const permissions = pdfPermissionBits(plan.permissions);
+  const fileKey = cryptography.randomBytes(32);
+  try {
+    const secrets = buildPdfStandardAes256Entries(fileKey,plan.userPassword,plan.ownerPassword,permissions,plan.encryptMetadata,cryptography);
+    const encryption = pdfDict({ Filter:pdfName('Standard'), V:5, R:6, Length:256, EncryptMetadata:plan.encryptMetadata, P:permissions,
+      CF:pdfDict({StdCF:pdfDict({CFM:pdfName('AESV3'),Length:32,AuthEvent:pdfName('DocOpen')})}),
+      StmF:pdfName('StdCF'), StrF:pdfName('StdCF'), EFF:pdfName('StdCF'),
+      ...Object.fromEntries(Object.entries(secrets).map(([name,data])=>[name,hex(data as Buffer)])) });
+    const result = writePdfAes256ProtectedCopy(source, fileKey, plan.encryptMetadata, encryption);
+    const checked = parsePdfDocumentModel(result, { ...pdfCryptographyOptions, password:plan.ownerPassword });
+    if (checked.security.decryption.status !== 'authenticated' || checked.security.decryption.authenticatedAs !== 'owner' || checked.security.permissions !== permissions
+      || checked.getPages().length !== source.getPages().length) throw new Error('The protected PDF failed authentication or page verification');
+    return result;
+  } finally { fileKey.fill(0) }
+}

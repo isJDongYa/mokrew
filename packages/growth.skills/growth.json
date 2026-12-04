@@ -1,0 +1,68 @@
+{
+  "id": "mokrew.skills",
+  "version": "0.5.0",
+  "entry": "./dist/index.js",
+  "provides": [
+    {
+      "id": "mokrew.skills.operations",
+      "version": 1,
+      "interaction": "mixed",
+      "operations": [
+        "skill.list",
+        "skill.show",
+        "skill.files"
+      ]
+    },
+    {
+      "id": "mokrew.skills",
+      "version": 1,
+      "interaction": "call",
+      "operations": [
+        "skills",
+        "readSkill",
+        "readSkillFile"
+      ]
+    },
+    {
+      "id": "mokrew.skills.editor",
+      "version": 1,
+      "interaction": "call",
+      "operations": [
+        "editorRoot"
+      ]
+    }
+  ],
+  "needs": [],
+  "environment": [
+    {
+      "trait": {
+        "id": "sand.file",
+        "version": 1,
+        "interaction": "call",
+        "operations": [
+          "createReadStream",
+          "existsSync",
+          "mkdirSync",
+          "readFileSync",
+          "readdirSync",
+          "realpathSync",
+          "renameSync",
+          "rmSync",
+          "statSync",
+          "unlinkSync",
+          "atomicWrite"
+        ]
+      }
+    }
+  ],
+  "dependencies": [],
+  "optionalDependencies": [],
+  "views": [
+    "skills"
+  ],
+  "actions": [
+    "skill.list",
+    "skill.show",
+    "skill.files"
+  ]
+}

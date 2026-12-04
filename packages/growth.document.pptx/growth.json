@@ -1,0 +1,40 @@
+{
+  "id": "mokrew.document.pptx",
+  "version": "0.5.0",
+  "entry": "./dist/index.js",
+  "provides": [
+    {
+      "id": "mokrew.document.engine.pptx",
+      "version": 1,
+      "interaction": "mixed",
+      "operations": [
+        "probe",
+        "open",
+        "project",
+        "editable",
+        "apply",
+        "undo",
+        "redo",
+        "serialize",
+        "asset",
+        "render",
+        "saved",
+        "close"
+      ]
+    },
+    {
+      "id": "mokrew.document.create-pptx",
+      "version": 1,
+      "interaction": "call",
+      "operations": ["createBlankPptx"]
+    }
+  ],
+  "needs": [],
+  "environment": [
+    { "trait": { "id": "sand.process", "version": 1, "interaction": "mixed", "operations": ["spawn"] } },
+    { "trait": { "id": "sand.file", "version": 1, "interaction": "call", "operations": ["existsSync"] } }
+  ],
+  "dependencies": [],
+  "optionalDependencies": [],
+  "actions": []
+}

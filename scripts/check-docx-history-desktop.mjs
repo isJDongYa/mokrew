@@ -1,0 +1,91 @@
+import assert from 'node:assert/strict';
+import { readFileSync, copyFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { unzipSync } from 'fflate';
+
+const name = 'docx-58-cedar-well-keyboard-history.docx';
+export const historyFixtures = [name];
+const paper = '.document-body .office-page[data-document-page="1"]';
+const paragraph = paper + ' [data-paragraph="word:para:00005802"]';
+const row = '.file-row[aria-label="' + name + '"]';
+const mode = name => 'button.document-mode[aria-label="' + name + '"]';
+const field = paragraph + ' .document-inline-input';
+const q = selector => 'document.querySelector(' + JSON.stringify(selector) + ')';
+
+export async function checkDocxHistory({ reopenSavedOffice, evaluate, until, shot, passed, resize, toggleMax, call, project,
+  savedChecklistSamples, activeDocument, host }) {
+  const mac = await evaluate('navigator.platform.startsWith("Mac")');
+  const primary = mac ? 4 : 2;
+  const isFocused = selector => evaluate('document.activeElement.matches(' + JSON.stringify(selector) + ')');
+  async function key(key, modifiers = 0) {
+    const codes = { Enter:13, Tab:9, F2:113, Home:36, ArrowLeft:37, ArrowRight:39 };
+    const windowsVirtualKeyCode = codes[key] ?? key.toUpperCase().charCodeAt(0);
+    const code = key.length === 1 ? 'Key' + key.toUpperCase() : key;
+    await call('Input.dispatchKeyEvent', {type:'keyDown',key,code,modifiers,windowsVirtualKeyCode,
+      ...(key === 'Enter' ? {text:'\r',unmodifiedText:'\r'} : {})});
+    await call('Input.dispatchKeyEvent', {type:'keyUp',key,code,modifiers,windowsVirtualKeyCode});
+  }
+  async function tabTo(selector) {
+    for (let index=0;index<160;index++) {
+      if (await isFocused(selector)) return;
+      await key('Tab');
+    }
+    assert.fail('Keyboard focus did not reach ' + selector);
+  }
+  async function textIs(value) {
+    await until(() => evaluate(q(paragraph) + '?.innerText === ' + JSON.stringify(value)), value + ' in paginated Word');
+  }
+  const currentRange = () => evaluate('(() => {const selected=getSelection();' +
+    'const owner=selected.anchorNode?.parentElement.closest("[data-paragraph]")?.dataset.paragraph;' +
+    'return [owner,selected.anchorOffset,selected.focusOffset,selected.toString()];})()');
+
+  await resize(1560,960);
+  await until(() => evaluate('Boolean(' + q(row) + ')'), 'the fixture is present in the Word file tree');
+  await evaluate(q(row)+'.focus({preventScroll:true})');
+  assert.equal(await isFocused(row),true);
+  await key('Enter');
+  await until(() => evaluate('Boolean(' + q(mode('编辑')) + ' && ' + q(paper) + ' && ' +
+    q('.tab[data-active=true] button[aria-label="' + name + '"]') + ')'),'keyboard opens the highlighted DOCX in the reader');
+
+  await tabTo(mode('编辑'));
+  await key('Enter');
+  await until(() => evaluate('Boolean(' + q('.document-ribbon:not([hidden])') + ')'),'keyboard activates the native Word editor');
+  await tabTo(paragraph);
+  await key('F2');
+  await until(() => isFocused(field),'keyboard enters the selected Word paragraph');
+  for (let index=0;index<'Replace witness paragraph'.length;index++) await key('ArrowLeft');
+  for (let index=0;index<'Replace'.length;index++) await key('ArrowRight',8);
+  assert.deepEqual(await evaluate('['+q(field)+'.selectionStart,'+q(field)+'.selectionEnd]'),[0,'Replace'.length]);
+
+  const changed='Verified correction';
+  await call('Input.insertText',{text:changed});
+  await key('Tab');
+  await textIs(changed+' witness paragraph');
+  await tabTo(paragraph);
+  await key('z',primary);
+  await textIs('Replace witness paragraph');
+  assert.deepEqual(await currentRange(),['word:para:00005802',0,'Replace'.length,'Replace']);
+  passed('DOCX-E017');
+
+  assert.equal(await isFocused(paragraph),true);
+  await key('z',primary | 8);
+  await textIs(changed+' witness paragraph');
+  assert.deepEqual(await currentRange(),['word:para:00005802',changed.length,changed.length,'']);
+  passed('DOCX-E018');
+
+  await key('s',primary);
+  const id=await activeDocument();
+  await until(async () => !(await host.runtime.dispatch('document.status',{id})).dirty,'keyboard Save durably commits the native Word edit');
+  const archive=unzipSync(readFileSync(join(project,name)));
+  assert.match(Buffer.from(archive['word/document.xml']).toString(),/>Verified correction<[\s\S]*?> witness paragraph</u);
+  await shot('docx-58-keyboard-history-saved');
+
+  await toggleMax(true);
+  await until(() => evaluate('document.querySelectorAll(".dock").length === 1'),'expand editor to reopen the saved keyboard fixture');
+  await reopenSavedOffice(name,paper);
+  await textIs(changed+' witness paragraph');
+  if (savedChecklistSamples) copyFileSync(join(project,name),join(savedChecklistSamples,'docx-history-saved.docx'));
+  passed('DOCX-V097');
+  await toggleMax(false);
+  await resize(1280,900);
+}

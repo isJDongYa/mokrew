@@ -1,0 +1,87 @@
+type Measure = (entry: HTMLElement) => number;
+type Split = { part?: HTMLElement; rest?: HTMLElement; height?: number };
+
+export function fitWordFootnote(entry: HTMLElement, room: number, measure: Measure): Split {
+  const height = measure(entry);
+  if (height <= room + .25) return { part: entry, height };
+  const source = entry.querySelector<HTMLElement>('.word-note-content')!;
+  const label = entry.firstElementChild!;
+  const part = entry.cloneNode(false) as HTMLElement;
+  const content = source.cloneNode(false) as HTMLElement;
+  part.append(label.cloneNode(true), content);
+  for (const block of [...source.children] as HTMLElement[]) {
+    content.append(block);
+    if (measure(part) <= room + .25) continue;
+    source.prepend(block);
+    if (block.tagName === 'P') {
+      const pieces = splitNoteParagraph(block, content, () => measure(part) <= room + .25);
+      if (pieces) {
+        const [first, rest] = pieces;
+        content.append(first);
+        block.replaceWith(rest);
+      }
+    }
+    break;
+  }
+  if (!content.childNodes.length) return { rest: entry };
+  if (!source.childNodes.length) return { part, height: measure(part) };
+  const continuation = document.createElement('span');
+  continuation.className = 'word-note-back';
+  continuation.textContent = label.textContent;
+  continuation.setAttribute('aria-hidden', 'true');
+  continuation.style.visibility = 'hidden';
+  label.replaceWith(continuation);
+  entry.dataset.wordFootnoteContinuation = '';
+  return { part, rest: entry, height: measure(part) };
+}
+
+function splitNoteParagraph(paragraph: HTMLElement, destination: HTMLElement, fits: () => boolean): [HTMLElement, HTMLElement] | undefined {
+  if (paragraph.querySelector('img, video, audio, math, svg, [id]')) return;
+  const points: { node: Text; offset: number }[] = [];
+  const walker = document.createTreeWalker(paragraph, NodeFilter.SHOW_TEXT);
+  const segmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+  while (walker.nextNode()) {
+    const node = walker.currentNode as Text;
+    for (const { index, segment } of segmenter.segment(node.data)) points.push({ node, offset: index + segment.length });
+  }
+  points.pop();
+  if (!points.length) return;
+  const range = document.createRange();
+  const prefix = paragraph.cloneNode(false) as HTMLElement;
+  prefix.style.marginBottom = '0';
+  destination.append(prefix);
+  function draw(count: number): void {
+    const { node, offset } = points[count - 1]!;
+    range.selectNodeContents(paragraph);
+    range.setEnd(node, offset);
+    prefix.replaceChildren(range.cloneContents());
+  }
+  let low = 0;
+  let high = points.length;
+  while (low < high) {
+    const middle = Math.ceil((low + high) / 2);
+    draw(middle);
+    if (fits()) low = middle;
+    else high = middle - 1;
+  }
+  prefix.remove();
+  if (!low) return;
+  const offset = points[low - 1]!.offset;
+  const left = points[low - 1]!.node.data[offset - 1];
+  const right = points[low - 1]!.node.data[offset];
+  if (left && right && /\S/u.test(left) && /\S/u.test(right)) {
+    const boundary = points.slice(Math.max(0, low - 28), low).findLastIndex(({ node, offset }) => /\s/u.test(node.data[offset - 1] ?? ''));
+    if (boundary >= 0) low = Math.max(0, low - 28) + boundary + 1;
+  }
+  draw(low);
+  const { node, offset: start } = points[low - 1]!;
+  range.selectNodeContents(paragraph);
+  range.setStart(node, start);
+  const tail = paragraph.cloneNode(false) as HTMLElement;
+  tail.removeAttribute('id');
+  tail.removeAttribute('data-list-marker');
+  tail.style.marginTop = '0';
+  tail.style.textIndent = '0';
+  tail.append(range.cloneContents());
+  return [prefix, tail];
+}

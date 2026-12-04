@@ -1,0 +1,150 @@
+import assert from 'node:assert/strict';
+import { copyFileSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { unzipSync } from 'fflate';
+
+const sample = 'xlsx-57-localized-selection-conversions.xlsx';
+export const xlsxSelectionInputFixtures = [sample];
+const grid = '.worksheet-grid:not([hidden])';
+const nameBox = '.worksheet-formula-editing > input:first-child';
+const formula = '.worksheet-formula-editing > input:last-child';
+const cell = ref => grid + ' td[data-cell=' + JSON.stringify(ref) + ']';
+const tool = label => '.document-ribbon button[aria-label=' + JSON.stringify(label) + ']';
+const menu = label => '[role=menuitem][aria-label=' + JSON.stringify(label) + ']';
+const view = '.document-ribbon [data-office-tab="view"]';
+const home = '.document-ribbon [data-office-tab="home"]';
+const roleRow = row => '.worksheet-row-heads [data-index=' + JSON.stringify(String(row)) + ']';
+const roleColumn = column => '.worksheet-column-heads [data-index=' + JSON.stringify(String(column)) + ']';
+
+export async function checkXlsxSelectionInput({openOffice,reopenSavedOffice,saveDocument,activeDocument,evaluate,until,shot,hit,click,resize,project,
+  savedChecklistSamples,host,call,pressEnter,valueOf,ui,passed,mouseClick}) {
+  const wait = (selector,caption) => until(() => evaluate('Boolean('+ui(selector)+')'),caption);
+  const frame = () => evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true))))');
+  const active = ref => cell(ref)+'.worksheet-active-cell';
+  const select = async (ref) => {
+    await pressEnter(nameBox,ref);
+    await wait(active(ref.split(':').at(-1)),'selection reaches '+ref);
+    await frame();
+  };
+  const shown = (ref,text) => until(() => evaluate(ui(cell(ref))+'?.textContent.trim() === '+JSON.stringify(text)),ref+' shows '+text);
+  const name = () => evaluate(ui(nameBox)+'?.value');
+  const change = async (ref,value,display=value) => {
+    await select(ref);
+    await pressEnter(formula,value);
+    await shown(ref,display);
+  };
+  const key = async key => {
+    const codes = {ArrowLeft:37,ArrowUp:38,ArrowRight:39,ArrowDown:40};
+    await call('Input.dispatchKeyEvent',{type:'keyDown',key,code:key,windowsVirtualKeyCode:codes[key]});
+    await call('Input.dispatchKeyEvent',{type:'keyUp',key,code:key,windowsVirtualKeyCode:codes[key]});
+  };
+  const read = async () => {
+    const snapshot = await host.runtime.dispatch('document.preview',{id:await activeDocument(),view:'grid',sheet:'workbook:sheet:1',
+      rowStart:1,columnStart:1,rowCount:12,columnCount:6});
+    return Object.fromEntries(snapshot.content.rows.flatMap(row=>row.cells.map(cell=>[cell.ref,cell])));
+  };
+  const serial = (month,day) => (Date.UTC(2026,month-1,day)-Date.UTC(1904,0,1))/86400000;
+
+  await resize(1550,960);
+  await openOffice(sample,grid);
+  await hit('edit the locale test workbook','.document-mode[aria-label="编辑"]');
+  await wait(nameBox,'editing mode has loaded before interacting with the worksheet headers');
+  await shown('B2','00125');
+  await mouseClick(roleRow(2));
+  await until(async () => await name() === 'A2:XFD2','row heading selects the complete logical row');
+  assert.equal(await evaluate(ui(cell('F2'))+'.getAttribute("aria-selected")'),'true');
+  assert.equal(await evaluate(ui(cell('F3'))+'.hasAttribute("aria-selected")'),false);
+  passed('XLSX-E046');
+  await mouseClick(roleColumn(2));
+  await until(async () => await name() === 'B1:B1048576','column heading selects the complete logical column');
+  assert.equal(await evaluate(ui(cell('B10'))+'.getAttribute("aria-selected")'),'true');
+  assert.equal(await evaluate(ui(cell('C10'))+'.hasAttribute("aria-selected")'),false);
+  passed('XLSX-E047');
+
+  await select('B3');
+  await key('ArrowDown');
+  await wait(active('B5'),'arrow navigation skips the authored hidden row');
+  await key('ArrowRight');
+  await wait(active('C5'),'right arrow advances to next visible column');
+  await key('ArrowUp');
+  await wait(active('C3'),'up arrow skips the hidden row in the other direction');
+  await key('ArrowLeft');
+  await wait(active('B3'),'left arrow returns to the original native cell');
+  passed('XLSX-E049');
+
+  await hit('activate workbook view for date input preference',view);
+  await hit('select date entry locale order','.worksheet-date-entry');
+  await hit('choose day, month, year',menu('日 / 月 / 年'));
+  await change('D2','03/04/2026');
+  await change('D5','23/07/2026');
+  assert.equal(Number((await read()).D2.rawValue),serial(4,3));
+  await hit('open date entry locale order','.worksheet-date-entry');
+  await hit('choose month, day, year',menu('月 / 日 / 年'));
+  await change('D3','03/04/2026');
+  const [dayFirst,monthFirst] = [(await read()).D2,(await read()).D3];
+  assert.deepEqual([Number(dayFirst.rawValue),Number(monthFirst.rawValue)],[serial(4,3),serial(3,4)]);
+  assert.deepEqual([dayFirst.style.numberFormat,monthFirst.style.numberFormat],['dd/mm/yyyy','mm/dd/yyyy']);
+  passed('XLSX-E054');
+
+  await hit('activate worksheet editing commands',home);
+  const conversions = () => hit('open native selection conversion commands',tool('转换与批量填写'));
+  await select('B2:B5');
+  await conversions();
+  await hit('convert numeric text only',menu('文本转换成数值'));
+  await shown('B2','125');
+  await shown('B3','3456.75');
+  const converted = await read();
+  assert.deepEqual(['B2','B3','B4'].map(ref=>[converted[ref].textKind,Number(converted[ref].rawValue)]),
+    [['number',125],['number',3456.75],['number',420]]);
+  assert.equal(converted.B5.value,'Review needed');
+  passed('XLSX-E055');
+
+  await select('C8:D9');
+  await conversions();
+  await hit('insert uniform text in selected cells',menu('批量插入文字'));
+  const entry = '.form-popover textarea';
+  await wait(entry,'insert text form is open');
+  await valueOf(entry,'Checked for operations');
+  await hit('apply the native batch insert','.form-popover button[type=submit]');
+  await shown('C8','Checked for operations');
+  await shown('D9','Checked for operations');
+  const inserted = await read();
+  for (const ref of ['C8','D8','C9','D9']) assert.equal(inserted[ref].value,'Checked for operations');
+  assert.equal(inserted.B9.value,'Ready');
+  passed('XLSX-E056');
+
+  await select('D2:D3');
+  await conversions();
+  await hit('convert displayed dates without losing formatting text',menu('数字和日期转换成文本'));
+  await until(async () => (await read()).D2.textKind === 'text','date range has native text content');
+  await select('C2:C3');
+  await conversions();
+  await hit('convert displayed numeric cells to text',menu('数字和日期转换成文本'));
+  await until(async () => (await read()).C2.textKind === 'text','numeric range has native text content');
+  const flattened = await read();
+  assert.deepEqual(['D2','D3','C2','C3'].map(ref=>[flattened[ref].textKind,flattened[ref].value]),
+    [['text','03/04/2026'],['text','03/04/2026'],['text','126.25'],['text','3455']]);
+  passed('XLSX-E057');
+
+  await shot('xlsx-57-localized-native-input-editing');
+  await saveDocument();
+  const path = join(project,sample);
+  const archive = unzipSync(readFileSync(path));
+  const workbook = Buffer.from(archive['xl/workbook.xml']).toString();
+  const worksheet = Buffer.from(archive['xl/worksheets/sheet1.xml']).toString();
+  assert.match(workbook,/\bdate1904="1"/u);
+  assert.match(worksheet,/<(?:\w+:)?row[^>]+\br="4"[^>]+hidden="1"/u);
+  assert.match(worksheet,/Checked for operations/u);
+  await reopenSavedOffice(sample,grid);
+  await shown('D5','23/07/2026');
+  await shown('D2','03/04/2026');
+  await shown('C8','Checked for operations');
+  const reopened = await read();
+  assert.equal(reopened.D2.textKind,'text');
+  assert.equal(reopened.C2.textKind,'text');
+  assert.equal(reopened.D5.textKind,'number');
+  assert.equal(Number(reopened.D5.rawValue),serial(7,23));
+  assert.equal(reopened.B4.textKind,'number');
+  if (savedChecklistSamples) copyFileSync(path,join(savedChecklistSamples,'xlsx57-native-selection-input-reopened.xlsx'));
+  await shot('xlsx-57-localized-native-input-reopened');
+}

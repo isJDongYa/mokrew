@@ -1,0 +1,308 @@
+// @ts-nocheck
+// Ported from Echo Ink Studio echoink.growth.document.docx/src/docxRuntime/preview/customXmlBinding.mjs
+import { childOoxmlElements, getOoxmlAttribute, parseOoxmlXml, } from '@mokrew/document/opc/ooxml/index';
+import { parseRelationships } from '@mokrew/document/opc/projection/xml';
+const CUSTOM_XML_DATASTORE_NAMESPACE = 'http://schemas.openxmlformats.org/officeDocument/2006/customXml';
+export function parseWordCustomXmlStores(pkg) {
+    return pkg.parts()
+        .filter((partPath) => /^customXml\/(?!itemProps)[^/]+\.xml$/iu.test(partPath))
+        .sort((left, right) => left.localeCompare(right, undefined, { numeric: true }))
+        .flatMap((partPath) => {
+        const source = pkg.readText(partPath);
+        if (!source)
+            return [];
+        const document = parseOoxmlXml(source, partPath);
+        const root = childOoxmlElements(document)[0];
+        if (!root)
+            return [];
+        const propertiesPartPath = [...parseRelationships(pkg, partPath).values()]
+            .find(({ type }) => /\/customXmlProps$/u.test(type))?.target;
+        const propertiesSource = propertiesPartPath ? pkg.readText(propertiesPartPath) : null;
+        const properties = propertiesSource
+            ? childOoxmlElements(parseOoxmlXml(propertiesSource, propertiesPartPath))[0]
+            : undefined;
+        const schemaUris = properties
+            ? descendants(properties, CUSTOM_XML_DATASTORE_NAMESPACE, 'schemaRef')
+                .flatMap((schema) => {
+                const uri = getOoxmlAttribute(schema, CUSTOM_XML_DATASTORE_NAMESPACE, 'uri')
+                    ?? getOoxmlAttribute(schema, undefined, 'uri');
+                return uri ? [uri] : [];
+            })
+            : [];
+        return [{
+                partPath,
+                ...(propertiesPartPath ? { propertiesPartPath } : {}),
+                ...(properties ? {
+                    storeItemId: getOoxmlAttribute(properties, CUSTOM_XML_DATASTORE_NAMESPACE, 'itemID')
+                        ?? getOoxmlAttribute(properties, undefined, 'itemID'),
+                } : {}),
+                schemaUris,
+                rootName: root.name.localName,
+                rootNamespaceUri: root.name.namespaceUri,
+                document,
+            }];
+    });
+}
+export function summarizeWordCustomXmlStore(store) {
+    return {
+        partPath: store.partPath,
+        ...(store.propertiesPartPath ? { propertiesPartPath: store.propertiesPartPath } : {}),
+        ...(store.storeItemId ? { storeItemId: store.storeItemId } : {}),
+        schemaUris: store.schemaUris,
+        rootName: store.rootName,
+        rootNamespaceUri: store.rootNamespaceUri,
+        ...(store.storeItemId ? { bindingTargets: wordXmlBindingTargets(store.document) } : {}),
+    };
+}
+function wordXmlBindingTargets(document) {
+    const targets = [];
+    const prefixes = new Map();
+    const bindings = (name) => {
+        if (!name.namespaceUri) return name.localName;
+        if (!prefixes.has(name.namespaceUri)) prefixes.set(name.namespaceUri, 'n' + (prefixes.size + 1));
+        return prefixes.get(name.namespaceUri) + ':' + name.localName;
+    };
+    const add = (xpath, value, kind) => {
+        if (targets.length < 1024 && xpath.length <= 4096) targets.push({ xpath, value: value.slice(0, 240), kind });
+    };
+    let examined = 0;
+    function walk(parent, path, depth) {
+        if (depth > 48 || examined >= 4096 || targets.length >= 1024) return;
+        const positions = new Map();
+        for (const element of childOoxmlElements(parent)) {
+            if (++examined > 4096 || targets.length >= 1024) break;
+            const name = bindings(element.name);
+            const nth = (positions.get(name) ?? 0) + 1;
+            positions.set(name, nth);
+            const xpath = path + '/' + name + '[' + nth + ']';
+            for (const attr of element.attributes) {
+                if (attr.name.namespaceUri === 'http://www.w3.org/2000/xmlns/' || attr.name.localName === 'xmlns') continue;
+                add(xpath + '/@' + bindings(attr.name), attr.value, 'attribute');
+            }
+            if (childOoxmlElements(element).length) walk(element, xpath, depth + 1);
+            else add(xpath, descendantText(element), 'element');
+        }
+    }
+    walk(document, '', 0);
+    const prefixMappings = [...prefixes].map(([uri, prefix]) =>
+        'xmlns:' + prefix + '=' + (uri.includes('"') ? "'" + uri + "'" : '"' + uri + '"')).join(' ');
+    return { prefixMappings, targets };
+}
+
+export function resolveWordCustomXmlBinding(stores, binding) {
+    const xpath = binding.xpath?.trim();
+    if (!xpath)
+        return undefined;
+    const requestedStoreId = normalizedStoreItemId(binding.storeItemId);
+    const candidates = requestedStoreId
+        ? stores.filter(({ storeItemId }) => normalizedStoreItemId(storeItemId) === requestedStoreId)
+        : stores;
+    for (const store of candidates) {
+        const selections = selectWordCustomXmlNodes(store.document, xpath, binding.prefixMappings);
+        if (selections.length > 0)
+            return { store, selections };
+    }
+    return undefined;
+}
+export function selectWordCustomXmlNodes(document, xpath, prefixMappings) {
+    const expression = xpath.trim();
+    if (!expression)
+        throw new TypeError('DOCX custom XML binding XPath must not be empty');
+    const namespaces = parsePrefixMappings(prefixMappings);
+    const steps = parseLocationPath(expression);
+    let current = [document];
+    for (let index = 0; index < steps.length; index += 1) {
+        const step = steps[index];
+        if (step.test.startsWith('@')) {
+            if (index !== steps.length - 1)
+                throw new Error('DOCX custom XML attribute binding must be the final XPath step');
+            const name = step.test.slice(1);
+            return current.flatMap((parent) => parent.kind === 'element'
+                ? matchingAttributes(parent, name, namespaces).map((attribute) => ({
+                    kind: 'attribute',
+                    element: parent,
+                    attribute,
+                }))
+                : []);
+        }
+        if (step.test === 'text()') {
+            if (index !== steps.length - 1)
+                throw new Error('DOCX custom XML text() binding must be the final XPath step');
+            return current.flatMap((parent) => parent.kind === 'element'
+                ? [{ kind: 'element', element: parent }]
+                : []);
+        }
+        current = current.flatMap((parent) => {
+            const candidates = step.descendant
+                ? descendantElements(parent)
+                : childOoxmlElements(parent);
+            return applyPredicates(candidates.filter((element) => matchesName(element, step.test, namespaces)), step.predicates, namespaces);
+        });
+    }
+    return current.flatMap((node) => node.kind === 'element'
+        ? [{ kind: 'element', element: node }]
+        : []);
+}
+export function wordCustomXmlSelectionValue(selection) {
+    if (selection.kind === 'attribute')
+        return selection.attribute.value;
+    return descendantText(selection.element);
+}
+export function setWordCustomXmlSelectionValue(selection, value) {
+    if (selection.kind === 'attribute') {
+        selection.attribute.value = value;
+        return;
+    }
+    if (selection.element.children.some((node) => node.kind === 'element')) {
+        throw new Error('DOCX content controls can only write simple-content custom XML elements');
+    }
+    const firstTextIndex = selection.element.children.findIndex((node) => node.kind === 'text' || node.kind === 'cdata');
+    selection.element.children = selection.element.children.filter((node) => node.kind !== 'text' && node.kind !== 'cdata');
+    selection.element.children.splice(Math.max(0, firstTextIndex), 0, { kind: 'text', value });
+}
+export function findWordCustomXmlParent(document, target) {
+    const visit = (parent) => {
+        if (parent.children.includes(target))
+            return parent;
+        for (const child of parent.children) {
+            if (child.kind !== 'element')
+                continue;
+            const found = visit(child);
+            if (found)
+                return found;
+        }
+        return undefined;
+    };
+    return visit(document);
+}
+function normalizedStoreItemId(value) {
+    const normalized = value?.trim().replace(/[{}]/gu, '').toLowerCase();
+    return normalized || undefined;
+}
+function parsePrefixMappings(value) {
+    const output = new Map();
+    const source = value ?? '';
+    const pattern = /xmlns(?::([A-Za-z_][\w.-]*))?\s*=\s*(['"])(.*?)\2/gu;
+    for (const match of source.matchAll(pattern))
+        output.set(match[1] ?? '', match[3] ?? '');
+    return output;
+}
+function parseLocationPath(expression) {
+    if (!expression.startsWith('/') && !expression.startsWith('.')) {
+        throw new Error(`Unsupported DOCX custom XML XPath (location path required): ${expression}`);
+    }
+    let index = expression.startsWith('.') ? 1 : 0;
+    const steps = [];
+    while (index < expression.length) {
+        let descendant = false;
+        if (expression[index] === '/') {
+            descendant = expression[index + 1] === '/';
+            index += descendant ? 2 : 1;
+        }
+        if (index >= expression.length)
+            break;
+        const start = index;
+        let depth = 0;
+        let quote = '';
+        while (index < expression.length) {
+            const character = expression[index];
+            if (quote) {
+                if (character === quote)
+                    quote = '';
+            }
+            else if (character === '"' || character === "'")
+                quote = character;
+            else if (character === '[')
+                depth += 1;
+            else if (character === ']')
+                depth -= 1;
+            else if (character === '/' && depth === 0)
+                break;
+            index += 1;
+        }
+        const raw = expression.slice(start, index).trim();
+        const test = raw.match(/^[^[]+/u)?.[0]?.trim();
+        if (!test)
+            throw new Error(`Invalid DOCX custom XML XPath step: ${raw}`);
+        const predicates = [...raw.matchAll(/\[([^\]]+)\]/gu)].map((match) => match[1]?.trim() ?? '');
+        steps.push({ descendant, test, predicates });
+    }
+    return steps;
+}
+function matchesName(element, test, namespaces) {
+    if (test === '*')
+        return true;
+    const separator = test.indexOf(':');
+    if (separator < 0)
+        return element.name.localName === test && element.name.namespaceUri === '';
+    const prefix = test.slice(0, separator);
+    const localName = test.slice(separator + 1);
+    const namespaceUri = namespaces.get(prefix);
+    if (namespaceUri === undefined)
+        throw new Error(`DOCX custom XML XPath prefix is not mapped: ${prefix}`);
+    return (localName === '*' || element.name.localName === localName) && element.name.namespaceUri === namespaceUri;
+}
+function matchingAttributes(element, test, namespaces) {
+    if (test === '*')
+        return element.attributes;
+    const separator = test.indexOf(':');
+    if (separator < 0)
+        return element.attributes.filter(({ name }) => name.localName === test && name.namespaceUri === '');
+    const prefix = test.slice(0, separator);
+    const localName = test.slice(separator + 1);
+    const namespaceUri = namespaces.get(prefix);
+    if (namespaceUri === undefined)
+        throw new Error(`DOCX custom XML XPath prefix is not mapped: ${prefix}`);
+    return element.attributes.filter(({ name }) => name.localName === localName && name.namespaceUri === namespaceUri);
+}
+function applyPredicates(elements, predicates, namespaces) {
+    let output = elements;
+    for (const predicate of predicates) {
+        if (/^\d+$/u.test(predicate)) {
+            const selected = output[Number(predicate) - 1];
+            output = selected ? [selected] : [];
+            continue;
+        }
+        if (predicate === 'last()') {
+            output = output.length > 0 ? [output.at(-1)] : [];
+            continue;
+        }
+        const position = predicate.match(/^position\(\)\s*=\s*(\d+)$/u);
+        if (position) {
+            const selected = output[Number(position[1]) - 1];
+            output = selected ? [selected] : [];
+            continue;
+        }
+        const equality = predicate.match(/^(@?[A-Za-z_*][\w.*:-]*)\s*=\s*(['"])(.*?)\2$/u);
+        if (equality) {
+            const [, name = '', , expected = ''] = equality;
+            output = output.filter((element) => name.startsWith('@')
+                ? matchingAttributes(element, name.slice(1), namespaces).some(({ value }) => value === expected)
+                : childOoxmlElements(element)
+                    .filter((child) => matchesName(child, name, namespaces))
+                    .some((child) => descendantText(child) === expected));
+            continue;
+        }
+        throw new Error(`Unsupported DOCX custom XML XPath predicate: [${predicate}]`);
+    }
+    return output;
+}
+function descendantElements(parent) {
+    const output = [];
+    for (const child of parent.children) {
+        if (child.kind !== 'element')
+            continue;
+        output.push(child, ...descendantElements(child));
+    }
+    return output;
+}
+function descendants(parent, namespaceUri, localName) {
+    return descendantElements(parent).filter((element) => (element.name.namespaceUri === namespaceUri && element.name.localName === localName));
+}
+function descendantText(parent) {
+    return parent.children.map((node) => {
+        if (node.kind === 'text' || node.kind === 'cdata')
+            return node.value;
+        return node.kind === 'element' ? descendantText(node) : '';
+    }).join('');
+}

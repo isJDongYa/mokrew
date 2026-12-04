@@ -1,0 +1,179 @@
+{
+  "name": "@mokrew/document",
+  "version": "0.5.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.json"
+  },
+  "exports": {
+    "./canvas/images": {
+      "types": "./src/canvas/images.ts",
+      "default": "./dist/canvas/images.js"
+    },
+    "./canvas/image-recognition": {
+      "types": "./src/canvas/imageRecognition.ts",
+      "default": "./dist/canvas/imageRecognition.js"
+    },
+    "./canvas/pdfCanvasDevice": {
+      "types": "./src/canvas/pdfCanvasDevice.ts",
+      "default": "./dist/canvas/pdfCanvasDevice.js"
+    },
+    "./metadata/metadata": {
+      "types": "./src/metadata/metadata.ts",
+      "default": "./dist/metadata/metadata.js"
+    },
+    "./metadata/sha256": {
+      "types": "./src/metadata/sha256.ts",
+      "default": "./dist/metadata/sha256.js"
+    },
+    "./native": {
+      "types": "./src/native.ts",
+      "default": "./dist/native.js"
+    },
+    "./sheet-layout": {
+      "types": "./src/sheet-layout.ts",
+      "default": "./dist/sheet-layout.js"
+    },
+    "./drawing/chart-creation": {
+      "types": "./src/drawing/chartCreation.ts",
+      "default": "./dist/drawing/chartCreation.js"
+    },
+    "./drawing/chart-workbook": {
+      "types": "./src/drawing/chartWorkbook.ts",
+      "default": "./dist/drawing/chartWorkbook.js"
+    },
+    "./drawing/process-diagram": {
+      "types": "./src/drawing/processDiagram.ts",
+      "default": "./dist/drawing/processDiagram.js"
+    },
+    "./drawing/hierarchy-diagram": {
+      "types": "./src/drawing/hierarchyDiagram.ts",
+      "default": "./dist/drawing/hierarchyDiagram.js"
+    },
+    "./drawing/shape-geometry-core": {
+      "types": "./src/drawing/shape-geometry-core.ts",
+      "default": "./dist/drawing/shape-geometry-core.js"
+    },
+    "./drawing/shape-geometry": {
+      "types": "./src/drawing/shapeGeometry.ts",
+      "default": "./dist/drawing/shapeGeometry.js"
+    },
+    "./docx/revision-selection": {
+      "types": "./src/docx/revision-selection.ts",
+      "default": "./dist/docx/revision-selection.js"
+    },
+    "./xlsx/cell-reference": {
+      "types": "./src/xlsx/cell-reference.ts",
+      "default": "./dist/xlsx/cell-reference.js"
+    },
+    "./xlsx/formula-language": {
+      "types": "./src/xlsx/formula-language.ts",
+      "default": "./dist/xlsx/formula-language.js"
+    },
+    "./xlsx/date-serial": {
+      "types": "./src/xlsx/date-serial.ts",
+      "default": "./dist/xlsx/date-serial.js"
+    },
+    "./xlsx/formula-entry": {
+      "types": "./src/xlsx/formula-entry.ts",
+      "default": "./dist/xlsx/formula-entry.js"
+    },
+    "./xlsx/text-layout": {
+      "types": "./src/xlsx/text-layout.ts",
+      "default": "./dist/xlsx/text-layout.js"
+    },
+    "./opc/ooxml/contentTypes": {
+      "types": "./src/opc/ooxml/contentTypes.ts",
+      "default": "./dist/opc/ooxml/contentTypes.js"
+    },
+    "./opc/ooxml/ink-ml": {
+      "types": "./src/opc/ooxml/inkMl.ts",
+      "default": "./dist/opc/ooxml/inkMl.js"
+    },
+    "./opc/ooxml/digitalSignatures": {
+      "types": "./src/opc/ooxml/digitalSignatures.ts",
+      "default": "./dist/opc/ooxml/digitalSignatures.js"
+    },
+    "./opc/ooxml/encryption": {
+      "types": "./src/opc/ooxml/encryption.ts",
+      "default": "./dist/opc/ooxml/encryption.js"
+    },
+    "./opc/ooxml/embeddedFile": {
+      "types": "./src/opc/ooxml/embeddedFile.ts",
+      "default": "./dist/opc/ooxml/embeddedFile.js"
+    },
+    "./opc/ooxml/index": {
+      "types": "./src/opc/ooxml/index.ts",
+      "default": "./dist/opc/ooxml/index.js"
+    },
+    "./opc/ooxml/mce": {
+      "types": "./src/opc/ooxml/mce.ts",
+      "default": "./dist/opc/ooxml/mce.js"
+    },
+    "./opc/ooxml/namespaces": {
+      "types": "./src/opc/ooxml/namespaces.ts",
+      "default": "./dist/opc/ooxml/namespaces.js"
+    },
+    "./opc/ooxml/office-math": {
+      "types": "./src/opc/ooxml/officeMathLinear.ts",
+      "default": "./dist/opc/ooxml/officeMathLinear.js"
+    },
+    "./opc/ooxml/unicode-math": {
+      "types": "./src/opc/ooxml/unicodeMath.ts",
+      "default": "./dist/opc/ooxml/unicodeMath.js"
+    },
+    "./opc/ooxml/packageModel": {
+      "types": "./src/opc/ooxml/packageModel.ts",
+      "default": "./dist/opc/ooxml/packageModel.js"
+    },
+    "./opc/ooxml/properties": {
+      "types": "./src/opc/ooxml/properties.ts",
+      "default": "./dist/opc/ooxml/properties.js"
+    },
+    "./opc/ooxml/schemaValidation": {
+      "types": "./src/opc/ooxml/schemaValidation.ts",
+      "default": "./dist/opc/ooxml/schemaValidation.js"
+    },
+    "./opc/ooxml/relationships": {
+      "types": "./src/opc/ooxml/relationships.ts",
+      "default": "./dist/opc/ooxml/relationships.js"
+    },
+    "./opc/ooxml/xmlAst": {
+      "types": "./src/opc/ooxml/xmlAst.ts",
+      "default": "./dist/opc/ooxml/xmlAst.js"
+    },
+    "./opc/opc/documentIdentifier": {
+      "types": "./src/opc/opc/documentIdentifier.ts",
+      "default": "./dist/opc/opc/documentIdentifier.js"
+    },
+    "./opc/opc/package": {
+      "types": "./src/opc/opc/package.ts",
+      "default": "./dist/opc/opc/package.js"
+    },
+    "./opc/projection/documentPreview": {
+      "types": "./src/opc/projection/documentPreview.ts",
+      "default": "./dist/opc/projection/documentPreview.js"
+    },
+    "./opc/projection/pathUtils": {
+      "types": "./src/opc/projection/pathUtils.ts",
+      "default": "./dist/opc/projection/pathUtils.js"
+    },
+    "./opc/projection/xml": {
+      "types": "./src/opc/projection/xml.ts",
+      "default": "./dist/opc/projection/xml.js"
+    }
+  },
+  "dependencies": {
+    "@mokrew/contracts": "0.5.0",
+    "cfb": "1.2.2",
+    "fflate": "0.8.2",
+    "libxml2-wasm": "0.7.2",
+    "saxes": "6.0.0"
+  },
+  "files": [
+    "dist",
+    "src",
+    "assets"
+  ]
+}

@@ -1,0 +1,452 @@
+import type { RunningTree } from '@mokrew/tree/startup';
+import type { Client } from '@mokrew/tree/transport';
+import type { Tab } from './workbench.js';
+import { providerModels } from '@mokrew/contracts/schema';
+export type Snapshot = ReturnType<RunningTree['snapshot']>;
+export type Language = string;
+
+export const views = [
+  { id: 'sessions', zh: '会话树', en: 'Sessions', icon: 'message-square' },
+  { id: 'files', zh: '文件', en: 'Files', icon: 'folder-open' },
+  { id: 'search', zh: '搜索', en: 'Search', icon: 'search' },
+  { id: 'skills', zh: '技能', en: 'Skills', icon: 'book-open' },
+  { id: 'terminal', zh: '终端', en: 'Terminal', icon: 'square-terminal' },
+  { id: 'browser', zh: '浏览器', en: 'Browser', icon: 'globe' },
+  { id: 'settings', zh: '设置', en: 'Settings', icon: 'settings-2' },
+] as const;
+export function availableViews(snapshot?: Pick<Snapshot, 'available'>) {
+  const enabled = snapshot?.available?.views;
+  return enabled ? views.filter(view => enabled.includes(view.id)) : views;
+}
+
+export const words = {
+  session: ['会话', 'Chat'], sessionHome: ['会话首页', 'Chat home'], newSession: ['新建会话', 'New chat'],
+  more: ['更多', 'More'], workspace: ['工作区', 'Workspace'],
+  connected: ['运行端已连接', 'Runtime connected'], disconnected: ['运行端连接中断', 'Runtime disconnected'],
+  connect: ['连接', 'Connect'], token: ['连接凭据', 'Connection key'], close: ['关闭', 'Close'],
+  awaitingConnection: ['待连接', 'Awaiting connection'], connecting: ['正在连接', 'Connecting'],
+  connectionFailed: ['连接失败：{reason}', 'Connection failed: {reason}'],
+  addWorkspace: ['添加工作区', 'Add workspace'], path: ['运行端目录', 'Runtime directory'],
+  pickerWorkspace: ['选择工作区目录', 'Choose a workspace folder'],
+  pickerFile: ['选择文件', 'Choose a file'], pickerAttachments: ['选择引用文件', 'Choose files to reference'],
+  pickerFolderAccept: ['选择此目录', 'Choose folder'],
+  pickerAddAttachments: ['添加引用', 'Add references'], pickerDeviceUpload: ['从此设备上传', 'Upload from this device'],
+  pickerParent: ['上级目录', 'Parent folder'], pickerPath: ['运行端路径', 'Runtime path'], pickerGo: ['前往路径', 'Go to path'],
+  pickerLocations: ['快捷位置', 'Shortcuts'], pickerWorkspaces: ['工作区', 'Workspaces'], pickerContents: ['目录内容', 'Folder contents'],
+  pickerHome: ['用户目录', 'Home'], pickerDesktop: ['桌面', 'Desktop'], pickerDocuments: ['文档', 'Documents'],
+  pickerDownloads: ['下载', 'Downloads'], pickerDrive: ['文件系统', 'Filesystem'], pickerFilename: ['文件名', 'File name'],
+  pickerNeedsFolder: ['请选择目录', 'Choose a folder'], pickerLoading: ['正在加载目录…', 'Loading folder…'],
+  pdfExternalXrefTitle: ['选择 PDF 交叉引用文件 {file}', 'Choose PDF cross-reference file {file}'],
+  pdfExternalXrefExpected: ['请选择文件名为 {file} 的文件，注意大小写。', 'Choose the file named {file}, matching its capitalization.'],
+  pdfExternalXrefDesktopOnly: ['请在本机桌面应用中打开本地 PDF，然后选择交叉引用文件 {file}。',
+    'Open a local copy of the PDF in the desktop app, then choose the cross-reference file {file}.'],
+  pdfExternalXrefEncrypted: ['暂不支持打开依赖外置交叉引用文件的加密 PDF。',
+    'An encrypted PDF that uses an external cross-reference file cannot be opened yet.'],
+  pdfExternalXrefUnavailable: ['无法使用已选文件 {file} 读取 PDF 的交叉引用。', 'The selected file {file} could not supply the PDF cross-reference.'],
+  pickerEmpty: ['此目录为空', 'This folder is empty'], pickerSelected: ['已选择 {count} 个文件', '{count} files selected'],
+  pickerResize: ['调整选择窗口大小', 'Resize path picker'],
+  unassignedWorkspace: ['未关联工作区', 'No workspace'],
+  useToolWorkspace: ['设为工具工作区', 'Use workspace for tools'], removeWorkspace: ['删除工作区', 'Remove workspace'],
+  name: ['名称', 'Name'], open: ['打开', 'Open'], copy: ['复制', 'Copy'], rename: ['重命名', 'Rename'],
+  stop: ['停止', 'Stop'], archive: ['归档', 'Archive'], restore: ['还原', 'Restore'], delete: ['永久删除', 'Delete permanently'],
+  edit: ['编辑', 'Edit'], read: ['只读', 'Read only'], save: ['保存', 'Save'], saveAs: ['另存为', 'Save as'],
+  switchToEdit: ['只读 · 点击编辑', 'Read only · Click to edit'],
+  switchToRead: ['编辑中 · 点击切换到只读', 'Editing · Click for read only'],
+  discard: ['放弃', 'Discard'], cancel: ['取消', 'Cancel'], confirm: ['确认', 'Confirm'], send: ['发送', 'Send'],
+  queueMessage: ['发送到队列', 'Queue message'], sending: ['正在发送', 'Sending'], stopping: ['正在停止', 'Stopping'],
+  retrySend: ['重试发送', 'Retry sending'], sendFailed: ['发送未确认，草稿已保留', 'Send not confirmed. Draft kept.'],
+  sendReplacement: ['替换并发送', 'Replace and send'], turnActions: ['当前轮操作', 'Turn actions'],
+  steer: ['补充当前轮', 'Steer current turn'], attach: ['引用', 'References'], chooseModel: ['选择模型', 'Choose model'],
+  removeAttachment: ['移除引用 {name}', 'Remove reference {name}'], addToConversation: ['添加到会话', 'Add to conversation'],
+  referenceFiles: ['引用文件', 'Reference files'], referenceDirectory: ['引用目录', 'Reference a folder'],
+  chooseSkillReference: ['选择本轮必用技能', 'Choose a required skill'], searchSkillReferences: ['搜索技能', 'Search skills'],
+  referenceChanged: ['引用位置已变化，已保留当时选中的内容', 'The source changed. The original selection is preserved.'],
+  messageInput: ['输入消息', 'Write a message'], configureModel: ['配置模型', 'Configure model'],
+  permissionMode: ['会话权限', 'Chat permissions'], permissionReadOnly: ['只读', 'Read only'],
+  permissionApproval: ['授权', 'Approval'], permissionFull: ['完全', 'Full access'],
+  approvalRequired: ['请求授权', 'Approval required'], approvalWaiting: ['等待授权', 'Waiting for approval'],
+  confirmSessionStop: ['确认停止其他会话', 'Confirm stopping another chat'], confirmStopAction: ['停止这一轮', 'Stop this turn'],
+  approvalGranted: ['已授权', 'Approved'], approvalDenied: ['已拒绝', 'Declined'],
+  approvalTarget: ['授权对象', 'Target'], approvalScope: ['适用范围', 'Applies to'],
+  approvalTargetFile: ['文件', 'File'], approvalTargetDirectory: ['所在目录', 'Containing directory'],
+  approvalDirectoryOnly: ['目录', 'Directory'],
+  approvalTargetOperation: ['此操作', 'This operation'], approvalScopeSession: ['当前会话', 'This chat'],
+  approvalScopeWorkspace: ['工作区', 'Workspace'], approvalAllow: ['同意并记住', 'Allow and remember'],
+  approvalReject: ['拒绝', 'Decline'], approvalCommandDetails: ['查看操作参数', 'View operation details'],
+  approvalSwitchToResolve: ['当前会话正在等待授权', 'This chat is waiting for approval'],
+  approvalFocusWindow: ['切换前台窗口', 'Focus window'], approvalDesktopInput: ['操作桌面键鼠', 'Control the desktop'],
+  approvalComputerWindow: ['操作此桌面窗口', 'Control this desktop window'],
+  approvalBrowserTab: ['操作此浏览器标签页', 'Control this browser tab'],
+  approvalClosedTab: ['标签页已关闭', 'Tab closed'], approvalOldRule: ['旧版规则', 'Previous rule'],
+  approvalComputerWindowHelp: ['允许在此窗口聚焦、点击、滚动和键盘输入。窗口关闭或运行端重启后，需要为新窗口授权。', 'Allow focus and mouse and keyboard input within this window. A new window or runtime restart requires a new grant.'],
+  approvalBrowserTabHelp: ['允许在此标签页导航、点击、输入和上传下载。关闭后打开的新标签页需要单独授权。', 'Allow navigation, clicks, typing, uploads, and downloads in this tab. A newly opened tab needs its own grant.'],
+  terminalQuery: ['终端查询', 'Terminal query'],
+  approvalCreateDocx: ['新建 Word 文档', 'Create Word document'], approvalCreateXlsx: ['新建工作簿', 'Create workbook'],
+  approvalCreatePptx: ['新建演示文稿', 'Create presentation'], approvalCreatePdf: ['新建 PDF', 'Create PDF'],
+  settings: ['设置', 'Settings'], dark: ['深色', 'Dark'], light: ['浅色', 'Light'],
+  settingsCategory: ['设置分类', 'Settings categories'], appearance: ['外观', 'Appearance'],
+  tools: ['工具', 'Tools'],
+  theme: ['主题', 'Theme'], dockSwitch: ['切换 Dock', 'Switch Dock'],
+  restoreDefaultLayout: ['恢复默认布局', 'Restore default layout'], maximize: ['最大化', 'Maximize'], fold: ['折叠', 'Fold'],
+  dockNumber: ['Dock {number}', 'Dock {number}'], moveToDock: ['移动到 Dock', 'Move to Dock'],
+  showWorkbenchWindow: ['从左侧栏打开窗口', 'Open a window from the activity bar'],
+  restoreDockSize: ['取消最大化', 'Exit maximized Dock'],
+  left: ['向左拆分', 'Split left'], right: ['向右拆分', 'Split right'], up: ['向上拆分', 'Split up'], down: ['向下拆分', 'Split down'],
+  queued: ['排队消息', 'Queued messages'], running: ['运行中', 'Running'],
+  received: ['待送入模型', 'Waiting to be included'], included: ['已纳入当前轮', 'Included in current turn'],
+  latest: ['回到最新', 'Jump to latest'],
+  model: ['模型', 'Model'], defaultThinking: ['服务默认值', 'Provider default'], context: ['上下文用量', 'Context usage'],
+  files: ['文件', 'Files'], search: ['搜索', 'Search'], terminal: ['终端', 'Terminal'], browser: ['浏览器', 'Browser'],
+  newTerminal: ['新建终端', 'New terminal'],
+  noTerminals: ['此会话还没有终端', 'No terminals in this chat'],
+  terminalTab: ['终端 {number}', 'Terminal {number}'],
+  terminalExited: ['已退出（{code}）', 'Exited ({code})'],
+  template: ['模板', 'Templates'], skills: ['技能', 'Skills'], provider: ['连接配置', 'Providers'],
+  noGlobalSkills: ['暂无全局技能', 'No global skills'], loadingSkills: ['正在读取技能…', 'Loading skills…'],
+  skillFiles: ['技能资料', 'Skill files'],
+  addProvider: ['添加模型连接', 'Add model provider'], addMcpServer: ['添加 MCP 服务', 'Add MCP server'],
+  modelCount: ['{count} 个模型', 'Models: {count}'],
+  none: ['无', 'None'], reload: ['刷新', 'Refresh'], download: ['导出', 'Export'], undo: ['撤销', 'Undo'], redo: ['重做', 'Redo'],
+  url: ['网址', 'URL'], downloadLink: ['下载链接', 'Download link'],
+  externalBrowsers: ['外部浏览器', 'External browsers'], managementExternalBrowsers: ['连接并授权外部浏览器', 'Connect and authorize external browsers'],
+  computerUse: ['桌面操作', 'Computer use'],
+  managementComputerUse: ['查看运行端桌面能力和系统权限', 'Check desktop capabilities and system permissions on the runtime host'],
+  computerUseModes: ['只读会话可查看截图、窗口和控件。完全会话也可以切换前台窗口与使用鼠标键盘。截图会交给当前会话使用的模型。', 'Read-only chats can view screenshots, windows, and controls. Full-access chats can also focus windows and use the mouse and keyboard. Screenshots are sent to the current chat model.'],
+  computerCapture: ['屏幕截图', 'Screen capture'], computerInput: ['鼠标和键盘', 'Mouse and keyboard'],
+  computerWindows: ['窗口列表', 'Window list'], computerAccessibility: ['控件识别', 'Accessibility inspection'],
+  computerAvailable: ['可用', 'Available'], computerUnavailable: ['不可用', 'Unavailable'],
+  computerAllowCapture: ['设置屏幕录制', 'Screen recording settings'], computerAllowInput: ['设置辅助功能', 'Accessibility settings'],
+  computerMacPermissions: ['在 macOS 系统设置授权后刷新状态。系统要求重启时，请退出并重新打开 mokrew。', 'Refresh after granting access in macOS System Settings. Quit and reopen mokrew if macOS requests a restart.'],
+  computerChecking: ['正在检查运行端桌面…', 'Checking the runtime desktop…'],
+  externalTabs: ['外部标签页', 'External tabs'], externalManage: ['管理连接', 'Manage connections'],
+  externalBrowserSetup: ['在运行端用 {browser} {version} 或更新版本打开下面的地址，启用远程调试。点击连接后，在浏览器弹窗中选择允许。', 'Open the address below in {browser} {version} or later on the runtime machine and enable remote debugging. Click Connect, then confirm in the browser.'],
+  externalBrowserSetupAddress: ['浏览器设置地址', 'Browser setup address'],
+  externalConnectBrowser: ['连接 {browser}', 'Connect to {browser}'],
+  externalConnected: ['已连接', 'Connected'], externalDisconnected: ['未连接', 'Disconnected'],
+  externalAwaitingApproval: ['等待浏览器授权…', 'Waiting for browser approval…'],
+  externalReconnect: ['重连', 'Reconnect'], externalDisconnect: ['断开连接', 'Disconnect'],
+  externalManualAddress: ['手动调试地址', 'Manual debugging address'],
+  externalDebugAddress: ['运行端调试地址', 'Runtime debugging address'],
+  externalShareTab: ['关联标签页', 'Share a tab'], externalShareFrom: ['从 {browser} 关联标签页', 'Share a tab from {browser}'],
+  externalChooseTab: ['选择要关联的标签页', 'Choose a tab to share'],
+  externalLoadingTabs: ['正在获取标签页…', 'Loading tabs…'], externalNoTabs: ['暂无可关联的标签页', 'No tabs available to share'],
+  externalConnectFirst: ['先在管理中心连接浏览器', 'Connect a browser in Management first'],
+  externalUnshareTab: ['取消关联', 'Unshare tab'],
+  browserBack: ['后退', 'Back'], browserForward: ['前进', 'Forward'], browserNewTab: ['新建标签页', 'New tab'],
+  browserEmptyTab: ['新标签页', 'New Tab'], browserTabs: ['浏览器标签页', 'Browser tabs'],
+  browserAddress: ['输入网址或搜索', 'Enter an address or search'], browserPageActions: ['网页工具', 'Page tools'],
+  browserSearchEngine: ['默认搜索引擎', 'Default search engine'], browserSearchWith: ['使用 {engine} 搜索', 'Search with {engine}'],
+  mcpServer: ['MCP 服务', 'MCP server'], protocolVersion: ['协议版本', 'Protocol version'],
+  dockRatio: ['新区域比例（%）', 'New Dock size (%)'], dockResize: ['调整分隔线', 'Resize divider'],
+  foldPreview: ['折叠区域', 'Fold Docks'],
+  sessionTree: ['会话树', 'Session tree'], language: ['语言', 'Language'], apiUrl: ['API 地址', 'API URL'],
+  protocol: ['协议', 'Protocol'], manualModel: ['手填模型 ID', 'Enter model ID'],
+  modelId: ['模型 ID', 'Model ID'], purpose: ['用途', 'Purpose'], systemPrompt: ['系统提示词', 'System prompt'],
+  copyPath: ['复制路径', 'Copy path'], createFolder: ['新建目录', 'New folder'],
+  unsavedChanges: ['有未保存的改动', 'Unsaved changes'],
+  workspaceUnavailable: ['工作区目录不可用', 'Workspace directory unavailable'],
+  emptyFolder: ['目录为空', 'Folder is empty'],
+  loadComponent: ['载入组件失败 {url}', 'Could not load component {url}'],
+  loadEditor: ['编辑器加载失败', 'Could not load editor'], loadTerminal: ['终端组件无法加载', 'Could not load terminal'],
+  replaceText: ['替换文字', 'Replace text'], find: ['查找', 'Find'], replaceWith: ['替换为', 'Replace with'],
+  insertParagraph: ['插入段落', 'Insert paragraph'], paragraph: ['段落正文', 'Paragraph text'],
+  setCell: ['设置单元格', 'Set cell'], cellAddress: ['单元格地址', 'Cell address'], value: ['值', 'Value'],
+  addText: ['添加文字', 'Add text'], text: ['文字', 'Text'], nativeCommand: ['原生命令', 'Native command'], commandJson: ['命令 JSON', 'Command JSON'],
+  worksheet: ['工作表', 'Worksheet'], slide: ['幻灯片', 'Slide'], page: ['页码', 'Page'],
+  previousPage: ['上一页', 'Previous page'], nextPage: ['下一页', 'Next page'],
+  continuousPages: ['连续查看', 'Continuous pages'], singlePage: ['单页查看', 'Single page'],
+  pageView: ['页面视图', 'Page view'], gridView: ['工作表网格', 'Worksheet grid'],
+  printPreview: ['打印预览', 'Print preview'], formulaBar: ['公式栏', 'Formula bar'],
+  officeHome: ['开始', 'Home'], officeInsert: ['插入', 'Insert'], officeLayout: ['布局', 'Layout'],
+  officeMore: ['更多编辑命令', 'More editing commands'],
+  addSlide: ['新建幻灯片', 'New slide'], duplicateSlide: ['复制幻灯片', 'Duplicate slide'],
+  slideNavigator: ['幻灯片导航', 'Slide navigator'], slideHidden: ['隐藏的幻灯片', 'Hidden slide'],
+  pdfBlankPage: ['插入空白页', 'Insert blank page'], documentLandscape: ['横向纸张', 'Landscape paper'],
+  documentPortrait: ['纵向纸张', 'Portrait paper'],
+  zoomIn: ['放大', 'Zoom in'], zoomOut: ['缩小', 'Zoom out'], zoomLevel: ['缩放比例', 'Zoom level'],
+  fitImage: ['适应窗口', 'Fit to window'], actualSize: ['原始大小', 'Actual size'],
+  fitWidth: ['适应宽度', 'Fit width'], fitPage: ['适应整页', 'Fit page'],
+  imageLoadFailed: ['图片无法预览', 'Image could not be previewed'],
+  playLocalVideo: ['播放本地视频', 'Play local video'],
+  localVideoFailed: ['视频无法播放', 'Video could not be played'],
+  pdfPageUnavailable: ['PDF 页面无法预览', 'PDF page could not be previewed'],
+  retryDocumentPage: ['重试此页', 'Retry this page'],
+  unsupportedFileFormat: ['不支持打开该格式', 'This file format cannot be opened'],
+  expand: ['展开', 'Expand'], replaceLast: ['重编辑开轮消息', 'Replace the opening message'],
+  estimate: ['估算 {count}', 'Estimate {count}'], actualUsage: ['服务实际 {count}', 'Provider usage {count}'],
+  inputEstimate: ['估算输入', 'Estimated input'], inputBudget: ['输入预算', 'Input budget'],
+  providerInput: ['服务输入', 'Provider input'], providerTotal: ['服务总用量', 'Provider total'],
+  thinkingLevel: ['思考档位', 'Thinking effort'], thinkingMode: ['思考模式', 'Thinking mode'], thinkingBudget: ['思考预算', 'Thinking budget'],
+  thinkingOptions: ['思考设置', 'Thinking settings'],
+  readFile: ['读取文件', 'Read file'], writeFile: ['写入文件', 'Write file'], listFiles: ['列出文件', 'List files'],
+  runCommand: ['运行命令', 'Run command'], openPage: ['打开网页', 'Open webpage'],
+  sessionUnavailable: ['会话不可访问', 'Conversation unavailable'], openDockFirst: ['请先打开 Dock', 'Open a Dock first'],
+  resourceUnavailable: ['资源无法打开', 'Could not open resource'], eventConnectionFailed: ['事件订阅失败', 'Could not subscribe to updates'],
+  pageInput: ['页面输入', 'Page input'],
+  terminalRequired: ['请在交互式终端运行 TUI', 'Run the TUI in an interactive terminal'],
+  extensions: ['扩展', 'Extensions'],
+  manualThinking: ['手填思考设置', 'Enter thinking settings'],
+  pending: ['待执行', 'Pending'], completed: ['已完成', 'Complete'], failed: ['未完成', 'Failed'],
+  uncertain: ['结果不确定', 'Uncertain result'], selectAll: ['全选', 'Select all'], paste: ['粘贴', 'Paste'], cut: ['剪切', 'Cut'],
+  upload: ['上传', 'Upload'], selector: ['表单控件选择器', 'File input selector'],
+  createFile: ['新建文件', 'New file'], replaceInFile: ['在该文件中替换', 'Replace in this file'],
+  providerId: ['连接 ID', 'Provider ID'], apiKey: ['API Key', 'API key'],
+  unknownCommand: ['未知命令', 'Unknown command'], commandArgumentRequired: ['需要命令参数', 'An argument is required'],
+  commandArgumentInvalid: ['命令参数无效', 'Invalid command argument'], viewUnavailable: ['视图不可用', 'View unavailable'],
+  selectCurrentSession: ['请先打开会话', 'Open a conversation first'], selectModelCandidate: ['请从候选选择 Provider 和模型', 'Select a provider and model from the candidates'],
+  associateWorkspace: ['关联工作区', 'Associate workspace'],
+  replaceInterrupted: ['补充未生效', 'Steering not delivered'], toolDetails: ['工具详情', 'Tool details'],
+  toolParameters: ['调用参数', 'Arguments'], terminalOutput: ['终端输出', 'Terminal output'],
+  terminalExitStatus: ['退出 {code}', 'Exit {code}'],
+  copyTurnText: ['复制本轮纯文本', 'Copy turn as plain text'], copyTurnMarkdown: ['复制本轮 Markdown', 'Copy turn as Markdown'],
+  toolOutput: ['输出', 'Output'], toolRaw: ['原始数据', 'Raw data'], toolReturnedData: ['返回数据', 'Returned data'],
+  toolPath: ['路径', 'Path'], toolSelector: ['选择器', 'Selector'],
+  toolItems: ['{count} 项', '{count} items'], toolItemsLimited: ['显示 {shown} / {count} 项', 'Showing {shown} of {count} items'],
+  toolResultLoading: ['正在读取完整结果…', 'Loading the full result…'], toolResultRetry: ['重新读取', 'Load again'],
+  toolResultUnavailable: ['无法读取完整结果', 'Could not load the full result'],
+  toolInterrupted: ['执行中断', 'Execution interrupted'], toolTimedOut: ['执行超时', 'Execution timed out'],
+  toolCancelled: ['已取消', 'Cancelled'], toolUnavailablePage: ['页面已关闭', 'Page closed'],
+  fileFormat: ['文件格式', 'File format'], fileSize: ['大小', 'Size'], byteCount: ['{count} 字节', '{count} bytes'],
+  inspectFile: ['识别文件', 'Inspect file'], moveFile: ['移动文件', 'Move file'], attachFile: ['添加文件引用', 'Attach file'],
+  readAttachment: ['读取资源', 'Read resource'], readPage: ['读取网页', 'Read webpage'],
+  pageClick: ['点击网页', 'Click webpage'], capturePage: ['网页截图', 'Capture webpage'],
+  openDocument: ['打开文档', 'Open document'], readDocument: ['读取文档', 'Read document'], renderDocument: ['渲染文档', 'Render document'],
+  editDocument: ['编辑文档', 'Edit document'], saveDocument: ['保存文档', 'Save document'], exportDocument: ['导出文档', 'Export document'],
+  sendToSession: ['发送给会话', 'Send to chat'], readSessionTree: ['查看会话树', 'Read chat tree'],
+  readSessionTurns: ['读取会话轮次', 'Read chat turns'], createPeerSession: ['创建协作会话', 'Create a peer chat'],
+  waitForSession: ['等待会话', 'Wait for chat'], stopSession: ['停止会话', 'Stop chat'],
+  delegateTask: ['委派子任务', 'Delegate task'], listSubtasks: ['查看子任务', 'List subtasks'],
+  readSubtaskTurns: ['读取子任务轮次', 'Read subtask turns'], sendToSubtask: ['补充子任务资料', 'Send subtask details'],
+  waitForSubtask: ['等待子任务', 'Wait for subtask'], stopSubtask: ['停止子任务', 'Stop subtask'],
+  readSkill: ['读取技能', 'Read skill'], readSkillFile: ['读取技能资料', 'Read skill file'],
+  listMcpTools: ['列出 MCP 工具', 'List MCP tools'], listMcpResources: ['列出 MCP 资源', 'List MCP resources'],
+  callMcpTool: ['调用 MCP 工具', 'Call MCP tool'], readMcpResource: ['读取 MCP 资源', 'Read MCP resource'],
+  modelReasoning: ['思考过程', 'Thought'], expandReasoning: ['展开思考过程', 'Expand thought'], foldReasoning: ['收起思考过程', 'Collapse thought'],
+  noMatch: ['未找到匹配内容', 'No matches found'],
+  filesWorkspace: ['文件工作区', 'Files workspace'], searchWorkspace: ['搜索工作区', 'Search workspace'],
+  approvals: ['授权', 'Approvals'], approvalsWorkspace: ['授权工作区', 'Approvals workspace'],
+  approvalsSessions: ['会话', 'Chats'],
+  approvalsNone: ['暂无授权', 'No approvals'], revokeApproval: ['撤销授权', 'Revoke approval'],
+  chooseWorkspace: ['选择工作区', 'Choose a workspace'],
+  searchContents: ['搜索工作区内容', 'Search workspace content'], searchResults: ['搜索结果', 'Search results'],
+  includePaths: ['包含路径（如 src/**, *.tsx）', 'Include paths (e.g. src/**, *.tsx)'],
+  excludePaths: ['排除路径（如 dist/**, *.spec.ts）', 'Exclude paths (e.g. dist/**, *.spec.ts)'],
+  expandReplace: ['展开替换', 'Show replace'], collapseReplace: ['收起替换', 'Hide replace'],
+  replaceAll: ['全部替换', 'Replace all'], searching: ['正在搜索…', 'Searching…'], replacing: ['正在替换…', 'Replacing…'],
+  searchCount: ['{count} 处匹配，{files} 个文件', 'Matches {count} · Files {files}'],
+  searchLimited: ['显示前 {shown} 条，共 {rows} 条', 'Showing {shown} of {rows} matching lines'],
+  replaceSummary: ['已替换 {count} 处，修改 {files} 个文件', 'Replaced {count} matches, changed {files} files'],
+  replaceChanged: ['搜索或替换条件已变化，请重新确认', 'Search or replacement changed. Confirm again.'],
+  replaceDirty: ['{name} 有未保存的改动，请保存或放弃后重新搜索', 'Save or discard changes in {name}, then search again'],
+  expandFolder: ['展开 {name}', 'Expand {name}'], collapseFolder: ['收起 {name}', 'Collapse {name}'],
+  editor: ['编辑器', 'Editor'], editorEmpty: ['没有打开的文件', 'No open files'],
+  editorOpenFromTree: ['从文件树打开文件', 'Open a file from the file tree'],
+  openFiles: ['全部打开文件', 'All open files'],
+  previousTabs: ['向前翻动标签', 'Scroll tabs back'], nextTabs: ['向后翻动标签', 'Scroll tabs forward'],
+  closeOtherFiles: ['关闭其他文件', 'Close other files'], closeAllFiles: ['关闭所有文件', 'Close all files'],
+  wordWrap: ['自动换行', 'Word wrap'], markdownPreview: ['预览 Markdown', 'Preview Markdown'],
+  csvAlignment: ['CSV 列对齐', 'Align CSV columns'],
+  reopenEncoding: ['按编码重新打开', 'Reopen with encoding'],
+  autoEncoding: ['自动检测编码', 'Detect encoding automatically'],
+  saveBeforeReopen: ['请先保存当前改动，再重新选择编码', 'Save the current changes before reopening with another encoding'],
+  svgPreview: ['预览 SVG', 'Preview SVG'], svgPreviewFailed: ['无法预览此 SVG', 'This SVG could not be previewed'],
+  markdownSource: ['显示源文件', 'Show source'], editorPosition: ['行 {line}，列 {column}', 'Ln {line}, Col {column}'],
+  markdownContents: ['内容目录', 'Contents'], markdownHeadingLink: ['跳转到 {title}', 'Jump to {title}'],
+  markdownDiagram: ['Mermaid 图表', 'Mermaid diagram'], markdownDiagramLoading: ['正在渲染 Mermaid…', 'Rendering Mermaid…'],
+  markdownDiagramFailed: ['Mermaid 渲染失败，已回退到源码。', 'Mermaid could not render this diagram. Showing source.'],
+  copied: ['已复制', 'Copied'],
+  saveAndClose: ['保存并关闭', 'Save and close'],
+  longForm: ['长文', 'Long form'], collapse: ['收起', 'Collapse'], messagePlaceholder: ['落墨生音…', 'Write a message…'],
+  management: ['管理中心', 'Management center'], closeManagement: ['关闭管理中心', 'Close management center'],
+  back: ['返回', 'Back'], general: ['常规', 'General'], modelProviders: ['模型提供商', 'Model providers'],
+  backToManagement: ['返回管理中心', 'Back to management center'], backToProviders: ['返回模型提供商', 'Back to model providers'],
+  templateLibrary: ['系统提示词模板', 'System prompt templates'], conversationFont: ['会话字号', 'Conversation text size'],
+  restoreDefaults: ['恢复默认', 'Restore defaults'], preferencesSaved: ['已保存界面偏好', 'Preferences saved'],
+  filterProviders: ['搜索模型提供商', 'Search model providers'], testConnection: ['测试连接', 'Test connection'],
+  connectionTested: ['连接成功', 'Connection succeeded'], providerModels: ['模型列表', 'Models'],
+  noProviders: ['尚未添加模型提供商', 'No model providers'],
+  testMcp: ['检查服务', 'Check service'], mcpTools: ['{count} 个可用工具', '{count} tools available'],
+  addTemplate: ['添加模板', 'Add template'],
+  smallerText: ['减小会话字号', 'Decrease conversation text size'], largerText: ['增大会话字号', 'Increase conversation text size'],
+  managementSettings: ['界面、浏览器和模型提供商', 'Appearance, browser, and model providers'],
+  environment: ['环境', 'Environment'], managementEnvironment: ['运行端程序清单', 'Runtime program inventory'],
+  environmentRuntime: ['运行端默认', 'Runtime defaults'], environmentScope: ['默认程序的范围', 'Scope for program defaults'],
+  environmentRefresh: ['重新检测', 'Detect again'], environmentReading: ['正在检查运行端环境…', 'Checking the runtime environment…'],
+  environmentSaved: ['环境清单已更新', 'Program inventory updated'], environmentMissing: ['未检测到程序', 'No programs detected'],
+  environmentInvalid: ['路径不可用', 'Path unavailable'], environmentProcessCount: ['{count} 个进程正在使用', 'In use by {count} processes'],
+  environmentFindProgram: ['添加程序…', 'Add program…'], environmentRegister: ['验证并登记', 'Verify and register'],
+  environmentRemoveProgram: ['移除手动登记', 'Remove registration'], environmentSetDefault: ['设为默认', 'Set as default'],
+  environmentDefault: ['默认', 'Default'], environmentAuto: ['恢复自动', 'Use automatic'],
+  environmentInherit: ['继承运行端', 'Inherit runtime default'], environmentIsolated: ['支持进程隔离', 'Supports process isolation'],
+  environmentSourcePath: ['PATH', 'PATH'], environmentSourceSystem: ['系统安装', 'System installation'],
+  environmentSourceEnv: ['环境变量', 'Environment variable'], environmentSourceRuntime: ['运行端解释器', 'Runtime executable'],
+  environmentSourceManual: ['手动登记', 'Manually registered'], environmentNoVersion: ['版本未报告', 'Version unavailable'],
+  managementMcp: ['服务配置与连接状态', 'Service configuration and connections'],
+  managementLibrary: ['管理全局系统提示词模板', 'Manage global system prompt templates'],
+  chooseTemplate: ['选择系统提示词模板', 'Choose a system prompt template'],
+  defaultSystemPrompt: ['默认系统提示词', 'Default system prompt'],
+  searchTemplates: ['搜索模板名称、用途或标签', 'Search template names, purposes, or tags'],
+  templateCategory: ['分类', 'Category'],
+  allTemplateCategories: ['全部分类', 'All categories'],
+  templateTags: ['标签', 'Tags'],
+  templateTagsInput: ['标签（用逗号分隔）', 'Tags (comma-separated)'],
+  templateUnavailable: ['模板已移除', 'Template removed'],
+  noMatchingTemplates: ['没有符合条件的模板', 'No matching templates'],
+  configured: ['已配置', 'Configured'],
+} as const;
+export type Label = keyof typeof words;
+type Translation = Partial<Record<Label, string>>;
+const languageCatalog = new Map<Language, { name: string; translations: Translation }>();
+const formatParameters = /\{([a-zA-Z][\w]*)\}/g;
+const parameters = (text: string) => [...text.matchAll(formatParameters)].map(match => match[1]).sort().join(',');
+export function registerLanguage(code: Language, name: string, translations: Translation): void {
+  if (Intl.getCanonicalLocales(code)[0] !== code || languageCatalog.has(code) || !name.trim()) throw new Error('界面语言登记无效 ' + code);
+  for (const [key, value] of Object.entries(translations)) {
+    const fallback = words[key as Label]?.[1];
+    if (!fallback || parameters(fallback) !== parameters(value)) throw new Error('文案 ID 或参数无效 ' + key);
+  }
+  languageCatalog.set(code, { name, translations: Object.freeze({ ...translations }) });
+}
+registerLanguage('en-US', 'English', Object.fromEntries(Object.entries(words).map(([key, value]) => [key, value[1]])));
+registerLanguage('zh-CN', '简体中文', Object.fromEntries(Object.entries(words).map(([key, value]) => [key, value[0]])));
+export function languages() { return [...languageCatalog].map(([code, item]) => ({ code, name: item.name })) }
+export function say(language: Language, key: Label, values: Record<string, string | number> = {}): string {
+  const pattern = languageCatalog.get(language)?.translations[key] ?? words[key][1];
+  return pattern.replace(formatParameters, (placeholder, id: string) => Object.hasOwn(values, id) ? String(values[id]) : placeholder);
+}
+export function viewTab(id: string, language: Language, workspaceId?: string): Tab {
+  const entry = views.find(view => view.id === id);
+  if (entry) return { type: entry.id, name: say(language, entry.id === 'sessions' ? 'sessionTree' : entry.id),
+    workspaceId: ['files', 'search', 'terminal'].includes(entry.id) ? workspaceId : undefined };
+  const label = id === 'archived' ? 'archive' : id === 'templates' ? 'template' : id === 'skills' ? 'skills'
+    : id === 'editor-empty' ? 'editor' : 'session';
+  return { type: id, name: say(language, label) };
+}
+export function tabLabel(tab: Tab, language: Language): string {
+  if (tab.resource) return tab.name;
+  if (tab.type === 'session') return say(language, 'sessionHome');
+  return viewTab(tab.type, language, tab.workspaceId).name;
+}
+
+export interface WorkbenchActions {
+  call: Client['call'];
+  open(tab: Tab): void;
+  session(id: string): Promise<void>;
+  newSession(): void | Promise<void>;
+  split(direction: 'left' | 'right' | 'up' | 'down'): void;
+  restore(): void;
+  currentSession(): string | undefined;
+  snapshot(): Snapshot;
+  language(): Language;
+}
+
+type Candidate = { value: string; label: string; insert: string; more?: boolean };
+function quote(value: string): string { return /\s|"/.test(value) ? '"' + value.replace(/["\\]/g, '\\$&') + '"' : value }
+export function tokens(value: string): string[] {
+  const result: string[] = [];
+  let word = '';
+  let escaped = false;
+  let inQuote = false;
+  let started = false;
+  for (const character of value) {
+    if (escaped) { word += character; escaped = false }
+    else if (character === '\\' && inQuote) { escaped = true; continue }
+    else if (character === '"') { inQuote = !inQuote; started = true; continue }
+    else if (/\s/.test(character) && !inQuote) {
+      if (started) result.push(word);
+      started = false; word = ''; continue;
+    } else word += character;
+    started = true;
+  }
+  if (started) result.push(word);
+  return result;
+}
+
+export const paletteCommands = {
+  view: ['open'],
+  session: ['new', 'open', 'list'],
+  dock: ['split', 'restore'],
+  workspace: ['select'],
+  model: ['select'],
+} as const;
+function argumentList(group: string, verb: string, surface: WorkbenchActions): { value: string; label: string }[] {
+  const state = surface.snapshot();
+  const language = surface.language();
+  if (group === 'view' && verb === 'open') return availableViews(state).map(view => ({ value: view.id, label: viewTab(view.id, language).name }));
+  if (group === 'session' && verb === 'open') return state.sessions.filter(session => !session.archive).map(session => ({
+    value: session.id, label: session.name + ' · ' + (state.workspaces.find(item => item.id === session.workspaceId)?.name ?? '') + ' · ' + session.id,
+  }));
+  if (group === 'dock' && verb === 'split') return ['left', 'right', 'up', 'down'].map(value => ({ value, label: say(language, value as Label) }));
+  if (group === 'workspace' && verb === 'select') return state.workspaces.map(item => ({ value: item.id, label: item.name + ' · ' + item.id }));
+  if (group === 'model' && verb === 'select') {
+    return state.providers.flatMap(provider => providerModels(provider)
+      .map(model => ({ value: provider.id + '/' + model.id, label: model.label + ' · ' + provider.name + ' · ' + model.id })));
+  }
+  return [];
+}
+function hasArgument(group: string, verb: string): boolean {
+  return verb === 'open' || verb === 'select' || group === 'dock' && verb === 'split';
+}
+export function paletteCandidates(input: string, surface: WorkbenchActions): Candidate[] {
+  const [group = '', verb = '', ...args] = tokens(input);
+  const endsSpace = /\s$/.test(input);
+  if (!group || !verb && !endsSpace) {
+    return Object.keys(paletteCommands).filter(key => key.startsWith(group)).map(value => ({
+      value, label: value, insert: value + ' ', more: true,
+    }));
+  }
+  const declared = paletteCommands[group as keyof typeof paletteCommands];
+  const options = Array.isArray(declared) ? declared as readonly string[] : [];
+  if (!verb || !args.length && !endsSpace) {
+    return options.filter(option => option.startsWith(verb)).map(option => ({
+      value: option, label: option, insert: group + ' ' + option + (hasArgument(group, option) ? ' ' : ''),
+    }));
+  }
+  const query = args.join(' ').toLowerCase();
+  return argumentList(group, verb, surface).filter(entry =>
+    entry.label.toLowerCase().includes(query) || entry.value.toLowerCase().includes(query))
+    .map(entry => ({ ...entry, insert: group + ' ' + verb + ' ' + quote(entry.value) }));
+}
+
+export async function runPalette(input: string, surface: WorkbenchActions): Promise<string[] | undefined> {
+  const [group = '', verb = '', ...args] = tokens(input);
+  const options = paletteCommands[group as keyof typeof paletteCommands] as readonly string[] | undefined;
+  const error = (key: Label) => new Error(say(surface.language(), key));
+  if (!Array.isArray(options) || !options.includes(verb)) throw error('unknownCommand');
+  const argument = args.join(' ');
+  if (hasArgument(group, verb) && !argument) throw error('commandArgumentRequired');
+  if (!hasArgument(group, verb) && args.length) throw error('commandArgumentInvalid');
+  switch (group + ' ' + verb) {
+    case 'view open': {
+      const view = availableViews(surface.snapshot()).find(entry => entry.id === argument);
+      if (!view) throw error('viewUnavailable');
+      surface.open(viewTab(view.id, surface.language(), surface.snapshot().selectedWorkspaceId));
+      return;
+    }
+    case 'session new': await surface.newSession(); return;
+    case 'session open': {
+      const item = await surface.call<{ id: string }>('session.show', { id: argument });
+      await surface.session(item.id);
+      return;
+    }
+    case 'session list': {
+      const list = await surface.call<{ id: string; name: string }[]>('session.list');
+      return list.map(item => item.name + '  ' + item.id);
+    }
+    case 'dock split': {
+      if (!['left', 'right', 'up', 'down'].includes(argument)) throw error('commandArgumentInvalid');
+      surface.split(argument as 'left' | 'right' | 'up' | 'down');
+      return;
+    }
+    case 'dock restore': surface.restore(); return;
+    case 'workspace select': await surface.call('workspace.select', { id: argument }); return;
+    case 'model select': {
+      const current = surface.currentSession();
+      if (!current) throw error('selectCurrentSession');
+      const index = argument.indexOf('/');
+      if (index < 1) throw error('selectModelCandidate');
+      await surface.call('model.use', { session: current, modelId: argument.slice(index + 1), provider: argument.slice(0, index) });
+      return;
+    }
+  }
+}

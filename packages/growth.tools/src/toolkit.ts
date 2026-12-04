@@ -1,0 +1,128 @@
+import type { FileEnvironment } from '@mokrew/contracts/environment';
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
+import type { Catalog } from '@mokrew/contracts/catalog';
+import type { Operations } from '@mokrew/contracts/operations';
+import type { Resources } from '@mokrew/growth.resources/resources';
+import type { ApprovalTarget, PermissionMode, Session, ToolDescription, ToolResult, Workspace } from '@mokrew/contracts/schema';
+import { now, record, sessionPermissionMode, string } from '@mokrew/contracts/schema';
+import type { Store } from '@mokrew/storage';
+import { digest } from '@mokrew/trait';
+
+import type { PreparedTool, Tool, ToolContext } from '@mokrew/contracts/tool';
+import { inside, tool } from '@mokrew/contracts/tool';
+
+type Args = Record<string, unknown>;
+type EditorAccess = { mode: 'read' | 'write'; source?: string; workspaceOnly?: boolean };
+
+export const toolOperations = {
+  'tool.invoke': (owner, args, signal) => owner.invoke(args, signal),
+} satisfies Operations<ToolKit>;
+function canonical(path: string, files: Pick<FileEnvironment, 'realpathSync'>): string {
+  try {
+    return files.realpathSync(path);
+  } catch (error) {
+    if (!error || typeof error !== 'object' || !('code' in error) || error.code !== 'ENOENT') throw error;
+    const parent = dirname(path);
+    if (parent === path) throw error;
+    return join(canonical(parent, files), basename(path));
+  }
+}
+
+export class ToolKit {
+  private readonly tools = new Map<string, Tool>();
+  onOutput?: (context: ToolContext, channel: 'stdout' | 'stderr', chunk: Buffer) => void;
+
+  constructor(private readonly store: Store, readonly catalog: Pick<Catalog, 'workspace'>,
+    readonly resources: Pick<Resources, 'create' | 'prepareRead'>,
+    private readonly files: FileEnvironment,
+    private readonly buildContext: (args: Args, signal: AbortSignal) => ToolContext,
+    private readonly skillEditorRoot?: (path: string) => { root: string; readOnly: boolean } | undefined) {
+    this.register(tool('resource_read', '读取会话有权访问的附件或历史工具结果。', {
+      id: { type: 'string' }, from: { type: 'integer' }, lines: { type: 'integer' },
+    }, ['id'], (args, context) => this.resources.prepareRead(args, context), true));
+  }
+
+  private workspace(context: ToolContext): Workspace | undefined {
+    return context.session.workspaceId ? this.catalog.workspace(context.session.workspaceId) : undefined;
+  }
+  get directory(): string { return this.store.directory }
+  async invoke(args: Args, signal: AbortSignal) {
+    const name = string(args.name, '工具名称');
+    if (args.decision === 'deny') return { ok: false, text: '操作已取消' };
+    const context = this.buildContext(args, signal);
+    const planned = this.prepare(name, record(args.input ?? {}), context);
+    const result = await planned.execute();
+    return planned.directResult ? result : this.compactResult(result, context);
+  }
+  scope(context: ToolContext): { workspaceId?: string; sessionId: string } {
+    return { workspaceId: context.session.workspaceId, sessionId: context.session.id };
+  }
+  path(context: ToolContext, input: unknown, access?: EditorAccess): string {
+    const value = string(input, '路径');
+    const root = this.workspace(context)?.path;
+    if (!root && !isAbsolute(value)) throw new Error('当前会话需要可用的工作区目录或绝对路径');
+    const path = canonical(isAbsolute(value) ? resolve(value) : resolve(root!, value), this.files);
+    if (access && context.callId === undefined && this.skillEditorRoot) {
+      const skill = this.skillEditorRoot(path);
+      const source = access.source && this.skillEditorRoot(access.source);
+      if (source && source.root !== skill?.root) throw new Error('技能内的相对资源须位于同一个技能包。');
+      if (skill) {
+        if (access.mode === 'write' && skill.readOnly) throw new Error('内置技能以只读方式打开。');
+        if (!access.workspaceOnly || source) return path;
+      }
+    }
+    if (inside(this.directory, path)) throw new Error('运行端数据目录使用专用的访问动作');
+    if (access?.workspaceOnly && (!root || !inside(this.files.realpathSync(root), path))) {
+      throw new Error('自动预览只能读取工作区内的文件');
+    }
+    return path;
+  }
+  plan(context: ToolContext, readOnly: boolean, execute: PreparedTool['execute'], approvalTargets?: ApprovalTarget[]): PreparedTool {
+    return {
+      canRetry: readOnly,
+      approvalTargets,
+      execute: () => { context.signal.throwIfAborted(); return execute() },
+    };
+  }
+  setOutput(handler: ToolKit['onOutput']): void { this.onOutput = handler }
+  output(context: ToolContext, channel: 'stdout' | 'stderr', chunk: Buffer): void { this.onOutput?.(context, channel, chunk) }
+  register(value: Tool): void {
+    if (this.tools.has(value.name)) throw new Error('重复的工具 ' + value.name);
+    this.tools.set(value.name, value);
+  }
+  available(mode: PermissionMode = 'full', session?: Pick<Session, 'parentId'>): ToolDescription[] {
+    return [...this.tools.values()].filter(item => (mode !== 'read-only' || item.readOnly === true) &&
+      !(session?.parentId && item.rootSessionOnly) && item.enabled?.() !== false)
+      .map(({ name, description, parameters }) => ({ name, description, parameters }));
+  }
+  isReadOnly(name: string): boolean { return this.tools.get(name)?.readOnly === true }
+  prepare(name: string, args: Args, context: ToolContext): PreparedTool {
+    const value = this.tools.get(name);
+    if (!value || value.enabled?.() === false || (value.rootSessionOnly && context.session.parentId)) {
+      throw new Error('当前会话的工具不可用 ' + name);
+    }
+    // Only the session runner assigns a call ID. Direct editor commands are explicit user actions.
+    if (context.callId !== undefined && sessionPermissionMode(context.session) === 'read-only' && value.readOnly !== true) {
+      throw new Error('当前会话处于只读模式，不能执行工具 ' + name);
+    }
+    const prepared = value.prepare(args, context);
+    if (prepared.confirmOnce && !context.callId) throw new Error('请使用会话的停止操作');
+    if (context.callId && sessionPermissionMode(context.session) === 'approval' && value.readOnly !== true &&
+        !prepared.approvalTargets?.length) {
+      return { ...prepared, approvalTargets: [{ kind: 'operation', value: digest([this.workspace(context)?.path, name, args]) }] };
+    }
+    return prepared;
+  }
+  compactResult(result: ToolResult, context: ToolContext): ToolResult {
+    const output = JSON.stringify(result);
+    if (Buffer.byteLength(output) < 24_000) return result;
+    const asset = this.resources.create('工具结果-' + now().slice(0, 10) + '.json', Buffer.from(output), this.scope(context));
+    return {
+      ok: result.ok, failure: result.failure, text: result.text.slice(0, 3500) + '\n完整结果资源 ' + asset.id,
+      resources: [asset.id, ...(result.resources ?? [])],
+      views: result.views,
+      detailResource: asset.id,
+    };
+  }
+
+}

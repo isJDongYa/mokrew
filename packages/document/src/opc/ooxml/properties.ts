@@ -1,0 +1,343 @@
+// @ts-nocheck
+// Ported from Echo Ink Studio echoink.document.opc/src/ooxml/properties.mjs
+import { readArchiveText, writeArchiveText } from '../opc/package.js';
+import { updateOoxmlContentTypes } from './contentTypes.js';
+import { parseOoxmlPackageModel } from './packageModel.js';
+import { updateOoxmlRelationships } from './relationships.js';
+import { childOoxmlElements, getOoxmlAttribute, ooxmlElement, ooxmlName, parseOoxmlXml, serializeOoxmlXml, setOoxmlAttribute, } from './xmlAst.js';
+const CORE_NAMESPACE = 'http://schemas.openxmlformats.org/package/2006/metadata/core-properties';
+const DC_NAMESPACE = 'http://purl.org/dc/elements/1.1/';
+const DCTERMS_NAMESPACE = 'http://purl.org/dc/terms/';
+const DCMITYPE_NAMESPACE = 'http://purl.org/dc/dcmitype/';
+const XSI_NAMESPACE = 'http://www.w3.org/2001/XMLSchema-instance';
+const EXTENDED_NAMESPACE = 'http://schemas.openxmlformats.org/officeDocument/2006/extended-properties';
+const CUSTOM_NAMESPACE = 'http://schemas.openxmlformats.org/officeDocument/2006/custom-properties';
+const CUSTOM_VALUE_NAMESPACE = 'http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes';
+const STRICT_CUSTOM_NAMESPACE = 'http://purl.oclc.org/ooxml/officeDocument/customProperties';
+const STRICT_CUSTOM_VALUE_NAMESPACE = 'http://purl.oclc.org/ooxml/officeDocument/docPropsVTypes';
+const XMLNS_NAMESPACE = 'http://www.w3.org/2000/xmlns/';
+const CUSTOM_PROPERTY_FORMAT_ID = '{D5CDD505-2E9C-101B-9397-08002B2CF9AE}';
+const customTextTypes = new Set(['lpwstr', 'lpstr', 'bstr']);
+
+export function applyOoxmlCustomPropertyCommand(entries: Map<string, Uint8Array>, command: Record<string, unknown>) {
+    const name = typeof command.name === 'string' ? command.name.trim() : '';
+    if (!name || Array.from(name).length > 255) throw new TypeError('请输入 1 至 255 个字符的自定义属性名称');
+    const mutation = command.remove === true ? null : editableCustomValue(command.valueType, command.value);
+    return updateOoxmlPackageProperties(entries, { custom: { [name]: mutation } });
+}
+
+function editableCustomValue(type: unknown, value: unknown): { type: string; value: string | number | boolean } {
+    if (typeof type !== 'string') throw new TypeError('请选择有效的自定义属性类型');
+    if (type === 'bool' && typeof value === 'boolean') return { type, value };
+    if (type === 'i4' && typeof value === 'number' && Number.isInteger(value) && value >= -2147483648 && value <= 2147483647)
+        return { type, value };
+    if (type === 'r8' && typeof value === 'number' && Number.isFinite(value)) return { type, value };
+    if (type === 'filetime' && typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?(?:Z|[+-]\d{2}:\d{2})$/u.test(value)
+        && Number.isFinite(Date.parse(value))) return { type, value: new Date(value).toISOString() };
+    if (customTextTypes.has(type) && typeof value === 'string' && value.length <= 32767
+        && !/[\x00-\x08\x0b\x0c\x0e-\x1f]/u.test(value)) return { type, value };
+    throw new TypeError('自定义属性值与选定类型不匹配');
+}
+
+export function updateOoxmlPackageProperties(entries, update) {
+    validatePropertyUpdate(update);
+    const model = parseOoxmlPackageModel(entries, { allowEquivalentDefaults: true });
+    const changedParts = new Set();
+    const requestedKinds = ['core', 'extended', 'custom'].filter((kind) => Object.keys(update[kind] ?? {}).length > 0);
+    const paths = { ...model.propertyParts };
+    const relationshipMutations = [];
+    const contentTypeOverrides = {};
+    const usedRelationshipIds = new Set(model.relationshipSets.find(({ sourcePart }) => sourcePart === '')?.relationships.map(({ id }) => id) ?? []);
+    const relationshipBase = officeDocumentRelationshipBase(model);
+    for (const kind of requestedKinds) {
+        if (paths[kind] || Object.values(update[kind]).every(value => value === null))
+            continue;
+        const partPath = uniquePropertyPartPath(entries, kind);
+        paths[kind] = partPath;
+        writeArchiveText(entries, partPath, emptyPropertyDocument(kind, relationshipBase.startsWith('http://purl.oclc.org/')));
+        changedParts.add(partPath);
+        contentTypeOverrides[partPath] = propertyContentType(kind);
+        relationshipMutations.push(Object.freeze({
+            id: uniqueRelationshipId(usedRelationshipIds, kind),
+            type: propertyRelationshipType(kind, relationshipBase),
+            target: `/${partPath}`,
+            targetMode: 'Internal',
+        }));
+    }
+    if (Object.keys(contentTypeOverrides).length > 0) {
+        const receipt = updateOoxmlContentTypes(entries, { overrides: contentTypeOverrides });
+        if (receipt.changed)
+            changedParts.add('[Content_Types].xml');
+    }
+    if (relationshipMutations.length > 0) {
+        const receipt = updateOoxmlRelationships(entries, '', { upsert: relationshipMutations });
+        for (const partPath of receipt.changedParts)
+            changedParts.add(partPath);
+    }
+    if (update.core && paths.core && editCoreProperties(entries, paths.core, update.core))
+        changedParts.add(paths.core);
+    if (update.extended && paths.extended && editExtendedProperties(entries, paths.extended, update.extended)) {
+        changedParts.add(paths.extended);
+    }
+    if (update.custom && paths.custom && editCustomProperties(entries, paths.custom, update.custom))
+        changedParts.add(paths.custom);
+    return Object.freeze({
+        changed: changedParts.size > 0,
+        changedParts: Object.freeze([...changedParts].sort()),
+    });
+}
+function editCoreProperties(entries, partPath, update) {
+    return editSimpleProperties(entries, partPath, CORE_NAMESPACE, 'coreProperties', update, (name) => {
+        if (name === 'created' || name === 'modified') {
+            return {
+                prefix: 'dcterms',
+                namespaceUri: DCTERMS_NAMESPACE,
+                attributes: [{ name: ooxmlName('xsi', 'type', XSI_NAMESPACE), value: 'dcterms:W3CDTF' }],
+            };
+        }
+        if (new Set(['creator', 'description', 'identifier', 'language', 'subject', 'title']).has(name)) {
+            return { prefix: 'dc', namespaceUri: DC_NAMESPACE, attributes: [] };
+        }
+        return { prefix: 'cp', namespaceUri: CORE_NAMESPACE, attributes: [] };
+    });
+}
+function editExtendedProperties(entries, partPath, update) {
+    return editSimpleProperties(entries, partPath, EXTENDED_NAMESPACE, 'Properties', update, () => ({
+        prefix: '', namespaceUri: EXTENDED_NAMESPACE, attributes: [],
+    }));
+}
+function editSimpleProperties(entries, partPath, rootNamespace, rootLocalName, update, nameProfile) {
+    const source = readArchiveText(entries, partPath);
+    const document = parseOoxmlXml(source, partPath);
+    const root = propertyRoot(document, rootNamespace, rootLocalName, partPath);
+    let changed = false;
+    for (const [name, value] of Object.entries(update)) {
+        const existing = childOoxmlElements(root).find((element) => element.name.localName === name);
+        if (value === null) {
+            if (existing) {
+                removeElement(root, existing);
+                changed = true;
+            }
+            continue;
+        }
+        const text = simplePropertyText(value);
+        if (existing) {
+            const currentText = elementText(existing);
+            if (currentText !== text || existing.children.some((node) => node.kind === 'element')) {
+                existing.children = [{ kind: 'text', value: text }];
+                changed = true;
+            }
+            continue;
+        }
+        const profile = nameProfile(name);
+        root.children.push(ooxmlElement(ooxmlName(profile.prefix, name, profile.namespaceUri), [...profile.attributes], [{ kind: 'text', value: text }]));
+        changed = true;
+    }
+    if (changed)
+        writeArchiveText(entries, partPath, serializeOoxmlXml(document));
+    return changed;
+}
+function editCustomProperties(entries, partPath, update) {
+    const source = readArchiveText(entries, partPath);
+    const document = parseOoxmlXml(source, partPath);
+    const root = document.children.find(node => node.kind === 'element');
+    const namespace = root?.name.namespaceUri;
+    if (root?.name.localName !== 'Properties' || namespace !== CUSTOM_NAMESPACE && namespace !== STRICT_CUSTOM_NAMESPACE) {
+        throw new Error('OOXML custom property root is invalid: ' + partPath);
+    }
+    const valueNamespace = namespace === STRICT_CUSTOM_NAMESPACE ? STRICT_CUSTOM_VALUE_NAMESPACE : CUSTOM_VALUE_NAMESPACE;
+    const properties = childOoxmlElements(root, namespace, 'property');
+    const byName = new Map();
+    let maxPropertyId = 1;
+    for (const property of properties) {
+        const name = getOoxmlAttribute(property, undefined, 'name') ?? '';
+        const propertyId = Number(getOoxmlAttribute(property, undefined, 'pid'));
+        if (!name || byName.has(name))
+            throw new Error(`Duplicate or invalid OOXML custom property: ${name}`);
+        byName.set(name, property);
+        if (Number.isSafeInteger(propertyId))
+            maxPropertyId = Math.max(maxPropertyId, propertyId);
+    }
+    const valuePrefix = () => {
+        const declaration = root.attributes.find(attribute => attribute.name.namespaceUri === XMLNS_NAMESPACE
+            && attribute.name.prefix === 'xmlns' && attribute.value === valueNamespace);
+        if (declaration) return declaration.name.localName;
+        const used = new Set(root.attributes.filter(attribute => attribute.name.namespaceUri === XMLNS_NAMESPACE)
+            .map(attribute => attribute.name.localName));
+        let prefix = 'vt';
+        for (let index = 1; used.has(prefix); index++) prefix = 'vt' + index;
+        setOoxmlAttribute(root, ooxmlName('xmlns', prefix, XMLNS_NAMESPACE), valueNamespace);
+        return prefix;
+    };
+    let changed = false;
+    for (const [name, mutation] of Object.entries(update)) {
+        const existing = byName.get(name);
+        if (mutation === null) {
+            if (existing) {
+                removeElement(root, existing);
+                byName.delete(name);
+                changed = true;
+            }
+            continue;
+        }
+        const text = customPropertyText(mutation);
+        if (existing) {
+            const valueElement = childOoxmlElements(existing)[0];
+            if (!valueElement
+                || valueElement.name.namespaceUri !== valueNamespace
+                || valueElement.name.localName !== mutation.type
+                || elementText(valueElement) !== text) {
+                existing.children = [customValueElement(mutation.type, text, valueNamespace, valuePrefix())];
+                changed = true;
+            }
+            continue;
+        }
+        maxPropertyId += 1;
+        const property = ooxmlElement(ooxmlName(root.name.prefix, 'property', namespace), [
+            { name: ooxmlName('', 'fmtid', ''), value: CUSTOM_PROPERTY_FORMAT_ID },
+            { name: ooxmlName('', 'pid', ''), value: String(maxPropertyId) },
+            { name: ooxmlName('', 'name', ''), value: name },
+        ], [customValueElement(mutation.type, text, valueNamespace, valuePrefix())]);
+        root.children.push(property);
+        byName.set(name, property);
+        changed = true;
+    }
+    if (changed)
+        writeArchiveText(entries, partPath, serializeOoxmlXml(document));
+    return changed;
+}
+function customValueElement(type, value, namespace, prefix) {
+    return ooxmlElement(ooxmlName(prefix, type, namespace), [], [{ kind: 'text', value }]);
+}
+function validatePropertyUpdate(update) {
+    for (const [name, value] of Object.entries(update.core ?? {})) {
+        validatedPropertyName(name);
+        if (value !== null && typeof value !== 'string')
+            throw new TypeError(`OOXML core property must be a string: ${name}`);
+    }
+    for (const [name, value] of Object.entries(update.extended ?? {})) {
+        validatedPropertyName(name);
+        if (value !== null && !['string', 'number', 'boolean'].includes(typeof value)) {
+            throw new TypeError(`OOXML extended property has an invalid value: ${name}`);
+        }
+        if (typeof value === 'number' && !Number.isFinite(value))
+            throw new TypeError(`OOXML extended property number must be finite: ${name}`);
+    }
+    for (const [name, mutation] of Object.entries(update.custom ?? {})) {
+        if (!name.trim() || Array.from(name).length > 255 || /[\x00-\x1f\x7f]/u.test(name)) {
+            throw new TypeError('OOXML custom property name is invalid: ' + name);
+        }
+        if (mutation)
+            customPropertyText(mutation);
+    }
+}
+function validatedPropertyName(name) {
+    if (!/^[\p{L}_][\p{L}\p{N}_.-]*$/u.test(name))
+        throw new TypeError(`OOXML property name is invalid: ${name}`);
+    return name;
+}
+function customPropertyText(mutation) {
+    if (mutation.type === 'bool') {
+        if (typeof mutation.value !== 'boolean')
+            throw new TypeError('OOXML bool custom property requires a boolean');
+        return mutation.value ? 'true' : 'false';
+    }
+    if (mutation.type === 'i4') {
+        if (typeof mutation.value !== 'number' || !Number.isInteger(mutation.value) || mutation.value < -2_147_483_648 || mutation.value > 2_147_483_647) {
+            throw new TypeError('OOXML i4 custom property requires a signed 32-bit integer');
+        }
+        return String(mutation.value);
+    }
+    if (mutation.type === 'r8') {
+        if (typeof mutation.value !== 'number' || !Number.isFinite(mutation.value)) {
+            throw new TypeError('OOXML r8 custom property requires a finite number');
+        }
+        return String(mutation.value);
+    }
+    if (typeof mutation.value !== 'string')
+        throw new TypeError(`OOXML ${mutation.type} custom property requires a string`);
+    if (mutation.type === 'filetime' && Number.isNaN(Date.parse(mutation.value))) {
+        throw new TypeError('OOXML filetime custom property requires an ISO date-time');
+    }
+    return mutation.value;
+}
+function simplePropertyText(value) {
+    if (typeof value === 'number') {
+        if (!Number.isFinite(value))
+            throw new TypeError('OOXML property number must be finite');
+        return String(value);
+    }
+    if (typeof value === 'boolean')
+        return value ? 'true' : 'false';
+    return value;
+}
+function propertyRoot(document, namespaceUri, localName, partPath) {
+    const root = document.children.find((node) => node.kind === 'element');
+    if (!root || root.name.namespaceUri !== namespaceUri || root.name.localName !== localName) {
+        throw new Error(`OOXML property root is invalid: ${partPath}`);
+    }
+    return root;
+}
+function emptyPropertyDocument(kind, strict) {
+    if (kind === 'core') {
+        return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><cp:coreProperties xmlns:cp="${CORE_NAMESPACE}" xmlns:dc="${DC_NAMESPACE}" xmlns:dcterms="${DCTERMS_NAMESPACE}" xmlns:dcmitype="${DCMITYPE_NAMESPACE}" xmlns:xsi="${XSI_NAMESPACE}"/>`;
+    }
+    if (kind === 'extended') {
+        return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Properties xmlns="${EXTENDED_NAMESPACE}"/>`;
+    }
+    return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Properties xmlns="${strict ? STRICT_CUSTOM_NAMESPACE : CUSTOM_NAMESPACE}" xmlns:vt="${strict ? STRICT_CUSTOM_VALUE_NAMESPACE : CUSTOM_VALUE_NAMESPACE}"/>`;
+}
+function propertyContentType(kind) {
+    if (kind === 'core')
+        return 'application/vnd.openxmlformats-package.core-properties+xml';
+    if (kind === 'extended')
+        return 'application/vnd.openxmlformats-officedocument.extended-properties+xml';
+    return 'application/vnd.openxmlformats-officedocument.custom-properties+xml';
+}
+function propertyRelationshipType(kind, officeRelationshipBase) {
+    if (kind === 'core')
+        return 'http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties';
+    if (officeRelationshipBase.startsWith('http://purl.oclc.org/'))
+        return `${officeRelationshipBase}/${kind === 'extended' ? 'extendedProperties' : 'customProperties'}`;
+    return `${officeRelationshipBase}/${kind === 'extended' ? 'extended-properties' : 'custom-properties'}`;
+}
+function officeDocumentRelationshipBase(model) {
+    const relationship = model.relationshipSets.find(({ sourcePart }) => sourcePart === '')?.relationships
+        .find(({ type }) => type.endsWith('/officeDocument'));
+    if (!relationship)
+        throw new Error('OPC officeDocument relationship is missing');
+    return relationship.type.slice(0, -'/officeDocument'.length);
+}
+function uniquePropertyPartPath(entries, kind) {
+    const base = kind === 'core' ? 'core' : kind === 'extended' ? 'app' : 'custom';
+    const preferred = `docProps/${base}.xml`;
+    if (!entries.has(preferred))
+        return preferred;
+    for (let index = 1; index < 10_000; index += 1) {
+        const candidate = `docProps/${base}-mokrew-${index}.xml`;
+        if (!entries.has(candidate))
+            return candidate;
+    }
+    throw new Error(`Unable to allocate OOXML ${kind} property part`);
+}
+function uniqueRelationshipId(ids, kind) {
+    const base = `rIdMokrew${kind[0].toUpperCase()}${kind.slice(1)}Properties`;
+    let candidate = base;
+    let suffix = 1;
+    while (ids.has(candidate))
+        candidate = `${base}${suffix++}`;
+    ids.add(candidate);
+    return candidate;
+}
+function removeElement(root, element) {
+    const index = root.children.indexOf(element);
+    if (index >= 0)
+        root.children.splice(index, 1);
+}
+function elementText(element) {
+    return element.children.map((node) => {
+        if (node.kind === 'text' || node.kind === 'cdata')
+            return node.value;
+        return node.kind === 'element' ? elementText(node) : '';
+    }).join('');
+}

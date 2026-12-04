@@ -1,0 +1,132 @@
+type Point = { node: Node; offset: number };
+type Inline = { node: Text | HTMLElement; length: number };
+
+function inlineParts(root: Node): Inline[] {
+  const parts: Inline[] = [];
+  function collect(node: Node): void {
+    if (node instanceof Text) {
+      if (node.length) parts.push({ node, length: node.length });
+    } else if (node instanceof HTMLElement && (node.hasAttribute('data-word-inline-length') || node.tagName === 'BR')) {
+      parts.push({ node, length: Number(node.dataset.wordInlineLength) || 0 });
+    } else {
+      for (const child of node.childNodes) collect(child);
+    }
+  }
+  collect(root);
+  return parts;
+}
+
+const sourceLength = (root: Node) => inlineParts(root).reduce((length, part) => length + part.length, 0);
+export const wordFragmentStart = (paragraph: HTMLElement) => Number(paragraph.dataset.wordFragmentStart) || 0;
+export const wordFragmentEnd = (paragraph: HTMLElement) => wordFragmentStart(paragraph) + sourceLength(paragraph);
+
+export function wordSourceOffset(paragraph: HTMLElement, point: Point): number {
+  const range = document.createRange();
+  range.selectNodeContents(paragraph);
+  const atomic = (point.node instanceof Element ? point.node : point.node.parentElement)?.closest('[data-word-inline-length]');
+  if (atomic && paragraph.contains(atomic)) range.setEndBefore(atomic);
+  else range.setEnd(point.node, point.offset);
+  return wordFragmentStart(paragraph) + sourceLength(range.cloneContents());
+}
+
+function edge(node: Node, after: boolean): Point {
+  const parent = node.parentNode!;
+  return { node: parent, offset: Array.prototype.indexOf.call(parent.childNodes, node) + Number(after) };
+}
+
+export function wordTextPoint(paragraph: HTMLElement, offset: number): Point {
+  let remaining = Math.max(0, offset - wordFragmentStart(paragraph));
+  let last: Point = { node: paragraph, offset: 0 };
+  for (const { node, length } of inlineParts(paragraph)) {
+    if (node instanceof Text) {
+      if (remaining <= length) return { node, offset: remaining };
+      last = { node, offset: length };
+    } else {
+      if (length && remaining <= length) return edge(node, remaining > 0);
+      last = edge(node, true);
+    }
+    remaining -= length;
+  }
+  return last;
+}
+
+const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+
+// Determine a break with the same inline layout, widow and orphan rules the reader uses.
+// A wide gap makes overflow columns distinguishable even when a line hangs into its margin.
+export function planWordParagraphSplit(paragraph: HTMLElement, probe: HTMLElement, width: number, room: number, lines: number, hasPreviousContent: boolean) {
+  if (room <= 0) return;
+  const columns = document.createElement('div');
+  const gap = Math.max(width, 1024);
+  const occupied = hasPreviousContent && lines > 1 ? 1 : 0;
+  Object.assign(columns.style, { width: width + 'px', height: room + occupied + 'px', columnCount: '1',
+    columnGap: gap + 'px', columnFill: 'auto', direction: 'ltr' });
+  if (occupied) {
+    const preceding = document.createElement('div');
+    preceding.style.height = occupied + 'px';
+    columns.append(preceding);
+  }
+  const savedMargins = [paragraph.style.marginTop, paragraph.style.marginBottom] as const;
+  const savedWidows = [paragraph.style.widows, paragraph.style.orphans] as const;
+  paragraph.style.marginTop = paragraph.style.marginBottom = '0px';
+  paragraph.style.widows = paragraph.style.orphans = String(lines);
+  columns.append(paragraph);
+  probe.append(columns);
+  let boundary: Point | undefined;
+  try {
+    const limit = columns.getBoundingClientRect().left + width + gap / 2;
+    const fragments = [...paragraph.getClientRects()];
+    if (fragments.length < 2 || fragments[0]!.left >= limit) return;
+    const range = document.createRange();
+    for (const { node } of inlineParts(paragraph)) {
+      if (!(node instanceof Text)) {
+        if (node.getBoundingClientRect().left >= limit) { boundary = edge(node, false); break }
+        continue;
+      }
+      range.selectNodeContents(node);
+      if (![...range.getClientRects()].some(rect => rect.left >= limit)) continue;
+      const segments = [...graphemes.segment(node.data)];
+      let low = 0;
+      let high = segments.length;
+      while (low < high) {
+        const middle = Math.floor((low + high) / 2);
+        const { index, segment } = segments[middle]!;
+        range.setStart(node, index);
+        range.setEnd(node, index + segment.length);
+        if ([...range.getClientRects()].some(rect => rect.left >= limit)) high = middle;
+        else low = middle + 1;
+      }
+      if (low < segments.length) { boundary = { node, offset: segments[low]!.index }; break }
+    }
+  } finally {
+    columns.remove();
+    paragraph.style.marginTop = savedMargins[0];
+    paragraph.style.marginBottom = savedMargins[1];
+    paragraph.style.widows = savedWidows[0];
+    paragraph.style.orphans = savedWidows[1];
+  }
+  if (!boundary) return;
+  const range = document.createRange();
+  function prefixRange(): Range {
+    range.selectNodeContents(paragraph);
+    range.setEnd(boundary!.node, boundary!.offset);
+    return range;
+  }
+  const part = paragraph.cloneNode(false) as HTMLElement;
+  part.style.marginBottom = '0px';
+  part.dataset.wordContinues = '';
+  part.append(prefixRange().cloneContents());
+  if (!inlineParts(part).length) return;
+  const continuation = wordFragmentEnd(part);
+  return {
+    preview: part,
+    take() {
+      part.replaceChildren(prefixRange().extractContents());
+      paragraph.dataset.wordFragmentStart = String(continuation);
+      paragraph.removeAttribute('data-list-marker');
+      paragraph.style.marginTop = '0px';
+      paragraph.style.textIndent = '0px';
+      return part;
+    },
+  };
+}

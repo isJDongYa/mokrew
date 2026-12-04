@@ -1,0 +1,124 @@
+import { pdfNameValue } from '../syntax/pdfValueAccessors.js';
+import { isPdfDict, isPdfRef, objectKey } from '../syntax/pdfValues.js';
+import { pdfStructureStringValue } from './pdfDocumentStructureHelpers.js';
+import type { PdfDocumentModel } from './pdfDocumentModel.js';
+
+type Entry = { kind: 'dict'; entries: Record<string, unknown> };
+type Field = { key?: string; name?: string; label?: string; value: unknown };
+type ResolvedSignature = { key?: string; value?: Entry; field?: Field };
+export type PdfSignatureRules = {
+  kind: 'certification' | 'approval' | 'timestamp' | 'usage-rights' | 'unbound';
+  permission?: 1 | 2 | 3;
+  fieldLocks: { action: 'All' | 'Include' | 'Exclude'; fields: string[] }[];
+  usageRights?: { version?: string; message?: string; permissions: Record<string, string[]> };
+};
+
+const refKey = (value: unknown): string | undefined => isPdfRef(value)
+  ? objectKey((value as { objectNumber: number }).objectNumber, (value as { generationNumber: number }).generationNumber) : undefined;
+
+function entries(document: PdfDocumentModel, value: unknown): Entry['entries'] | undefined {
+  const resolved: unknown = document.resolve(value);
+  return isPdfDict(resolved) ? (resolved as Entry).entries : undefined;
+}
+
+function text(document: PdfDocumentModel, raw: unknown): string | undefined {
+  const value = pdfStructureStringValue(document.resolve(raw));
+  return typeof value === 'string' ? value : undefined;
+}
+
+function items(document: PdfDocumentModel, raw: unknown): unknown[] {
+  const value: unknown = document.resolve(raw);
+  return Array.isArray(value) ? value : [];
+}
+
+export function locatePdfSignatureFields(document: PdfDocumentModel): Field[] {
+  const fields: Field[] = [];
+  const visited = new Set<string>();
+  function visit(field: unknown, parentName: string | undefined, inheritedType: string | undefined, depth: number): void {
+    if (depth > 40) return;
+    const key = refKey(field);
+    if (key && visited.has(key)) return;
+    if (key) visited.add(key);
+    const member = entries(document, field);
+    if (!member) return;
+    const type = pdfNameValue(document.resolve(member.FT)) ?? inheritedType;
+    const partial = text(document, member.T);
+    const name = [parentName, partial].filter(Boolean).join('.') || undefined;
+    const childFields = items(document, member.Kids).filter(child => {
+      const candidate = entries(document, child);
+      return candidate && (pdfNameValue(document.resolve(candidate.Subtype)) !== 'Widget'
+        || candidate.T !== undefined || candidate.FT !== undefined || candidate.V !== undefined || candidate.Kids !== undefined);
+    });
+    if (type === 'Sig' && childFields.length === 0)
+      fields.push({ key, name, label: text(document, member.TU), value: member.V });
+    for (const child of childFields) visit(child, name, type, depth + 1);
+  }
+  const acroForm = entries(document, document.catalog.entries.AcroForm);
+  for (const field of items(document, acroForm?.Fields)) visit(field, undefined, undefined, 0);
+  return fields;
+}
+
+export function locatePdfSignatures(document: PdfDocumentModel): ResolvedSignature[] {
+  const found: ResolvedSignature[] = [];
+  const encountered = new Set<string>();
+  const add = (raw: unknown, field?: Field) => {
+    const key = refKey(raw);
+    if (key && encountered.has(key)) return;
+    if (key) encountered.add(key);
+    const value = document.resolve(raw) as Entry | undefined;
+    found.push({ key, field, ...(isPdfDict(value) ? { value } : {}) });
+  };
+  for (const field of locatePdfSignatureFields(document)) add(field.value, field);
+  const perms = entries(document, document.catalog.entries.Perms);
+  if (perms?.DocMDP) add(perms.DocMDP);
+  if (perms?.UR) add(perms.UR);
+  if (perms?.UR3) add(perms.UR3);
+  for (const [key, indirect] of document.objects) {
+    if (encountered.has(key) || !isPdfDict(indirect.value)) continue;
+    const type = pdfNameValue(indirect.value.entries.Type);
+    if (type === 'Sig' || type === 'DocTimeStamp') found.push({ key, value: indirect.value });
+  }
+  return found;
+}
+
+export function pdfSignatureRules(document: PdfDocumentModel, key: string, signature: Entry, bound: boolean): PdfSignatureRules {
+  const type = pdfNameValue(signature.entries.Type);
+  const subFilter = pdfNameValue(signature.entries.SubFilter);
+  const permissions = entries(document, document.catalog.entries.Perms);
+  const referencedDocMdp = refKey(permissions?.DocMDP) === key;
+  const references = items(document, signature.entries.Reference)
+    .map(reference => entries(document, reference)).filter(reference => reference !== undefined);
+  const methods = references.map(reference => pdfNameValue(document.resolve(reference.TransformMethod)));
+  const docMdp = references.filter((_reference, index) => methods[index] === 'DocMDP');
+  const parameter = docMdp.length === 1 ? entries(document, docMdp[0]?.TransformParams) : undefined;
+  const candidate = parameter && (document.resolve(parameter.P) ?? 2);
+  const permission = candidate === 1 || candidate === 2 || candidate === 3 ? candidate : undefined;
+  const legacy = methods[0];
+  const rights = !bound && (legacy === 'UR3' || legacy === 'UR') && refKey(permissions?.[legacy]) === key
+    && references.length === 1 && entries(document, references[0]?.TransformParams);
+  const kind = type === 'DocTimeStamp' || subFilter === 'ETSI.RFC3161' ? 'timestamp'
+    : referencedDocMdp && docMdp.length === 1 ? 'certification' : rights ? 'usage-rights' : bound ? 'approval' : 'unbound';
+  const fieldLocks = references.flatMap((reference, index) => {
+    if (methods[index] !== 'FieldMDP') return [];
+    const transform = entries(document, reference.TransformParams);
+    const action = pdfNameValue(document.resolve(transform?.Action));
+    if (action !== 'All' && action !== 'Include' && action !== 'Exclude') return [];
+    const fields = items(document, transform?.Fields).flatMap(field => {
+      const name = text(document, field);
+      return name === undefined ? [] : [name];
+    });
+    return [{ action, fields }];
+  });
+  const usageRights = rights ? {
+    version: pdfNameValue(document.resolve(rights.V)) ?? undefined,
+    message: text(document, rights.Msg),
+    permissions: Object.fromEntries(['Document','Form','Annots','Signature','EF'].flatMap(category => {
+      const names = items(document, rights[category]).slice(0, 64)
+        .map(item => pdfNameValue(document.resolve(item))).filter((item): item is string => typeof item === 'string');
+      return names.length ? [[category, names]] : [];
+    })),
+  } : undefined;
+  return { kind, ...(usageRights ? { usageRights } : {}), ...(kind === 'certification' && permission !== undefined ? { permission } : {}), fieldLocks };
+}
+
+export const pdfSignatureRefKey = refKey;

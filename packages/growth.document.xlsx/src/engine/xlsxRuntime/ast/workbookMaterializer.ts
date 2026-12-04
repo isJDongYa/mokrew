@@ -1,0 +1,221 @@
+// @ts-nocheck
+// Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/ast/workbookMaterializer.mjs
+import { applyXlsxCommand } from '../spreadsheet/commandProtocol.js';
+import { xlsxWorkbookPropertiesCommand } from './workbookProperties.js';
+import { compactXlsxNativeRows } from '../spreadsheet/dataCompactionEditor.js';
+import { appendXlsxNativeRecordGrid } from '../spreadsheet/recordFormEditor.js';
+import { applyXlsxNativeReportCellWrites } from '../spreadsheet/analysisReportEditor.js';
+import { applyXlsxPivotDefinition } from '../spreadsheet/pivotDefinitionEditor.js';
+import { applyXlsxWorksheetEdit } from '../spreadsheet/editor.js';
+import { applyXlsxWorksheetTypedCellEdit } from '../spreadsheet/worksheetGridEditor.js';
+import { applyXlsxMergeCellsEdit, applyXlsxUnmergeCellsEdit } from '../spreadsheet/mergedCellEditor.js';
+import { setXlsxMetadataIndexBaseHint } from '../spreadsheet/metadata.js';
+import { preserveXlsxMetadataIndexDialect } from '../spreadsheet/metadataEditor.js';
+import { invalidateXlsxCalculationChain } from '../spreadsheet/calculationChain.js';
+import { writeXlsxFormulaCaches } from '../spreadsheet/calculationEditor.js';
+import { serializeXlsxNumberFormat } from '../spreadsheet/numberFormat.js';
+import { applyXlsxAutoFilterColumnEdits } from '../spreadsheet/filterEditor.js';
+import { applyXlsxWorksheetRowPropertiesEdits } from '../spreadsheet/worksheetDimensionEditor.js';
+import { applyXlsxDefinedNameEdit } from '../spreadsheet/definedNameEditor.js';
+import { appendXlsxConditionalStyle } from '../spreadsheet/styleEditor.js';
+import { applyXlsxSetConditionalFormattingRuleEdit } from '../spreadsheet/conditionalFormattingEditor.js';
+import { applyXlsxSetDataValidationEdit, applyXlsxDeleteDataValidationEdit } from '../spreadsheet/dataValidationEditor.js';
+
+const NULLABLE_WORKSHEET_VIEW_FIELDS = new Set([
+  'topLeftCell', 'colorId', 'zoomScale', 'zoomScaleNormal', 'zoomScaleSheetLayoutView',
+  'zoomScalePageLayoutView', 'pane',
+]);
+const NULLABLE_WORKBOOK_VIEW_FIELDS = new Set([
+  'x', 'y', 'width', 'height',
+]);
+const NULLABLE_CALCULATION_FIELDS = new Set([
+  'calculationId', 'concurrentManualCount',
+]);
+
+export function materializeXlsxWorkbookAst(ast, sourceEntries, options = {}, keepMetadataIndexBase = false) {
+  assertAst(ast);
+  const entries = cloneEntries(sourceEntries);
+  const metadataIndexBase = ast.metadataCatalog?.indexBase;
+  setXlsxMetadataIndexBaseHint(entries, metadataIndexBase);
+  for (const edit of ast.gridEdits) applyXlsxMaterializedGridEdit(entries, edit, options);
+  for (const { index, style } of ast.differentialStyleEdits) appendXlsxConditionalStyle(entries,index,style);
+  for (const { edit } of ast.conditionalEdits) applyXlsxSetConditionalFormattingRuleEdit(entries, edit);
+  for (const { edit, uid } of ast.validationEdits) {
+    if (edit.kind === 'sheet.setDataValidation') applyXlsxSetDataValidationEdit(entries, edit, uid);
+    else applyXlsxDeleteDataValidationEdit(entries, edit);
+  }
+  for (const [sheetId, edits] of Map.groupBy(ast.filterEdits, edit => edit.sheetId)) {
+    applyXlsxAutoFilterColumnEdits(entries, sheetId, edits);
+    const database = edits.findLast(edit => edit.database)?.database;
+    if (database) applyXlsxDefinedNameEdit(entries, { kind: 'setDefinedName', scopeSheetId: sheetId, ...database });
+  }
+  for (const edits of Map.groupBy(ast.rowEdits, edit => edit.sheetId).values()) {
+    applyXlsxWorksheetRowPropertiesEdits(entries, edits);
+  }
+  materializeWorksheetProperties(entries, ast, options);
+  materializeWorksheetViews(entries, ast, options);
+  materializeWorksheetFormats(entries, ast, options);
+  materializeSheetOrder(entries, ast, options);
+  materializeColumns(entries, ast, options);
+  for (const { sheetId, range, format } of ast.numberFormatRanges) {
+    applyXlsxCommand(entries, {
+      kind: 'sheet.setRangeStyle', sheetId, range: range.reference,
+      style: { numberFormat: serializeXlsxNumberFormat(format) },
+    }, options);
+  }
+  materializeWorkbookProperties(entries, ast, options);
+  writeXlsxFormulaCaches(entries, ast.workbook, ast.formulaCacheEdits);
+  if (!keepMetadataIndexBase) {
+    preserveXlsxMetadataIndexDialect(entries, metadataIndexBase);
+    setXlsxMetadataIndexBaseHint(entries, undefined);
+  }
+  return entries;
+}
+
+export function applyXlsxMaterializedGridEdit(entries, edit, options) {
+  if (edit.kind === 'sheet.addPivotDefinition') return applyXlsxPivotDefinition(entries,edit);
+  if (edit.kind === 'sheet.writeAnalysisCells') {
+    applyXlsxNativeReportCellWrites(entries,edit);
+    invalidateXlsxCalculationChain(entries);
+    return;
+  }
+  if (edit.kind === 'sheet.appendRecordGrid') {
+    appendXlsxNativeRecordGrid(entries,edit);
+    invalidateXlsxCalculationChain(entries);
+    return;
+  }
+  if (edit.kind === 'sheet.compactDataRows') {
+    compactXlsxNativeRows(entries, edit);
+    invalidateXlsxCalculationChain(entries);
+    return;
+  }
+  if (edit.kind === 'sheet.setCell') {
+    const changed = applyXlsxWorksheetEdit(entries, { ...edit, kind: 'setCell' }, edit.metadataPlan, true);
+    if (changed.length) invalidateXlsxCalculationChain(entries);
+    return changed;
+  }
+  if (!edit.metadataPlan) return applyXlsxCommand(entries, edit, options);
+  if (edit.kind === 'sheet.unmergeCells') return applyXlsxUnmergeCellsEdit(entries, edit, edit.metadataPlan);
+  let changed;
+  if (edit.kind === 'sheet.mergeCells') changed = applyXlsxMergeCellsEdit(entries, edit, edit.metadataPlan);
+  else if (edit.kind === 'sheet.setTypedCell') changed = applyXlsxWorksheetTypedCellEdit(entries, edit, edit.metadataPlan);
+  else return applyXlsxCommand(entries, edit, options);
+  if (changed.length) invalidateXlsxCalculationChain(entries);
+  return changed;
+}
+
+function materializeWorksheetProperties(entries, ast, options) {
+  for (const [sheetId, fields] of Object.entries(ast.dirtyWorksheetPropertyFields)) {
+    const worksheet = ast.worksheets.get(sheetId);
+    if (!worksheet) continue;
+    applyXlsxCommand(entries, {
+      kind: 'sheet.setProperties', sheetId,
+      ...Object.fromEntries(fields.map((field) => [
+        field, worksheet.properties[field] === undefined ? null : worksheet.properties[field],
+      ])),
+    }, options);
+  }
+}
+
+function materializeWorksheetViews(entries, ast, options) {
+  for (const descriptor of Object.values(ast.dirtyWorksheetViewFields)) {
+    const worksheet = ast.worksheets.get(descriptor.sheetId);
+    const view = worksheet?.views.find(({ workbookViewId }) => workbookViewId === descriptor.workbookViewId);
+    if (!view) continue;
+    const command = {
+      kind: 'sheet.setViewState', sheetId: descriptor.sheetId, workbookViewId: view.workbookViewId,
+    };
+    for (const field of descriptor.fields) {
+      command[field] = view[field] === undefined && NULLABLE_WORKSHEET_VIEW_FIELDS.has(field)
+        ? null
+        : structuredClone(view[field]);
+    }
+    applyXlsxCommand(entries, command, options);
+  }
+}
+
+function materializeWorksheetFormats(entries, ast, options) {
+  for (const [sheetId, fields] of Object.entries(ast.dirtyWorksheetFormatFields)) {
+    const worksheet = ast.worksheets.get(sheetId);
+    if (!worksheet?.format) continue;
+    applyXlsxCommand(entries, {
+      kind: 'sheet.setFormatProperties', sheetId,
+      ...Object.fromEntries(fields.map((field) => [field, worksheet.format[field]])),
+    }, options);
+  }
+}
+
+function materializeSheetOrder(entries, ast, options) {
+  if (ast.sheetOrderDirty) {
+    for (const [position, sheet] of ast.workbook.sheets.entries()) {
+      applyXlsxCommand(entries, { kind: 'workbook.moveSheet', sheetId: sheet.id, position }, options);
+    }
+  }
+  for (const sheetId of ast.dirtySheetStateIds) {
+    const sheet = ast.workbook.sheets.find(({ id }) => id === sheetId);
+    if (sheet) applyXlsxCommand(entries, {
+      kind: 'workbook.setSheetState', sheetId, state: sheet.state,
+    }, options);
+  }
+}
+
+function materializeColumns(entries, ast, options) {
+  for (const span of ast.dirtyColumnSpans) {
+    applyXlsxCommand(entries, {
+      kind: 'sheet.setColumnProperties', sheetId: span.sheetId, min: span.min, max: span.max,
+      width: null, styleIndex: null, hidden: null, bestFit: null, customWidth: null,
+      phonetic: null, outlineLevel: null, collapsed: null,
+    }, options);
+    const worksheet = ast.worksheets.get(span.sheetId);
+    for (const range of worksheet.columnRanges) {
+      const min = Math.max(span.min, range.min);
+      const max = Math.min(span.max, range.max);
+      if (min <= max) applyXlsxCommand(entries, columnRangeCommand(span.sheetId, min, max, range), options);
+    }
+  }
+}
+
+function materializeWorkbookProperties(entries, ast, options) {
+  const properties = xlsxWorkbookPropertiesCommand(ast);
+  if (properties) applyXlsxCommand(entries, properties, options);
+  for (const [viewId, fields] of Object.entries(ast.dirtyWorkbookViewFields)) {
+    const view = ast.workbook.views.find(({ id }) => id === viewId);
+    if (!view) continue;
+    const command = { kind: 'workbook.setView', viewId: view.id };
+    for (const field of fields) {
+      command[field] = NULLABLE_WORKBOOK_VIEW_FIELDS.has(field) && view[field] === undefined ? null : view[field];
+    }
+    applyXlsxCommand(entries, command, options);
+  }
+  if (ast.dirtyCalculationFields.length > 0) {
+    applyXlsxCommand(entries, {
+      kind: 'workbook.setCalculation',
+      ...Object.fromEntries(ast.dirtyCalculationFields.map((field) => [
+        field,
+        ast.workbook.calculation[field] === undefined && NULLABLE_CALCULATION_FIELDS.has(field)
+          ? null
+          : ast.workbook.calculation[field],
+      ])),
+    }, options);
+  }
+}
+
+function columnRangeCommand(sheetId, min, max, range) {
+  const command = { kind: 'sheet.setColumnProperties', sheetId, min, max };
+  for (const field of ['width', 'styleIndex']) if (range[field] !== undefined) command[field] = range[field];
+  for (const field of ['hidden', 'bestFit', 'customWidth', 'phonetic', 'collapsed']) {
+    if (range[field]) command[field] = true;
+  }
+  if (range.outlineLevel > 0) command.outlineLevel = range.outlineLevel;
+  return command;
+}
+
+function cloneEntries(entries) {
+  return new Map([...entries].map(([partPath, bytes]) => [partPath, Buffer.from(bytes)]));
+}
+
+function assertAst(ast) {
+  if (!ast || ast.kind !== 'xlsx.workbook-ast' || !ast.workbook || !(ast.worksheets instanceof Map)) {
+    throw new TypeError('XLSX workbook AST is invalid');
+  }
+}

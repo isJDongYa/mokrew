@@ -1,0 +1,30 @@
+{
+  "id": "mokrew.sand.file",
+  "version": "0.5.0",
+  "entry": "./dist/index.js",
+  "provides": [
+    {
+      "id": "sand.file",
+      "version": 1,
+      "interaction": "call",
+      "operations": [
+        "createReadStream",
+        "existsSync",
+        "mkdirSync",
+        "readFileSync",
+        "readdirSync",
+        "realpathSync",
+        "renameSync",
+        "rmSync",
+        "statSync",
+        "unlinkSync",
+        "atomicWrite",
+        "atomicWriteNew"
+      ]
+    }
+  ],
+  "needs": [],
+  "environment": [],
+  "dependencies": [],
+  "optionalDependencies": []
+}

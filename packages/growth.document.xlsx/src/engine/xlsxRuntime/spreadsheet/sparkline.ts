@@ -1,0 +1,288 @@
+// @ts-nocheck
+// Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/sparkline.mjs
+import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
+import { parseXlsxCellRangeReference, parseXlsxSequenceOfReferences } from './cellReference.js';
+import { XLSX_DATA_VALIDATION_X14_NAMESPACE as XLSX_SPARKLINE_NAMESPACE, XLSX_DATA_VALIDATION_XM_NAMESPACE as XLSX_SPARKLINE_FORMULA_NAMESPACE, } from './dataValidation.js';
+export { XLSX_SPARKLINE_NAMESPACE, XLSX_SPARKLINE_FORMULA_NAMESPACE };
+export const XLSX_SPARKLINE_REVISION_NAMESPACE = 'http://schemas.microsoft.com/office/spreadsheetml/2015/revision2';
+export const XLSX_SPARKLINE_EXTENSION_URI = '{05C60535-1F16-4FD2-B633-F4F36F0B64E0}';
+const TYPES = ['line', 'column', 'stacked'];
+const EMPTY_CELL_MODES = ['span', 'gap', 'zero'];
+const AXIS_TYPES = ['individual', 'group', 'custom'];
+const COLOR_ELEMENTS = Object.freeze({
+    colorSeries: 'series', colorNegative: 'negative', colorAxis: 'axis', colorMarkers: 'markers',
+    colorFirst: 'first', colorLast: 'last', colorHigh: 'high', colorLow: 'low',
+});
+export function parseXlsxWorksheetSparklines(root, stableSheetId, spreadsheetNamespace) {
+    const extensionList = firstOoxmlElement(root, spreadsheetNamespace, 'extLst');
+    const extensions = extensionList
+        ? childOoxmlElements(extensionList, spreadsheetNamespace, 'ext').filter((extension) => getOoxmlAttribute(extension, undefined, 'uri')?.toUpperCase() === XLSX_SPARKLINE_EXTENSION_URI)
+        : [];
+    if (extensions.length > 1)
+        throw new Error('Duplicate XLSX sparklineGroups extension');
+    if (!extensions[0])
+        return Object.freeze({ groups: Object.freeze([]), sparklines: Object.freeze([]) });
+    const containers = childOoxmlElements(extensions[0], XLSX_SPARKLINE_NAMESPACE, 'sparklineGroups');
+    if (containers.length !== 1 || childOoxmlElements(extensions[0]).length !== 1) {
+        throw new Error('XLSX sparkline extension requires exactly one x14:sparklineGroups child');
+    }
+    const groupElements = childOoxmlElements(containers[0], XLSX_SPARKLINE_NAMESPACE, 'sparklineGroup');
+    if (groupElements.length < 1 || childOoxmlElements(containers[0]).length !== groupElements.length) {
+        throw new Error('XLSX sparklineGroups requires one or more sparklineGroup children');
+    }
+    const groups = [];
+    const sparklines = [];
+    const targets = new Set();
+    const uids = new Set();
+    let uidCount = 0;
+    for (const [groupIndex, element] of groupElements.entries()) {
+        const uid = getOoxmlAttribute(element, XLSX_SPARKLINE_REVISION_NAMESPACE, 'uid');
+        if (uid !== undefined) {
+            if (!isGuid(uid))
+                throw new Error(`XLSX sparkline group UID is invalid: ${uid}`);
+            if (uids.has(uid.toUpperCase()))
+                throw new Error(`Duplicate XLSX sparkline group UID: ${uid}`);
+            uids.add(uid.toUpperCase());
+            uidCount += 1;
+        }
+        const groupId = uid
+            ? `${stableSheetId}:sparkline-group:${uid}`
+            : `${stableSheetId}:sparkline-group:${groupIndex}`;
+        const type = enumAttribute(element, 'type', TYPES, 'line');
+        const displayEmptyCellsAs = enumAttribute(element, 'displayEmptyCellsAs', EMPTY_CELL_MODES, 'zero');
+        const minAxisType = enumAttribute(element, 'minAxisType', AXIS_TYPES, 'individual');
+        const maxAxisType = enumAttribute(element, 'maxAxisType', AXIS_TYPES, 'individual');
+        const manualMin = optionalFiniteNumberAttribute(element, 'manualMin');
+        const manualMax = optionalFiniteNumberAttribute(element, 'manualMax');
+        const lineWeight = optionalFiniteNumberAttribute(element, 'lineWeight') ?? 0.75;
+        validateAxes({ minAxisType, maxAxisType, manualMin, manualMax, lineWeight });
+        const colors = {};
+        for (const [localName, role] of Object.entries(COLOR_ELEMENTS)) {
+            const candidates = childOoxmlElements(element, XLSX_SPARKLINE_NAMESPACE, localName);
+            if (candidates.length > 1)
+                throw new Error(`Duplicate XLSX sparkline ${localName} color`);
+            if (candidates[0])
+                colors[role] = parseColor(candidates[0]);
+        }
+        const dateFormulas = childOoxmlElements(element, XLSX_SPARKLINE_FORMULA_NAMESPACE, 'f');
+        if (dateFormulas.length > 1)
+            throw new Error('XLSX sparkline group has duplicate date-axis formulas');
+        const dateAxisFormula = dateFormulas[0] ? elementText(dateFormulas[0]) : undefined;
+        if (dateAxisFormula !== undefined)
+            validateFormula(dateAxisFormula, 'date-axis');
+        const sparklineContainers = childOoxmlElements(element, XLSX_SPARKLINE_NAMESPACE, 'sparklines');
+        if (sparklineContainers.length !== 1)
+            throw new Error('XLSX sparkline group requires exactly one sparklines child');
+        const sparklineElements = childOoxmlElements(sparklineContainers[0], XLSX_SPARKLINE_NAMESPACE, 'sparkline');
+        if (sparklineElements.length < 1 || childOoxmlElements(sparklineContainers[0]).length !== sparklineElements.length) {
+            throw new Error('XLSX sparklines requires one or more sparkline children');
+        }
+        const sparklineIds = [];
+        for (const [index, sparklineElement] of sparklineElements.entries()) {
+            const formulas = childOoxmlElements(sparklineElement, XLSX_SPARKLINE_FORMULA_NAMESPACE, 'f');
+            const sqrefs = childOoxmlElements(sparklineElement, XLSX_SPARKLINE_FORMULA_NAMESPACE, 'sqref');
+            if (formulas.length > 1 || sqrefs.length !== 1 || childOoxmlElements(sparklineElement).length !== formulas.length + 1) {
+                throw new Error('XLSX sparkline requires at most one xm:f and exactly one xm:sqref');
+            }
+            const dataFormula = formulas[0] ? elementText(formulas[0]) : undefined;
+            if (dataFormula !== undefined)
+                validateFormula(dataFormula, 'data');
+            const targetCell = parseSingleCellTarget(elementText(sqrefs[0]));
+            if (targets.has(targetCell))
+                throw new Error(`Duplicate XLSX sparkline target cell: ${targetCell}`);
+            targets.add(targetCell);
+            const referenceState = parseReferenceState(sqrefs[0]);
+            const id = `${groupId}:sparkline:${index}`;
+            sparklineIds.push(id);
+            sparklines.push(Object.freeze({
+                id, groupId, groupIndex, index,
+                ...(dataFormula !== undefined ? { dataFormula } : {}),
+                targetCell,
+                referenceState,
+            }));
+        }
+        groups.push(Object.freeze({
+            id: groupId,
+            index: groupIndex,
+            ...(uid !== undefined ? { uid } : {}),
+            type,
+            ...(manualMax !== undefined ? { manualMax } : {}),
+            ...(manualMin !== undefined ? { manualMin } : {}),
+            lineWeight,
+            dateAxis: booleanAttribute(element, 'dateAxis', false),
+            ...(dateAxisFormula !== undefined ? { dateAxisFormula } : {}),
+            displayEmptyCellsAs,
+            markers: booleanAttribute(element, 'markers', false),
+            high: booleanAttribute(element, 'high', false),
+            low: booleanAttribute(element, 'low', false),
+            first: booleanAttribute(element, 'first', false),
+            last: booleanAttribute(element, 'last', false),
+            negative: booleanAttribute(element, 'negative', false),
+            displayXAxis: booleanAttribute(element, 'displayXAxis', false),
+            displayHidden: booleanAttribute(element, 'displayHidden', false),
+            minAxisType,
+            maxAxisType,
+            rightToLeft: booleanAttribute(element, 'rightToLeft', false),
+            colors: Object.freeze(colors),
+            sparklineIds: Object.freeze(sparklineIds),
+        }));
+    }
+    if (uidCount !== 0 && uidCount !== groupElements.length) {
+        throw new Error('XLSX sparkline group UIDs must be specified for every group or no group');
+    }
+    return Object.freeze({ groups: Object.freeze(groups), sparklines: Object.freeze(sparklines) });
+}
+export function validateXlsxSparklineGroup(value) {
+    if (value.type !== undefined && !TYPES.includes(value.type))
+        throw new TypeError(`XLSX sparkline type is invalid: ${value.type}`);
+    if (value.displayEmptyCellsAs !== undefined && !EMPTY_CELL_MODES.includes(value.displayEmptyCellsAs)) {
+        throw new TypeError(`XLSX sparkline empty-cell mode is invalid: ${value.displayEmptyCellsAs}`);
+    }
+    const minAxisType = value.minAxisType ?? 'individual';
+    const maxAxisType = value.maxAxisType ?? 'individual';
+    if (!AXIS_TYPES.includes(minAxisType) || !AXIS_TYPES.includes(maxAxisType))
+        throw new TypeError('XLSX sparkline axis type is invalid');
+    validateAxes({
+        minAxisType, maxAxisType,
+        manualMin: value.manualMin ?? undefined,
+        manualMax: value.manualMax ?? undefined,
+        lineWeight: value.lineWeight ?? 0.75,
+    });
+    for (const field of ['dateAxis', 'markers', 'high', 'low', 'first', 'last', 'negative', 'displayXAxis', 'displayHidden', 'rightToLeft']) {
+        if (value[field] !== undefined && typeof value[field] !== 'boolean')
+            throw new TypeError(`XLSX sparkline ${field} must be boolean`);
+    }
+    if (value.dateAxisFormula !== undefined && value.dateAxisFormula !== null)
+        validateFormula(value.dateAxisFormula, 'date-axis');
+    for (const color of Object.values(value.colors ?? {}))
+        if (color)
+            validateColor(color);
+    if (!Array.isArray(value.sparklines) || value.sparklines.length < 1)
+        throw new Error('XLSX sparkline group requires one or more sparklines');
+    const targets = new Set();
+    for (const sparkline of value.sparklines) {
+        if (sparkline.dataFormula !== undefined && sparkline.dataFormula !== null)
+            validateFormula(sparkline.dataFormula, 'data');
+        const target = parseSingleCellTarget(sparkline.targetCell);
+        if (targets.has(target))
+            throw new Error(`Duplicate XLSX sparkline target cell: ${target}`);
+        targets.add(target);
+        if (sparkline.referenceState)
+            validateReferenceState(sparkline.referenceState);
+    }
+}
+function validateAxes(value) {
+    if (!Number.isFinite(value.lineWeight) || value.lineWeight < 0 || value.lineWeight > 1584) {
+        throw new RangeError('XLSX sparkline line weight must be from 0 through 1584 points');
+    }
+    if ((value.manualMin !== undefined) !== (value.minAxisType === 'custom')) {
+        throw new Error('XLSX sparkline custom minimum axis requires manualMin and other axis modes forbid it');
+    }
+    if ((value.manualMax !== undefined) !== (value.maxAxisType === 'custom')) {
+        throw new Error('XLSX sparkline custom maximum axis requires manualMax and other axis modes forbid it');
+    }
+    if (value.manualMin !== undefined && value.manualMax !== undefined && value.manualMin > value.manualMax) {
+        throw new Error('XLSX sparkline manual minimum must not exceed manual maximum');
+    }
+}
+function parseColor(element) {
+    if (getOoxmlAttribute(element, undefined, 'auto') !== undefined)
+        throw new Error('XLSX sparkline colors must not use auto');
+    const color = {
+        ...(getOoxmlAttribute(element, undefined, 'rgb') !== undefined ? { rgb: getOoxmlAttribute(element, undefined, 'rgb') } : {}),
+        ...(optionalUnsignedIntegerAttribute(element, 'theme') !== undefined ? { theme: optionalUnsignedIntegerAttribute(element, 'theme') } : {}),
+        ...(optionalUnsignedIntegerAttribute(element, 'indexed') !== undefined ? { indexed: optionalUnsignedIntegerAttribute(element, 'indexed') } : {}),
+        ...(optionalFiniteNumberAttribute(element, 'tint') !== undefined ? { tint: optionalFiniteNumberAttribute(element, 'tint') } : {}),
+    };
+    validateColor(color);
+    return Object.freeze(color);
+}
+function validateColor(color) {
+    if (color.rgb !== undefined && !/^[0-9A-F]{8}$/iu.test(color.rgb))
+        throw new Error(`XLSX sparkline RGB color is invalid: ${color.rgb}`);
+    for (const name of ['theme', 'indexed']) {
+        if (color[name] !== undefined && (!Number.isSafeInteger(color[name]) || color[name] < 0 || color[name] > 4_294_967_295)) {
+            throw new RangeError(`XLSX sparkline ${name} color is invalid`);
+        }
+    }
+    if (color.tint !== undefined && (!Number.isFinite(color.tint) || color.tint < -1 || color.tint > 1)) {
+        throw new RangeError('XLSX sparkline color tint must be from -1 through 1');
+    }
+    if ([color.rgb, color.theme, color.indexed].filter((item) => item !== undefined).length > 1) {
+        throw new Error('XLSX sparkline color must use only one RGB, theme, or indexed source');
+    }
+}
+function parseSingleCellTarget(raw) {
+    const references = parseXlsxSequenceOfReferences(raw);
+    if (references.length !== 1)
+        throw new Error('XLSX sparkline target sqref must contain exactly one cell');
+    const range = parseXlsxCellRangeReference(references[0]);
+    if (range.startCell !== range.endCell)
+        throw new Error('XLSX sparkline target sqref must be a single cell');
+    return range.startCell;
+}
+function parseReferenceState(element) {
+    const state = Object.freeze({
+        edited: booleanAttribute(element, 'edited', false), split: booleanAttribute(element, 'split', false),
+        adjusted: booleanAttribute(element, 'adjusted', false), adjust: booleanAttribute(element, 'adjust', false),
+    });
+    validateReferenceState(state);
+    return state;
+}
+function validateReferenceState(value) {
+    for (const field of ['edited', 'split', 'adjusted', 'adjust']) {
+        if (value[field] !== undefined && typeof value[field] !== 'boolean')
+            throw new TypeError(`XLSX sparkline reference ${field} must be boolean`);
+    }
+    if (value.adjusted === true && value.adjust !== true)
+        throw new Error('XLSX sparkline adjusted target requires adjust=true');
+}
+function validateFormula(value, label) {
+    if (typeof value !== 'string' || !value.length || value.startsWith('=') || /[\u0000-\u001F\u007F]/u.test(value)) {
+        throw new TypeError(`XLSX sparkline ${label} formula is invalid`);
+    }
+}
+function enumAttribute(element, name, values, fallback) {
+    const raw = getOoxmlAttribute(element, undefined, name) ?? fallback;
+    if (!values.includes(raw))
+        throw new Error(`XLSX sparkline ${name} is invalid: ${raw}`);
+    return raw;
+}
+function booleanAttribute(element, name, fallback) {
+    const raw = getOoxmlAttribute(element, undefined, name);
+    if (raw === undefined)
+        return fallback;
+    if (raw === '1' || raw === 'true' || raw === 'on')
+        return true;
+    if (raw === '0' || raw === 'false' || raw === 'off')
+        return false;
+    throw new Error(`XLSX sparkline ${name} boolean is invalid: ${raw}`);
+}
+function optionalFiniteNumberAttribute(element, name) {
+    const raw = getOoxmlAttribute(element, undefined, name);
+    if (raw === undefined)
+        return undefined;
+    const value = Number(raw);
+    if (!Number.isFinite(value))
+        throw new Error(`XLSX sparkline ${name} must be finite`);
+    return value;
+}
+function optionalUnsignedIntegerAttribute(element, name) {
+    const raw = getOoxmlAttribute(element, undefined, name);
+    if (raw === undefined)
+        return undefined;
+    if (!/^\d+$/u.test(raw) || !Number.isSafeInteger(Number(raw)) || Number(raw) > 4_294_967_295) {
+        throw new Error(`XLSX sparkline ${name} must be an unsigned integer`);
+    }
+    return Number(raw);
+}
+function isGuid(value) {
+    return /^\{[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}\}$/iu.test(value);
+}
+function elementText(element) {
+    return element.children.map((node) => {
+        if (node.kind === 'text' || node.kind === 'cdata')
+            return node.value;
+        return node.kind === 'element' ? elementText(node) : '';
+    }).join('');
+}

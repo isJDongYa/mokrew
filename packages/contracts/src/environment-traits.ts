@@ -1,0 +1,14 @@
+import { trait } from '@mokrew/trait';
+import type { CanvasEnvironment, CredentialEnvironment, FileEnvironment, ManagedCredentialEnvironment, NetworkEnvironment, ProcessEnvironment, WindowEnvironment } from './environment.js';
+import type * as Programs from '@mokrew/sand.process/programs';
+export type ProgramEnvironment = typeof Programs;
+
+export const file = trait<FileEnvironment>('sand.file', 'call',
+  'createReadStream', 'existsSync', 'mkdirSync', 'readFileSync', 'readdirSync', 'realpathSync', 'renameSync', 'rmSync', 'statSync', 'unlinkSync', 'atomicWrite');
+export const processSand = trait<ProcessEnvironment>('sand.process', 'mixed', 'spawn', 'openTerminal', 'startCommand');
+export const programSand = trait<ProgramEnvironment>('sand.programs', 'mixed', 'programHost', 'programCandidates', 'inspectProgram', 'shellLaunch');
+export const net = trait<NetworkEnvironment>('sand.network', 'stream', 'request');
+export const windowSand = { ...trait<WindowEnvironment>('sand.window', 'mixed', 'startChrome', 'debugPage', 'chromeEndpoint', 'openEmbedded'), version: 3 };
+export const canvasSand = trait<CanvasEnvironment>('sand.canvas', 'call', 'context');
+export const credential = trait<CredentialEnvironment>('sand.credentials', 'call', 'get', 'put');
+export const managedCredential = trait<ManagedCredentialEnvironment>('sand.credentials', 'call', 'get', 'put', 'remove');

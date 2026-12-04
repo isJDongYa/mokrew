@@ -1,0 +1,178 @@
+import type { CanvasEnvironment } from '@mokrew/contracts/environment';
+import { record } from '@mokrew/contracts/schema';
+import { zipSync } from 'fflate';
+import type { createPdfPreviewDocumentSourceFromModel } from './engine/pdfRuntime/pdfEngine.js';
+import { pdfPageUserSpaceTransform } from './engine/pdfRuntime/geometry/pdfPageGeometry.js';
+import { transformPdfOcrBox } from './engine/pdfRuntime/editing/pdfOcrTextLayer.js';
+import { parsePdfImageResourceId } from './engine/pdfRuntime/document/pdfResourceIds.js';
+import { isPdfDict, isPdfRef } from './engine/pdfRuntime/syntax/pdfValues.js';
+import { resolvePdfValue } from './engine/pdfRuntime/syntax/pdfValueAccessors.js';
+import { resourceUrl } from '@mokrew/document/native';
+import { adjustScan, editsScanPixels } from './scan-filters.js';
+import type { ScanFilter, ScanRect, ScanScope } from './scan-filters.js';
+
+export type ScanSource = ReturnType<typeof createPdfPreviewDocumentSourceFromModel>;
+type ImageResource = { resourceId: string; name: string; transform: number[]; width: number; height: number; inPageResources: boolean };
+type ImageFile = { bytes: Uint8Array; mimeType: string };
+type PageRaster = (content: Record<string, unknown>, resource: (id: string) => Promise<ImageFile | undefined>,
+  signal: AbortSignal, maxDimension: number, maxScale: number, whitePaper?: boolean) =>
+  Promise<{ canvas: { toBuffer(mime: 'image/png'): Uint8Array } }>;
+
+export async function scanPage(source: ScanSource, page: number) {
+  if (!Number.isSafeInteger(page) || page<1 || page>source.document.pages.length) throw new RangeError('Invalid PDF scan page');
+  const snapshot=await source.createPreviewSnapshot(resourceUrl,{pageOffset:page-1,pageLimit:1},0);
+  const view=record(snapshot.pages[0]);
+  const images:ImageResource[]=[];
+  for (const raw of (Array.isArray(view.images) ? view.images : [])) {
+    const item=record(raw);
+    if (typeof item.resourceId==='string'&&typeof item.name==='string'&&Array.isArray(item.transform)&&item.transform.length===6
+      &&item.transform.every(Number.isFinite)&&typeof item.intrinsicWidth==='number'&&typeof item.intrinsicHeight==='number') {
+      images.push({resourceId:item.resourceId,name:item.name,transform:item.transform,width:item.intrinsicWidth,
+        height:item.intrinsicHeight,inPageResources:item.inPageResources === true});
+    }
+  }
+  return {snapshot,view,images};
+}
+function imageBox(matrix: number[]) {
+  return transformPdfOcrBox([0,0,1,1],matrix) as ScanRect;
+}
+function scopeInImage(region: unknown, page: Record<string,unknown>, matrix: number[]): ScanScope | undefined {
+  if (region===undefined) return undefined;
+  if (!Array.isArray(region)||region.length!==4||!region.every(Number.isFinite)||region[2]<=region[0]||region[3]<=region[1]) throw new TypeError('Invalid scan image selection');
+  const view = transformPdfOcrBox(region, pdfPageUserSpaceTransform(page)) as ScanRect;
+  const [a,b,c,d,e,f]=matrix as [number,number,number,number,number,number];
+  const determinant=a*d-b*c;
+  if (!determinant) throw new RangeError('The scan image has no invertible placement');
+  const inverse=[d/determinant,-b/determinant,-c/determinant,a/determinant,(c*f-d*e)/determinant,(b*e-a*f)/determinant];
+  const [x0,y0,x1,y1]=transformPdfOcrBox(view,inverse) as ScanRect;
+  const bounds: ScanRect = [Math.max(0,x0), Math.max(0,1-y1), Math.min(1,x1), Math.min(1,1-y0)];
+  if (bounds[0] >= bounds[2] || bounds[1] >= bounds[3]) throw new RangeError('The selected area must intersect the scan image');
+  return {
+    bounds,
+    contains(x, y) {
+      const horizontal = a * x + c * (1 - y) + e;
+      const vertical = b * x + d * (1 - y) + f;
+      return horizontal >= view[0] && horizontal <= view[2] && vertical >= view[1] && vertical <= view[3];
+    },
+  };
+}
+
+export async function scanCommands(source:ScanSource, canvas:CanvasEnvironment, page:number, options:ScanFilter, imageSelection:unknown,
+  region:unknown, signal:AbortSignal) {
+  const {view,images,snapshot}=await scanPage(source,page);
+  const commands:Record<string,unknown>[]=[];
+  let originalBytes=0, outputBytes=0, removed=0;
+  if (editsScanPixels(options)) {
+    const rawPage=source.document.pages[page-1];
+    const table=resolvePdfValue(source.document.objects,rawPage.resources.entries.XObject);
+    const width=Number(view.width), height=Number(view.height);
+    const editable=images.flatMap(image=>{
+      const parsed=parsePdfImageResourceId(image.resourceId);
+      const target=isPdfDict(table) ? table.entries[image.name] : undefined;
+      const matches=parsed && isPdfRef(target) && parsed.objectNumber===target.objectNumber && parsed.generationNumber===target.generationNumber;
+      if (!image.inPageResources || !matches || image.width < 4 || image.height < 4) return [];
+      const [x,y,right,top]=imageBox(image.transform);
+      const area=Math.max(0,Math.min(width,right)-Math.max(0,x))*Math.max(0,Math.min(height,top)-Math.max(0,y));
+      return area>0 ? [{image,area}] : [];
+    });
+    const selected=typeof imageSelection==='string'
+      ? editable.find(item=>item.image.resourceId===imageSelection)
+      : editable.sort((a,b)=>b.area-a.area)[0];
+    if (!selected) throw new Error('No editable scan image was found on PDF page '+page);
+    const {image}=selected;
+    const scope=options.ink==='none'?undefined:scopeInImage(region,view,image.transform);
+    if (scope && images.filter(candidate => candidate.inPageResources && candidate.name === image.name
+      && candidate.resourceId === image.resourceId).length > 1) {
+      throw new Error('The selected image is placed more than once on this page. Choose a whole-image filter for this resource');
+    }
+    const original=await source.readOriginalImageResourceBuffer(image.resourceId);
+    const input=await source.readImageResourceBuffer(image.resourceId);
+    if (!input.mimeType.startsWith('image/')) throw new Error('The selected scan does not have a readable raster format');
+    const replacement=await adjustScan(await canvas.context(),input.buffer,options,scope,signal);
+    originalBytes=original.storedBytes;
+    outputBytes=replacement.bytes.byteLength;
+    removed=replacement.removed;
+    commands.push({kind:'pdf.replaceImage',pageNumber:page,imageName:image.name,resourceId:image.resourceId,
+      mimeType:replacement.mimeType,dataBase64:Buffer.from(replacement.bytes).toString('base64')});
+  }
+  if (options.turn) commands.push({kind:'pdf.setPageGeometry',pageNumber:page,rotation:(Number(view.rotation)+options.turn)%360});
+  return {commands,snapshot,originalBytes,outputBytes,removed};
+}
+
+export async function renderScanPage(source:ScanSource,page:number,raster:PageRaster,signal:AbortSignal,limit=1800) {
+  const {snapshot}=await scanPage(source,page);
+  const {canvas}=await raster(snapshot,async id=>{
+    const image=await source.readImageResourceBuffer(id);
+    return {mimeType:image.mimeType,bytes:image.buffer};
+  },signal,limit,2,true);
+  return canvas.toBuffer('image/png');
+}
+
+const extensions: Record<string,string> = { 'image/png':'png', 'image/jpeg':'jpg', 'image/jp2':'jp2', 'image/j2c':'j2c',
+  'image/jpx':'jpx', 'image/webp':'webp', 'image/tiff':'tiff' };
+function safeName(value: string) {
+  let name = '';
+  let bytes = 0;
+  const cleaned = value.replace(/[<>:"/\\|?*\x00-\x1f]/gu, '-').trim();
+  for (const character of cleaned) {
+    bytes += Buffer.byteLength(character, 'utf8');
+    if (bytes > 170) break;
+    name += character;
+  }
+  name = name.replace(/^[\s.]+|[\s.]+$/gu, '') || 'PDF';
+  return /^(?:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(?:\.|$)/iu.test(name) ? '_' + name : name;
+}
+export async function exportScanImages(source:ScanSource, request:Record<string,unknown>, raster:PageRaster,signal:AbortSignal) {
+  const pages=request.pageNumbers;
+  if (!Array.isArray(pages)||!pages.length||pages.length>200||pages.some(page=>!Number.isSafeInteger(page)||page<1||page>source.document.pages.length)) {
+    throw new RangeError('Select valid pages to export PDF images');
+  }
+  const template=typeof request.template==='string' ? request.template.trim() : '{name}-{page}';
+  if (!template||template.length>120) throw new RangeError('Choose a filename pattern with up to 120 characters');
+  const name=safeName(String(source.filePath).split(/[\\/]/u).at(-1)?.replace(/\.pdf$/iu,'') ?? 'PDF');
+  const files:Record<string,Uint8Array>=Object.create(null);
+  let total=0,index=0, fileType='';
+  for (const page of [...new Set(pages)].sort((a,b)=>a-b)) {
+    signal.throwIfAborted();
+    let values:ImageFile[];
+    if(request.mode==='original') {
+      const {images}=await scanPage(source,page);
+      const unique=new Set(images.map(item=>item.resourceId));
+      values=[];
+      for (const id of unique) {
+        if (index + values.length >= 4_000) throw new RangeError('The PDF export contains too many image files');
+        const image=await source.readOriginalImageResourceBuffer(id);
+        if (!extensions[image.mimeType]) throw new TypeError('The original image format cannot be exported from page '+page);
+        total += image.buffer.byteLength;
+        if (total > 96 * 1024 * 1024) throw new RangeError('The PDF image export is too large for a single download');
+        values.push({mimeType:image.mimeType,bytes:image.buffer});
+      }
+    } else if (request.mode==='page') {
+      const bytes = await renderScanPage(source,page,raster,signal);
+      total += bytes.byteLength;
+      if (total > 96 * 1024 * 1024) throw new RangeError('The PDF image export is too large for a single download');
+      values = [{ mimeType: 'image/png', bytes }];
+    }
+    else throw new TypeError('Choose original images or rendered PDF pages');
+    for (const [occurrence,file] of values.entries()) {
+      const base=safeName(template.replace(/\{(name|page|index|image)\}/gu,(_,key:string)=>
+        String(({name,page,index:index+1,image:occurrence+1})[key as 'name'|'page'|'index'|'image'])));
+      index++;
+      const ext=extensions[file.mimeType];
+      let output=base+'.'+ext;
+      let suffix=2;
+      while (Object.hasOwn(files,output)) {
+        output=base+'-'+suffix+'.'+ext;
+        suffix++;
+      }
+      files[output]=file.bytes;
+      fileType=file.mimeType;
+    }
+  }
+  const names=Object.keys(files);
+  if(!names.length) throw new Error('No images were found on the selected PDF pages');
+  const first=names[0]!;
+  const payload=names.length===1?files[first]!:zipSync(files,{level:0});
+  return { name:names.length===1?first:name+'-images.zip', mimeType:names.length===1?fileType:'application/zip',
+    base64:Buffer.from(payload).toString('base64'),entries:names };
+}

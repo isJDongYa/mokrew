@@ -1,0 +1,98 @@
+// @ts-nocheck
+import { readOoxmlArchive } from '@mokrew/document/opc/opc/package';
+import { parseDocxDocumentAst } from './documentAst.js';
+import { readWordLinkedField, readWordLinkedSource, wordLinkedPicture } from '../wordLinkedFields.js';
+
+export function prepareWordLinkedFieldCache(ast, command) {
+  const field = ast.word.fields.find(item => item.id === command.fieldId && item.sourcePartPath === ast.container.documentPart);
+  if (!field || field.locked || field.hiddenByParent || ast.word.trackChanges || ast.word.settings?.documentProtection?.enforcement) {
+    throw new Error('Select an unlocked Word body field with editing permitted');
+  }
+  const item = readWordLinkedField(field.instruction);
+  if (!item || item.mode === 'reference' || item.omitPictureCache) throw new Error('This DOCX linked field has no supported cached value');
+  const bytes = readWordLinkedSource(item, command.sourceName, command.base64);
+  const start = { paragraphId: field.paragraphId, ordinal: field.ordinal, instruction: field.instruction };
+  if (item.mode === 'picture') {
+    const image = wordLinkedPicture(bytes);
+    if (!image.width || !image.height || image.width > 50_000 || image.height > 50_000) throw new Error('Invalid linked picture dimensions');
+    const scale = Math.min(0.75, 320 / image.width, 320 / image.height);
+    return { kind: 'word.writeLinkedFieldCache', ...start, picture: { base64: command.base64, mimeType: image.mimeType,
+      fileName: item.name, alt: item.name, width: image.width * scale, height: image.height * scale } };
+  }
+  let runs;
+  if (/\.txt$/iu.test(item.name)) {
+    if (item.bookmark) throw new Error('Plain text sources cannot contain a Word bookmark');
+    const value = new TextDecoder('utf-8', { fatal: true }).decode(bytes).replace(/\r\n?/gu, '\n');
+    runs = [{ text: value }];
+  } else {
+    const entries = readOoxmlArchive(bytes);
+    const source = parseDocxDocumentAst(entries, item.name);
+    runs = readWordLinkedRuns(source, item.bookmark, item.mode === 'link');
+  }
+  if (!runs.length || runs.length > 2000 || runs.reduce((sum, run) => sum + run.text.length, 0) > 200_000
+    || runs.some(run => /[\x00-\x08\x0b-\x1f]/u.test(run.text))) {
+    throw new Error('The source is empty, oversized or contains unsupported text');
+  }
+  return { kind: 'word.writeLinkedFieldCache', ...start, runs };
+}
+
+function readWordLinkedRuns(source, name, plain) {
+  const blocks = source.word.blocks;
+  const bookmark = name && source.word.bookmarks.find(item => item.name.toLowerCase() === name.toLowerCase());
+  if (name && (!bookmark?.startParagraphId || !bookmark.endParagraphId)) throw new Error('The linked Word bookmark could not be resolved');
+  const start = bookmark ? blocks.findIndex(block => block.id === bookmark.startParagraphId) : 0;
+  const end = bookmark ? blocks.findIndex(block => block.id === bookmark.endParagraphId) : blocks.length - 1;
+  if (start < 0 || end < start || end - start > 500) throw new Error('The linked Word bookmark is not a supported body range');
+  const output = [];
+  for (let index = start; index <= end; index++) {
+    const block = blocks[index];
+    if (block.type !== 'paragraph' || block.images?.length) throw new Error('Choose a Word text range without drawings or tables');
+    if (index > start) output.push({ text: '\n' });
+    const from = bookmark && index === start ? bookmark.startOffset : 0;
+    const until = bookmark && index === end ? bookmark.endOffset : Infinity;
+    let position = 0;
+    for (const run of block.runs) {
+      const value = run.text ?? '';
+      const finish = position + value.length;
+      const left = Math.max(0, from - position), right = Math.min(value.length, until - position);
+      position = finish;
+      if (left >= right || run.hidden) continue;
+      if (run.noteReference || run.math || run.image || run.drawing || run.dynamicBlock || run.positionalTab) {
+        throw new Error('The linked Word text range includes an unsupported inline object');
+      }
+      output.push({ text: value.slice(left, right), ...(!plain ? importedRunFormat(run) : {}) });
+    }
+  }
+  return output;
+}
+
+function importedRunFormat(run) {
+  const { bold, italic, underline, strike, doubleStrike, color, fontSize, fontFamily, highlight, verticalAlign } = run;
+  return { bold, italic, underline, strike, doubleStrike, color, fontSize, fontFamily, highlight, verticalAlign };
+}
+
+export function readWordReferencedDocument(ast, command) {
+  const field = ast.word.fields.find(item => item.id === command.fieldId && item.sourcePartPath === ast.container.documentPart);
+  if (!field || field.locked || field.hiddenByParent) throw new Error('Select an available DOCX reference document field');
+  const parsed = readWordLinkedField(field.instruction);
+  if (!parsed || parsed.mode !== 'reference') throw new Error('Select a DOCX RD field');
+  const source = readWordLinkedSource(parsed, command.sourceName, command.base64);
+  return parseDocxDocumentAst(readOoxmlArchive(source), parsed.name);
+}
+
+export function wordReferencedHeadingRows(source, options, pagination) {
+  const skip = new Set(source.word.contentsTables?.flatMap(item => item.paragraphIds) ?? []);
+  return source.word.blocks.flatMap(block => {
+    if (block.type !== 'paragraph' || skip.has(block.id)) return [];
+    const level = block.outlineLevel === undefined ? undefined : block.outlineLevel + 1;
+    if (!level || level < options.levels[0] || level > options.levels[1]) return [];
+    const text = block.runs.filter(run => !run.hidden && !run.noteReference).map(run => run.text).join('').replace(/\s+/gu, ' ').trim();
+    if (!text) return [];
+    const omit = options.omit && level >= options.omit[0] && level <= options.omit[1];
+    const page = omit ? undefined : pagination?.paragraphs?.[block.id]?.label;
+    if (!omit && (typeof page !== 'string' || !page.trim() || page.length > 30 || /[\x00-\x1f]/u.test(page))) {
+      throw new Error('Paginate the reference DOCX before updating the table of contents');
+    }
+    return [{ referenced: true, text, level, page }];
+  });
+}

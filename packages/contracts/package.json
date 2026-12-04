@@ -1,0 +1,145 @@
+{
+  "name": "@mokrew/contracts",
+  "version": "0.5.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.json"
+  },
+  "exports": {
+    "./browser-search": {
+      "types": "./src/browser-search.ts",
+      "default": "./dist/browser-search.js"
+    },
+    "./catalog": {
+      "types": "./src/catalog.ts"
+    },
+    "./document-engine": {
+      "types": "./src/document-engine.ts",
+      "default": "./dist/document-engine.js"
+    },
+    "./spreadsheet-package": {
+      "types": "./src/spreadsheet-package.ts",
+      "import": "./dist/spreadsheet-package.js"
+    },
+    "./word-conformance": {
+      "types": "./src/word-conformance.ts",
+      "import": "./dist/word-conformance.js"
+    },
+    "./document-version": {
+      "types": "./src/document-version.ts",
+      "default": "./dist/document-version.js"
+    },
+    "./pdf-protection": {
+      "types": "./src/pdf-protection.ts",
+      "default": "./dist/pdf-protection.js"
+    },
+    "./pdf-font-embedding": {
+      "types": "./src/pdf-font-embedding.ts",
+      "default": "./dist/pdf-font-embedding.js"
+    },
+    "./scan-layout": {
+      "types": "./src/scan-layout.ts",
+      "default": "./dist/scan-layout.js"
+    },
+    "./domain": {
+      "types": "./src/domain.ts",
+      "default": "./dist/domain.js"
+    },
+    "./entries": {
+      "types": "./src/entries.ts",
+      "default": "./dist/entries.js"
+    },
+    "./environment": {
+      "types": "./src/environment.ts"
+    },
+    "./environment-traits": {
+      "types": "./src/environment-traits.ts",
+      "default": "./dist/environment-traits.js"
+    },
+    "./file-text": {
+      "types": "./src/file-text.ts",
+      "default": "./dist/file-text.js"
+    },
+    "./file-encodings": {
+      "types": "./src/file-encodings.ts",
+      "default": "./dist/file-encodings.js"
+    },
+    "./file-format": {
+      "types": "./src/file-format.ts",
+      "default": "./dist/file-format.js"
+    },
+    "./json-values": {
+      "types": "./src/json-values.ts",
+      "default": "./dist/json-values.js"
+    },
+    "./mime": {
+      "types": "./src/mime.ts",
+      "default": "./dist/mime.js"
+    },
+    "./model-reasoning": {
+      "types": "./src/model-reasoning.ts",
+      "default": "./dist/model-reasoning.js"
+    },
+    "./operations": {
+      "types": "./src/operations.ts",
+      "default": "./dist/operations.js"
+    },
+    "./paths": {
+      "types": "./src/paths.ts"
+    },
+    "./programs": {
+      "types": "./src/programs.ts",
+      "default": "./dist/programs.js"
+    },
+    "./references": {
+      "types": "./src/references.ts",
+      "default": "./dist/references.js"
+    },
+    "./schema": {
+      "types": "./src/schema.ts",
+      "default": "./dist/schema.js"
+    },
+    "./tool": {
+      "types": "./src/tool.ts",
+      "default": "./dist/tool.js"
+    },
+    "./streams": {
+      "types": "./src/streams.ts",
+      "default": "./dist/streams.js"
+    }
+  },
+  "dependencies": {
+    "@mokrew/trait": "0.5.0",
+    "chardet": "2.2.0",
+    "iconv-lite": "0.6.3"
+  },
+  "devDependencies": {
+    "@mokrew/growth.agent": "0.5.0",
+    "@mokrew/growth.browser": "0.5.0",
+    "@mokrew/growth.documents": "0.5.0",
+    "@mokrew/growth.entry": "0.5.0",
+    "@mokrew/growth.environment": "0.5.0",
+    "@mokrew/growth.extensions": "0.5.0",
+    "@mokrew/growth.mcp": "0.5.0",
+    "@mokrew/growth.models": "0.5.0",
+    "@mokrew/growth.peers": "0.5.0",
+    "@mokrew/growth.resources": "0.5.0",
+    "@mokrew/growth.sessions": "0.5.0",
+    "@mokrew/growth.settings": "0.5.0",
+    "@mokrew/growth.skills": "0.5.0",
+    "@mokrew/growth.templates": "0.5.0",
+    "@mokrew/growth.terminals": "0.5.0",
+    "@mokrew/growth.tools": "0.5.0",
+    "@mokrew/growth.workspaces": "0.5.0",
+    "@mokrew/sand.canvas": "0.5.0",
+    "@mokrew/sand.file": "0.5.0",
+    "@mokrew/sand.network": "0.5.0",
+    "@mokrew/sand.process": "0.5.0",
+    "@mokrew/sand.window": "0.5.0"
+  },
+  "files": [
+    "dist",
+    "src"
+  ]
+}

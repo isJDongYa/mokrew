@@ -1,0 +1,492 @@
+{
+  "id": "mokrew.entry",
+  "version": "0.5.0",
+  "entry": "./dist/index.js",
+  "provides": [
+    {
+      "id": "mokrew.entry",
+      "version": 1,
+      "interaction": "mixed",
+      "operations": [
+        "dispatch",
+        "snapshot",
+        "cursor",
+        "subscribe",
+        "recover",
+        "asset",
+        "acceptPeer"
+      ]
+    }
+  ],
+  "needs": [
+    {
+      "trait": {
+        "id": "mokrew.workspaces.operations",
+        "version": 1,
+        "interaction": "mixed",
+        "operations": [
+          "workspace.list",
+          "workspace.browse",
+          "workspace.show",
+          "workspace.add",
+          "workspace.select",
+          "workspace.delete"
+        ]
+      }
+    },
+    {
+      "trait": {
+        "id": "mokrew.templates.operations",
+        "version": 1,
+        "interaction": "mixed",
+        "operations": [
+          "template.list",
+          "template.show",
+          "template.save",
+          "template.remove"
+        ]
+      }
+    },
+    {
+      "trait": {
+        "id": "mokrew.skills.operations",
+        "version": 1,
+        "interaction": "mixed",
+        "operations": [
+          "skill.list",
+          "skill.show",
+          "skill.files"
+        ]
+      }
+    },
+    {
+      "trait": {
+        "id": "mokrew.resources.operations",
+        "version": 1,
+        "interaction": "mixed",
+        "operations": [
+          "resource.upload",
+          "resource.import",
+          "resource.describe"
+        ]
+      }
+    },
+    {
+      "trait": {
+        "id": "mokrew.tools.operations",
+        "version": 1,
+        "interaction": "mixed",
+        "operations": [
+          "tool.invoke"
+        ]
+      }
+    },
+    {
+      "trait": {
+        "id": "mokrew.models.operations",
+        "version": 1,
+        "interaction": "mixed",
+        "operations": [
+          "provider.list",
+          "provider.show",
+          "provider.set",
+          "provider.test",
+          "model.list",
+          "model.show",
+          "model.use",
+          "model.reviewText"
+        ]
+      }
+    },
+    {
+      "trait": {
+        "id": "mokrew.sessions.operations",
+        "version": 1,
+        "interaction": "mixed",
+        "operations": [
+          "session.list",
+          "session.tree",
+          "session.show",
+          "session.new",
+          "session.rename",
+          "session.associate",
+          "session.stop",
+          "session.permissionMode",
+          "approval.resolve",
+          "approval.revoke",
+          "session.archive.add",
+          "session.archive.list",
+          "session.archive.show",
+          "session.archive.restore",
+          "session.archive.delete",
+          "message.send",
+          "message.progress",
+          "message.receipt",
+          "message.wait"
+        ]
+      }
+    },
+    {
+      "trait": {
+        "id": "mokrew.documents.operations",
+        "version": 1,
+        "interaction": "mixed",
+        "operations": [
+          "document.open",
+          "document.status",
+          "document.preview",
+          "document.scanSources",
+          "document.scanCreate",
+          "document.pdfSigningTargets",
+          "document.pdfSigningCertificates",
+          "document.pdfSigningImport",
+          "document.pdfSigningRename",
+          "document.pdfSigningRemove",
+          "document.pdfSign",
+          "document.pdfProtect",
+          "document.resource",
+          "document.mode",
+          "document.command",
+          "document.save",
+          "document.download",
+          "document.discard"
+        ]
+      }
+    },
+    {
+      "trait": {
+        "id": "mokrew.terminals.operations",
+        "version": 1,
+        "interaction": "mixed",
+        "operations": [
+          "terminal.list",
+          "terminal.start",
+          "terminal.read",
+          "terminal.write",
+          "terminal.resize",
+          "terminal.stop",
+          "terminal.close"
+        ]
+      }
+    },
+    {
+      "trait": {
+        "id": "mokrew.browser.operations",
+        "version": 1,
+        "interaction": "mixed",
+        "operations": [
+          "browser.list",
+          "browser.open",
+          "browser.discover",
+          "browser.attach",
+          "browser.external.connect",
+          "browser.external.disconnect",
+          "browser.external.tabs",
+          "browser.external.attach",
+          "browser.external.cancel",
+          "browser.connectChrome",
+          "browser.attachChrome",
+          "browser.cancelChrome",
+          "browser.focus",
+          "browser.reload",
+          "browser.history",
+          "browser.navigate",
+          "browser.read",
+          "browser.screenshot",
+          "browser.click",
+          "browser.type",
+          "browser.upload",
+          "browser.download",
+          "browser.scroll",
+          "browser.close"
+        ]
+      }
+    },
+    {
+      "trait": {
+        "id": "mokrew.computer.operations",
+        "version": 1,
+        "interaction": "mixed",
+        "operations": [
+          "computer.status",
+          "computer.requestPermission"
+        ]
+      }
+    },
+    {
+      "trait": {
+        "id": "mokrew.mcp.operations",
+        "version": 1,
+        "interaction": "mixed",
+        "operations": [
+          "mcp.list",
+          "mcp.configure"
+        ]
+      }
+    },
+    {
+      "trait": {
+        "id": "mokrew.settings.operations",
+        "version": 1,
+        "interaction": "mixed",
+        "operations": [
+          "settings.get",
+          "settings.set"
+        ]
+      }
+    },
+    {
+      "trait": {
+        "id": "mokrew.drafts.operations",
+        "version": 1,
+        "interaction": "mixed",
+        "operations": [
+          "draft.list",
+          "draft.show",
+          "draft.clear",
+          "draft.edit",
+          "draft.add",
+          "draft.set",
+          "draft.attach",
+          "draft.detach",
+          "draft.copy",
+          "draft.submit",
+          "workbench.list",
+          "workbench.save"
+        ]
+      }
+    },
+    {
+      "trait": {
+        "id": "mokrew.peers.operations",
+        "version": 1,
+        "interaction": "mixed",
+        "operations": [
+          "peer.list",
+          "peer.invite",
+          "peer.connect",
+          "peer.call",
+          "peer.revoke"
+        ]
+      }
+    },
+    {
+      "trait": {
+        "id": "mokrew.extensions.operations",
+        "version": 1,
+        "interaction": "mixed",
+        "operations": [
+          "growth.invoke"
+        ]
+      }
+    },
+    {
+      "trait": {
+        "id": "mokrew.workspace",
+        "version": 1,
+        "interaction": "call",
+        "operations": [
+          "workspace",
+          "selected",
+          "snapshot",
+          "refresh",
+          "restoreIn",
+          "matchesRestored",
+          "movePathsIn"
+        ]
+      }
+    },
+    {
+      "trait": {
+        "id": "mokrew.templates",
+        "version": 1,
+        "interaction": "call",
+        "operations": [
+          "templates",
+          "template"
+        ]
+      }
+    },
+    {
+      "trait": {
+        "id": "mokrew.resources",
+        "version": 1,
+        "interaction": "mixed",
+        "operations": [
+          "create",
+          "addPath",
+          "get",
+          "bytes",
+          "describe",
+          "movedIn",
+          "stream",
+          "snapshot",
+          "prepareRead"
+        ]
+      }
+    },
+    {
+      "trait": {
+        "id": "mokrew.model",
+        "version": 1,
+        "interaction": "mixed",
+        "operations": [
+          "info",
+          "request",
+          "setProvider",
+          "snapshot"
+        ]
+      }
+    },
+    {
+      "trait": {
+        "id": "mokrew.tools",
+        "version": 1,
+        "interaction": "mixed",
+        "operations": [
+          "available",
+          "prepare",
+          "compactResult",
+          "isReadOnly",
+          "scope",
+          "setOutput",
+          "register",
+          "path",
+          "plan",
+          "output"
+        ]
+      }
+    },
+    {
+      "trait": {
+        "id": "mokrew.sessions",
+        "version": 1,
+        "interaction": "mixed",
+        "operations": [
+          "get",
+          "submit",
+          "snapshot",
+          "subscribe",
+          "recover",
+          "tree"
+        ]
+      }
+    },
+    {
+      "trait": {
+        "id": "mokrew.settings",
+        "version": 1,
+        "interaction": "call",
+        "operations": [
+          "apply",
+          "protect",
+          "snapshot"
+        ]
+      }
+    },
+    {
+      "trait": {
+        "id": "mokrew.mcp",
+        "version": 1,
+        "interaction": "call",
+        "operations": [
+          "list",
+          "configurations",
+          "writeConfigurations",
+          "validateConnections"
+        ]
+      }
+    },
+    {
+      "trait": {
+        "id": "mokrew.browser",
+        "version": 1,
+        "interaction": "mixed",
+        "operations": [
+          "list",
+          "externalBrowsers",
+          "subscribe",
+          "recover"
+        ]
+      }
+    },
+    {
+      "trait": {
+        "id": "mokrew.terminals",
+        "version": 1,
+        "interaction": "mixed",
+        "operations": [
+          "snapshot",
+          "subscribe"
+        ]
+      }
+    },
+    {
+      "trait": {
+        "id": "mokrew.peers",
+        "version": 1,
+        "interaction": "call",
+        "operations": [
+          "display",
+          "accept"
+        ]
+      }
+    },
+    {
+      "trait": {
+        "id": "mokrew.extensions",
+        "version": 1,
+        "interaction": "call",
+        "operations": [
+          "display"
+        ]
+      }
+    },
+    {
+      "trait": {
+        "id": "mokrew.document.state",
+        "version": 1,
+        "interaction": "call",
+        "operations": [
+          "movePathsIn",
+          "recover"
+        ]
+      }
+    },
+    {
+      "trait": {
+        "id": "mokrew.environment",
+        "version": 1,
+        "interaction": "mixed",
+        "operations": [
+          "snapshot",
+          "subscribe"
+        ]
+      }
+    },
+    {
+      "trait": {
+        "id": "mokrew.environment.operations",
+        "version": 2,
+        "interaction": "mixed",
+        "operations": [
+          "environment.list",
+          "environment.refresh",
+          "environment.register",
+          "environment.default",
+          "environment.remove"
+        ]
+      }
+    }
+  ],
+  "environment": [],
+  "dependencies": [
+    "mokrew.files"
+  ],
+  "optionalDependencies": [],
+  "actions": [
+    "runtime.status",
+    "runtime.growths",
+    "runtime.snapshot"
+  ]
+}

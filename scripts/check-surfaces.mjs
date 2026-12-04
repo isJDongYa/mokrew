@@ -1,0 +1,2204 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { spawn as pty } from 'node-pty';
+import { Host } from '../dist/tree/node_modules/@mokrew/tree/dist/transport.js';
+
+const home = mkdtempSync(join(tmpdir(), 'echo-ws-'));
+const data = join(home, 'data');
+process.env.MOKREW_DEFAULT_WORKSPACE_DIR = join(home, 'mokrew');
+const host = await Host.open(data, { port: 0 });
+const chrome = process.env.MOKREW_CHROME ?? (
+  process.platform === 'darwin' ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' : '/usr/bin/google-chrome');
+const profile = join(home, 'browser');
+let child;
+let wire;
+let tui;
+let site;
+let continueComposerReply;
+let finishComposerReply;
+const retryText = 'Keep this draft when the reply is interrupted.';
+const liveReasoning = [
+  'First I will check the conversation state.',
+  ...Array.from({ length: 10 }, (_, index) => 'Check reasoning step ' + (index + 1) + '.'),
+  'Then I will verify the in-progress response.',
+].join('\n');
+const lastReasoning = '\nFinally I will confirm the visible answer.';
+const homeInput = 'Review the referenced project. Please write a plan.';
+const homeTitle = '项目审查计划';
+const queuedFixture = 'Hold the current test turn until stopped.';
+try {
+  const runtime = host.runtime;
+  const workspace = await runtime.dispatch('workspace.add', { name: 'Surface fixture', path: home });
+  await runtime.dispatch('workspace.select', { id: workspace.id });
+  const otherWorkspace = await runtime.dispatch('workspace.add', { name: 'Other group', path: mkdtempSync(join(home, 'other-')) });
+  const notes = join(otherWorkspace.path, 'notes');
+  mkdirSync(join(notes, 'private'), { recursive: true });
+  mkdirSync(join(notes, 'Empty folder'));
+  const fileIcons = {
+    'package.json': 'nodejs', Dockerfile: 'docker', 'App.tsx': 'react_ts', 'Cargo.toml': 'toml',
+    'go.mod': 'go-mod', 'logo.svg': 'svg', 'pnpm-lock.yaml': 'pnpm', '.env': 'tune', 'types.d.ts': 'typescript-def',
+  };
+  for (const name of Object.keys(fileIcons)) writeFileSync(join(notes, name), '');
+  writeFileSync(join(notes, 'Long file name '.repeat(6) + '.txt'), '');
+  const guidePath = join(notes, 'guide.md');
+  const guide = '# Surface guide\r\nStart Needle and NEEDLE.\r\n';
+  writeFileSync(guidePath, guide);
+  const previewCode = 'const message = "$price$";';
+  const liveReply = ['**Visible while streaming**', '', '```ts', previewCode, '```'].join('\n');
+  const conversationReply = [
+    '### Review complete', '', '[TOC]', '', '> The workspace changes are ready to record.', '',
+    '| Area | Result |', '| --- | --- |', '| Documents | Checked |', '',
+    '- [x] Checked the workbench', '', 'Inline $a^2$ and literal `$price$`.', '',
+    '```ts', previewCode, '```', '', '```mermaid', 'flowchart LR', '  Draft --> Review', '```', '',
+    '#### Next step', '', 'Verify the saved changes.',
+  ].join('\n');
+  const toolCommand = [
+    "printf 'retained' > run-effect.txt", "printf '%s\\n' '**raw terminal**'", 'i=1',
+    'while [ "$i" -le 18 ]; do printf "line %s\\n" "$i"; i=$((i+1)); done',
+    'while [ ! -f .release-fixture-command ]; do sleep 0.1; done', 'printf "diagnostic\\n" >&2',
+  ].join('\n');
+  mkdirSync(join(home, 'tool-fixtures'));
+  writeFileSync(join(home, 'tool-fixtures', 'matches.txt'),
+    Array.from({ length: 160 }, () => '0123 Preview hit ' + 'abcdefghijklmnopqrstuvwxyz '.repeat(6)).join('\n'));
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="120" height="48"><rect width="120" height="48" fill="tomato"/></svg>';
+  writeFileSync(join(home, 'reading-preview.md'), [
+    '# Editor preview', '', '[[目录]]', '', '[最后一节](#最后一节)', '',
+    '## Usage', '', '> A compact editor preview.', '',
+    '| Input | Result |', '| --- | --- |', '| Document | Preview |', '',
+    '- [x] Read the notes', '- [ ] Apply the edits', '',
+    'Inline $a^2$ and \\(b^2\\), with literal `$price$`.', '',
+    '$$', 'E = mc^2', '$$', '',
+    '```tex', 'x = \\frac{1}{2}', '```', '',
+    'K = \\frac{1}{2}mv^2', '',
+    '```ts', previewCode, '```', '',
+    '```mermaid', 'flowchart LR', '  Draft --> Preview', '```', '',
+    '```mermaid', 'this is not a Mermaid diagram', '```', '',
+    '## Usage', '', '## 最后一节', '', 'End of the document.', '',
+  ].join('\n'));
+  writeFileSync(join(home, 'editor-logo.svg'), svg);
+  writeFileSync(join(notes, 'private', 'keep.md'), 'Keep needle.\n');
+  writeFileSync(join(notes, 'ignore.txt'), 'Keep needle.\n');
+  const first = await runtime.dispatch('session.new', { name: 'Fixture Session', workspace: workspace.id });
+  const nested = await runtime.dispatch('session.new', { name: 'Fixture child', workspace: workspace.id,
+    systemPrompt: 'Check the fixture as a delegated task.' });
+  runtime.store.write(next => { next.sessions.find(item => item.id === nested.id).parentId = first.id });
+  const standalone = await runtime.dispatch('session.new', { name: 'Loose fixture' });
+  const defaultId = runtime.snapshot().defaultWorkspaceId;
+  assert.equal(standalone.workspaceId, defaultId);
+  for (let i = 1; i <= 19; i++) {
+    await runtime.dispatch('session.new', { name: 'Paging fixture ' + i, workspace: workspace.id });
+  }
+  const specimens = [
+    ['sample1.docx', '.office-page', '加粗'], ['sample1.xlsx', '.grid-table td[title="A1"]', '加粗'],
+    ['sample1.pptx', '.slide-surface > .slide-shape', '替换文字'],
+    ['SamplePDF-500kb-Text-Images-Links-9Pages.pdf', 'canvas.pdf-page', '适应宽度'],
+  ];
+  const testSamples = '../../test_echo_code/test1';
+  for (const [name] of specimens) {
+    const source = name === 'sample1.docx'
+      ? join(testSamples, '__echoink_document_fixtures__/docx/docx-42-northbank-inspection-reader.docx')
+      : join(testSamples, 'files', name);
+    copyFileSync(source, join(home, name));
+  }
+  writeFileSync(join(home, 'fixture.ts'), 'export const fixture = true;\n'
+    + '// Fixture text through the ordinary editor read endpoint.\n'.repeat(500)
+    + 'export const lastLine = true;\n');
+  const terminal = await runtime.dispatch('terminal.start', { session: first.id });
+  await runtime.dispatch('terminal.write', { id: terminal.id,
+    input: "i=0; while [ \"$i\" -lt 64 ]; do printf 'terminal fixture %s\\n' \"$i\"; i=$((i+1)); done; printf '%s\\n' 'pty-ok'; exit 7\r" });
+  await until(async () => (await runtime.dispatch('terminal.read', { id: terminal.id })).exit?.code === 7, 'interactive terminal exit');
+  assert.match((await runtime.dispatch('terminal.read', { id: terminal.id })).data, /pty-ok/);
+  console.log('Interactive terminal streams output and exit status');
+
+  tui = pty(process.execPath, ['dist/tree/tui.js'], {
+    cols: 105, rows: 28, name: 'xterm-256color',
+    env: { ...process.env, MOKREW_DATA_DIR: data, MOKREW_SURFACE_DIR: join(home, 'surface'), MOKREW_RUNTIME_URL: '', MOKREW_RUNTIME_TOKEN: '' },
+  });
+  let display = '';
+  tui.onData(chunk => { display = (display + chunk).slice(-180_000) });
+  const frame = () => display.slice(display.lastIndexOf('\x1b[H'));
+  const top = () => frame().split('\r\n', 1)[0];
+  await until(() => [workspace.name, 'Fixture Session', 'Fixture child', otherWorkspace.name, 'mokrew', 'Loose fixture']
+    .every(name => frame().includes(name)), 'TUI grouped session tree');
+  assert.ok(top().includes('会话树'));
+  assert.ok(!top().includes(workspace.name));
+  tui.write('\x1b[<2;4;1M');
+  await until(() => display.includes('调整分隔线'), 'TUI Dock mouse menu');
+  const dockPaint = display.length;
+  tui.write('\u001b');
+  await until(() => display.length > dockPaint, 'TUI dismisses the Dock menu');
+  tui.write('\x1b[<0;8;5M');
+  await until(() => !frame().includes('Fixture child') && frame().includes('Loose fixture'), 'TUI folds just one workspace');
+  tui.write('\x1b[C');
+  await until(() => frame().includes('Fixture child'), 'TUI unfolds the workspace with the keyboard');
+  tui.write('\x1b[<0;8;6M');
+  await until(() => top().includes('Fixture Session') && top().includes('会话树'), 'TUI opens a tree session in the right Dock');
+  tui.write('\x1b[<0;8;5M');
+  await until(() => !frame().includes('Fixture child'), 'TUI folds the workspace while its session is open');
+  assert.ok(top().includes('Fixture Session'));
+  tui.write('\x1b[<2;8;6M');
+  await until(() => frame().includes('设为工具工作区') && frame().includes('新建会话'), 'TUI group row menu');
+  tui.write('\r');
+  await until(() => top().includes('会话首页') && frame().includes('工作区 · ' + otherWorkspace.name), 'TUI opens a workspace-scoped chat home');
+  assert.ok(!(await runtime.dispatch('session.list')).some(session => session.workspaceId === otherWorkspace.id));
+  tui.write('\x1b[15~');
+  await until(() => frame().includes('只读') && frame().includes('授权') && frame().includes('完全'), 'TUI composer exposes three permission modes');
+  tui.write('\x1b[B\x1b[B\r');
+  await until(() => frame().includes('F5 完全'), 'TUI selects full permissions for the new conversation');
+  tui.write('iTUI group draft\r');
+  await until(async () => (await runtime.dispatch('session.list')).some(session => session.workspaceId === otherWorkspace.id && session.permissionMode === 'full')
+    && top().includes('TUI group draft'), 'TUI creates a session in the chosen group with the selected permission mode');
+  tui.write('\x1b[<0;8;3M');
+  await until(() => !frame().includes('Loose fixture'), 'TUI folds the default workspace');
+  tui.write('n');
+  await until(() => top().includes('会话首页') && frame().includes('工作区 · mokrew'), 'TUI opens the default chat home');
+  assert.equal((await runtime.dispatch('session.list')).filter(session => session.workspaceId === defaultId).length, 1);
+  tui.write('iTUI default draft\r');
+  await until(async () => (await runtime.dispatch('session.list')).filter(session => session.workspaceId === defaultId).length === 2
+    && frame().includes('Loose fixture'), 'TUI creates a default session and opens its group');
+  assert.equal(runtime.snapshot().selectedWorkspaceId, workspace.id);
+  tui.write(':ses');
+  await until(() => display.includes(':ses'), 'TUI command candidates');
+  tui.write('\t');
+  await until(() => /:session /.test(display), 'TUI Tab completion');
+  tui.write('list\r');
+  await until(() => /session list/.test(frame()) && frame().includes('1/2'), 'TUI session list first page');
+  tui.write('\x1b[6~');
+  await until(() => frame().includes('2/2'), 'TUI session list second page');
+  const ended = new Promise(resolve => tui.onExit(resolve));
+  tui.write('\u001b');
+  await until(() => !frame().includes(':session list'), 'TUI closes the command layer with Esc');
+  tui.write('~');
+  await until(() => frame().includes('会话树') && frame().includes('浏览器') && frame().includes('设置'), 'TUI full navigation labels');
+  tui.write('\x1b[B\r');
+  await until(() => frame().includes('文件') && !frame().includes('浏览器'), 'TUI menu opens the selected view and closes');
+  tui.write(':session open\r');
+  await until(() => frame().includes('需要命令参数') && frame().includes(':session open'), 'TUI leaves incomplete commands available to edit');
+  tui.write('\u001b');
+  await until(() => !frame().includes(':session open'), 'TUI closes the incomplete command');
+  tui.write(':session new\r');
+  await until(() => top().includes('会话首页') && !frame().includes(':session new'), 'TUI command opens the chat home');
+  assert.equal((await runtime.dispatch('session.list')).length, 24);
+  tui.write('iTUI command draft\r');
+  await until(async () => (await runtime.dispatch('session.list')).length === 25
+    && frame().includes('TUI command draft') && !top().includes('会话首页'), 'TUI creates and focuses a session after sending');
+  tui.write(':dock split right\r');
+  await until(() => !frame().includes(':dock split right') && frame().includes('设置'), 'TUI split opens the content picker');
+  tui.write('\u001b');
+  await until(() => !frame().includes('设置'), 'TUI split picker closes without changing layout');
+  tui.write('\u0003');
+  assert.equal((await Promise.race([ended, sleep(3000).then(() => { throw new Error('TUI did not exit') })])).exitCode, 0);
+  tui = undefined;
+  console.log('TUI groups chats by workspace and uses the runtime for group creation, navigation and paged queries');
+
+  if (!existsSync(chrome)) throw new Error('Chrome not found. Set MOKREW_CHROME for the browser fixture.');
+  child = spawn(chrome, ['--headless=new', '--no-first-run', '--remote-debugging-port=0', '--user-data-dir=' + profile, 'about:blank'], { stdio: 'ignore' });
+  const marker = join(profile, 'DevToolsActivePort');
+  let port;
+  await until(() => {
+    if (!existsSync(marker)) return false;
+    const [value, socket] = readFileSync(marker, 'utf8').split('\n');
+    if (!/^[1-9]\d{0,4}$/u.test(value) || !socket?.startsWith('/devtools/browser/')) return false;
+    port = value;
+    return true;
+  }, 'headless Chrome');
+  const root = 'http://127.0.0.1:' + port;
+  const [target] = await fetch(root + '/json/list').then(result => result.json());
+  wire = new WebSocket(target.webSocketDebuggerUrl);
+  await once(wire, 'open');
+  let serial = 0;
+  function call(method, params) {
+    const id = ++serial;
+    return new Promise((resolve, reject) => {
+      const timeout = setTimeout(() => { wire.removeEventListener('message', answer); reject(new Error(method + ' timed out')) }, 4500);
+      function answer(event) {
+        const frame = JSON.parse(event.data);
+        if (frame.id !== id) return;
+        wire.removeEventListener('message', answer);
+        clearTimeout(timeout);
+        if (frame.error) reject(new Error(frame.error.message)); else resolve(frame.result);
+      }
+      wire.addEventListener('message', answer);
+      wire.send(JSON.stringify({ id, method, params }));
+    });
+  }
+  async function evaluate(expression) {
+    const reply = await call('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
+    if (reply.exceptionDetails) throw new Error(reply.exceptionDetails.exception?.description ?? reply.exceptionDetails.text);
+    return reply.result.value;
+  }
+  const resize = (width, height) => call('Emulation.setDeviceMetricsOverride', {
+    width, height, screenWidth: width, screenHeight: height, deviceScaleFactor: 1, mobile: false,
+  });
+  const setting = label => evaluate(`document.querySelector(${JSON.stringify('.settings-tabs button[aria-label="' + label + '"]')}).click()`);
+  const dockId = view => evaluate(`document.querySelector(${JSON.stringify('.dock[data-view="' + view + '"]')})?.dataset.dock`);
+  const rail = view => evaluate(`document.querySelector(${JSON.stringify('#activity [data-rail-view="' + view + '"]')}).click()`);
+  const moveWindow = async (view, dock) => {
+    const control = JSON.stringify('#activity [data-rail-view="' + view + '"]');
+    await evaluate(`document.querySelector(${control}).dispatchEvent(new KeyboardEvent('keydown', {
+      key: 'ContextMenu', bubbles: true, cancelable: true,
+    }))`);
+    const choices = 'Array.from(document.querySelectorAll("[role=menu] [role=menuitem]"))';
+    assert.equal(await evaluate(choices + '.length'), 8);
+    await evaluate(`${choices}.find(item => item.getAttribute('aria-label').split(' · ')[0] === ${JSON.stringify('Dock ' + dock)}).click()`);
+  };
+  const openFileTree = async () => {
+    if (!(await dockId('files'))) await rail('files');
+  };
+  const management = action => evaluate(`document.querySelector(${JSON.stringify(action)}).click()`);
+  const closeManagement = () => management('.management-header button:last-child');
+  const backManagement = () => management('.management-header button:first-child');
+  const pathPicker = 'document.querySelector(".path-picker[open]")';
+  const pickerRow = name => `Array.from(${pathPicker}.querySelectorAll('.path-picker-row')).find(row => row.textContent === ${JSON.stringify(name)})`;
+  const pickerAccept = pathPicker + '?.querySelector(".path-picker-accept")';
+  const shot = async name => {
+    if (!process.env.MOKREW_TEST_SCREENSHOTS) return;
+    await evaluate('document.fonts.ready.then(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true)))))');
+    const capture = await call('Page.captureScreenshot', { format: 'png' });
+    writeFileSync(join(process.env.MOKREW_TEST_SCREENSHOTS, name + '.png'), Buffer.from(capture.data, 'base64'));
+  };
+  const scrollbarPaint = selector => evaluate(`(() => {
+    const view = document.querySelector(${JSON.stringify(selector)});
+    const bar = getComputedStyle(view, '::-webkit-scrollbar');
+    const thumb = getComputedStyle(view, '::-webkit-scrollbar-thumb');
+    return { size: [bar.width, bar.height], inset: thumb.borderTopWidth, clip: thumb.backgroundClip, color: thumb.backgroundColor };
+  })()`);
+  await resize(1280, 900);
+  await call('Page.navigate', { url: host.address.url });
+  await until(() => evaluate('Boolean(document.querySelector(".login input"))'), 'Web sign-in');
+  const inputHits = `(() => {
+    const input = document.querySelector('.login input');
+    const rect = input.getBoundingClientRect();
+    return document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2) === input;
+  })()`;
+  assert.equal(await evaluate(inputHits), true);
+  assert.equal(await evaluate('document.querySelector("#status").getBoundingClientRect().height'), 24);
+  assert.equal(await evaluate('document.querySelector(".login").getBoundingClientRect().width'), 300);
+  await shot('connection-dark');
+  await evaluate('document.querySelector(".login input").value = "invalid-test-key"; document.querySelector(".login").requestSubmit()');
+  await until(() => evaluate('document.querySelector(".connection-error")?.textContent.includes("连接失败")'), 'connection error on the form');
+  assert.equal(await evaluate(inputHits), true);
+  const entered = JSON.stringify(host.token);
+  await evaluate('document.querySelector(".login input").value = ' + entered + '; document.querySelector(".login").requestSubmit()');
+  await until(() => evaluate('document.querySelectorAll(".dock").length === 2 && document.body.innerText.includes("Fixture Session")'), 'Web default Docks');
+  assert.equal(await evaluate('document.querySelector(".session-workspace-select").value'), defaultId);
+  const browserSkill = join(runtime.store.paths.skills, 'web-reference');
+  mkdirSync(browserSkill, { recursive: true });
+  writeFileSync(join(browserSkill, 'SKILL.md'), '---\nname: Web reference fixture\ndescription: A browser reference check\n---\nRead the cited evidence.\n');
+  await evaluate(`(() => {
+    const editor = document.querySelector('.composer textarea');
+    editor.value = '/技能';
+    editor.setSelectionRange(3, 3);
+    editor.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText' }));
+  })()`);
+  await until(() => evaluate('Boolean(document.querySelector(\'[data-skill-reference="web-reference"]\'))'), 'the Web slash command opens the skills picker');
+  await evaluate('document.querySelector(\'[data-skill-reference="web-reference"]\').click()');
+  await evaluate(`(() => {
+    const transfer = new DataTransfer();
+    transfer.items.add(new File(['Reference body'], 'web-reference.txt', { type: 'text/plain' }));
+    document.querySelector('.composer').dispatchEvent(new DragEvent('drop', { dataTransfer: transfer, cancelable: true }));
+  })()`);
+  const currentReferences = async () => (await runtime.dispatch('workbench.list')).find(item =>
+    item.kind === 'composer' && item.workspaceId === defaultId && !item.sessionId)?.value.references ?? [];
+  await until(async () => {
+    const values = await currentReferences();
+    return values.some(item => item.kind === 'skill' && item.id === 'web-reference') && values.some(item => item.kind === 'resource');
+  }, 'the Web draft retains a skill and a dropped file reference');
+  await evaluate(`document.querySelectorAll('.composer-attachment > button:last-child').forEach(control => control.click())`);
+  await until(async () => (await currentReferences()).length === 0, 'the Web draft clears both reference kinds');
+  console.log('Web verified slash skills and managed file references in the home draft');
+  await shot('chat-home-dark');
+  const leftDock = await dockId('sessions');
+  const centerDock = await dockId('session');
+  const bounds = await evaluate('Array.from(document.querySelectorAll(".dock"), dock => dock.getBoundingClientRect().left)');
+  assert.ok(bounds[1] > bounds[0]);
+  assert.equal(await evaluate('document.querySelectorAll("#activity button").length > 0'), true);
+  assert.equal(await evaluate('Math.round(document.querySelector("#activity").getBoundingClientRect().width)'), 48);
+  assert.equal(await evaluate('Math.round(document.querySelector("#activity .icon").getBoundingClientRect().width)'), 22);
+  assert.deepEqual(await evaluate('Array.from(document.querySelectorAll(".navigator-head, .tabrow:not([hidden])"), row => row.getBoundingClientRect().height)'), [34, 34]);
+  assert.equal(await evaluate('getComputedStyle(document.querySelector(".dock")).borderInlineEndWidth'), '0px');
+  assert.equal(await evaluate('document.querySelector("#activity [data-rail-view=layout]").getAttribute("aria-label")'), '恢复默认布局');
+  await evaluate('document.querySelector("#activity button[aria-label=浏览器]").focus()');
+  await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Tab', windowsVirtualKeyCode: 9 });
+  await call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Tab', windowsVirtualKeyCode: 9 });
+  assert.equal(await evaluate('document.activeElement.getAttribute("aria-label")'), '外部标签页');
+  await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Tab', windowsVirtualKeyCode: 9 });
+  await call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Tab', windowsVirtualKeyCode: 9 });
+  assert.equal(await evaluate('document.activeElement.getAttribute("aria-label")'), '恢复默认布局');
+  await until(() => evaluate('document.querySelector("[role=tooltip]")?.textContent === "恢复默认布局"'), 'keyboard tooltip for the layout reset');
+  assert.ok(await evaluate('document.querySelector("[role=tooltip]").getBoundingClientRect().left >= document.activeElement.getBoundingClientRect().right'));
+  await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', windowsVirtualKeyCode: 27 });
+  await evaluate('document.querySelector(".composer button[aria-label=配置模型]").click()');
+  assert.equal(await dockId('session'), centerDock);
+  assert.equal(await evaluate('document.querySelector("#workbench").inert'), true);
+  assert.ok(await evaluate('document.querySelector("button[aria-label=添加模型连接]").getClientRects().length > 0'));
+  await backManagement();
+  await shot('management-dark');
+  await management('.management-home button[aria-label="MCP 服务"]');
+  assert.ok(await evaluate(`document.querySelector('button[aria-label="添加 MCP 服务"]').getClientRects().length > 0`));
+  await backManagement();
+  await management('.management-home button[aria-label=系统提示词模板]');
+  assert.ok(await evaluate('Boolean(document.querySelector(".management-library button[aria-label=添加模板]"))'));
+  await backManagement();
+  await management('.management-home button[aria-label=设置]');
+  assert.equal(await evaluate('document.querySelector(".settings-tabs button[aria-label=授权]")'), null);
+  await setting('常规');
+  await shot('settings-dark');
+  await closeManagement();
+  await rail('archived');
+  assert.equal(await dockId('archived'), centerDock);
+  assert.equal(await dockId('session'), undefined);
+  await rail('session');
+  assert.equal(await dockId('archived'), undefined);
+  await rail('search');
+  assert.equal(await dockId('search'), leftDock);
+  await rail('sessions');
+  const selectorFor = (attribute, id) => `document.querySelector(${JSON.stringify(`[data-${attribute}="${id}"]`)})`;
+  const primaryGroup = selectorFor('workspace', workspace.id);
+  const secondaryGroup = selectorFor('workspace', otherWorkspace.id);
+  const defaultGroup = selectorFor('workspace', defaultId);
+  const treeRow = selectorFor('session', first.id);
+  const childRow = selectorFor('session', nested.id);
+  const looseRow = selectorFor('session', standalone.id);
+  const chatLabel = 'document.querySelector("[data-window=session] .window-title")?.textContent';
+  const openChat = async (id = first.id) => {
+    if (!(await dockId('sessions'))) await rail('sessions');
+    const row = selectorFor('session', id);
+    await until(() => evaluate(`Boolean(${row})`), 'the chat is present in the tree');
+    await evaluate(`${row}.querySelector('.tree-label').click()`);
+  };
+  const openHome = async group => {
+    if (!(await dockId('sessions'))) await rail('sessions');
+    await evaluate(`${group}.querySelector('.tree-create').click()`);
+  };
+  assert.equal(await evaluate(`${primaryGroup}.closest('.dock') === document.querySelector('.dock') && Boolean(${defaultGroup} && ${looseRow})`), true);
+  assert.ok(await evaluate('!document.querySelector("#activity select")'));
+  assert.ok(await evaluate(`${childRow}.querySelector('.tree-label').getBoundingClientRect().left
+    > ${treeRow}.querySelector('.tree-label').getBoundingClientRect().left`), 'child session is visually indented');
+  await evaluate(`${treeRow}.querySelector('.tree-label').click()`);
+  assert.equal(await evaluate(chatLabel), first.name);
+  assert.ok(await evaluate('!document.querySelector("[data-view=session] .tabrow select")'));
+  await evaluate(`${childRow}.querySelector('.tree-label').click()`);
+  assert.equal(await evaluate(chatLabel), nested.name);
+  assert.equal(await evaluate('document.querySelectorAll("[data-window=session]").length'), 1);
+  assert.equal(await evaluate('Boolean(document.querySelector("[data-window=session] .tabs"))'), false);
+  await evaluate(`${treeRow}.querySelector('.tree-label').click()`);
+  await evaluate(`document.querySelector('[data-window="session"] .dock-nav-menu').click()`);
+  await evaluate(`document.querySelector('[role="menuitem"][aria-label="最大化"]').click()`);
+  assert.equal(await evaluate('document.querySelectorAll(".dock").length'), 1);
+  await evaluate(`document.querySelector('[data-window="session"] .dock-nav-menu').click()`);
+  await evaluate(`document.querySelector('[role="menuitem"][aria-label="取消最大化"]').click()`);
+  assert.equal(await evaluate('document.querySelectorAll(".dock").length'), 2);
+  assert.equal(await evaluate('document.querySelector("#activity button[aria-label=会话树]").dataset.selected'), 'true');
+  await evaluate(`${primaryGroup}.querySelector('.tree-label').click()`);
+  assert.ok(await evaluate(`!${treeRow} && !${childRow} && Boolean(${looseRow})`));
+  assert.equal(await evaluate(chatLabel), first.name);
+  await evaluate(`${primaryGroup}.querySelector('.tree-label').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))`);
+  assert.ok(await evaluate(`Boolean(${treeRow} && ${childRow})`));
+
+  for (const [group, targetWorkspace] of [[secondaryGroup, otherWorkspace.id], [defaultGroup, defaultId]]) {
+    await evaluate(`${group}.querySelector('.tree-label').click()`);
+    assert.equal(await evaluate(`${group}.querySelector('.tree-label').getAttribute('aria-expanded')`), 'false');
+    const before = (await runtime.dispatch('session.list')).length;
+    await evaluate(`${group}.querySelector('button[aria-label=新建会话]').click()`);
+    await until(() => evaluate(`document.querySelector('.session-workspace-select')?.value === ${JSON.stringify(targetWorkspace)}
+      && ${chatLabel} === '会话首页'`), 'Web opens chat home in the chosen workspace');
+    assert.equal((await runtime.dispatch('session.list')).length, before);
+    assert.equal(await evaluate(`${group}.querySelector('.tree-label').getAttribute('aria-expanded')`), 'false');
+    await evaluate(`${group}.querySelector('.tree-label').click()`);
+  }
+  assert.equal(runtime.snapshot().selectedWorkspaceId, workspace.id);
+  await openChat();
+  const mockClipboard = () => evaluate(`(() => {
+    let text = '';
+    Object.defineProperty(navigator, 'clipboard', { value: {
+      writeText: async value => { text = value },
+      readText: async () => text,
+    } });
+  })()`);
+  await mockClipboard();
+  await openFileTree();
+  const fileScope = 'document.querySelector("[aria-label=文件工作区]")';
+  const searchScope = 'document.querySelector("[aria-label=搜索工作区]")';
+  const choose = (control, id) => evaluate(`(() => {
+    const select = ${control};
+    select.value = ${JSON.stringify(id)};
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+  })()`);
+  assert.equal(await evaluate(fileScope + '.value'), workspace.id);
+  assert.equal(await evaluate(fileScope + '.selectedOptions[0].textContent'), workspace.name);
+  assert.ok((await evaluate(`Array.from(${fileScope}.options, option => option.textContent)`)).includes('mokrew'));
+  assert.ok(await evaluate(fileScope + '.closest(".navigator-head").querySelectorAll("select").length === 1'));
+  const fileRow = name => `document.querySelector(${JSON.stringify('.file-row[aria-label="' + name + '"]')})`;
+  await choose(fileScope, otherWorkspace.id);
+  const notesRow = fileRow('notes');
+  await until(() => evaluate(`Boolean(${notesRow})`), 'file tree follows its workspace selector');
+  const folderMask = row => evaluate(`getComputedStyle(${row}.querySelector('.file-folder')).maskImage`);
+  assert.match(await folderMask(notesRow), /\/folder\.svg/u);
+  await evaluate(`${notesRow}.click()`);
+  const guideRow = fileRow('guide.md');
+  await until(() => evaluate(`Boolean(${guideRow})`), 'folder expands in the selected workspace');
+  assert.match(await folderMask(notesRow), /\/folder-open\.svg/u);
+  assert.deepEqual(await evaluate(`[${notesRow}, ${guideRow}].map(row => {
+    const style = getComputedStyle(row);
+    return [row.offsetHeight, style.fontSize, style.paddingInlineStart, style.borderRadius];
+  })`), [[22, '11px', '8px', '0px'], [22, '11px', '22px', '0px']]);
+  assert.ok(await evaluate('document.querySelector(".file-list").scrollWidth > document.querySelector(".file-list").clientWidth'));
+  const expectedIcons = Object.entries(fileIcons);
+  await until(() => evaluate(`${JSON.stringify(expectedIcons)}.every(([name, icon]) => {
+    const row = document.querySelector('.file-row[aria-label="' + name + '"]');
+    const image = row?.querySelector('img.file-icon');
+    return image?.naturalWidth > 0 && image.getAttribute('src') === '/file-icons/' + icon + '.svg';
+  })`), 'the old file icons load from the build for names, suffixes and dotfiles');
+  const emptyRow = fileRow('Empty folder');
+  await evaluate(`${emptyRow}.click()`);
+  await until(() => evaluate(`!${emptyRow}.querySelector('.file-disclosure').hasAttribute('data-expandable')`), 'an empty folder has no disclosure arrow');
+  await shot('file-tree-icons');
+  await choose(fileScope, workspace.id);
+  await evaluate('document.querySelector("#activity [data-rail-view=search]").click()');
+  await choose(searchScope, otherWorkspace.id);
+  assert.equal(await evaluate(searchScope + '.selectedOptions[0].textContent'), otherWorkspace.name);
+  const searchInput = (fields) => evaluate(`(() => {
+    for (const [field, value] of ${JSON.stringify(fields)}) {
+      const input = document.querySelector('.search-form ' + field);
+      input.value = value;
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+  })()`);
+  const searchPaths = () => evaluate('[...document.querySelectorAll(".search-result-list .search-location")].map(path => path.textContent)');
+  assert.equal(await evaluate('document.querySelector(".search-form [aria-label=替换为]").parentElement.hidden'), true);
+  await searchInput([['input[type=search]', 'needle'], ['[aria-label^=包含路径]', 'notes/**/*.md']]);
+  await until(() => evaluate('document.querySelectorAll(".search-result-list > li > button.search-hit").length === 2'),
+    'matching lines appear as individual result rows');
+  assert.deepEqual(await searchPaths(), ['notes/guide.md', 'notes/private/keep.md']);
+  assert.equal(await evaluate('document.querySelector(".search-hit").title.endsWith("guide.md:2:7")'), true);
+  await searchInput([['[aria-label^=排除路径]', 'notes/private/']]);
+  await until(() => evaluate('document.querySelector(".navigator-feedback")?.textContent.includes("2 处匹配，1 个文件")'), 'case insensitive, filtered workspace search');
+  assert.deepEqual(await searchPaths(), ['notes/guide.md']);
+  await evaluate('document.querySelector(".search-hit").click()');
+  await until(() => evaluate('document.querySelector(".editor-position")?.textContent === "行 2，列 7"'), 'search result reveals the exact line and column');
+  await shot('search-jump');
+  const setText = value => evaluate(`monaco.editor.getModels()[0].setValue(${JSON.stringify(value)})`);
+  await setText(guide.replaceAll('\r\n', '\n') + 'Local edit');
+  await evaluate('document.querySelector(".search-action[aria-expanded]").click()');
+  const replacementField = '[aria-label=替换为]';
+  const searchControls = await evaluate(`['input[type=search]', '${replacementField}', '[aria-label^=包含路径]', '[aria-label^=排除路径]']
+    .map(selector => {
+      const input = document.querySelector('.search-form ' + selector);
+      const { left, right, height } = input.getBoundingClientRect();
+      return { left, right, height, radius: getComputedStyle(input).borderRadius };
+    })`);
+  assert.equal(searchControls[0].left, searchControls[1].left);
+  assert.equal(searchControls[0].right, searchControls[3].right);
+  assert.ok(searchControls.every(control => control.height === 30 && control.radius === '0px'));
+  await searchInput([[replacementField, 'thread']]);
+  assert.deepEqual(await evaluate(`[...document.querySelectorAll('.search-replacement-preview')].map(pair => {
+    const before = pair.querySelector('mark');
+    return [before.textContent, getComputedStyle(before).textDecorationLine, pair.querySelector('ins').textContent];
+  })`), [['Needle', 'line-through', 'thread'], ['NEEDLE', 'line-through', 'thread']]);
+  await shot('search-replace');
+  await searchInput([[replacementField, '']]);
+  assert.equal(await evaluate('document.querySelectorAll(".search-excerpt mark:not(.replace-before)").length'), 2);
+  const replace = () => evaluate('document.querySelector(".search-form [aria-label=全部替换]").click()');
+  await replace();
+  await until(() => evaluate('document.querySelector("#notice").textContent.includes("未保存的改动")'), 'replace refuses to overwrite an open draft');
+  assert.equal(readFileSync(guidePath, 'utf8'), guide);
+  await setText(guide.replaceAll('\r\n', '\n'));
+  await replace();
+  await until(() => evaluate('document.querySelector(".navigator-feedback")?.textContent.includes("已替换 2 处")'), 'empty replacement applied');
+  assert.equal(await evaluate('document.querySelector("[role=menuitem][aria-label=允许这次]")'), null);
+  assert.equal(readFileSync(guidePath, 'utf8'), '# Surface guide\r\nStart  and .\r\n');
+  assert.equal(readFileSync(join(notes, 'private', 'keep.md'), 'utf8'), 'Keep needle.\n');
+  assert.equal(readFileSync(join(notes, 'ignore.txt'), 'utf8'), 'Keep needle.\n');
+  assert.equal(runtime.snapshot().selectedWorkspaceId, workspace.id);
+  await until(() => evaluate('monaco.editor.getModels()[0].getValue().includes("Start  and .")'), 'open clean editor refreshed after replacement');
+  const editorAction = label => evaluate(`document.querySelector(${JSON.stringify('.editor-toolbar [aria-label="' + label + '"]')}).click()`);
+  const isWrapped = () => evaluate('document.querySelector(".editor-toolbar [aria-label=自动换行]").getAttribute("aria-pressed")');
+  assert.equal(await isWrapped(), 'true');
+  await editorAction('自动换行');
+  assert.equal(await isWrapped(), 'false');
+  await editorAction('预览 Markdown');
+  assert.equal(await evaluate('document.querySelector(".editor-preview h1 .markdown-heading-content").textContent'), 'Surface guide');
+  await shot('editor-markdown');
+  await evaluate('document.querySelector("#activity [data-rail-view=editor]").click()');
+  assert.equal(await dockId('editor'), undefined);
+  await evaluate('document.querySelector("#activity [data-rail-view=editor]").click()');
+  await until(() => evaluate('document.querySelector(".editor-preview h1 .markdown-heading-content")?.textContent === "Surface guide"'), 'editor restores Markdown preview');
+  await editorAction('显示源文件');
+  assert.equal(await isWrapped(), 'false');
+  await setText('# Dirty change');
+  await evaluate('document.querySelector("[data-view=editor] .tab-close").click()');
+  await until(() => evaluate('Boolean(document.querySelector(".editor-close-dialog[open]"))'), 'editor dirty close prompt');
+  await shot('editor-dirty-close');
+  await evaluate('document.querySelector(".editor-close-dialog [aria-label=取消]").click()');
+  assert.equal(await evaluate('monaco.editor.getModels()[0].getValue()'), '# Dirty change');
+  await evaluate('document.querySelector("[data-view=editor] .tab-close").click()');
+  await until(() => evaluate('Boolean(document.querySelector(".editor-close-dialog[open]"))'), 'dirty close reopened');
+  await evaluate('document.querySelector(".editor-close-dialog [aria-label=放弃]").click()');
+  await until(() => dockId('editor-empty'), 'closing the last file leaves the empty Editor');
+  await openFileTree();
+  await until(() => evaluate(`Boolean(${fileRow('reading-preview.md')})`), 'Markdown fixture in the file tree');
+  await evaluate(fileRow('reading-preview.md') + '.click()');
+  await until(() => evaluate(`(() => {
+    const lines = document.querySelector('.editorHost .view-lines');
+    const font = [...document.fonts].find(face => face.family.includes('Fira Code'));
+    return lines && font?.status === 'loaded' && getComputedStyle(lines).fontSize === '14px'
+      && getComputedStyle(lines).fontFamily.includes('Fira Code') && monaco.editor.getModels()[0].getOptions().tabSize === 2;
+  })()`), 'source uses the packaged Fira Code and two-space indentation');
+  await shot('editor-source');
+  await editorAction('预览 Markdown');
+  const article = 'document.querySelector(".markdown-preview-content")';
+  await evaluate('document.fonts.ready.then(() => true)');
+  assert.deepEqual(await evaluate(`(() => {
+    const paper = ${article};
+    const heading = paper.querySelector('h1');
+    return [getComputedStyle(paper).fontFamily.split(',')[0], getComputedStyle(paper).paddingInlineStart,
+      getComputedStyle(heading).fontSize, getComputedStyle(paper.firstElementChild).rowGap,
+      [...document.fonts].filter(face => face.family.includes('Sarasa UI SC') && face.status === 'loaded').length];
+  })()`), ['"Sarasa UI SC"', '36px', '26px', '10px', 2]);
+  assert.deepEqual(await evaluate(`[...${article}.querySelectorAll('.markdown-outline a')].map(link => link.getAttribute('href'))`),
+    ['#editor-preview', '#usage', '#usage-2', '#' + encodeURIComponent('最后一节')]);
+  assert.equal(await evaluate(`${article}.querySelector('.markdown-table').textContent.includes('Document')`), true);
+  assert.equal(await evaluate(`${article}.querySelectorAll('input[type=checkbox]:disabled').length`), 2);
+  assert.equal(await evaluate(`${article}.querySelectorAll('.katex').length`), 5);
+  assert.equal(await evaluate(`${article}.querySelector('p code').textContent`), '$price$');
+  assert.deepEqual(await evaluate(`(() => {
+    const block = ${article}.querySelector('.markdown-code-block:has(.language-ts)');
+    const keyword = block.querySelector('.token.keyword');
+    const literal = block.querySelector('.token.string');
+    const meta = block.querySelector('.markdown-code-meta').getBoundingClientRect();
+    const top = block.getBoundingClientRect().top;
+    const copy = block.querySelector('.markdown-code-copy');
+    return [keyword.textContent, getComputedStyle(keyword).color, getComputedStyle(literal).color,
+      copy.textContent, copy.getAttribute('aria-label'), getComputedStyle(copy.querySelector('.icon')).maskImage.includes('/copy.svg'),
+      meta.top < top && meta.bottom > top];
+  })()`), ['const', 'rgb(198, 120, 221)', 'rgb(152, 195, 121)', '', '复制', true, true]);
+  const codeCopy = `${article}.querySelector('.markdown-code-block:has(.language-ts) .markdown-code-copy')`;
+  await evaluate(codeCopy + '.click()');
+  assert.equal(await evaluate('navigator.clipboard.readText()'), previewCode);
+  assert.equal(await evaluate(`getComputedStyle(${codeCopy}.querySelector('.icon')).maskImage.includes('/check.svg')`), true);
+  await until(() => evaluate(`${codeCopy}.getAttribute('aria-label') === '复制'`), 'code copy icon returns after feedback');
+  await evaluate(`${article}.querySelector('.markdown-math-block').dispatchEvent(new MouseEvent('dblclick'))`);
+  assert.equal(await evaluate('navigator.clipboard.readText()'), 'E = mc^2');
+  await until(() => evaluate(`(() => {
+    const diagram = ${article}?.querySelector('.markdown-diagram');
+    const fallback = ${article}?.querySelector('.markdown-diagram-status');
+    return diagram?.naturalWidth > 0 && fallback?.nextElementSibling.textContent.includes('not a Mermaid diagram');
+  })()`), 'bundled Mermaid renders a diagram and preserves unrenderable source');
+  await shot('editor-reading-preview');
+  await evaluate(`${article}.querySelector('.markdown-outline li:last-child a').click()`);
+  assert.equal(await evaluate('document.activeElement.id'), 'echo-preview-最后一节');
+  assert.ok(await evaluate(`${article}.parentElement.scrollTop > 0`));
+  await evaluate(fileRow('editor-logo.svg') + '.click()');
+  await until(() => evaluate('monaco.editor.getModels()[0]?.getValue().startsWith("<svg")'), 'SVG source loaded in the editor');
+  await setText(svg.replace('width="120" height=', 'width="144" height='));
+  await editorAction('预览 SVG');
+  await until(() => evaluate('document.querySelector(".editor-svg-preview img")?.naturalWidth === 144'), 'SVG preview reads the current unsaved draft');
+  await editorAction('显示源文件');
+  assert.ok(await evaluate('monaco.editor.getModels()[0].getValue().includes(\'width="144"\')'));
+  const closeActiveFile = () => evaluate('document.querySelector("[data-view=editor] .tab[data-active=true] .tab-close").click()');
+  await closeActiveFile();
+  await until(() => evaluate('Boolean(document.querySelector(".editor-close-dialog[open]"))'), 'SVG draft prompts before closing');
+  await evaluate('document.querySelector(".editor-close-dialog [aria-label=放弃]").click()');
+  await until(() => evaluate(`${article}?.parentElement.scrollTop > 0`), 'the Markdown tab restores preview and scroll position');
+  await closeActiveFile();
+  await until(() => dockId('editor-empty'), 'the editor returns to its empty state');
+  await rail('editor');
+  assert.equal(await dockId('editor-empty'), undefined);
+  await openFileTree();
+  assert.equal(await evaluate(fileScope + '.value'), workspace.id);
+  await evaluate('document.querySelector("#activity [data-rail-view=search]").click()');
+  assert.equal(await evaluate(searchScope + '.value'), otherWorkspace.id);
+  await evaluate('document.querySelector("#activity [data-rail-view=search]").click()');
+  await openFileTree();
+  await moveWindow('search', 8);
+  assert.equal(await dockId('search'), '8');
+  assert.equal(await dockId('files'), leftDock);
+  await moveWindow('search', leftDock);
+  assert.equal(await dockId('search'), leftDock);
+  assert.equal(await dockId('files'), undefined);
+  await rail('files');
+  assert.equal(await dockId('files'), leftDock);
+  assert.equal(await dockId('search'), undefined);
+  console.log('Graphical workspace search, direct replacement, editor jump, Markdown preview and dirty close verified');
+  let rightDock;
+  const maximizeEditor = async active => {
+    await evaluate('document.querySelector("[data-window=editor] .dock-nav-menu").click()');
+    await evaluate('document.querySelector(' + JSON.stringify('[role=menuitem][aria-label="' + (active ? '最大化' : '取消最大化') + '"]') + ').click()');
+    await until(() => evaluate(`document.querySelectorAll('.dock').length === ${active ? 1 : 3}
+      && ${active ? '' : '!'}(document.querySelector('[data-window=editor]').getBoundingClientRect().width > 1100)`),
+    active ? 'the editor uses the full window' : 'the workspace restores the three Docks');
+  };
+  for (const [name, selector, editLabel] of specimens) {
+    const spreadsheet = name.endsWith('.xlsx');
+    const portable = name.endsWith('.pdf');
+    await openFileTree();
+    assert.equal(await dockId('files'), leftDock);
+    const match = fileRow(name);
+    await until(() => evaluate('Boolean(' + match + ')'), 'file tree for ' + name);
+    await evaluate(match + '.click()');
+    await until(() => evaluate('Boolean(document.querySelector(' + JSON.stringify(selector) + '))'), 'native document view ' + name);
+    if (name.endsWith('.pdf')) await until(() => evaluate('Boolean(document.querySelector(".pdf-text"))'), 'PDF drawing completed');
+    if (name.endsWith('.pptx')) {
+      await until(() => evaluate(`(() => {
+        const slide = document.querySelector('.document-pages .slide-surface[data-document-page="1"]');
+        const paragraphs = [...(slide?.querySelectorAll('.slide-text-paragraph') ?? [])];
+        const title = paragraphs.find(node => node.textContent.trim() === 'Example file')?.getBoundingClientRect();
+        const byline = paragraphs.find(node => node.textContent.trim().startsWith('Created by:'))?.getBoundingClientRect();
+        return title?.height > 0 && byline?.height > 0
+          && Math.abs(slide.clientWidth / slide.clientHeight - 16 / 9) < 0.02 && byline.bottom <= title.top;
+      })()`), 'PowerPoint uses the source aspect ratio and positions vertically anchored text without overlap');
+    }
+    assert.equal(await evaluate('document.querySelectorAll(".dock").length'), 3);
+    rightDock ??= await dockId('document');
+    assert.equal(await dockId('document'), rightDock);
+    assert.equal(await dockId('session'), centerDock);
+    await resize(1920, 1080);
+    await maximizeEditor(true);
+    await until(() => evaluate('Boolean(document.querySelector(' + JSON.stringify(selector) + '))'), 'wide read view ' + name);
+    if (name.endsWith('.pdf')) await until(() => evaluate('Boolean(document.querySelector(".pdf-text span"))'), 'PDF drawing in the wide read view');
+    await shot('document-wide-read-' + name.split('.').at(-1));
+    const subject = await evaluate(`(() => {
+      const view = document.querySelector(".document-body");
+      const node = document.createTreeWalker(view, NodeFilter.SHOW_TEXT);
+      while (node.nextNode()) {
+        const parent = node.currentNode.parentElement;
+        if (parent.closest("button,select,[hidden]") || ${spreadsheet} && !parent.closest('td[data-cell]')) continue;
+        const candidate = node.currentNode.data.trim().match(/[^\\s]{3,40}/u)?.[0];
+        if (candidate) return candidate;
+      }
+      return "";
+    })()`);
+    assert.ok(subject, 'searchable text from ' + name);
+    const search = 'document.querySelector(".document-reading-controls input[aria-label=搜索]")';
+    await evaluate(`(() => {
+      const control = ${search};
+      control.value = ${JSON.stringify(subject)};
+      control.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    })()`);
+    try {
+      await until(() => evaluate(spreadsheet
+        ? `document.querySelector('.worksheet-active-cell')?.textContent.includes(${JSON.stringify(subject)})`
+        : `getSelection().toString() === ${JSON.stringify(subject)}`), 'search locates a match in ' + name);
+    } catch (error) {
+      const state = await evaluate(`(() => {
+        const pane = document.querySelector('.document-pane');
+        return { selected: getSelection().toString(), page: pane.querySelector('.page-controls input[type="number"]')?.value,
+          drawnPages: [...pane.querySelectorAll('.pdf-stage:has(.pdf-text)')].map(stage => stage.dataset.page) };
+      })()`);
+      throw new Error(error.message + ' ' + JSON.stringify({ subject, ...state }), { cause: error });
+    }
+    await evaluate('document.querySelector(".dock .actions button[aria-label=复制]").click()');
+    await until(async () => await evaluate('navigator.clipboard.readText()') === subject, 'read-only copy from ' + name);
+    const docView = (selector) => 'document.querySelector(' + JSON.stringify('.document-pane ' + selector) + ')';
+    assert.ok(await evaluate(`Boolean(${docView('.document-reading-controls:not([hidden]) input[type="search"]')})
+      && Boolean(${docView('.editor-toolbar .editor-status .document-format')})
+      && Boolean(${docView('.editor-toolbar .editor-tools .document-mode')})
+      && !${docView('.editor-toolbar')}.querySelector('input,select')`), `reading toolbar and file footer are distinct in ${name}`);
+    const activeId = await evaluate('JSON.parse(document.querySelector("[data-view=document] .tab[data-active=true]").dataset.tabKey)[1]');
+    const readOnly = await runtime.dispatch('document.status', { id: activeId });
+    await assert.rejects(runtime.dispatch('document.command', { id: activeId, direction: 'undo' }), /只读模式/u);
+    const paper = spreadsheet ? '.sheet-paper' : portable ? '.pdf-stage' : '[data-document-page]';
+    const paintedLast = spreadsheet ? '.sheet-paper-grid' : portable ? 'canvas.pdf-page' : name.endsWith('.docx') ? 'p,table' : '.slide-shape';
+    if (spreadsheet) {
+      assert.equal(await evaluate(docView('.worksheet-formula input[aria-label="公式栏"]') + '.readOnly'), true);
+      const zoom = docView('.document-reading-controls input[data-zoom]');
+      assert.equal(await evaluate(zoom + '.value'), '100%');
+      await evaluate(docView('.document-reading-controls button[aria-label="放大"]') + '.click()');
+      assert.equal(await evaluate(zoom + '.value'), '110%');
+      await evaluate(docView('.document-reading-controls button[aria-label="原始大小"]') + '.click()');
+      await evaluate(`(() => {
+        const address = ${docView('.worksheet-formula input[aria-label="单元格地址"]')};
+        address.value = 'E1048576';
+        address.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Enter' }));
+      })()`);
+      try {
+        await until(() => evaluate('Boolean(' + docView('td[data-cell="E1048576"][aria-selected=true]') + ')'),
+          'worksheet can reach its last address');
+      } catch (error) {
+        const grid = await evaluate(`(() => {
+          const scroll = ${docView('.worksheet-scroll')};
+          const window = scroll.querySelector('.worksheet-window');
+          return { address: ${docView('.worksheet-formula input')}.value, x: scroll.scrollLeft, y: scroll.scrollTop,
+            width: scroll.scrollWidth, height: scroll.scrollHeight, clientWidth: scroll.clientWidth, clientHeight: scroll.clientHeight,
+            corner: window?.querySelector('td')?.title, end: [...(window?.querySelectorAll('td') ?? [])].at(-1)?.title };
+        })()`);
+        throw new Error(error.message + ' ' + JSON.stringify(grid), { cause: error });
+      }
+      await evaluate(docView('button[aria-label="打印预览"]') + '.click()');
+    }
+    const pageInput = docView('.page-controls input[type="number"]');
+    await until(() => evaluate('Number(' + pageInput + '?.max) > 1'), 'multiple preview pages in ' + name);
+    const total = await evaluate('Number(' + pageInput + '.max)');
+    const pageOf = (page) => docView(portable ? `${paper}[data-page="${page}"]:not([hidden])`
+      : `${paper}[data-document-page="${page}"]:not([hidden])`);
+    const setPage = page => evaluate(`(() => {
+      const input = ${pageInput};
+      input.value = ${JSON.stringify(String(page))};
+      input.dispatchEvent(new Event('change'));
+    })()`);
+    const within = docView(spreadsheet ? '.worksheet-print' : '.document-body');
+    await evaluate(`${within}.scrollTop = ${within}.scrollHeight`);
+    try {
+      await until(() => evaluate(`(() => {
+        const viewport = ${within};
+        const lastPage = ${pageOf(total)};
+        if (!lastPage?.querySelector(${JSON.stringify(paintedLast)})) return false;
+        if (viewport.scrollHeight > viewport.clientHeight) return Number(${pageInput}.value) === ${total};
+        return lastPage.getBoundingClientRect().bottom <= viewport.getBoundingClientRect().bottom + 1;
+      })()`), 'continuous preview reaches the last page in ' + name);
+    } catch (error) {
+      const position = await evaluate(`(() => {
+        const viewport = ${within};
+        const lastPage = ${pageOf(total)};
+        return { current: Number(${pageInput}.value), total: Number(${pageInput}.max), expected: ${total},
+          scrollTop: viewport.scrollTop, scrollHeight: viewport.scrollHeight, clientHeight: viewport.clientHeight,
+          lastPageContent: lastPage && Array.from(lastPage.children, node => node.tagName + '.' + node.className) };
+      })()`);
+      throw new Error(error.message + ' ' + JSON.stringify(position), { cause: error });
+    }
+    await setPage(total);
+    await evaluate(docView('button[aria-label="单页查看"]') + '.click()');
+    await until(() => evaluate(`Boolean(${pageOf(total)}) && document.querySelectorAll(${JSON.stringify('.document-pane ' + paper + ':not([hidden])')}).length === 1`),
+      'single-page preview keeps the last page in ' + name);
+    await evaluate(docView('button[aria-label="上一页"]') + '.click()');
+    await until(() => evaluate('Boolean(' + pageOf(total - 1) + ')'), 'previous page in ' + name);
+    await evaluate(docView('button[aria-label="下一页"]') + '.click()');
+    await until(() => evaluate('Boolean(' + pageOf(total) + ')'), 'next page in ' + name);
+    await setPage(1);
+    await until(() => evaluate('Boolean(' + pageOf(1) + ')'), 'jump by page number in ' + name);
+    await setPage(total);
+    await until(() => evaluate('Boolean(' + pageOf(total) + ')'), 'jump directly to the last page in ' + name);
+    await setPage(1);
+    await evaluate(docView('button[aria-label="连续查看"]') + '.click()');
+    if (spreadsheet) {
+      await evaluate(docView('button[aria-label="工作表网格"]') + '.click()');
+      await until(() => evaluate('Boolean(' + docView('td[data-cell="E1048576"][aria-selected=true]') + ')'),
+        'worksheet restores the grid selection after returning from print preview');
+      await evaluate(`(() => {
+        const address = ${docView('.worksheet-formula input[aria-label="单元格地址"]')};
+        address.value = 'A1';
+        address.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Enter' }));
+      })()`);
+      await until(() => evaluate('Boolean(' + docView('td[data-cell="A1"][aria-selected=true]') + ')'), 'return to worksheet A1');
+    }
+    const mode = 'document.querySelector(".dock .actions button[aria-label=编辑]")';
+    await until(() => evaluate('Boolean(' + mode + ')'), 'read-only mode ' + name);
+    assert.equal(await evaluate(mode + '.getAttribute("aria-pressed")'), 'false');
+    const modeBounds = await evaluate(mode + '.getBoundingClientRect().toJSON()');
+    const editTool = docView('.document-ribbon:not([hidden]) button[aria-label="' + editLabel + '"]');
+    const openRibbon = label => evaluate(docView('.document-ribbon button[role="tab"][aria-label="' + label + '"]') + '.click()');
+    assert.equal(await evaluate('Boolean(' + editTool + ')'), false);
+    await evaluate('window.modeControl = ' + mode + '; window.modeControl.click()');
+    await until(() => evaluate(`Boolean(${docView('.office-ribbon-head')}) && !${docView('.document-ribbon')}.hidden && ${docView('.document-reading-controls')}.hidden`), 'editor uses its own ribbon ' + name);
+    await openRibbon('开始');
+    await until(() => evaluate('Boolean(document.querySelector("button.icon-button[aria-label=只读]") && ' + editTool + ')'),
+      'format-specific edit controls ' + name);
+    assert.equal(await evaluate('window.modeControl === document.querySelector(".document-mode")'), true);
+    assert.equal(await evaluate('window.modeControl.getAttribute("aria-pressed")'), 'true');
+    const editingModeBounds = await evaluate('window.modeControl.getBoundingClientRect().toJSON()');
+    for (const edge of ['left', 'right', 'bottom']) {
+      assert.equal(editingModeBounds[edge], modeBounds[edge], 'mode toggle stays anchored in the file footer in ' + name);
+    }
+    const expectedTabs = spreadsheet ? ['开始', '插入', '页面布局', '公式', '数据', '审阅', '视图']
+      : portable ? ['开始', '编辑', '页面', '批注', '工具', '填写并签名', '保护', '转换']
+        : name.endsWith('.pptx') ? ['开始', '插入', '设计', '切换', '绘图', '动画', '放映', '审阅', '视图', '工具']
+          : ['开始', '插入', '绘图', '设计', '布局', '引用', '邮件合并', '审阅', '视图', '开发工具'];
+    assert.deepEqual(await evaluate(`Array.from(${docView('.document-ribbon-tabs')}.querySelectorAll('[role=tab]:not(.office-context-tab)'),
+      tab => tab.textContent)`), expectedTabs, 'standard ribbon tab order in ' + name);
+    const completeGroups = `(() => {
+      const groups = ${docView('.office-ribbon-groups')};
+      const slots = Array.from(groups.querySelectorAll('.office-group-slot'));
+      const rail = groups.getBoundingClientRect();
+      const visible = slots.filter(slot => !slot.inert);
+      return { shown: visible.length, total: slots.length, compact: visible.filter(slot => slot.dataset.officeGroup === 'compact').length, fits: visible.every(slot => {
+        const span = slot.getBoundingClientRect();
+        return span.left >= rail.left - 1 && span.right <= rail.right + 1;
+      }) };
+    })()`;
+    const wideControls = await evaluate(`(() => {
+      const tabs = ${docView('.document-ribbon-tabs')};
+      const file = ${docView('.office-file-menu')}.getBoundingClientRect();
+      const quick = ${docView('.office-quick-actions')}.getBoundingClientRect();
+      const rect = tabs.getBoundingClientRect();
+      return tabs.scrollWidth <= tabs.clientWidth + 1
+        && file.right <= rect.left && rect.right <= quick.left;
+    })()`);
+    assert.equal(wideControls, true, 'wide editor separates the file menu, all ribbon tabs and quick actions in ' + name);
+    const wideGroups = await evaluate(completeGroups);
+    assert.ok(wideGroups.fits && wideGroups.shown === wideGroups.total && wideGroups.compact < wideGroups.shown,
+      'wide Home ribbon keeps every group accessible and unclipped in ' + name + ' ' + JSON.stringify(wideGroups));
+    if (!portable) {
+      assert.ok(await evaluate(`(() => {
+        const family = ${docView('.office-font-family')}.getBoundingClientRect();
+        const size = ${docView('.office-font-size')}.getBoundingClientRect();
+        const bold = ${docView('button[aria-label="加粗"]')}.getBoundingClientRect();
+        const italic = ${docView('button[aria-label="斜体"]')}.getBoundingClientRect();
+        return Math.abs(family.top - size.top) < 1 && size.left - family.right <= 4
+          && Math.abs(bold.left - family.left) < 2 && bold.top >= family.bottom
+          && italic.left - bold.right <= 4 && Math.abs(italic.top - bold.top) < 1;
+      })()`), 'font selectors share a row above adjacent glyph buttons in ' + name);
+    }
+    await shot('document-wide-edit-' + name.split('.').at(-1));
+    await assert.rejects(runtime.dispatch('document.command', { id: activeId, direction: 'undo', revision: readOnly.revision }),
+      /读取当前文档版本/u);
+    const undo = async () => {
+      const button = docView('button[aria-label="撤销"]:not(:disabled)');
+      await until(() => evaluate(`Boolean(${button})`), 'undo available in ' + name);
+      await evaluate(button + '.click()');
+      await until(async () => !(await runtime.dispatch('document.status', { id: activeId })).dirty, 'undo returns to clean AST in ' + name);
+      await until(() => evaluate(`Boolean(${docView('button[aria-label="撤销"]:disabled')})`), 'undo redraws the document controls in ' + name);
+    };
+    const testChange = 'Workbench native text';
+    const editedProjection = async (id) => {
+      if (spreadsheet) {
+        const overview = (await runtime.dispatch('document.preview', { id, view: 'workbench' })).content;
+        const { rows } = (await runtime.dispatch('document.preview', {
+          id, view: 'grid', sheet: overview.workbook.sheets[0].id, rowStart: 1, columnStart: 1, rowCount: 1, columnCount: 1,
+        })).content;
+        return rows[0]?.cells[0]?.formulaBarValue === '=1+2';
+      }
+      const { content } = await runtime.dispatch('document.preview', { id, page: 1 });
+      if (portable) return content.pageSizes.length === total + 1;
+      const astText = content.word ? content.word.blocks.map(block => block.text).join(' ')
+        : content.presentation.slides.flatMap(slide => slide.elements.map(shape => shape.text)).join(' ');
+      return astText.includes(testChange);
+    };
+    if (spreadsheet) {
+      await evaluate(`(() => {
+        const formula = ${docView('.worksheet-formula input[aria-label="公式栏"]')};
+        formula.focus(); formula.value = '=1+2';
+        formula.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      })()`);
+    } else if (!portable) {
+      const editable = docView('[data-inline-editable]');
+      await until(() => evaluate('Boolean(' + editable + ')'), 'in-place native editor in ' + name);
+      await evaluate(`${editable}.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))`);
+      const inline = docView('.document-inline-input');
+      await until(() => evaluate('Boolean(' + inline + ')'), 'enter in-place text field in ' + name);
+      await evaluate(`(() => {
+        const field = ${inline};
+        field.value += ${JSON.stringify(' ' + testChange)};
+        field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      })()`);
+    } else {
+      await openRibbon('页面');
+      await evaluate(docView('button[aria-label="插入空白页"]') + '.click()');
+    }
+    await until(() => editedProjection(activeId), 'editor changes the native projection in ' + name);
+    const resource = await runtime.dispatch('document.download', { id: activeId });
+    const exported = join(home, 'native-edit-' + name);
+    writeFileSync(exported, runtime.resources.bytes(resource.id));
+    const reopened = await runtime.dispatch('document.open', { path: exported, workspace: workspace.id });
+    assert.equal(await editedProjection(reopened.id), true, 'native edit survives serialization and reopening in ' + name);
+    if (portable) await openRibbon('开始');
+    await undo();
+    if (name.endsWith('.docx')) {
+      await evaluate(`(() => {
+        const paragraph = ${docView('[data-inline-editable]')};
+        const walker = document.createTreeWalker(paragraph, NodeFilter.SHOW_TEXT);
+        let run = walker.nextNode();
+        while (run && !run.data.trim()) run = walker.nextNode();
+        paragraph.focus();
+        window.getSelection().setBaseAndExtent(run, 0, run, Math.min(run.length, 5));
+        paragraph.dispatchEvent(new KeyboardEvent('keyup', { key: 'ArrowRight', bubbles: true }));
+      })()`);
+      await until(() => evaluate(`Boolean(${docView('button[aria-label="加粗"]:not(:disabled)')})`), 'Word font group follows the selected text');
+      await evaluate(docView('button[aria-label="加粗"]') + '.click()');
+      await until(async () => (await runtime.dispatch('document.status', { id: activeId })).dirty, 'Word ribbon updates native run formatting');
+      await undo();
+      await openRibbon('布局');
+      await evaluate(docView('button[aria-label="横向纸张"]') + '.click()');
+      await until(async () => {
+        const { content } = await runtime.dispatch('document.preview', { id: activeId });
+        return content.word.sections[0].pageLayout.orientation === 'landscape';
+      }, 'Word layout ribbon changes the native section');
+      await openRibbon('开始');
+      await undo();
+    } else if (name.endsWith('.pptx')) {
+      await openRibbon('插入');
+      await evaluate(docView('button[aria-label="复制幻灯片"]') + '.click()');
+      await until(async () => (await runtime.dispatch('document.preview', { id: activeId })).content.presentation.slides.length === total + 1,
+        'the presentation ribbon duplicates the active slide');
+      await openRibbon('开始');
+      await undo();
+      await openRibbon('设计');
+      await evaluate(`(() => {
+        const color = ${docView('input[aria-label="背景颜色"]')};
+        color.value = '#2f7873';
+        color.dispatchEvent(new Event('change', { bubbles: true }));
+      })()`);
+      await until(async () => (await runtime.dispatch('document.preview', { id: activeId })).content.presentation.slides[0].background.fill.color?.toLowerCase() === '#2f7873',
+        'presentation ribbon changes native slide background');
+      await undo();
+      await openRibbon('开始');
+      await openRibbon('插入');
+      await evaluate(docView('button[aria-label="表格"]') + '.click()');
+      await evaluate('document.querySelector(".form-popover form").requestSubmit()');
+      const slideTable = docView('.document-pages .slide-surface:not([hidden]) .office-slide-table');
+      await until(() => evaluate(slideTable + '?.rows.length === 3'), 'PowerPoint Insert creates a native table');
+      await evaluate(slideTable + '.querySelector("td").click()');
+      await until(() => evaluate(`Boolean(${docView('button[role=tab][aria-label="表格工具"]')})`), 'selected table opens contextual tools');
+      await openRibbon('表格工具');
+      await evaluate(docView('button[aria-label="向下插入行"]') + '.click()');
+      await until(async () => {
+        const { content } = await runtime.dispatch('document.preview', { id: activeId });
+        return content.presentation.slides[0].elements.find(element => element.type === 'table')?.rows.length === 4;
+      }, 'PowerPoint table ribbon writes native rows');
+      await until(() => evaluate(slideTable + '?.rows.length === 4'), 'PowerPoint redraws the changed table');
+      await evaluate(docView('button[aria-label="撤销"]:not(:disabled)') + '.click()');
+      await until(() => evaluate(slideTable + '?.rows.length === 3'), 'the table row edit can be undone independently');
+      await undo();
+      const shape = docView('.document-pages .slide-surface:not([hidden]) [data-slide-shape]');
+      await evaluate(shape + '.click()');
+      await openRibbon('动画');
+      const animate = docView('button[aria-label="添加动画"]:not(:disabled)');
+      await until(() => evaluate(`Boolean(${animate})`), 'selected shape enables the animation command');
+      await evaluate(animate + '.click()');
+      await evaluate('document.querySelector(".form-popover form").requestSubmit()');
+      let animatedShape;
+      await until(async () => {
+        const { content } = await runtime.dispatch('document.preview', { id: activeId });
+        animatedShape = content.presentation.slides[0].animations.find(effect => effect.preset === 'appear')?.targetShapeId;
+        return Boolean(animatedShape);
+      }, 'PowerPoint animation ribbon saves a native entrance');
+      await until(() => evaluate(`Boolean(${docView('button[aria-label="删除动画"]:not(:disabled)')})`),
+        'the slide editor has loaded the new animation before starting playback');
+      await openRibbon('放映');
+      await evaluate(docView('button[aria-label="从当前页放映"]') + '.click()');
+      const presenting = 'document.querySelector(' + JSON.stringify('.office-slideshow [data-presentation-shape="' + animatedShape + '"]') + ')';
+      const opacity = `(${presenting} && getComputedStyle(${presenting}).opacity)`;
+      await until(() => evaluate(opacity + ' === "0"'), 'the native entrance initially hides the animated shape');
+      await evaluate('document.querySelector(".office-slideshow button[aria-label=下一页]").click()');
+      await until(() => evaluate(opacity + ' === "1"'), 'the click-driven native entrance reveals the shape');
+      await evaluate('document.querySelector(".office-slideshow button[aria-label=关闭]").click()');
+      await openRibbon('开始');
+      await undo();
+    } else if (spreadsheet) {
+      await until(() => evaluate('Boolean(' + docView('td[data-cell="A1"]') + ')'), 'grid redraw after formula undo');
+      await evaluate(`(() => {
+        ${docView('td[data-cell="A1"]')}.click();
+        const grid = ${docView('.worksheet-scroll')};
+        grid.dispatchEvent(new KeyboardEvent('keydown', { key: 'F2', bubbles: true }));
+      })()`);
+      const field = docView('td[data-cell="A1"] input');
+      await until(() => evaluate('Boolean(' + field + ')'), 'F2 edits the active worksheet cell');
+      await evaluate(`${field}.value = 'discard'; ${field}.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
+      assert.equal((await runtime.dispatch('document.status', { id: activeId })).dirty, false);
+      await evaluate(`${docView('.worksheet-scroll')}.dispatchEvent(new KeyboardEvent('keydown', { key: 'F2', bubbles: true }))`);
+      await evaluate(`${field}.value = "'00123"; ${field}.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))`);
+      await until(async () => {
+        const { content } = await runtime.dispatch('document.preview', { id: activeId });
+        return content.workbook.sheets[0].rows[0].cells[0].value === '00123';
+      }, 'explicit worksheet text retains leading zeroes in the native AST');
+      await undo();
+      await until(() => evaluate(`Boolean(${docView('td[data-cell="A2"]')})`), 'sheet cells return after undo');
+      await evaluate(docView('td[data-cell="A2"]') + '.click()');
+      await until(() => evaluate(`Boolean(${docView('button[aria-label="加粗"]:not(:disabled)')})`), 'sheet formats active cell');
+      await evaluate(docView('button[aria-label="加粗"]') + '.click()');
+      await until(async () => (await runtime.dispatch('document.status', { id: activeId })).dirty, 'sheet ribbon updates the active cell format');
+      await undo();
+    } else if (portable) {
+      await openRibbon('页面');
+      await evaluate(`(() => {
+        const rotate = ${docView('select[aria-label="旋转页面"]')};
+        rotate.value = '90';
+        rotate.dispatchEvent(new Event('change', { bubbles: true }));
+      })()`);
+      await until(async () => (await runtime.dispatch('document.preview', { id: activeId, page: 1 })).content.pageSizes[0].rotation === 90,
+        'PDF page group rotates the native page');
+      await undo();
+      await openRibbon('批注');
+      await evaluate(docView('button[aria-label="矩形标注"]') + '.click()');
+      await until(async () => (await runtime.dispatch('document.preview', { id: activeId, page: 1 })).content.pages[0].annotations
+        .some(annotation => annotation.subtype === 'Square'), 'PDF comment ribbon writes a native annotation');
+      await undo();
+      await openRibbon('开始');
+    }
+    await maximizeEditor(false);
+    await until(() => evaluate('Boolean(' + docView('.document-ribbon:not([hidden])') + ')'), 'edit view restores to the workspace ' + name);
+    await shot('document-' + name.split('.').at(-1));
+    await resize(920, 820);
+    await until(() => evaluate('innerWidth === 920 && document.querySelectorAll(".dock").length === 3'), 'compact ribbon in ' + name);
+    await openRibbon(portable ? '编辑' : '开始');
+    const more = docView('.office-group-overflow:not([hidden])');
+    await until(async () => {
+      const groups = await evaluate(completeGroups);
+      return groups.fits && (groups.compact || groups.shown < groups.total && await evaluate('Boolean(' + more + ')'));
+    }, 'extra groups can be reached without clipping in ' + name);
+    const moreGroup = portable ? '文档信息' : '编辑';
+    const groupTrigger = docView('.office-group-slot[data-office-group="compact"] .office-group-trigger[aria-label="' + moreGroup + '"]');
+    if (await evaluate('Boolean(' + groupTrigger + ')')) await evaluate(groupTrigger + '.click()');
+    else {
+      await evaluate(more + '.click()');
+      const openGroup = 'document.querySelector(' + JSON.stringify('.menu [role=menuitem][aria-label="' + moreGroup + '"]') + ')';
+      await evaluate(openGroup + '.click()');
+    }
+    const popup = 'document.querySelector(".office-group-popup")';
+    await until(() => evaluate(popup + '?.getAttribute("aria-label") === ' + JSON.stringify(moreGroup)), 'the overflow shows the whole requested group in ' + name);
+    if (name.endsWith('.docx')) {
+      await shot('ribbon-narrow-group');
+      await evaluate(`${popup}.querySelector(${JSON.stringify('button[aria-label="替换文字"]')}).click()`);
+      const replaceDialog = docView('.word-advanced-find[open][aria-label="查找和替换"]');
+      await until(() => evaluate(`Boolean(${replaceDialog}?.querySelector('button[aria-label="预览替换范围"]'))`),
+        'Word overflow opens the native find-and-replace dialog');
+      await evaluate(`${replaceDialog}.querySelector('button[aria-label="关闭"]').click()`);
+    }
+    await evaluate(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));`);
+    const activeTab = docView('.document-ribbon-tab[aria-selected="true"]');
+    await evaluate(`${activeTab}.focus(); ${activeTab}.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }));`);
+    assert.ok(await evaluate(`(() => {
+      const tab = ${activeTab};
+      const frame = ${docView('.document-ribbon-tabs')}.getBoundingClientRect();
+      const bounds = tab.getBoundingClientRect();
+      return !tab.inert && tab === document.activeElement && bounds.left >= frame.left - 1 && bounds.right <= frame.right + 1;
+    })()`), 'keyboard navigation keeps the selected tab fully visible in ' + name);
+    const collapse = docView('button[aria-label="折叠功能区"]');
+    await evaluate(collapse + '.click()');
+    assert.equal(await evaluate(docView('.office-ribbon-body') + '.hidden'), true);
+    await evaluate(`${activeTab}.focus(); ${activeTab}.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true }));`);
+    assert.equal(await evaluate(docView('.office-ribbon-body') + '.hidden'), false);
+    if (name.endsWith('.docx') || name.endsWith('.pdf')) {
+      const tabVisibility = `(() => {
+        const strip = document.querySelector('.document-pane').closest('.dock').querySelector('.tabs');
+        const visible = strip.getBoundingClientRect();
+        const active = strip.querySelector('.tab[data-active=true]').getBoundingClientRect();
+        return { active: [active.left, active.right], strip: [visible.left, visible.right], scroll: strip.scrollLeft,
+          overflow: strip.parentElement.hasAttribute('data-tab-overflow') };
+      })()`;
+      try {
+        await until(async () => {
+          const { active, strip } = await evaluate(tabVisibility);
+          return active[0] >= strip[0] - 1 && active[1] <= strip[1] + 1;
+        }, 'active document tab remains visible after resizing in ' + name);
+      } catch (error) {
+        throw new Error(error.message + ' ' + JSON.stringify(await evaluate(tabVisibility)), { cause: error });
+      }
+      if (name.endsWith('.docx')) {
+        assert.ok(await evaluate(`(() => {
+          const page = document.querySelector('.office-page');
+          const { paddingLeft, paddingRight } = getComputedStyle(page);
+          const toolbar = document.querySelector('.office-ribbon-groups');
+          return page.clientWidth - parseFloat(paddingLeft) - parseFloat(paddingRight) >= 160 && toolbar.clientWidth <= page.closest('.document-pane').clientWidth;
+        })()`), 'Word text retains readable width and a stable edit toolbar');
+        await shot('document-narrow');
+      } else {
+        assert.ok(await evaluate(`(() => {
+          const page = document.querySelector('.pdf-stage');
+          return page.getBoundingClientRect().right <= page.closest('.document-body').getBoundingClientRect().right
+            && document.querySelector('.pdf-text span')?.getBoundingClientRect().width > 0;
+        })()`), 'PDF preview and text layer fit the document Dock');
+      }
+    }
+    await resize(1280, 900);
+    if (name.endsWith('.docx')) {
+      await until(() => evaluate('innerWidth === 1280 && Boolean(document.querySelector(".office-page"))'), 'Word returned to full width');
+      await openRibbon('插入');
+      await evaluate(docView('button[aria-label="插入段落"]') + '.click()');
+      await evaluate('document.querySelector(".form-popover textarea").value = "WorkBench document change"; document.querySelector(".form-popover form").requestSubmit()');
+      const dirty = 'document.querySelector("[data-view=document] .tab[data-active=true] .tab-dirty")';
+      await until(() => evaluate('!' + dirty + '.hidden && !document.querySelector(".form-popover")'), 'dirty document tab');
+      await evaluate('document.querySelector(".document-mode").click()');
+      await until(() => evaluate('document.querySelector(".document-ribbon").hidden'), 'Word switched back to read-only');
+      assert.equal(await evaluate(dirty + '.hidden'), false);
+      assert.ok(await evaluate('document.querySelector(".document-body").textContent.includes("WorkBench document change")'));
+
+      await openChat(nested.id);
+      assert.equal(await evaluate('document.querySelectorAll("[data-window=editor] [data-file-tab]").length'), 0);
+      await openFileTree();
+      await until(() => evaluate('Boolean(' + match + ')'), 'the same document is available in the child chat');
+      await evaluate(match + '.click()');
+      await until(() => evaluate('Boolean(document.querySelector(".office-page"))'), 'child chat document loaded');
+      assert.equal(await evaluate('document.querySelector(".document-body").textContent.includes("WorkBench document change")'), false);
+      await openChat();
+      await until(() => evaluate('document.querySelector(".document-body")?.textContent.includes("WorkBench document change")'),
+        'the parent document draft returns when switching back');
+      await openHome(primaryGroup);
+      await openFileTree();
+      await until(() => evaluate('Boolean(' + match + ')'), 'document is available from the workspace home');
+      await evaluate(match + '.click()');
+      await until(() => evaluate('Boolean(document.querySelector(".office-page"))'), 'home document loaded');
+      assert.equal(await evaluate('document.querySelector(".document-body").textContent.includes("WorkBench document change")'), false);
+      const homeDocument = await evaluate('JSON.parse(document.querySelector("[data-view=document] .tab[data-active=true]").dataset.tabKey)[1]');
+      assert.equal((await runtime.dispatch('document.status', { id: homeDocument, homeWorkspace: workspace.id })).homeWorkspaceId, workspace.id);
+      await assert.rejects(runtime.dispatch('document.status', { id: homeDocument, session: first.id }), /不属于当前会话/u);
+      await openChat();
+      await until(() => evaluate('document.querySelector(".document-body")?.textContent.includes("WorkBench document change")'),
+        'the real chat still owns its document draft');
+
+      const copies = join(home, 'Saved copies');
+      const original = readFileSync(join(home, name));
+      mkdirSync(copies);
+      await evaluate('document.querySelector(".document-mode").click()');
+      await until(() => evaluate('Boolean(document.querySelector(".office-file-menu[aria-label=文件]")) && !document.querySelector(".document-ribbon").hidden'), 'Word file menu');
+      await evaluate('document.querySelector(".office-file-menu[aria-label=文件]").click()');
+      await evaluate('Array.from(document.querySelectorAll(".menu button")).find(item => item.textContent.trim() === "另存为").click()');
+      await until(() => evaluate(`${pathPicker} && Boolean(${pickerRow('Saved copies')})`), 'Save As uses the common folder list');
+      await evaluate(`${pickerRow('Saved copies')}.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))`);
+      await until(() => evaluate(`${pathPicker}.querySelector('.path-picker-toolbar input').value.endsWith('Saved copies')
+        && !${pickerAccept}.disabled`), 'Save As navigates to the selected folder');
+      await evaluate(`(() => {
+        const filename = ${pathPicker}.querySelector('[aria-label="文件名"]');
+        filename.value = 'saved.docx';
+        filename.dispatchEvent(new Event('input'));
+      })()`);
+      await shot('save-as-picker');
+      await evaluate(`${pickerAccept}.click()`);
+      await until(async () => existsSync(join(copies, 'saved.docx')) && await evaluate(`!${pathPicker} && ${dirty}.hidden`),
+        'Save As writes a separate file through the shared chooser');
+      assert.deepEqual(readFileSync(join(home, name)), original);
+    }
+    console.log('Web verified native document editing and responsive ribbon for ' + name);
+  }
+  console.log('DOCX, XLSX, PPTX and PDF support search and copy in read mode and switch to editing in one additional Dock');
+  await resize(920, 820);
+  await until(() => evaluate('Boolean(document.querySelector(".tabrow[data-tab-overflow] .tab-pagination[aria-label=全部打开文件]"))'
+    + ' && document.querySelector(".tabrow[data-tab-overflow] .tab-pagination[aria-label=全部打开文件]").getClientRects().length > 0'),
+  'the editor file list appears when the tabs overflow');
+  await evaluate('document.querySelector(".tabrow[data-tab-overflow] [aria-label=全部打开文件]").click()');
+  await shot('editor-file-list');
+  await evaluate('document.querySelector(\'[role=menuitem][aria-label="sample1.pptx"]\').click()');
+  await until(() => evaluate('Boolean(document.querySelector(".document-pane .slide-surface"))'), 'file list activates a clipped tab');
+  assert.equal(await evaluate(`${fileRow('sample1.pptx')}.getAttribute('aria-current')`), 'true',
+    'the file tree follows the active editor tab');
+  await resize(1280, 900);
+  await openFileTree();
+  const code = fileRow('fixture.ts');
+  await until(() => evaluate('Boolean(' + code + ')'), 'TypeScript file in the workspace');
+  await evaluate(code + '.click()');
+  await until(() => evaluate('Boolean(document.querySelector(".monaco-editor"))'), 'Monaco code view');
+  assert.ok(await evaluate(`(() => {
+    const node = document.querySelector('.editorHost .monaco-editor');
+    const editor = monaco.editor.getEditors().find(item => item.getDomNode() === node);
+    const options = editor.getOption(monaco.editor.EditorOption.scrollbar);
+    const thumb = node.querySelector('.monaco-scrollable-element > .scrollbar.vertical > .slider');
+    return options.verticalScrollbarSize === 10 && options.horizontalScrollbarSize === 10
+      && getComputedStyle(thumb).width === '10px' && getComputedStyle(thumb).backgroundClip === 'padding-box';
+  })()`), 'Monaco paints the same inset thumb while preserving its drag width');
+  assert.equal(await dockId('editor'), rightDock);
+  const dockWidths = () => evaluate('[...document.querySelectorAll(".dock")].map(dock => Math.round(dock.getBoundingClientRect().width))');
+  const initialWidths = await dockWidths();
+  await evaluate('document.activeElement.blur()');
+  await call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 24, y: 440 });
+  assert.deepEqual(await evaluate('[...document.querySelectorAll(".dock-nav-menu")].map(menu => getComputedStyle(menu).opacity)'), ['1', '1', '1']);
+  assert.equal(await evaluate('monaco.editor.getModels().some(model => model.getValue().length > 24000 && model.getValue().includes("lastLine"))'), true);
+  assert.ok(await evaluate('document.querySelector(".editor-status").title.endsWith("fixture.ts")'));
+  assert.ok(await evaluate(`(() => {
+    const tools = document.querySelector('.editor-toolbar').getBoundingClientRect();
+    return tools.height === 26 && tools.bottom === document.querySelector('.editor-pane').getBoundingClientRect().bottom;
+  })()`));
+  await evaluate('const model = monaco.editor.getModels()[0]; model.setValue(model.getValue() + "\\n// editor draft");');
+  await until(() => evaluate('!document.querySelector("[data-view=editor] .tab[data-active=true] .tab-dirty").hidden'), 'dirty editor tab');
+  const visibleCode = 'window.monaco?.editor?.getEditors().find(editor => editor.getDomNode()?.isConnected)?.getModel()';
+  await openChat(nested.id);
+  assert.equal(await evaluate(`document.querySelectorAll('[data-window=editor] button[aria-label="fixture.ts"]').length`), 0);
+  await openFileTree();
+  await until(() => evaluate('Boolean(' + code + ')'), 'the same code file is available in the child chat');
+  await evaluate(code + '.click()');
+  await until(() => evaluate(`Boolean(${visibleCode}?.getValue().includes('lastLine'))`), 'child chat editor loads the disk version');
+  assert.equal(await evaluate(`${visibleCode}.getValue().includes('// editor draft')`), false);
+  await evaluate(`(() => { const model = ${visibleCode}; model.setValue(model.getValue() + '\\n// child draft') })()`);
+  await openChat();
+  await until(() => evaluate(`Boolean(${visibleCode}?.getValue().includes('// editor draft'))`), 'parent editor draft returns after switching');
+  assert.equal(await evaluate(`${visibleCode}.getValue().includes('// child draft')`), false);
+  await openChat(nested.id);
+  await until(() => evaluate(`Boolean(${visibleCode}?.getValue().includes('// child draft'))`), 'child editor draft also returns');
+  await openChat();
+  await until(() => evaluate(`Boolean(${visibleCode}?.getValue().includes('// editor draft'))`), 'parent restores the selected editor tab');
+  await openFileTree();
+  await evaluate(`(() => {
+    const source = document.querySelector('[data-view=editor] .tab[data-active=true]');
+    const target = document.querySelector('[data-window=session] .window-header');
+    const dataTransfer = new DataTransfer();
+    source.dispatchEvent(new DragEvent('dragstart', { bubbles: true, dataTransfer }));
+    target.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer }));
+  })()`);
+  assert.equal(await dockId('editor'), rightDock);
+  const openTabs = await evaluate('document.querySelectorAll("[data-window=editor] .tab").length');
+  await moveWindow('editor', centerDock);
+  assert.equal(await dockId('editor'), centerDock);
+  assert.equal(await dockId('session'), undefined);
+  assert.equal(await evaluate('document.querySelectorAll("[data-window=editor] .tab").length'), openTabs);
+  await rail('session');
+  assert.equal(await dockId('editor'), undefined);
+  await rail('editor');
+  await openFileTree();
+  await until(() => evaluate('Boolean(' + code + ')'), 'workspace tree after moving the editor window');
+  await evaluate(code + '.click()');
+  await until(() => evaluate('Boolean(document.querySelector("[data-view=editor] .monaco-editor"))'), 'reopening the moved file');
+  assert.equal(await dockId('editor'), centerDock);
+  assert.equal(await evaluate('document.querySelectorAll(\'.tab button[aria-label="fixture.ts"]\').length'), 1);
+  assert.ok(await evaluate('monaco.editor.getModels().some(model => model.getValue().includes("// editor draft"))'));
+  await call('Page.reload', {});
+  await until(async () => await dockId('editor-empty') === centerDock, 'the assigned editor Dock stays visible when the app reloads on chat home');
+  await openChat();
+  await rail('editor');
+  await until(async () => await dockId('editor') === centerDock && await evaluate(`Boolean(${visibleCode}?.getValue().includes('// editor draft'))`),
+    'the assigned editor Dock restores the chat’s draft after reloading');
+  await moveWindow('editor', rightDock);
+  await rail('session');
+  assert.deepEqual(await dockWidths(), initialWidths);
+  await moveWindow('editor', centerDock);
+  await rail('layout');
+  assert.equal(await dockId('sessions'), leftDock);
+  assert.equal(await dockId('session'), centerDock);
+  assert.equal(await dockId('editor'), undefined);
+  assert.deepEqual(await evaluate('Array.from(document.querySelectorAll(".dock"), dock => dock.getBoundingClientRect().left)'), bounds);
+  await call('Page.reload', {});
+  await until(async () => await dockId('sessions') === leftDock && await dockId('session') === centerDock, 'the default layout stays restored after reload');
+  await rail('editor');
+  assert.equal(await dockId('editor-empty'), rightDock);
+  await openChat();
+  assert.equal(await dockId('editor'), rightDock);
+  assert.equal(await evaluate('document.querySelectorAll("[data-window=editor] .tab").length'), openTabs);
+  await until(() => evaluate('window.monaco?.editor?.getModels().some(model => model.getValue().includes("// editor draft"))'), 'layout reset retains the open files and their drafts');
+  await openFileTree();
+
+  await management('#activity [data-rail-view=settings]');
+  await management('.management-home button[aria-label=设置]');
+  await setting('常规');
+  await until(() => evaluate('Boolean(document.querySelector("select[aria-label=语言]"))'), 'appearance settings');
+  await evaluate('const choice = document.querySelector("select[aria-label=语言]"); choice.focus(); choice.value="en-US"; choice.dispatchEvent(new Event("change"));');
+  await management('.management-footer .primary-button');
+  await until(() => evaluate('Boolean(document.querySelector("#activity button[aria-label=Files]"))'), 'English interface');
+  assert.ok(await evaluate('document.querySelector(".settings-tabs button[aria-selected=true]").textContent === "General" && document.querySelector("select[aria-label=Language]").value === "en-US"'));
+  await evaluate('document.querySelector("button[aria-label=Light]").click()');
+  await management('.management-footer .primary-button');
+  await until(() => evaluate('getComputedStyle(document.body).backgroundColor === "rgb(216, 220, 226)"'), 'Light theme');
+  await shot('settings-light');
+  await closeManagement();
+  await call('Page.reload', {});
+  await until(() => evaluate('document.documentElement.lang === "en-US" && document.documentElement.dataset.theme === "light" && document.querySelectorAll(".dock").length === 3'),
+    'remembered theme, language and layout');
+  console.log('Monaco loaded and the workbench retained its language, theme and Docks after reload');
+  const divider = await evaluate(`(() => {
+    const dock = document.querySelector(${JSON.stringify('.dock[data-dock="' + leftDock + '"]')});
+    const box = dock.querySelector('[role=separator][aria-orientation=vertical]').getBoundingClientRect();
+    return { x: box.x + box.width / 2, y: box.y + 40 };
+  })()`);
+  await call('Input.dispatchMouseEvent', { type: 'mousePressed', ...divider, button: 'left', buttons: 1, clickCount: 1 });
+  await call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 3, y: divider.y, button: 'left', buttons: 1 });
+  await until(() => evaluate('Boolean(document.querySelector(".fold-preview"))'), 'divider fold preview');
+  await call('Input.dispatchMouseEvent', { type: 'mouseReleased', x: 3, y: divider.y, button: 'left' });
+  await until(() => evaluate('document.querySelectorAll(".dock").length === 2'), 'divider folds a Dock');
+  await openFileTree();
+  await until(() => evaluate('document.querySelectorAll(".dock").length === 3'), 'restore original Dock content');
+  console.log('Divider dragging previews and folds a Dock, and the rail restores its window');
+  await resize(736, 820);
+  await until(() => evaluate('document.querySelectorAll(".dock").length === 1'), 'Web focused Dock in a narrow window');
+  await rail('sessions');
+  assert.ok(await evaluate(`${primaryGroup}.querySelector('.tree-label').clientWidth >= 172`));
+  await resize(440, 695);
+  await until(() => evaluate('innerWidth === 440'), '440-pixel window');
+  await shot('tree-narrow-light');
+  assert.ok(await evaluate('document.querySelector(".dock").getBoundingClientRect().right === 440 && document.documentElement.scrollWidth === 440'));
+  await evaluate(`${treeRow}.querySelector('.tree-more').focus(); ${treeRow}.querySelector('.tree-more').click()`);
+  await sleep(170);
+  assert.ok(await evaluate(`(() => {
+    const menu = document.querySelector('.menu--session');
+    const bounds = menu.getBoundingClientRect();
+    return menu.querySelector('.menu-label').textContent === 'Fixture Session'
+      && bounds.left >= 5 && bounds.right <= innerWidth - 5
+      && bounds.top >= 5 && bounds.bottom <= innerHeight - 5
+      && getComputedStyle(menu).animationDuration === '0.15s';
+  })()`), 'the narrow session menu stays inside the viewport and animates from the trigger');
+  await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', windowsVirtualKeyCode: 27 });
+  assert.equal(await evaluate('document.activeElement.classList.contains("tree-more")'), true);
+  console.log('Web renders the session tree and default two Docks and adapts to a narrow window');
+
+  const remote = (await runtime.dispatch('browser.discover', { url: root })).find(page => page.id === target.id);
+  assert.ok(remote);
+  const attached = await runtime.dispatch('browser.attach', { url: root, id: target.id });
+  const same = await runtime.dispatch('browser.attach', { url: root, id: target.id });
+  assert.equal(same.id, attached.id);
+  assert.match((await runtime.dispatch('browser.read', { id: attached.id })).text, /Fixture Session/);
+  assert.ok((await runtime.dispatch('browser.screenshot', { id: attached.id })).base64.length > 0);
+
+  const chromeHome = join(home, 'chrome-home');
+  const chromeUserData = process.platform === 'darwin' ? join(chromeHome, 'Library', 'Application Support', 'Google', 'Chrome')
+    : process.platform === 'win32' ? join(chromeHome, 'Google', 'Chrome', 'User Data') : chromeHome;
+  const chromeVariable = process.platform === 'darwin' ? 'HOME' : process.platform === 'win32' ? 'LOCALAPPDATA' : 'CHROME_USER_DATA_DIR';
+  const previousChromeVariable = process.env[chromeVariable];
+  mkdirSync(chromeUserData, { recursive: true });
+  copyFileSync(join(profile, 'DevToolsActivePort'), join(chromeUserData, 'DevToolsActivePort'));
+  process.env[chromeVariable] = chromeHome;
+  try {
+    const browser = 'chrome';
+    const status = () => runtime.snapshot().externalBrowsers.find(entry => entry.id === browser).status;
+    await assert.rejects(runtime.dispatch('browser.external.tabs', { browser, session: first.id }), /管理中心/);
+    await runtime.dispatch('browser.external.connect', { browser });
+    assert.equal(status(), 'connected');
+    assert.equal(runtime.snapshot().browser.filter(page => page.externalBrowser && page.sessionId).length, 0);
+    const canceled = await runtime.dispatch('browser.external.tabs', { browser, session: first.id });
+    await runtime.dispatch('browser.external.cancel', { session: first.id, ticket: canceled.ticket });
+    assert.equal(status(), 'connected');
+
+    const chooser = await runtime.dispatch('browser.external.tabs', { browser, session: first.id });
+    assert.ok(chooser.targets.some(tab => tab.id === target.id));
+    await assert.rejects(runtime.dispatch('browser.external.attach', { session: nested.id, id: target.id, ticket: chooser.ticket }), /重新选择/u);
+    const external = await runtime.dispatch('browser.external.attach', { session: first.id, id: target.id, ticket: chooser.ticket });
+    assert.equal(external.backend, 'chrome');
+    assert.equal(external.externalBrowser, 'chrome');
+    assert.equal(external.sessionId, first.id);
+    const listed = session => runtime.dispatch('tool.invoke', { session, name: 'browser_list', input: {} });
+    assert.ok((await listed(first.id)).value.some(page => page.id === external.id));
+    assert.ok(!(await listed(nested.id)).value.some(page => page.id === external.id));
+    await runtime.dispatch('browser.focus', { session: first.id, id: external.id });
+    assert.match((await runtime.dispatch('browser.read', { session: first.id, id: external.id })).text, /Fixture Session/);
+    await runtime.dispatch('browser.close', { session: first.id, id: external.id, keepTab: true });
+    assert.equal(status(), 'connected');
+    const stale = await runtime.dispatch('browser.external.tabs', { browser, session: first.id });
+    await runtime.dispatch('browser.external.connect', { browser, reconnect: true });
+    assert.equal(status(), 'connected');
+    await assert.rejects(runtime.dispatch('browser.external.attach', { session: first.id, id: target.id, ticket: stale.ticket }), /重新选择/u);
+    const fresh = await runtime.dispatch('browser.external.tabs', { browser, session: first.id });
+    const reattached = await runtime.dispatch('browser.external.attach', { session: first.id, id: target.id, ticket: fresh.ticket });
+    await runtime.dispatch('browser.external.disconnect', { browser });
+    assert.equal(status(), 'disconnected');
+    assert.ok(!runtime.snapshot().browser.some(page => page.id === reattached.id));
+    assert.ok((await fetch(root + '/json/list').then(response => response.json())).some(item => item.id === target.id));
+    console.log('Chrome connection, session-scoped tab sharing, reconnect and disconnect verified on a real browser socket');
+  } finally {
+    if (previousChromeVariable === undefined) delete process.env[chromeVariable];
+    else process.env[chromeVariable] = previousChromeVariable;
+  }
+  let sideEffectsPage;
+  site = createServer(async (req, res) => {
+    if (req.url === '/v1/models') {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ data: [
+        { id: 'surface-model', display_name: 'Workspace Review · Full Context',
+          context_window: 65536, reasoning: { supported_efforts: ['low', 'medium', 'high'], adjustable: true } },
+        { id: 'quick-model', display_name: 'Quick model', supports_reasoning: false },
+      ] }));
+      return;
+    }
+    if (req.url === '/v1/chat/completions') {
+      const chunks = [];
+      for await (const chunk of req) chunks.push(chunk);
+      const { messages } = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+      const latest = messages.at(-1);
+      if (messages[0].content.startsWith('根据第一条消息生成会话标题。')) {
+        res.writeHead(200, { 'content-type': 'text/event-stream' });
+        res.end('data: ' + JSON.stringify({ choices: [{
+          delta: { content: latest.content === homeInput ? homeTitle : '' }, finish_reason: 'stop',
+        }] }) + '\n\n');
+        return;
+      }
+      if (latest.content === retryText) {
+        res.writeHead(200, { 'content-type': 'text/event-stream' });
+        res.write('data: ' + JSON.stringify({ choices: [{ delta: { reasoning_content: liveReasoning }, finish_reason: null }] }) + '\n\n');
+        await new Promise(resolve => { continueComposerReply = resolve });
+        if (res.destroyed) return;
+        res.write('data: ' + JSON.stringify({ choices: [{ delta: { reasoning_content: lastReasoning, content: liveReply }, finish_reason: null }] }) + '\n\n');
+        await new Promise(resolve => { finishComposerReply = resolve });
+        res.end('data: ' + JSON.stringify({ choices: [{ delta: {}, finish_reason: 'stop' }] }) + '\n\n');
+        return;
+      }
+      if (latest.content === queuedFixture) {
+        res.writeHead(200, { 'content-type': 'text/event-stream' });
+        res.write('data: ' + JSON.stringify({ choices: [{ delta: { content: 'Holding the test turn' }, finish_reason: null }] }) + '\n\n');
+        await once(res, 'close');
+        return;
+      }
+      const input = latest.content === 'Make a visible change' ? [
+        ['terminal_run', { command: toolCommand }],
+        ['file_write', { path: 'notes-effect.txt', content: 'retained' }],
+        ['browser_type', { id: sideEffectsPage, text: ' and retained' }],
+        ['file_read', { path: 'reading-preview.md' }],
+        ['file_search', { path: 'tool-fixtures/matches.txt', query: 'Preview hit' }],
+        ['file_list', { path: 'tool-fixtures' }],
+        ['browser_read', { id: sideEffectsPage }],
+        ['document_open', { path: 'sample1.docx' }],
+        ['session_read_turns', { session: nested.id }],
+      ] : [];
+      const delta = input.length ? {
+        content: conversationReply,
+        reasoning_content: 'Check the execution before composing the answer.',
+        tool_calls: input.map(([name, args], index) => ({ id: 'surface-call-' + index, index,
+          function: { name, arguments: JSON.stringify(args) } })),
+      } : { content: 'Fixture complete' };
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      res.end('data: ' + JSON.stringify({ choices: [{ delta, finish_reason: input.length ? 'tool_calls' : 'stop' }],
+        usage: { prompt_tokens: 125, completion_tokens: 25, total_tokens: 150 } }) + '\n\n');
+      return;
+    }
+    if (req.url === '/download.txt') {
+      if (!req.headers.cookie?.includes('fixture-session=present')) { res.writeHead(401); res.end(); return }
+      res.writeHead(200, { 'content-type': 'text/plain', 'content-disposition': 'attachment; filename="fixture.txt"' });
+      res.end('from the authenticated tab');
+    } else {
+      res.writeHead(200, { 'content-type': 'text/html', 'set-cookie': 'fixture-session=present; HttpOnly; Path=/' });
+      res.end('<title>Download fixture</title><p>Cookie installed</p><input id="field"><input type="file" id="file">'
+        + '<button id="check" onclick="document.getElementById(&quot;result&quot;).textContent='
+        + 'document.getElementById(&quot;field&quot;).value+&quot; &quot;+document.getElementById(&quot;file&quot;).files[0].name">Check</button><p id="result"></p>');
+    }
+  });
+  site.listen(0, '127.0.0.1');
+  await once(site, 'listening');
+  const fixture = 'http://127.0.0.1:' + site.address().port;
+  await runtime.dispatch('browser.navigate', { id: attached.id, url: fixture });
+  await until(async () => (await runtime.dispatch('browser.read', { id: attached.id })).title === 'Download fixture', 'authenticated browser fixture');
+  const download = await runtime.dispatch('browser.download', { id: attached.id, workspace: workspace.id, url: '/download.txt' });
+  assert.equal(download.name, 'fixture.txt');
+  assert.equal(runtime.resources.bytes(download.id).toString(), 'from the authenticated tab');
+  process.env.MOKREW_BROWSER_HEADLESS = '1';
+  const managed = await runtime.dispatch('browser.open', { url: fixture, session: first.id });
+  const openChild = { session: nested.id, name: 'browser_open', input: { url: fixture + '?chat=child' } };
+  const childPage = (await runtime.dispatch('tool.invoke', openChild)).value;
+  assert.equal(childPage.sessionId, nested.id);
+  await assert.rejects(runtime.dispatch('browser.read', { id: managed.id, session: nested.id }), /不属于当前会话/u);
+  sideEffectsPage = managed.id;
+  assert.equal(managed.managed, true);
+  await until(async () => (await runtime.dispatch('browser.read', { id: managed.id })).title === 'Download fixture', 'managed browser page');
+  await runtime.dispatch('browser.click', { id: managed.id, selector: '#field' });
+  await call('Page.navigate', { url: host.address.url });
+  await until(() => evaluate('Boolean(document.querySelector("#activity button[aria-label=Browser]"))'), 'Web workbench after the attached page test');
+  await openChat();
+  await evaluate('document.querySelector("#activity button[aria-label=Browser]").click()');
+  await until(() => evaluate('document.querySelector(".browser-preview")?.naturalWidth > 0 && !document.querySelector(".browser-stage").hidden'), 'managed page rendered in the Web workbench');
+  assert.equal(await dockId('browser'), rightDock);
+  const externalUrl = fixture + '/external-session-tab';
+  const externalTarget = await fetch(root + '/json/new?' + encodeURIComponent(externalUrl), { method: 'PUT' }).then(response => response.json());
+  await call('Page.bringToFront', {});
+  await management('#activity [data-rail-view=settings]');
+  const externalModule = '.management-home button[aria-label="External browsers"]';
+  await management(externalModule);
+  const externalRow = '.external-browser-row[data-external-browser=chrome]';
+  await until(() => evaluate('document.querySelector(".external-browser-settings input")?.value === "chrome://inspect/#remote-debugging"'),
+    'management gives the browser setup address');
+  assert.equal(await evaluate('document.querySelector(".external-browser-status").dataset.state'), 'disconnected');
+  await shot('external-browser-setup');
+  await evaluate(`(() => {
+    const advanced = document.querySelector('.external-browser-manual');
+    advanced.open = true;
+    advanced.querySelector('input').value = ${JSON.stringify(root)};
+    advanced.querySelector('form').requestSubmit();
+  })()`);
+  await until(() => evaluate('document.querySelector(".external-browser-status").dataset.state === "connected"'), 'external connection is activated in Management');
+  await shot('external-browser-management');
+  await management(externalRow + ' button[aria-label="Share a tab"]');
+  const picker = '.external-tabs-panel';
+  const choice = `[...document.querySelectorAll('.browser-connection-targets button')].find(item => item.textContent.includes(${JSON.stringify(externalUrl)}))`;
+  await until(() => evaluate('Boolean(' + choice + ')'), 'the current chat offers available Chrome tabs');
+  await evaluate(choice + '.click()');
+  const sharedTab = () => runtime.snapshot().browser.find(page => page.url === externalUrl && page.sessionId === first.id);
+  await until(sharedTab, 'the selected tab is shared with the current chat');
+  const shared = sharedTab();
+  assert.ok(shared);
+  const linkedTab = picker + ' [data-external-page-id="' + shared.id + '"]';
+  await until(() => evaluate(`Boolean(document.querySelector(${JSON.stringify(linkedTab)}))`), 'shared page is shown in External tabs');
+  assert.deepEqual(await evaluate('[...document.querySelectorAll(".browser-tab[data-page-id]")].map(tab => tab.dataset.pageId)'), [managed.id]);
+  await until(() => evaluate('([...document.querySelectorAll(".external-linked-tabs, .external-tab-providers")]).every(group =>'
+    + ' group.clientHeight >= group.firstElementChild.getBoundingClientRect().height)'), 'external tab controls fit as the popover expands');
+  await shot('external-tabs');
+  await evaluate('document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))');
+  await rail('browser');
+  assert.equal(await dockId('browser'), undefined);
+  assert.equal((await runtime.dispatch('browser.read', { session: first.id, id: shared.id })).url, externalUrl);
+  await openChat(nested.id);
+  await rail('external-browser-tabs');
+  assert.equal(await evaluate('document.querySelectorAll(".external-linked-tab").length'), 0);
+  await evaluate('document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))');
+  await openChat();
+  await rail('external-browser-tabs');
+  await management(linkedTab + ' button[aria-label="Unshare tab"]');
+  await until(() => !runtime.snapshot().browser.some(page => page.id === shared.id), 'unlinking a session tab leaves the browser connected');
+  assert.equal(runtime.snapshot().externalBrowsers[0].status, 'connected');
+  await evaluate('document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))');
+  if (!(await dockId('browser'))) await rail('browser');
+  await management('#activity [data-rail-view=settings]');
+  await management(externalModule);
+  await management(externalRow + ' button[aria-label="Disconnect"]');
+  await until(() => runtime.snapshot().externalBrowsers[0].status === 'disconnected', 'management disconnects the external browser');
+  await closeManagement();
+  assert.equal(await dockId('browser'), rightDock);
+  assert.ok((await fetch(root + '/json/list').then(response => response.json())).some(item => item.id === externalTarget.id));
+  await fetch(root + '/json/close/' + externalTarget.id);
+  console.log('Management activation and per-chat sharing work independently from the browser Dock');
+  await shot('browser-narrow-light');
+  assert.deepEqual(await evaluate(`(() => {
+    const dock = document.querySelector('[data-window="browser"]');
+    return [Number(dock.firstElementChild.matches('.browser-header')), dock.querySelectorAll('.window-title').length,
+      dock.querySelectorAll('.browser-tabs [role=tab]').length, dock.querySelectorAll('.browser-header .dock-nav-menu').length];
+  })()`), [1, 0, 1, 1]);
+  const browserTab = id => '.browser-tab[data-page-id="' + id + '"]';
+  const pageIds = () => evaluate('[...document.querySelectorAll(".browser-tabs [data-page-id]")].map(tab => tab.dataset.pageId)');
+  await management('.browser-header .browser-new-tab');
+  await until(() => evaluate('document.querySelector(".browser-home input")?.placeholder === "Search with Google" && !document.querySelector(".browser-home").hidden'),
+    'new browser tab has a real start page');
+  const startTab = (await pageIds()).find(id => id !== managed.id);
+  assert.ok(startTab);
+  await shot('browser-home');
+  await management('#activity [data-rail-view=settings]');
+  await management('.management-home button[aria-label=Settings]');
+  await setting('Browser');
+  await evaluate(`(() => {
+    const engine = document.querySelector('.settings-content[data-section=browser] select');
+    if (engine.value !== 'google') throw Error('Expected Google as the default');
+    engine.value = 'bing';
+    engine.dispatchEvent(new Event('change'));
+  })()`);
+  await until(async () => await runtime.dispatch('settings.get', { key: 'browserSearchEngine' }) === 'bing',
+    'default search engine saved in the runtime');
+  await closeManagement();
+  await until(() => evaluate('document.querySelector(".browser-home input").placeholder === "Search with Bing"'), 'the start page follows the saved setting');
+  const suffix = JSON.stringify(fixture + '/browser-search');
+  await evaluate(`(() => {
+    const original = window.fetch;
+    window.browserSearchRequests = [];
+    window.fetch = (url, options) => {
+      if (url === '/api/action' && typeof options?.body === 'string') {
+        const request = JSON.parse(options.body);
+        if (request.action === 'browser.navigate' && request.args.url?.startsWith('https://www.bing.com/search?')) {
+          window.browserSearchRequests.push(request.args.url);
+          request.args.url = ${suffix} + '?from=' + window.browserSearchRequests.length;
+          options = { ...options, body: JSON.stringify(request) };
+        }
+      }
+      return original(url, options);
+    };
+    window.restoreBrowserSearch = () => { window.fetch = original };
+  })()`);
+  const submitBrowser = (selector, value) => evaluate(`(() => {
+    const field = document.querySelector(${JSON.stringify(selector)});
+    field.value = ${JSON.stringify(value)};
+    field.form.requestSubmit();
+  })()`);
+  const addressInput = '.browser-address input';
+  await submitBrowser('.browser-home input', '引擎 & 首页');
+  const readStartTab = () => runtime.dispatch('browser.read', { id: startTab, session: first.id });
+  await until(async () => (await readStartTab()).url === fixture + '/browser-search?from=1', 'home search navigates the current tab');
+  await submitBrowser(addressInput, 'docs & language');
+  await until(async () => (await readStartTab()).url === fixture + '/browser-search?from=2', 'address bar search uses the chosen engine');
+  const searches = (await evaluate('window.browserSearchRequests')).map(url => new URL(url).searchParams.get('q'));
+  assert.deepEqual(searches, ['引擎 & 首页', 'docs & language']);
+  await evaluate('window.restoreBrowserSearch()');
+  await submitBrowser(addressInput, new URL(fixture).host + '/from-address');
+  await until(async () => (await readStartTab()).url === fixture + '/from-address', 'address bar opens a bare loopback address');
+  await management('.browser-address button[aria-label="Back"]');
+  await until(async () => (await readStartTab()).url === fixture + '/browser-search?from=2', 'back follows the active tab history');
+  await management('.browser-address button[aria-label="Forward"]');
+  await until(async () => (await readStartTab()).url === fixture + '/from-address', 'forward follows the active tab history');
+  await call('Page.reload', {});
+  await until(() => evaluate('document.querySelector(".browser-home input")?.placeholder === "Search with Bing"'),
+    'the workspace home uses the saved search engine after reload');
+  await openChat();
+  if (!(await dockId('browser'))) await rail('browser');
+  await until(async () => (await pageIds()).includes(startTab), 'browser tabs are retained after reload');
+  await management(browserTab(startTab) + ' .tab-close');
+  await until(async () => (await pageIds()).join() === managed.id, 'closing a browser tab restores the remaining tab');
+  await management(browserTab(managed.id) + ' [role=tab]');
+  await management('.browser-address button[aria-label="Page tools"]');
+  await management('.menu button[aria-label="Upload"]');
+  await until(() => evaluate(`${pathPicker} && Boolean(${pickerRow('fixture.ts')})`), 'browser upload uses the common file list');
+  await evaluate(`(() => {
+    const dialog = ${pathPicker};
+    dialog.querySelector('[aria-label="File input selector"]').value = '#file';
+    const address = dialog.querySelector('.path-picker-toolbar input');
+    address.value = 'fixture.ts';
+    address.dispatchEvent(new Event('input'));
+    address.form.requestSubmit();
+  })()`);
+  await until(() => evaluate(`${pickerRow('fixture.ts')}.getAttribute('aria-selected') === 'true' && !${pickerAccept}.disabled`),
+    'a typed file path selects the file from the runtime');
+  await shot('browser-upload-picker-light');
+  await evaluate(`${pickerAccept}.click()`);
+  await until(() => evaluate(`!${pathPicker}`), 'browser upload confirmed');
+  await evaluate('document.querySelector("#activity button[aria-label=Terminal]").click()');
+  await until(() => evaluate('document.querySelector(".terminal-pane .xterm-rows")?.textContent.includes("pty-ok")'), 'terminal output in the Web workbench');
+  await until(() => evaluate(`(() => {
+    const viewport = document.querySelector('.terminal-body .xterm-viewport');
+    return viewport.scrollHeight > viewport.clientHeight && viewport.offsetWidth - viewport.clientWidth === 10;
+  })()`), 'terminal scrollback uses the shared width and stays scrollable');
+  assert.equal((await scrollbarPaint('.terminal-body .xterm-viewport')).clip, 'padding-box');
+  const terminalDock = await dockId('terminal');
+  await shot('terminal-narrow-light');
+  await evaluate('document.querySelector(\'#activity button[aria-label="Session tree"]\').click()');
+  await runtime.dispatch('browser.type', { id: managed.id, text: 'managed-browser' });
+  await runtime.dispatch('browser.click', { id: managed.id, selector: '#check' });
+  assert.match((await runtime.dispatch('browser.read', { id: managed.id })).text, /managed-browser fixture\.ts/);
+  await runtime.dispatch('browser.click', { id: managed.id, selector: '#field' });
+  await runtime.dispatch('provider.set', { id: 'surface-fixture', url: fixture + '/v1', protocol: 'openai-chat' });
+  await runtime.dispatch('model.use', { modelId: 'surface-model' });
+  await runtime.dispatch('session.permissionMode', { id: first.id, mode: 'full' });
+  const initial = await runtime.dispatch('message.send', { text: 'Make a visible change', session: first.id });
+  const chatRow = selectorFor('session', initial.sessionId);
+  await resize(1280, 900);
+  await call('Page.navigate', { url: host.address.url });
+  await until(() => evaluate(`Boolean(${chatRow})`), 'the workspace tree receives the active conversation');
+  await management('#activity [data-rail-view=settings]');
+  await management('.management-home button[aria-label=Settings]');
+  await setting('Model providers');
+  await evaluate(`(() => {
+    const filter = document.querySelector('.management-controls input[type=search]');
+    filter.value = 'surface-fixture';
+    filter.dispatchEvent(new Event('input'));
+  })()`);
+  await management('.management-list-link[aria-label=surface-fixture]');
+  assert.ok(await evaluate('document.querySelector(".management-provider .management-list").textContent.includes("Workspace Review")'));
+  await management('.management-provider button[aria-label="Test connection"]');
+  await until(() => evaluate('document.querySelector(".provider-feedback")?.textContent === "Connection succeeded"'
+    + ' && !document.querySelector(".management-provider button[aria-label=\\"Test connection\\"]").disabled'), 'provider detail performs a connection test');
+  await shot('management-provider');
+  await backManagement();
+  assert.ok(await evaluate('document.querySelector(".management-controls input").value === "surface-fixture"'
+    + ' && document.activeElement.getAttribute("aria-label") === "surface-fixture"'));
+  await closeManagement();
+  await evaluate(`${chatRow}.querySelector('.tree-label').click()`);
+  assert.equal(await dockId('session'), centerDock);
+  assert.equal(await dockId('terminal'), terminalDock);
+  await until(() => evaluate('Boolean(document.querySelector(".terminal-pane .xterm"))'), 'terminal mounts alongside an editor after reload');
+  const [center, lower, right] = await evaluate(`['session', 'terminal', 'browser'].map(view =>
+    document.querySelector('.dock[data-view="' + view + '"]').getBoundingClientRect().toJSON())`);
+  assert.ok(Math.abs(right.bottom - lower.top) < 1 && Math.abs(right.left - lower.left) < 1
+    && Math.abs(right.width - lower.width) < 1 && Math.abs(center.right - right.left) < 1
+    && Math.abs(center.bottom - lower.bottom) < 1,
+  'terminal remains below the upper-right Dock after reloading ' + JSON.stringify({ center, lower, right }));
+  const visiblePages = pageIds;
+  assert.deepEqual(await visiblePages(), [managed.id]);
+  await openChat(nested.id);
+  await until(async () => (await visiblePages()).join() === childPage.id, 'the child chat only presents its own browser page');
+  assert.equal(await evaluate('document.querySelectorAll(".terminal-tab").length'), 0);
+  await openChat();
+  await until(async () => (await visiblePages()).join() === managed.id, 'the parent chat restores its page');
+  const commandCard = `document.querySelector('.terminal-execution[data-call="surface-call-0"]')`;
+  await until(() => evaluate(`Boolean(${commandCard}?.dataset.state === 'running')`), 'full mode runs the command directly');
+  assert.ok(await evaluate('!document.querySelector(".review-actions")'));
+  assert.equal(await evaluate(`${commandCard}.querySelector('.tool-body').hidden`), true);
+  assert.equal(await evaluate('document.querySelector(".turn-actions") === null'), true);
+  assert.ok(await evaluate(`(() => {
+    const list = document.querySelector('.tool-event-list');
+    const step = list.querySelector('.toolrow:not(.terminal-execution) .tool-summary');
+    return list.closest('.turn').querySelector('.assistant-author').textContent === 'Tool'
+      && getComputedStyle(list).rowGap === '6px' && step.getBoundingClientRect().height === 18;
+  })()`), 'executions share a compact list under the legacy-style Tool label');
+  const runningTurn = (await runtime.dispatch('session.show', { id: initial.sessionId })).turns.at(-1);
+  assert.equal(runningTurn.inputBudget, 61440);
+  const contextPercent = await evaluate(`parseFloat(document.querySelector('.context-ring').style.getPropertyValue('--context-fill'))`);
+  assert.equal(contextPercent, 100 * (runningTurn.estimate / runningTurn.inputBudget));
+  assert.ok(await evaluate(`(() => {
+    const box = document.querySelector('.composer');
+    const editor = box.querySelector('textarea');
+    const ring = box.querySelector('.context-ring').getBoundingClientRect();
+    const readout = box.querySelector('.context-ring > span').getBoundingClientRect();
+    return box.dataset.phase === 'running' && editor.clientHeight === 88
+      && Math.abs(ring.left + ring.right - readout.left - readout.right) < 0.1
+      && readout.left > ring.left && readout.right < ring.right;
+  })()`), 'the composer and centered context indicator remain readable during execution');
+  await evaluate(`document.querySelector('.context-button').click()`);
+  const values = await evaluate(`Array.from(document.querySelectorAll('.context-popover dd'), item => item.textContent)`);
+  assert.deepEqual(values, [runningTurn.estimate.toLocaleString('en-US'), '61,440', '125', '150']);
+  await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', windowsVirtualKeyCode: 27 });
+  await shot('conversation-light');
+  const lightScrollbar = await scrollbarPaint('.timeline');
+  assert.deepEqual([lightScrollbar.size, lightScrollbar.inset, lightScrollbar.clip], [['10px', '10px'], '3px', 'padding-box']);
+  assert.ok(await evaluate(`(() => {
+    const messages = document.querySelector('.messages').getBoundingClientRect();
+    const composer = document.querySelector('.composer').getBoundingClientRect();
+    const reply = document.querySelector('.messages .response');
+    return messages.width <= 1000 && Math.abs((messages.left + messages.right) - (composer.left + composer.right)) < 2
+      && getComputedStyle(reply).fontSize === '13px'
+      && Boolean(reply.querySelector('table'));
+  })()`), 'Markdown and composer align to the same reading column');
+  const reply = `document.querySelector('.messages .chat-markdown-body.response')`;
+  await until(() => evaluate(`${reply}?.querySelector('.markdown-diagram')?.naturalWidth > 0`), 'chat renders Mermaid through the bundled preview renderer');
+  assert.deepEqual(await evaluate(`(() => {
+    const paper = ${reply};
+    const keyword = paper.querySelector('.language-ts .token.keyword');
+    return [getComputedStyle(paper).fontFamily.split(',')[0], getComputedStyle(paper.firstElementChild).rowGap,
+      getComputedStyle(keyword).color, paper.querySelector('p code').textContent,
+      paper.querySelectorAll('.katex').length, paper.querySelectorAll('.markdown-table table').length,
+      paper.querySelectorAll('input[type=checkbox]:checked:disabled').length, paper.querySelectorAll('blockquote').length];
+  })()`), ['"Sarasa UI SC"', '10px', 'rgb(198, 120, 221)', '$price$', 1, 1, 1, 1]);
+  await mockClipboard();
+  await evaluate(`${reply}.querySelector('.markdown-code-block .markdown-code-copy').click()`);
+  assert.equal(await evaluate('navigator.clipboard.readText()'), previewCode);
+  await evaluate(`${reply}.querySelector('.markdown-outline li:last-child a').click()`);
+  assert.ok(await evaluate(`${reply}.contains(document.activeElement) && document.activeElement.id.endsWith('-next-step')`));
+  await resize(440, 695);
+  await until(() => evaluate('document.querySelectorAll(".dock").length === 1 && innerWidth === 440'), 'light narrow conversation');
+  await shot('conversation-narrow-light');
+  await management('#activity [data-rail-view=settings]');
+  await management('.management-home button[aria-label=Settings]');
+  await setting('General');
+  await evaluate('document.querySelector("button[aria-label=Dark]").click()');
+  await management('.management-footer .primary-button');
+  await shot('settings-narrow-dark');
+  await closeManagement();
+  await resize(1280, 900);
+  await until(() => evaluate(`innerWidth === 1280 && Boolean(${chatRow})`), 'session tree restored after widening');
+  await evaluate(`${chatRow}.querySelector('.tree-label').click()`);
+  await until(() => evaluate(`document.documentElement.dataset.theme === 'dark' && ${commandCard}?.dataset.state === 'running'`), 'dark conversation and live execution');
+  const darkScrollbar = await scrollbarPaint('.timeline');
+  assert.deepEqual(darkScrollbar.size, lightScrollbar.size);
+  assert.notEqual(darkScrollbar.color, lightScrollbar.color);
+  await shot('conversation-dark');
+
+  await resize(440, 695);
+  await until(() => evaluate('document.querySelectorAll(".dock").length === 1 && Boolean(document.querySelector(".composer textarea"))'), 'compact conversation');
+  const fillComposer = text => evaluate(`(() => {
+    const editor = document.querySelector('.composer textarea');
+    editor.value = ${JSON.stringify(text)};
+    editor.dispatchEvent(new Event('input', { bubbles: true }));
+  })()`);
+  await evaluate(`window.composerAction = document.querySelector('.composer-primary');
+    window.composerActionBounds = window.composerAction.getBoundingClientRect()`);
+  assert.equal(await evaluate(`window.composerAction.getAttribute('aria-label')`), 'Stop');
+  await fillComposer('Keep the tool output in the same turn.');
+  assert.ok(await evaluate(`(() => {
+    const composer = document.querySelector('.composer');
+    const send = composer.querySelector('.composer-primary');
+    const rect = send.getBoundingClientRect();
+    const hit = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
+    return send === window.composerAction && rect.x === window.composerActionBounds.x && rect.y === window.composerActionBounds.y
+      && send.getAttribute('aria-label') === 'Queue message' && !send.disabled && send.contains(hit) && rect.right <= composer.getBoundingClientRect().right
+      && rect.right >= composer.getBoundingClientRect().right - 12;
+  })()`), 'the send control stays clickable at the right edge');
+  const modelButton = '.composer-model:not(.composer-permission, .configure-model, .composer-thinking)';
+  const modelLabel = `document.querySelector(${JSON.stringify(modelButton + ' .composer-model-name')}).textContent`;
+  const showModels = () => evaluate(`document.querySelector(${JSON.stringify(modelButton)}).click()`);
+  const menuAction = label => '[role="menuitem"][aria-label=' + JSON.stringify(label) + ']';
+  const chooseModel = async label => {
+    const matches = `Array.from(document.querySelectorAll('[role=menuitem]')).find(item => {
+      const name = item.getAttribute('aria-label');
+      return name === ${JSON.stringify(label)} || name?.startsWith(${JSON.stringify(label + ' · ')});
+    })`;
+    await until(() => evaluate(`Boolean(${matches})`), 'model menu shows ' + label);
+    await evaluate(`(${matches}).click()`);
+  };
+  await evaluate(`document.querySelector('.composer-thinking').click()`);
+  await evaluate(`document.querySelector(${JSON.stringify(menuAction('Thinking effort'))}).click()`);
+  await evaluate(`document.querySelector(${JSON.stringify(menuAction('high'))}).click()`);
+  await until(async () => (await runtime.dispatch('session.show', { id: initial.sessionId })).model?.thinking?.level === 'high'
+    && await evaluate(`document.querySelector('.composer-thinking').textContent.includes('high')`),
+    'thinking effort set through its own menu');
+  await showModels();
+  await chooseModel('Quick model');
+  await until(() => evaluate(`${modelLabel}.startsWith('Quick model')`), 'alternate model selected');
+  assert.ok(await evaluate(`document.querySelector('.composer-thinking').hidden`));
+  await showModels();
+  await chooseModel('Workspace Review · Full Context');
+  await until(() => evaluate(`${modelLabel}.includes('Workspace Review')`), 'original model selected');
+  await shot('conversation-narrow');
+  await evaluate(`document.querySelector('.composer-alternatives').click()`);
+  assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('[role="menuitem"]'), item => item.textContent)`), ['Steer current turn', 'Stop']);
+  await evaluate(`document.querySelector('[role="menuitem"][aria-label="Steer current turn"]').click()`);
+  await until(async () => {
+    const session = await runtime.dispatch('session.show', { id: initial.sessionId });
+    return session.turns.at(-1).supplements.some(input => input.text === 'Keep the tool output in the same turn.')
+      && await evaluate(`document.querySelector('.composer-primary').dataset.action === 'stop'`);
+  }, 'steering through the fixed composer action');
+  await evaluate('document.querySelector(".composer-attach").click()');
+  await evaluate(`[...document.querySelectorAll('[role=menuitem]')].find(item => /reference.*files|files.*reference/i.test(item.textContent)).click()`);
+  await until(() => evaluate(`${pathPicker}?.querySelector('.path-picker-device')?.textContent === 'Upload from this device'`),
+    'the shared attachment picker supports uploads from the Web client');
+  assert.equal(await evaluate(`${pathPicker}.querySelector('.path-picker-locations').getClientRects().length`), 0,
+    'the narrow Web picker hides shortcuts and retains the upload action');
+  assert.deepEqual(await evaluate(`[...${pathPicker}.querySelector('.path-picker-header').children]
+    .filter(item => item.getClientRects().length).map(item => item.tagName)`), ['H2', 'BUTTON']);
+  await shot('attachment-picker-narrow');
+  await evaluate(`${pathPicker}.querySelector('button[aria-label="Cancel"]').click()`);
+  const { root: browserDocument } = await call('DOM.getDocument');
+  const { nodeId: filePicker } = await call('DOM.querySelector', { nodeId: browserDocument.nodeId, selector: '.composer input[type=file]' });
+  await call('DOM.setFileInputFiles', { nodeId: filePicker, files: specimens.map(([name]) => join(home, name)) });
+  await until(() => evaluate(`document.querySelectorAll('.composer-attachment').length === 4`), 'document attachment labels');
+  await evaluate(`(() => {
+    const transfer = new DataTransfer();
+    transfer.items.add(new File(['fixture'], 'fixture.png', { type: 'image/png' }));
+    transfer.items.add(new File(['fixture'], 'notes.txt', { type: 'text/plain' }));
+    const composer = document.querySelector('.composer');
+    composer.dispatchEvent(new DragEvent('dragover', { dataTransfer: transfer, cancelable: true }));
+    composer.dispatchEvent(new DragEvent('drop', { dataTransfer: transfer, cancelable: true }));
+  })()`);
+  await until(() => evaluate(`document.querySelectorAll('.composer-attachment').length === 6`), 'dropped attachment labels');
+  assert.ok(await evaluate(`(() => {
+    const tray = document.querySelector('.attachments');
+    const editor = document.querySelector('.composer textarea');
+    const items = [...tray.children];
+    return new Set(items.map(item => item.dataset.kind)).size === 6
+      && new Set(items.map(item => getComputedStyle(item).backgroundColor)).size === 6
+      && tray.getBoundingClientRect().bottom <= editor.getBoundingClientRect().top
+      && tray.scrollHeight > tray.clientHeight && editor.clientHeight === 88
+      && items.every(item => item.querySelector('.attachment-extension').textContent.startsWith('.'));
+  })()`), 'the colored labels wrap above the editor');
+  await shot('composer-attachments-dark');
+  await evaluate(`document.querySelectorAll('.composer-attachment > button:last-child').forEach(button => button.click())`);
+  await fillComposer(Array.from({ length: 12 }, (_, index) => 'Draft line ' + index).join('\n'));
+  assert.ok(await evaluate(`(() => {
+    const editor = document.querySelector('.composer textarea');
+    return document.querySelector('.attachments').hidden && editor.clientHeight === 88 && editor.scrollHeight > editor.clientHeight;
+  })()`), 'long drafts scroll in the compact composer');
+  await evaluate(`document.querySelector('.composer textarea').setSelectionRange(5, 11); document.querySelector('.composer-long').click()`);
+  assert.ok(await evaluate(`(() => {
+    const editor = document.querySelector('.composer textarea');
+    return editor.clientHeight > 300 && editor.selectionStart === 5 && editor.selectionEnd === 11
+      && document.querySelector('.session').hasAttribute('data-longform');
+  })()`), 'long form keeps the original draft and caret');
+  await shot('conversation-long-form');
+  await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', windowsVirtualKeyCode: 27 });
+  assert.ok(await evaluate(`!document.querySelector('.session').hasAttribute('data-longform') && document.querySelector('.composer textarea').value.startsWith('Draft line 0')`));
+  await fillComposer('');
+  console.log('Context budget, stateful composer and steering verified on Web in both themes and a narrow Dock');
+  await until(() => evaluate(`(() => {
+    const card = ${commandCard};
+    const output = card?.querySelector('.terminal-execution-stdout');
+    return card?.dataset.state === 'running' && output?.textContent.includes('**raw terminal**')
+      && !card.querySelector('.terminal-execution-expand').hidden;
+  })()`), 'terminal output is visible and literal while the command runs');
+  await evaluate(`${commandCard}.querySelector('.terminal-execution-expand').click()`);
+  writeFileSync(join(home, '.release-fixture-command'), 'done');
+  await runtime.sessions.waitRequest(initial.requestId, AbortSignal.timeout(7000), false);
+  await until(() => evaluate(`Array.from(document.querySelectorAll('.turn:last-child .assistant-author'), item => item.textContent).join(',') === 'Tool,Echo'`),
+    'a final model answer has its own Echo label after the execution group');
+  await until(() => evaluate(`(() => {
+    const card = ${commandCard};
+    const output = card?.querySelector('.terminal-execution-viewport');
+    return card?.dataset.state === 'completed' && card.querySelector('.tool-state').textContent === 'Exit 0'
+      && output?.hasAttribute('data-expanded') && output.textContent.includes('line 18')
+      && output.querySelector('.terminal-execution-stderr').textContent.trim() === 'diagnostic'
+      && output.querySelector('strong') === null && card.querySelector('.tool-body').hidden;
+  })()`), 'the terminal keeps expansion and displays stdout, stderr and exit status');
+  const readTool = `document.querySelector('.toolrow[data-call="surface-call-3"]')`;
+  await until(() => evaluate(`${readTool}?.querySelector('.tool-file-link')?.title.endsWith('/reading-preview.md')`), 'file read links to the resolved editor file');
+  assert.ok(await evaluate(`(() => {
+    const file = ${readTool}.querySelector('.tool-file-link');
+    return file.clientWidth >= file.scrollWidth;
+  })()`), 'the filename remains visible when its directory is abbreviated');
+  await evaluate(`${readTool}.querySelector('.tool-disclosure').click()`);
+  assert.ok(await evaluate(`${readTool}.querySelector('.tool-body .chat-markdown-body .markdown-table table').textContent.includes('Document')`));
+  await shot('conversation-execution');
+  const footer = 'document.querySelector(".turn:last-child .turn-actions")';
+  await until(() => evaluate(`${footer}?.querySelectorAll('button').length === 2`), 'one copy row follows the whole answer');
+  assert.equal(await evaluate('document.querySelector(".response .message-actions")'), null);
+  await evaluate(`${footer}.querySelector('[aria-label="Copy turn as plain text"]').click()`);
+  const copiedText = await evaluate('navigator.clipboard.readText()');
+  assert.match(copiedText, /Review complete[\s\S]*Preview hit[\s\S]*Fixture complete/);
+  assert.doesNotMatch(copiedText, /### Review complete|\x60{3}|Check the execution before composing the answer|raw terminal/);
+  await evaluate(`${footer}.querySelector('[aria-label="Copy turn as Markdown"]').click()`);
+  assert.match(await evaluate('navigator.clipboard.readText()'), /### Review complete[\s\S]*Fixture complete/);
+
+  const callRow = index => `document.querySelector('.toolrow[data-call="surface-call-${index}"]')`;
+  const matchingCall = (await runtime.dispatch('session.show', { id: initial.sessionId })).turns.at(-1)
+    .steps.flatMap(step => step.tools ?? []).find(tool => tool.name === 'file_search');
+  assert.ok(matchingCall.result.detailResource);
+  await evaluate(`${callRow(3)}.querySelector('.tool-disclosure').click()`);
+  await evaluate(`${callRow(4)}.querySelector('.tool-disclosure').click()`);
+  await until(() => evaluate(`${callRow(4)}.querySelectorAll('.tool-result-list .search-hit').length === 160`), 'compacted search returns its full matching rows');
+  assert.ok(await evaluate(`(() => {
+    const body = ${callRow(4)}.querySelector('.tool-body');
+    const hit = body.querySelector('.search-hit');
+    const output = body.querySelector('.tool-result');
+    const raw = body.querySelector('.tool-raw');
+    return !raw.open && output.scrollHeight > output.clientHeight
+      && body.scrollHeight === body.clientHeight
+      && raw.querySelector('summary').getBoundingClientRect().bottom <= body.getBoundingClientRect().bottom
+      && getComputedStyle(body).maxBlockSize === '280px' && hit.querySelector('mark').textContent === 'Preview hit';
+  })()`));
+  await evaluate(`${callRow(4)}.querySelector('.tool-body').scrollIntoView({block:'center'})`);
+  await shot('conversation-search-tool');
+  const resultViewport = `${callRow(4)}.querySelector('.tool-result')`;
+  const grab = await evaluate(`(() => {
+    const view = ${resultViewport};
+    view.scrollTop = 0;
+    const bounds = view.getBoundingClientRect();
+    const gutter = view.offsetWidth - view.clientWidth;
+    return { x: bounds.right - gutter / 2, y: bounds.top + 13, gutter };
+  })()`);
+  assert.equal(grab.gutter, 10);
+  const point = { x: grab.x, y: grab.y };
+  await call('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point });
+  await shot('conversation-scrollbar-hover');
+  await call('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', buttons: 1, clickCount: 1, ...point });
+  const end = { x: point.x, y: point.y + 50 };
+  await call('Input.dispatchMouseEvent', { type: 'mouseMoved', button: 'left', buttons: 1, ...end });
+  await call('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', clickCount: 1, ...end });
+  await until(() => evaluate(`${resultViewport}.scrollTop > 100`), 'the thin scrollbar thumb drags inside the tool output');
+  await evaluate(`${resultViewport}.scrollTop = 0`);
+  await evaluate(`${callRow(4)}.querySelector('.tool-raw summary').click()`);
+  await until(() => evaluate(`${callRow(4)}.querySelector('.tool-raw pre:last-child')?.textContent.includes('matches.txt')`),
+    'full raw tool data is available on demand');
+  await evaluate(`${callRow(5)}.querySelector('.tool-disclosure').click()`);
+  assert.match(await evaluate(`${callRow(5)}.querySelector('.tool-item-link')?.textContent`), /matches\.txt/);
+  await evaluate(`${callRow(6)}.querySelector('.tool-disclosure').click()`);
+  assert.equal(await evaluate(`${callRow(6)}.querySelector('.tool-file-link').textContent`), 'Download fixture');
+  assert.match(await evaluate(`${callRow(6)}.querySelector('.tool-output').textContent`), /Cookie installed/);
+  await evaluate(`${callRow(7)}.querySelector('.tool-disclosure').click()`);
+  assert.match(await evaluate(`${callRow(7)}.querySelector('.tool-result .tool-fields').textContent`), /sample1\.docx.*DOCX/u);
+  assert.equal(await evaluate(`${callRow(8)}.querySelector('.tool-file-link').textContent`), 'Fixture child');
+  await evaluate(`${callRow(4)}.querySelectorAll('.search-hit')[1].click()`);
+  await until(() => evaluate('document.querySelector(".editor-position")?.textContent === "Ln 2, Col 6"'),
+    'an expanded conversation search result opens its file at the actual match');
+  await openChat();
+  console.log('Conversation uses shared Markdown, whole-turn copy, live terminal output, and typed tool details with file navigation');
+  const edited = await runtime.dispatch('message.send', { session: initial.sessionId, mode: 'replace', text: 'Replace the opening message' });
+  await runtime.sessions.waitRequest(edited.requestId, AbortSignal.timeout(7000), false);
+  for (const file of ['run-effect.txt', 'notes-effect.txt']) assert.equal(readFileSync(join(home, file), 'utf8'), 'retained');
+  await runtime.dispatch('browser.click', { id: managed.id, selector: '#check' });
+  assert.match((await runtime.dispatch('browser.read', { id: managed.id })).text, /retained/);
+  assert.equal((await runtime.dispatch('session.show', { id: initial.sessionId })).turns.length, 1);
+  console.log('Replacing a message retained its file, command and browser effects');
+
+  const queued = await runtime.dispatch('message.send', { text: queuedFixture, workspace: workspace.id });
+  const queuedSession = () => runtime.dispatch('session.show', { id: queued.sessionId });
+  await until(async () => Boolean((await queuedSession()).activeTurnId),
+    'the test turn is running while ordinary input can be queued');
+  const activeQueuedTurn = (await queuedSession()).activeTurnId;
+  await runtime.dispatch('session.stop', { id: queued.sessionId, turnId: runningTurn.id });
+  assert.equal((await queuedSession()).activeTurnId, activeQueuedTurn);
+  const queuedRow = selectorFor('session', queued.sessionId);
+  await evaluate(`document.querySelector('#activity button[aria-label="Session tree"]').click()`);
+  await until(() => evaluate(`Boolean(${queuedRow})`), 'queued fixture in the tree');
+  await evaluate(`${queuedRow}.querySelector('.tree-label').click()`);
+  await fillComposer('Send this once the active turn stops.');
+  await evaluate(`document.querySelector('.composer-primary[data-action="queue"]').click()`);
+  await until(async () => {
+    const session = await runtime.dispatch('session.show', { id: queued.sessionId });
+    return session.queue.some(input => input.text === 'Send this once the active turn stops.')
+      && await evaluate(`document.querySelector('.composer-primary').dataset.action === 'stop'`);
+  }, 'regular input is queued through the primary button');
+  await evaluate(`document.querySelector('.composer-primary[data-action="stop"]').click()`);
+  await until(async () => {
+    const session = await runtime.dispatch('session.show', { id: queued.sessionId });
+    return session.turns[0].status === 'stopped' && session.turns[1]?.status === 'complete'
+      && await evaluate(`document.querySelector('.composer-primary').dataset.action === 'send'`);
+  }, 'the same button stops the active turn and returns to send after the queued turn');
+
+  await fillComposer(retryText);
+  await evaluate(`(() => {
+    const fetchAction = window.fetch.bind(window);
+    window.composerRequests = [];
+    window.fetch = async (url, options) => {
+      const message = url === '/api/action' && options?.body ? JSON.parse(options.body) : undefined;
+      if (message?.action !== 'message.send' || message.args.text !== ${JSON.stringify(retryText)}) return fetchAction(url, options);
+      window.composerRequests.push(message.args.requestId);
+      const response = await fetchAction(url, options);
+      if (window.composerRequests.length === 1) {
+        await new Promise(resolve => { window.dropComposerResponse = resolve });
+        throw new TypeError('Fixture reply interrupted');
+      }
+      return response;
+    };
+    document.querySelector('.composer-primary').click();
+  })()`);
+  await until(() => evaluate(`Boolean(window.dropComposerResponse)`), 'submitted draft accepted at the server');
+  assert.ok(await evaluate(`document.querySelector('.composer').dataset.phase === 'sending'
+    && getComputedStyle(document.querySelector('.composer-edge'), '::after').animationName === 'composer-flash'
+    && document.querySelector('.composer-primary').disabled`));
+  await evaluate('window.dropComposerResponse()');
+  await until(() => evaluate(`document.querySelector('.composer-primary').dataset.action === 'retry'`), 'retry appears in the primary slot');
+  await resize(820, 695);
+  await until(() => evaluate(`document.querySelectorAll('.dock').length > 1
+    && document.querySelector('.composer-primary')?.dataset.action === 'retry'`), 'the retry stays available when the Dock is recreated');
+  assert.equal(await evaluate(`document.querySelector('.composer textarea').value`), retryText);
+  assert.ok(await evaluate(`document.querySelector('.composer-error').textContent.includes('Draft kept')`));
+  await shot('composer-retry');
+  await evaluate(`document.querySelector('.composer-primary').click()`);
+  await until(async () => Boolean(continueComposerReply)
+    && await evaluate(`document.querySelector('.composer').dataset.phase === 'running'
+      && document.querySelector('.composer textarea').value === ''`), 'the accepted retry clears its draft');
+  const requests = await evaluate('window.composerRequests');
+  assert.equal(typeof requests[0], 'string');
+  assert.deepEqual(requests, [requests[0], requests[0]]);
+  const viewed = await runtime.dispatch('session.show', { id: queued.sessionId });
+  assert.equal(viewed.turns.filter(turn => turn.input.text === retryText).length, 1);
+  const retryTurn = viewed.turns.find(turn => turn.input.text === retryText);
+  const activeThought = `document.querySelector('.turn[data-turn="${retryTurn.id}"] .assistant-thought')`;
+  await until(() => evaluate(`(() => {
+    const thought = ${activeThought};
+    const viewport = thought?.querySelector('.assistant-thought-viewport');
+    return thought?.hasAttribute('data-live') && !thought.hasAttribute('data-expanded') && viewport.clientHeight === 112
+      && viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight < 2
+      && thought.querySelector('.assistant-thought-expand').getAttribute('aria-expanded') === 'false'
+      && viewport.textContent === ${JSON.stringify(liveReasoning)} && !thought.parentElement.querySelector('.response');
+  })()`), 'model reasoning is visible in the compact tail-following preview before the first answer chunk');
+  const toggleThought = () => evaluate(`${activeThought}.querySelector('.assistant-thought-expand').click()`);
+  await evaluate(`window.streamedThought = ${activeThought}`);
+  await toggleThought();
+  assert.ok(await evaluate(`window.streamedThought.hasAttribute('data-expanded')
+    && window.streamedThought.querySelector('.assistant-thought-viewport').clientHeight === 240`));
+  await toggleThought();
+  await evaluate(`(() => {
+    window.streamedThought.querySelector('.assistant-thought-viewport').scrollTop = 0;
+    return new Promise(resolve => requestAnimationFrame(() => resolve(true)));
+  })()`);
+  continueComposerReply();
+  await until(() => evaluate(`(() => {
+    const panel = window.streamedThought;
+    const viewport = panel.querySelector('.assistant-thought-viewport');
+    return panel.isConnected && !panel.hasAttribute('data-expanded') && viewport.clientHeight === 112
+      && viewport.scrollTop === 0 && viewport.textContent === ${JSON.stringify(liveReasoning + lastReasoning)};
+  })()`), 'a compact trace keeps receiving text without moving someone who has scrolled up');
+  await toggleThought();
+  const borderAnimation = `getComputedStyle(document.querySelector('.composer-edge'), '::before').animationName`;
+  assert.equal(await evaluate(borderAnimation), 'composer-sweep');
+  await shot('composer-running');
+  await call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+  assert.equal(await evaluate(borderAnimation), 'none');
+  assert.equal(await evaluate(`document.querySelector('.composer-primary').getAttribute('aria-label')`), 'Stop');
+  await call('Emulation.setEmulatedMedia', { features: [] });
+  await until(() => evaluate(`document.querySelector('.stream strong')?.textContent === 'Visible while streaming'
+    && document.querySelector('.stream .token.keyword')?.textContent === 'const'`), 'a streamed reply uses the shared Markdown renderer');
+  await evaluate('window.streamedReply = document.querySelector(".stream")');
+  finishComposerReply();
+  await until(() => evaluate('!document.querySelector(".stream") && window.streamedReply.isConnected'), 'final reply retains its rendered Markdown');
+  assert.ok(await evaluate(`window.streamedThought === ${activeThought} && window.streamedThought.hasAttribute('data-expanded')
+    && !window.streamedThought.hasAttribute('data-live') && window.streamedThought.nextElementSibling === window.streamedReply`));
+  const finalChat = await runtime.dispatch('session.show', { id: queued.sessionId });
+  const finalStep = finalChat.turns.find(turn => turn.id === retryTurn.id).steps.at(-1);
+  assert.equal(finalStep.text, liveReply);
+  assert.equal(finalStep.reasoning, liveReasoning + lastReasoning);
+  assert.equal(finalStep.continuation, undefined);
+  await shot('conversation-reasoning');
+  runtime.store.write(next => {
+    const previous = next.sessions.find(session => session.id === queued.sessionId).turns.find(turn => turn.id === retryTurn.id).steps.at(-1);
+    delete previous.reasoning;
+  });
+  await openChat(first.id);
+  await openChat(queued.sessionId);
+  await until(() => evaluate(`${activeThought}?.querySelector('.assistant-thought-viewport').clientHeight === 112
+    && !${activeThought}.hasAttribute('data-expanded') && ${activeThought} !== window.streamedThought`),
+    'reopened conversations show readable reasoning from older stored continuations');
+  await until(() => evaluate(`!${activeThought}?.querySelector('.assistant-thought-expand').hidden`), 'the historical preview can expand');
+  await toggleThought();
+  assert.equal(await evaluate(`${activeThought}.querySelector('.assistant-thought-viewport').textContent`), liveReasoning + lastReasoning);
+  console.log('Model reasoning streams in a compact preview, preserves expansion and reading position, and reopens from history');
+  console.log('Composer attachments, model menu, status motion and idempotent retry verified');
+
+  await resize(1280, 900);
+  if (!(await dockId('sessions'))) await rail('sessions');
+  const templateBody = 'Open with a concise plan.';
+  await runtime.dispatch('template.save', { id: 'home-fixture', name: 'Home fixture', body: templateBody });
+  await until(() => evaluate(`Boolean(${secondaryGroup})`), 'workspace group for a new chat');
+  const beforeSend = new Set((await runtime.dispatch('session.list')).map(session => session.id));
+  const draftContents = () => evaluate(`({
+    text: document.querySelector('.composer textarea')?.value,
+    attachments: [...document.querySelectorAll('.composer-attachment')].map(chip => chip.dataset.hint),
+  })`);
+  await openHome(primaryGroup);
+  await fillComposer('Primary workspace draft');
+  await openChat();
+  assert.notEqual((await draftContents()).text, 'Primary workspace draft');
+  await evaluate(`${treeRow}.querySelector('.tree-more').click()`);
+  assert.equal(await evaluate(`Boolean(document.querySelector('[role=menuitem][aria-label="New child chat"]'))`), false);
+  await openHome(primaryGroup);
+  assert.equal(await evaluate('document.querySelector(".session-workspace-select").value'), workspace.id);
+  assert.equal((await draftContents()).text, 'Primary workspace draft');
+  await fillComposer('Updated in the workspace home');
+  await openHome(primaryGroup);
+  assert.equal((await draftContents()).text, 'Updated in the workspace home');
+  await openHome(secondaryGroup);
+  assert.equal(await evaluate('document.querySelector(".session-workspace-select").value'), otherWorkspace.id);
+  await evaluate('document.querySelector(".session-template-button").click()');
+  await until(() => evaluate(`Boolean(document.querySelector('[data-template-id="home-fixture"]'))`),
+    'chat home contains the template choice');
+  await evaluate(`document.querySelector('[data-template-id="home-fixture"]').click()`);
+  await fillComposer(homeInput);
+  const homeAttachments = ['home-image.png', 'home-notes.txt'];
+  await evaluate(`(() => {
+    const files = new DataTransfer();
+    const png = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aL5sAAAAASUVORK5CYII='), byte => byte.charCodeAt(0));
+    files.items.add(new File([png], ${JSON.stringify(homeAttachments[0])}, { type: 'image/png' }));
+    files.items.add(new File(['Notes for the home draft'], ${JSON.stringify(homeAttachments[1])}, { type: 'text/plain' }));
+    document.querySelector('.composer').dispatchEvent(new DragEvent('drop', { dataTransfer: files, cancelable: true }));
+  })()`);
+  await until(async () => (await draftContents()).attachments.join() === homeAttachments.join(), 'home drafts include the imported image and file');
+  const homeDraft = { text: homeInput, attachments: homeAttachments };
+  assert.equal((await runtime.dispatch('session.list')).length, beforeSend.size);
+  await shot('chat-home-workspace');
+  await evaluate(`(() => {
+    const fetchAction = window.fetch.bind(window);
+    window.fetch = (url, options) => {
+      const message = url === '/api/action' && options?.body ? JSON.parse(options.body) : undefined;
+      if (message?.action !== 'message.send' || message.args.text !== ${JSON.stringify(homeInput)}) return fetchAction(url, options);
+      window.fetch = fetchAction;
+      window.failedHomeRequest = message.args.requestId;
+      return Promise.reject(new TypeError('Fixture request interrupted'));
+    };
+    document.querySelector('.session-home .composer-primary').click();
+  })()`);
+  await until(() => evaluate('document.querySelector(".session-home .composer-primary").dataset.action === "retry"'), 'failed homepage send keeps its retry');
+  const failedHomeRequest = await evaluate('window.failedHomeRequest');
+  assert.equal((await runtime.dispatch('session.list')).length, beforeSend.size);
+  await openHome(defaultGroup);
+  assert.deepEqual(await draftContents(), { text: '', attachments: [] });
+  await fillComposer('Default workspace draft');
+  await choose('document.querySelector(".session-workspace-select")', otherWorkspace.id);
+  assert.deepEqual(await draftContents(), homeDraft);
+  await call('Page.reload', {});
+  await until(() => evaluate('document.querySelector(".session-home .composer-primary")?.dataset.action === "retry"'), 'home draft still has its retry after reload');
+  assert.deepEqual(await draftContents(), homeDraft);
+  assert.equal(await evaluate('document.querySelector(".session-workspace-select").value'), otherWorkspace.id);
+  await evaluate('document.querySelector(".session-home .composer-primary").click()');
+  await until(() => evaluate(`${chatLabel} === ${JSON.stringify(homeTitle)} && !document.querySelector(".session-home")`),
+    'sending creates the session and the independent summary updates its header');
+  const createdHome = (await runtime.dispatch('session.list')).find(session => !beforeSend.has(session.id));
+  assert.equal(createdHome.workspaceId, otherWorkspace.id);
+  assert.equal(createdHome.systemPrompt, templateBody);
+  await until(async () => (await runtime.dispatch('session.show', { id: createdHome.id })).turns.at(-1)?.status === 'complete',
+    'the Agent finishes on the new chat');
+  const sent = await runtime.dispatch('session.show', { id: createdHome.id });
+  assert.equal(sent.turns[0].input.requestId, failedHomeRequest);
+  assert.equal(sent.turns[0].input.text, homeInput);
+  assert.deepEqual(sent.resources.map(asset => asset.name), homeAttachments);
+  assert.deepEqual(await evaluate(`(() => {
+    const row = document.querySelector('.user-row');
+    const attachments = row.querySelector('.user-attachments');
+    const bubble = row.querySelector('.user-bubble');
+    const actions = row.querySelector('.user-actions');
+    return [[...attachments.querySelectorAll('.conversation-attachment')].map(link => link.textContent),
+      attachments.getBoundingClientRect().bottom <= bubble.getBoundingClientRect().top,
+      bubble.getBoundingClientRect().bottom <= actions.getBoundingClientRect().top];
+  })()`), [homeAttachments, true, true]);
+  await shot('conversation-attachments');
+  assert.equal((await runtime.dispatch('session.list')).length, beforeSend.size + 1);
+  await openHome(secondaryGroup);
+  assert.deepEqual(await draftContents(), { text: '', attachments: [] });
+  await openHome(defaultGroup);
+  assert.deepEqual(await draftContents(), { text: 'Default workspace draft', attachments: [] });
+  console.log('Workspace homes keep separate text, image and file drafts across switching, failure and reload, and only send creates an Agent chat');
+
+  const other = await fetch(root + '/json/new?about%3Ablank', { method: 'PUT' }).then(result => result.json());
+  await runtime.dispatch('browser.close', { id: attached.id });
+  await until(async () => !(await fetch(root + '/json/list').then(result => result.json())).some(page => page.id === target.id),
+    'the selected tab closes');
+  const remaining = await fetch(root + '/json/list').then(result => result.json());
+  assert.ok(remaining.some(page => page.id === other.id));
+  console.log('Browser attachment preserves a picked tab’s session for downloads and leaves other tabs open');
+} catch (error) {
+  console.error(error);
+  process.exitCode = 1;
+} finally {
+  continueComposerReply?.();
+  finishComposerReply?.();
+  if (site) { site.close(); site.closeAllConnections() }
+  tui?.kill();
+  wire?.close();
+  if (child && child.exitCode === null && child.signalCode === null) {
+    const exited = once(child, 'exit');
+    child.kill();
+    await Promise.race([exited, sleep(2500)]);
+    if (child.exitCode === null && child.signalCode === null) {
+      child.kill('SIGKILL');
+      await exited;
+    }
+  }
+  await host.close();
+  rmSync(home, { recursive: true, force: true });
+}
+
+async function until(check, label) {
+  const deadline = Date.now() + 8000;
+  let failure;
+  while (Date.now() < deadline) {
+    try { if (await check()) return } catch (error) { failure = error }
+    await sleep(60);
+  }
+  throw new Error(label + ' was not observed', { cause: failure });
+}

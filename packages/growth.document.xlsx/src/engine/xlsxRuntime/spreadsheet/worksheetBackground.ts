@@ -1,0 +1,80 @@
+import { posix } from 'node:path';
+import { readArchiveText, writeArchiveText } from '@mokrew/document/opc/opc/package';
+import { updateOoxmlContentTypes } from '@mokrew/document/opc/ooxml/contentTypes';
+import { parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
+import { updateOoxmlRelationships } from '@mokrew/document/opc/ooxml/relationships';
+import { firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName, parseOoxmlXml, serializeOoxmlXml, setOoxmlAttribute,
+  visitOoxmlElements } from '@mokrew/document/opc/ooxml/xmlAst';
+import { inspectXlsxPackage } from './package.js';
+import { parseXlsxWorkbookModel } from './workbookModel.js';
+import { xlsxWorksheetChildOrder } from './worksheetSchema.js';
+
+type XmlElement = {kind:'element'; name:ReturnType<typeof ooxmlName>; children:XmlNode[]};
+type XmlNode = XmlElement | {kind:'text'|'cdata'|'comment';value:string};
+type Link = { id:string; targetMode:string; type:string; resolvedTarget:string };
+const imageTypes = new Map([['image/png',{extension:'png',signature:'89504e470d0a1a0a'}],
+  ['image/jpeg',{extension:'jpg',signature:'ffd8ff'}],['image/gif',{extension:'gif',signature:'47494638'}]]);
+export function applyXlsxWorksheetBackground(entries: Map<string,Uint8Array>, command: Record<string,unknown>): void {
+  const {sheetId, image} = command;
+  if (typeof sheetId !== 'string' || image === undefined) throw new TypeError('Worksheet background requires a worksheet and image');
+  const pack = inspectXlsxPackage(entries);
+  const sheet = parseXlsxWorkbookModel(entries).sheets.find((sheet:{id:string})=>sheet.id===sheetId);
+  if (!sheet || sheet.kind !== 'worksheet') throw new Error('只有普通工作表可以设置背景图。');
+  const namespace = pack.profile.spreadsheetml;
+  const relationshipNamespace = pack.profile.relationshipAttributes;
+  const source = readArchiveText(entries,sheet.partPath);
+  const xml = parseOoxmlXml(source,sheet.partPath);
+  const root = (xml.children as XmlNode[]).find((item):item is XmlElement=>item.kind==='element');
+  if (!root || root.name.localName!=='worksheet' || root.name.namespaceUri!==namespace) throw new Error('Invalid worksheet root');
+  const previous = firstOoxmlElement(root,namespace,'picture');
+  if (!previous && image===null) return;
+  const packageModel = parseOoxmlPackageModel(entries);
+  const relationships: readonly Link[] = packageModel.relationshipSets.find(set=>set.sourcePart===sheet.partPath)?.relationships ?? [];
+  const previousId = previous && getOoxmlAttribute(previous,relationshipNamespace,'id');
+  const resource = relationships.find(entry=>entry.id===previousId && entry.type.endsWith('/image'));
+  if (previous) root.children.splice(root.children.indexOf(previous),1);
+  let stillUsed = false;
+  if (previousId) visitOoxmlElements(root,(item:XmlElement)=>{ if (getOoxmlAttribute(item,relationshipNamespace,'id')===previousId) stillUsed=true });
+  const removeIds = resource && !stillUsed ? [resource.id] : [];
+
+  const links: { id: string; type:string; target:string; targetMode:'Internal' }[] = [];
+  if (image!==null) {
+    const media = image as {mimeType?:string; dataBase64?:string};
+    const format = imageTypes.get(media.mimeType ?? '');
+    const encoded = media.dataBase64;
+    if (!format || typeof encoded!=='string' || encoded.length>70_000_000
+      || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/u.test(encoded)) {
+      throw new TypeError('工作表背景图需要 PNG、JPEG 或 GIF。');
+    }
+    const bytes = Buffer.from(encoded,'base64');
+    if (!bytes.length || bytes.length>50*1024*1024) throw new RangeError('工作表背景图上限为 50 MiB。');
+    if (!bytes.subarray(0,format.signature.length/2).toString('hex').startsWith(format.signature)) {
+      throw new TypeError('背景图的文件内容与格式不一致。');
+    }
+    let suffix = 1;
+    const path = () => posix.join(posix.dirname(pack.parts.workbook),'media','worksheet-background-'+suffix+'.'+format.extension);
+    while (entries.has(path())) suffix++;
+    const imagePart = path();
+    entries.set(imagePart,bytes);
+    updateOoxmlContentTypes(entries,{overrides:{[imagePart]:media.mimeType!}});
+    let next = 1;
+    const used = new Set(relationships.map(entry=>entry.id));
+    while (used.has('rIdSheetBackground'+next)) next++;
+    const id = 'rIdSheetBackground'+next;
+    links.push({id,type:pack.profile.documentRelationships+'/image',target:posix.relative(posix.dirname(sheet.partPath),imagePart),targetMode:'Internal'});
+    const background = ooxmlElement(ooxmlName(root.name.prefix,'picture',namespace)) as XmlElement;
+    setOoxmlAttribute(background,ooxmlName('xmlns','r','http://www.w3.org/2000/xmlns/'),relationshipNamespace);
+    setOoxmlAttribute(background,ooxmlName('r','id',relationshipNamespace),id);
+    const index = xlsxWorksheetChildOrder('picture')!;
+    const nextChild = root.children.findIndex(child=>
+      child.kind==='element' && child.name?.namespaceUri===namespace && (xlsxWorksheetChildOrder(child.name.localName) ?? -1)>index);
+    root.children.splice(nextChild<0?root.children.length:nextChild,0,background);
+  }
+  writeArchiveText(entries,sheet.partPath,serializeOoxmlXml(xml));
+  if (removeIds.length || links.length) updateOoxmlRelationships(entries,sheet.partPath,{removeIds,upsert:links});
+  if (resource?.targetMode==='Internal' && removeIds.length && !parseOoxmlPackageModel(entries).relationshipSets
+      .some(set=>set.relationships.some((entry:Link)=>entry.targetMode==='Internal' && entry.resolvedTarget===resource.resolvedTarget))) {
+    entries.delete(resource.resolvedTarget);
+    updateOoxmlContentTypes(entries,{cleanupOrphans:true});
+  }
+}

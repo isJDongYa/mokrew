@@ -1,0 +1,198 @@
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { createServer } from 'node:http';
+import { copyFileSync, mkdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+const fixture='pdf-50-canal-native-links-bookmarks-and-text.pdf';
+export const pdfTranslationFixtures=[fixture];
+const canvas='.pdf-stage[data-page="1"] canvas.pdf-page';
+const original='UPPER RED TIDE LOWER';
+const selection='RED TIDE';
+const translated='MAREE ROUGE';
+const result=original.replace(selection,translated);
+const model='pdf-test1-native-translation';
+const dialog='.office-slide-language-assistance[open]';
+const button=label=>`button[aria-label=${JSON.stringify(label)}]`;
+
+export async function checkPdfTranslationDesktop(context) {
+  const {activeDocument,evaluate,hit,host,openOffice,passed,project,reopenSavedOffice,resize,saveDocument,savedChecklistSamples,shot,ui,until,valueOf}=context;
+  const origin=join(project,fixture);
+  const before=readFileSync(origin);
+  const requests=[];
+  const server=createServer(async(request,response)=>{
+    if (request.url==='/v1/models') {
+      response.writeHead(200,{'content-type':'application/json'});
+      response.end(JSON.stringify({data:[{id:model}]})); return;
+    }
+    if (request.url!=='/v1/responses') { response.writeHead(404); response.end(); return; }
+    const received=[];
+    for await (const part of request) received.push(part);
+    requests.push(JSON.parse(Buffer.concat(received)));
+    const delta=JSON.stringify({suggestions:[{text:translated,reason:'Synthetic French translation of the selected words'}]});
+    response.writeHead(200,{'content-type':'text/event-stream'});
+    response.end('data: '+JSON.stringify({type:'response.output_text.delta',delta})+'\n\ndata: {"type":"response.completed"}\n\n');
+  });
+  server.listen(0,'127.0.0.1');
+  await once(server,'listening');
+  try {
+    await host.runtime.dispatch('provider.set',{id:model,protocol:'openai-responses',url:'http://127.0.0.1:'+server.address().port+'/v1'});
+    await host.runtime.dispatch('model.use',{provider:model,modelId:model});
+    await resize(1530,960);
+    await openOffice(fixture,canvas);
+    await hit('show the PDF editor','button.document-mode[aria-label="编辑"]');
+    await hit('show the editable text ribbon','.document-ribbon [role=tab][aria-label="编辑"]');
+    await until(()=>evaluate(`Array.from(document.querySelectorAll('.pdf-stage[data-page="1"] [data-office-pdf-text]'))
+      .some(node=>node.textContent===${JSON.stringify(original)})`),'mount the exact PDF native text operand');
+    await evaluate(`(() => {
+      const node=[...document.querySelectorAll('.pdf-stage[data-page="1"] [data-office-pdf-text]')].find(node=>node.textContent===${JSON.stringify(original)});
+      const range=document.createRange(); range.setStart(node.firstChild,${original.indexOf(selection)}); range.setEnd(node.firstChild,${original.indexOf(selection)+selection.length});
+      getSelection().removeAllRanges(); getSelection().addRange(range);
+      const r=range.getBoundingClientRect();
+      node.dispatchEvent(new PointerEvent('pointerup',{bubbles:true,button:0,clientX:r.left+3,clientY:r.top+r.height/2}));
+    })()`);
+    const available='.document-ribbon '+button('翻译选中文字')+':not(:disabled)';
+    await hit('translate only the selected native PDF text',available);
+    await until(()=>evaluate(`${ui(dialog+' .word-assistance-source')}?.textContent===${JSON.stringify(selection)}`),'review the exact selected source before requesting');
+    await valueOf(dialog+' select[aria-label="目标语言"]','fr');
+    const id=await activeDocument();
+    const status = () => host.runtime.dispatch('document.status',{id});
+    const start=await status();
+    await hit('request the suggestion from the configured loopback model',dialog+' '+button('请求建议')+':not(:disabled)');
+    await until(()=>evaluate(`${ui(dialog+' .word-assistance-results')}?.textContent.includes(${JSON.stringify(translated)})`),'show the actual translation suggestion');
+    assert.equal(requests.length,1);
+    assert.ok(requests[0].instructions.startsWith('Translate'));
+    assert.ok(JSON.stringify(requests[0].input).includes(selection));
+    assert.ok(!JSON.stringify(requests[0].input).includes('UPPER') && !JSON.stringify(requests[0].input).includes('LOWER'));
+    assert.equal((await status()).revision,start.revision);
+    assert.equal((await status()).dirty,false);
+    await shot('checklist-pdf-translate-exact-native-selection');
+    await hit('explicitly apply the translation to the selected native characters',dialog+' '+button('替换所选文字')+':not(:disabled)');
+    await until(()=>evaluate(`${ui(dialog+' .word-assistance-status')}?.textContent==='已替换所选文字'`),'confirm the native text write has completed');
+    await hit('return to the translated PDF',dialog+' '+button('关闭建议'));
+    await saveDocument();
+    assert.deepEqual(readFileSync(origin).subarray(0,before.length),before);
+    await reopenSavedOffice(fixture,canvas);
+    const saved=(await host.runtime.dispatch('document.preview',{id:await activeDocument(),page:1})).content;
+    assert.ok(saved.pages[0].textItems.some(item=>item.text===result));
+    await until(()=>evaluate(`${ui('.pdf-stage[data-page="1"] .pdf-text')}?.textContent.includes(${JSON.stringify(result)})`),'render the translated native operand again');
+    if (savedChecklistSamples) {
+      mkdirSync(savedChecklistSamples,{recursive:true});
+      copyFileSync(origin,join(savedChecklistSamples,'pdf-50-translated-selection-native-reopened.pdf'));
+    }
+    await shot('checklist-pdf-translation-native-reopened');
+    passed('PDF-E079','PDF-E080');
+  } finally { server.close(); server.closeAllConnections(); }
+}
+
+export async function checkPdfClipboardDesktop(context) {
+  const {activeDocument,evaluate,hit,host,openOffice,passed,project,reopenSavedOffice,resize,saveDocument,savedChecklistSamples,shot,ui,until}=context;
+  const preview = async ()=>(await host.runtime.dispatch('document.preview',{id:await activeDocument(),page:1})).content.pages[0];
+  const pick = async (source,start,end)=> {
+    const target='.pdf-stage[data-page="1"] [data-office-pdf-text]';
+    await until(()=>evaluate(`Boolean([...document.querySelectorAll(${JSON.stringify(target)})].find(span=>span.textContent===${JSON.stringify(source)}))`),
+      'render the native operand before changing selection');
+    await evaluate(`(() => {
+      const span=[...document.querySelectorAll(${JSON.stringify(target)})].find(span=>span.textContent===${JSON.stringify(source)});
+      const range=document.createRange(); range.setStart(span.firstChild,${start}); range.setEnd(span.firstChild,${end});
+      getSelection().removeAllRanges(); getSelection().addRange(range);
+      const rect=range.getBoundingClientRect();
+      span.dispatchEvent(new PointerEvent('pointerup',{bubbles:true,button:0,clientX:rect.left+1,clientY:rect.top+rect.height/2}));
+    })()`);
+  };
+  const event = (type,plain,markup)=>evaluate(`(() => {
+    const data=new DataTransfer();
+    if(${JSON.stringify(Boolean(plain))}) data.setData('text/plain',${JSON.stringify(plain??'')});
+    if(${JSON.stringify(Boolean(markup))}) data.setData('text/html',${JSON.stringify(markup??'')});
+    const event=new ClipboardEvent(${JSON.stringify(type)},{clipboardData:data,bubbles:true,cancelable:true});
+    ${ui('.pdf-stage[data-page="1"] .pdf-text')}.dispatchEvent(event);
+    return {text:data.getData('text/plain'),handled:event.defaultPrevented};
+  })()`);
+  const source=join(project,fixture);
+  const before=readFileSync(source);
+  await resize(1540,960);
+  await openOffice(fixture,canvas);
+  await hit('edit the actual PDF native text','button.document-mode[aria-label="编辑"]');
+  const start=original.indexOf(selection), end=start+selection.length;
+  await pick(original,start,end);
+  assert.deepEqual(await event('copy'),{text:selection,handled:true});
+  assert.deepEqual(await event('cut'),{text:selection,handled:true});
+  const cut=original.slice(0,start)+original.slice(end);
+  await until(async()=>(await preview()).textItems.some(item=>item.text===cut),'remove only the cut substring from the native content stream');
+  const afterStart=cut.indexOf('LOWER');
+  await pick(cut,afterStart,afterStart+'LOWER'.length);
+  const paste='MAREE';
+  assert.equal((await event('paste',paste,'<b>HTML formatting is ignored</b>')).handled,true);
+  const appended=cut.slice(0,afterStart)+paste+cut.slice(afterStart+'LOWER'.length);
+  await until(async()=>(await preview()).textItems.some(item=>item.text===appended),'paste the encoding-supported plain text into the same native Tj');
+  await saveDocument();
+  assert.deepEqual(readFileSync(source).subarray(0,before.length),before);
+  await reopenSavedOffice(fixture,canvas);
+  const render=await preview();
+  assert.ok(render.textItems.some(item=>item.text===appended));
+  assert.ok(!render.textItems.some(item=>item.text.includes('HTML formatting')));
+  await until(()=>evaluate(`${ui('.pdf-stage[data-page="1"] .pdf-text')}?.textContent.includes(${JSON.stringify(appended)})`),'paint the plain inserted glyphs after saving');
+  if(savedChecklistSamples){
+    mkdirSync(savedChecklistSamples,{recursive:true});
+    copyFileSync(source,join(savedChecklistSamples,'pdf-50-native-clipboard-reopened.pdf'));
+  }
+  await shot('checklist-pdf-native-clipboard-reopened');
+  passed('PDF-E074','PDF-E075','PDF-E076');
+}
+
+export async function checkPdfFindReplaceDesktop(context) {
+  const {activeDocument,evaluate,hit,host,openOffice,passed,project,reopenSavedOffice,resize,saveDocument,savedChecklistSamples,shot,ui,until,valueOf,waitForForm}=context;
+  const dialog='.pdf-find-replace[open]';
+  const toolbar='.document-ribbon:not([hidden])';
+  const originalSource=join(project,fixture);
+  const initial=readFileSync(originalSource);
+  const measure=async()=>(await host.runtime.dispatch('document.preview',{id:await activeDocument(),page:1}));
+  const seed='RED TIDE STAYS, RED TIDE FINAL';
+  await resize(1530,970);
+  await openOffice(fixture,canvas);
+  await hit('enter the native PDF editor','button.document-mode[aria-label="编辑"]');
+  await hit('open the editing tools',toolbar+' [role=tab][aria-label="编辑"]');
+  await hit('author an additional native text operand',toolbar+' '+button('添加文字'));
+  await valueOf('.form-popover input[aria-label="文字"]',seed);
+  await evaluate(`${ui('.form-popover form')}.requestSubmit()`);
+  await waitForForm();
+  await until(async()=>(await measure()).content.pages[0].textItems.some(item=>item.text===seed),'paint the original strings before the replace preview');
+  const revision=(await measure()).document.revision;
+  await hit('show the search controls',toolbar+' [role=tab][aria-label="开始"]');
+  await hit('open the individual PDF replacement preview',toolbar+' '+button('查找替换'));
+  await valueOf(dialog+' input[aria-label="查找文字"]','RED TIDE');
+  await valueOf(dialog+' input[aria-label="替换为"]','ACCEPTED');
+  await hit('preview three native text ranges',dialog+' '+button('预览替换范围'));
+  await until(()=>evaluate(`document.querySelectorAll(${JSON.stringify(dialog+' .pdf-find-replace-match')}).length===3`),'show each native occurrence in its own row');
+  assert.equal((await measure()).document.revision,revision);
+  assert.equal(await evaluate(`${ui(dialog+' '+button('替换已确认项目'))}?.disabled`),true);
+  const matchRows=await evaluate(`[...document.querySelectorAll(${JSON.stringify(dialog+' .pdf-find-replace-match')})]
+    .map(row=>({label:row.querySelector('input').getAttribute('aria-label'),before:row.querySelector('mark').previousSibling?.textContent,after:row.querySelector('mark').nextSibling?.textContent}))`);
+  const original=matchRows.find(row=>row.before==='UPPER ' && row.after===' LOWER');
+  const confirmed=matchRows.find(row=>row.before==='RED TIDE STAYS, ' && row.after===' FINAL');
+  assert.ok(original && confirmed,JSON.stringify(matchRows));
+  await hit('confirm the original occurrence',dialog+' input[aria-label='+JSON.stringify(original.label)+']');
+  await hit('confirm only the second occurrence within the newly written text',dialog+' input[aria-label='+JSON.stringify(confirmed.label)+']');
+  assert.equal(await evaluate(`${ui(dialog+' [role=status]')}?.textContent`),'2 / 3 项已确认');
+  await shot('checklist-pdf-review-each-native-find-replacement');
+  await hit('apply only the confirmed PDF matches',dialog+' '+button('替换已确认项目'));
+  try {
+    await until(async()=>!await evaluate('Boolean('+ui(dialog)+')') && (await measure()).content.pages[0].textItems.some(item=>item.text==='RED TIDE STAYS, ACCEPTED FINAL'),
+      'preserve the unchecked occurrence while applying the two selected matches');
+  } catch (error) {
+    console.log('PDF replacement evidence',JSON.stringify({matchRows,texts:(await measure()).content.pages[0].textItems.map(item=>item.text),
+      tail:await evaluate('document.body.innerText.slice(-850)')}));
+    throw error;
+  }
+  await saveDocument();
+  assert.deepEqual(readFileSync(originalSource).subarray(0,initial.length),initial);
+  await reopenSavedOffice(fixture,canvas);
+  const texts=(await measure()).content.pages[0].textItems.map(item=>item.text);
+  assert.ok(texts.includes('UPPER ACCEPTED LOWER') && texts.includes('RED TIDE STAYS, ACCEPTED FINAL'));
+  if(savedChecklistSamples){
+    mkdirSync(savedChecklistSamples,{recursive:true});
+    copyFileSync(originalSource,join(savedChecklistSamples,'pdf-50-confirmed-replacements-reopened.pdf'));
+  }
+  await shot('checklist-pdf-confirmed-replacements-native-reopened');
+  passed('PDF-E078');
+}

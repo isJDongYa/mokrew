@@ -1,0 +1,1243 @@
+import type { FileEnvironment, ManagedCredentialEnvironment } from '@mokrew/contracts/environment';
+import type { Operations } from '@mokrew/contracts/operations';
+import { documentEngine, pdfAccessPermissions } from '@mokrew/contracts/document-engine';
+import { pdfCertificateRequiredCode, pdfExternalXrefFileLimit, pdfExternalXrefName,
+  pdfExternalXrefRequiredCode } from '@mokrew/contracts/pdf-protection';
+import type { CreateDocxEngine, CreatePdfEngine, CreatePptxEngine, CreateXlsxEngine, DocumentEngine, Format, OpenDocument, PdfAccessPermission, PdfProtectionEngine, PdfProtectionSettings, PdfSigningEngine, PdfSigningRequest, PrintPdfEngine, ScanPdfEngine, ScanPdfOptions } from '@mokrew/contracts/document-engine';
+import { versionOf } from '@mokrew/contracts/file-text';
+import { documentFormat } from '@mokrew/contracts/file-format';
+import { officeSourceVersionViews, pdfSaveConflictCode, pptxSaveConflictCode, wordSaveConflictCode, xlsxSaveConflictCode } from '@mokrew/contracts/document-version';
+import type { WordSourceVersions } from '@mokrew/contracts/document-version';
+import type { Trait } from '@mokrew/trait';
+export type { Format } from '@mokrew/contracts/document-engine';
+import { randomUUID } from 'node:crypto';
+import { basename, dirname, extname, isAbsolute, join } from 'node:path';
+import type { Resources } from '@mokrew/growth.resources/resources';
+import { errorText, now, optionalString, record, string } from '@mokrew/contracts/schema';
+import type { Session, State } from '@mokrew/contracts/schema';
+import type { Store } from '@mokrew/storage';
+import type { ToolKit } from '@mokrew/growth.tools/toolkit';
+import { inside, sessionOwner, tool } from '@mokrew/contracts/tool';
+import type { ToolContext } from '@mokrew/contracts/tool';
+import { PdfCertificateRegistry } from './pdf-certificates.js';
+import { readWordVersion, WordFileBackups } from './word-versions.js';
+import { convertPdfToPptx } from './pdfPptxConversion.js';
+import { convertPdfToDocx } from './pdfDocxConversion.js';
+import { convertPdfToXlsx } from './pdfXlsxConversion.js';
+
+type Fields = Record<string, unknown>;
+type PdfXrefCompanion = { id: string; name: string; path: string; hash: string };
+const xrefCompanionLimit = 8;
+const xrefStorageId = /^xref-[a-f0-9-]{36}$/u;
+type NativeDocumentCommand = Fields & { kind: string };
+const commandKind = /^[a-z][a-z0-9]*(?:\.[A-Za-z][A-Za-z0-9]*)+$/u;
+const nativeDocumentCommandSchema = {
+  type: 'object',
+  required: ['kind'],
+  properties: {
+    kind: { type: 'string', pattern: commandKind.source,
+      description: '原生命令类型，例如 word.setRunFormat、sheet.setCell、presentation.insertTextToken 或相应格式的其他命令。' },
+    paragraphId: { type: 'string', description: 'Word 段落 ID，从 document_read 的正文块中读取。' },
+    startOffset: { type: 'integer', minimum: 0, description: 'Word 正文选区起点，使用 UTF-16 偏移。' },
+    endOffset: { type: 'integer', minimum: 0, description: 'Word 正文选区终点，不含该位置。' },
+    format: { type: 'object', description: '用于 word.setRunFormat 的修改选项，仅提交需要改变的属性。',
+      properties: { bold: { type: 'boolean' }, italic: { type: 'boolean' }, fontSize: { type: 'number' }, fontFamily: { type: 'string' } },
+      additionalProperties: true },
+  },
+  additionalProperties: true,
+};
+
+function nativeDocumentCommand(value: unknown): NativeDocumentCommand {
+  const command = record(value, '编辑命令');
+  if (typeof command.kind !== 'string' || !commandKind.test(command.kind)) {
+    throw new Error('编辑命令必须包含有效的 kind，例如 word.setRunFormat');
+  }
+  return command as NativeDocumentCommand;
+}
+const wordTrackedCommands = new Set([
+  'word.setParagraph', 'word.setParagraphs', 'word.setParagraphFormat', 'word.setRunFormat',
+  'word.moveText', 'word.moveParagraphs', 'word.setTableProperties', 'word.setTableRowProperties', 'word.setTableCellProperties',
+  'word.insertTableRow', 'word.deleteTableRow', 'word.insertTableColumn', 'word.deleteTableColumn',
+  'word.applyComparisonEdits', 'word.replaceTextAsRevision',
+]);
+
+function withWordCommandDates(command: Fields): Fields {
+  const date = now();
+  const stamp = (operation: Fields): Fields => {
+    if ((operation.kind === 'word.addComment' || operation.kind === 'word.replyComment') && operation.date === undefined) {
+      return { ...operation, date };
+    }
+    return typeof operation.kind === 'string' && wordTrackedCommands.has(operation.kind) && operation.revisionDate === undefined
+      ? { ...operation, revisionDate: date } : operation;
+  };
+  if (command.kind !== 'document.batch' || !Array.isArray(command.commands)) return stamp(command);
+  return { ...command, commands: command.commands.map(operation =>
+    operation && typeof operation === 'object' && !Array.isArray(operation) ? stamp(operation as Fields) : operation) };
+}
+
+export interface DocumentEntry {
+  id: string;
+  schema?: 1;
+  path?: string;
+  sessionId?: string;
+  homeWorkspaceId?: string;
+  workspaceId?: string;
+  resourceId?: string;
+  name: string;
+  format: Format;
+  version: string;
+  history: Fields[];
+  protectedHistory?: { credential: string; length: number };
+  cursor: number;
+  cleanCursor: number;
+  revision: number;
+  mode: 'read' | 'edit';
+  peerDiskVersion?: string;
+  password?: string;
+  pdfXrefCompanions?: PdfXrefCompanion[];
+  pending?: { hash: string; path: string; cursor: number; wordBackup?: string };
+}
+
+export class Documents {
+  readonly certificates: PdfCertificateRegistry;
+  private readonly folder: string;
+  private readonly wordBackups: WordFileBackups;
+  private readonly engines = new Map<string, { format: Format; provider: DocumentEngine; path?: string; ready: Promise<void> }>();
+
+  constructor(readonly store: Store, readonly resources: Pick<Resources, 'bytes' | 'create' | 'describe' | 'get'>,
+    readonly tools: Pick<ToolKit, 'path' | 'plan' | 'register' | 'scope'>,
+    private readonly files: FileEnvironment, private readonly credentials: ManagedCredentialEnvironment,
+    private readonly formatEngine: (format: Format) => DocumentEngine | undefined,
+    readonly context: (args: Record<string, unknown>, signal: AbortSignal) => ToolContext,
+    private readonly scanner?: () => ScanPdfEngine | undefined,
+    private readonly printer?: () => PrintPdfEngine | undefined,
+    private readonly signer?: () => PdfSigningEngine | undefined,
+    private readonly protector?: () => PdfProtectionEngine | undefined,
+    private readonly createDocx?: () => CreateDocxEngine | undefined, private readonly createXlsx?: () => CreateXlsxEngine | undefined,
+    private readonly createPptx?: () => CreatePptxEngine | undefined,
+    private readonly createPdf?: () => CreatePdfEngine | undefined) {
+    this.certificates = new PdfCertificateRegistry(store, credentials);
+    this.folder = store.paths.documents;
+    this.files.mkdirSync(this.folder, { mode: 0o700, recursive: true });
+    this.wordBackups = new WordFileBackups(store.paths.wordBackups, files);
+    this.installTools();
+  }
+
+  private bytes(entry: DocumentEntry): Buffer { return this.files.readFileSync(join(this.folder, entry.id)) }
+  recover(): void {
+    this.certificates.recover();
+    const entries = this.store.read().documents ?? [];
+    for (const entry of entries) this.checkState(entry);
+    if (entries.some(entry => entry.schema === undefined)) {
+      this.store.write(state => { for (const entry of state.documents ?? []) entry.schema = 1 });
+    }
+    for (const entry of entries) if (entry.pending) this.get(entry.id);
+    this.wordBackups.clean();
+    const companionIds = new Set(entries.flatMap(entry => entry.pdfXrefCompanions?.map(item => item.id) ?? []));
+    for (const file of this.files.readdirSync(this.folder)) {
+      if (xrefStorageId.test(file) && !companionIds.has(file)) this.files.unlinkSync(join(this.folder, file));
+    }
+  }
+  private checkState(entry: DocumentEntry): void {
+    const sealed = entry.protectedHistory;
+    const length = this.historyLength(entry);
+    if ((entry.schema !== undefined && entry.schema !== 1) || !Array.isArray(entry.history)
+      || sealed && (entry.format !== 'pdf' || entry.history.length || !Number.isSafeInteger(sealed.length) || sealed.length < 1)
+      || entry.pdfXrefCompanions && (entry.format !== 'pdf' || !Array.isArray(entry.pdfXrefCompanions)
+        || entry.pdfXrefCompanions.length > xrefCompanionLimit || entry.pdfXrefCompanions.some(item =>
+          !xrefStorageId.test(item.id) || !pdfExternalXrefName.test(item.name) || !isAbsolute(item.path)
+          || basename(item.path) !== item.name || !/^[a-f0-9]{64}$/u.test(item.hash)))
+      || !Number.isInteger(entry.revision) || entry.revision < 0
+      || !Number.isInteger(entry.cursor) || entry.cursor < 0 || entry.cursor > length
+      || !Number.isInteger(entry.cleanCursor) || entry.cleanCursor < -1 || entry.cleanCursor > length
+      || !['docx', 'xlsx', 'pptx', 'pdf'].includes(entry.format) || !['read', 'edit'].includes(entry.mode)) {
+      throw new Error('文档状态版本无效 ' + entry.id);
+    }
+  }
+  private historyLength(entry: DocumentEntry): number {
+    return entry.protectedHistory?.length ?? entry.history?.length;
+  }
+  private history(entry: DocumentEntry): Fields[] {
+    const sealed = entry.protectedHistory;
+    if (!sealed) return entry.history;
+    const saved = record(JSON.parse(this.credentials.get(sealed.credential)), '受保护的 PDF 编辑历史');
+    if (saved.id !== entry.id || !Array.isArray(saved.commands) || saved.commands.length !== sealed.length)
+      throw new Error('受保护的 PDF 编辑历史无效');
+    return saved.commands;
+  }
+  private input(entry: DocumentEntry): OpenDocument {
+    this.checkState(entry);
+    return { id: entry.id, name: entry.name, path: entry.path, bytes: this.bytes(entry),
+      password: entry.password ? this.credentials.get(entry.password) : undefined,
+      ...(entry.pdfXrefCompanions ? { pdfExternalXrefFiles: new Map(entry.pdfXrefCompanions.map(item => {
+        const bytes = this.readPdfXrefCompanion(join(this.folder, item.id));
+        if (versionOf(bytes) !== item.hash) throw new Error('已保存的 PDF 交叉引用文件校验失败，请重新打开 PDF 并选择文件。');
+        return [item.name, bytes];
+      })) } : {}),
+      history: this.history(entry), cursor: entry.cursor, cleanCursor: entry.cleanCursor };
+  }
+
+  private readPdfXrefCompanion(path: string): Buffer {
+    const info = this.files.statSync(path);
+    if (!info.isFile() || info.size < 1 || info.size > pdfExternalXrefFileLimit) {
+      throw new Error('请选择 16 MiB 以内的本地 PDF 交叉引用文件。');
+    }
+    const bytes = this.files.readFileSync(path);
+    if (bytes.length !== info.size) throw new Error('PDF 交叉引用文件已变更，请重新选择。');
+    return bytes;
+  }
+  async validateProvider(contract: Trait, engine: DocumentEngine): Promise<() => void> {
+    const entries = (this.store.read().documents ?? []).filter(entry => documentEngine(entry.format).id === contract.id);
+    for (const entry of entries) {
+      const source = this.input(entry);
+      if (!engine.probe(entry.name, source.bytes.subarray(0, 8))) throw new Error('候选引擎不支持已打开的文档 ' + entry.id);
+      try { await engine.open(source) }
+      catch (error) {
+        if (entry.format === 'pdf' && entry.mode === 'read' && error instanceof Error
+          && 'code' in error && error.code === pdfCertificateRequiredCode) continue;
+        throw error;
+      }
+      if (entry.mode === 'edit') engine.editable(entry.id);
+    }
+    return () => {
+      const current = (this.store.read().documents ?? []).filter(entry => documentEngine(entry.format).id === contract.id);
+      if (current.length !== entries.length || current.some((entry, index) =>
+        entry.id !== entries[index]?.id || entry.revision !== entries[index]?.revision || entry.pending)) {
+        throw new Error('文档在验证候选引擎期间已有更新');
+      }
+    };
+  }
+  private get(id: string): DocumentEntry {
+    const entry = this.store.read().documents?.find(item => item.id === id);
+    if (!entry) throw new Error('文档会话已关闭');
+    return entry.pending ? this.recoverSave(entry) : entry;
+  }
+  private referenced(id: string, context: ToolContext): boolean {
+    return Boolean(sessionOwner(context) && context.session.turns.some(turn => [turn.input,
+      ...turn.steps.flatMap(step => step.kind === 'supplement' ? [step.input] : []),
+    ].some(input => input.references.some(reference => reference.kind === 'document' && reference.documentId === id))));
+  }
+  documentInScope(id: string, context?: ToolContext): string {
+    if (!context) return id;
+    const sessionId = sessionOwner(context);
+    const { homeWorkspaceId } = context;
+    const entry = this.get(id);
+    if ((entry.sessionId === sessionId && entry.homeWorkspaceId === homeWorkspaceId) || this.referenced(id, context)) return id;
+    if (homeWorkspaceId || entry.homeWorkspaceId || entry.sessionId || !sessionId) throw new Error('文档不属于当前会话');
+    this.store.write(next => { next.documents!.find(item => item.id === id)!.sessionId = sessionId });
+    return id;
+  }
+  private recoverSave(entry: DocumentEntry): DocumentEntry {
+    const pending = entry.pending!;
+    const written = historyFormat(entry.format) ? readWordVersion(pending.path, this.files) : undefined;
+    const saved = written ? written.state === 'available' && written.file.version === pending.hash
+      : this.files.existsSync(pending.path) && versionOf(this.files.readFileSync(pending.path)) === pending.hash;
+    if (pending.wordBackup) this.wordBackups.settle(pending.path, pending.wordBackup, saved);
+    return this.store.write(next => {
+      const document = next.documents!.find(item => item.id === entry.id)!;
+      if (saved) {
+        document.version = pending.hash;
+        if (document.path !== pending.path) document.name = basename(pending.path);
+        document.path = pending.path;
+        document.cleanCursor = pending.cursor;
+        delete document.peerDiskVersion;
+        if (document.format === 'xlsx') for (const peer of next.documents ?? []) {
+          if (peer.id !== document.id && peer.format === 'xlsx' && peer.path === pending.path) peer.peerDiskVersion = pending.hash;
+        }
+      }
+      delete document.pending;
+      return document;
+    });
+  }
+
+  private provider(format: Format): DocumentEngine {
+    const provider = this.formatEngine(format);
+    if (!provider) throw new Error('支持 DOCX、XLSX、PPTX、PDF 文档');
+    return provider;
+  }
+  private async engine(entry: DocumentEntry, password?: string, recipient?: OpenDocument['pdfRecipient']): Promise<DocumentEngine> {
+    const provider = this.provider(entry.format);
+    let active = this.engines.get(entry.id);
+    if (active?.provider !== provider || entry.format === 'xlsx' && active.path !== entry.path) {
+      if (active?.provider === provider) provider.close(entry.id);
+      const source = this.input(entry);
+      if (password !== undefined) source.password = password;
+      if (recipient) source.pdfRecipient = recipient;
+      const ready = provider.open(source).then(() => {
+        if (password === undefined) return;
+        let credential: string | undefined;
+        try {
+          credential = password ? this.credentials.put(password) : undefined;
+          this.store.write(state => {
+            const document = state.documents?.find(item => item.id === entry.id);
+            if (!document) throw new Error('文档会话已关闭');
+            document.password = credential;
+          });
+        } catch (error) {
+          provider.close(entry.id);
+          if (credential) this.credentials.remove(credential);
+          throw error;
+        }
+        if (entry.password && entry.password !== credential) this.credentials.remove(entry.password);
+      });
+      active = { ready, provider, format: entry.format, path: entry.path };
+      this.engines.set(entry.id, active);
+    }
+    try { await active.ready; return active.provider }
+    catch (error) {
+      if (this.engines.get(entry.id) === active) this.engines.delete(entry.id);
+      throw error;
+    }
+  }
+
+  private view(entry: DocumentEntry) {
+    const { history: _history, protectedHistory: _protectedHistory, password: _password, pending: _pending,
+      pdfXrefCompanions: _pdfXrefCompanions, peerDiskVersion, ...display } = entry;
+    const peerChanges = entry.format === 'xlsx' && entry.path ? {
+      drafts: (this.store.read().documents ?? []).filter(peer => peer.id !== entry.id && peer.path === entry.path
+        && peer.format === 'xlsx' && peer.cursor !== peer.cleanCursor).length,
+      saved: Boolean(peerDiskVersion && peerDiskVersion !== entry.version),
+    } : undefined;
+    return { ...display, dirty: entry.cleanCursor !== entry.cursor, canUndo: entry.cursor > 0, canRedo: entry.cursor < this.historyLength(entry),
+      ...(peerChanges ? { peerChanges } : {}) };
+  }
+
+  async open(args: unknown, context: ToolContext): Promise<ReturnType<Documents['view']>> {
+    const data = record(args);
+    const resourceId = optionalString(data.resource, '资源 ID');
+    const path = data.path === undefined ? undefined : this.tools.path(context, data.path, { mode: 'read' });
+    const asset = resourceId ? this.resources.get(resourceId, this.tools.scope(context)) : undefined;
+    const name = path ? basename(path) : asset?.name ?? '';
+    if (!path && !asset) throw new Error('需要文档路径或资源');
+    const sessionId = sessionOwner(context);
+    const { homeWorkspaceId } = context;
+    const sameDocument = (item: DocumentEntry) => item.path === path && item.resourceId === resourceId
+      && item.workspaceId === context.session.workspaceId && item.sessionId === sessionId && item.homeWorkspaceId === homeWorkspaceId;
+    const existing = this.store.read().documents?.find(sameDocument);
+    const password = data.password === undefined ? undefined : documentPassword(data.password);
+    const recipient = data.recipientIdentityPath === undefined ? undefined : {
+      password:pdfSigningPassword(data.recipientIdentityPassword),
+      bundle:this.pdfCertificateFile(data.recipientIdentityPath, context, /\.p(?:12|fx)$/iu, 8 * 1024 * 1024),
+    };
+    try {
+      if (existing) {
+        const current = this.get(existing.id);
+        if (current.format === 'pdf') await this.engine(current, password, recipient);
+        return this.view(this.get(existing.id));
+      }
+      const bytes = path ? this.files.readFileSync(path) : this.resources.bytes(resourceId!, this.tools.scope(context));
+      const signature = bytes.subarray(0, 8);
+      const format = documentFormat(name, signature);
+      if (!format) throw new Error('支持 DOCX、XLSX、PPTX、PDF 文档');
+      const id = randomUUID();
+      const provider = this.provider(format);
+      if (!provider.probe(name, signature)) throw new Error('引擎不支持此文档格式');
+      const input = { id, name, path, bytes, password, ...(format === 'pdf' && recipient ? { pdfRecipient: recipient } : {}),
+        history: [], cleanCursor: 0, cursor: 0 } satisfies OpenDocument;
+      const companions = await this.openWithPdfXrefCompanions(provider, input, format, data.pdfExternalXrefPaths, context);
+      const entry: DocumentEntry = {
+        id, schema: 1, name, path, resourceId, sessionId, homeWorkspaceId, workspaceId: context.session.workspaceId, format,
+        version: versionOf(bytes), history: [], cursor: 0, cleanCursor: 0, revision: 0, mode: 'read',
+        ...(companions.length ? { pdfXrefCompanions: companions.map(item => item.info) } : {}),
+      };
+      try {
+        context.signal.throwIfAborted();
+        const concurrent = this.store.read().documents?.find(sameDocument);
+        if (concurrent) { provider.close(id); return this.view(this.get(concurrent.id)) }
+        this.files.atomicWrite(join(this.folder, id), bytes);
+        for (const { info, bytes } of companions) this.files.atomicWriteNew(join(this.folder, info.id), bytes, 0o600);
+        if (password) entry.password = this.credentials.put(password);
+        this.store.write(next => { (next.documents ??= []).push(entry) });
+      } catch (error) {
+        provider.close(id);
+        if (this.files.existsSync(join(this.folder, id))) this.files.unlinkSync(join(this.folder, id));
+        for (const { info } of companions) {
+          const snapshot = join(this.folder, info.id);
+          if (this.files.existsSync(snapshot)) this.files.unlinkSync(snapshot);
+        }
+        if (entry.password) this.credentials.remove(entry.password);
+        throw error;
+      }
+      this.engines.set(id, { ready: Promise.resolve(), provider, format, path });
+      return this.view(entry);
+    } finally { recipient?.bundle.fill(0) }
+  }
+
+  private async openWithPdfXrefCompanions(provider: DocumentEngine, input: OpenDocument, format: Format,
+    selectedPaths: unknown, context: ToolContext): Promise<{ info: PdfXrefCompanion; bytes: Buffer }[]> {
+    if (selectedPaths === undefined) { await provider.open(input); return []; }
+    if (format !== 'pdf' || !input.path || input.pdfRecipient || typeof input.password === 'string'
+      || !Array.isArray(selectedPaths) || selectedPaths.length > xrefCompanionLimit
+      || selectedPaths.some(path => typeof path !== 'string' || !isAbsolute(path) || !pdfExternalXrefName.test(basename(path)))) {
+      throw new Error('请选择本地未加密的 PDF 和最多 8 个本地交叉引用文件。');
+    }
+    const paths = new Map(selectedPaths.map((path: string) => [basename(path), path]));
+    if (paths.size !== selectedPaths.length) throw new Error('PDF 交叉引用文件名不能重复。');
+    const supplied: { info: PdfXrefCompanion; bytes: Buffer }[] = [];
+    const snapshots = new Map<string, Buffer>();
+    while (true) {
+      context.signal.throwIfAborted();
+      try {
+        await provider.open({ ...input, pdfExternalXrefFiles: snapshots });
+        return supplied;
+      } catch (error) {
+        if (!(error instanceof Error && 'code' in error && error.code === pdfExternalXrefRequiredCode
+          && 'fileName' in error && typeof error.fileName === 'string')) throw error;
+        const name = error.fileName;
+        const selected = paths.get(name);
+        if (selected === undefined || snapshots.has(name)) throw error;
+        const path = this.tools.path(context, selected);
+        if (basename(path) !== name || path === input.path) throw new Error('所选文件与 PDF 所需的交叉引用文件名不匹配。');
+        const bytes = this.readPdfXrefCompanion(path);
+        snapshots.set(name, bytes);
+        supplied.push({ info: { id: 'xref-' + randomUUID(), name, path, hash: versionOf(bytes) }, bytes });
+      }
+    }
+  }
+
+  private pdfCertificateFile(path: unknown, context: ToolContext, extension: RegExp, limit: number) {
+    const location = this.tools.path(context, path);
+    const info = this.files.statSync(location);
+    if (!extension.test(location) || !info.isFile() || info.size <= 0 || info.size > limit) throw new Error('请选择有效的证书文件。');
+    return this.files.readFileSync(location);
+  }
+
+  status(id: string): ReturnType<Documents['view']> { return this.view(this.get(id)) }
+  movePathsIn(state: State, project: (path?: string) => string | undefined): void {
+    for (const document of state.documents ?? []) {
+      const path = project(document.path);
+      if (path === document.path) continue;
+      document.path = path;
+      if (path) document.name = basename(path);
+      document.revision += 1;
+    }
+  }
+  async preview(id: string, request: Fields = {}, signal?: AbortSignal): Promise<unknown> {
+    const entry = this.get(id);
+    const officeConversion = request.view === 'pdf-pptx-conversion' ? 'pptx'
+      : request.view === 'pdf-xlsx-conversion' ? 'xlsx' : request.view === 'pdf-docx-conversion' ? 'docx' : undefined;
+    if (officeConversion) {
+      const cancel=signal ?? new AbortController().signal;
+      return this.previewPdfOffice(entry,officeConversion,request.pages,this.context(request,cancel));
+    }
+    if (request.view === 'sheet-copy-package') throw new Error('请使用工作表复制命令。');
+    if (Object.values(officeSourceVersionViews).some(view => view === request.view)) {
+      if (request.view !== officeSourceVersionViews[entry.format]) throw new Error('当前文档格式没有可读取的来源版本');
+      return { document: this.view(entry), content: this.sourceVersions(entry, this.context(request, signal ?? new AbortController().signal)) };
+    }
+    if (request.view === 'compare-word-file-version') {
+      return this.compareWordFileVersion(entry, request, this.context(request, signal ?? new AbortController().signal));
+    }
+    if (request.view === 'compare-docx') return this.compareDocx(entry, request, false, signal);
+    if (request.view === 'word-print-pdf' || request.view === 'word-print-images' || request.view === 'sheet-print-images') {
+      return this.finalizeOfficePrint(entry, request, signal);
+    }
+    const provider = await this.engine(entry);
+    if (request.view === 'compare-pdf') {
+      const reference = this.get(string(request.referenceId, '对比文档 ID'));
+      if (entry.format !== 'pdf' || reference.format !== 'pdf' || reference.workspaceId !== entry.workspaceId
+        || reference.sessionId !== entry.sessionId || reference.homeWorkspaceId !== entry.homeWorkspaceId) {
+        throw new Error('请选择当前会话工作区内的 PDF 文档');
+      }
+      const other = await this.engine(reference);
+      const content = await provider.project(id, {
+        ...request,
+        reference: () => other.project(reference.id, { view: 'compare-pdf-page', page: request.rightPage ?? request.leftPage }, signal),
+      }, signal);
+      if (this.get(id).revision !== entry.revision || this.get(reference.id).revision !== reference.revision) {
+        throw new Error('对比文档已发生变化，请重新比对');
+      }
+      return { document: this.view(entry), content };
+    }
+    return { document: this.view(entry), content: await provider.project(id, request, signal) };
+  }
+
+  private async previewPdfOffice(entry:DocumentEntry,format:'pptx'|'xlsx'|'docx',pages:unknown,context:ToolContext) {
+    if(entry.format!=='pdf' || !Array.isArray(pages) || pages.some(page=>typeof page!=='number')) {
+      throw new TypeError('请选择要转换的 PDF 页面。');
+    }
+    const target=this.formatEngine(format);
+    if(!target) throw new Error('Office 文档引擎不可用。');
+    const provider=await this.engine(entry);
+    const policy=record(await provider.project(entry.id,{view:'security'},context.signal));
+    if(policy.access && record(policy.access).copy===false) throw new Error('当前 PDF 的权限不允许转换页面。');
+    const filename=entry.name.replace(/\.pdf$/iu,'')+'.'+format;
+    const scope=this.tools.scope(context);
+    const verify=()=>{
+      context.signal.throwIfAborted();
+      if(this.get(entry.id).revision!==entry.revision) throw new Error('PDF 已修改，请重新预览转换。');
+    };
+    if(format==='docx') {
+      const blank=this.createDocx?.()?.createBlankDocx();
+      if(!blank) throw new Error('Word 文档引擎不可用。');
+      const {word,estimatedPages,bytes}=await convertPdfToDocx(provider,entry.id,target,blank,filename,pages,context.signal);
+      verify();
+      const draft=this.resources.create(filename,bytes,scope,'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+      return {document:this.view(entry),content:{filename,word,estimatedPages,resource:draft.id}};
+    }
+    if(format==='xlsx') {
+      const blank=this.createXlsx?.()?.createBlankXlsx();
+      if(!blank) throw new Error('Excel 文档引擎不可用。');
+      const {worksheets,bytes}=await convertPdfToXlsx(provider,entry.id,target,blank,filename,pages,context.signal);
+      verify();
+      const workbook=this.resources.create(filename,bytes,scope,'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+      return {document:this.view(entry),content:{filename,worksheets,resource:workbook.id}};
+    }
+    const blank=this.createPptx?.()?.createBlankPptx();
+    if(!blank) throw new Error('PowerPoint 文档引擎不可用。');
+    const {dimensions,slides,bytes}=await convertPdfToPptx(provider,entry.id,target,blank,filename,pages,context.signal);
+    verify();
+    const deck=this.resources.create(filename,bytes,scope,'application/vnd.openxmlformats-officedocument.presentationml.presentation');
+    const images=slides.map(({page,bounds,image})=>({page,bounds,
+      resource:this.resources.create('PDF-page-'+page+'.png',image.bytes,scope,image.mimeType).id}));
+    return {document:this.view(entry),content:{filename,dimensions,slides:images,resource:deck.id}};
+  }
+
+  private async finalizeOfficePrint(entry: DocumentEntry, request: Fields, signal?: AbortSignal) {
+    const sheetImage = request.view === 'sheet-print-images';
+    if (entry.format !== (sheetImage ? 'xlsx' : 'docx') || entry.revision !== request.revision) throw new Error('请重新打开当前文档的打印预览');
+    const printer = this.printer?.();
+    if (!printer) throw new Error('PDF 打印引擎不可用');
+    const input = string(request.base64, '打印 PDF');
+    const pdf = Buffer.from(input, 'base64');
+    if (pdf.subarray(0, 5).toString() !== '%PDF-' || !Array.isArray(request.plan) || !request.plan.length
+      || request.plan.length > 100_000) throw new Error('打印 PDF 或所选页无效');
+    const plan = request.plan.map(item => {
+      const { label, width, height } = record(item, '打印页');
+      if (typeof label !== 'string' || label.length > 256 || typeof width !== 'number' || typeof height !== 'number'
+        || !Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) {
+        throw new Error('打印页页码或纸张尺寸无效');
+      }
+      return { label, width, height };
+    });
+    const bytes = printer.labelPrintedPdf(pdf, plan);
+    if (request.view === 'word-print-images' || sheetImage) {
+      const images = await printer.rasterPrintedPdf(bytes, plan, signal ?? new AbortController().signal);
+      return { document: this.view(entry), content: { images } };
+    }
+    return { document: this.view(entry), content: { base64: Buffer.from(bytes).toString('base64') } };
+  }
+
+  private async compareDocx(entry: DocumentEntry, request: Fields, merge: boolean, signal?: AbortSignal) {
+    const reference = this.get(string(request.referenceId, '对比文档 ID'));
+    if (entry.id === reference.id || entry.format !== 'docx' || reference.format !== 'docx' || reference.workspaceId !== entry.workspaceId
+      || reference.sessionId !== entry.sessionId || reference.homeWorkspaceId !== entry.homeWorkspaceId) {
+      throw new Error('请选择同一会话工作区中的另一份 DOCX 文档');
+    }
+    if (merge && (entry.revision !== request.originalRevision || reference.revision !== request.referenceRevision)) {
+      throw new Error('比对文档已发生变化，请重新比对');
+    }
+    const [original, other] = await Promise.all([this.engine(entry), this.engine(reference)]);
+    const content = await original.project(entry.id, {
+      view: merge ? 'merge-docx-comparison' : 'compare-docx',
+      granularity: request.granularity, ids: request.ids, revisionAuthor: reference.name,
+      reference: () => other.project(reference.id, { view: 'compare-docx-source' }, signal),
+    }, signal);
+    if (this.get(entry.id).revision !== entry.revision || this.get(reference.id).revision !== reference.revision) {
+      throw new Error('比对文档已发生变化，请重新比对');
+    }
+    return { document: this.view(entry), reference: this.view(reference), content };
+  }
+
+  async previewResource(id: string, resource: string): Promise<{ mime: string; base64: string }> {
+    const provider = await this.engine(this.get(id));
+    const asset = await provider.asset(id, resource);
+    if (!asset) throw new Error('找不到文档资源');
+    return { mime: asset.mimeType, base64: Buffer.from(asset.bytes).toString('base64') };
+  }
+
+  private scanPaths(paths: unknown, context: ToolContext): string[] {
+    if (!Array.isArray(paths) || !paths.length || paths.length > 64) throw new RangeError('请选择 1 至 64 张扫描图像');
+    return paths.map(value => this.tools.path(context, value));
+  }
+
+  private readScanSource(path: string) {
+    const stat = this.files.statSync(path);
+    if (!stat.isFile() || !stat.size || stat.size > 32 * 1024 * 1024) throw new RangeError('图像文件须小于 32 MiB');
+    const bytes = this.files.readFileSync(path);
+    if (!bytes.length || bytes.length > 32 * 1024 * 1024) throw new RangeError('图像文件须小于 32 MiB');
+    return { name: basename(path), bytes };
+  }
+
+  async scanSources(paths: unknown, context: ToolContext) {
+    const scanner = this.scanner?.();
+    if (!scanner) throw new Error('PDF 图像转换引擎不可用');
+    const files = this.scanPaths(paths, context);
+    const previews = [];
+    for (const path of files) {
+      context.signal.throwIfAborted();
+      const source = this.readScanSource(path);
+      const preview = await scanner.inspectScanImage(source, context.signal);
+      previews.push({ ...preview, name: source.name, path, version: versionOf(source.bytes) });
+    }
+    return previews;
+  }
+
+  async scanCreate(args: Fields, context: ToolContext) {
+    const scanner = this.scanner?.();
+    if (!scanner) throw new Error('PDF 图像转换引擎不可用');
+    if (!Array.isArray(args.sources)) throw new TypeError('请选择扫描图像');
+    const sources = args.sources.map(item => record(item));
+    const paths = this.scanPaths(sources.map(item => item.path), context);
+    const requested = string(args.name, 'PDF 文件名').trim();
+    if (!requested || requested.length > 140 || /[<>:"/\\|?*\x00-\x1f]/u.test(requested) || /^\.+$/u.test(requested)) {
+      throw new TypeError('请输入有效的 PDF 文件名');
+    }
+    const name = /\.pdf$/iu.test(requested) ? requested : requested + '.pdf';
+    const raw = record(args.options ?? {});
+    const paper = raw.paper ?? 'image', orientation = raw.orientation ?? 'auto';
+    const dpi = raw.dpi ?? 150, margin = raw.margin ?? 0;
+    if (paper !== 'image' && paper !== 'a4' && paper !== 'letter'
+      || orientation !== 'auto' && orientation !== 'portrait' && orientation !== 'landscape'
+      || typeof dpi !== 'number' || !Number.isInteger(dpi) || dpi < 36 || dpi > 1200
+      || typeof margin !== 'number' || !Number.isFinite(margin) || margin < 0 || margin > 120) {
+      throw new RangeError('PDF 纸张、方向、边距或 DPI 设置无效');
+    }
+    const options: ScanPdfOptions = { paper, orientation, dpi, margin };
+    let total = 0;
+    const images = paths.map((path, index) => {
+      context.signal.throwIfAborted();
+      const input = this.readScanSource(path);
+      total += input.bytes.length;
+      if (total > 96 * 1024 * 1024) throw new RangeError('扫描图像的文件总大小须小于 96 MiB');
+      if (versionOf(input.bytes) !== sources[index]!.version) throw new Error(input.name + ' · 图像已发生变化，请重新选择');
+      return input;
+    });
+    const pdf = await scanner.composeScanPdf(images, name, options, context.signal);
+    context.signal.throwIfAborted();
+    const asset = this.resources.create(name, pdf, this.tools.scope(context), 'application/pdf');
+    return this.resources.describe(asset.id);
+  }
+
+  async image(id: string, args: Fields, context: ToolContext) {
+    const entry = this.get(id);
+    const provider = await this.engine(entry);
+    if (entry.format === 'pdf') {
+      const policy = await provider.project(id, { view: 'security' }, context.signal) as { access?: { copy: boolean } };
+      if (policy.access?.copy === false) throw new Error('当前 PDF 的用户权限不允许导出图像。');
+    }
+    if (args.resource !== undefined) {
+      const asset = await provider.asset(id, string(args.resource, '图像资源'));
+      if (!asset || !/^image\//.test(asset.mimeType)) throw new Error('所选资源不是图像');
+      return this.resources.create(entry.name + '-image', asset.bytes, this.tools.scope(context), asset.mimeType);
+    }
+    const page = args.page ?? 1;
+    if (typeof page !== 'number' || !Number.isInteger(page) || page < 1) throw new Error('页码必须是正整数');
+    const asset = await provider.render(id, page, context.signal);
+    return this.resources.create(entry.name + '-page-' + page + '.png', asset.bytes, this.tools.scope(context), asset.mimeType);
+  }
+
+  async mode(id: string, editing: boolean): Promise<ReturnType<Documents['view']>> {
+    const entry = this.get(id);
+    if (editing) (await this.engine(entry)).editable(id);
+    return this.update(id, entry.revision, item => { item.mode = editing ? 'edit' : 'read' });
+  }
+  private update(id: string, revision: number, change: (entry: DocumentEntry) => void): ReturnType<Documents['view']> {
+    return this.store.write(next => {
+      const entry = next.documents!.find(item => item.id === id);
+      if (!entry || entry.revision !== revision) throw new Error('文档已被另一个操作修改');
+      change(entry);
+      entry.revision += 1;
+      return this.view(entry);
+    });
+  }
+  async command(id: string, args: Fields, fromAgent = false): Promise<unknown> {
+    const entry = this.get(id);
+    if (entry.mode !== 'edit' && !fromAgent) throw new Error('文档处于只读模式');
+    if (args.revision !== undefined && args.revision !== entry.revision) throw new Error('请先读取当前文档版本');
+    const native = await this.engine(entry);
+    const sealed = entry.protectedHistory;
+    const protectHistory = entry.format === 'pdf' && (!!sealed || !!entry.password
+      && (await native.project(id, {view:'security'}) as {writable?: boolean}).writable === true);
+    if (this.get(id).revision !== entry.revision) throw new Error('文档版本已更改');
+    let cursor = entry.cursor;
+    const history = [...this.history(entry)];
+    const verb = args.direction;
+    let clean = entry.cleanCursor;
+    if (verb === 'undo') {
+      if (native.undo(id)) cursor -= 1;
+    } else if (verb === 'redo') {
+      if (native.redo(id)) cursor += 1;
+    } else {
+      const supplied = nativeDocumentCommand(args.command);
+      const nested = supplied.kind === 'document.batch' && Array.isArray(supplied.commands) ? supplied.commands : [supplied];
+      if (nested.some(item => item && typeof item === 'object' && item.kind === 'word.applyComparisonEdits')) {
+        throw new Error('请从文档比对中选择要合并的差异');
+      }
+      if (nested.some(item => item && typeof item === 'object' && item.kind === 'workbook.importWorksheet')) {
+        throw new Error('请选择要跨文件复制的现有工作表。');
+      }
+      const proposed = supplied.kind === 'word.mergeComparison'
+        ? record((await this.compareDocx(entry, supplied, true)).content, 'DOCX 比对合并命令')
+        : supplied.kind === 'workbook.copyWorksheetFrom' ? await this.copyWorkbookSheet(entry,supplied) : supplied;
+      // History replays the original annotation and revision times across runtime restarts.
+      const command = entry.format === 'docx' ? withWordCommandDates(proposed)
+        : entry.format === 'xlsx' && proposed.kind === 'document.batch' ? { ...proposed, revisionIdentity: {
+          guid: '{' + randomUUID().toUpperCase() + '}', dateTime: now(), author: 'mokrew',
+        } } : proposed;
+      const result = native.apply(id, command);
+      if (result && typeof result === 'object' && 'changed' in result && result.changed === false) return this.view(entry);
+      if (clean > cursor) clean = -1;
+      history.splice(cursor, history.length - cursor, command);
+      cursor += 1;
+    }
+    let next = sealed;
+    let updated: ReturnType<Documents['view']>;
+    try {
+      if (protectHistory && history.length && (!sealed || verb !== 'undo' && verb !== 'redo')) {
+        next = {credential:this.credentials.put(JSON.stringify({id,commands:history})),length:history.length};
+      }
+      updated = this.update(id, entry.revision, item => {
+        item.cursor = cursor;
+        item.cleanCursor = clean;
+        item.history = next ? [] : history;
+        if (next) item.protectedHistory = next;
+      });
+    } catch (error) {
+      native.close(id);
+      this.engines.delete(id);
+      if (next && next !== sealed) this.credentials.remove(next.credential);
+      throw error;
+    }
+    if (sealed && next !== sealed) this.credentials.remove(sealed.credential);
+    return updated;
+  }
+
+  private async copyWorkbookSheet(destination: DocumentEntry, command: Fields): Promise<Fields> {
+    const source = this.get(string(command.sourceId,'来源工作簿 ID'));
+    const sheet = string(command.sheetId,'来源工作表 ID');
+    if (source.id===destination.id || source.format!=='xlsx' || destination.format!=='xlsx' || source.workspaceId!==destination.workspaceId
+        || source.sessionId!==destination.sessionId || source.homeWorkspaceId!==destination.homeWorkspaceId) {
+      throw new Error('请选择当前会话内的另一个 Excel 工作簿。');
+    }
+    if (command.sourceRevision!==source.revision) throw new Error('来源工作簿已更改，请重新开始复制。');
+    const provider = await this.engine(source);
+    const transfer = await provider.project(source.id,{ view:'sheet-copy-package',sheet });
+    if (this.get(source.id).revision!==source.revision || this.get(destination.id).revision!==destination.revision) {
+      throw new Error('工作簿在复制期间已更改，请重新开始复制。');
+    }
+    return { kind:'workbook.importWorksheet',transfer:record(transfer,'原生工作表'),
+      ...(typeof command.name==='string' ? { name:command.name } : {}) };
+  }
+
+  async serialized(id: string): Promise<Buffer> {
+    const entry = this.get(id);
+    return Buffer.from(await (await this.engine(entry)).serialize(id, this.historyLength(entry) === 0));
+  }
+
+  private sourceVersions(entry: DocumentEntry, context: ToolContext): WordSourceVersions {
+    const asset = entry.resourceId ? this.resources.get(entry.resourceId, this.tools.scope(context)) : undefined;
+    const origin = entry.path ?? asset?.sourcePath;
+    const source: WordSourceVersions['source'] = { kind: entry.path ? 'file' : 'resource',
+      name: asset?.name ?? entry.name, ...(origin ? { path: origin } : {}),
+      ...(asset ? { resourceId: asset.id } : {}), version: entry.version };
+    let disk: WordSourceVersions['disk'] = { state: 'resource' };
+    if (origin) {
+      try {
+        const current = readWordVersion(this.tools.path(context, origin), this.files);
+        disk = current.state === 'available' ? { state: current.state, file: current.file } : { state: current.state };
+      } catch { disk = { state: 'unreadable' } }
+    }
+    const previous = historyFormat(entry.format) && entry.path && this.wordBackups.read(entry.path);
+    return {
+      source, disk, ...(previous && previous.state === 'available' ? { backup: previous.file } : {}),
+      loadedVersion: entry.version, revision: entry.revision, dirty: entry.cursor !== entry.cleanCursor,
+      conflict: Boolean(entry.path && (disk.state !== 'available' || disk.file.version !== entry.version)),
+    };
+  }
+
+  private async compareWordFileVersion(entry: DocumentEntry, request: Fields, context: ToolContext) {
+    if (entry.format !== 'docx' || !entry.path) throw new Error('此文档没有可比对的磁盘版本');
+    const disk = readWordVersion(this.tools.path(context, entry.path), this.files);
+    if (disk.state !== 'available') throw new Error('磁盘文件不可读取。可以保存当前文档的审阅副本。');
+    if (request.version !== undefined && request.version !== disk.file.version) throw new Error('磁盘版本已再次变化，请重新比对');
+    const engine = await this.engine(entry);
+    const versionId = randomUUID();
+    const source = {
+      id: versionId, name: entry.name, bytes: disk.bytes, history: [], cursor: 0, cleanCursor: 0,
+      password: entry.password ? this.credentials.get(entry.password) : undefined,
+    };
+    try {
+      context.signal.throwIfAborted();
+      await engine.open(source);
+      const content = await engine.project(entry.id, {
+        view: 'compare-docx', granularity: request.granularity,
+        reference: () => engine.project(versionId, { view: 'compare-docx-source' }, context.signal),
+      }, context.signal);
+      const current = this.get(entry.id);
+      if (current.revision !== entry.revision || current.path !== entry.path || current.version !== entry.version)
+        throw new Error('编辑器中的版本已变更，请重新比对');
+      const final = readWordVersion(entry.path, this.files);
+      if (final.state !== 'available' || final.file.version !== disk.file.version)
+        throw new Error('磁盘版本已再次变化，请重新比对');
+      return { document: this.view(entry),
+        reference: { name: basename(entry.path), revision: 0, version: disk.file.version, modifiedAt: disk.file.modifiedAt }, content };
+    } finally { engine.close(versionId) }
+  }
+
+  async saveOfficeCopy(id: string, target: string, kind: 'word-backup' | 'word-reviewed' | 'word-conformance' | 'xlsx-backup' | 'pptx-backup',
+    request: Fields, signal: AbortSignal) {
+    const entry = this.get(id);
+    const format = kind === 'xlsx-backup' ? 'xlsx' : kind === 'pptx-backup' ? 'pptx' : 'docx';
+    if (entry.format !== format || documentFormat(target) !== format
+      || extname(target).toLowerCase() !== extname(entry.name).toLowerCase()) {
+      throw new Error('副本须使用与原文件相同的 Office 封装类型');
+    }
+    if (entry.revision !== request.revision) throw new Error('当前文档已变更，请重新打开这项操作');
+    let bytes: Buffer | undefined;
+    if (kind === 'word-backup' || kind === 'xlsx-backup' || kind === 'pptx-backup') {
+      if (!entry.path) throw new Error('此来源没有磁盘备份');
+      if (kind === 'xlsx-backup' && target === entry.path) throw new Error('请选择独立的工作簿副本路径');
+      if (kind === 'pptx-backup' && target === entry.path) throw new Error('请选择独立的演示文稿副本路径');
+      const snapshot = this.wordBackups.read(entry.path);
+      if (snapshot.state !== 'available' || snapshot.file.version !== request.version) throw new Error('备份已变更，请刷新后选择');
+      bytes = snapshot.bytes;
+    } else if (kind === 'word-conformance') {
+      const engine = await this.engine(entry);
+      await engine.project(id, { view: 'word-conformance-conversion', target: request.conformance,
+        publish: (converted: Uint8Array) => { bytes = Buffer.from(converted) } }, signal);
+      if (!bytes) throw new Error('文档含有无法转换的兼容功能，请查看一致性转换报告。');
+    } else bytes = await this.serialized(id);
+    signal.throwIfAborted();
+    const current = this.get(id);
+    if (current.revision !== entry.revision || current.version !== entry.version || current.path !== entry.path) {
+      throw new Error('当前文档已变更，请重新打开这项操作');
+    }
+    this.files.atomicWriteNew(target, bytes);
+    return { path: target, name: basename(target), size: bytes.length, version: versionOf(bytes) };
+  }
+
+  async save(id: string, target?: string, context?: ToolContext): Promise<ReturnType<Documents['view']>> {
+    const entry = this.get(id);
+    const destination = target ?? entry.path;
+    if (!destination) throw new Error('请为资源副本选择保存路径');
+    const path = context ? this.tools.path(context, destination, { mode: 'write' }) : destination;
+    const extension = entry.format === 'pdf' ? '.pdf' : extname(entry.name).toLowerCase();
+    if (path !== entry.path && extname(path).toLowerCase() !== extension)
+      throw new Error('另存路径须使用相同格式');
+    const bytes = await this.serialized(id);
+    for (const companion of entry.pdfXrefCompanions ?? []) {
+      if (dirname(path) !== dirname(companion.path)) {
+        throw new Error('此 PDF 需要配套交叉引用文件，请保存到所选文件所在的目录。');
+      }
+      if (!this.files.existsSync(companion.path) || versionOf(this.readPdfXrefCompanion(companion.path)) !== companion.hash) {
+        throw new Error('所选 PDF 交叉引用文件已变更，请重新打开 PDF 并选择文件。');
+      }
+    }
+    const found = this.files.existsSync(path);
+    const current = historyFormat(entry.format) && path === entry.path ? readWordVersion(path, this.files) : undefined;
+    const externalChange = () => {
+      const error = new Error('磁盘文件已外部修改，请选择另存或重新打开');
+      const code = entry.format === 'docx' ? wordSaveConflictCode : entry.format === 'xlsx' ? xlsxSaveConflictCode
+        : entry.format === 'pptx' ? pptxSaveConflictCode : entry.format === 'pdf' ? pdfSaveConflictCode : undefined;
+      return code ? Object.assign(error, { code }) : error;
+    };
+    if (path === entry.path) {
+      const matches = current ? current.state === 'available' && current.file.version === entry.version
+        : found && versionOf(this.files.readFileSync(path)) === entry.version;
+      if (!matches) throw externalChange();
+    }
+    if (current && entry.cleanCursor === entry.cursor) {
+      const latest = this.get(id);
+      if (latest.revision !== entry.revision || latest.path !== entry.path || latest.version !== entry.version)
+        throw new Error('当前文档已变更，请重新保存');
+      return this.view(latest);
+    }
+    if (path !== entry.path && found) throw new Error('另存目标已存在');
+    const hash = versionOf(bytes);
+    const wordBackup = current?.state === 'available' && current.file.version !== hash
+      ? this.wordBackups.stage(current.bytes) : undefined;
+    const pending = { hash, path, cursor: entry.cursor, ...(wordBackup ? { wordBackup } : {}) };
+    try {
+      if (wordBackup) {
+        const latest = readWordVersion(path, this.files);
+        if (latest.state !== 'available' || latest.file.version !== entry.version) throw externalChange();
+      }
+      this.update(id, entry.revision, item => { item.pending = pending });
+    }
+    catch (error) {
+      if (wordBackup) this.wordBackups.settle(path, wordBackup, false);
+      throw error;
+    }
+    try {
+      if (path === entry.path) {
+        const mode = current?.state === 'available' ? current.mode : this.files.statSync(path).mode & 0o777;
+        this.files.atomicWrite(path, bytes, mode);
+      } else this.files.atomicWriteNew(path, bytes, 0o644);
+    } catch (error) {
+      this.get(id);
+      throw error;
+    }
+    const result = this.get(id);
+    (await this.engine(result)).saved(id);
+    return this.view(result);
+  }
+  async saveProtectedOfficeCopy(id: string, target: string, password: string, revision: unknown, signal: AbortSignal) {
+    const entry = this.get(id);
+    if (documentFormat(target) !== entry.format
+      || !/\.(?:docx|docm|dotx|dotm|xlsx|xlsm|xltx|xltm|pptx|pptm|potx|potm|ppsx|ppsm)$/iu.test(target)
+      || extname(target).toLowerCase() !== extname(entry.name).toLowerCase())
+      throw new Error('受保护副本须使用与原文件相同的 Office 封装类型');
+    if (revision !== undefined && revision !== entry.revision) throw new Error('原文档已变更，请重新打开保护设置');
+    if (!password || password.length > 255) throw new Error('打开密码长度须为 1 至 255 个字符');
+    if (this.files.existsSync(target)) throw new Error('目标文件已存在，请选择另一个名称');
+    const bytes = await (await this.engine(entry)).serialize(id, false, { password });
+    signal.throwIfAborted();
+    const current = this.get(id);
+    if (current.revision !== entry.revision || current.version !== entry.version || current.path !== entry.path) {
+      throw new Error('原文档已变更，请重新打开保护设置');
+    }
+    if (entry.path && (!this.files.existsSync(entry.path) || versionOf(this.files.readFileSync(entry.path)) !== entry.version)) {
+      throw new Error('磁盘上的原文档已变更，请重新打开后保存受保护副本');
+    }
+    this.files.atomicWriteNew(target, bytes);
+    return { path: target, name: basename(target), size: bytes.length };
+  }
+  private pdfSigningEngine(): PdfSigningEngine {
+    const signer = this.signer?.();
+    if (!signer) throw new Error('PDF 签名引擎不可用');
+    return signer;
+  }
+
+  private signingDocument(id: string, revision: unknown): DocumentEntry {
+    const entry = this.get(id);
+    if (entry.format !== 'pdf' || entry.revision !== revision) throw new Error('文档已变更，请重新打开 PDF 签名');
+    return entry;
+  }
+
+  async pdfSigningTargets(id: string, revision: unknown, signal: AbortSignal) {
+    this.signingDocument(id, revision);
+    const bytes = await this.serialized(id);
+    const targets = await this.pdfSigningEngine().pdfSigningTargets(bytes, signal);
+    this.signingDocument(id, revision);
+    signal.throwIfAborted();
+    return targets;
+  }
+
+  async importPdfSigningCertificate(args: Fields, context: ToolContext) {
+    const path = this.tools.path(context, args.path);
+    const info = this.files.statSync(path);
+    const maxBytes = 16 * 1024 * 1024;
+    if (!info.isFile() || info.size < 1 || info.size > maxBytes) throw new Error('请选择 16 MiB 以内的 PKCS #12 文件');
+    const pfx = this.files.readFileSync(path);
+    try {
+      if (pfx.length > maxBytes) throw new Error('PKCS #12 文件大小已变更');
+      return await this.certificates.import(this.pdfSigningEngine(), pfx, pdfSigningPassword(args.password), context.signal);
+    } finally { pfx.fill(0) }
+  }
+
+  async signPdf(id: string, args: Fields, context: ToolContext) {
+    const current = this.signingDocument(id, args.revision);
+    const target = this.tools.path(context, args.path);
+    if (extname(target).toLowerCase() !== '.pdf') throw new Error('请使用 .pdf 扩展名保存签名副本');
+    if (this.files.existsSync(target)) throw new Error('签名副本目标已存在，请选择另一个文件名');
+    const identity = string(args.certificate, '签名证书');
+    const password = pdfSigningPassword(args.password);
+    const kind = args.kind;
+    if (kind !== 'approval' && kind !== 'certification') throw new Error('请选择有效的 PDF 签名类型');
+    const permission = args.permission;
+    if (kind === 'certification' ? permission !== 1 && permission !== 2 && permission !== 3 : permission !== undefined) {
+      throw new Error('请选择有效的 PDF 认证权限');
+    }
+    const reason = typeof args.reason === 'string' && !args.reason.trim() ? undefined : optionalString(args.reason, '签名原因');
+    if (reason && reason.length > 240) throw new Error('签名原因最多 240 个字符');
+    const timestampAuthority = optionalString(args.timestampAuthority, '时间戳服务地址');
+    const approvedSignaturePolicy = optionalString(args.approvedSignaturePolicy, '已确认的 PDF 签名策略');
+    const signatureCommitment = optionalString(args.signatureCommitment, 'PDF 签名承诺类型');
+    const staticDocumentCheck = args.staticDocumentCheck;
+    if (staticDocumentCheck !== undefined && typeof staticDocumentCheck !== 'boolean') throw new Error('PDF/SigQ 文档检查选项必须为布尔值');
+    const fieldId = string(args.field, '签名域');
+    const bytes = await this.serialized(id);
+    const { pfx, fingerprint, credential } = this.certificates.open(identity);
+    const plan: PdfSigningRequest = { fieldId, fingerprint, kind, ...(permission === 1 || permission === 2 || permission === 3 ? { permission } : {}),
+      ...(reason ? { reason } : {}), ...(timestampAuthority ? { timestampAuthority } : {}),
+      ...(staticDocumentCheck ? { staticDocumentCheck } : {}),
+      ...(approvedSignaturePolicy ? { approvedSignaturePolicy } : {}), ...(signatureCommitment ? { signatureCommitment } : {}) };
+    let signed: Uint8Array;
+    try {
+      signed = await this.pdfSigningEngine().signPdf(bytes, pfx, password, plan, context.signal);
+    } finally { pfx.fill(0) }
+    context.signal.throwIfAborted();
+    this.signingDocument(id, args.revision);
+    this.certificates.confirm(identity, credential);
+    if (current.path && (!this.files.existsSync(current.path) || versionOf(this.files.readFileSync(current.path)) !== current.version)) {
+      throw new Error('原 PDF 在磁盘上已变更，请重新打开后签署');
+    }
+    if (signed.length <= bytes.length || !Buffer.from(signed.subarray(0, bytes.length)).equals(bytes)) {
+      throw new Error('签名引擎未保留 PDF 的原始修订');
+    }
+    try { this.files.atomicWriteNew(target, signed) }
+    catch (error) {
+      if (error instanceof Error && 'code' in error && error.code === 'EEXIST')
+        throw new Error('签名副本目标已存在，请选择另一个文件名');
+      throw error;
+    }
+    return { path: target, name: basename(target), size: signed.length };
+  }
+
+  async timestampPdf(id: string, args: Fields, context: ToolContext) {
+    const current = this.signingDocument(id, args.revision);
+    const target = this.tools.path(context, args.path);
+    if (extname(target).toLowerCase() !== '.pdf') throw new Error('请使用 .pdf 扩展名保存带文档时间戳的副本');
+    if (this.files.existsSync(target)) throw new Error('目标已存在，请选择另一个文件名');
+    const authority = string(args.timestampAuthority, '时间戳服务地址');
+    const bytes = await this.serialized(id);
+    const stamped = await this.pdfSigningEngine().appendPdfDocumentTimestamp(bytes, authority, context.signal);
+    context.signal.throwIfAborted();
+    this.signingDocument(id, args.revision);
+    if (current.path && (!this.files.existsSync(current.path) || versionOf(this.files.readFileSync(current.path)) !== current.version)) {
+      throw new Error('原 PDF 在磁盘上已变更，请重新打开后添加文档时间戳');
+    }
+    if (stamped.length <= bytes.length || !Buffer.from(stamped.subarray(0, bytes.length)).equals(bytes)) {
+      throw new Error('时间戳修订未保留 PDF 的原始字节');
+    }
+    this.files.atomicWriteNew(target, stamped);
+    return { path: target, name: basename(target), size: stamped.length };
+  }
+
+  async protectPdf(id: string, args: Fields, context: ToolContext) {
+    const initial = this.get(id);
+    if (initial.format !== 'pdf' || initial.revision !== args.revision) throw new Error('PDF 已变更，请重新打开保护设置');
+    const target = this.tools.path(context, args.path);
+    if (extname(target).toLowerCase() !== '.pdf') throw new Error('请使用 .pdf 扩展名保存受保护副本');
+    if (this.files.existsSync(target)) throw new Error('目标文件已存在，请选择另一个名称');
+    const protector = this.protector?.();
+    if (!protector) throw new Error('PDF 保护引擎不可用');
+    const permissions = args.permissions;
+    if (!Array.isArray(permissions) || permissions.length > pdfAccessPermissions.length
+      || permissions.some(value => !pdfAccessPermissions.includes(value)) || typeof args.encryptMetadata !== 'boolean') {
+      throw new Error('PDF 保护设置无效');
+    }
+    const base = {
+      currentPassword: args.currentPassword === undefined ? undefined : documentPassword(args.currentPassword),
+      permissions: permissions as PdfAccessPermission[], encryptMetadata: args.encryptMetadata,
+    };
+    let settings: PdfProtectionSettings;
+    if (args.method === 'certificate') {
+      if (!Array.isArray(args.recipients) || !args.recipients.length || args.recipients.length > 32)
+        throw new Error('请选择 1 至 32 个收件人证书。');
+      settings = { ...base, method:'certificate',
+        certificates:args.recipients.map(path => this.pdfCertificateFile(path, context, /\.(?:cer|crt|der|pem)$/iu, 512 * 1024)) };
+    } else if (args.method === undefined || args.method === 'password') {
+      settings = { ...base, userPassword:documentPassword(args.userPassword), ownerPassword:documentPassword(args.ownerPassword) };
+    } else throw new Error('PDF 保护方式无效');
+    const bytes = await this.serialized(id);
+    context.signal.throwIfAborted();
+    const protectedCopy = await protector.protectPdf(bytes, settings);
+    context.signal.throwIfAborted();
+    const latest = this.get(id);
+    if (latest.revision !== initial.revision || latest.version !== initial.version || latest.path !== initial.path
+      || initial.path && (!this.files.existsSync(initial.path) || versionOf(this.files.readFileSync(initial.path)) !== initial.version)) {
+      throw new Error('原 PDF 已变更，请重新打开后保存受保护副本');
+    }
+    try { this.files.atomicWriteNew(target, protectedCopy) }
+    catch (error) {
+      if (error instanceof Error && 'code' in error && error.code === 'EEXIST')
+        throw new Error('目标文件已存在，请选择另一个名称');
+      throw error;
+    }
+    return { path: target, name: basename(target), size: protectedCopy.length };
+  }
+
+  async download(id: string, context?: ToolContext): Promise<ReturnType<Resources['describe']>> {
+    const entry = this.get(id);
+    if (entry.pdfXrefCompanions?.length) throw new Error('此 PDF 需要配套交叉引用文件，请在该文件所在目录保存。');
+    const asset = this.resources.create(entry.name, await this.serialized(id),
+      context ? this.tools.scope(context) : { workspaceId: entry.workspaceId, sessionId: entry.sessionId });
+    return this.resources.describe(asset.id);
+  }
+  async discard(id: string): Promise<{ closed: boolean }> {
+    const entry = this.get(id);
+    await this.closeLive(id);
+    this.engines.delete(id);
+    this.store.write(next => { next.documents = (next.documents ?? []).filter(item => item.id !== id) });
+    this.files.unlinkSync(join(this.folder, entry.id));
+    for (const companion of entry.pdfXrefCompanions ?? []) this.files.unlinkSync(join(this.folder, companion.id));
+    if (entry.password) this.credentials.remove(entry.password);
+    if (entry.protectedHistory) this.credentials.remove(entry.protectedHistory.credential);
+    return { closed: true };
+  }
+  async close(): Promise<void> {
+    for (const id of this.engines.keys()) await this.closeLive(id);
+    this.engines.clear();
+  }
+  private async closeLive(id: string): Promise<void> {
+    const record = this.engines.get(id);
+    if (!record) return;
+    await record.ready.catch(() => undefined);
+    if (record.provider === this.formatEngine(record.format)) record.provider.close(id);
+  }
+
+  private installTools(): void {
+    const text = { type: 'string' };
+    const document = (args: Record<string, unknown>, context: ToolContext): DocumentEntry => {
+      const value = this.get(string(args.id, '文档会话 ID'));
+      if ((value.homeWorkspaceId !== context.homeWorkspaceId
+        || (value.sessionId ? value.sessionId !== sessionOwner(context) : !value.homeWorkspaceId && value.workspaceId !== context.session.workspaceId)) &&
+        !this.referenced(value.id, context)) {
+        throw new Error('文档不属于当前会话或工作区');
+      }
+      return value;
+    };
+    this.tools.register(tool('document_create_docx', '新建空白的原生 Word DOCX 文件。', { path: text }, ['path'], (args, context) => {
+      const path = this.tools.path(context, args.path);
+      if (extname(path).toLowerCase() !== '.docx') throw new Error('请选择 .docx 文件名');
+      return this.tools.plan(context, false, () => {
+        const engine = this.createDocx?.();
+        if (!engine) throw new Error('Word 文档引擎不可用');
+        const bytes = engine.createBlankDocx();
+        this.files.atomicWriteNew(path, Buffer.from(bytes), 0o644);
+        return { ok: true, text: path, value: { path, version: versionOf(Buffer.from(bytes)) },
+          views: [{ type: 'file', resource: path, name: basename(path) }] };
+      }, [{ kind: 'file', value: path }]);
+    }));
+    this.tools.register(tool('document_create_xlsx', '新建空白的原生 XLSX 工作簿。', { path: text }, ['path'], (args, context) => {
+      const path = this.tools.path(context, args.path);
+      if (extname(path).toLowerCase() !== '.xlsx') throw new Error('请选择 .xlsx 文件名');
+      return this.tools.plan(context, false, () => {
+        const engine = this.createXlsx?.();
+        if (!engine) throw new Error('XLSX 工作簿引擎不可用');
+        const bytes = Buffer.from(engine.createBlankXlsx());
+        this.files.atomicWriteNew(path, bytes, 0o644);
+        return { ok: true, text: path, value: { path, version: versionOf(bytes) },
+          views: [{ type: 'file', resource: path, name: basename(path) }] };
+      }, [{ kind: 'file', value: path }]);
+    }));
+    this.tools.register(tool('document_create_pptx', '新建空白的原生 PPTX 演示文稿。', { path: text }, ['path'], (args, context) => {
+      const path = this.tools.path(context, args.path);
+      if (extname(path).toLowerCase() !== '.pptx') throw new Error('请选择 .pptx 文件名');
+      return this.tools.plan(context, false, () => {
+        const engine = this.createPptx?.();
+        if (!engine) throw new Error('PPTX 演示文稿引擎不可用');
+        const bytes = Buffer.from(engine.createBlankPptx());
+        this.files.atomicWriteNew(path, bytes, 0o644);
+        return { ok: true, text: path, value: { path, version: versionOf(bytes) },
+          views: [{ type: 'file', resource: path, name: basename(path) }] };
+      }, [{ kind: 'file', value: path }]);
+    }));
+    this.tools.register(tool('document_create_pdf', '新建一个空白的原生 PDF 文件。', { path: text }, ['path'], (args, context) => {
+      const path = this.tools.path(context, args.path);
+      if (extname(path).toLowerCase() !== '.pdf') throw new Error('请选择 .pdf 文件名');
+      return this.tools.plan(context, false, () => {
+        const engine = this.createPdf?.();
+        if (!engine) throw new Error('PDF 文档引擎不可用');
+        const bytes = Buffer.from(engine.createBlankPdf());
+        this.files.atomicWriteNew(path, bytes, 0o644);
+        return { ok: true, text: path, value: { path, version: versionOf(bytes) },
+          views: [{ type: 'file', resource: path, name: basename(path) }] };
+      }, [{ kind: 'file', value: path }]);
+    }));
+    this.tools.register(tool('document_open', '打开实际 DOCX、XLSX、PPTX 或 PDF，返回文档会话 ID。', {
+      path: text, resource: text,
+    }, [], (args, context) => {
+      return this.tools.plan(context, true, async () => {
+        const value = await this.open(context.callId === undefined ? args : { path: args.path, resource: args.resource }, context);
+        return { ok: true, text: JSON.stringify(value), value, views: [{ type: 'document', resource: value.id, name: value.name }] };
+      });
+    }, true));
+    this.tools.register(tool('document_read', '读取共享文档引擎的结构、当前文档 revision 和预览数据。', {
+      id: text, page: { type: 'integer' },
+    }, ['id'], (args, context) => {
+      const value = document(args, context);
+      return { canRetry: true,
+        execute: async () => {
+          const request = context.callId === undefined ? args : {};
+          const content = await this.preview(value.id, { ...request, page: args.page ?? 1 }, context.signal);
+          return { ok: true, text: JSON.stringify(content) };
+        },
+      };
+    }, true));
+    this.tools.register(tool('document_render', '将 PDF 指定页或 Office 中的图像转为会话可查看的图像资源。', {
+      id: text, page: { type: 'integer' }, resource: text,
+    }, ['id'], (args, context) => {
+      const value = document(args, context);
+      return { canRetry: true, execute: async () => {
+        const image = await this.image(value.id, args, context);
+        return { ok: true, text: image.name, resources: [image.id] };
+      } };
+    }, true));
+    this.tools.register(tool('document_edit', '执行文档格式支持的原生命令，和编辑器共享同一工作副本。', {
+      id: text, command: nativeDocumentCommandSchema,
+      revision: { type: 'integer', minimum: 0, description: '使用 document_read 返回的当前 revision，防止基于过期选区写入。' },
+    }, ['id', 'command'], (args, context) => {
+      const value = document(args, context);
+      const command = nativeDocumentCommand(args.command);
+      const revision = args.revision;
+      if (revision !== undefined && (!Number.isSafeInteger(revision) || Number(revision) < 0)) throw new Error('文档 revision 必须是非负整数');
+      const target = value.path ? this.tools.path(context, value.path) : undefined;
+      return this.tools.plan(context, false, async () => {
+        const result = await this.command(value.id, { command, revision }, true);
+        return { ok: true, text: JSON.stringify(result), value: result,
+          views: [{ type: 'document', resource: value.id, name: value.name }] };
+      }, [target ? { kind: 'file', value: target } : { kind: 'operation', value: value.id, label: value.name }]);
+    }));
+    this.tools.register(tool('document_save', '按版本检查写回打开的原生文档，或另存为同格式文件。', { id: text, path: text }, ['id'], (args, context) => {
+      const value = document(args, context);
+      const path = args.path === undefined ? value.path : args.path;
+      if (path === undefined) throw new Error('请为资源副本选择保存路径');
+      const target = this.tools.path(context, path);
+      return this.tools.plan(context, false, async () => {
+        const result = await this.save(value.id, target);
+        return { ok: true, text: JSON.stringify(result), value: result, views: [{ type: 'document', resource: result.id, name: result.name }] };
+      }, [{ kind: 'file', value: target }]);
+    }));
+    this.tools.register(tool('document_export', '将原生文档的当前工作副本导出为可下载资源。', { id: text }, ['id'], (args, context) => {
+      const value = document(args, context);
+      return { canRetry: true, execute: async () => {
+        const asset = await this.download(value.id, context);
+        return { ok: true, text: asset.name, resources: [asset.id] };
+      } };
+    }, true));
+  }
+}
+
+function documentPassword(value: unknown): string {
+  if (typeof value !== 'string' || value.length > 4096) throw new Error('文档密码格式无效');
+  return value;
+}
+
+function pdfSigningPassword(value: unknown): string {
+  if (typeof value !== 'string' || value.length > 4096) throw new Error('请输入有效的证书密码');
+  return value;
+}
+
+const historyFormat = (format: Format) => format === 'docx' || format === 'xlsx' || format === 'pptx';
+
+const documentId = (owner: Documents, args: Fields, signal: AbortSignal) => owner.documentInScope(string(args.id, '文档 ID'),
+  args.session === undefined && args.homeWorkspace === undefined ? undefined : owner.context(args, signal));
+
+export const documentOperations = {
+  'document.open': (owner, args, signal) => owner.open(args, owner.context(args, signal)),
+  'document.status': (owner, args, signal) => owner.status(documentId(owner, args, signal)),
+  'document.preview': (owner, args, signal) => owner.preview(documentId(owner, args, signal), args, signal),
+  'document.scanSources': (owner, args, signal) => owner.scanSources(args.paths, owner.context(args, signal)),
+  'document.scanCreate': (owner, args, signal) => owner.scanCreate(args, owner.context(args, signal)),
+  'document.pdfSigningTargets': (owner, args, signal) => owner.pdfSigningTargets(documentId(owner, args, signal), args.revision, signal),
+  'document.pdfSigningCertificates': owner => owner.certificates.list(),
+  'document.pdfSigningImport': (owner, args, signal) => owner.importPdfSigningCertificate(args, owner.context(args, signal)),
+  'document.pdfSigningRename': (owner, args) => owner.certificates.rename(string(args.certificate, '签名证书'), string(args.label, '证书名称')),
+  'document.pdfSigningRemove': (owner, args) => owner.certificates.remove(string(args.certificate, '签名证书')),
+  'document.pdfProtect': (owner, args, signal) => owner.protectPdf(documentId(owner, args, signal), args, owner.context(args, signal)),
+  'document.pdfSign': (owner, args, signal) => owner.signPdf(documentId(owner, args, signal), args, owner.context(args, signal)),
+  'document.pdfTimestamp': (owner, args, signal) => owner.timestampPdf(documentId(owner, args, signal), args, owner.context(args, signal)),
+  'document.resource': (owner, args, signal) => owner.previewResource(documentId(owner, args, signal), string(args.resource, '文档资源')),
+  'document.mode': (owner, args, signal) => owner.mode(documentId(owner, args, signal), args.edit === true),
+  'document.command': (owner, args, signal) => owner.command(documentId(owner, args, signal), args),
+  'document.save': (owner, args, signal) => {
+    const id = documentId(owner, args, signal);
+    if (args.copy === 'word-backup' || args.copy === 'word-reviewed' || args.copy === 'word-conformance'
+      || args.copy === 'xlsx-backup' || args.copy === 'pptx-backup') {
+      if (args.path === undefined) throw new Error('请先选择保存副本的位置');
+      return owner.saveOfficeCopy(id, owner.tools.path(owner.context(args, signal), args.path), args.copy, args, signal);
+    }
+    if (args.password !== undefined) {
+      if (args.path === undefined) throw new Error('请为受保护副本选择保存路径');
+      const path = owner.tools.path(owner.context(args, signal), args.path);
+      return owner.saveProtectedOfficeCopy(id, path, documentPassword(args.password), args.revision, signal);
+    }
+    const context = owner.context(args, signal);
+    return owner.save(id, args.path === undefined ? undefined : string(args.path, '保存路径'), context);
+  },
+  'document.download': (owner, args, signal) => owner.download(documentId(owner, args, signal)),
+  'document.discard': (owner, args, signal) => owner.discard(documentId(owner, args, signal)),
+} satisfies Operations<Documents>;

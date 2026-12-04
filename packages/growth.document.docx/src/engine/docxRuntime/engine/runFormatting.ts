@@ -1,0 +1,172 @@
+// @ts-nocheck
+import { OOXML_NAMESPACE, childOoxmlElements, ooxmlElement, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
+import { splitWordNodeAtOffset } from './wordDocumentEditor.part02.js';
+import { cloneOoxmlNode, wordVisibleTextLength } from './wordDocumentEditor.part03.js';
+import { nextNumericId, usedWordRevisionIds, validatedRevisionMetadata } from './wordDocumentEditor.part05.js';
+import { directWordChild, ensureIgnorableNamespace, ensureWordChild, isWord, normalizeColor, patchToggleChild, patchValChild,
+    removeNode, wordAttribute, wordName, wordElement } from './wordDocumentEditor.part09.js';
+
+const underlineStyles = new Set(['none', 'single', 'words', 'double', 'thick', 'dotted', 'dottedHeavy', 'dash', 'dashedHeavy',
+    'dashLong', 'dashLongHeavy', 'dotDash', 'dashDotHeavy', 'dotDotDash', 'dashDotDotHeavy', 'wave', 'wavyHeavy', 'wavyDouble']);
+const highlightNames = new Set(['none', 'black', 'blue', 'cyan', 'green', 'magenta', 'red', 'yellow', 'white', 'darkBlue',
+    'darkCyan', 'darkGreen', 'darkMagenta', 'darkRed', 'darkYellow', 'darkGray', 'lightGray']);
+const verticalPositions = new Set(['baseline', 'superscript', 'subscript']);
+const toggles = new Map([['bold', ['b', 'bCs']], ['italic', ['i', 'iCs']], ['strike', ['strike']]]);
+const tokens = new Map([['underlineStyle', underlineStyles], ['highlightName', highlightNames], ['verticalAlign', verticalPositions]]);
+const pointRanges = new Map([['fontSize', [1, 400]], ['characterSpacing', [-1584, 1584]]]);
+const eastAsianBrackets = new Set(['none', 'round', 'square', 'angle', 'curly']);
+const eastAsianToggles = { combine: 'combine', vertical: 'vert', verticalCompress: 'vertCompress' };
+const word14 = OOXML_NAMESPACE.word2010;
+const effectOrder = ['glow', 'shadow', 'reflection', 'textOutline', 'textFill', 'scene3d', 'props3d',
+    'ligatures', 'numForm', 'numSpacing', 'stylisticSets', 'cntxtAlts'];
+
+export function validateWordRunFormat(format) {
+    if (!format || typeof format !== 'object' || Array.isArray(format) || !Object.keys(format).length) {
+        throw new TypeError('DOCX character format must specify at least one property');
+    }
+    const validColor = value => typeof value === 'string' && /^#?[\da-f]{6}$/iu.test(value);
+    for (const [key, value] of Object.entries(format)) {
+        if (key === 'clear' && value === true) continue;
+        if (toggles.has(key) && typeof value === 'boolean') continue;
+        if (tokens.get(key)?.has(value)) continue;
+        const bounds = pointRanges.get(key);
+        if (bounds && Number.isFinite(value) && value >= bounds[0] && value <= bounds[1]) continue;
+        if (key === 'fontFamily' && typeof value === 'string' && value.trim() && value.length <= 255) continue;
+        if (key === 'eastAsianLayout' && validEastAsianLayout(value)) continue;
+        if (key === 'language' && typeof value === 'string' && value.length <= 63 && validLanguage(value)) continue;
+        if (key === 'color' && (value === 'auto' || validColor(value))) continue;
+        if (key === 'glyphFill' && (value === null || value === 'none' || validColor(value))) continue;
+        if (key === 'glyphOutline' && (value === null || value === 'none' || validColor(value?.color)
+            && Number.isFinite(value.width) && value.width >= 0 && value.width <= 1584)) continue;
+        throw new TypeError(`Invalid DOCX character format property: ${key}`);
+    }
+}
+
+function validEastAsianLayout(value) {
+    return value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length
+        && Object.entries(value).every(([property, setting]) => Object.hasOwn(eastAsianToggles, property) && typeof setting === 'boolean'
+            || property === 'combineBrackets' && eastAsianBrackets.has(setting)
+            || property === 'id' && Number.isSafeInteger(setting) && setting >= 0 && setting <= 255);
+}
+
+function validLanguage(value) {
+    try { return Intl.getCanonicalLocales(value).length === 1; }
+    catch { return false; }
+}
+
+export function formatWordRunRange(context, paragraph, command, trackChanges) {
+    const { startOffset, endOffset, format } = command;
+    validateWordRunFormat(format);
+    if (!Number.isSafeInteger(startOffset) || !Number.isSafeInteger(endOffset) || startOffset < 0
+        || endOffset <= startOffset || endOffset > wordVisibleTextLength(paragraph)) {
+        throw new RangeError('DOCX character format range is outside the paragraph');
+    }
+    const revisionIds = trackChanges ? usedWordRevisionIds(context) : undefined;
+    let cursor = 0;
+    let changed = false;
+    function formatChildren(parent) {
+        parent.children = parent.children.flatMap(child => {
+            const length = wordVisibleTextLength(child);
+            if (child.kind !== 'element' || !length || cursor >= endOffset || cursor + length <= startOffset) {
+                cursor += length;
+                return [child];
+            }
+            if (!isWord(child, 'r')) {
+                if (isWord(child, 'hyperlink') || isWord(child, 'smartTag') || isWord(child, 'customXml')) formatChildren(child);
+                else cursor += length;
+                return [child];
+            }
+            const from = Math.max(0, startOffset - cursor);
+            const to = Math.min(length, endOffset - cursor);
+            cursor += length;
+            const direct = directWordChild(child, 'rPr');
+            const updated = direct ? cloneOoxmlNode(direct) : wordElement(context, 'rPr');
+            if (directWordChild(updated, 'rPrChange')) throw new Error('Resolve the existing DOCX format revision before editing this text');
+            patchRunProperties(context, updated, format);
+            if (JSON.stringify(direct?.children ?? []) === JSON.stringify(updated.children)) return [child];
+            const { before, after: tail } = splitWordNodeAtOffset(context, child, from);
+            const { before: selected, after } = splitWordNodeAtOffset(context, tail, to - from);
+            const old = directWordChild(selected, 'rPr');
+            if (old) removeNode(selected, old);
+            if (revisionIds) {
+                const { author, date } = validatedRevisionMetadata({ author: command.revisionAuthor, date: command.revisionDate });
+                const id = nextNumericId(revisionIds, 0);
+                revisionIds.add(id);
+                updated.children.push(wordElement(context, 'rPrChange', [wordAttribute(context, 'id', id),
+                    wordAttribute(context, 'author', author), wordAttribute(context, 'date', date)], [old ?? wordElement(context, 'rPr')]));
+            }
+            if (updated.attributes.length || updated.children.length) selected.children.unshift(updated);
+            changed = true;
+            return [before, selected, after].filter(Boolean);
+        });
+    }
+    formatChildren(paragraph);
+    return changed;
+}
+
+export function patchRunProperties(context, properties, format) {
+    if (format.clear) {
+        const word = context.wordNamespace;
+        properties.children = properties.children.filter(node => node.kind !== 'element'
+            || node.name.namespaceUri !== word && node.name.namespaceUri !== word14
+            || ['rStyle', 'lang', 'rtl', 'cs', 'noProof', 'specVanish', 'oMath'].some(name => isWord(node, name)));
+    }
+    for (const [key, names] of toggles) for (const name of names) patchToggleChild(context, properties, name, format[key]);
+    if (format.strike !== undefined && directWordChild(properties, 'dstrike')) patchToggleChild(context, properties, 'dstrike', false);
+    if (format.fontFamily !== undefined) {
+        const fonts = ensureWordChild(context, properties, 'rFonts', directWordChild(properties, 'rStyle') ? 1 : 0);
+        for (const theme of ['asciiTheme', 'hAnsiTheme', 'eastAsiaTheme', 'csTheme', 'cstheme']) {
+            setOoxmlAttribute(fonts, wordName(context, theme), undefined);
+        }
+        for (const name of ['ascii', 'hAnsi', 'eastAsia', 'cs']) setOoxmlAttribute(fonts, wordName(context, name), format.fontFamily.trim());
+    }
+    if (format.fontSize !== undefined) {
+        const halfPoints = String(Math.round(format.fontSize * 2));
+        for (const name of ['sz', 'szCs']) patchValChild(context, properties, name, halfPoints);
+    }
+    patchValChild(context, properties, 'u', format.underlineStyle);
+    patchValChild(context, properties, 'vertAlign', format.verticalAlign);
+    patchValChild(context, properties, 'highlight', format.highlightName);
+    if (format.characterSpacing !== undefined) patchValChild(context, properties, 'spacing', String(Math.round(format.characterSpacing * 20)));
+    if (format.eastAsianLayout !== undefined) {
+        const layout = ensureWordChild(context, properties, 'eastAsianLayout');
+        for (const [property, value] of Object.entries(format.eastAsianLayout)) {
+            const target = Object.hasOwn(eastAsianToggles, property) ? eastAsianToggles[property] : property;
+            setOoxmlAttribute(layout, wordName(context, target), typeof value === 'boolean' ? value ? '1' : '0' : String(value));
+        }
+    }
+    if (format.language !== undefined) {
+        const locale = ensureWordChild(context, properties, 'lang');
+        setOoxmlAttribute(locale, wordName(context, 'val'), Intl.getCanonicalLocales(format.language)[0]);
+    }
+    if (format.color !== undefined) {
+        patchValChild(context, properties, 'color', format.color === 'auto' ? 'auto' : normalizeColor(format.color));
+        const color = directWordChild(properties, 'color');
+        for (const attribute of ['themeColor', 'themeTint', 'themeShade']) setOoxmlAttribute(color, wordName(context, attribute), undefined);
+    }
+    patchGlyphEffect(context, properties, 'textFill', format.glyphFill === undefined && format.color !== undefined ? null : format.glyphFill);
+    patchGlyphEffect(context, properties, 'textOutline', format.glyphOutline);
+}
+
+function patchGlyphEffect(context, properties, name, effect) {
+    if (effect === undefined) return;
+    const existing = childOoxmlElements(properties).find(node => node.name.namespaceUri === word14 && node.name.localName === name);
+    if (effect === null) {
+        if (existing) removeNode(properties, existing);
+        return;
+    }
+    ensureIgnorableNamespace(context.root, 'w14', word14);
+    const w14 = local => ooxmlName('w14', local, word14);
+    const color = typeof effect === 'object' ? effect.color : effect;
+    const fill = color === 'none' ? ooxmlElement(w14('noFill')) : ooxmlElement(w14('solidFill'), [], [
+        ooxmlElement(w14('srgbClr'), [{ name: w14('val'), value: normalizeColor(color) }]),
+    ]);
+    const attributes = typeof effect === 'object' ? [{ name: w14('w'), value: String(Math.round(effect.width * 12700)) }] : [];
+    const child = ooxmlElement(w14(name), attributes, [fill]);
+    if (existing) properties.children.splice(properties.children.indexOf(existing), 1, child);
+    else {
+        const following = properties.children.findIndex(node => node.kind === 'element' && node.name.namespaceUri === word14
+            && effectOrder.indexOf(node.name.localName) > effectOrder.indexOf(name));
+        properties.children.splice(following < 0 ? properties.children.length : following, 0, child);
+    }
+}

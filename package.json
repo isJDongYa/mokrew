@@ -1,0 +1,51 @@
+{
+  "name": "mokrew",
+  "version": "0.5.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "main": "dist/tree/desktop.js",
+  "bin": {
+    "mokrew": "dist/cli.js",
+    "mk": "dist/cli.js",
+    "mokrew-tui": "dist/tui.js"
+  },
+  "scripts": {
+    "build": "node scripts/build-tree.mjs",
+    "desktop": "electron .",
+    "tui": "node dist/tui.js",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "npm run build && node --test tests/*.test.mjs",
+    "package": "npm run build && node scripts/package.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "24.13.3",
+    "@types/qrcode": "1.5.6",
+    "esbuild": "0.28.0",
+    "typescript": "5.9.3"
+  },
+  "dependencies": {
+    "@napi-rs/canvas": "1.2.1",
+    "@xterm/addon-fit": "0.10.0",
+    "@xterm/xterm": "5.5.0",
+    "cfb": "1.2.2",
+    "dompurify": "3.3.3",
+    "electron": "45.2.3",
+    "fflate": "0.8.2",
+    "iconv-lite": "0.6.0",
+    "jpeg2000": "1.1.1",
+    "katex": "0.16.46",
+    "lucide-static": "1.83.0",
+    "monaco-editor": "0.52.2",
+    "node-pty": "1.1.0",
+    "parse5": "8.0.1",
+    "pdfjs-dist": "6.1.200",
+    "saxes": "6.0.0",
+    "utif": "3.1.0"
+  },
+  "workspaces": [
+    "packages/*"
+  ]
+}

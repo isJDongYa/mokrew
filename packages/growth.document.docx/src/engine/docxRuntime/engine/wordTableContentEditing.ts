@@ -1,0 +1,203 @@
+// @ts-nocheck
+import { childOoxmlElements } from '@mokrew/document/opc/ooxml/index';
+import { splitWordChildrenAtOffset } from './wordDocumentEditor.part02.js';
+import { requireParagraph, requireTable, tableRows } from './wordDocumentEditor.part04.js';
+import { createParagraph, wordVisibleTextValue } from './wordDocumentEditor.part05.js';
+import { createTable } from './wordDocumentEditor.part06.js';
+import { insertBodyBlock } from './wordDocumentEditor.part07.js';
+import { directWordChild, findParent, isWord } from './wordDocumentEditor.part09.js';
+
+const editKinds = new Set(['word.sortTableRows', 'word.sortParagraphs', 'word.convertTextToTable', 'word.convertTableToText', 'word.pasteTable']);
+export const isWordTableContentEdit = command => editKinds.has(command.kind);
+const child = (node, name) => node && directWordChild(node, name);
+
+export function writeWordTableContentEdit(context, command) {
+    if (command.kind === 'word.pasteTable') {
+        if (typeof command.text !== 'string' || command.text.length > 1_000_000 || !command.text.includes('\t')) {
+            throw new TypeError('Clipboard must contain tab-separated table cells');
+        }
+        const values = command.text.replace(/\r\n?/gu, '\n').replace(/\n$/u, '').split('\n').map(line => line.split('\t'));
+        tableDimensions(values);
+        const rows = values.map(row => row.map(text => createParagraph(context, text ? [{ text }] : [])));
+        insertBodyBlock(context, command.afterParagraphId, makeTable(context, rows));
+        return;
+    }
+    if (command.kind === 'word.sortParagraphs' || command.kind === 'word.convertTextToTable') {
+        const first = requireParagraph(context, command.startParagraphId);
+        const last = requireParagraph(context, command.endParagraphId);
+        const start = context.body.children.indexOf(first);
+        const end = context.body.children.indexOf(last);
+        if (start < 0 || end < start) throw new Error('Select a range of consecutive body paragraphs');
+        const paragraphs = childOoxmlElements({ children: context.body.children.slice(start, end + 1) });
+        paragraphs.forEach(assertPlainParagraph);
+        if (command.kind === 'word.sortParagraphs') {
+            if (paragraphs.length < 2) throw new Error('Select at least two paragraphs to sort');
+            const ordered = sortBy(paragraphs, wordVisibleTextValue, command);
+            let next = 0;
+            for (let index = start; index <= end; index++) {
+                if (context.body.children[index].kind === 'element') context.body.children[index] = ordered[next++];
+            }
+            return;
+        }
+        const separator = requiredSeparator(command.separator);
+        const firstLength = wordVisibleTextValue(first).length;
+        const lastLength = wordVisibleTextValue(last).length;
+        const beginning = command.startOffset ?? 0;
+        const ending = command.endOffset ?? lastLength;
+        if (!Number.isSafeInteger(beginning) || !Number.isSafeInteger(ending) || beginning < 0 || beginning > firstLength
+            || ending < 0 || ending > lastLength || (first === last && ending <= beginning)) {
+            throw new RangeError('DOCX table conversion selection offsets are invalid');
+        }
+        if (paragraphs.length > 1000) throw new RangeError('DOCX table conversion has too many rows');
+        const left = splitWordChildrenAtOffset(context, paragraphRuns(first), beginning);
+        const right = splitWordChildrenAtOffset(context, first === last ? left.after : paragraphRuns(last), first === last ? ending - beginning : ending);
+        const rows = paragraphs.map((paragraph, index) => {
+            const runs = paragraph === last ? right.before : index === 0 ? left.after : paragraphRuns(paragraph);
+            return splitCells(context, paragraph, runs, separator);
+        });
+        const table = makeTable(context, rows);
+        const before = beginning ? [paragraphWithRuns(context, first, left.before, first)] : [];
+        const after = ending < lastLength ? [paragraphWithRuns(context, last, right.after, before.length && first === last ? undefined : last)] : [];
+        const retained = context.body.children.slice(start, end + 1)
+            .filter(node => node.kind === 'comment' || node.kind === 'processing-instruction');
+        context.body.children.splice(start, end - start + 1, ...before, ...retained, table, ...after);
+        return;
+    }
+
+    const table = requireTable(context, command.tableId);
+    const rows = tableRows(table);
+    if (!rows.length || childOoxmlElements(table).some(node => !['tblPr', 'tblGrid', 'tr'].some(name => isWord(node, name)))) {
+        throw new Error('DOCX table contains unsupported wrapped rows');
+    }
+    const cells = rows.map(row => childOoxmlElements(row).filter(node => isWord(node, 'tc')));
+    if (rows.some(row => childOoxmlElements(row).some(node => !['tc', 'trPr', 'tblPrEx'].some(name => isWord(node, name))))
+        || cells.some(row => !row.length || row.some(cell => child(child(cell, 'tcPr'), 'vMerge')))) {
+        throw new Error('DOCX table contains wrapped rows or a vertical merge');
+    }
+    if (command.kind === 'word.sortTableRows') {
+        const column = command.column;
+        const widths = childOoxmlElements(directWordChild(table, 'tblGrid') ?? { children: [] }).filter(node => isWord(node, 'gridCol'));
+        const nonrectangular = cells.some(row => row.length !== widths.length || row.some(cell => child(child(cell, 'tcPr'), 'gridSpan')))
+            || rows.some(row => ['gridBefore', 'gridAfter'].some(name => child(child(row, 'trPr'), name)));
+        if (!Number.isSafeInteger(column) || column < 0 || column >= widths.length || nonrectangular) {
+            throw new RangeError('Choose a column in a rectangular DOCX table');
+        }
+        // Moving native rows retains their IDs, formatting, and cells. Cross-row review boundaries need a separate edit model.
+        const forbidden = new Set(['bookmarkStart', 'bookmarkEnd', 'commentRangeStart', 'commentRangeEnd', 'permStart', 'permEnd',
+            'moveFromRangeStart', 'moveFromRangeEnd', 'moveToRangeStart', 'moveToRangeEnd', 'ins', 'del']);
+        const scan = element => forbidden.has(element.name.localName) || childOoxmlElements(element).some(scan);
+        if (rows.some(scan)) throw new Error('Resolve DOCX review ranges before sorting the table');
+        let headers = 0;
+        while (headers < rows.length && on(child(child(rows[headers], 'trPr'), 'tblHeader'))) headers++;
+        const keys = new Map(rows.map((row, index) => [row, cells[index][column].children.map(wordVisibleTextValue).join('\n')]));
+        const ordered = [...rows.slice(0, headers), ...sortBy(rows.slice(headers), node => keys.get(node), command)];
+        let next = 0;
+        table.children = table.children.map(node => isWord(node, 'tr') ? ordered[next++] : node);
+        return;
+    }
+    const separator = requiredSeparator(command.separator);
+    const parent = findParent(context.root, table);
+    if (!parent) throw new Error('DOCX table parent was not found');
+    const result = [];
+    for (const row of cells) {
+        const paragraphs = row.map(cell => childOoxmlElements(cell).filter(node => !isWord(node, 'tcPr')));
+        paragraphs.flat().forEach(assertPlainParagraph);
+        if (separator === '\n') {
+            result.push(...paragraphs.flat());
+            continue;
+        }
+        const runs = [];
+        for (const [index, group] of paragraphs.entries()) {
+            if (index) runs.push(...createParagraph(context, [{ text: separator }]).children);
+            for (const [part, block] of group.entries()) {
+                if (part) runs.push(...createParagraph(context, [{ text: '\n' }]).children);
+                runs.push(...paragraphRuns(block));
+            }
+        }
+        const first = paragraphs.flat()[0];
+        result.push(paragraphWithRuns(context, first, runs, first));
+    }
+    parent.children.splice(parent.children.indexOf(table), 1, ...result);
+}
+
+function on(element) {
+    return !!element && !['false', 'off', '0'].includes(element.attributes.find(attribute => attribute.name.localName === 'val')?.value);
+}
+
+function requiredSeparator(separator) {
+    if (separator === 'tab') return '\t';
+    if (separator === 'comma') return ',';
+    if (separator === 'paragraph') return '\n';
+    throw new TypeError('DOCX table separator must be tab, comma, or paragraph');
+}
+
+function assertPlainParagraph(paragraph) {
+    const props = child(paragraph, 'pPr');
+    const unsupportedRun = node => isWord(node, 'rPr') ? Boolean(child(node, 'rPrChange'))
+        : !['t', 'tab', 'cr', 'br', 'noBreakHyphen', 'softHyphen'].some(name => isWord(node, name));
+    if (!isWord(paragraph, 'p') || child(props, 'sectPr') || child(props, 'pPrChange')
+        || childOoxmlElements(paragraph).some(node => node !== props && (!isWord(node, 'r')
+            || childOoxmlElements(node).some(unsupportedRun)))) {
+        throw new Error('This operation requires ordinary text paragraphs without section breaks or embedded objects');
+    }
+}
+
+function paragraphRuns(paragraph) {
+    return paragraph.children.filter(node => !isWord(node, 'pPr'));
+}
+
+function paragraphWithRuns(context, original, runs, reuse) {
+    const paragraph = reuse ?? createParagraph(context, []);
+    const properties = directWordChild(original, 'pPr');
+    paragraph.children = properties ? [structuredClone(properties), ...runs] : runs;
+    return paragraph;
+}
+
+function splitCells(context, paragraph, nodes, separator) {
+    if (separator === '\n') return [paragraphWithRuns(context, paragraph, nodes)];
+    const lengths = nodes.map(wordVisibleTextValue).join('').split(separator).map(field => field.length);
+    if (lengths.length > 63) throw new RangeError('A DOCX table cannot have more than 63 columns');
+    let remaining = nodes;
+    return lengths.map((length, index) => {
+        if (index === lengths.length - 1) return paragraphWithRuns(context, paragraph, remaining);
+        const { before, after } = splitWordChildrenAtOffset(context, remaining, length);
+        remaining = splitWordChildrenAtOffset(context, after, 1).after;
+        return paragraphWithRuns(context, paragraph, before);
+    });
+}
+
+function tableDimensions(rows) {
+    const columns = rows.reduce((maximum, row) => Math.max(maximum, row.length), 0);
+    if (!rows.length || rows.length > 1000 || columns < 1 || columns > 63 || rows.length * columns > 20_000) {
+        throw new RangeError('DOCX table conversion exceeds supported dimensions');
+    }
+    return columns;
+}
+
+function makeTable(context, rows) {
+    const columns = tableDimensions(rows);
+    const table = createTable(context, rows.length, columns);
+    for (const [index, row] of tableRows(table).entries()) {
+        for (const [column, cell] of childOoxmlElements(row).entries()) {
+            const paragraph = rows[index][column];
+            if (paragraph) cell.children.splice(1, 1, paragraph);
+        }
+    }
+    return table;
+}
+
+function sortBy(values, key, command) {
+    if (command.order !== 'ascending' && command.order !== 'descending') throw new TypeError('Invalid DOCX sort order');
+    if (command.dataType !== 'text' && command.dataType !== 'number') throw new TypeError('Invalid DOCX sort data type');
+    const direction = command.order === 'ascending' ? 1 : -1;
+    const collator = new Intl.Collator(command.locale || 'en', { sensitivity: 'base' });
+    const numeric = command.dataType === 'number';
+    const decorated = values.map(value => {
+        const text = key(value).trim();
+        const number = text ? Number(text) : NaN;
+        return { value, text, number, empty: numeric ? !Number.isFinite(number) : !text };
+    });
+    return decorated.sort((a, b) => Number(a.empty) - Number(b.empty)
+        || (a.empty ? 0 : direction * (numeric ? a.number - b.number : collator.compare(a.text, b.text))))
+        .map(item => item.value);
+}

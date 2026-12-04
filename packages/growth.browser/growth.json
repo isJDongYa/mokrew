@@ -1,0 +1,196 @@
+{
+  "id": "mokrew.browser",
+  "version": "0.5.0",
+  "entry": "./dist/index.js",
+  "provides": [
+    {
+      "id": "mokrew.browser.operations",
+      "version": 1,
+      "interaction": "mixed",
+      "operations": [
+        "browser.list",
+        "browser.open",
+        "browser.discover",
+        "browser.attach",
+        "browser.external.connect",
+        "browser.external.disconnect",
+        "browser.external.tabs",
+        "browser.external.attach",
+        "browser.external.cancel",
+        "browser.connectChrome",
+        "browser.attachChrome",
+        "browser.cancelChrome",
+        "browser.focus",
+        "browser.reload",
+        "browser.history",
+        "browser.navigate",
+        "browser.read",
+        "browser.screenshot",
+        "browser.click",
+        "browser.type",
+        "browser.upload",
+        "browser.download",
+        "browser.scroll",
+        "browser.close"
+      ]
+    },
+    {
+      "id": "mokrew.browser",
+      "version": 1,
+      "interaction": "mixed",
+      "operations": [
+        "list",
+        "externalBrowsers",
+        "subscribe",
+        "recover"
+      ]
+    }
+  ],
+  "needs": [
+    {
+      "trait": {
+        "id": "mokrew.tools",
+        "version": 1,
+        "interaction": "mixed",
+        "operations": [
+          "available",
+          "prepare",
+          "compactResult",
+          "isReadOnly",
+          "scope",
+          "setOutput",
+          "register",
+          "path",
+          "plan",
+          "output"
+        ]
+      }
+    },
+    {
+      "trait": {
+        "id": "mokrew.resources",
+        "version": 1,
+        "interaction": "mixed",
+        "operations": [
+          "create",
+          "addPath",
+          "get",
+          "bytes",
+          "describe",
+          "movedIn",
+          "stream",
+          "snapshot",
+          "prepareRead"
+        ]
+      }
+    },
+    {
+      "trait": {
+        "id": "mokrew.session.context",
+        "version": 1,
+        "interaction": "call",
+        "operations": [
+          "context"
+        ]
+      }
+    },
+    {
+      "trait": {
+        "id": "mokrew.environment",
+        "version": 1,
+        "interaction": "mixed",
+        "operations": [
+          "resolveProgram",
+          "track"
+        ]
+      }
+    }
+  ],
+  "environment": [
+    {
+      "trait": {
+        "id": "sand.network",
+        "version": 1,
+        "interaction": "stream",
+        "operations": [
+          "request"
+        ]
+      }
+    },
+    {
+      "trait": {
+        "id": "sand.window",
+        "version": 3,
+        "interaction": "mixed",
+        "operations": [
+          "startChrome",
+          "debugPage",
+          "chromeEndpoint",
+          "openEmbedded"
+        ]
+      }
+    },
+    {
+      "trait": {
+        "id": "sand.file",
+        "version": 1,
+        "interaction": "call",
+        "operations": [
+          "createReadStream",
+          "existsSync",
+          "mkdirSync",
+          "readFileSync",
+          "readdirSync",
+          "realpathSync",
+          "renameSync",
+          "rmSync",
+          "statSync",
+          "unlinkSync",
+          "atomicWrite"
+        ]
+      }
+    }
+  ],
+  "dependencies": [],
+  "optionalDependencies": [],
+  "views": [
+    "browser"
+  ],
+  "tools": [
+    "browser_list",
+    "browser_open",
+    "browser_read",
+    "browser_screenshot",
+    "browser_navigate",
+    "browser_click",
+    "browser_type",
+    "browser_upload",
+    "browser_download"
+  ],
+  "actions": [
+    "browser.list",
+    "browser.open",
+    "browser.discover",
+    "browser.attach",
+    "browser.external.connect",
+    "browser.external.disconnect",
+    "browser.external.tabs",
+    "browser.external.attach",
+    "browser.external.cancel",
+    "browser.connectChrome",
+    "browser.attachChrome",
+    "browser.cancelChrome",
+    "browser.focus",
+    "browser.reload",
+    "browser.history",
+    "browser.navigate",
+    "browser.read",
+    "browser.screenshot",
+    "browser.click",
+    "browser.type",
+    "browser.upload",
+    "browser.download",
+    "browser.scroll",
+    "browser.close"
+  ]
+}

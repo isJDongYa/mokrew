@@ -1,0 +1,408 @@
+import type { FileReplaceReport, FileSearchReport, Workspace } from '@mokrew/contracts/schema';
+import type { Label } from '@mokrew/workbench/workbench-ui';
+import { tabKey } from '@mokrew/workbench/workbench';
+import type { Tab } from '@mokrew/workbench/workbench';
+import { button, cursor, element, icon, input, updateIconButton } from './dom.js';
+import type { Anchor } from './dom.js';
+import { loadFileIcons } from './explorer-icons.js';
+import { highlightSearch, searchHitRow, workspacePathLabel } from './file-search-hit.js';
+import { officeLabel } from './office-ribbon.js';
+import { openPdfScanComposer } from './pdf-scan-composer.js';
+import { invoke, output } from './panels.js';
+import type { Panel } from './panels.js';
+import type { Workbench } from './web.js';
+import { referenceTransfer } from './reference-picker.js';
+
+interface FileEntry { path: string; name: string; kind: 'file' | 'directory' | 'link' }
+
+export function workspacePicker(app: Workbench, tab: Tab, fieldLabel: Label, changed: () => void) {
+  const head = element('div', 'navigator-head');
+  const label = element('label', 'workspace-picker');
+  const select = element('select');
+  select.setAttribute('aria-label', app.tr(fieldLabel));
+  label.append(select, icon('chevron-down'));
+  head.append(label);
+  const key = app.storage(':scope:' + tabKey(tab));
+  let chosen = localStorage.getItem(key) ?? tab.workspaceId ?? app.state?.selectedWorkspaceId;
+  let stamp = '';
+  select.addEventListener('change', () => {
+    chosen = select.value;
+    localStorage.setItem(key, chosen);
+    changed();
+  });
+  return {
+    head,
+    select(id: string) { chosen = id },
+    update(): Workspace | undefined {
+      const workspaces = app.state?.workspaces ?? [];
+      const next = JSON.stringify(workspaces.map(({ id, name, path }) => [id, name, path]));
+      if (next !== stamp) {
+        stamp = next;
+        select.replaceChildren(...workspaces.map(workspace => {
+          const option = new Option(workspace.name, workspace.id);
+          option.title = workspace.path ?? app.tr('workspaceUnavailable');
+          return option;
+        }));
+        if (!workspaces.length) select.add(new Option(app.tr('chooseWorkspace'), ''));
+        select.disabled = !workspaces.length;
+      }
+      const current = workspaces.find(workspace => workspace.id === chosen)
+        ?? workspaces.find(workspace => workspace.path) ?? workspaces[0];
+      if (current && chosen !== current.id) chosen = current.id;
+      if (chosen && localStorage.getItem(key) !== chosen) localStorage.setItem(key, chosen);
+      select.value = current?.id ?? '';
+      select.title = current?.path ?? '';
+      return current;
+    },
+  };
+}
+
+export function createFilePanel(app: Workbench, tab: Tab, host: HTMLElement): Panel {
+  const body = element('div', 'file-panel');
+  const list = element('div', 'file-list');
+  const picker = workspacePicker(app, tab, 'filesWorkspace', () => app.act(load));
+  body.append(picker.head, list);
+  host.append(body);
+  list.tabIndex = 0;
+  list.setAttribute('aria-label', app.tr('files'));
+  let current: Workspace | undefined;
+  let generation = 0;
+  let expanded = new Set<string>();
+  let scrollKey: string | undefined;
+  let outlineKey = '';
+  list.addEventListener('scroll', () => { if (scrollKey) localStorage.setItem(scrollKey, String(list.scrollTop)) }, { passive: true });
+
+  const refreshIfCurrent = async (workspace: Workspace) => { if (current?.id === workspace.id) await load() };
+  const perform = async (workspace: Workspace, name: string, params: Record<string, unknown>) => {
+    await invoke(app, name, params, workspace.id);
+    await refreshIfCurrent(workspace);
+  };
+  const create = (anchor: Anchor, workspace: Workspace, folder: boolean, at?: string, format?: 'docx' | 'xlsx' | 'pptx' | 'pdf') =>
+    app.form(anchor, [{ id: 'path', label: app.tr('path'), value: at ? at + '/' : undefined }], async values => {
+      const owner = app.toolOwner;
+      const name = values.path?.trim();
+      if (!name) throw new Error(app.tr('path'));
+      const path = format && !name.toLowerCase().endsWith('.' + format) ? name + '.' + format : name;
+      const native = !folder && /\.(docx|xlsx|pptx|pdf)$/iu.exec(path)?.[1]?.toLowerCase();
+      const report = await invoke(app, folder ? 'file_mkdir' : native ? 'document_create_' + native : 'file_write',
+        folder || native ? { path } : { path, content: '', createOnly: true }, workspace.id);
+      await refreshIfCurrent(workspace);
+      if (!folder) await app.openPath(output<{ path: string }>(report).path, workspace.id, undefined, owner);
+    });
+  function treeActions(anchor: Anchor, workspace: Workspace, at?: string) {
+    return [
+      { label: app.tr('createFile'), icon: 'file-plus', run: () => create(anchor, workspace, false, at) },
+      { label: officeLabel(app, ['新建 Word 文档', 'New Word document']), icon: 'file-text', run: () => create(anchor, workspace, false, at, 'docx') },
+      { label: officeLabel(app, ['新建 Excel 工作簿', 'New Excel workbook']), icon: 'table-2', run: () => create(anchor, workspace, false, at, 'xlsx') },
+      { label: officeLabel(app, ['新建演示文稿', 'New presentation']), icon: 'presentation', run: () => create(anchor, workspace, false, at, 'pptx') },
+      { label: officeLabel(app, ['新建 PDF', 'New PDF']), icon: 'file-text', run: () => create(anchor, workspace, false, at, 'pdf') },
+      { label: app.tr('createFolder'), icon: 'folder-plus', run: () => create(anchor, workspace, true, at) },
+      { label: officeLabel(app, ['图像转 PDF', 'Images to PDF']), icon: 'file-image',
+        run: () => openPdfScanComposer(app, workspace.id, app.toolOwner) },
+      { label: app.tr('reload'), icon: 'refresh-cw', run: () => app.act(load) },
+    ];
+  }
+  list.addEventListener('contextmenu', event => {
+    if (!current?.path || (event.target as HTMLElement).closest('.file-row')) return;
+    event.preventDefault();
+    const anchor = cursor(event);
+    app.popups.menu(anchor, treeActions(anchor, current));
+  });
+  list.addEventListener('keydown', event => {
+    if (event.target !== list || !current?.path || (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10'))) return;
+    event.preventDefault();
+    app.popups.menu(list, treeActions(list, current));
+  });
+
+  async function rows(workspace: Workspace, path: string, target: HTMLElement, indent: number, request: number): Promise<void> {
+    const [report, fileIcon] = await Promise.all([invoke(app, 'file_list', { path }, workspace.id), loadFileIcons()]);
+    if (request !== generation) return;
+    const value = output<FileEntry[]>(report);
+    value.sort((a, b) => Number(b.kind === 'directory') - Number(a.kind === 'directory')
+      || a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
+    const activePath = activeFilePath();
+    target.replaceChildren();
+    const opened: Promise<void>[] = [];
+    for (const entry of value) {
+      const segment = element('div', 'file-node');
+      const directory = entry.kind === 'directory';
+      const children = element('div', 'file-tree');
+      const disclosure = element('span', 'file-disclosure');
+      disclosure.setAttribute('aria-hidden', 'true');
+      disclosure.toggleAttribute('data-expandable', directory);
+      const glyph = directory ? element('span', 'icon file-folder') : fileIcon(entry.name);
+      glyph.setAttribute('aria-hidden', 'true');
+      let loaded = false;
+      let loading = false;
+      const row = button(entry.name, () => app.act(async () => {
+        if (!directory) { await app.openPath(entry.path, workspace.id); return }
+        if (expanded.has(entry.path)) expanded.delete(entry.path);
+        else expanded.add(entry.path);
+        localStorage.setItem(outlineKey, JSON.stringify([...expanded]));
+        await showChildren();
+      }), undefined, 'file-row');
+      row.dataset.path = entry.path;
+      const reference = { kind: directory ? 'directory' as const : 'file' as const, path: entry.path, workspaceId: workspace.id, name: entry.name };
+      row.draggable = true;
+      row.addEventListener('dragstart', event => {
+        if (!event.dataTransfer) return;
+        event.dataTransfer.effectAllowed = 'copy';
+        event.dataTransfer.setData(referenceTransfer, JSON.stringify([reference]));
+      });
+      row.title = entry.path;
+      if (entry.path === activePath) row.setAttribute('aria-current', 'true');
+      row.style.paddingInlineStart = (8 + indent * 14) + 'px';
+      row.replaceChildren(disclosure, glyph, element('span', 'file-name', entry.name));
+      async function showChildren() {
+        const open = expanded.has(entry.path);
+        children.hidden = !open;
+        row.setAttribute('aria-expanded', String(open));
+        if (!open || loaded || loading) return;
+        loading = true;
+        try {
+          await rows(workspace, entry.path, children, indent + 1, request);
+          if (request !== generation) return;
+          loaded = true;
+          disclosure.toggleAttribute('data-expandable', children.childElementCount > 0);
+        }
+        finally { loading = false }
+      }
+      const menu = (anchor: Anchor) => app.popups.menu(anchor, [
+        { label: app.tr(directory ? (children.hidden ? 'expandFolder' : 'collapseFolder') : 'open', { name: entry.name }),
+          run: () => row.click() },
+        { label: app.tr('copyPath'), run: () => app.act(() => navigator.clipboard.writeText(entry.path)) },
+        { label: app.tr('addToConversation'), icon: 'link', run: () => app.act(() => app.addConversationReferences([reference])) },
+        { label: app.tr('rename'), run: () => app.form(anchor, [{ id: 'to', label: app.tr('path'), value: entry.path }],
+          params => perform(workspace, 'file_move', { path: entry.path, to: params.to })) },
+        ...(directory ? treeActions(anchor, workspace, entry.path) : []),
+        { label: app.tr('delete'), danger: true, separated: true,
+          run: () => app.popups.menu(anchor, [
+            { label: app.tr('delete') + ' ' + entry.name, danger: true,
+              run: () => app.act(() => perform(workspace, 'file_delete', { path: entry.path, recursive: directory })) },
+            { label: app.tr('cancel'), run: () => {} },
+          ]) },
+      ]);
+      row.addEventListener('contextmenu', event => { event.preventDefault(); menu(cursor(event)) });
+      row.addEventListener('keydown', event => {
+        if (event.key === 'ContextMenu' || event.shiftKey && event.key === 'F10') { event.preventDefault(); menu(row) }
+      });
+      children.hidden = true;
+      segment.append(row, children); target.append(segment);
+      if (directory) opened.push(showChildren());
+    }
+    await Promise.all(opened);
+  }
+
+  function activeFilePath(): string | undefined {
+    const file = app.activeEditorFile();
+    return file?.path ?? (file?.type === 'editor' ? file.resource : undefined);
+  }
+  function selectOpenFile(): void {
+    const selected = activeFilePath();
+    for (const row of list.querySelectorAll<HTMLElement>('.file-row')) {
+      if (row.dataset.path === selected) row.setAttribute('aria-current', 'true');
+      else row.removeAttribute('aria-current');
+    }
+  }
+  async function load(reference = app.takeDirectoryReference()): Promise<void> {
+    if (reference?.workspaceId) picker.select(reference.workspaceId);
+    const value = current = picker.update();
+    const request = ++generation;
+    scrollKey = undefined;
+    list.replaceChildren();
+    if (!value?.path) {
+      list.append(element('p', 'navigator-feedback', app.tr(value ? 'workspaceUnavailable' : 'chooseWorkspace')));
+      return;
+    }
+    outlineKey = app.storage(':file-tree:' + tabKey(tab) + ':' + value.id);
+    const position = Number(localStorage.getItem(outlineKey + ':scroll')) || 0;
+    try { expanded = new Set(JSON.parse(localStorage.getItem(outlineKey) ?? '[]') as string[]) }
+    catch { expanded = new Set() }
+    if (reference && reference.workspaceId === value.id && reference.path.startsWith(value.path)) {
+      let path = reference.path;
+      while (path.length > value.path.length && /[\\/]/u.test(path.slice(value.path.length))) {
+        expanded.add(path);
+        path = path.slice(0, Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\')));
+      }
+    }
+    const tree = element('div', 'file-tree');
+    list.append(tree);
+    await rows(value, value.path, tree, 0, request);
+    if (request === generation) {
+      if (!tree.childElementCount) list.replaceChildren(element('p', 'navigator-feedback', app.tr('emptyFolder')));
+      scrollKey = outlineKey + ':scroll';
+      list.scrollTop = position;
+      [...list.querySelectorAll<HTMLElement>('.file-row')].find(row => row.dataset.path === reference?.path)?.scrollIntoView({ block: 'nearest' });
+    }
+  }
+  const update = () => {
+    const reference = app.takeDirectoryReference();
+    if (reference) { app.act(() => load(reference)); return }
+    const value = picker.update();
+    if (value?.id !== current?.id || value?.path !== current?.path) app.act(load);
+    else selectOpenFile();
+  };
+  app.act(load);
+  return { key: '', update, dispose: () => { generation += 1 } };
+}
+
+interface SearchInput { query: string; replacement: string; include: string; exclude: string; expanded: boolean }
+const searchFields = (host: HTMLFormElement, ...controls: HTMLElement[]) => {
+  const row = element('div', 'search-fields-row');
+  row.append(...controls);
+  host.append(row);
+  return row;
+};
+
+export function createSearchPanel(app: Workbench, tab: Tab, host: HTMLElement): Panel {
+  const key = app.storage(':search-input:' + tabKey(tab));
+  const initial: SearchInput = { query: '', replacement: '', include: '', exclude: '', expanded: false };
+  try { Object.assign(initial, JSON.parse(localStorage.getItem(key) ?? '{}')) } catch { /* use empty fields */ }
+  const body = element('div', 'search-panel');
+  const form = element('form', 'search-form');
+  form.setAttribute('role', 'search');
+  const query = input(app.tr('searchContents'), initial.query, 'search');
+  const replacement = input(app.tr('replaceWith'), initial.replacement);
+  const include = input(app.tr('includePaths'), initial.include);
+  const exclude = input(app.tr('excludePaths'), initial.exclude);
+  for (const control of [query, replacement, include, exclude]) {
+    control.autocomplete = 'off';
+    control.spellcheck = false;
+  }
+  let expanded = initial.expanded;
+  const disclose = button(app.tr('expandReplace'), () => {
+    expanded = !expanded; displayReplace(); remember(); showResults();
+  }, 'chevron-right', 'search-action');
+  const replace = button(app.tr('replaceAll'), () => replaceAll(), 'arrow-right-left', 'search-action');
+  searchFields(form, disclose, query).classList.add('search-query');
+  const replaceRow = searchFields(form, replacement, replace);
+  replaceRow.id = 'replace-' + crypto.randomUUID();
+  disclose.setAttribute('aria-controls', replaceRow.id);
+  form.append(include, exclude);
+  const feedback = element('p', 'navigator-feedback');
+  feedback.setAttribute('role', 'status');
+  const results = element('div', 'search-results');
+  const resultList = element('ul', 'search-result-list');
+  resultList.setAttribute('aria-label', app.tr('searchResults'));
+  results.append(feedback, resultList);
+  const picker = workspacePicker(app, tab, 'searchWorkspace', () => schedule(0));
+  body.append(picker.head, form, results);
+  host.append(body);
+  let current: Workspace | undefined;
+  let visible: FileSearchReport | undefined;
+  let searchTimer: number | undefined;
+  let generation = 0;
+  let disposed = false;
+  let replacing = false;
+  let notice = '';
+
+  function remember(): void {
+    localStorage.setItem(key, JSON.stringify({ query: query.value, replacement: replacement.value,
+      include: include.value, exclude: exclude.value, expanded }));
+  }
+  function displayReplace(): void {
+    replaceRow.hidden = !expanded;
+    disclose.setAttribute('aria-expanded', String(expanded));
+    updateIconButton(disclose, app.tr(expanded ? 'collapseReplace' : 'expandReplace'), expanded ? 'chevron-down' : 'chevron-right');
+  }
+  function updateReplaceAction(): void {
+    replace.disabled = replacing || !visible?.count;
+    replace.setAttribute('aria-busy', String(replacing));
+  }
+  function showResults(): void {
+    const scroll = results.scrollTop;
+    resultList.replaceChildren();
+    const value = visible;
+    updateReplaceAction();
+    if (!value) return;
+    feedback.textContent = [
+      notice,
+      value.count ? app.tr('searchCount', { count: value.count, files: value.paths.length }) : app.tr('noMatch'),
+      value.rows > value.hits.length ? app.tr('searchLimited', { shown: value.hits.length, rows: value.rows }) : '',
+    ].filter(Boolean).join(' · ');
+    const workspace = current;
+    const match = query.value.trim();
+    const matcher = highlightSearch(match, true);
+    const preview = expanded && replacement.value ? replacement.value : undefined;
+    const hits = [...value.hits].sort((a, b) => a.path.localeCompare(b.path) || a.line - b.line || a.column - b.column);
+    for (const hit of hits) {
+      const item = element('li');
+      const position = app.tr('editorPosition', { line: hit.line, column: hit.column });
+      item.append(searchHitRow(hit, workspacePathLabel(hit.path, workspace?.path), position, matcher,
+        () => app.act(() => app.openPath(hit.path, workspace?.id, hit)), preview));
+      resultList.append(item);
+    }
+    results.scrollTop = scroll;
+  }
+  const args = (workspace: Workspace) => ({
+    path: workspace.path, query: query.value.trim(), include: include.value.trim(), exclude: exclude.value.trim(),
+  });
+  function schedule(ms: number, message = ''): void {
+    if (searchTimer !== undefined) clearTimeout(searchTimer);
+    const index = ++generation;
+    const workspace = current = picker.update();
+    visible = undefined;
+    notice = message;
+    showResults();
+    feedback.textContent = message;
+    if (!workspace?.path) {
+      feedback.textContent = app.tr(workspace ? 'workspaceUnavailable' : 'chooseWorkspace');
+      return;
+    }
+    const params = args(workspace);
+    if (!params.query) return;
+    feedback.textContent = message || app.tr('searching');
+    searchTimer = window.setTimeout(() => app.act(async () => {
+      try {
+        const value = output<FileSearchReport>(await invoke(app, 'file_search', { ...params, details: true }, workspace.id));
+        if (index !== generation) return;
+        visible = value;
+        showResults();
+      } catch (error) {
+        if (index === generation) feedback.textContent = error instanceof Error ? error.message : String(error);
+      }
+    }), ms);
+  }
+  function replaceAll(): void {
+    const source = visible;
+    const workspace = current;
+    const request = generation;
+    if (replacing || !expanded || !source?.count || !workspace?.path) return;
+    const params = { ...args(workspace), replacement: replacement.value, version: source.version };
+    app.act(async () => {
+      if (replacing) throw new Error(app.tr('replacing'));
+      if (disposed || request !== generation || !expanded || params.replacement !== replacement.value) {
+        throw new Error(app.tr('replaceChanged'));
+      }
+      const dirty = app.dirtyFile(source.paths);
+      if (dirty) throw new Error(app.tr('replaceDirty', { name: dirty }));
+      replacing = true;
+      updateReplaceAction();
+      try {
+        const report = output<FileReplaceReport>(await invoke(app, 'file_replace_all', params, workspace.id));
+        app.refreshFiles(report.paths);
+        const message = app.tr('replaceSummary', { count: report.count, files: report.paths.length });
+        if (!disposed && current?.id === workspace.id) schedule(0, message);
+        else app.alert(message);
+      } finally { replacing = false; updateReplaceAction() }
+    });
+  }
+  for (const field of [query, include, exclude]) field.addEventListener('input', () => { remember(); schedule(220) });
+  replacement.addEventListener('input', () => { remember(); showResults() });
+  form.addEventListener('submit', event => { event.preventDefault(); schedule(0) });
+  form.addEventListener('keydown', event => {
+    if (event.key !== 'Enter' || event.isComposing || event.keyCode === 229 || !(event.target instanceof HTMLInputElement)) return;
+    event.preventDefault();
+    form.requestSubmit();
+  });
+  displayReplace();
+  schedule(0);
+  return { key: '', update: () => {
+    const selected = picker.update();
+    if (selected?.id !== current?.id || selected?.path !== current?.path) schedule(0);
+  }, dispose: () => {
+    disposed = true;
+    generation += 1;
+    if (searchTimer !== undefined) clearTimeout(searchTimer);
+  } };
+}

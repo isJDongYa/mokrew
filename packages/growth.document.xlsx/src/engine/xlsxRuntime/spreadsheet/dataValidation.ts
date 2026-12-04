@@ -1,0 +1,329 @@
+// @ts-nocheck
+// Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/dataValidation.mjs
+import { childOoxmlElements, findOoxmlElements, getOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
+import { parseXlsxSequenceOfReferences } from './cellReference.js';
+export const XLSX_DATA_VALIDATION_X14_NAMESPACE = 'http://schemas.microsoft.com/office/spreadsheetml/2009/9/main';
+export const XLSX_DATA_VALIDATION_XM_NAMESPACE = 'http://schemas.microsoft.com/office/excel/2006/main';
+export const XLSX_DATA_VALIDATION_LIST_NAMESPACE = 'http://schemas.microsoft.com/office/spreadsheetml/2011/1/ac';
+export const XLSX_DATA_VALIDATION_REVISION_NAMESPACE = 'http://schemas.microsoft.com/office/spreadsheetml/2014/revision';
+export const XLSX_DATA_VALIDATION_EXTENSION_URI = '{CCE6A557-97BC-4B89-ADB6-D9C93CAAB3DF}';
+const TYPES = ['none', 'whole', 'decimal', 'list', 'date', 'time', 'textLength', 'custom'];
+const ERROR_STYLES = ['stop', 'warning', 'information'];
+const IME_MODES = [
+    'noControl', 'off', 'on', 'disabled', 'hiragana', 'fullKatakana', 'halfKatakana',
+    'fullAlpha', 'halfAlpha', 'fullHangul', 'halfHangul',
+];
+const OPERATORS = [
+    'between', 'notBetween', 'equal', 'notEqual', 'lessThan', 'lessThanOrEqual',
+    'greaterThan', 'greaterThanOrEqual',
+];
+const MAX_VALIDATIONS = 65_534;
+const MAX_SQREF_REFERENCES = 32_767;
+export function parseXlsxWorksheetDataValidations(root, stableSheetId, spreadsheetNamespace) {
+    const baseContainers = childOoxmlElements(root, spreadsheetNamespace, 'dataValidations');
+    if (baseContainers.length > 1)
+        throw new Error('Duplicate XLSX dataValidations element');
+    const x14Containers = findOoxmlElements(root, XLSX_DATA_VALIDATION_X14_NAMESPACE, 'dataValidations');
+    if (x14Containers.length > 1)
+        throw new Error('Duplicate XLSX x14 dataValidations extension');
+    const validations = [];
+    const collections = {};
+    if (baseContainers[0]) {
+        collections.base = parseCollection(baseContainers[0], 'base');
+        validations.push(...parseValidationChildren(baseContainers[0], 'base', stableSheetId, spreadsheetNamespace));
+    }
+    if (x14Containers[0]) {
+        collections.x14 = parseCollection(x14Containers[0], 'x14');
+        validations.push(...parseValidationChildren(x14Containers[0], 'x14', stableSheetId, spreadsheetNamespace));
+    }
+    return Object.freeze({
+        collections: Object.freeze(collections),
+        validations: Object.freeze(validations),
+    });
+}
+export function validateXlsxDataValidationRule(rule) {
+    if (rule.source !== 'base' && rule.source !== 'x14')
+        throw new TypeError(`XLSX data validation source is invalid: ${rule.source}`);
+    if (!TYPES.includes(rule.type))
+        throw new TypeError(`XLSX data validation type is invalid: ${rule.type}`);
+    if (rule.errorStyle !== undefined && !ERROR_STYLES.includes(rule.errorStyle)) {
+        throw new TypeError(`XLSX data validation error style is invalid: ${rule.errorStyle}`);
+    }
+    if (rule.imeMode !== undefined && !IME_MODES.includes(rule.imeMode)) {
+        throw new TypeError(`XLSX data validation IME mode is invalid: ${rule.imeMode}`);
+    }
+    if (rule.operator !== undefined && !OPERATORS.includes(rule.operator)) {
+        throw new TypeError(`XLSX data validation operator is invalid: ${rule.operator}`);
+    }
+    if (!Array.isArray(rule.ranges) || rule.ranges.length < 1 || rule.ranges.length > MAX_SQREF_REFERENCES) {
+        throw new RangeError(`XLSX data validation ranges must contain 1 to ${MAX_SQREF_REFERENCES} references`);
+    }
+    parseXlsxSequenceOfReferences(rule.ranges.join(' '));
+    for (const field of ['allowBlank', 'showDropDown', 'showInputMessage', 'showErrorMessage']) {
+        if (rule[field] !== undefined && typeof rule[field] !== 'boolean') {
+            throw new TypeError(`XLSX data validation ${field} must be boolean`);
+        }
+    }
+    validateText(rule.errorTitle, 'error title', 32);
+    validateText(rule.error, 'error message', 225);
+    validateText(rule.promptTitle, 'prompt title', 32);
+    validateText(rule.prompt, 'prompt message', 255);
+    const formula1 = normalizedFormula(rule.formula1, 'formula1');
+    const formula2 = normalizedFormula(rule.formula2, 'formula2');
+    const listText = normalizedFormula(rule.listText, 'list');
+    if (rule.source === 'base' && listText !== undefined) {
+        throw new Error('XLSX base data validation does not support x12ac:list');
+    }
+    validateFormulaArity(rule.type, rule.operator ?? 'between', formula1, formula2, listText);
+    if (rule.referenceState)
+        validateReferenceState(rule.referenceState);
+}
+function parseCollection(container, source) {
+    const namespace = source === 'base' ? container.name.namespaceUri : XLSX_DATA_VALIDATION_X14_NAMESPACE;
+    const children = childOoxmlElements(container, namespace, 'dataValidation');
+    if (children.length < 1 || children.length > MAX_VALIDATIONS) {
+        throw new RangeError(`XLSX ${source} dataValidations must contain 1 to ${MAX_VALIDATIONS} rules`);
+    }
+    const count = optionalUnsignedInteger(container, 'count');
+    if (count !== undefined && count !== children.length) {
+        throw new Error(`XLSX ${source} dataValidations count ${count} does not match ${children.length} rules`);
+    }
+    const xWindow = optionalUnsignedInteger(container, 'xWindow');
+    const yWindow = optionalUnsignedInteger(container, 'yWindow');
+    if ((xWindow ?? 0) > 65_535 || (yWindow ?? 0) > 65_535) {
+        throw new Error(`XLSX ${source} data validation prompt window is outside 0:65535`);
+    }
+    return Object.freeze({
+        source,
+        disablePrompts: booleanAttribute(container, 'disablePrompts', false),
+        ...(xWindow !== undefined ? { xWindow } : {}),
+        ...(yWindow !== undefined ? { yWindow } : {}),
+    });
+}
+function parseValidationChildren(container, source, stableSheetId, spreadsheetNamespace) {
+    const namespace = source === 'base' ? spreadsheetNamespace : XLSX_DATA_VALIDATION_X14_NAMESPACE;
+    return childOoxmlElements(container, namespace, 'dataValidation').map((element, index) => {
+        const type = enumAttribute(element, 'type', TYPES, 'none');
+        const errorStyle = enumAttribute(element, 'errorStyle', ERROR_STYLES, 'stop');
+        const imeMode = enumAttribute(element, 'imeMode', IME_MODES, 'noControl');
+        const operator = enumAttribute(element, 'operator', OPERATORS, 'between');
+        const formula1 = source === 'base'
+            ? optionalSingleChildText(element, spreadsheetNamespace, 'formula1')
+            : optionalX14Formula(element, 'formula1');
+        const formula2 = source === 'base'
+            ? optionalSingleChildText(element, spreadsheetNamespace, 'formula2')
+            : optionalX14Formula(element, 'formula2');
+        const listText = optionalSingleChildText(element, XLSX_DATA_VALIDATION_LIST_NAMESPACE, 'list');
+        const referenceState = source === 'x14' ? parseX14ReferenceState(element) : undefined;
+        const ranges = source === 'base'
+            ? parseSqref(getOoxmlAttribute(element, undefined, 'sqref'))
+            : parseX14Sqref(element);
+        const uid = source === 'x14'
+            ? getOoxmlAttribute(element, XLSX_DATA_VALIDATION_REVISION_NAMESPACE, 'uid')
+            : undefined;
+        if (uid !== undefined && !isGuid(uid))
+            throw new Error(`XLSX x14 data validation UID is invalid: ${uid}`);
+        const raw = {
+            source,
+            ranges,
+            type,
+            errorStyle,
+            imeMode,
+            operator,
+            allowBlank: booleanAttribute(element, 'allowBlank', false),
+            showDropDown: booleanAttribute(element, 'showDropDown', false),
+            showInputMessage: booleanAttribute(element, 'showInputMessage', false),
+            showErrorMessage: booleanAttribute(element, 'showErrorMessage', false),
+            errorTitle: getOoxmlAttribute(element, undefined, 'errorTitle'),
+            error: getOoxmlAttribute(element, undefined, 'error'),
+            promptTitle: getOoxmlAttribute(element, undefined, 'promptTitle'),
+            prompt: getOoxmlAttribute(element, undefined, 'prompt'),
+            formula1,
+            formula2,
+            listText,
+            referenceState,
+        };
+        validateXlsxDataValidationRule(raw);
+        return Object.freeze({
+            id: uid
+                ? `${stableSheetId}:data-validation:x14:${uid}`
+                : `${stableSheetId}:data-validation:${source}:${index}`,
+            source,
+            index,
+            ranges: Object.freeze(ranges),
+            type,
+            errorStyle,
+            imeMode,
+            operator,
+            allowBlank: raw.allowBlank,
+            showDropDown: raw.showDropDown,
+            showInputMessage: raw.showInputMessage,
+            showErrorMessage: raw.showErrorMessage,
+            ...(raw.errorTitle !== undefined ? { errorTitle: raw.errorTitle } : {}),
+            ...(raw.error !== undefined ? { error: raw.error } : {}),
+            ...(raw.promptTitle !== undefined ? { promptTitle: raw.promptTitle } : {}),
+            ...(raw.prompt !== undefined ? { prompt: raw.prompt } : {}),
+            ...(formula1 !== undefined ? { formula1 } : {}),
+            ...(formula2 !== undefined ? { formula2 } : {}),
+            ...(listText !== undefined ? { listText } : {}),
+            ...(uid !== undefined ? { uid } : {}),
+            ...(referenceState ? { referenceState } : {}),
+        });
+    });
+}
+function parseX14Sqref(element) {
+    const sqrefs = childOoxmlElements(element, XLSX_DATA_VALIDATION_XM_NAMESPACE, 'sqref');
+    if (sqrefs.length !== 1)
+        throw new Error('XLSX x14 data validation requires exactly one xm:sqref');
+    return parseSqref(elementText(sqrefs[0]));
+}
+function parseX14ReferenceState(element) {
+    const sqref = childOoxmlElements(element, XLSX_DATA_VALIDATION_XM_NAMESPACE, 'sqref')[0];
+    if (!sqref)
+        throw new Error('XLSX x14 data validation sqref is missing');
+    const state = Object.freeze({
+        edited: booleanAttribute(sqref, 'edited', false),
+        split: booleanAttribute(sqref, 'split', false),
+        adjusted: booleanAttribute(sqref, 'adjusted', false),
+        adjust: booleanAttribute(sqref, 'adjust', false),
+    });
+    validateReferenceState(state);
+    return state;
+}
+function optionalX14Formula(element, localName) {
+    const wrappers = childOoxmlElements(element, XLSX_DATA_VALIDATION_X14_NAMESPACE, localName);
+    if (wrappers.length > 1)
+        throw new Error(`Duplicate XLSX x14 data validation ${localName}`);
+    if (!wrappers[0])
+        return undefined;
+    const formulas = childOoxmlElements(wrappers[0], XLSX_DATA_VALIDATION_XM_NAMESPACE, 'f');
+    if (formulas.length !== 1)
+        throw new Error(`XLSX x14 ${localName} requires exactly one xm:f`);
+    return elementText(formulas[0]);
+}
+function optionalSingleChildText(element, namespaceUri, localName) {
+    const children = childOoxmlElements(element, namespaceUri, localName);
+    if (children.length > 1)
+        throw new Error(`Duplicate XLSX data validation ${localName}`);
+    return children[0] ? elementText(children[0]) : undefined;
+}
+function parseSqref(raw) {
+    if (raw === undefined || !raw.trim())
+        throw new Error('XLSX data validation sqref is required');
+    const ranges = parseXlsxSequenceOfReferences(raw);
+    if (ranges.length > MAX_SQREF_REFERENCES) {
+        throw new RangeError(`XLSX data validation sqref exceeds ${MAX_SQREF_REFERENCES} references`);
+    }
+    return ranges;
+}
+function validateFormulaArity(type, operator, formula1, formula2, listText) {
+    if (type === 'none') {
+        if (formula1 !== undefined || formula2 !== undefined || listText !== undefined) {
+            throw new Error('XLSX none data validation must not contain formulas or list text');
+        }
+        return;
+    }
+    if (type === 'list' || type === 'custom') {
+        if (formula1 === undefined && listText === undefined) {
+            throw new Error(`XLSX ${type} data validation requires formula1 or list text`);
+        }
+        if (formula1 !== undefined && listText !== undefined) {
+            throw new Error(`XLSX ${type} data validation must use formula1 or list text, not both`);
+        }
+        if (formula2 !== undefined)
+            throw new Error(`XLSX ${type} data validation must not contain formula2`);
+        return;
+    }
+    if (formula1 === undefined)
+        throw new Error(`XLSX ${type} data validation requires formula1`);
+    const between = operator === 'between' || operator === 'notBetween';
+    if (between && formula2 === undefined)
+        throw new Error(`XLSX ${operator} data validation requires formula2`);
+    if (!between && formula2 !== undefined)
+        throw new Error(`XLSX ${operator} data validation must not contain formula2`);
+    if (listText !== undefined)
+        throw new Error(`XLSX ${type} data validation must not contain list text`);
+}
+function normalizedFormula(value, label) {
+    if (value === null || value === undefined)
+        return undefined;
+    if (typeof value !== 'string' || !value.trim())
+        throw new TypeError(`XLSX data validation ${label} must not be empty`);
+    if (/^[=]/u.test(value) || /[\u0000-\u001F\u007F]/u.test(value)) {
+        throw new TypeError(`XLSX data validation ${label} is invalid`);
+    }
+    if (/[{}]/u.test(stripQuotedFormulaText(value)) || /\[[^\]]*\]/u.test(stripQuotedFormulaText(value))) {
+        throw new TypeError(`XLSX data validation ${label} uses an unsupported array or structured reference`);
+    }
+    return value;
+}
+function stripQuotedFormulaText(value) {
+    let output = '';
+    let quoted = false;
+    for (let index = 0; index < value.length; index += 1) {
+        const character = value[index];
+        if (character === '"') {
+            if (quoted && value[index + 1] === '"')
+                index += 1;
+            else
+                quoted = !quoted;
+            continue;
+        }
+        if (!quoted)
+            output += character;
+    }
+    return output;
+}
+function validateText(value, label, maximum) {
+    if (value === null || value === undefined)
+        return;
+    if (typeof value !== 'string' || value.length > maximum
+        || /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/u.test(value)) {
+        throw new TypeError(`XLSX data validation ${label} must contain at most ${maximum} valid XML characters`);
+    }
+}
+function validateReferenceState(state) {
+    for (const field of ['edited', 'split', 'adjusted', 'adjust']) {
+        if (state[field] !== undefined && typeof state[field] !== 'boolean') {
+            throw new TypeError(`XLSX data validation reference state ${field} must be boolean`);
+        }
+    }
+    if (state.adjusted === true && state.adjust !== true) {
+        throw new Error('XLSX data validation adjusted sqref requires adjust=true');
+    }
+}
+function enumAttribute(element, name, values, fallback) {
+    const raw = getOoxmlAttribute(element, undefined, name) ?? fallback;
+    if (!values.includes(raw))
+        throw new Error(`XLSX data validation ${name} is invalid: ${raw}`);
+    return raw;
+}
+function booleanAttribute(element, name, fallback) {
+    const raw = getOoxmlAttribute(element, undefined, name);
+    if (raw === undefined)
+        return fallback;
+    if (raw === '1' || raw === 'true' || raw === 'on')
+        return true;
+    if (raw === '0' || raw === 'false' || raw === 'off')
+        return false;
+    throw new Error(`XLSX data validation ${name} boolean is invalid: ${raw}`);
+}
+function optionalUnsignedInteger(element, name) {
+    const raw = getOoxmlAttribute(element, undefined, name);
+    if (raw === undefined)
+        return undefined;
+    if (!/^\d+$/u.test(raw) || !Number.isSafeInteger(Number(raw))) {
+        throw new Error(`XLSX data validation ${name} is invalid: ${raw}`);
+    }
+    return Number(raw);
+}
+function isGuid(value) {
+    return /^\{[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}\}$/iu.test(value);
+}
+function elementText(element) {
+    return element.children.map((node) => {
+        if (node.kind === 'text' || node.kind === 'cdata')
+            return node.value;
+        return node.kind === 'element' ? elementText(node) : '';
+    }).join('');
+}

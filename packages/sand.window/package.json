@@ -1,0 +1,23 @@
+{
+  "name": "@mokrew/sand.window",
+  "version": "0.5.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.json"
+  },
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./dist/index.js"
+    },
+    "./windows": {
+      "types": "./src/windows.ts"
+    }
+  },
+  "files": [
+    "dist",
+    "src",
+    "sand.json"
+  ]
+}

@@ -1,0 +1,175 @@
+// @ts-nocheck
+// Ported from Echo Ink Studio echoink.growth.document.pptx/src/pptxRuntime/ast/shapeTreeStructure.mjs
+import { createNodeMeta } from '@mokrew/document/metadata/metadata';
+import { relativePptxShapePosition } from '../presentation/shapeOrder.js';
+
+export function editPptxAstShapeTreeStructure(ast, command) {
+  if (command.kind === 'presentation.setConnectorConnections') return setConnectorConnections(ast, command);
+  if (command.kind !== 'presentation.reorderShape') return undefined;
+  const slideIndex = ast.presentation.slides.findIndex(({ id }) => id === command.slideId);
+  if (slideIndex < 0) throw new Error(`PPTX slide was not found: ${command.slideId}`);
+  const slide = ast.presentation.slides[slideIndex];
+  const reordered = reorderShape(slide.elements, command);
+  if (!reordered.found) throw new Error(`PPTX shape was not found: ${command.shapeId}`);
+  if (reordered.previousPosition === reordered.position) return noChange(ast);
+
+  const slideNodeId = `pptx:slide:${slide.id}`;
+  const shapeNodeId = `pptx:shape:${slide.id}:${command.shapeId}`;
+  const slides = [...ast.presentation.slides];
+  slides[slideIndex] = Object.freeze({
+    ...slide,
+    elements: reordered.elements,
+    meta: dirtyNodeMeta(slide.meta),
+  });
+  const rootMeta = dirtyNodeMeta(ast.meta);
+  return Object.freeze({
+    ast: Object.freeze({
+      ...ast,
+      meta: rootMeta,
+      presentation: Object.freeze({ ...ast.presentation, meta: rootMeta, slides: Object.freeze(slides) }),
+      dirtyNodeIds: Object.freeze([...new Set([...ast.dirtyNodeIds, slideNodeId, shapeNodeId])]),
+      dirtyFields: addDirtyFields(ast.dirtyFields, slideNodeId, ['shapeOrder']),
+      shapeStructureEdits: Object.freeze([...ast.shapeStructureEdits, Object.freeze({ ...command })]),
+    }),
+    changed: true,
+    changedNodeIds: Object.freeze([slideNodeId, shapeNodeId]),
+    structuralChanges: Object.freeze([Object.freeze({
+      kind: 'move', nodeId: shapeNodeId,
+      before: reordered.previousPosition, after: reordered.position,
+    })]),
+    inverse: Object.freeze({
+      kind: command.kind, slideId: slide.id,
+      shapeId: command.shapeId, position: reordered.previousPosition,
+    }),
+  });
+}
+
+function setConnectorConnections(ast, command) {
+  const slideIndex = ast.presentation.slides.findIndex(({ id }) => id === command.slideId);
+  if (slideIndex < 0) throw new Error(`PPTX slide was not found: ${command.slideId}`);
+  const slide = ast.presentation.slides[slideIndex];
+  const connector = findElement(slide.elements, command.shapeId);
+  if (!connector) throw new Error(`PPTX shape was not found: ${command.shapeId}`);
+  if (connector.type !== 'connector') {
+    throw new TypeError(`PPTX connector endpoint editing requires a connector shape: ${command.shapeId}`);
+  }
+  if (connector.locks?.noEditPoints === true) {
+    throw new Error(`PPTX connector endpoint editing is locked for shape ${command.shapeId} (noEditPoints)`);
+  }
+  const startConnection = validatedConnection(slide.elements, connector.id, command.startConnection, 'startConnection');
+  const endConnection = validatedConnection(slide.elements, connector.id, command.endConnection, 'endConnection');
+  if (JSON.stringify(connector.startConnection) === JSON.stringify(startConnection)
+    && JSON.stringify(connector.endConnection) === JSON.stringify(endConnection)) return noChange(ast);
+  const nodeId = `pptx:shape:${slide.id}:${connector.id}`;
+  const elements = updateElement(slide.elements, connector.id, (element) => Object.freeze({
+    ...element,
+    startConnection,
+    endConnection,
+    meta: dirtyNodeMeta(element.meta),
+  }));
+  const slides = [...ast.presentation.slides];
+  slides[slideIndex] = Object.freeze({ ...slide, elements, meta: dirtyNodeMeta(slide.meta) });
+  const rootMeta = dirtyNodeMeta(ast.meta);
+  return Object.freeze({
+    ast: Object.freeze({
+      ...ast,
+      meta: rootMeta,
+      presentation: Object.freeze({ ...ast.presentation, meta: rootMeta, slides: Object.freeze(slides) }),
+      dirtyNodeIds: Object.freeze([...new Set([...ast.dirtyNodeIds, nodeId])]),
+      dirtyFields: addDirtyFields(ast.dirtyFields, nodeId, ['connections']),
+      shapeStructureEdits: Object.freeze([...ast.shapeStructureEdits, Object.freeze({ ...command })]),
+    }),
+    changed: true,
+    changedNodeIds: Object.freeze([nodeId]),
+    structuralChanges: Object.freeze([Object.freeze({
+      kind: 'property', nodeId, property: 'connections',
+      before: Object.freeze({ startConnection: connector.startConnection, endConnection: connector.endConnection }),
+      after: Object.freeze({ startConnection, endConnection }),
+    })]),
+    inverse: Object.freeze({
+      kind: command.kind, slideId: slide.id, shapeId: connector.id,
+      startConnection: connector.startConnection ?? null,
+      endConnection: connector.endConnection ?? null,
+    }),
+  });
+}
+
+function validatedConnection(elements, connectorId, value, field) {
+  if (value === null) return undefined;
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new TypeError(`PPTX ${field} must be a connection object or null`);
+  }
+  if (typeof value.shapeId !== 'string' || value.shapeId.length === 0) {
+    throw new TypeError(`PPTX ${field}.shapeId must be a non-empty string`);
+  }
+  if (value.shapeId === connectorId) throw new TypeError(`PPTX ${field} cannot target its own connector shape`);
+  if (!findElement(elements, value.shapeId)) throw new Error(`PPTX shape was not found: ${value.shapeId}`);
+  if (!Number.isSafeInteger(value.index) || value.index < 0) {
+    throw new TypeError(`PPTX ${field}.index must be a nonnegative integer`);
+  }
+  return Object.freeze({ shapeId: value.shapeId, index: value.index });
+}
+
+function reorderShape(elements, command) {
+  const current = elements.findIndex(({ id }) => id === command.shapeId);
+  if (current >= 0) {
+    let { position } = command;
+    if (command.relativeToShapeId !== undefined) {
+      const anchor = elements.findIndex(({ id }) => id === command.relativeToShapeId);
+      position = relativePptxShapePosition(current, anchor, command.placement);
+    }
+    if (!Number.isSafeInteger(position) || position < 0 || position >= elements.length) {
+      throw new RangeError(`PPTX shape z-order position must be between 0 and ${elements.length - 1}: ${position}`);
+    }
+    if (current === position) return { found: true, previousPosition: current, position, elements };
+    const output = [...elements];
+    const [target] = output.splice(current, 1);
+    output.splice(position, 0, target);
+    return { found: true, previousPosition: current, position, elements: Object.freeze(output) };
+  }
+  for (let index = 0; index < elements.length; index += 1) {
+    const element = elements[index];
+    if (!element.children) continue;
+    const nested = reorderShape(element.children, command);
+    if (!nested.found) continue;
+    if (nested.elements === element.children) return { ...nested, elements };
+    const output = [...elements];
+    output[index] = Object.freeze({ ...element, children: nested.elements, meta: dirtyNodeMeta(element.meta) });
+    return { ...nested, elements: Object.freeze(output) };
+  }
+  return { found: false };
+}
+
+function findElement(elements, shapeId) {
+  for (const element of elements) {
+    if (element.id === shapeId) return element;
+    const nested = findElement(element.children ?? [], shapeId);
+    if (nested) return nested;
+  }
+  return undefined;
+}
+
+function updateElement(elements, shapeId, update) {
+  return Object.freeze(elements.map((element) => {
+    if (element.id === shapeId) return update(element);
+    if (!element.children) return element;
+    const children = updateElement(element.children, shapeId, update);
+    return children === element.children ? element : Object.freeze({ ...element, children });
+  }));
+}
+
+function addDirtyFields(current, nodeId, fields) {
+  return Object.freeze({
+    ...current,
+    [nodeId]: Object.freeze([...new Set([...(current[nodeId] ?? []), ...fields])]),
+  });
+}
+
+function dirtyNodeMeta(meta) {
+  if (meta.dirtyState === 'modified') return meta;
+  return createNodeMeta({ ...meta, dirtyState: 'modified' });
+}
+
+function noChange(ast) {
+  return Object.freeze({ ast, changed: false, changedNodeIds: Object.freeze([]) });
+}

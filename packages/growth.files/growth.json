@@ -1,0 +1,114 @@
+{
+  "id": "mokrew.files",
+  "version": "0.5.0",
+  "entry": "./dist/index.js",
+  "provides": [],
+  "needs": [
+    {
+      "trait": {
+        "id": "mokrew.resources",
+        "version": 1,
+        "interaction": "mixed",
+        "operations": [
+          "create",
+          "addPath",
+          "get",
+          "bytes",
+          "describe",
+          "movedIn",
+          "stream",
+          "snapshot",
+          "prepareRead"
+        ]
+      }
+    },
+    {
+      "trait": {
+        "id": "mokrew.workspace",
+        "version": 1,
+        "interaction": "call",
+        "operations": [
+          "workspace",
+          "selected",
+          "snapshot",
+          "refresh",
+          "restoreIn",
+          "matchesRestored",
+          "movePathsIn"
+        ]
+      }
+    },
+    {
+      "trait": {
+        "id": "mokrew.document.state",
+        "version": 1,
+        "interaction": "call",
+        "operations": [
+          "movePathsIn",
+          "recover"
+        ]
+      }
+    },
+    {
+      "trait": {
+        "id": "mokrew.tools",
+        "version": 1,
+        "interaction": "mixed",
+        "operations": [
+          "available",
+          "prepare",
+          "compactResult",
+          "isReadOnly",
+          "scope",
+          "setOutput",
+          "register",
+          "path",
+          "plan",
+          "output"
+        ]
+      }
+    }
+  ],
+  "environment": [
+    {
+      "trait": {
+        "id": "sand.file",
+        "version": 1,
+        "interaction": "call",
+        "operations": [
+          "createReadStream",
+          "existsSync",
+          "mkdirSync",
+          "readFileSync",
+          "readdirSync",
+          "realpathSync",
+          "renameSync",
+          "rmSync",
+          "statSync",
+          "unlinkSync",
+          "atomicWrite"
+        ]
+      }
+    }
+  ],
+  "dependencies": [],
+  "optionalDependencies": [],
+  "views": [
+    "files",
+    "search"
+  ],
+  "tools": [
+    "file_list",
+    "file_inspect",
+    "file_read",
+    "file_write",
+    "file_replace",
+    "file_replace_all",
+    "file_search",
+    "file_mkdir",
+    "file_move",
+    "file_delete",
+    "file_attach"
+  ],
+  "actions": []
+}

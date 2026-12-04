@@ -1,0 +1,100 @@
+import { browser, documentState, environment, extensions, mcp, model, peers, resources, session, settings, templates, terminals, toolkit, workspace } from '@mokrew/contracts/domain';
+import { record } from '@mokrew/contracts/schema';
+import type { Operation } from '@mokrew/contracts/operations';
+import type { EventCursor } from '@mokrew/contracts/entries';
+import type { Peers } from '@mokrew/growth.peers/peers';
+import type { Resources } from '@mokrew/growth.resources/resources';
+import type { Store } from '@mokrew/storage';
+import type { Trait } from '@mokrew/trait';
+import type { Tree, Wiring } from '@mokrew/growth';
+import type { GrowthContext } from '@mokrew/growth/module';
+
+function sources(wiring: Wiring) {
+  return {
+    workspace: wiring.use(workspace), templates: wiring.use(templates), resources: wiring.use(resources),
+    model: wiring.use(model), toolkit: wiring.use(toolkit), session: wiring.use(session), settings: wiring.use(settings),
+    mcp: wiring.use(mcp), browser: wiring.use(browser), terminals: wiring.use(terminals),
+    peers: wiring.use(peers), extensions: wiring.use(extensions), documents: wiring.use(documentState), environment: wiring.use(environment),
+  };
+}
+type Sources = ReturnType<typeof sources>;
+function project(state: Sources, version: string, data: Store, tree: Tree, actions: string[]) {
+  const ready = new Set(tree.instances().map(instance => instance.id));
+  const declarations = tree.declarations().filter(growth => ready.has(growth.id));
+  const enabledTools = new Set(state.toolkit.available().map(tool => tool.name));
+  return {
+    tree: data.read().treeId, version, revision: data.read().revision,
+    ...state.workspace.snapshot(), ...state.session.snapshot(), templates: state.templates.templates(),
+    ...state.resources.snapshot(), ...state.model.snapshot(), ...state.settings.snapshot(),
+    mcpServers: state.mcp.list(), browser: state.browser.list(), externalBrowsers: state.browser.externalBrowsers(), ...state.terminals.snapshot(),
+    peers: state.peers.display(), extensions: state.extensions.display(), environment: state.environment.snapshot(),
+    available: { actions, views: [...new Set(declarations.flatMap(growth => growth.views ?? []))],
+      tools: [...new Set(declarations.flatMap(growth => growth.tools ?? []).filter(name => enabledTools.has(name)))] },
+  };
+}
+export interface Entry {
+  dispatch(action: string, params?: unknown, signal?: AbortSignal): Promise<unknown>;
+  snapshot(): ReturnType<typeof project> & { cursor: EventCursor };
+  cursor(): EventCursor;
+  subscribe(listener: (cursor: EventCursor) => void): () => void;
+  recover(): Promise<void>;
+  asset(id: string, signal: AbortSignal): ReturnType<Resources['stream']>;
+  acceptPeer(identity: string, token: string, data: Record<string, unknown>, signal: AbortSignal): ReturnType<Peers['accept']>;
+}
+export type ClientEntry = Pick<Entry, 'dispatch' | 'cursor' | 'subscribe' | 'asset'>;
+
+export function start(wiring: Wiring, { tree, store, version }: GrowthContext): Entry & { release(): void } {
+  const owner = sources(wiring);
+  let sequence = 0;
+  const cursor = () => ({ tree: tree.seed.tree, boot: tree.seed.incarnation, sequence });
+  const listeners = new Set<(cursor: EventCursor) => void>();
+  const publish = () => {
+    sequence += 1;
+    const update = cursor();
+    for (const listener of listeners) {
+      try { listener(update) } catch { listeners.delete(listener) }
+    }
+  };
+  store.listeners.add(publish);
+  const unsubscribe = [owner.session.subscribe(publish), owner.browser.subscribe(publish), owner.terminals.subscribe(publish),
+    owner.environment.subscribe(publish)];
+  const actions = new Map<string, Operation>();
+  const snapshot = () => ({ ...project(owner, version, store, tree, [...actions.keys()]), cursor: cursor() });
+  for (const { trait: contract } of wiring.declaration.needs.filter(item => item.trait.id.endsWith('.operations'))) {
+    const bound = wiring.use(contract as Trait<Record<string, Operation>>);
+    for (const action of contract.operations) {
+      if (actions.has(action)) throw new Error('入口动作重复 ' + action);
+      actions.set(action, bound[action]!);
+    }
+  }
+  actions.set('runtime.status', () => ({ version, ...tree.seed.identity(), pid: process.pid, state: 'ready' }));
+  actions.set('runtime.growths', () => tree.declarations());
+  actions.set('runtime.snapshot', snapshot);
+  return {
+    async dispatch(action, params = {}, signal = new AbortController().signal) {
+      signal.throwIfAborted();
+      const invoke = actions.get(action);
+      if (!invoke) throw new Error('未知操作 ' + action);
+      return invoke(record(params), signal);
+    },
+    snapshot,
+    cursor,
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => { listeners.delete(listener) };
+    },
+    async recover() {
+      owner.documents.recover();
+      await owner.browser.recover();
+      await owner.session.recover();
+    },
+    asset: (id, signal) => owner.resources.stream(id, signal),
+    acceptPeer: (identity, token, data, signal) => owner.peers.accept(identity, token, data, signal),
+    release: () => {
+      store.listeners.delete(publish);
+      for (const stop of unsubscribe) stop();
+      listeners.clear();
+    },
+  };
+}
+export function release(owner: ReturnType<typeof start>): void { owner.release() }

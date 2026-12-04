@@ -1,0 +1,84 @@
+// @ts-nocheck
+// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/font/pdfEmbeddedFonts.mjs
+import { pdfFontFamilyFromResourceId, pdfFontResourceId, } from '../document/pdfResourceIds.js';
+import { decodePdfEmbeddedStreamData } from '../filters/pdfEmbeddedStreamData.js';
+import { pdfDictValue as dictValue, pdfNameValue as nameValue, pdfNumericValue, pdfStreamFromValue as streamFromValue, } from '../syntax/pdfValueAccessors.js';
+import { isPdfName, } from '../syntax/pdfValues.js';
+import { parsePdfCffFont } from './pdfCff.js';
+import { pdfFontDescriptorForFont, pdfFontFileStreamForDescriptor, } from './pdfFontDescriptors.js';
+import { parsePdfTrueTypeFont } from './pdfTruetype.js';
+import { parsePdfType1 } from './pdfType1.js';
+import { pdfSfntTableSlice, readPdfSfntTables } from './pdfTruetypeReader.js';
+export function embeddedFontForDefinition(objects, resourceName, fontDict, fontRef, displayName) {
+    const resourceId = pdfFontResourceId(resourceName, fontRef);
+    if (!resourceId) {
+        return null;
+    }
+    const descriptor = pdfFontDescriptorForFont(objects, fontDict);
+    const fontFile = pdfFontFileStreamForDescriptor(objects, descriptor);
+    if (!fontFile || fontFile.sourceKind === 'FontFile') {
+        return null;
+    }
+    return {
+        resourceId,
+        displayName,
+        fontFamily: pdfFontFamilyFromResourceId(resourceId),
+        mimeType: fontFile.mimeType,
+        format: fontFile.format,
+    };
+}
+export function trueTypeFontForDefinition(objects, fontDict) {
+    const descriptor = pdfFontDescriptorForFont(objects, fontDict);
+    const fontFile = pdfFontFileStreamForDescriptor(objects, descriptor);
+    if (!fontFile || fontFile.sourceKind !== 'FontFile2' && nameValue(fontFile.stream.dict.entries.Subtype)!=='OpenType') {
+        return null;
+    }
+    return parsePdfTrueTypeFont(decodePdfEmbeddedStreamData(objects,fontFile.stream));
+}
+export function type1FontForDefinition(objects, fontDict) {
+    const descriptor = pdfFontDescriptorForFont(objects,fontDict);
+    const fontFile = pdfFontFileStreamForDescriptor(objects,descriptor);
+    if (fontFile?.sourceKind !== 'FontFile') return null;
+    const stream = fontFile.stream;
+    try {
+        return parsePdfType1(decodePdfEmbeddedStreamData(objects,stream),
+            pdfNumericValue(dictValue(objects,stream.dict,'Length1')) ?? undefined,
+            pdfNumericValue(dictValue(objects,stream.dict,'Length2')) ?? undefined);
+    } catch {
+        return null;
+    }
+}
+export function cffFontForDefinition(objects, fontDict) {
+    const descriptor = pdfFontDescriptorForFont(objects, fontDict);
+    const fontFile = pdfFontFileStreamForDescriptor(objects, descriptor);
+    if (!fontFile || fontFile.sourceKind !== 'FontFile3') {
+        return null;
+    }
+    const subtype = nameValue(fontFile.stream.dict.entries.Subtype);
+    if (subtype === 'OpenType') {
+        const sfnt=decodePdfEmbeddedStreamData(objects,fontFile.stream);
+        const tables=readPdfSfntTables(sfnt,0);
+        const cff=tables && pdfSfntTableSlice(sfnt,tables,'CFF ');
+        return cff ? parsePdfCffFont(cff) : null;
+    }
+    if (subtype !== 'Type1C' && subtype !== 'CIDFontType0C' && subtype !== undefined && subtype !== null) {
+        return null;
+    }
+    return parsePdfCffFont(decodePdfEmbeddedStreamData(objects,fontFile.stream));
+}
+export function cidToGidMapForDefinition(objects, descendant) {
+    const value = dictValue(objects, descendant, 'CIDToGIDMap');
+    if (isPdfName(value) && value.value === 'Identity') {
+        return 'identity';
+    }
+    const stream = streamFromValue(value);
+    if (!stream) {
+        return value===undefined ? 'identity' : null;
+    }
+    const decoded = decodePdfEmbeddedStreamData(objects,stream);
+    const map = new Map();
+    for (let offset = 0; offset + 1 < decoded.length; offset += 2) {
+        map.set(offset / 2, decoded.readUInt16BE(offset));
+    }
+    return map;
+}

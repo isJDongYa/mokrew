@@ -1,0 +1,64 @@
+// @ts-nocheck
+// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/document/pdfStreamFilterStructure.mjs
+import { canonicalPdfStreamFilterName, getPdfStreamDecodeParams, getPdfStreamFilters, } from '../filters/pdfFilters.js';
+import { pdfNameValue } from '../syntax/pdfValueAccessors.js';
+import { isPdfStream } from '../syntax/pdfValues.js';
+import { pdfStructureRefKey } from './pdfDocumentStructureHelpers.js';
+function cryptStepSnapshot(document, index, name, cryptFilterName) {
+    const snapshot = {
+        index,
+        name,
+        canonicalName: 'Crypt',
+    };
+    if (!cryptFilterName) {
+        return snapshot;
+    }
+    snapshot.cryptFilterName = cryptFilterName;
+    if (cryptFilterName === 'Identity') {
+        snapshot.cryptMethod = 'Identity';
+        return snapshot;
+    }
+    const cryptFilter = document.security.cryptFilters.find((entry) => entry.name === cryptFilterName);
+    if (cryptFilter?.method) {
+        snapshot.cryptMethod = cryptFilter.method;
+    }
+    if (cryptFilter?.authEvent) {
+        snapshot.authEvent = cryptFilter.authEvent;
+    }
+    return snapshot;
+}
+function streamFilterSteps(document, value) {
+    if (!isPdfStream(value)) {
+        return [];
+    }
+    const filters = getPdfStreamFilters(value.dict);
+    const params = getPdfStreamDecodeParams(value.dict);
+    return filters.map((name, index) => {
+        const canonicalName = canonicalPdfStreamFilterName(name);
+        if (canonicalName === 'Crypt') {
+            return cryptStepSnapshot(document, index, name, pdfNameValue(params[index]?.entries.Name));
+        }
+        return {
+            index,
+            name,
+            canonicalName,
+        };
+    });
+}
+export function extractPdfStreamFilters(document) {
+    return Array.from(document.objects.values())
+        .filter((object) => isPdfStream(object.value))
+        .map((object) => ({
+        ref: pdfStructureRefKey({
+            kind: 'ref',
+            objectNumber: object.objectNumber,
+            generationNumber: object.generationNumber,
+        }) ?? `${object.objectNumber}:${object.generationNumber}`,
+        filters: streamFilterSteps(document, object.value),
+    }))
+        .sort((a, b) => {
+        const [aObject = 0, aGeneration = 0] = a.ref.split(':').map(Number);
+        const [bObject = 0, bGeneration = 0] = b.ref.split(':').map(Number);
+        return aObject - bObject || aGeneration - bGeneration;
+    });
+}

@@ -1,0 +1,153 @@
+import { readArchiveText, writeArchiveText } from '@mokrew/document/opc/opc/package';
+import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlName, parseOoxmlXml, serializeOoxmlXml,
+  setOoxmlAttribute, visitOoxmlElements } from '@mokrew/document/opc/ooxml/xmlAst';
+import { formatXlsxCellReference, parseXlsxCellRangeReference, parseXlsxCellReference } from './cellReference.js';
+import { applyXlsxMoveCellEdit } from './cellTransferEditor.js';
+import { rewriteXlsxMovedFormulaReferences } from './formulaReferences.js';
+import { moveXlsxRangeRules, retargetXlsxRuleDependencies } from './rangeMoveRules.js';
+import { inspectXlsxPackage } from './package.js';
+import { parseXlsxWorkbookModel } from './workbookModel.js';
+import { parseXlsxWorksheetModel } from './worksheetModel.js';
+import { rewriteMovedXlsxPackageFormulas } from './rangeMoveDependencies.js';
+import { XLSX_DATA_VALIDATION_X14_NAMESPACE, XLSX_DATA_VALIDATION_XM_NAMESPACE } from './dataValidation.js';
+
+type Address = { row: number; column: number };
+type Rectangle = { start: Address; end: Address };
+
+export function xlsxRangeMoveBounds(command: Record<string, unknown>) {
+  const { sourceSheetId, destinationSheetId, range, destinationCell } = command;
+  if (typeof sourceSheetId !== 'string' || !sourceSheetId || typeof destinationSheetId !== 'string'
+    || !destinationSheetId || typeof range !== 'string' || typeof destinationCell !== 'string') {
+    throw new TypeError('Cut requires a source worksheet, a range, and a destination cell');
+  }
+  const source: Rectangle = parseXlsxCellRangeReference(range);
+  const start: Address = parseXlsxCellReference(destinationCell);
+  const height = source.end.row - source.start.row + 1;
+  const width = source.end.column - source.start.column + 1;
+  if (height * width > 1_000) throw new RangeError('原生剪切区域超过 1000 格。');
+  const destination: Rectangle = { start, end: { row: start.row + height - 1, column: start.column + width - 1 } };
+  formatXlsxCellReference(destination.end);
+  return { sourceSheetId, destinationSheetId, source, destination, height, width };
+}
+
+function overlaps(left: Rectangle, right: Rectangle): boolean {
+  return left.start.row <= right.end.row && left.end.row >= right.start.row
+    && left.start.column <= right.end.column && left.end.column >= right.start.column;
+}
+
+export function applyXlsxRangeMove(entries: Map<string, Uint8Array>, command: Record<string, unknown>): readonly string[] {
+  const { sourceSheetId, destinationSheetId, source, destination, height, width } = xlsxRangeMoveBounds(command);
+  const workbook = parseXlsxWorkbookModel(entries);
+  const sameSheet = sourceSheetId === destinationSheetId;
+  const rowDelta = destination.start.row - source.start.row;
+  const columnDelta = destination.start.column - source.start.column;
+  if (sameSheet && !rowDelta && !columnDelta) return [];
+  const before = new Map(entries);
+  const sheets: (typeof workbook.sheets[number])[] = [];
+  for (const [id, bounds] of [[sourceSheetId, source], [destinationSheetId, destination]] as const) {
+    const entry = workbook.sheets.find((sheet: { id: string }) => sheet.id === id);
+    if (!entry || entry.kind !== 'worksheet' || entry.capabilities.content !== 'grid-read-write') {
+      throw new Error('原生剪切需要可编辑的工作表。');
+    }
+    const sheet = parseXlsxWorksheetModel(entries, id, undefined);
+    const spill = sheet.cells.find((cell: { formula?: { kind: string; range?: ReturnType<typeof parseXlsxCellRangeReference> } }) =>
+      cell.formula?.kind === 'dynamicArray' && cell.formula.range && overlaps(bounds, cell.formula.range));
+    if (spill) throw new Error('剪切选区不能与动态数组的溢出区域相交。');
+    for (const item of [...sheet.mergedRanges, ...sheet.tables]) {
+      if (overlaps(bounds, parseXlsxCellRangeReference(item.reference))) {
+        throw new Error('剪切选区不能与合并单元格或表格相交。');
+      }
+    }
+    sheets.push(entry);
+  }
+  const [sourceSheet, destinationSheet] = sheets;
+  if (!sourceSheet || !destinationSheet) throw new Error('找不到剪切或粘贴的工作表。');
+  const order = Array.from({ length: height * width }, (_, index) => index);
+  if (sameSheet && (rowDelta > 0 || (!rowDelta && columnDelta > 0))) order.reverse();
+  for (const index of order) {
+    const row = Math.floor(index / width);
+    const column = index % width;
+    applyXlsxMoveCellEdit(entries, {
+      sourceSheetId, destinationSheetId,
+      sourceCell: formatXlsxCellReference({ row: source.start.row + row, column: source.start.column + column }),
+      destinationCell: formatXlsxCellReference({ row: destination.start.row + row, column: destination.start.column + column }),
+    }, { deferRangeRules: true });
+  }
+  const movement = { source, destination, rowDelta, columnDelta, sourceName: sourceSheet.name,
+    destinationName: destinationSheet.name, sheetNames: workbook.sheets.map((sheet:{name:string})=>sheet.name) };
+  const namespace = inspectXlsxPackage(entries).profile.spreadsheetml;
+  const parts = new Map<string, string>(workbook.sheets.filter((sheet: { kind: string }) => sheet.kind === 'worksheet')
+    .map((sheet: { partPath: string; name: string }) => [sheet.partPath, sheet.name]));
+  const open = (part: string) => {
+    const original = readArchiveText(entries, part);
+    const xml = parseOoxmlXml(original, part);
+    return { part,xml };
+  };
+  const affected = new Map([...new Set([sourceSheet.partPath,destinationSheet.partPath])].map(part=>[part,open(part)]));
+  const sheetsForRules = [...affected.values()].flatMap(({ part,xml }) => {
+    const name = parts.get(part);
+    const root = name && firstOoxmlElement(xml,namespace,'worksheet');
+    return name && root ? [{ name,root }] : [];
+  });
+  const changedRules = moveXlsxRangeRules(sheetsForRules,movement);
+  for (const part of [workbook.partPath,...parts.keys()]) {
+    const { xml } = affected.get(part) ?? open(part);
+    const sheetName = parts.get(part);
+    const ruleRoot = sheetName && !affected.has(part) && firstOoxmlElement(xml,namespace,'worksheet');
+    let changed = sheetName ? changedRules.has(sheetName) || Boolean(ruleRoot && retargetXlsxRuleDependencies(ruleRoot,sheetName,movement)) : false;
+    const previousAt = (address?: string) => {
+      if (!sameSheet && sheetName === movement.destinationName && address) {
+        const spot = parseXlsxCellReference(address.split(':',1)[0]!);
+        if (overlaps(destination,{start:spot,end:spot})) return movement.sourceName;
+      }
+      return sheetName;
+    };
+    const rewrite = (formula: ReturnType<typeof firstOoxmlElement>, previous?: string) => {
+      for (const node of formula?.children ?? []) {
+        if (node.kind !== 'text' && node.kind !== 'cdata') continue;
+        const updated = rewriteXlsxMovedFormulaReferences(node.value,movement,previous,sheetName ?? previous);
+        if (updated === node.value) continue;
+        node.value = updated;
+        changed = true;
+      }
+    };
+    visitOoxmlElements(xml, (element: ReturnType<typeof firstOoxmlElement>) => {
+      if (sheetName && element.name.namespaceUri===XLSX_DATA_VALIDATION_X14_NAMESPACE) {
+        const xm=XLSX_DATA_VALIDATION_XM_NAMESPACE;
+        if (element.name.localName==='sparkline') {
+          const address = firstOoxmlElement(element,xm,'sqref')?.children.find((node:{kind:string})=>node.kind==='text')?.value;
+          rewrite(firstOoxmlElement(element,xm,'f'),previousAt(address));
+        }
+        if (element.name.localName==='sparklineGroup') {
+          const sparks=firstOoxmlElement(element,element.name.namespaceUri,'sparklines');
+          const first=sparks && childOoxmlElements(sparks,element.name.namespaceUri,'sparkline')[0];
+          const address=first && firstOoxmlElement(first,xm,'sqref')?.children.find((node:{kind:string})=>node.kind==='text')?.value;
+          rewrite(firstOoxmlElement(element,xm,'f'),previousAt(address));
+        }
+        return;
+      }
+      if (element.name.namespaceUri !== namespace) return;
+      if (sheetName && element.name.localName === 'c') {
+        rewrite(firstOoxmlElement(element,namespace,'f'),previousAt(getOoxmlAttribute(element,undefined,'r')));
+      } else if (sheetName && element.name.localName==='hyperlink') {
+        const previous=getOoxmlAttribute(element,undefined,'location');
+        if (!previous) return;
+        const next=rewriteXlsxMovedFormulaReferences(previous,movement,previousAt(getOoxmlAttribute(element,undefined,'ref')),sheetName);
+        if (next!==previous) {
+          setOoxmlAttribute(element,ooxmlName('','location',''),next);
+          changed=true;
+        }
+      } else if (!sheetName && element.name.localName === 'definedName') {
+        const name = getOoxmlAttribute(element, undefined, 'name');
+        if (name?.toLowerCase().startsWith('_xlnm.')) return;
+        const index = getOoxmlAttribute(element, undefined, 'localSheetId');
+        rewrite(element,index===undefined ? undefined : workbook.sheets[Number(index)]?.name);
+      }
+    });
+    if (changed) writeArchiveText(entries,part,serializeOoxmlXml(xml));
+  }
+  const chartSheets=workbook.sheets.filter((sheet:{kind:string})=>sheet.kind==='chartSheet')
+    .map((sheet:{partPath:string;name:string})=>[sheet.partPath,sheet.name] as const);
+  rewriteMovedXlsxPackageFormulas(entries,new Map([...parts,...chartSheets]),namespace,movement);
+  return [...new Set([...before.keys(), ...entries.keys()])].filter(part => before.get(part) !== entries.get(part));
+}

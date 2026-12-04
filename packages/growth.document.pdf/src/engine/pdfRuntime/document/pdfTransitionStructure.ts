@@ -1,0 +1,15 @@
+import { pdfDictValue, pdfIntegerValue, pdfNameValue, pdfNumericValue } from '../syntax/pdfValueAccessors.js';
+import type { PdfDocumentModel } from './pdfDocumentModel.js';
+
+export const pdfTransitionStyles = new Set(['Split', 'Blinds', 'Box', 'Wipe', 'Dissolve', 'Glitter', 'R', 'Fly', 'Push', 'Cover', 'Uncover', 'Fade']);
+
+export function extractTransition(document: PdfDocumentModel, transition: { entries: Record<string, unknown> }) {
+  const get = (key: string) => pdfDictValue(document.objects, transition, key);
+  const style = pdfNameValue(get('S')) ?? 'R';
+  const duration = pdfNumericValue(get('D'));
+  const direction = pdfIntegerValue(get('Di')) ?? pdfNameValue(get('Di')) ?? 0;
+  const scale = pdfNumericValue(get('SS'));
+  return { style, duration: duration !== null && duration >= 0 ? duration : 1,
+    axis: pdfNameValue(get('Dm')) === 'V' ? 'V' : 'H', motion: pdfNameValue(get('M')) === 'O' ? 'O' : 'I',
+    direction, scale: scale !== null && scale >= 0 ? scale : 1, opaque: get('B') === true };
+}

@@ -1,0 +1,7420 @@
+import { openSheetFormulaSteps } from './sheet-formula-steps.js';
+import type { ConversationReference, OfficeAnchor } from '@mokrew/contracts/references';
+import { openSheetSpelling, type SpellingPage } from './sheet-spelling.js';
+import { openSheetSolver, type SheetSolverPlan } from './sheet-solver.js';
+import { openSheetWhatIf } from './sheet-what-if.js';
+import { openSheetFormulaGroup } from './sheet-formula-group.js';
+import type { WorkbookXmlMap, WorkbookXmlValueCommand } from '@mokrew/contracts/spreadsheet-package';
+import type { WordRevisionRange } from '@mokrew/document/docx/revision-selection';
+import { sheetAddress, sheetColumn } from '@mokrew/document/sheet-layout';
+import { officeSourceVersionViews, pdfSaveConflictCode, pptxSaveConflictCode, wordSaveConflictCode, xlsxSaveConflictCode } from '@mokrew/contracts/document-version';
+import type { DocumentEntry } from '@mokrew/growth.documents/documents';
+import { toolOwnerArgs } from '@mokrew/workbench/workbench';
+import type { Tab } from '@mokrew/workbench/workbench';
+import { button, cursor, element, field, icon, input, updateIconButton } from './dom.js';
+import { invoke } from './panels.js';
+import { openPathPicker } from './path-picker.js';
+import { createOfficeRibbon, OfficeTools, officeLabel } from './office-ribbon.js';
+import type { Caption } from './office-ribbon.js';
+import { navigationItem } from './office-workbench.js';
+import type { OfficeDisplay, OfficeFile, OfficeView, PdfSelection, SheetSelection, SheetSelectionEdit, SheetFillEdit, WordSelection } from './office-workbench.js';
+import { isWordTextEditable, wordRibbon } from './office-word.js';
+import { createWordCopySelection, readWordClipboard, setWordClipboardStyle, wordClipboardEvent, wordClipboardMarkup, wordPasteCommands } from './word-clipboard.js';
+import type { WordClipboardData, WordClipboardStyle, WordPasteMode } from './word-clipboard.js';
+import { openSheetFindReplace } from './sheet-find-replace.js';
+import { openSheetSmartFill } from './sheet-smart-fill.js';
+import type { SheetFindHit } from './sheet-find-replace.js';
+import { openWordAdvancedFind, wordFindFormatting, wordFindMatches } from './word-advanced-find.js';
+import type { WordFindGroup, WordFindHit } from './word-advanced-find.js';
+import { paintWordDropCaps, paintWordEastAsianLayout, wordVerticalParagraph } from './word-typography-layout.js';
+import { createWordPairedView } from './word-paired-view.js';
+import { createWordComments } from './word-comments.js';
+import { wordReadingOrder } from './word-reading-order.js';
+import { countWordText, findWordText, plainWordSelection, revealWordOutline, showWordCount, wordOutlineFlow, wordReaderThumbnails } from './word-reading-tools.js';
+import { openWordComparison } from './word-compare-dialog.js';
+import { confirmOfficeDraftRestore, openOfficeFileVersions, saveOfficeVersionCopy } from './word-file-versions.js';
+import type { WordSourceVersions } from '@mokrew/contracts/document-version';
+import { openWordConformanceDialog } from './word-conformance-dialog.js';
+import type { WordComparison } from './word-compare-dialog.js';
+import { createWordReview } from './word-review.js';
+import { createWordReviewAssistance } from './word-review-assistance.js';
+import { correctWordOnInput, openWordAutoCorrect, wordProofingLanguage, wordProofingLocale, wordProofingRange } from './word-proofing.js';
+import { wordAuxiliaryProperties } from './word-package-info.js';
+import { openOfficeSchemaValidation } from './word-schema-dialog.js';
+import { renderWordEmbeddedObject } from './word-embedded-object.js';
+import { renderWordInk } from './word-ink.js';
+import { showWordSelectionSlides, wordSelectionSlides } from './word-presentation-preview.js';
+import { renderWordVmlShape } from './word-vml-shape.js';
+import { openOfficeCustomProperties, openWordDocumentInspection } from './word-document-inspection.js';
+import { sheetRibbon } from './office-sheet.js';
+import { openWorkbookPackageInspection } from './workbook-package-inspection.js';
+import { openPresentationPackageInspection } from './presentation-package-inspection.js';
+import { composeSlideComment, mountSlideComments } from './slide-comments.js';
+import { openWorkbookSourceCompatibility } from './workbook-source-compatibility.js';
+import type { SheetAuditAction } from './office-sheet.js';
+import { slideNotes, slidesRibbon } from './office-slides.js';
+import { openSlideCompanion, openSlideSorter } from './slide-workbench-views.js';
+import { playSlideTransition } from './slide-transition-player.js';
+import { playSlideEffect, slideEffectDuration, supportedSlideEffect } from './slide-animation-playback.js';
+import { mountSlideAnimationPane } from './slide-animation-pane.js';
+import { mountSlidePathPoints } from './slide-path-point-controls.js';
+import { mountSlideConnectorHandles } from './slide-connector-controls.js';
+import { mountSlidePresenter, selectSlideAudience } from './slide-presenter.js';
+import type { SlideAudience } from './slide-presenter.js';
+import { mountSlideInk, slideInkCommand } from './slide-ink.js';
+import type { SlidePointerTool, SlideStroke } from './slide-ink.js';
+import { openSlideCapture, showSlideOcr } from './slide-capture.js';
+import { slideReadingText, slideSpelling } from './slide-review.js';
+import { exportSlideVideo } from './slide-video.js';
+import { openSlideTimingInspection } from './slide-timing-inspection.js';
+import { mountSlideAdjustmentHandles, mountSlideCanvasSelection, mountSlideDrawingTool, mountSlideGeometry, mountSlideObjectList, mountSlideReadingOrder, mountSlideResizeHandles, slideTargets } from './slide-canvas-controls.js';
+import type { SlideDrawingTool, SlideInspector } from './slide-canvas-controls.js';
+import { mountSlideRulers } from './slide-ruler.js';
+import { configureSlideTextBox, fitSlideTextBox, slideNumberLabel } from './slide-text-layout.js';
+import { slideShapeGeometry } from './slide-shape-geometry.js';
+import { slideWordArt } from './slide-word-art.js';
+import { slideVmlClipRegion } from './slide-vml-clip.js';
+import { paintSlideText, waitForSlideTextPaint } from './slide-text-paint.js';
+import { mountSlideTextScene, paintSlideTextEffects } from './slide-text-effects.js';
+import { renderSlidePictureEffects, slidePictureNeedsRaster } from './slide-picture-effects.js';
+import { mountPptxDrawing3d } from './pptx-drawing-3d.js';
+import { mountPptxDrawingShapeEffects, mountPptxPictureShapeEffects } from './pptx-picture-shape-effects.js';
+import { sha256Hex } from '@mokrew/document/metadata/sha256';
+import { exportSlideObjectImage, slidePictureResources, slideSvgFile } from './slide-picture-resources.js';
+import { openPptxDependencyBundle } from './pptx-dependency-bundle.js';
+import { openPptxPictureBackgroundPreview } from './pptx-picture-background.js';
+import { decodePictureData, exportPictureSelection, preparePictureBatch } from './pptx-picture-batch.js';
+import type { PictureBatchSettings, PictureExportSettings } from './pptx-picture-batch.js';
+import { slideSvgPaintTargets } from './slide-svg-paint.js';
+import type { SlideSvgPaint } from './slide-svg-paint.js';
+import { mountSlideNavigation, slideTitle } from './slide-navigation.js';
+import { mountSlideMasterView, slideMasterRibbon } from './slide-master-view.js';
+import type { SlideMasterSelection } from './slide-master-view.js';
+import { openSlideNotesPage, openSlidePrintPreview } from './slide-print-view.js';
+import { showPdfProfileInspection } from './pdf-profile-inspection.js';
+import { pdfProofableOutputIntent, showPdfOutputProof } from './pdf-output-proof.js';
+import { showPdfProcessScreenProof } from './pdf-process-screen-proof.js';
+import { showPdfCleanCopy } from './pdf-clean-copy.js';
+import { openPdfFindReplace } from './pdf-find-replace.js';
+import type { PdfReplacementMatch } from './pdf-find-replace.js';
+import { showPdfFastWebCopy } from './pdf-fast-web-copy.js';
+import { showPdfConformanceCopy } from './pdf-conformance-copy.js';
+import { showPdfTextBlockLayout } from './pdf-text-block-layout.js';
+import { showPdfResourceCleanup } from './pdf-resource-cleanup.js';
+import type { PdfCleanCopyOptions } from './pdf-clean-copy.js';
+import { showPdfRedactionPreview, showPdfRedactedCopy } from './office-pdf-redaction.js';
+import type { PdfRedactionMark } from './office-pdf-redaction.js';
+import { pdfRibbon } from './office-pdf.js';
+import { showPdfSpecialAnnotations } from './office-pdf-catalog.js';
+import { mountPdfAttachments } from './pdf-attachments.js';
+import { showPdfPptxConversion } from './pdf-pptx-conversion.js';
+import { showPdfDocxConversion } from './pdf-docx-conversion.js';
+import { showPdfXlsxConversion } from './pdf-xlsx-conversion.js';
+import { mountPdfPrintLayout, type PdfPrintSource } from './pdf-print-layout.js';
+import { showPdfSignatures } from './pdf-signatures.js';
+import { openPdfSigning } from './pdf-signing.js';
+import { openPdfProtection, openOfficePackageProtection } from './pdf-protection.js';
+import type { PdfReadAccess } from '@mokrew/contracts/document-engine';
+import { mountPdfFormFields, orderPdfFormFields } from './pdf-form-controls.js';
+import { renderOfficeChart } from './office-chart.js';
+import { renderWordChart } from './word-chart.js';
+import { renderWordDiagram, renderWordShapeGroup } from './word-diagram.js';
+import { renderWordShape } from './word-shape-geometry.js';
+import { wordCanGroup, wordGroupSelection } from './word-grouping.js';
+import { renderWordTextBox, wordTextBoxFlows } from './word-text-box.js';
+import { exportSheetPrintPdf, exportSheetSelectionImage, officeArchive, printOfficePages, printableClone } from './office-print.js';
+import type { PrintablePage } from './office-print.js';
+import { renderSheetPaper, resolveSheetPaper } from './sheet-print-view.js';
+import { captureSheetCamera, type SheetCameraPage } from './sheet-camera.js';
+import { sheetRange } from '@mokrew/document/sheet-layout';
+import { openSheetFormulaFreeze } from './sheet-formula-freeze.js';
+import { openSheetNumberFormat } from './sheet-number-format.js';
+import { openSheetCellFormat } from './sheet-cell-format.js';
+import { parseSheetDateEntry, type SheetDateOrder } from './sheet-date-entry.js';
+import { createSheetClipboard } from './sheet-clipboard.js';
+import type { SheetLayout } from '@mokrew/document/sheet-layout';
+import { openSheetDataValidation, promptSheetValidation } from './sheet-validation.js';
+import type { SheetValidationRule } from './sheet-validation.js';
+import { openSheetDataTool } from './sheet-data-tools.js';
+import { openSheetWorkbookSplit } from './sheet-workbook-split.js';
+import { openSheetRecordForm } from './sheet-record-form.js';
+import { openSheetAnalysisTool } from './sheet-analysis-tools.js';
+import { openSheetPivot } from './sheet-pivot-tool.js';
+import { openSheetPivotFields } from './sheet-pivot-fields.js';
+import { openPivotSlicerInsertion } from './sheet-pivot-slicer-editor.js';
+import { createSheetRtdFeed } from './sheet-rtd-feed.js';
+import { openSheetPivotDetails } from './sheet-pivot-details.js';
+import { openSheetRevisionHistory } from './sheet-revision-history.js';
+import { openSheetReview } from './sheet-review.js';
+import type { SheetReviewRequest } from './sheet-review.js';
+import type { Anchor } from './dom.js';
+import { openSheetConditionalFormatting } from './sheet-conditional-format.js';
+import type { SheetConditionalRule } from './sheet-conditional-format.js';
+import { inlineText, replaceRunText, textReplacement } from './document-inline.js';
+import { mountDocumentPages } from './document-pages.js';
+import type { Panel } from './panels.js';
+import { mountPdfReader, renderPdfPrintPage } from './pdf-reader.js';
+import type { PdfViewLocation } from './pdf-reader.js';
+import { mountPdfReview, pdfReviewAnnotations } from './pdf-review-panel.js';
+import { createPdfOcrPanel, pdfPageRange } from './pdf-ocr-panel.js';
+import type { PdfOcrBox, PdfOcrResult } from './pdf-ocr-panel.js';
+import { createPdfScanPanel } from './pdf-scan-panel.js';
+import type { ScanExport, ScanPrepared, ScanPreview } from './pdf-scan-panel.js';
+import { openPdfComparison } from './pdf-compare-dialog.js';
+import type { PdfComparison } from './pdf-compare-dialog.js';
+import { openPdfScanComposer } from './pdf-scan-composer.js';
+import { mountSheetView, type SheetViewAnchor } from './sheet-view.js';
+import { createSheetCompanion } from './sheet-companion.js';
+import type { SheetTrace } from './sheet-view.js';
+import type { Workbench } from './web.js';
+import { wordPages } from './word-pages.js';
+import { isWordFillControl, openWordProtectedControl } from './word-control-design.js';
+import { createWordMailMerge, type WordMailMerge } from './word-mail-merge.js';
+import { readWordFieldProfile } from './word-field-profile.js';
+import { settleWordPagination, wordFieldPagination } from './word-field-pagination.js';
+import { wordPageWindow } from './word-page-window.js';
+import { wordRulers } from './word-ruler.js';
+import { openWordPrintPreview } from './word-print-view.js';
+import type { WordFloatingFrame } from './word-floating-layout.js';
+import { prepareWordFloatingTable } from './word-floating-table.js';
+import { renderWordWatermark } from './word-watermark.js';
+import { renderWordPicture } from './word-picture.js';
+import { openWordPageStory, wordPageStoryTarget } from './word-page-story.js';
+import type { WordPageStory } from './word-page-story.js';
+import { wordFragmentEnd, wordFragmentStart, wordSourceOffset, wordTextPoint } from './word-paragraph-flow.js';
+import { decorateWordRun } from './word-run-decoration.js';
+import { renderWordListMarker, selectedWordListRange } from './word-list-marker.js';
+import { wordTableCellContent, wordTableGap, wordTableSize } from './word-table-appearance.js';
+import { resolveWordTableBorders } from './word-table-borders.js';
+import type { WordTableCellBorderSource } from './word-table-borders.js';
+import { paintWordCellRange, wordCell, wordCellRange, wordTableMetrics } from './word-table-selection.js';
+import { paintWordShading, prepareWordParagraphSurface } from './word-paragraph-surface.js';
+import { layoutWordTabs, prepareWordTabs } from './word-tabs.js';
+import { renderWordMath, wordMathFont, wordMathNode, wordMathSlot } from './word-math.js';
+import { wordEquationModes } from './word-equation-mode.js';
+import type { WordEquationAddress } from './word-equation-mode.js';
+import { missingWordFonts, paintWordRunFonts, readWordTypography, wordFontFamily } from './word-typography.js';
+import type { WordTypography } from './word-typography.js';
+import { paintSlideTypeface, readSlideTypography } from './slide-typography.js';
+import type { SlideTypography } from './slide-typography.js';
+import { slidePaintCss, slideTableAppearance } from './slide-table-appearance.js';
+import { exportSlideBackgroundImage, paintSlideBackground, waitForSlideBackgrounds } from './slide-background.js';
+import { slideNotesDocument } from './slide-notes-document.js';
+
+type View = Omit<DocumentEntry, 'history' | 'password' | 'pending' | 'peerDiskVersion'> & { dirty: boolean; canUndo: boolean; canRedo: boolean;
+  peerChanges?: { drafts: number; saved: boolean } };
+type Fields = Record<string, unknown>;
+const obj = (value: unknown): Fields => value && typeof value === 'object' && !Array.isArray(value) ? value as Fields : {};
+const list = (value: unknown): Fields[] => Array.isArray(value) ? value.map(obj) : [];
+const number = (v: unknown) => typeof v === 'number' && Number.isFinite(v) ? v : 0;
+const text = (v: unknown): string => typeof v === 'string' ? v : (typeof v === 'number' || typeof v === 'boolean') ? String(v) : '';
+const color = (value: unknown) => {
+  const properties = obj(value);
+  const hex = text(value) || text(properties.rgb ?? properties.hex ?? properties.resolved ?? properties.value ?? properties.color);
+  return /^#?[0-9A-F]{6}$/i.test(hex) ? '#' + hex.replace(/^#/, '') : '';
+};
+const points = (value: unknown): string => typeof value === 'number' && Number.isFinite(value) ? value + 'pt' : '';
+type WordRender = { word: Fields; markup: boolean; printing: boolean; deferredImages: boolean; floats: Map<string, WordFloatingFrame>;
+  textBoxFlows: ReturnType<typeof wordTextBoxFlows>; webLayout?: boolean };
+
+function officeLinkTarget(value: string): string | undefined {
+  try {
+    const url = new URL(value);
+    if (['http:', 'https:', 'mailto:'].includes(url.protocol)) return url.href;
+  } catch { /* Only absolute links can be opened. */ }
+}
+
+function applySlideParagraphStyle(line: HTMLElement, paragraph: Fields, pointSize: (value: number) => string, textFit = false): void {
+  const align = text(paragraph.align ?? paragraph.alignment);
+  if (['left', 'right', 'center', 'justify'].includes(align)) line.style.textAlign = align;
+  if (['justify-low', 'distributed', 'thai-distributed'].includes(align)) line.style.textAlign = 'justify';
+  if (align === 'distributed' || align === 'thai-distributed') line.style.textAlignLast = 'justify';
+  if (paragraph.rightToLeft === true || paragraph.rightToLeft === false) line.dir = paragraph.rightToLeft ? 'rtl' : 'ltr';
+  if (paragraph.eastAsianLineBreak === false) line.style.wordBreak = 'keep-all';
+  else line.style.lineBreak = 'strict';
+  if (paragraph.latinLineBreak === true) line.style.overflowWrap = 'anywhere';
+  if (paragraph.hangingPunctuation === true) line.style.setProperty('hanging-punctuation', 'allow-end');
+  const defaults = obj(paragraph.defaultRunProperties);
+  const language = text(defaults.language) || list(paragraph.runs).map(run => text(run.language)).find(Boolean);
+  if (language) line.lang = language;
+  const lineFont = list(paragraph.runs).reduce((largest, run) => Math.max(largest, number(run.fontSize ?? defaults.fontSize)),
+    number(defaults.fontSize));
+  if (lineFont) line.style.fontSize = pointSize(lineFont);
+  const spacing = obj(paragraph.lineSpacing);
+  const height = spacing.kind === 'percent' ? String(number(spacing.value) / 100)
+    : spacing.kind === 'points' ? pointSize(number(spacing.value)) : '';
+  if (height) line.style.lineHeight = textFit ? 'calc(' + height + ' * var(--slide-line-scale, 1))' : height;
+  const before = obj(paragraph.spaceBefore);
+  const after = obj(paragraph.spaceAfter);
+  if (before.kind === 'points') line.style.marginBlockStart = pointSize(number(before.value));
+  if (after.kind === 'points') line.style.marginBlockEnd = pointSize(number(after.value));
+}
+
+function applySlideRunStyle(segment: HTMLElement, run: Fields, defaults: Fields, pointSize: (value: number) => string,
+  typography?: SlideTypography, resource?: (id: string) => Promise<string>): void {
+  const authored = { ...run, ...obj(run.format), ...obj(run.style) };
+  const style = { ...defaults, ...authored };
+  if (typeof style.language === 'string') segment.lang = style.language;
+  if (typeof style.rightToLeft === 'boolean') {
+    segment.dir = style.rightToLeft ? 'rtl' : 'ltr';
+    segment.style.unicodeBidi = 'isolate';
+  }
+  if (typeof style.bold === 'boolean') segment.style.fontWeight = style.bold ? 'bold' : 'normal';
+  if (typeof style.italic === 'boolean') segment.style.fontStyle = style.italic ? 'italic' : 'normal';
+  const decorations = [];
+  if (style.underline && style.underline !== 'none') decorations.push('underline');
+  if (style.strike === 'sngStrike' || style.strike === 'dblStrike') decorations.push('line-through');
+  if (decorations.length) segment.style.textDecorationLine = decorations.join(' ');
+  else if (style.underline === 'none') segment.style.textDecorationLine = 'none';
+  if (style.strike === 'dblStrike' || style.underline === 'double') segment.style.textDecorationStyle = 'double';
+  const font = text(authored.resolvedFontFamily ?? authored.fontFamily ?? authored.typeface ?? obj(authored.font).latin
+    ?? defaults.resolvedFontFamily ?? defaults.fontFamily);
+  if (font) paintSlideTypeface(segment,font,typography);
+  const fontSize = number(style.fontSize ?? style.fontSizePt);
+  const baseline = number(style.baseline);
+  if (fontSize > 0) segment.style.fontSize = pointSize(fontSize * (baseline ? .65 : 1));
+  else if (baseline) segment.style.fontSize = '.65em';
+  if (baseline) segment.style.verticalAlign = baseline + '%';
+  if (number(style.spacing)) segment.style.letterSpacing = pointSize(number(style.spacing));
+  const ink = color(style.color ?? style.fill);
+  if (ink) segment.style.color = ink;
+  const highlight = color(style.highlight);
+  if (highlight) segment.style.backgroundColor = highlight;
+  if (resource) paintSlideText(segment, style, pointSize, resource);
+  paintSlideTextEffects(segment, style, pointSize);
+}
+
+function slideTextNeedsNativeEdit(paragraphs: Fields[]): boolean {
+  return paragraphs.some(paragraph => list(paragraph.runs).some(run =>
+    run.math || run.field || run.fieldType || run.fieldId || run.hyperlink || run.href || run.break));
+}
+
+function wordTableAppearance(node: HTMLElement, source: Fields, fallback: Fields = {}): void {
+  const shading = obj(source.shading);
+  const fill = color(shading.pattern === 'solid' ? shading.color ?? shading.fill : shading.fill);
+  if (fill) node.style.backgroundColor = fill;
+  const borders = obj(source.borders);
+  for (const side of ['top', 'right', 'bottom', 'left'] as const) {
+    const border = obj(borders[side] ?? fallback[side]);
+    if (!border.style) continue;
+    const stroke = String(border.style);
+    if (stroke === 'nil' || stroke === 'none') {
+      node.style.setProperty('border-' + side, '0');
+      continue;
+    }
+    const style = stroke === 'double' || stroke === 'triple' ? 'double'
+      : stroke.toLowerCase().includes('dash') ? 'dashed' : stroke === 'dotted' ? 'dotted' : 'solid';
+    node.style.setProperty('border-' + side, (points(border.size) || '0.5pt') + ' ' + style + ' ' + (color(border.color) || 'currentColor'));
+  }
+}
+
+type SearchCursor = Pick<Range, 'endContainer' | 'endOffset'>;
+type WordHistorySelection = WordRevisionRange & { backward?: boolean };
+const officePendingPanels = new WeakMap<Workbench, Map<string, Promise<void>>>();
+type WordSelectionChange = { before?: WordHistorySelection; after?: WordHistorySelection };
+type SlideTextRange = { slideId: string; shapeId: string; start: number; end: number };
+type SlideNativeSelection = { slideId: string; ids: string[]; cell?: string; range?: SlideTextRange };
+type SlideReaderAnchor = { slideId: string; top: number; left: number };
+type SlideSelectionChange = { before?: SlideNativeSelection; after?: SlideNativeSelection };
+type WordViewportAnchor = { id: string; offset: number; top: number };
+type WordLayout = 'pages' | 'web' | 'outline';
+
+function* wordBodyText(blocks: Fields[]): Generator<string> {
+  for (const block of blocks) {
+    if (block.type === 'paragraph') yield text(block.text);
+    else if (block.type === 'table') {
+      for (const row of list(block.rows)) for (const cell of list(row.cells)) yield* wordBodyText(list(cell.blocks));
+    } else if (block.type === 'alt-chunk') yield* wordBodyText(list(block.blocks));
+  }
+}
+
+function documentMatch(root: Node | readonly Node[], query: string, previous?: SearchCursor, exact?: { offset: number; length: number },
+  reveal?: (start: Text, end: Text) => void): Range | undefined {
+  const chunks: { node: Text; start: number }[] = [];
+  let plain = '';
+  for (const parent of root instanceof Node ? [root] : root) {
+    const walker = window.document.createTreeWalker(parent, NodeFilter.SHOW_TEXT, {
+      acceptNode: node => node.parentElement?.closest('button,select,textarea') || !node.textContent
+        ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT,
+    });
+    while (walker.nextNode()) {
+      const node = walker.currentNode as Text;
+      chunks.push({ node, start: plain.length });
+      plain += node.data;
+    }
+  }
+  const matcher = new RegExp(Array.from(query, character => '.*+?^$()[]{}|\\'.includes(character) ? '\\' + character : character).join(''), 'giu');
+  const before = previous ? chunks.find(chunk => chunk.node === previous.endContainer) : undefined;
+  if (previous && before) matcher.lastIndex = before.start + previous.endOffset;
+  if (exact) matcher.lastIndex = exact.offset;
+  let found = matcher.exec(plain);
+  if (exact && (found?.index !== exact.offset || found?.[0].length !== exact.length)) found = null;
+  if (!found && before && !exact) { matcher.lastIndex = 0; found = matcher.exec(plain) }
+  if (!found) return undefined;
+  const start = chunks.findLast(chunk => chunk.start <= found!.index)!;
+  const end = chunks.findLast(chunk => chunk.start < found!.index + found![0].length)!;
+  reveal?.(start.node, end.node);
+  const range = window.document.createRange();
+  range.setStart(start.node, found.index - start.start);
+  range.setEnd(end.node, found.index + found[0].length - end.start);
+  return range;
+}
+
+const slideClipboard = new WeakMap<Workbench, { origin: string; ready: Promise<string> }>();
+
+function pdfSelectionCaption(selection: PdfSelection): Caption | undefined {
+  const count=selection.objects?.length ?? 0;
+  if (count>1) return ['已选 ' + count + ' 个对象', count + ' objects selected'];
+  if (selection.field) return ['表单字段', 'Form field'];
+  if (selection.annotation) return ['批注', 'Annotation'];
+  if (selection.text) return selection.text.source === 'ocr' ? ['识别文字', 'Recognized text'] : ['原生文字', 'Native text'];
+  if (selection.image) return ['图片', 'Image'];
+  if (selection.form) return ['复用图形', 'Form XObject'];
+  if (selection.path) return ['自由路径','Drawing path'];
+  if (selection.selectedArea) return ['区域', 'Area'];
+}
+
+export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement): Panel {
+  const id = tab.resource!;
+  host.classList.add('document-pane');
+  const bar = element('div', 'actions panel-toolbar editor-toolbar document-toolbar');
+  const status = element('div', 'editor-status');
+  const actions = element('div', 'editor-tools');
+  const format = element('span', 'document-format');
+  const wordPageStatus = element('span', 'word-page-status');
+  const wordCountStatus = element('span', 'word-count-status');
+  const wordDirtyStatus = element('span', 'word-dirty-status');
+  const sheetDirtyStatus = element('span', 'sheet-dirty-status');
+  const slideDirtyStatus = element('span', 'slide-dirty-status');
+  const pdfPageStatus = element('span', 'pdf-page-status');
+  const pdfZoomStatus = element('span', 'pdf-zoom-status');
+  const pdfDirtyStatus = element('span', 'pdf-dirty-status');
+  const pdfSelectionStatus = element('span', 'pdf-selection-status');
+  const pdfReadingQuality = element('span','pdf-inferred-reading-status');
+  pdfPageStatus.hidden = pdfZoomStatus.hidden = pdfDirtyStatus.hidden = pdfSelectionStatus.hidden = pdfReadingQuality.hidden = true;
+  pdfDirtyStatus.setAttribute('role', 'status');
+  pdfSelectionStatus.setAttribute('role', 'status');
+  pdfReadingQuality.setAttribute('role','status');
+  const sheetPeerStatus = button('',()=>{
+    if (document?.format==='xlsx' && request) openOfficeFileVersions(app,scope,document,request.signal,openWordVersionCopy,'xlsx');
+  },undefined,'sheet-peer-status');
+  sheetPeerStatus.hidden=true;
+  const sheetStatusTools = element('div', 'sheet-status-tools');
+  const slideStatusTools = element('div', 'slide-status-tools office-page-tools');
+  sheetDirtyStatus.hidden = sheetStatusTools.hidden = slideDirtyStatus.hidden = slideStatusTools.hidden = true;
+  slideDirtyStatus.setAttribute('role', 'status');
+  sheetDirtyStatus.setAttribute('role', 'status');
+  wordDirtyStatus.setAttribute('role', 'status');
+  const pdfSearchSource = element('span', 'document-search-source muted');
+  pdfSearchSource.setAttribute('role', 'status');
+  pdfSearchSource.hidden = true;
+  const ribbon = element('div', 'document-ribbon');
+  const reading = element('div', 'panel-toolbar pdf-reading-toolbar document-reading-controls');
+  const pageTools = element('div', 'office-page-tools pdf-reading-toolbar');
+  const workspace = element('div', 'office-workspace');
+  const center = element('div', 'office-center');
+  const notes = element('div', 'office-notes');
+  notes.id = 'pptx-notes-' + crypto.randomUUID();
+  notes.setAttribute('role', 'region');
+  notes.setAttribute('aria-label', officeLabel(app, ['讲者备注', 'Speaker notes']));
+  const ruler = element('div', 'office-ruler');
+  ribbon.hidden = reading.hidden = ruler.hidden = true;
+  const documentRoot = element('div', 'document-body');
+  const wordCopySelection = createWordCopySelection(app, documentRoot);
+  const grouping = wordGroupSelection(documentRoot, active => {
+    syncRibbon();
+    if (active) officeRibbon.activate('word-shapes');
+  });
+  const navigation = element('aside', 'office-side office-nav');
+  const properties = element('aside', 'office-side office-properties');
+  const navContent = element('div', 'office-side-content');
+  const pdfAttachments = element('div', 'office-side-content pdf-attachments');
+  const closedPdfAttachmentFolders = new Set<number>();
+  const pdfLayers = element('div', 'office-side-content pdf-layers');
+  const inspector = element('div', 'office-side-content');
+  center.append(documentRoot, notes);
+  workspace.append(navigation, center, properties);
+  const find = input(app.tr('search'), '', 'search');
+  const findField = element('label', 'tool-field document-find');
+  findField.append(icon('search'), find);
+  const savedPage = app.storage(':document-page:' + id);
+  const savedSheet = app.storage(':document-sheet:' + id);
+  const savedSlide = app.storage(':document-slide:' + id);
+  const savedWord = app.storage(':document-word-page:' + id);
+  const wordLayoutKey = savedWord + ':layout';
+  const wordLayoutPreference = localStorage.getItem(wordLayoutKey);
+  let wordLayout: WordLayout = wordLayoutPreference === 'web' || wordLayoutPreference === 'outline' ? wordLayoutPreference : 'pages';
+  const wordToneKey = savedWord + ':paper-tone';
+  let wordPaperTone = localStorage.getItem(wordToneKey) === 'warm';
+  let wordNavMode: 'outline' | 'pages' = localStorage.getItem(savedWord + ':nav-pane') === 'pages' ? 'pages' : 'outline';
+  const collapsedHeadings = new Set<string>();
+  const seededCollapse = new Set<string>();
+  let wordViewportToRestore: WordViewportAnchor | undefined;
+  let wordEditAnchor: WordViewportAnchor | undefined;
+  let restoreWordSelection = false;
+  let wordHistorySelection: WordHistorySelection | undefined;
+  const wordViewSelectionKey = app.storage(':word-view-range:' + id);
+  const wordSelectionHistory = new Map<number, WordSelectionChange>();
+  let refreshWordRulers: (() => void) | undefined;
+  let wordSearchHighlight: Highlight | undefined;
+  let wordSearchDialog: HTMLDialogElement | undefined;
+  let sheetSearchDialog: HTMLDialogElement | undefined;
+  let smartFillDialog: HTMLDialogElement | undefined;
+  let wordFormatBrush: Fields | undefined;
+  let wordFindStory: { name: string; page: string; note?: string } | undefined;
+  const displayKey = app.storage(':office-display:' + id);
+  const display: Partial<Record<OfficeDisplay, boolean>> = {};
+  try { Object.assign(display, JSON.parse(localStorage.getItem(displayKey) ?? '{}')) } catch { /* Default editor panels. */ }
+  const scope = { id, workspace: tab.workspaceId, ...toolOwnerArgs(tab) };
+  let document: View | undefined;
+  let snapshot: Fields = {};
+  let wordTypography: WordTypography | undefined;
+  let slideTypography: SlideTypography | undefined;
+  let wordPapers: HTMLElement[] = [];
+  let wordFieldCodes = false;
+  let wordWindow: ReturnType<typeof wordPageWindow> | undefined;
+  let disposed = false;
+  let loadController: AbortController | undefined;
+  let busy = false;
+  let switchingMode = false;
+  let pdf = Math.max(1, Math.floor(Number(localStorage.getItem(savedPage))) || 1);
+  let sheet = Math.max(0, Number(localStorage.getItem(savedSheet)) || 0);
+  let slide = Math.max(0, Number(localStorage.getItem(savedSlide)) || 0);
+  let wordPage = Math.max(1, Number(localStorage.getItem(savedWord)) || 1);
+  let wordSection: string | undefined;
+  let openPage: ((index: number) => void) | undefined;
+  const wordTarget: WordSelection = {};
+  let selectedEquation: WordEquationAddress | undefined;
+  const equationModes = wordEquationModes(officeLabel(app, ['UnicodeMath 线性公式', 'Linear UnicodeMath equation']));
+  let jumpToWordRevision: ((ids: string[]) => HTMLElement | undefined) | undefined;
+  const wordReview = createWordReview(app, app.storage(':word-review:' + id), documentRoot, value => app.act(async () => {
+    commitInput();
+    await pendingMutation;
+    wordReview.setMode(value);
+    await load();
+  }));
+  let wordMailMerge: WordMailMerge | undefined;
+  let wordDesignMode = false;
+  const wordFormsProtected = () => {
+    const protection = obj(obj(obj(snapshot.word).settings).documentProtection);
+    return protection.enforcement === true && protection.edit === 'forms';
+  };
+  const wordEditable = () => document?.mode === 'edit' && wordReview.mode === 'markup'
+    && !wordMailMerge?.previewing && !wordFormsProtected();
+
+  const wordComments = createWordComments(app, documentRoot, {
+    editable: wordEditable,
+    changeVisibility: () => { syncDisplay(); scheduleRibbon(); },
+    write: native => applyCommand({ command: native }),
+  });
+  workspace.append(wordComments.pane);
+  const wordAssistance = createWordReviewAssistance(app, scope.session, {
+    changed: () => { syncDisplay(); scheduleRibbon() },
+    canWrite: revision => document?.revision === revision && wordEditable()
+      && obj(obj(obj(snapshot.word).settings).documentProtection).enforcement !== true,
+    write: native => applyCommand({ command: native }),
+  });
+  workspace.append(wordAssistance.pane);
+  const wordPair = createWordPairedView(app,center,documentRoot,savedWord+':second-view',{
+    render: viewport => renderWordPapers(obj(snapshot.word),viewport,wordReview.mode === 'markup',true,true),
+    readAsset: (resource, signal) => app.api('document.resource',{...scope,resource},signal),
+    available: () => document?.format === 'docx',
+    changed: () => { syncDisplay(); scheduleRibbon() },
+  });
+  const wordPairButton = wordPair.button();
+  const wordNodes = new Map<string, Fields>();
+  const wordPictures = new Map<string, Fields>();
+  const wordGraphics = new Map<string, Fields>();
+  const wordCarets = new WeakMap<HTMLElement, number>();
+  let sheetTarget: SheetSelection | undefined;
+  const sheetHistory = new Map<number, { before?: SheetViewAnchor; after?: SheetViewAnchor }>();
+  let sheetHistoryAnchor: SheetViewAnchor | undefined;
+  let sheetTraces: SheetTrace[] = [];
+  let selectedDrawing: Fields | undefined;
+  let shapeIds: string[] = [];
+  const slideSelectionHistory = new Map<number, SlideSelectionChange>();
+  let slideReaderAnchor: SlideReaderAnchor | undefined;
+  let slideEditorSelection: SlideNativeSelection | undefined;
+  let slideCompanion: ReturnType<typeof openSlideCompanion> | undefined;
+  let slideSorter: ReturnType<typeof openSlideSorter> | undefined;
+  const slideSelectionKey = savedSlide + ':selection';
+  let slideInspector: SlideInspector = 'properties';
+  const slideCommentSelection = { author: '', active: '' };
+  let slideCell: string | undefined;
+  let slideSection: string | undefined;
+  let slideMasterSelection: SlideMasterSelection | undefined;
+  let updateSlideRulers: (() => void) | undefined;
+  let drawingTool: SlideDrawingTool | undefined;
+  let keepSlideInk = false;
+  let slideBrush: { kind: 'format' | 'animation'; slideId: unknown; shapeId: string; ready: Promise<string> } | undefined;
+  const slideTextEditors = new WeakMap<HTMLElement, () => void>();
+  const slidePathEditors = new WeakMap<HTMLElement, () => void>();
+  let slidePathTarget: { slideId: unknown; shapeId: string } | undefined;
+  let slideTextRange: SlideTextRange | undefined;
+  let slideshow: HTMLDialogElement | undefined;
+  let printPreview: HTMLDialogElement | undefined;
+  let preparingPrint = false;
+  let pdfTarget: PdfSelection = { page: pdf };
+  let pdfReadLocation: PdfViewLocation | undefined;
+  let pdfEditLocation: PdfViewLocation | undefined;
+  let pdfRestoreLocation: PdfViewLocation | undefined;
+  let pdfEditSelection: { revision: View['revision']; target: PdfSelection } | undefined;
+  let pdfTextBrush: { revision: View['revision']; style: Fields } | undefined;
+  const pdfSelectionHistory = new Map<number, { before: ReturnType<typeof pdfHistoryAnchor>; after: ReturnType<typeof pdfHistoryAnchor> }>();
+  function pdfHistoryAnchor() {
+    return { target:pdfTarget, location:pdfReader?.location(), pages:[...pdfPageSelection], pivot:pdfPagePivot };
+  }
+  let pdfReviewVisible = false;
+  let pdfOcrVisible = false;
+  let pdfOcr: ReturnType<typeof createPdfOcrPanel> | undefined;
+  let pdfScanVisible = false;
+  let pdfScan: ReturnType<typeof createPdfScanPanel> | undefined;
+  let pdfComparison: ReturnType<typeof openPdfComparison> | undefined;
+  let wordComparison: ReturnType<typeof openWordComparison> | undefined;
+  const pdfExpandedThreads = new Set<string>();
+  let pdfReviewAuthor = '';
+  let pdfReader: ReturnType<typeof mountPdfReader>;
+  let sheetView: ReturnType<typeof mountSheetView> | undefined;
+  let ribbonFrame = 0;
+  let searchTick = 0;
+  let searchKey = '';
+  let searchIndex = -1;
+  let pdfReadNavigation: 'thumbnails' | 'attachments' | 'layers' | undefined;
+  let pdfOrganizing = false;
+  let pdfPagePivot: number | undefined;
+  const pdfPageSelection = new Set<number>();
+  const pdfLayerVisibility: Record<string, boolean> = {};
+  let pendingMutation: Promise<void> = Promise.resolve();
+  const pictures = new Map<string, Promise<string>>();
+  const slideMediaSources = new Map<string, { url?: string; ready: Promise<string> }>();
+  let slideMediaRequests = new AbortController();
+  const pictureVariants = new Map<string, Promise<string>>();
+  const slidePictureSources = new Map<string, string>();
+  let request: AbortController | undefined;
+  let sequence = 0;
+  let lastMatch: SearchCursor | undefined;
+  let lastQuery = '';
+  let lastFoundText = '';
+  bar.hidden = true;
+  status.append(format, wordPageStatus, wordCountStatus, wordDirtyStatus, sheetDirtyStatus, slideDirtyStatus,
+    pdfPageStatus, pdfZoomStatus, pdfSelectionStatus, pdfDirtyStatus, sheetPeerStatus, pdfSearchSource, pdfReadingQuality);
+  bar.append(status, sheetStatusTools, slideStatusTools, actions);
+  host.append(reading, ribbon, ruler, workspace, bar);
+  find.addEventListener('keydown', event => {
+    if (event.key !== 'Enter' || event.isComposing) return;
+    event.preventDefault();
+    app.act(() => findText(find.value));
+  });
+  find.addEventListener('input', clearWordSearch);
+  const get = (fields: Fields = { page: pdf, view: 'workbench' }, signal?: AbortSignal) =>
+    app.api<{ document: View; content: Fields }>('document.preview', {
+      ...scope,
+      ...(wordReview.mode === 'markup' ? {} : { reviewMode: wordReview.mode }),
+      ...(document?.format !== 'pdf' ? {} : document.mode === 'read'
+        ? { layerVisibility: { ...pdfLayerVisibility } } : { baseLayerConfig: true, textHitGeometry: true }),
+      ...fields,
+    }, signal);
+
+  const sheetClipboard = createSheetClipboard(app,{
+    current: () => document?.format === 'xlsx' ? { id, revision:document.revision } : undefined,
+    selection: () => sheetTarget,
+    layout: sheetId => sheets().find(item=>item.id === sheetId)?.layout as SheetLayout | undefined,
+    read: async (sheet, range) => text((await get({view:'selection-copy',sheet,ranges:[range],includeHidden:true},request?.signal)).content.text),
+    exportSource: async (sheet,range) => (await get({view:'foreign-clipboard',sheet,range},request?.signal)).content.content,
+    foreignPaste: async fields => list((await get({view:'foreign-paste',...fields},request?.signal)).content.commands),
+    dispatch: command => applyCommand({command}),
+    message: (zh,en) => local([zh,en]),
+  });
+
+  function rememberWordRange(revision: number, selection: WordHistorySelection | undefined): void {
+    if (selection) localStorage.setItem(wordViewSelectionKey,JSON.stringify({ revision, selection }));
+    else localStorage.removeItem(wordViewSelectionKey);
+  }
+  function recoverWordRange(revision: number): WordHistorySelection | undefined {
+    try {
+      const record = obj(JSON.parse(localStorage.getItem(wordViewSelectionKey) ?? 'null'));
+      const selection = obj(record.selection);
+      const start = obj(selection.start), end = obj(selection.end);
+      if (record.revision === revision && typeof start.paragraphId === 'string' && typeof end.paragraphId === 'string'
+        && Number.isSafeInteger(start.offset) && Number.isSafeInteger(end.offset)
+        && number(start.offset) >= 0 && number(end.offset) >= 0) return selection as WordHistorySelection;
+    } catch { /* Invalid persisted presentation metadata is ignored. */ }
+  }
+  function currentWordRange(): WordHistorySelection | undefined {
+    if (!wordEditable() || wordTarget.picture || wordTarget.chart || wordTarget.diagram) return undefined;
+    const selection = window.getSelection();
+    if (selection?.rangeCount && documentRoot.contains(selection.anchorNode) && documentRoot.contains(selection.focusNode)) {
+      const range = selection.getRangeAt(0);
+      const point = (node: Node, offset: number) => {
+        const owner = (node instanceof Element ? node : node.parentElement)?.closest<HTMLElement>('p[data-paragraph]');
+        return owner && !owner.closest('.word-page-story,.word-page-notes,[data-word-repeated-header]')
+          ? { paragraphId: owner.dataset.paragraph!, offset: wordSourceOffset(owner,{ node, offset }) } : undefined;
+      };
+      const start = point(range.startContainer, range.startOffset);
+      const end = point(range.endContainer, range.endOffset);
+      if (start && end) return { start, end, backward: selection.direction === 'backward' };
+    }
+    if (wordTarget.revisionRange) return wordTarget.revisionRange;
+    const id = text(wordTarget.paragraph?.id);
+    if (id) return wordParagraphSelection(id,wordTarget.start ?? 0,wordTarget.end ?? 0);
+  }
+  function showWordAssistance(): void {
+    if (document?.format !== 'docx') return;
+    const input = window.document.activeElement;
+    const selected = input instanceof HTMLTextAreaElement && documentRoot.contains(input) && input.matches('.document-inline-input')
+      ? input.value.slice(input.selectionStart, input.selectionEnd) : plainWordSelection(documentRoot, window.getSelection());
+    if (!selected.trim()) { wordAssistance.open(); return }
+    const source = currentWordRange();
+    const paragraph = source && wordNodes.get(source.start.paragraphId);
+    const range = paragraph && source.start.paragraphId === source.end.paragraphId
+      && isWordTextEditable(list(paragraph.runs)) && text(paragraph.text).slice(source.start.offset, source.end.offset) === selected
+      ? { paragraphId: source.start.paragraphId, startOffset: source.start.offset, endOffset: source.end.offset } : undefined;
+    wordAssistance.open({ text: selected, revision: document.revision, range });
+  }
+  function wordParagraphSelection(paragraphId: string, start: number, end: number): WordHistorySelection {
+    return { start: { paragraphId, offset: start }, end: { paragraphId, offset: end } };
+  }
+  function applyCommand(data: Fields, selectedPdfPage?: number, wordSelection?: WordSelectionChange): Promise<void> {
+    const expected = document?.revision;
+    const beforeSelection = document?.format === 'docx' && !data.direction ? wordSelection?.before ?? currentWordRange() : undefined;
+    const beforeSheet = document?.format === 'xlsx' && !data.direction ? sheetView?.selectionAnchor() : undefined;
+    const beforeSlide = document?.format === 'pptx' && !data.direction ? slideNativeSelection() : undefined;
+    const beforePdf = document?.format === 'pdf' && !data.direction ? pdfHistoryAnchor() : undefined;
+    const task = pendingMutation.then(async () => {
+      if (!document || document.mode !== 'edit') return;
+      const mutation = obj(data.command);
+      if (document.format === 'docx' && wordMailMerge?.previewing && !data.direction) {
+        throw new Error(local(['退出合并预览后编辑原文档', 'Exit mail merge preview to edit the source document']));
+      }
+      if (document.format === 'docx' && wordReview.mode !== 'markup' && !data.direction
+          && !['word.resolveRevision', 'word.setTrackChanges'].includes(text(mutation.kind))) {
+        throw new Error(local(['切换到标记视图后继续编辑正文', 'Switch to All markup to edit the document text']));
+      }
+      const usesCommittedRange = ['presentation.formatTextRange', 'presentation.insertTextToken',
+        'presentation.clearTextFormatting', 'presentation.setParagraphProperties', 'presentation.setTextBoxProperties'].includes(text(mutation.kind));
+      const revision = data.direction || usesCommittedRange || mutation.kind === 'pdf.setFormFieldValue' ? document.revision : expected;
+      const beforeGroup = document.format === 'pptx' && mutation.kind === 'presentation.ungroupShape'
+        ? slideTargets(list(currentSlide().elements)).find(({ shape }) => shape.id === mutation.shapeId)?.shape
+        : undefined;
+      const addsDrawing = ['presentation.pasteShapes', 'presentation.addTextShape', 'presentation.addShape', 'presentation.addConnector',
+        'presentation.addImage', 'presentation.addTable', 'presentation.addAttachment'].includes(text(mutation.kind));
+      const beforePaste = document.format === 'pptx' && addsDrawing && mutation.slideId === currentSlide().id
+        ? new Set(list(currentSlide().elements).map(shape => shape.id)) : undefined;
+      const previousTableCell = slideCell;
+      const beforeComments = document.format === 'docx' && mutation.kind === 'word.addComment'
+        ? new Set(list(obj(snapshot.word).comments).map(comment => comment.id)) : undefined;
+      let commandData = data;
+      if (document.format === 'xlsx' && !data.direction && requiresDataValidation(mutation)) {
+        const { content } = await get({ view: 'validateInput', command: mutation }, request?.signal);
+        const issues = list(content.issues);
+        const rejected = issues.find(issue => issue.severity === 'stop');
+        const issue = rejected ?? issues[0];
+        if (issue) {
+          const inTool = ['sheet.appendRecord', 'sheet.categorizedSubtotal', 'sheet.consolidateRanges', 'sheet.createPivotTable'].includes(text(mutation.kind));
+          if (inTool && rejected) throw new Error([text(issue.title) || local(['输入不符合验证规则', 'Value does not meet validation rules']),
+            text(issue.message), text(issue.cell)].filter(Boolean).join(' · '));
+          const decision = await promptSheetValidation(app, { cell: text(issue.cell), title: text(issue.title),
+            message: text(issue.message), severity: text(issue.severity),
+            related: [...new Set(issues.filter(candidate => candidate.cell !== issue.cell)
+              .map(candidate => text(candidate.cell)).filter(Boolean))] }, inTool);
+          if (decision === 'retry' && mutation.kind === 'sheet.setCell') {
+            const formula = text(obj(mutation.formula).text);
+            sheetView?.retry(text(mutation.sheet), text(mutation.cell), formula ? '=' + formula : String(mutation.value ?? ''));
+          }
+          if (decision !== 'accepted' || rejected) {
+            if (inTool) throw new Error(mutation.kind === 'sheet.appendRecord'
+              ? local(['录入记录待修改', 'Revise the record before adding it'])
+              : local(['请调整输出后重试', 'Revise the report output before retrying']));
+            return;
+          }
+          commandData = { ...data, command: { ...mutation, validationApproval: content.approval } };
+        }
+      }
+      if (document.format === 'xlsx' && !data.direction) {
+        const formulaViewport = sheetView?.formulaViewport();
+        if (formulaViewport) commandData = { ...commandData, command: { ...obj(commandData.command), formulaViewport } };
+      }
+      const previousCursor = document.cursor;
+      const update = await app.api<View>('document.command', { ...scope, ...commandData, revision });
+      const movedWordCursor = document.format === 'docx' && update.cursor !== previousCursor;
+      const movedSheetCursor = document.format === 'xlsx' && update.cursor !== previousCursor;
+      const movedSlideCursor = document.format === 'pptx' && update.cursor !== previousCursor;
+      const movedPdfCursor = document.format === 'pdf' && update.cursor !== previousCursor;
+      const relocatedChart = movedSheetCursor && mutation.kind==='sheet.moveChartToSheet';
+      if (relocatedChart) selectedDrawing=undefined;
+      if (movedSheetCursor && data.direction === 'undo') sheetHistoryAnchor = sheetHistory.get(previousCursor)?.before;
+      if (movedSheetCursor && data.direction === 'redo') sheetHistoryAnchor = sheetHistory.get(update.cursor)?.after;
+      if (movedSheetCursor && mutation.kind === 'workbook.moveSheet') sheetHistoryAnchor = beforeSheet;
+      if (movedWordCursor && data.direction === 'undo') wordHistorySelection = wordSelectionHistory.get(previousCursor)?.before;
+      if (movedWordCursor && data.direction === 'redo') wordHistorySelection = wordSelectionHistory.get(update.cursor)?.after;
+      if (mutation.kind === 'presentation.insertTextToken' && slideTextRange && slideTextRange.shapeId === mutation.shapeId
+        && slideTextRange.slideId === mutation.slideId) {
+        const start = number(obj(mutation.range).start) + text(obj(mutation.token).text).length;
+        slideTextRange = { ...slideTextRange, start, end: start };
+      }
+      if (document.format === 'pdf') {
+        const restored = movedPdfCursor && (data.direction === 'undo' ? pdfSelectionHistory.get(previousCursor)?.before
+          : data.direction === 'redo' ? pdfSelectionHistory.get(update.cursor)?.after : undefined);
+        if (restored) {
+          pdf = restored.target.page;
+          pdfTarget = restored.target;
+          pdfRestoreLocation = restored.location?.page === pdf ? restored.location : undefined;
+          pdfPageSelection.clear();
+          for (const page of restored.pages) pdfPageSelection.add(page);
+          pdfPagePivot = restored.pivot;
+          localStorage.setItem(savedPage, String(pdf));
+        } else if (selectedPdfPage !== undefined) {
+          pdf = selectedPdfPage;
+          localStorage.setItem(savedPage, String(pdf));
+          pdfPageSelection.clear();
+          pdfPageSelection.add(pdf);
+          pdfPagePivot = pdf;
+          pdfTarget = { page: pdf };
+        } else if (!data.direction || movedPdfCursor) {
+          pdfTarget = { page: pdf, annotation: pdfTarget.annotation };
+        }
+      }
+      await load();
+      if (movedPdfCursor && beforePdf) {
+        for (const cursor of pdfSelectionHistory.keys()) if (cursor >= update.cursor) pdfSelectionHistory.delete(cursor);
+        pdfSelectionHistory.set(update.cursor, { before:beforePdf, after:pdfHistoryAnchor() });
+      }
+      if (relocatedChart) {
+        const destination=sheets().find(item=>item.kind==='chartSheet' && item.name===mutation.name);
+        if (destination) sheetView?.activate(text(destination.id));
+      }
+      if (movedSheetCursor && mutation.kind === 'workbook.createChartDashboard') {
+        const id = text(sheets().find(item => item.name === text(mutation.name).trim())?.id);
+        if (id) {
+          const origin = { row: 1, column: 1 };
+          sheetView?.restoreSelection({ sheet: id, active: origin, origin, extent: origin, additional: [] });
+        }
+      }
+      if (movedSheetCursor && !data.direction) {
+        for (const cursor of sheetHistory.keys()) if (cursor >= update.cursor) sheetHistory.delete(cursor);
+        sheetHistory.set(update.cursor, { before: beforeSheet, after: sheetView?.selectionAnchor() });
+      }
+      if (movedWordCursor && !data.direction) {
+        if (disposed && wordSelection?.after) rememberWordRange(update.revision,wordSelection.after);
+        for (const cursor of wordSelectionHistory.keys()) if (cursor >= update.cursor) wordSelectionHistory.delete(cursor);
+        wordSelectionHistory.set(update.cursor, { before: beforeSelection, after: wordSelection?.after ?? currentWordRange() });
+      }
+      if (document?.format === 'docx' && ['word.insertMath', 'word.editMathSlot', 'word.writeMathLinear'].includes(text(mutation.kind))) {
+        const paragraph = documentRoot.querySelector<HTMLElement>(`[data-paragraph="${CSS.escape(text(mutation.paragraphId))}"]`);
+        const requestedSlot = mutation.kind === 'word.editMathSlot' && Array.isArray(mutation.path)
+          ? paragraph?.querySelector(`[data-word-math-ordinal="${number(mutation.ordinal)}"] [data-word-math-slot="${mutation.path.map(number).join('.')}"]`)
+          : undefined;
+        const source = requestedSlot || paragraph;
+        const page = Number(source?.closest<HTMLElement>('[data-document-page]')?.dataset.documentPage);
+        if (page > 0 && page !== wordPage) openPage?.(page);
+        source?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      }
+      if (beforeComments) {
+        const added = list(obj(snapshot.word).comments).find(comment => !comment.replyToCommentId && !beforeComments.has(comment.id));
+        if (added) wordComments.select(text(added.id));
+      }
+      if (movedSlideCursor && data.direction) {
+        const anchor = data.direction === 'undo' ? slideSelectionHistory.get(previousCursor)?.before
+          : slideSelectionHistory.get(update.cursor)?.after;
+        if (anchor && !disposed) restoreSlideNativeSelection(anchor);
+      }
+      if (document.format === 'pptx' && mutation.slideId === currentSlide().id) {
+        const shapes = slideTargets(list(currentSlide().elements));
+        const ids = Array.isArray(mutation.shapeIds) ? new Set(mutation.shapeIds) : undefined;
+        const grouped = mutation.kind === 'presentation.groupShapes' && ids
+          ? shapes.find(({ shape }) => shape.type === 'group' && list(shape.children).length === ids.size
+            && list(shape.children).every(child => ids.has(child.id)))?.shape
+          : undefined;
+        if (grouped || beforeGroup || beforePaste) {
+          const surface = documentRoot.querySelector('.slide-surface[data-document-page="' + (slide + 1) + '"]');
+          const after = grouped ? [text(grouped.id)] : beforeGroup ? list(beforeGroup.children).map(child => text(child.id))
+            : list(currentSlide().elements).filter(shape => !beforePaste?.has(shape.id)).map(shape => text(shape.id));
+          if (mutation.kind === 'presentation.addTable' && after.length === 1) {
+            focusSlideTableCell(shapes.find(({ shape }) => shape.id === after[0])!.shape, surface, 0, 0);
+          } else setSlideSelection(after, surface);
+          if (mutation.kind === 'presentation.addTextShape' && data.editInsertedShape === true && after.length === 1) {
+            const node = surface?.querySelector<HTMLElement>('[data-slide-shape="' + CSS.escape(after[0]!) + '"]');
+            if (node) slideTextEditors.get(node)?.();
+          }
+        }
+        if (shapeIds.includes(text(mutation.shapeId)) && /^presentation\.(?:insert|delete)Table(?:Row|Column)$/u.test(text(mutation.kind))) {
+          const table = shapes.find(({ shape }) => shape.id === mutation.shapeId)?.shape;
+          const [priorRow, priorColumn] = (previousTableCell ?? '').split(':').slice(-2).map(Number);
+          const rowChange = text(mutation.kind).endsWith('Row');
+          const reference = rowChange ? mutation.referenceRowId ?? mutation.rowId : mutation.referenceColumnId ?? mutation.columnId;
+          const position = Number(text(reference).split(':').at(-1)) + Number(mutation.position === 'after');
+          if (table && Number.isFinite(position)) {
+            const surface = documentRoot.querySelector('.slide-surface[data-document-page="' + (slide + 1) + '"]');
+            focusSlideTableCell(table, surface, rowChange ? position : priorRow || 0, rowChange ? priorColumn || 0 : position);
+          }
+        }
+        if (shapeIds.includes(text(mutation.shapeId)) && mutation.kind === 'presentation.mergeTableCells') {
+          const table = shapes.find(({ shape }) => shape.id === mutation.shapeId)?.shape;
+          const coordinates = (value: unknown) => text(value).split(':').slice(-2).map(Number);
+          const [startRow, startCol] = coordinates(mutation.startCellId);
+          const [endRow, endCol] = coordinates(mutation.endCellId);
+          const surface = documentRoot.querySelector('.slide-surface[data-document-page="' + (slide + 1) + '"]');
+          if (table) focusSlideTableCell(table, surface, Math.min(startRow!, endRow!), Math.min(startCol!, endCol!));
+        }
+      }
+      if (movedSlideCursor && !data.direction) {
+        for (const cursor of slideSelectionHistory.keys()) if (cursor >= update.cursor) slideSelectionHistory.delete(cursor);
+        slideSelectionHistory.set(update.cursor, { before: beforeSlide, after: slideNativeSelection() });
+      }
+    });
+    pendingMutation = task.catch(() => {});
+    return task;
+  }
+  const command = (data: Fields) => app.act(() => applyCommand(data));
+  function pdfNativeTextSelection() {
+    const range=pdfTarget.textRange;
+    const source=text(pdfTarget.text?.text);
+    const target=obj(pdfTarget.text?.editTarget);
+    return range && range.end>range.start && range.end<=source.length && Object.keys(target).length
+      ? {range,source,target,pageNumber:pdfTarget.page,selected:source.slice(range.start,range.end)} : undefined;
+  }
+  function pdfClipboardSelection(event:ClipboardEvent): boolean {
+    return document?.format==='pdf' && document.mode==='edit' && snapshot.pdfLegacyPageReorderOnly!==true && !(event.target instanceof Element
+      && event.target.closest('input,textarea,select,[contenteditable=true]'));
+  }
+  function replacePdfClipboard(selection:NonNullable<ReturnType<typeof pdfNativeTextSelection>>,value:string): Fields {
+    const {range,source,target,pageNumber}=selection;
+    return {kind:'pdf.replaceText',pageNumber,target,text:source.slice(0,range.start)+value+source.slice(range.end)};
+  }
+  const pastePdfClipboard = async (value:string) => {
+    if (document?.format!=='pdf' || document.mode!=='edit' || snapshot.pdfLegacyPageReorderOnly===true) return;
+    const plain=value.replace(/\r\n?/gu,'\n').replace(/[\x00-\x08\x0b-\x1f\x7f]/gu,'').replace(/\t/gu,'    ');
+    if (!plain.trim()) return;
+    if (plain.length>100_000) throw new RangeError(local(['PDF 粘贴文本最多 100000 个字符','Paste up to 100,000 PDF characters']));
+    const selection=pdfNativeTextSelection();
+    const bounds=list(snapshot.pageSizes)[pdf-1];
+    const box=Array.isArray(bounds?.cropBox) ? bounds.cropBox as number[] : [0,0,612,792];
+    const location=pdfTarget.point ?? {x:box[0]!+28,y:box[3]!-44};
+    const lines=plain.split('\n');
+    const commands=lines.flatMap((line,index)=>index===0 && selection ? [replacePdfClipboard(selection,line)] : line
+      ? [{kind:'pdf.appendText',pageNumber:pdf,text:line,x:location.x,y:location.y-index*17,fontSize:12}] : []);
+    await applyCommand({command:commands.length===1 ? commands[0] : {kind:'document.batch',commands}});
+  };
+  host.addEventListener('cut',event=>{
+    if (!pdfClipboardSelection(event) || !event.clipboardData) return;
+    const selection=pdfNativeTextSelection();
+    if (!selection) return;
+    event.preventDefault();
+    event.clipboardData.setData('text/plain',selection.selected);
+    command({command:replacePdfClipboard(selection,'')});
+  });
+  host.addEventListener('paste',event=>{
+    if (!pdfClipboardSelection(event) || !event.clipboardData) return;
+    const plain=event.clipboardData.getData('text/plain');
+    if (!plain) return;
+    event.preventDefault();
+    app.act(()=>pastePdfClipboard(plain));
+  });
+  host.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && slidePathTarget) {
+      setSlidePathTarget();
+      syncRibbon();
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+    if (event.key === 'Escape' && (drawingTool || slideBrush)) {
+      event.preventDefault();
+      event.stopPropagation();
+      configureSlideTool();
+      return;
+    }
+    if (document?.format !== 'pptx' || document.mode !== 'edit' || slideMasterSelection || event.isComposing
+      || !(event.ctrlKey || event.metaKey) || event.altKey
+      || event.target instanceof Element && event.target.closest('input,textarea,select,[contenteditable=true]')) return;
+    const key = event.key.toLowerCase();
+    const action = key === 'c' && shapeIds.length ? copySlideObjects : key === 'v' && slideClipboard.has(app) ? pasteSlideObjects : undefined;
+    if (!action) return;
+    event.preventDefault();
+    event.stopPropagation();
+    app.act(action);
+  });
+  function commitInput(): void {
+    if (sheetView) { sheetView.commitInput(); return }
+    const active = window.document.activeElement;
+    if (!(active instanceof HTMLElement) || !host.contains(active)) return;
+    if (active.matches('.document-inline-input, .office-notes textarea, .office-properties :is(input, textarea, select)')) active.blur();
+  }
+  const save = async () => {
+    commitInput();
+    if (document?.format === 'docx') {
+      await equationModes.commitAll(commands => applyCommand({ command: { kind: 'document.batch', commands } }));
+    }
+    await pendingMutation;
+    try { await app.api('document.save', scope) }
+    catch (error) {
+      if (error instanceof Error && 'code' in error) {
+        if (document?.format === 'docx' && error.code === wordSaveConflictCode) {
+          showWordDiskComparison();
+          return;
+        }
+        if (document?.format === 'xlsx' && error.code === xlsxSaveConflictCode) {
+          showOfficeDraftSaveAs(document, 'xlsx');
+          return;
+        }
+        if (document?.format === 'pptx' && error.code === pptxSaveConflictCode) {
+          showOfficeDraftSaveAs(document, 'pptx');
+          return;
+        }
+        if (document?.format === 'pdf' && error.code === pdfSaveConflictCode) {
+          showOfficeDraftSaveAs(document, 'pdf');
+          return;
+        }
+      }
+      throw error;
+    }
+    await load();
+  };
+  function showOfficeDraftSaveAs(source: View, format: 'xlsx' | 'pptx' | 'pdf'): void {
+    const className = format + '-save-conflict';
+    if (host.querySelector('.' + className + '[open]')) return;
+    const dialog = element('dialog', 'editor-close-dialog ' + className);
+    const caption = local(format === 'xlsx' ? ['磁盘工作簿已修改', 'Workbook changed on disk']
+      : format === 'pptx' ? ['磁盘演示文稿已修改', 'Presentation changed on disk'] : ['磁盘 PDF 已修改', 'PDF changed on disk']);
+    dialog.setAttribute('aria-label', caption);
+    dialog.append(element('header', '', caption), element('p', '', local(format === 'xlsx'
+      ? ['本地草稿已保留，可以另存为原生工作簿。', 'Your local draft is retained and can be saved as a native workbook.']
+      : format === 'pptx' ? ['本地草稿已保留，可以另存为原生演示文稿。', 'Your local draft is retained and can be saved as a native presentation.']
+        : ['本地草稿已保留，可以另存为 PDF 副本。', 'Your local draft is retained and can be saved as a PDF copy.'])));
+    const choices = element('div', 'actions');
+    const cancel = button(app.tr('cancel'), () => dialog.close(), undefined, 'flat-button');
+    const saveDraft = button(local(format === 'xlsx' ? ['另存工作簿草稿', 'Save workbook draft as']
+      : format === 'pptx' ? ['另存演示文稿草稿', 'Save presentation draft as'] : ['另存 PDF 草稿', 'Save PDF draft as']), () => {
+      dialog.close();
+      const name = source.name.replace(/(\.[^.]+)$/u, '-draft$1');
+      app.saveDocumentAs(scope, { name, path: source.path }, load);
+    }, undefined, 'primary-button');
+    saveDraft.autofocus = true;
+    choices.append(cancel, saveDraft);
+    dialog.append(choices);
+    dialog.addEventListener('close', () => dialog.remove(), { once: true });
+    host.append(dialog);
+    dialog.showModal();
+  }
+  host.addEventListener('keydown', event => {
+    if ((!event.ctrlKey && !event.metaKey) || document?.mode !== 'edit' || event.isComposing) return;
+    const key = event.key.toLowerCase();
+    if (document.format === 'pdf' && !event.altKey && !event.shiftKey && (key === 'f' || key==='h')) {
+      event.preventDefault();
+      if (key==='h') startPdfFindReplace(); else searchForm(ribbon);
+    } else if (document.format === 'xlsx' && !event.altKey && !event.shiftKey && (key === 'f' || key === 'h')) {
+      event.preventDefault();
+      openSheetSearch(key === 'h');
+    } else if (document.format === 'xlsx' && key === 'e' && !event.altKey && !event.shiftKey
+      && !(event.target instanceof Element && event.target.closest('input,textarea,select,[contenteditable]'))) {
+      event.preventDefault();
+      showSheetSmartFill();
+    } else if (key === 's') {
+      event.preventDefault();
+      if (document.path && !event.shiftKey) app.act(save);
+      else { commitInput(); const current = document; app.act(async () => { await pendingMutation; app.saveDocumentAs(scope, current, load) }) }
+    } else if (!(event.target instanceof Element && event.target.closest('input,textarea,select,[contenteditable]')) && (key === 'z' || key === 'y')) {
+      event.preventDefault();
+      command({ direction: key === 'y' || event.shiftKey ? 'redo' : 'undo' });
+    }
+  });
+
+  const mode = button(app.tr('edit'), () => app.act(async () => {
+    if (!document || switchingMode) return;
+    switchingMode = true;
+    mode.setAttribute('aria-busy', 'true');
+    try {
+      commitInput();
+      await pendingMutation;
+      const edit = document.mode === 'read';
+      if (!edit) { sheetSearchDialog?.close(); smartFillDialog?.close() }
+      if (document.format === 'docx') {
+        if (edit) wordEditAnchor = wordViewportAnchor();
+        else wordViewportToRestore = wordEditAnchor;
+        restoreWordSelection = edit;
+      }
+      if (document.format === 'xlsx') sheetView?.remember();
+      if (document.format === 'pdf') {
+        if (edit) {
+          pdfReadLocation = pdfReader?.location();
+          pdfRestoreLocation = pdfEditLocation;
+        } else {
+          pdfEditLocation = pdfReader?.location();
+          pdfRestoreLocation = pdfReadLocation;
+        }
+      }
+      const previousPdfTarget = document.format === 'pdf' ? pdfTarget : undefined;
+      const restorePdfTarget = edit && pdfEditSelection?.revision === document.revision ? pdfEditSelection.target : undefined;
+      if (document.format === 'pptx') {
+        if (edit) slideReaderAnchor = currentSlideReaderAnchor();
+        else slideEditorSelection = slideNativeSelection();
+      }
+      document = await app.api<View>('document.mode', { ...scope, edit });
+      if (previousPdfTarget) {
+        if (!edit) pdfEditSelection = { revision: document.revision, target: previousPdfTarget };
+        if (pdfRestoreLocation) pdf = pdfRestoreLocation.page;
+        pdfTarget = restorePdfTarget?.page === pdf ? restorePdfTarget : { page: pdf };
+      }
+      await load();
+      if (document.format === 'pptx') {
+        if (edit && slideEditorSelection) restoreSlideNativeSelection(slideEditorSelection);
+        if (!edit && slideReaderAnchor) restoreSlideReaderAnchor(slideReaderAnchor);
+      }
+    } finally {
+      switchingMode = false;
+      mode.removeAttribute('aria-busy');
+    }
+  }), 'eye', 'document-mode');
+  const download = button(app.tr('download'), () => app.act(async () => {
+    const saved = await app.api<{ id: string }>('document.download', scope);
+    const url = await app.objectUrl(saved.id);
+    const link = element('a'); link.href = url; link.download = document?.name ?? tab.name; link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+  }), 'download');
+  const copy = button(app.tr('copy'), () => app.act(async () => {
+    const selection = window.getSelection();
+    const selected = document?.format === 'docx' ? plainWordSelection(documentRoot, selection)
+      : selection?.anchorNode && documentRoot.contains(selection.anchorNode) ? selection.toString() : '';
+    const copied = selected || lastFoundText;
+    if (copied) await navigator.clipboard.writeText(copied);
+  }), 'copy');
+  const viewEvents = new AbortController();
+  window.document.addEventListener('copy', event => {
+    if (document?.format !== 'docx' || event.target instanceof Element && event.target.closest('input,textarea,[contenteditable]')) return;
+    if (!event.clipboardData) return;
+    const selected = plainWordSelection(documentRoot, window.getSelection());
+    if (!selected) return;
+    event.clipboardData.setData('text/plain', selected);
+    const html = wordClipboardMarkup(window.getSelection());
+    if (html) event.clipboardData.setData('text/html', html);
+    event.preventDefault();
+  }, { signal: viewEvents.signal });
+  function setWordFormatBrush(value?: Fields): void {
+    wordFormatBrush = value;
+    if (value) documentRoot.dataset.wordFormatBrush = '';
+    else delete documentRoot.dataset.wordFormatBrush;
+    scheduleRibbon();
+  }
+  function brushFormat(): Fields | undefined {
+    const properties = wordFindFormatting(wordFindRuns(wordTarget.paragraph), wordTarget.start ?? 0, wordTarget.end ?? 0);
+    if (!properties) return undefined;
+    const { styleId: _styleId, ...read } = properties;
+    if (typeof read.fontSize !== 'number') delete read.fontSize;
+    if (read.color !== undefined && !/^#?[0-9a-f]{6}$/iu.test(text(read.color))) delete read.color;
+    return Object.keys(read).length ? read : undefined;
+  }
+  function wordClipboardStyles(word = obj(snapshot.word)): WordClipboardStyle[] {
+    return list(obj(word.styleSheet).styles).filter(item => typeof item.id === 'string' && typeof item.name === 'string') as WordClipboardStyle[];
+  }
+  function wordClipboardSelection() {
+    const paragraphId = text(wordTarget.paragraph?.id);
+    const multiple = wordTarget.revisionRange && wordTarget.revisionRange.start.paragraphId !== wordTarget.revisionRange.end.paragraphId;
+    if (!paragraphId || multiple || !wordEditable() || obj(snapshot.word).trackChanges === true
+      || !isWordTextEditable(list(wordTarget.paragraph?.runs))) return undefined;
+    return { paragraphId, startOffset: wordTarget.start ?? 0, endOffset: wordTarget.end ?? text(wordTarget.paragraph?.text).length };
+  }
+  async function pasteWord(mode: WordPasteMode, clipboard?: WordClipboardData): Promise<void> {
+    const selected = wordClipboardSelection();
+    if (!selected) return;
+    const source = clipboard ?? await readWordClipboard(mode);
+    const edits = await wordPasteCommands(source, mode, selected, wordClipboardStyles());
+    if (edits.length) await applyCommand({ command: edits.length === 1 ? edits[0] : { kind: 'document.batch', commands: edits } });
+  }
+  async function cutWord(): Promise<void> {
+    const selected = wordClipboardSelection();
+    if (!selected || selected.startOffset === selected.endOffset) return;
+    const plain = text(wordTarget.paragraph?.text).slice(selected.startOffset, selected.endOffset);
+    const html = wordClipboardMarkup(window.getSelection());
+    if (html) await navigator.clipboard.write([new ClipboardItem({ 'text/plain': new Blob([plain], { type: 'text/plain' }),
+      'text/html': new Blob([html], { type: 'text/html' }) })]);
+    else await navigator.clipboard.writeText(plain);
+    await applyCommand({ command: { kind: 'word.editTextSelection', ...selected, text: '' } });
+  }
+  window.document.addEventListener('cut', event => {
+    if (document?.format !== 'docx' || !event.clipboardData
+      || event.target instanceof Element && event.target.closest('input,textarea,[contenteditable]')) return;
+    const live = window.getSelection();
+    if (!live?.anchorNode || !documentRoot.contains(live.anchorNode)) return;
+    const owner = (live.anchorNode instanceof Element ? live.anchorNode : live.anchorNode.parentElement)?.closest('[data-paragraph]');
+    if (owner) selectWord(owner, live);
+    const selected = wordClipboardSelection();
+    const plain = plainWordSelection(documentRoot, live);
+    if (!selected || !plain || selected.startOffset === selected.endOffset) return;
+    event.clipboardData.setData('text/plain', plain);
+    event.clipboardData.setData('text/html', wordClipboardMarkup(live));
+    event.preventDefault();
+    command({ command: { kind: 'word.editTextSelection', ...selected, text: '' } });
+  }, { signal: viewEvents.signal });
+  documentRoot.addEventListener('paste', event => {
+    if (document?.format !== 'docx' || !event.clipboardData || !wordEditable()
+      || event.target instanceof Element && event.target.closest('input,textarea,[contenteditable]')) return;
+    const owner = (event.target instanceof Element ? event.target : undefined)?.closest('[data-paragraph]');
+    if (owner) selectWord(owner, window.getSelection());
+    if (!wordClipboardSelection()) return;
+    const input = wordClipboardEvent(event.clipboardData);
+    if (!input.plain && !input.html && !input.images?.length) return;
+    event.preventDefault();
+    app.act(() => pasteWord('source', input));
+  }, { signal: viewEvents.signal });
+  copy.addEventListener('pointerdown', event => event.preventDefault());
+  actions.append(copy, download, mode);
+
+  const local = (caption: Caption) => officeLabel(app, caption);
+  const defaultWordLocale = () => text(obj(obj(snapshot.word).defaultLanguage).language);
+  function selectedWordLocale(): string {
+    return wordProofingLocale(wordTarget.paragraph, wordTarget.start ?? 0, defaultWordLocale());
+  }
+  function wordSuggestionTarget() {
+    const range = wordClipboardSelection();
+    if (!range || !window.mokrew?.wordSuggestions) return undefined;
+    const candidate = wordProofingRange(text(wordTarget.paragraph?.text), range.startOffset, range.endOffset);
+    return candidate ? { paragraphId: range.paragraphId, ...candidate } : undefined;
+  }
+  async function showWordSuggestions(anchor: HTMLElement): Promise<void> {
+    const candidate = wordSuggestionTarget();
+    if (!candidate) return;
+    const language = wordProofingLanguage(wordProofingLocale(wordTarget.paragraph, candidate.start, defaultWordLocale()));
+    const choices = await window.mokrew?.wordSuggestions?.(candidate.word, language) ?? [];
+    const current = wordSuggestionTarget();
+    if (!anchor.isConnected || current?.paragraphId !== candidate.paragraphId || current.start !== candidate.start || current.word !== candidate.word) return;
+    app.popups.menu(anchor, choices.length ? choices.map(replacement => ({
+      label: replacement,
+      run: () => app.act(() => applyCommand({ command: {
+        kind: 'word.replaceFoundRanges',
+        ranges: [{ paragraphId: candidate.paragraphId, startOffset: candidate.start, endOffset: candidate.end, expected: candidate.word }],
+        replacement,
+      } })),
+    })) : [{ label: local(['没有拼写建议', 'No spelling suggestions']), disabled: true, run: () => undefined }], { caption: candidate.word });
+  }
+  const wordLanguage = button(local(['校对语言', 'Proofing language']), event => {
+    const paragraph = wordTarget.paragraph;
+    const id = text(paragraph?.id);
+    if (!id || !wordEditable()) return;
+    const length = text(paragraph?.text).length;
+    const start = wordTarget.start ?? 0;
+    const end = wordTarget.end ?? length;
+    app.form(event.currentTarget as HTMLElement, [{ id: 'locale', label: local(['语言标签', 'Language tag']),
+      value: selectedWordLocale() }], ({ locale }) => applyCommand({ command: {
+        kind: 'word.setRunFormat', paragraphId: id, startOffset: start === end ? 0 : start,
+        endOffset: start === end ? length : end, format: { language: locale?.trim() },
+      } }));
+  }, undefined, 'word-proofing-status');
+  status.insertBefore(wordLanguage, wordDirtyStatus);
+  function syncWordLanguage(): void {
+    const current = selectedWordLocale();
+    wordLanguage.hidden = document?.format !== 'docx';
+    wordLanguage.disabled = !wordEditable() || !text(wordTarget.paragraph?.text);
+    wordLanguage.textContent = current || local(['校对语言', 'Proofing language']);
+  }
+  const officeFontWarnings = (): string[] => document?.format === 'docx' ? missingWordFonts(wordTypography)
+    : document?.format === 'pptx' ? [...(slideTypography?.substitutions ?? [])]
+      .map(([name, replacement]) => name + ' · ' + local(['已替换为 ', 'Substituted with ']) + replacement) : [];
+  const wordFontWarning = button(local(['缺失字体','Missing fonts']), event => {
+    app.popups.menu(event.currentTarget as HTMLElement, officeFontWarnings().map(label => ({
+      label, disabled: true, run: () => undefined,
+    })), { caption: local(['缺失字体可能改变版式','Missing fonts can change the layout']) });
+  }, undefined, 'word-font-warning');
+  wordFontWarning.hidden = true;
+  status.insertBefore(wordFontWarning, wordDirtyStatus);
+  function syncWordFontWarning(): void {
+    const missing = officeFontWarnings();
+    wordFontWarning.hidden = missing.length === 0;
+    wordFontWarning.textContent = local(['缺失字体','Missing fonts']) + ' ' + missing.length;
+  }
+  const wordSignatureStatus = (signature: Fields): string => signature.status === 'integrity-valid'
+    ? local(['签名完整性通过，证书未验证', 'Signature integrity verified, certificate unverified'])
+    : signature.status === 'invalid'
+      ? local(['签名失效', 'Invalid signature'])
+      : local(['签名状态无法验证', 'Signature status unavailable']);
+  const quickSave = button(app.tr('save'), () => {
+    if (document?.path) app.act(save);
+    else if (document) app.saveDocumentAs(scope, document, load);
+  }, 'save');
+  const undo = button(app.tr('undo'), () => command({ direction: 'undo' }), 'undo-2');
+  const redo = button(app.tr('redo'), () => command({ direction: 'redo' }), 'redo-2');
+  const shortcutPrefix = navigator.platform.startsWith('Mac') ? '⌘' : 'Ctrl+';
+  for (const [action, shortcut] of [[quickSave, 'S'], [undo, 'Z'], [redo, navigator.platform.startsWith('Mac') ? '⇧Z' : 'Y']] as const) {
+    action.dataset.hint = action.getAttribute('aria-label') + ' · ' + shortcutPrefix + shortcut;
+  }
+  const fileMenu = button(local(['文件', 'File']), event => {
+    if (!document) return;
+    const item = document;
+    const wordSeal = item.format === 'docx' ? list(obj(snapshot.wordPackage).signatures) : [];
+    app.popups.menu(event.currentTarget as HTMLElement, [
+      ...(wordSeal.length ? [{
+        label: local(['原始签名', 'Original signature']) + ' · ' + wordSeal.map(wordSignatureStatus).join(' · '),
+        icon: 'shield-check', disabled: true, run: () => undefined,
+      }] : []),
+      { label: app.tr('save'), icon: 'save', run: () => quickSave.click() },
+      { label: app.tr('saveAs'), icon: 'save-all', run: () => app.saveDocumentAs(scope, item, load) },
+      ...(item.format === 'docx' ? [{
+        label: local(['保护 Word 副本', 'Protect a Word copy']), icon: 'lock', run: () => app.act(async () => {
+          commitInput();
+          await pendingMutation;
+          if (document && request) openOfficePackageProtection(app, scope, document, request.signal,
+            path => app.openPath(path, tab.workspaceId, undefined, tab));
+        }),
+      }, {
+        label: local(['验证 XML 模式', 'Validate XML schema']), icon: 'file-check', run: () => app.act(async () => {
+          commitInput();
+          await pendingMutation;
+          if (document && request) openOfficeSchemaValidation(app, scope, document.name, request.signal);
+        }),
+      }, {
+        label: local(['转换一致性类别', 'Convert conformance class']), icon: 'git-compare', run: () => app.act(async () => {
+          commitInput();
+          await pendingMutation;
+          const family = obj(snapshot.wordPackage).schemaFamily;
+          if (document && request && (family === 'strict' || family === 'transitional'))
+            openWordConformanceDialog(app, scope, document, family, request.signal, openWordVersionCopy);
+        }),
+      }, {
+        label: local(['文件版本', 'File versions']), icon: 'history', run: () => app.act(async () => {
+          commitInput();
+          await pendingMutation;
+          if (document && request) openOfficeFileVersions(app, scope, document, request.signal, openWordVersionCopy, 'docx', showWordDiskComparison);
+        }),
+      }, {
+        label: local(['保存审阅副本', 'Save reviewed copy']), icon: 'files', run: () => app.act(async () => {
+          commitInput();
+          await pendingMutation;
+          if (document && request) saveOfficeVersionCopy(app, scope, document, 'word-reviewed', request.signal, openWordVersionCopy);
+        }),
+      }, {
+        label: local(['检查文档', 'Inspect document']), icon: 'clipboard-check', run: () => app.act(async () => {
+          commitInput();
+          await pendingMutation;
+          if (document && request) openWordDocumentInspection(app, scope, document.name, request.signal, wordReview.caption,
+            wordEditable() ? native => applyCommand({ command: native }) : undefined);
+        }),
+      }, {
+        label: local(['自定义属性', 'Custom properties']), icon: 'list-plus', disabled: !wordEditable(), run: () => app.act(async () => {
+          commitInput();
+          await pendingMutation;
+          if (document && request) openOfficeCustomProperties(app, document.name, list(obj(obj(snapshot.wordPackage).properties).custom),
+            request.signal, native => applyCommand({ command: native }), 'word.setCustomProperty');
+        }),
+      }] : []),
+      ...(item.format === 'xlsx' ? [{
+        label: local(['保护工作簿副本', 'Protect a workbook copy']), icon: 'lock', run: () => app.act(async () => {
+          commitInput();
+          await pendingMutation;
+          if (document && request) openOfficePackageProtection(app, scope, document, request.signal,
+            path => app.openPath(path, tab.workspaceId, undefined, tab), 'xlsx');
+        }),
+      }, {
+        label: local(['文件版本', 'File versions']), icon: 'history', run: () => app.act(async () => {
+          commitInput();
+          await pendingMutation;
+          if (document && request) openOfficeFileVersions(app, scope, document, request.signal, openWordVersionCopy, 'xlsx');
+        }),
+      }, {
+        label: local(['检查工作簿封装', 'Inspect workbook package']), icon: 'clipboard-check', run: () => app.act(async () => {
+          commitInput();
+          await pendingMutation;
+          if (document && request) openWorkbookPackageInspection(app,scope,document.name,viewEvents.signal,document.mode !== 'edit' ? undefined : {
+            file: chooseFile,
+            dispatch: (command, sheet) => {
+              if (sheet) command.sheetId = sheets().find(item=>item.name===sheet)?.id;
+              return tools.dispatch(command);
+            },
+          });
+        }),
+      }, {
+        label: local(['验证 XML 模式', 'Validate XML schema']), icon: 'file-check', run: () => app.act(async () => {
+          commitInput();
+          await pendingMutation;
+          if (document && request) openOfficeSchemaValidation(app, scope, document.name, request.signal, 'xlsx');
+        }),
+      }, {
+        label: local(['源 XML 和兼容性', 'Source XML and compatibility']), icon: 'file-code', run: () => app.act(async () => {
+          commitInput();
+          await pendingMutation;
+          if (document && request) openWorkbookSourceCompatibility(app, scope, document.name, request.signal);
+        }),
+      }] : []),
+      ...(item.format === 'pptx' ? [{
+        label: local(['文件版本', 'File versions']), icon: 'history', run: () => app.act(async () => {
+          commitInput();
+          await pendingMutation;
+          if (document && request) openOfficeFileVersions(app, scope, document, request.signal, openWordVersionCopy, 'pptx');
+        }),
+      }, {
+        label: local(['保护演示文稿副本', 'Protect a presentation copy']), icon: 'lock', run: () => app.act(async () => {
+          commitInput();
+          await pendingMutation;
+          if (document && request) openOfficePackageProtection(app, scope, document, request.signal,
+            path => app.openPath(path, tab.workspaceId, undefined, tab), 'pptx');
+        }),
+      }, {
+        label: local(['打包演示文稿依赖', 'Package presentation dependencies']), icon: 'package', run: () => app.act(async () => {
+          commitInput();
+          await pendingMutation;
+          if (document && request) await openPptxDependencyBundle(app,scope,request.signal,downloadOfficeAsset);
+        }),
+      }, {
+        label: local(['检查演示文稿封装', 'Inspect presentation package']), icon: 'clipboard-check', run: () => app.act(async () => {
+          commitInput();
+          await pendingMutation;
+          if (document && request) openPresentationPackageInspection(app, scope, document.name, viewEvents.signal,
+            document.mode === 'edit' ? () => applyCommand({ command: { kind: 'document.removeDigitalSignatures' } }) : undefined);
+        }),
+      }, {
+        label: local(['自定义属性', 'Custom properties']), icon: 'list-plus', disabled: item.mode !== 'edit', run: () => app.act(async () => {
+          commitInput();
+          await pendingMutation;
+          const properties = obj(obj(obj(snapshot.presentation).package).properties);
+          if (document && request) openOfficeCustomProperties(app, document.name, list(properties.custom), request.signal,
+            native => applyCommand({ command: native }), 'presentation.setCustomProperty');
+        }),
+      }, {
+        label: local(['验证 XML 模式', 'Validate XML schema']), icon: 'file-check', run: () => app.act(async () => {
+          commitInput();
+          await pendingMutation;
+          if (document && request) openOfficeSchemaValidation(app, scope, document.name, request.signal, 'pptx');
+        }),
+      }] : []),
+      { label: app.tr('printPreview'), icon: 'printer', separated: true, run: () => {
+        if (item.format === 'xlsx') { sheetView?.print(); officeRibbon.activate('view') }
+        else app.act(() => printDocument());
+      } },
+      { label: local(['打印', 'Print']), icon: 'printer', run: () => app.act(printDocument) },
+      { label: local(['下载原格式', 'Download in original format']), icon: 'download', run: () => download.click() },
+      ...(item.format === 'pdf' ? [{ label: local(['导出全文纯文本', 'Export full text']), icon: 'file-text', run: () => app.act(() => exportPdf('text')) }] : []),
+      { label: local(['文档属性', 'Document properties']), icon: 'info', separated: true, run: () => { display.properties = true; syncDisplay(); renderInspector(); syncRibbon() } },
+    ]);
+  }, undefined, 'office-file-menu');
+  fileMenu.append(icon('chevron-down'));
+  fileMenu.setAttribute('aria-haspopup', 'menu');
+  const officeRibbon = createOfficeRibbon(app, ribbon, app.storage(':office-ribbon:' + id), fileMenu, [quickSave, undo, redo],
+    () => document?.format === 'docx' ? 'word' : document?.format === 'xlsx' ? 'sheet' : document?.format === 'pptx' ? 'slide'
+      : document?.format === 'pdf' ? 'pdf' : undefined);
+  const tools = new OfficeTools(app, native => applyCommand({ command: native }));
+  function show(area: OfficeDisplay): boolean {
+    if (area === 'layers') return pdfReadNavigation === 'layers';
+    if (document?.format === 'pptx' && (area === 'notes' || area === 'navigation')) return display[area] ?? document.mode === 'edit';
+    return display[area] ?? (area === 'navigation' && document?.format === 'pdf');
+  }
+  function toggle(area: OfficeDisplay): void {
+    if (area === 'layers' || area === 'navigation' && document?.format === 'pdf' && document.mode === 'edit' && pdfReadNavigation === 'layers') {
+      pdfReadNavigation = pdfReadNavigation === 'layers' ? undefined : 'layers';
+      syncDisplay();
+      syncRibbon();
+      return;
+    }
+    if (area === 'navigation' && document?.format === 'pdf' && document.mode === 'read') {
+      pdfReadNavigation = pdfReadNavigation ? undefined : 'thumbnails';
+      syncDisplay();
+      return;
+    }
+    display[area] = !show(area);
+    localStorage.setItem(displayKey, JSON.stringify(display));
+    syncDisplay();
+    if (area === 'notes') renderSlideNotes();
+    renderInspector();
+    syncRibbon();
+  }
+  function sideTitle(caption: Caption, area: 'navigation' | 'properties'): HTMLElement {
+    const title = element('div', 'office-side-title');
+    title.append(element('span', '', local(caption)), button(local(['关闭窗格', 'Close pane']), () => toggle(area), 'x'));
+    return title;
+  }
+  const pdfOrganizeTools = element('div', 'pdf-organize-tools');
+  const pdfOrganizeActions = element('div', 'pdf-organize-actions');
+  const pdfSelectedCount = element('span', 'pdf-organize-count');
+  pdfSelectedCount.setAttribute('aria-live', 'polite');
+  const pdfOrganizeButton = button(local(['组织页面', 'Organize pages']), () => {
+    pdfOrganizing = !pdfOrganizing;
+    pdfPageSelection.clear();
+    pdfPagePivot = pdfOrganizing ? pdf : undefined;
+    if (pdfOrganizing) pdfPageSelection.add(pdf);
+    syncPdfOrganization();
+  }, 'layout-grid');
+
+  function selectedPdfPages() {
+    const total = number(snapshot.pageCount);
+    return [...pdfPageSelection].filter(page => page >= 1 && page <= total).sort((a, b) => a - b);
+  }
+  function pdfPagesExceptSelection() {
+    return Array.from({ length: number(snapshot.pageCount) }, (_, index) => index + 1).filter(page => !pdfPageSelection.has(page));
+  }
+  const pdfMovePages = button(local(['移动选中页', 'Move selected pages']), event => {
+    const selected = selectedPdfPages();
+    const others = pdfPagesExceptSelection();
+    const anchor = event.currentTarget as HTMLElement;
+    app.form(anchor, [{ id: 'position', label: local(['移动后起始页码', 'Starting page after move']), type: 'number', value: String(selected[0]) }], async values => {
+      const position = Number(values.position);
+      if (!Number.isInteger(position) || position < 1 || position > others.length + 1) {
+        throw new Error(local(['起始页码应介于 1 与', 'Starting page must be between 1 and']) + ' ' + (others.length + 1));
+      }
+      const pageNumbers = [...others.slice(0, position - 1), ...selected, ...others.slice(position - 1)];
+      if (pageNumbers.every((page, index) => page === index + 1)) return;
+      await applyCommand({ command: { kind: 'pdf.keepPages', pageNumbers } }, position);
+    });
+  }, 'move');
+  const pdfCopyPages = button(local(['复制选中页', 'Duplicate selected pages']), () => app.act(async () => {
+    const selected = selectedPdfPages();
+    if (!selected.length) return;
+    const firstPosition = selected.at(-1)! + 1;
+    const commands = selected.map((pageNumber, index) => ({ kind: 'pdf.duplicatePage', pageNumber, position: firstPosition + index }));
+    await applyCommand({ command: { kind: 'document.batch', commands } }, firstPosition);
+  }), 'copy-plus');
+  const pdfDeletePages = button(local(['删除选中页', 'Delete selected pages']), () => app.act(async () => {
+    const firstSelected = selectedPdfPages()[0];
+    const pageNumbers = pdfPagesExceptSelection();
+    if (!firstSelected || !pageNumbers.length) return;
+    await applyCommand({ command: { kind: 'pdf.keepPages', pageNumbers } }, Math.min(firstSelected, pageNumbers.length));
+  }), 'trash-2');
+  function exportPdfPageRanges(anchor: HTMLElement, split: boolean) {
+    const state = document;
+    const signal = request?.signal;
+    const total = number(snapshot.pageCount);
+    if (state?.format !== 'pdf' || !signal || total < 1) return;
+    const initial = split ? total > 1 ? '1；2–' + total : '1' : (selectedPdfPages().join('，') || String(pdf));
+    const caption: Caption = split ? ['拆分范围（用分号分组）', 'Split ranges (separate groups with semicolons)'] : ['抽取页码范围', 'Pages to extract'];
+    app.form(anchor, [{ id:'ranges', label:local(caption), value:initial }], async values => {
+      const raw = values.ranges ?? '';
+      const ranges = (split ? raw.split(/[;；]/u) : [raw]).map(range => pdfPageRange(range,total,total));
+      if (ranges.some(pages => !pages.length) || split && ranges.length < 2) {
+        throw new Error(local(['请输入有效的页码范围', 'Enter a valid page range']));
+      }
+      const prefix = safeFilename(state.name.replace(/\.pdf$/iu,''),'document');
+      const files: Record<string, Uint8Array<ArrayBuffer>> = {};
+      for (const [index, pageNumbers] of ranges.entries()) {
+        signal.throwIfAborted();
+        const result = await get({ view:'page-copy', pageNumbers },signal);
+        if (result.document.revision !== state.revision || document?.revision !== state.revision) {
+          throw new Error(local(['PDF 已修改，请重新选择页码', 'The PDF changed. Select the page range again.']));
+        }
+        const name = split ? prefix + '-part-' + String(index + 1).padStart(2,'0') + '.pdf' : prefix + '-pages.pdf';
+        const bytes = Uint8Array.from(atob(text(result.content.base64)), code => code.charCodeAt(0));
+        files[name] = bytes;
+        if (!split) downloadOfficeAsset(new Blob([bytes],{type:'application/pdf'}),name);
+      }
+      if (split && !signal.aborted) downloadOfficeAsset(new Blob([new Uint8Array(officeArchive(files))],{type:'application/zip'}),prefix+'-parts.zip');
+    });
+  }
+  const pdfExtractPages = button(local(['抽取选中页', 'Extract selected pages']), event => exportPdfPageRanges(event.currentTarget as HTMLElement,false), 'file-output');
+  const pdfSplitPages = button(local(['按范围拆分', 'Split by range']), event => exportPdfPageRanges(event.currentTarget as HTMLElement,true), 'split');
+  pdfOrganizeActions.append(pdfMovePages, pdfCopyPages, pdfDeletePages, pdfExtractPages, pdfSplitPages);
+  pdfOrganizeTools.append(pdfOrganizeButton, pdfSelectedCount, pdfOrganizeActions);
+  const navigationTitle = sideTitle(['导航', 'Navigation'], 'navigation');
+  navigation.append(navigationTitle, pdfOrganizeTools, navContent, pdfAttachments, pdfLayers);
+  const propertiesTitle = sideTitle(['属性', 'Properties'], 'properties');
+  properties.append(propertiesTitle, inspector);
+  const propertiesGrip = element('div', 'word-properties-grip');
+  propertiesGrip.tabIndex = 0;
+  propertiesGrip.setAttribute('role', 'separator');
+  propertiesGrip.setAttribute('aria-orientation', 'vertical');
+  propertiesGrip.setAttribute('aria-label', local(['调整属性窗格宽度', 'Resize properties pane']));
+  propertiesGrip.hidden = true;
+  workspace.insertBefore(propertiesGrip, properties);
+  const paneWidthKey = () => app.storage(document?.format === 'xlsx' ? ':sheet-properties-width'
+    : document?.format === 'pptx' ? ':slide-properties-width' : document?.format === 'pdf' ? ':pdf-properties-width' : ':word-properties-width');
+  function updatePaneWidth(width: number): void {
+    const next = Math.round(Math.min(workspace.clientWidth * .44, Math.max(135, width)));
+    properties.style.setProperty('--word-properties-width', next + 'px');
+    localStorage.setItem(paneWidthKey(), String(next));
+  }
+  let paneDrag: { origin: number; width: number; pointer: number } | undefined;
+  propertiesGrip.addEventListener('pointerdown', event => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    propertiesGrip.setPointerCapture(event.pointerId);
+    paneDrag = { origin: event.clientX, width: properties.getBoundingClientRect().width, pointer: event.pointerId };
+  });
+  propertiesGrip.addEventListener('pointermove', event => {
+    if (paneDrag?.pointer === event.pointerId) updatePaneWidth(paneDrag.width + paneDrag.origin - event.clientX);
+  });
+  for (const type of ['pointerup', 'pointercancel'] as const) propertiesGrip.addEventListener(type, () => { paneDrag = undefined });
+  propertiesGrip.addEventListener('keydown', event => {
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+    event.preventDefault();
+    updatePaneWidth(properties.getBoundingClientRect().width + (event.key === 'ArrowLeft' ? 16 : -16));
+  });
+  const rulerTrack = element('div', 'office-ruler-track');
+  rulerTrack.append(...Array.from({ length: 40 }, (_, index) => element('span', '', String(index))));
+  ruler.append(rulerTrack);
+  const pdfNavigation = (target: 'thumbnails' | 'attachments' | 'layers', caption: Caption, glyph: string) =>
+    button(local(caption), () => {
+      pdfReadNavigation = pdfReadNavigation === target ? undefined : target;
+      syncDisplay();
+    }, glyph);
+  const pdfThumbnails = pdfNavigation('thumbnails', ['缩略图', 'Thumbnails'], 'panel-left');
+  const pdfAttachmentButton = pdfNavigation('attachments', ['附件', 'Attachments'], 'paperclip');
+  const pdfLayerButton = pdfNavigation('layers', ['图层', 'Layers'], 'layers');
+  const pdfPrintButton = button(app.tr('printPreview'), () => app.act(() => printDocument()), 'printer');
+  function hasPdfProcessScreen(): boolean {
+    return obj(snapshot.pdfAccess).print !== false && list(snapshot.pages).some(page =>
+      page.pageNumber === pdf && list(page.renderOps).some(item =>
+        item.type === 'setHalftone' && obj(item.halftone).halftoneType === 5));
+  }
+  function openPdfProcessScreen(): void {
+    const signal = request?.signal;
+    if (!signal || signal.aborted) return;
+    const page = pdf;
+    const editable = document?.mode === 'edit' && snapshot.pdfCertifiedAnnotationsOnly !== true
+      && snapshot.pdfLegacyPageReorderOnly !== true;
+    showPdfProcessScreenProof(app, page, signal,
+      async (colorant, cancel) => {
+        const proof = await get({ view:'process-screen-proof', page, colorant }, cancel);
+        return { ...proof.content, revision: proof.document.revision };
+      }, editable ? async (resource, colorant, revision) => {
+        if (document?.revision !== revision || document.mode !== 'edit') {
+          throw new Error(local(['PDF 已修改，请重新打开色版预览。', 'The PDF changed. Open the plate preview again.']));
+        }
+        await applyCommand({ command: { kind:'pdf.useDefaultProcessScreen', pageNumber:page, resource, colorant } }, page);
+      } : undefined);
+  }
+  const pdfProcessScreen = button(local(['过程色色版预览', 'Process plate preview']), openPdfProcessScreen, 'grid-3x3');
+  const pdfProtectionButton = button(local(['PDF 保护设置', 'PDF protection settings']), () => app.act(protectPdf), 'lock');
+  const pdfCleanupImpact = button(local(['检查清理影响', 'Inspect cleanup impact']), () => app.act(openPdfCleanCopy), 'shield-alert');
+  const pdfCompareButton = button(local(['比对 PDF', 'Compare PDFs']), choosePdfComparison, 'files');
+  const pdfMediaButton = button(local(['媒体与印刷批注', 'Media and print annotations']), () => openPdfSpecialAnnotations(), 'list-checks');
+  function openPdfSpecialAnnotations(activatedAnnotation?: string) {
+    const lifetime = request?.signal;
+    const canRead = obj(snapshot.pdfAccess).copy !== false;
+    const annotations=list(snapshot.annotationIndex).filter(annotation=>!activatedAnnotation || annotation.id===activatedAnnotation);
+    showPdfSpecialAnnotations(app, annotations, canRead
+      ? (resource, signal) => app.api('document.resource', { ...scope, resource }, signal) : undefined, lifetime,
+    async (annotationId,assetRef,signal,modelElapsed) =>
+      (await get({view:'model-preview',annotationId,assetRef,modelElapsed},signal)).content,
+    document?.mode==='edit' && snapshot.pdfCertifiedAnnotationsOnly!==true && snapshot.pdfLegacyPageReorderOnly!==true
+      ? (annotationId,pageNumber,speed)=>applyCommand({command:{kind:'pdf.setModelAnimationSpeed',annotationId,pageNumber,speed}})
+      : undefined,{
+        read:canRead ? async (annotationId,page,viewRef,signal)=>
+          (await get({view:'rich-media-view',annotationId,page,viewRef},signal)).content : undefined,
+        setInitial:document?.mode==='edit' && snapshot.pdfCertifiedAnnotationsOnly!==true && snapshot.pdfLegacyPageReorderOnly!==true
+          ? (annotationId,pageNumber,viewRef)=>applyCommand({command:{kind:'pdf.setRichMediaInitialView',annotationId,pageNumber,viewRef}}) : undefined,
+        setClassicPlacement:document?.mode==='edit' && snapshot.pdfCertifiedAnnotationsOnly!==true && snapshot.pdfLegacyPageReorderOnly!==true
+          ? (annotationId,pageNumber,style)=>applyCommand({command:{kind:'pdf.setClassic3dPlacement',annotationId,pageNumber,style}}) : undefined,
+        setClassicNodeVisibility:document?.mode==='edit' && snapshot.pdfCertifiedAnnotationsOnly!==true && snapshot.pdfLegacyPageReorderOnly!==true
+          ? (annotationId,pageNumber,nodeName,visible)=>applyCommand({command:{kind:'pdf.setClassic3dNodeVisibility',annotationId,pageNumber,nodeName,visible}}) : undefined,
+      },activatedAnnotation);
+  }
+  function generatePdfContents(anchor:HTMLElement) {
+    const total=number(snapshot.pageCount), state=document, signal=request?.signal;
+    if(!total || !state || !signal) return;
+    app.form(anchor,[
+      {id:'title',label:local(['目录标题','Contents title']),value:local(['目录','Contents'])},
+      {id:'position',label:local(['插入前页码','Insert before page']),type:'number',value:'1'},
+    ],async ({title='',position='1'})=>{
+      const page=Number(position);
+      if(!Number.isSafeInteger(page)||page<1||page>total+1) {
+        throw new RangeError(local(['请选择有效的目录插入位置。','Choose a valid contents insertion position.']));
+      }
+      const planned=await get({view:'contents-plan',title,position:page,language:local(['zh','en'])},signal);
+      signal.throwIfAborted();
+      if(document?.revision!==state.revision || planned.document.revision!==state.revision) {
+        throw new Error(local(['PDF 已修改，请重新生成目录。','The PDF changed. Generate the contents again.']));
+      }
+      await applyCommand({command:obj(planned.content.command)},page);
+    });
+  }
+  function previewPdfOffice(format:'pptx'|'xlsx'|'docx',anchor:HTMLElement) {
+    const total=number(snapshot.pageCount);
+    const state=document;
+    const signal=request?.signal;
+    if(!total || !state || !signal) return;
+    const initial=selectedPdfPages().join(',') || (total<=80 ? '1–'+total : String(pdf));
+    app.form(anchor,[{id:'pages',label:local(['转换页码范围','Pages to convert']),value:initial}],async ({pages=''})=>{
+      const selected=pdfPageRange(pages,total,80);
+      if(!selected.length) throw new RangeError(local(['请选择 1 至 80 个有效 PDF 页码。','Choose 1 to 80 valid PDF pages.']));
+      const converted=await get({view:'pdf-'+format+'-conversion',pages:selected},signal);
+      signal.throwIfAborted();
+      if(converted.document.revision!==state.revision || document?.revision!==state.revision) {
+        throw new Error(local(['PDF 已修改，请重新预览转换。','The PDF changed. Preview the conversion again.']));
+      }
+      if(format==='docx') {
+        showPdfDocxConversion(app,converted.content,signal,downloadOfficeAsset,
+          (word,viewport)=>renderWordPapers(word,viewport,false,true,true));
+      } else {
+        const show=format==='pptx'?showPdfPptxConversion:showPdfXlsxConversion;
+        show(app,converted.content,signal,downloadOfficeAsset);
+      }
+    });
+  }
+  const wordPrintButton = button(app.tr('printPreview'), () => app.act(() => printDocument()), 'printer');
+  const slidePrintButton = button(app.tr('printPreview'), () => app.act(() => printDocument()), 'printer');
+  const wordNavigation = button(local(['文档导航', 'Document navigation']), () => toggle('navigation'), 'panel-left');
+  const setWordLayout = (layout: WordLayout) => {
+    wordViewportToRestore = wordViewportAnchor();
+    wordLayout = wordLayout === layout ? 'pages' : layout;
+    localStorage.setItem(wordLayoutKey, wordLayout);
+    controls(); content();
+  };
+  const wordWebLayout = button(local(['网页布局', 'Web layout']), () => setWordLayout('web'), 'globe');
+  const wordOutlineLayout = button(local(['大纲视图', 'Outline view']), () => setWordLayout('outline'), 'list-tree');
+  const wordTone = button(local(['护眼色', 'Paper tint']), () => {
+    wordPaperTone = !wordPaperTone;
+    localStorage.setItem(wordToneKey, wordPaperTone ? 'warm' : 'original');
+    syncDisplay();
+  }, 'sun');
+  const wordCommentsButton = button(local(['批注窗格', 'Comments pane']), wordComments.toggle, 'message-square');
+  const wordCompareButton = button(local(['比对 DOCX', 'Compare DOCX']), chooseWordComparison, 'files');
+  const slideNavigation = button(local(['幻灯片导航', 'Slide navigation']), () => toggle('navigation'), 'panel-left');
+  const slideNotesButton = button(local(['显示讲者备注', 'Show speaker notes']), () => toggle('notes'), 'notebook-pen');
+  slideNotesButton.setAttribute('aria-controls', notes.id);
+  const slideCopyReads = button(local(['按阅读顺序复制', 'Copy in reading order']), copySlideReadingOrder, 'copy');
+  const slideReviewButton = button(local(['批注窗格', 'Comments pane']), () => toggleSlideInspector('comments'), 'message-square');
+  const slideFullScreen = button(local(['全屏阅读', 'Full-screen reading']), () => app.act(async () => {
+    if (window.document.fullscreenElement === host) await window.document.exitFullscreen();
+    else await host.requestFullscreen();
+  }), 'maximize');
+  window.document.addEventListener('fullscreenchange', () => {
+    const active = window.document.fullscreenElement === host;
+    updateIconButton(slideFullScreen, local(active ? ['退出全屏阅读', 'Exit full-screen reading'] : ['全屏阅读', 'Full-screen reading']),
+      active ? 'minimize' : 'maximize');
+    slideFullScreen.setAttribute('aria-pressed', String(active));
+  }, { signal: viewEvents.signal });
+  slideFullScreen.setAttribute('aria-pressed', 'false');
+  const slideExtraView = button(local(['打开第二视图', 'Open second view']), showSlideCompanion, 'columns-2');
+  function syncPdfOrganization() {
+    const selected = selectedPdfPages();
+    pdfOrganizeButton.setAttribute('aria-pressed', String(pdfOrganizing));
+    pdfOrganizeActions.hidden = pdfSelectedCount.hidden = !pdfOrganizing;
+    pdfSelectedCount.textContent = `${selected.length} ${local(['页已选', 'selected'])}`;
+    pdfMovePages.disabled = pdfDeletePages.disabled = !selected.length || selected.length >= number(snapshot.pageCount);
+    pdfCopyPages.disabled = !selected.length;
+    pdfCopyPages.hidden = pdfDeletePages.hidden = pdfExtractPages.hidden = pdfSplitPages.hidden = snapshot.pdfLegacyPageReorderOnly === true;
+    for (const thumb of navContent.querySelectorAll<HTMLElement>('[data-office-pdf-page]')) {
+      if (pdfOrganizing) thumb.setAttribute('aria-pressed', String(pdfPageSelection.has(Number(thumb.dataset.officePdfPage))));
+      else thumb.removeAttribute('aria-pressed');
+    }
+  }
+  function selectPdfThumbnail(page: number, event: MouseEvent) {
+    if (!pdfOrganizing) return false;
+    const extend = event.metaKey || event.ctrlKey;
+    if (!extend) pdfPageSelection.clear();
+    if (event.shiftKey && pdfPagePivot !== undefined) {
+      const end = Math.max(page, pdfPagePivot);
+      for (let number = Math.min(page, pdfPagePivot); number <= end; number++) pdfPageSelection.add(number);
+    } else {
+      if (extend && pdfPageSelection.has(page)) pdfPageSelection.delete(page);
+      else pdfPageSelection.add(page);
+      pdfPagePivot = page;
+    }
+    syncPdfOrganization();
+    return true;
+  }
+  function syncDisplay(): void {
+    const edit = document?.mode === 'edit';
+    const masterView = edit && document?.format === 'pptx' && slideMasterSelection;
+    const closeNavigation = navigationTitle.querySelector('button');
+    if (closeNavigation) closeNavigation.hidden = Boolean(masterView);
+    const layers = document?.format === 'pdf' && pdfReadNavigation === 'layers' && list(obj(snapshot.optionalContent).groups).length > 0;
+    navigation.hidden = edit ? (!show('navigation') && !layers && !masterView) || document?.format === 'xlsx'
+      : document?.format === 'docx' || document?.format === 'pptx' ? !show('navigation') : document?.format !== 'pdf' || !pdfReadNavigation;
+    const attachments = !edit && document?.format === 'pdf' && pdfReadNavigation === 'attachments';
+    navContent.hidden = attachments || layers;
+    pdfAttachments.hidden = !attachments;
+    pdfLayers.hidden = !layers;
+    if (document?.format === 'pdf' && !navigation.hidden && !attachments && !layers) pdfReader?.thumbnails();
+    pdfOrganizeTools.hidden = !edit || document?.format !== 'pdf' || layers;
+    if (!pdfOrganizeTools.hidden) syncPdfOrganization();
+    if (!edit && pdfOrganizing) {
+      pdfOrganizing = false;
+      pdfPagePivot = undefined;
+      pdfPageSelection.clear();
+    }
+    pdfThumbnails.setAttribute('aria-pressed', String(pdfReadNavigation === 'thumbnails'));
+    pdfAttachmentButton.setAttribute('aria-pressed', String(pdfReadNavigation === 'attachments'));
+    pdfLayerButton.setAttribute('aria-pressed', String(pdfReadNavigation === 'layers'));
+    wordNavigation.setAttribute('aria-pressed', String(document?.format === 'docx' && show('navigation')));
+    wordPairButton.setAttribute('aria-pressed',String(wordPair.paired()));
+    wordWebLayout.setAttribute('aria-pressed', String(wordLayout === 'web'));
+    wordOutlineLayout.setAttribute('aria-pressed', String(wordLayout === 'outline'));
+    wordTone.setAttribute('aria-pressed', String(wordPaperTone));
+    if (document?.format === 'docx') workspace.dataset.wordPaperTone = !edit && wordPaperTone ? 'warm' : 'original';
+    else delete workspace.dataset.wordPaperTone;
+    wordCommentsButton.setAttribute('aria-pressed', String(wordComments.open));
+    const slideReview = document?.format === 'pptx' && !masterView && slideInspector === 'comments';
+    properties.hidden = snapshot.pdfLegacyPageReorderOnly === true || (!edit && !slideReview) || !show('properties') || document?.format === 'docx' && wordComments.open;
+    propertiesGrip.hidden = properties.hidden;
+    const width = Number(localStorage.getItem(paneWidthKey()));
+    if (!propertiesGrip.hidden && width > 0) properties.style.setProperty('--word-properties-width', width + 'px');
+    ruler.hidden = snapshot.pdfLegacyPageReorderOnly === true || !edit || !show('ruler');
+    rulerTrack.hidden = document?.format === 'docx' || document?.format === 'pptx' && !masterView;
+    updateSlideRulers?.();
+    refreshWordRulers?.();
+    workspace.dataset.guides = String(edit && show('guides'));
+    workspace.dataset.grid = String(edit && document?.format === 'pptx' && show('grid'));
+    workspace.dataset.marks = String(edit && show('marks'));
+    notes.hidden = document?.format !== 'pptx' || Boolean(masterView) || !show('notes');
+    slideNavigation.setAttribute('aria-pressed', String(document?.format === 'pptx' && !navigation.hidden));
+    slideNotesButton.setAttribute('aria-pressed', String(!notes.hidden));
+    slideNotesButton.setAttribute('aria-expanded', String(!notes.hidden));
+    slideReviewButton.setAttribute('aria-pressed', String(Boolean(slideReview && !properties.hidden)));
+  }
+
+  async function readOfficeFile(path: string, extensions: readonly string[]): Promise<OfficeFile> {
+    const mimeByExtension: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif',
+      mp4: 'video/mp4', webm: 'video/webm', mp3: 'audio/mpeg', wav: 'audio/wav', m4a: 'audio/mp4', svg: 'image/svg+xml', ttf: 'font/ttf' };
+    const name = path.split(/[\\/]/u).at(-1) ?? path;
+    const extension = name.split('.').at(-1)?.toLowerCase() ?? '';
+    if (extensions.length && !extensions.includes(extension)) throw new Error(local(['请选择支持的文件格式', 'Choose a supported file format']) + ' · ' + extensions.join(', '));
+    const inspected = await invoke(app, 'file_inspect', { path }, scope.workspace);
+    const file = obj(inspected.value);
+    if (number(file.size) > 20 * 1024 * 1024) throw new Error(local(['插入的文件不能超过 20 MiB', 'Inserted files must be at most 20 MiB']));
+    const reply = await invoke(app, 'file_attach', { path }, scope.workspace);
+    const res = text(obj(reply.value).id);
+    if (!res) throw new Error(reply.text);
+    const blob = await app.resourceBlob(res);
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    let binary = '';
+    for (let index = 0; index < bytes.length; index += 8192) binary += String.fromCharCode(...bytes.subarray(index, index + 8192));
+    return { path,name,mime:mimeByExtension[extension] ?? blob.type ?? 'application/octet-stream',base64:btoa(binary) };
+  }
+
+  function chooseFile(caption: Caption, _anchor: HTMLElement, extensions: readonly string[], run: (data: OfficeFile) => Promise<void>): void {
+    openPathPicker(app,{ kind:'file',title:local(caption),accept:app.tr('confirm'),workspace:scope.workspace,
+      confirm:async ([path]) => run(await readOfficeFile(path,extensions)),
+    });
+  }
+  function chooseFiles(caption: Caption, extensions: readonly string[], run: (data: OfficeFile[]) => Promise<void>): void {
+    openPathPicker(app,{ kind:'file',multiple:true,title:local(caption),accept:app.tr('confirm'),workspace:scope.workspace,
+      confirm:async paths => {
+        if (paths.length > 16) throw new Error(local(['每次最多导入 16 张图片','Import up to 16 pictures at a time']));
+        const data: OfficeFile[] = [];
+        let size = 0;
+        for (const path of paths) {
+          const next = await readOfficeFile(path,extensions);
+          size += next.base64.length;
+          if (size > 80 * 1024 * 1024) throw new Error(local(['所选图片超过导入大小上限','The selected pictures exceed the import limit']));
+          data.push(next);
+        }
+        await run(data);
+      },
+    });
+  }
+
+  const sheetFind = button(local(['工作表查找选项', 'Worksheet find options']), event =>
+    searchForm(event.currentTarget as HTMLElement), 'list-filter');
+  const sheetRevisionHistory = button(local(['工作簿修订历史', 'Workbook revision history']),
+    event => showSheetRevisionHistory(event.currentTarget as HTMLElement), 'history');
+  const sheetAnnotations = button(local(['批注与备注', 'Comments and notes']),
+    event => showSheetAnnotations(event.currentTarget as HTMLElement, 'view'), 'messages-square');
+  const presentationFind = button(local(['全稿查找', 'Find in presentation']), event => {
+    const anchor = event.currentTarget as HTMLElement;
+    if (find.value.trim()) app.act(() => showSlideMatches(anchor, find.value.trim()));
+    else searchForm(anchor);
+  }, 'list-filter');
+  const wordFindRuns = (paragraph?: Fields) => list(paragraph?.runs).map(run => ({ text: text(run.text), format: { ...run, ...obj(run.style) } }));
+  function captureWordFindStory(target: EventTarget | null): void {
+    if (document?.format !== 'docx' || !(target instanceof Element) || !documentRoot.contains(target)) return;
+    const story = target.closest<HTMLElement>('.word-page-story, .word-note-entry');
+    const page = story?.closest<HTMLElement>('[data-document-page]')?.dataset.documentPage;
+    const note = story?.querySelector<HTMLElement>('[data-word-note-back]')?.dataset.wordNoteBack;
+    wordFindStory = story && page ? {
+      name: note?.split(':', 1)[0] || story.dataset.wordStory || (story.tagName === 'HEADER' ? 'header' : 'footer'), page, note,
+    } : undefined;
+  }
+  documentRoot.addEventListener('pointerdown', event => captureWordFindStory(event.target));
+  documentRoot.addEventListener('focusin', event => captureWordFindStory(event.target));
+  function advancedWordSearch(replace: boolean): void {
+    if (document?.format !== 'docx') return;
+    wordSearchDialog?.close();
+    const selectedStory = wordFindStory;
+    const storyCaption = selectedStory?.name === 'header' ? local(['页眉','Header']) : selectedStory?.name === 'footer'
+      ? local(['页脚','Footer']) : selectedStory?.name === 'footnote' ? local(['脚注','Footnote'])
+      : selectedStory?.name === 'endnote' ? local(['尾注','Endnote']) : local(['正文','Main text']);
+    const selectedFormat = wordFindFormatting(wordFindRuns(wordTarget.paragraph), wordTarget.start ?? 0, wordTarget.end ?? 0);
+    const dialog = openWordAdvancedFind(app, host, replace, {
+      story: storyCaption,
+      format: selectedFormat,
+      search(query, currentStory, options) {
+        const groups: WordFindGroup[] = [];
+        if (currentStory && selectedStory) {
+          const page = '.office-page[data-document-page="' + CSS.escape(selectedStory.page) + '"]';
+          const story = selectedStory.note
+            ? '.word-note-entry:has([data-word-note-back="' + CSS.escape(selectedStory.note) + '"])'
+            : page + ' .word-page-story[data-word-story="' + CSS.escape(selectedStory.name) + '"]';
+          const paragraphs = [...documentRoot.querySelectorAll<HTMLElement>(story + ' p')].map(node => ({
+            nodes: [node], text: node.textContent || '',
+          }));
+          groups.push({ story: storyCaption, paragraphs });
+        } else {
+          let lastContainer = '';
+          const rendered = new Map<string, WordFindGroup['paragraphs'][number]>();
+          for (const node of documentRoot.querySelectorAll<HTMLElement>('p[data-paragraph]')) {
+            if (node.closest('[data-word-repeated-header], .word-page-story, .word-page-notes')) continue;
+            const id = node.dataset.paragraph!;
+            const retained = rendered.get(id);
+            if (retained) { retained.nodes.push(node); continue }
+            const model = wordNodes.get(id);
+            if (!model) continue;
+            const container = node.closest<HTMLElement>('[data-word-cell]')?.dataset.wordCell || 'body';
+            if (container !== lastContainer) {
+              lastContainer = container;
+              groups.push({ story: local(['正文','Main text']), paragraphs: [] });
+            }
+            const runs = wordFindRuns(model);
+            const paragraph = { id, text: text(model.text), nodes: [node], runs,
+              editable: wordEditable() && obj(snapshot.word).trackChanges !== true && isWordTextEditable(list(model.runs)) };
+            rendered.set(id, paragraph);
+            groups.at(-1)!.paragraphs.push(paragraph);
+          }
+        }
+        return { revision: document?.revision ?? -1, matches: wordFindMatches(groups, query, options) };
+      },
+      select(hit: WordFindHit) {
+        const locate = ({ source, offset }: WordFindHit['first'], end: boolean): HTMLElement | undefined =>
+          source.nodes.find(node => offset < wordFragmentEnd(node) || end && offset === wordFragmentEnd(node)) ?? source.nodes.at(-1);
+        const start = locate(hit.first, false);
+        const end = locate(hit.last, true);
+        if (!start || !end || !start.isConnected || !end.isConnected) return;
+        const page = Number(start.closest<HTMLElement>('[data-document-page]')?.dataset.documentPage);
+        if (page) openPage?.(page);
+        const a = wordTextPoint(start, hit.first.offset);
+        const b = wordTextPoint(end, hit.last.offset);
+        const range = window.document.createRange();
+        range.setStart(a.node, a.offset);
+        range.setEnd(b.node, b.offset);
+        clearWordSearch();
+        CSS.highlights.set('echo-word-find', wordSearchHighlight = new Highlight(range));
+        selectMatch(range);
+      },
+      async replace(revision, ranges, replacement) {
+        if (document?.revision !== revision || !wordEditable()) {
+          throw new Error(local(['文档已更改，请重新预览。', 'The document changed. Preview the replacements again.']));
+        }
+        await applyCommand({ command: { kind: 'word.replaceFoundRanges', ranges, replacement } });
+      },
+    });
+    wordSearchDialog = dialog;
+    const place = () => {
+      if (!dialog.open) return;
+      const bodyTop = documentRoot.getBoundingClientRect().top;
+      const origin = dialog.offsetParent?.getBoundingClientRect().top ?? 0;
+      dialog.style.top = Math.max(8, Math.round(bodyTop - origin) + 6) + 'px';
+    };
+    const observer = new ResizeObserver(place);
+    observer.observe(documentRoot);
+    dialog.addEventListener('close', () => observer.disconnect(), { once: true });
+    place();
+  }
+  function openSheetSearch(replace: boolean): void {
+    if (document?.format !== 'xlsx' || document.mode !== 'edit') return;
+    sheetSearchDialog?.close();
+    const dialog = openSheetFindReplace(app,host,replace,{
+      initial: find.value,
+      selection: sheetTarget,
+      async search(criteria) {
+        commitInput();
+        await pendingMutation;
+        if (document?.format !== 'xlsx' || document.mode !== 'edit') throw new Error(local(['工作表已关闭','The worksheet closed']));
+        const revision = document.revision;
+        const { content } = await get({view:'search',...criteria},request?.signal);
+        if (document?.revision !== revision) throw new Error(local(['工作簿已更改，请重新查找','The workbook changed. Search again.']));
+        return { revision, matches: list(content.matches) as SheetFindHit[], truncated: content.truncated === true };
+      },
+      locate: (sheet,cell) => { sheetView?.locate(sheet,cell) },
+      async write(revision, commands) {
+        if (document?.revision !== revision || document.mode !== 'edit') throw new Error(local(
+          ['工作簿已更改，请重新预览替换。','The workbook changed. Preview the replacements again.']));
+        await applyCommand({ command: commands.length === 1 ? commands[0] : { kind:'document.batch',commands } });
+      },
+    });
+    sheetSearchDialog = dialog;
+    const place = () => {
+      if (!dialog.open) return;
+      const top = documentRoot.getBoundingClientRect().top - (dialog.offsetParent?.getBoundingClientRect().top ?? 0);
+      dialog.style.top = Math.max(8,Math.round(top)+6)+'px';
+    };
+    const observer = new ResizeObserver(place);
+    observer.observe(documentRoot);
+    dialog.addEventListener('close',()=>observer.disconnect(),{once:true});
+    place();
+  }
+  function searchForm(anchor: HTMLElement, replace?: boolean): void {
+    const inSheet = document?.format === 'xlsx';
+    if (inSheet && document?.mode === 'edit') { openSheetSearch(replace === true); return }
+    const inSlides = document?.format === 'pptx' && !replace;
+    app.form(anchor, [{ id: 'query', label: app.tr('find'), value: find.value }, ...(replace ? [{ id: 'replacement', label: app.tr('replaceWith') }]
+      : inSheet ? [{ id: 'queryMode', label: local(['查找范围', 'Look in']), options: [
+        { value: 'value', label: local(['值', 'Values']) }, { value: 'formula', label: local(['公式', 'Formulas']) },
+        { value: 'annotation', label: local(['备注和批注', 'Notes and comments']) },
+      ] }] : inSlides && document?.mode === 'edit' ? [{ id: 'queryMode', label: local(['查找范围', 'Look in']), options: [
+        { value: 'slide', label: local(['当前幻灯片', 'Current slide']) },
+        { value: 'all', label: local(['全部幻灯片', 'All slides']) },
+      ] }] : [])], async ({ query, queryMode }) => {
+        if (!query?.trim()) return;
+        find.value = query;
+        if (inSheet) {
+          const signal = request?.signal;
+          const { content } = await get({ view: 'search', query: query.trim(), queryMode }, signal);
+          if (signal?.aborted) return;
+          const matches = list(content.matches);
+          if (!matches.length) { app.alert(app.tr('noMatch')); return }
+          app.popups.menu(anchor, matches.map(match => ({ label: text(match.name) + '!' + text(match.ref),
+            shortcut: String(match.text ?? '').replace(/\s+/gu, ' ').slice(0, 80), run: () => { sheetView?.locate(text(match.sheet), text(match.ref)) } })),
+          { caption: local(['查找结果', 'Find results']) });
+          return;
+        }
+        if (inSlides) {
+          await showSlideMatches(anchor, query.trim(), queryMode === 'slide' ? slide + 1 : undefined);
+          return;
+        }
+        if (document?.format === 'pdf' && document.mode === 'edit') {
+          await showPdfMatches(anchor, query.trim());
+          return;
+        }
+        await findText(query);
+      });
+  }
+  const rtdConnection = crypto.randomUUID();
+  const rtdFeed = createSheetRtdFeed({ signal: viewEvents.signal,
+    async update(payload) { await get({ view: 'rtd-feed', payload, connection: rtdConnection }, viewEvents.signal) },
+    async read(path) {
+      const inspected = await invoke(app, 'file_inspect', { path }, scope.workspace, viewEvents.signal);
+      if (number(obj(inspected.value).size) > 262_144) throw new Error('Real-time data source is unavailable');
+      const source = await invoke(app, 'file_read', { path, lines: Number.MAX_SAFE_INTEGER, encoding: 'utf-8' }, scope.workspace, viewEvents.signal);
+      return source.text;
+    },
+    changed() { sheetView?.refreshLiveValues() },
+  });
+  function sheetRtd(anchor: HTMLElement): void {
+    const source = rtdFeed.current();
+    app.popups.menu(anchor, [
+      { label: local(['选择实时数据 JSON 文件','Choose a real-time data JSON file']), icon: 'file-json', run: () =>
+        chooseFile(['实时数据源','Real-time data source'], anchor, ['json'], async ({ path, name, base64 }) => {
+          const payload = new TextDecoder('utf-8', { fatal: true }).decode(Uint8Array.from(atob(base64), char => char.charCodeAt(0)));
+          await rtdFeed.connect({ path, name, payload });
+        }) },
+      { label: local(['保存这次计算结果','Apply current real-time results']), icon: 'save', disabled: !source,
+        run: () => {
+          const current = rtdFeed.current();
+          if (current) return tools.dispatch({ kind: 'workbook.captureRtd', payload: current.payload });
+        } },
+      { label: local(['断开实时数据','Disconnect real-time data']), icon: 'unplug', disabled: !source, run: () => rtdFeed.disconnect() },
+    ], { caption: source ? source.name + (source.stale ? ' · ' + local(['等待更新','Waiting for update']) : '')
+      : local(['实时数据连接','Real-time data connection']) });
+  }
+  const view: OfficeView = { tools, pageTools, show, toggle, file: chooseFile, files: chooseFiles, navigate: page => openPage?.(page),
+    search: replace => searchForm(ribbon, replace),
+    sheetRtd,
+    sheetAttachment:downloadSheetAttachment,
+    sheetCamera:addSheetCamera,
+    async sheetData(kind,fields) {
+      commitInput();
+      await pendingMutation;
+      return (await get({view:kind,...fields})).content;
+    },
+    xmlMap: {
+      async sources() { return (await get({view:'xmlMap'})).content.maps as WorkbookXmlMap[] },
+      async import(mapId,base64) {
+        return (await get({view:'xmlMap',action:'import',mapId,base64})).content as {commands: WorkbookXmlValueCommand[]; matched: number};
+      },
+      async export(mapId) {
+        commitInput();
+        await pendingMutation;
+        return (await get({view:'xmlMap',action:'export',mapId})).content as {name: string; xml: string};
+      },
+    },
+  };
+  wordMailMerge = createWordMailMerge(view, {
+    snapshot: () => obj(snapshot.word),
+    reload: load,
+    export: async request => {
+      commitInput();
+      await pendingMutation;
+      return (await get({ view: 'word-mail-merge-export', ...request })).content;
+    },
+    print: projected => printWordDocument(projected),
+  });
+
+  function currentSlide(): Fields { return list(obj(snapshot.presentation).slides)[slide] ?? {} }
+  function slideViewSource() {
+    const base = obj(snapshot.presentation);
+    const size = obj(base.slideSize);
+    return { name: document?.name ?? tab.name, width: number(size.width) || 12_192_000, height: number(size.height) || 6_858_000,
+      pages: list(base.slides).map(item => ({ id: text(item.id), label: slideTitle(item), hidden: item.hidden === true })) };
+  }
+  function showSlideCompanion(): void {
+    if (slideCompanion?.dialog.open) {
+      slideCompanion.dialog.focus();
+      return;
+    }
+    if (document?.format !== 'pptx') return;
+    slideCompanion = openSlideCompanion(app, {
+      source: slideViewSource, active: slide + 1, key: savedSlide, parent: viewEvents.signal,
+      canvas: index => {
+        const base = obj(snapshot.presentation);
+        return slideCanvas(base, list(base.slides)[index]!);
+      },
+      render: (index, navigate, surface) => {
+        const base = obj(snapshot.presentation);
+        slideSurface(base, list(base.slides)[index]!, 'companion', undefined, surface, navigate);
+      },
+    });
+  }
+  function showSlideSorter(): void {
+    if (slideSorter?.dialog.open || document?.format !== 'pptx' || document.mode !== 'edit') return;
+    slideSorter = openSlideSorter(app, {
+      source: slideViewSource, active: slide + 1, parent: viewEvents.signal,
+      render: index => {
+        const base = obj(snapshot.presentation);
+        return slideSurface(base, list(base.slides)[index]!, true);
+      },
+      navigate: page => openPage?.(page),
+      apply: commands => applyCommand({ command: { kind: 'document.batch', commands } }),
+    });
+  }
+  function slideNativeSelection(): SlideNativeSelection | undefined {
+    const page = currentSlide();
+    const slideId = text(page.id);
+    if (!slideId) return;
+    const available = new Set(slideTargets(list(page.elements)).map(({ shape }) => text(shape.id)));
+    const ids = shapeIds.filter(id => available.has(id));
+    const range = slideTextRange?.slideId === slideId && ids.includes(slideTextRange.shapeId) ? { ...slideTextRange } : undefined;
+    return { slideId, ids, cell: ids.length === 1 ? slideCell : undefined, range };
+  }
+  function jumpToNativeSlide(slideId: string): HTMLElement | undefined {
+    const index = list(obj(snapshot.presentation).slides).findIndex(item => item.id === slideId);
+    if (index < 0) return;
+    if (slide !== index) openPage?.(index + 1);
+    return documentRoot.querySelector<HTMLElement>(`.slide-surface[data-document-page="${index + 1}"]`) ?? undefined;
+  }
+  function restoreSlideNativeSelection(selection: SlideNativeSelection): void {
+    const surface = jumpToNativeSlide(selection.slideId);
+    if (!surface) return;
+    const shapes = new Map(slideTargets(list(currentSlide().elements)).map(({ shape }) => [text(shape.id), shape]));
+    const ids = selection.ids.filter(id => shapes.has(id));
+    const cell = selection.cell && surface.querySelector(`[data-slide-cell="${CSS.escape(selection.cell)}"]`) ? selection.cell : undefined;
+    setSlideSelection(ids, surface, cell);
+    const range = selection.range;
+    if (range && ids.includes(range.shapeId)) {
+      const maximum = text(shapes.get(range.shapeId)?.text).length;
+      slideTextRange = { ...range, start: Math.min(maximum, range.start), end: Math.min(maximum, range.end) };
+      paintSlideTextRange();
+    }
+  }
+  function currentSlideReaderAnchor(): SlideReaderAnchor | undefined {
+    const slideId = text(currentSlide().id);
+    const surface = documentRoot.querySelector(`.slide-surface[data-document-page="${slide + 1}"]`);
+    if (!slideId || !surface) return;
+    const page = surface.getBoundingClientRect();
+    const viewport = documentRoot.getBoundingClientRect();
+    return { slideId, top: page.top - viewport.top, left: page.left - viewport.left };
+  }
+  function restoreSlideReaderAnchor(anchor: SlideReaderAnchor): void {
+    const surface = jumpToNativeSlide(anchor.slideId);
+    if (!surface) return;
+    const page = surface.getBoundingClientRect();
+    const viewport = documentRoot.getBoundingClientRect();
+    documentRoot.scrollBy({ top: page.top - viewport.top - anchor.top, left: page.left - viewport.left - anchor.left, behavior: 'instant' });
+  }
+
+  function paintSlideTextRange(): void {
+    if (!CSS.highlights || document?.format !== 'pptx') return;
+    const selected = slideTextRange;
+    const shape = selected && documentRoot.querySelector('.slide-surface:not([hidden]) [data-slide-shape="' + CSS.escape(selected.shapeId) + '"]');
+    if (!selected || selected.end <= selected.start || !shape || selected.slideId !== currentSlide().id) {
+      CSS.highlights.delete('office-slide-selection');
+      return;
+    }
+    const ranges: Range[] = [];
+    for (const span of shape.querySelectorAll<HTMLElement>(':scope > .slide-text-box [data-slide-text-offset]')) {
+      const content = span.firstChild;
+      const offset = Number(span.dataset.slideTextOffset);
+      if (!content || content.nodeType !== Node.TEXT_NODE || !Number.isFinite(offset)) continue;
+      const start = Math.max(0, selected.start - offset);
+      const end = Math.min(content.textContent!.length, selected.end - offset);
+      if (end <= start) continue;
+      const range = window.document.createRange();
+      range.setStart(content, start);
+      range.setEnd(content, end);
+      ranges.push(range);
+    }
+    if (ranges.length) CSS.highlights.set('office-slide-selection', new Highlight(...ranges));
+    else CSS.highlights.delete('office-slide-selection');
+  }
+
+  function configureSlideTool(drawing?: SlideDrawingTool, brush?: NonNullable<typeof slideBrush>): void {
+    drawingTool = drawing;
+    slideBrush = brush;
+    if (drawing) documentRoot.dataset.slideDrawTool = drawing.kind;
+    else delete documentRoot.dataset.slideDrawTool;
+    if (brush) documentRoot.dataset.slideBrush = brush.kind;
+    else delete documentRoot.dataset.slideBrush;
+    syncRibbon();
+  }
+
+  function startSlideDrawing(tool: SlideDrawingTool): void {
+    configureSlideTool(drawingTool?.kind === tool.kind && (tool.kind !== 'preset' || drawingTool.kind === 'preset'
+      && drawingTool.preset === tool.preset) ? undefined : tool);
+  }
+
+  async function startSlideBrush(kind: 'format' | 'animation'): Promise<void> {
+    if (slideBrush?.kind === kind) { configureSlideTool(); return }
+    const slideId = currentSlide().id;
+    const shapeId = shapeIds[0];
+    if (!slideId || shapeIds.length !== 1 || !shapeId) return;
+    const ready = pendingMutation.then(async () => {
+      const clip = (await get({ view: 'shape-clipboard', slideId, shapeIds: [shapeId], includeTiming: kind === 'animation' })).content;
+      const dataBase64 = text(clip.dataBase64);
+      if (!dataBase64 || kind === 'animation' && clip.hasTiming !== true) {
+        throw new Error(local(['该对象没有可应用的动画', 'This object has no transferable animation']));
+      }
+      return dataBase64;
+    });
+    const capturing = { kind, slideId, shapeId, ready };
+    configureSlideTool(undefined, capturing);
+    try { await ready }
+    catch (error) {
+      if (slideBrush === capturing) configureSlideTool();
+      throw error;
+    }
+  }
+
+  async function useSlideBrush(item: Fields, shape: Fields): Promise<void> {
+    const brush = slideBrush;
+    if (!brush || brush.slideId === item.id && brush.shapeId === shape.id) return;
+    const dataBase64 = await brush.ready;
+    if (slideBrush !== brush || document?.mode !== 'edit') return;
+    const kind = brush.kind === 'format' ? 'presentation.paintShapeFormat' : 'presentation.paintShapeAnimation';
+    await applyCommand({ command: { kind, slideId: item.id, shapeId: shape.id, dataBase64, sameDocument: true } });
+    if (slideBrush === brush) configureSlideTool();
+  }
+
+  async function copySlideObjects(): Promise<void> {
+    const slideId = currentSlide().id;
+    const copiedIds = [...shapeIds];
+    if (!slideId || !copiedIds.length) return;
+    const previous = slideClipboard.get(app);
+    const ready = pendingMutation.then(async () => {
+      const result = await get({ view: 'shape-clipboard', slideId, shapeIds: copiedIds });
+      const dataBase64 = text(result.content.dataBase64);
+      if (!dataBase64) throw new Error(local(['未能复制所选对象', 'Unable to copy the selected objects']));
+      return dataBase64;
+    });
+    const clip = { origin: id, ready };
+    slideClipboard.set(app, clip);
+    try { await ready }
+    catch (error) {
+      if (slideClipboard.get(app) === clip) {
+        if (previous) slideClipboard.set(app, previous);
+        else slideClipboard.delete(app);
+      }
+      throw error;
+    } finally { if (!disposed) syncRibbon() }
+  }
+
+  async function pasteSlideObjects(): Promise<void> {
+    const clip = slideClipboard.get(app);
+    const slideId = currentSlide().id;
+    if (!clip || !slideId) return;
+    await pendingMutation;
+    const dataBase64 = await clip.ready;
+    if (disposed) return;
+    await applyCommand({ command: { kind: 'presentation.pasteShapes', slideId, sameDocument: clip.origin === id, dataBase64 } });
+  }
+
+  function toggleSlideInspector(kind: SlideInspector): void {
+    display.properties = slideInspector !== kind || !show('properties');
+    slideInspector = kind;
+    localStorage.setItem(displayKey, JSON.stringify(display));
+    syncDisplay();
+    syncRibbon();
+    if (document?.mode === 'read') renderInspector();
+  }
+
+  function locateSlideComment(key: string, page: number, shapeId?: string): void {
+    slideCommentSelection.active = key;
+    openPage?.(page);
+    const surface = documentRoot.querySelector<HTMLElement>(`.slide-surface[data-document-page="${page}"]`);
+    const target = shapeId ? surface?.querySelector<HTMLElement>(`[data-slide-shape="${CSS.escape(shapeId)}"]`) : undefined;
+    if (target) {
+      if (document?.mode === 'edit') selectSlideShape(target, undefined);
+      target.tabIndex = -1;
+      target.focus({ preventScroll: true });
+      target.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
+    renderInspector();
+  }
+
+  function switchSlideMaster(partPath?: string): void {
+    slideMasterSelection = partPath === undefined ? undefined : { partPath };
+    content();
+  }
+
+  function hasSheetAnnotations(): boolean {
+    return sheets().some(sheet => sheet.state !== 'hidden' && sheet.state !== 'veryHidden'
+      && (list(obj(sheet.review).classicComments).length > 0 || list(obj(sheet.review).conversations).length > 0));
+  }
+
+  function showSheetAnnotations(anchor: HTMLElement, mode: SheetReviewRequest, target: Pick<SheetSelection, 'sheet' | 'cell'> | undefined = sheetTarget): void {
+    if (document?.format !== 'xlsx' || !target) return;
+    openSheetReview(app, anchor.getBoundingClientRect(), target, mode, {
+      sheets, editable: () => document?.mode === 'edit',
+      author: () => {
+        const displayName = readWordFieldProfile().name?.slice(0, 255) || 'mokrew';
+        return { displayName, userId: displayName, providerId: 'None' };
+      },
+      locate: point => sheetView?.locate(point.sheet, point.cell) === true,
+      write: command => applyCommand({ command }),
+    });
+  }
+
+  function showSheetRevisionHistory(anchor: Anchor): void {
+    if (document?.format !== 'xlsx' || !obj(snapshot.workbook).revisionHistory) return;
+    openSheetRevisionHistory(app, anchor, sheetTarget, async (fields, signal) => {
+      await pendingMutation;
+      return (await get(fields, signal)).content;
+    }, (sheet, start, end) => { sheetView?.locate(sheet, start, end) });
+  }
+
+  function syncRibbon(): void {
+    if (!wordAssistance.pane.hidden) wordAssistance.update();
+    if (!document || document.mode !== 'edit') return;
+    undo.disabled = !document.canUndo;
+    redo.disabled = !document.canRedo;
+    const current = currentSlide();
+    const shapes = slideTargets(list(current.elements)).map(({ shape }) => shape).filter(shape => shapeIds.includes(text(shape.id)));
+    const tabs = document.format === 'docx' ? wordRibbon(view, obj(snapshot.word), wordTarget, wordSection, wordReview, wordComments,
+      (story, focusPageNumber) => editPageStory(story, undefined, focusPageNumber), (id, members) => {
+        const hit = jumpToWordRevision?.(members);
+        if (!hit) return;
+        wordReview.select(id);
+        scheduleRibbon();
+      }, chooseWordComparison, selectedEquation ? {
+        linear: equationModes.linear(selectedEquation),
+        switch: linear => app.act(() => switchWordEquationView(linear)),
+      } : undefined, {
+        codes: wordFieldCodes,
+        toggle: () => { wordFieldCodes = !wordFieldCodes; content() },
+        settle: settleDocumentWordFields,
+        paginateReference: async source => {
+          const response = await get({ view: 'word-referenced-document', ...source });
+          const referenced = obj(response.content.word);
+          const measuring = element('div', 'document-body office-print-measure');
+          measuring.style.width = '1640px';
+          measuring.setAttribute('aria-hidden', 'true');
+          host.append(measuring);
+          try {
+            const pages = renderWordPapers(referenced, measuring, false, true, true);
+            return wordFieldPagination(pages, list(referenced.sections));
+          } finally { measuring.remove() }
+        },
+        refresh: ids => ({
+          kind: 'word.refreshFields',
+          timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+          userProfile: readWordFieldProfile(),
+          ...(ids ? { fieldIds: ids } : {}),
+          ...(wordPapers.length ? { pagination: wordFieldPagination(wordPapers, list(obj(snapshot.word).sections)) } : {}),
+        }),
+      }, {
+        available: Boolean(wordClipboardSelection()), cut: () => app.act(cutWord), paste: mode => app.act(() => pasteWord(mode)),
+      }, advancedWordSearch, {
+        available: Boolean(brushFormat()), armed: Boolean(wordFormatBrush),
+        toggle: () => setWordFormatBrush(wordFormatBrush ? undefined : brushFormat()),
+      }, wordEditable() ? {
+        canSuggest: Boolean(wordSuggestionTarget()), suggest: anchor => app.act(() => showWordSuggestions(anchor)),
+        configure: anchor => openWordAutoCorrect(app, anchor, selectedWordLocale()),
+      } : undefined, { open: wordPair.open, enabled: wordPair.paired() }, wordMailMerge, {
+        active: wordDesignMode,
+        toggle: () => { wordDesignMode = !wordDesignMode; content() },
+      }, {
+        count: anchor => {
+          const input = window.document.activeElement;
+          const selection = input instanceof HTMLTextAreaElement && documentRoot.contains(input) && input.matches('.document-inline-input')
+            ? input.value.slice(input.selectionStart, input.selectionEnd)
+            : plainWordSelection(documentRoot, window.getSelection());
+          showWordCount(view.tools, anchor, selection, () => Array.from(wordBodyText(list(obj(snapshot.word).blocks))).join('\n'));
+        },
+        copy: wordCopySelection.open,
+        review: showWordAssistance,
+        presentation: anchor => {
+          const selection = currentWordRange();
+          showWordSelectionSlides(tools, anchor, selection ? wordSelectionSlides(list(obj(snapshot.word).blocks), selection) : []);
+        },
+      })
+      : document.format === 'xlsx' ? sheetRibbon(view, sheets(), () => sheetTarget, selectedDrawing, obj(obj(snapshot.workbook).calculation),
+        list(obj(snapshot.workbook).namedStyles), obj(obj(snapshot.workbook).theme), obj(obj(snapshot.workbook).protection),
+        () => list(obj(snapshot.workbook).definedNameEntries),
+        auditFormula, sheetTraces.length > 0, editSheetNumberFormat, (anchor, selection) => {
+          const sheet = sheets().find(entry => entry.id === selection.sheet);
+          const rule = list(sheet?.dataValidations).find(item => Array.isArray(item.ranges) && item.ranges.some(range => {
+            const area = sheetRange(String(range));
+            return area && selection.row >= area.start.row && selection.row <= area.end.row
+              && selection.column >= area.start.column && selection.column <= area.end.column;
+          }));
+          openSheetDataValidation(app, anchor, selection.sheet, selection.range, rule as SheetValidationRule | undefined, command => tools.dispatch(command));
+        }, (anchor, selection) => {
+          const sheet = sheets().find(entry => entry.id === selection.sheet);
+          const rules = list(sheet?.conditionalFormattingRules) as unknown as SheetConditionalRule[];
+          openSheetConditionalFormatting(app, anchor, selection.sheet, selection.range, rules, command => tools.dispatch(command),
+            rule => sheetView?.previewConditional(selection.sheet, rule));
+        }, (tool, anchor, selection) => {
+          const read = async (fields: Fields, signal: AbortSignal) => {
+            await pendingMutation;
+            return (await get(fields, signal)).content;
+          };
+          const apply = (command: Fields) => tools.dispatch(command);
+          const locate = (cell: string) => { sheetView?.locate(selection.sheet, cell); };
+          if (tool === 'splitWorksheet') openSheetWorkbookSplit(app,anchor,selection.range,async (criteria,signal)=>{
+            commitInput();
+            await pendingMutation;
+            signal.throwIfAborted();
+            const revision=document?.revision ?? -1;
+            const {content}=await get({view:'selection-split',sheet:selection.sheet,...criteria},signal);
+            if (document?.revision!==revision) throw new Error(local(['工作簿已更改，请重新预览。','The workbook changed. Preview it again.']));
+            return {revision,groups:list(content.groups).map(row=>({name:text(row.name),rows:number(row.rows)})),commands:list(content.commands)};
+          },async plan=>{
+            if (document?.revision!==plan.revision || document.mode!=='edit') throw new Error(local(
+              ['工作簿已更改，请重新预览。','The workbook changed. Preview it again.']));
+            await applyCommand({command:{kind:'document.batch',commands:plan.commands}});
+            return document?.revision!==plan.revision;
+          });
+          else if (tool === 'whatIfScenario' || tool === 'whatIfTable' || tool === 'whatIfSeek') {
+            openSheetWhatIf(app,anchor,tool,selection,read,apply);
+          }
+          else if (tool === 'solver') openSheetSolver(app,anchor,selection,async (criteria,signal)=>{
+            commitInput();
+            await pendingMutation;
+            signal.throwIfAborted();
+            const current=document;
+            const projection=await get({view:'solver',sheetId:selection.sheet,...criteria},signal);
+            if (!current || document?.id!==current.id || document.revision!==current.revision || projection.document.revision!==current.revision) throw new Error(local(
+              ['工作簿已更改，请重新求解。','The workbook changed. Run Solver again.']));
+            return {...projection.content,id:current.id,revision:current.revision} as SheetSolverPlan;
+          },async plan=>{
+            commitInput();
+            await pendingMutation;
+            if (document?.id!==plan.id || document.revision!==plan.revision || document.mode!=='edit') throw new Error(local(
+              ['工作簿已更改，请重新求解。','The workbook changed. Run Solver again.']));
+            await applyCommand({command:{kind:'document.batch',commands:plan.commands}});
+            return document.revision!==plan.revision;
+          });
+          else if (tool === 'spelling') {
+            const ranges=selection.ranges ?? [selection.range];
+            const stale=()=>new Error(local(['工作簿已更改，请重新检查选区。','The workbook changed. Check the selection again.']));
+            openSheetSpelling(app,anchor,ranges,async (after,signal)=>{
+              commitInput();
+              await pendingMutation;
+              signal.throwIfAborted();
+              const current=document;
+              const projection=await get({view:'selection-spelling',sheet:selection.sheet,ranges,after},signal);
+              if (!current || document?.id!==current.id || document.revision!==current.revision || projection.document.revision!==current.revision) throw stale();
+              return {...projection.content,id:current.id,revision:current.revision} as SpellingPage;
+            },async correction=>{
+              commitInput();
+              await pendingMutation;
+              if (document?.id!==correction.id || document.revision!==correction.revision || document.mode!=='edit') throw stale();
+              await applyCommand({command:{kind:'sheet.setTypedCell',sheetId:selection.sheet,cell:correction.cell,
+                content:{kind:'inlineString',value:{kind:'plain',text:correction.text}}}});
+              return document.revision!==correction.revision;
+            },locate);
+          }
+          else if (tool === 'formulaSteps') openSheetFormulaSteps(app,anchor,selection,read);
+          else if (tool === 'freezeFormula') openSheetFormulaFreeze(app,anchor,selection.ranges ?? [selection.range],async signal=>{
+            commitInput();
+            await pendingMutation;
+            const current=document;
+            const {content}=await get({view:'selection-edit',operation:'freeze-formulas',sheet:selection.sheet,
+              ranges:selection.ranges ?? [selection.range]},signal);
+            if (!current || document?.revision!==current.revision || document.id!==current.id) throw new Error(local(
+              ['工作簿已更改，请重新预览。','The workbook changed. Preview it again.']));
+            return {id:current.id,revision:current.revision,skipped:number(content.skipped),
+              values:list(content.values).map(value=>({cell:text(value.cell),value:number(value.value)})),commands:list(content.commands)};
+          },async plan=>{
+            if (document?.id!==plan.id || document.revision!==plan.revision || document.mode!=='edit') throw new Error(local(
+              ['工作簿已更改，请重新预览。','The workbook changed. Preview it again.']));
+            await applyCommand({command:{kind:'document.batch',commands:plan.commands}});
+            return document.revision!==plan.revision;
+          });
+          else if (tool === 'formulaGroup') openSheetFormulaGroup(app,anchor,selection,read,apply);
+          else if (tool === 'smartFill') showSheetSmartFill(selection);
+          else if (tool === 'records') openSheetRecordForm(app, anchor, selection.sheet, selection.range, read, apply, locate);
+          else if (tool === 'pivotFields') openSheetPivotFields(app,anchor,selection,read,apply);
+          else if (tool === 'pivotSlicer') openPivotSlicerInsertion(app,anchor,selection,read,apply);
+          else if (tool === 'pivotDetails') openSheetPivotDetails(app, anchor, selection, read, (sheet, cell) => {
+            sheetView?.locate(sheet, cell);
+          });
+          else if (tool === 'pivot') {
+            const sources = sheets().map(item => ({ id: text(item.id), name: text(item.name) }));
+            openSheetPivot(app, anchor, selection.sheet, selection.range, sources, read, apply,
+              (sheet,cell) => { sheetView?.locate(sheet,cell); });
+          } else if (tool === 'subtotal' || tool === 'consolidate' || tool === 'cleanup') {
+            const sources = sheets().map(item => ({ id: text(item.id), name: text(item.name) }));
+            openSheetAnalysisTool(app, anchor, tool, selection.sheet, selection.range, sources, read, apply, locate);
+          } else openSheetDataTool(app, anchor, tool, selection.sheet, selection.range, read, apply, locate);
+        }, obj(snapshot.workbook).revisionHistory ? anchor => showSheetRevisionHistory(anchor.getBoundingClientRect()) : undefined,
+          { open: showSheetAnnotations, available: hasSheetAnnotations() }, transformSheetSelection, sheetClipboard, fillSheetSelection)
+      : document.format === 'pptx' ? slideMasterSelection ? slideMasterRibbon(view, obj(snapshot.presentation),
+        slideMasterSelection, switchSlideMaster)
+        : slidesRibbon(view, obj(snapshot.presentation), { slide: current, shapes, shapeOrder: shapeIds, cellId: slideCell, sectionId: slideSection,
+          textRange: slideTextRange && slideTextRange.slideId === current.id && slideTextRange.shapeId === shapes[0]?.id ? slideTextRange : undefined },
+          presentSlides, kind => {
+            const presentation = obj(snapshot.presentation);
+            const part = kind === 'notes' ? list(presentation.notesMasters)[0]
+              : kind === 'handout' ? list(presentation.handoutMasters)[0] : obj(current.master);
+            switchSlideMaster(text(part?.partPath));
+          }, toggleSlideInspector,
+          { copy: copySlideObjects, paste: pasteSlideObjects, canPaste: slideClipboard.has(app) },
+          { draw: startSlideDrawing, drawing: drawingTool, brush: kind => app.act(() => startSlideBrush(kind)), activeBrush: slideBrush?.kind,
+            editPath: () => {
+              const id = text(shapes[0]?.id);
+              setSlidePathTarget(slidePathTarget?.slideId === current.id && slidePathTarget?.shapeId === id ? undefined : id);
+              syncRibbon();
+            },
+            editingPath: slidePathTarget?.slideId === current.id && slidePathTarget?.shapeId === shapes[0]?.id,
+            previewTransition: previewSlideTransition,
+            openCompanion: showSlideCompanion, openSorter: showSlideSorter,
+            inspectTiming: () => openSlideTimingInspection(app, scope, text(current.id), viewEvents.signal),
+            presentOnDisplay: anchor => app.act(() => selectSlideAudience(app, anchor, audience => presentSlides('beginning', { audience }))),
+            rehearse: () => presentSlides('beginning', { rehearsal: true }),
+            keepInk: keepSlideInk, toggleKeepInk: () => { keepSlideInk = !keepSlideInk; syncRibbon() },
+            exportObject: exportSlideObject, exportSource: exportSlidePictureSource, exportBackground: exportSlideBackground, prepareSvgPaint: prepareSlideSvgPaint,
+            exportModel: model => downloadDocumentResource(text(model.resourceId),
+              safeFilename(text(model.partPath).split('/').at(-1) ?? '', 'model.glb')),
+            capture: openSlideScreenshot, recognizePicture: recognizeSlidePicture,
+            insertQr: planSlideQr,
+            copyReadingOrder: copySlideReadingOrder, spellPage: checkCurrentSlideSpelling, translateSelection: translateSlideSelection,
+            editNotesPage: editSlideNotesPage, exportSlide: exportCurrentSlideRaster, exportNotes: exportSlideNotesDocument,
+            exportVideo: planSlideVideo,
+            preparePictureBatch: prepareSlidePictureBatch, removePictureBackground: removeSlidePictureBackground, exportPictureSelection: exportSlidePictureSelection })
+      : pdfRibbon(view, snapshot, pdfTarget, exportPdf, pdfReader?.annotations(pdf), pdfReader?.openView, {
+        draw: pdfReader?.drawAnnotation,
+        translateSelection: pdfTarget.selectedText ? translatePdfSelection : undefined,
+        cutSelection: pdfNativeTextSelection() ? () => app.act(async()=>{
+          const selection=pdfNativeTextSelection();
+          const revision=document?.revision;
+          if (!selection) return;
+          await navigator.clipboard.writeText(selection.selected);
+          if (document?.revision===revision) await applyCommand({command:replacePdfClipboard(selection,'')});
+        }) : undefined,
+        pasteText: () => app.act(async()=>{
+          const revision=document?.revision;
+          const plain=await navigator.clipboard.readText();
+          if (document?.revision===revision) await pastePdfClipboard(plain);
+        }),
+        findReplace:startPdfFindReplace,
+        textBrush:pdfTextBrush?.revision===document.revision ? pdfTextBrush?.style : undefined,
+        copyTextStyle:async target=>{
+          const revision=document?.revision;
+          const {content,document:source}=await get({view:'text-style-source',command:target},request?.signal);
+          if (document?.mode!=='edit' || source.revision!==revision || document.revision!==revision) return;
+          pdfTextBrush={revision:source.revision,style:content};
+          syncRibbon();
+        },
+        reflowTextBlock:(target,initial)=>showPdfTextBlockLayout(tools,target,initial,viewEvents.signal,
+          async(command,signal)=>{
+            const {content,document:source}=await get({view:'text-block-layout',command},signal);
+            return {plan:content,revision:source.revision};
+          },async(command,revision)=>{
+            if (document?.mode!=='edit' || document.revision!==revision) {
+              throw new Error(local(['PDF 已变动，请重新预览排版','The PDF changed. Preview the layout again.']));
+            }
+            await applyCommand({command});
+          }),
+        openMedia: () => openPdfSpecialAnnotations(),
+        generateContents: generatePdfContents,
+        previewOffice: obj(snapshot.pdfAccess).copy===false ? undefined : previewPdfOffice,
+        readThumbnail: obj(snapshot.pdfAccess).copy===false ? undefined : async (page,signal) =>
+          (await get({view:'page-thumbnail',page},signal)).content,
+        readAlternatePresentation: obj(snapshot.pdfAccess).copy===false ? undefined : async (id,signal) =>
+          (await get({view:'alternate-presentation-preview',id},signal)).content,
+        inspectProfile: () => {
+          const signal = request?.signal;
+          if (!signal || signal.aborted) return;
+          showPdfProfileInspection(app, list(snapshot.profileDeclarations), signal, async (profile, cancel) =>
+            (await get({ view:'profile-inspection', profile },cancel)).content);
+        },
+        outputProof: list(snapshot.outputIntents).some(pdfProofableOutputIntent) ? () => app.act(async () => {
+          const signal = request?.signal;
+          if (!signal || signal.aborted) return;
+          const {content}=await get({view:'output-proof-options'},signal);
+          signal.throwIfAborted();
+          showPdfOutputProof(app,list(snapshot.outputIntents),pdf,number(snapshot.pageCount),signal,content.available===true,
+            async (outputIntent,page,overprint,cancel)=>(await get({view:'output-proof',outputIntent,page,overprint},cancel)).content);
+        }) : undefined,
+        processScreenProof: hasPdfProcessScreen() ? openPdfProcessScreen : undefined,
+        cleanCopy: openPdfCleanCopy,
+        resourceCleanup: async () => {
+          const signal=request?.signal;
+          if (!signal) return;
+          const {document:source,content:plan}=await get({view:'resource-cleanup-options'},signal);
+          signal.throwIfAborted();
+          const filename=safeFilename(source.name.replace(/\.pdf$/iu,''),'document')+'-resource-clean.pdf';
+          showPdfResourceCleanup(app,plan as {removals:{category:string;name:string;pages:number[]}[];skipped:number},signal,async cancel=>{
+            const {document:current,content}=await get({view:'resource-cleanup-copy'},cancel);
+            cancel.throwIfAborted();
+            if (source.revision!==current.revision) throw new Error(local(['请重新检查 PDF 的资源清理范围', 'Review the PDF resource cleanup again']));
+            const data=Uint8Array.from(atob(text(content.base64)),char=>char.charCodeAt(0));
+            downloadOfficeAsset(new Blob([data],{type:'application/pdf'}),filename);
+          });
+        },
+        conformanceCopy: async () => {
+          const signal=request?.signal;
+          if(!signal) return;
+          const {document:source,content:options}=await get({view:'conformance-copy-options'},signal);
+          signal.throwIfAborted();
+          showPdfConformanceCopy(app,options,signal,async (profile,cancel)=>{
+            const {document:current,content}=await get({view:'conformance-copy',profile},cancel);
+            if(current.revision!==source.revision) throw new Error(local(['PDF 已修改，请重新验证。','The PDF changed. Validate again.']));
+            return content;
+          },(profile,base64)=>{
+            const data=Uint8Array.from(atob(base64),char=>char.charCodeAt(0));
+            const filename=safeFilename(source.name.replace(/\.pdf$/iu,''),'document')+'-PDF-A-'+profile+'.pdf';
+            downloadOfficeAsset(new Blob([data],{type:'application/pdf'}),filename);
+          });
+        },
+        fastWebCopy: async () => {
+          const signal=request?.signal;
+          if (!signal) return;
+          const {document:source,content:options}=await get({view:'fast-web-options'},signal);
+          signal.throwIfAborted();
+          const filename=safeFilename(source.name.replace(/\.pdf$/iu,''),'document')+'-web.pdf';
+          showPdfFastWebCopy(app,options as {available:boolean;version?:string},signal,async cancel=>{
+            const {content}=await get({view:'fast-web-copy'},cancel);
+            cancel.throwIfAborted();
+            const data=Uint8Array.from(atob(text(content.base64)),char=>char.charCodeAt(0));
+            downloadOfficeAsset(new Blob([data],{type:'application/pdf'}),filename);
+          });
+        },
+        previewRedaction: async (page, annotationId) => {
+          const signal = request?.signal;
+          if (!signal) return;
+          const result = await get({ view: 'redaction-preview', page, annotationId }, signal);
+          signal.throwIfAborted();
+          showPdfRedactionPreview(app, result.content as { before: string; preview: string; page: number }, signal);
+        },
+        applyRedaction: async (page, annotationId) => {
+          const signal = request?.signal;
+          if (!signal) return;
+          const original = await get({ view: 'text-redaction-options' }, signal);
+          signal.throwIfAborted();
+          const { marks } = original.content as { marks: PdfRedactionMark[] };
+          const filename = safeFilename(original.document.name.replace(/\.pdf$/iu, ''), 'document') + '-redacted.pdf';
+          showPdfRedactedCopy(app, marks, { page, annotationId }, signal, async markIds => {
+            const result = await get({ view: 'content-redacted-copy', markIds }, signal);
+            signal.throwIfAborted();
+            if (original.document.revision !== result.document.revision) {
+              throw new Error(local(['请重新选择 PDF 遮盖标记', 'Choose the PDF redaction marks again']));
+            }
+            const bytes = Uint8Array.from(atob(text(result.content.base64)), char => char.charCodeAt(0));
+            downloadOfficeAsset(new Blob([bytes], { type: 'application/pdf' }), filename);
+          });
+        },
+        open: () => showPdfInspector(true),
+        openForm: () => showPdfInspector(false),
+        signatures: inspectPdfSignatures,
+        protection: protectPdf,
+        openOcr: () => showPdfInspector('ocr'),
+        editOcr: (page, blockRef, value) => preparePdfOcrCommand({ page, blockRef, text: value }, document?.revision ?? -1),
+        openScan: () => showPdfInspector('scan'),
+        compare: choosePdfComparison,
+        composeScan: () => openPdfScanComposer(app, scope.workspace, tab),
+        exportPageText: () => {
+          const pages = selectedPdfPages();
+          return exportPdf('text', { pageNumbers: pages.length ? pages : [pdf] });
+        },
+        next: () => {
+          const items = pdfReviewAnnotations(list(snapshot.annotationIndex), pdfReviewAuthor);
+          if (!items.length) return;
+          const index = items.findIndex(item => item.id === pdfTarget.annotation?.id);
+          showReviewAnnotation(items[(index + 1) % items.length]!);
+        },
+        hasNext: pdfReviewAnnotations(list(snapshot.annotationIndex), pdfReviewAuthor).length > 0,
+        export: onlySelected => {
+          const chosen = pdfTarget.annotation;
+          if (onlySelected && chosen?.id) return exportPdf('annotation-data', { pageNumbers: [number(chosen.pageNumber) || pdf], annotationIds: [chosen.id] });
+          const pages = selectedPdfPages();
+          return exportPdf('annotation-data', { pageNumbers: pages.length ? pages : [pdf] });
+        },
+      });
+    if (document.format === 'docx' && wordEditable()) {
+      const groups = grouping.ribbon(view);
+      if (groups) tabs.push(groups);
+    }
+    officeRibbon.update(tabs);
+    syncPdfSelectionStatus();
+    renderInspector();
+    paintSlideTextRange();
+  }
+  function scheduleRibbon(): void {
+    if (document?.mode !== 'edit' || ribbonFrame) return;
+    ribbonFrame = requestAnimationFrame(() => { ribbonFrame = 0; if (!disposed) syncRibbon() });
+  }
+  function syncPdfSelectionStatus(): void {
+    const caption = document?.format === 'pdf' && document.mode === 'edit' ? pdfSelectionCaption(pdfTarget) : undefined;
+    pdfSelectionStatus.hidden = !caption;
+    pdfSelectionStatus.textContent = caption ? local(caption) : '';
+    if (pdfTarget.path) {
+      const {streamObjectNumber,streamGenerationNumber,startOperatorIndex,operatorIndex}=pdfTarget.path;
+      pdfSelectionStatus.dataset.pathSource=[streamObjectNumber,streamGenerationNumber,startOperatorIndex,operatorIndex].join(':');
+      pdfSelectionStatus.title=local(['内容流','Content stream'])+' '+streamObjectNumber+' '+streamGenerationNumber+' · '
+        +local(['操作符','Operators'])+' '+startOperatorIndex+'–'+operatorIndex;
+    } else {
+      delete pdfSelectionStatus.dataset.pathSource;
+      pdfSelectionStatus.removeAttribute('title');
+    }
+  }
+  function renderInspector(): void {
+    const active = window.document.activeElement;
+    const focusInInspector = active instanceof HTMLElement && inspector.contains(active);
+    if (!document || properties.hidden || focusInInspector
+      && (document.format !== 'pptx' || active.matches('input,select,textarea'))) return;
+    const focusedRow = focusInInspector ? active.closest<HTMLElement>('[data-slide-object]')?.dataset.slideObject : undefined;
+    const focusedIndex = focusInInspector ? [...active.parentElement?.children ?? []].indexOf(active) : -1;
+    const heading = propertiesTitle.querySelector('span');
+    if (heading) heading.textContent = local(document.format === 'pptx' && !slideMasterSelection && slideInspector === 'comments'
+      ? ['批注', 'Comments'] : document.format === 'pptx' && !slideMasterSelection && slideInspector === 'reading-order'
+      ? ['阅读顺序', 'Reading order'] : document.format === 'pptx' && !slideMasterSelection && slideInspector === 'animation'
+      ? ['动画', 'Animations'] : document.format === 'pptx' && !slideMasterSelection && slideInspector === 'objects'
+        ? ['选择窗格', 'Selection pane'] : document.format === 'pdf' && pdfOcrVisible ? ['扫描识别', 'Scan recognition']
+        : document.format === 'pdf' && pdfScanVisible ? ['扫描校正', 'Correct scan'] : ['属性', 'Properties']);
+    inspector.replaceChildren();
+    const property = (caption: Caption, value: string) => {
+      if (!value) return;
+      const entry = element('div', 'office-property');
+      entry.append(element('span', 'muted', local(caption)), element('span', '', value));
+      inspector.append(entry);
+    };
+    if (document.format !== 'pptx' || !['reading-order', 'comments', 'animation'].includes(slideInspector) || slideMasterSelection) property(['文件', 'File'], document.name);
+    if (document.format === 'docx') {
+      property(['当前页', 'Current page'], String(wordPage));
+      property(['段落样式', 'Paragraph style'], text(wordTarget.paragraph?.styleId));
+      const wordPackage = obj(snapshot.wordPackage);
+      const identities: Record<string, Caption> = {
+        document: ['Word 文档', 'Word document'], template: ['Word 模板', 'Word template'],
+        macroDocument: ['启用宏的 Word 文档', 'Macro-enabled Word document'],
+        macroTemplate: ['启用宏的 Word 模板', 'Macro-enabled Word template'],
+      };
+      const identity = identities[text(wordPackage.identity)];
+      if (identity) property(['源文件类型', 'Source file type'], local(identity));
+      if (wordPackage.extensionMismatch) property(['实际类型应使用的扩展名', 'Expected file extension'], text(wordPackage.expectedExtension));
+      const info = obj(wordPackage.properties);
+      const core = obj(info.core);
+      const extended = obj(info.extended);
+      property(['标题', 'Title'], text(core.title));
+      property(['作者', 'Author'], text(core.creator));
+      property(['主题', 'Subject'], text(core.subject));
+      property(['创建时间', 'Created'], text(core.created));
+      property(['最近修改', 'Modified'], text(core.modified));
+      property(['应用程序', 'Application'], text(extended.Application));
+      property(['主文档部件', 'Main document part'], text(wordPackage.documentPart));
+      const family = text(wordPackage.schemaFamily);
+      if (family === 'strict' || family === 'transitional') property(['一致性类别', 'Conformance'], family === 'strict' ? 'Strict' : 'Transitional');
+      for (const item of list(info.custom)) {
+        const name = text(item.name);
+        if (name && ['string', 'number', 'boolean'].includes(typeof item.value)) property([name, name], String(item.value));
+      }
+      for (const item of list(wordPackage.missingTargets).slice(0, 5)) {
+        property(['缺失的内部关系', 'Missing internal relationship'], [item.part, item.id, item.target].map(text).filter(Boolean).join(' · '));
+      }
+      for (const item of list(wordPackage.invalidExternalUris).slice(0, 5)) {
+        property(['外部关系的 URI 无效', 'Invalid external relationship URI'], [item.part, item.id, item.target].map(text).filter(Boolean).join(' · '));
+      }
+      wordAuxiliaryProperties(wordPackage, property, local);
+      const editableRanges = list(obj(snapshot.word).editableRanges);
+      for (const range of editableRanges) {
+        const start = obj(range.start), end = obj(range.end);
+        const label = range.group === 'everyone' ? local(['所有人', 'Everyone']) : text(range.editor || range.group);
+        property(['允许编辑的区间', 'Editable range'], [label, text(start.paragraphId) + ':' + text(start.offset),
+          text(end.paragraphId) + ':' + text(end.offset)].filter(Boolean).join(' · '));
+      }
+      for (const item of list(wordPackage.signatures).slice(0, 10)) {
+        property(['包签名', 'Package signature'], [wordSignatureStatus(item), item.signingTime].map(text).filter(Boolean).join(' · '));
+        for (const certificate of list(item.certificates))
+          property(['证书', 'Certificate'], [certificate.part, certificate.subject, certificate.fingerprint].map(text).filter(Boolean).join(' · '));
+      }
+      if (Array.isArray(wordPackage.macros)) {
+        for (const part of wordPackage.macros) property(['VBA 包部件', 'VBA package part'], text(part));
+      }
+      for (const item of list(wordPackage.contentTypeDiagnostics).slice(0, 5)) {
+        property(['重复的内容类型声明', 'Duplicate content type declaration'], [item.extension, item.contentType].map(text).filter(Boolean).join(' · '));
+      }
+      const settings = obj(obj(snapshot.word).settings);
+      property(['关联模板', 'Attached template'], text(obj(settings.template).target));
+      for (const protection of [obj(settings.writeProtection), obj(settings.documentProtection)]) {
+        const provider = [protection.cryptProvider, protection.cryptProviderTypeExtSource, protection.algIdExtSource]
+          .map(text).filter(Boolean).join(' · ');
+        property(['旧式加密提示', 'Legacy encryption hints'], provider);
+      }
+      for (const font of list(obj(snapshot.word).fonts).filter(font => font.charset && font.characterSet).slice(0, 5)) {
+        property(['旧式字体字符集', 'Legacy font charset'], [font.name, font.charset, font.characterSet].map(text).filter(Boolean).join(' · '));
+      }
+      for (const revision of list(obj(snapshot.word).legacyNumberingRevisions).slice(0, 10)) {
+        property(['旧式编号修订', 'Legacy numbering revision'], [revision.original, revision.author].map(text).filter(Boolean).join(' · '));
+      }
+      property(['邮件合并数据源', 'Mail merge data source'], text(obj(settings.mailMerge).dataSourcePartPath));
+      property(['邮件合并表头源', 'Mail merge header source'], text(obj(settings.mailMerge).headerSourcePartPath));
+      property(['Web 设置部件', 'Web settings part'], text(obj(obj(snapshot.word).webSettings).partPath));
+      for (const item of list(settings.documentVariables).slice(0, 10)) {
+        const name = text(item.name);
+        if (name) property([name, name], text(item.value));
+      }
+    } else if (document.format === 'xlsx') {
+      property(['选区', 'Selection'], sheetTarget?.range ?? '');
+      property(['活动格', 'Active cell'], sheetTarget?.value ?? '');
+      const book = obj(snapshot.workbook);
+      const metadata = obj(book.documentProperties);
+      const core = obj(metadata.core), extended = obj(metadata.extended);
+      property(['源文件类型', 'Source file type'], (text(book.identity) || 'xlsx').toUpperCase());
+      property(['标题', 'Title'], text(core.title));
+      property(['作者', 'Author'], text(core.creator));
+      property(['主题', 'Subject'], text(core.subject));
+      property(['创建时间', 'Created'], text(core.created));
+      property(['最近修改', 'Modified'], text(core.modified));
+      property(['应用程序', 'Application'], text(extended.Application));
+      property(['公司', 'Company'], text(extended.Company));
+      for (const item of list(metadata.custom)) {
+        const name = text(item.name);
+        if (name && ['string', 'number', 'boolean'].includes(typeof item.value)) property([name, name], String(item.value));
+      }
+      const current = sheets()[sheet];
+      const sheetKinds: Record<string, Caption> = { worksheet:['工作表', 'Worksheet'], chartSheet:['图表工作表', 'Chart sheet'],
+        dialogSheet:['旧式对话表', 'Legacy dialog sheet'], macroSheet:['旧式宏表', 'Legacy macro sheet'] };
+      const kind = sheetKinds[text(current?.kind)];
+      if (kind) property(['工作表类型', 'Sheet type'], local(kind));
+      if (current?.macroLocale) property(['宏表区域设置', 'Macro sheet locale'], current.macroLocale === 'international'
+        ? local(['国际通用', 'International']) : local(['本地', 'Local']));
+      for (const item of list(current?.customProperties)) {
+        property(['工作表自定义属性', 'Sheet custom property'], [item.name, item.partPath].map(text).filter(Boolean).join(' · '));
+      }
+      const positions = list(current?.paneOrigins).flatMap(item => {
+        const row = number(item.row), column = number(item.column);
+        return row > 0 && column > 0 ? [sheetColumn(column) + row] : [];
+      });
+      property(['拆分窗格起点', 'Split pane origins'], positions.join(' · '));
+    } else if (document.format === 'pptx') {
+      if (slideMasterSelection) {
+        const base = obj(snapshot.presentation);
+        const part = [...list(base.masters), ...list(base.layouts), ...list(base.notesMasters), ...list(base.handoutMasters)]
+          .find(item => item.partPath === slideMasterSelection?.partPath)
+          ?? list(base.masters)[0];
+        property(['母版或版式', 'Master or layout'], text(part?.name));
+        return;
+      }
+      const item = currentSlide();
+      if (slideInspector === 'animation') {
+        mountSlideAnimationPane(app, inspector, item, effect => {
+          const surface = documentRoot.querySelector<HTMLElement>(`.slide-surface[data-document-page="${slide + 1}"]:not([hidden])`);
+          const target = surface?.querySelector<HTMLElement>(`[data-slide-shape="${CSS.escape(text(effect.targetShapeId))}"]`);
+          if (surface && target) playSlideEffect(target, surface, effect, 0, matchMedia('(prefers-reduced-motion: reduce)').matches, true);
+        }, async mutation => { await applyCommand({ command: mutation }) });
+        return;
+      }
+      if (slideInspector === 'comments') {
+        const editing = document.mode === 'edit';
+        const dispatch = (mutation: Fields) => applyCommand({ command: mutation });
+        if (editing) {
+          const actions = element('div', 'slide-comment-controls slide-comment-actions');
+          const selected = shapeIds.length === 1 ? slideTargets(list(item.elements)).find(({ shape }) => shape.id === shapeIds[0])?.shape : undefined;
+          const slideId = text(item.id);
+          const add = (caption: Caption, iconName: string, shapeId?: string) => button(local(caption), event =>
+            composeSlideComment(app, event.currentTarget as HTMLElement, slideId, { shapeId }, dispatch), iconName);
+          const page = add(['新建页批注', 'New slide comment'], 'message-square-plus');
+          const object = add(['为所选对象添加批注', 'Comment on selected object'], 'message-square-plus', text(selected?.id));
+          page.disabled = !slideId;
+          object.disabled = !slideId || !selected;
+          actions.append(page, object);
+          inspector.append(actions);
+        }
+        mountSlideComments(app, inspector, list(obj(snapshot.presentation).slides), slideCommentSelection, editing, {
+          filter: author => { slideCommentSelection.author = author; renderInspector() },
+          locate: locateSlideComment, write: dispatch,
+        });
+        return;
+      }
+      if (slideInspector !== 'properties') {
+        const mount = slideInspector === 'reading-order' ? mountSlideReadingOrder : mountSlideObjectList;
+        mount(app, inspector, item, shapeIds, (id, additive = false) => {
+          const surface = documentRoot.querySelector('.slide-surface[data-document-page="' + (slide + 1) + '"]');
+          setSlideSelection(nextSlideSelection(id, additive), surface);
+        }, mutation => applyCommand({ command: mutation }));
+        if (focusedRow) {
+          const row = [...inspector.querySelectorAll<HTMLElement>('[data-slide-object]')].find(item => item.dataset.slideObject === focusedRow);
+          const previous = row?.children[focusedIndex] as HTMLButtonElement | undefined;
+          (previous?.disabled ? row?.querySelector<HTMLElement>('.office-nav-item') : previous)?.focus({ preventScroll: true });
+        }
+        return;
+      }
+      property(['幻灯片', 'Slide'], text(item.name) || String(slide + 1));
+      property(['版式', 'Layout'], text(obj(item.layout).name));
+      const shapes = list(item.elements);
+      property(['对象数量', 'Objects'], String(shapes.length));
+      const selected = slideTargets(shapes).map(({ shape }) => shape).filter(value => shapeIds.includes(text(value.id)));
+      for (const shape of selected) {
+        property(['对象', 'Object'], text(shape.name ?? shape.id));
+        const embedded = obj(shape.embeddedObject);
+        if (!embedded.kind) continue;
+        const fallback = obj(embedded.fallback);
+        property(['兼容对象', 'Compatibility object'], embedded.kind === 'linked' ? local(['链接对象', 'Linked object'])
+          : local(['嵌入对象', 'Embedded object']));
+        property(['对象名称', 'Object name'], text(embedded.name));
+        property(['源程序标识', 'Program ID'], text(embedded.programId));
+        property(['对象来源', 'Object source'], text(embedded.sourcePartPath ?? embedded.externalTarget)
+          || local(['找不到源部件', 'Source part unavailable']));
+        property(['源数据类型', 'Source content type'], text(embedded.mimeType));
+        if (typeof embedded.byteLength === 'number') property(['源文件大小', 'Source size'], embedded.byteLength.toLocaleString() + ' B');
+        if (typeof embedded.showAsIcon === 'boolean') property(['显示方式', 'Display as'],
+          embedded.showAsIcon ? local(['图标', 'Icon']) : local(['内容', 'Content']));
+        if (typeof embedded.automaticUpdate === 'boolean') property(['自动更新', 'Automatic update'],
+          embedded.automaticUpdate ? local(['开启', 'On']) : local(['关闭', 'Off']));
+        property(['关系 ID', 'Relationship ID'], text(embedded.relationshipId));
+        property(['旧式形状 ID', 'Legacy shape ID'], text(embedded.shapeIdentifier));
+        if (embedded.thumbnailWidth && embedded.thumbnailHeight) property(['后备图尺寸（EMU）', 'Fallback size (EMU)'],
+          embedded.thumbnailWidth + ' × ' + embedded.thumbnailHeight);
+        property(['预览图', 'Preview image'], text(fallback.mimeType) || local(['没有可用后备图', 'No fallback image']));
+      }
+      if (selected.length === 1) mountSlideGeometry(app, inspector, item, selected[0]!, mutation => command({ command: mutation }));
+      for (const comment of list(item.comments)) property(['批注', 'Comment'], text(comment.text));
+    } else {
+      if (pdfScanVisible && pdfScan) {
+        inspector.append(pdfScan.root);
+        pdfScan.update();
+        return;
+      }
+      if (pdfOcrVisible && pdfOcr) {
+        inspector.append(pdfOcr.root);
+        pdfOcr.update();
+        return;
+      }
+      property(['页面', 'Page'], String(pdf));
+      const selection = pdfSelectionCaption(pdfTarget);
+      if (selection) property(['当前选区', 'Current selection'], local(selection));
+      const picked = pdfTarget.field ?? pdfTarget.annotation ?? pdfTarget.text ?? pdfTarget.image;
+      if (picked) {
+        property(['对象内容', 'Object content'], text(picked.alternateName ?? picked.name ?? picked.contents ?? picked.text));
+        property(['对象类型', 'Object type'], text(picked.subtype ?? picked.type));
+        if (typeof picked.value === 'string') property(['字段值', 'Field value'], picked.value);
+        if (pdfTarget.box) {
+          const { x, y, width, height } = pdfTarget.box;
+          property(['范围（页面单位）', 'Bounds (page units)'], [x, y, width, height].map(value => Number(value.toFixed(2))).join(' · '));
+        }
+      }
+      if (pdfReviewVisible) {
+        mountPdfReview(app, inspector, list(snapshot.annotationIndex), text(pdfTarget.annotation?.id), pdfReviewAuthor, author => {
+          pdfReviewAuthor = author;
+          renderInspector();
+          scheduleRibbon();
+        }, showReviewAnnotation, downloadDocumentResource, pdfExpandedThreads, renderInspector);
+      } else {
+        for (const annotation of pdfReader?.annotations(pdf) ?? list(list(snapshot.pages).find(page => page.pageNumber === pdf)?.annotations)) {
+          property(['批注', 'Annotation'], text(annotation.contents ?? annotation.text));
+        }
+        mountPdfFormFields(app, inspector, orderPdfFormFields(list(snapshot.formFields), list(snapshot.annotationTabOrders)), (fieldName, value) =>
+          applyCommand({ command: { kind: 'pdf.setFormFieldValue', fieldName, value } }));
+      }
+    }
+  }
+
+  async function preparePdfOcrCommand(parameters: Fields, revision: number, signal?: AbortSignal): Promise<Fields> {
+    const prepared = await get({ view: 'ocr-block-prepare', ...parameters }, signal);
+    const state = await app.api<View>('document.status', scope, signal);
+    if (revision !== state.revision || revision !== prepared.document.revision || revision !== document?.revision) {
+      throw new Error(local(['PDF 已修改，请重新选择文字', 'The PDF changed. Select the text again.']));
+    }
+    return obj(prepared.content.command);
+  }
+
+  function showPdfInspector(review: boolean | 'ocr' | 'scan'): void {
+    if (inspector.contains(window.document.activeElement)) (window.document.activeElement as HTMLElement).blur();
+    pdfReviewVisible = review === true;
+    pdfOcrVisible = review === 'ocr';
+    pdfScanVisible = review === 'scan';
+    if (pdfScanVisible) pdfScan ??= createPdfScanPanel(app, {
+      selection: () => {
+        const bounds = pdfTarget.page === pdf && pdfTarget.selectedArea ? pdfTarget.box : undefined;
+        const region: PdfOcrBox | undefined = bounds ? [bounds.x, bounds.y, bounds.x + bounds.width, bounds.y + bounds.height] : undefined;
+        const image = pdfTarget.page === pdf ? text(pdfTarget.image?.resourceId) : '';
+        return { page: pdf, total: number(snapshot.pageCount), pages: selectedPdfPages(), region, image: image || undefined };
+      },
+      revision: () => document?.revision ?? -1,
+      preview: async (source, filter, signal) => {
+        const result = await get({ view: 'scan-preview', page: source.page, region: source.region, image: source.image, filter }, signal);
+        if (result.document.revision !== document?.revision || result.document.mode !== 'edit') {
+          throw new Error(local(['PDF 已修改，请重新预览校正', 'The PDF changed. Preview the correction again.']));
+        }
+        return result.content as ScanPreview;
+      },
+      prepare: async (source, filter, signal) =>
+        (await get({ view: 'scan-prepare', page: source.page, region: source.region, image: source.image, filter }, signal)).content as ScanPrepared,
+      apply: async (commands, revision) => {
+        const state = await app.api<View>('document.status', scope);
+        if (revision !== state.revision || revision !== document?.revision || state.mode !== 'edit') {
+          throw new Error(local(['PDF 已修改，请重新预览或应用校正', 'The PDF changed. Preview or apply the correction again.']));
+        }
+        await applyCommand({ command: { kind: 'document.batch', commands } });
+      },
+      export: async (pageNumbers, mode, template, signal) =>
+        (await get({ view: 'scan-export', pageNumbers, mode, template }, signal)).content as ScanExport,
+    });
+    if (pdfOcrVisible) pdfOcr ??= createPdfOcrPanel(app, {
+      selection: () => {
+        const bounds = pdfTarget.selectedArea ? pdfTarget.box : undefined;
+        const region: PdfOcrBox | undefined = bounds ? [bounds.x, bounds.y, bounds.x+bounds.width, bounds.y+bounds.height] : undefined;
+        return { page: region ? pdfTarget.page : pdf, total: number(snapshot.pageCount), region };
+      },
+      revision: () => document?.revision ?? -1,
+      languages: async signal => (await get({ view: 'ocr-languages' }, signal)).content as { available: boolean; languages: string[] },
+      recognize: async (page, languages, signal, region) =>
+        (await get({ view: 'ocr', page, languages, ...(region ? { region } : {}) }, signal)).content as PdfOcrResult,
+      locate: (page, bounds) => pdfReader?.showOcrRegion(page, bounds),
+      write: async (pages, revision, editable, signal) => {
+        if (editable) {
+          await applyCommand({ command: await preparePdfOcrCommand({ pages }, revision, signal) });
+          return;
+        }
+        const state = await app.api<View>('document.status', scope);
+        if (revision !== state.revision || revision !== document?.revision) {
+          throw new Error(local(['PDF 已修改，请重新识别', 'The PDF changed. Run recognition again.']));
+        }
+        await applyCommand({ command: { kind: 'pdf.writeOcrTextLayer', pages } });
+      },
+    });
+    if (!show('properties')) toggle('properties');
+    else renderInspector();
+  }
+  function chooseWordComparison(): void {
+    let reference: View | undefined;
+    openPathPicker(app, {
+      kind: 'file', title: local(['选择对照 DOCX', 'Choose DOCX to compare']), workspace: scope.workspace, accept: app.tr('confirm'),
+      confirm: async ([path]) => {
+        if (!/\.docx$/iu.test(path)) throw new Error(local(['请选择 DOCX 文档', 'Choose a DOCX document']));
+        reference = await app.api<View>('document.open', { ...scope, path });
+        if (reference.id === id) throw new Error(local(['请选择另一份 DOCX 文档', 'Choose another DOCX document']));
+      },
+      accepted: () => {
+        if (!reference || disposed) return;
+        const referenceId = reference.id;
+        wordComparison?.dispose();
+        wordComparison = openWordComparison(app, {
+          editable: wordEditable,
+          read: (granularity, signal) => app.api<WordComparison>('document.preview', { ...scope, view: 'compare-docx', referenceId, granularity }, signal),
+          merge: (value, ids, granularity) => applyCommand({ command: { kind: 'word.mergeComparison', referenceId,
+            originalRevision: value.document.revision, referenceRevision: value.reference.revision, ids, granularity } }),
+        });
+      },
+    });
+  }
+
+  const openWordVersionCopy = (path: string) => app.openPath(path, tab.workspaceId, undefined, tab);
+  function copySheetToWorkbook(sheetId: string): void {
+    let destinationPath: string | undefined;
+    openPathPicker(app, {
+      kind: 'file', title: local(['复制到工作簿', 'Copy to workbook']), workspace: scope.workspace, accept: app.tr('confirm'),
+      confirm: async ([path]) => {
+        if (!/\.(?:xlsx|xlsm|xltx|xltm)$/iu.test(path)) throw new Error(local(['请选择 Excel 工作簿','Choose an Excel workbook']));
+        if (!document || disposed) return;
+        commitInput();
+        await pendingMutation;
+        const source = document;
+        const target = await app.api<View>('document.open',{ ...scope,path });
+        if (target.id===source.id) throw new Error(local(['请选择另一个工作簿','Choose another workbook']));
+        const address = { ...scope,id:target.id };
+        const editable = target.mode==='edit' ? target : await app.api<View>('document.mode',{ ...address,edit:true });
+        await app.api('document.command',{ ...address,revision:editable.revision,command:{ kind:'workbook.copyWorksheetFrom',
+          sourceId:source.id,sourceRevision:source.revision,sheetId } });
+        destinationPath=path;
+      },
+      accepted: async () => { if (destinationPath && !disposed) await app.openPath(destinationPath,tab.workspaceId,undefined,tab); },
+    });
+  }
+  function showWordDiskComparison(version?: string): void {
+    if (!document || !request || disposed) return;
+    const source = document;
+    const active = request.signal;
+    let expectedVersion = version;
+    wordComparison?.dispose();
+    wordComparison = openWordComparison(app, {
+      title: ['磁盘版本冲突', 'Disk version conflict'],
+      columns: [['编辑器版本', 'Editor version'], ['磁盘版本', 'Disk version']],
+      editable: () => false,
+      read: (granularity, signal) => {
+        const fileVersion = expectedVersion;
+        expectedVersion = undefined;
+        return app.api<WordComparison>('document.preview', {
+          ...scope, view: 'compare-word-file-version', granularity, ...(fileVersion && { version: fileVersion }),
+        }, signal);
+      },
+      action: {
+        caption: ['保存审阅副本', 'Save reviewed copy'],
+        run() { saveOfficeVersionCopy(app, scope, source, 'word-reviewed', active, async path => {
+          wordComparison?.dispose();
+          await openWordVersionCopy(path);
+        }) },
+      },
+    });
+  }
+
+  function choosePdfComparison(): void {
+    let reference: View | undefined;
+    openPathPicker(app, {
+      kind: 'file', title: local(['选择对照 PDF', 'Choose PDF to compare']), workspace: scope.workspace, accept: app.tr('confirm'),
+      confirm: async ([path]) => {
+        if (!/\.pdf$/iu.test(path)) throw new Error(local(['请选择 PDF 文档', 'Choose a PDF document']));
+        reference = await app.api<View>('document.open', { ...scope, path });
+        if (reference.format !== 'pdf') throw new Error(local(['请选择 PDF 文档', 'Choose a PDF document']));
+      },
+      accepted: () => {
+        if (!reference || disposed) return;
+        const referenceId = reference.id;
+        pdfComparison?.dispose();
+        pdfComparison = openPdfComparison(app, pdf, async (leftPage, rightPage, signal) => {
+          const result = await get({ view: 'compare-pdf', referenceId, leftPage, rightPage }, signal);
+          return result.content as PdfComparison;
+        });
+      },
+    });
+  }
+
+  function showReviewAnnotation(annotation: Fields): void {
+    const page = number(annotation.pageNumber);
+    if (!page) return;
+    pdfTarget = { page, annotation };
+    const byRef = new Map(list(snapshot.annotationIndex).map(item => [text(item.ref), item]));
+    const visited = new Set<string>();
+    let replyTo = text(annotation.inReplyToRef);
+    while (replyTo && !visited.has(replyTo)) {
+      visited.add(replyTo);
+      const parent = byRef.get(replyTo);
+      if (!parent) break;
+      pdfExpandedThreads.add(text(parent.id));
+      replyTo = text(parent.inReplyToRef);
+    }
+    pdfReader?.showAnnotation(annotation);
+    syncRibbon();
+  }
+  function editSlideNotesPage(): void {
+    const item = currentSlide();
+    const base = obj(snapshot.presentation);
+    const size = obj(base.notesSize);
+    if (!item.id || !(number(size.width) > 0 && number(size.height) > 0)) return;
+    const master = list(base.notesMasters).find(part => part.partPath === obj(obj(item.notes).master).partPath) ?? list(base.notesMasters)[0];
+    const dialog = openSlideNotesPage(app, item, master, { width: number(size.width), height: number(size.height) },
+      value => slideSurface(base, value, 'print'), value =>
+        applyCommand({ command: { kind: 'presentation.setNotesText', slideId: item.id,
+          paragraphs: value.split('\n').map(text => ({ runs: [{ text }] })) } }));
+    viewEvents.signal.addEventListener('abort', () => dialog.close(), { once: true });
+  }
+
+  async function rasterSlide(deck: Fields, page: Fields): Promise<Blob> {
+    const { width, height } = slideDimensions(deck, page);
+    const capture = slideSurface(deck, { ...page, hidden: false }, 'print');
+    capture.style.cssText += `;position:relative;inline-size:${width / 9525}px;block-size:${height / 9525}px;box-shadow:none;margin:0;`;
+    const stage = element('div');
+    stage.style.cssText = 'position:fixed;top:0;left:-100000px;pointer-events:none;';
+    stage.setAttribute('aria-hidden', 'true');
+    stage.append(capture);
+    window.document.body.append(stage);
+    try {
+      await Promise.all([waitForSlideBackgrounds(capture), waitForSlideTextPaint(capture)]);
+      await window.document.fonts.ready;
+      return await exportSlideObjectImage(capture, capture);
+    } finally { stage.remove() }
+  }
+
+  async function exportCurrentSlideRaster(): Promise<void> {
+    const page = currentSlide();
+    downloadOfficeAsset(await rasterSlide(obj(snapshot.presentation), page), safeFilename(slideTitle(page), 'slide') + '.png');
+  }
+
+  function planSlideVideo(anchor: HTMLElement): void {
+    const current = document;
+    if (!current) return;
+    app.form(anchor, [{ id: 'fallback', label: local(['无计时页的停留毫秒数', 'Untimed slide duration (ms)']), type: 'number', value: '5000' }],
+      async ({ fallback }) => {
+        const fallbackMs = Number(fallback);
+        if (!Number.isSafeInteger(fallbackMs) || fallbackMs <= 0 || fallbackMs > 2_147_483_647) throw new RangeError(local(['请输入有效的停留时间', 'Enter a valid slide duration']));
+        await pendingMutation;
+        if (document?.id !== current.id) return;
+        const deck = obj(snapshot.presentation);
+        const pages = slidesInShowOrder(deck, 'beginning');
+        const size = slideDimensions(deck, pages[0] ?? {});
+        const video = await exportSlideVideo(pages.map(page => {
+          const saved = number(obj(page.transition).advanceAfterMs);
+          return { duration: saved > 0 ? saved : fallbackMs, draw: () => rasterSlide(deck, page) };
+        }), size.width / size.height, viewEvents.signal);
+        downloadOfficeAsset(video, safeFilename(current.name.replace(/\.\w+$/u, ''), 'presentation') + '.webm');
+      });
+  }
+
+  function planSlideQr(anchor: HTMLElement): void {
+    const original = document;
+    const page = currentSlide();
+    if (!original || original.mode !== 'edit' || !page.id) return;
+    app.form(anchor, [{ id: 'value', label: local(['二维码内容', 'QR code content']), type: 'textarea' }], async ({ value = '' }) => {
+      if (!value.trim() || new TextEncoder().encode(value).length > 2000) {
+        throw new RangeError(local(['输入 1 至 2000 字节的二维码内容', 'Enter 1–2000 bytes of QR code content']));
+      }
+      await pendingMutation;
+      if (document?.id !== original.id || document.mode !== 'edit' || currentSlide().id !== page.id) return;
+      const { encodeSlideQr } = await import('./slide-qr-engine.js');
+      const png = await encodeSlideQr(value);
+      if (document?.id !== original.id || document.mode !== 'edit' || currentSlide().id !== page.id) return;
+      const { width, height } = slideDimensions(obj(snapshot.presentation), page);
+      const size = Math.round(Math.min(width, height) * 0.27);
+      await applyCommand({ command: { kind: 'presentation.addImage', slideId: page.id, name: 'QR code.png',
+        mimeType: 'image/png', dataBase64: png.slice(png.indexOf(',') + 1),
+        bounds: { x: Math.round((width - size) / 2), y: Math.round((height - size) / 2), width: size, height: size } } });
+    });
+  }
+
+  async function slideCaptureBase64(png: Blob): Promise<string> {
+    const bytes = new Uint8Array(await png.arrayBuffer());
+    let binary = '';
+    for (let index = 0; index < bytes.length; index += 8192) binary += String.fromCharCode(...bytes.subarray(index, index + 8192));
+    return btoa(binary);
+  }
+
+  async function recognizeSlideImage(png: Blob, signal: AbortSignal): Promise<string> {
+    const language = app.language.startsWith('zh') ? ['zh-Hans', 'en-US'] : ['en-US'];
+    const result = await get({ view: 'screenshot-ocr', pngBase64: await slideCaptureBase64(png), languages: language }, signal);
+    return list(result.content.lines).map(line => text(line.text)).filter(Boolean).join('\n');
+  }
+
+  async function openSlideScreenshot(): Promise<void> {
+    await pendingMutation;
+    const current = document;
+    const deck = obj(snapshot.presentation);
+    const page = currentSlide();
+    if (!current || !page.id || current.mode !== 'edit') return;
+    const signal = viewEvents.signal;
+    const source = await rasterSlide(deck, page);
+    const name = safeFilename(slideTitle(page), 'slide') + '-capture.png';
+    await openSlideCapture(app, { signal, source, recognize: recognizeSlideImage, save: image => downloadOfficeAsset(image, name),
+      insert: async (image, region) => {
+        const dataBase64 = await slideCaptureBase64(image);
+        if (current.id !== document?.id || current.revision !== document.revision || page.id !== currentSlide().id || document.mode !== 'edit') {
+          throw new Error(local(['幻灯片已变化，请重新截图。', 'The slide has changed. Capture it again.']));
+        }
+        const { width, height } = slideDimensions(deck, page);
+        await applyCommand({ command: { kind: 'presentation.addImage', slideId: page.id, name, mimeType: 'image/png', dataBase64,
+          bounds: { x: Math.round(region.x * width), y: Math.round(region.y * height),
+            width: Math.max(1, Math.round(region.width * width)), height: Math.max(1, Math.round(region.height * height)) } } });
+      },
+    });
+  }
+
+  async function recognizeSlidePicture(shape: Fields): Promise<void> {
+    const signal = viewEvents.signal;
+    const surface = documentRoot.querySelector<HTMLElement>(`.slide-surface[data-document-page="${slide + 1}"]:not([hidden])`);
+    const node = surface?.querySelector<HTMLElement>(`[data-slide-shape="${CSS.escape(text(shape.id))}"]`);
+    if (!surface || !node) return;
+    showSlideOcr(app, await recognizeSlideImage(await exportSlideObjectImage(node, surface), signal), signal);
+  }
+
+  function copySlideReadingOrder(): void {
+    const value = slideReadingText(currentSlide());
+    if (value) app.act(() => navigator.clipboard.writeText(value));
+  }
+
+  function checkCurrentSlideSpelling(): void {
+    const page = currentSlide();
+    const value = slideReadingText(page);
+    const language = slideTargets(list(page.elements)).flatMap(({ shape }) => list(obj(shape.textBody).paragraphs))
+      .flatMap(paragraph => list(paragraph.runs)).map(run => text(run.language)).find(Boolean)
+      || (/\p{Script=Han}/u.test(value) ? app.language : 'en-US');
+    app.act(() => slideSpelling(app, value, language, viewEvents.signal));
+  }
+
+  function translateSlideSelection(): void {
+    const page = currentSlide();
+    const range = slideTextRange;
+    if (!document || !range || range.slideId !== page.id || range.end <= range.start) return;
+    const shape = slideTargets(list(page.elements)).find(item => item.shape.id === range.shapeId)?.shape;
+    const selected = text(shape?.text).slice(range.start, range.end);
+    openSelectedTranslation(selected, document.revision);
+  }
+
+  function translatePdfSelection(): void {
+    if (!document || document.format!=='pdf' || !pdfTarget.selectedText) return;
+    const range=pdfTarget.textRange;
+    const target=obj(pdfTarget.text?.editTarget);
+    const original=text(pdfTarget.text?.text);
+    const selected=range ? original.slice(range.start,range.end) : window.getSelection()?.toString() ?? '';
+    const pageNumber=pdfTarget.page;
+    const replace=range && Object.keys(target).length ? async (translation:string) => {
+      await applyCommand({command:{kind:'pdf.replaceText',target,pageNumber,
+        text:original.slice(0,range.start)+translation+original.slice(range.end)}});
+    } : undefined;
+    openSelectedTranslation(selected,document.revision,replace);
+  }
+
+  function openSelectedTranslation(selected: string, revision: number, replace?: (text:string)=>Promise<void>): void {
+    if (!selected.trim()) return;
+    const dialog = element('dialog', 'office-slide-language-assistance');
+    dialog.setAttribute('aria-label', local(['所选文字的翻译建议', 'Translate selected text']));
+    const review = createWordReviewAssistance(app, scope.session, {
+      changed: () => { if (dialog.open && review.pane.hidden) dialog.close() },
+      canWrite: expected => Boolean(replace && document?.mode==='edit' && document.revision===expected),
+      replaceTranslation:replace,
+      async write() {},
+    });
+    dialog.append(review.pane);
+    window.document.body.append(dialog);
+    const controller = new AbortController();
+    dialog.addEventListener('close', () => { controller.abort(); review.dispose(); dialog.remove() }, { once: true });
+    viewEvents.signal.addEventListener('abort', () => dialog.close(), { signal: controller.signal });
+    review.open({ text: selected, revision }, 'translate');
+    dialog.showModal();
+  }
+
+  function exportSlideNotesDocument(): void {
+    const deck = obj(snapshot.presentation);
+    const slides = list(deck.slides).map((item, index) => ({
+      title: slideTitle(item), number: index + (number(obj(deck.properties).firstSlideNumber) || 1),
+      outline: list(item.elements), notes: slideNotes(item),
+    }));
+    const title = (document?.name ?? 'slides').replace(/\.(?:pptx|pptm|potx)$/iu, '');
+    const asset = slideNotesDocument(title, slides, local(['页面摘要', 'Page summary']), local(['讲者备注', 'Speaker notes']));
+    downloadOfficeAsset(asset, safeFilename(title, 'presentation') + '-notes.docx');
+  }
+
+  async function exportSlideBackground(): Promise<void> {
+    const presentation = obj(snapshot.presentation);
+    const slide = currentSlide();
+    const fill = obj(obj(slide.background).fill);
+    const asset = await exportSlideBackgroundImage(fill, slideDimensions(presentation, slide), pictureUrl);
+    downloadOfficeAsset(asset, safeFilename(text(slide.name), 'slide') + '-background.png');
+  }
+
+  async function exportSlideObject(shape: Fields): Promise<void> {
+    const page = (list(obj(snapshot.presentation).slides).findIndex(item => item.id === currentSlide().id) + 1);
+    const selector = `.slide-surface[data-document-page="${page}"] [data-slide-shape="${CSS.escape(text(shape.id))}"]`;
+    const node = documentRoot.querySelector<HTMLElement>(selector);
+    const surface = node?.closest<HTMLElement>('.slide-surface');
+    if (!node || !surface) return;
+    const asset = await exportSlideObjectImage(node, surface);
+    downloadOfficeAsset(asset, safeFilename(text(shape.name), 'slide-object') + '.png');
+  }
+  async function prepareSlideSvgPaint(slideId: string, shape: Fields, paint: SlideSvgPaint): Promise<Fields> {
+    await pendingMutation;
+    const revision = document?.revision;
+    const signal = request?.signal;
+    const resourceId = text(obj(obj(shape.pictureSources).vector).resourceId);
+    if (!resourceId) throw new Error(local(['图标没有内嵌的 SVG', 'The graphic has no embedded SVG']));
+    const asset = await app.api<{ mime: string; base64: string }>('document.resource', { ...scope, resource: resourceId }, signal);
+    const source = Uint8Array.from(atob(asset.base64), character => character.charCodeAt(0));
+    const targets = await slideSvgPaintTargets(source, paint, signal);
+    const command = { kind: 'presentation.setSvgPaint', slideId, shapeId: text(shape.id), resourceId, sourceHash: sha256Hex(source), paint, targets };
+    const result = await get({ ...command, view: 'svg-paint' }, signal);
+    const { mimeType, dataBase64 } = await slideSvgFile(text(result.content.svgBase64));
+    const state = await app.api<View>('document.status', scope, signal);
+    if (revision !== state.revision || revision !== result.document.revision || revision !== document?.revision || state.mode !== 'edit') {
+      throw new Error(local(['图标已变化，请重新打开样式工具', 'The graphic changed. Open the style tool again.']));
+    }
+    return { ...command, mimeType, dataBase64, paintedHash: text(result.content.hash) };
+  }
+
+  async function exportSlidePictureSource(shape: Fields): Promise<void> {
+    const source = slidePictureResources(shape).resource;
+    if (!source) return;
+    const part = source.split('/').at(-1) ?? '';
+    const suffix = part.match(/\.[A-Za-z0-9]+$/u)?.[0] ?? '';
+    await downloadDocumentResource(source, safeFilename(text(shape.name), 'slide-picture') + suffix);
+  }
+  async function prepareSlidePictureBatch(slideId: string, shapes: Fields[], settings: PictureBatchSettings, bounds: Fields): Promise<Fields> {
+    await pendingMutation;
+    const revision = document?.revision;
+    const signal = request?.signal;
+    const command = await preparePictureBatch(slideId,shapes,settings,resource =>
+      app.api<{ mime: string; base64: string }>('document.resource',{ ...scope,resource },signal),bounds);
+    const state = await app.api<View>('document.status',scope,signal);
+    if (state.revision !== revision || revision !== document?.revision || state.mode !== 'edit' || currentSlide().id !== slideId) {
+      throw new Error(local(['图片已变化，请重新打开批处理工具', 'The pictures changed. Open the batch tool again.']));
+    }
+    return command;
+  }
+  async function removeSlidePictureBackground(slideId: string, shape: Fields): Promise<void> {
+    await pendingMutation;
+    const revision = document?.revision, signal = request?.signal;
+    if (!signal || document?.mode !== 'edit') return;
+    const sourceResource = slidePictureResources(shape).resource;
+    const asset = await app.api<{ mime: string; base64: string }>('document.resource',{ ...scope,resource:sourceResource },signal);
+    const sourceHash = sha256Hex(decodePictureData(asset.base64));
+    await openPptxPictureBackgroundPreview(app,asset,signal,async picture => {
+      const state = await app.api<View>('document.status',scope,signal);
+      if (state.revision !== revision || revision !== document?.revision || state.mode !== 'edit' || currentSlide().id !== slideId) {
+        throw new Error(local(['图片已变化，请重新打开背景工具','The picture changed. Open the background tool again.']));
+      }
+      await applyCommand({ command:{ kind:'presentation.replaceImage',slideId,shapeId:text(shape.id),
+        sourceResource,sourceHash,...picture } });
+    });
+  }
+  async function exportSlidePictureSelection(shapes: Fields[], settings: PictureExportSettings): Promise<void> {
+    await pendingMutation;
+    const signal = request?.signal;
+    const asset = await exportPictureSelection(shapes,settings,resource =>
+      app.api<{ mime: string; base64: string }>('document.resource',{ ...scope,resource },signal),safeFilename);
+    signal?.throwIfAborted();
+    downloadOfficeAsset(new Blob([asset.bytes],{ type:asset.mime }),asset.filename);
+  }
+  function safeFilename(value: string, fallback: string): string {
+    return value.replace(/[\x00-\x1f\x7f\/:*?"<>|]/gu, '_').trim().replace(/^[.]+|[.]+$/gu, '').slice(0, 120) || fallback;
+  }
+  function downloadOfficeAsset(asset: Blob, filename: string): void {
+    const url = URL.createObjectURL(asset);
+    const download = element('a');
+    download.href = url;
+    download.download = filename;
+    download.click();
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+  }
+  async function downloadSheetAttachment(sheetId:string,drawingId:string):Promise<void> {
+    if(document?.format!=='xlsx') return;
+    const signal=request?.signal;
+    const {content}=await get({view:'worksheet-attachment',sheet:sheetId,drawingId},signal);
+    signal?.throwIfAborted();
+    const bytes=Uint8Array.from(atob(text(content.base64)),character=>character.charCodeAt(0));
+    downloadOfficeAsset(new Blob([bytes],{type:'application/octet-stream'}),safeFilename(text(content.name),'attachment.bin'));
+  }
+  async function downloadDocumentResource(resource: string, filename: string): Promise<void> {
+    const asset = await app.api<{ mime: string; base64: string }>('document.resource', { ...scope, resource }, request?.signal);
+    const bytes = Uint8Array.from(atob(asset.base64), character => character.charCodeAt(0));
+    downloadOfficeAsset(new Blob([bytes], { type: asset.mime }), filename);
+  }
+
+  function previewSlideTransition(): void {
+    const current = list(obj(snapshot.presentation).slides)[slide];
+    const surface = documentRoot.querySelector<HTMLElement>(`.slide-surface[data-document-page="${slide + 1}"]:not([hidden])`);
+    if (current && surface) playSlideTransition(surface, obj(current.transition));
+  }
+
+  function slidesInShowOrder(base: Fields, show: 'beginning' | 'current' | string[]): Fields[] {
+    const all = list(base.slides);
+    const settings = obj(base.showProperties);
+    const selection = obj(settings.selection);
+    const custom = show === 'beginning' && selection.kind === 'customShow'
+      ? list(base.customShows).find(item => item.id === selection.id)?.slideIds : undefined;
+    const ids = Array.isArray(show) ? show : Array.isArray(custom) ? custom : undefined;
+    return ids ? ids.flatMap<Fields>(id => {
+      const item = all.find(item => text(item.id) === id);
+      return item ? [item] : [];
+    }) : all.filter((item, position) => {
+      if (show === 'current' && position === slide) return true;
+      if (item.hidden === true) return false;
+      return show !== 'beginning' || selection.kind !== 'range'
+        || (position + 1 >= number(selection.start) && position + 1 <= number(selection.end));
+    });
+  }
+
+  function presentSlides(show: 'beginning' | 'current' | string[], options: { audience?: SlideAudience; rehearsal?: boolean } = {}): void {
+    const base = obj(snapshot.presentation);
+    const all = list(base.slides);
+    const settings = obj(base.showProperties);
+    const slides = slidesInShowOrder(base, show);
+    if (!slides.length) return;
+    const loop = settings.loop === true;
+    const useTimings = settings.useTimings !== false && !options.rehearsal;
+    let current = show === 'current' ? Math.max(0, slides.indexOf(all[slide]!)) : 0;
+    let timer = 0;
+    let blank: '' | 'black' | 'white' = '';
+    let hoveredShape: HTMLElement | undefined;
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    slideshow?.close();
+    const returnFocus = window.document.activeElement;
+    const dialog = element('dialog', 'office-slideshow');
+    slideshow = dialog;
+    const stage = element('div', 'office-slideshow-stage');
+    const audience = options.audience;
+    const presenter = audience ? mountSlidePresenter(app) : undefined;
+    const keepInk = keepSlideInk && document?.mode === 'edit';
+    const annotations = new Map<string, SlideStroke[]>();
+    let pointerTool: SlidePointerTool | undefined;
+    let hideInk = false;
+    let inkCanvas: ReturnType<typeof mountSlideInk> | undefined;
+    let slideInkEvents: AbortController | undefined;
+    if (presenter) dialog.classList.add('office-slide-presenter-dialog');
+    const rehearsed = new Map<string, number>();
+    let rehearsalSlide: string | undefined;
+    let rehearsalEntered = 0;
+    const recordRehearsed = () => {
+      if (!options.rehearsal || !rehearsalSlide) return;
+      rehearsed.set(rehearsalSlide, Math.max(1, Math.round(performance.now() - rehearsalEntered)));
+    };
+    const saveRehearsal = options.rehearsal ? button(local(['应用排练计时', 'Apply rehearsed timings']), () => {
+      recordRehearsed();
+      const commands = [...rehearsed].map(([slideId, advanceAfterMs]) => ({
+        kind: 'presentation.setSlideTransition', slideId, patch: true, transition: { advanceAfterMs },
+      }));
+      app.act(async () => {
+        await applyCommand({ command: { kind: 'document.batch', commands } });
+        if (dialog.open) dialog.close();
+      });
+    }, 'timer') : undefined;
+    const cueAudio = element('audio', 'office-slideshow-transition-audio');
+    cueAudio.hidden = true;
+    let cueRequest = 0;
+    const controls = element('div', 'office-slideshow-controls');
+    const currentLabel = element('span');
+    const pagePicker = element('select', 'office-select');
+    pagePicker.setAttribute('aria-label', local(['跳转幻灯片', 'Go to slide']));
+    pagePicker.append(...slides.map((page, position) => new Option(
+      String(all.indexOf(page) + 1) + ' · ' + text(page.name), String(position),
+    )));
+    pagePicker.addEventListener('change', () => jump(Number(pagePicker.value)));
+    const previous = button(app.tr('previousPage'), () => jump(current > 0 ? current - 1 : slides.length - 1), 'chevron-left');
+    const forward = button(app.tr('nextPage'), () => advance(), 'chevron-right');
+    const black = button(local(['黑屏', 'Black screen']), () => setBlank(blank === 'black' ? '' : 'black'), 'square');
+    const white = button(local(['白屏', 'White screen']), () => setBlank(blank === 'white' ? '' : 'white'), 'square');
+    const pen = button(local(['放映墨迹笔', 'Slideshow pen']), () => setPointerTool('pen'), 'pen-line');
+    const focus = button(local(['放映焦点工具', 'Slideshow pointer']), () => setPointerTool('focus'), 'scan-eye');
+    const hide = button(local(['隐藏放映墨迹', 'Hide slideshow ink']), () => {
+      hideInk = !hideInk;
+      updateIconButton(hide, local(hideInk ? ['恢复放映墨迹', 'Restore slideshow ink'] : ['隐藏放映墨迹', 'Hide slideshow ink']), hideInk ? 'eye-off' : 'eye');
+      hide.setAttribute('aria-pressed', String(hideInk));
+      if (inkCanvas) inkCanvas.layer.style.visibility = hideInk ? 'hidden' : 'visible';
+    }, 'eye');
+    const setPointerTool = (tool: SlidePointerTool) => {
+      pointerTool = pointerTool === tool ? undefined : tool;
+      pen.setAttribute('aria-pressed', String(pointerTool === 'pen'));
+      focus.setAttribute('aria-pressed', String(pointerTool === 'focus'));
+      if (inkCanvas) inkCanvas.marker.hidden = true;
+    };
+    pen.setAttribute('aria-pressed', 'false');
+    focus.setAttribute('aria-pressed', 'false');
+    hide.setAttribute('aria-pressed', 'false');
+    let cues: (() => void)[][] = [];
+    const canAdvance = () => current < slides.length - 1 || loop;
+    const nextSlide = () => current + 1 < slides.length ? current + 1 : 0;
+    function scheduleAdvance(): void {
+      window.clearTimeout(timer);
+      const milliseconds = number(obj(slides[current]?.transition).advanceAfterMs);
+      if (!blank && useTimings && milliseconds > 0 && canAdvance()) {
+        timer = window.setTimeout(() => jump(nextSlide()), Math.min(2_147_483_647, milliseconds));
+      }
+    }
+    function setBlank(mode: typeof blank): void {
+      blank = mode;
+      stage.dataset.blank = mode;
+      black.setAttribute('aria-pressed', String(mode === 'black'));
+      white.setAttribute('aria-pressed', String(mode === 'white'));
+      scheduleAdvance();
+    }
+    function advance(): void {
+      if (blank) { setBlank(''); return }
+      const reveal = cues.shift();
+      if (reveal) reveal.forEach(play => play());
+      else if (canAdvance()) jump(nextSlide());
+      forward.disabled = !canAdvance() && !cues.length;
+    }
+    function releaseCue(): void {
+      cueRequest += 1;
+      cueAudio.pause();
+      cueAudio.removeAttribute('src');
+      cueAudio.load();
+    }
+    function playCue(transition: Fields): void {
+      const sound = obj(transition.sound);
+      const resource = text(sound.resourceId);
+      if (!resource && transition.stopSound !== true) return;
+      releaseCue();
+      if (!resource) return;
+      const index = cueRequest;
+      app.act(async () => {
+        const url = await slideMediaUrl(resource);
+        if (cueRequest !== index || !dialog.open) return;
+        cueAudio.loop = sound.loop === true;
+        cueAudio.src = url;
+        await cueAudio.play();
+      });
+    }
+    const stopSlideMedia = () => {
+      for (const media of stage.querySelectorAll<HTMLMediaElement>('audio, video')) media.pause();
+    };
+    const jump = (next: number) => {
+      window.clearTimeout(timer);
+      stopSlideMedia();
+      recordRehearsed();
+      current = Math.max(0, Math.min(slides.length - 1, next));
+      const page = slides[current]!;
+      rehearsalSlide = text(page.id);
+      rehearsalEntered = performance.now();
+      const surface = slideSurface(base, page, true, (action, node, hover) => {
+        if (blank) return;
+        if (hover) {
+          if (hoveredShape === node) return;
+          hoveredShape = node;
+        }
+        if (action.kind === 'slide') {
+          const destination = slides.findIndex(item => item.partPath === action.target);
+          if (destination >= 0 && destination !== current) jump(destination);
+        } else if (action.kind === 'relative') {
+          if (action.jump === 'endShow') { dialog.close(); return }
+          const destination = action.jump === 'nextSlide' ? current + 1 : action.jump === 'previousSlide' ? current - 1
+            : action.jump === 'firstSlide' ? 0 : slides.length - 1;
+          if (destination >= 0 && destination < slides.length && destination !== current) jump(destination);
+        }
+      });
+      stage.replaceChildren(surface);
+      stage.dataset.slideId = text(page.id);
+      slideInkEvents?.abort();
+      slideInkEvents = new AbortController();
+      const id = text(page.id);
+      const shade = text(settings.penColor);
+      inkCanvas = mountSlideInk(surface, slideInkEvents.signal, {
+        tool: () => blank ? undefined : pointerTool,
+        brush: () => ({ color: /^#[0-9a-f]{6}$/iu.test(shade) ? shade : '#D42D42', width: 2.5 }),
+        commit: stroke => {
+          const pageInk = annotations.get(id) ?? [];
+          pageInk.push(stroke);
+          annotations.set(id, pageInk);
+          inkCanvas?.draw(pageInk);
+        },
+      });
+      inkCanvas.draw(annotations.get(id) ?? []);
+      inkCanvas.layer.style.visibility = hideInk ? 'hidden' : 'visible';
+      if (presenter) {
+        const { width, height } = slideDimensions(base, page);
+        stage.style.setProperty('--office-audience-ratio', String(width / height));
+        const nextPage = canAdvance() ? slides[nextSlide()] : undefined;
+        presenter.set(slideSurface(base, page, true), nextPage ? slideSurface(base, nextPage, true) : undefined, slideNotes(page));
+      }
+      currentLabel.textContent = `${current + 1} / ${slides.length}`;
+      pagePicker.value = String(current);
+      previous.disabled = current === 0 && !loop;
+      cues = [];
+      const shapes = new Map([...surface.querySelectorAll<HTMLElement>('[data-presentation-shape]')].map(shape => [shape.dataset.presentationShape, shape]));
+      const initialEffects = new Set<HTMLElement>();
+      const shapeCues = new Map<HTMLElement, Array<() => void>>();
+      const shapeTiming = new Map<HTMLElement, { start: number; end: number }>();
+      const immediate: (() => void)[] = [];
+      let group = immediate;
+      let previousStart = 0;
+      let previousEnd = 0;
+      for (const effect of settings.showAnimation === false ? [] : list(page.animations)) {
+        const key = text(effect.targetShapeId);
+        const node = shapes.get(key);
+        if (!node || !supportedSlideEffect(effect) || effect.trigger === 'mediaBookmark') continue;
+        const trigger = effect.trigger === 'shapeClick' ? shapes.get(text(effect.triggerShapeId)) : undefined;
+        if (effect.trigger === 'shapeClick' && !trigger) continue;
+        const paragraphs = [...node.querySelectorAll<HTMLElement>(':scope > .slide-text-box .slide-text-paragraph')];
+        const byParagraph = effect.paragraphBuild === 'p' && effect.presetClass === 'entr';
+        const explicitRange = typeof effect.paragraphStart === 'number';
+        const targets = explicitRange ? paragraphs.slice(number(effect.paragraphStart), number(effect.paragraphEnd ?? effect.paragraphStart) + 1)
+          : byParagraph && paragraphs.length ? paragraphs : [node];
+        if (effect.presetClass === 'entr' || effect.presetClass === 'exit') {
+          for (const target of targets) {
+            if (!initialEffects.has(target) && effect.presetClass === 'entr') target.style.opacity = '0';
+            initialEffects.add(target);
+          }
+        }
+        const authoredDelay = Math.max(0, number(effect.delayMs));
+        const duration = slideEffectDuration(effect);
+        const play = (target: HTMLElement, delay: number) => playSlideEffect(target, surface, effect, delay, reducedMotion);
+        if (trigger) {
+          const effects = shapeCues.get(trigger) ?? [];
+          const last = shapeTiming.get(trigger) ?? { start: 0, end: 0 };
+          const offset = effect.sequenceTrigger === 'afterPrevious' ? last.end : effect.sequenceTrigger === 'withPrevious' ? last.start : 0;
+          const start = offset + authoredDelay;
+          targets.forEach((target, index) => effects.push(() => play(target, start + (byParagraph && index ? index * duration : 0))));
+          shapeTiming.set(trigger, { start, end: start + duration * (byParagraph ? targets.length : 1) });
+          shapeCues.set(trigger, effects);
+          continue;
+        }
+        if (effect.trigger === 'onClick' || effect.trigger === 'clickEffect') {
+          group = [];
+          cues.push(group);
+          previousStart = 0;
+          previousEnd = 0;
+        }
+        const delay = authoredDelay
+          + (effect.trigger === 'afterPrevious' || effect.trigger === 'afterEffect' ? previousEnd : previousStart);
+        previousStart = delay;
+        previousEnd = delay + duration * (byParagraph ? targets.length : 1);
+        if (byParagraph && effect.trigger === 'onClick' && targets.length) {
+          group.push(() => play(targets[0]!, delay));
+          for (const paragraph of targets.slice(1)) {
+            group = [() => play(paragraph, authoredDelay)];
+            cues.push(group);
+          }
+          previousStart = authoredDelay;
+          previousEnd = authoredDelay + duration;
+        } else targets.forEach((target, index) => group.push(() => play(target, delay + (byParagraph && index ? index * duration : 0))));
+      }
+      for (const [trigger, effects] of shapeCues) {
+        trigger.classList.add('office-slide-link');
+        trigger.tabIndex = 0;
+        trigger.setAttribute('role', 'button');
+        trigger.setAttribute('aria-label', trigger.getAttribute('aria-label') || trigger.textContent?.trim()
+          || local(['触发对象动画', 'Trigger object animation']));
+        const activate = (event: Event) => {
+          if (blank) return;
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          effects.forEach(play => play());
+        };
+        trigger.addEventListener('click', activate, { capture: true });
+        trigger.addEventListener('keydown', event => { if (event.key === 'Enter' || event.key === ' ') activate(event) }, { capture: true });
+      }
+      immediate.forEach(play => play());
+      forward.disabled = !canAdvance() && !cues.length;
+      const transition = obj(page.transition);
+      playSlideTransition(surface, transition);
+      playCue(transition);
+      scheduleAdvance();
+    };
+    controls.append(previous, currentLabel, forward, pagePicker, black, white, pen, focus, hide, button(app.tr('close'), () => dialog.close(), 'x'));
+    if (saveRehearsal) controls.insertBefore(saveRehearsal, controls.lastChild);
+    stage.addEventListener('click', event => {
+      if (blank) { setBlank(''); return }
+      if (event.target instanceof Element && event.target.closest('a, button, audio, video')) return;
+      if (cues.length || obj(slides[current]?.transition).advanceOnClick !== false) advance();
+    });
+    dialog.addEventListener('close', () => {
+      window.clearTimeout(timer);
+      stopSlideMedia();
+      releaseCue();
+      slideInkEvents?.abort();
+      presenter?.dispose();
+      if (keepInk && annotations.size && !disposed) {
+        const commands = slides.flatMap(page => (annotations.get(text(page.id)) ?? [])
+          .map(stroke => slideInkCommand(text(page.id), slideDimensions(base, page), stroke)));
+        if (commands.length) app.act(() => applyCommand({ command: { kind: 'document.batch', commands } }));
+      }
+      if (audience && !audience.window.closed) audience.window.close();
+      dialog.remove();
+      if (slideshow === dialog) {
+        slideshow = undefined;
+        if (returnFocus instanceof HTMLElement && returnFocus.isConnected) returnFocus.focus({ preventScroll: true });
+      }
+    }, { once: true });
+    const showKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') { event.preventDefault(); dialog.close(); return }
+      if (event.target instanceof HTMLSelectElement || event.altKey || event.ctrlKey || event.metaKey) return;
+      if (event.key.toLowerCase() === 'b' || event.key === '.') { event.preventDefault(); setBlank(blank === 'black' ? '' : 'black'); return }
+      if (event.key.toLowerCase() === 'w' || event.key === ',') { event.preventDefault(); setBlank(blank === 'white' ? '' : 'white'); return }
+      if (event.key === 'ArrowLeft' || event.key === 'PageUp') {
+        event.preventDefault();
+        if (blank) setBlank('');
+        else if (current > 0 || loop) jump(current > 0 ? current - 1 : slides.length - 1);
+      }
+      if (event.key === 'ArrowRight' || event.key === 'PageDown' || event.key === ' ' && !(event.target instanceof Element && event.target.closest('a, button, [role="link"]'))) { event.preventDefault(); advance() }
+    };
+    dialog.addEventListener('keydown', showKey);
+    if (audience && presenter) {
+      audience.root.append(stage);
+      audience.window.addEventListener('keydown', showKey);
+      audience.window.addEventListener('pagehide', () => { if (dialog.open) dialog.close() }, { once: true });
+      dialog.append(presenter.root);
+    } else dialog.append(stage);
+    dialog.append(controls, cueAudio);
+    window.document.body.append(dialog);
+    dialog.showModal();
+    setBlank('');
+    jump(current);
+  }
+
+  function selectMatch(range: Range): void {
+    const owner = range.startContainer.parentElement?.closest<HTMLElement>('[data-document-page]');
+    if (owner?.hidden) openPage?.(Number(owner.dataset.documentPage));
+    const selection = window.getSelection();
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+    range.startContainer.parentElement?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }
+  function locateSlideMatch(hit: Fields, query: string): void {
+    const page = number(hit.page);
+    openPage?.(page);
+    const source = hit.inherited ? 'inherited' : 'slide';
+    const selector = `[data-document-page="${page}"] [data-slide-text-object="${source}:${CSS.escape(text(hit.shape))}"]`;
+    const shape = documentRoot.querySelector<HTMLElement>(selector);
+    if (!shape) return;
+    const cellId = text(hit.cell);
+    const cell = cellId ? shape.querySelector<HTMLElement>('[data-slide-cell="' + CSS.escape(cellId) + '"]') : undefined;
+    const segment = cell ?? (typeof hit.paragraph === 'number'
+      ? shape.querySelector<HTMLElement>(`:scope > .slide-text-box [data-slide-paragraph="${hit.paragraph}"]`)
+      : shape.querySelector<HTMLElement>(':scope > .slide-text-box'));
+    if (!segment) return;
+    const target = cell ?? shape;
+    documentRoot.querySelector('.slide-search-target')?.classList.remove('slide-search-target');
+    target.classList.add('slide-search-target');
+    if (document?.mode === 'edit' && shape.dataset.slideShape) selectSlideShape(shape, cellId || undefined);
+    if (!target.hasAttribute('tabindex')) target.tabIndex = -1;
+    target.focus({ preventScroll: true });
+    const range = documentMatch(segment, query, undefined, { offset: number(hit.offset), length: number(hit.length) });
+    if (range) selectMatch(range);
+    else target.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }
+  async function showSlideMatches(anchor: HTMLElement, query: string, page?: number): Promise<void> {
+    const serial = ++searchTick;
+    const signal = request?.signal;
+    const { content } = await get({ view: 'search', query, ...(page ? { page } : {}) }, signal);
+    if (serial !== searchTick || signal?.aborted) return;
+    const matches = list(content.matches);
+    if (!matches.length) { app.alert(app.tr('noMatch')); return }
+    app.popups.menu(anchor, matches.map(hit => ({
+      label: text(hit.name) || text(hit.slide) || app.tr('page') + ' ' + number(hit.page),
+      shortcut: number(hit.page) + ' · ' + text(hit.excerpt),
+      run: () => { lastFoundText = query; locateSlideMatch(hit, query) },
+    })), { caption: local(['查找结果', 'Find results']) });
+  }
+  async function showPdfMatches(anchor: HTMLElement, query: string): Promise<void> {
+    const serial = ++searchTick;
+    const signal = request?.signal;
+    const { content } = await get({ view: 'search', query }, signal);
+    if (serial !== searchTick || signal?.aborted) return;
+    const matches = list(content.matches);
+    const partial = Array.isArray(content.unreadable) && content.unreadable.length > 0;
+    if (!matches.length) {
+      pdfSearchSource.hidden = true;
+      app.alert(partial ? local(['可读页面中未匹配，部分页面无法搜索', 'No matches on readable pages. Some pages could not be searched.']) : app.tr('noMatch'));
+      return;
+    }
+    const lower = query.toLocaleLowerCase();
+    app.popups.menu(anchor, matches.map((hit, index) => {
+      const pageText = text(hit.text);
+      const offset = pageText.toLocaleLowerCase().indexOf(lower);
+      const excerpt = offset < 0 ? '' : pageText.slice(Math.max(0, offset - 24), offset + query.length + 40).replace(/\s+/gu, ' ');
+      return {
+        label: app.tr('page') + ' ' + number(hit.page), shortcut: excerpt, run: () => app.act(async () => {
+          if (signal?.aborted || serial !== searchTick) return;
+          searchKey = query;
+          searchIndex = index;
+          lastFoundText = query;
+          await locatePdfMatch(hit, query, partial, ++searchTick, signal);
+        }),
+      };
+    }), { caption: partial ? local(['查找结果 · 已跳过无法读取的页面', 'Find results · Unreadable pages skipped']) : local(['查找结果', 'Find results']) });
+  }
+  function startPdfFindReplace():void {
+    if (document?.format!=='pdf' || document.mode!=='edit' || snapshot.pdfLegacyPageReorderOnly===true || window.document.querySelector('.pdf-find-replace[open]')) return;
+    openPdfFindReplace(app,find.value,viewEvents.signal,{
+      async find(query,signal) {
+        const revision=document?.revision;
+        if (revision===undefined) throw new Error(local(['PDF 已关闭','The PDF is closed']));
+        const {content}=await get({view:'search',query},signal);
+        const pattern=new RegExp(query.replace(/[.*+?^${}()|[\]\\]/gu,'\\$&'),'giu');
+        const matches:PdfReplacementMatch[]=[];
+        find.value=query;
+        for(const entry of list(content.matches)) {
+          signal.throwIfAborted();
+          const page=number(entry.page);
+          const result=await get({page},signal);
+          if (result.document.revision!==revision) throw new Error(local(['PDF 已变动，请重新预览','The PDF changed. Preview the replacements again.']));
+          for(const run of list(list(result.content.pages)[0]?.textItems)) {
+            const source=text(run.text), target=obj(run.editTarget);
+            if(!source || !Object.keys(target).length) continue;
+            for(const match of source.matchAll(pattern)) {
+              if (matches.length===200) return {revision,matches,truncated:true};
+              matches.push({page,target,text:source,start:match.index,end:match.index+match[0].length});
+            }
+          }
+        }
+        return {revision,matches,truncated:false};
+      },
+      async apply(revision,commands) {
+        if (document?.revision!==revision || document.mode!=='edit') throw new Error(local(['PDF 已变动，请重新预览','The PDF changed. Preview the replacements again.']));
+        await applyCommand({command:commands.length===1 ? commands[0] : {kind:'document.batch',commands}});
+      },
+    });
+  }
+
+  function locateDocumentMatch(selector: string, query: string, serial: number, signal?: AbortSignal): Promise<Range | undefined> {
+    return new Promise(resolve => {
+      const end = performance.now() + 2000;
+      function check(): void {
+        const node = documentRoot.querySelector<HTMLElement>(selector);
+        const range = node && documentMatch(node, query);
+        if (range || signal?.aborted || serial !== searchTick || performance.now() >= end) resolve(range || undefined);
+        else requestAnimationFrame(check);
+      }
+      check();
+    });
+  }
+
+  async function locatePdfMatch(hit: Fields, query: string, partial: boolean, serial: number, signal?: AbortSignal): Promise<void> {
+    const page = number(hit.page);
+    openPage?.(page);
+    pdfSearchSource.hidden = false;
+    pdfSearchSource.dataset.textSource = text(hit.source) || 'native';
+    pdfSearchSource.textContent = local(hit.source === 'ocr' ? ['识别文字', 'Recognized text']
+      : hit.source === 'mixed' ? ['识别及原生文字', 'Recognized and native text'] : ['原生文字', 'Native text']);
+    if (partial) pdfSearchSource.textContent += ' · ' + local(['已跳过无法读取的页面', 'Unreadable pages skipped']);
+    const range = await locateDocumentMatch(`.pdf-stage[data-page="${page}"] .pdf-text`, query, serial, signal);
+    if (range && searchTick === serial && !signal?.aborted) selectMatch(range);
+  }
+  function findWordPage(query: string, previous?: SearchCursor): Range | undefined {
+    const stream = wordWindow;
+    return findWordText(stream?.roots() ?? [documentRoot], query, previous, paragraph => {
+      const page = stream?.pageOf(paragraph) ?? number(Number(paragraph.closest<HTMLElement>('[data-document-page]')?.dataset.documentPage));
+      if (page) openPage?.(page);
+      revealWordOutline(paragraph, documentRoot);
+    });
+  }
+  async function findText(value: string): Promise<void> {
+    const query = value.trim();
+    if (!query || !document) return;
+    const serial = ++searchTick;
+    const signal = request?.signal;
+    if (document.format === 'xlsx' || document.format === 'pdf' || document.format === 'pptx') {
+      const { content } = await get({ view: 'search', query }, signal);
+      if (searchTick !== serial || signal?.aborted) return;
+      const entries = list(content.matches);
+      const partialPdf = document.format === 'pdf' && Array.isArray(content.unreadable) && content.unreadable.length > 0;
+      if (!entries.length) {
+        pdfSearchSource.hidden = true;
+        app.alert(partialPdf ? local(['可读页面中未匹配，部分页面无法搜索', 'No matches on readable pages. Some pages could not be searched.']) : app.tr('noMatch'));
+        return;
+      }
+      if (searchKey !== query) { searchIndex = -1; searchKey = query }
+      searchIndex = (searchIndex + 1) % entries.length;
+      const hit = entries[searchIndex]!;
+      lastFoundText = query;
+      if (document.format === 'pptx') { locateSlideMatch(hit, query); return }
+      if (document.format === 'pdf') { await locatePdfMatch(hit, query, partialPdf, serial, signal); return }
+      const ref = text(hit.ref);
+      sheetView?.locate(text(hit.sheet), ref);
+      const range = await locateDocumentMatch('td[data-cell="' + CSS.escape(ref) + '"]', query, serial, signal);
+      if (range && searchTick === serial) selectMatch(range);
+      return;
+    }
+    const range = findWordPage(query, lastQuery === query ? lastMatch : undefined);
+    lastQuery = query;
+    lastMatch = range && { endContainer: range.endContainer, endOffset: range.endOffset };
+    lastFoundText = range?.toString() ?? '';
+    clearWordSearch();
+    if (range) {
+      if (document.format === 'docx') CSS.highlights.set('echo-word-find', wordSearchHighlight = new Highlight(range));
+      selectMatch(range);
+    } else app.alert(app.tr('noMatch'));
+  }
+  function clearWordSearch(): void {
+    if (wordSearchHighlight && CSS.highlights.get('echo-word-find') === wordSearchHighlight) CSS.highlights.delete('echo-word-find');
+    wordSearchHighlight = undefined;
+  }
+  async function exportPdf(kind: 'text' | 'page-image' | 'form-data' | 'annotation-data', options: Fields = {}): Promise<void> {
+    if (!document) return;
+    if (obj(snapshot.pdfAccess).copy === false) throw new Error(local(['当前 PDF 权限不允许导出内容。', 'The current PDF permissions restrict content export.']));
+    const filename = document.name.replace(/\.pdf$/iu, '');
+    const xfdf = kind === 'form-data' || kind === 'annotation-data';
+    const body = kind === 'text' ? new Blob([list((await get({ view: 'text', ...options })).content.pages).map(page => text(page.text)).join('\n\n')], { type: 'text/plain' })
+      : xfdf ? new Blob([text((await get({ view: kind, ...options })).content.xfdf)], { type: 'application/xfdf' }) : await pdfReader?.image(pdf);
+    if (!body) return;
+    const url = URL.createObjectURL(body);
+    const link = element('a');
+    link.href = url;
+    link.download = filename + (kind === 'text' ? options.pageNumbers ? '-pages.txt' : '.txt'
+      : kind === 'annotation-data' ? '-annotations.xfdf' : xfdf ? '.xfdf' : '-' + pdf + '.png');
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+  }
+
+  async function openPdfCleanCopy(): Promise<void> {
+    const signal = request?.signal;
+    if (!signal) return;
+    const original = await get({ view: 'clean-copy-options' }, signal);
+    signal.throwIfAborted();
+    const filename = safeFilename(original.document.name.replace(/\.pdf$/iu, ''), 'document') + '-clean.pdf';
+    showPdfCleanCopy(app, original.content as unknown as PdfCleanCopyOptions, signal, async selection => {
+      const result = await get({ view: 'clean-copy', ...selection }, signal);
+      signal.throwIfAborted();
+      if (original.document.revision !== result.document.revision) throw new Error(local(['请重新选择 PDF 清理项目', 'Choose the PDF cleanup items again']));
+      const bytes = Uint8Array.from(atob(text(result.content.base64)), char => char.charCodeAt(0));
+      downloadOfficeAsset(new Blob([bytes], { type: 'application/pdf' }), filename);
+    });
+  }
+
+  async function printWordDocument(merged?: Fields): Promise<void> {
+    if (printPreview?.open) return;
+    commitInput();
+    await pendingMutation;
+    if (disposed || document?.format !== 'docx') return;
+    const item = document;
+    const word = obj(merged?.word ?? snapshot.word);
+    const settings = obj(word.settings);
+    const flags = obj(settings.flags);
+    const reverseFold = flags.bookFoldRevPrinting === true;
+    const stream = merged ? undefined : wordWindow;
+    const currentMode = wordReview.mode;
+    const pages = !merged && wordPapers.length ? wordPapers : renderWordPapers(word, documentRoot, currentMode === 'markup', true);
+    const hasRevisions = list(word.revisions).length > 0;
+    const dialog = openWordPrintPreview(app, {
+      name: item.name, current: merged ? 1 : wordPage, hasRevisions, hasComments: list(word.comments).length > 0,
+      markup: currentMode === 'markup', fonts: wordTypography?.faces ?? [],
+      layout: reverseFold || flags.bookFoldPrinting === true ? 'booklet' : flags.printTwoOnOne === true ? 'two' : 'single',
+      binding: reverseFold ? 'right' : 'left',
+      pagesPerBooklet: number(obj(settings.values).bookFoldPrintingSheets),
+      finalize: async (base64, plan, signal) => {
+        const result = await app.api<{ content: { base64: string } }>('document.preview', {
+          ...scope, view: 'word-print-pdf', revision: item.revision, base64, plan,
+        }, signal);
+        return result.content.base64;
+      },
+      images: async (base64, plan, signal) => {
+        const result = await app.api<{ content: { images: import('./office-print.js').PrintedWordImage[] } }>('document.preview', {
+          ...scope, view: 'word-print-images', revision: item.revision, base64, plan,
+        }, signal);
+        return result.content.images;
+      },
+      read: async (markup, signal) => {
+        const mode = markup ? 'markup' : 'final';
+        if (merged || mode === currentMode || !hasRevisions) {
+          if (stream) return { ...stream.printSource(signal), comments: list(word.comments) };
+          await Promise.allSettled(pictures.values());
+          signal.throwIfAborted();
+          return { pages, comments: list(word.comments) };
+        }
+        stream?.preserveFonts(signal);
+        const projection = await get({ view: 'workbench', reviewMode: mode }, signal);
+        if (projection.document.revision !== item.revision) {
+          throw new Error(local(['文档已变更，请重新打开打印预览', 'The document changed. Reopen print preview.']));
+        }
+        signal.throwIfAborted();
+        const projectedWord = obj(projection.content.word);
+        const measuring = element('div', 'document-body office-print-measure');
+        measuring.style.width = '1640px';
+        measuring.setAttribute('aria-hidden', 'true');
+        host.append(measuring);
+        try {
+          const projectedPages = renderWordPapers(projectedWord, measuring, markup, true);
+          measuring.append(...projectedPages);
+          await Promise.allSettled(pictures.values());
+          signal.throwIfAborted();
+          wordReadingOrder(projectedPages, id + '-print', local);
+          return { pages: projectedPages, comments: list(projectedWord.comments) };
+        } finally { measuring.remove() }
+      },
+    });
+    printPreview = dialog;
+    dialog.addEventListener('close', () => { if (printPreview === dialog) printPreview = undefined }, { once: true });
+  }
+
+  function choosePdfPrintFiles(receive: (files: PdfPrintSource[]) => void, signal: AbortSignal): void {
+    const files: PdfPrintSource[] = [];
+    openPathPicker(app, {
+      kind: 'file', multiple: true, title: local(['选择要打印的 PDF', 'Choose PDFs to print']), workspace: scope.workspace, accept: app.tr('confirm'),
+      async confirm(paths) {
+        const selected: PdfPrintSource[] = [];
+        for (const path of paths) {
+          if (!/\.pdf$/iu.test(path)) throw new Error(local(['请选择 PDF 文档', 'Choose PDF documents']));
+          const entry = await app.api<View>('document.open', { ...scope, path }, signal);
+          if (entry.format !== 'pdf') throw new Error(local(['请选择 PDF 文档', 'Choose PDF documents']));
+          const source = { ...scope, id: entry.id };
+          const getPage = (page: number, requestSignal: AbortSignal, printComments?: boolean) =>
+            app.api<{ document: View; content: Fields }>('document.preview', { ...source, page,
+              ...(printComments === undefined ? {} : { print: true, printComments }) }, requestSignal);
+          const initial = await getPage(1, signal);
+          const access = obj(initial.content.pdfAccess);
+          if (access.print === false)
+            throw new Error(entry.name + ' · ' + local(['当前 PDF 权限不允许打印。', 'The current PDF permissions restrict printing.']));
+          const sizes = list(initial.content.pageSizes).map(size => ({ width: number(size.width), height: number(size.height) }));
+          if (!sizes.length || sizes.some(size => size.width <= 0 || size.height <= 0)) throw new Error(app.tr('pdfPageUnavailable'));
+          const revision = initial.document.revision;
+          selected.push({ key: entry.id, name: entry.name, sizes,
+            async render(page, comments, cancellation) {
+              const projection = await getPage(page, cancellation, comments);
+              if (projection.document.revision !== revision)
+                throw new Error(entry.name + ' · ' + local(['文件已更改，请重新添加。', 'The file changed. Add it again.']));
+              return renderPdfPrintPage(app, projection.content, sizes[page - 1]!, access.printHigh === true, async resource => {
+                const asset = await app.api<{ mime: string; base64: string }>('document.resource', { ...source, resource }, cancellation);
+                return 'data:' + asset.mime + ';base64,' + asset.base64;
+              }, cancellation);
+            },
+          });
+        }
+        files.splice(0, files.length, ...selected);
+      },
+      accepted: () => receive(files),
+    });
+  }
+
+  async function printDocument(): Promise<void> {
+    if (!document || preparingPrint) return;
+    if (document.format === 'docx') return printWordDocument();
+    if (document.format === 'xlsx') return printSpreadsheet();
+    if (document.format === 'pptx') {
+      if (printPreview?.open) return;
+      commitInput();
+      await pendingMutation;
+      if (disposed || document?.format !== 'pptx') return;
+      const presentation = obj(snapshot.presentation);
+      const dialog = openSlidePrintPreview(app, {
+        name: document.name, presentation, renderSlide: slide => slideSurface(presentation, slide, 'print'),
+        ...(document.mode === 'edit' ? { writeSettings: async (printSettings) => {
+          await applyCommand({ command: { kind: 'presentation.setPrintProperties', ...printSettings } });
+        } } : {}),
+      });
+      printPreview = dialog;
+      dialog.addEventListener('close', () => { if (printPreview === dialog) printPreview = undefined }, { once: true });
+      return;
+    }
+    if (document.format !== 'pdf' || !pdfReader || printPreview?.open) return;
+    if (obj(snapshot.pdfAccess).print === false) {
+      app.alert(local(['当前 PDF 权限不允许打印。', 'The current PDF permissions restrict printing.']));
+      return;
+    }
+    const reader = pdfReader;
+    const name = document.name;
+    const sizes = list(snapshot.pageSizes).map(size => ({ width: number(size.width), height: number(size.height) }));
+    if (!sizes.length) return;
+    preparingPrint = true;
+    pdfPrintButton.disabled = true;
+    const pages: PrintablePage[] = [];
+    try {
+      const preview = openPdfPrintPreview(name, pages, () => layout.print());
+      const layout: ReturnType<typeof mountPdfPrintLayout> = mountPdfPrintLayout(app, preview, pages, name, sizes,
+        (page, comments, signal) => reader.image(page, true, signal, comments),
+        { key: document.id, choose: choosePdfPrintFiles });
+      await preview.closed;
+    } finally {
+      preparingPrint = false;
+      pdfPrintButton.disabled = obj(snapshot.pdfAccess).print === false;
+    }
+  }
+
+  async function addSheetCamera(selection:SheetSelection,source:string,name:string):Promise<void> {
+    if (document?.format!=='xlsx' || !request?.signal) return;
+    commitInput();
+    await pendingMutation;
+    const revision=document.revision, signal=request.signal;
+    const page=(await get({view:'camera',sheet:selection.sheet,source},signal)).content as unknown as SheetCameraPage;
+    const bytes=await captureSheetCamera(page,pictureUrl,signal);
+    signal.throwIfAborted();
+    if(disposed || document.revision!==revision) return;
+    let binary='';
+    for(let index=0;index<bytes.length;index+=8192) binary+=String.fromCharCode(...bytes.subarray(index,index+8192));
+    await applyCommand({command:{kind:'sheet.addCamera',sheetId:selection.sheet,name,source:page.source,
+      dataBase64:btoa(binary),anchor:{kind:'oneCell',from:{row:selection.row,column:selection.column},
+        width:page.width,height:page.height}}});
+  }
+
+  async function printSpreadsheet(): Promise<void> {
+    if (printPreview?.open || !document) return;
+    commitInput();
+    await pendingMutation;
+    if (disposed || document?.format !== 'xlsx') return;
+    const current = sheets()[sheet];
+    const itemName = document.name;
+    if (!current) return;
+    const revision = document.revision;
+    const selection = sheetTarget?.sheet === current.id ? sheetTarget?.range : undefined;
+    const selectedAddress = sheetTarget?.sheet === current.id ? sheetTarget?.cell : undefined;
+    const visible = sheets().filter(value => value.state !== 'hidden' && value.state !== 'veryHidden'
+      && (value.kind === 'worksheet' || value.kind === undefined));
+    const pages: PrintablePage[] = [];
+    const output = openPdfPrintPreview(itemName, pages);
+    output.dialog.classList.add('spreadsheet-print-preview');
+    let fitMode: 'width' | 'page' = 'width';
+    const resizePage = (holder: HTMLElement, surface: HTMLElement, page: PrintablePage) => {
+      const width = Math.max(1, output.sheets.clientWidth - 28);
+      const height = Math.max(1, output.sheets.clientHeight - 28);
+      const scale = Math.min(1, width / page.width, fitMode === 'page' ? height / page.height : 1);
+      holder.style.width = page.width * scale + 'px';
+      holder.style.height = page.height * scale + 'px';
+      surface.style.setProperty('--sheet-paper-scale', String(scale));
+    };
+    const resizePages = () => {
+      [...output.sheets.children].forEach((holder, index) => {
+        const page = pages[index];
+        const surface = holder.firstElementChild;
+        if (page && holder instanceof HTMLElement && surface instanceof HTMLElement) resizePage(holder, surface, page);
+      });
+    };
+    const sizes = new ResizeObserver(resizePages);
+    sizes.observe(output.sheets);
+    output.signal.addEventListener('abort', () => sizes.disconnect(), { once: true });
+    const scopeSelect = element('select', 'office-select');
+    scopeSelect.setAttribute('aria-label', local(['打印范围', 'Print range']));
+    scopeSelect.append(new Option(local(['当前工作表', 'Active worksheet']), 'sheet'),
+      new Option(local(['整个工作簿', 'Entire workbook']), 'workbook'));
+    if (selection) scopeSelect.append(new Option(local(['所选区域', 'Selection']), 'selection'));
+    const exportPdf = button(local(['导出 PDF', 'Export PDF']), () => app.act(() => exportSheetPrintPdf(itemName, pages, output.signal)), 'file-down');
+    const exportImage = button(local(['导出选区图像', 'Export selection as image']), () => app.act(async () => {
+      if (!selection || scopeSelect.value !== 'selection') return;
+      const result = await get({ view: 'print', sheet: current.id, page: 1, range: selection, image: true }, output.signal);
+      const page = result.content as unknown as Parameters<typeof renderSheetPaper>[0];
+      const node = await resolveSheetPaper(page, pictureUrl);
+      await exportSheetSelectionImage(itemName, selection, { node, width: page.width, height: page.height }, output.signal,
+        async (base64, plan, signal) => {
+          const result = await get({ view: 'sheet-print-images', revision, base64, plan }, signal);
+          return (result.content as { images: import('./office-print.js').PrintedWordImage[] }).images;
+        });
+    }), 'image');
+    const widthFit = button(local(['适合宽度', 'Fit width']), () => fit('width'), 'move-horizontal');
+    const pageFit = button(local(['适合整页', 'Fit page']), () => fit('page'), 'maximize');
+    function fit(value: 'width' | 'page') {
+      const visible = activePaper();
+      fitMode = value;
+      output.dialog.dataset.printFit = value;
+      widthFit.setAttribute('aria-pressed', String(value === 'width'));
+      pageFit.setAttribute('aria-pressed', String(value === 'page'));
+      resizePages();
+      visible?.scrollIntoView({ block: 'start' });
+    }
+    widthFit.setAttribute('aria-pressed', 'true');
+    pageFit.setAttribute('aria-pressed', 'false');
+    function activePaper() {
+      const box = output.sheets.getBoundingClientRect();
+      const visible = [...output.sheets.children].map(node => ({ element: node as HTMLElement, box: node.getBoundingClientRect() }));
+      return visible.find(item => item.box.bottom > box.top + 16)?.element;
+    }
+    const locateGrid = button(local(['定位到该页网格', 'Go to this page in the grid']), () => {
+      const visible = activePaper();
+      const destination = visible?.dataset.cell;
+      const sheetId = visible?.dataset.sheetId;
+      if (destination && sheetId) {
+        output.dialog.close();
+        sheetView?.locate(sheetId, destination);
+      }
+    }, 'locate-fixed');
+    output.toolbar.insertBefore(scopeSelect, output.progress);
+    output.toolbar.insertBefore(widthFit, output.progress);
+    output.toolbar.insertBefore(pageFit, output.progress);
+    output.toolbar.insertBefore(locateGrid, output.progress);
+    output.toolbar.insertBefore(exportImage, output.print);
+    output.toolbar.insertBefore(exportPdf, output.print);
+    const gridAddress = selectedAddress && sheetAddress(selectedAddress);
+    let controller: AbortController | undefined;
+    const load = async () => {
+      controller?.abort();
+      controller = new AbortController();
+      const signal = AbortSignal.any([controller.signal, output.signal]);
+      const selected = scopeSelect.value;
+      output.dialog.dataset.printFit = fitMode;
+      exportImage.hidden = selected !== 'selection';
+      let closestPaper: HTMLElement | undefined;
+      pages.length = 0;
+      output.sheets.replaceChildren();
+      output.progress.textContent = local(['正在生成页面…', 'Rendering pages…']);
+      output.print.disabled = exportPdf.disabled = exportImage.disabled = locateGrid.disabled = true;
+      try {
+        for (const source of selected === 'workbook' ? visible : [current]) {
+          const fetchPage = async (page: number) => (await get({ view: 'print', sheet: source.id, page,
+            ...(selected === 'selection' ? { range: selection } : {}) }, signal)).content as unknown as Parameters<typeof renderSheetPaper>[0];
+          const first = await fetchPage(1);
+          for (let index = 1; index <= first.count; index++) {
+            const page = index === 1 ? first : await fetchPage(index);
+            signal.throwIfAborted();
+            const node = await resolveSheetPaper(page, pictureUrl);
+            signal.throwIfAborted();
+            node.dataset.sheet = text(source.name);
+            node.dataset.pageNumber = String(page.number);
+            const printable = { node, width: page.width, height: page.height };
+            pages.push(printable);
+            const holder = element('div', 'spreadsheet-print-page');
+            const start = page.gridStart ?? { row: page.rows[0]?.index ?? 1, column: page.columns[0]?.index ?? 1 };
+            holder.dataset.sheetId = text(source.id);
+            holder.dataset.cell = sheetColumn(start.column) + start.row;
+            const copy = node.cloneNode(true) as HTMLElement;
+            resizePage(holder, copy, printable);
+            holder.append(copy);
+            output.sheets.append(holder);
+            const end = page.gridEnd;
+            if (!closestPaper && gridAddress && end
+              && gridAddress.row >= start.row && gridAddress.row <= end.row
+              && gridAddress.column >= start.column && gridAddress.column <= end.column) closestPaper = holder;
+            output.progress.textContent = String(pages.length);
+          }
+        }
+        output.print.disabled = exportPdf.disabled = exportImage.disabled = locateGrid.disabled = !pages.length;
+        if (selected === 'sheet') closestPaper?.scrollIntoView({ block: 'start' });
+      } catch (error) {
+        if (signal.aborted) return;
+        output.progress.textContent = error instanceof Error ? error.message : String(error);
+      }
+    };
+    scopeSelect.addEventListener('change', () => void load(), { signal: output.signal });
+    void load();
+    await output.closed;
+  }
+
+  function openPdfPrintPreview(name: string, pages: PrintablePage[], printAction = () => printOfficePages(name, pages)) {
+    const dialog = element('dialog', 'office-print-preview');
+    const toolbar = element('div', 'panel-toolbar');
+    const sheets = element('div', 'office-print-sheets');
+    const title = app.tr('printPreview');
+    const progress = element('span', '', local(['正在生成页面…', 'Rendering pages…']));
+    progress.setAttribute('role', 'status');
+    const print = button(local(['打印', 'Print']), () => app.act(printAction), 'printer');
+    print.disabled = true;
+    dialog.setAttribute('aria-label', title);
+    toolbar.append(element('span', '', title), element('span', 'spacer'), progress, print,
+      button(app.tr('close'), () => dialog.close(), 'x'));
+    dialog.append(toolbar, sheets);
+    printPreview = dialog;
+    const controller = new AbortController();
+    const closed = new Promise<void>(resolve => dialog.addEventListener('close', () => {
+      controller.abort();
+      dialog.remove();
+      if (printPreview === dialog) printPreview = undefined;
+      resolve();
+    }, { once: true }));
+    window.document.body.append(dialog);
+    dialog.showModal();
+    return { dialog, toolbar, sheets, progress, print, closed, signal: controller.signal };
+  }
+
+  const cellFormatPreview = (selection: SheetSelection) => async (code: string, signal: AbortSignal) =>
+    (await get({ view: 'number-format', sheet: selection.sheet, cell: selection.cell, code }, signal)).content as {
+      text: string; color?: string; sample?: boolean;
+    };
+  function editSheetNumberFormat(anchor: HTMLElement, selection: SheetSelection): void {
+    openSheetNumberFormat(app, anchor, text(selection.style?.numberFormat) || 'General', cellFormatPreview(selection),
+      code => tools.dispatch({ kind: 'sheet.setRangeStyle', sheetId: selection.sheet, range: selection.range, style: { numberFormat: code } }));
+  }
+  function editSheetCellFormat(_anchor: HTMLElement, selection: SheetSelection): void {
+    openSheetCellFormat(app, selection, cellFormatPreview(selection), style => {
+      const commands = (selection.ranges ?? [selection.range]).map(range => ({ kind: 'sheet.setRangeStyle', sheetId: selection.sheet, range, style }));
+      return tools.dispatch(commands.length === 1 ? commands[0]! : { kind:'document.batch', commands });
+    }, request?.signal);
+  }
+
+  function paintSheetPeerStatus(state: View): void {
+    const peer=state.peerChanges;
+    const label=peer?.saved ? local(['另一会话已保存更新','Another session saved updates'])
+      : peer?.drafts ? local(['其他会话有未保存的修改','Other sessions have unsaved edits']) + ' (' + peer.drafts + ')' : '';
+    const details=local(['查看文件版本','View file versions']);
+    sheetPeerStatus.hidden=!label;
+    if (!label) return;
+    sheetPeerStatus.textContent=label;
+    sheetPeerStatus.setAttribute('aria-label',label+' · '+details);
+    sheetPeerStatus.title=label+' · '+details;
+    sheetPeerStatus.dataset.peerState=peer?.saved ? 'saved' : 'draft';
+  }
+  function controls(): void {
+    if (!document) return;
+    bar.hidden = false;
+    format.textContent = document.format.toUpperCase();
+    const editable = document.mode === 'edit';
+    const pageOrderOnly = snapshot.pdfLegacyPageReorderOnly === true;
+    if (mode.dataset.selected !== String(editable) || mode.dataset.pageOrderOnly !== String(pageOrderOnly)) {
+      mode.dataset.selected = String(editable);
+      mode.dataset.pageOrderOnly = String(pageOrderOnly);
+      mode.setAttribute('aria-pressed', String(editable));
+      const sortPages = local(['页面排序', 'Reorder pages']);
+      updateIconButton(mode, !editable && pageOrderOnly ? sortPages : app.tr(editable ? 'read' : 'edit'),
+        pageOrderOnly ? 'list-ordered' : editable ? 'pencil-line' : 'eye');
+      mode.dataset.hint = !editable && pageOrderOnly ? sortPages : app.tr(editable ? 'switchToRead' : 'switchToEdit');
+    }
+    app.markTabDirty(tab, document.dirty);
+    const word = document.format === 'docx';
+    wordPageStatus.hidden = wordCountStatus.hidden = !word;
+    wordDirtyStatus.hidden = !word || !document.dirty;
+    wordDirtyStatus.textContent = local(['未保存', 'Unsaved']);
+    sheetDirtyStatus.hidden = document.format !== 'xlsx' || !document.dirty;
+    sheetDirtyStatus.textContent = wordDirtyStatus.textContent;
+    slideDirtyStatus.hidden = document.format !== 'pptx' || !document.dirty;
+    slideDirtyStatus.textContent = wordDirtyStatus.textContent;
+    pdfPageStatus.hidden = pdfZoomStatus.hidden = document.format !== 'pdf';
+    if (document.format!=='pdf') pdfReadingQuality.hidden=true;
+    pdfDirtyStatus.hidden = document.format !== 'pdf' || !document.dirty;
+    pdfDirtyStatus.textContent = wordDirtyStatus.textContent;
+    syncPdfSelectionStatus();
+    slideStatusTools.hidden = document.format !== 'pptx' || !editable;
+    paintSheetPeerStatus(document);
+    sheetStatusTools.hidden = document.format !== 'xlsx';
+    syncWordLanguage();
+    const access = document.format === 'pdf' ? obj(snapshot.pdfAccess) : {};
+    const signedPdf = document.format === 'pdf' && snapshot.pdfReadOnly === 'signed';
+    mode.disabled = signedPdf || document.format === 'pdf' && obj(snapshot.metadata).encrypted === true && snapshot.pdfWritableProtected !== true && !pageOrderOnly;
+    if (signedPdf) mode.title = local(['已签名 PDF 以只读方式打开', 'Signed PDFs open read-only']);
+    else if (pageOrderOnly) mode.title = local(['此加密 PDF 允许重新排列页面', 'This protected PDF allows page reordering']);
+    else if (snapshot.pdfCertifiedAnnotationsOnly === true) mode.title = local(['认证签名仅允许编辑批注', 'The certification permits annotation editing']);
+    else mode.removeAttribute('title');
+    pdfPrintButton.disabled = preparingPrint || access.print === false;
+    pdfCompareButton.disabled = access.copy === false;
+    reading.hidden = editable;
+    ribbon.hidden = !editable;
+    workspace.dataset.editable = String(editable);
+    if (!editable) {
+      const extra = document.format === 'docx' ? [wordNavigation, wordWebLayout, wordOutlineLayout, wordTone, wordPairButton, wordPrintButton, wordCompareButton, ...(list(obj(snapshot.word).comments).length ? [wordCommentsButton] : []),
+        ...(list(obj(snapshot.word).revisions).length ? [wordReview.modeButton()] : [])] : document.format === 'xlsx'
+        ? [sheetFind, ...(hasSheetAnnotations() ? [sheetAnnotations] : []),
+          ...(obj(snapshot.workbook).revisionHistory ? [sheetRevisionHistory] : [])] : document.format === 'pdf'
+        ? [pdfThumbnails, pdfPrintButton, ...(hasPdfProcessScreen() ? [pdfProcessScreen] : []), pdfCompareButton, pdfProtectionButton, ...(signedPdf ? [pdfCleanupImpact] : []),
+          ...(access.copy !== false && list(snapshot.attachments).length ? [pdfAttachmentButton] : []),
+          ...(list(snapshot.annotationIndex).some(annotation => annotation.specialized) ? [pdfMediaButton] : []),
+          ...(list(obj(snapshot.optionalContent).groups).length ? [pdfLayerButton] : [])]
+        : document.format === 'pptx' ? [slideNavigation, slideNotesButton, slideCopyReads, presentationFind, slidePrintButton, slideFullScreen, slideExtraView,
+          ...(list(obj(snapshot.presentation).slides).some(item => list(item.comments).length || list(item.modernComments).length) ? [slideReviewButton] : [])] : [];
+      reading.replaceChildren(findField, ...extra, pageTools);
+    }
+    else reading.replaceChildren();
+    syncDisplay();
+  }
+
+  function pictureUrl(resource: string): Promise<string> {
+    let pending = pictures.get(resource);
+    if (!pending) {
+      pending = app.api<{ mime: string; base64: string }>('document.resource', { ...scope, resource: resource.replace(/^echo-resource:/, '') })
+        .then(value => 'data:' + value.mime + ';base64,' + value.base64);
+      pictures.set(resource, pending);
+    }
+    return pending;
+  }
+  function slideAssetScope(signal: AbortSignal) {
+    const requests: Promise<unknown>[] = [];
+    const load = async (source: string): Promise<string> => {
+      signal.throwIfAborted();
+      const resource = source.replace(/^echo-resource:/u, '');
+      const cached = slidePictureSources.get(resource);
+      if (cached) return cached;
+      const asset = await app.api<{ mime: string; base64: string }>('document.resource', { ...scope, resource }, signal);
+      signal.throwIfAborted();
+      const url = 'data:' + asset.mime + ';base64,' + asset.base64;
+      slidePictureSources.set(resource, url);
+      if (slidePictureSources.size > 48) slidePictureSources.delete(slidePictureSources.keys().next().value!);
+      return url;
+    };
+    const track = (request: Promise<unknown>) => { requests.push(request) };
+    return {
+      signal, load, track,
+      url(source: string) { const request = load(source); track(request); return request },
+      async ready() { await Promise.all(requests); signal.throwIfAborted() },
+    };
+  }
+  function slideMediaUrl(resource: string): Promise<string> {
+    const key = resource.replace(/^echo-resource:/u, '');
+    const existing = slideMediaSources.get(key);
+    if (existing) return existing.ready;
+    const { signal } = slideMediaRequests;
+    const ready = app.api<{ mime: string; base64: string }>('document.resource', { ...scope, resource: key }, signal)
+      .then(({ mime, base64 }) => {
+        signal.throwIfAborted();
+        if (!/^(?:audio|video)\//iu.test(mime) && mime !== 'text/vtt') {
+          throw new Error(local(['此部件没有可播放的媒体类型', 'This part has no playable media type']));
+        }
+        const bytes = Uint8Array.from(atob(base64), character => character.charCodeAt(0));
+        const url = URL.createObjectURL(new Blob([bytes], { type: mime }));
+        source.url = url;
+        return url;
+      }).catch(error => {
+        if (slideMediaSources.get(key) === source) slideMediaSources.delete(key);
+        throw error;
+      });
+    const source: { url?: string; ready: Promise<string> } = { ready };
+    slideMediaSources.set(key, source);
+    return ready;
+  }
+  function resetSlideMedia(): void {
+    slideMediaRequests.abort();
+    slideMediaRequests = new AbortController();
+    for (const { url } of slideMediaSources.values()) if (url) URL.revokeObjectURL(url);
+    slideMediaSources.clear();
+    slidePictureSources.clear();
+  }
+  function pic(resource: string, width?: number, height?: number, effects?: Fields[], fallback?: string,
+    work?: ReturnType<typeof slideAssetScope>): HTMLImageElement {
+    const image = element('img', 'preview-image');
+    if (width) image.width = width;
+    if (height) image.height = height;
+    if (work) {
+      const stop = () => image.removeAttribute('src');
+      work.signal.addEventListener('abort', stop, { once: true });
+      const attempts = [{ resource, effects }, ...(effects?.length ? [{ resource }] : []), ...(fallback ? [{ resource: fallback }] : [])];
+      work.track((async () => {
+        let failure: unknown;
+        for (const candidate of attempts) {
+          try {
+            const key = candidate.resource.replace(/^echo-resource:/u, '');
+            const original = await work.load(candidate.resource);
+            const source = 'effects' in candidate && candidate.effects?.length
+              ? await renderSlidePictureEffects(original, candidate.effects) : original;
+            work.signal.throwIfAborted();
+            image.src = source;
+            try { await image.decode() } catch (error) { if (!work.signal.aborted) slidePictureSources.delete(key); throw error }
+            work.signal.throwIfAborted();
+            return;
+          } catch (error) {
+            work.signal.throwIfAborted();
+            failure = error;
+          }
+        }
+        throw failure;
+      })().finally(() => work.signal.removeEventListener('abort', stop)));
+      return image;
+    }
+    const resolve = (source: string) => {
+      const pending = pictureUrl(source);
+      if (!effects?.length) return pending;
+      const key = JSON.stringify([source, effects]);
+      const cached = pictureVariants.get(key);
+      if (cached) return cached;
+      const adjusted = pending.then(url => renderSlidePictureEffects(url, effects));
+      pictureVariants.set(key, adjusted);
+      if (pictureVariants.size > 12) pictureVariants.delete(pictureVariants.keys().next().value!);
+      return adjusted;
+    };
+    const set = (url: string) => { if (!disposed) image.src = url };
+    const retry = () => {
+      if (fallback) void resolve(fallback).catch(() => pictureUrl(fallback)).then(set).catch(() => {});
+      else if (effects?.length) void pictureUrl(resource).then(set).catch(() => {});
+    };
+    if (fallback) image.addEventListener('error', retry, { once: true });
+    void resolve(resource).then(set).catch(retry);
+    return image;
+  }
+
+  function slideMedia(shape: Fields, thumbnail: boolean, accessible: boolean, presenting: boolean, showNarration: boolean,
+    work?: ReturnType<typeof slideAssetScope>): HTMLElement {
+    const resource = text(shape.resourceId);
+    const poster = text(shape.posterResourceId);
+    const video = shape.type === 'video';
+    const region = element('div', 'office-slide-media-frame');
+    const name = text(shape.name) || local(['幻灯片媒体', 'Slide media']);
+    const cover = poster ? pic(poster, undefined, undefined, undefined, undefined, work) : element('div', 'office-slide-thumbnail-media');
+    if (cover instanceof HTMLImageElement) cover.alt = accessible ? name + ' · ' + local(['封面', 'Poster']) : '';
+    else cover.append(icon(video ? 'video' : 'audio-lines'));
+    region.append(cover);
+    const playback = obj(shape.playback);
+    if (presenting && !showNarration && playback.narration === true) return region;
+    const unavailable = (reason: 'missing-source' | 'unsupported-format' | 'decode-error', focus = false) => {
+      if (region.dataset.slideMediaStatus === reason) return;
+      region.dataset.slideMediaStatus = reason;
+      const message = reason === 'unsupported-format' ? local(['此媒体格式无法播放', 'Unsupported media format'])
+        : reason === 'decode-error' ? local(['媒体无法解码', 'Media could not be decoded'])
+          : local(['缺少媒体源', 'Media source unavailable']);
+      const status = element('div', 'office-slide-media-status');
+      status.append(icon('file-warning'), element('span', '', message));
+      if (accessible) {
+        status.setAttribute('role', 'status');
+        status.setAttribute('aria-label', name + ' · ' + message);
+        status.tabIndex = -1;
+      }
+      region.replaceChildren(cover, status);
+      if (focus && accessible) status.focus({ preventScroll: true });
+    };
+    if (!thumbnail && !resource) unavailable('missing-source');
+    else if (!thumbnail && resource) {
+      const mimeType = text(shape.mimeType);
+      const playbackElement = video ? 'video' : 'audio';
+      if (/^(?:audio|video)\//u.test(mimeType) && !element(playbackElement).canPlayType(mimeType)) {
+        unavailable('unsupported-format');
+        return region;
+      }
+      let automaticStart = false;
+      const play = button(local(['播放媒体', 'Play media']), event => {
+        event.stopPropagation();
+        const moveFocus = accessible && !automaticStart;
+        play.disabled = true;
+        app.act(async () => {
+          let sourceReady = false;
+          try {
+            const src = await slideMediaUrl(resource);
+            if (!region.isConnected) return;
+            sourceReady = true;
+            const media = element(playbackElement, 'office-slide-media');
+            media.controls = true;
+            media.setAttribute('aria-label', name);
+            media.addEventListener('error', () => unavailable('decode-error', moveFocus), { once: true });
+            if (video) {
+              const tracks = list(shape.mediaCaptions).filter(caption => text(caption.resourceId));
+              const sources = await Promise.allSettled(tracks.map(track => slideMediaUrl(text(track.resourceId))));
+              if (!region.isConnected) return;
+              let hasDefault = false;
+              for (const [index, source] of sources.entries()) {
+                if (source.status !== 'fulfilled') continue;
+                const track = element('track');
+                track.kind = 'captions';
+                track.label = text(tracks[index]?.label);
+                track.srclang = text(tracks[index]?.language) || app.language;
+                track.default = !hasDefault;
+                hasDefault = true;
+                track.src = source.value;
+                media.append(track);
+              }
+            }
+            const trim = obj(shape.mediaTrim);
+            media.volume = typeof playback.volume === 'number' ? Math.min(1, Math.max(0, playback.volume / 100)) : 1;
+            media.muted = Boolean(playback.muted);
+            const start = number(trim.startMs) / 1000;
+            const removedEnd = number(trim.endMs) / 1000;
+            if (start) media.addEventListener('loadedmetadata', () => {
+              if (start < media.duration) media.currentTime = start;
+            }, { once: true });
+            if (removedEnd || start) {
+              media.addEventListener('timeupdate', () => {
+                const end = media.duration - removedEnd;
+                if (!(end > start && media.currentTime >= end)) return;
+                media.currentTime = start;
+                if (!playback.loop) media.pause();
+              });
+            } else media.loop = Boolean(playback.loop);
+            media.src = src;
+            region.replaceChildren(media);
+            if (moveFocus) media.focus();
+            if (!accessible) media.tabIndex = -1;
+            media.addEventListener('keydown', event => {
+              if (!(event instanceof KeyboardEvent) || event.target !== media || event.key !== ' ') return;
+              event.preventDefault();
+              event.stopImmediatePropagation();
+              if (event.repeat) return;
+              if (media.paused) app.act(async () => {
+                try { await media.play() }
+                catch { if (region.isConnected) unavailable('decode-error', moveFocus) }
+              });
+              else media.pause();
+            }, { capture: true });
+            await media.play();
+          } catch {
+            if (region.isConnected) unavailable(sourceReady ? 'decode-error' : 'missing-source', moveFocus);
+          } finally { play.disabled = false }
+        });
+      }, 'play', 'office-slide-play');
+      if (!accessible) {
+        play.tabIndex = -1;
+        play.addEventListener('pointerdown', event => event.preventDefault());
+      }
+      region.append(play);
+      if (presenting && playback.autoplay === true) {
+        const delay = Math.min(2_147_483_647, Math.max(0, number(playback.startDelayMs)));
+        window.setTimeout(() => {
+          if (play.isConnected) {
+            automaticStart = true;
+            play.click();
+          }
+        }, delay);
+      }
+    }
+    return region;
+  }
+
+  function wordPageImage(resource: string, width?: number, height?: number, fallback?: string): HTMLImageElement {
+    const image = element('img', 'preview-image');
+    if (width) image.width = width;
+    if (height) image.height = height;
+    image.dataset.wordPageImage = resource.replace(/^echo-resource:/u, '');
+    if (fallback) image.dataset.wordPageImageFallback = fallback.replace(/^echo-resource:/u, '');
+    return image;
+  }
+
+  async function settleDocumentWordFields(command: Fields): Promise<Fields> {
+    commitInput();
+    await pendingMutation;
+    if (!document || !wordEditable()) throw new Error(local(['请在编辑模式更新 Word 域', 'Update Word fields in editing mode']));
+    const word = obj(snapshot.word);
+    const fieldIds = Array.isArray(command.fieldIds) ? new Set(command.fieldIds) : undefined;
+    const pageField = (field: Fields) => /^(?:PAGE|PAGEREF|NUMPAGES|SECTION|SECTIONPAGES)(?:\s|$)/iu.test(text(field.instruction));
+    const affectedFields = list(word.fields).filter(field => pageField(field) && (!fieldIds || fieldIds.has(field.id)));
+    if (command.kind === 'word.refreshFields' && !affectedFields.length) return command;
+    const rebuild = command.kind === 'word.insertHeadingContents' || command.kind === 'word.refreshReferencedContents'
+      || command.kind === 'word.updateHeadingContents' && command.scope === 'all';
+    const contentsRows = new Set(list(word.contentsTables).filter(table => table.id === command.tableId)
+      .flatMap(table => Array.isArray(table.paragraphIds) ? table.paragraphIds.map(text) : []));
+    const revision = document.revision;
+    const measure = (value: Fields) => {
+      const surface = element('div', 'document-body office-print-measure');
+      surface.style.width = '1640px';
+      surface.setAttribute('aria-hidden', 'true');
+      host.append(surface);
+      try {
+        const pages = renderWordPapers(value, surface, wordReview.mode === 'markup', true, true);
+        return wordFieldPagination(pages, list(value.sections));
+      } finally { surface.remove() }
+    };
+    const initial = measure(word);
+    const result = await settleWordPagination(command, initial, rebuild ? contentsRows : new Set(),
+      rebuild ? [] : affectedFields.map(field => text(field.id)), async candidate => {
+        const reply = await get({ view: 'word-field-layout', command: candidate });
+        if (disposed || reply.document.revision !== revision || document?.revision !== revision || !wordEditable()) {
+          throw new Error(local(['文档已更改，请重新更新域', 'The Word document changed. Update its fields again']));
+        }
+        return measure(obj(reply.content.word));
+      });
+    if (!result) throw new Error(local(['分页尚未稳定，域未保存', 'Pagination did not stabilize. Field changes were not saved.']));
+    return result;
+  }
+
+  function renderWordPapers(word: Fields, viewport: HTMLElement, markup: boolean, printing = false, deferredImages = false): HTMLElement[] {
+    for (const face of wordTypography?.faces ?? []) window.document.fonts.add(face);
+    const floats = new Map<string, WordFloatingFrame>();
+    const render: WordRender = { word, markup, printing, deferredImages, floats, textBoxFlows: wordTextBoxFlows(list(word.blocks)) };
+    const pages = wordPages(word, viewport, (block, story) => {
+      const node = wordBlocks([block], render, story)[0]!;
+      if (!story && block.type === 'table') prepareWordFloatingTable(node, block, floats);
+      return node;
+    }, !printing && wordEditable(), floats, mark =>
+      renderWordWatermark(mark, resource => deferredImages ? wordPageImage(resource) : pic(resource)), pictureUrl);
+    for (const page of pages) addWordPageBackground(page, word);
+    return pages;
+  }
+
+  function addWordPageBackground(page: HTMLElement, word: Fields): void {
+    const background = obj(word.pageBackgroundImage);
+    const resource = text(background.resourceId);
+    if (!resource) return;
+    const surface = background.tile === true ? element('span') : pic(resource);
+    surface.classList.add('word-page-background-image');
+    surface.setAttribute('aria-hidden', 'true');
+    if (surface instanceof HTMLImageElement) surface.alt = '';
+    else void pictureUrl(resource).then(url => {
+      surface.style.backgroundImage = 'url(' + JSON.stringify(url) + ')';
+    }).catch(() => {});
+    page.prepend(surface);
+  }
+
+  function renderWordFlow(word: Fields, mode: 'web' | 'outline'): HTMLElement {
+    const page = element('article', 'office-page word-flow');
+    page.dataset.wordLayout = mode;
+    const background = color(word.pageBackground);
+    if (background) page.style.backgroundColor = background;
+    addWordPageBackground(page, word);
+    const render: WordRender = { word, markup: wordReview.mode === 'markup', printing: false, deferredImages: false, webLayout: mode === 'web',
+      floats: new Map(), textBoxFlows: wordTextBoxFlows(list(word.blocks)) };
+    const blocks = list(word.blocks).flatMap(block => block.type === 'alt-chunk' && list(block.blocks).length
+      ? list(block.blocks).map(child => ({ ...child, wordAltChunkPath: block.partPath })) : [block]);
+    if (mode === 'outline') for (const block of blocks) {
+      const id = text(block.id);
+      if (!id || seededCollapse.has(id) || typeof block.outlineLevel !== 'number') continue;
+      seededCollapse.add(id);
+      if (obj(block.paragraphFormat).collapsed === true) collapsedHeadings.add(id);
+    }
+    const painted = wordBlocks(blocks, render);
+    const initials = paintWordDropCaps(painted);
+    const lines = painted.filter(line => !initials.has(line));
+    page.append(mode === 'outline' ? wordOutlineFlow(lines, collapsedHeadings) : fragmentOf(lines));
+    for (const type of ['footnote', 'endnote'] as const) {
+      const notes = new Map(list(word[type + 's']).map(note => [text(note.id), note]));
+      const registered = new Map<string, number>();
+      const collection = element('section', 'word-flow-notes');
+      collection.setAttribute('aria-label', local(type === 'footnote' ? ['脚注', 'Footnotes'] : ['尾注', 'Endnotes']));
+      for (const reference of page.querySelectorAll<HTMLAnchorElement>(`[data-word-note-ref^="${type}:"]`)) {
+        const key = reference.dataset.wordNoteRef!;
+        const note = notes.get(key.slice(type.length + 1));
+        if (!note) continue;
+        let index = registered.get(key);
+        if (index === undefined) {
+          index = registered.size + 1;
+          registered.set(key, index);
+          const entry = element('div', 'word-note-entry');
+          const backlink = element('a', 'word-note-back', String(index));
+          backlink.dataset.wordNoteBack = key;
+          const contents = element('div', 'word-note-content');
+          contents.append(...wordBlocks(list(note.blocks), render, true));
+          if (!contents.childNodes.length) contents.append(element('p', '', text(note.text)));
+          entry.append(backlink, contents);
+          collection.append(entry);
+        }
+        reference.textContent = String(index);
+        reference.setAttribute('href', '#');
+      }
+      if (collection.childNodes.length) page.append(collection);
+    }
+    return page;
+  }
+
+  function fragmentOf(nodes: HTMLElement[]): DocumentFragment {
+    const fragment = window.document.createDocumentFragment();
+    fragment.append(...nodes);
+    return fragment;
+  }
+
+  function wordBlocks(blocks: Fields[], render: WordRender, story = false): HTMLElement[] {
+    const { word, markup, printing, deferredImages, floats } = render;
+    const picture = (resource: string, width?: number, height?: number, fallback?: string) => deferredImages
+      ? wordPageImage(resource, width, height, fallback) : pic(resource, width, height, undefined, fallback);
+    const appendReview = (node: HTMLElement | null, revisions: unknown, atEnd = false) => {
+      if (!node || !markup) return;
+      const badges = list(revisions).map(revision => wordReview.badge(revision, printing));
+      if (atEnd) node.append(...badges);
+      else node.prepend(...badges);
+    };
+    return blocks.filter(block => block.inParagraph !== true).map(block => {
+      if (block.drawingKind === 'embedded-object') return renderWordEmbeddedObject(block, picture, local);
+      if (block.type === 'alt-chunk' && obj(block.recovery).state === 'source-retained') {
+        const retained = element('p', 'word-alt-chunk-retained');
+        retained.dataset.wordAltChunk = text(block.partPath);
+        retained.dataset.wordAltChunkState = 'source-retained';
+        retained.append(element('strong', '', local(['导入内容损坏，已保留原始部件', 'Damaged import retained in its original part'])),
+          element('span', '', text(block.partPath)));
+        return retained;
+      }
+      if (block.type === 'table') {
+        const table = element('table', 'grid-table');
+        if (typeof block.wordAltChunkPath === 'string') table.dataset.wordAltChunk = block.wordAltChunkPath;
+        if (!story && typeof block.id === 'string') { table.dataset.wordTable = block.id; if (!printing) wordNodes.set(block.id, block) }
+        if (text(block.caption).trim()) table.setAttribute('aria-label', text(block.caption));
+        if (text(block.description).trim()) table.setAttribute('aria-description', text(block.description));
+        wordTableAppearance(table, block);
+        const borders = obj(block.borders);
+        const rows = list(block.rows);
+        const widths = Array.isArray(block.columnWidths) ? block.columnWidths : [];
+        wordTableSize(table, block, widths);
+        if (widths.length) {
+          const columns = element('colgroup');
+          for (const width of widths) {
+            const col = element('col');
+            if (number(width) > 0) col.style.width = points(width);
+            columns.append(col);
+          }
+          table.append(columns);
+        }
+        const cellBorders = new Map<HTMLTableCellElement, WordTableCellBorderSource>();
+        let previousMerges = new Map<string, HTMLTableCellElement>();
+        const firstDataRow = rows.findIndex(row => row.repeatHeader !== true);
+        for (const [index, row] of rows.entries()) {
+          const tr = element('tr');
+          if (!story && typeof row.id === 'string') { tr.dataset.wordRow = row.id; if (!printing) wordNodes.set(row.id, row) }
+          const header = firstDataRow < 0 || index < firstDataRow;
+          if (header) tr.dataset.wordRepeatHeader = '';
+          if (typeof row.cantSplit === 'boolean') tr.dataset.wordCanSplit = String(!row.cantSplit);
+          if (row.heightRule !== 'auto' && typeof row.height === 'number') tr.style.height = points(row.height);
+          const nextMerges = new Map<string, HTMLTableCellElement>();
+          let column = number(row.gridBefore);
+          const before = wordTableGap(row.gridBefore, row.widthBefore);
+          if (before) tr.append(before);
+          for (const cell of list(row.cells)) {
+            const span = Math.max(1, number(cell.colSpan ?? cell.gridSpan));
+            const key = column + ':' + span;
+            column += span;
+            const started = cell.verticalMerge === 'continue' ? previousMerges.get(key) : undefined;
+            if (started) {
+              started.rowSpan++;
+              nextMerges.set(key, started);
+              cellBorders.get(started)!.last = { cell, row };
+              continue;
+            }
+            const td = element(header ? 'th' : 'td');
+            if (!story && typeof cell.id === 'string') { td.dataset.wordCell = cell.id; if (!printing) wordNodes.set(cell.id, cell) }
+            td.dataset.wordColumn = String(column - span);
+            td.colSpan = span;
+            cellBorders.set(td, { cell, row });
+            wordTableAppearance(td, cell, {
+              top: index > 0 ? borders.insideHorizontal : undefined, bottom: index < rows.length - 1 ? borders.insideHorizontal : undefined,
+              left: column > span ? borders.insideVertical : undefined, right: column < widths.length ? borders.insideVertical : undefined,
+            });
+            const children = wordBlocks(list(cell.blocks), render, story);
+            wordTableCellContent(td, cell, children);
+            if (!children.length) td.textContent = text(cell.text);
+            appendReview(td.querySelector('p') ?? td, cell.reviewMarkers);
+            tr.append(td);
+            if (cell.verticalMerge === 'restart') nextMerges.set(key, td);
+          }
+          const after = wordTableGap(row.gridAfter, row.widthAfter);
+          if (after) tr.append(after);
+          appendReview(tr.querySelector('p') ?? tr.cells[0] ?? null, row.reviewMarkers);
+          table.append(tr);
+          previousMerges = nextMerges;
+        }
+        appendReview(table.querySelector('p') ?? table.rows[0]?.cells[0] ?? null, block.reviewMarkers);
+        resolveWordTableBorders(table, block, cellBorders);
+        return table;
+      }
+      const paragraph = element('p');
+      if (typeof block.wordAltChunkPath === 'string') paragraph.dataset.wordAltChunk = block.wordAltChunkPath;
+      if (!story && typeof block.outlineLevel === 'number' && block.outlineLevel >= 0 && block.outlineLevel <= 8) {
+        paragraph.dataset.wordOutlineLevel = String(block.outlineLevel + 1);
+      }
+      const style = obj(block.paragraphFormat ?? block.style ?? block.properties);
+      const dropCap = obj(style.dropCap);
+      if (dropCap.variant === 'drop' || dropCap.variant === 'margin') {
+        paragraph.dataset.wordDropCap = dropCap.variant;
+        paragraph.dataset.wordDropCapLines = String(number(dropCap.lines) || 3);
+        paragraph.dataset.wordDropCapSpacing = String(number(dropCap.spacing));
+      }
+      if (style.keepLines === true) paragraph.dataset.wordKeepLines = '';
+      if (style.widowControl === false) paragraph.dataset.wordWidowControl = 'false';
+      const align = text(style.align ?? style.alignment ?? block.alignment);
+      if (['left', 'right', 'center', 'justify', 'start', 'end'].includes(align)) paragraph.style.textAlign = align;
+      paragraph.style.marginTop = points(style.spaceBefore) || '0px';
+      paragraph.style.marginBottom = points(style.spaceAfter) || '0px';
+      paragraph.style.marginLeft = points(style.leftIndent);
+      paragraph.style.marginRight = points(style.rightIndent);
+      if (typeof style.startIndent === 'number') paragraph.style.marginInlineStart = points(style.startIndent);
+      if (typeof style.endIndent === 'number') paragraph.style.marginInlineEnd = points(style.endIndent);
+      paragraph.style.textIndent = points(style.firstLineIndent ?? (style.hangingIndent ? -number(style.hangingIndent) : undefined));
+      if (typeof style.lineSpacing === 'number') {
+        paragraph.style.lineHeight = style.lineRule === 'exact' || style.lineRule === 'atLeast'
+          ? points(style.lineSpacing) : String(style.lineSpacing);
+        paragraph.dataset.wordLineRule = text(style.lineRule || 'auto');
+      }
+      if (typeof style.bidi === 'boolean') paragraph.dir = style.bidi ? 'rtl' : 'ltr';
+      const paper = obj(block.wordPageLayout ?? word.pageLayout);
+      const direction = text(style.textDirection ?? paper.textDirection);
+      const vertical = wordVerticalParagraph(direction);
+      const grid = obj(paper.grid);
+      const gridPitch = style.snapToGrid !== false && ['lines','linesAndChars','snapToChars'].includes(text(grid.type))
+        && style.lineRule !== 'exact' ? number(grid.linePitch) : 0;
+      if (gridPitch > 0) {
+        const minimum = style.lineRule === 'atLeast' ? number(style.lineSpacing) : gridPitch;
+        const pitch = Math.ceil(Math.max(minimum, gridPitch) / gridPitch) * gridPitch;
+        paragraph.dataset.wordGridPitch = String(pitch);
+        paragraph.style.lineHeight = pitch + 'pt';
+      }
+      if (vertical) {
+        paragraph.dataset.wordVerticalFlow = direction;
+        paragraph.style.writingMode = vertical.mode;
+        paragraph.style.textOrientation = vertical.orientation;
+        if (vertical.reverse) paragraph.dir = 'rtl';
+        const margins = obj(paper.margins);
+        const bodyHeight = number(paper.height) - number(margins.top) - number(margins.bottom);
+        paragraph.style.inlineSize = 'max-content';
+        paragraph.style.maxInlineSize = Math.max(10, bodyHeight || 380) + 'pt';
+      }
+      if (style.suppressAutoHyphens === true || obj(obj(word.settings).flags).autoHyphenation === false) paragraph.style.hyphens = 'manual';
+      else if (obj(obj(word.settings).flags).autoHyphenation === true) paragraph.style.hyphens = 'auto';
+      paragraph.lang = text(obj(word.defaultLanguage).language);
+      if (style.kinsoku !== false && /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(text(block.text))) {
+        const language = list(block.runs).find(run => typeof run.eastAsiaLanguage === 'string')?.eastAsiaLanguage;
+        paragraph.lang = text(language || obj(word.defaultLanguage).eastAsia) || paragraph.lang || 'zh';
+        paragraph.style.lineBreak = 'strict';
+        paragraph.style.overflowWrap = 'normal';
+      }
+      if (style.suppressLineNumbers === true) paragraph.dataset.wordSuppressLines = '';
+      prepareWordParagraphSurface(paragraph, style);
+      const runs = list(block.runs);
+      let nextHorizontalAdvance = 0;
+      let nextAbsoluteAdvance: number | undefined;
+      let verticalAdvance = 0;
+      for (const run of runs) {
+        const noteRule = text(obj(run.noteSeparatorMark).kind);
+        if (noteRule) {
+          const rule = element('span', 'word-note-rule');
+          rule.dataset.noteSeparatorMark = noteRule;
+          rule.setAttribute('aria-hidden', 'true');
+          paragraph.append(rule);
+          continue;
+        }
+        const note = obj(run.noteReference);
+        if (typeof note.noteId === 'string' && (note.noteType === 'footnote' || note.noteType === 'endnote')) {
+          const marker = element('a', 'word-note-marker');
+          marker.dataset.wordInlineLength = String(text(run.text).length);
+          marker.dataset.wordNoteRef = note.noteType + ':' + note.noteId;
+          marker.setAttribute('aria-label', note.noteType === 'footnote' ? local(['脚注', 'Footnote']) : local(['尾注', 'Endnote']));
+          paragraph.append(marker);
+          continue;
+        }
+        const instruction = text(run.field);
+        const fieldCodeVisible = !!instruction && wordFieldCodes && document?.mode === 'edit' && !printing;
+        if (fieldCodeVisible && run.fieldContinuation) continue;
+        const span = element('span', '', fieldCodeVisible ? '{ ' + (text(run.fieldCode) || instruction) + ' }' : text(run.text));
+        if (obj(run.break).kind === 'line') span.dataset.wordSoftBreak = '';
+        if (typeof run.fieldId === 'string') {
+          span.dataset.wordFieldId = run.fieldId;
+          if (fieldCodeVisible) span.dataset.wordFieldCode = '';
+          span.dataset.wordInlineLength = String(text(run.text).length);
+        }
+        const field = instruction.split(/\s/u, 1)[0]?.toUpperCase();
+        const directive = obj(run.fieldDirective);
+        if (!fieldCodeVisible && ['ADVANCE', 'PRINT', 'PRIVATE'].includes(field ?? '')) {
+          span.hidden = true;
+          if (directive.kind === 'advance' && run.fieldContinuation !== true) {
+            if (typeof directive.absoluteX === 'number' && Number.isFinite(directive.absoluteX)) {
+              nextAbsoluteAdvance = directive.absoluteX;
+              nextHorizontalAdvance = 0;
+            }
+            nextHorizontalAdvance += number(directive.horizontal);
+            verticalAdvance += number(directive.vertical);
+          }
+        }
+        if (!fieldCodeVisible && field === 'ASK') span.hidden = true;
+        if (!fieldCodeVisible && field === 'AUTOTEXTLIST' && typeof run.fieldId === 'string') {
+          if (run.fieldTip) span.title = text(run.fieldTip);
+          if (wordEditable() && run.fieldLocked !== true) span.dataset.wordAutoTextField = run.fieldId;
+        }
+        if (!fieldCodeVisible && run.fieldLocked !== true && field && ['PAGE', 'NUMPAGES', 'PAGEREF', 'SECTION', 'SECTIONPAGES'].includes(field)) {
+          if (run.fieldContinuation) continue;
+          span.dataset.wordPageField = field;
+          span.dataset.wordFieldInstruction = instruction;
+        }
+        const appearance = { ...run, ...obj(run.style) };
+        if (!printing && typeof appearance.styleId === 'string') setWordClipboardStyle(span, wordClipboardStyles(word), appearance.styleId);
+        if (appearance.bold === true) span.style.fontWeight = 'bold';
+        if (appearance.italic === true) span.style.fontStyle = 'italic';
+        decorateWordRun(span, appearance.underline ? { style: text(appearance.underlineStyle), color: color(appearance.underlineColor) } : undefined,
+          appearance.strike === true, appearance.doubleStrike === true);
+        if (appearance.capitalization === 'small-caps') span.style.fontVariantCaps = 'small-caps';
+        if (appearance.capitalization === 'uppercase') span.style.textTransform = 'uppercase';
+        if (typeof appearance.rightToLeft === 'boolean') {
+          span.dir = appearance.rightToLeft ? 'rtl' : 'ltr';
+          // Word's run flag does not start a new embedding level.
+          const marksOnly = /^[\p{P}\p{Zs}]+$/u.test(text(run.text));
+          span.style.unicodeBidi = appearance.rightToLeft && marksOnly ? 'bidi-override' : 'normal';
+        }
+        if (color(appearance.color)) span.style.color = color(appearance.color);
+        paintWordShading(span, obj(appearance.shading));
+        if (color(appearance.highlight)) {
+          span.style.backgroundColor = color(appearance.highlight);
+          span.style.backgroundImage = 'none';
+        }
+        const border = obj(appearance.border);
+        const borderKind = text(border.style);
+        if (borderKind && borderKind !== 'nil' && borderKind !== 'none') {
+          const stroke = /double|triple/i.test(borderKind) ? 'double' : /dash/i.test(borderKind) ? 'dashed' : borderKind === 'dotted' ? 'dotted' : 'solid';
+          span.style.border = points(number(border.width) || .5) + ' ' + stroke + ' ' + (color(border.color) || 'currentColor');
+          span.style.paddingInline = points(number(border.space));
+          span.dataset.wordRunBorder = JSON.stringify(border);
+        }
+        if (typeof appearance.characterSpacing === 'number') span.style.letterSpacing = points(appearance.characterSpacing);
+        if (gridPitch > 0 && appearance.snapToGrid !== false && (grid.type === 'linesAndChars'
+          || grid.type === 'snapToChars' && /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\s]+$/u.test(text(run.text)))) {
+          const adjustment = number(grid.characterSpace) / 4096;
+          if (adjustment) span.style.letterSpacing = points(number(appearance.characterSpacing) + adjustment);
+        }
+        const lineBreak = Boolean(obj(run.break).kind);
+        const advancesText = !span.hidden && !lineBreak && Boolean(text(run.text));
+        if (typeof appearance.position === 'number' || advancesText && verticalAdvance) {
+          span.style.position = 'relative';
+          span.style.top = points((advancesText ? verticalAdvance : 0) - number(appearance.position));
+        }
+        if (advancesText && nextAbsoluteAdvance !== undefined) {
+          span.dataset.wordAdvanceX = String(nextAbsoluteAdvance + nextHorizontalAdvance);
+          nextAbsoluteAdvance = undefined;
+          nextHorizontalAdvance = 0;
+        } else if (advancesText && nextHorizontalAdvance) {
+          span.style.marginInlineStart = points(paragraph.dir === 'rtl' ? -nextHorizontalAdvance : nextHorizontalAdvance);
+          nextHorizontalAdvance = 0;
+        }
+        if (lineBreak) {
+          verticalAdvance = 0;
+          nextHorizontalAdvance = 0;
+          nextAbsoluteAdvance = undefined;
+        }
+        if (appearance.emboss === true) span.style.textShadow = '-.7px -.7px white, .7px .7px #555';
+        else if (appearance.imprint === true) span.style.textShadow = '.7px .7px white, -.7px -.7px #555';
+        else if (appearance.shadow === true) span.style.textShadow = '1px 1px #777';
+        if (appearance.glyphFill === 'none' || color(appearance.glyphFill)) {
+          span.style.webkitTextFillColor = appearance.glyphFill === 'none' ? 'transparent' : color(appearance.glyphFill);
+        }
+        const outline = obj(appearance.glyphOutline);
+        if (number(outline.width) > 0 && color(outline.color)) {
+          span.style.webkitTextStroke = points(outline.width) + ' ' + color(outline.color);
+        } else if (appearance.outline === true && appearance.glyphOutline !== 'none') {
+          span.style.webkitTextStroke = '.5px currentColor';
+          if (!appearance.glyphFill) span.style.webkitTextFillColor = 'transparent';
+        }
+        const size = number(appearance.fontSize ?? appearance.fontSizePt);
+        if (appearance.verticalAlign === 'superscript' || appearance.verticalAlign === 'subscript') {
+          span.style.verticalAlign = appearance.verticalAlign === 'superscript' ? 'super' : 'sub';
+          span.style.fontSize = size >= 1 ? points(size * .75) : '.75em';
+        }
+        if (size >= 1 && size <= 400) {
+          span.classList.add('word-run');
+          span.style.setProperty('--run-size', size + 'pt');
+        }
+        if ((appearance.hidden === true && (printing || !wordEditable())) || (appearance.webHidden === true && render.webLayout)) span.hidden = true;
+        paintWordRunFonts(span, appearance, wordTypography);
+        const ruby = obj(run.ruby);
+        if (!list(ruby.annotationRuns).length) {
+          paintWordEastAsianLayout(span, obj(appearance.eastAsianLayout), Boolean(vertical), ['lrTbV', 'tbV'].includes(direction));
+        }
+        if (list(ruby.annotationRuns).length) {
+          const annotation = element('rt', '', list(ruby.annotationRuns).map(item => text(item.text)).join(''));
+          annotation.lang = text(ruby.language);
+          if (number(ruby.fontSize)) annotation.style.fontSize = points(ruby.fontSize);
+          const base = element('ruby');
+          base.style.setProperty('ruby-align', ruby.alignment === 'left' ? 'start' : ruby.alignment === 'right' ? 'end'
+            : ruby.alignment === 'distributeSpace' ? 'space-around' : ruby.alignment === 'distributeLetter' ? 'space-between' : 'center');
+          if (number(ruby.baseFontSize)) base.style.fontSize = points(ruby.baseFontSize);
+          const baseRuns = list(ruby.baseRuns);
+          if (!baseRuns.length) base.append(...span.childNodes);
+          for (const item of baseRuns) {
+            const part = element('span', 'word-phonetic-base', text(item.text));
+            const native = { ...item, ...obj(item.style) };
+            if (native.bold === true) part.style.fontWeight = 'bold';
+            if (native.italic === true) part.style.fontStyle = 'italic';
+            if (color(native.color)) part.style.color = color(native.color);
+            decorateWordRun(part, native.underline ? { style: text(native.underlineStyle), color: color(native.underlineColor) } : undefined,
+              native.strike === true, native.doubleStrike === true);
+            paintWordRunFonts(part, native, wordTypography);
+            base.append(part);
+          }
+          base.append(annotation);
+          span.replaceChildren(base);
+          span.dataset.wordInlineLength = String(text(run.text).length);
+        }
+        const resource = text(run.resourceId ?? obj(run.image).resourceId ?? obj(run.image).src);
+        const image = obj(run.image);
+        const editMath = !story && !printing && wordEditable() && word.trackChanges !== true && !run.revision;
+        const math = renderWordMath(obj(run.math), editMath ? local(['编辑公式项', 'Edit equation term']) : undefined,
+          editMath ? local(['填写公式占位符', 'Fill equation placeholder']) : undefined);
+        if (math) {
+          const family = wordMathFont(obj(word.mathSettings));
+          if (family) math.style.fontFamily = wordFontFamily(family, wordTypography) + ', var(--word-math-fallback)';
+          const ordinal = obj(run.math).ordinal;
+          const paragraphId = text(block.id);
+          let linear: HTMLInputElement | undefined;
+          if (editMath && typeof ordinal === 'number' && paragraphId) {
+            span.dataset.wordEquationOrdinal = String(ordinal);
+            span.tabIndex = 0;
+            span.setAttribute('aria-label', local(['选择数学公式', 'Select equation']));
+            linear = equationModes.edit({ paragraphId, ordinal });
+          }
+          span.replaceChildren(linear ?? math);
+        }
+        const chartDrawing = image.drawingKind === 'chart';
+        const diagramDrawing = image.drawingKind === 'diagram';
+        const textBoxDrawing = image.drawingKind === 'text-box' && Boolean(image.box);
+        const inkDrawing = image.drawingKind === 'ink';
+        const groupDrawing = image.drawingKind === 'locked-canvas' || image.drawingKind === 'shape-group';
+        const nativeShape = image.drawingKind === 'shape' && Boolean(obj(image.geometryDetail).kind);
+        const legacyDrawing = image.compatibilityMode === 'vml';
+        const legacyShape = legacyDrawing && image.drawingKind === 'shape';
+        const legacyPicture = legacyDrawing && !legacyShape;
+        const graphic = chartDrawing || diagramDrawing || textBoxDrawing;
+        const graphicId = graphic ? text(image.drawingId) : '';
+        const pictureId = image.inParagraph === true && !graphic && !inkDrawing && !groupDrawing && !legacyShape && !nativeShape ? text(image.drawingId) : '';
+        const canEditPicture = pictureId && !legacyPicture && !story && !printing && wordEditable();
+        const canEditGraphic = graphicId && !story && !printing && wordEditable();
+        const floatingId = pictureId || graphicId || (inkDrawing || groupDrawing || legacyShape || nativeShape ? text(image.drawingId) : '');
+        const float = !story && (printing || document?.mode === 'edit' || wordLayout === 'pages')
+          && floatingId && image.placement === 'floating' && image.anchor ? floats : undefined;
+        let rendered = chartDrawing ? renderWordChart(image, local(['无法渲染图表', 'Chart preview unavailable']))
+          : diagramDrawing ? renderWordDiagram(image, local(['无法渲染 SmartArt', 'SmartArt preview unavailable']))
+          : textBoxDrawing ? renderWordTextBox(image, render.textBoxFlows)
+          : inkDrawing ? renderWordInk(image, local(['墨迹', 'Ink']))
+          : groupDrawing ? renderWordShapeGroup(image, local(image.drawingKind === 'locked-canvas'
+            ? ['锁定画布', 'Locked canvas'] : ['图形组', 'Drawing group']), picture)
+          : nativeShape ? renderWordShape(image, local(['形状', 'Shape']), !story && !printing && wordEditable())
+          : legacyShape ? renderWordVmlShape(image, local(['旧图形', 'Legacy shape']))
+          : resource && image.inParagraph === true
+          ? renderWordPicture(image, picture(resource, undefined, undefined, text(image.fallbackResourceId)), canEditPicture && word.trackChanges !== true ? {
+            label: local(['调整图片大小', 'Resize picture']),
+            resize: (width, height) => applyCommand({ command: { kind: 'word.setImageProperties', drawingId: pictureId, width, height } }),
+            failed: error => app.act(() => { throw error }),
+            ...(float && obj(image.anchor).locked !== true ? { anchor: {
+              label: local(['拖动图片锚点', 'Drag picture anchor']),
+              at: wordAnchorParagraphAt,
+              move: paragraph => applyCommand({ command: { kind: 'word.moveImageAnchor', drawingId: pictureId, paragraphId: paragraph.dataset.paragraph, offset: 0 } }),
+            } } : {}),
+          } : undefined)
+          : resource ? picture(resource, number(image.width) || undefined, number(image.height) || undefined, text(image.fallbackResourceId)) : span;
+        if (legacyPicture) rendered.dataset.wordVmlImage = pictureId;
+        if (!story && !printing && wordEditable() && word.trackChanges !== true
+          && obj(obj(word.settings).documentProtection).enforcement !== true && wordCanGroup(image)) {
+          rendered.dataset.wordGroupMember = text(image.drawingId);
+          rendered.dataset.wordGroupKind = text(image.drawingKind) || 'image';
+          const anchor = obj(image.anchor);
+          rendered.dataset.wordGroupLayer = [obj(anchor.horizontal).relativeFrom,obj(anchor.vertical).relativeFrom,
+            anchor.wrap,anchor.behindText].join(':');
+          rendered.tabIndex = 0;
+        }
+        if (pictureId && !legacyPicture) {
+          rendered.dataset.wordPicture = pictureId;
+          if (canEditPicture) wordPictures.set(pictureId, image);
+        }
+        if (canEditGraphic) {
+          rendered.dataset.wordGraphic = graphicId;
+          if (chartDrawing) rendered.dataset.wordChart = graphicId;
+          else if (diagramDrawing) rendered.dataset.wordDiagram = graphicId;
+          else rendered.dataset.wordTextBox = graphicId;
+          rendered.tabIndex = 0;
+          wordGraphics.set(graphicId, image);
+        }
+        const contentControl = obj(run.contentControl);
+        if (!printing && contentControl.id) {
+          rendered.dataset.wordContentControl = text(contentControl.type);
+          if (wordEditable() && contentControl.title) rendered.title = text(contentControl.title);
+          if (wordDesignMode && wordEditable()) {
+            rendered.dataset.wordControlDesign = text(contentControl.title) || text(contentControl.type);
+          }
+          if (document?.mode === 'edit' && wordReview.mode === 'markup' && wordFormsProtected()) {
+            const model = list(obj(snapshot.word).contentControls).find(control => control.contentControlId === contentControl.id);
+            if (model && isWordFillControl(model)) {
+              const fill = () => openWordProtectedControl(view, rendered, model);
+              rendered.dataset.wordFillControl = text(model.contentControlId);
+              rendered.tabIndex = 0;
+              rendered.setAttribute('role', 'button');
+              rendered.setAttribute('aria-label', text(model.title) || text(model.type));
+              rendered.addEventListener('click', event => { event.preventDefault(); event.stopPropagation(); fill() });
+              rendered.addEventListener('keydown', event => {
+                if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); event.stopPropagation(); fill() }
+              });
+            }
+          }
+        }
+        if (float) {
+          float.set(floatingId, { picture: image, frame: rendered });
+          rendered = element('span', 'word-floating-origin');
+          rendered.dataset.wordFloatingOrigin = floatingId;
+          rendered.style.cssText = 'display:inline-block;width:0;height:0';
+          rendered.setAttribute('aria-hidden', 'true');
+        }
+        const revision = obj(run.revision);
+        const runChanges = list(run.reviewMarkers);
+        if (markup) wordReview.mark(rendered, text(revision.id) ? revision : runChanges[0] ?? {}, printing);
+        if (runChanges.length > (text(revision.id) ? 0 : 1)) {
+          appendReview(paragraph, runChanges.slice(text(revision.id) ? 0 : 1), true);
+        }
+        if (graphic || inkDrawing || groupDrawing || legacyShape || nativeShape || resource || math || span.dataset.wordPageField) rendered.dataset.wordInlineLength = String(text(run.text).length);
+        const href = fieldCodeVisible ? '' : text(run.href);
+        const external = officeLinkTarget(href);
+        if (href.startsWith('#') || external) {
+          const link = element('a', 'office-word-link');
+          link.href = external ?? href;
+          if (external) { link.target = '_blank'; link.rel = 'noopener noreferrer' }
+          else link.dataset.wordBookmarkRef = href.slice(1);
+          const drawing = float?.get(floatingId)?.frame;
+          const surface = drawing?.querySelector('.word-picture-surface');
+          if (drawing && surface) {
+            link.append(surface);
+            drawing.prepend(link);
+            paragraph.append(rendered);
+          } else {
+            link.append(rendered);
+            paragraph.append(link);
+          }
+        } else {
+          const previous = paragraph.lastElementChild;
+          if (rendered === span && span.dataset.wordRunBorder && previous instanceof HTMLElement
+            && previous.dataset.wordRunBorder === span.dataset.wordRunBorder) {
+            previous.style.borderInlineEndWidth = previous.style.paddingInlineEnd = '0';
+            span.style.borderInlineStartWidth = span.style.paddingInlineStart = '0';
+          }
+          paragraph.append(rendered);
+        }
+      }
+      if (!runs.length) paragraph.textContent = text(block.text);
+      if (!paragraph.childNodes.length) paragraph.append(element('br'));
+      const paragraphChanges = list(block.reviewMarkers);
+      appendReview(paragraph, paragraphChanges.filter(change => !text(change.type).startsWith('paragraph-')));
+      appendReview(paragraph, paragraphChanges.filter(change => text(change.type).startsWith('paragraph-')), true);
+      const start = number(block.wordSourceOffset);
+      const listMarker = !start && renderWordListMarker(block, style, wordTypography, picture);
+      if (listMarker) paragraph.prepend(listMarker);
+      const sourceParagraph = block.wordSourceParagraph ? obj(block.wordSourceParagraph) : block;
+      if (!story && typeof block.id === 'string') { paragraph.dataset.paragraph = block.id; if (!printing) wordNodes.set(block.id, sourceParagraph) }
+      if (start) paragraph.dataset.wordFragmentStart = String(start);
+      prepareWordTabs(paragraph, style, word);
+      if (!printing && !story && wordEditable() && typeof block.id === 'string' && !block.wordSourceParagraph && isWordTextEditable(runs)) {
+        paragraph.tabIndex = 0;
+        paragraph.dataset.inlineEditable = '';
+      }
+      return paragraph;
+    });
+  }
+
+  function wordAnchorParagraphAt(x: number, y: number): HTMLElement | undefined {
+    return window.document.elementsFromPoint(x, y).map(node => node.closest<HTMLElement>('[data-paragraph]'))
+      .find((node): node is HTMLElement => !!node && documentRoot.contains(node) && !!wordNodes.get(node.dataset.paragraph ?? ''));
+  }
+
+  function wordEquationAddress(node?: Element): WordEquationAddress | undefined {
+    const equation = node?.closest<HTMLElement>('[data-word-equation-ordinal]');
+    const paragraphId = equation?.closest<HTMLElement>('[data-paragraph]')?.dataset.paragraph;
+    if (!paragraphId) return undefined;
+    return { paragraphId, ordinal: Number(equation?.dataset.wordEquationOrdinal) };
+  }
+  function locateWordEquation(address: WordEquationAddress): HTMLElement | null {
+    return documentRoot.querySelector(`[data-paragraph="${CSS.escape(address.paragraphId)}"] [data-word-equation-ordinal="${address.ordinal}"]`);
+  }
+  function revealWordEquation(address: WordEquationAddress, focus?: boolean): void {
+    const node = locateWordEquation(address);
+    if (!node) return;
+    const page = Number(node.closest<HTMLElement>('[data-document-page]')?.dataset.documentPage);
+    if (page > 0 && page !== wordPage) openPage?.(page);
+    (node.querySelector('input') ?? node).scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    selectWord(node);
+    if (focus) (node.querySelector('input') ?? node).focus({ preventScroll: true });
+    syncRibbon();
+    officeRibbon.activate('equation');
+  }
+  async function switchWordEquationView(linear: boolean, address = selectedEquation): Promise<void> {
+    if (!address || !wordEditable()) return;
+    if (linear) {
+      const run = list(wordNodes.get(address.paragraphId)?.runs).find(run => obj(run.math).ordinal === address.ordinal);
+      const source = obj(run?.math).linear;
+      if (typeof source !== 'string') {
+        app.alert(local(['此公式包含无法在线性显示中保留的原生结构。公式仍以专业格式显示。', 'This equation contains native structures that linear input cannot preserve. It stays in professional view.']));
+        return;
+      }
+      equationModes.showLinear(address, source);
+      content();
+    } else {
+      try {
+        const changed = await equationModes.showProfessional(address, command => applyCommand({ command }));
+        if (!changed) content();
+      } catch (error) {
+        locateWordEquation(address)?.querySelector('input')?.setAttribute('aria-invalid', 'true');
+        throw error;
+      }
+    }
+    revealWordEquation(address, linear);
+  }
+
+  function selectWord(node?: Element, selection?: Selection | null, retained?: { start: number; end: number },
+    cellRange?: WordSelection['cellRange']): void {
+    if (document?.format !== 'docx' || !wordEditable() || !node) return;
+    const revision = node.closest<HTMLElement>('[data-word-revision-visible="true"]')?.dataset.wordRevision;
+    if (revision && revision !== wordReview.activeId) {
+      wordReview.select(revision);
+      scheduleRibbon();
+    }
+    const pictureElement = node.closest<HTMLElement>('[data-word-picture]');
+    const graphicElement = node.closest<HTMLElement>('[data-word-graphic]');
+    const anchor = (pictureElement ?? graphicElement)?.dataset.wordFloatingAnchor;
+    const selected = anchor ? documentRoot.querySelector<HTMLElement>('[data-paragraph="' + CSS.escape(anchor) + '"]') : node.closest<HTMLElement>('[data-paragraph]');
+    const paragraph = selected?.dataset.paragraph ?? '';
+    const block = wordNodes.get(paragraph);
+    const find = (key: string) => wordNodes.get(node.closest<HTMLElement>('[data-word-' + key + ']')?.getAttribute('data-word-' + key) ?? '');
+    const table = find('table'); const row = find('row'); const cell = find('cell');
+    const picture = wordPictures.get(pictureElement?.dataset.wordPicture ?? '');
+    const graphic = wordGraphics.get(graphicElement?.dataset.wordGraphic ?? '');
+    const chart = graphic?.drawingKind === 'chart' ? graphic : undefined;
+    const diagram = graphic?.drawingKind === 'diagram' ? graphic : undefined;
+    const textBox = graphic?.drawingKind === 'text-box' ? graphic : undefined;
+    const floatPlane = pictureElement?.closest('[data-word-float-plane]');
+    const floatingPeers = floatPlane
+      ? [...floatPlane.querySelectorAll<HTMLElement>('[data-word-picture]')].map(frame => frame.dataset.wordPicture!)
+      : undefined;
+    if (!block && !table) return;
+    const equation = wordEquationAddress(node);
+    if (equation?.paragraphId !== selectedEquation?.paragraphId || equation?.ordinal !== selectedEquation?.ordinal) {
+      selectedEquation = equation;
+      scheduleRibbon();
+    }
+    let start = retained?.start ?? 0;
+    let end = retained?.end ?? text(block?.text).length;
+    let listRange: WordSelection['listRange'];
+    let revisionRange: WordRevisionRange | undefined;
+    if (selected && selection?.rangeCount) {
+      const range = selection.getRangeAt(0);
+      const containingParagraph = (node: Node) => (node instanceof Element ? node : node.parentElement)?.closest<HTMLElement>('[data-paragraph]');
+      const first = containingParagraph(range.startContainer);
+      const last = containingParagraph(range.endContainer);
+      if (!range.collapsed && first?.dataset.paragraph && last?.dataset.paragraph
+        && documentRoot.contains(first) && documentRoot.contains(last)
+        && !first.closest('.word-page-story, .word-page-notes') && !last.closest('.word-page-story, .word-page-notes')) {
+        revisionRange = {
+          start: { paragraphId: first.dataset.paragraph, offset: wordSourceOffset(first, { node: range.startContainer, offset: range.startOffset }) },
+          end: { paragraphId: last.dataset.paragraph, offset: wordSourceOffset(last, { node: range.endContainer, offset: range.endOffset }) },
+        };
+      }
+      if (first?.dataset.paragraph === paragraph && last?.dataset.paragraph === paragraph) {
+        start = Math.min(end, wordSourceOffset(first, { node: range.startContainer, offset: range.startOffset }));
+        end = range.collapsed ? start : Math.min(end, wordSourceOffset(last, { node: range.endContainer, offset: range.endOffset }));
+      } else if (!range.collapsed && first && last && first !== last && documentRoot.contains(first) && documentRoot.contains(last)) {
+        cellRange ??= wordCellRange(wordCell(first), wordCell(last));
+        if (!cellRange) listRange = selectedWordListRange(documentRoot, range, first, last);
+        start = end = 0;
+      }
+    }
+    if (cellRange) start = end = 0;
+    const section = node.closest<HTMLElement>('[data-word-section]')?.dataset.wordSection
+      || node.closest<HTMLElement>('.office-page[data-section]')?.dataset.section || wordSection;
+    if (wordTarget.paragraph === block && wordTarget.picture === picture && wordTarget.chart === chart && wordTarget.diagram === diagram && wordTarget.textBox === textBox
+      && wordTarget.table === table && wordTarget.cell === cell && wordTarget.start === start && wordTarget.end === end
+      && wordTarget.revisionRange?.start.paragraphId === revisionRange?.start.paragraphId
+      && wordTarget.revisionRange?.start.offset === revisionRange?.start.offset
+      && wordTarget.revisionRange?.end.paragraphId === revisionRange?.end.paragraphId
+      && wordTarget.revisionRange?.end.offset === revisionRange?.end.offset
+      && wordTarget.listRange?.startParagraphId === listRange?.startParagraphId && wordTarget.listRange?.endParagraphId === listRange?.endParagraphId
+      && wordTarget.cellRange?.startCellId === cellRange?.startCellId && wordTarget.cellRange?.endCellId === cellRange?.endCellId
+      && wordSection === section && (!selected || selected.classList.contains('office-active-object'))) return;
+    wordSection = section;
+    Object.assign(wordTarget, { paragraph: block, picture, chart, diagram, textBox,
+      textBoxes: textBox ? [...wordGraphics.values()].filter(item => item.drawingKind === 'text-box') : undefined,
+      floatingPeers, table, row, cell, start, end, listRange, cellRange, revisionRange,
+      tableMetrics: table ? wordTableMetrics(node.closest<HTMLTableElement>('[data-word-table]')) : undefined });
+    documentRoot.querySelector('.office-active-object')?.classList.remove('office-active-object');
+    paintWordCellRange(documentRoot, cellRange);
+    documentRoot.querySelector('[data-word-picture][data-selected], [data-word-graphic][data-selected]')?.removeAttribute('data-selected');
+    if (picture && pictureElement) pictureElement.dataset.selected = '';
+    if (graphic && graphicElement) graphicElement.dataset.selected = '';
+    selected?.classList.add('office-active-object');
+    syncWordLanguage();
+    refreshWordRulers?.();
+    scheduleRibbon();
+  }
+  function wordInputTarget(target: EventTarget | null): HTMLElement | undefined {
+    return target instanceof Element ? target.closest<HTMLElement>('p[data-inline-editable]') ?? undefined : undefined;
+  }
+  function editPageStory(story: WordPageStory['story'], page?: WordPageStory, focusPageNumber?: boolean): void {
+    if (!wordEditable()) return;
+    const region = documentRoot.querySelector<HTMLElement>('.office-page[data-document-page="' + wordPage + '"] [data-word-story="' + story + '"]');
+    const onPage = region && wordPageStoryTarget(region);
+    const target = page ?? (onPage && onPage.sectionId === wordSection
+      ? onPage : { sectionId: wordSection ?? 'word:section:0', story, type: 'default' });
+    openWordPageStory(host, target, () => obj(snapshot.word), local, command => applyCommand({ command }),
+      error => app.act(() => { throw error }), focusPageNumber);
+  }
+
+  function wordBodyParagraphBefore(id: string, blocks = list(obj(snapshot.word).blocks)): Fields | undefined {
+    const index = blocks.findIndex(block => block.id === id);
+    if (index >= 0) return blocks[index - 1]?.type === 'paragraph' ? blocks[index - 1] : undefined;
+    for (const block of blocks) if (block.type === 'table') {
+      for (const row of list(block.rows)) for (const cell of list(row.cells)) {
+        const candidate = wordBodyParagraphBefore(id, list(cell.blocks));
+        if (candidate) return candidate;
+      }
+    }
+  }
+  function staticWordInputRange(paragraph: HTMLElement, fallback: number): { start: number; end: number } {
+    const selection = window.getSelection();
+    if (selection?.rangeCount) {
+      const range = selection.getRangeAt(0);
+      if (paragraph.contains(range.startContainer) && paragraph.contains(range.endContainer)) {
+        return {
+          start: wordSourceOffset(paragraph, { node: range.startContainer, offset: range.startOffset }),
+          end: wordSourceOffset(paragraph, { node: range.endContainer, offset: range.endOffset }),
+        };
+      }
+    }
+    return { start: fallback, end: fallback };
+  }
+  function wordTextMutation(paragraphId: string, original: string, value: string): Fields | undefined {
+    if (original === value) return undefined;
+    const changed = textReplacement(original, value);
+    return { kind: 'word.editTextSelection', paragraphId, startOffset: changed.start, endOffset: changed.end, text: changed.text };
+  }
+  function continueWordInput(commands: Fields[], paragraphId: string, offset: number, before: WordHistorySelection): void {
+    app.act(async () => {
+      await applyCommand({ command: commands.length === 1 ? commands[0] : { kind: 'document.batch', commands } }, undefined,
+        { before, after: wordParagraphSelection(paragraphId,offset,offset) });
+      const target = documentRoot.querySelector<HTMLElement>('p[data-paragraph="' + CSS.escape(paragraphId) + '"][data-inline-editable]');
+      if (!target || !wordEditable()) return;
+      const page = Number(target.closest<HTMLElement>('[data-document-page]')?.dataset.documentPage);
+      if (page > 0 && page !== wordPage) openPage?.(page);
+      target.scrollIntoView({ block: 'nearest' });
+      editWordParagraph(target, undefined, { start: offset, end: offset });
+    });
+  }
+  function editWordParagraph(paragraph: HTMLElement, insert?: string, retained?: { start: number; end: number }): void {
+    const id = paragraph.dataset.paragraph;
+    const block = id && wordNodes.get(id);
+    if (!id || !block || document?.format !== 'docx' || !wordEditable()) return;
+    const original = text(block.text);
+    const fallback = Math.min(original.length, wordCarets.get(paragraph) ?? (paragraph.dataset.wordFragmentStart ? wordFragmentStart(paragraph) : original.length));
+    const range = retained ?? staticWordInputRange(paragraph, fallback);
+    let before = wordParagraphSelection(id,range.start,range.end);
+    let after = before;
+    let typingStarted = insert !== undefined;
+    const tracked = obj(snapshot.word).trackChanges === true;
+    inlineText(paragraph, app.tr('paragraph'), original, value => {
+      const change = tracked ? { kind: 'word.setParagraph', paragraphId: id, runs: replaceRunText(list(block.runs), value) }
+        : wordTextMutation(id, original, value);
+      if (change) app.act(() => applyCommand({ command: change }, undefined, { before, after }));
+    }, { ...range, insert }, { beforeInput(start,end) {
+      if (typingStarted) return;
+      typingStarted = true;
+      before = wordParagraphSelection(id,start,end);
+    }, input(event, editor) {
+      if (!tracked) correctWordOnInput(app, editor, event, offset => wordProofingLocale(block, offset, defaultWordLocale()));
+    }, select(start, end) {
+      after = wordParagraphSelection(id,start,end);
+    }, key(event, editor, cancel) {
+      if (tracked || event.altKey || event.ctrlKey || event.metaKey) return false;
+      const start = editor.selectionStart;
+      const end = editor.selectionEnd;
+      if (event.key === 'Enter' && event.shiftKey) {
+        editor.setRangeText('\n', start, end, 'end');
+        editor.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertLineBreak', data: '\n' }));
+        return true;
+      }
+      const typed = wordTextMutation(id, original, editor.value);
+      const commands = typed ? [typed] : [];
+      if (event.key === 'Enter' && !event.shiftKey) {
+        const nextId = 'word:para:' + crypto.getRandomValues(new Uint32Array(1))[0]!.toString(16).padStart(8, '0').toUpperCase();
+        commands.push({ kind: 'word.splitAtSelection', paragraphId: id, startOffset: start, endOffset: end, newParagraphId: nextId });
+        cancel();
+        continueWordInput(commands, nextId, 0, typed ? before : wordParagraphSelection(id,start,end));
+        return true;
+      }
+      if (event.key === 'Backspace' && start === 0 && end === 0) {
+        const previous = wordBodyParagraphBefore(id);
+        const previousId = text(previous?.id);
+        if (!previousId || !isWordTextEditable(list(previous?.runs))) return false;
+        commands.push({ kind: 'word.joinParagraphs', paragraphId: previousId, nextParagraphId: id });
+        cancel();
+        continueWordInput(commands, previousId, text(previous?.text).length, typed ? before : wordParagraphSelection(id,start,end));
+        return true;
+      }
+      return false;
+    } });
+  }
+  host.addEventListener('focusin', event => {
+    if (!(event.target instanceof Element)) return;
+    selectWord(event.target);
+    if (wordEditable() && event.target.matches('[data-word-picture][data-selected]')) {
+      syncRibbon();
+      officeRibbon.activate('picture');
+    }
+  });
+  let wordPointerCell: HTMLTableCellElement | undefined;
+  function documentReferenceAt(target: Element): Extract<ConversationReference, { kind: 'document' }> | undefined {
+    if (!document || document.mode !== 'edit') return;
+    let anchor: OfficeAnchor;
+    let excerpt = '';
+    if (document.format === 'docx') {
+      const selection = window.getSelection();
+      const point = (node: Node | null, offset: number) => {
+        const paragraph = (node instanceof Element ? node : node?.parentElement)?.closest<HTMLElement>('[data-paragraph]');
+        return paragraph?.dataset.paragraph && documentRoot.contains(paragraph) && node
+          ? { paragraphId: paragraph.dataset.paragraph, offset: wordSourceOffset(paragraph, { node, offset }) } : undefined;
+      };
+      const range = selection?.rangeCount && !selection.isCollapsed ? selection.getRangeAt(0) : undefined;
+      const start = range && point(range.startContainer, range.startOffset);
+      const end = range && point(range.endContainer, range.endOffset);
+      const table = target.closest<HTMLElement>('[data-word-table]')?.dataset.wordTable;
+      const cells = wordTarget.cellRange;
+      const selected = target.closest<HTMLElement>('[data-word-picture],[data-word-graphic],[data-word-cell],[data-paragraph]');
+      const node = selected && (selected.dataset.wordPicture || selected.dataset.wordGraphic || selected.dataset.wordCell || selected.dataset.paragraph);
+      if (start && end) {
+        anchor = { format: 'docx', start, end };
+        excerpt = plainWordSelection(documentRoot, selection) || selection?.toString() || '';
+      } else if (cells && table === wordTarget.table?.id) {
+        anchor = { format: 'docx', tableId: table, nodes: [cells.startCellId, cells.endCellId] };
+        const tableNode = target.closest<HTMLTableElement>('table[data-word-table]');
+        const all = [...(tableNode?.querySelectorAll<HTMLElement>('[data-word-cell]') ?? [])];
+        const first = all.findIndex(cell => cell.dataset.wordCell === cells.startCellId);
+        const last = all.findIndex(cell => cell.dataset.wordCell === cells.endCellId);
+        if (first >= 0 && last >= 0) excerpt = all.slice(Math.min(first, last), Math.max(first, last) + 1)
+          .map(cell => cell.innerText).join('\n');
+      } else if (node) {
+        anchor = { format: 'docx', nodes: [node], tableId: table };
+        excerpt = selected?.innerText ?? '';
+      } else return;
+    } else if (document.format === 'xlsx') {
+      if (!sheetTarget || !target.closest('td[data-cell], .worksheet-active-cell')) return;
+      anchor = { format: 'xlsx', sheet: sheetTarget.sheet, ranges: [...(sheetTarget.ranges?.length ? sheetTarget.ranges : [sheetTarget.range])] };
+      excerpt = sheetTarget.value;
+    } else if (document.format === 'pptx') {
+      const picked = slideNativeSelection();
+      if (!picked || !target.closest('.slide-surface')) return;
+      anchor = { format: 'pptx', slideId: picked.slideId, shapes: picked.ids, cell: picked.cell, range: picked.range };
+      const shapes = slideTargets(list(currentSlide().elements)).map(shape => shape.shape).filter(shape => picked.ids.includes(text(shape.id)));
+      excerpt = picked.range ? text(shapes.find(shape => shape.id === picked.range?.shapeId)?.text).slice(picked.range.start, picked.range.end)
+        : shapes.map(shape => text(shape.text) || text(shape.name)).filter(Boolean).join('\n');
+    } else {
+      const selected = pdfNativeTextSelection();
+      const address = (value: Fields | undefined) => {
+        const explicit = obj(value?.editTarget);
+        if (Object.keys(explicit).length) return explicit;
+        const keys = ['id', 'key', 'objectRef', 'resourceId', 'streamObjectNumber', 'streamGenerationNumber', 'operatorIndex', 'paintOrder', 'formName'];
+        return Object.fromEntries(keys.flatMap(key => value?.[key] === undefined ? [] : [[key, value[key]]]));
+      };
+      const targets: NonNullable<Extract<OfficeAnchor, { format: 'pdf' }>['targets']> =
+        (pdfTarget.objects ?? []).map(item => ({ type: item.kind, address: address(item.value) }));
+      if (pdfTarget.nativeTextRange) for (const endpoint of ['anchor', 'focus'] as const) {
+        const point = pdfTarget.nativeTextRange[endpoint];
+        targets.push({ type: 'text-' + endpoint, address: { ...address(point.item), offset: point.offset } });
+      }
+      for (const [kind, value] of [['text', selected ? undefined : pdfTarget.text], ['annotation', pdfTarget.annotation],
+        ['field', pdfTarget.field], ['image', pdfTarget.image], ['path', pdfTarget.path], ['form', pdfTarget.form]] as const) {
+        if (value) targets.push({ type: kind, address: address(value) });
+      }
+      if (selected) targets.push({ type: 'text', address: selected.target });
+      if (!targets.length && !pdfTarget.selectedArea && !target.closest('[data-document-page]')) return;
+      const box = pdfTarget.objects?.[0]?.bounds;
+      anchor = { format: 'pdf', page: pdfTarget.page, targets, text: selected?.range, rect: pdfTarget.box ?? (box ?
+        { x: box[0], y: box[1], width: box[2] - box[0], height: box[3] - box[1] } : undefined) };
+      excerpt = selected?.selected || (pdfTarget.selectedText ? window.getSelection()?.toString() ?? '' : '');
+    }
+    return { kind: 'document', documentId: id, revision: document.revision, version: document.version,
+      path: document.path, resourceId: document.resourceId, workspaceId: document.workspaceId, name: document.name,
+      anchor, excerpt: excerpt.trim() ? excerpt.slice(0, 100_000) : undefined };
+  }
+
+  async function addDocumentReference(value: Extract<ConversationReference, { kind: 'document' }>): Promise<void> {
+    if (value.anchor.format === 'xlsx') {
+      const { sheet, ranges } = value.anchor;
+      const count = ranges.reduce((sum, name) => {
+        const range = sheetRange(name);
+        return sum + (range ? (range.end.row - range.start.row + 1) * (range.end.column - range.start.column + 1) : 0);
+      }, 0);
+      if (count <= 4000) {
+        const copy = await get({ view: 'selection-copy', sheet, ranges, includeHidden: true });
+        if (copy.document.revision !== value.revision) throw new Error(app.tr('referenceChanged'));
+        const contents = text(copy.content.text);
+        if (contents.trim()) value = { ...value, excerpt: contents.slice(0, 100_000) };
+      }
+    }
+    app.addConversationReferences([value]);
+  }
+
+  function revealDocumentReference(): void {
+    if (!document) return;
+    const value = app.takeDocumentReference(id);
+    if (!value) return;
+    if (value.revision !== document.revision || (value.version && value.version !== document.version)) {
+      app.showReferenceExcerpt(value, true);
+      return;
+    }
+    const anchor = value.anchor;
+    if (anchor.format === 'xlsx') {
+      const [first, ...additional] = anchor.ranges.flatMap(address => sheetRange(address) ?? []);
+      if (!first || !sheetView) { app.showReferenceExcerpt(value, true); return }
+      sheetView.restoreSelection({ sheet: anchor.sheet, active: first.start, origin: first.start, extent: first.end, additional });
+    } else if (anchor.format === 'pptx') {
+      if (!jumpToNativeSlide(anchor.slideId)) { app.showReferenceExcerpt(value, true); return }
+      restoreSlideNativeSelection({ slideId: anchor.slideId, ids: anchor.shapes, cell: anchor.cell,
+        range: anchor.range && { slideId: anchor.slideId, ...anchor.range } });
+    } else if (anchor.format === 'pdf') {
+      if (anchor.rect) pdfReader?.showOcrRegion(anchor.page,
+        [anchor.rect.x, anchor.rect.y, anchor.rect.x + anchor.rect.width, anchor.rect.y + anchor.rect.height]);
+      else pdfReader?.jump(anchor.page);
+    } else {
+      const fragment = (point: NonNullable<typeof anchor.start>, end = false) => {
+        const nodes = [...documentRoot.querySelectorAll<HTMLElement>(`[data-paragraph="${CSS.escape(point.paragraphId)}"]`)];
+        return nodes.find(node => point.offset >= wordFragmentStart(node) && (point.offset < wordFragmentEnd(node) || end && point.offset === wordFragmentEnd(node)))
+          ?? nodes.at(-1);
+      };
+      const start = anchor.start && fragment(anchor.start);
+      const end = anchor.end && fragment(anchor.end, true);
+      const ids = anchor.nodes ?? [];
+      const node = start ?? [...documentRoot.querySelectorAll<HTMLElement>('[data-paragraph],[data-word-cell],[data-word-picture],[data-word-graphic]')]
+        .find(item => [item.dataset.paragraph, item.dataset.wordCell, item.dataset.wordPicture, item.dataset.wordGraphic].some(id => id && ids.includes(id)));
+      if (!node) { app.showReferenceExcerpt(value, true); return }
+      const page = Number(node.closest<HTMLElement>('[data-document-page]')?.dataset.documentPage);
+      if (page) openPage?.(page);
+      node.scrollIntoView({ block: 'nearest' });
+      if (start && end && anchor.start && anchor.end) {
+        const a = wordTextPoint(start, anchor.start.offset), b = wordTextPoint(end, anchor.end.offset);
+        window.getSelection()?.setBaseAndExtent(a.node, a.offset, b.node, b.offset);
+      }
+      if (wordEditable()) selectWord(node, window.getSelection());
+    }
+  }
+  documentRoot.addEventListener('contextmenu', event => {
+    if (!(event.target instanceof Element) || event.defaultPrevented || document?.mode !== 'edit') return;
+    const reference = documentReferenceAt(event.target);
+    const source = event.target.closest<HTMLElement>('[data-word-auto-text-field]');
+    const fieldId = source?.dataset.wordAutoTextField;
+    const field = wordEditable() && obj(snapshot.word).trackChanges !== true && fieldId
+      ? list(obj(snapshot.word).fields).find(item => item.id === fieldId) : undefined;
+    const choices = list(obj(field?.interactive).options);
+    if (!reference && !choices.length) return;
+    event.preventDefault();
+    app.popups.menu(cursor(event), [
+      ...(reference ? [{ label: app.tr('addToConversation'), icon: 'link', run: () => app.act(() => addDocumentReference(reference)) }] : []),
+      ...choices.map(choice => ({ label: text(choice.name),
+        run: () => app.act(() => tools.dispatch({ kind: 'word.selectAutoTextFieldEntry', fieldId, entryId: choice.id })), })),
+    ]);
+  });
+  documentRoot.addEventListener('pointerdown', event => {
+    if (document?.format !== 'docx' || document.mode !== 'edit' || event.button !== 0 || !(event.target instanceof Element)) return;
+    const target = wordCell(event.target);
+    const table = target?.closest('[data-word-table]');
+    const previous = wordTarget.cell?.id;
+    const shiftAnchor = event.shiftKey && previous
+      ? [...(table?.querySelectorAll<HTMLTableCellElement>('[data-word-cell]') ?? [])].find(cell => cell.dataset.wordCell === previous)
+      : undefined;
+    wordPointerCell = shiftAnchor || target;
+  });
+  documentRoot.addEventListener('pointerup', event => {
+    const paragraph = wordInputTarget(event.target);
+    if (paragraph) {
+      const range = window.document.caretRangeFromPoint(event.clientX, event.clientY);
+      if (range && paragraph.contains(range.startContainer)) wordCarets.set(paragraph,
+        wordSourceOffset(paragraph, { node: range.startContainer, offset: range.startOffset }));
+    }
+    if (event.target instanceof Element) {
+      documentRoot.querySelector('[data-word-revision-located]')?.removeAttribute('data-word-revision-located');
+      const cells = wordCellRange(wordPointerCell, wordCell(event.target));
+      wordPointerCell = undefined;
+      selectWord(event.target, window.getSelection(), undefined, cells);
+      if (wordFormatBrush && paragraph && wordEditable() && wordTarget.paragraph?.id === paragraph.dataset.paragraph
+        && (wordTarget.end ?? 0) > (wordTarget.start ?? 0)) {
+        const format = wordFormatBrush;
+        setWordFormatBrush();
+        command({ command: { kind: 'word.setRunFormat', paragraphId: paragraph.dataset.paragraph,
+          startOffset: wordTarget.start, endOffset: wordTarget.end, format } });
+        return;
+      }
+      if (wordEquationAddress(event.target)) {
+        syncRibbon();
+        officeRibbon.activate('equation');
+      }
+      const target = event.target.closest<HTMLElement>('[data-word-picture]');
+      if (target?.dataset.selected !== undefined && wordTarget.picture) {
+        syncRibbon();
+        officeRibbon.activate('picture');
+      }
+    }
+  });
+  documentRoot.addEventListener('keyup', event => {
+    if ((['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'PageUp', 'PageDown'].includes(event.key)
+        || (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'a') && event.target instanceof Element) {
+      selectWord(event.target, window.getSelection());
+    }
+  });
+  function editWordEquationSlot(target: EventTarget | null, placeholderOnly = false): boolean {
+    if (!(target instanceof Element) || !wordEditable() || obj(snapshot.word).trackChanges === true) return false;
+    const slot = target.closest('[data-word-math-slot]');
+    if (!slot || placeholderOnly && !slot.hasAttribute('data-word-math-placeholder')) return false;
+    const address = slot.getAttribute('data-word-math-slot') ?? '';
+    if (!/^\d+(?:\.\d+)*$/u.test(address)) return false;
+    const math = slot.closest('[data-word-math-ordinal]');
+    const paragraphId = math?.closest<HTMLElement>('[data-paragraph]')?.dataset.paragraph;
+    if (!paragraphId) return false;
+    const ordinal = Number(math?.getAttribute('data-word-math-ordinal'));
+    const run = list(wordNodes.get(paragraphId)?.runs).find(run => obj(run.math).ordinal === ordinal);
+    const source = run && wordMathNode(obj(run.math), address);
+    const expected = source && wordMathSlot(source);
+    if (expected === undefined) return false;
+    app.form(slot.getBoundingClientRect(), [{ id: 'text', label: local(['公式项内容', 'Equation term']), value: expected }], ({ text: value }) =>
+      applyCommand({ command: { kind: 'word.editMathSlot', paragraphId, ordinal, path: address.split('.').map(Number), expected, text: value ?? '' } }));
+    return true;
+  }
+  documentRoot.addEventListener('click', event => {
+    if (editWordEquationSlot(event.target, true)) event.preventDefault();
+  });
+  documentRoot.addEventListener('dblclick', event => {
+    if (editWordEquationSlot(event.target)) { event.preventDefault(); return }
+    if (editWordTextBox(event.target)) { event.preventDefault(); return }
+    const region = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-word-story]') : null;
+    const target = region && wordPageStoryTarget(region);
+    if (target) {
+      event.preventDefault();
+      editPageStory(target.story, target);
+      return;
+    }
+    const paragraph = wordInputTarget(event.target);
+    if (paragraph && !(event.target instanceof HTMLTextAreaElement)) editWordParagraph(paragraph);
+  });
+  documentRoot.addEventListener('keydown', event => {
+    if (event.key === 'F2' && editWordTextBox(event.target)) {
+      event.preventDefault();
+      return;
+    }
+    if (event.key === 'Escape' && wordFormatBrush) {
+      setWordFormatBrush();
+      event.preventDefault();
+      return;
+    }
+    if (event.key === 'Tab' && wordEditable() && event.target instanceof Element
+      && !event.target.closest('input,textarea,select,[contenteditable]')) {
+      const current = wordCell(event.target);
+      const tableId = current?.closest<HTMLElement>('[data-word-table]')?.dataset.wordTable;
+      if (current && tableId) {
+        const cells = new Map<string, HTMLTableCellElement>();
+        for (const cell of documentRoot.querySelectorAll<HTMLTableCellElement>('[data-word-cell]')) {
+          if (cell.closest('[data-word-repeated-header]') || cell.closest<HTMLElement>('[data-word-table]')?.dataset.wordTable !== tableId) continue;
+          const id = cell.dataset.wordCell!;
+          if (!cells.has(id)) cells.set(id, cell);
+        }
+        const positions = [...cells.values()];
+        const index = positions.findIndex(cell => cell.dataset.wordCell === current.dataset.wordCell);
+        const next = index >= 0 ? positions[index + (event.shiftKey ? -1 : 1)] : undefined;
+        if (next) {
+          event.preventDefault();
+          const page = Number(next.closest<HTMLElement>('[data-document-page]')?.dataset.documentPage);
+          if (page && page !== wordPage) openPage?.(page);
+          const target = next.querySelector<HTMLElement>('[data-inline-editable]') ?? next;
+          if (!target.hasAttribute('tabindex')) target.tabIndex = -1;
+          target.focus({ preventScroll: true });
+          target.scrollIntoView({ block: 'nearest' });
+        }
+        if (event.defaultPrevented) return;
+      }
+    }
+    if (event.key === 'Enter' && !event.isComposing && event.target instanceof HTMLElement && event.target.matches('.word-equation-linear')) {
+      event.preventDefault();
+      const address = wordEquationAddress(event.target);
+      app.act(() => switchWordEquationView(false, address));
+      return;
+    }
+    if (event.key === 'Enter' && !event.isComposing && event.target instanceof HTMLElement && event.target.hasAttribute('data-word-equation-ordinal')) {
+      event.preventDefault();
+      selectWord(event.target);
+      syncRibbon();
+      officeRibbon.activate('equation');
+      return;
+    }
+    if (event.key === 'Enter' && !event.isComposing && editWordEquationSlot(event.target)) { event.preventDefault(); return }
+    const target = event.key === 'Enter' && event.target instanceof HTMLElement && wordPageStoryTarget(event.target);
+    if (target) {
+      event.preventDefault();
+      editPageStory(target.story, target);
+      return;
+    }
+    const paragraph = wordInputTarget(event.target);
+    if (!paragraph || event.target !== paragraph || event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return;
+    const starting = Array.from(event.key).length === 1;
+    if (event.key !== 'F2' && !starting) return;
+    event.preventDefault();
+    editWordParagraph(paragraph, starting ? event.key : undefined);
+  });
+  function editWordTextBox(target: EventTarget | null): boolean {
+    if (!(target instanceof Element) || target.closest('textarea') || !wordEditable() || obj(snapshot.word).trackChanges === true) return false;
+    const frame = target.closest<HTMLElement>('[data-word-text-box]');
+    const drawingId = frame?.dataset.wordTextBox;
+    const drawing = drawingId ? wordGraphics.get(drawingId) : undefined;
+    const box = obj(drawing?.box);
+    if (!frame || !drawingId || box.simple !== true || box.continuation === true) return false;
+    const value = list(box.paragraphs).map(paragraph => text(paragraph.text)).join('\n');
+    const label = box.wordArtPreset ? local(['艺术字正文', 'WordArt text']) : local(['文本框内容', 'Text box contents']);
+    inlineText(frame, label, value, next =>
+      app.act(() => applyCommand({ command: { kind: 'word.setTextBoxText', drawingId, text: next } })));
+    return true;
+  }
+
+  const sheets = () => list(obj(snapshot.workbook).sheets);
+  function auditFormula(direction: SheetAuditAction, anchor: HTMLElement): void {
+    if (direction === 'clear') {
+      sheetTraces = [];
+      sheetView?.trace(sheetTraces);
+      scheduleRibbon();
+      return;
+    }
+    const selected = sheetTarget;
+    if (!selected) return;
+    app.act(async () => {
+      await pendingMutation;
+      const { content } = await get({ view: 'formulaAudit', sheet: selected.sheet, cell: selected.cell, direction }, request?.signal);
+      if (!anchor.isConnected || document?.mode !== 'edit') return;
+      const targets = list(content.targets);
+      if (direction !== 'errors') {
+        sheetTraces = sheetTraces.filter(area => area.kind !== direction);
+        for (const target of targets) sheetTraces.push({ kind: direction, sheetId: text(target.sheetId), top: number(target.top),
+          bottom: number(target.bottom), left: number(target.left), right: number(target.right) });
+        sheetView?.trace(sheetTraces);
+      }
+      const caption = direction === 'precedents' ? local(['引用位置', 'Precedents']) : direction === 'dependents'
+        ? local(['从属公式', 'Dependents']) : local(['公式错误', 'Formula errors']);
+      const openResults = (offset = 0) => {
+        const pageSize = 30;
+        const items = targets.slice(offset, offset + pageSize).map(target => {
+          const start = text(target.start);
+          const end = text(target.end);
+          const address = start === end ? start : start + ':' + end;
+          return { label: text(target.name) + '!' + address + (target.error ? ' · ' + text(target.error) : ''),
+            icon: target.sheetId === selected.sheet ? 'corner-down-right' : 'external-link', disabled: target.visible === false,
+            run: () => { sheetView?.locate(text(target.sheetId), start, end) } };
+        });
+        if (offset > 0) items.unshift({ label: app.tr('previousPage'), icon: 'chevron-left', disabled: false, run: () => openResults(offset - pageSize) });
+        if (offset + pageSize < targets.length) items.push({ label: app.tr('nextPage'), icon: 'chevron-right', disabled: false, run: () => openResults(offset + pageSize) });
+        const offline = obj(content.offlineFormula);
+        if (offline.state === 'cached' || offline.state === 'pending') {
+          const sources = Array.isArray(offline.sources) ? offline.sources.map(String).join(', ') : '';
+          const message = offline.state === 'cached'
+            ? local(['外部依赖未载入 · 使用已保存值','External dependency unavailable · Saved value'])
+            : local(['外部依赖未载入 · 暂无缓存','External dependency unavailable · No cached value']);
+          items.unshift({label:message+' · '+sources,icon:'circle-alert',disabled:true,run:()=>{}});
+        }
+        if (!items.length) items.push({ label: app.tr('noMatch'), icon: 'minus', disabled: true, run: () => {} });
+        app.popups.menu(anchor, items, { caption });
+      };
+      openResults();
+      if (direction !== 'errors') {
+        const clear = ribbon.querySelector<HTMLButtonElement>('[data-office-command="' + CSS.escape(local(['清除公式追踪', 'Clear tracing'])) + '"]');
+        if (clear) clear.disabled = sheetTraces.length === 0;
+      }
+    });
+  }
+  function requiresDataValidation(command: Fields): boolean {
+    if (command.kind === 'document.batch') return list(command.commands).some(requiresDataValidation);
+    if (!['sheet.setCell', 'sheet.setRange', 'sheet.setTypedCell', 'sheet.appendRecord', 'sheet.categorizedSubtotal', 'sheet.consolidateRanges', 'sheet.createPivotTable'].includes(text(command.kind))) return false;
+    return list(sheets().find(sheet => sheet.id === (command.sheet ?? command.sheetId))?.dataValidations).some(rule => rule.showErrorMessage === true);
+  }
+  async function applySheetSelectionPlan(fields: Fields): Promise<void> {
+    const revision = document?.revision;
+    if (revision === undefined || document?.format !== 'xlsx') return;
+    const plan = await get(fields,request?.signal);
+    if (plan.document.revision !== revision || document?.revision !== revision) throw new Error(local([
+      '工作簿已修改，请重新选择后重试','The workbook changed. Select the cells and try again.',
+    ]));
+    const commands = list(plan.content.commands);
+    if (commands.length) await applyCommand({command:{kind:'document.batch',commands}});
+  }
+  function transformSheetSelection(edit: SheetSelectionEdit): Promise<void> {
+    const selection = sheetTarget;
+    if (!selection) return Promise.resolve();
+    return applySheetSelectionPlan({view:'selection-edit',sheet:selection.sheet,ranges:selection.ranges ?? [selection.range],...edit});
+  }
+  function showSheetSmartFill(selection = sheetTarget): void {
+    if (!selection || document?.format !== 'xlsx' || document.mode !== 'edit') return;
+    if ((selection.ranges?.length ?? 1) > 1) {
+      app.alert(local(['请选择连续的单列区域','Select a contiguous range in one column']));
+      return;
+    }
+    smartFillDialog?.close();
+    smartFillDialog = openSheetSmartFill(app,host,{
+      range:selection.range,
+      async load(signal) {
+        commitInput();
+        await pendingMutation;
+        if (document?.format !== 'xlsx' || document.mode !== 'edit') throw new Error(local(['工作表已关闭','The worksheet closed']));
+        const revision = document.revision;
+        const {content} = await get({view:'selection-smart-fill',sheet:selection.sheet,range:selection.range},signal);
+        if (document?.revision !== revision) throw new Error(local(['工作簿已更改，请重新预览','The workbook changed. Open the preview again.']));
+        const proposals = list(content.proposals).map(item=>({cell:text(item.cell),value:text(item.value)}));
+        return {revision,status:text(content.status),examples:number(content.examples),proposals};
+      },
+      async apply(revision,proposals) {
+        if (document?.revision !== revision || document.mode !== 'edit') throw new Error(local(['工作簿已更改，请重新预览','The workbook changed. Open the preview again.']));
+        const commands = proposals.map(item=>({kind:'sheet.setCell',sheet:selection.sheet,cell:item.cell,value:item.value}));
+        await applyCommand({command:commands.length===1 ? commands[0] : {kind:'document.batch',commands}});
+        return document?.revision !== revision;
+      },
+      locate: cell=>{ sheetView?.locate(selection.sheet,cell) },
+    });
+  }
+  function fillSheetSelection(edit: SheetFillEdit): Promise<void> {
+    const selection = sheetTarget;
+    if (!selection || (selection.ranges?.length ?? 1)>1) return Promise.resolve();
+    const first = sheetRange(selection.range)?.start;
+    return applySheetSelectionPlan({view:'selection-fill',sheet:selection.sheet,range:selection.range,
+      ...(edit.mode === 'repeat' && first ? {source:sheetColumn(first.column)+first.row} : {}),...edit});
+  }
+  async function setCell(sheetId: string, cell: string, value: string, dateOrder?: SheetDateOrder): Promise<void> {
+    const dateSystem = obj(snapshot.workbook).dateSystem === '1904' ? '1904' : '1900';
+    const date = dateOrder && parseSheetDateEntry(value,dateOrder,dateSystem);
+    if (date) return applyCommand({command: {kind:'document.batch',commands:[
+      {kind:'sheet.setCell',sheet:sheetId,cell,value:date.value},
+      {kind:'sheet.setRangeStyle',sheetId,range:cell,style:{numberFormat:date.format}},
+    ]}});
+    const formula = value.startsWith('=') && value.length > 1 ? value.slice(1) : undefined;
+    const explicitText = value.startsWith("'");
+    if (!formula&&!explicitText&&value.length<=128&&/\p{Nd}/u.test(value)
+        &&/\p{Sc}|(?<!\p{L})[A-Za-z]{3}(?!\p{L})/u.test(value)) {
+      const id=document?.id;
+      const currency=await get({view:'number-format',action:'currency-entry',sheet:sheetId,cell,input:value,locale:app.language},request?.signal);
+      if (id!==document?.id) return;
+      if (typeof currency.content.value==='number') return applyCommand({command:{kind:'sheet.setCell',sheet:sheetId,cell,value:currency.content.value}});
+    }
+    const input = explicitText ? value.slice(1) : formula || value === '' ? null
+      : /^(?:true|false)$/i.test(value) ? /^true$/i.test(value)
+        : /^-?(?:\d+\.?\d*|\.\d+)$/.test(value) && Number.isFinite(Number(value)) ? Number(value) : value;
+    return applyCommand({ command: { kind: 'sheet.setCell', sheet: sheetId, cell, value: input,
+      ...(formula ? { formula: { kind: 'normal', text: formula } } : {}) } });
+  }
+
+  function slideDimensions(base: Fields, item: Fields) {
+    const size = obj(base.slideSize);
+    return { width: number(item.width ?? base.width ?? size.width) || 960,
+      height: number(item.height ?? base.height ?? size.height) || 540 };
+  }
+  function slideCanvas(base: Fields, item: Fields, deferBackground = false): HTMLDivElement {
+    const surface = element('div', 'slide-surface');
+    if (item.hidden) { surface.dataset.hiddenSlide = ''; surface.setAttribute('aria-label', app.tr('slideHidden')) }
+    const { width, height } = slideDimensions(base, item);
+    surface.style.aspectRatio = String(width / height);
+    if (!deferBackground) slideBackground(surface, item, { width, height }, pictureUrl);
+    return surface;
+  }
+  function slideBackground(surface: HTMLElement, item: Fields, size: { width: number; height: number }, resource: (key: string) => Promise<string>): void {
+    const fill = obj(obj(item.background).fill);
+    if (fill.kind) paintSlideBackground(surface, fill, size, resource);
+    else surface.style.background = color(item.background);
+  }
+  async function renderSlidePage(base: Fields, item: Fields, thumbnail: boolean, paper: HTMLElement, signal: AbortSignal): Promise<void> {
+    const work = slideAssetScope(signal);
+    slideSurface(base, item, thumbnail, undefined, paper, undefined, work);
+    await work.ready();
+  }
+  function nextSlideSelection(key: string, additive: boolean): string[] {
+    if (!additive) return [key];
+    return shapeIds.includes(key) ? shapeIds.filter(id => id !== key) : [...shapeIds, key];
+  }
+  function setSlidePathTarget(shapeId?: string): void {
+    for (const shape of documentRoot.querySelectorAll('[data-slide-point-edit]')) shape.removeAttribute('data-slide-point-edit');
+    if (!shapeId) { slidePathTarget = undefined; return }
+    const active = currentSlide();
+    if (!shapeIds.includes(shapeId)) return;
+    const visible = documentRoot.querySelector<HTMLElement>(
+      '[data-document-page="' + (slide + 1) + '"] [data-slide-shape="' + CSS.escape(shapeId) + '"]');
+    slidePathTarget = { slideId: active.id, shapeId };
+    if (visible) slidePathEditors.get(visible)?.();
+  }
+  function setSlideSelection(ids: string[], surface: Element | null, cell?: string): void {
+    if (slidePathTarget && !ids.includes(slidePathTarget.shapeId)) setSlidePathTarget();
+    slideCell = cell;
+    shapeIds = ids;
+    if (ids.length) localStorage.setItem(slideSelectionKey, JSON.stringify({ slideId: currentSlide().id, ids, cell }));
+    else localStorage.removeItem(slideSelectionKey);
+    slideTextRange = undefined;
+    updateSlideRulers?.();
+    for (const candidate of surface?.querySelectorAll<HTMLElement>('[data-slide-shape]') ?? []) {
+      candidate.classList.toggle('office-active-object', shapeIds.includes(candidate.dataset.slideShape ?? ''));
+    }
+    for (const candidate of surface?.querySelectorAll<HTMLElement>('[data-slide-cell]') ?? []) {
+      if (candidate.dataset.slideCell === slideCell) candidate.setAttribute('aria-selected', 'true');
+      else candidate.removeAttribute('aria-selected');
+    }
+    syncRibbon();
+  }
+  function selectSlideShape(node: HTMLElement, cell: string | undefined, toggle = false): void {
+    setSlideSelection(nextSlideSelection(node.dataset.slideShape!, toggle), node.closest('.slide-surface'), cell);
+  }
+  function focusSlideTableCell(table: Fields, surface: Element | null, row: number, column: number): void {
+    const rows = list(table.rows);
+    const atRow = Math.min(row, rows.length - 1);
+    const atColumn = Math.min(column, list(table.columns).length - 1);
+    const cell = rows.flatMap(item => list(item.cells)).find(item => !item.horizontalMerge && !item.verticalMerge
+      && number(item.row) <= atRow && atRow < number(item.row) + Math.max(1, number(item.rowSpan))
+      && number(item.column) <= atColumn && atColumn < number(item.column) + Math.max(1, number(item.columnSpan)));
+    const id = text(cell?.id);
+    setSlideSelection([text(table.id)], surface, id || undefined);
+    if (id) surface?.querySelector<HTMLElement>('[data-slide-cell="' + CSS.escape(id) + '"]')?.focus({ preventScroll: true });
+  }
+  function slideSurface(base: Fields, item: Fields, thumbnail: boolean | 'print' | 'companion' = false,
+    actionInShow?: (action: Fields, node: HTMLElement, hover: boolean) => void, surface: HTMLElement = slideCanvas(base, item),
+    companionNavigate?: (index: number) => void, work?: ReturnType<typeof slideAssetScope>): HTMLElement {
+    const presenting = !!actionInShow;
+    const staticPreview = Boolean(thumbnail) && thumbnail !== 'companion' && !presenting;
+    const documentSurface = !thumbnail && !presenting;
+    const { width, height } = slideDimensions(base, item);
+    const resourceUrl = work?.url ?? pictureUrl;
+    if (work) slideBackground(surface, item, { width, height }, resourceUrl);
+    const slides = list(base.slides);
+    const alternative = (shape: Fields): string => text(shape.description) || text(shape.title);
+    const groupLabel = (shape: Fields): string => alternative(shape) || list(shape.children)
+      .filter(child => child.hidden !== true && child.decorative !== true)
+      .map(child => child.type === 'group' ? groupLabel(child) : alternative(child) || text(child.text))
+      .filter(Boolean).join(' ').trim() || text(shape.name);
+    const slideRun = (run: Fields, editable: boolean, accessible: boolean, address?: { shapeId: string; paragraph: number }, mathPointSize?: (points: number) => string): HTMLElement => {
+      if (run.math) {
+        const data = obj(run.math);
+        const canEdit = editable && address && typeof item.id === 'string';
+        const math = renderWordMath(data, canEdit ? local(['编辑公式项', 'Edit equation term']) : undefined,
+          local(['填写空白公式项', 'Fill blank equation term']), mathPointSize);
+        if (math) {
+          const span = element('span', 'slide-equation');
+          math.style.fontFamily = '"Cambria Math", "STIX Two Math", "Latin Modern Math", "STIX Math", math';
+          math.setAttribute('data-slide-math', text(data.id));
+          span.append(math);
+          if (canEdit) {
+            const edit = (event: Event, placeholderOnly = false) => {
+              if (!(event.target instanceof Element)) return;
+              const slot = event.target.closest('[data-word-math-slot]');
+              if (!slot || placeholderOnly && !slot.hasAttribute('data-word-math-placeholder')) return;
+              const cursor = slot.getAttribute('data-word-math-slot') ?? '';
+              const source = wordMathNode(data, cursor);
+              const expected = source && (wordMathSlot(source) ?? (typeof source.linear === 'string' ? source.linear : undefined));
+              if (expected === undefined) return;
+              event.preventDefault();
+              event.stopPropagation();
+              app.form(slot.getBoundingClientRect(), [{ id: 'text', label: local(['公式项内容', 'Equation term']), value: expected }],
+                ({ text: value }) => command({ command: { kind: 'presentation.setMathSlot', slideId: item.id, shapeId: address.shapeId,
+                  paragraph: address.paragraph, equation: data.ordinal, address: cursor, expected, text: value ?? '' } }));
+            };
+            span.addEventListener('click', event => edit(event, true));
+            span.addEventListener('dblclick', event => edit(event));
+            span.addEventListener('keydown', event => { if (event.key === 'Enter' || event.key === 'F2') edit(event) });
+          }
+          return span;
+        }
+      }
+      const hyperlink = obj(run.hyperlink);
+      const target = text(hyperlink.target);
+      const external = hyperlink.kind === 'external' ? officeLinkTarget(target) : undefined;
+      const slide = hyperlink.kind === 'internal' && target ? slides.findIndex(page => page.partPath === target) : -1;
+      if (staticPreview || !external && slide < 0) return element('span', '', text(run.text));
+      const link = element('a', 'slide-text-link', text(run.text));
+      link.href = external ?? '#slide-' + (slide + 1);
+      if (external) {
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+      }
+      if (!accessible) link.tabIndex = -1;
+      if (run.tooltip) link.title = text(run.tooltip);
+      link.addEventListener('click', event => {
+        if (editable && event.detail > 0 && !event.ctrlKey && !event.metaKey) {
+          event.preventDefault();
+          return;
+        }
+        event.stopPropagation();
+        if (external) return;
+        event.preventDefault();
+        if (actionInShow) actionInShow({ kind: 'slide', target }, link, false);
+        else (companionNavigate ?? openPage)?.(slide + 1);
+      });
+      return link;
+    };
+    const addShape = (shape: Fields, parent: HTMLElement, parentWidth: number, parentHeight: number,
+      offsetX: number, offsetY: number, editable: boolean, source: 'slide' | 'inherited', announce = true,
+      inheritedFill: Fields = {}, axisRatio = 1) => {
+      const rect = obj(shape.bounds ?? shape.transform ?? shape);
+      const node = element('div', 'slide-shape');
+      const pointSize = (value: number) => value * 12700 / parentWidth * 100 + 'cqw';
+      if (shape.hidden === true) return;
+      const accessible = announce && (editable || shape.decorative !== true);
+      const group = accessible && shape.type === 'group' && !editable ? groupLabel(shape) : '';
+      if (!accessible) node.setAttribute('aria-hidden', 'true');
+      else if (group) {
+        node.setAttribute('role', 'img');
+        node.setAttribute('aria-label', group);
+      }
+      if (documentSurface && typeof shape.id === 'string') node.dataset.slideTextObject = source + ':' + shape.id;
+      if (shape.legacyVml === true) node.dataset.legacyVml = '';
+      if (number(rect.width) > 0 || number(rect.height) > 0) {
+        node.style.position = 'absolute';
+        node.style.left = ((number(rect.x) - offsetX) / parentWidth * 100) + '%';
+        node.style.top = ((number(rect.y) - offsetY) / parentHeight * 100) + '%';
+        node.style.width = Math.max(.2, number(rect.width) / parentWidth * 100) + '%';
+        node.style.height = Math.max(.2, number(rect.height) / parentHeight * 100) + '%';
+      }
+      const directFill = obj(shape.fill);
+      const effectiveFill = directFill.kind === 'group' ? inheritedFill : directFill;
+      const geometry = obj(shape.geometry);
+      const preset = text(shape.preset ?? geometry.preset);
+      if (preset) node.dataset.shapePreset = preset;
+      const stroke = color(obj(shape.line).color) || color(obj(obj(shape.line).fill).color);
+      const solidThumbnailRect = item.paperThumbnail === true && preset === 'rect'
+        && effectiveFill.kind === 'solid' && !stroke;
+      const vector = !solidThumbnailRect && (shape.type === 'shape' || shape.type === 'connector')
+        ? slideShapeGeometry(shape, effectiveFill, pointSize, resourceUrl) : undefined;
+      if (vector) {
+        node.classList.add('office-slide-vector-shape');
+        if (shape.type === 'connector' || (preset !== 'rect' && effectiveFill.kind && effectiveFill.kind !== 'none')) {
+          node.classList.add('office-slide-geometry-hit');
+        }
+        node.append(vector);
+        mountPptxDrawingShapeEffects(node,vector,list(shape.effects),rect,pointSize);
+      } else if (shape.type !== 'group') {
+        const fill = solidThumbnailRect ? slidePaintCss(effectiveFill) : color(shape.fill) || color(effectiveFill.color);
+        if (fill) node.style.background = fill;
+        if (stroke && shape.type !== 'image') node.style.border = '1px solid ' + stroke;
+      }
+      const shadows = list(shape.effects).flatMap(effect => {
+        const shade = color(effect);
+        if (vector || shape.type === 'image' || !shade || effect.type !== 'outerShdw') return [];
+        const radians = number(effect.direction) * Math.PI / 180;
+        const distance = number(effect.distance);
+        const unit = (value: number) => value * 12700 / parentWidth * 100 + 'cqw';
+        const opacity = Math.max(0, Math.min(100, 100 - number(effect.transparency)));
+        return [unit(distance * Math.cos(radians)) + ' ' + unit(distance * Math.sin(radians)) + ' ' + unit(Math.max(0, number(effect.radius)))
+          + ' color-mix(in srgb, ' + shade + ' ' + opacity + '%, transparent)'];
+      });
+      if (shadows.length) node.style.boxShadow = shadows.join(', ');
+      let threeDimensionalFront: HTMLElement | SVGSVGElement | undefined = vector;
+      const rotation = number(shape.rotation);
+      if (rotation || shape.flipHorizontal || shape.flipVertical) {
+        const x = shape.flipHorizontal ? -1 : 1, y = shape.flipVertical ? -1 : 1;
+        if (Math.abs(axisRatio - 1) < 1e-8) node.style.transform = 'rotate(' + rotation + 'deg) scale(' + x + ',' + y + ')';
+        else {
+          // Child positions already use the scaled frame. Conjugate the local rotation
+          // by that scale to preserve the DrawingML order under asymmetric group extents.
+          const angle = rotation * Math.PI / 180;
+          const cos = Math.cos(angle), sin = Math.sin(angle);
+          node.style.transform = 'matrix(' + [cos*x, sin*x / axisRatio, -sin*y * axisRatio, cos*y, 0, 0].join(',') + ')';
+        }
+      }
+      const picture = shape.type === 'image' ? slidePictureResources(shape) : undefined;
+      const resource = picture?.resource ?? text(shape.resourceId ?? shape.imageResourceId ?? obj(shape.image).resourceId ?? obj(shape.image).src);
+      if (shape.type === 'embedded-object') {
+        const embedded = obj(shape.embeddedObject);
+        const picture = obj(embedded.fallback);
+        const sources = slidePictureResources(picture);
+        const frame = element('div','slide-picture-frame office-slide-object-preview');
+        const status = element('span','office-slide-object-status');
+        const label = text(shape.description ?? embedded.name ?? shape.name);
+        function unavailable(reason: 'missing' | 'decode-error', message: string): void {
+          frame.dataset.objectPreviewStatus = reason;
+          status.replaceChildren(icon('image-off'),element('span','',message));
+          if (accessible) status.setAttribute('aria-label', [label,message].filter(Boolean).join(' · '));
+        }
+        const resources = [...new Set([sources.resource,sources.fallback].filter((value): value is string => Boolean(value)))];
+        if (resources.length) {
+          const image = element('img','preview-image');
+          image.alt = accessible ? label : '';
+          status.hidden = true;
+          frame.dataset.objectPreviewStatus = 'loading';
+          const paint = async () => {
+            for (const resource of resources) {
+              try {
+                const url = await (work?.load ?? pictureUrl)(resource);
+                work?.signal.throwIfAborted();
+                if (disposed) return;
+                image.src = url;
+                await image.decode();
+                work?.signal.throwIfAborted();
+                frame.dataset.objectPreviewStatus = 'ready';
+                return;
+              } catch { work?.signal.throwIfAborted() }
+            }
+            image.hidden = false;
+            status.hidden = false;
+            unavailable('decode-error', local(['无法显示后备图', 'Fallback image unavailable']));
+            if (work) throw new Error('PPTX object preview could not be decoded');
+          };
+          const pending = paint();
+          if (work) work.track(pending);
+          else void pending;
+          frame.append(image);
+        } else {
+          unavailable('missing', local(['没有可用后备图', 'No fallback image']));
+        }
+        frame.append(status);
+        node.append(frame);
+      } else if (shape.type === 'ink' && shape.ink) {
+        const artwork = renderWordInk({ ...shape, width: number(rect.width) / 12700, height: number(rect.height) / 12700 }, local(['墨迹', 'Ink']));
+        artwork.classList.add('office-slide-ink');
+        artwork.style.inlineSize = '100%';
+        artwork.style.blockSize = '100%';
+        node.append(artwork);
+      } else if (shape.type === 'audio' || shape.type === 'video') {
+        node.append(slideMedia(shape, staticPreview, accessible, presenting, obj(base.showProperties).showNarration === true, work));
+      } else if (resource) {
+        const effects = shape.type === 'image' ? list(shape.pictureEffects) : [];
+        const raster = slidePictureNeedsRaster(effects);
+        const image = pic(resource, undefined, undefined, raster ? effects : undefined, picture?.fallback, work);
+        image.alt = accessible ? alternative(shape) || text(shape.name) : '';
+        if (picture?.linked) image.title = picture.linked;
+        const crop = obj(shape.crop);
+        const ratio = (key: string) => number(crop[key]);
+        const horizontal = 100 - ratio('left') - ratio('right');
+        const vertical = 100 - ratio('top') - ratio('bottom');
+        if (shape.type === 'image') {
+          const frame = element('div', 'slide-picture-frame');
+          image.style.opacity = String(raster ? 1 : Math.max(0, Math.min(1, 1 - number(shape.transparency) / 100)));
+          if (horizontal > 0 && vertical > 0) {
+            image.style.width = 10_000 / horizontal + '%';
+            image.style.height = 10_000 / vertical + '%';
+            image.style.left = -100 * ratio('left') / horizontal + '%';
+            image.style.top = -100 * ratio('top') / vertical + '%';
+          }
+          frame.append(image);
+          if (stroke) {
+            const outline = element('span', 'slide-picture-outline');
+            const line = obj(shape.line);
+            const pointWidth = number(line.width) || 1;
+            outline.style.borderWidth = `max(1px, ${pointWidth * 12700 / parentWidth * 100}cqw)`;
+            const dash = text(line.dash).toLowerCase();
+            outline.style.borderStyle = dash.includes('dot') && !dash.includes('dash') ? 'dotted' : dash.includes('dash') ? 'dashed' : 'solid';
+            outline.style.borderColor = stroke;
+            frame.append(outline);
+          }
+          mountPptxPictureShapeEffects(node,frame,image,list(shape.effects),rect,pointSize);
+          threeDimensionalFront = frame;
+        } else {
+          node.append(image);
+        }
+      } else if (picture?.linked) {
+        const missing = element('div', 'office-slide-thumbnail-media');
+        missing.append(icon('image-off'), element('span', '', local(['链接图片', 'Linked picture'])));
+        missing.title = picture.linked;
+        node.append(missing);
+      }
+      if (shape.appearance3d && threeDimensionalFront) mountPptxDrawing3d(node,threeDimensionalFront,shape,pointSize);
+      if (shape.type === 'table') {
+        const table = element('table', 'office-slide-table');
+        const appearance = slideTableAppearance(base, item, shape, pointSize);
+        const columns = list(shape.columns);
+        const rows = list(shape.rows);
+        const widths = columns.reduce((sum, column) => sum + number(column.width), 0);
+        const heights = rows.reduce((sum, row) => sum + number(row.height), 0);
+        const structure = element('colgroup');
+        for (const column of columns) {
+          const col = element('col');
+          if (widths) col.style.width = number(column.width) / widths * 100 + '%';
+          structure.append(col);
+        }
+        table.append(structure);
+        for (const [rowIndex, row] of rows.entries()) {
+          const tr = element('tr');
+          if (heights) tr.style.height = number(row.height) / heights * 100 + '%';
+          for (const [columnIndex, cell] of list(row.cells).entries()) {
+            if (cell.horizontalMerge || cell.verticalMerge) continue;
+            const td = element('td');
+            td.colSpan = Math.max(1, number(cell.columnSpan));
+            td.rowSpan = Math.max(1, number(cell.rowSpan));
+            for (const [side, fallback] of [['Left', 7.2], ['Right', 7.2], ['Top', 3.6], ['Bottom', 3.6]] as const) {
+              const points = cell['margin' + side];
+              td.style.setProperty('padding-' + side.toLowerCase(), pointSize(typeof points === 'number' ? points : fallback));
+            }
+            const style = appearance.cellStyle(rowIndex, columnIndex);
+            if (style.fill) td.style.background = style.fill;
+            const paragraphs = list(obj(cell.textBody).paragraphs);
+            const plain = paragraphs.length
+              ? paragraphs.map(paragraph => text(paragraph.text) || list(paragraph.runs).map(run => text(run.text)).join('')).join('\n')
+              : text(cell.text);
+            for (const paragraph of paragraphs) {
+              const line = element('div', 'slide-table-paragraph');
+              applySlideParagraphStyle(line, paragraph, pointSize);
+              const runs = list(paragraph.runs);
+              const defaults = { ...style.text, ...obj(paragraph.defaultRunProperties) };
+              for (const run of runs) {
+                const segment = slideRun(run, editable, accessible, undefined, pointSize);
+                applySlideRunStyle(segment, run, defaults, pointSize, slideTypography, pictureUrl);
+                line.append(segment);
+              }
+              if (!line.textContent) line.append(text(paragraph.text) || element('br'));
+              td.append(line);
+            }
+            if (!paragraphs.length) td.textContent = plain;
+            const valign = text(cell.verticalAlignment);
+            if (valign) td.style.verticalAlign = valign;
+            const cellId = text(cell.id) || `${shape.id}:cell:${rowIndex}:${columnIndex}`;
+            td.dataset.slideCell = cellId;
+            if (editable && shapeIds.includes(text(shape.id)) && slideCell === cellId) td.setAttribute('aria-selected', 'true');
+            if (editable) {
+              td.tabIndex = -1;
+              const editCell = () => inlineText(td, app.tr('text'), plain, value => command({
+                command: { kind: 'presentation.setTableCellText', slideId: item.id, shapeId: shape.id, cellId,
+                  paragraphs: value.split('\n').map((line, index) => ({
+                    ...paragraphs[index], runs: replaceRunText(list(paragraphs[index]?.runs), line),
+                  })) },
+              }), undefined, { readOnly: slideTextNeedsNativeEdit(paragraphs) });
+              td.addEventListener('dblclick', event => { event.stopPropagation(); editCell() });
+              td.addEventListener('keydown', event => {
+                if (event.target !== td || (event.key !== 'Enter' && event.key !== 'F2')) return;
+                event.preventDefault();
+                event.stopPropagation();
+                editCell();
+              });
+            }
+            tr.append(td);
+          }
+          table.append(tr);
+        }
+        const frame = element('div', 'slide-table-frame');
+        frame.append(table);
+        node.classList.add('office-slide-table-shape');
+        node.append(frame, appearance.borders);
+      }
+      if (shape.type === 'chart') node.append(renderOfficeChart(shape, obj(obj(item.theme).colors)));
+      if (shape.type === 'diagram') {
+        const diagram = obj(shape.diagram);
+        const cached = list(diagram.drawing);
+        const labels = Array.isArray(diagram.labels) ? diagram.labels.filter((label): label is string => typeof label === 'string') : [];
+        const frame = element('div', 'office-slide-diagram');
+        frame.style.cssText = 'position:absolute;inset:0;container-type:inline-size;overflow:hidden;';
+        frame.dataset.slideDiagram = String(shape.id);
+        if (accessible) {
+          frame.setAttribute('role', 'img');
+          frame.setAttribute('aria-label', [text(shape.description ?? shape.name), ...labels].filter(Boolean).join(' · '));
+        }
+        const view = obj(diagram.viewport);
+        if (cached.length && number(view.width) && number(view.height)) {
+          frame.dataset.diagramLayout = text(obj(diagram.layout).name);
+          for (const child of cached) addShape(child, frame, number(view.width), number(view.height),
+            number(view.x), number(view.y), false, 'inherited', false);
+        } else frame.append(element('div', 'word-diagram-fallback', labels.join(' · ') || local(['无法渲染 SmartArt', 'SmartArt preview unavailable'])));
+        node.append(frame);
+      }
+      if (shape.type === 'group') {
+        const children = obj(shape.childBounds);
+        const childWidth = number(children.width) || number(rect.width) || parentWidth;
+        const childHeight = number(children.height) || number(rect.height) || parentHeight;
+        const nextAxisRatio = axisRatio * ((number(rect.width) || childWidth) / childWidth)
+          / ((number(rect.height) || childHeight) / childHeight);
+        node.classList.add('office-slide-group');
+        for (const member of list(shape.children)) addShape(member, node,
+          childWidth, childHeight,
+          number(children.x), number(children.y), editable, source, accessible && !group,
+          directFill.kind ? effectiveFill : inheritedFill, nextAxisRatio);
+      }
+      const body = obj(shape.textBody);
+      const paragraphs = list(shape.paragraphs ?? body.paragraphs ?? obj(shape.text).paragraphs);
+      const textBox = element('div', 'slide-text-box');
+      if (accessible && ['title', 'ctrTitle', 'vertTitle'].includes(text(obj(shape.placeholder).type)) && text(shape.text).trim()) {
+        textBox.setAttribute('role', 'heading');
+        textBox.setAttribute('aria-level', '2');
+      }
+      const layout = obj(body.properties);
+      const textFlow = configureSlideTextBox(textBox,layout,pointSize);
+      const textBounds = obj(geometry.textBounds), view = obj(geometry.view);
+      if (vector && preset !== 'rect' && shape.textBox !== true && number(view.width) && number(view.height)
+        && number(textBounds.right) > number(textBounds.left) && number(textBounds.bottom) > number(textBounds.top)) {
+        textBox.style.position = 'absolute';
+        textBox.style.left = number(textBounds.left) / number(view.width) * 100 + '%';
+        textBox.style.top = number(textBounds.top) / number(view.height) * 100 + '%';
+        textBox.style.width = (number(textBounds.right) - number(textBounds.left)) / number(view.width) * 100 + '%';
+        textBox.style.height = (number(textBounds.bottom) - number(textBounds.top)) / number(view.height) * 100 + '%';
+      }
+      if (layout.anchor === 'bottom') textBox.style.justifyContent = 'safe end';
+      if (layout.anchor === 'middle') textBox.style.justifyContent = 'safe center';
+      if (layout.anchor === 'justified') textBox.style.justifyContent = 'space-between';
+      if (layout.anchor === 'distributed') textBox.style.justifyContent = 'space-evenly';
+      for (const [side, fallback] of [['Top', 3.6], ['Right', 7.2], ['Bottom', 3.6], ['Left', 7.2]] as const) {
+        const inset = layout[side.toLowerCase() + 'Inset'];
+        textBox.style['padding' + side as 'paddingTop' | 'paddingRight' | 'paddingBottom' | 'paddingLeft'] =
+          pointSize(typeof inset === 'number' ? inset : fallback);
+      }
+      let textOffset = 0;
+      const numbering: { type: string; value: number }[] = [];
+      for (const [index, paragraph] of paragraphs.entries()) {
+        const line = element('div', 'slide-text-paragraph');
+        if (documentSurface) line.dataset.slideParagraph = String(index);
+        applySlideParagraphStyle(line, paragraph, textFlow.fontSize, true);
+        if (!line.dir && layout.rightToLeftColumns === true) line.dir = 'ltr';
+        const bullet = obj(paragraph.bullet);
+        const mark = (bullet.kind === 'number' || bullet.kind === 'character');
+        const margin = typeof paragraph.marginLeft === 'number' ? paragraph.marginLeft : mark ? 20 : 0;
+        const indent = typeof paragraph.indent === 'number' ? paragraph.indent : mark ? -Math.min(margin, 20) : 0;
+        line.style.marginInlineStart = pointSize(margin);
+        line.style.marginInlineEnd = pointSize(number(paragraph.marginRight));
+        if (!mark && indent) line.style.textIndent = pointSize(indent);
+        const runs = list(paragraph.runs);
+        const defaults = obj(paragraph.defaultRunProperties);
+        const level = Math.min(8, Math.max(0, number(paragraph.level)));
+        numbering.length = Math.min(numbering.length, level + 1);
+        let marker = '';
+        if (bullet.kind === 'number') {
+          const type = text(bullet.type);
+          const previous = numbering[level];
+          const value = typeof bullet.explicitStart === 'number' ? bullet.explicitStart
+            : previous?.type === type ? previous.value + 1 : number(bullet.startAt) || 1;
+          numbering[level] = { type, value };
+          marker = slideNumberLabel(type, value);
+        } else {
+          numbering.length = Math.min(numbering.length, level);
+          if (bullet.kind === 'character') marker = text(bullet.character);
+        }
+        if (marker) {
+          const glyph = element('span', 'slide-paragraph-marker', marker);
+          glyph.setAttribute('aria-hidden', 'true');
+          if (indent < 0) {
+            glyph.style.insetInlineStart = pointSize(indent);
+            glyph.style.position = 'absolute';
+            const gutter = pointSize(-indent);
+            glyph.style.translate = line.dir === 'rtl'
+              ? `max(0px, calc(100% + .3em - ${gutter}))`
+              : `min(0px, calc(${gutter} - 100% - .3em))`;
+          } else {
+            if (indent) line.style.textIndent = pointSize(indent);
+            glyph.style.marginInlineEnd = '.35em';
+          }
+          line.append(glyph);
+        }
+        for (const run of runs) {
+          const address = typeof shape.id === 'string' && !obj(shape.locks).noTextEdit ? { shapeId: shape.id, paragraph: index } : undefined;
+          const segment = slideRun(run, editable, accessible, address, textFlow.fontSize);
+          if (editable) segment.dataset.slideTextOffset = String(textOffset);
+          textOffset += text(run.text).length;
+          if (run.fieldType) segment.dataset.slideField = text(run.fieldType);
+          if (run.fieldType === 'slidenum') {
+            const index = list(base.slides).findIndex(slide => slide.id === item.id);
+            if (index >= 0) segment.textContent = String(index + (number(obj(base.properties).firstSlideNumber) || 1));
+          }
+          applySlideRunStyle(segment, run, defaults, textFlow.fontSize, slideTypography, pictureUrl);
+          line.append(segment);
+        }
+        if (!runs.length) { const value = text(paragraph.text); line.append(value || '\u00a0'); textOffset += value.length }
+        textBox.append(line);
+        textOffset++;
+      }
+      if (!paragraphs.length && text(shape.text)) textBox.append(element('div', '', text(shape.text)));
+      if (textBox.childNodes.length) node.append(textBox);
+      const wordArt = slideWordArt(body, layout, paragraphs, rect, format => {
+        const sample = element('span');
+        const family = text(format.resolvedFontFamily ?? format.fontFamily ?? format.typeface) || 'Arial';
+        paintSlideTypeface(sample, family, slideTypography);
+        return sample.style.fontFamily;
+      }, color(obj(obj(item.theme).colors).dk1) || '#111111', pictureUrl, () => {
+        textBox.style.opacity = '0';
+        textBox.style.pointerEvents = 'none';
+        textBox.setAttribute('aria-hidden', 'true');
+      });
+      if (wordArt) {
+        if (!accessible) wordArt.setAttribute('aria-hidden', 'true');
+        node.append(wordArt);
+      }
+      mountSlideTextScene(node, wordArt ?? textBox, layout, number(rect.height) / 12700, pointSize);
+      const selectable = editable && typeof shape.id === 'string';
+      if (!editable && !staticPreview) {
+        const action = obj(shape.clickAction);
+        const href = action.kind === 'external' ? officeLinkTarget(text(action.target)) : undefined;
+        if (href || action.kind === 'slide' || presenting && action.kind === 'relative') {
+          node.classList.add('office-slide-link');
+          if (accessible) {
+            node.tabIndex = 0;
+            node.setAttribute('role', 'link');
+            node.setAttribute('aria-label', group || text(action.tooltip || shape.description || shape.title || shape.text || shape.name || action.target));
+          }
+          if (typeof action.tooltip === 'string' && action.tooltip) node.title = action.tooltip;
+          const activate = (event: Event) => {
+            if (event.target instanceof Element && event.target.closest('a, button, audio, video')) return;
+            event.preventDefault();
+            event.stopPropagation();
+            if (href) window.open(href, '_blank', 'noopener,noreferrer');
+            else if (actionInShow) actionInShow(action, node, false);
+            else {
+              const destination = list(base.slides).findIndex(page => page.partPath === action.target);
+              if (destination >= 0) (companionNavigate ?? openPage)?.(destination + 1);
+            }
+          };
+          node.addEventListener('click', activate);
+          if (accessible) node.addEventListener('keydown', event => { if (event.key === 'Enter' || event.key === ' ') activate(event) });
+        }
+        const hover = obj(shape.hoverAction);
+        if (actionInShow && (hover.kind === 'relative' || hover.kind === 'slide')) {
+          node.addEventListener('pointermove', event => { event.stopPropagation(); actionInShow(hover, node, true) });
+        }
+      }
+      if (presenting && typeof shape.id === 'string') node.dataset.presentationShape = shape.id;
+      if (selectable) {
+        node.tabIndex = 0;
+        if (request && vector && geometry.kind === 'custom' && !obj(shape.locks).noEditPoints) {
+          const signal = request.signal;
+          const reveal = () => {
+            node.dataset.slidePointEdit = '';
+            void mountSlidePathPoints(app,node,vector,shape,signal,change =>
+              command({ command: { kind: 'presentation.setShapePathPoint', slideId: item.id, shapeId: shape.id, ...change } }));
+          };
+          slidePathEditors.set(node,reveal);
+          if (slidePathTarget?.slideId === item.id && slidePathTarget?.shapeId === shape.id) reveal();
+        }
+        node.dataset.slideShape = text(shape.id);
+        node.classList.toggle('office-active-object', shapeIds.includes(text(shape.id)) && item.id === currentSlide().id);
+        node.addEventListener('click', event => {
+          if (!(event.target instanceof Element) || event.target.closest('video, audio, textarea, button')) return;
+          event.stopPropagation();
+          if (item.id !== currentSlide().id) {
+            openPage?.(list(base.slides).findIndex(selected => selected.id === item.id) + 1);
+          }
+          if (slideBrush) {
+            selectSlideShape(node, undefined);
+            app.act(() => useSlideBrush(item, shape));
+            return;
+          }
+          const additive = event.shiftKey || event.metaKey || event.ctrlKey;
+          const group = node.parentElement?.closest<HTMLElement>('.office-slide-group[data-slide-shape]');
+          if (group && !event.altKey && !shapeIds.includes(group.dataset.slideShape!) && !shapeIds.includes(text(shape.id))) {
+            selectSlideShape(group, undefined, additive);
+            return;
+          }
+          const cell = (event.target as HTMLElement).closest<HTMLElement>('[data-slide-cell]')?.dataset.slideCell;
+          selectSlideShape(node, cell, additive);
+        });
+        if (parent === surface) enableShapeDrag(node, surface, shape, item, width, height);
+        if (request && vector && shape.type === 'connector') mountSlideConnectorHandles(app,node,surface,vector,shape,item,request.signal,
+          (startConnection,endConnection) => command({ command: { kind: 'presentation.setConnectorConnections',
+            slideId:item.id, shapeId:shape.id, startConnection,endConnection } }));
+        if (request && vector) void mountSlideAdjustmentHandles(app, node, vector, shape, request.signal, (handle,values) =>
+          command({ command: { kind: 'presentation.setShapeAdjustment', slideId: item.id, shapeId: shape.id, handle, values } }));
+        if (request) mountSlideResizeHandles(app, node, shape, request.signal, bounds => command({
+          command: { kind: 'presentation.setShapeTransform', slideId: item.id, shapeId: shape.id, bounds },
+        }));
+      }
+      if (selectable && (shape.textBox || paragraphs.length || text(shape.text)) && typeof item.id === 'string' && typeof shape.id === 'string'
+        && !obj(shape.locks).noTextEdit) {
+        const slideId = item.id, shapeId = shape.id;
+        const shapeText = paragraphs.length ? paragraphs.map(paragraph => text(paragraph.text) || list(paragraph.runs).map(run => text(run.text)).join('')).join('\n') : text(shape.text);
+        const protectedText = slideTextNeedsNativeEdit(paragraphs);
+        node.tabIndex = 0;
+        node.dataset.inlineEditable = '';
+        node.dataset.slideShape = shape.id;
+        const edit = () => inlineText(node, app.tr('text'), shapeText, value => command({
+          command: { kind: 'presentation.setShapeText', slideId, shapeId,
+            paragraphs: value.split('\n').map((line, index) => ({
+              ...paragraphs[index], runs: replaceRunText(list(paragraphs[index]?.runs), line),
+            })),
+          },
+        }), slideTextRange?.slideId === slideId && slideTextRange.shapeId === shapeId ? slideTextRange : undefined, {
+          readOnly: protectedText,
+          select: (start, end) => {
+            slideTextRange = { slideId, shapeId, start, end };
+            scheduleRibbon();
+          },
+          close: cancelled => {
+            if (cancelled) slideTextRange = undefined;
+            paintSlideTextRange();
+          },
+        });
+        slideTextEditors.set(node, edit);
+        node.addEventListener('dblclick', event => {
+          if (event.target instanceof Element && event.target.closest('button, textarea')) return;
+          event.stopPropagation();
+          edit();
+        });
+        node.addEventListener('keydown', event => {
+          if (event.key === 'F2' && event.target === node) { event.preventDefault(); event.stopPropagation(); edit() }
+        });
+      }
+      parent.append(node);
+      if (textBox.parentElement === node) {
+        const label = local(['文本被裁切', 'Text clipped']);
+        const explicitOverflow = Boolean(layout.overflow || layout.verticalOverflow || layout.horizontalOverflow);
+        const indicator = documentSurface && explicitOverflow ? element('span', 'slide-text-overflow') : undefined;
+        if (indicator) {
+          indicator.hidden = true;
+          indicator.title = label;
+          indicator.setAttribute('role','img');
+          indicator.setAttribute('aria-label',label);
+          indicator.append(icon('scissors'));
+          node.append(indicator);
+        }
+        fitSlideTextBox(textBox, node, layout, textFlow, indicator, request?.signal);
+      }
+    };
+    for (const shape of list(item.inheritedElements)) addShape(shape, surface, width, height, 0, 0, false, 'inherited');
+    for (const shape of list(item.elements ?? item.shapes)) addShape(shape, surface, width, height, 0, 0, !thumbnail && document?.mode === 'edit', 'slide');
+    for (const shape of list(obj(item.legacy).preview)) {
+      const area = slideVmlClipRegion(shape, { host: surface, width, height, x: 0, y: 0 });
+      addShape(shape, area.host, area.width, area.height, area.x, area.y, false, 'inherited');
+    }
+    if (documentSurface) syncWordFontWarning();
+    if (!thumbnail && !presenting && document?.mode === 'edit') {
+      if (request) {
+        mountSlideInk(surface, request.signal, {
+          tool: () => item.id === currentSlide().id && drawingTool?.kind === 'ink' ? 'pen'
+            : item.id === currentSlide().id && drawingTool?.kind === 'inkEraser' ? 'eraser' : undefined,
+          brush: () => ({ color: '#D42D42', width: 2.5 }),
+          commit: stroke => command({ command: slideInkCommand(text(item.id), { width, height }, stroke) }),
+          erase: source => {
+            const shape = source instanceof Element ? source.closest<HTMLElement>('[data-slide-shape]') : undefined;
+            if (shape?.querySelector('.office-slide-ink') && shape.dataset.slideShape) {
+              command({ command: { kind: 'presentation.eraseInk', slideId: item.id, shapeId: shape.dataset.slideShape } });
+            }
+          },
+        });
+        mountSlideDrawingTool(surface, { width, height }, request.signal, () => item.id === currentSlide().id ? drawingTool : undefined,
+          (tool, bounds, flips) => {
+            configureSlideTool();
+            const geometry = tool.kind === 'preset' ? { kind: 'presentation.addShape', preset: tool.preset }
+              : tool.kind === 'connector' ? { kind: 'presentation.addConnector', preset: 'straightConnector1', ...flips } : { kind: 'presentation.addTextShape' };
+            command({ command: { ...geometry, slideId: item.id, bounds }, editInsertedShape: tool.kind === 'textBox' });
+          });
+        mountSlideCanvasSelection(surface, item, request.signal, () => item.id === currentSlide().id,
+          () => shapeIds, ids => setSlideSelection(ids, surface), mutation => command({ command: mutation }));
+      }
+      const view = obj(base.viewProperties);
+      const spacing = obj(view.gridSpacing);
+      const grid = element('div', 'office-slide-grid');
+      grid.style.backgroundSize = Math.max(.25, (number(spacing.width) || 76200) / width * 100) + '% '
+        + Math.max(.25, (number(spacing.height) || 76200) / height * 100) + '%';
+      surface.append(grid);
+      if (view.showGuides === true) for (const guide of list(view.guides)) {
+        const horizontal = guide.orientation === 'horizontal';
+        const position = number(guide.position) / (horizontal ? height : width);
+        if (position < 0 || position > 1) continue;
+        const line = element('div', 'office-slide-guide');
+        line.dataset.orientation = horizontal ? 'horizontal' : 'vertical';
+        line.style[horizontal ? 'top' : 'left'] = position * 100 + '%';
+        surface.append(line);
+      }
+    }
+    return surface;
+  }
+
+  function enableShapeDrag(node: HTMLElement, surface: HTMLElement, shape: Fields, slide: Fields, width: number, height: number): void {
+    const bounds = obj(shape.bounds ?? shape.transform);
+    if (obj(shape.locks).noMove || !number(bounds.width) || !number(bounds.height)) return;
+    function destination(pointer: { x: number; y: number; rectangle: DOMRect }, event: PointerEvent) {
+      const scaleX = width / pointer.rectangle.width;
+      const scaleY = height / pointer.rectangle.height;
+      const left = number(bounds.x) + (event.clientX - pointer.x) * scaleX;
+      const top = number(bounds.y) + (event.clientY - pointer.y) * scaleY;
+      const settings = obj(obj(snapshot.presentation).viewProperties);
+      if (event.altKey || settings.showGuides !== true) return { x: Math.round(left), y: Math.round(top) };
+      const guides = list(settings.guides);
+      const snap = (start: number, extent: number, orientation: string, limit: number) => {
+        let nearest = limit;
+        let target = start;
+        for (const guide of guides) if (guide.orientation === orientation) {
+          for (const offset of [0, extent / 2, extent]) {
+            const pinned = number(guide.position) - offset;
+            const distance = Math.abs(start - pinned);
+            if (distance <= nearest) { nearest = distance; target = pinned }
+          }
+        }
+        return Math.round(target);
+      };
+      return { x: snap(left, number(bounds.width), 'vertical', 7 * scaleX), y: snap(top, number(bounds.height), 'horizontal', 7 * scaleY) };
+    }
+    node.addEventListener('pointerdown', event => {
+      if (slideBrush || event.button !== 0 || event.shiftKey || event.metaKey || event.ctrlKey || event.altKey || node.querySelector('textarea')
+        || !(event.target instanceof Element) || event.target.closest('video, audio, button, [data-word-math-slot]')
+        || event.target.closest('[data-slide-shape]') !== node) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (node.tabIndex >= 0) node.focus({ preventScroll: true });
+      const pointer = { x: event.clientX, y: event.clientY, rectangle: surface.getBoundingClientRect() };
+      const id = event.pointerId;
+      const drag = new AbortController();
+      const listeners = { capture: true, signal: request ? AbortSignal.any([drag.signal, request.signal]) : drag.signal };
+      let started = false;
+      const stop = () => { node.style.translate = ''; drag.abort() };
+      window.addEventListener('pointermove', move => {
+        if (move.pointerId !== id || !(move.buttons & 1)) return;
+        if (!started && Math.abs(move.clientX - pointer.x) + Math.abs(move.clientY - pointer.y) < 5) return;
+        started = true;
+        const snapped = destination(pointer, move);
+        node.style.translate = ((snapped.x - number(bounds.x)) * pointer.rectangle.width / width) + 'px '
+          + ((snapped.y - number(bounds.y)) * pointer.rectangle.height / height) + 'px';
+      }, listeners);
+      window.addEventListener('pointerup', release => {
+        if (release.pointerId !== id) return;
+        stop();
+        if (!started) return;
+        const { x, y } = destination(pointer, release);
+        command({ command: { kind: 'presentation.setShapeTransform', slideId: slide.id, shapeId: shape.id, bounds: { ...bounds, x, y } } });
+      }, listeners);
+      window.addEventListener('pointercancel', cancel => { if (cancel.pointerId === id) stop() }, listeners);
+      window.addEventListener('blur', stop, { signal: listeners.signal });
+      if (event.isTrusted) node.setPointerCapture(id);
+    });
+  }
+
+  function renderSlideNotes(): void {
+    if (notes.hidden) return;
+    const item = currentSlide();
+    if (!item.id || notes.dataset.slide === String(item.id) && notes.contains(window.document.activeElement)) return;
+    notes.dataset.slide = String(item.id);
+    const original = slideNotes(item);
+    const label = local(['讲者备注', 'Speaker notes']);
+    const editor = element('textarea');
+    editor.value = original;
+    editor.readOnly = document?.mode !== 'edit';
+    editor.placeholder = label;
+    editor.setAttribute('aria-label', label);
+    editor.addEventListener('change', () => {
+      if (editor.readOnly || editor.value === original) return;
+      command({ command: { kind: 'presentation.setNotesText', slideId: item.id,
+        paragraphs: editor.value.split('\n').map(text => ({ runs: [{ text }] })) } });
+    });
+    notes.replaceChildren(editor);
+  }
+
+  let inspectingPdfSignatures = false;
+
+  async function protectPdf(): Promise<void> {
+    const active = request?.signal;
+    if (!document || !active || active.aborted) return;
+    const result = await get({ view: 'security' }, active);
+    const state = result.content as { encrypted: boolean; access?: PdfReadAccess };
+    openPdfProtection(app, scope, result.document, state, active, path => app.openPath(path, tab.workspaceId, undefined, tab));
+  }
+
+  async function inspectPdfSignatures(): Promise<void> {
+    const signal = request?.signal;
+    if (!signal || inspectingPdfSignatures || window.document.querySelector('.pdf-signatures-dialog[open]')) return;
+    inspectingPdfSignatures = true;
+    try {
+      const result = await get({ view: 'signatures' }, signal);
+      signal.throwIfAborted();
+      showPdfSignatures(app, result.document.name, result.content, signal, () =>
+        openPdfSigning(app, scope, result.document, signal, path => app.openPath(path, tab.workspaceId, undefined, tab)),
+        (reference,signedRevision,page,revisionSignal) =>
+          get({view:'signed-revision',reference,signedRevision,page},revisionSignal).then(result=>result.content));
+    } finally { inspectingPdfSignatures = false }
+  }
+
+  function renderPdfLayers(editable: boolean): void {
+    const info = obj(snapshot.optionalContent);
+    const groups = new Map(list(info.groups).map(group => [text(group.id), group]));
+    const config = obj(info.defaultConfig);
+    const values = obj(snapshot.layerVisibility);
+    const ids = (items: unknown) => Array.isArray(items) ? items.filter((item): item is string => typeof item === 'string') : [];
+    const locked = new Set(ids(config.locked));
+    const on = new Set(ids(config.on));
+    const off = new Set(ids(config.off));
+    const radio = Array.isArray(config.radioButtonGroups) ? config.radioButtonGroups.map(ids) : [];
+    const visible = (id: string) => editable ? on.has(id) || !off.has(id) && config.baseState !== 'OFF' : values[id] === true;
+    function addLayer(id: string, parent: HTMLElement): void {
+      const group = groups.get(id);
+      if (!group) return;
+      groups.delete(id);
+      const name = text(group.name) || id;
+      const control = input(name, '', 'checkbox');
+      control.checked = visible(id);
+      control.disabled = locked.has(id) || !control.checked && radio.some(members =>
+        members.includes(id) && members.some(other => other !== id && locked.has(other) && visible(other)));
+      control.addEventListener('change', () => app.act(async () => {
+        const next = control.checked;
+        if (editable) {
+          control.disabled = true;
+          try { await applyCommand({ command: { kind: 'pdf.setOptionalContentGroupVisibility', groupId: id, visible: next } }); }
+          finally { if (control.isConnected) { control.disabled = false; control.checked = visible(id) } }
+        } else {
+          pdfLayerVisibility[id] = next;
+          if (next) for (const members of radio) if (members.includes(id)) {
+            for (const other of members) if (other !== id && !locked.has(other)) pdfLayerVisibility[other] = false;
+          }
+          await load();
+        }
+      }));
+      const row = element('label', 'pdf-layer');
+      row.append(control, element('span', '', name));
+      if (locked.has(id)) row.append(icon('lock'));
+      parent.append(row);
+    }
+    function addOrder(items: Fields[], parent: HTMLElement): void {
+      for (const item of items) {
+        if (item.kind === 'group') addLayer(text(item.groupId), parent);
+        else if (item.kind === 'section') {
+          const section = element('div', 'pdf-layer-section');
+          if (item.label) section.append(element('div', 'pdf-layer-caption', text(item.label)));
+          addOrder(list(item.children), section);
+          if (section.querySelector('input')) parent.append(section);
+        }
+      }
+    }
+    addOrder(list(config.order), pdfLayers);
+    for (const id of groups.keys()) addLayer(id, pdfLayers);
+  }
+
+  function content(): void {
+    const wordViewport = document?.format === 'docx' ? wordViewportToRestore ?? wordViewportAnchor() : undefined;
+    wordViewportToRestore = undefined;
+    clearWordSearch();
+    request?.abort();
+    refreshWordRulers = undefined;
+    updateSlideRulers = undefined;
+    const controller = new AbortController();
+    request = controller;
+    wordCopySelection.clear();
+    grouping.clear();
+    documentRoot.replaceChildren();
+    pageTools.replaceChildren();
+    slideStatusTools.replaceChildren();
+    navContent.replaceChildren();
+    pdfAttachments.replaceChildren();
+    pdfLayers.replaceChildren();
+    wordNodes.clear();
+    wordPictures.clear();
+    wordGraphics.clear();
+    wordPapers = [];
+    wordWindow = undefined;
+    documentRoot.classList.toggle('pdf-document', document?.format === 'pdf');
+    documentRoot.classList.toggle('sheet-document', document?.format === 'xlsx');
+    lastMatch = undefined;
+    lastFoundText = '';
+    openPage = undefined;
+    pdfReader = undefined;
+    sheetView = undefined;
+    const editable = document?.mode === 'edit';
+    switch (document?.format) {
+      case 'docx': {
+        const word = obj(snapshot.word);
+        const flowMode = !editable && wordLayout !== 'pages' ? wordLayout : undefined;
+        documentRoot.setAttribute('role', 'document');
+        documentRoot.setAttribute('aria-label', document.name);
+        documentRoot.dataset.wordReviewMode = wordReview.mode;
+        const paragraphId = text(wordTarget.paragraph?.id);
+        const pictureId = text(wordTarget.picture?.drawingId);
+        const graphicId = text(wordTarget.chart?.drawingId ?? wordTarget.diagram?.drawingId ?? wordTarget.textBox?.drawingId);
+        const previousText = text(wordTarget.paragraph?.text);
+        const previousRange = { start: wordTarget.start ?? 0, end: wordTarget.end ?? previousText.length };
+        const pages = flowMode ? [renderWordFlow(word, flowMode)]
+          : renderWordPapers(word, documentRoot, wordReview.mode === 'markup', false, !editable);
+        wordPapers = flowMode ? [] : pages;
+        const noteTarget = wordReadingOrder(pages, id, local);
+        for (const region of pages.flatMap(page => [...page.querySelectorAll<HTMLElement>('[data-word-story]')])) {
+          const header = region.dataset.wordStory === 'header';
+          if (!wordEditable()) region.setAttribute('role', header ? 'doc-pageheader' : 'doc-pagefooter');
+          region.setAttribute('aria-label', local(wordEditable() ? (header ? ['编辑页眉', 'Edit header'] : ['编辑页脚', 'Edit footer'])
+            : (header ? ['页眉', 'Header'] : ['页脚', 'Footer'])));
+        }
+        let thumbs: ReturnType<typeof wordReaderThumbnails> | undefined;
+        const pagesView = !flowMode ? mountDocumentPages(app, documentRoot, pageTools, pages, {
+          initial: wordPage, signal: controller.signal, modeKey: savedWord + ':mode',
+          papers: pages.map(page => ({
+            width: parseFloat(page.style.inlineSize), height: parseFloat(page.style.minBlockSize), label: page.dataset.pageLabel,
+          })),
+          select: index => {
+            const changed = wordPage !== index;
+            wordPage = index;
+            wordSection = pages[index - 1]?.dataset.section || undefined;
+            localStorage.setItem(savedWord, String(index));
+            wordWindow?.select(index);
+            thumbs?.select(index);
+            wordPageStatus.textContent = local(['第 ', 'Page ']) + index + ' / ' + pages.length;
+            refreshWordRulers?.();
+            if (changed) scheduleRibbon();
+          },
+        }) : undefined;
+        if (flowMode) {
+          wordPageStatus.textContent = local(flowMode === 'web' ? ['网页布局', 'Web layout'] : ['大纲视图', 'Outline view']);
+          documentRoot.append(pages[0]!);
+          let width = 0;
+          const observer = new ResizeObserver(([entry]) => {
+            if (controller.signal.aborted || !entry || entry.contentRect.width === width) return;
+            width = entry.contentRect.width;
+            layoutWordTabs(pages[0]!);
+          });
+          observer.observe(pages[0]!);
+          controller.signal.addEventListener('abort', () => observer.disconnect(), { once: true });
+        }
+        let count = 0;
+        for (const paragraph of wordBodyText(list(word.blocks))) count += countWordText(paragraph);
+        wordCountStatus.textContent = local(['正文词数 ', 'Body words ']) + count;
+        openPage = pagesView?.jump;
+        if (editable) refreshWordRulers = wordRulers(ruler, center, documentRoot, () => pages[wordPage - 1], () => {
+          const id = text(wordTarget.paragraph?.id);
+          if (!wordEditable() || wordTarget.table || !id) return undefined;
+          const format = obj(wordTarget.paragraph?.paragraphFormat);
+          const rtl = format.bidi === true;
+          return {
+            direction: rtl ? 'rtl' : 'ltr', base: number(rtl ? format.startIndent ?? format.rightIndent : format.startIndent ?? format.leftIndent),
+            value: number(format.firstLineIndent) - number(format.hangingIndent),
+            commit: value => command({ command: { kind: 'word.setParagraphFormat', paragraphId: id,
+              paragraphFormat: value < 0 ? { hangingIndent: -value } : { firstLineIndent: value } } }),
+          };
+        }, { horizontal: local(['水平标尺', 'Horizontal ruler']), vertical: local(['垂直标尺', 'Vertical ruler']),
+          indent: local(['首行缩进', 'First line indent']) }, controller.signal);
+        const bodyParagraphs = new Map<string, HTMLElement[]>();
+        for (const node of documentRoot.querySelectorAll<HTMLElement>('[data-paragraph]')) {
+          const id = node.dataset.paragraph!;
+          if (node.closest('.word-page-story, .word-page-notes')) continue;
+          const fragments = bodyParagraphs.get(id) ?? [];
+          fragments.push(node);
+          bodyParagraphs.set(id, fragments);
+        }
+        const stream = !editable && !flowMode ? wordPageWindow(pages, documentRoot, wordTypography,
+          (resource, signal) => app.api<{ mime: string; base64: string }>('document.resource', { ...scope, resource }, signal),
+          app.tr('retryDocumentPage'), controller.signal) : undefined;
+        wordWindow = stream;
+        stream?.select(wordPage);
+        const fragmentAt = (id: string, offset = 0, end = false) => {
+          const fragments = bodyParagraphs.get(id);
+          return fragments?.find(node => offset < wordFragmentEnd(node) || end && offset === wordFragmentEnd(node)) ?? fragments?.at(-1);
+        };
+        const pageOf = (node?: HTMLElement) => stream?.pageOf(node) ?? (Number(node?.closest<HTMLElement>('[data-document-page]')?.dataset.documentPage) || 1);
+        const jumpToParagraph = (node: HTMLElement) => {
+          pagesView?.jump(pageOf(node));
+          revealWordOutline(node, documentRoot);
+          node.scrollIntoView({ block: 'nearest' });
+          selectWord(node);
+        };
+        wordComments.mount(list(word.comments), bodyParagraphs, (node, range) => {
+          const start = range && { node: range.startContainer, offset: range.startOffset };
+          const end = range && { node: range.endContainer, offset: range.endOffset };
+          jumpToParagraph(node);
+          if (start && end) {
+            range!.setStart(start.node, start.offset);
+            range!.setEnd(end.node, end.offset);
+          }
+          const firstLine = range?.getClientRects()[0];
+          const viewport = documentRoot.getBoundingClientRect();
+          if (firstLine && (firstLine.top < viewport.top + 12 || firstLine.bottom > viewport.bottom - 12)) {
+            documentRoot.scrollTop += firstLine.top - viewport.top - 16;
+          }
+        }, controller.signal);
+        jumpToWordRevision = ids => {
+          const members = new Set(ids);
+          const previous = documentRoot.querySelector('[data-word-revision-located]');
+          previous?.removeAttribute('data-word-revision-located');
+          const roots = stream?.roots() ?? [documentRoot];
+          const marks = roots.flatMap(root => [...root.querySelectorAll<HTMLElement>('[data-word-revision]')])
+            .filter(node => members.has(node.dataset.wordRevision ?? ''));
+          const mark = marks.find(node => node.dataset.wordRevisionBadge === undefined) ?? marks[0];
+          const paragraph = mark?.closest<HTMLElement>('[data-paragraph]');
+          if (!mark || !paragraph) return undefined;
+          jumpToParagraph(paragraph);
+          mark.dataset.wordRevisionLocated = '';
+          return mark;
+        };
+        const bookmarks = list(word.bookmarks).filter(item => bodyParagraphs.has(text(item.startParagraphId)));
+        const jumpToBookmark = (bookmark: Fields) => {
+          const source = fragmentAt(text(bookmark.startParagraphId), number(bookmark.startOffset));
+          if (!source) return;
+          const endBlock = fragmentAt(text(bookmark.endParagraphId), number(bookmark.endOffset), true);
+          stream?.holdRange(pageOf(source), pageOf(endBlock ?? source));
+          jumpToParagraph(source);
+          const start = wordTextPoint(source, number(bookmark.startOffset));
+          const end = endBlock ? wordTextPoint(endBlock, number(bookmark.endOffset)) : start;
+          const range = window.document.createRange();
+          range.setStart(start.node, start.offset);
+          range.setEnd(end.node, end.offset);
+          const selection = window.getSelection();
+          selection?.removeAllRanges();
+          selection?.addRange(range);
+        };
+        const outline = list(word.outline).flatMap(entry => {
+          const node = bodyParagraphs.get(text(entry.paragraphId))?.[0];
+          return node ? [{ entry, node }] : [];
+        });
+        const headings = element('div', 'word-navigation-headings');
+        for (const { entry, node } of outline) {
+          const row = navigationItem(text(entry.text), String(pageOf(node)), () => jumpToParagraph(node));
+          row.dataset.wordHeading = text(entry.paragraphId);
+          row.style.paddingInlineStart = Math.min(8, Math.max(0, number(entry.level))) * 8 + 4 + 'px';
+          headings.append(row);
+        }
+        const namedBookmarks = bookmarks.filter(item => !text(item.name).startsWith('_'));
+        if (namedBookmarks.length) headings.append(element('div', 'office-word-nav-caption', local(['书签', 'Bookmarks'])));
+        for (const bookmark of namedBookmarks) {
+          const row = navigationItem(text(bookmark.name), String(pageOf(fragmentAt(text(bookmark.startParagraphId), number(bookmark.startOffset)))), () => jumpToBookmark(bookmark));
+          row.dataset.wordBookmark = text(bookmark.name);
+          headings.append(row);
+        }
+        if (pagesView) {
+          thumbs = wordReaderThumbnails(pages, () => stream?.roots() ?? pages, pagesView.jump,
+            (page, label) => local(['缩略图  ', 'Thumbnail ']) + label + (label === String(page) ? '' : ' · ' + page),
+            controller.signal, pictureUrl);
+          thumbs.select(wordPage);
+          const types = element('div', 'word-navigation-tabs');
+          const show = (mode: typeof wordNavMode) => {
+            wordNavMode = mode;
+            headings.hidden = mode !== 'outline';
+            thumbs!.rail.hidden = mode !== 'pages';
+            outlineButton.setAttribute('aria-pressed', String(mode === 'outline'));
+            pagesButton.setAttribute('aria-pressed', String(mode === 'pages'));
+            localStorage.setItem(savedWord + ':nav-pane', mode);
+          };
+          const outlineButton = button(local(['标题', 'Headings']), () => show('outline'));
+          const pagesButton = button(local(['缩略图', 'Thumbnails']), () => show('pages'));
+          types.append(outlineButton, pagesButton);
+          navContent.append(types, headings, thumbs.rail);
+          show(!headings.childElementCount ? 'pages' : wordNavMode);
+        } else navContent.append(headings);
+        documentRoot.addEventListener('click', event => {
+          if (event.target instanceof Element) {
+            const hyperlink = event.target.closest<HTMLAnchorElement>('[data-word-bookmark-ref]');
+            if (hyperlink) {
+              event.preventDefault();
+              const bookmark = bookmarks.find(bookmark => bookmark.name === hyperlink.dataset.wordBookmarkRef);
+              if (bookmark) jumpToBookmark(bookmark);
+              return;
+            }
+          }
+          const link = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>('a[data-word-note-ref], a[data-word-note-back]') : undefined;
+          const target = link && noteTarget(link);
+          if (!target) return;
+          event.preventDefault();
+          const page = pageOf(target);
+          pagesView?.jump(page);
+          revealWordOutline(target, documentRoot);
+          target.scrollIntoView({ block: 'nearest' });
+          target.focus({ preventScroll: true });
+        }, { signal: controller.signal });
+        if (wordViewport) {
+          const anchored = fragmentAt(wordViewport.id, wordViewport.offset);
+          if (anchored) {
+            pagesView?.jump(pageOf(anchored));
+            revealWordOutline(anchored, documentRoot);
+            documentRoot.scrollTop += anchored.getBoundingClientRect().top - documentRoot.getBoundingClientRect().top - wordViewport.top;
+          }
+        }
+        if (wordEditable()) {
+          const selected = bodyParagraphs.get(paragraphId)?.find(node => pageOf(node) === wordPage)
+            ?? fragmentAt(paragraphId, wordTarget.start) ?? pages[wordPage - 1]?.querySelector('[data-paragraph]');
+          const nextId = selected?.getAttribute('data-paragraph');
+          const retained = nextId === paragraphId && text(wordNodes.get(paragraphId)?.text) === previousText ? previousRange : undefined;
+          const picture = pictureId && documentRoot.querySelector<HTMLElement>('[data-word-picture="' + CSS.escape(pictureId) + '"]');
+          const graphic = graphicId && documentRoot.querySelector<HTMLElement>('[data-word-graphic="' + CSS.escape(graphicId) + '"]');
+          selectWord(picture || graphic || selected || undefined, undefined, retained);
+          if (restoreWordSelection && retained && !picture && !graphic && selected) {
+            const start = fragmentAt(paragraphId, retained.start);
+            const end = fragmentAt(paragraphId, retained.end, true);
+            if (start && end) {
+              const first = wordTextPoint(start, retained.start);
+              const last = wordTextPoint(end, retained.end);
+              pagesView?.jump(pageOf(start));
+              start.scrollIntoView({ block: 'nearest' });
+              window.getSelection()?.setBaseAndExtent(first.node, first.offset, last.node, last.offset);
+            }
+          }
+        }
+        if (wordEditable() && wordHistorySelection) {
+          const history = wordHistorySelection;
+          const start = fragmentAt(history.start.paragraphId, history.start.offset);
+          const end = fragmentAt(history.end.paragraphId, history.end.offset, true);
+          if (start && end) {
+            const first = wordTextPoint(start, history.start.offset);
+            const last = wordTextPoint(end, history.end.offset);
+            const [anchor, focus] = history.backward ? [last,first] : [first,last];
+            pagesView?.jump(pageOf(history.backward ? end : start));
+            const owner = history.backward ? end : start;
+            owner.focus({ preventScroll: true });
+            owner.scrollIntoView({ block: 'nearest' });
+            window.getSelection()?.setBaseAndExtent(anchor.node,anchor.offset,focus.node,focus.offset);
+            selectWord(owner,window.getSelection());
+          }
+        }
+        wordHistorySelection = undefined;
+        restoreWordSelection = false;
+        break;
+      }
+      case 'xlsx': {
+        const sheetModeStorage = savedSheet + (editable ? ':edit' : ':read');
+        const savedIndex = localStorage.getItem(sheetModeStorage) ?? localStorage.getItem(savedSheet);
+        const source: Parameters<typeof createSheetCompanion>[3] = {
+          sheets: sheets() as unknown as Parameters<typeof mountSheetView>[3]['sheets'],
+          referenceMode: obj(obj(snapshot.workbook).calculation).referenceMode === 'R1C1' ? 'R1C1' as const : 'A1' as const,
+          definedNames: list(obj(snapshot.workbook).definedNames) as unknown as Parameters<typeof mountSheetView>[3]['definedNames'],
+          customViews: list(obj(snapshot.workbook).customWorkbookViews) as unknown as Parameters<typeof mountSheetView>[3]['customViews'],
+          signal: controller.signal, current: () => sheet, picture: pic, pictureUrl,
+          comparisonChanged: () => sheetView?.refreshComparison(),
+          read: async (fields, signal) => (await get(fields, signal)).content,
+        };
+        let companion: ReturnType<typeof createSheetCompanion> | undefined;
+        sheetView = mountSheetView(app, documentRoot, pageTools, {
+          ...source, companion: mode => companion?.open(mode), compareTo: own => companion?.compareTo(own),
+          initial: savedIndex === null ? number(list(obj(snapshot.workbook).views)[0]?.activeTab) || 0 : Number(savedIndex),
+          statusTools: sheetStatusTools, ...(editable ? { numberFormat: editSheetCellFormat } : {}),
+          editable: document.mode === 'edit', signal: controller.signal,
+          storage: savedSheet, select: index => {
+            sheet = index;
+            localStorage.setItem(savedSheet, String(index));
+            localStorage.setItem(sheetModeStorage, String(index));
+            companion?.primaryChanged();
+            renderInspector();
+          },
+          commit: setCell,
+          downloadAttachment: downloadSheetAttachment,
+          ...(editable ? { copyNative: sheetClipboard.copy, cutNative: sheetClipboard.cut, pasteNative: () => sheetClipboard.paste('all'), fill:fillSheetSelection } : {}),
+          commitValue: (sheetId, cell, value) => applyCommand({ command: { kind: 'sheet.setCell', sheet: sheetId, cell, value } }),
+          selected: value => { sheetTarget = value; scheduleRibbon() },
+          traces: editable ? sheetTraces : [],
+          openLocalLink: path => app.openPath(path, tab.workspaceId, undefined, tab),
+          openAnnotation: (anchor, sheetId, cell) => showSheetAnnotations(anchor, 'view', { sheet: sheetId, cell }),
+          drawing: value => {
+            if (selectedDrawing === value) return;
+            selectedDrawing = value;
+            if (value) {
+              syncRibbon();
+              officeRibbon.activate('drawing');
+            } else scheduleRibbon();
+          },
+          ...(editable ? { axisCommand: command => tools.dispatch(command) } : {}),
+          ...(editable && obj(obj(snapshot.workbook).protection).lockStructure !== true ? { sheetTools: (anchor, item) => {
+            if (!item) {
+              app.form(anchor, [{ id: 'name', label: local(['工作表名', 'Sheet name']), value: 'Sheet' + (sheets().length + 1) }],
+                values => tools.dispatch({ kind: 'workbook.addSheet', name: values.name }));
+              return;
+            }
+            const order = sheets();
+            const position = order.findIndex(entry=>entry.id===item.id);
+            const move = (next: number) => command({command:{kind:'workbook.moveSheet',sheetId:item.id,position:next}});
+            app.popups.menu(anchor, [
+              { label: local(['向左移动工作表','Move sheet left']), icon:'arrow-left', disabled:position<=0,
+                run:()=>move(position-1) },
+              { label: local(['向右移动工作表','Move sheet right']), icon:'arrow-right', disabled:position<0 || position>=order.length-1,
+                run:()=>move(position+1) },
+              { label: local(['工作表标签颜色','Sheet tab color']), icon:'palette', run:()=>app.form(anchor,[
+                {id:'color',label:local(['标签颜色','Tab color']),type:'color',value:'#'+(item.tabColorRgb?.slice(2) ?? '53869f')},
+              ],values => tools.dispatch({kind:'sheet.setTabColor',sheetId:item.id,rgb:'FF'+values.color?.slice(1)})) },
+              { label: local(['清除标签颜色','Clear tab color']), icon:'eraser', disabled:!item.tabColorRgb,
+                run:()=>command({command:{kind:'sheet.setTabColor',sheetId:item.id,rgb:null}}) },
+              { label: app.tr('rename'), icon: 'pencil', run: () => app.form(anchor, [{ id: 'name', label: app.tr('name'), value: item.name }],
+                values => tools.dispatch({ kind: 'workbook.renameSheet', sheetId: item.id, name: values.name })) },
+              { label: local(['复制工作表', 'Duplicate sheet']), icon: 'copy', run: () => app.form(anchor, [{ id: 'name', label: app.tr('name'), value: item.name.slice(0, 26) + ' (2)' }],
+                values => tools.dispatch({ kind: 'workbook.copySheet', sheetId: item.id, name: values.name })) },
+              { label: local(['复制到其他工作簿', 'Copy to another workbook']), icon: 'files', run: () => copySheetToWorkbook(item.id) },
+              { label: local(['隐藏工作表', 'Hide sheet']), icon: 'eye-off',
+                disabled: sheets().filter(entry => entry.state !== 'hidden' && entry.state !== 'veryHidden').length <= 1,
+                run: () => command({ command: { kind: 'workbook.setSheetState', sheetId: item.id, state: 'hidden' } }) },
+              { label: local(['删除工作表', 'Delete sheet']), icon: 'trash-2', danger: true, disabled: sheets().length <= 1, run: () => command({ command: { kind: 'workbook.deleteSheet', sheetId: item.id } }) },
+            ]);
+          } } : {}),
+        });
+        if (sheetHistoryAnchor) {
+          sheetView.restoreSelection(sheetHistoryAnchor);
+          sheetHistoryAnchor = undefined;
+        }
+        companion = createSheetCompanion(app,center,savedSheet + ':companion',source);
+        break;
+      }
+      case 'pptx': {
+        if (editable) documentRoot.removeAttribute('role');
+        else documentRoot.setAttribute('role', 'document');
+        documentRoot.setAttribute('aria-label', document.name);
+        const base = obj(snapshot.presentation);
+        if (editable && slideMasterSelection) {
+          mountSlideMasterView(app, base, navContent, documentRoot, slideMasterSelection,
+            item => slideSurface(base, item, true), switchSlideMaster, shapeId => {
+              if (slideMasterSelection) slideMasterSelection.shapeId = shapeId;
+              syncRibbon();
+            });
+          syncDisplay();
+          break;
+        }
+        slideMasterSelection = undefined;
+        const size = obj(base.slideSize);
+        const slides = list(base.slides);
+        const select = element('select', 'slide-picker');
+        select.setAttribute('aria-label', app.tr('slideNavigator'));
+        select.append(...slides.map((item, index) => new Option(String(index + 1) + ' ' + slideTitle(item), String(index + 1))));
+        const pages = slides.map(item => slideCanvas(base, item, true));
+        if (editable) updateSlideRulers = mountSlideRulers(app, ruler, center, documentRoot, () => pages[slide], size,
+          () => shapeIds, controller.signal);
+        const pagesView = mountDocumentPages(app, documentRoot, pageTools, pages, {
+          initial: slide + 1, signal: controller.signal, modeKey: savedSlide + (editable ? ':edit-mode' : ':mode'), defaultMode: editable ? 'single' : 'continuous',
+          populate: (index, signal) => renderSlidePage(base, slides[index - 1]!, false, pages[index - 1]!, signal),
+          cancelObsoletePages: !editable,
+          slideSize: { width: (number(size.width) || 12_192_000) / 9525, height: (number(size.height) || 6_858_000) / 9525 },
+          select: index => {
+            const changed = slide !== index - 1;
+            slide = index - 1;
+            updateSlideRulers?.();
+            select.value = String(index);
+            localStorage.setItem(savedSlide, String(slide));
+            for (const item of navContent.querySelectorAll<HTMLElement>('[data-slide-number]')) {
+              if (Number(item.dataset.slideNumber) === index) item.setAttribute('aria-current', 'page');
+              else item.removeAttribute('aria-current');
+            }
+            if (changed) {
+              selectSlideSection(undefined);
+              shapeIds = [];
+              if (editable) localStorage.removeItem(slideSelectionKey);
+              slideTextRange = undefined;
+              paintSlideTextRange();
+              slideCell = undefined;
+              for (const node of documentRoot.querySelectorAll('.office-active-object')) node.classList.remove('office-active-object');
+              renderSlideNotes();
+              scheduleRibbon();
+            }
+          },
+        });
+        select.addEventListener('change', () => pagesView.jump(Number(select.value)));
+        pageTools.append(select);
+        if (editable) slideStatusTools.append(...pageTools.querySelectorAll(':scope > .page-controls'));
+        openPage = pagesView.jump;
+        if (slideSection && !list(base.sections).some(section => section.id === slideSection)) slideSection = undefined;
+        function selectSlideSection(id: string | undefined): void {
+          if (slideSection === id) return;
+          slideSection = id;
+          for (const header of navContent.querySelectorAll<HTMLElement>('[data-slide-section]')) {
+            if (header.dataset.slideSection === id) header.setAttribute('aria-current', 'true');
+            else header.removeAttribute('aria-current');
+          }
+          scheduleRibbon();
+        }
+        mountSlideNavigation(app, navigation, navContent, base, {
+          key: savedSlide, current: () => slide, signal: controller.signal,
+          jump: index => { selectSlideSection(undefined); pagesView.jump(index) },
+          ...(editable ? { activeSection: () => slideSection, selectSection: selectSlideSection } : {}),
+          ...(editable ? { move: (slideId: string, position: number) => command({ command: { kind: 'presentation.moveSlide', slideId, position } }) } : {}),
+          thumbnail: item => {
+            const paper = slideCanvas(base, item, true);
+            return { paper, render: signal => renderSlidePage(base, item, true, paper, signal) };
+          },
+        });
+        renderSlideNotes();
+        break;
+      }
+      case 'pdf':
+        renderPdfLayers(editable);
+        mountPdfAttachments(pdfAttachments,list(snapshot.attachments),obj(obj(snapshot.catalogResources).collection),
+          (filename,resource)=>app.act(async () => {
+            const asset = await app.api<{ mime: string; base64: string }>('document.resource', { ...scope, resource }, controller.signal);
+            const bytes = Uint8Array.from(atob(asset.base64), character => character.charCodeAt(0));
+            const url = URL.createObjectURL(new Blob([bytes], { type: asset.mime }));
+            const download = element('a');
+            download.href = url;
+            download.download = filename;
+            download.click();
+            setTimeout(() => URL.revokeObjectURL(url), 2000);
+          }),closedPdfAttachmentFolders, {
+            signal:controller.signal,
+            load: async resource => {
+              const asset=await app.api<{ mime:string; base64:string }>('document.resource', {...scope,resource},controller.signal);
+              return asset.mime==='image/png' ? 'data:image/png;base64,'+asset.base64 : '';
+            },
+          });
+        pdfReader = mountPdfReader(app, documentRoot, pageTools, {
+          readClassicModel: async (annotationId,assetRef,signal)=>
+            (await get({view:'model-preview',annotationId,assetRef},signal)).content,
+          openClassicModelWindow: openPdfSpecialAnnotations,
+          openEmbeddedLink: (page,annotationId) => app.act(async () => {
+            const result=await get({view:'embedded-link',page,annotationId},controller.signal);
+            controller.signal.throwIfAborted();
+            const name=text(result.content.name);
+            const location=text(result.content.page)+' / '+text(result.content.total);
+            const dialog=element('dialog','pdf-scan-preview pdf-embedded-link-preview');
+            dialog.setAttribute('aria-label',name);
+            const heading=element('header');
+            heading.append(element('span','',name+' · '+location),
+              button(local(['关闭','Close']),()=>dialog.close(),'x'));
+            const content=element('div','pdf-embedded-link-page');
+            const image=element('img');
+            image.src='data:image/png;base64,'+text(result.content.image);
+            image.alt=name+' · '+location;
+            content.append(image);
+            dialog.append(heading,content);
+            const close=()=>dialog.close();
+            controller.signal.addEventListener('abort',close,{once:true});
+            dialog.addEventListener('close',()=>{
+              controller.signal.removeEventListener('abort',close);
+              dialog.remove();
+            },{once:true});
+            documentRoot.append(dialog);
+            dialog.showModal();
+          }),
+          page: pdf, snapshot, restore: pdfRestoreLocation, storage: app.storage(':pdf-view:' + id), signal: controller.signal,
+          status: (page, count, label, zoom) => {
+            pdfPageStatus.textContent = page + ' / ' + count + (label && label !== String(page) ? ' · ' + label : '');
+            pdfZoomStatus.textContent = zoom + '%';
+          },
+          readingQuality: quality=>{
+            pdfReadingQuality.hidden=!quality;
+            if (!quality) return;
+            pdfReadingQuality.dataset.state=quality.state;
+            const caption=local(quality.caption);
+            if (pdfReadingQuality.textContent!==caption) pdfReadingQuality.textContent=caption;
+          },
+          editing: editable && snapshot.pdfLegacyPageReorderOnly !== true,
+          navigation: navContent,
+          ...(editable ? { selectThumbnail: selectPdfThumbnail } : {}),
+          ...(editable && snapshot.pdfLegacyPageReorderOnly !== true ? {
+            ready: page => { if (page === pdf) scheduleRibbon() },
+            picked: value => { pdfTarget = value; scheduleRibbon() },
+            resetFieldAction: (fieldName, widgetId) => command({ command: { kind: 'pdf.executeFormAction', fieldName, widgetId } }),
+            annotationSelection: () => pdfTarget.annotation ?? (pdfTarget.field ? obj(pdfTarget.field.widget) : undefined),
+            objectSelection: () => pdfTarget,
+            transformImage: (pageNumber,image,placement) => {
+              command({command:{kind:'pdf.setImagePlacement',pageNumber,imageName:image.name,target:image.editTarget,...placement}});
+            },
+          } : {}),
+          select: page => {
+            if (page !== pdfTarget.page) { pdfTarget = { page }; scheduleRibbon() }
+            pdf = page;
+            localStorage.setItem(savedPage, String(page));
+          },
+          read: async (page, signal, print, layers, printComments) => (await get({
+            page, ...(print ? { print: true, ...(printComments === false ? { printComments } : {}) } : {}),
+            ...(layers ? { baseLayerConfig: false, layerVisibility: layers } : {}),
+          }, signal)).content,
+          asset: async (resource, signal) => {
+            const asset = await app.api<{ mime: string; base64: string }>('document.resource', { ...scope, resource }, signal);
+            return 'data:' + asset.mime + ';base64,' + asset.base64;
+          },
+        });
+        pdfRestoreLocation = undefined;
+        openPage = pdfReader?.jump;
+        if (!editable) {
+          const signatures = element('div', 'page-controls');
+          signatures.append(button(local(['数字签名', 'Digital signatures']), () => app.act(inspectPdfSignatures), 'signature'));
+          pageTools.append(signatures);
+        }
+        syncDisplay();
+        break;
+    }
+    if (document?.format === 'docx') wordPair.rebuild();
+    syncWordFontWarning();
+    syncRibbon();
+  }
+  function wordViewportAnchor(): WordViewportAnchor | undefined {
+    const viewport = documentRoot.getBoundingClientRect();
+    for (const paragraph of documentRoot.querySelectorAll<HTMLElement>('[data-paragraph]')) {
+      if (paragraph.closest('[hidden], [data-word-repeated-header], .word-page-story, .word-page-notes')) continue;
+      const box = paragraph.getBoundingClientRect();
+      if (!box.height || box.bottom <= viewport.top + 8 || box.top >= viewport.bottom) continue;
+      const id = paragraph.dataset.paragraph;
+      if (id) return { id, offset: wordFragmentStart(paragraph), top: box.top - viewport.top };
+    }
+  }
+
+  async function validateOfficeDraft(initial: Awaited<ReturnType<typeof get>>, signal: AbortSignal): Promise<typeof initial | undefined> {
+    let value = initial;
+    let approved: string | undefined;
+    while (value.document.dirty && value.document.path) {
+      if (signal.aborted) return;
+      const { content: versions } = await app.api<{ content: WordSourceVersions }>(
+        'document.preview', { ...scope, view: officeSourceVersionViews[value.document.format] }, signal);
+      if (versions.revision !== value.document.revision || versions.loadedVersion !== value.document.version) {
+        value = await get(undefined, signal);
+        continue;
+      }
+      const disk = versions.disk.state === 'available' ? versions.disk.file.version : versions.disk.state;
+      const observed = JSON.stringify([versions.source.path, versions.loadedVersion, versions.revision, disk]);
+      if (!versions.conflict || approved === observed) return value;
+      if (!await confirmOfficeDraftRestore(app, documentRoot, versions, signal, value.document.format)) return;
+      approved = observed;
+    }
+    return value;
+  }
+
+  async function load(): Promise<void> {
+    if (disposed) return;
+    const generation = ++sequence;
+    loadController?.abort();
+    const controller = new AbortController();
+    loadController = controller;
+    busy = true;
+    try {
+      if (!document) await officePendingPanels.get(app)?.get(id);
+      if (disposed || controller.signal.aborted) return;
+      const merge = document?.format === 'docx' ? wordMailMerge?.request() : undefined;
+      const fetched = await get(merge ? { view: 'word-mail-merge-preview', ...merge } : undefined, controller.signal);
+      const value = document ? fetched : await validateOfficeDraft(fetched, controller.signal);
+      if (!value || disposed || controller.signal.aborted || generation !== sequence) return;
+      const changed = document?.revision !== value.document.revision;
+      if (value.document.format === 'docx' && (changed || !wordTypography)) {
+        const typography = await readWordTypography(list(obj(value.content.word).fonts), resource =>
+          app.api<{ base64: string }>('document.resource', { ...scope, resource },controller.signal));
+        if (disposed || controller.signal.aborted || generation !== sequence) return;
+        for (const face of wordTypography?.faces ?? []) window.document.fonts.delete(face);
+        for (const face of typography.faces) window.document.fonts.add(face);
+        wordTypography = typography;
+      }
+      if (value.document.format === 'pptx' && (changed || !slideTypography)) {
+        const typography = await readSlideTypography(list(obj(value.content.presentation).embeddedFonts), resource =>
+          app.api<{ base64: string }>('document.resource', { ...scope, resource },controller.signal));
+        if (disposed || controller.signal.aborted || generation !== sequence) return;
+        for (const face of slideTypography?.faces ?? []) window.document.fonts.delete(face);
+        for (const face of typography.faces) window.document.fonts.add(face);
+        slideTypography = typography;
+      }
+      if (changed) { pictures.clear(); pictureVariants.clear(); resetSlideMedia() }
+      const canvasFocus = value.document.format === 'pptx' && window.document.activeElement instanceof HTMLElement
+        && documentRoot.contains(window.document.activeElement) ? window.document.activeElement.dataset : undefined;
+      if (value.document.format === 'pptx') {
+        const current = text(currentSlide().id);
+        const index = list(obj(value.content.presentation).slides).findIndex(item => item.id === current);
+        if (index >= 0) slide = index;
+        if (!document && value.document.mode === 'edit') {
+          try {
+            const selected = obj(JSON.parse(localStorage.getItem(slideSelectionKey) ?? '{}'));
+            const target = list(obj(value.content.presentation).slides)[slide];
+            if (target && selected.slideId === target.id && Array.isArray(selected.ids)) {
+              const available = new Set(slideTargets(list(target.elements)).map(({ shape }) => text(shape.id)));
+              shapeIds = selected.ids.filter((id: unknown): id is string => typeof id === 'string' && available.has(id));
+              if (shapeIds.length === 1) slideCell = text(selected.cell) || undefined;
+            }
+          } catch { /* Ignore a damaged selection record. */ }
+        }
+      }
+      if (!document && value.document.format === 'docx') {
+        wordHistorySelection = recoverWordRange(value.document.revision);
+        if (!wordLayoutPreference) {
+          const sourceView = obj(obj(obj(value.content.word).settings).view).mode;
+          if (sourceView === 'web' || sourceView === 'outline') wordLayout = sourceView;
+        }
+      }
+      document = value.document;
+      snapshot = value.content;
+      if (document.format === 'docx' && wordReview.mode !== 'markup' && !list(obj(snapshot.word).revisions).length) {
+        wordReview.setMode('markup');
+      }
+      if (document.format === 'pdf' && pdfTarget.annotation) {
+        const annotation = list(snapshot.annotationIndex).find(item => item.id === pdfTarget.annotation?.id);
+        if (annotation) pdfTarget = { ...pdfTarget, annotation };
+        else pdfTarget = { page: pdf };
+      }
+      controls(); content(); revealDocumentReference();
+      if (changed) {
+        if (slideCompanion?.dialog.open) slideCompanion.refresh();
+        if (slideSorter?.dialog.open) slideSorter.refresh();
+      }
+      if (canvasFocus?.slideCell || canvasFocus?.slideShape || canvasFocus?.documentPage) {
+        const surface = documentRoot.querySelector<HTMLElement>('.slide-surface[data-document-page="' + (slide + 1) + '"]:not([hidden])');
+        const cell = canvasFocus.slideCell && surface?.querySelector<HTMLElement>('[data-slide-cell="' + CSS.escape(canvasFocus.slideCell) + '"]');
+        const shape = canvasFocus.slideShape && [...surface?.querySelectorAll<HTMLElement>('[data-slide-shape]') ?? []]
+          .find(item => item.dataset.slideShape === canvasFocus.slideShape);
+        (cell || shape || surface)?.focus({ preventScroll: true });
+      }
+    } catch (error) {
+      if (!controller.signal.aborted) throw error;
+    } finally { if (generation === sequence) busy = false }
+  }
+  let lastRevision = -1;
+  const watch = async () => {
+    if (busy || disposed || !document) return;
+    const state = await app.api<View>('document.status', scope);
+    if (state.format==='xlsx') paintSheetPeerStatus(state);
+    if (state.revision !== document.revision && lastRevision !== state.revision) {
+      if (state.cursor !== document.cursor) {
+        if (document.format === 'docx') wordSelectionHistory.clear();
+        if (document.format === 'xlsx') sheetHistory.clear();
+        if (document.format === 'pptx') slideSelectionHistory.clear();
+        if (document.format === 'pdf') pdfSelectionHistory.clear();
+      }
+      lastRevision = state.revision;
+      await load();
+    } else revealDocumentReference();
+  };
+  app.act(load);
+  return {
+    key: '', update: () => app.act(watch), dispose: () => {
+      const editingWord = document?.format === 'docx' && wordEditable();
+      const editingSheet = document?.format === 'xlsx' && document.mode === 'edit';
+      const editingPresentation = document?.format === 'pptx' && document.mode === 'edit';
+      if (editingWord || editingSheet || editingPresentation) {
+        if (editingWord && document) rememberWordRange(document.revision,currentWordRange());
+        if (editingSheet) sheetView?.remember();
+        commitInput();
+        const pending = Promise.resolve().then(() => pendingMutation);
+        const documents = officePendingPanels.get(app) ?? new Map<string,Promise<void>>();
+        officePendingPanels.set(app,documents);
+        documents.set(id,pending);
+        void pending.then(() => { if (documents.get(id) === pending) documents.delete(id) });
+      }
+      disposed = true;
+      loadController?.abort();
+      wordPair.stop();
+      wordCopySelection.clear();
+      wordAssistance.dispose();
+      viewEvents.abort();
+      if (rtdFeed.current()) void get({ view: 'rtd-feed', payload: null, connection: rtdConnection }).catch(() => undefined);
+      wordSearchDialog?.close();
+      sheetSearchDialog?.close();
+      smartFillDialog?.close();
+      request?.abort();
+      pdfOcr?.dispose();
+      pdfScan?.dispose();
+      pdfComparison?.dispose();
+      wordComparison?.dispose();
+      cancelAnimationFrame(ribbonFrame);
+      officeRibbon.dispose();
+      slideshow?.close();
+      printPreview?.close();
+      for (const face of wordTypography?.faces ?? []) window.document.fonts.delete(face);
+      for (const face of slideTypography?.faces ?? []) window.document.fonts.delete(face);
+      pictures.clear();
+      pictureVariants.clear();
+      resetSlideMedia();
+    },
+  };
+}

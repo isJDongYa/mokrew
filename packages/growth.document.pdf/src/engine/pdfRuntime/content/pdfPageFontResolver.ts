@@ -1,0 +1,40 @@
+// @ts-nocheck
+// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/content/pdfPageFontResolver.mjs
+import { createPdfFontDefinition, } from '../font/pdfFontDefinition.js';
+import { pdfDictFromValue as dictFromValue, pdfDictValue as dictValue, resolvePdfValue } from '../syntax/pdfValueAccessors.js';
+import { isPdfRef, } from '../syntax/pdfValues.js';
+export function createPdfPageFontResolver(input) {
+    const embeddedFonts = new Map();
+    const fontDefinitions = new Map();
+    return {
+        currentFont() {
+            const {fontName,fontReference}=input.textOperationState.textState;
+            const fontResources = dictFromValue(dictValue(input.objects, input.currentResources(), 'Font'));
+            const rawFontValue = fontReference ?? fontResources?.entries[fontName];
+            const fontRef = isPdfRef(rawFontValue) ? rawFontValue : null;
+            const fontDict=rawFontValue===undefined ? null : dictFromValue(resolvePdfValue(input.objects,rawFontValue));
+            const cacheKey = fontRef
+                ? `${fontRef.objectNumber}:${fontRef.generationNumber}:${fontName}`
+                : `${input.resourceStack.length}:${fontName}`;
+            const cached = fontDefinitions.get(cacheKey);
+            if (cached) {
+                return cached;
+            }
+            const definition = createPdfFontDefinition(
+                input.objects,
+                fontName,
+                fontDict,
+                fontRef,
+                input.environmentBonds,
+            );
+            if (definition.embeddedFont) {
+                embeddedFonts.set(definition.embeddedFont.resourceId, definition.embeddedFont);
+            }
+            fontDefinitions.set(cacheKey, definition);
+            return definition;
+        },
+        fonts() {
+            return Array.from(embeddedFonts.values());
+        },
+    };
+}

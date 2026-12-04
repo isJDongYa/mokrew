@@ -1,0 +1,208 @@
+// @ts-nocheck
+// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/document/pdfPageTree.mjs
+import { pdfDictFromValue, pdfDictValue, pdfNumberArray, pdfNumericValue, pdfStreamFromValue, resolvePdfValue, } from '../syntax/pdfValueAccessors.js';
+import { isPdfDict, isPdfName, isPdfRef, objectKey, } from '../syntax/pdfValues.js';
+const PAGE_TREE_DEPTH_LIMIT = 256;
+const PAGE_TREE_NODE_LIMIT = 100_000;
+function normalizePdfRotation(value) {
+    const normalized = ((Math.round(value / 90) * 90) % 360 + 360) % 360;
+    return normalized === 90 || normalized === 180 || normalized === 270 ? normalized : 0;
+}
+function collectPageContentStreams(objects, page) {
+    const contents = pdfDictValue(objects, page, 'Contents');
+    if (Array.isArray(contents)) {
+        return contents
+            .map((entry) => pdfStreamFromValue(resolvePdfValue(objects, entry)))
+            .filter((entry) => entry !== null);
+    }
+    const stream = pdfStreamFromValue(contents);
+    return stream ? [stream] : [];
+}
+function hasPdfDictEntry(dict, key) {
+    return Object.prototype.hasOwnProperty.call(dict.entries, key);
+}
+function pageAttributeSource(objectType, objectRef) {
+    return {
+        objectType,
+        objectRef,
+        inherited: objectType === 'Pages',
+    };
+}
+function defaultPageAttributeSource() {
+    return {
+        objectType: 'default',
+        objectRef: null,
+        inherited: false,
+    };
+}
+function pageInheritance(ancestors, resources, mediaBox, cropBox, rotation) {
+    return {
+        ancestors: ancestors.map((entry) => ({ ...entry })),
+        attributes: {
+            Resources: { ...resources.source },
+            MediaBox: { ...mediaBox.source },
+            CropBox: { ...cropBox.source },
+            Rotate: { ...rotation.source },
+        },
+    };
+}
+export function recoverPdfPageTree(objects, catalog) {
+    const repairs = [];
+    const pages = collectPdfPages(objects, catalog, repairs);
+    if (repairs.length && !pages.length) throw new Error('PDF Page Tree contains a cycle without any readable pages');
+    return { pages, repairs };
+}
+export function collectPdfPages(objects, catalog, repairs) {
+    const pagesRootRef = catalog?.entries?.Pages;
+    if (pagesRootRef === undefined) {
+        return [];
+    }
+    if (!isPdfRef(pagesRootRef)) throw new Error('PDF Catalog Pages must be an indirect reference');
+    const pagesRoot = referencedDict(objects, pagesRootRef);
+    if (!pagesRoot) return [];
+    const pages = [];
+    const visiting = new Set();
+    const visited = new Set();
+    let visitedCount = 0;
+    const walk = (node, nodeRef, parentRef, inherited, depth) => {
+        if (depth > PAGE_TREE_DEPTH_LIMIT) throw new Error(`PDF Page Tree exceeds depth limit ${PAGE_TREE_DEPTH_LIMIT}`);
+        const key = refKey(nodeRef);
+        if (visiting.has(key)) throw new Error('PDF Page Tree contains a cycle');
+        if (visited.has(key)) throw new Error('PDF Page Tree contains a duplicate Page or Pages reference');
+        visiting.add(key);
+        visited.add(key);
+        visitedCount += 1;
+        if (visitedCount > PAGE_TREE_NODE_LIMIT) throw new Error(`PDF Page Tree exceeds node limit ${PAGE_TREE_NODE_LIMIT}`);
+        const type = isPdfName(node.entries.Type) ? node.entries.Type.value : undefined;
+        if (type !== 'Page' && type !== 'Pages') throw new Error(`PDF Page Tree node has invalid Type: ${type ?? 'missing'}`);
+        if (parentRef ? !sameRef(node.entries.Parent, parentRef) : node.entries.Parent !== undefined) {
+            assertAcyclicParents(objects, nodeRef);
+            throw new Error(parentRef ? 'PDF Page Tree Parent does not match its containing Kids array'
+                : 'PDF Page Tree root must not have a Parent');
+        }
+        const objectType = type === 'Page' ? 'Page' : 'Pages';
+        const source = pageAttributeSource(objectType, nodeRef);
+        const directResources = hasPdfDictEntry(node, 'Resources')
+            ? pdfDictFromValue(pdfDictValue(objects, node, 'Resources'))
+            : null;
+        const directMediaBox = hasPdfDictEntry(node, 'MediaBox') ? pdfNumberArray(pdfDictValue(objects, node, 'MediaBox')) : null;
+        const directCropBox = hasPdfDictEntry(node, 'CropBox') ? pdfNumberArray(pdfDictValue(objects, node, 'CropBox')) : null;
+        const directRotation = hasPdfDictEntry(node, 'Rotate') ? pdfNumericValue(pdfDictValue(objects, node, 'Rotate')) : null;
+        const resources = directResources ? { value: directResources, source } : inherited.resources;
+        const mediaBox = directMediaBox ? { value: directMediaBox, source } : inherited.mediaBox;
+        const cropBox = directCropBox ? { value: directCropBox, source } : inherited.cropBox;
+        const rotation = directRotation !== null ? { value: directRotation, source } : inherited.rotation;
+        if (type === 'Page') {
+            const emptyResources = {
+                value: { kind: 'dict', entries: {} },
+                source: defaultPageAttributeSource(),
+            };
+            const defaultMediaBox = {
+                value: [0, 0, 612, 792],
+                source: defaultPageAttributeSource(),
+            };
+            const pageResources = resources ?? emptyResources;
+            const pageMediaBox = mediaBox ?? defaultMediaBox;
+            const pageCropBox = cropBox ?? pageMediaBox;
+            const pageBleedBox = hasPdfDictEntry(node, 'BleedBox')
+                ? pdfNumberArray(pdfDictValue(objects, node, 'BleedBox')) ?? pageCropBox.value
+                : pageCropBox.value;
+            const pageTrimBox = hasPdfDictEntry(node, 'TrimBox')
+                ? pdfNumberArray(pdfDictValue(objects, node, 'TrimBox')) ?? pageCropBox.value
+                : pageCropBox.value;
+            const pageArtBox = hasPdfDictEntry(node, 'ArtBox')
+                ? pdfNumberArray(pdfDictValue(objects, node, 'ArtBox')) ?? pageCropBox.value
+                : pageCropBox.value;
+            const directUserUnit = hasPdfDictEntry(node, 'UserUnit')
+                ? pdfNumericValue(pdfDictValue(objects, node, 'UserUnit'))
+                : null;
+            if (hasPdfDictEntry(node, 'UserUnit') && (directUserUnit === null || directUserUnit <= 0)) {
+                throw new Error('PDF Page UserUnit must be a positive number');
+            }
+            const pageRotation = {
+                value: normalizePdfRotation(rotation?.value ?? 0),
+                source: rotation?.source ?? defaultPageAttributeSource(),
+            };
+            pages.push({
+                pageNumber: pages.length + 1,
+                pageRef: nodeRef,
+                dict: node,
+                resources: pageResources.value,
+                mediaBox: pageMediaBox.value,
+                cropBox: pageCropBox.value,
+                bleedBox: pageBleedBox,
+                trimBox: pageTrimBox,
+                artBox: pageArtBox,
+                userUnit: directUserUnit ?? 1,
+                rotation: pageRotation.value,
+                inheritance: pageInheritance(inherited.ancestors, pageResources, pageMediaBox, pageCropBox, pageRotation),
+                contents: collectPageContentStreams(objects, node),
+            });
+            visiting.delete(key);
+            return 1;
+        }
+        const kids = pdfDictValue(objects, node, 'Kids');
+        if (!Array.isArray(kids)) throw new Error('PDF Pages node requires a Kids array');
+        const ancestors = nodeRef ? [...inherited.ancestors, nodeRef] : inherited.ancestors;
+        const includedKids = [];
+        const omitted = [];
+        const repairStart = repairs?.length;
+        let count = 0;
+        for (const [index, kidRef] of kids.entries()) {
+            if (!isPdfRef(kidRef)) throw new Error('PDF Page Tree Kids must contain indirect references');
+            if (repairs && visiting.has(refKey(kidRef))) {
+                omitted.push({ index, targetRef: refKey(kidRef).replace(' ', ':') });
+                continue;
+            }
+            const kidDict = referencedDict(objects, kidRef);
+            if (!kidDict) throw new Error('PDF Page Tree Kid reference does not resolve to a dictionary');
+            count += walk(kidDict, kidRef, nodeRef, { ancestors, resources, mediaBox, cropBox, rotation }, depth + 1);
+            includedKids.push(kidRef);
+        }
+        const declaredCount = pdfNumericValue(pdfDictValue(objects, node, 'Count'));
+        const affected = omitted.length > 0 || repairs?.length > repairStart;
+        if (!Number.isSafeInteger(declaredCount) || declaredCount < 0 || (declaredCount !== count && !affected)) {
+            throw new Error('PDF Pages Count at object ' + key + ' does not match descendant pages'
+                + ' (' + (declaredCount ?? 'missing') + ' declared, ' + count + ' found)');
+        }
+        if (repairs && (omitted.length || declaredCount !== count)) {
+            repairs.push({
+                ref: nodeRef,
+                value: { kind: 'dict', entries: { ...node.entries, ...(omitted.length ? { Kids: includedKids } : {}), Count: count } },
+                diagnostic: { objectRef: key.replace(' ', ':'), omitted, declaredCount, recoveredCount: count },
+            });
+        }
+        visiting.delete(key);
+        return count;
+    };
+    walk(pagesRoot, pagesRootRef, null, { ancestors: [] }, 0);
+    return pages;
+}
+
+function assertAcyclicParents(objects, start) {
+    const ancestors = new Set();
+    let nodeRef = start;
+    // A valid Parent chain mirrors Kids. Follow explicit links only for a mismatched edge.
+    while (isPdfRef(nodeRef)) {
+        const key = refKey(nodeRef);
+        if (ancestors.has(key)) throw new Error('PDF Page Tree contains a cycle in Parent references at object ' + key);
+        if (ancestors.size >= PAGE_TREE_NODE_LIMIT) throw new Error('PDF Page Tree Parent chain exceeds node limit');
+        ancestors.add(key);
+        nodeRef = referencedDict(objects, nodeRef)?.entries.Parent;
+    }
+}
+
+function referencedDict(objects, value) {
+    const object = objects.get(refKey(value));
+    return isPdfDict(object?.value) ? object.value : null;
+}
+
+function refKey(value) {
+    return objectKey(value.objectNumber, value.generationNumber);
+}
+
+function sameRef(left, right) {
+    return isPdfRef(left) && isPdfRef(right)
+        && left.objectNumber === right.objectNumber
+        && left.generationNumber === right.generationNumber;
+}

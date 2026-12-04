@@ -1,0 +1,46 @@
+{
+  "id": "mokrew.document.xlsx",
+  "version": "0.5.0",
+  "entry": "./dist/index.js",
+  "provides": [
+    {
+      "id": "mokrew.document.engine.xlsx",
+      "version": 1,
+      "interaction": "mixed",
+      "operations": [
+        "probe",
+        "open",
+        "project",
+        "editable",
+        "apply",
+        "undo",
+        "redo",
+        "serialize",
+        "asset",
+        "render",
+        "saved",
+        "close"
+      ]
+    },
+    {
+      "id": "mokrew.document.create-xlsx",
+      "version": 1,
+      "interaction": "call",
+      "operations": ["createBlankXlsx"]
+    }
+  ],
+  "needs": [],
+  "environment": [
+    {
+      "trait": {
+        "id": "sand.canvas",
+        "version": 1,
+        "interaction": "call",
+        "operations": ["context"]
+      }
+    }
+  ],
+  "dependencies": [],
+  "optionalDependencies": [],
+  "actions": []
+}

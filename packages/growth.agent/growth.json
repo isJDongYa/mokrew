@@ -1,0 +1,73 @@
+{
+  "id": "mokrew.agent",
+  "version": "0.5.0",
+  "entry": "./dist/index.js",
+  "provides": [
+    {
+      "id": "mokrew.agent",
+      "version": 1,
+      "interaction": "stream",
+      "operations": [
+        "request",
+        "title",
+        "tool"
+      ]
+    }
+  ],
+  "needs": [
+    {
+      "trait": {
+        "id": "mokrew.resources",
+        "version": 1,
+        "interaction": "mixed",
+        "operations": [
+          "create",
+          "addPath",
+          "get",
+          "bytes",
+          "describe",
+          "movedIn",
+          "stream",
+          "snapshot",
+          "prepareRead"
+        ]
+      }
+    },
+    {
+      "trait": {
+        "id": "mokrew.model",
+        "version": 1,
+        "interaction": "mixed",
+        "operations": [
+          "info",
+          "request",
+          "setProvider",
+          "snapshot"
+        ]
+      }
+    },
+    {
+      "trait": {
+        "id": "mokrew.tools",
+        "version": 1,
+        "interaction": "mixed",
+        "operations": [
+          "available",
+          "prepare",
+          "compactResult",
+          "isReadOnly",
+          "scope",
+          "setOutput",
+          "register",
+          "path",
+          "plan",
+          "output"
+        ]
+      }
+    }
+  ],
+  "environment": [],
+  "dependencies": [],
+  "optionalDependencies": [],
+  "actions": []
+}

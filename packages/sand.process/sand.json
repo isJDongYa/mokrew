@@ -1,0 +1,32 @@
+{
+  "id": "mokrew.sand.process",
+  "version": "0.5.0",
+  "entry": "./dist/index.js",
+  "provides": [
+    {
+      "id": "sand.process",
+      "version": 1,
+      "interaction": "mixed",
+      "operations": [
+        "spawn",
+        "openTerminal",
+        "startCommand"
+      ]
+    },
+    {
+      "id": "sand.programs",
+      "version": 1,
+      "interaction": "mixed",
+      "operations": [
+        "programHost",
+        "programCandidates",
+        "inspectProgram",
+        "shellLaunch"
+      ]
+    }
+  ],
+  "needs": [],
+  "environment": [],
+  "dependencies": [],
+  "optionalDependencies": []
+}

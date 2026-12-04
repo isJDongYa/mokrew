@@ -1,0 +1,96 @@
+import assert from 'node:assert/strict';
+import { copyFileSync, mkdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { unzipSync } from 'fflate';
+
+const file = 'pptx-79-chart-compatibility-and-secondary-axis.pptx';
+const page = index => '.office-center .document-body .slide-surface[data-document-page="' + index + '"]:not([hidden])';
+const chart = index => page(index) + ' [data-slide-text-object="slide:5"] canvas.office-chart';
+const ribbon = '.document-ribbon:not([hidden])';
+const form = '.form-popover';
+const partChoice = /<mc:Choice\b[^>]*>[\s\S]*?<\/mc:Choice>/u;
+export const pptxChartCompatibilityFixtures = [file];
+
+export async function checkPptxChartCompatibilityDesktop(context) {
+  const { openOffice, saveDocument, reopenSavedOffice, evaluate, valueOf, ui, hit, resize, shot, until, passed,
+    toggleMax, project, savedChecklistSamples, waitForForm, activeDocument, host } = context;
+  const ready = selector => until(() => evaluate(`Boolean(${ui(selector)})`),'render '+selector);
+  const model = async () => (await host.runtime.dispatch('document.preview',{id:await activeDocument(),view:'workbench'})).content.presentation;
+  const seek = async (index,edit) => {
+    if (edit) await hit('choose live native chart slide ' + index,'.office-nav [data-slide-number="'+index+'"]');
+    else await valueOf('.document-reading-controls:not([hidden]) input[aria-label="页码"]',String(index));
+    await ready(chart(index));
+  };
+  const features = () => evaluate(`(() => {
+    const chart = ${ui(chart(2))};
+    const pixels=chart.getContext('2d').getImageData(0,0,chart.width,chart.height).data;
+    const counts=[0,0,0];
+    for (let at=0;at<pixels.length;at+=4) {
+      if (pixels[at]===213 && pixels[at+1]===55 && pixels[at+2]===104) counts[0]++;
+      if (pixels[at]===35 && pixels[at+1]===119 && pixels[at+2]===72) counts[1]++;
+      if (pixels[at]===0 && pixels[at+1]===89 && pixels[at+2]===179) counts[2]++;
+    }
+    return {first:chart.dataset.valueAxisBounds,second:chart.dataset.secondaryAxisBounds,counts};
+  })()`);
+  const verifyPlots = async () => {
+    const f=await features();
+    assert.deepEqual([f.first,f.second],['0:75','10:100']);
+    assert.ok(f.counts[0]>100 && f.counts[1]>100 && f.counts[2]>25,JSON.stringify(f.counts));
+    return f;
+  };
+  const nativeName = async (index,name) => {
+    const selection=page(index)+' [data-slide-shape="5"]';
+    await hit('select the chart itself',selection);
+    await ready(selection+'.office-active-object');
+    await hit('open actual chart object form',ribbon+' [role=tab][aria-label="对象格式"]');
+    await hit('set the native chart name',ribbon+' button[aria-label="重命名对象"]:not(:disabled)');
+    await valueOf(form+' input[aria-label="名称"]',name);
+    await hit('apply the native chart edit',form+' button[type=submit]');
+    await waitForForm();
+    await until(async () => (await model()).slides[index-1].elements.find(item=>item.id==='5')?.name===name,'apply the loaded native chart name');
+  };
+
+  await resize(1580,980);
+  await openOffice(file,page(1));
+  await seek(2,false);
+  const rendered=await verifyPlots();
+  const sources=(await model()).slides[1].elements.find(item=>item.id==='5');
+  assert.equal(sources.compatibility.legacyDrawing.imageParts[0].partPath,'ppt/media/legacyIndicator.png');
+  assert.equal(sources.stylePart.partPath,'ppt/slides/charts/survey-style.xml');
+  await shot('checklist-pptx-79-native-secondary-axis-and-palette');
+  const original=unzipSync(readFileSync(join(project,file)));
+  await seek(3,false);
+  assert.ok(await evaluate(ui(chart(3)) + '.getAttribute("aria-label").length > 0'));
+  assert.deepEqual((await model()).slides[2].chartExtensions[0].extensionTypes,['column','pareto-line']);
+  const fallbackPaint=await evaluate(ui(chart(3)) + '.toDataURL()');
+  assert.match(fallbackPaint,/^data:image\/png;base64,/u);
+  await shot('checklist-pptx-79-chart-ex-preserves-classic-rendered-fallback');
+
+  await hit('edit the source presentation','.document-mode[aria-label="编辑"]');
+  await seek(2,true);
+  await nativeName(2,'Survey axes verified');
+  await seek(3,true);
+  await nativeName(3,'Compatible chart verified');
+  await saveDocument();
+  const saved=unzipSync(readFileSync(join(project,file)));
+  for (const part of Object.keys(original)) if (!['ppt/slides/slide2.xml','ppt/slides/slide3.xml'].includes(part)) assert.deepEqual(saved[part],original[part],part);
+  assert.equal(Buffer.from(saved['ppt/slides/slide3.xml']).toString().match(partChoice)?.[0],
+    Buffer.from(original['ppt/slides/slide3.xml']).toString().match(partChoice)?.[0]);
+  await reopenSavedOffice(file,page(1));
+  await seek(2,false);
+  assert.deepEqual(await verifyPlots(),rendered);
+  const reopened=(await model()).slides[1].elements.find(item=>item.id==='5');
+  assert.equal(reopened.name,'Survey axes verified');
+  assert.deepEqual(reopened.compatibility,sources.compatibility);
+  await seek(3,false);
+  assert.equal(await evaluate(ui(chart(3)) + '.toDataURL()'),fallbackPaint);
+  assert.equal((await model()).slides[2].elements.find(item=>item.id==='5').name,'Compatible chart verified');
+  assert.deepEqual((await model()).slides[2].chartExtensions[0].series[1].values,[12,40,76,100]);
+  await shot('checklist-pptx-79-reopened-chart-compatibility');
+  if (savedChecklistSamples) {
+    mkdirSync(savedChecklistSamples,{recursive:true});
+    copyFileSync(join(project,file),join(savedChecklistSamples,'comparison-79-chart-source-preserved.pptx'));
+  }
+  passed('PPTX-P114','PPTX-P186','PPTX-P187','PPTX-P188');
+  await toggleMax(false);
+}

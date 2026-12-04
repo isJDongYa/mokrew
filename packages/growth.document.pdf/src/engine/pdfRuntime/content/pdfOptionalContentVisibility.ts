@@ -1,0 +1,171 @@
+// @ts-nocheck
+// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/content/pdfOptionalContentVisibility.mjs
+import { pdfArrayValue, pdfDictFromValue, pdfDictValue, pdfNameValue, resolvePdfValue, } from '../syntax/pdfValueAccessors.js';
+import { isPdfName, isPdfRef } from '../syntax/pdfValues.js';
+import { pdfStructureRefKey } from '../document/pdfDocumentStructureHelpers.js';
+import { effectivePdfVersion } from '../document/pdfDocumentHeader.js';
+function refStateKey(ref) {
+    return 'ocg:' + pdfStructureRefKey(ref);
+}
+function catalogOptionalContentProperties(document) {
+    return pdfDictFromValue(resolvePdfValue(document.objects, document.catalog.entries.OCProperties));
+}
+function optionalContentDefaultConfig(document, ocProperties) {
+    return pdfDictFromValue(ocProperties ? pdfDictValue(document.objects, ocProperties, 'D') : undefined);
+}
+function collectRefs(objects, value) {
+    const resolved = resolvePdfValue(objects, value);
+    return Array.isArray(resolved) ? resolved.filter(isPdfRef) : isPdfRef(value) ? [value] : [];
+}
+function createOptionalContentState(document, { usage = 'View', visibility } = {}) {
+    const ocProperties = catalogOptionalContentProperties(document);
+    const config = optionalContentDefaultConfig(document, ocProperties);
+    const baseState = pdfNameValue(config?.entries.BaseState);
+    const baseVisible = baseState !== 'OFF';
+    const groupStates = new Map();
+    for (const ref of collectRefs(document.objects, ocProperties?.entries.OCGs)) {
+        groupStates.set(refStateKey(ref), baseVisible);
+    }
+    for (const ref of collectRefs(document.objects, config?.entries.ON)) {
+        groupStates.set(refStateKey(ref), true);
+    }
+    for (const ref of collectRefs(document.objects, config?.entries.OFF)) {
+        groupStates.set(refStateKey(ref), false);
+    }
+    const groupRefs = collectRefs(document.objects, ocProperties?.entries.OCGs);
+    for (const item of pdfArrayValue(resolvePdfValue(document.objects, config?.entries.AS))) {
+        const application = resolvedDict(document.objects, item);
+        if (!application || pdfNameValue(application.entries.Event) !== usage) continue;
+        const categories = pdfArrayValue(resolvePdfValue(document.objects, application.entries.Category));
+        if (!categories.some(category => pdfNameValue(category) === usage)) continue;
+        const refs = application.entries.OCGs === undefined ? groupRefs : collectRefs(document.objects, application.entries.OCGs);
+        for (const ref of refs) {
+            const group = resolvedDict(document.objects, ref);
+            const groupUsage = resolvedDict(document.objects, group?.entries.Usage);
+            const entry = resolvedDict(document.objects, groupUsage?.entries[usage]);
+            const state = pdfNameValue(entry?.entries[usage + 'State']);
+            if (state === 'ON' || state === 'OFF') groupStates.set(refStateKey(ref), state === 'ON');
+        }
+    }
+    if (usage === 'View' && visibility) for (const ref of groupRefs) {
+        const key = refStateKey(ref);
+        const value = visibility[key];
+        if (typeof value === 'boolean') groupStates.set(key, value);
+    }
+    return { baseVisible, groupStates };
+}
+function resolvedDict(objects, value) {
+    return pdfDictFromValue(resolvePdfValue(objects, value));
+}
+function propertyListValue(objects, resources, value) {
+    if (!isPdfName(value)) {
+        return value;
+    }
+    const properties = pdfDictFromValue(pdfDictValue(objects, resources, 'Properties'));
+    return properties?.entries[value.value];
+}
+function groupVisible(state, ref) {
+    return ref ? state.groupStates.get(refStateKey(ref)) ?? state.baseVisible : state.baseVisible;
+}
+function visibilityExpressionValue(objects, state, resources, value, depth) {
+    if (depth > 40) {
+        return true;
+    }
+    const resolved = resolvePdfValue(objects, value);
+    if (Array.isArray(resolved)) {
+        return visibilityExpression(objects, state, resources, resolved, depth + 1);
+    }
+    return optionalContentVisible(objects, state, resources, value, depth + 1);
+}
+function visibilityExpression(objects, state, resources, expression, depth) {
+    const operator = isPdfName(expression[0]) ? expression[0].value : null;
+    const operands = expression.slice(1);
+    if (operator === 'And') {
+        return operands.every((entry) => visibilityExpressionValue(objects, state, resources, entry, depth + 1));
+    }
+    if (operator === 'Or') {
+        return operands.some((entry) => visibilityExpressionValue(objects, state, resources, entry, depth + 1));
+    }
+    if (operator === 'Not') {
+        const entry = operands[0];
+        return typeof entry === 'undefined' ? true : !visibilityExpressionValue(objects, state, resources, entry, depth + 1);
+    }
+    return true;
+}
+function ocmdVisible(objects, state, resources, ocmd, depth) {
+    const expression = pdfArrayValue(resolvePdfValue(objects, ocmd.entries.VE));
+    if (expression.length > 0) {
+        return visibilityExpression(objects, state, resources, expression, depth + 1);
+    }
+    const rawGroups = ocmd.entries.OCGs;
+    const resolved = resolvePdfValue(objects, rawGroups);
+    const groups = Array.isArray(resolved) ? resolved : rawGroups === undefined ? [] : [rawGroups];
+    if (groups.length === 0) {
+        return true;
+    }
+    const visibilities = groups.map((entry) => optionalContentVisible(objects, state, resources, entry, depth + 1));
+    const policy = pdfNameValue(ocmd.entries.P) ?? 'AnyOn';
+    if (policy === 'AllOn') {
+        return visibilities.every(Boolean);
+    }
+    if (policy === 'AnyOff') {
+        return visibilities.some((visible) => !visible);
+    }
+    if (policy === 'AllOff') {
+        return visibilities.every((visible) => !visible);
+    }
+    return visibilities.some(Boolean);
+}
+function optionalContentVisible(objects, state, resources, value, depth = 0) {
+    if (depth > 40 || typeof value === 'undefined') {
+        return true;
+    }
+    const propertyValue = propertyListValue(objects, resources, value);
+    const ref = isPdfRef(propertyValue) ? propertyValue : null;
+    const dict = resolvedDict(objects, propertyValue);
+    if (!dict) {
+        return true;
+    }
+    const type = pdfNameValue(dict.entries.Type);
+    if (type === 'OCG') {
+        return groupVisible(state, ref);
+    }
+    if (type === 'OCMD') {
+        return ocmdVisible(objects, state, resources, dict, depth + 1);
+    }
+    return optionalContentVisible(objects, state, resources, dict.entries.OC, depth + 1);
+}
+export function createPdfOptionalContentVisibilityContext(document, options) {
+    const state = createOptionalContentState(document, options);
+    const stack = [];
+    return {
+        version: Number(document.version ?? effectivePdfVersion(document)),
+        usage: options?.usage ?? 'View',
+        beginMarkedContent(operands, resources) {
+            stack.push(optionalContentVisible(document.objects, state, resources, operands[1]));
+        },
+        endMarkedContent() {
+            stack.pop();
+        },
+        isVisible() {
+            return stack.every(Boolean);
+        },
+        isOptionalContentVisible(value, resources) {
+            return optionalContentVisible(document.objects, state, resources, value);
+        },
+        groupVisibility() {
+            return Object.fromEntries(state.groupStates);
+        },
+    };
+}
+export function applyPdfMarkedContentVisibility(context, operator, operands, resources) {
+    if (operator === 'BMC' || operator === 'BDC') {
+        context.beginMarkedContent(operands, resources);
+        return true;
+    }
+    if (operator === 'EMC') {
+        context.endMarkedContent();
+        return true;
+    }
+    return operator === 'MP' || operator === 'DP';
+}

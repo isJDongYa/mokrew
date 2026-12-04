@@ -1,0 +1,55 @@
+import { button,element } from './dom.js';
+import { numeric, records, stringValue } from './office-ribbon.js';
+
+type Fields = Record<string, unknown>;
+
+export function paintSavedSlicer(source: Fields,local:(zh:string,en:string)=>string,apply?:(items:number[])=>void):HTMLElement {
+  const figure = element('div', 'worksheet-slicer');
+  const title = stringValue(source.caption) || stringValue(source.field) || stringValue(source.name);
+  const options = records(source.items);
+  const heading=element('div','worksheet-slicer-header');
+  if(source.showCaption!==false) heading.append(element('strong','worksheet-slicer-caption',title));
+  if(apply) heading.append(button(local('清除切片筛选','Clear slicer filter'),()=>apply(options.map(item=>numeric(item.index))),
+    'filter-x','worksheet-slicer-clear'));
+  if(heading.childElementCount) figure.append(heading);
+  const list = element('div', 'worksheet-slicer-items');
+  list.setAttribute('role', 'listbox');
+  list.setAttribute('aria-label', title);
+  list.setAttribute('aria-readonly',String(!apply));
+  list.setAttribute('aria-multiselectable', 'true');
+  list.tabIndex = 0;
+  const columns = Math.max(1, Math.min(12, numeric(source.columnCount) || 1));
+  const rowHeight = Math.max(19, Math.min(80, numeric(source.rowHeight) / 9525 || 23));
+  list.style.gridTemplateColumns = 'repeat(' + String(columns) + ', minmax(0, 1fr))';
+  list.style.gridAutoRows = rowHeight + 'px';
+  const first = Math.min(Math.floor(Math.max(0, numeric(source.startItem)) / columns), Math.max(0, Math.ceil(options.length / columns) - 1));
+  const limit = 1000;
+  const offset = Math.max(0, first * columns - limit / 2);
+  for (const item of options.slice(offset, offset + limit)) {
+    const label = item.value === null ? local('空白', 'Blank') : String(item.value ?? item.index);
+    const choice = element(apply?'button':'div','worksheet-slicer-item',label);
+    choice.setAttribute('role','option');
+    const index=numeric(item.index);
+    choice.dataset.slicerItem=String(index);
+    if(apply) {
+      choice.setAttribute('type','button');
+      choice.addEventListener('click',event=>{
+        if(!(event instanceof MouseEvent))return;
+        const chosen=new Set(options.filter(entry=>entry.selected===true).map(entry=>numeric(entry.index)));
+        if(event.ctrlKey||event.metaKey){
+          if(chosen.has(index))chosen.delete(index);else chosen.add(index);
+          if(!chosen.size)return;
+          apply([...chosen]);
+        }else apply([index]);
+      });
+    }
+    choice.setAttribute('aria-selected', String(item.selected === true));
+    choice.dataset.noData = String(item.noData === true);
+    choice.title = label;
+    list.append(choice);
+  }
+  if (options.length > limit) figure.append(element('small', 'worksheet-slicer-more', String(options.length) + local(' 项', ' values')));
+  figure.append(list);
+  if (first > 0) requestAnimationFrame(() => { list.scrollTop = (first - Math.floor(offset / columns)) * rowHeight });
+  return figure;
+}

@@ -1,0 +1,125 @@
+type StoryKind = 'body' | 'header' | 'footer' | 'footnote' | 'endnote' | 'comment' | 'text-box' | 'note-separator';
+type StoryUse = { sectionId: string; slot: string; inherited: boolean };
+type StoryFrame = { drawingId: string; paragraphId?: string; sequence?: number };
+type WordStory = {
+  id: string;
+  kind: StoryKind;
+  partPath: string;
+  blockIds: string[];
+  anchorParagraphId?: string;
+  ownerStoryId?: string;
+  references?: StoryUse[];
+  frames?: StoryFrame[];
+};
+
+type Drawing = {
+  id: string;
+  drawingId?: string;
+  drawingKind?: string;
+  text?: string;
+  box?: {
+    story?: number;
+    sequence?: number;
+    paragraphs?: { nativeId?: string }[];
+  };
+};
+type Block = {
+  id?: string;
+  runs?: { image?: Drawing }[];
+  rows?: { cells?: { blocks?: Block[] }[] }[];
+  blocks?: Block[];
+};
+type SeparateStory = { id: string; blocks: Block[]; paragraphId?: string; startParagraphId?: string };
+type PageStory = { partPath: string; type: string; inherited?: boolean; blocks: Block[] };
+type Word = {
+  blocks: Block[];
+  sections: { id: string; headers: PageStory[]; footers: PageStory[] }[];
+  footnotes: SeparateStory[];
+  endnotes: SeparateStory[];
+  comments: SeparateStory[];
+  noteSpecialStories: (SeparateStory & { noteType: 'footnote' | 'endnote'; kind: string })[];
+};
+type Package = {
+  documentPart: string;
+  relationshipSets: {
+    sourcePart?: string;
+    relationships: { type: string; targetMode: string; resolvedTarget: string }[];
+  }[];
+};
+
+export function wordStories(word: Word, container: Package): WordStory[] {
+  const result: WordStory[] = [];
+  const pageStories = new Map<string, WordStory>();
+  const shapeStories = new Map<string, WordStory>();
+  const related = container.relationshipSets.find(set => set.sourcePart === container.documentPart)?.relationships ?? [];
+
+  function indexBlocks(blocks: Block[], story: WordStory): void {
+    for (const block of blocks) {
+      if (block.id) story.blockIds.push(block.id);
+      else story.blockIds.push(story.id + ':block:' + story.blockIds.length);
+      for (const run of block.runs ?? []) {
+        const shape = run.image;
+        if (shape?.drawingKind !== 'text-box') continue;
+        const drawingId = shape.drawingId ?? shape.id;
+        const box = shape.box;
+        const chain = box?.story === undefined ? drawingId : 'thread:' + box.story;
+        const id = story.id + ':text-box:' + chain;
+        let child = shapeStories.get(id);
+        if (!child) {
+          child = { id, kind: 'text-box', partPath: story.partPath, ownerStoryId: story.id, blockIds: [], frames: [] };
+          shapeStories.set(id, child);
+        }
+        child.frames!.push({ drawingId, paragraphId: block.id, sequence: box?.sequence });
+        if (box?.paragraphs?.length) {
+          for (const [ordinal, paragraph] of box.paragraphs.entries()) {
+            child.blockIds.push(id + ':paragraph:' + (paragraph.nativeId ?? ordinal));
+          }
+        } else if (!box && shape.text) child.blockIds.push(id + ':paragraph:0');
+      }
+      if (block.blocks) indexBlocks(block.blocks, story);
+      for (const row of block.rows ?? []) for (const cell of row.cells ?? []) indexBlocks(cell.blocks ?? [], story);
+    }
+  }
+
+  function add(kind: StoryKind, key: string, partPath: string, blocks: Block[], anchorParagraphId?: string): WordStory {
+    const story = { id: 'word:story:' + kind + (key ? ':' + key : ''), kind, partPath, blockIds: [],
+      ...(anchorParagraphId ? { anchorParagraphId } : {}) };
+    indexBlocks(blocks, story);
+    result.push(story);
+    return story;
+  }
+  function relatedPart(type: string): string {
+    return related.find(item => item.targetMode === 'Internal' && item.type.endsWith('/' + type))?.resolvedTarget.split(/[?#]/u, 1)[0]
+      ?? container.documentPart.replace(/[^/]+$/u, type + '.xml');
+  }
+
+  add('body', '', container.documentPart, word.blocks);
+  for (const section of word.sections) {
+    for (const [kind, stories] of [['header', section.headers ?? []], ['footer', section.footers ?? []]] as const) {
+      for (const data of stories) {
+        const key = kind + ':' + data.partPath;
+        let story = pageStories.get(key);
+        if (!story) {
+          story = add(kind, data.partPath, data.partPath, data.blocks);
+          story.references = [];
+          pageStories.set(key, story);
+        }
+        story.references!.push({ sectionId: section.id, slot: data.type, inherited: data.inherited === true });
+      }
+    }
+  }
+  for (const [kind, collection] of [['footnote','footnotes'],['endnote','endnotes'],['comment','comments']] as const) {
+    const partPath = relatedPart(collection);
+    for (const data of word[collection]) {
+      add(kind, data.id, partPath, data.blocks, data.startParagraphId ?? data.paragraphId);
+    }
+  }
+  for (const data of word.noteSpecialStories) {
+    add('note-separator', data.noteType + ':' + data.kind + ':' + data.id, relatedPart(data.noteType + 's'), data.blocks);
+  }
+  for (const story of shapeStories.values()) {
+    story.frames!.sort((first, second) => (first.sequence ?? 0) - (second.sequence ?? 0));
+    result.push(story);
+  }
+  return result;
+}

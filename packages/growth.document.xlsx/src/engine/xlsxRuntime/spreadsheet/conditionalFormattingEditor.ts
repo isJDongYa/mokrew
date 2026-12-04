@@ -1,0 +1,242 @@
+// @ts-nocheck
+// Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/conditionalFormattingEditor.mjs
+import { readArchiveText, writeArchiveText } from '@mokrew/document/opc/opc/package';
+import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
+import { childOoxmlElements, getOoxmlAttribute, ooxmlElement, ooxmlName, parseOoxmlXml, serializeOoxmlXml, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
+import { parseXlsxWorksheetConditionalFormatting, validateXlsxConditionalFormattingRule } from './conditionalFormatting.js';
+import { parseXlsxSequenceOfReferences } from './cellReference.js';
+import { inspectXlsxPackage } from './package.js';
+import { parseXlsxWorkbookModel } from './workbookModel.js';
+import { parseXlsxWorksheetModel } from './worksheetModel.js';
+import { xlsxWorksheetChildOrder } from './worksheetSchema.js';
+import { appendXlsxConditionalStyle } from './styleEditor.js';
+export function applyXlsxSetConditionalFormattingRuleEdit(entries, edit, newStyle) {
+    const before = new Map(entries);
+    if (newStyle) appendXlsxConditionalStyle(entries, edit.dxfId, newStyle);
+    const context = resolveContext(entries, edit.sheetId);
+    const worksheet = openWorksheet(entries, context.sheet.partPath, context.spreadsheetNamespace);
+    updateRuleTree(worksheet.root, context.spreadsheetNamespace, context.model, edit);
+    writeArchiveText(entries, context.sheet.partPath, serializeOoxmlXml(worksheet.document));
+    parseXlsxWorksheetModel(entries, edit.sheetId);
+    return Object.freeze(changedArchiveParts(before, entries));
+}
+export function applyXlsxDeleteConditionalFormattingRuleEdit(entries, edit) {
+    return applyXlsxSetConditionalFormattingRuleEdit(entries, { ...edit, kind: 'sheet.deleteConditionalFormattingRule' });
+}
+export function planXlsxConditionalFormattingEdit(sheet, edit) {
+    const ns = OOXML_NAMESPACE.spreadsheetml;
+    const root = ooxmlElement(ooxmlName('', 'worksheet', ns));
+    const byId = new Map(sheet.conditionalFormattingRules.map(rule => [rule.id, rule]));
+    for (const group of sheet.conditionalFormattings) {
+        const element = createConditionalFormattingContainer(root, ns, group.ranges, group.pivot);
+        element.children.push(...group.ruleIds.map(id => createRuleElement('', ns, byId.get(id))));
+    }
+    updateRuleTree(root, ns, sheet, edit);
+    return parseXlsxWorksheetConditionalFormatting(root, sheet.id, ns);
+}
+function updateRuleTree(root, ns, model, edit) {
+    const existing = edit.ruleId === undefined ? undefined : model.conditionalFormattingRules.find(rule => rule.id === edit.ruleId);
+    if (edit.ruleId !== undefined && !existing) throw new Error(`XLSX conditional formatting rule was not found: ${edit.ruleId}`);
+    const target = existing ? resolveRuleElement(root, ns, existing.formattingIndex, existing.index) : undefined;
+    const deletion = edit.kind === 'sheet.deleteConditionalFormattingRule';
+    if (deletion) {
+        if (!target) throw new Error('XLSX conditional formatting rule ID is required');
+        target.container.children.splice(target.container.children.indexOf(target.rule), 1);
+        cleanupEmptyContainers(root, ns);
+        reorderPriorities(root, ns);
+        return;
+    }
+    validateXlsxConditionalFormattingRule(edit);
+    if (edit.pivot !== undefined && typeof edit.pivot !== 'boolean') throw new TypeError('XLSX conditional formatting pivot must be boolean');
+    const ranges = parseXlsxSequenceOfReferences(edit.ranges.join(' '));
+    const pivot = edit.pivot ?? existing?.pivot ?? false;
+    const retainGroup = target && (target.rules.length === 1 || (existing.pivot === pivot && existing.ranges.join(' ') === ranges.join(' ')));
+    let container;
+    if (retainGroup) {
+        container = target.container;
+        setOoxmlAttribute(container, ooxmlName('', 'sqref', ''), ranges.join(' '));
+        setOoxmlAttribute(container, ooxmlName('', 'pivot', ''), pivot ? '1' : undefined);
+    } else {
+        if (target) target.container.children.splice(target.container.children.indexOf(target.rule), 1);
+        container = findMatchingContainer(root, ns, ranges, pivot) ?? createConditionalFormattingContainer(root, ns, ranges, pivot);
+    }
+    const rule = createRuleElement(container.name.prefix, ns, edit);
+    if (target) rule.children.push(...childOoxmlElements(target.rule, ns, 'extLst'));
+    if (retainGroup) container.children[container.children.indexOf(target.rule)] = rule;
+    else {
+        const extension = childOoxmlElements(container, ns, 'extLst')[0];
+        const insertion = extension ? container.children.indexOf(extension) : container.children.length;
+        container.children.splice(insertion, 0, rule);
+    }
+    cleanupEmptyContainers(root, ns);
+    reorderPriorities(root, ns, rule, edit.priority);
+}
+function resolveContext(entries, sheetId) {
+    if (!sheetId)
+        throw new TypeError('XLSX worksheet sheetId must not be empty');
+    const inspection = inspectXlsxPackage(entries);
+    const sheet = parseXlsxWorkbookModel(entries).sheets.find(({ id }) => id === sheetId);
+    if (!sheet)
+        throw new Error(`XLSX worksheet was not found: ${sheetId}`);
+    if (sheet.kind !== 'worksheet')
+        throw new Error(`XLSX ${sheet.kind} does not expose conditional formatting: ${sheet.name}`);
+    return {
+        sheet,
+        model: parseXlsxWorksheetModel(entries, sheetId),
+        spreadsheetNamespace: inspection.profile.spreadsheetml,
+    };
+}
+function openWorksheet(entries, partPath, namespaceUri) {
+    const document = parseOoxmlXml(readArchiveText(entries, partPath), partPath);
+    const roots = document.children.filter((node) => node.kind === 'element');
+    if (roots.length !== 1 || roots[0].name.namespaceUri !== namespaceUri || roots[0].name.localName !== 'worksheet') {
+        throw new Error(`XLSX worksheet root is invalid: ${partPath}`);
+    }
+    return { document, root: roots[0] };
+}
+function createRuleElement(prefix, namespaceUri, edit) {
+    const rule = ooxmlElement(ooxmlName(prefix, 'cfRule', namespaceUri));
+    setOoxmlAttribute(rule, ooxmlName('', 'type', ''), edit.type);
+    setOoxmlAttribute(rule, ooxmlName('', 'priority', ''), String(edit.priority));
+    setNullableNumber(rule, 'dxfId', edit.dxfId);
+    setTrueAttribute(rule, 'stopIfTrue', edit.stopIfTrue);
+    if (edit.type === 'aboveAverage' && edit.aboveAverage === false) {
+        setOoxmlAttribute(rule, ooxmlName('', 'aboveAverage', ''), '0');
+    }
+    setTrueAttribute(rule, 'percent', edit.percent);
+    setTrueAttribute(rule, 'bottom', edit.bottom);
+    setNullableAttribute(rule, 'operator', edit.operator);
+    setNullableAttribute(rule, 'text', edit.text);
+    setNullableAttribute(rule, 'timePeriod', edit.timePeriod);
+    setNullableNumber(rule, 'rank', edit.rank);
+    setNullableNumber(rule, 'stdDev', edit.stdDev);
+    setTrueAttribute(rule, 'equalAverage', edit.equalAverage);
+    for (const formula of edit.formulas ?? []) {
+        rule.children.push(ooxmlElement(ooxmlName(prefix, 'formula', namespaceUri), [], [{ kind: 'text', value: formula }]));
+    }
+    if (edit.visual)
+        rule.children.push(createVisualPayload(prefix, namespaceUri, edit.visual));
+    return rule;
+}
+
+function createVisualPayload(prefix, namespaceUri, visual) {
+    const thresholdElements = visual.thresholds.map((threshold) => ooxmlElement(
+        ooxmlName(prefix, 'cfvo', namespaceUri), [
+            { name: ooxmlName('', 'type', ''), value: threshold.type },
+            ...(threshold.value !== undefined ? [{ name: ooxmlName('', 'val', ''), value: threshold.value }] : []),
+            ...(threshold.greaterThanOrEqual === false ? [{ name: ooxmlName('', 'gte', ''), value: '0' }] : []),
+        ],
+    ));
+    if (visual.kind === 'colorScale') {
+        return ooxmlElement(ooxmlName(prefix, 'colorScale', namespaceUri), [], [
+            ...thresholdElements,
+            ...visual.colors.map((color) => createVisualColor(prefix, namespaceUri, color)),
+        ]);
+    }
+    if (visual.kind === 'dataBar') {
+        return ooxmlElement(ooxmlName(prefix, 'dataBar', namespaceUri), [
+            ...(visual.minLength !== undefined ? [{ name: ooxmlName('', 'minLength', ''), value: String(visual.minLength) }] : []),
+            ...(visual.maxLength !== undefined ? [{ name: ooxmlName('', 'maxLength', ''), value: String(visual.maxLength) }] : []),
+            ...(visual.showValue === false ? [{ name: ooxmlName('', 'showValue', ''), value: '0' }] : []),
+        ], [...thresholdElements, createVisualColor(prefix, namespaceUri, visual.color)]);
+    }
+    return ooxmlElement(ooxmlName(prefix, 'iconSet', namespaceUri), [
+        ...(visual.iconSet !== undefined ? [{ name: ooxmlName('', 'iconSet', ''), value: visual.iconSet }] : []),
+        ...(visual.showValue === false ? [{ name: ooxmlName('', 'showValue', ''), value: '0' }] : []),
+        ...(visual.percent === false ? [{ name: ooxmlName('', 'percent', ''), value: '0' }] : []),
+        ...(visual.reverse === true ? [{ name: ooxmlName('', 'reverse', ''), value: '1' }] : []),
+    ], thresholdElements);
+}
+
+function createVisualColor(prefix, namespaceUri, color) {
+    const attributes = color.kind === 'rgb'
+        ? [{ name: ooxmlName('', 'rgb', ''), value: color.rgb.toUpperCase() }]
+        : color.kind === 'auto'
+            ? [{ name: ooxmlName('', 'auto', ''), value: '1' }]
+            : [{ name: ooxmlName('', color.kind, ''), value: String(color.index) }];
+    if (color.tint !== undefined)
+        attributes.push({ name: ooxmlName('', 'tint', ''), value: String(color.tint) });
+    return ooxmlElement(ooxmlName(prefix, 'color', namespaceUri), attributes);
+}
+function resolveRuleElement(root, namespaceUri, formattingIndex, ruleIndex) {
+    const container = childOoxmlElements(root, namespaceUri, 'conditionalFormatting')[formattingIndex];
+    const rules = container && childOoxmlElements(container, namespaceUri, 'cfRule');
+    const rule = rules?.[ruleIndex];
+    if (!container || !rules || !rule)
+        throw new Error('XLSX conditional formatting rule XML identity is stale');
+    return { container, rules, rule };
+}
+function findMatchingContainer(root, namespaceUri, ranges, pivot) {
+    const key = ranges.join(' ');
+    return childOoxmlElements(root, namespaceUri, 'conditionalFormatting').find((container) => {
+        const candidate = getOoxmlAttribute(container, undefined, 'sqref');
+        if (!candidate)
+            return false;
+        const normalized = parseXlsxSequenceOfReferences(candidate).join(' ');
+        return normalized === key && booleanAttribute(container, 'pivot', false) === pivot;
+    });
+}
+function createConditionalFormattingContainer(root, namespaceUri, ranges, pivot) {
+    const container = ooxmlElement(ooxmlName(root.name.prefix, 'conditionalFormatting', namespaceUri), [
+        { name: ooxmlName('', 'sqref', ''), value: ranges.join(' ') },
+        ...(pivot ? [{ name: ooxmlName('', 'pivot', ''), value: '1' }] : []),
+    ]);
+    const order = xlsxWorksheetChildOrder('conditionalFormatting');
+    const insertion = root.children.findIndex((node) => node.kind === 'element'
+        && node.name.namespaceUri === namespaceUri
+        && (xlsxWorksheetChildOrder(node.name.localName) ?? Number.MAX_SAFE_INTEGER) > order);
+    root.children.splice(insertion >= 0 ? insertion : root.children.length, 0, container);
+    return container;
+}
+function cleanupEmptyContainers(root, namespaceUri) {
+    for (const container of childOoxmlElements(root, namespaceUri, 'conditionalFormatting')) {
+        if (childOoxmlElements(container, namespaceUri, 'cfRule').length > 0)
+            continue;
+        const extension = childOoxmlElements(container, namespaceUri, 'extLst')[0];
+        if (extension && childOoxmlElements(extension).length > 0) {
+            throw new Error('XLSX conditional formatting extension cannot remain without a cfRule');
+        }
+        root.children.splice(root.children.indexOf(container), 1);
+    }
+}
+function reorderPriorities(root, namespaceUri, inserted, desiredPriority) {
+    const rules = childOoxmlElements(root, namespaceUri, 'conditionalFormatting')
+        .flatMap((container) => childOoxmlElements(container, namespaceUri, 'cfRule'));
+    const ordered = rules.filter((rule) => rule !== inserted).sort((left, right) => priorityOf(left) - priorityOf(right));
+    if (inserted)
+        ordered.splice(Math.min(Math.max((desiredPriority ?? 1) - 1, 0), ordered.length), 0, inserted);
+    ordered.forEach((rule, index) => setOoxmlAttribute(rule, ooxmlName('', 'priority', ''), String(index + 1)));
+}
+function priorityOf(rule) {
+    const raw = getOoxmlAttribute(rule, undefined, 'priority');
+    return raw && /^\d+$/u.test(raw) ? Number(raw) : Number.MAX_SAFE_INTEGER;
+}
+function booleanAttribute(element, name, fallback) {
+    const raw = getOoxmlAttribute(element, undefined, name);
+    if (raw === undefined)
+        return fallback;
+    return raw === '1' || raw === 'true' || raw === 'on';
+}
+function setTrueAttribute(element, name, value) {
+    setOoxmlAttribute(element, ooxmlName('', name, ''), value ? '1' : undefined);
+}
+function setNullableAttribute(element, name, value) {
+    setOoxmlAttribute(element, ooxmlName('', name, ''), value === null || value === undefined ? undefined : value);
+}
+function setNullableNumber(element, name, value) {
+    setOoxmlAttribute(element, ooxmlName('', name, ''), value === null || value === undefined ? undefined : String(value));
+}
+function changedArchiveParts(before, after) {
+    const paths = new Set([...before.keys(), ...after.keys()]);
+    return [...paths].filter((partPath) => !sameBytes(before.get(partPath), after.get(partPath))).sort();
+}
+function sameBytes(left, right) {
+    if (left === right)
+        return true;
+    if (!left || !right || left.byteLength !== right.byteLength)
+        return false;
+    for (let index = 0; index < left.byteLength; index += 1)
+        if (left[index] !== right[index])
+            return false;
+    return true;
+}

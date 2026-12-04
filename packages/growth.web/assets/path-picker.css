@@ -1,0 +1,222 @@
+.path-picker {
+  --picker-gutter: clamp(8px, 2vw, 24px);
+  --picker-inset: 16px;
+  position: fixed;
+  inset: 0;
+  inline-size: 820px;
+  block-size: 550px;
+  min-inline-size: min(360px, calc(100% - 2 * var(--picker-gutter)));
+  max-inline-size: calc(100% - 2 * var(--picker-gutter));
+  min-block-size: min(280px, calc(100dvh - 2 * var(--picker-gutter)));
+  max-block-size: calc(100dvh - 2 * var(--picker-gutter));
+  margin: auto;
+  padding: 0;
+  grid-template-rows: 46px 34px minmax(0, 1fr) auto;
+  container: path-picker / inline-size;
+  overflow: hidden;
+  border: 0;
+  border-radius: 10px;
+  background: var(--canvas);
+  color: var(--text);
+  box-shadow: var(--shadow);
+  font-size: 12px;
+}
+.path-picker[open] { display: grid }
+.path-picker::backdrop { background: var(--overlay) }
+.path-picker-header, .path-picker-toolbar, .path-picker-footer {
+  display: flex;
+  min-inline-size: 0;
+  margin-inline: var(--picker-inset);
+  align-items: center;
+  gap: 6px;
+}
+.path-picker-header { margin-inline-start: 36px; gap: 10px }
+.path-picker-title, .path-picker-host {
+  display: flex;
+  min-inline-size: 0;
+  align-items: center;
+  gap: 7px;
+}
+.path-picker-title { flex: 1; margin: 0; font-size: 13px; font-weight: 600 }
+.path-picker-host { max-inline-size: 40%; color: var(--muted); font-size: 11px }
+.path-picker-host .icon { inline-size: 14px; block-size: 14px }
+.path-picker-title > span:last-child, .path-picker-host > span:last-child,
+.path-picker-place > span:last-child, .path-picker-row > span:last-child, .path-picker-selection {
+  min-inline-size: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.path-picker .path-picker-icon {
+  inline-size: 30px;
+  min-block-size: 30px;
+  border-radius: 5px;
+  color: var(--secondary);
+}
+.path-picker .path-picker-icon .icon { inline-size: 15px; block-size: 15px }
+.path-picker-toolbar input {
+  flex: 1;
+  block-size: 30px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--text) 5%, var(--canvas));
+  color: var(--secondary);
+  font: 11px ui-monospace, SFMono-Regular, Consolas, monospace;
+}
+.path-picker-body {
+  display: grid;
+  grid-template-columns: clamp(134px, 23%, 204px) minmax(0, 1fr);
+  gap: 12px;
+  min-block-size: 0;
+  margin: 8px var(--picker-inset) 4px;
+}
+.path-picker-locations, .path-picker-list {
+  min-block-size: 0;
+  min-inline-size: 0;
+  overflow: auto;
+}
+.path-picker-location-group + .path-picker-location-group { margin-block-start: 7px }
+.path-picker-location-group h3 { margin: 0; padding: 5px 8px 3px; color: var(--muted); font-size: 11px; font-weight: 600 }
+.path-picker-row, .path-picker-place {
+  display: flex;
+  inline-size: 100%;
+  min-block-size: 29px;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 8px;
+  border-radius: 0;
+  text-align: start;
+}
+.path-picker-place { color: var(--secondary) }
+.path-picker-row:not([aria-disabled]) { cursor: pointer }
+.path-picker-row:not([aria-disabled], [aria-selected="true"]):is(:hover, [data-current]) { background: var(--hover) }
+.path-picker-row[aria-disabled] { color: var(--muted); opacity: .64 }
+.path-picker-row[aria-selected="true"], .path-picker-place[aria-current="location"] {
+  color: var(--focus);
+  background: var(--accent-fill);
+  box-shadow: inset 2px 0 var(--focus);
+}
+.path-picker-place[aria-current="location"]:hover:not(:disabled) { background: var(--accent-fill) }
+.path-picker-main { display: flex; min-inline-size: 0; min-block-size: 0; flex-direction: column }
+.path-picker-list { flex: 1; outline: none }
+.path-picker-list:focus-visible .path-picker-row[data-current],
+.path-picker-list:focus-visible:not([aria-activedescendant]) :nth-child(1 of .path-picker-row:not([aria-disabled])) {
+  outline: 1px solid var(--focus);
+  outline-offset: -1px;
+}
+.path-picker-empty { flex: 1; padding: 8px; color: var(--muted) }
+.path-picker-main:has(.path-picker-empty:not([hidden])) .path-picker-list { flex: 0 }
+.path-picker-error { padding: 6px 8px; color: var(--danger); overflow-wrap: anywhere }
+.path-picker-footer {
+  min-block-size: 49px;
+  padding-block: 7px;
+  border-block-start: 1px solid color-mix(in srgb, var(--line) 62%, transparent);
+}
+.path-picker-details { display: flex; flex: 1; min-inline-size: 0; align-items: center; gap: 8px; overflow: hidden }
+.path-picker-selection { flex: 1; color: var(--secondary); font-size: 11px }
+.path-picker-details .field { display: flex; flex: 1 1 250px; align-items: center; gap: 7px; max-inline-size: 420px }
+.path-picker-details .field span { flex: none }
+.path-picker-details .field input {
+  min-block-size: 28px;
+  padding: 2px 7px;
+  border: 0;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--text) 5%, var(--canvas));
+}
+.path-picker .path-picker-device { flex: none; min-block-size: 30px; padding-inline: 6px; color: var(--secondary) }
+.path-picker-actions { display: flex; flex: none; align-items: center; gap: 5px }
+.path-picker-action { min-block-size: 30px; min-inline-size: 66px; padding: 4px 10px; font-weight: 550 }
+.path-picker-accept:not(:disabled) { color: var(--action-ink); background: var(--action) }
+.path-picker-accept:hover:not(:disabled) { background: color-mix(in srgb, var(--action) 89%, var(--action-ink)) }
+.path-picker-grip {
+  position: absolute;
+  inset-block-start: 5px;
+  inset-inline-start: 5px;
+  display: grid;
+  place-items: center;
+  inline-size: 24px;
+  block-size: 26px;
+  padding: 0;
+  color: var(--muted);
+  cursor: nwse-resize;
+  touch-action: none;
+}
+.path-picker-grip::before {
+  content: '';
+  inline-size: 13px;
+  block-size: 8px;
+  background: linear-gradient(currentColor, currentColor) right top / 13px 1px no-repeat,
+    linear-gradient(currentColor, currentColor) right center / 9px 1px no-repeat,
+    linear-gradient(currentColor, currentColor) right bottom / 5px 1px no-repeat;
+  transform: rotate(135deg);
+}
+.path-picker-grip:is(:hover, :focus-visible) { color: var(--focus) }
+.path-picker[data-resizing], .path-picker[data-resizing]::backdrop { cursor: nwse-resize; user-select: none }
+
+@container path-picker (max-width: 530px) {
+  .path-picker-toolbar, .path-picker-body, .path-picker-footer { margin-inline: 10px }
+  .path-picker-header { margin-inline-end: 10px; gap: 6px }
+  .path-picker-body { grid-template-columns: minmax(0, 1fr) }
+  .path-picker-host, .path-picker-title > .icon, .path-picker-locations,
+  .path-picker-details:has(.field) .path-picker-selection { display: none }
+  .path-picker-action { min-inline-size: 58px; padding-inline: 8px }
+}
+@container path-picker (max-width: 382px) {
+  .path-picker-footer:has(.field, .path-picker-device) { display: grid; gap: 4px }
+  .path-picker-actions { justify-self: end }
+}
+
+.template-picker {
+  inline-size: 760px;
+  block-size: 510px;
+  grid-template-rows: 42px 34px minmax(0, 1fr) 39px;
+}
+.template-picker .path-picker-header { margin-inline-start: var(--picker-inset) }
+.template-picker .path-picker-toolbar .icon { color: var(--muted) }
+.template-picker .path-picker-toolbar input { font: inherit }
+.template-picker-body { grid-template-columns: clamp(95px, 23%, 170px) minmax(0, 1fr); gap: 14px }
+.template-categories { border-inline-end: 1px solid var(--line); padding-inline-end: 8px }
+.template-categories .path-picker-place { overflow: hidden; text-overflow: ellipsis; display: block; white-space: nowrap }
+.template-results { min-block-size: 0; min-inline-size: 0; display: flex; flex-direction: column }
+.template-filters {
+  display: flex; flex: 0 0 auto; flex-wrap: wrap; gap: 4px;
+  max-block-size: 86px; overflow-y: auto; padding: 0 4px 6px;
+}
+.template-tag-filter {
+  max-inline-size: 100%; padding: 2px 7px; min-block-size: 22px;
+  color: var(--secondary); background: color-mix(in srgb, var(--text) 5%, var(--canvas));
+  border-radius: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.template-tag-filter[aria-pressed="true"] { color: var(--focus); background: var(--accent-fill) }
+.template-picker .template-list { flex: 1; margin-inline-end: 2px }
+.template-picker .template-row {
+  border-block-end: 1px solid var(--line);
+  align-items: flex-start; gap: 8px; padding: 8px;
+}
+.template-picker .template-row[aria-current="true"] { color: var(--focus); background: var(--accent-fill) }
+.template-picker .template-row > .icon { margin-block-start: 1px; flex: 0 0 auto }
+.template-row-detail { min-inline-size: 0; flex: 1; display: grid; gap: 3px }
+.template-row-name {
+  display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 8px;
+  font-weight: 600; overflow-wrap: anywhere;
+}
+.template-row-purpose { overflow-wrap: anywhere; white-space: normal }
+.template-row-category, .template-row-tag { color: var(--muted); font-size: 11px; font-weight: normal }
+.template-row-tags { display: flex; flex-wrap: wrap; gap: 3px 8px }
+.template-empty { padding: 0 8px }
+.template-footer { border-block-start: 1px solid var(--line) }
+.template-default[aria-current="true"] { color: var(--focus) }
+.template-count { margin-inline-start: auto; white-space: nowrap }
+.template-problem { color: var(--danger); overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+@container path-picker (max-width: 465px) {
+  .template-picker .template-picker-body { grid-template-columns: minmax(74px, 32%) minmax(0, 1fr); gap: 6px }
+  .template-categories { padding-inline-end: 3px }
+  .template-picker .template-row { padding-inline: 4px }
+}
+.skill-reference-picker[open] {
+  display: grid; grid-template-rows: auto auto minmax(0, 1fr); width: min(520px, 92vw); height: min(390px, 75vh);
+}
+.skill-reference-list { overflow: auto; min-height: 0 }
+.skill-reference-list .path-picker-entry { width: 100%; text-align: left }
+.reference-excerpt { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; padding: 12px 16px; overflow: auto }

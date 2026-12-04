@@ -1,0 +1,46 @@
+// @ts-nocheck
+// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/content/pdfContentOperationSnapshot.mjs
+import { serializePdfOperand } from './pdfOperatorHelpers.js';
+import { isPdfDict, isPdfName } from '../syntax/pdfValues.js';
+import { resolvePdfValue } from '../syntax/pdfValueAccessors.js';
+import { decodePdfTextString } from '../syntax/pdfTextString.js';
+
+function snapshotMarkedContent(operation, resourceDictionary, objects) {
+    if (operation.category !== 'marked-content' || !isPdfName(operation.operands[0])) return undefined;
+    const [tag, property] = operation.operands;
+    const named = isPdfName(property);
+    const resources = named && resolvePdfValue(objects, resourceDictionary?.entries?.Properties);
+    const dictionary = named && isPdfDict(resources)
+        ? resolvePdfValue(objects, resources.entries[property.value]) : property;
+    const rawActualText=isPdfDict(dictionary) ? resolvePdfValue(objects,dictionary.entries.ActualText) : undefined;
+    return {
+        tag: tag.value,
+        ...(typeof rawActualText==='string' ? { actualText: decodePdfTextString(rawActualText) } : {}),
+        ...(named ? { propertyName: property.value } : {}),
+        ...(isPdfDict(dictionary) ? {
+            properties: Object.fromEntries(Object.entries(dictionary.entries)
+                .map(([name, value]) => [name, serializePdfOperand(value)])),
+        } : {}),
+    };
+}
+export function createPdfContentOperationSnapshot(operation, scope, resourceDictionary, objects) {
+    const markedContent = snapshotMarkedContent(operation, resourceDictionary, objects);
+    return {
+        operator: operation.operator,
+        operands: operation.operands.map(serializePdfOperand),
+        category: operation.category,
+        supported: operation.supported,
+        sourceSpan: { ...operation.sourceSpan },
+        ...(scope ? { scope } : {}),
+        ...(markedContent ? { markedContent } : {}),
+        ...(operation.operandError ? { operandError: operation.operandError } : {}),
+        ...(operation.ignoredInCompatibility ? { ignoredInCompatibility: true } : {}),
+        ...(operation.inlineImage ? {
+            inlineImage: {
+                dictionaryKeys: Object.keys(operation.inlineImage.dict.entries),
+                dataLength: operation.inlineImage.data.length,
+                spans: operation.inlineImage.spans,
+            },
+        } : {}),
+    };
+}

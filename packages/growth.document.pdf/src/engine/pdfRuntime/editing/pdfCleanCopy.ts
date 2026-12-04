@@ -1,0 +1,130 @@
+// @ts-nocheck
+import { inspectReachablePdfValues, omitPdfValue, rewritePdfDocument } from '../document/pdfFullRewrite.js';
+import { collectPdfNameTree, pdfStructureStringValue } from '../document/pdfDocumentStructureHelpers.js';
+import { pdfNameValue } from '../syntax/pdfValueAccessors.js';
+import { isPdfDict, isPdfStream } from '../syntax/pdfValues.js';
+import { countPdfSignatures } from './pdfSignatureEditingPolicy.js';
+import { encodeFormValue } from './pdfTextAppearanceEditing.js';
+
+function inspection(model) {
+    const values = inspectReachablePdfValues(model);
+    const payloadFiles = new Map();
+    const filePayloads = new Map();
+    const payloads = new Set(values.filter(value => isPdfStream(value) && pdfNameValue(value.dict.entries.Type) === 'EmbeddedFile'));
+    for (const file of values) {
+        if (!isPdfDict(file)) continue;
+        const dictionary = model.resolve(file.entries.EF);
+        if (!isPdfDict(dictionary)) continue;
+        const streams = [...new Set(Object.values(dictionary.entries).map(value => model.resolve(value)).filter(isPdfStream))];
+        if (!streams.length) continue;
+        filePayloads.set(file, streams);
+        for (const stream of streams) {
+            payloads.add(stream);
+            const files = payloadFiles.get(stream) ?? [];
+            files.push(file);
+            payloadFiles.set(stream, files);
+        }
+    }
+    const groups = [];
+    const seen = new Set();
+    for (const stream of payloads) {
+        if (seen.has(stream)) continue;
+        const group = { id:'embedded-' + (groups.length+1), streams:new Set(), files:new Set(), names:[] };
+        const queue = [stream];
+        while (queue.length) {
+            const current = queue.pop();
+            if (seen.has(current)) continue;
+            seen.add(current);
+            group.streams.add(current);
+            for (const file of payloadFiles.get(current) ?? []) {
+                if (group.files.has(file)) continue;
+                group.files.add(file);
+                const filename = pdfStructureStringValue(model.resolve(file.entries.UF ?? file.entries.F));
+                if (filename && !group.names.includes(filename)) group.names.push(filename);
+                for (const sibling of filePayloads.get(file)) queue.push(sibling);
+            }
+        }
+        groups.push(group);
+    }
+    const info = model.resolve(model.trailer.entries.Info);
+    const xmp = model.resolve(model.catalog.entries.Metadata);
+    return { values, groups, info:isPdfDict(info) ? info : undefined, xmp:isPdfStream(xmp) ? xmp : undefined };
+}
+
+function assertCanRewrite(model) {
+    if (model.security.encrypted) throw new Error('Encrypted PDF copies require a writable security policy');
+    if (countPdfSignatures(model)) throw new Error('A PDF full rewrite invalidates existing signatures');
+}
+
+export function pdfCleanCopyOptions(model) {
+    if (model.security.encrypted) throw new Error('Encrypted PDF copies require a writable security policy');
+    if (countPdfSignatures(model)) return {
+        signatureImpact:'invalidated', metadataKeys:[], attachments:[], xmp:false, revisions:model.xref.revisions.length,
+    };
+    const { groups, info, xmp } = inspection(model);
+    return {
+        metadataKeys:Object.keys(info?.entries ?? {}).sort(), xmp:Boolean(xmp), revisions:model.xref.revisions.length,
+        attachments:groups.map(({ id, names, streams }) => ({ id, names, streams:streams.size })),
+    };
+}
+
+function selectedStrings(value, known, message) {
+    if (value === undefined) return new Set();
+    if (!Array.isArray(value) || new Set(value).size !== value.length || value.some(key => typeof key !== 'string' || !known.has(key))) {
+        throw new RangeError(message);
+    }
+    return new Set(value);
+}
+
+export function createPdfCleanCopy(model, request) {
+    assertCanRewrite(model);
+    const { values, groups, info, xmp } = inspection(model);
+    const keys = selectedStrings(request.metadataKeys, new Set(Object.keys(info?.entries ?? {})), 'The PDF metadata selection is stale');
+    const chosen = selectedStrings(request.attachmentIds, new Set(groups.map(group => group.id)), 'The PDF attachment selection is stale');
+    if (request.xmp !== undefined && (typeof request.xmp !== 'boolean' || request.xmp && !xmp)) throw new RangeError('The PDF XMP selection is stale');
+    const removed = new Set();
+    for (const group of groups) if (chosen.has(group.id)) {
+        for (const file of group.files) removed.add(file);
+        for (const stream of group.streams) removed.add(stream);
+    }
+    if (request.xmp) removed.add(xmp);
+    if (chosen.size) {
+        for (const value of values) if (isPdfDict(value) && pdfNameValue(value.entries.Subtype) === 'FileAttachment'
+            && removed.has(model.resolve(value.entries.FS))) removed.add(value);
+        for (const value of values) if (isPdfDict(value) && pdfNameValue(value.entries.Subtype) === 'Popup'
+            && removed.has(model.resolve(value.entries.Parent))) removed.add(value);
+    }
+    const names = model.resolve(model.catalog.entries.Names);
+    const embeddedValue = names?.entries?.EmbeddedFiles;
+    const embeddedTree = chosen.size ? model.resolve(embeddedValue) : undefined;
+    const entries = embeddedTree ? collectPdfNameTree(model, embeddedValue).entries : [];
+    const removedNames = new Set(entries.filter(({ value }) => removed.has(model.resolve(value))).map(({ name }) => name));
+    if (chosen.size) {
+        for (const value of values) {
+            if (!isPdfDict(value)) continue;
+            const action = pdfNameValue(model.resolve(value.entries.S));
+            if (['GoToE','GoToR','Launch','SubmitForm','ImportData'].includes(action) && removed.has(model.resolve(value.entries.F))) {
+                removed.add(value);
+                continue;
+            }
+            if (action !== 'GoToE' || value.entries.F !== undefined) continue;
+            const target = model.resolve(value.entries.T);
+            if (isPdfDict(target) && pdfNameValue(model.resolve(target.entries.R)) === 'C'
+                && removedNames.has(pdfStructureStringValue(model.resolve(target.entries.N)))) removed.add(value);
+        }
+    }
+    const remainingNames = entries.filter(({ value }) => !removed.has(model.resolve(value)))
+        .sort((first, second) => Buffer.compare(Buffer.from(encodeFormValue(first.name),'latin1'), Buffer.from(encodeFormValue(second.name),'latin1')))
+        .flatMap(({ name, value }) => [encodeFormValue(name),value]);
+    const newInfo = info && keys.size ? Object.fromEntries(Object.entries(info.entries).filter(([key]) => !keys.has(key))) : undefined;
+    const result = rewritePdfDocument(model, value => {
+        if (removed.has(value)) return omitPdfValue;
+        if (value === embeddedTree && embeddedTree) {
+            return remainingNames.length ? { kind:'dict', entries:{ Names:remainingNames } } : omitPdfValue;
+        }
+        if (value === info && newInfo !== undefined) return Object.keys(newInfo).length ? { kind:'dict', entries:newInfo } : omitPdfValue;
+        return undefined;
+    });
+    return { ...result, removedMetadata:keys.size + Number(request.xmp === true),
+        removedAttachments:chosen.size, originalRevisions:model.xref.revisions.length };
+}

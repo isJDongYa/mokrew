@@ -1,0 +1,108 @@
+// @ts-nocheck
+// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/color/pdfCieColorspaces.mjs
+import { pdfDictFromValue as dictFromValue, pdfNumberArray as numberArray, pdfNumericValue as numericValue, pdfStreamFromValue as streamFromResolved, } from '../syntax/pdfValueAccessors.js';
+import { isPdfName } from '../syntax/pdfValues.js';
+import { transformPdfIccColor } from './pdfIccRuntime.js';
+const decodedProfiles = new WeakMap();
+function dictValue(context, dict, key) {
+    return dict ? context.resolveValue(dict.entries[key]) : undefined;
+}
+function numberTuple3(value, fallback) {
+    const numbers = numberArray(value);
+    return numbers && numbers.length >= 3
+        ? [numbers[0] ?? fallback[0], numbers[1] ?? fallback[1], numbers[2] ?? fallback[2]]
+        : fallback;
+}
+function numberTuple4(value, fallback) {
+    const numbers = numberArray(value);
+    return numbers && numbers.length >= 4
+        ? [numbers[0] ?? fallback[0], numbers[1] ?? fallback[1], numbers[2] ?? fallback[2], numbers[3] ?? fallback[3]]
+        : fallback;
+}
+function defaultIccAlternate(components) {
+    if (components === 1)
+        return { kind: 'DeviceGray' };
+    if (components === 3)
+        return { kind: 'DeviceRGB' };
+    if (components === 4)
+        return { kind: 'DeviceCMYK' };
+    return null;
+}
+function iccRange(value, components) {
+    const numbers = numberArray(value);
+    return numbers && numbers.length >= components * 2
+        ? numbers.slice(0, components * 2)
+        : Array.from({ length: components }, () => [0, 1]).flat();
+}
+export function resolvePdfCieImageColorSpace(context, resolved, resolveAlternate) {
+    if (!Array.isArray(resolved) || !isPdfName(resolved[0])) {
+        return null;
+    }
+    if (resolved[0].value === 'Lab') {
+        const params = dictFromValue(context.resolveValue(resolved[1]));
+        return {
+            kind: 'Lab',
+            whitePoint: numberTuple3(dictValue(context, params, 'WhitePoint'), [1, 1, 1]),
+            blackPoint: numberTuple3(dictValue(context, params, 'BlackPoint'), [0, 0, 0]),
+            range: numberTuple4(dictValue(context, params, 'Range'), [-100, 100, -100, 100]),
+        };
+    }
+    if (resolved[0].value === 'CalGray' || resolved[0].value === 'CalRGB') {
+        const params = dictFromValue(context.resolveValue(resolved[1]));
+        if (!params) return null;
+        const kind = resolved[0].value;
+        const points = {
+            whitePoint: numberTuple3(dictValue(context, params, 'WhitePoint'), [0.95047, 1, 1.08883]),
+            blackPoint: numberTuple3(dictValue(context, params, 'BlackPoint'), [0, 0, 0]),
+        };
+        const gamma = dictValue(context, params, 'Gamma');
+        if (kind === 'CalGray') return { kind, ...points, gamma: Math.max(0.01, numericValue(gamma) ?? 1) };
+        const matrix = numberArray(dictValue(context, params, 'Matrix'));
+        return {
+            kind, ...points,
+            gamma: numberTuple3(gamma, [1, 1, 1]).map(value => Math.max(0.01, value)),
+            matrix: matrix?.length === 9 ? matrix : [1, 0, 0, 0, 1, 0, 0, 0, 1],
+        };
+    }
+    if (resolved[0].value !== 'ICCBased') {
+        return null;
+    }
+    const profile = streamFromResolved(context.resolveValue(resolved[1]));
+    const parsedComponents = numericValue(profile?.dict.entries.N);
+    if (![1, 3, 4].includes(parsedComponents)) {
+        return null;
+    }
+    const alternate = resolveAlternate(profile?.dict.entries.Alternate) ?? defaultIccAlternate(parsedComponents);
+    let profileData=decodedProfiles.get(profile);
+    if (profileData === undefined) {
+        try {
+            profileData=Buffer.from(context.decodeStream(profile));
+        }
+        catch {
+            profileData=null;
+        }
+        decodedProfiles.set(profile,profileData);
+    }
+    const profileInfo = profileData?.length >= 128 && profileData.toString('ascii',36,40)==='acsp'
+        ? {
+            version: `${profileData[8]}.${profileData[9]>>4}.${profileData[9]&15}`,
+            colorSpace: profileData.toString('ascii',16,20).trim(),
+            connectionSpace: profileData.toString('ascii',20,24).trim(),
+            renderingIntent: profileData[67],
+            byteLength: profileData.length,
+        } : undefined;
+    const matchingComponents = {GRAY:1, RGB:3, CMYK:4}[profileInfo?.colorSpace];
+    const transform = matchingComponents === parsedComponents && context.environmentBonds
+        ? (values,intent) => transformPdfIccColor(context.environmentBonds,profileData,parsedComponents,values,intent)
+        : undefined;
+    return alternate
+        ? {
+            kind: 'ICCBased',
+            components: parsedComponents,
+            range: iccRange(profile?.dict.entries.Range, parsedComponents),
+            alternate,
+            ...(profileInfo ? { profile: profileInfo } : {}),
+            ...(transform ? { transform } : {}),
+        }
+        : null;
+}

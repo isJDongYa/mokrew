@@ -1,0 +1,215 @@
+// @ts-nocheck
+// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/document/pdfIncrementalUpdate.mjs
+import { createHash } from 'node:crypto';
+import { isPdfDict, isPdfName, isPdfRef, isPdfStream, } from '../syntax/pdfValues.js';
+import { encodePdfTextStringHex } from '../syntax/pdfTextString.js';
+import { effectivePdfVersion } from './pdfDocumentHeader.js';
+import type { createPdfProtectedIncrementalUpdate } from './pdfProtectedIncrementalUpdate.js';
+function escapePdfString(value) {
+    return value
+        .replace(/\\/g, '\\\\')
+        .replace(/\(/g, '\\(')
+        .replace(/\)/g, '\\)')
+        .replace(/\r/g, '\\r')
+        .replace(/\n/g, '\\n');
+}
+function serializePdfName(value) {
+    return `/${value.replace(/[^A-Za-z0-9_.-]/g, (char) => `#${char.charCodeAt(0).toString(16).toUpperCase().padStart(2, '0')}`)}`;
+}
+export function serializePdfNumber(value) {
+    if (!Number.isFinite(value)) throw new RangeError('PDF numbers must be finite');
+    const source = String(value);
+    if (!source.includes('e')) return source;
+    const [mantissa, power] = source.split('e');
+    const negative = mantissa[0] === '-';
+    const unsigned = negative ? mantissa.slice(1) : mantissa;
+    const [integer, fraction = ''] = unsigned.split('.');
+    const digits = integer + fraction;
+    const pivot = integer.length + Number(power);
+    const magnitude = pivot <= 0 ? '0.' + '0'.repeat(-pivot) + digits
+        : pivot >= digits.length ? digits + '0'.repeat(pivot - digits.length)
+            : digits.slice(0,pivot) + '.' + digits.slice(pivot);
+    return (negative ? '-' : '') + magnitude;
+}
+function serializePdfValue(value) {
+    if (value === null)
+        return 'null';
+    if (typeof value === 'boolean')
+        return value ? 'true' : 'false';
+    if (typeof value === 'number')
+        return serializePdfNumber(value);
+    if (value?.kind === 'hex-bytes' && Buffer.isBuffer(value.data))
+        return '<' + value.data.toString('hex') + '>';
+    if (typeof value === 'string')
+        return /[^\u0000-\u00ff]/u.test(value)
+            ? `<${encodePdfTextStringHex(value)}>`
+            : `(${escapePdfString(value)})`;
+    if (isPdfName(value))
+        return serializePdfName(value.value);
+    if (isPdfRef(value))
+        return `${value.objectNumber} ${value.generationNumber} R`;
+    if (Array.isArray(value)) {
+        return `[${value.map((entry) => serializePdfValue(entry).toString()).join(' ')}]`;
+    }
+    if (isPdfDict(value)) {
+        return `<< ${Object.entries(value.entries)
+            .map(([key, entry]) => `${serializePdfName(key)} ${serializePdfValue(entry).toString()}`)
+            .join(' ')} >>`;
+    }
+    if (isPdfStream(value)) {
+        const entries = { ...value.dict.entries, Length: value.data.byteLength };
+        return Buffer.concat([
+            Buffer.from(serializePdfValue({ kind: 'dict', entries }).toString(), 'latin1'),
+            Buffer.from('\nstream\n', 'latin1'),
+            value.data,
+            Buffer.from('\nendstream', 'latin1'),
+        ]);
+    }
+    return value.value;
+}
+function maxObjectNumber(document, mutation) {
+    const size = document.trailer.entries.Size;
+    let max = Number.isSafeInteger(size) && size > 0 ? size - 1 : 0;
+    for (const object of document.objects.values()) {
+        max = Math.max(max, object.objectNumber);
+    }
+    for (const object of mutation.objects) {
+        max = Math.max(max, object.ref.objectNumber);
+    }
+    return max;
+}
+function writeObject(ref, value) {
+    const serialized = serializePdfValue(value);
+    return Buffer.concat([
+        Buffer.from(`${ref.objectNumber} ${ref.generationNumber} obj\n`, 'latin1'),
+        typeof serialized === 'string' ? Buffer.from(serialized, 'latin1') : serialized,
+        Buffer.from('\nendobj\n', 'latin1'),
+    ]);
+}
+function writeTrailerDict(entries) {
+    return serializePdfValue({ kind: 'dict', entries }).toString();
+}
+function fileIdentifiers(chunks, previous) {
+    const hash = createHash('sha256');
+    for (const chunk of chunks) hash.update(chunk);
+    const revision = { kind:'hex-bytes', data:hash.digest().subarray(0,16) };
+    const permanent = typeof previous==='string' && previous.length
+        ? { kind:'hex-bytes', data:Buffer.from(previous,'latin1') } : revision;
+    return [permanent,revision];
+}
+function requiresPdf2Identifier(catalog) {
+    return isPdfName(catalog?.entries?.Version) && catalog.entries.Version.value==='2.0';
+}
+export function createPdfFile(objects, root, info, version = '1.7', previousId: string | undefined = undefined) {
+    if (!/^(?:1\.[0-7]|2\.0)$/u.test(version)) throw new Error('Unsupported PDF output version');
+    const header = Buffer.from('%PDF-' + version + '\n%\xE2\xE3\xCF\xD3\n', 'latin1');
+    const chunks = [header];
+    const rows = ['0000000000 65535 f \n'];
+    let offset = header.byteLength;
+    for (const [index, { ref, value }] of objects.entries()) {
+        if (ref.objectNumber !== index + 1 || ref.generationNumber !== 0) {
+            throw new Error('A new PDF requires sequential generation-zero objects');
+        }
+        const bytes = writeObject(ref, value);
+        chunks.push(bytes);
+        rows.push(String(offset).padStart(10, '0') + ' 00000 n \n');
+        offset += bytes.byteLength;
+    }
+    const ids = version==='2.0' || requiresPdf2Identifier(objects[root.objectNumber-1]?.value) || previousId
+        ? fileIdentifiers(chunks,previousId) : undefined;
+    const entries = { Size: objects.length + 1, Root: root, ...(info ? { Info: info } : {}), ...(ids ? {ID:ids} : {}) };
+    chunks.push(Buffer.from(`xref\n0 ${rows.length}\n${rows.join('')}trailer\n${writeTrailerDict(entries)}\nstartxref\n${offset}\n%%EOF\n`, 'latin1'));
+    return Buffer.concat(chunks);
+}
+export function createPdfIncrementalUpdate(document, mutation, protection?: ReturnType<typeof createPdfProtectedIncrementalUpdate>, currentModel = document) {
+    const encrypted = document.trailer.entries.Encrypt !== undefined;
+    if (encrypted !== Boolean(protection) || protection && !protection.matches(document)) {
+        throw new Error('An encrypted PDF increment requires its authenticated editing context');
+    }
+    if (protection && ['Encrypt','ID','AuthCode','Prev','Size','XRefStm'].some(key=>Object.hasOwn(mutation.trailerEntries ?? {},key))) {
+        throw new Error('An ordinary protected PDF edit cannot change encryption or revision settings');
+    }
+    const currentRevision = document.xref.revisions[0];
+    if (!currentRevision) {
+        throw new Error('PDF incremental update requires an existing cross-reference revision');
+    }
+    const chunks = [document.originalBytes];
+    if (!document.originalBytes.subarray(-1).equals(Buffer.from('\n', 'latin1'))) {
+        chunks.push(Buffer.from('\n', 'latin1'));
+    }
+    const xrefEntries = [];
+    let xrefOffset = chunks.reduce((length, chunk) => length + chunk.byteLength, 0);
+    for (const object of mutation.objects) {
+        const value = protection ? protection.protectObject(currentModel,object.ref,object.value) : object.value;
+        const bytes = writeObject(object.ref, value);
+        xrefEntries.push({ ref:object.ref, offset:xrefOffset, flag:'n' });
+        chunks.push(bytes);
+        xrefOffset += bytes.byteLength;
+    }
+    const first = document.xref.entries.get('0 65535');
+    let freeHead = first?.kind === 'free' ? first.nextFreeObjectNumber : 0;
+    for (const { objectNumber, generationNumber } of mutation.freedObjects ?? []) {
+        xrefEntries.push({
+            ref: { objectNumber, generationNumber: Math.min(generationNumber + 1, 65535) },
+            offset: freeHead,
+            flag: 'f',
+        });
+        freeHead = objectNumber;
+    }
+    const xrefRows = [
+        `0 1\n${String(freeHead).padStart(10, '0')} 65535 f `,
+        ...xrefEntries.sort((left, right) => left.ref.objectNumber-right.ref.objectNumber)
+            .map(({ ref:objectRef, offset, flag }) => `${objectRef.objectNumber} 1\n${String(offset).padStart(10, '0')} ${String(objectRef.generationNumber).padStart(5, '0')} ${flag} `),
+    ].join('\n');
+    const previousId = document.trailer.entries.ID;
+    let ids = previousId;
+    if (!protection) {
+        const root = document.trailer.entries.Root;
+        const replacement = mutation.objects.find(({ref})=>ref.objectNumber===root?.objectNumber && ref.generationNumber===root?.generationNumber);
+        if (effectivePdfVersion(currentModel)==='2.0' || requiresPdf2Identifier(replacement?.value)) {
+            const originals = document.resolve(previousId);
+            ids = fileIdentifiers(chunks,Array.isArray(originals) ? originals[0] : undefined);
+        }
+    }
+    const trailerEntries = {
+        Size: maxObjectNumber(document, mutation) + 1,
+        Root: document.trailer.entries.Root,
+        Prev: currentRevision.startOffset,
+        ...(document.trailer.entries.Info ? { Info: document.trailer.entries.Info } : {}),
+        ...(ids ? { ID: ids } : {}),
+        ...(mutation.trailerEntries ?? {}),
+        ...protection?.trailer(),
+    };
+    const trailer = writeTrailerDict(trailerEntries);
+    const suffix = Buffer.from(`\nstartxref\n${xrefOffset}\n%%EOF\n`, 'latin1');
+    if (protection?.seal) {
+        chunks.push(Buffer.from(`xref\n${xrefRows}\ntrailer\n${trailer.slice(0,-2)}`,'latin1'));
+        return protection.seal(chunks,Buffer.concat([Buffer.from(' >>','latin1'),suffix]));
+    }
+    chunks.push(Buffer.from(`xref\n${xrefRows}\ntrailer\n${trailer}`, 'latin1'),suffix);
+    return Buffer.concat(chunks);
+}
+
+export function writePdfWithFullCrossReference(objects, trailer, version = '2.0') {
+    if (!/^(?:1\.[0-7]|2\.0)$/u.test(version)) throw new Error('Unsupported PDF output version');
+    const header = Buffer.from('%PDF-' + version + '\n%\xE2\xE3\xCF\xD3\n','latin1');
+    const chunks = [header];
+    const sections = [{first:0, entries:['0000000000 65535 f \n']}];
+    let offset = header.length;
+    let previous = 0;
+    for (const { ref, value } of [...objects].sort((a,b) => a.ref.objectNumber - b.ref.objectNumber)) {
+        const { objectNumber, generationNumber } = ref;
+        if (!Number.isSafeInteger(objectNumber) || objectNumber <= previous || !Number.isInteger(generationNumber)
+            || generationNumber < 0 || generationNumber >= 65535 || offset > 9_999_999_999) throw new Error('Invalid PDF object reference');
+        if (objectNumber !== previous + 1) sections.push({first:objectNumber,entries:[]});
+        sections.at(-1).entries.push(String(offset).padStart(10,'0') + ' ' + String(generationNumber).padStart(5,'0') + ' n \n');
+        const bytes = writeObject(ref,value);
+        chunks.push(bytes);
+        offset += bytes.length;
+        previous = objectNumber;
+    }
+    let xref='xref\n';
+    for (const {first,entries} of sections) xref += `${first} ${entries.length}\n${entries.join('')}`;
+    chunks.push(Buffer.from(`${xref}trailer\n${writeTrailerDict({...trailer,Size:previous+1})}\nstartxref\n${offset}\n%%EOF\n`,'latin1'));
+    return Buffer.concat(chunks);
+}

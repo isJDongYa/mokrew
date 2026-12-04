@@ -1,0 +1,108 @@
+import assert from 'node:assert/strict';
+import { copyFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { unzipSync, strFromU8 } from 'fflate';
+
+const name = 'pptx-83-licensed-presentation-dependencies.pptx';
+const license = 'pptx-83-geist-OFL.txt';
+export const pptxDependencyBundleFixtures = [name,license];
+const assetIds = ['ppt/media/authorized-beacon.png','ppt/media/authorized-cue.wav','ppt/fonts/Geist-Regular.ttf'];
+const limited = 'ppt/fonts/document-only-EOT.fntdata';
+const pending = 'ppt/media/unselected-draft.png';
+const downloadedName = 'pptx-83-licensed-presentation-dependencies-dependencies.zip';
+
+export async function checkPptxDependencyBundleDesktop(context) {
+  const { openOffice, reopenSavedOffice, saveDocument, evaluate, until, hit, ui, resize, shot,
+    waitForForm, project, savedChecklistSamples, passed, activeDocument, host, call } = context;
+  const path = join(project,name);
+  const original = unzipSync(readFileSync(path));
+  const terms = readFileSync(join(project,license),'utf8').trim();
+  const surface = '.document-body .slide-surface';
+  const paper = surface + '[data-document-page="1"]:not([hidden])';
+  const beacon = paper + ' [data-slide-text-object="slide:4"]';
+  const ribbon = '.document-ribbon:not([hidden]) ';
+  const edit = () => hit('open editable local presentation','button.document-mode[aria-label="编辑"]');
+  const dispatch = (view,extra={}) => activeDocument().then(id => host.runtime.dispatch('document.preview',{id,view,...extra}));
+  const dialog = 'dialog.office-dependency-bundle[open]';
+  const row = id => dialog + ' [data-dependency-id=' + JSON.stringify(id) + ']';
+  const select = id => row(id) + ' input[type=checkbox]';
+  const submit = dialog + ' button[aria-label="下载 ZIP"]';
+  const checkRendered = () => until(() => evaluate(`(() => {
+    const img = ${ui(beacon + ' img')};
+    return img?.complete === true && img.naturalWidth === 260 && img.getBoundingClientRect().width>100;
+  })()`),'native authorized media renders as the authored beacon artwork');
+  async function showDialog() {
+    await hit('open presentation File menu',ribbon + '.office-file-menu');
+    await hit('open dependency packaging menu','[role=menuitem][aria-label="打包演示文稿依赖"]');
+    await until(() => evaluate('Boolean(' + ui(dialog) + ')'),'native dependency inspection dialog appears');
+  }
+
+  await resize(1650,1020);
+  await openOffice(name,paper);
+  await edit();
+  await checkRendered();
+  await hit('select authorized graphic',beacon+'[data-slide-shape]');
+  await hit('open the selected image’s object format tab',ribbon + '[role=tab][data-office-tab=shape]');
+  await hit('edit accessibility description',ribbon + 'button[aria-label="替代文字"]');
+  await until(() => evaluate('Boolean(document.querySelector(".form-popover form textarea[aria-label=说明]"))'),'the alternate text form opens');
+  await evaluate(`(() => {
+    const field = document.querySelector('.form-popover form textarea[aria-label=说明]');
+    field.value = 'Harbor cue illustration';
+    field.form.requestSubmit();
+  })()`);
+  await waitForForm();
+  await saveDocument();
+  const nativeSaved = readFileSync(path);
+  const changed = unzipSync(nativeSaved);
+  assert.match(strFromU8(changed['ppt/slides/slide1.xml']),/descr="Harbor cue illustration"/u);
+  for (const [part,data] of Object.entries(original)) if (part!=='ppt/slides/slide1.xml') {
+    assert.ok(Buffer.from(changed[part]).equals(Buffer.from(data)),part);
+  }
+  await reopenSavedOffice(name,surface);
+  await edit();
+  await checkRendered();
+  await showDialog();
+  await until(() => evaluate('Boolean(' + ui(row(limited)+'[data-dependency-status="font-document-only"]')+')'),
+    'font with preview-and-print restriction is explicitly identified');
+  assert.equal(await evaluate('Boolean(' + ui(select(limited))+')'),false);
+  assert.equal(await evaluate('Boolean(' + ui(row('ppt/media/unrelated-orphan.png'))+')'),false);
+  assert.equal(await evaluate(ui(dialog)+'?.innerText.includes("example.invalid")'),false);
+  assert.equal(await evaluate(ui(submit)+'?.disabled'),true);
+  for (const id of assetIds) await hit('confirm rights for '+id,select(id));
+  assert.equal(await evaluate(ui(select(pending))+'?.checked'),false);
+  assert.equal(await evaluate(ui(submit)+'?.disabled'),true);
+  const notice = ui(row(assetIds[2])+' textarea');
+  await evaluate(`(() => {
+    const notice = ${notice};
+    notice.value = ${JSON.stringify(terms)};
+    notice.dispatchEvent(new Event('input',{ bubbles:true }));
+  })()`);
+  assert.equal(await evaluate(ui(submit)+'?.disabled'),false);
+  await shot('checklist-pptx-83-dependency-bundle-permissions');
+  const dest = savedChecklistSamples ?? project;
+  mkdirSync(dest,{recursive:true});
+  await call('Page.setDownloadBehavior',{behavior:'allow',downloadPath:dest});
+  const downloaded = join(dest,downloadedName);
+  try {
+    await hit('download the authorized dependencies',submit);
+    await until(() => existsSync(downloaded),'desktop downloads actual dependency ZIP');
+  } finally { await call('Page.setDownloadBehavior',{behavior:'default'}) }
+  const bundle = unzipSync(readFileSync(downloaded));
+  const manifest = JSON.parse(strFromU8(bundle['manifest.json']));
+  assert.deepEqual(manifest.assets.map(asset=>asset.sourcePart).sort(),[...assetIds].sort());
+  for (const asset of manifest.assets) {
+    assert.ok(asset.permissionConfirmed);
+    assert.ok(Buffer.from(bundle[asset.path]).equals(Buffer.from(original[asset.sourcePart])));
+  }
+  const font = manifest.assets.find(asset=>asset.category==='font');
+  assert.ok(strFromU8(bundle[font.licensePath]).includes(terms));
+  assert.equal(Object.keys(bundle).length,5);
+  const latest = await dispatch('presentation-dependencies');
+  assert.equal(latest.document.dirty,false);
+  assert.ok(nativeSaved.equals(readFileSync(path)));
+  if (savedChecklistSamples) {
+    copyFileSync(path,join(savedChecklistSamples,'pptx-83-dependencies-desktop-reopened.pptx'));
+    copyFileSync(downloaded,join(savedChecklistSamples,'pptx-83-authorized-dependencies-desktop.zip'));
+  }
+  passed('PPTX-E352');
+}

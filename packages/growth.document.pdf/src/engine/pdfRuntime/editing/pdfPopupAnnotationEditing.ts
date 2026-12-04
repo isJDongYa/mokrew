@@ -1,0 +1,48 @@
+// @ts-nocheck
+// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/editing/pdfPopupAnnotationEditing.mjs
+import { isPdfName } from '../syntax/pdfValues.js';
+import { pdfAnnotationCanHavePopup } from '../document/pdfAnnotationTypes.js';
+
+export function validatePdfPopupAnnotationCommand(command, { update = false } = {}) {
+    const geometry = ['x', 'y', 'width', 'height'];
+    const hasGeometry = geometry.some((key) => command[key] !== undefined);
+    if (!update || hasGeometry) {
+        if (geometry.some((key) => !Number.isFinite(command[key]))) {
+            throw new TypeError('PDF Popup annotation geometry requires finite x, y, width, and height');
+        }
+        if (command.width <= 0 || command.height <= 0) throw new RangeError('PDF Popup annotation size must be positive');
+    }
+    if (!update && (typeof command.parentAnnotationId !== 'string' || !command.parentAnnotationId)) {
+        throw new TypeError('PDF Popup annotation requires a parent annotation identity');
+    }
+    if (command.open !== undefined && typeof command.open !== 'boolean') throw new TypeError('PDF Popup annotation open must be boolean');
+    if (update && !hasGeometry && command.open === undefined) {
+        throw new TypeError('PDF Popup update must change geometry or open state');
+    }
+}
+
+export function validatePdfPopupParent(entries) {
+    const subtype = isPdfName(entries.Subtype) ? entries.Subtype.value : undefined;
+    if (!pdfAnnotationCanHavePopup(subtype)) {
+        throw new Error(`PDF Popup parent must be a supported markup annotation, received ${subtype ?? 'unknown'}`);
+    }
+    if (entries.Popup !== undefined) throw new Error('PDF annotation already has a Popup');
+}
+
+export function pdfPopupRect(command, fallback) {
+    if (command.x !== undefined) return [command.x, command.y, command.x + command.width, command.y + command.height];
+    if (!Array.isArray(fallback) || fallback.length !== 4 || fallback.some((item) => !Number.isFinite(item))) {
+        throw new Error('PDF Popup annotation has no editable Rect');
+    }
+    return [Math.min(fallback[0], fallback[2]), Math.min(fallback[1], fallback[3]), Math.max(fallback[0], fallback[2]), Math.max(fallback[1], fallback[3])];
+}
+
+export function updatePdfPopupAnnotationEntries(entries, command) {
+    const updated = { ...entries };
+    if (command.x !== undefined) updated.Rect = pdfPopupRect(command);
+    if (command.open !== undefined) updated.Open = command.open;
+    // A Popup displays its parent's note in the viewer and shall not have an appearance stream.
+    delete updated.AP;
+    delete updated.AS;
+    return updated;
+}

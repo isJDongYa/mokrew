@@ -1,0 +1,28 @@
+{
+  "name": "@mokrew/growth.document.docx",
+  "version": "0.5.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.json"
+  },
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "dependencies": {
+    "@mokrew/contracts": "0.5.0",
+    "@mokrew/document": "0.5.0",
+    "fflate": "0.8.2",
+    "iconv-lite": "0.6.0",
+    "parse5": "8.0.1"
+  },
+  "files": [
+    "assets",
+    "dist",
+    "src",
+    "growth.json"
+  ]
+}

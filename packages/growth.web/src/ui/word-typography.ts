@@ -1,0 +1,194 @@
+type FontFields = Record<string, unknown>;
+type FontAsset = { base64: string };
+export type WordFontPart = { family: string; path: string; style: string; weight: string };
+export type WordTypography = { families: Map<string, string>; faces: FontFace[]; parts: WordFontPart[];
+  embedded: Set<string>; used: Set<string>; availability: Map<string,boolean> };
+
+let wordFontSequence = 0;
+const officeSubstitutions = new Map<string, readonly string[]>([
+  ['cambria', ['Caladea', 'Liberation Serif', 'Times New Roman', 'serif']],
+  ['calibri', ['Carlito', 'Arial', 'Liberation Sans', 'sans-serif']],
+  ['aptos', ['Carlito', 'Arial', 'Liberation Sans', 'sans-serif']],
+  ['times new roman', ['Liberation Serif', 'Tinos', 'serif']],
+  ['arial', ['Liberation Sans', 'Arimo', 'sans-serif']],
+  ['consolas', ['Cascadia Mono', 'Menlo', 'Liberation Mono', 'monospace']],
+]);
+const generics = new Set(['serif', 'sans-serif', 'monospace', 'cursive', 'fantasy']);
+const defaultFamilies = new Map([['roman', 'serif'], ['swiss', 'sans-serif'], ['modern', 'monospace'],
+  ['script', 'cursive'], ['decorative', 'fantasy']]);
+// Unicode equivalents of the alphabet positions in Adobe Symbol encoding.
+const symbolUppercase = 'ΑΒΧΔΕΦΓΗΙϑΚΛΜΝΟΠΘΡΣΤΥςΩΞΨΖ';
+const symbolLowercase = 'αβχδεφγηιϕκλμνοπθρστυϖωξψζ';
+const symbolOperators = new Map([[0x22, '∀'], [0x24, '∃'], [0x27, '∋'], [0x2a, '∗'], [0x2d, '−'],
+  [0x40, '≅'], [0x5c, '∴'], [0x5e, '⊥'], [0x7e, '∼'], [0xa5, '∞'], [0xb4, '×'],
+  [0xb8, '÷'], [0xb9, '≠'], [0xba, '≡'], [0xbb, '≈'], [0xd6, '√'], [0xe5, '∑'], [0xf2, '∫']]);
+
+export function officeFontList(names: readonly string[]): string {
+  return [...new Set(names.filter(name => name && !/[\u0000-\u001f\u007f]/u.test(name)))]
+    .map(name => generics.has(name) ? name : JSON.stringify(name)).join(', ');
+}
+
+export function wordFontFamily(name: string, typography?: WordTypography): string {
+  const key = name.toLowerCase();
+  return typography?.families.get(key) ?? officeFontList([name, ...(officeSubstitutions.get(key) ?? [])]);
+}
+
+export const officeFontSubstitutes = (name: string): readonly string[] => officeSubstitutions.get(name.toLowerCase()) ?? [];
+export const isGenericOfficeFont = (name: string): boolean => generics.has(name.toLowerCase());
+const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+type WordFontRole = 'ascii' | 'highAnsi' | 'eastAsia' | 'complex';
+
+const complexScripts = /[\p{Script=Arabic}\p{Script=Hebrew}\p{Script=Syriac}\p{Script=Thaana}\p{Script=Devanagari}\p{Script=Thai}]/u;
+const eastAsianScripts = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Bopomofo}\p{Script=Yi}\u2F00-\u33FF\uFE30-\uFE6F\uFF00-\uFFEF]/u;
+const eastAsianHint = /[\u00A1\u00A4\u00A7\u00A8\u00AA\u00AD\u00AF\u00B0-\u00B4\u00B6-\u00BA\u00BC-\u00BF\u00D7\u00F7\u02B0-\u04FF\u2000-\u27BF\u2E80-\u2EFF\uE000-\uF8FF\uFB00-\uFB1C]/u;
+const eastAsianChinese = /[\u00E0-\u00E1\u00E8-\u00EA\u00EC-\u00ED\u00F2-\u00F3\u00F9-\u00FA\u00FC\u0100-\u02AF\u1E00-\u1EFF]/u;
+
+function wordFontRole(value: string, run: FontFields, previous: WordFontRole): WordFontRole {
+  if (run.complexScript === true || run.rightToLeft === true) return 'complex';
+  const character = String.fromCodePoint(value.codePointAt(0)!);
+  if (/^[\p{Mark}\u200C\u200D]$/u.test(character)) return previous;
+  if (character.codePointAt(0)! < 0x80) return 'ascii';
+  if (complexScripts.test(character)) return 'complex';
+  if (eastAsianScripts.test(character)) return 'eastAsia';
+  if (run.fontHint === 'eastAsia' && (eastAsianHint.test(character)
+    || /^zh(?:-|$)/iu.test(String(run.language ?? '')) && eastAsianChinese.test(character))) return 'eastAsia';
+  return 'highAnsi';
+}
+
+export function paintWordRunFonts(span: HTMLElement, run: FontFields, typography?: WordTypography): void {
+  const value = span.textContent ?? '';
+  const baseFamily = typeof run.fontFamily === 'string' ? run.fontFamily : '';
+  const baseLanguage = typeof run.language === 'string' ? run.language : '';
+  const symbol = run.symbol && typeof run.symbol === 'object' ? run.symbol as FontFields : undefined;
+  const set = (element: HTMLElement, family: unknown, language: unknown, complex = false) => {
+    if (typeof family === 'string' && family) {
+      element.style.fontFamily = wordFontFamily(family, typography);
+      if (!span.hidden && element.textContent?.trim() && !generics.has(family.toLowerCase())) typography?.used.add(family);
+    }
+    if (typeof language === 'string' && language) element.lang = language;
+    if (!complex) return;
+    if (typeof run.complexScriptFontSize === 'number') element.style.fontSize = run.complexScriptFontSize + 'pt';
+    if (typeof run.complexBold === 'boolean') element.style.fontWeight = run.complexBold ? 'bold' : 'normal';
+    if (typeof run.complexItalic === 'boolean') element.style.fontStyle = run.complexItalic ? 'italic' : 'normal';
+  };
+  if (symbol) {
+    if (typeof symbol.fontFamily === 'string' && symbol.fontFamily.toLowerCase() === 'symbol'
+      && typeof symbol.codePoint === 'number' && symbol.codePoint >= 0xf020 && symbol.codePoint <= 0xf0ff) {
+      const slot = symbol.codePoint - 0xf000;
+      const glyph = symbolUppercase[slot - 0x41] ?? symbolLowercase[slot - 0x61] ?? symbolOperators.get(slot);
+      if (glyph) span.textContent = glyph;
+    }
+    set(span, symbol.fontFamily, baseLanguage);
+    return;
+  }
+  set(span, baseFamily, baseLanguage);
+  const groups: Array<{ text: string; role: WordFontRole }> = [];
+  let previous: WordFontRole = 'ascii';
+  for (const { segment } of graphemes.segment(value)) {
+    const role = wordFontRole(segment, run, previous);
+    if (groups.at(-1)?.role === role) groups.at(-1)!.text += segment;
+    else groups.push({ text: segment, role });
+    previous = role;
+  }
+  const eastAsiaFont = typeof run.eastAsiaFont === 'string' && run.eastAsiaFont.toLowerCase() === 'times new roman'
+    && run.asciiFont && run.asciiFont === run.highAnsiFont ? run.asciiFont : run.eastAsiaFont;
+  const selected = groups.map(group => ({ ...group,
+    family: (group.role === 'complex' ? run.complexScriptFont : group.role === 'eastAsia' ? eastAsiaFont
+      : group.role === 'ascii' ? run.asciiFont : run.highAnsiFont) ?? baseFamily,
+    language: (group.role === 'complex' ? run.bidiLanguage : group.role === 'eastAsia' ? run.eastAsiaLanguage : undefined) ?? baseLanguage,
+  }));
+  if (selected.length === 1) {
+    const [selection] = selected;
+    set(span, selection!.family, selection!.language, selection!.role === 'complex');
+  } else if (selected.some(group => group.family !== baseFamily || group.language !== baseLanguage || group.role === 'complex')) {
+    span.replaceChildren(...selected.map(group => {
+      const segment = span.ownerDocument.createElement('span');
+      segment.textContent = group.text;
+      segment.dataset.wordFontRole = group.role;
+      set(segment, group.family, group.language, group.role === 'complex');
+      return segment;
+    }));
+  }
+}
+
+export async function loadWordFace(part: WordFontPart, read: (resource: string) => Promise<FontAsset>): Promise<FontFace> {
+  const asset = await read(part.path);
+  const bytes = Uint8Array.from(atob(asset.base64), character => character.charCodeAt(0));
+  return new FontFace(part.family, bytes, { style: part.style, weight: part.weight }).load();
+}
+
+export async function readOfficeTypography(fonts: readonly FontFields[], read: (resource: string) => Promise<FontAsset>,
+  documentKind: 'Word' | 'Slide'): Promise<WordTypography> {
+  const families = new Map<string, string>();
+  const loaded = await Promise.all(fonts.map(async font => {
+    if (typeof font.name !== 'string' || !font.name) return undefined;
+    const key = font.name.toLowerCase();
+    const family = 'mokrew ' + documentKind + ' Font ' + ++wordFontSequence;
+    const variants = Array.isArray(font.embeddings) ? font.embeddings as FontFields[] : [];
+    const faces = await Promise.all(variants.map(async variant => {
+      if (typeof variant.partPath !== 'string') return undefined;
+      const style = String(variant.style ?? 'regular').toLowerCase();
+      const part = { family, path: variant.partPath, style: style.includes('italic') ? 'italic' : 'normal',
+        weight: style.includes('bold') ? 'bold' : 'normal' };
+      try {
+        return { part, face: await loadWordFace(part, read) };
+      } catch {
+        // Other variants, installed faces and the document's alternate family can still be used.
+        return undefined;
+      }
+    }));
+    const available = faces.filter((result): result is NonNullable<typeof result> => result !== undefined);
+    const category = font.pitch === 'fixed' ? 'monospace' : defaultFamilies.get(String(font.family ?? ''));
+    const css = officeFontList([
+      ...(available.length ? [family] : []), font.name,
+      ...(typeof font.alternateName === 'string' ? [font.alternateName] : []),
+      ...(officeSubstitutions.get(key) ?? (category ? [category] : [])),
+    ]);
+    return { key, css, available };
+  }));
+  const faces: FontFace[] = [];
+  const parts: WordFontPart[] = [];
+  const embedded = new Set<string>();
+  for (const font of loaded) if (font) {
+    families.set(font.key, font.css);
+    if (font.available.length) embedded.add(font.key);
+    for (const { part, face } of font.available) { parts.push(part); faces.push(face) }
+  }
+  return { families, faces, parts, embedded, used: new Set(), availability: new Map() };
+}
+
+export const readWordTypography = (fonts: readonly FontFields[], read: (resource: string) => Promise<FontAsset>) =>
+  readOfficeTypography(fonts,read,'Word');
+
+export function officeFontAvailable(name: string, availability: Map<string,boolean>): boolean {
+  const key = name.toLowerCase().trim();
+  if (!key) return false;
+  if (generics.has(key)) return true;
+  const cached = availability.get(key);
+  if (cached !== undefined) return cached;
+  const canvas = document.createElement('canvas').getContext('2d');
+  if (!canvas) return true;
+  const sample='TszWi1 m——Å 北河あいう الجسر';
+  const fallbacks=['monospace','serif','sans-serif'];
+  const metric = (family: string) => {
+    canvas.font = '48px ' + family;
+    const m = canvas.measureText(sample);
+    return [m.width,m.actualBoundingBoxLeft,m.actualBoundingBoxRight,m.actualBoundingBoxAscent,m.actualBoundingBoxDescent].join(',');
+  };
+  const installed = fallbacks.some(fallback => metric(officeFontList([name,fallback])) !== metric(fallback));
+  availability.set(key,installed);
+  return installed;
+}
+
+export function missingWordFonts(typography: WordTypography | undefined): string[] {
+  if (!typography?.used.size) return [];
+  const ignored = new Set<string>();
+  const missing: string[] = [];
+  for (const name of typography.used) {
+    const key = name.toLowerCase().trim();
+    if (!key || ignored.has(key) || typography.embedded.has(key)) continue;
+    ignored.add(key);
+    if (!officeFontAvailable(name,typography.availability)) missing.push(name);
+  }
+  return missing.sort((a,b) => a.localeCompare(b));
+}

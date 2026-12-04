@@ -1,0 +1,201 @@
+import { button, element, field, input } from './dom.js';
+import { officeLabel } from './office-ribbon.js';
+import type { Workbench } from './web.js';
+
+export type PdfOcrBox = [number, number, number, number];
+type Line = { text: string; rect: PdfOcrBox; confidence: number };
+export type PdfOcrResult = { pageNumber: number; region?: PdfOcrBox; runs: Line[] };
+type Selection = { page: number; total: number; region?: PdfOcrBox };
+type Services = {
+  selection(): Selection;
+  revision(): number;
+  languages(signal: AbortSignal): Promise<{ available: boolean; languages: string[] }>;
+  recognize(page: number, languages: string[], signal: AbortSignal, region?: PdfOcrBox): Promise<PdfOcrResult>;
+  locate(page: number, bounds: PdfOcrBox): void;
+  write(pages: PdfOcrResult[], revision: number, editable: boolean, signal: AbortSignal): Promise<void>;
+};
+type Status = 'queued' | 'reading' | 'done' | 'empty' | 'error' | 'cancelled';
+type Result = { page: number; status: Status; result?: PdfOcrResult; error?: string; card?: HTMLElement };
+const lowConfidence = .75;
+
+export function pdfPageRange(text: string, total: number, limit = 200): number[] {
+  const pages = new Set<number>();
+  for (const part of text.split(/[,，]/u)) {
+    const range = part.trim().match(/^(\d+)(?:\s*[-–]\s*(\d+))?$/u);
+    if (!range) return [];
+    const first = Number(range[1]), last = Number(range[2] ?? range[1]);
+    if (!Number.isSafeInteger(first) || !Number.isSafeInteger(last) || first < 1 || last < first || last > total || last-first >= limit) return [];
+    for (let page = first; page <= last; page++) pages.add(page);
+  }
+  return pages.size <= limit ? [...pages].sort((a, b) => a-b) : [];
+}
+
+export function createPdfOcrPanel(app: Workbench, service: Services) {
+  const local = (zh: string, en: string) => officeLabel(app, [zh, en]);
+  const root = element('div', 'pdf-ocr-panel');
+  const lifetime = new AbortController();
+  const language = element('select');
+  language.setAttribute('aria-label', local('识别语言', 'Recognition language'));
+  language.append(new Option(local('自动检测', 'Detect automatically'), ''));
+  const range = input(local('页码范围', 'Page range'), String(service.selection().page));
+  range.setAttribute('aria-label', local('页码范围', 'Page range'));
+  range.placeholder = '1–3, 5';
+  const options = element('div', 'pdf-ocr-options');
+  const list = element('div', 'pdf-ocr-results');
+  const report = element('div', 'muted');
+  report.setAttribute('role', 'status');
+  const available = element('div', 'muted');
+  let ready = false;
+  let loading = true;
+  let batch: AbortController | undefined;
+  let revision = -1;
+  let capturedLanguages: string[] = [];
+  let results: Result[] = [];
+  let writing = false;
+
+  const current = button(local('识别当前页', 'Recognize current page'), () => {
+    const { page } = service.selection();
+    app.act(() => recognize([page]));
+  }, 'file-text');
+  const area = button(local('识别选区', 'Recognize region'), () => {
+    const { page, region } = service.selection();
+    if (region) app.act(() => recognize([page], region));
+  }, 'scan');
+  const multiple = button(local('识别指定页', 'Recognize page range'), () => {
+    const pages = pdfPageRange(range.value, service.selection().total);
+    if (!pages.length) { report.textContent = local('请输入有效的页码范围', 'Enter a valid page range'); range.focus(); return }
+    app.act(() => recognize(pages));
+  }, 'layers');
+  const stop = button(local('停止识别', 'Stop recognition'), () => batch?.abort(), 'square');
+  const save = button(local('写入可搜索文字层', 'Write searchable text layer'), () => app.act(() => write(false)), 'save', 'primary-button');
+  const editable = button(local('写为可编辑文字', 'Write editable text'), () => app.act(() => write(true)), 'square-pen');
+  current.append(element('span', '', local('当前页', 'Current page')));
+  area.append(element('span', '', local('选区', 'Region')));
+  multiple.append(element('span', '', local('页范围', 'Page range')));
+  stop.append(element('span', '', local('停止', 'Stop')));
+  save.append(element('span', '', local('写入可搜索文字层', 'Write searchable text layer')));
+  editable.append(element('span', '', local('写为可编辑文字', 'Write editable text')));
+  options.append(current, area, multiple, stop);
+  const outputs = element('div', 'pdf-ocr-options');
+  outputs.append(save, editable);
+  root.append(field(local('识别语言', 'Recognition language'), language), field(local('页码范围', 'Page range'), range),
+    options, available, report, outputs, list);
+  range.addEventListener('keydown', event => { if (event.key === 'Enter' && !event.isComposing) multiple.click() });
+
+  function update() {
+    const busy = Boolean(batch) || writing;
+    current.disabled = !ready || busy;
+    multiple.disabled = current.disabled;
+    area.disabled = current.disabled || !service.selection().region;
+    language.disabled = !ready || busy;
+    range.disabled = !ready || busy;
+    stop.hidden = !batch;
+    editable.disabled = save.disabled = busy || !results.some(result => result.result?.runs.some(line => line.text.trim()));
+  }
+
+  function show(result: Result) {
+    const messages: Record<Status, [string, string]> = {
+      queued: ['等待识别', 'Queued'], reading: ['识别中', 'Recognizing'], done: ['已识别', 'Recognized'],
+      empty: ['没有识别到文字', 'No text recognized'], error: ['识别失败', 'Failed'], cancelled: ['已停止', 'Stopped'],
+    };
+    const card = element('section', 'pdf-ocr-page');
+    card.dataset.ocrPage = String(result.page);
+    card.dataset.ocrStatus = result.status;
+    card.append(element('div', 'pdf-ocr-page-status',
+      local('第 ' + result.page + ' 页', 'Page ' + result.page) + ' · ' + local(...messages[result.status])));
+    if (result.error) card.append(element('p', 'muted', result.error));
+    if (result.result?.runs.length) {
+      const snippets = element('div', 'pdf-ocr-lines');
+      for (const [index, line] of result.result.runs.entries()) {
+        const wrapper = element('label', 'pdf-ocr-line');
+        const confidence = Math.round(line.confidence * 100) + '%';
+        if (line.confidence < lowConfidence) wrapper.dataset.lowConfidence = 'true';
+        wrapper.append(element('span', 'muted', line.confidence < lowConfidence ? local('低置信度 ', 'Low confidence ') + confidence : confidence));
+        const edit = element('textarea');
+        edit.rows = 2;
+        edit.value = line.text;
+        edit.setAttribute('aria-label', local('识别行 ', 'Recognized line ') + (index + 1));
+        edit.dataset.ocrLine = String(index + 1);
+        const locate = () => service.locate(result.page, line.rect);
+        edit.addEventListener('focus', locate);
+        edit.addEventListener('pointerdown', locate);
+        edit.addEventListener('input', () => { line.text = edit.value; update() });
+        wrapper.append(edit);
+        snippets.append(wrapper);
+      }
+      card.append(snippets);
+    }
+    if (result.card?.isConnected) result.card.replaceWith(card);
+    else list.append(card);
+    result.card = card;
+  }
+
+  async function recognize(pages: number[], region?: PdfOcrBox) {
+    if (batch || !ready) return;
+    const controller = new AbortController();
+    batch = controller;
+    revision = service.revision();
+    capturedLanguages = language.value ? [language.value] : [];
+    results = pages.map(page => ({ page, status: 'queued' }));
+    list.replaceChildren();
+    report.textContent = '';
+    results.forEach(show);
+    update();
+    let finished = 0;
+    const signal = AbortSignal.any([controller.signal, lifetime.signal]);
+    try {
+      for (const result of results) {
+        if (signal.aborted) { result.status = 'cancelled'; show(result); continue }
+        result.status = 'reading';
+        show(result);
+        try {
+          if (revision !== service.revision()) throw new Error(local('PDF 已修改，请重新识别', 'The PDF changed. Run recognition again.'));
+          result.result = await service.recognize(result.page, capturedLanguages, signal, region);
+          result.status = result.result.runs.length ? 'done' : 'empty';
+          finished++;
+        } catch (error) {
+          result.status = signal.aborted ? 'cancelled' : 'error';
+          if (result.status === 'error') result.error = error instanceof Error ? error.message : String(error);
+        }
+        show(result);
+      }
+      report.textContent = local('已处理 ', 'Processed ') + finished + ' / ' + pages.length;
+    } finally { batch = undefined; update() }
+  }
+
+  async function write(asEditable: boolean) {
+    const pages = results.flatMap(result => {
+      const saved = result.result;
+      if (!saved) return [];
+      const runs = saved.runs.flatMap(line => line.text.trim()
+        ? [{ ...line, text: line.text.trim().replace(/[\r\n\t]+/gu, ' ') }] : []);
+      return runs.length ? [{ ...saved, runs }] : [];
+    });
+    if (!pages.length) return;
+    writing = true;
+    update();
+    try {
+      await service.write(pages, revision, asEditable, lifetime.signal);
+      revision = service.revision();
+      report.textContent = asEditable ? local('已写入可编辑文字', 'Editable text written')
+        : local('已写入可搜索文字层', 'Searchable text layer written');
+    } finally { writing = false; update() }
+  }
+
+  update();
+  void service.languages(lifetime.signal).then(result => {
+    loading = false;
+    ready = result.available;
+    const names = new Intl.DisplayNames([app.language], { type: 'language', fallback: 'code' });
+    for (const item of result.languages) language.append(new Option((names.of(item) ?? item) + ' (' + item + ')', item));
+    available.textContent = ready ? '' : local('当前平台没有可用的本机识别服务', 'Local recognition is unavailable on this platform');
+    update();
+  }).catch(error => {
+    if (lifetime.signal.aborted) return;
+    loading = false;
+    available.textContent = error instanceof Error ? error.message : String(error);
+    update();
+  });
+  available.textContent = loading ? local('正在读取识别语言', 'Loading recognition languages') : '';
+  return { root, update, dispose: () => lifetime.abort() };
+}

@@ -1,0 +1,116 @@
+import assert from 'node:assert/strict';
+import { copyFileSync, mkdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { unzipSync } from 'fflate';
+
+const transitional = 'docx-67-intake-transitional.docx';
+const convertedStrict = 'docx-67-intake-transitional-strict.docx';
+const strict = 'docx-67-calibration-strict.docx';
+const convertedTransitional = 'docx-67-calibration-strict-transitional.docx';
+const overlay = 'docx-67-overlay-vml.docx';
+const intake = 'Bay 67 Intake Reading Notice';
+const calibration = 'Bay 67 Calibration Notice';
+const handover = 'The Bay 67 instrument handover is recorded.';
+const paper = '.document-body .office-page[data-document-page="1"]';
+const dialog = '.word-conformance-dialog[open]';
+const ribbon = '.document-ribbon:not([hidden])';
+
+export const wordConformanceFixtures = [transitional, strict, overlay];
+
+export async function checkDocxConformance(context) {
+  const { openOffice, activeDocument, evaluate, until, shot, hit, click, valueOf, toggleMax, project, savedChecklistSamples,
+    host, ui, waitForForm, passed } = context;
+  const bytes = name => readFileSync(join(project, name));
+  const shown = (selector, ...text) => until(() => evaluate(JSON.stringify(text) + '.every(text => ' + ui(selector)
+    + '?.innerText.includes(text))'), text.join(', ') + ' are painted');
+  const button = label => dialog + ' button[aria-label=' + JSON.stringify(label) + ']';
+  const validate = async family => {
+    const id = await activeDocument();
+    const { content } = await host.runtime.dispatch('document.preview', { id, view:'word-schema-validation' });
+    assert.deepEqual([content.family, content.invalidParts, content.issueCount], [family, 0, 0]);
+  };
+  const edit = async () => {
+    await hit('show the editable Word ribbon', '.document-mode[aria-label="编辑"]');
+    await until(() => evaluate('Boolean(' + ui(ribbon) + ')'), 'the Word ribbon has loaded');
+  };
+  const convert = async () => {
+    await click('.office-file-menu');
+    await hit('open the conformance conversion report', '[role=menuitem][aria-label="转换一致性类别"]');
+  };
+  const saveCopy = async name => {
+    await hit('choose where to save the validated conversion', button('保存转换副本'));
+    const picker = '.path-picker[open]';
+    const accept = picker + ' .path-picker-accept:not(:disabled)';
+    await until(() => evaluate('Boolean(' + ui(accept) + ')'), 'the converted Word copy has an available path');
+    assert.equal(await evaluate(ui(picker + ' .path-picker-details input') + '?.value'), name);
+    await click(accept);
+    await until(() => evaluate('Boolean(' + ui('.tab[data-active=true] button[aria-label=' + JSON.stringify(name) + ']')
+      + ' && ' + ui(paper) + ')'), 'the converted native Word file is reopened');
+    if (savedChecklistSamples) {
+      mkdirSync(savedChecklistSamples, { recursive:true });
+      copyFileSync(join(project,name), join(savedChecklistSamples,name));
+    }
+  };
+  const picture = () => until(() => evaluate(ui(paper + ' img[src]') + '?.naturalWidth > 0'), 'paint the original calibration figure');
+
+  await openOffice(transitional, paper);
+  const intakeSource = bytes(transitional);
+  await shown(paper, intake);
+  await picture();
+  await edit();
+  const intakeId = await activeDocument();
+  await hit('show the Insert ribbon', '[role=tab][aria-label="插入"]');
+  await hit('insert a native source paragraph', ribbon + ' button[aria-label="插入段落"]');
+  await until(() => evaluate('Boolean(' + ui('.form-popover textarea') + ')'), 'the editable paragraph form is visible');
+  await valueOf('.form-popover textarea', handover);
+  await click('.form-popover button[type=submit]');
+  await waitForForm();
+  await shown(paper, handover);
+
+  await convert();
+  await shown(dialog, '当前类别 · Transitional', '目标类别 · Strict', '已通过目标 XML 模式验证', '受影响的部件',
+    '关系类型', '布尔词法值 · 2', '_rels/brief.xml.rels', 'brief.xml');
+  await shot('checklist-docx-67-transition-report-to-strict');
+  await saveCopy(convertedStrict);
+  await shown(paper, intake, handover, 'Canal operations', 'Override text:', 'Check synchronization:');
+  await picture();
+  await validate('strict');
+  assert.notEqual(await activeDocument(), intakeId);
+  assert.deepEqual(bytes(transitional), intakeSource);
+  const strictCopy = unzipSync(bytes(convertedStrict));
+  assert.deepEqual(strictCopy['media/calibration.png'], unzipSync(intakeSource)['media/calibration.png']);
+  const internal = Buffer.from(strictCopy['brief.xml']).toString();
+  assert.match(internal, /<w:b w:val="true"\/>/u);
+  assert.match(internal, /w:conformance="strict"/u);
+  await shot('checklist-docx-67-converted-strict-reopened');
+  await toggleMax(false);
+
+  await openOffice(strict, paper);
+  const strictSource = bytes(strict);
+  await shown(paper, calibration);
+  await edit();
+  await convert();
+  await shown(dialog, '当前类别 · Strict', '目标类别 · Transitional', '已通过目标 XML 模式验证', '关系类型');
+  await shot('checklist-docx-67-transition-report-to-transitional');
+  await saveCopy(convertedTransitional);
+  await shown(paper, calibration, 'Canal operations');
+  await validate('transitional');
+  assert.deepEqual(bytes(strict), strictSource);
+  assert.match(Buffer.from(unzipSync(bytes(convertedTransitional))['brief.xml']).toString(), /w:conformance="transitional"/u);
+  await shot('checklist-docx-67-converted-transitional-reopened');
+  await toggleMax(false);
+
+  await openOffice(overlay, paper);
+  const original = bytes(overlay);
+  await shown(paper, 'Bay 67 Legacy Overlay Notice');
+  await picture();
+  await edit();
+  await convert();
+  await shown(dialog + ' [data-word-conversion-issue="legacy-markup"]', '旧版兼容标记', 'brief.xml', 'v:rect');
+  assert.equal(await evaluate('Boolean(' + ui(button('保存转换副本')) + ')'), false);
+  assert.deepEqual(bytes(overlay), original);
+  await shot('checklist-docx-67-legacy-conversion-blocked');
+  await click(button('关闭'));
+  await toggleMax(false);
+  passed('DOCX-E293');
+}

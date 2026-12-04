@@ -1,0 +1,87 @@
+// @ts-nocheck
+// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/syntax/objectParser/pdfIndirectObjectParser.mjs
+import { PdfObjectParser } from './pdfObjectParser.js';
+import { matchesPdfKeyword, parsePdfStreamBoundary, skipPdfTrivia, } from './pdfStreamBoundaries.js';
+import { isPdfDict, } from '../pdfValues.js';
+import { PdfSyntaxError } from '../pdfSyntaxError.js';
+function endobjOffset(buffer, offset) {
+    const endOffset = skipPdfTrivia(buffer, offset);
+    if (!matchesPdfKeyword(buffer, endOffset, 'endobj')) {
+        throw new PdfSyntaxError('PDF indirect object must terminate with endobj', endOffset,
+            buffer.length - endOffset < 'endobj'.length ? 'unexpected-end' : 'invalid-syntax');
+    }
+    return endOffset;
+}
+function readUnsignedInteger(buffer, offset) {
+    let end = offset;
+    let value = 0;
+    while (buffer[end] >= 0x30 && buffer[end] <= 0x39) {
+        value = value * 10 + buffer[end] - 0x30;
+        if (!Number.isSafeInteger(value)) throw new PdfSyntaxError('PDF indirect-object identity is out of range', offset);
+        end += 1;
+    }
+    return end === offset ? null : { value, end };
+}
+export function parsePdfIndirectObjectAt(buffer, offset, options = {}) {
+    if (!Number.isSafeInteger(offset) || offset < 0 || offset >= buffer.length) return null;
+    const first = readUnsignedInteger(buffer, skipPdfTrivia(buffer, offset));
+    if (!first) return null;
+    const secondStart = skipPdfTrivia(buffer, first.end);
+    if (secondStart === first.end) return null;
+    const second = readUnsignedInteger(buffer, secondStart);
+    if (!second) return null;
+    const keyword = skipPdfTrivia(buffer, second.end);
+    if (keyword === second.end || !matchesPdfKeyword(buffer, keyword, 'obj')) return null;
+    const objectNumber = first.value;
+    const generationNumber = second.value;
+    if (objectNumber <= 0 || generationNumber > 65535) {
+        throw new PdfSyntaxError('PDF indirect-object identity is out of range', offset);
+    }
+    const contentStart = keyword + 'obj'.length;
+    const valueStart = skipPdfTrivia(buffer, contentStart);
+    const parser = new PdfObjectParser(buffer.toString('latin1', valueStart), 0,
+        { baseOffset: valueStart, maxDepth: options.maxDepth, trackSource: options.trackSource });
+    const parsedValue = parser.readValue();
+    const valueEnd = valueStart + parser.position();
+    const streamKeywordOffset = skipPdfTrivia(buffer, valueEnd);
+    const valueSpan = { startOffset: valueStart, endOffset: valueEnd };
+    const syntaxSpan = { startOffset: contentStart, endOffset: streamKeywordOffset };
+    if (matchesPdfKeyword(buffer, streamKeywordOffset, 'stream')) {
+        if (!isPdfDict(parsedValue)) {
+            throw new Error('PDF stream object must begin with a dictionary');
+        }
+        const boundary = parsePdfStreamBoundary(buffer, streamKeywordOffset, parsedValue, options);
+        const endOffset = endobjOffset(buffer, boundary.endOffset);
+        const value = {
+            kind: 'stream',
+            dict: parsedValue,
+            data: boundary.data,
+            source: {
+                ...boundary.source,
+                objectSpan: { startOffset: offset, endOffset: endOffset + 'endobj'.length },
+                dictionarySpan: valueSpan,
+            },
+        };
+        return {
+            objectNumber,
+            generationNumber,
+            value,
+            valueSpan,
+            syntaxSpan,
+            locations: options.trackSource ? parser.sourceLocations() : undefined,
+            startOffset: offset,
+            endOffset: endOffset + 'endobj'.length,
+        };
+    }
+    const endOffset = endobjOffset(buffer, valueEnd);
+    return {
+        objectNumber,
+        generationNumber,
+        value: parsedValue,
+        valueSpan,
+        syntaxSpan,
+        locations: options.trackSource ? parser.sourceLocations() : undefined,
+        startOffset: offset,
+        endOffset: endOffset + 'endobj'.length,
+    };
+}

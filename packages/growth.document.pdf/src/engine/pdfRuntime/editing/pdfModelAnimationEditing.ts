@@ -1,0 +1,47 @@
+import {effectivePdfVersion} from '../document/pdfDocumentHeader.js';
+import type {parsePdfDocumentModel} from '../document/pdfDocumentModel.js';
+import {pdfStructureRefKey} from '../document/pdfDocumentStructureHelpers.js';
+import {pdfNameValue} from '../syntax/pdfValueAccessors.js';
+import {isPdfRef,isPdfStream} from '../syntax/pdfValues.js';
+import {pdfDict,resolvedPdfDict,resolvePdfArray} from './pdfSessionMutationValues.js';
+
+type PdfModel = ReturnType<typeof parsePdfDocumentModel>;
+
+export function planPdfModelAnimationSpeed(model:PdfModel,command:{
+    pageNumber:number; annotationId:string; speed:number;
+}) {
+    const {pageNumber,annotationId,speed}=command;
+    if (Number(effectivePdfVersion(model))<1.7 || !Number.isSafeInteger(pageNumber) || pageNumber<1
+        || !Number.isFinite(speed) || speed<=0) throw new RangeError('Choose a model annotation and a positive playback speed.');
+    const page=model.getPages()[pageNumber-1];
+    const annotationRef=resolvePdfArray(model,page?.dict.entries.Annots)
+        .find(ref=>isPdfRef(ref) && 'annot:'+pdfStructureRefKey(ref)===annotationId);
+    const annotation=resolvedPdfDict(model,annotationRef);
+    if (annotation && pdfNameValue(model.resolve(annotation.entries.Subtype))==='3D') {
+        const source=annotation.entries['3DD'];
+        const resolved=model.resolve(source);
+        const streamRef=isPdfStream(resolved) ? source : resolvedPdfDict(model,source)?.entries['3DD'];
+        const stream=model.resolve(streamRef);
+        const animation=isPdfStream(stream) ? resolvedPdfDict(model,stream.dict.entries.AN) : undefined;
+        const mode=pdfNameValue(model.resolve(animation?.entries.Subtype));
+        if (!isPdfRef(streamRef) || !isPdfStream(stream) || !animation || (mode!=='Linear' && mode!=='Oscillating')
+            || pdfNameValue(model.resolve(stream.dict.entries.Subtype))!=='U3D') {
+            throw new Error('The selected classic PDF annotation has no supported model animation.');
+        }
+        return {objects:[{ref:streamRef,value:{...stream,
+            dict:pdfDict({...stream.dict.entries,AN:pdfDict({...animation.entries,TM:speed})}),
+        }}]};
+    }
+    const settings=resolvedPdfDict(model,annotation?.entries.RichMediaSettings);
+    const activation=resolvedPdfDict(model,settings?.entries.Activation);
+    const animation=resolvedPdfDict(model,activation?.entries.Animation);
+    const mode=pdfNameValue(model.resolve(animation?.entries.Subtype));
+    if (!annotation || !settings || !activation || !animation || (mode!=='Linear' && mode!=='Oscillating')
+        || pdfNameValue(model.resolve(annotation.entries.Subtype))!=='RichMedia') {
+        throw new Error('The selected PDF annotation has no supported model animation.');
+    }
+    const revisedAnimation=pdfDict({...animation.entries,Speed:speed});
+    const revisedActivation=pdfDict({...activation.entries,Animation:revisedAnimation});
+    const revisedSettings=pdfDict({...settings.entries,Activation:revisedActivation});
+    return {objects:[{ref:annotationRef,value:pdfDict({...annotation.entries,RichMediaSettings:revisedSettings})}]};
+}

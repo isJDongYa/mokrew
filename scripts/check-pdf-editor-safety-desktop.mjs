@@ -1,0 +1,158 @@
+import assert from 'node:assert/strict';
+import { copyFileSync, mkdirSync,readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+const fixture='pdf-47-viewport-physical-scale.pdf';
+const other='pdf-49-canal-map-background-and-image-watermark.pdf';
+export const pdfEditorSafetyFixtures=[fixture,other];
+const canvas=page=>`.pdf-stage[data-page="${page}"]:not([hidden]) canvas.pdf-page`;
+const button=caption=>`button[aria-label=${JSON.stringify(caption)}]`;
+const editing='button.document-mode[aria-label="编辑"]';
+const ribbon='.document-ribbon:not([hidden])';
+const readPage='.document-reading-controls:not([hidden]) input[aria-label="页码"]';
+
+export async function checkPdfKeyboardDesktop(context) {
+  const {activeDocument,call,evaluate,host,passed,project,reopenSavedOffice,resize,savedChecklistSamples,shot,toggleMax,ui,until}=context;
+  const author='Keyboard-only PDF native edit';
+  const activate=async selector=>{
+    await until(()=>evaluate(`(() => {
+      const control=${ui(selector)};
+      if (!control || control.disabled || control.closest('[hidden],[inert]')) return false;
+      control.focus({preventScroll:true}); return document.activeElement===control;
+    })()`),'a keyboard-focusable control '+selector);
+    await call('Input.dispatchKeyEvent',{type:'keyDown',key:'Enter',code:'Enter',windowsVirtualKeyCode:13,nativeVirtualKeyCode:13,text:'\r',unmodifiedText:'\r'});
+    await call('Input.dispatchKeyEvent',{type:'keyUp',key:'Enter',code:'Enter',windowsVirtualKeyCode:13});
+  };
+  await resize(1560,980);
+  await activate('.file-row[aria-label='+JSON.stringify(fixture)+']');
+  await until(()=>evaluate(`Boolean(${ui(canvas(1))} && ${ui('.tab[data-active=true] .title[aria-label='+JSON.stringify(fixture)+']')})`),'Enter opens and draws the PDF');
+  await activate('[data-window=editor] .dock-nav-menu');
+  await activate('[role=menuitem][aria-label="最大化"]');
+  await activate(editing);
+  await activate(ribbon+' [role=tab][aria-label="编辑"]');
+  await activate(ribbon+' '+button('添加文字'));
+  const input='.form-popover input[aria-label="文字"]';
+  await until(()=>evaluate(`document.activeElement===${ui(input)}`),'native edit form focuses the text entry from keyboard');
+  await call('Input.insertText',{text:author});
+  await call('Input.dispatchKeyEvent',{type:'keyDown',key:'Enter',code:'Enter',windowsVirtualKeyCode:13,nativeVirtualKeyCode:13,text:'\r',unmodifiedText:'\r'});
+  await call('Input.dispatchKeyEvent',{type:'keyUp',key:'Enter',code:'Enter',windowsVirtualKeyCode:13});
+  const id=await activeDocument();
+  await until(async()=>((await host.runtime.dispatch('document.status',{id})).dirty),'the native revision is pending after a keyboard edit');
+  await activate(ribbon+' .office-quick-actions '+button('保存'));
+  await until(async()=>!(await host.runtime.dispatch('document.status',{id})).dirty,'save the native PDF through an actual focused key action');
+  await shot('checklist-pdf-keyboard-open-edit-save');
+  await reopenSavedOffice(fixture,canvas(1));
+  const saved=(await host.runtime.dispatch('document.preview',{id:await activeDocument(),page:1})).content;
+  assert.ok(saved.pages[0].textItems.some(item=>item.text===author));
+  if (savedChecklistSamples) {
+    mkdirSync(savedChecklistSamples,{recursive:true});
+    copyFileSync(join(project,fixture),join(savedChecklistSamples,'pdf-47-keyboard-native-reopened.pdf'));
+  }
+  passed('PDF-V121');
+}
+
+export async function checkPdfIsolationDesktop(context) {
+  const {activeDocument,evaluate,hit,host,passed,project,resize,savedChecklistSamples,saveDocument,shot,toggleMax,ui,until,valueOf,waitForForm}=context;
+  const name='same.pdf';
+  const a=join(project,'harbor-a',name), b=join(project,'harbor-b',name);
+  for (const [dir,path,source] of [['harbor-a',a,fixture],['harbor-b',b,other]]) {
+    mkdirSync(join(project,dir),{recursive:true});
+    copyFileSync(join(project,source),path);
+  }
+  const beforeB=readFileSync(b);
+  const title=selector=>`.tab .title[title=${JSON.stringify(selector)}]`;
+  const row=selector=>`.file-row[data-path=${JSON.stringify(selector)}]`;
+  const read=async(id,page=1)=>(await host.runtime.dispatch('document.preview',{id,page})).content;
+  const visible=needle=>evaluate(`${ui('.pdf-stage[data-page="1"] .pdf-text')}?.textContent.includes(${JSON.stringify(needle)})`);
+  const zoom='.document-pane input[data-zoom]';
+  const openFiles=async path=>{
+    await hit('choose same named PDF from '+path,row(path));
+    return until(async()=>await evaluate(`Boolean(${ui('.tab[data-active="true"] '+title(path).slice(5))} && ${ui(canvas(1))})`) && await activeDocument(),
+      'open the selected alias in its own tab');
+  };
+  await resize(1560,970);
+  await evaluate(`${ui('.file-list')}.dispatchEvent(new KeyboardEvent('keydown',{key:'F10',shiftKey:true,bubbles:true}))`);
+  await hit('load the two nested PDF test folders','[role=menuitem][aria-label="刷新"]');
+  for (const dir of ['harbor-a','harbor-b']) await hit('expand '+dir,`.file-row[aria-label=${JSON.stringify(dir)}]`);
+  const first=await openFiles(a);
+  await toggleMax(true);
+  await valueOf(zoom,'150');
+  await until(()=>evaluate(ui('.pdf-zoom-status')+'?.textContent.includes("150")'),'set a distinct zoom for the first file');
+  await hit('edit the first PDF only',editing);
+  await hit('show native editing tools',ribbon+' [role=tab][aria-label="编辑"]');
+  await hit('append a native edit for the first PDF only',ribbon+' '+button('添加文字'));
+  const draft='Only in harbor A native draft';
+  await valueOf('.form-popover input[aria-label="文字"]',draft);
+  await evaluate(`${ui('.form-popover form')}.requestSubmit()`);
+  await waitForForm();
+  await until(()=>visible(draft),'the first file actually renders its native draft');
+  const displayed='.pdf-stage[data-page="1"] [data-office-pdf-text]';
+  await evaluate(`(() => {
+    const text=[...document.querySelectorAll(${JSON.stringify(displayed)})].find(node=>node.textContent===${JSON.stringify(draft)});
+    const r=text.getBoundingClientRect();
+    text.dispatchEvent(new PointerEvent('pointerup',{bubbles:true,button:0,clientX:r.left+2,clientY:r.top+r.height/2}));
+  })()`);
+  await until(()=>evaluate(`${ui('.pdf-selection-status')}?.textContent==='原生文字'`),'select a native text item in the first PDF');
+  await hit('use the first PDF reader for a suspended page render','button.document-mode[aria-label="只读"]');
+  await until(()=>evaluate('Boolean('+ui(readPage)+')'),'return to the PDF reader');
+  await hit('show saved page geometry at 150 percent',button('单页查看'));
+  await evaluate(`(() => {
+    const original=window.fetch;
+    const state={sent:false,aborted:false,finished:false};
+    window.pdfDelayedPreview=state;
+    window.fetch=(url,options)=>{
+      if(url!=='/api/action'||typeof options?.body!=='string') return original(url,options);
+      const {action,args}=JSON.parse(options.body);
+      if(action!=='document.preview'||args.id!==${JSON.stringify(first)}||args.page!==2||args.view==='workbench') return original(url,options);
+      state.sent=true;
+      options.signal?.addEventListener('abort',()=>{state.aborted=true},{once:true});
+      const issued=original(url,{...options,signal:undefined});
+      return new Promise((resolve,reject)=>{state.release=()=>issued.then(response=>{state.finished=true;resolve(response)},reject)});
+    };
+    state.restore=()=>{window.fetch=original};
+  })()`);
+  await valueOf(readPage,'2');
+  await until(()=>evaluate('window.pdfDelayedPreview.sent'),'issue a real page projection on the first tab');
+  await toggleMax(false);
+  const second=await openFiles(b);
+  assert.notEqual(first,second);
+  await until(()=>evaluate('window.pdfDelayedPreview.aborted'),'switching tabs cancels the old raster request');
+  await until(()=>visible('Canal map: authors'),'the second same-name file renders its own native content');
+  const independentZoom=await evaluate(ui('.pdf-zoom-status')+'?.textContent');
+  assert.ok(!independentZoom.includes('150'));
+  assert.equal(await evaluate(ui('.pdf-selection-status')+'?.hidden'),true);
+  assert.ok(!(await read(second)).pages[0].textItems.some(item=>item.text===draft));
+  const currentPage=await evaluate(ui('.pdf-page-status')+'?.textContent');
+  await evaluate('window.pdfDelayedPreview.release(); window.pdfDelayedPreview.restore()');
+  await until(()=>evaluate('window.pdfDelayedPreview.finished'),'receive the deliberately late first PDF page response');
+  assert.equal(await activeDocument(),second);
+  assert.ok(await visible('Canal map: authors'));
+  assert.equal(await evaluate(ui('.pdf-page-status')+'?.textContent'),currentPage);
+  assert.ok(!await evaluate(`${ui('.pdf-stage[data-page="2"] .pdf-text')}?.textContent.includes('Source Rotate 90')`));
+  await shot('checklist-pdf-same-name-tab-old-render-discarded');
+  await hit('go back to the first same-name tab',title(a));
+  await toggleMax(true);
+  await until(()=>evaluate(ui('.pdf-zoom-status')+'?.textContent.includes("150")'),'returning to the first tab restores its own zoom');
+  await valueOf(readPage,'1');
+  await editAndSave();
+  async function editAndSave() {
+    await hit('return to the first PDF native draft',editing);
+    await until(async()=>(await host.runtime.dispatch('document.status',{id:first})).dirty,'the first PDF draft remained live independently');
+    assert.ok((await read(first)).pages[0].textItems.some(item=>item.text===draft));
+    await saveDocument();
+  }
+  assert.deepEqual(readFileSync(b),beforeB);
+  await toggleMax(false);
+  await hit('close the first tab after its native file is saved',title(a)+' ~ .tab-close');
+  await until(()=>evaluate('!'+ui(title(a))),'close the saved alias before reopening');
+  await host.runtime.dispatch('document.discard',{id:first});
+  const reopened=await openFiles(a);
+  assert.notEqual(reopened,first);
+  assert.ok((await read(reopened)).pages[0].textItems.some(item=>item.text===draft));
+  if (savedChecklistSamples) {
+    mkdirSync(savedChecklistSamples,{recursive:true});
+    copyFileSync(a,join(savedChecklistSamples,'pdf-47-same-name-first-native-reopened.pdf'));
+    copyFileSync(b,join(savedChecklistSamples,'pdf-49-same-name-second-original.pdf'));
+  }
+  passed('PDF-V122','PDF-V123');
+}

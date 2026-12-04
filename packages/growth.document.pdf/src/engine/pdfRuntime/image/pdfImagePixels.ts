@@ -1,0 +1,74 @@
+// @ts-nocheck
+// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/image/pdfImagePixels.mjs
+import { colorFromPdfPaintingSpace } from '../color/pdfColorspaces.js';
+import { indexedBaseColorComponents } from '../color/pdfColorConversion.js';
+import { pdfNameValue as nameValue, pdfNumberArray as numberArray, } from '../syntax/pdfValueAccessors.js';
+import { decodePdfImageSample, pdfImageComponentCount, pdfImageDecodeArray, readPdfImageRawSamples, } from './pdfImageSamples.js';
+import { pdfImageAlphaMask, pdfImageSamplesAreColorKeyed, } from './pdfImageAlpha.js';
+import { resolvePdfImagePixelInfo, resolvePdfImagePixels, } from './pdfImagePixelInfo.js';
+export { resolvePdfImagePixelInfo, } from './pdfImagePixelInfo.js';
+function clampByte(value) {
+    return Math.max(0, Math.min(255, Math.round(value)));
+}
+function clampUnit(value) {
+    return Math.max(0, Math.min(1, value));
+}
+export function canDecodePdfImagePixels(context, stream) {
+    return Boolean(resolvePdfImagePixelInfo(context, stream));
+}
+export function decodePdfImagePixels(context, stream) {
+    const resolved = resolvePdfImagePixels(context, stream);
+    if (!resolved) {
+        throw new Error('PDF image stream cannot be decoded to pixels');
+    }
+    const { width, height, bitsPerComponent, colorSpace, data, jpx } = resolved;
+    const components = pdfImageComponentCount(colorSpace);
+    const sampleComponents = jpx?.components ?? components;
+    const embeddedMask=Boolean(jpx?.maskMode);
+    const decode = pdfImageDecodeArray(context, stream, colorSpace,jpx ? bitsPerComponent : undefined);
+    const colorKeyMask = embeddedMask ? null : numberArray(context.resolveValues(stream.dict.entries.Mask));
+    const alpha = embeddedMask ? null : pdfImageAlphaMask(context, stream, width, height);
+    const colorChannels=jpx?.colorChannels ?? Array.from({length:sampleComponents},(_,index)=>index).filter(index=>index!==jpx?.alphaChannel);
+    const matteSpace = colorSpace.kind === 'Indexed' ? colorSpace.baseSpace : colorSpace;
+    const matte = matteSpace && alpha?.matte?.length === pdfImageComponentCount(matteSpace) ? alpha.matte : null;
+    const renderingIntent = nameValue(context.resolve(stream.dict.entries.Intent)) ?? context.colorContext.renderingIntent;
+    const colorContext = { ...context.colorContext, renderingIntent };
+    const rgba = Buffer.alloc(width * height * 4);
+    for (let y = 0; y < height; y += 1) {
+        for (let x = 0; x < width; x += 1) {
+            const pixel = y * width + x;
+            const rawSamples = readPdfImageRawSamples(data, width, sampleComponents, bitsPerComponent, x, y);
+            const colorSamples = colorChannels.map(channel=>rawSamples[channel]);
+            const opacity = alpha?.opacityAt(x, y) ?? (embeddedMask
+                ? clampUnit(decodePdfImageSample(rawSamples[jpx.alphaChannel] ?? 0, bitsPerComponent, [0, 1], 0))
+                : 1);
+            // Convert associated JPEG 2000 samples back to straight colour before PNG applies opacity.
+            const sampleMax=(2**bitsPerComponent)-1;
+            const decodedSamples = colorSamples.map((sample, component) => {
+                const straight=jpx?.maskMode===2 ? opacity===0 ? 0 : Math.min(sampleMax,sample/opacity) : sample;
+                return decodePdfImageSample(straight, bitsPerComponent, decode, component);
+            });
+            let rgb;
+            if (!matte) {
+                rgb = colorFromPdfPaintingSpace(colorContext, colorSpace, decodedSamples);
+            } else if (opacity === 0) {
+                rgb = [0, 0, 0];
+            } else {
+                // ISO 32000-1 §11.6.5.3 inverts the matte blend in the parent colour space before RGB conversion.
+                const blend = colorSpace.kind === 'Indexed' ? indexedBaseColorComponents(colorSpace, decodedSamples[0]) : decodedSamples;
+                const unblended = blend.map((sample, index) => matte[index] + (sample - matte[index]) / opacity);
+                rgb = colorFromPdfPaintingSpace(colorContext, matteSpace, unblended);
+            }
+            const [red, green, blue] = rgb
+                .map(component => clampByte(component * 255));
+            const offset = pixel * 4;
+            rgba[offset] = red;
+            rgba[offset + 1] = green;
+            rgba[offset + 2] = blue;
+            rgba[offset + 3] = pdfImageSamplesAreColorKeyed(colorSamples, colorKeyMask)
+                ? 0
+                : clampByte(opacity * 255);
+        }
+    }
+    return { width, height, rgba };
+}

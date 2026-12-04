@@ -1,0 +1,77 @@
+{
+  "id": "mokrew.peers",
+  "version": "0.5.0",
+  "entry": "./dist/index.js",
+  "provides": [
+    {
+      "id": "mokrew.peers.operations",
+      "version": 1,
+      "interaction": "mixed",
+      "operations": [
+        "peer.list",
+        "peer.invite",
+        "peer.connect",
+        "peer.call",
+        "peer.revoke"
+      ]
+    },
+    {
+      "id": "mokrew.peers",
+      "version": 1,
+      "interaction": "call",
+      "operations": [
+        "display",
+        "accept"
+      ]
+    }
+  ],
+  "needs": [
+    {
+      "trait": {
+        "id": "mokrew.sessions",
+        "version": 1,
+        "interaction": "mixed",
+        "operations": [
+          "get",
+          "submit",
+          "snapshot",
+          "subscribe",
+          "recover",
+          "tree"
+        ]
+      }
+    }
+  ],
+  "environment": [
+    {
+      "trait": {
+        "id": "sand.credentials",
+        "version": 1,
+        "interaction": "call",
+        "operations": [
+          "get",
+          "put"
+        ]
+      }
+    },
+    {
+      "trait": {
+        "id": "sand.network",
+        "version": 1,
+        "interaction": "stream",
+        "operations": [
+          "request"
+        ]
+      }
+    }
+  ],
+  "dependencies": [],
+  "optionalDependencies": [],
+  "actions": [
+    "peer.list",
+    "peer.invite",
+    "peer.connect",
+    "peer.call",
+    "peer.revoke"
+  ]
+}

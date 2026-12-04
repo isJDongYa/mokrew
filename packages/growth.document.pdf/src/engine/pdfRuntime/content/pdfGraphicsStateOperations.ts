@@ -1,0 +1,194 @@
+// @ts-nocheck
+// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/content/pdfGraphicsStateOperations.mjs
+import { multiplyPdfMatrix as multiplyMatrix, } from '../geometry/pdfGeometry.js';
+import { pdfNameValue as nameValue, } from '../syntax/pdfValueAccessors.js';
+import { createInitialPdfAdvancedGraphicsState, restorePdfAdvancedGraphicsState, snapshotPdfAdvancedGraphicsState, } from './pdfAdvancedGraphicsState.js';
+import { lastPdfNumberOperand, pdfLineCapStyle, pdfLineJoinStyle, } from './pdfOperatorHelpers.js';
+export function createInitialPdfGraphicsState(initialCtm) {
+    return {
+        ctm: [...initialCtm],
+        lineWidth: 1,
+        lineCap: 'butt',
+        lineJoin: 'miter',
+        miterLimit: 10,
+        dashArray: [],
+        dashPhase: 0,
+        renderingIntent: 'RelativeColorimetric',
+        flatness: 1,
+        smoothness: 0,
+        strokeAdjustment: false,
+        strokeOverprint: false,
+        fillOverprint: false,
+        overprintMode: 0,
+        strokeColorSpace: 'DeviceGray',
+        fillColorSpace: 'DeviceGray',
+        strokeColor: [0, 0, 0],
+        fillColor: [0, 0, 0],
+        strokeAlpha: 1,
+        fillAlpha: 1,
+        blendMode: 'Normal',
+        alphaSource: false,
+        textKnockout: true,
+        softMask: null,
+        ...createInitialPdfAdvancedGraphicsState(),
+    };
+}
+export function snapshotPdfGraphicsState(state) {
+    return {
+        ctm: [...state.ctm],
+        lineWidth: state.lineWidth,
+        lineCap: state.lineCap,
+        lineJoin: state.lineJoin,
+        miterLimit: state.miterLimit,
+        dashArray: [...state.dashArray],
+        dashPhase: state.dashPhase,
+        renderingIntent: state.renderingIntent,
+        flatness: state.flatness,
+        smoothness: state.smoothness,
+        strokeAdjustment: state.strokeAdjustment,
+        strokeOverprint: state.strokeOverprint,
+        fillOverprint: state.fillOverprint,
+        overprintMode: state.overprintMode,
+        strokeColorSpace: state.strokeColorSpace,
+        fillColorSpace: state.fillColorSpace,
+        strokeColor: [...state.strokeColor],
+        strokeManagedColor: state.strokeManagedColor,
+        fillManagedColor: state.fillManagedColor,
+        fillColor: [...state.fillColor],
+        strokeAlpha: state.strokeAlpha,
+        fillAlpha: state.fillAlpha,
+        blendMode: state.blendMode,
+        alphaSource: state.alphaSource,
+        textKnockout: state.textKnockout,
+        softMask: state.softMask,
+        ...snapshotPdfAdvancedGraphicsState(state),
+    };
+}
+export function restorePdfGraphicsState(state, snapshot) {
+    state.ctm = [...snapshot.ctm];
+    state.lineWidth = snapshot.lineWidth;
+    state.lineCap = snapshot.lineCap;
+    state.lineJoin = snapshot.lineJoin;
+    state.miterLimit = snapshot.miterLimit;
+    state.dashArray = [...snapshot.dashArray];
+    state.dashPhase = snapshot.dashPhase;
+    state.renderingIntent = snapshot.renderingIntent;
+    state.flatness = snapshot.flatness;
+    state.smoothness = snapshot.smoothness;
+    state.strokeAdjustment = snapshot.strokeAdjustment;
+    state.strokeOverprint = snapshot.strokeOverprint;
+    state.fillOverprint = snapshot.fillOverprint;
+    state.overprintMode = snapshot.overprintMode;
+    state.strokeColorSpace = snapshot.strokeColorSpace;
+    state.fillColorSpace = snapshot.fillColorSpace;
+    state.strokeColor = [...snapshot.strokeColor];
+    state.strokeManagedColor = snapshot.strokeManagedColor;
+    state.fillManagedColor = snapshot.fillManagedColor;
+    state.fillColor = [...snapshot.fillColor];
+    state.strokeAlpha = snapshot.strokeAlpha;
+    state.fillAlpha = snapshot.fillAlpha;
+    state.blendMode = snapshot.blendMode;
+    state.alphaSource = snapshot.alphaSource;
+    state.textKnockout = snapshot.textKnockout;
+    state.softMask = snapshot.softMask;
+    restorePdfAdvancedGraphicsState(state, snapshot);
+}
+export function applyPdfLineWidth(renderOps, state, value) {
+    state.lineWidth = value;
+    renderOps.push({ type: 'setLineWidth', width: value });
+}
+export function applyPdfLineCap(renderOps, state, value) {
+    const style = pdfLineCapStyle(value);
+    if (style) {
+        state.lineCap = style;
+        renderOps.push({ type: 'setLineCap', style });
+    }
+}
+export function applyPdfLineJoin(renderOps, state, value) {
+    const style = pdfLineJoinStyle(value);
+    if (style) {
+        state.lineJoin = style;
+        renderOps.push({ type: 'setLineJoin', style });
+    }
+}
+export function applyPdfMiterLimit(renderOps, state, value) {
+    state.miterLimit = value;
+    renderOps.push({ type: 'setMiterLimit', limit: value });
+}
+export function applyPdfDash(renderOps, state, dashArray, phase) {
+    state.dashArray = [...dashArray];
+    state.dashPhase = phase;
+    renderOps.push({ type: 'setDash', dashArray: [...dashArray], phase });
+}
+export function applyPdfGraphicsStateStackOperator(renderOps, state, stack, initialCtm, operator) {
+    if (operator === 'q') {
+        stack.push(snapshotPdfGraphicsState(state));
+        renderOps.push({ type: 'save' });
+        return true;
+    }
+    if (operator === 'Q') {
+        const previous = stack.pop() ?? snapshotPdfGraphicsState(createInitialPdfGraphicsState(initialCtm));
+        restorePdfGraphicsState(state, previous);
+        renderOps.push({ type: 'restore' });
+        return true;
+    }
+    return false;
+}
+export function applyPdfGraphicsStateParameterOperator(renderOps, state, operator, operands) {
+    if (operator === 'cm' && operands.length >= 6) {
+        const values = operands.slice(-6).filter((entry) => typeof entry === 'number');
+        if (values.length === 6) {
+            const matrix = values;
+            state.ctm = multiplyMatrix(state.ctm, matrix);
+            renderOps.push({ type: 'transform', matrix: [...matrix] });
+        }
+        return true;
+    }
+    if (operator === 'w' && operands.length >= 1) {
+        const width = lastPdfNumberOperand(operands);
+        if (width !== null) {
+            applyPdfLineWidth(renderOps, state, width);
+        }
+        return true;
+    }
+    if (operator === 'J') {
+        applyPdfLineCap(renderOps, state, lastPdfNumberOperand(operands));
+        return true;
+    }
+    if (operator === 'j') {
+        applyPdfLineJoin(renderOps, state, lastPdfNumberOperand(operands));
+        return true;
+    }
+    if (operator === 'M') {
+        const limit = lastPdfNumberOperand(operands);
+        if (limit !== null) {
+            applyPdfMiterLimit(renderOps, state, limit);
+        }
+        return true;
+    }
+    if (operator === 'd' && operands.length >= 2) {
+        const phase = lastPdfNumberOperand(operands);
+        const dash = operands.find((entry) => Array.isArray(entry));
+        if (phase !== null && dash) {
+            applyPdfDash(renderOps, state, dash.filter((entry) => typeof entry === 'number' && Number.isFinite(entry)), phase);
+        }
+        return true;
+    }
+    if (operator === 'ri') {
+        const intent = nameValue(operands[operands.length - 1]);
+        if (intent) {
+            state.renderingIntent = intent;
+            renderOps.push({ type: 'setRenderingIntent', intent });
+        }
+        return true;
+    }
+    if (operator === 'i') {
+        const flatness = lastPdfNumberOperand(operands);
+        if (flatness !== null && flatness >= 0 && flatness <= 100) {
+            state.flatness = flatness;
+            renderOps.push({ type: 'setFlatnessTolerance', flatness });
+        }
+        return true;
+    }
+    return false;
+}

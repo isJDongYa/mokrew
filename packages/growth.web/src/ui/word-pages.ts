@@ -1,0 +1,682 @@
+import { paintWordDropCaps } from './word-typography-layout.js';
+import { element } from './dom.js';
+import { paintWordPageMargins } from './word-page-margins.js';
+import { fitWordFootnote } from './word-footnotes.js';
+import { planWordParagraphSplit } from './word-paragraph-flow.js';
+import { paintWordParagraphBorders } from './word-paragraph-surface.js';
+import { captureWordTabs, layoutWordTabs, paintWordTabBars, restoreWordTabs } from './word-tabs.js';
+import { measureWordTableContinuation, planWordTableRowSplit, wordTableFragment, wordTableGeometry, wordTableStartHeight } from './word-table-pagination.js';
+import { floatingWordPlacements, paintFloatingWordObjects, sameWordFloatPositions } from './word-floating-layout.js';
+import type { WordFloatingFrame, WordFloatingPlacement } from './word-floating-layout.js';
+import { planWordWrappedParagraph } from './word-wrapped-paragraph.js';
+import { wordFloatingTableOrigin } from './word-floating-table.js';
+import { paintWordReferencePageFields } from './word-field-pagination.js';
+
+type Fields = Record<string, unknown>;
+type RenderBlock = (block: Fields, story?: true) => HTMLElement;
+
+const object = (value: unknown): Fields => value && typeof value === 'object' && !Array.isArray(value) ? value as Fields : {};
+const items = (value: unknown): Fields[] => Array.isArray(value) ? value.map(object) : [];
+const visibleBlocks = (value: unknown) => items(value).filter(block => block.inParagraph !== true);
+const points = (value: unknown, fallback: number): number =>
+  typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+const pixels = (point: number): number => point * 4 / 3;
+
+type Break = 'page' | 'column';
+type Margin = { top: number; right: number; bottom: number; left: number };
+type PageStories = { header?: HTMLElement; footer?: HTMLElement };
+type Paper = { node: HTMLDivElement; section: Fields; margin: Margin; width: number; height: number; used: number;
+  notes: HTMLElement[]; separator?: HTMLElement; reserved: number; stories: PageStories; first: boolean; blank: boolean };
+
+function explicitPages(block: Fields): { block: Fields; before?: Break }[] {
+  let before: Break | undefined = object(block.paragraphFormat).pageBreakBefore === true ? 'page' : undefined;
+  const runs = items(block.runs);
+  const hard = (run: Fields) => {
+    const kind = object(run.break).kind;
+    return kind === 'page' || kind === 'column' ? kind : undefined;
+  };
+  if (!runs.some(hard)) return [{ block, before }];
+  const pages: { block: Fields; before?: Break }[] = [];
+  let chunk: Fields[] = [];
+  let offset = 0;
+  let chunkOffset = 0;
+  function push(): void {
+    pages.push({ block: { ...block, id: chunk.length ? block.id : undefined, wordSourceParagraph: block,
+      wordSourceOffset: chunkOffset, runs: chunk, text: chunk.map(run => run.text ?? '').join('') }, before });
+    chunk = [];
+  }
+  for (const run of runs) {
+    offset += typeof run.text === 'string' ? run.text.length : 0;
+    const kind = hard(run);
+    if (!kind) chunk.push(run);
+    else { push(); before = kind; chunkOffset = offset }
+  }
+  push();
+  // A break at the start of a paragraph moves that paragraph without duplicating it on the preceding page.
+  if (!pages[0]?.before && !items(pages[0]?.block.runs).length) pages.shift();
+  return pages;
+}
+
+function paperMargin(layout: Fields, settings: Fields, index: number): { margin: Margin; gutterSide: keyof Margin } {
+  const margins = object(layout.margins);
+  const margin = { top: 0, right: 0, bottom: 0, left: 0 };
+  for (const side of ['top', 'right', 'bottom', 'left'] as const) margin[side] = pixels(Math.max(0, points(margins[side], 36)));
+  const mirrored = settings.mirrorMargins === true && index % 2 === 0;
+  if (mirrored) [margin.left, margin.right] = [margin.right, margin.left];
+  const gutterSide = settings.gutterAtTop === true && !settings.mirrorMargins ? 'top'
+    : mirrored !== (layout.rightToLeftGutter === true) ? 'right' : 'left';
+  margin[gutterSide] += pixels(Math.max(0, points(layout.gutter, 0)));
+  return { margin, gutterSide };
+}
+
+function columnsFor(layout: Fields, width: number) {
+  const properties = object(layout.columns);
+  const authored = items(properties.items);
+  const count = Math.max(1, Math.min(45, Math.floor(points(properties.count, 1))));
+  const equalGap = Math.max(0, pixels(points(properties.spacing, 36)));
+  const equalWidth = Math.max(1, (width - equalGap * (count - 1)) / count);
+  return Array.from({ length: count }, (_, index) => ({
+    width: Math.max(1, points(authored[index]?.width, equalWidth * 3 / 4) * 4 / 3),
+    gap: index === count - 1 ? 0 : Math.max(0, points(authored[index]?.spacing, equalGap * 3 / 4) * 4 / 3),
+  }));
+}
+
+function blockSize(node: HTMLElement) {
+  const style = getComputedStyle(node);
+  const before = parseFloat(style.marginTop) || 0;
+  const after = parseFloat(style.marginBottom) || 0;
+  return { before, after, height: node.getBoundingClientRect().height + before + after };
+}
+
+function pageNumberText(value: number, format: unknown): string {
+  if (format === 'none') return '';
+  if (format === 'decimalZero') return String(value).padStart(2, '0');
+  if (format === 'numberInDash') return '- ' + value + ' -';
+  if (value > 0 && value <= 3999) {
+    if (format === 'upperLetter' || format === 'lowerLetter') {
+      return String.fromCharCode((format === 'upperLetter' ? 65 : 97) + (value - 1) % 26).repeat(Math.ceil(value / 26));
+    }
+    if (format === 'upperRoman' || format === 'lowerRoman') {
+      let roman = '';
+      let next = value;
+      for (const [amount, letter] of [[1000, 'M'], [900, 'CM'], [500, 'D'], [400, 'CD'], [100, 'C'], [90, 'XC'],
+        [50, 'L'], [40, 'XL'], [10, 'X'], [9, 'IX'], [5, 'V'], [4, 'IV'], [1, 'I']] as const) {
+        roman += letter.repeat(Math.floor(next / amount));
+        next %= amount;
+      }
+      return format === 'lowerRoman' ? roman.toLowerCase() : roman;
+    }
+  }
+  return String(value);
+}
+
+export function wordPages(word: Fields, viewport: HTMLElement, render: RenderBlock, editStories = false,
+  frames = new Map<string, WordFloatingFrame>(), watermark?: (mark: Fields) => HTMLElement | undefined, borderImage?: (resource: string) => Promise<string>): HTMLElement[] {
+  let papers = layoutWordPages(word, viewport, render, editStories, [], watermark);
+  if (frames.size) {
+    let placements = floatingWordPlacements(papers, viewport, frames);
+    // Recompose floating objects with the measured anchors before adding margin decorations.
+    for (let pass = 0; pass < 3 && placements.some(item => item.anchor.wrap !== 'none'); pass++) {
+      frames.clear();
+      papers = layoutWordPages(word, viewport, render, editStories, placements, watermark);
+      const next = floatingWordPlacements(papers, viewport, frames);
+      const stable = sameWordFloatPositions(placements, next);
+      placements = next;
+      if (stable) break;
+    }
+    paintFloatingWordObjects(papers, placements, frames);
+  }
+  paintWordPageMargins(word, papers, viewport, borderImage);
+  return papers.map(paper => paper.node);
+}
+
+function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBlock, editStories: boolean,
+  floating: readonly WordFloatingPlacement[], watermark?: (mark: Fields) => HTMLElement | undefined): Paper[] {
+  const blocks = items(word.blocks);
+  const originalSections = items(word.sections);
+  const sections = originalSections.length ? originalSections : [{ startBlockIndex: 0, endBlockIndex: blocks.length, pageLayout: word.pageLayout }];
+  const pages: Paper[] = [];
+  const noteStories = new Map<string, Fields>();
+  for (const type of ['footnote', 'endnote']) for (const note of items(word[type + 's'])) {
+    if (typeof note.id === 'string') noteStories.set(type + ':' + note.id, note);
+  }
+  const labels = new Map<string, string>();
+  const noteCounts = { footnote: 0, endnote: 0 };
+  const assignedFootnotes = new Set<string>();
+  const noteSeparators = items(word.noteSpecialStories).filter(story => story.noteType === 'footnote');
+  const settings = object(object(word.settings).flags);
+  function labelReference(marker: HTMLAnchorElement): void {
+    const key = marker.dataset.wordNoteRef!;
+    if (!noteStories.has(key)) return;
+    const type = key.startsWith('footnote:') ? 'footnote' : 'endnote';
+    const existing = labels.get(key);
+    const label = existing ?? String(++noteCounts[type]);
+    if (!existing) labels.set(key, label);
+    marker.textContent = label;
+    marker.href = '#word-note-' + key;
+    if (!existing) marker.id = 'word-ref-' + key;
+    marker.setAttribute('aria-label', (marker.getAttribute('aria-label') ?? '') + ' ' + label);
+  }
+  function noteBody(key: string): HTMLElement {
+    const note = noteStories.get(key)!;
+    const entry = element('div', 'word-note-entry');
+    const marker = element('a', 'word-note-back', labels.get(key));
+    marker.dataset.wordNoteBack = key;
+    marker.id = 'word-note-' + key;
+    marker.href = '#word-ref-' + key;
+    const children = visibleBlocks(note.blocks).map(block => render(block));
+    const content = element('div', 'word-note-content');
+    content.append(...(children.length ? children : [element('p', '', String(note.text ?? ''))]));
+    entry.append(marker, content);
+    return entry;
+  }
+  function footnoteSeparator(continued: boolean): HTMLElement {
+    const kind = continued ? 'continuation-separator' : 'separator';
+    const separator = element('div', 'word-note-separator');
+    separator.dataset.wordNoteSeparator = kind;
+    const authored = visibleBlocks(noteSeparators.find(story => story.kind === kind)?.blocks);
+    if (authored.length) separator.append(...authored.map(block => render(block)));
+    else {
+      const rule = element('span', 'word-note-rule');
+      rule.dataset.noteSeparatorMark = kind;
+      rule.setAttribute('aria-hidden', 'true');
+      separator.append(rule);
+    }
+    return separator;
+  }
+  for (const section of sections) {
+    const layout = object(section.pageLayout);
+    const paperWidth = Math.max(140, pixels(points(layout.width, 612)));
+    const paperHeight = Math.max(140, pixels(points(layout.height, 792)));
+    const sectionId = typeof section.id === 'string' ? section.id : '';
+    const storySizes = new Map<string, { top: number; bottom: number }>();
+    function makePaper(first: boolean, blank = false, measuring = false): Paper {
+      const node = element('div', 'office-page');
+      node.dataset.section = sectionId;
+      node.dataset.wordSection = sectionId;
+      if (blank) node.dataset.blankSectionPage = '';
+      node.style.inlineSize = paperWidth + 'px';
+      node.style.minBlockSize = paperHeight + 'px';
+      if (typeof word.pageBackground === 'string' && /^[0-9A-F]{6}$/iu.test(word.pageBackground)) {
+        node.style.backgroundColor = '#' + word.pageBackground;
+      }
+      const { margin, gutterSide } = paperMargin(layout, settings, pages.length + 1);
+      node.dataset.gutterSide = gutterSide;
+      for (const side of ['top', 'bottom', 'left', 'right'] as const) {
+        node.style.setProperty('--page-' + side, margin[side] + 'px');
+      }
+      const stories: PageStories = {};
+      if (!blank && !measuring) {
+        const type = first && section.differentFirstPage === true ? 'first'
+          : (pages.length + 1) % 2 === 0 && word.evenAndOddHeaders === true ? 'even' : 'default';
+        node.dataset.wordStoryType = type;
+        const watermarkStory = items(section.headers).find(header => header.type === type);
+        const marks = watermark ? items(watermarkStory?.watermarks).map(watermark)
+          .filter((node): node is HTMLElement => node !== undefined) : [];
+        for (const [key, tag, offsets] of [
+          ['headers', 'header', 'headerDistance'], ['footers', 'footer', 'footerDistance'],
+        ] as const) {
+          const story = items(section[key]).find(item => item.type === type);
+          if (!story && !editStories) continue;
+          const region = element(tag, 'word-page-story');
+          const side = tag === 'header' ? 'top' : 'bottom';
+          const distance = pixels(points(layout[offsets], 36));
+          region.style[side] = distance + 'px';
+          if (editStories) {
+            region.dataset.wordStory = tag;
+            region.dataset.wordStoryType = type;
+            region.tabIndex = 0;
+            if (!story) {
+              region.dataset.empty = '';
+              const hit = Math.min(20, Math.max(0, margin[side]));
+              region.style[side] = Math.max(0, Math.min(distance, margin[side] - hit)) + 'px';
+              region.style.blockSize = hit + 'px';
+            }
+          }
+          region.append(...visibleBlocks(story?.blocks).map(block => render(block, true)));
+          stories[tag] = region;
+        }
+        let minimum = storySizes.get(type);
+        const hasTabs = stories.header?.querySelector('[data-word-tab]') || stories.footer?.querySelector('[data-word-tab]');
+        if ((!minimum || hasTabs) && (stories.header || stories.footer)) {
+          node.classList.add('word-measure');
+          if (stories.header) node.append(stories.header);
+          if (stories.footer) node.append(stories.footer);
+          viewport.append(node);
+          if (stories.header) layoutWordTabs(stories.header);
+          if (stories.footer) layoutWordTabs(stories.footer);
+          minimum = {
+            top: stories.header && stories.header.dataset.empty === undefined
+              ? parseFloat(stories.header.style.top) + blockSize(stories.header).height : 0,
+            bottom: stories.footer && stories.footer.dataset.empty === undefined
+              ? parseFloat(stories.footer.style.bottom) + blockSize(stories.footer).height : 0,
+          };
+          storySizes.set(type, minimum);
+          node.remove();
+          node.replaceChildren();
+          node.classList.remove('word-measure');
+        }
+        if (minimum) for (const side of ['top', 'bottom'] as const) {
+          if (points(object(layout.margins)[side], 36) < 0) continue;
+          margin[side] = Math.max(margin[side], Math.ceil(minimum[side]));
+          node.style.setProperty('--page-' + side, margin[side] + 'px');
+        }
+        if (marks.length) { node.style.isolation = 'isolate'; node.append(...marks) }
+      }
+      return { node, section, margin, width: paperWidth, height: paperHeight, used: 0, notes: [], reserved: 0, stories, first, blank };
+    }
+
+    const painted = blocks.slice(points(section.startBlockIndex, 0), points(section.endBlockIndex, blocks.length))
+      .filter(block => block.inParagraph !== true).flatMap(block => block.type === 'alt-chunk' && items(block.blocks).length
+        ? items(block.blocks).map(child => ({ ...child, wordAltChunkPath: block.partPath })) : [block])
+      .flatMap(explicitPages).map(item => ({ ...item, node: render({ ...item.block, wordPageLayout: layout }) }));
+    const initials = paintWordDropCaps(painted.map(item => item.node));
+    const flow = painted.filter(item => !initials.has(item.node));
+    const sample = makePaper(false, false, true);
+    const probe = sample.node;
+    probe.classList.add('word-measure');
+    probe.style.minBlockSize = '0';
+    const probeBody = element('div', 'word-column');
+    probeBody.append(...flow.map(({ node }) => node));
+    probe.append(probeBody);
+    viewport.append(probe);
+    const notes = new Map<string, { node: HTMLElement; height: number }>();
+    for (const marker of probe.querySelectorAll<HTMLAnchorElement>('a[data-word-note-ref]')) labelReference(marker);
+    const noteProbe = element('div', 'word-notes');
+    noteProbe.style.inlineSize = paperWidth - sample.margin.left - sample.margin.right + 'px';
+    probe.append(noteProbe);
+    function measureNote(node: HTMLElement): number {
+      if (!probe.isConnected) viewport.append(probe);
+      noteProbe.append(node);
+      layoutWordTabs(node);
+      const { height } = blockSize(node);
+      node.remove();
+      return height;
+    }
+    for (const marker of probe.querySelectorAll<HTMLAnchorElement>('a[data-word-note-ref]')) {
+      const key = marker.dataset.wordNoteRef!;
+      if (!key.startsWith('footnote:') || !labels.has(key) || notes.has(key)) continue;
+      const node = noteBody(key);
+      notes.set(key, { node, height: measureNote(node) });
+    }
+    const separators = [false, true].map(continued => {
+      const node = footnoteSeparator(continued);
+      return { node, height: measureNote(node) };
+    });
+    const columns = columnsFor(layout, paperWidth - sample.margin.left - sample.margin.right);
+    const widths = new Set(columns.map(column => column.width));
+    const measured = [...widths].map(width => {
+      probeBody.style.width = width + 'px';
+      return [width, flow.map(({ node }) => {
+        layoutWordTabs(node);
+        const rows = node instanceof HTMLTableElement ? [...node.rows] : [];
+        const heights = rows.map(row => row.getBoundingClientRect().height);
+        return { ...blockSize(node), tabs: captureWordTabs(node), rowTabs: rows.map(captureWordTabs),
+          rows: heights,
+          ...(rows.length ? { tableStart: wordTableStartHeight(rows, heights) } : {}),
+          tableGeometry: node instanceof HTMLTableElement ? wordTableGeometry(node) : undefined };
+      })] as const;
+    });
+    const measurements = new Map(measured);
+    probeBody.replaceChildren();
+    probe.remove();
+
+    if (layout.sectionStart === 'oddPage' || layout.sectionStart === 'evenPage') {
+      const wantsOdd = layout.sectionStart === 'oddPage';
+      if (Boolean((pages.length + 1) % 2) !== wantsOdd) pages.push(makePaper(false, true));
+    }
+    const preceding = pages.at(-1);
+    const shared = layout.sectionStart === 'continuous' && preceding && !preceding.blank
+      && preceding.width === paperWidth && preceding.height === paperHeight
+      && preceding.used + preceding.reserved < preceding.height - preceding.margin.top - preceding.margin.bottom;
+    let page = shared ? preceding : makePaper(true);
+    if (!shared) pages.push(page);
+    let offset = page.used;
+    let column = 0;
+    let used = 0;
+    let tallest = 0;
+    function makeBody(sharedPage: boolean) {
+      const margin = sharedPage ? paperMargin(layout, settings, pages.length).margin : page.margin;
+      const capacity = Math.max(1, paperHeight - page.margin.top - Math.max(page.margin.bottom, margin.bottom) - offset);
+      if (columns.length === 1 && !sharedPage) return { containers: [page.node], capacity };
+      const band = element('div', 'word-section-flow');
+      band.dataset.wordSection = sectionId;
+      band.dataset.columns = String(columns.length);
+      band.style.marginLeft = margin.left - page.margin.left + 'px';
+      band.style.marginRight = margin.right - page.margin.right + 'px';
+      const containers = columns.map(({ width, gap }) => {
+        const node = element('div', 'word-column');
+        node.style.inlineSize = width + 'px';
+        node.style.marginInlineEnd = gap + 'px';
+        if (object(layout.columns).separator === true && gap > 0) node.style.setProperty('--word-column-rule', gap / 2 + 'px');
+        return node;
+      });
+      band.append(...containers);
+      page.node.append(band);
+      return { containers, capacity };
+    }
+    let { containers, capacity } = makeBody(Boolean(shared));
+    let body = containers[0]!;
+    let trailingMargin = 0;
+    const remainingNotes: HTMLElement[] = [];
+    const measure = (index: number) => measurements.get(columns[column]!.width)![index]!;
+    function footnotes(nodes: readonly HTMLElement[]): string[] {
+      const keys = new Set<string>();
+      for (const node of nodes) for (const marker of node.querySelectorAll<HTMLElement>('[data-word-note-ref]')) {
+        const key = marker.dataset.wordNoteRef!;
+        if (notes.has(key) && !assignedFootnotes.has(key)) keys.add(key);
+      }
+      return [...keys];
+    }
+    function noteSpace(keys: readonly string[], anchorHeight: number): number {
+      if (!keys.length) return 0;
+      const separator = page.separator ? 0 : separators[0]!.height;
+      const total = keys.reduce((height, key) => height + notes.get(key)!.height, separator);
+      return total <= capacity - anchorHeight ? total : Math.min(total, separator + 27);
+    }
+    function addNotes(keys: readonly string[]): void {
+      for (const key of keys) {
+        assignedFootnotes.add(key);
+        remainingNotes.push(notes.get(key)!.node);
+      }
+      if (remainingNotes.length) fillNotes();
+    }
+    function fillNotes(allowOversized = false): void {
+      try {
+        while (remainingNotes.length) {
+          const entry = remainingNotes[0]!;
+          const separator = page.separator ? undefined : separators[entry.hasAttribute('data-word-footnote-continuation') ? 1 : 0];
+          const room = capacity - Math.max(tallest, used) - page.reserved - (separator?.height ?? 0);
+          const fitted = room > 0 ? fitWordFootnote(entry, room, measureNote) : {};
+          const part = fitted.part ?? (allowOversized && !page.notes.length ? entry : undefined);
+          if (!part) break;
+          if (separator) {
+            page.separator = separator.node.cloneNode(true) as HTMLElement;
+            page.reserved += separator.height;
+          }
+          page.notes.push(part);
+          page.reserved += fitted.height ?? measureNote(part);
+          if (fitted.rest && part !== entry) {
+            remainingNotes[0] = fitted.rest;
+            break;
+          }
+          remainingNotes.shift();
+        }
+      } finally { probe.remove() }
+    }
+    function recordHeight(): void {
+      page.used = offset + Math.max(tallest, used);
+    }
+    function advance(breakKind: Break = 'column'): void {
+      recordHeight();
+      trailingMargin = 0;
+      if (breakKind === 'column' && column < columns.length - 1) {
+        tallest = Math.max(tallest, used);
+        used = 0;
+        body = containers[++column]!;
+      } else {
+        page = makePaper(Boolean(shared) && page === preceding && tallest === 0 && used === 0);
+        pages.push(page);
+        offset = column = used = tallest = 0;
+        ({ containers, capacity } = makeBody(false));
+        body = containers[0]!;
+        fillNotes(breakKind === 'page' && remainingNotes.length > 0);
+      }
+    }
+    function measureParagraph(node: HTMLElement) {
+      probeBody.style.width = columns[column]!.width + 'px';
+      probeBody.append(node);
+      viewport.append(probe);
+      try { layoutWordTabs(node); return blockSize(node) } finally { node.remove(); probe.remove() }
+    }
+    function placeParagraph(index: number, block: Fields, node: HTMLElement): void {
+      const style = object(block.paragraphFormat);
+      const minimumLines = style.widowControl === false ? 1 : 2;
+      let split = false;
+      for (;;) {
+        if (!split) restoreWordTabs(node, measure(index).tabs);
+        const measuredSize = split ? measureParagraph(node) : measure(index);
+        const collapsed = Math.min(trailingMargin, measuredSize.before);
+        const obstructions = floating.filter(item => item.page === pages.length - 1 && item.anchor.wrap !== 'none');
+        let wrapped: ReturnType<typeof planWordWrappedParagraph>;
+        if (obstructions.length) {
+          const columnMargin = shared && page === preceding ? paperMargin(layout, settings, pages.length).margin.left : page.margin.left;
+          const area = { left: columnMargin + columns.slice(0, column).reduce((x, track) => x + track.width + track.gap, 0),
+            top: page.margin.top + offset + used + measuredSize.before - collapsed, width: columns[column]!.width, height: measuredSize.height };
+          viewport.append(probe);
+          try { wrapped = planWordWrappedParagraph(node, probeBody, area, obstructions) }
+          finally { probe.remove() }
+        }
+        const shown = wrapped?.preview ?? node;
+        const size = wrapped ? measureParagraph(shown) : measuredSize;
+        const height = size.height - collapsed;
+        const keys = footnotes([shown]);
+        const reserved = noteSpace(keys, height);
+        let chain = size.height;
+        let after = size.after;
+        for (let next = index + 1; next < flow.length; next++) {
+          if (flow[next]!.before || object(flow[next - 1]!.block.paragraphFormat).keepWithNext !== true) break;
+          const following = measure(next);
+          chain += (following.tableStart ?? following.height) - Math.min(after, following.before);
+          after = following.after;
+          if (chain + reserved > capacity) { chain = size.height; break }
+        }
+        const canAdvance = used > 0 || offset > 0 || page.reserved > 0;
+        const fits = (bodyHeight: number, notesHeight: number) =>
+          page.reserved + notesHeight + Math.max(tallest, used + bodyHeight) <= capacity + .05;
+        if (fits(chain - collapsed, reserved)) {
+          body.append(shown);
+          used += height;
+          trailingMargin = size.after;
+          addNotes(keys);
+          return;
+        }
+        const emptyPageCapacity = paperHeight - sample.margin.top - sample.margin.bottom;
+        const keep = canAdvance && (chain > size.height || style.keepLines === true && size.height <= emptyPageCapacity);
+        if (!keep) {
+          const width = columns[column]!.width;
+          function fitFragment(noteHeight: number) {
+            const room = capacity - used - page.reserved - noteHeight - (size.before - collapsed);
+            if (wrapped) return wrapped.prefix(room, minimumLines, canAdvance);
+            viewport.append(probe);
+            try {
+              return planWordParagraphSplit(node, probe, width, room, minimumLines, canAdvance);
+            } finally { probe.remove() }
+          }
+          let part = fitFragment(0);
+          if (!part && reserved > 0) part = fitFragment(reserved);
+          if (part) {
+            let piece = measureParagraph(part.preview);
+            let pieceNotes = footnotes([part.preview]);
+            if (!fits(piece.height - collapsed, noteSpace(pieceNotes, piece.height - collapsed))) {
+              part = fitFragment(noteSpace(pieceNotes, piece.height - collapsed));
+              if (part) {
+                piece = measureParagraph(part.preview);
+                pieceNotes = footnotes([part.preview]);
+              }
+            }
+            if (part && fits(piece.height - collapsed, noteSpace(pieceNotes, piece.height - collapsed))) {
+              body.append(part.take());
+              used += piece.height - collapsed;
+              addNotes(pieceNotes);
+              split = true;
+              advance();
+              continue;
+            }
+          }
+        }
+        if (!canAdvance) {
+          body.append(shown);
+          used += height;
+          trailingMargin = size.after;
+          addNotes(keys);
+          return;
+        }
+        advance(offset > 0 && used === 0 && height + reserved > capacity ? 'page' : 'column');
+      }
+    }
+    for (const [index, { block, before, node }] of flow.entries()) {
+      if (before && (used > 0 || tallest > 0 || offset > 0)) advance(before);
+      if (node.tagName === 'P') { placeParagraph(index, block, node); continue }
+      let measurement = measure(index);
+      const keys = footnotes([node]);
+      const floatingTable = node.dataset.wordFloatingTableSource;
+      if (floatingTable && !keys.length && !node.querySelector('[data-word-floating-origin]') && measurement.height <= capacity) {
+        body.append(wordFloatingTableOrigin(floatingTable));
+        continue;
+      }
+      let height = measurement.height - Math.min(trailingMargin, measurement.before);
+      let noteHeight = noteSpace(keys, height);
+      while (!(node instanceof HTMLTableElement) && (used > 0 || offset > 0 || page.reserved > 0)
+        && page.reserved + noteHeight + Math.max(tallest, used + height) > capacity) {
+        advance(offset > 0 && used === 0 && height + noteHeight > capacity ? 'page' : 'column');
+        measurement = measure(index);
+        height = measurement.height - Math.min(trailingMargin, measurement.before);
+        noteHeight = noteSpace(keys, height);
+      }
+      if (!(node instanceof HTMLTableElement) || Math.max(tallest, used + height) + page.reserved + noteHeight <= capacity || !measurement.rows.length) {
+        restoreWordTabs(node, measurement.tabs);
+        body.append(node);
+        used += height;
+        trailingMargin = measurement.after;
+        addNotes(keys);
+        continue;
+      }
+      const rows = [...node.rows];
+      const firstDataRow = rows.findIndex(row => !row.hasAttribute('data-word-repeat-header'));
+      const repeat = firstDataRow < 0 ? rows.length : firstDataRow;
+      trailingMargin = 0;
+      let table: HTMLTableElement | undefined;
+      function openTable(repeatHeader: boolean): HTMLTableElement {
+        if (table) return table;
+        table = wordTableFragment(node as HTMLTableElement, measure(index).tableGeometry);
+        body.append(table);
+        if (repeatHeader) for (let header = 0; header < repeat; header++) {
+          const clone = rows[header]!.cloneNode(true) as HTMLTableRowElement;
+          clone.dataset.wordRepeatedHeader = '';
+          restoreWordTabs(clone, measure(index).rowTabs[header] ?? []);
+          for (const marker of clone.querySelectorAll<HTMLElement>('[data-word-note-ref][id]')) marker.removeAttribute('id');
+          table.append(clone);
+          used += measure(index).rows[header]!;
+        }
+        return table;
+      }
+      const headerHeight = () => measure(index).rows.slice(0, repeat).reduce((sum, height) => sum + height, 0);
+      for (let rowIndex = 0; rowIndex < rows.length;) {
+        let end = rowIndex === 0 ? Math.min(rows.length, repeat + 1) : rowIndex + 1;
+        // A single merged cell must stay with the continuation rows that belong to it.
+        for (let row = rowIndex; row < end; row++) for (const cell of rows[row]!.cells) {
+          end = Math.min(rows.length, Math.max(end, row + cell.rowSpan));
+        }
+        const last = rows[end - 1]!;
+        const individual = end - 1 >= repeat && (end === rowIndex + 1 || rowIndex === 0 && end === repeat + 1)
+          && rows.slice(rowIndex, end).every(row => [...row.cells].every(cell => cell.rowSpan === 1));
+        let continued = false;
+        for (;;) {
+          const group = continued ? [last] : rows.slice(rowIndex, end);
+          const repeatHeader = !table && (continued || rowIndex >= repeat);
+          const repeated = repeatHeader ? headerHeight() : 0;
+          const headerPrefix = individual && !continued && rowIndex === 0 ? headerHeight() : 0;
+          const geometry = measure(index).tableGeometry!;
+          let total = measure(index).rows.slice(rowIndex, end).reduce((sum, height) => sum + height, 0);
+          if (continued) {
+            viewport.append(probe);
+            try { total = measureWordTableContinuation(node, last, geometry, probeBody) } finally { probe.remove() }
+          }
+          const keys = footnotes(group);
+          const fits = (bodyHeight: number, notesHeight: number) =>
+            page.reserved + notesHeight + Math.max(tallest, used + repeated + bodyHeight) <= capacity + .05;
+          const canAdvance = used > 0 || offset > 0 || page.reserved > 0;
+          const mustBreak = !fits(total, noteSpace(keys, total));
+          if (mustBreak && individual && (last.dataset.wordCanSplit !== 'false' || !canAdvance)) {
+            function fitPart(notesHeight: number) {
+              viewport.append(probe);
+              try {
+                return planWordTableRowSplit(node as HTMLTableElement, last, geometry, probeBody,
+                  capacity - used - page.reserved - repeated - headerPrefix - notesHeight - .75);
+              } finally { probe.remove() }
+            }
+            let split = fitPart(0);
+            let partNotes = split ? footnotes([...group.slice(0, -1), split.preview]) : [];
+            if (split && !fits(headerPrefix + split.height, noteSpace(partNotes, headerPrefix + split.height))) {
+              split = fitPart(noteSpace(partNotes, headerPrefix + split.height));
+              partNotes = split ? footnotes([...group.slice(0, -1), split.preview]) : [];
+            }
+            if (split && fits(headerPrefix + split.height, noteSpace(partNotes, headerPrefix + split.height))) {
+              const fragment = openTable(repeatHeader);
+              if (!continued) for (const [position, header] of group.slice(0, -1).entries()) {
+                restoreWordTabs(header, measure(index).rowTabs[rowIndex + position] ?? []);
+                fragment.append(header);
+              }
+              fragment.append(split.take());
+              used += headerPrefix + split.height;
+              addNotes(partNotes);
+              continued = true;
+              advance();
+              table = undefined;
+              continue;
+            }
+          }
+          if (mustBreak && canAdvance) {
+            advance(offset > 0 && used === 0 && total > capacity ? 'page' : 'column');
+            table = undefined;
+            continue;
+          }
+          const fragment = openTable(repeatHeader);
+          for (const [relative, row] of group.entries()) {
+            if (!continued) restoreWordTabs(row, measure(index).rowTabs[rowIndex + relative] ?? []);
+            fragment.append(row);
+          }
+          if (continued) layoutWordTabs(fragment);
+          used += total;
+          addNotes(keys);
+          break;
+        }
+        rowIndex = end;
+      }
+    }
+    while (remainingNotes.length) advance('page');
+    if (section === sections.at(-1)) {
+      const endnotes = [...labels.keys()].filter(key => key.startsWith('endnote:'));
+      if (endnotes.length && (used > 0 || tallest > 0 || offset > 0 || page.reserved > 0)) advance('page');
+      for (const key of endnotes) {
+        const node = noteBody(key);
+        body.append(node);
+        viewport.append(page.node);
+        layoutWordTabs(node);
+        const { height } = blockSize(node);
+        page.node.remove();
+        if (used > 0 && used + height > capacity) advance();
+        body.append(node);
+        used += height;
+      }
+    }
+    recordHeight();
+  }
+  let nextPageNumber = 1;
+  for (const [index, page] of pages.entries()) {
+    const { node, section } = page;
+    if (page.blank) { node.dataset.pageLabel = String(nextPageNumber++); continue }
+    const layout = object(section.pageLayout);
+    if (page.notes.length) {
+      const region = element('div', 'word-notes word-page-notes');
+      if (page.separator) region.append(page.separator);
+      region.append(...page.notes);
+      node.append(region);
+      const occupied = page.used + page.reserved + page.margin.top + page.margin.bottom;
+      if (occupied > page.height) node.style.minBlockSize = occupied + 'px';
+    }
+    if (page.stories.header) node.prepend(page.stories.header);
+    if (page.stories.footer) node.append(page.stories.footer);
+    if (page.first || pages[index - 1]?.section !== section) nextPageNumber = points(layout.pageNumberStart, nextPageNumber);
+    const number = pageNumberText(nextPageNumber++, layout.pageNumberFormat);
+    node.dataset.pageLabel = number;
+    for (const marker of node.querySelectorAll<HTMLElement>('[data-word-page-field="PAGE"]')) marker.textContent = number;
+    for (const marker of node.querySelectorAll<HTMLElement>('[data-word-page-field="NUMPAGES"]')) marker.textContent = String(pages.length);
+    paintWordParagraphBorders(node);
+    paintWordTabBars(node);
+  }
+  paintWordReferencePageFields(pages.map(page => page.node), word);
+  return pages;
+}
+

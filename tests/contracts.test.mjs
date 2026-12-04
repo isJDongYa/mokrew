@@ -1,0 +1,697 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import iconv from 'iconv-lite';
+import { fileKind } from '../dist/tree/node_modules/@mokrew/contracts/dist/file-format.js';
+import { decoded, encoded } from '../dist/tree/node_modules/@mokrew/contracts/dist/file-text.js';
+import { complete, requestFor } from '../dist/tree/node_modules/@mokrew/growth.models/dist/model-wire.js';
+import { catalogUrl, discover, normalizeModel, validateSelection } from '../dist/tree/node_modules/@mokrew/growth.models/dist/providers.js';
+import { changeLayout, extent, initialLayout, menuRect, sessionTreeRows, showSession, syncSessionTabs, tabKey, validLayout, visibleDocks, withDefaultDocks } from '../dist/tree/node_modules/@mokrew/workbench/dist/workbench.js';
+import { changeWindowLayout, displayedDocks, dockNumbers, importWindowLayout, initialWindowLayout,
+  occupiedDocks, upgradeWindowLayout, validWindowLayout } from '../dist/tree/node_modules/@mokrew/workbench/dist/window-layout.js';
+
+test('workspace files recognize image and PDF signatures and keep legacy text data when saving', () => {
+  assert.deepEqual(fileKind('scan', Buffer.from('89504e470d0a1a0a', 'hex')), { kind: 'image', mime: 'image/png' });
+  assert.deepEqual(fileKind('report', Buffer.from('%PDF-1.7')), { kind: 'document', format: 'pdf' });
+  assert.deepEqual(fileKind('archive.ZIP', Buffer.from('504b0304', 'hex')), { kind: 'unsupported' });
+  assert.deepEqual(fileKind('logo.svg', Buffer.from('<svg/>')), { kind: 'text' });
+  for (const [body, charset] of [['中文样本\r\n', 'gbk'], ['中文測試\r\n', 'big5'],
+    ['日本語の例\r\n', 'shift_jis'], ['안녕하세요\r\n', 'euc-kr'], ['Café coût € reçu\r\n', 'windows-1252']]) {
+    const source = iconv.encode(body, charset);
+    assert.equal(decoded(source).text, body);
+    assert.deepEqual(encoded(body, source, charset), source);
+  }
+  const utf16 = Buffer.from('no byte order mark\r\n', 'utf16le');
+  assert.equal(decoded(utf16).encoding, 'utf-16le');
+  assert.deepEqual(encoded('changed\n', utf16), Buffer.from('changed\r\n', 'utf16le'));
+  assert.throws(() => encoded('字\n', Buffer.from('sample\n'), 'windows-1252'), /无法用 Windows-1252 保存/u);
+});
+
+test('the eight graphical Docks show singleton windows and retain assignments when a window is hidden', () => {
+  const show = (layout, window, dock) => changeWindowLayout(layout, { type: 'show', window, dock });
+  let layout = initialWindowLayout();
+  assert.deepEqual(layout.docks.map(dock => dock.id), dockNumbers);
+  assert.equal(occupiedDocks(layout).length, 2);
+  layout = show(layout, 'files');
+  assert.equal(layout.docks[0].window, 'files');
+  assert.equal(layout.assignments.sessions, 1);
+  layout = show(layout, 'search', 8);
+  assert.equal(layout.docks[7].window, 'search');
+  assert.equal(layout.docks[0].window, 'files');
+  layout = show(layout, 'search', 1);
+  assert.equal(layout.docks[0].window, 'search');
+  assert.equal(layout.docks[7].window, undefined);
+  layout = changeWindowLayout(layout, { type: 'hide', docks: [1] });
+  assert.equal(layout.docks[0].window, undefined);
+  layout = show(layout, 'files');
+  assert.equal(layout.docks[0].window, 'files');
+  assert.deepEqual(displayedDocks(layout, true).map(dock => dock.window), ['files']);
+  for (const [index, window] of ['sessions', 'session', 'editor', 'terminal', 'browser', 'files', 'search', 'archived'].entries()) {
+    layout = show(layout, window, dockNumbers[index]);
+  }
+  assert.equal(occupiedDocks(layout).length, 8);
+  const before = structuredClone(layout.docks.map(dock => dock.rect));
+  layout = show(layout, 'growth', 2);
+  assert.equal(layout.docks[1].window, 'growth');
+  layout = show(layout, 'session');
+  assert.deepEqual(occupiedDocks(layout).map(dock => dock.rect), before);
+  layout = changeWindowLayout(layout, { type: 'resize', dock: 1, direction: 'right', delta: 500, minimum: 600 });
+  assert.ok(validWindowLayout(layout));
+  assert.equal(occupiedDocks(layout).length, 8);
+});
+
+test('restoring the graphical default layout resets resized Docks, window assignments and maximization', () => {
+  const defaults = initialWindowLayout(1818);
+  let layout = changeWindowLayout(defaults, { type: 'resize', dock: 1, direction: 'right', delta: 500, minimum: 600 });
+  layout = changeWindowLayout(layout, { type: 'show', window: 'editor', dock: 8 });
+  layout = changeWindowLayout(layout, { type: 'maximize', dock: 8 });
+  assert.equal(layout.maximized, 8);
+  assert.equal(layout.assignments.editor, 8);
+  const restored = changeWindowLayout(layout, { type: 'reset', sideWidth: 1818 });
+  assert.deepEqual(restored, defaults);
+});
+
+test('new left-pane windows are added to saved layouts without changing Dock geometry or assignments', () => {
+  let saved = initialWindowLayout(1818);
+  saved = changeWindowLayout(saved, { type: 'show', window: 'editor', dock: 8 });
+  saved = changeWindowLayout(saved, { type: 'maximize', dock: 8 });
+  delete saved.assignments.approvals;
+  delete saved.assignments.skills;
+  const upgraded = upgradeWindowLayout(JSON.parse(JSON.stringify(saved)));
+  assert.deepEqual(upgraded, { ...saved, assignments: { ...saved.assignments, approvals: 1, skills: 1 } });
+  assert.ok(validWindowLayout(upgraded));
+  let layout = changeWindowLayout(upgraded, { type: 'show', window: 'approvals' });
+  assert.equal(layout.docks[0].window, 'approvals');
+  layout = changeWindowLayout(layout, { type: 'show', window: 'approvals', dock: 7 });
+  assert.equal(occupiedDocks(layout).filter(dock => dock.window === 'approvals').length, 1);
+  assert.equal(layout.docks[6].window, 'approvals');
+  layout = changeWindowLayout(layout, { type: 'show', window: 'skills' });
+  assert.equal(layout.docks[0].window, 'skills');
+  layout = changeWindowLayout(layout, { type: 'show', window: 'skills', dock: 5 });
+  assert.equal(occupiedDocks(layout).filter(dock => dock.window === 'skills').length, 1);
+  assert.equal(layout.docks[4].window, 'skills');
+  assert.equal(layout.docks.length, 8);
+  const resaved = JSON.parse(JSON.stringify(layout));
+  assert.deepEqual(upgradeWindowLayout(resaved), resaved);
+});
+
+test('the default right column stacks the editor above the terminal in either opening order and folds vacant Docks', () => {
+  const show = (layout, window) => changeWindowLayout(layout, { type: 'show', window });
+  const hide = (layout, dock) => changeWindowLayout(layout, { type: 'hide', docks: [dock] });
+  const fresh = initialWindowLayout(1818);
+  const terminalFirst = show(fresh, 'terminal');
+  assert.equal(terminalFirst.docks[3].rect.height, extent);
+  assert.ok(terminalFirst.docks[3].rect.x > terminalFirst.docks[1].rect.x);
+  const layout = show(terminalFirst, 'editor');
+  assert.deepEqual(layout.docks, show(show(fresh, 'editor'), 'terminal').docks);
+  const [center, editor, terminal] = layout.docks.slice(1, 4).map(dock => dock.rect);
+  assert.equal(center.height, extent);
+  assert.equal(editor.x, terminal.x);
+  assert.equal(editor.width, terminal.width);
+  assert.equal(editor.y + editor.height, terminal.y);
+  assert.equal(terminal.y + terminal.height, extent);
+  const onlyTerminal = hide(layout, 3);
+  assert.equal(onlyTerminal.docks[3].rect.height, extent);
+  assert.equal(occupiedDocks(onlyTerminal).length, 3);
+  assert.deepEqual(show(onlyTerminal, 'editor').docks, layout.docks);
+  const onlyEditor = hide(layout, 4);
+  assert.equal(onlyEditor.docks[2].rect.height, extent);
+  assert.deepEqual(show(onlyEditor, 'terminal').docks, layout.docks);
+  assert.equal(occupiedDocks(hide(onlyEditor, 3)).length, 2);
+
+  const legacy = structuredClone(layout);
+  delete legacy.version;
+  legacy.docks[1].rect.height = 7000;
+  legacy.docks[2].rect.height = extent;
+  legacy.docks[3].rect = { ...legacy.docks[1].rect, y: 7000, height: 3000 };
+  const migrated = upgradeWindowLayout(legacy);
+  assert.ok(validWindowLayout(legacy) && validWindowLayout(migrated));
+  assert.deepEqual(migrated.docks, layout.docks);
+});
+
+test('editor tab identity allows separate drafts of one file in two sessions', () => {
+  const file = { type: 'editor', resource: '/fixture/shared.md', workspaceId: 'project', name: 'shared.md' };
+  assert.notEqual(tabKey({ ...file, sessionId: 'first' }), tabKey({ ...file, sessionId: 'second' }));
+  assert.equal(tabKey(file), JSON.stringify(['editor', '/fixture/shared.md', 'project']));
+});
+
+test('legacy graphical layouts merge two file panes into the one focused editor window', () => {
+  const first = { type: 'editor', resource: '/fixture/a.md', name: 'a.md' };
+  const second = { type: 'document', resource: 'doc-b', name: 'b.docx' };
+  let old = initialLayout();
+  old = changeLayout(old, { type: 'open', tab: { type: 'search', name: 'Search' }, placement: 'default' });
+  old = changeLayout(old, { type: 'open', tab: first, placement: 'default' });
+  old = changeLayout(old, { type: 'open', tab: second, placement: 'default' });
+  old = changeLayout(old, { type: 'split', target: old.focus, direction: 'right', tab: second });
+  const migrated = importWindowLayout(old);
+  assert.ok(validWindowLayout(migrated));
+  assert.deepEqual(occupiedDocks(migrated).map(dock => dock.window), ['search', 'session', 'editor']);
+  assert.equal(migrated.focus, migrated.assignments.editor);
+  assert.equal(migrated.assignments.sessions, migrated.assignments.search);
+});
+
+test('moving the editor back out of the center restores the dimensions of the three graphical Docks', () => {
+  const show = (layout, window, dock) => changeWindowLayout(layout, { type: 'show', window, dock });
+  const original = show(initialWindowLayout(1818), 'editor');
+  let layout = show(original, 'editor', 2);
+  layout = show(layout, 'editor', 3);
+  layout = show(layout, 'session');
+  assert.deepEqual(occupiedDocks(layout), occupiedDocks(original));
+});
+
+test('restoring a Dock places it without reducing a neighboring window to a sliver', () => {
+  const layout = initialWindowLayout(1818);
+  layout.docks[4].rect = { x: 1848, y: 0, width: extent - 1848, height: extent };
+  const restored = changeWindowLayout(layout, { type: 'show', window: 'editor', dock: 5 });
+  assert.equal(occupiedDocks(restored).length, 3);
+  assert.ok(occupiedDocks(restored).every(({ rect }) => Math.min(rect.width, rect.height) >= 600));
+});
+
+const selection = { providerId: 'fixture', modelId: 'fixture' };
+const model = { id: 'fixture', label: 'fixture', thinking: { reasoning: true, levels: ['high'] } };
+const base = { tools: [], system: 'fixture instructions', select: selection, budget: 1000,
+  messages: [{ role: 'user', text: 'hello' }], signal: new AbortController().signal };
+function provider(protocol, url = 'http://127.0.0.1:8080/v1') {
+  return { id: 'fixture', name: 'fixture', url, protocol, models: [model], manualModels: [] };
+}
+function events(...frames) {
+  return new Response(frames.map(event => 'data: ' + JSON.stringify(event) + '\n\n').join(''),
+    { headers: { 'content-type': 'text/event-stream' } });
+}
+
+const protocols = [
+  {
+    protocol: 'openai-chat', path: '/v1/chat/completions', key: 'authorization',
+    call: [
+      { choices: [{ delta: { tool_calls: [{ id: 'fixture-call', index: 0, function: { name: 'fixture_tool', arguments: '{"page":' } }] } }] },
+      { choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: '1}' } }] }, finish_reason: 'tool_calls' }] },
+    ],
+    reply: [
+      { choices: [{ delta: { reasoning_content: 'First ' } }] },
+      { choices: [{ delta: { reasoning_content: 'check details.' } }] },
+      { choices: [{ delta: { content: 'a' } }] },
+      { choices: [{ delta: { content: 'b' }, finish_reason: 'stop' }], usage: { total_tokens: 42 } },
+    ],
+    thoughts: ['First ', 'First check details.'],
+    paired: body => body.messages.at(-1).tool_call_id,
+  },
+  {
+    protocol: 'openai-responses', path: '/v1/responses', key: 'authorization',
+    call: [{ type: 'response.completed', response: { output: [{ type: 'function_call', call_id: 'fixture-call', name: 'fixture_tool', arguments: '{"page":1}' }] } }],
+    reply: [
+      { type: 'response.reasoning_summary_text.delta', output_index: 0, summary_index: 0, delta: 'First ' },
+      { type: 'response.reasoning_summary_text.done', output_index: 0, summary_index: 0, text: 'First check details.' },
+      { type: 'response.reasoning_summary_text.delta', output_index: 0, summary_index: 1, delta: 'Second item.' },
+      { type: 'response.reasoning_summary_text.done', output_index: 0, summary_index: 1, text: 'Second item.' },
+      { type: 'response.output_text.delta', delta: 'a' }, { type: 'response.output_text.delta', delta: 'b' },
+      { type: 'response.completed', response: { output: [{ type: 'reasoning', encrypted_content: 'hidden', summary: [
+        { type: 'summary_text', text: 'First check details.' }, { type: 'summary_text', text: 'Second item.' },
+      ] }], usage: { total_tokens: 42 } } },
+    ],
+    thoughts: ['First ', 'First check details.', 'First check details.\n\nSecond item.'],
+    paired: body => body.input.at(-1).call_id,
+  },
+  {
+    protocol: 'anthropic-messages', path: '/v1/messages', key: 'x-api-key',
+    call: [
+      { type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: 'fixture-call', name: 'fixture_tool', input: {} } },
+      { type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: '{"page":1}' } },
+      { type: 'content_block_stop', index: 0 }, { type: 'message_stop' },
+    ],
+    reply: [
+      { type: 'content_block_start', index: 0, content_block: { type: 'thinking', thinking: 'First ' } },
+      { type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: 'check details.' } },
+      { type: 'content_block_delta', index: 0, delta: { type: 'signature_delta', signature: 'preserve signature' } },
+      { type: 'content_block_start', index: 1, content_block: { type: 'redacted_thinking', data: 'preserve redacted' } },
+      { type: 'content_block_start', index: 2, content_block: { type: 'text', text: '' } },
+      { type: 'content_block_delta', index: 2, delta: { type: 'text_delta', text: 'a' } },
+      { type: 'content_block_delta', index: 2, delta: { type: 'text_delta', text: 'b' } },
+      { type: 'message_delta', usage: { total_tokens: 42 } }, { type: 'message_stop' },
+    ],
+    thoughts: ['First ', 'First check details.'],
+    paired: body => body.messages.at(-1).content[0].tool_use_id,
+  },
+  {
+    protocol: 'gemini-generate', path: '/v1/models/fixture:streamGenerateContent', key: 'x-goog-api-key',
+    call: [{ candidates: [{ content: { parts: [{ functionCall: { id: 'fixture-call', name: 'fixture_tool', args: { page: 1 } }, thoughtSignature: 'preserve' }] }, finishReason: 'STOP' }] }],
+    reply: [
+      { candidates: [{ content: { parts: [{ text: 'First ', thought: true }] } }] },
+      { candidates: [{ content: { parts: [{ text: 'check details.', thought: true, thoughtSignature: 'preserve' }] } }] },
+      { candidates: [{ content: { parts: [{ text: 'a' }] } }] },
+      { candidates: [{ content: { parts: [{ text: 'b' }] }, finishReason: 'STOP' }], usageMetadata: { totalTokenCount: 42 } },
+    ],
+    thoughts: ['First ', 'First check details.'],
+    paired: body => {
+      assert.equal(body.contents.at(-2).parts[0].thoughtSignature, 'preserve');
+      return body.contents.at(-1).parts[0].functionResponse.id;
+    },
+  },
+];
+
+for (const spec of protocols) {
+  test(spec.protocol + ' streams replies and reasoning separately and pairs native tool results', async () => {
+    const config = provider(spec.protocol);
+    const selected = await complete(config, 'fixture-token', model, base, async (url, request) => {
+      assert.equal(url.pathname, spec.path);
+      assert.match(request.headers.get(spec.key), /fixture-token/);
+      for (const word of ['reasoning_effort', 'thinking', 'output_config']) assert.ok(!Object.hasOwn(JSON.parse(request.body), word));
+      return events(...spec.call);
+    });
+    assert.deepEqual(selected.calls, [{ id: 'fixture-call', name: 'fixture_tool', input: { page: 1 } }]);
+    assert.equal(selected.reasoning, undefined);
+    const deltas = [];
+    const thoughts = [];
+    const answer = await complete(config, 'fixture-token', model, { ...base, onDelta: delta => deltas.push(delta),
+      onReasoning: text => thoughts.push(text),
+      messages: [...base.messages,
+        { role: 'assistant', text: '', calls: selected.calls, continuation: selected.continuation },
+        { role: 'tool', callId: 'fixture-call', name: 'fixture_tool', result: { ok: true, text: 'checked' } }],
+    }, async (_url, init) => {
+      assert.equal(spec.paired(JSON.parse(init.body)), 'fixture-call');
+      return events(...spec.reply);
+    });
+    assert.equal(answer.text, 'ab');
+    assert.equal(answer.usage.total, 42);
+    assert.deepEqual(deltas, ['a', 'b']);
+    assert.deepEqual(thoughts, spec.thoughts);
+    assert.equal(answer.reasoning, spec.thoughts.at(-1));
+  });
+}
+
+test('one-shot reasoning stays separate from the reply and opaque continuation data', async () => {
+  const response = await complete(provider('openai-responses'), undefined, model, base, async () => Response.json({ output: [
+    { type: 'reasoning', summary: [], encrypted_content: 'hidden', content: [{ type: 'reasoning_text', text: 'Readable' }] },
+    { type: 'message', content: [{ type: 'output_text', text: 'Answer' }] },
+  ] }));
+  assert.equal(response.reasoning, 'Readable');
+  assert.equal(response.text, 'Answer');
+  assert.equal(response.continuation.responsesItems[0].encrypted_content, 'hidden');
+  const compatible = await complete(provider('openai-chat'), undefined, model, base, async () => Response.json({ choices: [
+    { message: { content: 'Answer', reasoning: 'Readable' }, finish_reason: 'stop' },
+  ] }));
+  assert.equal(compatible.reasoning, 'Readable');
+  assert.equal(compatible.text, 'Answer');
+  assert.equal(compatible.continuation, undefined);
+});
+
+test('visible summaries are requested on supported native endpoints with thinking enabled', () => {
+  const options = { ...base, onReasoning() {} };
+  const openai = provider('openai-responses', 'https://api.openai.com/v1');
+  const gemini = provider('gemini-generate', 'https://generativelanguage.googleapis.com/v1beta');
+  const claude = provider('anthropic-messages', 'https://api.anthropic.com/v1');
+  assert.deepEqual(requestFor(openai, model, options).body.reasoning, { summary: 'auto' });
+  assert.equal(requestFor(openai, { ...model, thinking: { reasoning: false } }, options).body.reasoning, undefined);
+  assert.equal(requestFor(provider('openai-responses'), model, options).body.reasoning, undefined);
+  assert.deepEqual(requestFor(gemini, model, options).body.generationConfig.thinkingConfig, { includeThoughts: true });
+  assert.deepEqual(requestFor(gemini, model, { ...options, select: { ...selection, thinking: { budget: 0 } } }).body.generationConfig.thinkingConfig,
+    { thinkingBudget: 0 });
+  assert.deepEqual(requestFor(claude, model, { ...options, select: { ...selection, thinking: { mode: 'auto' } } }).body.thinking,
+    { type: 'adaptive', display: 'summarized' });
+  assert.deepEqual(requestFor(claude, model, { ...options, select: { ...selection, thinking: { mode: 'off' } } }).body.thinking,
+    { type: 'disabled' });
+});
+
+test('a native endpoint rejecting the optional reasoning summary still returns the answer', async () => {
+  const openai = provider('openai-responses', 'https://api.openai.com/v1');
+  const requests = [];
+  const answer = await complete(openai, undefined, model, { ...base, onReasoning() {} }, async (_url, init) => {
+    const body = JSON.parse(init.body);
+    requests.push(body);
+    if (body.reasoning?.summary) return Response.json({ error: { message: 'Organization verification is required to generate reasoning summaries.' } }, { status: 400 });
+    return events({ type: 'response.output_text.delta', delta: 'Answer' }, { type: 'response.completed' });
+  });
+  assert.equal(answer.text, 'Answer');
+  assert.equal(answer.reasoning, undefined);
+  assert.equal(requests.length, 2);
+  assert.deepEqual(requests[0].reasoning, { summary: 'auto' });
+  assert.equal(requests[1].reasoning, undefined);
+});
+
+test('discovery filters explicit protocol metadata and keeps the actual available thinking controls', async () => {
+  const config = provider('openai-chat');
+  const models = await discover(config, 'key', async url => {
+    assert.equal(url.pathname, '/v1/models');
+    return Response.json({ data: [
+      { id: 'fixed', supports_reasoning: false, supports_vision: false, supported_endpoints: ['chat/completions'] },
+      { id: 'reasoner', effort: { supported_levels: ['low', 'high'], default_level: 'low' }, supported_endpoints: ['chat/completions'] },
+      { id: 'elsewhere', supported_protocols: ['anthropic-messages'] },
+    ] });
+  });
+  assert.deepEqual(models.map(entry => entry.id), ['fixed', 'reasoner']);
+  assert.equal(models[0].vision, false);
+  assert.deepEqual(models[1].thinking.levels, ['low', 'high']);
+  assert.throws(() => validateSelection({ ...config, models }, { ...selection, modelId: 'fixed', thinking: { level: 'high' } }), /没有可调/);
+  assert.equal(requestFor(config, model, { ...base, select: { ...selection, thinking: { level: 'high' } } }).body.reasoning_effort, 'high');
+  const gemini = provider('gemini-generate', 'https://generativelanguage.googleapis.com/v1beta');
+  assert.equal(catalogUrl(gemini).pathname, '/v1beta/models');
+  assert.equal(normalizeModel({ name: 'models/embed', supportedGenerationMethods: ['embedContent'] }, gemini), undefined);
+});
+
+test('Dock presets preserve tabs, resize segmented edges, and fold and restore eight regions', () => {
+  let state = initialLayout();
+  const initialOrder = state.visible.flatMap(item => item.tabs).map(tabKey);
+  assert.equal(state.visible[0].rect.width, extent / 4);
+  for (let i = 0; i < 10; i++) state = changeLayout(state, { type: 'open', tab: { type: 'fixture', resource: String(i), name: String(i) } });
+  const keys = state.visible.flatMap(item => item.tabs).map(tabKey).sort();
+  for (const count of [1, 2, 4, 8]) {
+    state = changeLayout(state, { type: 'preset', count });
+    assert.equal(state.visible.length, count);
+    assert.ok(validLayout(state));
+    assert.deepEqual(state.visible.flatMap(item => item.tabs).map(tabKey).sort(), keys);
+  }
+  const first = state.visible[0];
+  const below = state.visible[4];
+  const resized = changeLayout(state, { type: 'resize', dock: first.id, direction: 'right', delta: 350, minimum: 700 });
+  assert.equal(resized.visible[0].rect.width, first.rect.width + 350);
+  assert.equal(resized.visible[4].rect.width, below.rect.width);
+  const folded = changeLayout(resized, { type: 'fold', dock: first.id });
+  assert.equal(folded.visible.length, 7);
+  assert.equal(folded.folded[0].id, first.id);
+  assert.deepEqual(folded.folded[0].tabs, first.tabs);
+  const restored = changeLayout(folded, { type: 'restore', dock: first.id });
+  assert.equal(restored.visible.length, 8);
+  assert.equal(restored.focus, first.id);
+  assert.equal(visibleDocks(restored, true).length, 1);
+  assert.ok(initialOrder.every(key => keys.includes(key)));
+  const popup = menuRect({ x: 97, y: 37, width: 0, height: 0 }, { width: 28, height: 10 },
+    { x: 0, y: 0, width: 100, height: 40 }, { point: true });
+  assert.ok(popup.x < 97 && popup.y < 37);
+  assert.ok(popup.x + popup.width <= 100 && popup.y + popup.height <= 40);
+});
+
+test('the 14 graphical views open in their default regions with the same tiling in either opening order', () => {
+  const groups = {
+    left: ['sessions', 'files', 'search', 'skills'],
+    center: ['session', 'archived', 'settings', 'templates'],
+    right: ['editor', 'document', 'image', 'browser', 'webpage'],
+    bottom: ['terminal'],
+  };
+  const rectangles = [];
+  for (const prefs of [['left', 'center', 'right', 'bottom'], ['left', 'center', 'bottom', 'right']]) {
+    let state = initialLayout();
+    for (const position of prefs) for (const type of groups[position]) {
+      const active = state.visible.find(dock => dock.id !== state.defaultDocks[position]);
+      if (active) state = changeLayout(state, { type: 'focus', dock: active.id });
+      state = changeLayout(state, { type: 'open', placement: 'default', tab: { type, name: type } });
+      assert.equal(state.focus, state.defaultDocks[position], type);
+      assert.ok(validLayout(state));
+    }
+    assert.equal(state.visible.length, 4);
+    const byPosition = Object.fromEntries(Object.keys(groups).map(position =>
+      [position, state.visible.find(dock => dock.id === state.defaultDocks[position]).rect]));
+    assert.equal(byPosition.left.height, extent);
+    assert.equal(byPosition.center.x, byPosition.left.width);
+    assert.equal(byPosition.bottom.y, byPosition.center.height);
+    assert.equal(byPosition.bottom.x, byPosition.center.x);
+    assert.equal(byPosition.bottom.width, byPosition.center.width);
+    assert.equal(byPosition.right.x, byPosition.center.x + byPosition.center.width);
+    assert.equal(byPosition.right.height, extent);
+    rectangles.push(byPosition);
+  }
+  assert.deepEqual(rectangles[0], rectangles[1]);
+});
+
+test('graphical tab placement preserves a moved tab and default Dock identities in saved layouts', () => {
+  const doc = { type: 'document', resource: 'report', name: 'Report.docx', workspaceId: 'ws' };
+  const other = { ...doc, resource: 'notes', name: 'Notes.docx' };
+  const settings = { type: 'settings', name: 'Settings' };
+  const open = (state, tab) => changeLayout(state, { type: 'open', placement: 'default', tab });
+  let state = open(initialLayout(), doc);
+  const { left, center, right } = state.defaultDocks;
+  const { defaultDocks, ...oldLayout } = JSON.parse(JSON.stringify(state));
+  const hydrated = withDefaultDocks(oldLayout);
+  assert.deepEqual(hydrated.defaultDocks, defaultDocks);
+  assert.deepEqual(hydrated.visible, oldLayout.visible);
+  let customized = open(open(hydrated, { type: 'search', name: 'Search' }), settings);
+  customized = changeLayout(customized, { type: 'move', source: left, target: right, tab: tabKey({ type: 'sessions' }) });
+  customized = changeLayout(customized, { type: 'move', source: center, target: right, tab: tabKey({ type: 'session' }) });
+  delete customized.defaultDocks;
+  assert.deepEqual(withDefaultDocks(customized).defaultDocks, defaultDocks);
+  state = open(hydrated, other);
+  state = changeLayout(state, { type: 'move', source: right, target: left, tab: tabKey(doc) });
+  state = open(state, settings);
+  state = open(state, doc);
+  assert.equal(state.focus, left);
+  assert.equal(state.visible.find(dock => dock.id === left).active, tabKey(doc));
+  state = changeLayout(state, { type: 'fold', dock: left });
+  state = open(state, doc);
+  assert.equal(state.focus, left);
+  assert.equal(state.folded.length, 0);
+  assert.ok(state.visible.find(dock => dock.id === left).tabs.some(tab => tab.type === 'sessions'));
+  assert.equal(open(state, { ...doc, resource: 'new-doc' }).focus, right);
+  state = showSession(state, { id: 'fresh', name: 'Fresh chat' }, 'default');
+  assert.equal(state.focus, center);
+  assert.ok(!state.visible.find(dock => dock.id === center).tabs.some(tab => tab.type === 'session' && !tab.resource));
+  state = changeLayout(state, { type: 'close', dock: right, tab: tabKey(other) });
+  assert.equal(state.defaultDocks.right, undefined);
+  state = open(state, other);
+  assert.notEqual(state.defaultDocks.right, right);
+  assert.equal(state.focus, state.defaultDocks.right);
+  state = changeLayout(state, { type: 'preset', count: 1 });
+  assert.ok(validLayout(state));
+  state = open(state, { ...doc, resource: 'after-preset' });
+  assert.equal(state.visible.length, 1);
+});
+
+test('opening a default view at capacity uses a visible Dock until its region can be created', () => {
+  let state = initialLayout();
+  for (let i = 0; i < 6; i++) state = changeLayout(state, { type: 'open', tab: { type: 'fixture', resource: String(i), name: String(i) } });
+  state = changeLayout(state, { type: 'preset', count: 8 });
+  const tab = { type: 'document', resource: 'full', name: 'At capacity' };
+  state = changeLayout(state, { type: 'open', placement: 'default', tab });
+  assert.equal(state.visible.length, 8);
+  assert.equal(state.focus, state.defaultDocks.center);
+  assert.equal(state.defaultDocks.right, undefined);
+  const spare = state.visible.find(dock => dock.tabs.every(tab => tab.type === 'fixture'));
+  state = changeLayout(state, { type: 'close', dock: spare.id, tab: spare.active });
+  state = changeLayout(state, { type: 'open', placement: 'default', tab: { ...tab, resource: 'another' } });
+  assert.equal(state.visible.length, 8);
+  assert.equal(state.focus, state.defaultDocks.right);
+  assert.equal(state.visible.find(dock => dock.id === state.defaultDocks.center).active, tabKey(tab));
+  assert.ok(validLayout(state));
+});
+
+test('Bedrock regional discovery obtains foundation and inference profile IDs through the control endpoint', async () => {
+  const native = provider('openai-chat', 'https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1');
+  const paths = [];
+  const models = await discover(native, 'fixture-token', async (url, options) => {
+    assert.equal(url.hostname, 'bedrock.us-east-1.amazonaws.com');
+    assert.equal(options.headers.get('authorization'), 'Bearer fixture-token');
+    paths.push(url.pathname);
+    if (url.pathname === '/foundation-models') {
+      return Response.json({ modelSummaries: [{ modelId: 'foundation-id', modelName: 'Foundation', inputModalities: ['TEXT', 'IMAGE'] }] });
+    }
+    return Response.json({ inferenceProfileSummaries: [{ inferenceProfileId: 'profile-id', inferenceProfileName: 'Profile',
+      status: 'ACTIVE', models: [{ modelArn: 'arn:aws:bedrock:region::foundation-model/foundation-id' }] }] });
+  });
+  assert.deepEqual(paths.sort(), ['/foundation-models', '/inference-profiles']);
+  assert.deepEqual(models.map(model => model.id), ['foundation-id', 'profile-id']);
+  assert.ok(models.every(model => model.vision === true));
+});
+
+test('Dock closes or folds across a pinwheel gap and can open from an empty workbench', () => {
+  const rectangles = [
+    [0, 0, 7000, 3000], [7000, 0, 3000, 7000], [3000, 7000, 7000, 3000],
+    [0, 3000, 3000, 7000], [3000, 3000, 4000, 4000],
+  ];
+  const docks = rectangles.map(([x, y, width, height], index) => {
+    const tabs = [{ type: 'fixture', name: 'Dock ' + index, resource: String(index) }];
+    return { id: String(index), rect: { x, y, width, height }, tabs, active: tabKey(tabs[0]) };
+  });
+  let layout = { visible: docks, folded: [], focus: docks[4].id };
+  assert.ok(validLayout(layout));
+  layout = changeLayout(layout, { type: 'fold', dock: '4' });
+  assert.equal(layout.visible.length, 4);
+  assert.ok(validLayout(layout));
+  assert.deepEqual(layout.folded[0].rect, docks[4].rect);
+  for (const dock of [...layout.visible]) layout = changeLayout(layout, { type: 'fold', dock: dock.id });
+  assert.deepEqual(layout.visible, []);
+  assert.equal(layout.folded.length, 5);
+  const restored = changeLayout(layout, { type: 'restore', dock: '4' });
+  assert.equal(restored.visible[0].rect.width, extent);
+  assert.equal(restored.visible[0].rect.height, extent);
+  const opened = changeLayout(layout, { type: 'open', tab: docks[0].tabs[0] });
+  assert.equal(opened.visible[0].active, docks[0].active);
+  assert.deepEqual(layout.visible, []);
+});
+
+test('Dock applies the eight-region limit after a move and preserves a relocated session tab', () => {
+  const makeTab = index => ({ type: 'fixture', resource: 'r' + index, name: 'View ' + index });
+  let state = initialLayout();
+  for (let i = 0; i < 6; i++) state = changeLayout(state, { type: 'open', tab: makeTab(i) });
+  state = changeLayout(state, { type: 'preset', count: 8 });
+  const original = structuredClone(state);
+  const [source, target] = state.visible;
+  assert.throws(() => changeLayout(state, { type: 'split', target: target.id, direction: 'down', tab: makeTab(6) }), /最多八个/);
+  assert.deepEqual(state, original);
+  state = changeLayout(state, { type: 'split', target: target.id, direction: 'up', ratio: 0.3, tab: source.tabs[0] });
+  assert.equal(state.visible.length, 8);
+  assert.ok(validLayout(state));
+  assert.ok(!state.visible.some(item => item.id === source.id));
+  const selected = state.visible.find(item => item.id === state.focus);
+  state = changeLayout(state, { type: 'open', tab: makeTab(7) });
+  state = changeLayout(state, { type: 'move', source: selected.id, tab: tabKey(makeTab(7)), target: selected.id, index: 0 });
+  assert.equal(state.visible.find(item => item.id === selected.id).tabs[0].resource, makeTab(7).resource);
+  const folded = changeLayout(state, { type: 'fold', dock: selected.id });
+  const reopened = changeLayout(folded, { type: 'open', tab: makeTab(7) });
+  assert.equal(reopened.folded[0].id, selected.id);
+  assert.equal(reopened.folded[0].tabs.length, 1);
+  assert.ok(reopened.visible.some(item => item.active === tabKey(makeTab(7))));
+  let session = { id: 'session-fixture', name: 'Session fixture', workspaceId: 'a' };
+  let workbench = showSession(initialLayout(), session);
+  const sessionDock = workbench.focus;
+  session = { ...session, name: 'Renamed fixture', workspaceId: 'b' };
+  workbench = syncSessionTabs(workbench, [session]);
+  workbench = showSession(workbench, session);
+  assert.equal(workbench.focus, sessionDock);
+  assert.deepEqual(workbench.visible.find(item => item.id === sessionDock).tabs, [{
+    type: 'session', resource: session.id, name: 'Renamed fixture', workspaceId: 'b',
+  }]);
+  const max = changeLayout(workbench, { type: 'maximize', dock: sessionDock });
+  assert.equal(visibleDocks(max, false)[0].id, sessionDock);
+  const alternate = changeLayout(max, { type: 'focus', dock: max.visible[0].id });
+  assert.equal(visibleDocks(alternate, false)[0].id, max.visible[0].id);
+  const unmax = changeLayout(alternate, { type: 'maximize', dock: alternate.focus });
+  assert.deepEqual(unmax.visible, workbench.visible);
+});
+
+test('the session tree groups active sessions by their current workspace and folds each branch independently', () => {
+  const workspaces = [{ id: 'real', name: 'Real', path: '/fixture' }, { id: 'virtual', name: 'Virtual' }];
+  const sessions = [
+    { id: 'root', workspaceId: 'real' },
+    { id: 'child', workspaceId: 'real', parentId: 'root' },
+    { id: 'archived', archive: { workspaceId: 'virtual' } },
+    { id: 'restored-child', workspaceId: 'virtual', parentId: 'archived' },
+    { id: 'unassigned-child', parentId: 'root' },
+  ];
+  const rows = folds => sessionTreeRows(workspaces, sessions, new Set(folds)).map(row => [row.key, row.depth]);
+  assert.deepEqual(rows([]), [
+    ['workspace:real', 0], ['root', 1], ['child', 2], ['workspace:virtual', 0], ['restored-child', 1],
+    ['workspace:', 0], ['unassigned-child', 1],
+  ]);
+  assert.deepEqual(rows(['root', 'workspace:virtual']), [
+    ['workspace:real', 0], ['root', 1], ['workspace:virtual', 0], ['workspace:', 0], ['unassigned-child', 1],
+  ]);
+});
+
+test('multiscale compaction uses one specialist, preserves the fixed system and reuses committed history', async () => {
+  const { ContextBuilder } = await import('../dist/tree/node_modules/@mokrew/growth.agent/dist/context.js');
+  const { compressionSystemPrompt } = await import('../dist/tree/node_modules/@mokrew/growth.agent/dist/history-compression.js');
+  const builder = new ContextBuilder({});
+  const selected = { providerId: 'fixture', modelId: 'small' };
+  const model = { id: 'small', label: 'Small', contextWindow: 3600, outputLimit: 350, thinking: {} };
+  const turn = (index, active = false, size = 875) => ({
+    id: 'turn-' + index, status: active ? 'running' : 'complete', stage: 'model', model: selected,
+    input: { source: { kind: 'user' }, text: 'marker-' + index, prompt: 'marker-' + index + ' ' + 'x'.repeat(size), references: [] },
+    steps: [], children: [], supplements: [],
+  });
+  const turns = Array.from({ length: 15 }, (_value, index) => turn(index, index === 14));
+  const signal = new AbortController().signal;
+  const requests = [];
+  const summarize = async request => {
+    requests.push(request.messages[0].text);
+    assert.equal(request.system, compressionSystemPrompt);
+    assert.deepEqual(request.tools, []);
+    return { text: JSON.stringify({ points: ['Decisions and verified outcomes'], summary: 'Carry this result forward.' }), calls: [] };
+  };
+  const session = { systemPrompt: 'Frozen Tasker prompt', turns, activeTurnId: 'turn-14' };
+  const first = await builder.build(session, selected, model, [], signal, summarize);
+  assert.equal(first.system, session.systemPrompt);
+  assert.equal(first.inputBudget, 3250);
+  assert.ok(first.summaries.some(item => item.turnIds.length > 1));
+  assert.ok(requests.some(text => /Covered turns: (turn-\d+) … \1\n/.test(text)));
+  assert.ok(requests.some(text => /\[SOURCE SUMMARIES AND HISTORY\][\s\S]*Carry this result forward/.test(text)));
+  assert.ok(first.messages[0].text.startsWith('[HISTORY SUMMARY'));
+  assert.deepEqual(first.messages.slice(-3).map(message => message.text.split(' ')[0]), ['marker-12', 'marker-13', 'marker-14']);
+  const count = requests.length;
+  const second = await builder.build({ ...session, summaries: first.summaries }, selected, model, [], signal, summarize);
+  assert.equal(requests.length, count);
+  assert.deepEqual(second.messages, first.messages);
+  const tooLarge = turn(0, true, 12000);
+  await assert.rejects(builder.build({ ...session, turns: [tooLarge], activeTurnId: 'turn-0' }, selected, model, [], signal, summarize), /超出模型输入预算/);
+  await assert.rejects(builder.build(session, selected, model, [], signal, async () => ({ text: 'invalid output', calls: [] })), /摘要失败/);
+  assert.equal(turns[0].input.text, 'marker-0');
+});
+
+test('a failed Growth start releases its newly created dependencies in reverse order', async () => {
+  const { trait } = await import('../dist/tree/node_modules/@mokrew/trait/dist/index.js');
+  const { fixtureTree } = await import('./tree-fixture.mjs');
+  const { Soil } = await import('../dist/tree/node_modules/@mokrew/soil/dist/index.js');
+  const base = { version: '1.0.0', entry: './fixture', provides: [], needs: [], environment: [], dependencies: [], optionalDependencies: [] };
+  const tree = fixtureTree({ id: 'fixture-tree', evidence: 'fixture-evidence', soil: new Soil([]) });
+  const state = [];
+  const capability = trait('test.capability', 'call', 'read');
+  tree.register({
+    declaration: { ...base, id: 'test.provider', provides: [capability] },
+    start: () => ({ read: () => 'active' }), release: () => { state.push('provider') },
+  });
+  const bad = tree.register({
+    declaration: { ...base, id: 'test.broken', needs: [{ trait: capability }] },
+    start: wiring => wiring.use(capability),
+    healthy: () => false,
+    release: async endpoint => {
+      assert.equal(endpoint.read(), 'active');
+      await Promise.resolve();
+      state.push('broken');
+    },
+  });
+  assert.throws(() => tree.start(bad), /健康检查失败/);
+  await tree.close();
+  assert.deepEqual(state, ['broken', 'provider']);
+  assert.ok(tree.seed.facts().every(item => item.revoked));
+});
+
+test('locale registration falls back by stable ID and validates named parameters', async () => {
+  const { registerLanguage, say } = await import('../dist/tree/node_modules/@mokrew/workbench/dist/workbench-ui.js');
+  assert.equal(say('fr-FR', 'session'), 'Chat');
+  assert.throws(() => registerLanguage('fr-FR', 'Français', { estimate: 'Environ {wrong}' }), /参数/);
+  registerLanguage('fr-FR', 'Français', { estimate: 'Environ {count}' });
+  assert.equal(say('fr-FR', 'estimate', { count: 73 }), 'Environ 73');
+  assert.equal(say('fr-FR', 'session'), 'Chat');
+});
+
+test('TUI command candidates keep the selected resource identity and dispatch workbench actions', async () => {
+  const { paletteCandidates, runPalette, tokens, viewTab, views } = await import('../dist/tree/node_modules/@mokrew/workbench/dist/workbench-ui.js');
+  const state = {
+    selectedWorkspaceId: 'ws-a',
+    workspaces: [{ id: 'ws-a', name: 'Same name' }, { id: 'ws-b', name: 'Same name' }],
+    sessions: [{ id: 'ss-a', name: 'Same name', workspaceId: 'ws-a' }],
+    providers: [{ id: 'native', name: 'Native provider', models: [{ ...model, id: 'my custom/model', label: 'Model Name' }], manualModels: [] }],
+  };
+  const verified = [];
+  const surface = {
+    snapshot: () => state, language: () => 'en-US', currentSession: () => 'ss-a',
+    call: async (action, args) => {
+      verified.push({ action, args });
+      return action === 'session.list' ? state.sessions : { id: args?.id ?? 'ss-new' };
+    },
+    session: async id => { verified.push({ action: 'focus', args: { id } }) },
+    newSession: () => verified.push({ action: 'chat-home' }),
+    open: tab => verified.push({ action: 'open', args: tab }),
+    split: direction => verified.push({ action: 'split', args: direction }),
+    restore: () => verified.push({ action: 'restore' }),
+  };
+  assert.deepEqual(paletteCandidates('ses', surface).map(item => item.value), ['session']);
+  assert.deepEqual(paletteCandidates('session ', surface).map(item => item.value), ['new', 'open', 'list']);
+  assert.deepEqual(paletteCandidates('view open ', surface).map(item => item.label),
+    views.map(view => viewTab(view.id, 'en-US').name));
+  assert.deepEqual(paletteCandidates('workspace select same', surface).map(item => item.value), ['ws-a', 'ws-b']);
+  const [candidate] = paletteCandidates('model select name', surface);
+  assert.deepEqual(tokens(candidate.insert), ['model', 'select', 'native/my custom/model']);
+  await runPalette(candidate.insert, surface);
+  assert.deepEqual(verified.at(-1), {
+    action: 'model.use', args: { session: 'ss-a', modelId: 'my custom/model', provider: 'native' },
+  });
+  await runPalette('workspace select ws-b', surface);
+  assert.deepEqual(verified.at(-1), { action: 'workspace.select', args: { id: 'ws-b' } });
+  await runPalette('dock split left', surface);
+  assert.deepEqual(verified.at(-1), { action: 'split', args: 'left' });
+  await runPalette('dock restore', surface);
+  assert.deepEqual(verified.at(-1), { action: 'restore' });
+  const before = verified.length;
+  await runPalette('session new', surface);
+  assert.deepEqual(verified.slice(before), [{ action: 'chat-home' }]);
+  await runPalette('session open ss-a', surface);
+  assert.deepEqual(verified.at(-1), { action: 'focus', args: { id: 'ss-a' } });
+  assert.deepEqual(await runPalette('session list', surface), ['Same name  ss-a']);
+  await assert.rejects(runPalette('session open', surface), /argument is required/);
+});

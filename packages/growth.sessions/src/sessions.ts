@@ -1,0 +1,916 @@
+import { randomUUID } from 'node:crypto';
+import type { Catalog } from '@mokrew/contracts/catalog';
+import type { Operations } from '@mokrew/contracts/operations';
+import type { Agent } from '@mokrew/growth.agent/agent';
+import { mimeOf } from '@mokrew/contracts/mime';
+import { reasoningFromContinuation } from '@mokrew/contracts/model-reasoning';
+import type { Resources } from '@mokrew/growth.resources/resources';
+import type { AssistantStep, Input, ModelSelection, PermissionMode, Receipt, Session, Source, State, ToolCall, ToolResult, Turn } from '@mokrew/contracts/schema';
+import { canAssociateWorkspace, errorText, named, now, optionalString, record, sessionPermissionMode, string, workspaceByReference } from '@mokrew/contracts/schema';
+import { referenceLabel, resourceReferenceIds } from '@mokrew/contracts/references';
+import type { Template } from '@mokrew/contracts/schema';
+import type { Store } from '@mokrew/storage';
+import type { ToolKit } from '@mokrew/growth.tools/toolkit';
+import { tool } from '@mokrew/contracts/tool';
+import type { PreparedTool, ToolContext } from '@mokrew/contracts/tool';
+import { approvalSelection, approvalTargets, approved, authorization, newAuthorization, rememberApproval, sameApprovalTargets } from './approvals.js';
+import { installSessionTools } from './collaboration.js';
+import { promptLanguage, taskerPrompt } from './tasker-prompt.js';
+import { resolveInputReferences, userPrompt } from './reference-input.js';
+
+const textField = { type: 'string' };
+const unnamedSession = '新会话';
+const titleLimit = 24;
+
+function boundedTitle(value: string): string {
+  return Array.from(value.replace(/\s+/gu, ' ').trim()).slice(0, titleLimit).join('').trimEnd();
+}
+
+function firstTitle(text: string): string {
+  const line = text.trim().split(/\r?\n/u, 1)[0] ?? '';
+  const sentence = line.split(/[。！？!?]|\.(?=\s|$)/u, 1)[0];
+  return boundedTitle(sentence || line) || unnamedSession;
+}
+
+function modelTitle(text: string): string {
+  const line = text.split(/\r?\n/u).map(value => value.trim()).find(value => value && !value.startsWith('\x60\x60\x60')) ?? '';
+  return boundedTitle(line.replace(/^(?:#+\s+|(?:标题|Title)\s*[:：]\s*)/iu, '')
+    .replace(/^[“”"'‘’「」『』]+|[“”"'‘’「」『』]+$/gu, ''));
+}
+
+function current(session: Session): Turn | undefined {
+  return session.turns.find(turn => turn.id === session.activeTurnId);
+}
+function lastUser(session: Session): Turn | undefined {
+  return session.turns.findLast(turn => turn.input.source.kind === 'user');
+}
+function toolsIn(turn: Turn): ToolCall[] {
+  return turn.steps.flatMap(step => step.kind === 'assistant' ? step.tools : []);
+}
+function completeCall(call: ToolCall, result: ToolResult): void {
+  call.state = 'done';
+  call.result = result;
+  if (!authorization(call)?.decision) delete call.authorization;
+  delete call.uncertainty;
+}
+function unknownEffect(next: State, session: Session, turn: Turn, call: ToolCall,
+  uncertainty: NonNullable<ToolCall['uncertainty']>): ToolResult {
+  const result: ToolResult = { ok: false, failure: uncertainty === 'interrupted' ? 'failed' : uncertainty,
+    text: uncertainty === 'timed-out' ? '工具执行超时，操作结果无法确认'
+      : uncertainty === 'cancelled' ? '工具执行已取消，操作结果无法确认' : '工具执行中断，操作结果无法确认' };
+  completeCall(call, result);
+  call.uncertainty = uncertainty;
+  const previous = next.effects.find(item => item.sessionId === session.id && item.turnId === turn.id && item.callId === call.id);
+  if (previous) previous.result ??= result;
+  else {
+    next.effects.push({ sessionId: session.id, turnId: turn.id, callId: call.id, tool: call.name, input: call.input, result });
+  }
+  return result;
+}
+const discontinuedApproval: ToolResult = { ok: false, failure: 'cancelled', text: '旧版待授权的工具调用已停止' };
+const deniedApproval: ToolResult = { ok: false, failure: 'cancelled', text: '用户拒绝了这次工具授权' };
+const readOnlyApproval: ToolResult = { ok: false, failure: 'cancelled', text: '会话已切换为只读，待授权调用已取消' };
+const interruptedTurn: ToolResult = { ok: false, failure: 'cancelled', text: '工具调用随轮次结束而停止' };
+function freshTurn(session: Session, input: Input, next: State): Turn {
+  const instant = now();
+  return {
+    id: randomUUID(), input, stage: 'model', status: 'running',
+    steps: [], supplements: [], cancelledSupplements: [], children: [],
+    model: session.model ?? next.defaultModel, startedAt: instant,
+  };
+}
+function receipt(next: State, requestId: string): Receipt | undefined {
+  return next.receipts.find(entry => entry.requestId === requestId);
+}
+function setReceipt(next: State, requestId: string, state: Receipt['state'], turnId?: string): void {
+  const entry = receipt(next, requestId);
+  if (entry) { entry.state = state; if (turnId) entry.turnId = turnId }
+}
+function parsePermissionMode(value: unknown): PermissionMode {
+  if (value === 'read-only' || value === 'approval' || value === 'full') return value;
+  throw new Error('会话权限模式无效');
+}
+function newSession(args: Record<string, unknown>, next: State, templateFor: (ref: string) => Template, parent?: Session): Session {
+  if (args.parent !== undefined) throw new Error('子会话由父会话通过分任务工具创建');
+  if (parent && (args.workspace !== undefined || args.template !== undefined || args.permissionMode !== undefined)) {
+    throw new Error('子会话沿用父会话的工作区和初始权限，并需要专用系统提示词');
+  }
+  const workspace = optionalString(args.workspace, '工作区');
+  const workspaceId = parent ? parent.workspaceId ?? next.defaultWorkspace?.id
+    : workspace ? workspaceByReference(next, workspace).id : next.defaultWorkspace?.id;
+  const templateKey = optionalString(args.template, '模板');
+  const explicitPrompt = parent ? string(args.systemPrompt, '子任务系统提示词') : optionalString(args.systemPrompt, '系统提示词');
+  const template = templateKey && explicitPrompt === undefined ? templateFor(templateKey) : undefined;
+  const locale = parent?.promptLanguage ?? promptLanguage(args.language);
+  const created = now();
+  return {
+    id: randomUUID(), name: optionalString(args.name, '会话名') ?? unnamedSession,
+    createdAt: created, updatedAt: created, parentId: parent?.id, workspaceId,
+    systemPrompt: explicitPrompt ?? template?.body ?? taskerPrompt(locale), promptLanguage: locale,
+    template: template ? { id: template.id, name: template.name } : undefined,
+    permissionMode: args.permissionMode === undefined ? sessionPermissionMode(parent ?? {}) : parsePermissionMode(args.permissionMode),
+    model: parent?.model, queue: [], turns: [],
+  };
+}
+
+interface Job { controller: AbortController; done: Promise<void> }
+interface ModelOutput { turnId: string; text: string; reasoning?: string }
+type PendingStop = '停用' | '替换';
+
+function publicTurn(turn: Turn): Turn {
+  return { ...turn, steps: turn.steps.map(step => step.kind === 'assistant' ? {
+    ...step, reasoning: step.reasoning ?? reasoningFromContinuation(step.continuation), continuation: undefined,
+  } : step) };
+}
+function publicSession(value: Session): Session {
+  return { ...value, permissionMode: sessionPermissionMode(value), turns: value.turns.map(publicTurn) };
+}
+function publicReceipt(value: ReturnType<Sessions['status']>) {
+  return { receipt: value.receipt, sessionId: value.session.id, turn: value.turn ? publicTurn(value.turn) : undefined };
+}
+const reference = (args: Record<string, unknown>) => string(args.session ?? args.id, '会话');
+
+export class Sessions {
+  private readonly jobs = new Map<string, Job>();
+  private readonly titleJobs = new Map<string, Job>();
+  private readonly held = new Set<string>();
+  private readonly stopping = new Map<string, Promise<Session>>();
+  private recovering = false;
+  private closing = false;
+  readonly streams = new Map<string, ModelOutput>();
+  readonly toolStreams = new Map<string, { turnId: string; callId?: string; text: string }>();
+  readonly listeners = new Set<() => void>();
+
+  constructor(readonly store: Store, readonly catalog: Pick<Catalog, 'template' | 'readSkill' | 'readSkillFile'
+    | 'workspace' | 'selected' | 'refresh' | 'restoreIn'>,
+    readonly resources: Pick<Resources, 'get' | 'bytes' | 'create' | 'describe'>,
+    readonly toolkit: Pick<ToolKit, 'compactResult' | 'isReadOnly' | 'scope' | 'setOutput' | 'register' | 'path'>,
+    readonly agent: Pick<Agent, 'request' | 'title' | 'tool'>) {
+    toolkit.setOutput((context, _channel, chunk) => {
+      const id = context.session.id;
+      const prior = this.toolStreams.get(id);
+      const text = (prior?.turnId === context.turnId && prior.callId === context.callId ? prior.text : '') + chunk.toString();
+      this.toolStreams.set(id, { turnId: context.turnId, callId: context.callId, text: text.slice(-16_000) });
+      this.emit();
+    });
+    installSessionTools(this);
+    this.installSkillTools();
+  }
+  private emit(): void { for (const listener of this.listeners) listener() }
+
+  subscribe(listener: () => void): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+  snapshot() {
+    return {
+      sessions: this.store.read().sessions.map(publicSession), effects: this.store.read().effects,
+      approvals: this.store.read().approvals ?? [],
+      streams: Object.fromEntries(this.streams), terminalStreams: Object.fromEntries(this.toolStreams),
+    };
+  }
+  list(archived = false): Session[] {
+    return this.store.read().sessions.filter(item => Boolean(item.archive) === archived).map(publicSession);
+  }
+  tree() {
+    return this.store.read().sessions.filter(item => !item.archive).map(item => ({
+      id: item.id, parentId: item.parentId, name: item.name, workspaceId: item.workspaceId,
+      active: item.activeTurnId, queued: item.queue.length, status: item.turns.at(-1)?.status,
+    }));
+  }
+  show(id: string) {
+    const value = publicSession(this.get(id));
+    const references = new Set(value.turns.flatMap(turn => [
+      ...resourceReferenceIds(turn.input.references),
+      ...turn.steps.flatMap(step => step.kind === 'supplement' ? resourceReferenceIds(step.input.references) : step.tools.flatMap(call => call.result?.resources ?? [])),
+    ]));
+    return { ...value, resources: [...references].map(reference => this.resources.describe(reference)) };
+  }
+  context(args: Record<string, unknown>, signal: AbortSignal): ToolContext {
+    const reference = args.session ? this.get(string(args.session, '会话')) : undefined;
+    const workspace = args.workspace ? this.catalog.workspace(string(args.workspace, '工作区')) : undefined;
+    const home = args.homeWorkspace === undefined ? undefined : this.catalog.workspace(string(args.homeWorkspace, '首页工作区'));
+    if (reference && home) throw new Error('请选择会话或工作区首页');
+    const target: Session = reference ?? {
+      id: 'workbench', name: '工作台', workspaceId: workspace?.id ?? home?.id ?? this.catalog.selected(),
+      systemPrompt: '', queue: [], turns: [], createdAt: now(), updatedAt: now(),
+    };
+    return { session: target, homeWorkspaceId: home?.id, turnId: randomUUID(), signal };
+  }
+  modelForSession(id: string): ModelSelection | undefined { return this.get(id).model }
+  setModelForSession(reference: string, selection: ModelSelection): ModelSelection {
+    const id = this.get(reference).id;
+    return this.store.write(next => { next.sessions.find(item => item.id === id)!.model = selection; return selection });
+  }
+  async setPermissionMode(reference: string, input: unknown): Promise<Session> {
+    const mode = parsePermissionMode(input);
+    const session = this.get(reference);
+    if (session.permissionMode === mode) return session;
+    const cancelRunning = mode === 'read-only' || (mode === 'approval' && sessionPermissionMode(session) === 'full');
+    const updated = this.store.write(next => {
+      const target = named(next.sessions, session.id, '会话');
+      target.permissionMode = mode;
+      target.updatedAt = now();
+      const turn = current(target);
+      if (turn?.status === 'waiting' && mode !== 'approval') {
+        for (const call of toolsIn(turn).filter(call => call.state === 'permission')) {
+          if (mode === 'read-only') completeCall(call, readOnlyApproval);
+          else if (!authorization(call)?.once) {
+            call.state = 'pending';
+            delete call.authorization;
+          }
+        }
+        if (!toolsIn(turn).some(call => call.state === 'permission')) turn.status = 'running';
+      }
+      return target;
+    });
+    const active = current(updated);
+    if (cancelRunning && active && toolsIn(active).some(call => call.state === 'running' && !this.toolkit.isReadOnly(call.name))) {
+      return this.stop(updated.id, '停用', active.id);
+    }
+    this.kick(updated.id);
+    return updated;
+  }
+  resolveApproval(args: Record<string, unknown>, signal: AbortSignal) {
+    signal.throwIfAborted();
+    const sessionId = string(args.sessionId, '会话 ID');
+    const turnId = string(args.turnId, '轮次 ID');
+    const callId = string(args.callId, '工具调用 ID');
+    const approvalId = optionalString(args.approvalId, '授权请求 ID');
+    const decision = args.decision;
+    if (decision !== 'allow' && decision !== 'deny') throw new Error('授权决定无效');
+    const source = this.store.read().sessions.find(item => item.id === sessionId && !item.archive);
+    const turn = source && current(source);
+    const pending = turn && toolsIn(turn).filter(call => call.id === callId);
+    const call = pending?.find(item => item.state === 'permission');
+    const request = call && authorization(call);
+    if (!source || !turn || turn.id !== turnId || turn.status !== 'waiting' || this.stopping.has(sessionId) || source.replacement ||
+      !call || !request || request.decision || (!request.once && sessionPermissionMode(source) !== 'approval') ||
+      sessionPermissionMode(source) === 'read-only' ||
+      (approvalId === undefined ? pending!.length !== 1 : request.id !== approvalId)) {
+      throw new Error('授权请求已变化，请查看最新会话状态');
+    }
+
+    const selection = decision === 'allow' && !request.once ? approvalSelection(args) : undefined;
+    if (decision === 'allow') {
+      const context: ToolContext = { session: source, turnId, callId, callIndex: toolsIn(turn).indexOf(call), signal };
+      const targets = approvalTargets(this.agent.tool(call.name, call.input, context));
+      if (!sameApprovalTargets(request.targets, targets)) {
+        this.change(sessionId, turnId, (_next, _session, active) => {
+          toolsIn(active).find(item => item.id === callId && item.state === 'permission')!.authorization = newAuthorization(targets, request.once);
+        });
+        throw new Error('操作目标已变化，请确认新的授权请求');
+      }
+    }
+    signal.throwIfAborted();
+    const ready = this.change(sessionId, turnId, (next, session, active) => {
+      const item = toolsIn(active).find(entry => entry.id === callId && entry.state === 'permission')!;
+      const recorded = authorization(item)!;
+      recorded.decision = decision;
+      recorded.decidedAt = now();
+      if (!selection) {
+        if (decision === 'deny') completeCall(item, deniedApproval);
+        else item.state = 'pending';
+        active.status = 'running';
+        return [sessionId];
+      }
+      recorded.scope = selection.scope;
+      recorded.targetKind = selection.target;
+      rememberApproval(next, session, item.name, recorded, selection.target, selection.scope);
+      return this.wakeApprovedCalls(next);
+    });
+    for (const id of ready) this.kick(id);
+    return { ok: true };
+  }
+  revokeApproval(id: string) {
+    return this.store.write(next => {
+      const rules = next.approvals ?? [];
+      if (!rules.some(rule => rule.id === id)) throw new Error('找不到授权条目');
+      next.approvals = rules.filter(rule => rule.id !== id);
+      return { ok: true };
+    });
+  }
+  private wakeApprovedCalls(next: State): string[] {
+    const ready: string[] = [];
+    for (const session of next.sessions) {
+      const turn = current(session);
+      if (turn?.status !== 'waiting' || session.archive || session.replacement || this.stopping.has(session.id) ||
+        sessionPermissionMode(session) !== 'approval') continue;
+      const call = toolsIn(turn).find(item => item.state === 'permission');
+      const request = call && authorization(call);
+      if (!call || !request || request.once || !approved(next, session, call.name, request.targets)) continue;
+      call.state = 'pending';
+      turn.status = 'running';
+      session.updatedAt = now();
+      ready.push(session.id);
+    }
+    return ready;
+  }
+  progress(request: string) {
+    const { receipt, session } = this.status(request);
+    const output = this.streams.get(session.id);
+    const tool = this.toolStreams.get(session.id);
+    return { output: output?.turnId === receipt.turnId ? output : undefined, tool: tool?.turnId === receipt.turnId ? tool : undefined };
+  }
+  receipt(id: string, optional: boolean) {
+    if (optional && !receipt(this.store.read(), id)) return null;
+    return publicReceipt(this.status(id));
+  }
+
+  get(reference: string, archived = false): Session {
+    return named(this.store.read().sessions.filter(session => Boolean(session.archive) === archived), reference, '会话');
+  }
+  create(args: unknown): Session {
+    return this.store.write(next => {
+      const session = newSession(record(args), next, ref => this.catalog.template(ref));
+      next.sessions.push(session);
+      return session;
+    });
+  }
+  rename(reference: string, name: string): Session {
+    const id = this.get(reference).id;
+    const renamed = this.store.write(next => {
+      const session = next.sessions.find(entry => entry.id === id)!;
+      session.name = name;
+      session.updatedAt = now();
+      return session;
+    });
+    this.titleJobs.get(id)?.controller.abort();
+    return renamed;
+  }
+  associate(reference: string, workspace: string): Session {
+    const id = this.get(reference).id;
+    return this.store.write(next => {
+      const session = next.sessions.find(entry => entry.id === id)!;
+      if (!canAssociateWorkspace(session)) {
+        throw new Error('此会话当前无法更改工作区关联');
+      }
+      session.workspaceId = workspaceByReference(next, workspace).id;
+      session.updatedAt = now();
+      return session;
+    });
+  }
+
+  submit(args: unknown, source: Source = { kind: 'user' }, delegation = false): Receipt {
+    const data = record(args);
+    const requestId = optionalString(data.requestId, '请求 ID') ?? randomUUID();
+    const existing = receipt(this.store.read(), requestId);
+    if (existing) return existing;
+    if (data.text !== undefined && typeof data.text !== 'string') throw new Error('消息正文必须是文本');
+    const text = typeof data.text === 'string' ? data.text : '';
+    const reference = optionalString(data.session, '会话');
+    const mode = data.mode ?? 'send';
+    if (!['send', 'steer', 'replace'].includes(String(mode))) throw new Error('未知发送方式');
+    if (mode !== 'send' && !reference) throw new Error('需要指定已有会话');
+    const outcome = this.store.write(next => {
+      const sender = source.kind === 'session' && next.sessions.find(item => item.id === source.sessionId && !item.archive);
+      const originating = sender ? current(sender) : undefined;
+      if (source.kind === 'session' && (!sender || sender.parentId || !originating || originating.id !== source.turnId || originating.status !== 'running')) {
+        throw new Error('只有正在执行的普通会话可以发起协作或子任务');
+      }
+      const session = reference
+        ? named(next.sessions.filter(entry => !entry.archive), reference, '会话')
+        : newSession(sender ? { ...data, language: sender.promptLanguage } : data, next,
+          ref => this.catalog.template(ref), delegation && sender ? sender : undefined);
+      if (delegation && (!sender || session.parentId !== sender.id || !originating)) throw new Error('目标必须是自己的直属子会话');
+      if (source.kind === 'session' && !delegation && session.parentId) throw new Error('平级协作的目标必须是普通会话');
+      const { references, contents } = resolveInputReferences(this, next, session, sender || undefined, data.references);
+      if (!text.trim() && !references.length) throw new Error('需要消息正文或引用');
+      const input: Input = { requestId, text, references, at: now(), source,
+        prompt: userPrompt(text, references, contents, source.kind === 'session' ? source.sessionId : undefined) };
+      const nameFromFirstInput = mode === 'send' && session.name === unnamedSession
+        && !session.turns.length && !session.queue.length && !next.receipts.some(item => item.sessionId === session.id);
+      const titleText = text.trim() || references.map(referenceLabel).join('\n');
+      if (nameFromFirstInput) session.name = firstTitle(titleText);
+      if (!reference) next.sessions.push(session);
+      session.updatedAt = now();
+      const queued: Receipt = { sessionId: session.id, requestId, state: 'queued' };
+      const turn = current(session);
+      if (turn?.status === 'waiting' && mode !== 'replace' && !(source.kind === 'session' && mode === 'send')) {
+        throw new Error('请先处理当前会话的授权请求');
+      }
+      if (mode === 'steer') {
+        if (!turn || data.turnId !== turn.id || turn.status !== 'running' || session.replacement) {
+          throw new Error('目标轮次已变化或正在停止');
+        }
+        turn.supplements.push(input);
+        queued.state = 'supplement';
+        queued.turnId = turn.id;
+      } else if (mode === 'replace') {
+        const target = lastUser(session);
+        if (!target) throw new Error('没有可替换的开轮用户消息');
+        if (session.replacement) throw new Error('此会话已有待提交的替换');
+        if (data.expectedTurnId !== undefined && (data.expectedTurnId !== target.id || data.expectedInputId !== target.input.requestId)) {
+          throw new Error('复制来源已经变化，草稿仍可编辑');
+        }
+        session.replacement = { targetTurnId: target.id, input };
+      } else {
+        session.queue.push(input);
+      }
+      next.receipts.push(queued);
+      if (data.composer !== undefined) {
+        const submitted = record(data.composer);
+        next.workbench = next.workbench?.filter(draft => draft.kind !== 'composer'
+          || draft.key !== submitted.key || draft.revision !== submitted.revision
+          || draft.sessionId !== (reference ? session.id : undefined) || draft.workspaceId !== session.workspaceId);
+      }
+      if (data.commandDraft !== undefined) {
+        const submitted = record(data.commandDraft);
+        const target = reference ? session.id : optionalString(data.workspace, '工作区') ? 'workspace:' + session.workspaceId : 'new';
+        next.drafts = next.drafts.filter(draft => draft.kind !== 'message' || draft.target !== target
+          || draft.version !== submitted.version || draft.submission?.requestId !== requestId);
+      }
+      if (delegation) originating!.children.push({ sessionId: session.id, requestId });
+      const selection = session.model ?? next.defaultModel;
+      return { receipt: queued, title: nameFromFirstInput && selection
+        ? { selection, fallback: session.name, text: Array.from(titleText).slice(0, 2000).join('') } : undefined };
+    });
+    const session = this.get(outcome.receipt.sessionId);
+    if (mode === 'replace' && session.activeTurnId === session.replacement?.targetTurnId) {
+      void this.stop(session.id, '替换');
+    } else {
+      this.kick(session.id);
+    }
+    if (outcome.title) this.summarizeTitle(session.id, outcome.title);
+    return outcome.receipt;
+  }
+
+  private summarizeTitle(id: string, { selection, fallback, text }: { selection: ModelSelection; fallback: string; text: string }): void {
+    if (this.closing || this.titleJobs.has(id)) return;
+    const controller = new AbortController();
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(12000)]);
+    const done = Promise.resolve().then(() => {
+      signal.throwIfAborted();
+      return this.agent.title(text, selection, titleLimit, signal);
+    }).then(reply => {
+      const name = modelTitle(reply);
+      const session = this.store.read().sessions.find(item => item.id === id);
+      if (signal.aborted || !name || name === fallback || !session || session.archive || session.name !== fallback) return;
+      this.store.write(next => { next.sessions.find(item => item.id === id)!.name = name });
+    }).catch(() => {
+      // Title generation is independent of the reply and the initial name is already saved.
+    }).finally(() => { this.titleJobs.delete(id) });
+    this.titleJobs.set(id, { controller, done });
+  }
+
+  private change<T>(sessionId: string, turnId: string, update: (next: State, session: Session, turn: Turn) => T): T {
+    return this.store.write(next => {
+      const session = next.sessions.find(entry => entry.id === sessionId);
+      const turn = session ? current(session) : undefined;
+      if (!session || !turn || turn.id !== turnId) throw new Error('轮次已变化');
+      session.updatedAt = now();
+      return update(next, session, turn);
+    });
+  }
+
+  private startTurn(sessionId: string): Turn | undefined {
+    const snapshot = this.get(sessionId);
+    if (snapshot.activeTurnId || (!snapshot.replacement && !snapshot.queue.length)) return current(snapshot);
+    return this.store.write(next => {
+      const session = named(next.sessions, sessionId, '会话');
+      let input: Input;
+      if (session.replacement) {
+        const replacing = session.replacement;
+        const index = session.turns.findIndex(turn => turn.id === replacing.targetTurnId);
+        if (index < 0) throw new Error('替换目标不存在');
+        input = replacing.input;
+        session.turns.splice(index, 1);
+        delete session.replacement;
+      } else input = session.queue.shift()!;
+      if (session.workspaceId === undefined && session.parentId) {
+        session.workspaceId = next.sessions.find(entry => entry.id === session.parentId)?.workspaceId;
+      }
+      const turn = freshTurn(session, input, next);
+      session.activeTurnId = turn.id;
+      session.turns.push(turn);
+      setReceipt(next, input.requestId, 'active', turn.id);
+      session.updatedAt = now();
+      return turn;
+    });
+  }
+
+  async recover(): Promise<void> {
+    this.recovering = true;
+    try { await this.recoverActiveTurns() } finally { this.recovering = false }
+    for (const session of this.store.read().sessions) this.kick(session.id);
+  }
+  private async recoverActiveTurns(): Promise<void> {
+    this.catalog.refresh();
+    const stopping: Promise<Session>[] = [];
+    for (const session of this.store.read().sessions) {
+      const turn = current(session);
+      if (!turn || session.archive || this.jobs.has(session.id)) continue;
+      if (turn.status === 'stopping' || session.replacement?.targetTurnId === turn.id) {
+        stopping.push(this.stop(session.id, session.replacement ? '替换' : '停用'));
+        continue;
+      }
+      const calls = toolsIn(turn);
+      if (turn.status !== 'waiting' && calls.every(call => call.state === 'done' ||
+        (call.state === 'pending' && (!call.authorization || authorization(call))))) continue;
+      this.change(session.id, turn.id, (next, live, active) => {
+        let unknown: ToolResult | undefined;
+        let waiting = false;
+        for (const call of toolsIn(active)) {
+          const request = authorization(call);
+          if (call.state === 'permission') {
+            const mode = sessionPermissionMode(live);
+            if (!request) completeCall(call, discontinuedApproval);
+            else if (mode === 'read-only') completeCall(call, readOnlyApproval);
+            else if (!request.once && (mode === 'full' || approved(next, live, call.name, request.targets))) call.state = 'pending';
+            else waiting = true;
+          } else if (call.state === 'pending' && call.authorization && !request) {
+            completeCall(call, discontinuedApproval);
+          } else if (call.state === 'uncertain') {
+            unknown = unknownEffect(next, live, active, call, call.uncertainty ?? 'interrupted');
+          } else if (call.state === 'running') {
+            if (this.toolkit.isReadOnly(call.name)) call.state = 'pending';
+            else unknown = unknownEffect(next, live, active, call, 'interrupted');
+          }
+        }
+        if (unknown) {
+          for (const call of toolsIn(active)) if (call.state !== 'done') completeCall(call, interruptedTurn);
+          this.finish(next, live, active, 'failed', unknown.text);
+        } else active.status = waiting ? 'waiting' : 'running';
+      });
+    }
+    await Promise.all(stopping);
+  }
+
+  private runnable(id: string): boolean {
+    if (this.closing || this.recovering || this.held.has(id) || this.stopping.has(id)) return false;
+    const session = this.store.read().sessions.find(entry => entry.id === id);
+    if (!session || session.archive) return false;
+    const turn = current(session);
+    return turn ? turn.status === 'running' : Boolean(session.queue.length || session.replacement);
+  }
+  kick(id: string): void {
+    if (this.jobs.has(id) || !this.runnable(id)) return;
+    const controller = new AbortController();
+    const done = Promise.resolve()
+      .then(() => this.run(id, controller.signal))
+      .catch(error => {
+        if (this.closing) return;
+        const session = this.store.read().sessions.find(entry => entry.id === id);
+        const turn = session ? current(session) : undefined;
+        if (!turn) return;
+        if (turn.status === 'stopping') this.finalizeStop(id, turn.id);
+        else this.change(id, turn.id, (next, live, active) => this.finish(next, live, active, 'failed', errorText(error)));
+      })
+      .finally(() => {
+        this.jobs.delete(id);
+        this.streams.delete(id);
+        this.toolStreams.delete(id);
+        this.emit();
+        this.kick(id);
+      });
+    this.jobs.set(id, { controller, done });
+  }
+
+  private async run(id: string, signal: AbortSignal): Promise<void> {
+    const started = this.startTurn(id);
+    if (!started) return;
+    const turnId = started.id;
+    for (;;) {
+      signal.throwIfAborted();
+      const session = this.get(id);
+      const turn = current(session);
+      if (!turn || turn.id !== turnId || turn.status !== 'running') return;
+      if (turn.stage === 'model') await this.requestModel(session, turn, signal);
+      else if (!await this.executeTools(session, turn, signal)) return;
+    }
+  }
+
+  private async requestModel(session: Session, turn: Turn, signal: AbortSignal): Promise<void> {
+    const selection = turn.model;
+    if (!selection) throw new Error('请先选择可用模型');
+    if (turn.supplements.length) {
+      this.change(session.id, turn.id, (next, _live, active) => {
+        for (const input of active.supplements.splice(0)) {
+          active.steps.push({ kind: 'supplement', input });
+          setReceipt(next, input.requestId, 'applied', active.id);
+        }
+      });
+      session = this.get(session.id);
+    }
+    const stream: ModelOutput = { turnId: turn.id, text: '' };
+    const reply = await this.agent.request(session, selection, signal, context => {
+      this.change(session.id, turn.id, (_next, live, active) => {
+        live.summaries = context.summaries;
+        active.estimate = context.estimate;
+        active.inputBudget = context.inputBudget;
+      });
+      this.streams.set(session.id, stream);
+    }, {
+      onDelta: delta => {
+        if (!signal.aborted) { stream.text += delta; this.emit() }
+      },
+      onReasoning: reasoning => {
+        if (!signal.aborted) { stream.reasoning = reasoning; this.emit() }
+      },
+    });
+    signal.throwIfAborted();
+    if (!reply.text && !reply.calls.length) throw new Error('模型未返回文本或工具调用');
+    this.streams.delete(session.id);
+    this.change(session.id, turn.id, (next, live, active) => {
+      const step: AssistantStep = {
+        kind: 'assistant', text: reply.text, reasoning: reply.reasoning, continuation: reply.continuation,
+        tools: reply.calls.map(call => ({ ...call, state: 'pending' })),
+      };
+      active.steps.push(step);
+      if (reply.usage) active.usage = reply.usage;
+      if (step.tools.length) active.stage = 'tools';
+      else if (!active.supplements.length) this.finish(next, live, active, 'complete');
+    });
+  }
+
+  private async executeTools(session: Session, turn: Turn, signal: AbortSignal): Promise<boolean> {
+    const step = turn.steps.findLast(item => item.kind === 'assistant');
+    if (!step || step.kind !== 'assistant') throw new Error('工具阶段缺少已提交的调用');
+    for (let index = 0; index < step.tools.length; index += 1) {
+      signal.throwIfAborted();
+      const live = this.get(session.id);
+      const snapshot = current(live);
+      const currentStep = snapshot?.steps.findLast(item => item.kind === 'assistant');
+      if (!snapshot || snapshot.id !== turn.id || snapshot.status !== 'running' || currentStep?.kind !== 'assistant') return false;
+      const call = currentStep.tools[index]!;
+      if (call.state === 'done') continue;
+      if (call.state !== 'pending') throw new Error('工具调用状态无效');
+      if (call.authorization && !authorization(call)) {
+        this.recordResult(session.id, turn.id, index, discontinuedApproval);
+        continue;
+      }
+      const context = { session: live, turnId: turn.id, callId: call.id, callIndex: toolsIn(snapshot).indexOf(call), signal };
+      let planned: PreparedTool;
+      let targets: ReturnType<typeof approvalTargets> | undefined;
+      try {
+        planned = this.agent.tool(call.name, call.input, context);
+        if (planned.confirmOnce || (sessionPermissionMode(live) === 'approval' && !this.toolkit.isReadOnly(call.name))) {
+          targets = approvalTargets(planned);
+        }
+      } catch (error) {
+        this.recordResult(session.id, turn.id, index, { ok: false, failure: 'failed', text: errorText(error) });
+        continue;
+      }
+      const canExecute = this.change(session.id, turn.id, (next, owner, active) => {
+        const item = this.lastCall(active, index);
+        const recorded = authorization(item);
+        const allowed = !targets || (planned.confirmOnce
+          ? recorded?.once === true && recorded.decision === 'allow' && sameApprovalTargets(recorded.targets, targets)
+          : approved(next, owner, call.name, targets));
+        if (!allowed && targets) {
+          item.state = 'permission';
+          item.authorization = newAuthorization(targets, planned.confirmOnce);
+          active.status = 'waiting';
+          return false;
+        }
+        item.state = 'running';
+        return true;
+      });
+      if (!canExecute) return false;
+      let result: ToolResult;
+      try {
+        result = this.toolkit.compactResult(await planned.execute(), context);
+      } catch (error) {
+        if (this.closing) return false;
+        const timedOut = error instanceof Error && error.name === 'TimeoutError';
+        if ((signal.aborted || timedOut) && (!this.toolkit.isReadOnly(call.name) || !planned.canRetry)) {
+          this.change(session.id, turn.id, (next, live, active) => {
+            const uncertain = unknownEffect(next, live, active, this.lastCall(active, index), timedOut ? 'timed-out' : 'cancelled');
+            if (!signal.aborted) {
+              for (const entry of toolsIn(active)) if (entry.state !== 'done') completeCall(entry, interruptedTurn);
+              this.finish(next, live, active, 'failed', uncertain.text);
+            }
+          });
+          if (!signal.aborted) return false;
+          throw error;
+        }
+        result = { ok: false, failure: timedOut ? 'timed-out' : signal.aborted ? 'cancelled' : 'failed', text: errorText(error) };
+      }
+      if (this.closing) return false;
+      this.recordResult(session.id, turn.id, index, result);
+    }
+    signal.throwIfAborted();
+    this.change(session.id, turn.id, (_next, _live, active) => { active.stage = 'model' });
+    return true;
+  }
+
+  private lastCall(turn: Turn, index: number): ToolCall {
+    const step = turn.steps.findLast(item => item.kind === 'assistant');
+    if (step?.kind !== 'assistant' || !step.tools[index]) throw new Error('调用位置无效');
+    return step.tools[index];
+  }
+  private recordResult(sessionId: string, turnId: string, index: number, result: ToolResult): void {
+    this.change(sessionId, turnId, (_next, _live, active) => {
+      completeCall(this.lastCall(active, index), result);
+    });
+  }
+
+  private finish(next: State, session: Session, turn: Turn, state: 'complete' | 'failed' | 'stopped', error?: string): void {
+    const output = this.streams.get(session.id);
+    if (state !== 'complete' && turn.stage === 'model' && output?.turnId === turn.id && output.reasoning?.trim()) {
+      turn.steps.push({ kind: 'assistant', text: '', reasoning: output.reasoning, tools: [] });
+    }
+    turn.status = state;
+    turn.error = error;
+    turn.endedAt = now();
+    delete session.activeTurnId;
+    setReceipt(next, turn.input.requestId, state === 'stopped' ? 'cancelled' : state, turn.id);
+    for (const input of turn.supplements.splice(0)) {
+      setReceipt(next, input.requestId, 'cancelled', turn.id);
+      turn.cancelledSupplements.push(input);
+    }
+  }
+  private finalizeStop(id: string, turnId: string): void {
+    this.change(id, turnId, (next, session, turn) => {
+      for (const call of toolsIn(turn)) {
+        if (call.state === 'uncertain' || (call.state === 'running' && !this.toolkit.isReadOnly(call.name))) {
+          unknownEffect(next, session, turn, call, call.uncertainty ?? 'cancelled');
+        } else if (call.state !== 'done') {
+          completeCall(call, { ok: false, failure: 'cancelled', text: '轮次已停止' });
+        }
+      }
+      this.finish(next, session, turn, 'stopped');
+    });
+  }
+  stop(id: string, reason: PendingStop = '停用', turnId?: string): Promise<Session> {
+    const session = this.get(id);
+    const existing = this.stopping.get(session.id);
+    if (existing) return existing;
+    const stopped = Promise.resolve().then(() => this.stopActive(session.id, reason, turnId)).finally(() => {
+      this.stopping.delete(session.id);
+      this.kick(session.id);
+    });
+    this.stopping.set(session.id, stopped);
+    return stopped;
+  }
+
+  private async stopActive(id: string, reason: PendingStop, turnId?: string): Promise<Session> {
+    const session = this.get(id);
+    const turn = current(session);
+    if (!turn || (turnId && turn.id !== turnId)) return session;
+    const calls = this.change(session.id, turn.id, (next, _live, active) => {
+      active.status = 'stopping';
+      for (const input of active.supplements.splice(0)) {
+        setReceipt(next, input.requestId, 'cancelled', active.id);
+        active.cancelledSupplements.push(input);
+      }
+      return active.children;
+    });
+    const job = this.jobs.get(session.id);
+    job?.controller.abort(new Error('轮次已' + reason));
+    await Promise.all(calls.map(child => this.cancelRequest(id, child.sessionId, child.requestId)));
+    if (job) await job.done;
+    if (current(this.get(session.id))?.id === turn.id) this.finalizeStop(session.id, turn.id);
+    return this.get(session.id);
+  }
+  private async cancelRequest(parent: string, id: string, requestId: string): Promise<void> {
+    const session = this.store.read().sessions.find(entry => entry.id === id && entry.parentId === parent && !entry.archive);
+    if (!session) return;
+    if (current(session)?.input.requestId === requestId) { await this.stop(id); return }
+    if (session.queue.some(entry => entry.requestId === requestId)) {
+      this.store.write(next => {
+        const target = next.sessions.find(item => item.id === id)!;
+        target.queue = target.queue.filter(entry => entry.requestId !== requestId);
+        setReceipt(next, requestId, 'cancelled');
+      });
+    }
+  }
+
+  async archive(reference: string): Promise<Session> {
+    const session = this.get(reference);
+    this.titleJobs.get(session.id)?.controller.abort();
+    this.held.add(session.id);
+    try {
+      await this.stop(session.id);
+      return this.store.write(next => {
+        const item = named(next.sessions, session.id, '会话');
+        const workspace = next.workspaces.find(entry => entry.id === item.workspaceId);
+        item.archive = { at: now(), workspaceId: workspace?.id, workspaceName: workspace?.name };
+        delete item.workspaceId;
+        return item;
+      });
+    } finally {
+      this.held.delete(session.id);
+    }
+  }
+  restore(reference: string): Session {
+    const id = this.get(reference, true).id;
+    this.catalog.refresh();
+    return this.store.write(next => {
+      const session = named(next.sessions, id, '归档会话');
+      const archive = session.archive!;
+      if (archive.workspaceId) {
+        const workspace = this.catalog.restoreIn(next, archive.workspaceId, archive.workspaceName);
+        session.workspaceId = workspace.id;
+      } else session.workspaceId = next.defaultWorkspace?.id;
+      delete session.archive;
+      return session;
+    });
+  }
+  deleteArchived(reference: string): Session {
+    const session = this.get(reference, true);
+    return this.store.write(next => {
+      next.sessions = next.sessions.filter(entry => entry.id !== session.id);
+      next.receipts = next.receipts.filter(entry => entry.sessionId !== session.id);
+      if (next.approvals) next.approvals = next.approvals.filter(rule => rule.scope !== 'session' || rule.sessionId !== session.id);
+      return session;
+    });
+  }
+
+  status(requestId: string): { receipt: Receipt; session: Session; turn?: Turn } {
+    const value = receipt(this.store.read(), requestId);
+    if (!value) throw new Error('未找到请求 ' + requestId);
+    const session = this.store.read().sessions.find(entry => entry.id === value.sessionId);
+    if (!session) throw new Error('请求的会话已删除');
+    return { receipt: value, session, turn: session.turns.find(turn => turn.id === value.turnId) };
+  }
+
+  async waitRequest(requestId: string, signal: AbortSignal): Promise<ReturnType<Sessions['status']>> {
+    const settled = (state: ReturnType<Sessions['status']>): boolean => ['complete', 'failed', 'cancelled', 'applied'].includes(state.receipt.state);
+    return new Promise((resolve, reject) => {
+      const cleanup = () => {
+        this.store.listeners.delete(check);
+        signal.removeEventListener('abort', abort);
+      };
+      const abort = () => { cleanup(); reject(signal.reason) };
+      const check = () => {
+        try {
+          const state = this.status(requestId);
+          if (settled(state)) { cleanup(); resolve(state) }
+        } catch (error) { cleanup(); reject(error) }
+      };
+      this.store.listeners.add(check);
+      signal.addEventListener('abort', abort, { once: true });
+      if (signal.aborted) abort();
+      else check();
+    });
+  }
+
+  async idle(): Promise<void> {
+    while (this.jobs.size || this.titleJobs.size) {
+      await Promise.allSettled([...this.jobs.values(), ...this.titleJobs.values()].map(job => job.done));
+    }
+  }
+  referenceShared(id: string, sessionId?: string): boolean {
+    const session = this.store.read().sessions.find(item => item.id === sessionId);
+    const shares = (input: Input) => resourceReferenceIds(input.references).includes(id);
+    return Boolean(session?.queue.some(shares)
+      || session?.turns.some(turn => shares(turn.input)
+        || turn.supplements.some(shares)
+        || turn.steps.some(step => step.kind === 'supplement' && shares(step.input))));
+  }
+  quiesce(): void {
+    if (this.closing) return;
+    this.closing = true;
+    for (const job of [...this.jobs.values(), ...this.titleJobs.values()]) job.controller.abort(new Error('运行端退出'));
+    this.toolkit.setOutput(undefined);
+  }
+  async close(): Promise<void> {
+    this.quiesce();
+    await this.idle();
+    await Promise.allSettled(this.stopping.values());
+  }
+
+  private installSkillTools(): void {
+    const register = (name: string, description: string, fields: Record<string, unknown>, required: string[],
+      action: (args: Record<string, unknown>, context: ToolContext) => ToolResult) => {
+      this.toolkit.register(tool(name, description, fields, required, (args, context) => ({
+        canRetry: true,
+        execute: () => { context.signal.throwIfAborted(); return action(args, context) },
+      }), true));
+    };
+    register('skill_read', '读取技能正文。', { id: textField }, ['id'], (args, context) => ({
+      ok: true, text: this.catalog.readSkill(string(args.id, '技能')).body,
+    }));
+    register('skill_file', '按技能目录的相对路径读取资料、模板或脚本。', { id: textField, path: textField }, ['id', 'path'],
+      (args, context) => {
+        const file = this.catalog.readSkillFile(string(args.id, '技能'), string(args.path, '资料路径'));
+        const mime = mimeOf(file.path);
+        if (file.bytes.length < 12_000 && !file.bytes.includes(0)) return { ok: true, text: file.bytes.toString('utf8') };
+        const resource = this.resources.create(file.path, file.bytes, this.toolkit.scope(context), mime);
+        return { ok: true, text: resource.name, resources: [resource.id] };
+      });
+  }
+}
+
+export const sessionOperations = {
+  'session.list': owner => owner.list(),
+  'session.tree': owner => owner.tree(),
+  'session.show': (owner, args) => owner.show(reference(args)),
+  'session.new': (owner, args) => publicSession(owner.create(args)),
+  'session.rename': (owner, args) => publicSession(owner.rename(reference(args), string(args.name, '新会话名'))),
+  'session.associate': (owner, args) => publicSession(owner.associate(reference(args), string(args.workspace, '工作区'))),
+  'session.permissionMode': async (owner, args) => publicSession(await owner.setPermissionMode(reference(args), args.mode)),
+  'approval.resolve': (owner, args, signal) => owner.resolveApproval(args, signal),
+  'approval.revoke': (owner, args) => owner.revokeApproval(string(args.id, '授权条目 ID')),
+  'session.stop': async (owner, args) => publicSession(await owner.stop(reference(args), '停用', optionalString(args.turnId, '轮次 ID'))),
+  'session.archive.add': async (owner, args) => publicSession(await owner.archive(reference(args))),
+  'session.archive.list': owner => owner.list(true),
+  'session.archive.show': (owner, args) => publicSession(owner.get(reference(args), true)),
+  'session.archive.restore': (owner, args) => publicSession(owner.restore(reference(args))),
+  'session.archive.delete': (owner, args) => publicSession(owner.deleteArchived(reference(args))),
+  'message.send': (owner, args) => owner.submit(args),
+  'message.progress': (owner, args) => owner.progress(string(args.id, '请求 ID')),
+  'message.receipt': (owner, args) => owner.receipt(string(args.requestId, '请求 ID'), args.optional === true),
+  'message.wait': async (owner, args, signal) => publicReceipt(await owner.waitRequest(string(args.requestId, '请求 ID'), signal)),
+} satisfies Operations<Sessions>;

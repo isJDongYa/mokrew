@@ -1,0 +1,220 @@
+// @ts-nocheck
+// Ported from the Echo Ink Studio PDF canvas renderer.
+export const initialPdfCanvasMatrix = (bitmapHeight, scale, devicePixelRatio) => [
+    scale * devicePixelRatio,
+    0,
+    0,
+    -scale * devicePixelRatio,
+    0,
+    bitmapHeight,
+];
+export function multiplyPdfCanvasMatrix(left, right) {
+    const [a1, b1, c1, d1, e1, f1] = left;
+    const [a2 = 1, b2 = 0, c2 = 0, d2 = 1, e2 = 0, f2 = 0] = right;
+    return [
+        a1 * a2 + c1 * b2,
+        b1 * a2 + d1 * b2,
+        a1 * c2 + c1 * d2,
+        b1 * c2 + d1 * d2,
+        a1 * e2 + c1 * f2 + e1,
+        b1 * e2 + d1 * f2 + f1,
+    ];
+}
+export function copyPdfCanvasState(source, target) {
+    for (const property of [
+        'fillStyle',
+        'strokeStyle',
+        'globalAlpha',
+        'globalCompositeOperation',
+        'imageSmoothingEnabled',
+        'lineWidth',
+        'lineCap',
+        'lineJoin',
+        'miterLimit',
+        'lineDashOffset',
+        'font',
+        'textAlign',
+        'textBaseline',
+        'direction',
+    ]) {
+        target[property] = source[property];
+    }
+    if (typeof source.getLineDash === 'function' && typeof target.setLineDash === 'function') {
+        target.setLineDash(source.getLineDash());
+    }
+}
+function createCanvasContext(bitmapSize, errorMessage, browserRuntime) {
+    if (!browserRuntime?.document) {
+        throw new Error(errorMessage);
+    }
+    const canvas = browserRuntime.document.createElement('canvas');
+    canvas.width = bitmapSize.width;
+    canvas.height = bitmapSize.height;
+    const context = canvas.getContext('2d');
+    if (!context) {
+        throw new Error(errorMessage);
+    }
+    return { canvas, context };
+}
+function transparencyGroupBounds(group, page) {
+    const [x1, y1, x2, y2] = group.bbox ?? [0, 0, page.width, page.height];
+    const x = Math.min(x1, x2);
+    const y = Math.min(y1, y2);
+    return [x, y, Math.abs(x2 - x1), Math.abs(y2 - y1)];
+}
+export function createPdfTransparencyGroupSurface(parentContext, page, bitmapSize, activeMatrix, group, browserRuntime) {
+    const { canvas, context } = createCanvasContext(bitmapSize, 'PDF transparency group rendering requires a 2D canvas surface.', browserRuntime);
+    copyPdfCanvasState(parentContext, context);
+    context.globalAlpha = 1;
+    context.globalCompositeOperation = 'source-over';
+    if (!group.isolated) {
+        context.setTransform(1, 0, 0, 1, 0, 0);
+        context.drawImage(parentContext.canvas, 0, 0);
+    }
+    context.setTransform(...activeMatrix);
+    const [x, y, width, height] = transparencyGroupBounds(group, page);
+    context.beginPath();
+    context.rect(x, y, width, height);
+    context.clip('nonzero');
+    context.beginPath();
+    const devicePoints = [[x,y],[x+width,y],[x,y+height],[x+width,y+height]].map(([px,py]) => [
+        activeMatrix[0]*px+activeMatrix[2]*py+activeMatrix[4],
+        activeMatrix[1]*px+activeMatrix[3]*py+activeMatrix[5],
+    ]);
+    const left=Math.max(0,Math.floor(Math.min(...devicePoints.map(point=>point[0]))));
+    const top=Math.max(0,Math.floor(Math.min(...devicePoints.map(point=>point[1]))));
+    const right=Math.min(canvas.width,Math.ceil(Math.max(...devicePoints.map(point=>point[0]))));
+    const bottom=Math.min(canvas.height,Math.ceil(Math.max(...devicePoints.map(point=>point[1]))));
+    const rasterBounds=right>left && bottom>top ? [left,top,right-left,bottom-top] : null;
+    const backdrop=group.knockout && rasterBounds ? context.getImageData(...rasterBounds) : null;
+    const empty=backdrop ? context.createImageData(backdrop.width,backdrop.height) : null;
+    return { canvas, context, parentContext, group, rasterBounds, backdrop, empty };
+}
+export function paintPdfKnockoutObject(surface, alpha, alphaIsShape, paint) {
+    const {context,backdrop,rasterBounds,empty}=surface;
+    if (!backdrop || !rasterBounds) return;
+    const [x,y]=rasterBounds;
+    const previous=context.getImageData(...rasterBounds);
+    context.save();
+    context.putImageData(backdrop,x,y);
+    context.globalAlpha=clampCanvasAlpha(alpha);
+    paint();
+    const painted=context.getImageData(...rasterBounds);
+
+    context.putImageData(empty,x,y);
+    context.globalCompositeOperation='source-over';
+    context.globalAlpha=alphaIsShape ? clampCanvasAlpha(alpha) : 1;
+    paint();
+    const shape=context.getImageData(...rasterBounds);
+    context.restore();
+
+    for (let pixel=0;pixel<previous.data.length;pixel+=4) {
+        const remainder=1-shape.data[pixel+3]/255;
+        const oldAlpha=previous.data[pixel+3]/255;
+        const newAlpha=painted.data[pixel+3]/255;
+        const backdropAlpha=backdrop.data[pixel+3]/255;
+        const outputAlpha=Math.max(0,Math.min(1,newAlpha+remainder*(oldAlpha-backdropAlpha)));
+        for(let channel=0;channel<3;channel++) {
+            const offset=pixel+channel;
+            const premultiplied=painted.data[offset]*newAlpha
+                + remainder*(previous.data[offset]*oldAlpha-backdrop.data[offset]*backdropAlpha);
+            previous.data[offset]=outputAlpha>0 ? premultiplied/outputAlpha : 0;
+        }
+        previous.data[pixel+3]=255*outputAlpha;
+    }
+    context.putImageData(previous,x,y);
+}
+export function composePdfTransparencyGroupSurface(surface) {
+    composePdfTransparencyGroupSurfaceWithAlpha(surface, 1);
+}
+function clampCanvasAlpha(alpha) {
+    return Number.isFinite(alpha) ? Math.max(0, Math.min(1, alpha)) : 1;
+}
+export function composePdfTransparencyGroupSurfaceWithAlpha(surface, alpha) {
+    const previousAlpha = surface.parentContext.globalAlpha;
+    surface.parentContext.save();
+    surface.parentContext.setTransform(1, 0, 0, 1, 0, 0);
+    surface.parentContext.globalAlpha = clampCanvasAlpha(alpha);
+    if (!surface.group.isolated && alpha === 1 && surface.parentContext.globalCompositeOperation === 'source-over') {
+        surface.parentContext.globalCompositeOperation='copy';
+    }
+    surface.parentContext.drawImage(surface.canvas, 0, 0);
+    surface.parentContext.restore();
+    surface.parentContext.globalAlpha = previousAlpha;
+}
+export function createPdfSoftMaskSurface(parentContext, bitmapSize, activeMatrix, softMask, browserRuntime) {
+    const contentSurface = createCanvasContext(bitmapSize, 'PDF soft-mask rendering requires a 2D content canvas surface.', browserRuntime);
+    const maskSurface = createCanvasContext(bitmapSize, 'PDF soft-mask rendering requires a 2D mask canvas surface.', browserRuntime);
+    copyPdfCanvasState(parentContext, contentSurface.context);
+    copyPdfCanvasState(parentContext, maskSurface.context);
+    maskSurface.context.globalAlpha = 1;
+    maskSurface.context.globalCompositeOperation = 'source-over';
+    contentSurface.context.setTransform(...activeMatrix);
+    maskSurface.context.setTransform(...activeMatrix);
+    return {
+        canvas: contentSurface.canvas,
+        context: contentSurface.context,
+        maskCanvas: maskSurface.canvas,
+        maskContext: maskSurface.context,
+        parentContext,
+        activeMatrix: [...activeMatrix],
+        softMask,
+    };
+}
+function clampUnit(value) {
+    return Number.isFinite(value) ? Math.max(0, Math.min(1, value)) : 0;
+}
+function transferSoftMaskAlpha(surface, alpha) {
+    const transferFunction = surface.softMask.transferFunction;
+    if (transferFunction?.kind !== 'lookup') {
+        return alpha;
+    }
+    const sampleIndex = Math.max(0, Math.min(255, Math.round(alpha)));
+    return Math.round(clampUnit(transferFunction.samples[sampleIndex] ?? (alpha / 255)) * 255);
+}
+export function normalizeSoftMaskAlpha(surface) {
+    const applyLuminosity = surface.softMask.subtype === 'Luminosity';
+    const applyTransfer = surface.softMask.transferFunction?.kind === 'lookup';
+    if (!applyLuminosity && !applyTransfer) {
+        return;
+    }
+    const { width, height } = surface.maskCanvas;
+    const [r=0,g=r,b=g,k=0]=surface.softMask.backdropColor??[];
+    const backdropLuma=surface.softMask.group?.colorSpace==='DeviceCMYK'
+        ? 1-(.3*Math.min(1,r+k)+.59*Math.min(1,g+k)+.11*Math.min(1,b+k))
+        : .3*r + .59*g + .11*b;
+    const imageData = surface.maskContext.getImageData(0, 0, width, height);
+    const { data } = imageData;
+    for (let index = 0; index < data.length; index += 4) {
+        let alpha = data[index + 3] ?? 0;
+        if (applyLuminosity) {
+            const luminosity=data[index]*.3 + data[index+1]*.59 + data[index+2]*.11;
+            alpha = Math.round(luminosity*(alpha/255)+backdropLuma*(255-alpha));
+            data[index] = 255;
+            data[index + 1] = 255;
+            data[index + 2] = 255;
+        }
+        data[index + 3] = transferSoftMaskAlpha(surface, alpha);
+    }
+    surface.maskContext.putImageData(imageData, 0, 0);
+}
+export function composePdfSoftMaskSurface(surface,applySoftMask=true) {
+    if (applySoftMask) {
+        surface.context.save();
+        surface.context.setTransform(1, 0, 0, 1, 0, 0);
+        surface.context.globalCompositeOperation = 'destination-in';
+        surface.context.globalAlpha = 1;
+        surface.context.drawImage(surface.maskCanvas, 0, 0);
+        surface.context.restore();
+    }
+    surface.parentContext.save();
+    surface.parentContext.setTransform(1, 0, 0, 1, 0, 0);
+    surface.parentContext.globalAlpha = 1;
+    surface.parentContext.globalCompositeOperation = surface.context.globalCompositeOperation;
+    surface.parentContext.drawImage(surface.canvas, 0, 0);
+    surface.parentContext.restore();
+    surface.context.save();
+    surface.context.setTransform(1,0,0,1,0,0);
+    surface.context.clearRect(0,0,surface.canvas.width,surface.canvas.height);
+    surface.context.restore();
+}

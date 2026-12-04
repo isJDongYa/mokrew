@@ -1,0 +1,117 @@
+{
+  "id": "mokrew.tools",
+  "version": "0.5.0",
+  "entry": "./dist/index.js",
+  "provides": [
+    {
+      "id": "mokrew.tools.operations",
+      "version": 1,
+      "interaction": "mixed",
+      "operations": [
+        "tool.invoke"
+      ]
+    },
+    {
+      "id": "mokrew.tools",
+      "version": 1,
+      "interaction": "mixed",
+      "operations": [
+        "available",
+        "prepare",
+        "compactResult",
+        "isReadOnly",
+        "scope",
+        "setOutput",
+        "register",
+        "path",
+        "plan",
+        "output"
+      ]
+    }
+  ],
+  "needs": [
+    {
+      "trait": {
+        "id": "mokrew.workspace",
+        "version": 1,
+        "interaction": "call",
+        "operations": [
+          "workspace",
+          "selected",
+          "snapshot",
+          "refresh",
+          "restoreIn",
+          "matchesRestored",
+          "movePathsIn"
+        ]
+      }
+    },
+    {
+      "trait": {
+        "id": "mokrew.resources",
+        "version": 1,
+        "interaction": "mixed",
+        "operations": [
+          "create",
+          "addPath",
+          "get",
+          "bytes",
+          "describe",
+          "movedIn",
+          "stream",
+          "snapshot",
+          "prepareRead"
+        ]
+      }
+    },
+    {
+      "trait": {
+        "id": "mokrew.session.context",
+        "version": 1,
+        "interaction": "call",
+        "operations": [
+          "context"
+        ]
+      },
+      "optional": true
+    },
+    {
+      "trait": {
+        "id": "mokrew.skills.editor",
+        "version": 1,
+        "interaction": "call",
+        "operations": [
+          "editorRoot"
+        ]
+      }
+    }
+  ],
+  "environment": [
+    {
+      "trait": {
+        "id": "sand.file",
+        "version": 1,
+        "interaction": "call",
+        "operations": [
+          "createReadStream",
+          "existsSync",
+          "mkdirSync",
+          "readFileSync",
+          "readdirSync",
+          "realpathSync",
+          "renameSync",
+          "rmSync",
+          "statSync",
+          "unlinkSync",
+          "atomicWrite"
+        ]
+      }
+    }
+  ],
+  "dependencies": [],
+  "optionalDependencies": [],
+  "views": [],
+  "actions": [
+    "tool.invoke"
+  ]
+}

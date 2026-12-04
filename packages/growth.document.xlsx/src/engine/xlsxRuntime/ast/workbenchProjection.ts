@@ -1,0 +1,529 @@
+import type { DocumentFields } from '@mokrew/contracts/document-engine';
+import type { SheetLayout, SheetMerge, SheetProtectionRanges, SheetView } from '@mokrew/document/sheet-layout';
+import { intersectsSheetMerge, sheetAddress, sheetAxes, sheetCellWritable, sheetColumn, sheetLimits, sheetRange, sheetSplitPanes } from '@mokrew/document/sheet-layout';
+import { createSheetPrintLayout, createSheetSelectionImage } from './printLayout.js';
+import { cameraSourceRange } from '../spreadsheet/cameraDrawing.js';
+import { availableXlsxCellStyles } from '../spreadsheet/styles.js';
+import { projectXlsxMerges } from './mergedRanges.js';
+import { projectXlsxWorksheetOutline } from '../spreadsheet/worksheetOutline.js';
+import { readXlsxFormulaAudit } from './formulaAudit.js';
+import { projectXlsxNumberFormatRows, readXlsxNumberFormatPreview, sheetNumberFormatRanges, xlsxNumberFormatSource } from './numberFormatView.js';
+import { projectImplicitXlsxRowHeights } from '../spreadsheet/layoutMetrics.js';
+import { projectXlsxConditionalRows } from './conditionalView.js';
+import { planXlsxFill } from './selectionFill.js';
+import { readXlsxSpelling } from './spellingView.js';
+import { planXlsxFormulaFreeze } from './formulaFreeze.js';
+import { readXlsxSolver } from './solverView.js';
+import { readXlsxWhatIf } from './whatIfAnalysis.js';
+import { readXlsxFormulaGroup } from '../spreadsheet/formulaGroupEditor.js';
+import { searchXlsxWorkbook } from './searchView.js';
+import { planXlsxWorksheetSplit } from './selectionSplit.js';
+import { previewXlsxSmartFill } from './smartFill.js';
+import { copyXlsxSelection, planXlsxSelectionEdit, summarizeXlsxSelection } from './selectionView.js';
+import { xlsxFilterRgb, xlsxFilterVisibility } from './worksheetFilters.js';
+import { offlineFormulaSources } from '../spreadsheet/offlineFormulaSources.js';
+import { calculateXlsxModel, formulaText } from '../spreadsheet/formulaCalculation.js';
+import { formulaXlsxHyperlink } from '../spreadsheet/hyperlink.js';
+import type { XlsxFormulaEnvironment } from '../spreadsheet/formulaInformation.js';
+import { readXlsxRevisionHistory, xlsxRevisionSummary } from './revisionHistoryView.js';
+import { readXlsxPivotMetadata, readXlsxSlicerDrawing, readXlsxTimelineDrawing, xlsxPivotOutline } from './pivotMetadataView.js';
+import type { XlsxPivotMetadata } from './pivotMetadataView.js';
+import { xlsxPivotPresentation } from './pivotPresentation.js';
+import type { XlsxWorkbookRevisionHistory } from '../spreadsheet/revisionHistory.js';
+
+type FormulaCacheState = { state:'cached'|'pending'; sources: string[] };
+type FormulaProjection = {hyperlinks:Map<string,string>; offline:Map<string,FormulaCacheState>};
+interface Cell { ref: string; row: number; column: number; value?: unknown; rawValue?: unknown; textKind?: string; formula?: string; formulaBarValue?: string;
+  offlineFormula?: FormulaCacheState; style?: DocumentFields; styleId?: number | string; occupied?: boolean; hyperlink?: ReturnType<typeof formulaXlsxHyperlink> }
+interface NumberFormatRange {
+  range: { start: { row: number; column: number }; end: { row: number; column: number } };
+  format: { source: string };
+}
+type Drawing = DocumentFields & { control?: DocumentFields; chart?: DocumentFields & { plots?: (DocumentFields & { series?: DocumentFields[] })[] } };
+interface Row { index: number; cells: Cell[] }
+interface PreviewSheet {
+  id: string;
+  maxRow?: number;
+  maxColumn?: number;
+  layout?: SheetLayout;
+  rows: Row[];
+  printSettings?: Parameters<typeof createSheetPrintLayout>[0]['printSettings'];
+  merges?: SheetMerge[];
+  tables?: unknown[];
+  drawings?: Drawing[];
+  sparklineGroups?: (DocumentFields & { sparklines: { id: string; targetCell: string; dataFormula?: string }[] })[];
+  tabColor?: DocumentFields;
+  backgroundResourceId?: string;
+  tabColorRgb?: string;
+  review?: { classicComments?: { ref: string; text: string; author?: string }[];
+    conversations?: { reference: string; messages: { text: string }[] }[] };
+  protection?: unknown;
+}
+interface Sheet { id: string; name: string; sheetId?: number; state?: string; kind?: string; partPath?: string }
+interface WorkbookAst {
+  columnDigitWidth: number;
+  conditionalStyles: readonly unknown[];
+  sharedStrings?: { text?: string; kind?: string; phoneticRuns?: readonly unknown[] }[];
+  textResources?: { styles: { namedStyles: { name: string; hidden: boolean }[] };
+    theme?: { colorSchemeName: string; colors: Record<string, { rgb: string }> } };
+  workbook: {
+    sheets: Sheet[];
+    views?: { activeTab?: number }[];
+    identity?: string;
+    revisionHistory?: XlsxWorkbookRevisionHistory;
+    advancedData?: XlsxPivotMetadata;
+    security?: { protection: DocumentFields };
+    documentProperties?: DocumentFields;
+    customWorkbookViews?: DocumentFields[];
+    properties: { dateSystem?: '1900' | '1904' };
+    calculation?: { mode?: string };
+    definedNames?: { name: string; scope: { sheetId?: string }; formula: string; type: string; hidden?: boolean }[];
+  };
+  worksheets: Map<string, { properties?: { fitToPage?: boolean; summaryBelow?: boolean; summaryRight?: boolean }; columnRanges: SheetLayout['columns'];
+    rows: { index: number; height?: number; hidden?: boolean }[];
+    cells: { reference: string; row: number; column: number; formula?: { kind: string }; formulaMembership?: unknown; content?: {kind:string;value?:unknown} }[];
+    cellPresentations?: Map<string,{ effectiveStyleIndex:number; resolvedStyle?:{protection?:{locked?:boolean}} }>; format?: SheetLayout; views?: SheetView[];
+    autoFilter?: DocumentFields & {reference?: string; columns: readonly {criteria?: {kind: string; differentialFormatId?: number; cellColor?: boolean}}[]};
+    sortState?: DocumentFields; conditionalFormattingRules?: unknown[]; dataValidations?: unknown[]; dataValidationCollections?: DocumentFields; opaqueSource?: boolean;
+    customProperties?: DocumentFields[]; customViews?: DocumentFields[]; protection?: DocumentFields; protectedRanges?: SheetProtectionRanges;
+    mergedRanges?: { reference: string; topLeftCell: string; rowCount: number; columnCount: number }[] }>;
+  preview: { title?: string; workbook: { sheets: PreviewSheet[] } };
+}
+const cached = new WeakMap<WorkbookAst, Map<string, ReturnType<typeof sheetView>>>();
+
+function addressRange(sheets: readonly Sheet[], source: Sheet | undefined, address: unknown) {
+  if (typeof address !== 'string') return;
+  const range = sheetRange(address);
+  if (!range) return;
+  const sheetName = range.sheet?.toLowerCase();
+  const fromSheet = sheetName === undefined ? source : sheets.find(sheet => sheet.name.toLowerCase() === sheetName);
+  if (fromSheet) return { fromSheet, start: range.start, last: range.end };
+}
+
+function chartRange(ast: WorkbookAst, source: Sheet, address: unknown, keepEmpty = false): unknown[] | undefined {
+  const range = addressRange(ast.workbook.sheets, source, address);
+  if (!range) return;
+  const { fromSheet, start, last } = range;
+  if ((last.row - start.row + 1) * (last.column - start.column + 1) > 10_000) return;
+  const model = ast.worksheets.get(fromSheet.id);
+  if (!model || model.opaqueSource) return;
+  const width = last.column - start.column + 1;
+  const values: unknown[] = Array.from({ length: (last.row - start.row + 1) * width }, () => null);
+  for (const cell of model.cells) {
+    if (cell.row < start.row || cell.row > last.row || cell.column < start.column || cell.column > last.column) continue;
+    values[(cell.row - start.row) * width + cell.column - start.column] = xlsxNumberFormatSource(cell, ast.sharedStrings ?? []);
+  }
+  if (keepEmpty || values.some(value => value !== null && value !== undefined && value !== '')) return values;
+}
+
+function sheetDrawings(ast: WorkbookAst, sheet: Sheet, drawings: Drawing[]): Drawing[] {
+  return drawings.map(drawing => {
+    if (drawing.slicerName) return { ...drawing, slicer: readXlsxSlicerDrawing(ast.workbook.advancedData, sheet.partPath, drawing.slicerName) };
+    if (drawing.timelineName) return {...drawing,timeline:readXlsxTimelineDrawing(ast.workbook.advancedData,sheet.partPath,drawing.timelineName)};
+    if (typeof drawing.control?.linkedCell === 'string') {
+      const source = addressRange(ast.workbook.sheets,sheet,drawing.control.linkedCell);
+      const cell = source && ast.worksheets.get(source.fromSheet.id)?.cells
+        .find(item=>item.row===source.start.row && item.column===source.start.column);
+      if(cell?.content?.kind==='boolean') return {...drawing,control:{...drawing.control,checked:cell.content.value===true,mixed:false}};
+    }
+    if (!drawing.chart) return drawing;
+    const chart = drawing.chart;
+    const values = (formula: unknown, cache: unknown) => chart.pivotSource && Array.isArray(cache) && cache.length
+      ? cache : chartRange(ast, sheet, formula, true) ?? cache;
+    const titleSource = chart.titleSource as DocumentFields | undefined;
+    const title = chartRange(ast, sheet, titleSource?.formula)?.[0] ?? titleSource?.value ?? chart.title;
+    return { ...drawing, chart: { ...drawing.chart,
+      title: title == null ? undefined : String(title),
+      seriesLegend: Boolean(chart.legend),
+      workbookDateSystem: ast.workbook.properties.dateSystem,
+      plots: drawing.chart.plots?.map(plot => ({ ...plot, series: plot.series?.map(series => ({ ...series,
+        categories: values(series.categoryFormula, series.categories), values: values(series.valueFormula, series.values),
+        xValues: values(series.xFormula, series.xValues), yValues: values(series.yFormula, series.yValues),
+      })) })),
+    } };
+  });
+}
+function sheetSparklines(ast: WorkbookAst, sheet: Sheet, values: PreviewSheet['sparklineGroups']) {
+  return (values ?? []).flatMap(({ sparklines, ...group }) => {
+    const dates = group.dateAxis === true ? chartRange(ast, sheet, group.dateAxisFormula) : undefined;
+    const samples = sparklines.map(sparkline => ({ ...sparkline, target: sheetAddress(sparkline.targetCell),
+      values: chartRange(ast, sheet, sparkline.dataFormula) ?? [] }));
+    let min = Infinity, max = -Infinity;
+    for (const item of samples) for (const value of item.values) {
+      if (typeof value !== 'number') continue;
+      min = Math.min(min, value); max = Math.max(max, value);
+    }
+    return samples.map(sample => ({ ...sample, group, ...(dates ? { dates } : {}),
+      ...(Number.isFinite(min) ? { groupMinimum: min, groupMaximum: max } : {}) }));
+  });
+}
+function sheetView(ast: WorkbookAst, sheet: Sheet, metrics: unknown, formula: ReturnType<typeof workbookFormulaProjection>, sourcePath?: string) {
+  const preview = ast.preview.workbook.sheets.find(source => source.id === sheet.id);
+  const model = ast.worksheets.get(sheet.id);
+  const rowEntries = new Map((!model || model.opaqueSource ? preview?.layout?.rows ?? [] : []).map(row => [row.row, row]));
+  for (const row of model?.rows ?? []) rowEntries.set(row.index, {
+    row: row.index, height: row.height ?? model?.format?.defaultRowHeight, hidden: row.hidden,
+  });
+  const layout: SheetLayout = {
+    ...preview?.layout,
+    defaultRowHeight: model?.format?.defaultRowHeight ?? preview?.layout?.defaultRowHeight,
+    defaultColumnWidth: model ? model.format?.defaultColumnWidth : preview?.layout?.defaultColumnWidth,
+    baseColumnWidth: model?.format?.baseColumnWidth ?? preview?.layout?.baseColumnWidth ?? 8,
+    columnDigitWidth: ast.columnDigitWidth,
+    rows: [...rowEntries.values()],
+    columns: model?.columnRanges ?? preview?.layout?.columns,
+  };
+  const ranges: NumberFormatRange[] = sheetNumberFormatRanges(ast, sheet.id);
+  const sourceRows: Row[] = preview?.rows ?? [];
+  const numberRows: Row[] = model ? projectXlsxNumberFormatRows(ast, model, sourceRows, ranges) : sourceRows;
+  const paintedRows: Row[] = projectXlsxConditionalRows(ast, model, numberRows);
+  const displayRows = !formula ? paintedRows : paintedRows.map(row => {
+    const cells = row.cells.map(cell => {
+      const key = sheet.id + '!' + cell.ref;
+      const target = formula.hyperlinks.get(key);
+      const hyperlink = !cell.hyperlink && target ? formulaXlsxHyperlink(target, sourcePath) : undefined;
+      const offlineFormula = formula.offline.get(key);
+      return hyperlink || offlineFormula ? { ...cell, ...(hyperlink?{hyperlink}:{}), ...(offlineFormula?{offlineFormula}:{}) } : cell;
+    });
+    return { ...row, cells };
+  });
+  const rows = displayRows.filter(row => row.cells.length).slice().sort((a, b) => a.index - b.index);
+  for (const [row, height] of projectImplicitXlsxRowHeights(model, rows, ast.columnDigitWidth, metrics)) {
+    rowEntries.set(row, { ...rowEntries.get(row), row, height });
+  }
+  layout.rows = [...rowEntries.values()];
+  const merges: SheetMerge[] = model?.mergedRanges ? projectXlsxMerges(model.mergedRanges) : preview?.merges ?? [];
+  const sparklines = sheetSparklines(ast, sheet, preview?.sparklineGroups);
+  const sparkLimits = sparklines.reduce((limit, line) => ({ row: Math.max(limit.row, line.target?.row ?? 0),
+    column: Math.max(limit.column, line.target?.column ?? 0) }), { row: 1, column: 1 });
+  const maxRow = merges.reduce((last, merge) => Math.max(last, merge.endRow), Math.max(sparkLimits.row, preview?.maxRow ?? 0, rows.at(-1)?.index ?? 0));
+  const lastColumn = rows.reduce((last, row) => Math.max(last, row.cells.at(-1)?.column ?? 0), Math.max(1, preview?.maxColumn ?? 0));
+  const maxColumn = merges.reduce((last, merge) => Math.max(last, merge.endColumn), Math.max(lastColumn, sparkLimits.column));
+  const manualHiddenRows = model?.autoFilter?.reference
+    ? [...xlsxFilterVisibility(model, ast.sharedStrings ?? [], ast.conditionalStyles).manual] : undefined;
+  const autoFilter = model?.autoFilter && { ...model.autoFilter, columns:model.autoFilter.columns.map(column => {
+    const { criteria } = column;
+    const color = criteria?.kind === 'color' && criteria.differentialFormatId !== undefined
+      ? xlsxFilterRgb(ast.conditionalStyles[criteria.differentialFormatId],criteria.cellColor !== false)
+      : undefined;
+    return color ? { ...column, criteria:{ ...criteria,displayColor:'#'+color } } : column;
+  }) };
+  const usedCell = merges.reduce((index, merge) => ({ row: Math.max(index.row, merge.endRow), column: Math.max(index.column, merge.endColumn) }),
+    { row: Math.max(1, rows.at(-1)?.index ?? 0), column: rows.reduce((last, row) => Math.max(last, row.cells.at(-1)?.column ?? 0), 1) });
+  const axes = sheetAxes(layout);
+  const view = model?.views?.[0];
+  const outline = { ...sheet, layout, maxRow, maxColumn, usedCell, merges, tables: preview?.tables ?? [],
+    tabColor: preview?.tabColor, tabColorRgb: preview?.tabColorRgb, backgroundResourceId: preview?.backgroundResourceId,
+    customProperties: model?.customProperties, customViews: model?.customViews,
+    drawings: sheetDrawings(ast, sheet, preview?.drawings ?? []), sparklines, review: preview?.review,
+    spills: model?.cells.flatMap(cell => {
+      const formula = cell.formula as { kind: string; range?: { reference: string } } | undefined;
+      return formula?.kind === 'dynamicArray' && formula.range ? [{ anchor: cell.reference, range: formula.range.reference }] : [];
+    }),
+    protection: model?.protection, protectedRanges: model?.protectedRanges, printSettings: preview?.printSettings, view, autoFilter, sortState:model?.sortState,
+    paneOrigins: view?.pane?.state === 'split' ? sheetSplitPanes(view, axes).panes : undefined,
+    manualHiddenRows, outlineGroups: projectXlsxWorksheetOutline(model), dataValidations: model?.dataValidations, dataValidationCollections: model?.dataValidationCollections,
+    conditionalFormattingRules: model?.conditionalFormattingRules, pivotReports: xlsxPivotOutline(ast.workbook.advancedData, sheet.partPath),
+    pivotPresentation: xlsxPivotPresentation(ast.workbook.advancedData, sheet.partPath) };
+  const byIndex = new Map(rows.map(row => [row.index, row]));
+  const names = ast.workbook.definedNames?.filter(value => value.scope.sheetId === sheet.id) ?? [];
+  const area = names.find(value => value.type === 'printArea')?.formula;
+  const titles = names.find(value => value.type === 'printTitles')?.formula;
+  function print(selection?: string, image = false) {
+    const source = {
+      ...outline, rightToLeft: outline.view?.rightToLeft === true,
+      printSettings: preview?.printSettings, fitToPage: model?.properties?.fitToPage ?? false,
+      area: selection ?? area, titles: selection ? undefined : titles,
+    };
+    if (image && selection) return createSheetSelectionImage(source, selection, outline.view?.showGridLines !== false);
+    return createSheetPrintLayout(source);
+  }
+  let printLayout: ReturnType<typeof createSheetPrintLayout> | undefined;
+  const columns = axes.columns;
+  return { outline: { ...outline, printArea: area, printTitles: titles, fitToPage: model?.properties?.fitToPage ?? false },
+    rows, byIndex, ranges, axes, columns, print: (selection?: string, image = false) => selection ? print(selection, image) : (printLayout ??= print()) };
+}
+
+const formulaProjections = new WeakMap<WorkbookAst,FormulaProjection|undefined>();
+
+function workbookFormulaProjection(ast: WorkbookAst, formulaEnvironment?: XlsxFormulaEnvironment): FormulaProjection|undefined {
+  if (formulaProjections.has(ast)) return formulaProjections.get(ast);
+  const offline = new Map<string,FormulaCacheState>();
+  const references: [string,string][] = [];
+  for (const [sheetId,worksheet] of ast.worksheets) {
+    for (const cell of worksheet.cells) {
+      if (!cell.formula) continue;
+      const lexical = formulaText(cell) ?? '';
+      const sources = offlineFormulaSources(lexical);
+      if (sources.length) {
+        const state = cell.content && cell.content.kind!=='blank' ? 'cached':'pending';
+        offline.set(sheetId+'!'+cell.reference,{state,sources});
+      }
+      if (sources.length || /\bHYPERLINK\s*\(/iu.test(lexical)) references.push([sheetId,cell.reference]);
+    }
+  }
+  if (!references.length) {
+    formulaProjections.set(ast,undefined);
+    return;
+  }
+  const result = calculateXlsxModel(ast.workbook, ast.worksheets, ast.sharedStrings, {
+    references, skipDataTables: true, preserveUnavailable: true, formulaEnvironment,
+  });
+  const diagnostics = result.diagnostics as readonly {kind:string;sheetId:string;cell:string}[];
+  const blocked = new Set(diagnostics.filter(item=>item.kind==='blocked').map(item=>item.sheetId+'!'+item.cell));
+  for (const key of offline.keys()) if (!blocked.has(key)) offline.delete(key);
+  const projection = {hyperlinks:result.hyperlinkTargets as Map<string,string>,offline};
+  formulaProjections.set(ast,projection);
+  return projection;
+}
+
+export function readWorkbookView(ast: WorkbookAst, request: DocumentFields, metrics?: unknown,
+  formulaEnvironment?: XlsxFormulaEnvironment): unknown {
+  if (request.view === 'selection-spelling') return readXlsxSpelling(ast,request);
+  if (request.view === 'formula-group') return readXlsxFormulaGroup(ast,request);
+  if (request.view === 'solver') return readXlsxSolver(ast, request, formulaEnvironment);
+  if (request.view === 'what-if') return readXlsxWhatIf(ast, request, formulaEnvironment);
+  if (request.view === 'formula-steps') {
+    if (typeof request.sheet !== 'string' || typeof request.cell !== 'string') throw new Error('请选择公式单元格');
+    const address = sheetAddress(request.cell);
+    if (!address) throw new Error('请选择公式单元格');
+    const reference = sheetColumn(address.column) + address.row;
+    const cell = ast.worksheets.get(request.sheet)?.cells.find(item=>item.reference===reference);
+    const expression = cell?.formula && formulaText(cell);
+    if (!expression) throw new Error('所选单元格没有可计算的公式');
+    const formulaTrace = {sheetId:request.sheet,reference,steps:[] as unknown[],limit:false};
+    calculateXlsxModel(ast.workbook,ast.worksheets,ast.sharedStrings ?? [],{
+      references:[[request.sheet,reference]],skipDataTables:true,preserveUnavailable:false,formulaEnvironment,formulaTrace,
+    });
+    return {reference,expression,steps:formulaTrace.steps,limited:formulaTrace.limit};
+  }
+  if (request.view === 'formulaAudit') {
+    const audit = readXlsxFormulaAudit(ast,request);
+    if (request.direction!=='precedents') return audit;
+    const key = String(request.sheet)+'!'+String(request.cell).replaceAll('$','').toUpperCase();
+    const offlineFormula = workbookFormulaProjection(ast,formulaEnvironment)?.offline.get(key);
+    return offlineFormula ? {...audit,offlineFormula} : audit;
+  }
+  if (request.view === 'spillBlockers') {
+    const sheet = typeof request.sheet === 'string' ? request.sheet : '';
+    const anchor = typeof request.anchor === 'string' ? sheetAddress(request.anchor) : undefined;
+    if (!anchor || !ast.worksheets.has(sheet)) return { cells: [] };
+    const ref = sheetColumn(anchor.column) + anchor.row;
+    const result = calculateXlsxModel(ast.workbook, ast.worksheets, ast.sharedStrings,
+      { references: [[sheet, ref]], skipDataTables: true, preserveUnavailable: true, formulaEnvironment });
+    return { cells: result.spillBlockers.get(sheet + '!' + ref) ?? [] };
+  }
+  if (request.view === 'pivotDetails') return readXlsxPivotMetadata(ast.workbook.advancedData, ast.workbook.sheets, request, ast.preview.title);
+  if (request.view === 'revisionHistory') {
+    return readXlsxRevisionHistory(ast.workbook.revisionHistory, ast.workbook.sheets, ast.sharedStrings, request);
+  }
+  if (request.view === 'number-format') return readXlsxNumberFormatPreview(ast, request);
+  if (request.view === 'selection-edit' && request.operation === 'freeze-formulas')
+    return planXlsxFormulaFreeze(ast,request,formulaEnvironment);
+  let views = cached.get(ast);
+  if (!views) {
+    const formula = workbookFormulaProjection(ast, formulaEnvironment);
+    cached.set(ast, views = new Map(ast.workbook.sheets.map(sheet => [sheet.id,
+      sheetView(ast, sheet, metrics, formula, formulaEnvironment?.documentPath)])));
+  }
+  if (request.view === 'workbench') {
+    const sheets = ast.workbook.sheets;
+    const definedNames = (ast.workbook.definedNames ?? [])
+      .filter(name => !name.hidden && name.type === 'name' && !name.name.toLowerCase().startsWith('_xlnm.')).map(name => {
+      const identity = { name: name.name, scope: name.scope.sheetId };
+      const range = addressRange(sheets, sheets.find(sheet => sheet.id === name.scope.sheetId), name.formula);
+      if (!range || !visible(range.fromSheet)) return identity;
+      const ref = (cell: typeof range.start) => sheetColumn(cell.column) + cell.row;
+      return { ...identity, sheet: range.fromSheet.id, start: ref(range.start), end: ref(range.last) };
+      });
+    const definedNameEntries = (ast.workbook.definedNames ?? []).filter(name=>name.type==='name' && !name.name.toLowerCase().startsWith('_xlnm.'))
+      .map(name=>({ name:name.name,formula:name.formula,scopeSheetId:name.scope.sheetId }));
+    const theme = ast.textResources?.theme;
+    return { workbook: { sheets: [...views.values()].map(view => view.outline), definedNames, definedNameEntries, calculation: ast.workbook.calculation,
+      dateSystem: ast.workbook.properties.dateSystem,
+      identity: ast.workbook.identity, revisionHistory: xlsxRevisionSummary(ast.workbook.revisionHistory), views: ast.workbook.views, documentProperties: ast.workbook.documentProperties,
+      protection: ast.workbook.security?.protection,
+      customWorkbookViews: ast.workbook.customWorkbookViews, namedStyles: availableXlsxCellStyles(ast.textResources?.styles),
+      theme: theme && { name: theme.colorSchemeName, colors: Object.fromEntries(Object.entries(theme.colors)
+        .map(([role, color]) => [role, '#' + color.rgb.slice(-6)])) } } };
+  }
+  if (request.view === 'camera') {
+    const destination = ast.workbook.sheets.find(sheet => sheet.id===request.sheet);
+    if (!destination) throw new Error('The destination worksheet is unavailable');
+    const capture = cameraSourceRange(ast.workbook.sheets,destination,request.source);
+    const view = views.get(capture.sheet.id)!;
+    const printView = readWorkbookView(ast,{view:'print',sheet:capture.sheet.id,page:1,range:capture.coordinates,image:true},metrics,formulaEnvironment) as Record<string,unknown>;
+    const width = Number(printView.width), height = Number(printView.height);
+    if (width>4096 || height>4096) throw new RangeError('The camera rectangle exceeds 4,096 pixels');
+    const point = (value: unknown) => {
+      const raw = value as {row?:number;column?:number;rowOffset?:number;columnOffset?:number} | undefined;
+      return {x:view.axes.columns.offset(raw?.column ?? 1)+(raw?.columnOffset ?? 0),
+        y:view.axes.rows.offset(raw?.row ?? 1)+(raw?.rowOffset ?? 0)};
+    };
+    const origin = point(capture.range.start);
+    const cameraDrawings = view.outline.drawings.flatMap(drawing => {
+      if (drawing.id===request.drawingId || drawing.control) return [];
+      const anchor = drawing.anchor as {kind:string; x?:number; y?:number; from?:unknown;to?:unknown;width?:number;height?:number};
+      const start = anchor.kind==='absolute' ? {x:anchor.x ?? 0,y:anchor.y ?? 0} : point(anchor.from);
+      const end = point(anchor.to);
+      const position = {x:start.x-origin.x,y:start.y-origin.y,width:anchor.kind==='twoCell' ? end.x-start.x : anchor.width ?? 0,
+        height:anchor.kind==='twoCell' ? end.y-start.y : anchor.height ?? 0};
+      if (position.width<=0 || position.height<=0 || position.x>=width || position.y>=height
+          || position.x+position.width<=0 || position.y+position.height<=0) return [];
+      return [{...position,drawing}];
+    });
+    return {...printView,source:capture.source,cameraDrawings};
+  }
+  if (request.view === 'search') return searchXlsxWorkbook(views, ast.worksheets, ast.sharedStrings ?? [], request);
+  const view = typeof request.sheet === 'string' ? views.get(request.sheet) : undefined;
+  if (!view) throw new Error('找不到工作表');
+  if (request.view === 'selection-summary') return summarizeXlsxSelection(view.rows, request);
+  if (request.view === 'selection-smart-fill') {
+    const mayWrite = (row: number, column: number) => {
+      if (!view.axes.rows.size(row) || !view.axes.columns.size(column)
+          || view.outline.merges.some(merge => intersectsSheetMerge(merge, row, column, row, column))) return false;
+      const cell = view.byIndex.get(row)?.cells.find(cell => cell.column === column);
+      return sheetCellWritable(view.outline.protection?.sheet === true, view.outline.protectedRanges ?? [], row, column, cell?.style?.locked !== false);
+    };
+    return previewXlsxSmartFill(view.byIndex, mayWrite, request);
+  }
+  if (request.view === 'selection-split') {
+    if (view.outline.kind !== 'worksheet' || ast.workbook.security?.protection.lockStructure === true) {
+      throw new Error('当前工作簿结构不允许分拆工作表。');
+    }
+    return planXlsxWorksheetSplit(ast.workbook.sheets,view.outline,view.byIndex,request);
+  }
+  if (request.view === 'selection-fill') return planXlsxFill(view.byIndex,view.axes,ast.workbook.properties.dateSystem ?? '1900',request);
+  if (request.view === 'selection-edit') return planXlsxSelectionEdit(view.byIndex,request);
+  if (request.view === 'selection-copy') return copyXlsxSelection(view.byIndex, view.axes, request);
+  if (request.view === 'print') {
+    const selection = typeof request.range === 'string' ? request.range : undefined;
+    if (selection && !sheetRange(selection)) throw new RangeError('Invalid XLSX print selection');
+    const layout = view.print(selection, request.image === true);
+    const located = typeof request.reference === 'string' ? layout.pageContaining(request.reference) : undefined;
+    const page = layout.page(located ?? Number(request.page ?? 1));
+    const cells = page.rows.map(row => ({ index: row.index,
+      cells: (view.byIndex.get(row.index)?.cells ?? []).filter(cell => page.columnSet.has(cell.column)) }));
+    const rowSet = new Set(page.rows.map(row => row.index));
+    const merges = view.outline.merges.filter(merge =>
+      page.rows.some(row => row.index >= merge.startRow && row.index <= merge.endRow)
+      && page.columns.some(column => column.index >= merge.startColumn && column.index <= merge.endColumn));
+    const mergeAnchors = merges.flatMap(merge => rowSet.has(merge.startRow) && page.columnSet.has(merge.startColumn)
+      ? [] : anchorOf(view.byIndex, merge));
+    const { columnSet, ...surface } = page;
+    return { ...surface, cells, merges, mergeAnchors, count: layout.count };
+  }
+  function coordinate(field: string, maximum: number): number {
+    const value = request[field];
+    if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 1 || value > maximum)
+      throw new RangeError('无效的工作表窗口参数 ' + field);
+    return value;
+  }
+  const rowStart = coordinate('rowStart', sheetLimits.rows);
+  const columnStart = coordinate('columnStart', sheetLimits.columns);
+  const rowEnd = Math.min(sheetLimits.rows, rowStart + coordinate('rowCount', sheetLimits.rows) - 1);
+  const columnEnd = Math.min(sheetLimits.columns, columnStart + coordinate('columnCount', sheetLimits.columns) - 1);
+  const rows: Row[] = [];
+  const textNeighbors: Cell[] = [];
+  let returned = 0;
+  for (let index = firstRowAt(view.rows,rowStart); index < view.rows.length && view.rows[index]!.index <= rowEnd; index++) {
+    const row = view.rows[index]!;
+    const cells = row.cells.filter(cell => cell.column >= columnStart && cell.column <= columnEnd);
+    returned += cells.length;
+    if (returned > 100_000) throw new RangeError('工作表窗口超过单次读取上限');
+    if (cells.length) rows.push({ index: row.index, cells });
+    if (request.includeTextNeighbors === true) {
+      const visible = (cell: Cell) => cell.occupied && view.columns.size(cell.column) > 0;
+      const prior = row.cells.findLast(cell => cell.column < columnStart && visible(cell));
+      const following = row.cells.find(cell => cell.column > columnEnd && visible(cell));
+      if (prior) textNeighbors.push(prior);
+      if (following) textNeighbors.push(following);
+      returned += Number(!!prior) + Number(!!following);
+      if (returned > 100_000) throw new RangeError('工作表窗口超过单次读取上限');
+    }
+  }
+  const mergeAnchors = view.outline.merges.flatMap(merge => {
+    if (!intersectsSheetMerge(merge, rowStart, columnStart, rowEnd, columnEnd)
+        || merge.startRow >= rowStart && merge.startColumn >= columnStart) return [];
+    return anchorOf(view.byIndex, merge);
+  });
+  const peerId = request.compareSheet;
+  const peer = typeof peerId === 'string' && peerId !== request.sheet ? views.get(peerId) : undefined;
+  const differences = peer?.outline.kind === 'worksheet' && view.outline.kind === 'worksheet'
+    ? compareGridRows(rows,peer.rows,rowStart,rowEnd,columnStart,columnEnd) : [];
+  return { rows: appendBlankFormats(rows, view.ranges, rowStart, rowEnd, columnStart, columnEnd, returned + mergeAnchors.length),
+    ...(differences.length ? { differences } : {}),
+    ...(mergeAnchors.length ? { mergeAnchors } : {}), ...(textNeighbors.length ? { textNeighbors } : {}),
+    ...(request.includePageBreaks === true ? {
+      pageBreaks: view.print().boundaries({ top: rowStart, bottom: rowEnd, left: columnStart, right: columnEnd }),
+    } : {}),
+  };
+}
+
+
+function firstRowAt(rows: readonly Row[], start: number): number {
+  let first = 0;
+  let last = rows.length;
+  while (first < last) {
+    const middle = (first + last) >>> 1;
+    if (rows[middle]!.index < start) first = middle + 1;
+    else last = middle;
+  }
+  return first;
+}
+
+function compareGridRows(rows: readonly Row[], peer: readonly Row[],
+    top: number, bottom: number, left: number, right: number) {
+  const present = (cell: Cell) => cell.formula !== undefined
+    || (cell.rawValue ?? cell.value) !== undefined && (cell.rawValue ?? cell.value) !== '';
+  const own = new Map(rows.flatMap(row => row.cells.filter(present).map(cell => [cell.ref,cell] as const)));
+  const differences: {cell:string;kind:'different'|'only-here'|'only-other'}[] = [];
+  const record = (cell: string, kind: typeof differences[number]['kind']) => {
+    if (differences.length >= 100_000) throw new RangeError('工作表比较窗口超过单次读取上限');
+    differences.push({cell,kind});
+  };
+  for (let index = firstRowAt(peer,top); index < peer.length && peer[index]!.index <= bottom; index++) {
+    for (const cell of peer[index]!.cells) {
+      if (cell.column < left || cell.column > right || !present(cell)) continue;
+      const source = own.get(cell.ref);
+      if (!source) record(cell.ref,'only-other');
+      else if (source.formula !== cell.formula || source.textKind !== cell.textKind
+          || !Object.is(source.rawValue ?? source.value,cell.rawValue ?? cell.value)) record(cell.ref,'different');
+      own.delete(cell.ref);
+    }
+  }
+  for (const cell of own.keys()) record(cell,'only-here');
+  return differences;
+}
+
+function anchorOf(rows: ReadonlyMap<number, Row>, merge: SheetMerge): Cell[] {
+  const cell = rows.get(merge.startRow)?.cells.find(cell => cell.column === merge.startColumn);
+  return cell ? [cell] : [];
+}
+
+function appendBlankFormats(rows: Row[], ranges: NumberFormatRange[],
+  rowStart: number, rowEnd: number, columnStart: number, columnEnd: number, returned: number): Row[] {
+  if (!ranges.length) return rows;
+  const existing = new Map(rows.map(row => [row.index, new Map(row.cells.map(cell => [cell.column, cell]))]));
+  for (const { range, format } of ranges.slice().reverse()) {
+    const startColumn = Math.max(columnStart, range.start.column);
+    const endColumn = Math.min(columnEnd, range.end.column);
+    if (startColumn > endColumn) continue;
+    for (let row = Math.max(rowStart, range.start.row); row <= Math.min(rowEnd, range.end.row); row++) {
+      let cells = existing.get(row);
+      if (!cells) existing.set(row, cells = new Map());
+      for (let column = startColumn; column <= endColumn; column++) {
+        if (cells.has(column)) continue;
+        if (++returned > 100_000) throw new RangeError('工作表窗口超过单次读取上限');
+        cells.set(column, { row, column, ref: sheetColumn(column) + row, value: '', style: { numberFormat: format.source } });
+      }
+    }
+  }
+  return [...existing.entries()].sort(([a], [b]) => a - b).map(([index, cells]) => ({
+    index, cells: [...cells.values()].sort((a, b) => a.column - b.column),
+  }));
+}
+
+function visible(sheet: Sheet): boolean {
+  return sheet.state !== 'hidden' && sheet.state !== 'veryHidden';
+}

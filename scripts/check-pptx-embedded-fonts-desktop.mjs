@@ -1,0 +1,93 @@
+import assert from 'node:assert/strict';
+import { copyFileSync, mkdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { unzipSync } from 'fflate';
+
+const name = 'pptx-46-embedded-font-metrics-and-fallback.pptx';
+export const pptxEmbeddedFontFixtures = [name];
+export async function checkPptxEmbeddedFontsDesktop(context) {
+  const { openOffice, reopenSavedOffice, saveDocument, evaluate, until, shot, passed, hit, valueOf, toggleMax,
+    resize, project, savedChecklistSamples, ui, waitForForm, call } = context;
+  const surface = '.document-body .slide-surface';
+  const slide = number => surface + '[data-document-page="' + number + '"]:not([hidden])';
+  const face = (number,id) => slide(number) + ' [data-slide-text-object="slide:' + id + '"] .slide-text-paragraph:nth-of-type(2) span';
+  const caption = label => 'button[aria-label=' + JSON.stringify(label) + ']';
+  const filePath = join(project,name);
+  const original = unzipSync(readFileSync(filePath));
+  const exists = (selector,label) => until(() => evaluate('Boolean(' + ui(selector) + ')'),label);
+  async function jump(index) {
+    await valueOf('.slide-picker',String(index));
+    await exists(slide(index),'font specimen slide ' + index);
+    await evaluate('document.fonts.ready.then(() => new Promise(resolve => requestAnimationFrame(() => resolve(true))))');
+  }
+  async function single() {
+    await hit('single slide reader','.document-reading-controls:not([hidden]) .page-mode-controls button:nth-of-type(2)');
+  }
+  async function inspectEmbedded() {
+    await exists(face(1,4) + '[data-slide-font-embedded="mokrew Fixture Metric"]','native embedded family used');
+    const metrics = await evaluate(`(() => {
+      const spec = ${JSON.stringify([4,5,6,7].map(id => face(1,id)))}.map(selector => document.querySelector(selector));
+      const resolved = spec.map(node => {
+        const computed = getComputedStyle(node);
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        return { family:computed.fontFamily.split(',')[0].replaceAll('"',''), width:range.getBoundingClientRect().width,
+          weight:computed.fontWeight, style:computed.fontStyle, nodeMode:node.dataset.slideFontEmbedded };
+      });
+      const installed = [...document.fonts].filter(font => font.family === resolved[0].family).map(font => [font.weight,font.style,font.status]);
+      return { resolved, installed };
+    })()`);
+    assert.ok(metrics.resolved.every(run => run.family.startsWith('mokrew Slide Font') && run.nodeMode === 'mokrew Fixture Metric'));
+    assert.deepEqual(metrics.resolved.map(run => [run.weight,run.style]),[['400','normal'],['700','normal'],['400','italic'],['700','italic']]);
+    assert.deepEqual(metrics.installed.sort(),[
+      ['bold','italic','loaded'],['bold','normal','loaded'],['normal','italic','loaded'],['normal','normal','loaded'],
+    ]);
+    assert.ok(metrics.resolved.every(run => run.width > 20));
+    return metrics.resolved.map(run => run.width);
+  }
+
+  await resize(1536,950);
+  await openOffice(name,surface);
+  await single();
+  await jump(1);
+  const widths = await inspectEmbedded();
+  await shot('checklist-pptx-46-embedded-font-faces');
+  await jump(2);
+  await exists(face(2,4) + '[data-slide-font-missing="mokrew Absent Slide Typeface 64"][data-slide-font-substitute="sans-serif"]',
+    'missing source font renders with explicit substitute');
+  const missing = '.document-pane .word-font-warning:not([hidden])';
+  await hit('show missing font substitutions',missing);
+  await exists('[role=menuitem][aria-label="mokrew Absent Slide Typeface 64 · 已替换为 sans-serif"]','status names original and substituted face');
+  await call('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',windowsVirtualKeyCode:27});
+  await call('Input.dispatchKeyEvent',{type:'keyUp',key:'Escape',windowsVirtualKeyCode:27});
+  const fallback = await evaluate(`[${ui(face(2,4))},${ui(face(2,5))}].map(node => [getComputedStyle(node).fontFamily,node.getBoundingClientRect().width])`);
+  assert.equal(fallback[0][0],fallback[1][0]);
+  assert.ok(Math.abs(fallback[0][1]-fallback[1][1]) < 1);
+  assert.ok(Math.abs(widths[0]-fallback[0][1]) > 6,'loaded face metrics differ from a fallback');
+  await shot('checklist-pptx-46-font-substitution');
+  await hit('enter editable presentation',caption('编辑') + '.document-mode');
+  await hit('replace title without touching font settings','.document-ribbon:not([hidden]) ' + caption('替换文字'));
+  await evaluate(`(() => {
+    const form = document.querySelector('.form-popover form') || document.querySelector('form.form-popover');
+    form.querySelector('[aria-label="查找"]').value='Pressure gauge lettering';
+    form.querySelector('[aria-label="替换为"]').value='Pressure gauge type review';
+    form.requestSubmit();
+  })()`);
+  await waitForForm();
+  await saveDocument();
+  const zip = unzipSync(readFileSync(filePath));
+  for (const [part,bytes] of Object.entries(original)) if (part !== 'ppt/slides/slide1.xml') assert.deepEqual(zip[part],bytes,part);
+  await reopenSavedOffice(name,surface);
+  await single();
+  await jump(1);
+  const reopened = await inspectEmbedded();
+  assert.ok(reopened.every((width,index) => Math.abs(width-widths[index]) < .4));
+  assert.match(await evaluate(ui(slide(1)) + '.textContent'),/Pressure gauge type review/u);
+  await shot('checklist-pptx-46-font-metrics-reopened');
+  if (savedChecklistSamples) {
+    mkdirSync(savedChecklistSamples,{recursive:true});
+    copyFileSync(filePath,join(savedChecklistSamples,'pptx-46-embedded-fonts-desktop-reopened.pptx'));
+  }
+  passed('PPTX-R035','PPTX-R036');
+  await toggleMax(false);
+}

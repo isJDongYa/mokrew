@@ -1,0 +1,33 @@
+{
+  "name": "@mokrew/growth.desktop",
+  "version": "0.5.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.json"
+  },
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./dist/index.js"
+    },
+    "./desktop": {
+      "types": "./src/desktop.ts",
+      "default": "./dist/desktop.js"
+    }
+  },
+  "dependencies": {
+    "@mokrew/contracts": "0.5.0",
+    "@mokrew/tree": "0.5.0",
+    "electron": "45.2.3"
+  },
+  "devDependencies": {
+    "@mokrew/growth": "0.5.0"
+  },
+  "files": [
+    "dist",
+    "src",
+    "growth.json",
+    "assets"
+  ]
+}

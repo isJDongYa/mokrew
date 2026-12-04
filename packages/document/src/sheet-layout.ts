@@ -1,0 +1,168 @@
+export const sheetLimits = { rows: 1_048_576, columns: 16_384 };
+export interface SheetLayout {
+  defaultRowHeight?: number;
+  defaultColumnWidth?: number;
+  baseColumnWidth?: number;
+  columnDigitWidth?: number;
+  rows?: { row: number; height?: number; hidden?: boolean }[];
+  columns?: { min: number; max: number; width?: number; hidden?: boolean }[];
+}
+export type SheetMerge = { startRow: number; endRow: number; startColumn: number; endColumn: number;
+  reference?: string; topLeftCell?: string };
+export type SheetPaneName = 'topLeft' | 'topRight' | 'bottomLeft' | 'bottomRight';
+export type SheetView = {
+  rightToLeft?: boolean; showGridLines?: boolean; showRowColumnHeaders?: boolean; showFormulas?: boolean;
+  topLeftCell?: string;
+  pane?: { state?: string; xSplit?: number; ySplit?: number; topLeftCell?: string; activePane?: SheetPaneName };
+  selections?: { pane?: SheetPaneName; activeCell?: string }[];
+};
+
+export function intersectsSheetMerge(merge: SheetMerge, top: number, left: number, bottom: number, right: number): boolean {
+  return merge.startRow <= bottom && merge.endRow >= top && merge.startColumn <= right && merge.endColumn >= left;
+}
+
+type Interval = { first: number; last: number; size: number };
+
+function dimension(count: number, normal: number, custom: Interval[]) {
+  const blocks: (Interval & { offset: number })[] = [];
+  let next = 1;
+  let total = 0;
+  function add(first: number, last: number, size: number): void {
+    if (last < first) return;
+    blocks.push({ first, last, size, offset: total });
+    total += (last - first + 1) * size;
+  }
+  for (const range of custom.sort((a, b) => a.first - b.first)) {
+    const first = Math.max(next, range.first);
+    const last = Math.min(range.last, count);
+    if (last < first) continue;
+    add(next, first - 1, normal);
+    add(first, last, range.size);
+    next = last + 1;
+  }
+  add(next, count, normal);
+  function offset(index: number): number {
+    if (index <= 1) return 0;
+    if (index > count) return total;
+    let left = 0;
+    let right = blocks.length - 1;
+    while (left < right) {
+      const middle = (left + right) >>> 1;
+      if (blocks[middle]!.last < index) left = middle + 1;
+      else right = middle;
+    }
+    const block = blocks[left]!;
+    return block.offset + (index - block.first) * block.size;
+  }
+  function at(position: number): number {
+    if (position >= total) return count;
+    const target = Math.max(0, position);
+    let left = 0;
+    let right = blocks.length - 1;
+    while (left < right) {
+      const middle = (left + right) >>> 1;
+      const block = blocks[middle]!;
+      if (block.offset + (block.last - block.first + 1) * block.size <= target) left = middle + 1;
+      else right = middle;
+    }
+    const block = blocks[left]!;
+    return block.first + Math.floor((target - block.offset) / block.size);
+  }
+  return { total, offset, at, size: (index: number) => offset(index + 1) - offset(index) };
+}
+
+export const sheetRowPixels = (height: number) => Math.max(0, Math.min(546, height * 4 / 3));
+export const sheetRowPoints = (pixels: number) => Math.max(0, Math.min(409.5, pixels * 3 / 4));
+
+// A stored SpreadsheetML width already includes its margin and gridline padding.
+export function sheetColumnPixels(width: number, digitWidth: number): number {
+  return Math.max(0, Math.floor((256 * width + Math.floor(128 / digitWidth)) * digitWidth / 256));
+}
+export function sheetColumnWidth(pixels: number, digitWidth: number): number {
+  const units = Math.ceil(Math.round(pixels) * 256 / digitWidth - Math.floor(128 / digitWidth));
+  return Math.min(255, Math.max(0, units / 256));
+}
+export function sheetAxes(layout: SheetLayout = {}, rowCount = sheetLimits.rows, columnCount = sheetLimits.columns) {
+  const digit = layout.columnDigitWidth ?? 7;
+  const rowDefault = sheetRowPixels(layout.defaultRowHeight ?? 15);
+  const normalWidth = layout.defaultColumnWidth ?? Math.floor(((layout.baseColumnWidth ?? 8) + 5 / digit) * 256) / 256;
+  const columnDefault = sheetColumnPixels(normalWidth, digit);
+  return {
+    rows: dimension(rowCount, rowDefault, (layout.rows ?? []).map(item => ({
+      first: item.row, last: item.row, size: item.hidden ? 0 : item.height === undefined ? rowDefault : sheetRowPixels(item.height),
+    }))),
+    columns: dimension(columnCount, columnDefault, (layout.columns ?? []).map(item => ({
+      first: item.min, last: item.max, size: item.hidden ? 0 : item.width === undefined ? columnDefault : sheetColumnPixels(item.width, digit),
+    }))),
+  };
+}
+
+export function sheetColumn(index: number): string {
+  let result = '';
+  while (index > 0) {
+    index--;
+    result = String.fromCharCode(65 + index % 26) + result;
+    index = Math.floor(index / 26);
+  }
+  return result;
+}
+
+export function sheetAddress(address: string): { row: number; column: number } | undefined {
+  const match = /^\$?([a-z]{1,3})\$?([1-9]\d*)$/i.exec(address.trim());
+  if (!match) return undefined;
+  const row = Number(match[2]);
+  const column = [...match[1]!.toUpperCase()].reduce((value, character) => value * 26 + character.charCodeAt(0) - 64, 0);
+  if (row <= sheetLimits.rows && column <= sheetLimits.columns) return { row, column };
+}
+
+export function sheetSplitPanes(view: SheetView | undefined, axes: ReturnType<typeof sheetAxes>) {
+  const pane = view?.pane;
+  const scrollable = pane?.state === 'split';
+  // Ordinary split sizes are twips; frozen panes use row and column counts.
+  const x = scrollable ? Math.max(0, pane.xSplit ?? 0) / 15 : 0;
+  const y = scrollable ? Math.max(0, pane.ySplit ?? 0) / 15 : 0;
+  const first = sheetAddress(view?.topLeftCell ?? '') ?? { row: 1, column: 1 };
+  const second = sheetAddress(pane?.topLeftCell ?? '') ?? {
+    row: axes.rows.at(axes.rows.offset(first.row) + y),
+    column: axes.columns.at(axes.columns.offset(first.column) + x),
+  };
+  const names = [['topLeft', 'topRight'], ['bottomLeft', 'bottomRight']] as const;
+  const panes = (y > 0 ? [0, 1] : [0]).flatMap(rowBand => (x > 0 ? [0, 1] : [0]).map(columnBand => ({
+    name: names[rowBand]![columnBand]!, rowBand, columnBand,
+    row: rowBand ? second.row : first.row,
+    column: columnBand ? second.column : first.column,
+  })));
+  return { x, y, panes, activePane: panes.find(item => item.name === pane?.activePane) ?? panes[0]! };
+}
+
+export function sheetRange(reference: string) {
+  const value = reference.trim().replace(/^=/u, '');
+  const split = value.lastIndexOf('!');
+  const name = split < 0 ? undefined : value.slice(0, split);
+  const sheet = name?.startsWith("'") && name.endsWith("'") ? name.slice(1, -1).replace(/''/gu, "'") : name;
+  if (sheet !== undefined && (!sheet || /[:\[\]]/u.test(sheet))) return;
+  const addresses = value.slice(split + 1).split(':');
+  if (addresses.length > 2) return;
+  const start = sheetAddress(addresses[0]!);
+  const end = addresses.length === 1 ? start : sheetAddress(addresses[1]!);
+  if (start && end && end.column >= start.column && end.row >= start.row) return { sheet, start, end };
+}
+
+export type SheetProtectionRanges = readonly { ranges: readonly string[]; verifier?: unknown; securityDescriptors?: readonly string[] }[];
+
+export function sheetCellWritable(protectedSheet: boolean, ranges: SheetProtectionRanges, row: number, column: number, locked = true): boolean {
+  if (!protectedSheet || !locked) return true;
+  return ranges.some(entry => !entry.verifier && !entry.securityDescriptors?.length && entry.ranges.some(reference => {
+    const bounds = sheetRange(reference);
+    return bounds && row >= bounds.start.row && row <= bounds.end.row && column >= bounds.start.column && column <= bounds.end.column;
+  }));
+}
+
+
+export type SheetPageBoundary = {
+  axis: 'row' | 'column';
+  position: number;
+  start: number;
+  stop: number;
+  manual: boolean;
+};

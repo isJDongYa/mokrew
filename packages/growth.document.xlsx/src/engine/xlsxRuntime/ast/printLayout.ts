@@ -1,0 +1,285 @@
+import { sheetAddress, sheetAxes, sheetLimits } from '@mokrew/document/sheet-layout';
+import type { SheetLayout, SheetPageBoundary } from '@mokrew/document/sheet-layout';
+
+type Band = { first: number; last: number };
+type Region = { rows: Band; columns: Band };
+type Axis = ReturnType<typeof sheetAxes>['rows'];
+type ManualBreaks = { breaks?: { position: number; manual: boolean }[] };
+interface PrintSettings {
+  margins?: { top: number; right: number; bottom: number; left: number; header: number; footer: number };
+  options?: { headings?: boolean; gridLines?: boolean; horizontalCentered?: boolean; verticalCentered?: boolean };
+  pageSetup?: { paperSize?: number; paperWidth?: Measure; paperHeight?: Measure; orientation?: string; scale?: number;
+    fitToWidth?: number; fitToHeight?: number; pageOrder?: string; firstPageNumber?: number; useFirstPageNumber?: boolean; blackAndWhite?: boolean };
+  headerFooter?: { differentFirst?: boolean; differentOddEven?: boolean; oddHeader?: Header; oddFooter?: Header;
+    evenHeader?: Header; evenFooter?: Header; firstHeader?: Header; firstFooter?: Header };
+  paperImages?: PaperImage[];
+  rowBreaks?: ManualBreaks;
+  columnBreaks?: ManualBreaks;
+}
+type Measure = { value: number; unit: string };
+type Zone = 'left' | 'center' | 'right';
+type HeaderToken = { kind: string; text?: string; field?: string; formatting?: string; offset?: number;
+  name?: string; style?: string; points?: number; color?: { kind: string; rgb?: string } };
+type Header = { raw: string; sections?: { position: Zone; tokens: readonly HeaderToken[] }[] };
+type PaperImage = { position: Zone; section: 'header' | 'footer'; variant: 'odd' | 'even' | 'first';
+  resourceId: string; width?: number; height?: number; consumesPictureToken: boolean };
+type HeaderAppearance = { name?: string; points?: number; color?: string; bold?: boolean; italic?: boolean;
+  underline?: 'single' | 'double'; strikethrough?: boolean; script?: 'superscript' | 'subscript' };
+type HeaderRun = HeaderAppearance & ({ text: string; image?: never } | { text?: never; image: PaperImage });
+type PrintSource = { name: string; maxRow: number; maxColumn: number; layout?: SheetLayout; area?: string;
+  titles?: string; fitToPage: boolean; rightToLeft?: boolean; printSettings?: PrintSettings };
+
+const millimeters = (size: number) => size * 96 / 25.4;
+const paperSizes: Record<number, readonly [number, number]> = {
+  1: [816, 1056], 3: [1056, 1632], 5: [816, 1344],
+  8: [millimeters(297), millimeters(420)], 9: [millimeters(210), millimeters(297)],
+  11: [millimeters(148), millimeters(210)], 13: [millimeters(182), millimeters(257)],
+};
+function measurement(measure: Measure | undefined, fallback: number): number {
+  if (!measure) return fallback;
+  const units: Record<string, number> = { mm: millimeters(1), cm: millimeters(10), in: 96, pt: 4 / 3, pc: 16, pi: 16 };
+  const size = measure.value * (units[measure.unit] ?? 0);
+  return size > 0 && Number.isFinite(size) ? size : fallback;
+}
+
+function references(formula = ''): string[] {
+  // Quoted worksheet names can contain commas and escaped apostrophes.
+  return formula.split(/,(?=(?:[^']*'[^']*')*[^']*$)/u).map(term => term.slice(term.lastIndexOf('!') + 1).trim());
+}
+function extent(start: number, end: number): Band {
+  return { first: Math.min(start, end), last: Math.max(start, end) };
+}
+function regions(source: PrintSource): Region[] {
+  const areas = references(source.area).flatMap(reference => {
+    const [from, to = from] = reference.split(':');
+    const first = from ? sheetAddress(from) : undefined;
+    const last = to ? sheetAddress(to) : undefined;
+    if (!first || !last) return [];
+    return [{ rows: extent(first.row, last.row), columns: extent(first.column, last.column) }];
+  });
+  return areas.length ? areas : [{ rows: extent(1, Math.min(source.maxRow, sheetLimits.rows)),
+    columns: extent(1, Math.min(source.maxColumn, sheetLimits.columns)) }];
+}
+function repetitions(formula?: string): { rows?: Band; columns?: Band } {
+  const result: { rows?: Band; columns?: Band } = {};
+  for (const reference of references(formula)) {
+    const rows = /^\$?(\d+):\$?(\d+)$/u.exec(reference);
+    if (rows && Number(rows[1]) >= 1 && Number(rows[2]) <= sheetLimits.rows) result.rows = extent(Number(rows[1]), Number(rows[2]));
+    const cols = /^(\$?[A-Z]{1,3}):(\$?[A-Z]{1,3})$/iu.exec(reference);
+    if (cols) {
+      const a = sheetAddress(cols[1] + '1');
+      const b = sheetAddress(cols[2] + '1');
+      if (a && b) result.columns = extent(a.column, b.column);
+    }
+  }
+  return result;
+}
+
+function bands(range: Band, axis: Axis, budget: number, breaks: ManualBreaks | undefined, repeat?: Band): Band[] {
+  const manual = (breaks?.breaks ?? []).filter(item => item.manual).map(item => item.position + 1).sort((a, b) => a - b);
+  const result: Band[] = [];
+  let breakIndex = 0;
+  for (let first = range.first; first <= range.last;) {
+    while (manual[breakIndex] !== undefined && manual[breakIndex]! <= first) breakIndex++;
+    const repeatEnd = repeat && Math.min(repeat.last, first - 1);
+    const reserved = repeat && repeatEnd! >= repeat.first ? axis.offset(repeatEnd! + 1) - axis.offset(repeat.first) : 0;
+    const edge = axis.offset(first) + Math.max(1, budget - reserved);
+    const index = axis.at(edge);
+    const fit = edge >= axis.total ? range.last : index - 1;
+    const last = Math.max(first, Math.min(range.last, fit, (manual[breakIndex] ?? Infinity) - 1));
+    result.push({ first, last });
+    first = last + 1;
+  }
+  return result;
+}
+function sizes(axis: Axis, band: Band, scale: number, repeat?: Band): { index: number; size: number }[] {
+  const items = [];
+  const ranges = repeat && repeat.first < band.first ? [{ first: repeat.first, last: Math.min(repeat.last, band.first - 1) }, band] : [band];
+  for (const range of ranges) {
+    for (let index = range.first; index <= range.last;) {
+      const distance = axis.offset(index);
+      const size = axis.size(index);
+      if (size > 0) {
+        items.push({ index, size: size * scale });
+        index++;
+      } else if (distance < axis.total) {
+        index = Math.max(index + 1, axis.at(distance));
+      } else break;
+    }
+  }
+  return items;
+}
+function pageHeader(raw: string, page: number, count: number, name: string): string {
+  return raw.replace(/&&|&[PNALCR]|&"[^"]*"|&\d+|&[BIOUESXY]/gu, field => ({
+    '&&': '&', '&P': String(page), '&N': String(count), '&A': name, '&L': '  ', '&R': '  ', '&C': '  ',
+  })[field] ?? '').trim();
+}
+
+function headerSections(header: Header | undefined, page: number, count: number, name: string,
+  images: readonly PaperImage[], section: PaperImage['section'], variant: PaperImage['variant']) {
+  const zones: Record<Zone, HeaderRun[]> = { left: [], center: [], right: [] };
+  const current = images.filter(image => image.section === section && image.variant === variant);
+  for (const image of current.filter(value => !value.consumesPictureToken)) zones[image.position].push({ image });
+  const fields: Record<string, string> = { sheetName: name, totalPages: String(count) };
+  for (const { position, tokens } of header?.sections ?? []) {
+    const style: HeaderAppearance = {};
+    for (const token of tokens) {
+      if (token.kind === 'font') {
+        style.name = token.name;
+        style.bold = /bold/iu.test(token.style ?? '');
+        style.italic = /italic/iu.test(token.style ?? '');
+      } else if (token.kind === 'fontSize') style.points = token.points;
+      else if (token.kind === 'color' && token.color?.kind === 'rgb') style.color = '#' + token.color.rgb;
+      else if (token.kind === 'toggle') {
+        switch (token.formatting) {
+          case 'bold': style.bold = !style.bold; break;
+          case 'italic': style.italic = !style.italic; break;
+          case 'strikethrough': style.strikethrough = !style.strikethrough; break;
+          case 'singleUnderline': style.underline = style.underline === 'single' ? undefined : 'single'; break;
+          case 'doubleUnderline': style.underline = style.underline === 'double' ? undefined : 'double'; break;
+          case 'superscript': style.script = style.script === 'superscript' ? undefined : 'superscript'; break;
+          case 'subscript': style.script = style.script === 'subscript' ? undefined : 'subscript'; break;
+        }
+      } else if (token.kind === 'field' && token.field === 'picture') {
+        const image = current.find(item => item.position === position && item.consumesPictureToken)
+          ?? images.find(item => item.section === section && item.position === position && item.variant === 'odd' && item.consumesPictureToken);
+        if (image) zones[position].push({ image });
+      } else {
+        const text = token.kind === 'text' ? token.text : token.kind === 'pageNumber' ? String(page + (token.offset ?? 0))
+          : token.kind === 'field' ? fields[token.field ?? ''] : undefined;
+        if (text) zones[position].push({ ...style, text });
+      }
+    }
+  }
+  return zones;
+}
+
+export function createSheetPrintLayout(source: PrintSource) {
+  const settings = source.printSettings ?? {};
+  const setup = settings.pageSetup ?? {};
+  const [defaultWidth, defaultHeight] = paperSizes[setup.paperSize ?? 1] ?? paperSizes[1]!;
+  let width = measurement(setup.paperWidth, defaultWidth);
+  let height = measurement(setup.paperHeight, defaultHeight);
+  if (setup.orientation === 'landscape' && width < height || setup.orientation === 'portrait' && height < width) [width, height] = [height, width];
+  const margins = settings.margins ?? { top: .75, bottom: .75, left: .7, right: .7, header: .3, footer: .3 };
+  const padding = Object.fromEntries(Object.entries(margins).map(([side, value]) => [side, Math.max(0, value) * 96]));
+  const availableWidth = Math.max(1, width - padding.left! - padding.right! - (settings.options?.headings ? 38 : 0));
+  const availableHeight = Math.max(1, height - padding.top! - padding.bottom! - (settings.options?.headings ? 20 : 0));
+  const repeat = repetitions(source.titles);
+  const axes = sheetAxes(source.layout);
+  const areas = regions(source);
+  const scaleTargets = source.fitToPage ? [setup.fitToWidth ?? 1, setup.fitToHeight ?? 1] : [0, 0];
+  let scale = Math.max(.1, Math.min(4, (setup.scale ?? 100) / 100));
+  if (source.fitToPage) for (const area of areas) {
+    if (scaleTargets[0]) scale = Math.min(scale, availableWidth * scaleTargets[0]!
+      / Math.max(1, axes.columns.offset(area.columns.last + 1) - axes.columns.offset(area.columns.first)));
+    if (scaleTargets[1]) scale = Math.min(scale, availableHeight * scaleTargets[1]!
+      / Math.max(1, axes.rows.offset(area.rows.last + 1) - axes.rows.offset(area.rows.first)));
+  }
+  scale = Math.max(.1, scale);
+  const groups = areas.map(area => {
+    const rows = bands(area.rows, axes.rows, availableHeight / scale, source.fitToPage ? undefined : settings.rowBreaks, repeat.rows);
+    const columns = bands(area.columns, axes.columns, availableWidth / scale, source.fitToPage ? undefined : settings.columnBreaks, repeat.columns);
+    return { rows, columns, count: rows.length * columns.length };
+  });
+  const count = groups.reduce((sum, group) => sum + group.count, 0);
+  const firstNumber = setup.useFirstPageNumber ? setup.firstPageNumber ?? 1 : 1;
+  const across = setup.pageOrder === 'overThenDown';
+  function pageContaining(reference: string) {
+    const address = sheetAddress(reference);
+    if (!address) return undefined;
+    let offset = 0;
+    for (const group of groups) {
+      const row = group.rows.findIndex(band => address.row >= band.first && address.row <= band.last);
+      const column = group.columns.findIndex(band => address.column >= band.first && address.column <= band.last);
+      if (row >= 0 && column >= 0) {
+        return offset + (across ? row * group.columns.length + column : column * group.rows.length + row) + 1;
+      }
+      offset += group.count;
+    }
+    return undefined;
+  }
+  function boundaries(window: { top: number; bottom: number; left: number; right: number }): SheetPageBoundary[] {
+    const result: SheetPageBoundary[] = [];
+    const explicitRows = new Set((settings.rowBreaks?.breaks ?? []).filter(value => value.manual).map(value => value.position));
+    const explicitColumns = new Set((settings.columnBreaks?.breaks ?? []).filter(value => value.manual).map(value => value.position));
+    const add = (axis: SheetPageBoundary['axis'], partitions: Band[], from: number, to: number,
+      start: number, stop: number, explicit: ReadonlySet<number>) => {
+      if (start > stop) return;
+      let low = 1;
+      let high = partitions.length;
+      while (low < high) {
+        const center = (low + high) >>> 1;
+        if (partitions[center]!.first < from) low = center + 1;
+        else high = center;
+      }
+      for (let index = low; index < partitions.length && partitions[index]!.first <= to; index++) {
+        const position = partitions[index]!.first - 1;
+        result.push({ axis, position, start, stop, manual: !source.fitToPage && explicit.has(position) });
+      }
+    };
+    for (const group of groups) {
+      const left = Math.max(window.left, group.columns[0]!.first);
+      const right = Math.min(window.right, group.columns.at(-1)!.last);
+      const top = Math.max(window.top, group.rows[0]!.first);
+      const bottom = Math.min(window.bottom, group.rows.at(-1)!.last);
+      add('row', group.rows, top, bottom, left, right, explicitRows);
+      add('column', group.columns, left, right, top, bottom, explicitColumns);
+    }
+    return result;
+  }
+  function page(requested: number) {
+    const index = Math.max(1, Math.min(count, Math.floor(requested) || 1));
+    let within = index - 1;
+    let group = groups[0]!;
+    for (const candidate of groups) {
+      group = candidate;
+      if (within < group.count) break;
+      within -= group.count;
+    }
+    const rowBand = group.rows[across ? Math.floor(within / group.columns.length) : within % group.rows.length]!;
+    const columnBand = group.columns[across ? within % group.columns.length : Math.floor(within / group.rows.length)]!;
+    const rows = sizes(axes.rows, rowBand, scale, repeat.rows);
+    const columns = sizes(axes.columns, columnBand, scale, repeat.columns);
+    const headers = settings.headerFooter;
+    const variant = index === 1 && headers?.differentFirst ? 'first' : index % 2 === 0 && headers?.differentOddEven ? 'even' : 'odd';
+    const number = firstNumber + index - 1;
+    const header = headers?.[`${variant}Header`];
+    const footer = headers?.[`${variant}Footer`];
+    return { index, number, width, height, scale, padding, rows, columns, rightToLeft: source.rightToLeft === true,
+      gridStart: { row: rowBand.first, column: columnBand.first },
+      gridEnd: { row: rowBand.last, column: columnBand.last },
+      gridLines: settings.options?.gridLines ?? false,
+      headings: settings.options?.headings ?? false, monochrome: setup.blackAndWhite ?? false,
+      horizontalCentered: settings.options?.horizontalCentered ?? false, verticalCentered: settings.options?.verticalCentered ?? false,
+      header: pageHeader(header?.raw ?? '', number, count, source.name),
+      footer: pageHeader(footer?.raw ?? '', number, count, source.name),
+      headerSections: headerSections(header, number, count, source.name, settings.paperImages ?? [], 'header', variant),
+      footerSections: headerSections(footer, number, count, source.name, settings.paperImages ?? [], 'footer', variant),
+      columnSet: new Set(columns.map(item => item.index)),
+    };
+  }
+  return { count, page, pageContaining, boundaries };
+}
+
+export function createSheetSelectionImage(source: PrintSource, range: string, gridLines: boolean) {
+  const region = regions({ ...source, area: range })[0]!;
+  const axes = sheetAxes(source.layout);
+  const rows = sizes(axes.rows, region.rows, 1);
+  const columns = sizes(axes.columns, region.columns, 1);
+  if (!rows.length || !columns.length) throw new Error('The selection has no visible cells.');
+  const width = columns.reduce((total, item) => total + item.size, 0);
+  const height = rows.reduce((total, item) => total + item.size, 0);
+  const page = () => ({ index: 1, number: 1, width, height, scale: 1,
+    gridStart: { row: region.rows.first, column: region.columns.first },
+    gridEnd: { row: region.rows.last, column: region.columns.last },
+    padding: { left: 0, right: 0, top: 0, bottom: 0, header: 0, footer: 0 },
+    rows, columns, rightToLeft: source.rightToLeft === true, gridLines,
+    headings: false, monochrome: false, horizontalCentered: false, verticalCentered: false,
+    header: '', footer: '',
+    headerSections: headerSections(undefined, 1, 1, source.name, [], 'header', 'odd'),
+    footerSections: headerSections(undefined, 1, 1, source.name, [], 'footer', 'odd'),
+    columnSet: new Set(columns.map(item => item.index)),
+  });
+  return { count: 1, page, pageContaining: () => undefined, boundaries: () => [] };
+}

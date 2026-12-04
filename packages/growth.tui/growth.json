@@ -1,0 +1,25 @@
+{
+  "id": "mokrew.tui",
+  "version": "0.5.0",
+  "entry": "./dist/index.js",
+  "provides": [],
+  "needs": [
+    {
+      "trait": {
+        "id": "mokrew.entry",
+        "version": 1,
+        "interaction": "mixed",
+        "operations": [
+          "dispatch",
+          "cursor",
+          "subscribe",
+          "asset"
+        ]
+      }
+    }
+  ],
+  "environment": [],
+  "dependencies": [],
+  "optionalDependencies": [],
+  "actions": []
+}

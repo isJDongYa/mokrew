@@ -1,0 +1,24 @@
+const { contextBridge, ipcRenderer, webFrame } = require('electron');
+contextBridge.exposeInMainWorld('mokrew', {
+  connection: () => ipcRenderer.invoke('mokrew/connection'),
+  wordSuggestions: async (word, language) => {
+    if (typeof word !== 'string' || word.length > 128 || !/^\p{L}[\p{L}\p{M}\p{N}'’\-]*$/u.test(word)) return [];
+    return process.platform === 'darwin'
+      ? ipcRenderer.invoke('mokrew/word-spelling', word, language)
+      : webFrame.getWordSuggestions(word).slice(0, 12);
+  },
+  checkSpelling: async (words, language) => {
+    const valid = word => typeof word === 'string' && word.length <= 128 && /^\p{L}[\p{L}\p{M}\p{N}'’\-]*$/u.test(word);
+    if (!Array.isArray(words) || words.length > 96 || !words.every(valid)) throw new Error('Invalid spelling request');
+    return process.platform === 'darwin'
+      ? ipcRenderer.invoke('mokrew/check-spelling', words, language)
+      : words.filter(word => webFrame.isWordMisspelled(word)).map(word => ({word,suggestions:webFrame.getWordSuggestions(word).slice(0,12)}));
+  },
+  spellingLanguageOverride: process.platform === 'darwin',
+  wordPrinters: () => ipcRenderer.invoke('mokrew/word-printers'),
+  wordPrint: (settings, format) => ipcRenderer.invoke('mokrew/word-print', settings, format),
+  wordPrintPdf: () => ipcRenderer.invoke('mokrew/word-print-pdf'),
+  presentationDisplays: () => ipcRenderer.invoke('mokrew/presentation-displays'),
+  presentationWindow: displayId => ipcRenderer.invoke('mokrew/presentation-window', displayId),
+  presentBrowser: (id, bounds) => ipcRenderer.invoke('mokrew/browser-present', id, bounds),
+});

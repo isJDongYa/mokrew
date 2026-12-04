@@ -1,0 +1,121 @@
+import type { PdfObjectPick } from './pdf-object-picks.js';
+import type { WorkbookXmlMap, WorkbookXmlValueCommand } from '@mokrew/contracts/spreadsheet-package';
+import type { WordRevisionRange } from '@mokrew/document/docx/revision-selection';
+import { button, element } from './dom.js';
+import { OfficeTools } from './office-ribbon.js';
+import type { Caption, Fields } from './office-ribbon.js';
+import type { WordListRange } from './word-list-marker.js';
+import type { WordCellRange, WordTableMetrics } from './word-table-selection.js';
+
+export type OfficeDisplay = 'navigation' | 'properties' | 'ruler' | 'guides' | 'grid' | 'marks' | 'layers' | 'notes';
+export type OfficeFile = { path: string; name: string; mime: string; base64: string };
+export type OfficeView = {
+  tools: OfficeTools;
+  pageTools: HTMLElement;
+  show: (area: OfficeDisplay) => boolean;
+  toggle: (area: OfficeDisplay) => void;
+  search: (replace?: boolean) => void;
+  sheetData: (kind:'shareRange'|'surveyIntake',request:Fields) => Promise<Fields>;
+  sheetAttachment: (sheetId:string,drawingId:string) => Promise<void>;
+  sheetCamera: (selection:SheetSelection,source:string,name:string) => Promise<void>;
+  sheetRtd: (anchor: HTMLElement) => void;
+  xmlMap: {
+    sources: () => Promise<WorkbookXmlMap[]>;
+    import: (mapId: string, base64: string) => Promise<{ commands: WorkbookXmlValueCommand[]; matched: number }>;
+    export: (mapId: string) => Promise<{ name: string; xml: string }>;
+  };
+  navigate: (page: number) => void;
+  file: (caption: Caption, anchor: HTMLElement, accept: readonly string[], run: (data: OfficeFile) => Promise<void>) => void;
+  files: (caption: Caption, accept: readonly string[], run: (data: OfficeFile[]) => Promise<void>) => void;
+};
+
+export type WordSelection = {
+  paragraph?: Fields;
+  picture?: Fields;
+  chart?: Fields;
+  diagram?: Fields;
+  textBox?: Fields;
+  textBoxes?: Fields[];
+  floatingPeers?: string[];
+  start?: number;
+  end?: number;
+  listRange?: WordListRange;
+  revisionRange?: WordRevisionRange;
+  cellRange?: WordCellRange;
+  tableMetrics?: WordTableMetrics;
+  table?: Fields;
+  row?: Fields;
+  cell?: Fields;
+};
+
+export type SheetFillEdit = { mode: 'repeat' | 'linear' | 'growth' | 'date'; step?: number; unit?: string;
+  visibleOnly?: boolean; range?: string; source?: string };
+
+export type SheetSelectionEdit = { operation: 'to-number' | 'to-text' }
+  | { operation: 'insert-text'; text: string; placement: string };
+
+export type SheetSelection = {
+  sheet: string;
+  cell: string;
+  range: string;
+  row: number;
+  column: number;
+  endRow: number;
+  endColumn: number;
+  ranges?: readonly string[];
+  value: string;
+  style?: Fields;
+};
+
+export type SlideSelection = { slide?: Fields; shapes: Fields[]; shapeOrder?: readonly string[]; cellId?: string; sectionId?: string; textRange?: { start: number; end: number } };
+
+export type PdfSelection = {
+  page: number;
+  point?: { x: number; y: number };
+  box?: { x: number; y: number; width: number; height: number };
+  quadPoints?: number[];
+  selectedArea?: boolean;
+  selectedText?: boolean;
+  textRange?: { start: number; end: number };
+  nativeTextRange?: { anchor:{ item: Fields; offset: number }; focus:{ item: Fields; offset: number } };
+  text?: Fields;
+  image?: Fields;
+  path?: Fields;
+  form?: Fields;
+  objects?: readonly PdfObjectPick[];
+  annotation?: Fields;
+  field?: Fields;
+};
+
+export const typefaces = ['Aptos', 'Arial', 'Calibri', 'Cambria', 'Georgia', 'Helvetica', 'Times New Roman',
+  'Courier New', '苹方-简', '微软雅黑', '宋体', '黑体'].map(name => [name, [name, name]] as const);
+
+export const fontSizes = [8, 9, 10, 11, 12, 14, 16, 18, 20, 22, 24, 28, 32, 36, 40, 48, 56, 64, 72]
+  .map(size => [String(size), [String(size), String(size)]] as const);
+
+export const alignments = [
+  ['left', ['左对齐', 'Align left'], 'align-left'], ['center', ['居中', 'Center'], 'align-center'],
+  ['right', ['右对齐', 'Align right'], 'align-right'], ['justify', ['两端对齐', 'Justify'], 'align-justify'],
+] as const;
+
+export function officeViewTools(view: OfficeView, areas: readonly OfficeDisplay[]): HTMLElement[] {
+  const labels = {
+    navigation: [['导航窗格', 'Navigation pane'], 'panel-left'],
+    properties: [['属性窗格', 'Properties pane'], 'panel-right'],
+    ruler: [['标尺', 'Ruler'], 'ruler'],
+    guides: [['参考线', 'Guides'], 'grid-2x2'],
+    grid: [['网格', 'Grid'], 'grid-3x3'],
+    marks: [['显示格式标记', 'Show formatting marks'], 'pilcrow'],
+    layers: [['图层', 'Layers'], 'layers'],
+    notes: [['显示讲者备注', 'Show speaker notes'], 'notebook-pen'],
+  } as const;
+  return areas.map(area => view.tools.action(labels[area][0], labels[area][1], () => view.toggle(area), { pressed: view.show(area) }));
+}
+
+export function navigationItem(name: string, label: string, activate: (event: MouseEvent) => void, thumbnail?: HTMLElement): HTMLButtonElement {
+  const item = button(name, activate, undefined, 'office-nav-item');
+  const index = element('span', 'office-nav-index', label);
+  if (thumbnail) item.replaceChildren(index, thumbnail);
+  else item.prepend(index);
+  return item;
+}

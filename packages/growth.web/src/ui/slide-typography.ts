@@ -1,0 +1,36 @@
+import { isGenericOfficeFont, officeFontAvailable, officeFontList, officeFontSubstitutes, readOfficeTypography } from './word-typography.js';
+import type { WordTypography } from './word-typography.js';
+import { object } from './office-ribbon.js';
+import type { Fields } from './office-ribbon.js';
+
+export type SlideTypography = WordTypography & { substitutions: Map<string,string> };
+
+export async function readSlideTypography(fonts: readonly Fields[], read: (resource: string) => Promise<{ base64: string }>): Promise<SlideTypography> {
+  const normalized = fonts.map(font => ({
+    name: font.typeface,
+    embeddings: Object.entries(object(font.variants)).flatMap(([style, value]) => {
+      const variant = object(value);
+      return typeof variant.resourceId === 'string' ? [{ style, partPath: variant.resourceId }] : [];
+    }),
+  }));
+  return { ...await readOfficeTypography(normalized,read,'Slide'), substitutions: new Map() };
+}
+
+export function paintSlideTypeface(element: HTMLElement, name: string, typography?: SlideTypography): void {
+  if (!typography || isGenericOfficeFont(name)) { element.style.fontFamily = officeFontList([name]); return }
+  const key = name.toLowerCase().trim();
+  if (typography.embedded.has(key)) {
+    element.style.fontFamily = typography.families.get(key) ?? officeFontList([name]);
+    element.dataset.slideFontEmbedded = name;
+    return;
+  }
+  if (officeFontAvailable(name,typography.availability)) {
+    element.style.fontFamily = officeFontList([name,'sans-serif']);
+    return;
+  }
+  const substitute = officeFontSubstitutes(name).find(candidate => officeFontAvailable(candidate,typography.availability)) ?? 'sans-serif';
+  typography.substitutions.set(name,substitute);
+  element.style.fontFamily = officeFontList([substitute,'sans-serif']);
+  element.dataset.slideFontMissing = name;
+  element.dataset.slideFontSubstitute = substitute;
+}

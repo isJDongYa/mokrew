@@ -1,0 +1,159 @@
+// @ts-nocheck
+// Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/table.mjs
+import { readArchiveText } from '@mokrew/document/opc/opc/package';
+import { parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
+import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, parseOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
+import { parseXlsxCellRangeReference } from './cellReference.js';
+
+export function parseXlsxWorksheetTables(entries, worksheetRoot, context) {
+    const containers = childOoxmlElements(worksheetRoot, context.namespaceUri, 'tableParts');
+    if (containers.length > 1)
+        throw new Error('Duplicate XLSX tableParts element');
+    if (!containers[0])
+        return Object.freeze([]);
+    const elements = childOoxmlElements(containers[0]);
+    if (elements.some((element) => element.name.namespaceUri !== context.namespaceUri || element.name.localName !== 'tablePart'))
+        throw new Error('XLSX tableParts contains an unsupported child');
+    const rawCount = getOoxmlAttribute(containers[0], undefined, 'count');
+    if (rawCount !== undefined && (!/^\d+$/u.test(rawCount) || Number(rawCount) !== elements.length))
+        throw new Error(`XLSX tableParts count does not match its children: ${rawCount}`);
+    const relationships = parseOoxmlPackageModel(entries).relationshipSets
+        .find(({ sourcePart }) => sourcePart === context.worksheetPart)?.relationships ?? [];
+    const seenNames = new Set();
+    return Object.freeze(elements.map((element, index) => {
+        const relationshipId = getOoxmlAttribute(element, context.relationshipAttributeNamespace, 'id');
+        if (!relationshipId)
+            throw new Error('XLSX tablePart relationship id is required');
+        const relationship = relationships.find(({ id }) => id === relationshipId);
+        if (!relationship || relationship.targetMode !== 'Internal'
+            || relationship.type !== `${context.documentRelationshipNamespace}/table`)
+            throw new Error(`XLSX table relationship is invalid: ${relationshipId}`);
+        return parseTablePart(entries, relationship.resolvedTarget, {
+            ...context, relationshipId, index, seenNames,
+        });
+    }));
+}
+
+function parseTablePart(entries, partPath, context) {
+    const document = parseOoxmlXml(readArchiveText(entries, partPath), partPath);
+    const root = document.children.find((node) => node.kind === 'element');
+    if (!root || root.name.namespaceUri !== context.namespaceUri || root.name.localName !== 'table')
+        throw new Error(`XLSX table root is invalid: ${partPath}`);
+    const numericId = unsigned(root, 'id', true);
+    const name = required(root, 'name');
+    const displayName = required(root, 'displayName');
+    const normalized = name.toLocaleLowerCase('und');
+    if (context.seenNames.has(normalized))
+        throw new Error(`Duplicate XLSX table name in worksheet: ${name}`);
+    context.seenNames.add(normalized);
+    const range = parseXlsxCellRangeReference(required(root, 'ref'));
+    const columnsContainer = firstOoxmlElement(root, context.namespaceUri, 'tableColumns');
+    if (!columnsContainer)
+        throw new Error(`XLSX tableColumns is missing: ${name}`);
+    const columnElements = childOoxmlElements(columnsContainer, context.namespaceUri, 'tableColumn');
+    const count = unsigned(columnsContainer, 'count', true);
+    if (count !== columnElements.length)
+        throw new Error(`XLSX tableColumns count does not match its children: ${name}`);
+    const width = range.end.column - range.start.column + 1;
+    if (width !== columnElements.length)
+        throw new Error(`XLSX table column count does not match its range: ${name}`);
+    const columnIds = new Set();
+    const columns = columnElements.map((column) => {
+        const id = unsigned(column, 'id', true);
+        if (columnIds.has(id))
+            throw new Error(`Duplicate XLSX table column id: ${id}`);
+        columnIds.add(id);
+        const totalsRowFunction = getOoxmlAttribute(column, undefined, 'totalsRowFunction') ?? 'none';
+        if (!TOTALS_ROW_FUNCTIONS.has(totalsRowFunction))
+            throw new Error(`XLSX table totalsRowFunction is invalid: ${totalsRowFunction}`);
+        const totalsRowLabel = getOoxmlAttribute(column, undefined, 'totalsRowLabel');
+        const calculatedColumnFormula = tableFormula(column, context.namespaceUri, 'calculatedColumnFormula');
+        const totalsRowFormula = tableFormula(column, context.namespaceUri, 'totalsRowFormula');
+        if (totalsRowFormula && totalsRowFunction !== 'custom')
+            throw new Error(`XLSX table totals row formula requires custom function: ${name}`);
+        if (totalsRowFunction === 'custom' && !totalsRowFormula)
+            throw new Error(`XLSX table custom totals row function requires a formula: ${name}`);
+        return Object.freeze({
+            id,
+            name: required(column, 'name'),
+            totalsRowFunction,
+            ...(totalsRowLabel !== undefined ? { totalsRowLabel } : {}),
+            ...(calculatedColumnFormula ? { calculatedColumnFormula } : {}),
+            ...(totalsRowFormula ? { totalsRowFormula } : {}),
+        });
+    });
+    const style = firstOoxmlElement(root, context.namespaceUri, 'tableStyleInfo');
+    const autoFilter = firstOoxmlElement(root, context.namespaceUri, 'autoFilter');
+    const headerRowCount = unsigned(root, 'headerRowCount', false) ?? 1;
+    const totalsRowCount = unsigned(root, 'totalsRowCount', false) ?? 0;
+    const totalsRowShown = booleanAttribute(root, 'totalsRowShown', true);
+    const height = range.end.row - range.start.row + 1;
+    if (headerRowCount + totalsRowCount > height)
+        throw new Error(`XLSX table row counts exceed its range: ${name}`);
+    if (autoFilter && headerRowCount === 0)
+        throw new Error(`XLSX table autoFilter requires a header row: ${name}`);
+    return Object.freeze({
+        id: `${context.stableSheetId}:table:${partPath}`,
+        numericId,
+        name,
+        displayName,
+        range: range.reference,
+        headerRowCount,
+        totalsRowCount,
+        totalsRowShown,
+        autoFilter: Boolean(autoFilter),
+        columns: Object.freeze(columns),
+        ...(style ? { style: Object.freeze({
+            name: getOoxmlAttribute(style, undefined, 'name') ?? '',
+            showFirstColumn: booleanAttribute(style, 'showFirstColumn', false),
+            showLastColumn: booleanAttribute(style, 'showLastColumn', false),
+            showRowStripes: booleanAttribute(style, 'showRowStripes', false),
+            showColumnStripes: booleanAttribute(style, 'showColumnStripes', false),
+        }) } : {}),
+        partPath,
+        relationshipId: context.relationshipId,
+    });
+}
+const TOTALS_ROW_FUNCTIONS = new Set([
+    'none', 'sum', 'min', 'max', 'average', 'count', 'countNums', 'stdDev', 'var', 'custom',
+]);
+function tableFormula(column, namespaceUri, localName) {
+    const elements = childOoxmlElements(column, namespaceUri, localName);
+    if (elements.length > 1)
+        throw new Error(`XLSX table column contains duplicate ${localName}`);
+    if (!elements[0])
+        return undefined;
+    return Object.freeze({
+        text: elementText(elements[0]),
+        array: booleanAttribute(elements[0], 'array', false),
+    });
+}
+function elementText(element) {
+    return element.children
+        .filter((node) => node.kind === 'text' || node.kind === 'cdata')
+        .map((node) => node.value)
+        .join('');
+}
+function required(element, name) {
+    const value = getOoxmlAttribute(element, undefined, name);
+    if (value === undefined || !value)
+        throw new Error(`XLSX table ${name} is required`);
+    return value;
+}
+function unsigned(element, name, requiredValue) {
+    const raw = getOoxmlAttribute(element, undefined, name);
+    if (raw === undefined) {
+        if (requiredValue) throw new Error(`XLSX table ${name} is required`);
+        return undefined;
+    }
+    if (!/^\d+$/u.test(raw) || !Number.isSafeInteger(Number(raw)))
+        throw new Error(`XLSX table ${name} must be an unsigned integer: ${raw}`);
+    return Number(raw);
+}
+function booleanAttribute(element, name, fallback) {
+    const value = getOoxmlAttribute(element, undefined, name);
+    if (value === undefined) return fallback;
+    if (value === '1' || value === 'true' || value === 'on') return true;
+    if (value === '0' || value === 'false' || value === 'off') return false;
+    throw new Error(`XLSX table ${name} must be boolean: ${value}`);
+}

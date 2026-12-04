@@ -1,0 +1,82 @@
+import { createRequire } from 'node:module';
+import { Tree } from '@mokrew/growth';
+import { definition } from '@mokrew/growth/module';
+import type { RootContext } from '@mokrew/growth/module';
+import { receiptIssuer } from '@mokrew/trait';
+import type { Entry, ClientEntry } from '@mokrew/growth.entry';
+import type { EntryName, EventCursor } from '@mokrew/contracts/entries';
+import type { BrowserHost } from '@mokrew/contracts/environment';
+import type { Resources } from '@mokrew/growth.resources/resources';
+import type { Sessions } from '@mokrew/growth.sessions/sessions';
+import type { ToolKit } from '@mokrew/growth.tools/toolkit';
+import type { Seed, SeedJournal } from '@mokrew/seed';
+import type { Sand, Soil } from '@mokrew/soil';
+import { Store } from '@mokrew/storage';
+import { installation, installedVersion } from './installation.js';
+
+export const appVersion = installedVersion();
+const load = createRequire(import.meta.url);
+
+export class RunningTree {
+  readonly store: Store;
+  readonly tree: Tree;
+  readonly includesMaterial: (path: string) => boolean;
+  private readonly entry: Entry;
+  private readiness?: Promise<void>;
+  private closing?: Promise<void>;
+
+  constructor(directory?: string, browserHost?: BrowserHost) {
+    const release = installation();
+    this.includesMaterial = release.includes;
+    this.store = new Store(directory);
+    let tree: Tree | undefined;
+    try {
+      const { Soil: Environment } = load(release.soil.entry()) as { Soil: typeof Soil };
+      const sand = release.components.filter(part => part.kind === 'sand').map(part => ({
+        declaration: part.declaration,
+        open: (wiring: Parameters<Sand['open']>[0]) => {
+          const artifact = load(part.entry()) as { open(context: typeof wiring, vault: Store['vault'], host?: BrowserHost): object };
+          const host = part.declaration.provides.some(trait => trait.id === 'sand.window') ? browserHost : undefined;
+          return artifact.open(wiring, this.store.vault, host);
+        },
+      }));
+      const soil = new Environment(sand, release.choices.sand);
+      const { Seed: Authority, SeedJournal: Journal } = load(release.seed.entry()) as { Seed: typeof Seed; SeedJournal: typeof SeedJournal };
+      const issuer = receiptIssuer();
+      const seed = new Authority(this.store.read().treeId, release.evidence, issuer, new Journal(this.store.paths.seed),
+        release.version + '/' + release.evidence, release.root.declaration.id);
+      this.tree = tree = new Tree({ seed, issuer, soil, root: release.root.declaration.id, choices: release.choices.growth });
+      const installed: RootContext['installed'] = release.components.filter(part => part.kind === 'growth')
+        .map(part => ({ declaration: part.declaration, load: () => load(part.entry()) }));
+      const context: RootContext = { store: this.store, tree, version: release.version, installed };
+      const root = installed.find(part => part.declaration.id === release.root.declaration.id)!;
+      this.entry = tree.start(tree.register(definition(root, context))) as Entry;
+    } catch (error) {
+      if (tree) void tree.close().catch(() => {}).finally(() => this.store.close());
+      else this.store.close();
+      throw error;
+    }
+  }
+  get directory() { return this.store.directory }
+  get sessions() { return this.tree.startById<Sessions>('mokrew.sessions') }
+  get tools() { return this.tree.startById<ToolKit>('mokrew.tools') }
+  get resources() { return this.tree.startById<Resources>('mokrew.resources') }
+
+  prepare(): Promise<void> { return this.readiness ??= this.entry.recover() }
+  close(): Promise<void> { return this.closing ??= this.tree.close().finally(() => this.store.close()) }
+  snapshot() { return this.entry.snapshot() }
+  private client(name: EntryName) { return this.tree.startById<ClientEntry>('mokrew.' + name) }
+  cursor(name: EntryName) { return this.client(name).cursor() }
+  subscribe(name: EntryName, listener: (cursor: EventCursor) => void): () => void { return this.client(name).subscribe(listener) }
+  asset(id: string, signal: AbortSignal, name: EntryName = 'web') { return this.client(name).asset(id, signal) }
+  acceptPeer(identity: string, token: string, data: Record<string, unknown>, signal: AbortSignal) {
+    return this.entry.acceptPeer(identity, token, data, signal);
+  }
+
+  async dispatch(action: string, params?: unknown, signal?: AbortSignal, name: EntryName = 'cli') {
+    if (this.closing) throw new Error('运行端正在退出');
+    await this.prepare();
+    if (this.closing) throw new Error('运行端正在退出');
+    return this.client(name).dispatch(action, params, signal);
+  }
+}

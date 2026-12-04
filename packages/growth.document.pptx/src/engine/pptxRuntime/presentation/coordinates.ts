@@ -1,0 +1,16 @@
+const emuPerUnit = { mm: 36_000, cm: 360_000, in: 914_400, pt: 12_700, pc: 152_400, pi: 152_400 } as const;
+
+export function parsePptxUniversalMeasure(value: string | undefined): number | undefined {
+  const match = /^(-?[0-9]+(?:\.[0-9]+)?)(mm|cm|in|pt|pc|pi)$/u.exec(value ?? '');
+  if (!match) return undefined;
+  const number = Number(match[1]) * emuPerUnit[match[2] as keyof typeof emuPerUnit];
+  return Number.isFinite(number) && Math.abs(number) <= Number.MAX_SAFE_INTEGER ? number : undefined;
+}
+
+export function parsePptxCoordinate(value: string | undefined): number | undefined {
+  const text = value?.trim();
+  if (text === undefined) return undefined;
+  if (!/^[+-]?[0-9]+$/u.test(text)) return parsePptxUniversalMeasure(text);
+  const number = Number(text);
+  return Number.isSafeInteger(number) ? number : undefined;
+}

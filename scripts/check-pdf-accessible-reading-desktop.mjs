@@ -1,0 +1,269 @@
+import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { existsSync,mkdirSync,readFileSync,writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { createCanvas,loadImage } from '@napi-rs/canvas';
+import { accessibleFixture,fieldName,savedFieldName,width,height,probes } from './pdf-accessible-reading-fixture.mjs';
+import { readingFixture } from './pdf-reading-order-fixture.mjs';
+
+export const pdfAccessibleReadingFixtures=[accessibleFixture,readingFixture];
+export const pdfAccessibleReadingIds=['PDF-R064','PDF-R065','PDF-R066','PDF-R067','PDF-V136'];
+
+export async function checkPdfVoiceOverDesktop(context) {
+  const {savedChecklistSamples,desktopPid,evaluate,ui,until,shot,passed}=context;
+  const manualForeground=process.env.MOKREW_VOICEOVER_PAUSE_READY==='1';
+  assert.equal(process.platform,'darwin');
+  assert.ok(process.env.MOKREW_VOICEOVER_SIGNAL_DIR && savedChecklistSamples);
+  mkdirSync(savedChecklistSamples,{recursive:true});
+  const script=join(savedChecklistSamples,'read-pdf-voiceover.applescript');
+  writeFileSync(script,`use framework "AppKit"
+use scripting additions
+
+on focusTestWindow(appPID)
+  set testApp to current application's NSRunningApplication's runningApplicationWithProcessIdentifier:appPID
+  if testApp is missing value then error "The isolated mokrew test application exited"
+  repeat 8 times
+    testApp's activateWithOptions:3
+    tell application id "com.apple.systemevents"
+      set testProcess to first application process whose unix id is appPID
+      if name of testProcess is not "Electron" then error "Expected the isolated mokrew test application"
+      if exists window 1 of testProcess then
+        try
+          perform action "AXRaise" of window 1 of testProcess
+        end try
+      end if
+      set frontmost of testProcess to true
+    end tell
+    delay 0.22
+    tell application id "com.apple.systemevents"
+      set foregroundApp to first application process whose frontmost is true
+      set foregroundPID to unix id of foregroundApp
+      if foregroundPID is appPID then return
+    end tell
+  end repeat
+  error "Isolated mokrew did not gain focus. Foreground PID: " & foregroundPID
+end focusTestWindow
+
+on run {pidText, stepName, activationMode}
+  set appPID to pidText as integer
+  with timeout of 15 seconds
+    if activationMode is "automatic" then my focusTestWindow(appPID)
+    if stepName is "activate" then return "activated"
+    tell application id "com.apple.systemevents"
+      set foregroundApp to first application process whose frontmost is true
+      if unix id of foregroundApp is not appPID then error "The isolated PDF test lost focus"
+      set axSummary to ""
+      try
+        set axItem to value of attribute "AXFocusedUIElement" of foregroundApp
+        set axSummary to role of axItem & " / " & description of axItem
+      end try
+    end tell
+    tell application id "com.apple.VoiceOver"
+      tell commander to perform command "move voiceover cursor to keyboard focus"
+      delay 0.4
+      tell commander to perform command "describe item with keyboard focus"
+      delay 0.6
+      set said to content of last phrase
+      if stepName is "heading" and said does not contain "Harbor shipment" then
+        repeat 5 times
+          tell commander to perform command "find next heading"
+          delay 0.35
+          tell commander to perform command "describe item in voiceover cursor"
+          delay 0.5
+          set said to said & linefeed & (content of last phrase)
+          if said contains "Harbor shipment" then exit repeat
+        end repeat
+      end if
+      return said & linefeed & "AX: " & axSummary
+    end tell
+  end timeout
+end run
+`);
+  const read=promisify(execFile);
+  const phrases={};
+  const focused=async (selector,key,expected)=>{
+    if(!manualForeground) await read('/usr/bin/osascript',[script,String(desktopPid),'activate','automatic'],{timeout:18000});
+    await until(()=>evaluate(`(() => { const focus=document.querySelector(${JSON.stringify(selector)});
+      if(!focus) return false; if(!focus.hasAttribute('tabindex') && !focus.matches('input,button')) focus.tabIndex=-1;
+      if(document.activeElement===focus) focus.blur();
+      focus.focus({preventScroll:true}); return document.activeElement===focus; })()`),'focus the reopened PDF '+key);
+    const {stdout}=await read('/usr/bin/osascript',[script,String(desktopPid),key,manualForeground?'manual':'automatic'],{timeout:18000});
+    phrases[key]=stdout.trim();
+    writeFileSync(join(savedChecklistSamples,'voiceover-phrases-in-progress.json'),JSON.stringify(phrases,null,2)+'\n');
+    assert.match(phrases[key],expected);
+    await shot('checklist-pdf-voiceover-'+key);
+  };
+  await checkPdfAccessibleReadingDesktop({...context,pdfVoiceOver:{
+    async paper() {
+      if(manualForeground) {
+        const directory=process.env.MOKREW_VOICEOVER_SIGNAL_DIR;
+        writeFileSync(join(directory,'ready.json'),JSON.stringify({desktopPid,dialog:'辅助阅读'})+'\n');
+        const evidence=join(directory,'observed.json');
+        await until(()=>existsSync(evidence),'all real system VoiceOver phrases for the reopened sample',300_000);
+        const proof=JSON.parse(readFileSync(evidence,'utf8'));
+        assert.equal(proof.desktopPid,desktopPid);
+        assert.equal(proof.reader,'macOS VoiceOver');
+        for(const [name,expected] of Object.entries({heading:/Harbor shipment/i,'table-heading':/Recorded mass/i,
+          'table-cell':/940 kg/i,field:new RegExp(savedFieldName,'i'),tool:/辅助阅读/})) {
+          assert.match(proof.phrases[name],expected);
+        }
+        Object.assign(phrases,proof.phrases);
+        return;
+      }
+      await focused('.pdf-accessible-reading[open] article h1','heading',/Harbor shipment/i);
+      await focused('.pdf-accessible-reading[open] article table th:last-child','table-heading',/Recorded mass/i);
+      await focused('.pdf-accessible-reading[open] article table td:last-child','table-cell',/940 kg/i);
+      await focused('.pdf-accessible-reading[open] .pdf-accessible-fields input[aria-label='+JSON.stringify(savedFieldName)+']','field',new RegExp(savedFieldName,'i'));
+    },
+    async workbench() {
+      if(manualForeground) return;
+      await focused('button[aria-label="辅助阅读"]','tool',/辅助阅读/);
+    },
+  }});
+  writeFileSync(join(savedChecklistSamples,'voiceover-verification.json'),JSON.stringify({reader:'macOS VoiceOver',document:accessibleFixture,phrases},null,2)+'\n');
+  passed('PDF-V120');
+}
+
+export async function checkPdfAccessibleReadingDesktop(context) {
+  const {openOffice,reopenSavedOffice,saveDocument,project,savedChecklistSamples,evaluate,until,call,ui,hit,valueOf,waitForForm,shot,passed,resize,toggleMax,
+    activeDocument,host,pressEnter}=context;
+  const paper=page=>`.pdf-stage[data-page="${page}"]:not([hidden]) canvas.pdf-page`;
+  const status='.pdf-inferred-reading-status';
+  const trigger='button[aria-label="辅助阅读"]';
+  const dialog='.pdf-accessible-reading[open]';
+  const pageField='.document-reading-controls:not([hidden]) input[type=number]';
+  const select=dialog+' select[aria-label="跳到标题或列表"]';
+  const source=join(project,accessibleFixture);
+  const original=readFileSync(source);
+
+  async function verifyCanvas() {
+    await until(()=>evaluate(`(() => {
+      const canvas=${ui(paper(1))};
+      if(!canvas?.width) return false;
+      const cx=canvas.getContext('2d');
+      return ${JSON.stringify(probes)}.every(([x,y,rgb])=>{
+        const color=cx.getImageData(Math.round(x*canvas.width/${width}),Math.round((${height}-y)*canvas.height/${height}),1,1).data;
+        return color[3]===255 && rgb.every((value,index)=>Math.abs(value-color[index])<=9);
+      });
+    })()`),'paint actual table and form fields on the PDF canvas');
+  }
+  async function showReading() {
+    await hit('open accessible reading sidebar',trigger);
+    await until(()=>evaluate(`Boolean(${ui(dialog+' article h1')})`),'the authored heading is mounted');
+  }
+  async function closeReading() {
+    if (await evaluate(`Boolean(${ui(dialog)})`)) await hit('close accessible reading',dialog+' button[aria-label="关闭"]');
+    await until(()=>evaluate(`!${ui(dialog)}`),'the accessible reading window closes');
+  }
+  async function verifySemantics(label) {
+    await showReading();
+    const {nodes}=await call('Accessibility.getFullAXTree');
+    const readable=nodes.filter(node=>!node.ignored);
+    const has=(role,name)=>readable.some(node=>node.role?.value===role && (name===undefined || node.name?.value===name));
+    for(const [role,name] of [['heading','Harbor shipment'],['list'],['listitem'],['table'],['row'],['columnheader','Recorded mass'],['cell','940 kg'],['textbox',label]]) {
+      assert.ok(has(role,name),`${role} ${name??''}`);
+    }
+    const semantics=await evaluate(`(() => {
+      const panel=${ui(dialog)};
+      const list=[...panel.querySelectorAll('ol>li')].map(item=>item.textContent);
+      const mass=[...panel.querySelectorAll('td')].find(item=>item.textContent==='940 kg');
+      return {list,heading:panel.querySelector('h1').textContent,parentHeading:document.getElementById(mass.headers)?.textContent};
+    })()`);
+    assert.deepEqual(semantics,{list:['1.Inspect arrival manifest','2.Weigh verified cargo'],heading:'Harbor shipment',parentHeading:'Recorded mass'});
+    const choose=async (selector,target)=>{
+      const index=await evaluate(`(() => [...${ui(select)}.options].find(option=>option.textContent.includes(${JSON.stringify(selector)})).value)()`);
+      await valueOf(select,index);
+      await until(()=>evaluate(`document.activeElement?.matches(${JSON.stringify(target)})`),'navigate to '+selector);
+    };
+    await choose('Harbor shipment',dialog+' article h1');
+    await choose('Inspect arrival manifest',dialog+' article ol');
+  }
+  async function page(number,state) {
+    await valueOf(pageField,String(number));
+    await until(()=>evaluate(`Boolean(${ui(paper(number))})`),'paint page '+number);
+    await until(()=>evaluate(`${ui(status)}?.hidden===false && ${ui(status)}?.dataset.state===${JSON.stringify(state)}`),'show inferred-text availability for page '+number);
+  }
+  async function verifyNestedHighlights() {
+    const snapshot=(await host.runtime.dispatch('document.preview',{id:await activeDocument(),page:1})).content;
+    const structure=new Map(snapshot.logicalStructure.elements.map(node=>[node.id,node]));
+    const listRuns=snapshot.pages[0].textItems.filter(item=>structure.get(item.structureElementId)?.effectiveRole.role==='LBody');
+    assert.deepEqual(listRuns.map(({text,structureElementId})=>{
+      const item=structure.get(structureElementId);
+      const li=structure.get(item.treeParentId);
+      const list=structure.get(li.treeParentId);
+      return [text,list.effectiveRole.role,li.effectiveRole.role];
+    }),[['Inspect arrival manifest','L','LI'],['Weigh verified cargo','L','LI']]);
+    const rectangles=[];
+    for(const {text} of listRuns) {
+      await pressEnter('.document-reading-controls:not([hidden]) input[type=search]',text);
+      const bounds=await until(()=>evaluate(`(() => {
+        const chosen=window.getSelection();
+        if(chosen.toString()!==${JSON.stringify(text)} || !chosen.anchorNode.parentElement.closest('.pdf-text')) return;
+        const rect=chosen.getRangeAt(0).getBoundingClientRect();
+        return {x:rect.left,y:rect.top,width:rect.width,height:rect.height};
+      })()`),'the visible text layer locates '+text);
+      rectangles.push(bounds);
+    }
+    assert.ok(rectangles[0].y<rectangles[1].y,'the authored list paint order is preserved on screen');
+    const last=rectangles[1];
+    const clip={x:Math.ceil(last.x),y:Math.ceil(last.y),width:Math.floor(last.width)-2,height:Math.floor(last.height)-2,scale:1};
+    const capture=async()=>{
+      const png=await call('Page.captureScreenshot',{format:'png',clip});
+      const file=await loadImage(Buffer.from(png.data,'base64'));
+      const canvas=createCanvas(file.width,file.height);
+      const paint=canvas.getContext('2d');
+      paint.drawImage(file,0,0);
+      return paint.getImageData(0,0,canvas.width,canvas.height).data;
+    };
+    const active=await capture();
+    await evaluate('window.getSelection().removeAllRanges()');
+    const idle=await capture();
+    let tinted=0;
+    for(let i=0;i<active.length;i+=4){
+      if(idle[i]>246 && idle[i+1]>246 && idle[i+2]>246 && active[i]<214 && active[i+1]<239
+          && active[i+2]>active[i+1]+18 && active[i+1]>active[i]+10) tinted++;
+    }
+    assert.ok(tinted>100,'actual composed viewport paints the selected nested text highlight');
+  }
+
+  await resize(1440,1000);
+  await openOffice(accessibleFixture,paper(1));
+  await verifyCanvas();
+  assert.equal(await evaluate(`${ui(status)}.hidden`),true);
+  await verifySemantics(fieldName);
+  await shot('checklist-pdf-67-accessible-structure');
+  await closeReading();
+  await verifyNestedHighlights();
+  await page(2,'unavailable');
+  await valueOf(pageField,'1');
+  await hit('enter PDF editing before changing a real field name','button.document-mode[aria-label="编辑"]');
+  await hit('open field commands','[role=tab][aria-label="填写并签名"]');
+  await hit('edit the real field alternate name','button[aria-label="编辑字段说明"]:not(:disabled)');
+  await hit('choose the manifest field','[role=menuitem][aria-label="manifestRef"]');
+  await valueOf('.form-popover input[aria-label="字段说明"]',savedFieldName);
+  await evaluate(ui('.form-popover form')+'.requestSubmit()');
+  await waitForForm();
+  await saveDocument();
+  const saved=readFileSync(source);
+  assert.ok(saved.length>original.length);
+  assert.deepEqual(saved.subarray(0,original.length),original);
+  if(savedChecklistSamples){
+    mkdirSync(savedChecklistSamples,{recursive:true});
+    writeFileSync(join(savedChecklistSamples,'pdf-67-accessible-field-desktop-reopened.pdf'),saved);
+  }
+  await reopenSavedOffice(accessibleFixture,paper(1));
+  await verifyCanvas();
+  await verifySemantics(savedFieldName);
+  await context.pdfVoiceOver?.paper();
+  await shot('checklist-pdf-67-accessible-structure-reopened');
+  await closeReading();
+  await context.pdfVoiceOver?.workbench();
+  await verifyNestedHighlights();
+  await toggleMax(false);
+  await openOffice(readingFixture,paper(1));
+  await page(2,'available');
+  await page(4,'uncertain');
+  await shot('checklist-pdf-67-untagged-layout-confidence');
+  passed(...pdfAccessibleReadingIds);
+}

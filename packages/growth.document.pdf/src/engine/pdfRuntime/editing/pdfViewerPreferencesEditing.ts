@@ -1,0 +1,153 @@
+// @ts-nocheck
+// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/editing/pdfViewerPreferencesEditing.mjs
+import { isPdfDict, isPdfRef } from '../syntax/pdfValues.js';
+import { pdfDict as dict, pdfName as name } from './pdfSessionMutationValues.js';
+
+const PDF_PAGE_LAYOUTS = new Set([
+  'SinglePage',
+  'OneColumn',
+  'TwoColumnLeft',
+  'TwoColumnRight',
+  'TwoPageLeft',
+  'TwoPageRight',
+]);
+const PDF_PAGE_MODES = new Set(['UseNone', 'UseOutlines', 'UseThumbs', 'FullScreen', 'UseOC', 'UseAttachments']);
+const PDF_READING_DIRECTIONS = new Set(['L2R', 'R2L']);
+const PDF_NON_FULL_SCREEN_PAGE_MODES = new Set(['UseNone', 'UseOutlines', 'UseThumbs', 'UseOC', 'UseAttachments']);
+const PDF_PAGE_BOUNDARIES = new Set(['MediaBox', 'CropBox', 'BleedBox', 'TrimBox', 'ArtBox']);
+const PDF_DUPLEX_MODES = new Set(['Simplex', 'DuplexFlipShortEdge', 'DuplexFlipLongEdge']);
+const PDF_ENFORCE_NAMES = new Set(['PrintScaling']);
+const PDF_VIEWER_BOOLEAN_FIELDS = [
+  ['hideToolbar', 'HideToolbar'],
+  ['hideMenubar', 'HideMenubar'],
+  ['hideWindowUI', 'HideWindowUI'],
+  ['fitWindow', 'FitWindow'],
+  ['centerWindow', 'CenterWindow'],
+  ['displayDocTitle', 'DisplayDocTitle'],
+  ['pickTrayByPDFSize', 'PickTrayByPDFSize'],
+];
+const PDF_VIEWER_NAME_FIELDS = [
+  ['direction', 'Direction'],
+  ['nonFullScreenPageMode', 'NonFullScreenPageMode'],
+  ['viewArea', 'ViewArea'],
+  ['viewClip', 'ViewClip'],
+  ['printArea', 'PrintArea'],
+  ['printClip', 'PrintClip'],
+  ['printScaling', 'PrintScaling'],
+  ['duplex', 'Duplex'],
+];
+const PDF_VIEWER_PREFERENCE_FIELDS = [
+  'pageLayout', 'pageMode', ...PDF_VIEWER_NAME_FIELDS.map(([field]) => field),
+  ...PDF_VIEWER_BOOLEAN_FIELDS.map(([field]) => field), 'printPageRange', 'numCopies', 'enforce',
+];
+
+export function pdfViewerPreferencesValues(command) {
+  return Object.fromEntries(PDF_VIEWER_PREFERENCE_FIELDS
+    .filter((field) => command[field] !== undefined)
+    .map((field) => [field, command[field]]));
+}
+
+export function validatePdfViewerPreferencesCommand(command) {
+  if (Object.keys(pdfViewerPreferencesValues(command)).length === 0) {
+    throw new TypeError('PDF viewer-preferences edit must include a supported property');
+  }
+  if (command.pageLayout !== undefined && !PDF_PAGE_LAYOUTS.has(command.pageLayout)) {
+    throw new RangeError(`Unsupported PDF PageLayout: ${command.pageLayout}`);
+  }
+  if (command.pageMode !== undefined && !PDF_PAGE_MODES.has(command.pageMode)) {
+    throw new RangeError(`Unsupported PDF PageMode: ${command.pageMode}`);
+  }
+  if (command.direction !== undefined && !PDF_READING_DIRECTIONS.has(command.direction)) {
+    throw new RangeError(`Unsupported PDF ViewerPreferences Direction: ${command.direction}`);
+  }
+  for (const [field, key] of PDF_VIEWER_BOOLEAN_FIELDS) {
+    if (command[field] !== undefined && typeof command[field] !== 'boolean') {
+      throw new TypeError(`PDF ViewerPreferences ${key} must be a boolean`);
+    }
+  }
+  if (command.nonFullScreenPageMode !== undefined
+    && !PDF_NON_FULL_SCREEN_PAGE_MODES.has(command.nonFullScreenPageMode)) {
+    throw new RangeError(`Unsupported PDF ViewerPreferences NonFullScreenPageMode: ${command.nonFullScreenPageMode}`);
+  }
+  for (const field of ['viewArea', 'viewClip', 'printArea', 'printClip']) {
+    if (command[field] !== undefined && !PDF_PAGE_BOUNDARIES.has(command[field])) {
+      throw new RangeError(`Unsupported PDF ViewerPreferences ${field}: ${command[field]}`);
+    }
+  }
+  if (command.printScaling !== undefined
+    && (typeof command.printScaling !== 'string' || command.printScaling.length === 0)) {
+    throw new TypeError('PDF ViewerPreferences PrintScaling must be a non-empty name');
+  }
+  if (command.duplex !== undefined && !PDF_DUPLEX_MODES.has(command.duplex)) {
+    throw new RangeError(`Unsupported PDF ViewerPreferences Duplex: ${command.duplex}`);
+  }
+  if (command.printPageRange !== undefined) {
+    if (!Array.isArray(command.printPageRange) || command.printPageRange.length === 0
+      || command.printPageRange.length % 2 !== 0
+      || command.printPageRange.some((entry) => !Number.isInteger(entry) || entry < 1)) {
+      throw new TypeError('PDF ViewerPreferences PrintPageRange must contain positive integer pairs');
+    }
+    for (let index = 0; index < command.printPageRange.length; index += 2) {
+      if (command.printPageRange[index] > command.printPageRange[index + 1]) {
+        throw new RangeError('PDF ViewerPreferences PrintPageRange starts must not exceed ends');
+      }
+    }
+  }
+  if (command.numCopies !== undefined && (!Number.isInteger(command.numCopies) || command.numCopies < 1)) {
+    throw new RangeError('PDF ViewerPreferences NumCopies must be a positive integer');
+  }
+  if (command.enforce !== undefined && (!Array.isArray(command.enforce)
+    || command.enforce.some((entry) => !PDF_ENFORCE_NAMES.has(entry))
+    || new Set(command.enforce).size !== command.enforce.length)) {
+    throw new RangeError('PDF ViewerPreferences Enforce only accepts unique standardized names');
+  }
+}
+
+export function writePdfViewerPreferences({ model, pendingDict, replaceEntries }, preferences) {
+  const catalogRef = isPdfRef(model.trailer.entries.Root) ? model.trailer.entries.Root : null;
+  if (!catalogRef) throw new Error('PDF viewer-preferences editing requires an editable indirect Catalog');
+  const catalog = pendingDict(catalogRef);
+  if (!catalog) throw new Error('PDF Catalog is not an editable indirect dictionary');
+  const catalogEntries = { ...catalog.entries };
+  if (preferences.pageLayout !== undefined) {
+    catalogEntries.PageLayout = name(preferences.pageLayout);
+  }
+  if (preferences.pageMode !== undefined) {
+    catalogEntries.PageMode = name(preferences.pageMode);
+  }
+  const hasViewerPreferences = PDF_VIEWER_PREFERENCE_FIELDS
+    .some((field) => !['pageLayout', 'pageMode'].includes(field) && preferences[field] !== undefined);
+  if (hasViewerPreferences) {
+    const currentViewerPreferences = catalogEntries.ViewerPreferences;
+    const viewerPreferenceChanges = {};
+    for (const [field, key] of PDF_VIEWER_NAME_FIELDS) {
+      if (preferences[field] !== undefined) viewerPreferenceChanges[key] = name(preferences[field]);
+    }
+    for (const [field, key] of PDF_VIEWER_BOOLEAN_FIELDS) {
+      if (preferences[field] !== undefined) viewerPreferenceChanges[key] = preferences[field];
+    }
+    if (preferences.printPageRange !== undefined) viewerPreferenceChanges.PrintPageRange = [...preferences.printPageRange];
+    if (preferences.numCopies !== undefined) viewerPreferenceChanges.NumCopies = preferences.numCopies;
+    if (preferences.enforce !== undefined) viewerPreferenceChanges.Enforce = preferences.enforce.map(name);
+    if (isPdfRef(currentViewerPreferences)) {
+      const viewerPreferencesDict = pendingDict(currentViewerPreferences);
+      if (!viewerPreferencesDict) {
+        throw new Error('PDF ViewerPreferences is not an editable indirect dictionary');
+      }
+      replaceEntries(currentViewerPreferences, {
+        ...viewerPreferencesDict.entries,
+        ...viewerPreferenceChanges,
+      });
+    }
+    else {
+      const viewerPreferencesEntries = isPdfDict(currentViewerPreferences)
+        ? currentViewerPreferences.entries
+        : {};
+      catalogEntries.ViewerPreferences = dict({
+        ...viewerPreferencesEntries,
+        ...viewerPreferenceChanges,
+      });
+    }
+  }
+  replaceEntries(catalogRef, catalogEntries);
+}

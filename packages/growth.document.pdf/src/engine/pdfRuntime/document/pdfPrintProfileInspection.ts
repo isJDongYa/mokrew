@@ -1,0 +1,103 @@
+// @ts-nocheck
+import { extractPdfOutputIntents } from './pdfOutputIntentStructure.js';
+
+// ISO 15930 Parts 1 and 3–9. Page-level print intents apply in PDF/X-6.
+const rules = new Map([
+  ['PDF/X-1', { placement:'registry-or-embedded', device:'cmyk' }],
+  ['PDF/X-1a', { placement:'registry-or-embedded', device:'cmyk' }],
+  ['PDF/X-2', { placement:'registry-or-embedded', device:'common' }],
+  ['PDF/X-3', { placement:'registry-or-embedded', device:'common' }],
+  ['PDF/X-4', { placement:'embedded', device:'common' }],
+  ['PDF/X-4p', { placement:'external', device:'common' }],
+  ['PDF/X-5g', { placement:'embedded', device:'common' }],
+  ['PDF/X-5pg', { placement:'external', device:'common' }],
+  ['PDF/X-5n', { placement:'embedded-or-external', device:'multi' }],
+  ['PDF/X-6', { placement:'embedded', device:'common', pageIntents:true }],
+  ['PDF/X-6p', { placement:'embedded-or-external', device:'common', pageIntents:true }],
+  ['PDF/X-6n', { placement:'embedded-or-external', device:'mixed-multi', pageIntents:true }],
+]);
+
+export function supportsPdfPrintProfile(label) {
+  return rules.has(label);
+}
+
+function components(space) {
+  if (space === 'GRAY') return 1;
+  if (space === 'RGB') return 3;
+  if (space === 'CMYK') return 4;
+  const count = /^([2-9A-F])CLR$/u.exec(space)?.[1];
+  return count ? Number.parseInt(count,16) : undefined;
+}
+function inspectIntent(entry) {
+  const external = entry.externalProfile;
+  const embedded = entry.destinationOutputProfile;
+  if (external && embedded) return { source:'ambiguous' };
+  if (embedded) return { source:'embedded', color:embedded.colorSpace?.trim(), valid:embedded.validHeader === true
+    && components(embedded.colorSpace?.trim() ?? '') === embedded.colorComponents };
+  if (external) return { source:'external', color:external.colorSpace?.trim(), valid:Boolean(external.name
+    && /^[0-9a-f]{32}$/u.test(external.checksum ?? '') && /^[0-9a-f]{8}$/u.test(external.iccVersion ?? '')) };
+  if (entry.registryName && entry.outputConditionIdentifier && /^https?:\/\/(?:www\.)?color\.org\/?$/iu.test(entry.registryName)) {
+    return { source:'registry' };
+  }
+  return { source:'missing' };
+}
+
+function wrongStorage(result, rule) {
+  const acceptable = {
+    'registry-or-embedded':['registry','embedded'], 'embedded':['embedded'], 'external':['external'],
+    'embedded-or-external':['embedded','external'],
+  };
+  return !acceptable[rule.placement].includes(result.source) || result.valid === false;
+}
+function wrongColor(result, rule) {
+  if (result.source === 'registry' || result.valid !== true) return false;
+  const common = ['GRAY','CMYK','RGB'].includes(result.color);
+  const multiple = Boolean(components(result.color ?? '') && !common);
+  if (rule.device === 'cmyk') return !['GRAY','CMYK'].includes(result.color);
+  if (rule.device === 'multi') return !multiple;
+  if (rule.device === 'mixed-multi') return !common && !(multiple && result.source === 'external');
+  return !common;
+}
+
+export function inspectPdfPrintProfile(document, label) {
+  const rule = rules.get(label);
+  const intents = extractPdfOutputIntents(document).filter(item=>item.subtype === 'GTS_PDFX');
+  const global = intents.filter(item=>!item.pageNumber);
+  const pages = document.getPages();
+  const byPage = new Map();
+  for (const intent of intents) if (intent.pageNumber) {
+    const list = byPage.get(intent.pageNumber) ?? [];
+    list.push(intent);
+    byPage.set(intent.pageNumber,list);
+  }
+  const missingCoverage = [];
+  const covered = new Map();
+  for (const { pageNumber } of pages) {
+    const perPage = byPage.get(pageNumber);
+    const eligible = rule.pageIntents && perPage?.length ? perPage : global;
+    if (eligible.length !== 1 || !eligible[0].outputConditionIdentifier) {
+      missingCoverage.push(String(pageNumber));
+      continue;
+    }
+    const entry = eligible[0];
+    const result = covered.get(entry.id) ?? { ...inspectIntent(entry), id:entry.id, pages:[] };
+    result.pages.push(pageNumber);
+    covered.set(entry.id,result);
+  }
+  const profiles = [...covered.values()];
+  const wrongLocation = !rule.pageIntents ? [...byPage.keys()].map(String) : [];
+  const badStorage = profiles.filter(result=>wrongStorage(result,rule)).map(result=>result.id);
+  const badColor = profiles.filter(result=>wrongColor(result,rule)).map(result=>result.id);
+  const missingMulti = rule.device === 'mixed-multi' && !profiles.some(result =>
+    result.source === 'external' && /^[2-9A-F]CLR$/u.test(result.color ?? ''));
+  const references = profiles.filter(profile=>['registry','external'].includes(profile.source));
+  return {
+    label, checks: [
+      { code:'pdfx-output-coverage', passed:!missingCoverage.length && !wrongLocation.length, objects:[...new Set([...missingCoverage,...wrongLocation])] },
+      { code:'pdfx-output-profile-source', passed:profiles.length > 0 && !badStorage.length, objects:badStorage },
+      { code:'pdfx-output-profile-colors', passed:profiles.length > 0 && !badColor.length && !missingMulti
+        ? profiles.some(profile=>profile.source === 'registry') ? null : true : false, objects:badColor },
+      ...(references.length ? [{ code:'pdfx-output-referenced-icc', passed:null, objects:references.map(profile=>profile.id) }] : []),
+    ], profiles,
+  };
+}

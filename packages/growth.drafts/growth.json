@@ -1,0 +1,113 @@
+{
+  "id": "mokrew.drafts",
+  "version": "0.5.0",
+  "entry": "./dist/index.js",
+  "provides": [
+    {
+      "id": "mokrew.drafts.operations",
+      "version": 1,
+      "interaction": "mixed",
+      "operations": [
+        "draft.list",
+        "draft.show",
+        "draft.clear",
+        "draft.edit",
+        "draft.add",
+        "draft.set",
+        "draft.attach",
+        "draft.detach",
+        "draft.copy",
+        "draft.submit",
+        "workbench.list",
+        "workbench.save"
+      ]
+    }
+  ],
+  "needs": [
+    {
+      "trait": {
+        "id": "mokrew.workspace",
+        "version": 1,
+        "interaction": "call",
+        "operations": [
+          "workspace",
+          "selected",
+          "snapshot",
+          "refresh",
+          "restoreIn",
+          "matchesRestored",
+          "movePathsIn"
+        ]
+      }
+    },
+    {
+      "trait": {
+        "id": "mokrew.sessions",
+        "version": 1,
+        "interaction": "mixed",
+        "operations": [
+          "get",
+          "submit",
+          "snapshot",
+          "subscribe",
+          "recover",
+          "tree"
+        ]
+      }
+    },
+    {
+      "trait": {
+        "id": "mokrew.model",
+        "version": 1,
+        "interaction": "mixed",
+        "operations": [
+          "info",
+          "request",
+          "setProvider",
+          "snapshot"
+        ]
+      }
+    },
+    {
+      "trait": {
+        "id": "mokrew.settings",
+        "version": 1,
+        "interaction": "call",
+        "operations": [
+          "apply",
+          "protect",
+          "snapshot"
+        ]
+      }
+    }
+  ],
+  "environment": [
+    {
+      "trait": {
+        "id": "sand.credentials",
+        "version": 1,
+        "interaction": "call",
+        "operations": [
+          "get",
+          "put"
+        ]
+      }
+    }
+  ],
+  "dependencies": [],
+  "optionalDependencies": [],
+  "actions": [
+    "draft.list",
+    "draft.show",
+    "draft.clear",
+    "draft.edit",
+    "draft.add",
+    "draft.set",
+    "draft.attach",
+    "draft.detach",
+    "draft.copy",
+    "draft.submit",
+    "workbench.list",
+    "workbench.save"
+  ]
+}

@@ -1,0 +1,70 @@
+// @ts-nocheck
+const maximumFormulaPasses=200_000;
+
+export function calculateXlsxNumericIterations(settings,active,graph,reverseGraph,formulas,initial,evaluate,commit) {
+  if (!settings?.iterate || !active.length) return;
+  const keys = new Set();
+  const order = [];
+  // Walk the actual referenced formula graph without consuming the JavaScript call stack.
+  for (const root of active) {
+    if(keys.has(root)) continue;
+    keys.add(root);
+    const stack=[{key:root,index:0,edges:graph.get(root)??[]}];
+    while(stack.length) {
+      const item=stack.at(-1);
+      const next=item.edges[item.index++];
+      if(next===undefined) {order.push(item.key);stack.pop();continue}
+      if(!formulas.has(next)||keys.has(next)) continue;
+      keys.add(next);
+      stack.push({key:next,index:0,edges:graph.get(next)??[]});
+    }
+  }
+
+  const seen=new Set();
+  const cycles=[];
+  for (const root of order.reverse()) {
+    if(seen.has(root)) continue;
+    const group=[];
+    const todo=[root];
+    seen.add(root);
+    while(todo.length) {
+      const key=todo.pop();
+      group.push(key);
+      for(const next of reverseGraph.get(key)??[]) {
+        if(!keys.has(next)||seen.has(next)) continue;
+        seen.add(next);
+        todo.push(next);
+      }
+    }
+    if(group.length>1 || graph.get(root)?.includes(root)) cycles.push(group);
+  }
+
+  const maxIteration=settings.iterationCount??100;
+  const tolerance=settings.iterationDelta??0.001;
+  let budget=maximumFormulaPasses;
+  for(const group of cycles.reverse()) {
+    if(group.some(key=>!formulas.get(key)?.ast || !['normal','shared'].includes(formulas.get(key).cell.formula.kind))) continue;
+    const count=Math.min(maxIteration,Math.floor(budget/group.length));
+    if (!Number.isSafeInteger(count)||count<1) continue;
+    let previous=new Map(group.map(key=>{
+      const value=initial.get(key);
+      return [key,value?.kind==='number'?value:{kind:'number',value:0}];
+    }));
+    let valid=true;
+    for(let iteration=0;iteration<count;iteration++){
+      const output=new Map();
+      let change=0;
+      budget-=group.length;
+      for(const key of group) {
+        const value=evaluate(key,previous);
+        if(value?.kind!=='number'||!Number.isFinite(value.value)){valid=false;break}
+        output.set(key,value);
+        change=Math.max(change,Math.abs(value.value-previous.get(key).value));
+      }
+      if(!valid) break;
+      previous=output;
+      if(change<=tolerance) break;
+    }
+    if(valid) for(const [key,value] of previous) commit(key,value);
+  }
+}

@@ -1,0 +1,170 @@
+// @ts-nocheck
+import { ooxmlElement, ooxmlName, serializeOoxmlXml } from '../opc/ooxml/xmlAst.js';
+import { createChartWorkbook } from './chartWorkbookCreation.js';
+export { CHART_WORKBOOK_TYPE } from './chartWorkbookCreation.js';
+
+const XMLNS = 'http://www.w3.org/2000/xmlns/';
+const CHART_TYPES = Object.freeze({ bar: 'barChart', line: 'lineChart', pie: 'pieChart' });
+const COLORS = ['4279B5', 'D27645', '408370', '8A63A1', 'B79C46', '6890A1'];
+
+export function createOfficeChart({ profile, workbookRelationshipId, chartType, title = '', series, explicitPaint = false }) {
+  const typeName = CHART_TYPES[chartType];
+  if (!typeName) throw new TypeError(`Office chart type is unsupported: ${chartType}`);
+  const values = validateSeries(series);
+  const workbook = createChartWorkbook(values, profile.conformance === 'strict');
+  const c = profile.chart;
+  const a = profile.drawingml;
+  const chart = ooxmlElement(ooxmlName('c', 'chart', c), [], [chartTitle(c, a, requiredString(title, 'title'))]);
+  const plotArea = ooxmlElement(ooxmlName('c', 'plotArea', c), [], [ooxmlElement(ooxmlName('c', 'layout', c))]);
+  const plot = ooxmlElement(ooxmlName('c', typeName, c));
+  if (chartType === 'bar') plot.children.push(valueElement(c, 'barDir', 'col'), valueElement(c, 'grouping', 'clustered'));
+  if (chartType === 'line') plot.children.push(valueElement(c, 'grouping', 'standard'));
+  if (chartType === 'pie') plot.children.push(valueElement(c, 'varyColors', '1'));
+  plot.children.push(...values.map((item, index) => {
+    const child = seriesElement(c, item, index, workbook.references[index]);
+    if (explicitPaint) applyOfficeChartSeriesPaint(child, a, chartType, index, item.values.length);
+    return child;
+  }));
+  if (chartType !== 'pie') plot.children.push(valueElement(c, 'axId', '100001'), valueElement(c, 'axId', '100002'));
+  plotArea.children.push(plot);
+  if (chartType !== 'pie') {
+    plotArea.children.push(axis(c, 'catAx', '100001', '100002', 'b'), axis(c, 'valAx', '100002', '100001', 'l'));
+  }
+  chart.children.push(plotArea);
+  if (explicitPaint && (chartType === 'pie' || values.length > 1)) {
+    chart.children.push(ooxmlElement(ooxmlName('c', 'legend', c), [], [
+      valueElement(c, 'legendPos', chartType === 'pie' ? 'r' : 'b'), valueElement(c, 'overlay', '0'),
+    ]));
+  }
+  chart.children.push(valueElement(c, 'plotVisOnly', '1'), valueElement(c, 'dispBlanksAs', 'gap'));
+  const chartSpace = ooxmlElement(ooxmlName('c', 'chartSpace', c), [
+    { name: ooxmlName('xmlns', 'c', XMLNS), value: c },
+    { name: ooxmlName('xmlns', 'a', XMLNS), value: a },
+    { name: ooxmlName('xmlns', 'r', XMLNS), value: profile.relationshipAttributes },
+  ], [chart, ooxmlElement(ooxmlName('c', 'externalData', c), [
+    { name: ooxmlName('r', 'id', profile.relationshipAttributes), value: workbookRelationshipId },
+  ], [valueElement(c, 'autoUpdate', '0')])]);
+
+  return Object.freeze({
+    chartXml: serializeOoxmlXml({ kind: 'document', declarations: [], children: [chartSpace] }),
+    workbook: workbook.bytes,
+  });
+}
+
+export function applyOfficeChartSeriesPaint(series, a, type, index, count = 0) {
+  const { namespaceUri: c, prefix } = series.name;
+  const chartNode = (name, children = []) => ooxmlElement(ooxmlName(prefix, name, c), [], children);
+  const color = index => ooxmlElement(ooxmlName('a', 'solidFill', a), [], [
+    ooxmlElement(ooxmlName('a', 'srgbClr', a), [unqualified('val', COLORS[index % COLORS.length])]),
+  ]);
+  const chartPaint = name => name.kind === 'element' && name.name.namespaceUri === c && name.name.localName === 'spPr';
+  const beforeData = series.children.findIndex(node => node.kind === 'element' && !['idx', 'order', 'tx'].includes(node.name.localName));
+  if (type === 'pie') {
+    series.children.splice(beforeData, 0, ...Array.from({ length: count }, (_, item) => chartNode('dPt', [
+      valueElement(c, 'idx', item), chartNode('spPr', [color(item)]),
+    ])));
+    return;
+  }
+  let properties = series.children.find(chartPaint);
+  if (!properties) {
+    properties = chartNode('spPr');
+    series.children.splice(beforeData < 0 ? series.children.length : beforeData, 0, properties);
+  }
+  const fill = properties.children.find(child => child.kind === 'element' && child.name.namespaceUri === a
+      && ['noFill', 'solidFill', 'gradFill', 'blipFill', 'pattFill', 'grpFill'].includes(child.name.localName));
+  if (type === 'bar' && !fill) {
+    const afterGeometry = properties.children.findIndex(child => child.kind === 'element'
+      && ['ln', 'effectLst', 'effectDag', 'scene3d', 'sp3d', 'extLst'].includes(child.name.localName));
+    properties.children.splice(afterGeometry < 0 ? properties.children.length : afterGeometry, 0, color(index));
+  }
+  if (type === 'line' && !properties.children.some(child => child.kind === 'element' && child.name.namespaceUri === a && child.name.localName === 'ln')) {
+    const line = ooxmlElement(ooxmlName('a', 'ln', a), [unqualified('w', '25400')],
+      [fill?.name.localName === 'solidFill' ? structuredClone(fill) : color(index)]);
+    const afterLine = properties.children.findIndex(child => child.kind === 'element'
+      && ['effectLst', 'effectDag', 'scene3d', 'sp3d', 'extLst'].includes(child.name.localName));
+    properties.children.splice(afterLine < 0 ? properties.children.length : afterLine, 0, line);
+  }
+}
+
+function seriesElement(c, item, index, references) {
+  return ooxmlElement(ooxmlName('c', 'ser', c), [], [
+    valueElement(c, 'idx', index),
+    valueElement(c, 'order', index),
+    ooxmlElement(ooxmlName('c', 'tx', c), [], [seriesReference(c, references.name, [item.name], false)]),
+    ooxmlElement(ooxmlName('c', 'cat', c), [], [seriesReference(c, references.categories, item.categories, false)]),
+    ooxmlElement(ooxmlName('c', 'val', c), [], [seriesReference(c, references.values, item.values, true)]),
+  ]);
+}
+
+function seriesReference(c, formula, values, numeric) {
+  return ooxmlElement(ooxmlName('c', numeric ? 'numRef' : 'strRef', c), [], [
+    textElement('c', 'f', c, formula),
+    ooxmlElement(ooxmlName('c', numeric ? 'numCache' : 'strCache', c), [], [
+      ...(numeric ? [textElement('c', 'formatCode', c, 'General')] : []),
+      valueElement(c, 'ptCount', values.length),
+      ...values.map((value, index) => ooxmlElement(ooxmlName('c', 'pt', c), [unqualified('idx', index)], [
+        textElement('c', 'v', c, value),
+      ])),
+    ]),
+  ]);
+}
+
+function chartTitle(c, a, value) {
+  return ooxmlElement(ooxmlName('c', 'title', c), [], [
+    ooxmlElement(ooxmlName('c', 'tx', c), [], [
+      ooxmlElement(ooxmlName('c', 'rich', c), [], [
+        ooxmlElement(ooxmlName('a', 'bodyPr', a)),
+        ooxmlElement(ooxmlName('a', 'lstStyle', a)),
+        ooxmlElement(ooxmlName('a', 'p', a), [], [
+          ooxmlElement(ooxmlName('a', 'r', a), [], [textElement('a', 't', a, value)]),
+          ooxmlElement(ooxmlName('a', 'endParaRPr', a)),
+        ]),
+      ]),
+    ]),
+  ]);
+}
+
+function axis(c, kind, id, cross, position) {
+  return ooxmlElement(ooxmlName('c', kind, c), [], [
+    valueElement(c, 'axId', id),
+    ooxmlElement(ooxmlName('c', 'scaling', c), [], [valueElement(c, 'orientation', 'minMax')]),
+    valueElement(c, 'delete', '0'),
+    valueElement(c, 'axPos', position),
+    valueElement(c, 'crossAx', cross),
+    valueElement(c, 'crosses', 'autoZero'),
+  ]);
+}
+
+function validateSeries(value) {
+  if (!Array.isArray(value) || value.length === 0) throw new TypeError('Office chart series must be a non-empty array');
+  return value.map((item, index) => {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) throw new TypeError(`Office chart series ${index} must be an object`);
+    const name = requiredString(item.name, `series[${index}].name`);
+    if (!Array.isArray(item.categories) || !Array.isArray(item.values) || item.categories.length !== item.values.length || item.values.length === 0) {
+      throw new TypeError(`Office chart series ${index} categories and values must be non-empty arrays of equal length`);
+    }
+    const categories = item.categories.map((entry, valueIndex) => requiredString(entry, `series[${index}].categories[${valueIndex}]`));
+    const values = item.values.map((entry, valueIndex) => {
+      if (!Number.isFinite(entry)) throw new TypeError(`Office chart series ${index} value ${valueIndex} must be finite`);
+      return entry;
+    });
+    return { name, categories, values };
+  });
+}
+
+function requiredString(value, name) {
+  if (typeof value !== 'string') throw new TypeError(`Office chart ${name} must be a string`);
+  return value;
+}
+
+function unqualified(name, value) {
+  return { name: ooxmlName('', name, ''), value: String(value) };
+}
+
+function textElement(prefix, name, namespace, value) {
+  return ooxmlElement(ooxmlName(prefix, name, namespace), [], [{ kind: 'text', value: String(value) }]);
+}
+
+function valueElement(c, name, value) {
+  return ooxmlElement(ooxmlName('c', name, c), [unqualified('val', value)]);
+}

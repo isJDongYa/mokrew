@@ -1,0 +1,507 @@
+// @ts-nocheck
+// Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/commentEditor.mjs
+import * as path from 'node:path';
+import { readArchiveText, writeArchiveText } from '@mokrew/document/opc/opc/package';
+import { updateOoxmlContentTypes } from '@mokrew/document/opc/ooxml/contentTypes';
+import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
+import { parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
+import { updateOoxmlRelationships } from '@mokrew/document/opc/ooxml/relationships';
+import { childOoxmlElements, findOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName, parseOoxmlXml, serializeOoxmlXml, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
+import { formatXlsxCellReference, parseXlsxCellReference } from './cellReference.js';
+import { EXCEL_VML_NAMESPACE, OFFICE_VML_NAMESPACE, VML_NAMESPACE, findXlsxVmlNoteClients, getXlsxVmlShapeId, xlsxThreadPlaceholderId } from './comments.js';
+import { inspectXlsxPackage } from './package.js';
+import { createXlsxRichStringElement, validateXlsxRichStringEdit } from './richText.js';
+import { parseXlsxWorkbookModel } from './workbookModel.js';
+import { parseXlsxWorksheetModel } from './worksheetModel.js';
+import { xlsxWorksheetChildOrder } from './worksheetSchema.js';
+const COMMENTS_CONTENT_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.comments+xml';
+const VML_CONTENT_TYPE = 'application/vnd.openxmlformats-officedocument.vmlDrawing';
+export function applyXlsxSetCommentEdit(entries, edit, threadId) {
+    const before = new Map(entries);
+    const context = resolveCommentContext(entries, edit.sheetId);
+    const cell = formatXlsxCellReference(parseXlsxCellReference(edit.cell));
+    const existing = context.model.comments.find(({ reference }) => reference === cell);
+    if (existing && xlsxThreadPlaceholderId(existing.author.name) !== threadId) {
+        throw new Error('This cell already contains a different type of worksheet annotation');
+    }
+    if (xlsxThreadPlaceholderId(edit.author) !== threadId) throw new Error('Invalid worksheet note author');
+    validateAuthor(edit.author);
+    validateXlsxRichStringEdit(edit.text);
+    if (edit.visible !== undefined && typeof edit.visible !== 'boolean') {
+        throw new TypeError('XLSX comment visible must be a boolean');
+    }
+    if (edit.anchor)
+        validateAnchor(edit.anchor);
+    const relationships = worksheetRelationships(entries, context.sheet.partPath);
+    const commentsRelationshipType = `${context.inspection.profile.documentRelationships}/comments`;
+    const vmlRelationshipType = `${context.inspection.profile.documentRelationships}/vmlDrawing`;
+    const commentsRelationship = relationships.find(({ type }) => type === commentsRelationshipType);
+    const legacyDrawing = context.model.legacyDrawingPartPath;
+    const commentsPart = commentsRelationship?.resolvedTarget
+        ?? allocatePart(entries, path.posix.join(path.posix.dirname(context.inspection.parts.workbook), 'comments'), 'comment', '.xml');
+    const vmlPart = legacyDrawing
+        ?? allocatePart(entries, path.posix.join(path.posix.dirname(context.inspection.parts.workbook), 'drawings'), 'vmlDrawing', '.vml');
+    const commentsDocument = entries.has(commentsPart)
+        ? parseOoxmlXml(readArchiveText(entries, commentsPart), commentsPart)
+        : parseOoxmlXml(`<comments xmlns="${context.inspection.profile.spreadsheetml}"><authors/><commentList/></comments>`, commentsPart);
+    const commentsRoot = requiredRoot(commentsDocument, context.inspection.profile.spreadsheetml, 'comments', commentsPart);
+    const authors = firstOoxmlElement(commentsRoot, context.inspection.profile.spreadsheetml, 'authors');
+    const commentList = firstOoxmlElement(commentsRoot, context.inspection.profile.spreadsheetml, 'commentList');
+    const authorElements = childOoxmlElements(authors, context.inspection.profile.spreadsheetml, 'author');
+    let authorId = authorElements.findIndex((author) => elementText(author) === edit.author);
+    if (authorId < 0) {
+        authorId = authorElements.length;
+        authors.children.push(textElement(authors.name.prefix, 'author', context.inspection.profile.spreadsheetml, edit.author));
+    }
+    let comment = childOoxmlElements(commentList, context.inspection.profile.spreadsheetml, 'comment')
+        .find((candidate) => getOoxmlAttribute(candidate, undefined, 'ref') === cell);
+    if (!comment) {
+        comment = ooxmlElement(ooxmlName(commentList.name.prefix, 'comment', context.inspection.profile.spreadsheetml));
+        commentList.children.push(comment);
+    }
+    setOoxmlAttribute(comment, ooxmlName('', 'ref', ''), cell);
+    setOoxmlAttribute(comment, ooxmlName('', 'authorId', ''), String(authorId));
+    if (threadId) setOoxmlAttribute(comment, ooxmlName('', 'guid', ''), threadId);
+    const oldText = childOoxmlElements(comment, context.inspection.profile.spreadsheetml, 'text')[0];
+    const newText = createXlsxRichStringElement(comment.name.prefix, context.inspection.profile.spreadsheetml, 'text', edit.text);
+    if (oldText)
+        comment.children.splice(comment.children.indexOf(oldText), 1, newText);
+    else
+        comment.children.unshift(newText);
+    sortComments(commentList, context.inspection.profile.spreadsheetml);
+    compactCommentAuthors(authors, commentList, context.inspection.profile.spreadsheetml);
+    writeArchiveText(entries, commentsPart, serializeOoxmlXml(commentsDocument));
+    const vmlDocument = entries.has(vmlPart)
+        ? parseOoxmlXml(readArchiveText(entries, vmlPart), vmlPart)
+        : createVmlDocument(vmlPart);
+    const vmlRoot = requiredVmlRoot(vmlDocument, vmlPart);
+    if (!legacyDrawing) {
+        for (const existing of context.model.comments) {
+            if (findVmlNoteShape(vmlRoot, existing.reference))
+                continue;
+            vmlRoot.children.push(createVmlNoteShape(vmlRoot, existing.reference, defaultAnchor(existing.reference), existing.presentation.kind === 'vml-note' && existing.presentation.visible, existing.presentation.kind === 'vml-note' && existing.presentation.moveWithCells, existing.presentation.kind === 'vml-note' && existing.presentation.sizeWithCells));
+        }
+    }
+    let shape = findVmlNoteShape(vmlRoot, cell);
+    if (!shape) {
+        shape = createVmlNoteShape(vmlRoot, cell, edit.anchor ?? defaultAnchor(cell), edit.visible ?? false, edit.anchor?.moveWithCells ?? false, edit.anchor?.sizeWithCells ?? false);
+        vmlRoot.children.push(shape);
+    }
+    else {
+        updateVmlNoteShape(shape, cell, edit.anchor, edit.visible);
+    }
+    writeArchiveText(entries, vmlPart, serializeOoxmlXml(vmlDocument));
+    updateOoxmlContentTypes(entries, {
+        defaults: { vml: VML_CONTENT_TYPE },
+        overrides: { [commentsPart]: COMMENTS_CONTENT_TYPE },
+    });
+    const commentRelationshipId = commentsRelationship?.id ?? allocateRelationshipId(relationships.map(({ id }) => id), 'rIdComments');
+    const worksheetSource = readArchiveText(entries, context.sheet.partPath);
+    const worksheetDocument = parseOoxmlXml(worksheetSource, context.sheet.partPath);
+    const worksheetRoot = requiredRoot(worksheetDocument, context.inspection.profile.spreadsheetml, 'worksheet', context.sheet.partPath);
+    let legacyElement = firstOoxmlElement(worksheetRoot, context.inspection.profile.spreadsheetml, 'legacyDrawing');
+    const legacyRelationshipId = legacyElement
+        ? getOoxmlAttribute(legacyElement, context.inspection.profile.relationshipAttributes, 'id')
+        : undefined;
+    const vmlRelationshipId = legacyRelationshipId
+        ?? allocateRelationshipId([...relationships.map(({ id }) => id), commentRelationshipId], 'rIdVmlComments');
+    if (!legacyElement) {
+        legacyElement = ensureWorksheetChild(worksheetRoot, context.inspection.profile.spreadsheetml, 'legacyDrawing');
+    }
+    const relationshipPrefix = ensureNamespace(worksheetRoot, 'r', context.inspection.profile.relationshipAttributes);
+    setOoxmlAttribute(legacyElement, ooxmlName(relationshipPrefix, 'id', context.inspection.profile.relationshipAttributes), vmlRelationshipId);
+    writeArchiveText(entries, context.sheet.partPath, serializeOoxmlXml(worksheetDocument));
+    updateOoxmlRelationships(entries, context.sheet.partPath, {
+        upsert: [
+            {
+                id: commentRelationshipId,
+                type: commentsRelationshipType,
+                target: relativeTarget(context.sheet.partPath, commentsPart),
+                targetMode: 'Internal',
+            },
+            {
+                id: vmlRelationshipId,
+                type: vmlRelationshipType,
+                target: relativeTarget(context.sheet.partPath, vmlPart),
+                targetMode: 'Internal',
+            },
+        ],
+    });
+    parseXlsxWorksheetModel(entries, edit.sheetId);
+    return Object.freeze(changedArchiveParts(before, entries));
+}
+export function applyXlsxDeleteCommentEdit(entries, edit, threadId) {
+    const before = new Map(entries);
+    const context = resolveCommentContext(entries, edit.sheetId);
+    const cell = formatXlsxCellReference(parseXlsxCellReference(edit.cell));
+    const existing = context.model.comments.find(({ reference }) => reference === cell);
+    if (!existing || !context.model.commentsPartPath)
+        return Object.freeze([]);
+    if (xlsxThreadPlaceholderId(existing.author.name) !== threadId) {
+        throw new Error('Use the threaded comment action to remove a comment thread');
+    }
+    const commentsPart = context.model.commentsPartPath;
+    const document = parseOoxmlXml(readArchiveText(entries, commentsPart), commentsPart);
+    const root = requiredRoot(document, context.inspection.profile.spreadsheetml, 'comments', commentsPart);
+    const authors = firstOoxmlElement(root, context.inspection.profile.spreadsheetml, 'authors');
+    const commentList = firstOoxmlElement(root, context.inspection.profile.spreadsheetml, 'commentList');
+    const comment = childOoxmlElements(commentList, context.inspection.profile.spreadsheetml, 'comment')
+        .find((candidate) => getOoxmlAttribute(candidate, undefined, 'ref') === cell);
+    commentList.children.splice(commentList.children.indexOf(comment), 1);
+    compactCommentAuthors(authors, commentList, context.inspection.profile.spreadsheetml);
+    const remainingComments = childOoxmlElements(commentList, context.inspection.profile.spreadsheetml, 'comment');
+    const relationships = worksheetRelationships(entries, context.sheet.partPath);
+    const commentsRelationshipType = `${context.inspection.profile.documentRelationships}/comments`;
+    const vmlRelationshipType = `${context.inspection.profile.documentRelationships}/vmlDrawing`;
+    const commentsRelationship = relationships.find(({ type }) => type === commentsRelationshipType);
+    const vmlRelationship = relationships.find(({ type, resolvedTarget }) => type === vmlRelationshipType && resolvedTarget === context.model.legacyDrawingPartPath);
+    if (remainingComments.length > 0)
+        writeArchiveText(entries, commentsPart, serializeOoxmlXml(document));
+    else {
+        entries.delete(commentsPart);
+        updateOoxmlContentTypes(entries, { overrides: { [commentsPart]: null } });
+        if (commentsRelationship) {
+            updateOoxmlRelationships(entries, context.sheet.partPath, { removeIds: [commentsRelationship.id] });
+        }
+    }
+    if (context.model.legacyDrawingPartPath) {
+        const vmlPart = context.model.legacyDrawingPartPath;
+        const vmlDocument = parseOoxmlXml(readArchiveText(entries, vmlPart), vmlPart);
+        const vmlRoot = requiredVmlRoot(vmlDocument, vmlPart);
+        const shape = findVmlNoteShape(vmlRoot, cell);
+        if (shape)
+            removeDescendant(vmlRoot, shape);
+        const noteShapes = allVmlNoteShapes(vmlRoot);
+        const allShapes = findOoxmlElements(vmlRoot, VML_NAMESPACE, 'shape');
+        if (remainingComments.length === 0 && noteShapes.length > 0) {
+            for (const note of [...noteShapes])
+                removeDescendant(vmlRoot, note);
+        }
+        const remainingShapes = findOoxmlElements(vmlRoot, VML_NAMESPACE, 'shape');
+        if (remainingShapes.length > 0)
+            writeArchiveText(entries, vmlPart, serializeOoxmlXml(vmlDocument));
+        else {
+            entries.delete(vmlPart);
+            if (vmlRelationship)
+                updateOoxmlRelationships(entries, context.sheet.partPath, { removeIds: [vmlRelationship.id] });
+            removeLegacyDrawingReference(entries, context, vmlRelationship?.id);
+            if (![...entries.keys()].some((partPath) => partPath.toLowerCase().endsWith('.vml'))) {
+                updateOoxmlContentTypes(entries, { defaults: { vml: null } });
+            }
+        }
+        void allShapes;
+    }
+    removeEmptyRelationshipPart(entries, context.sheet.partPath);
+    parseXlsxWorksheetModel(entries, edit.sheetId);
+    return Object.freeze(changedArchiveParts(before, entries));
+}
+function resolveCommentContext(entries, sheetId) {
+    if (!sheetId)
+        throw new TypeError('XLSX worksheet sheetId must not be empty');
+    const inspection = inspectXlsxPackage(entries);
+    const sheet = parseXlsxWorkbookModel(entries).sheets.find(({ id }) => id === sheetId);
+    if (!sheet)
+        throw new Error(`XLSX worksheet was not found: ${sheetId}`);
+    if (sheet.kind !== 'worksheet')
+        throw new Error(`XLSX ${sheet.kind} does not expose comments: ${sheet.name}`);
+    return { inspection, sheet, model: parseXlsxWorksheetModel(entries, sheetId) };
+}
+function worksheetRelationships(entries, worksheetPart) {
+    return parseOoxmlPackageModel(entries).relationshipSets.find(({ sourcePart }) => sourcePart === worksheetPart)?.relationships ?? [];
+}
+function compactCommentAuthors(authors, commentList, namespaceUri) {
+    const authorElements = childOoxmlElements(authors, namespaceUri, 'author');
+    const used = new Set(childOoxmlElements(commentList, namespaceUri, 'comment')
+        .map((comment) => Number(getOoxmlAttribute(comment, undefined, 'authorId'))));
+    const mapping = new Map();
+    let next = 0;
+    for (const [index, author] of authorElements.entries()) {
+        if (!used.has(index))
+            authors.children.splice(authors.children.indexOf(author), 1);
+        else
+            mapping.set(index, next++);
+    }
+    for (const comment of childOoxmlElements(commentList, namespaceUri, 'comment')) {
+        const old = Number(getOoxmlAttribute(comment, undefined, 'authorId'));
+        const replacement = mapping.get(old);
+        if (replacement === undefined)
+            throw new Error(`XLSX live comment author was removed: ${old}`);
+        setOoxmlAttribute(comment, ooxmlName('', 'authorId', ''), String(replacement));
+    }
+}
+function createVmlDocument(partPath) {
+    return parseOoxmlXml(`<xml xmlns:v="${VML_NAMESPACE}" xmlns:o="${OFFICE_VML_NAMESPACE}" xmlns:x="${EXCEL_VML_NAMESPACE}">
+    <o:shapelayout v:ext="edit"><o:idmap v:ext="edit" data="1"/></o:shapelayout>
+    <v:shapetype id="_x0000_t202" coordsize="21600,21600" o:spt="202" path="m,l,21600r21600,l21600,xe"><v:stroke joinstyle="miter"/><v:path gradientshapeok="t" o:connecttype="rect"/></v:shapetype>
+  </xml>`, partPath);
+}
+function createVmlNoteShape(root, cell, anchor, visible, moveWithCells, sizeWithCells) {
+    const shapeId = allocateVmlShapeId(root);
+    const vmlPrefix = ensureNamespace(root, 'v', VML_NAMESPACE);
+    const officePrefix = ensureNamespace(root, 'o', OFFICE_VML_NAMESPACE);
+    const excelPrefix = ensureNamespace(root, 'x', EXCEL_VML_NAMESPACE);
+    const shape = ooxmlElement(ooxmlName(vmlPrefix, 'shape', VML_NAMESPACE), [
+        { name: ooxmlName('', 'id', ''), value: shapeId },
+        { name: ooxmlName('', 'type', ''), value: '#_x0000_t202' },
+        { name: ooxmlName('', 'style', ''), value: `position:absolute;margin-left:1pt;margin-top:1pt;width:108pt;height:59.25pt;z-index:1;visibility:${visible ? 'visible' : 'hidden'}` },
+        { name: ooxmlName('', 'fillcolor', ''), value: '#ffffe1' },
+        { name: ooxmlName(officePrefix, 'insetmode', OFFICE_VML_NAMESPACE), value: 'auto' },
+    ]);
+    shape.children.push(ooxmlElement(ooxmlName(vmlPrefix, 'textbox', VML_NAMESPACE), [
+        { name: ooxmlName('', 'style', ''), value: 'mso-direction-alt:auto' },
+    ], [ooxmlElement(ooxmlName('', 'div', ''), [{ name: ooxmlName('', 'style', ''), value: 'text-align:left' }])]));
+    shape.children.push(createClientData(excelPrefix, cell, anchor, moveWithCells, sizeWithCells));
+    return shape;
+}
+function createClientData(prefix, cell, anchor, moveWithCells, sizeWithCells) {
+    const reference = parseXlsxCellReference(cell);
+    return ooxmlElement(ooxmlName(prefix, 'ClientData', EXCEL_VML_NAMESPACE), [
+        { name: ooxmlName('', 'ObjectType', ''), value: 'Note' },
+    ], [
+        ...(moveWithCells ? [ooxmlElement(ooxmlName(prefix, 'MoveWithCells', EXCEL_VML_NAMESPACE))] : []),
+        ...(sizeWithCells ? [ooxmlElement(ooxmlName(prefix, 'SizeWithCells', EXCEL_VML_NAMESPACE))] : []),
+        textElement(prefix, 'Anchor', EXCEL_VML_NAMESPACE, serializeAnchor(anchor)),
+        textElement(prefix, 'AutoFill', EXCEL_VML_NAMESPACE, 'False'),
+        textElement(prefix, 'Row', EXCEL_VML_NAMESPACE, String(reference.row - 1)),
+        textElement(prefix, 'Column', EXCEL_VML_NAMESPACE, String(reference.column - 1)),
+    ]);
+}
+function updateVmlNoteShape(shape, cell, anchor, visible) {
+    if (visible !== undefined) {
+        const style = getOoxmlAttribute(shape, undefined, 'style') ?? '';
+        const next = /(?:^|;)\s*visibility\s*:/iu.test(style)
+            ? style.replace(/((?:^|;)\s*visibility\s*:)\s*[^;]*/iu, `$1${visible ? 'visible' : 'hidden'}`)
+            : `${style}${style && !style.endsWith(';') ? ';' : ''}visibility:${visible ? 'visible' : 'hidden'}`;
+        setOoxmlAttribute(shape, ooxmlName('', 'style', ''), next);
+    }
+    const client = noteClientData(shape);
+    const reference = parseXlsxCellReference(cell);
+    setChildText(client, 'Row', String(reference.row - 1));
+    setChildText(client, 'Column', String(reference.column - 1));
+    if (!anchor)
+        return;
+    setChildText(client, 'Anchor', serializeAnchor(anchor));
+    setPresenceChild(client, 'MoveWithCells', anchor.moveWithCells ?? false);
+    setPresenceChild(client, 'SizeWithCells', anchor.sizeWithCells ?? false);
+}
+function defaultAnchor(cell) {
+    const reference = parseXlsxCellReference(cell);
+    const fromColumn = Math.min(reference.column, 16_381);
+    const fromRow = Math.max(0, reference.row - 1);
+    return Object.freeze({
+        from: Object.freeze({ column: fromColumn, columnOffset: 15, row: fromRow, rowOffset: 2 }),
+        to: Object.freeze({ column: Math.min(fromColumn + 3, 16_383), columnOffset: 31,
+            row: Math.min(fromRow + 4, 1_048_575), rowOffset: 1 }),
+        moveWithCells: false,
+        sizeWithCells: false,
+    });
+}
+function validateAnchor(anchor) {
+    const from = validateAnchorPoint(anchor.from, 'from');
+    const to = validateAnchorPoint(anchor.to, 'to');
+    if (to.column < from.column || to.row < from.row
+        || (to.column === from.column && to.row === from.row
+            && to.columnOffset <= from.columnOffset && to.rowOffset <= from.rowOffset)) {
+        throw new TypeError('XLSX comment anchor end must follow its start');
+    }
+    for (const [name, value] of [['moveWithCells', anchor.moveWithCells], ['sizeWithCells', anchor.sizeWithCells]]) {
+        if (value !== undefined && typeof value !== 'boolean')
+            throw new TypeError(`XLSX comment anchor ${name} must be boolean`);
+    }
+}
+function validateAnchorPoint(point, label) {
+    if (!point || typeof point !== 'object')
+        throw new TypeError(`XLSX comment anchor ${label} is required`);
+    for (const [name, value, maximum] of [
+        ['column', point.column, 16_383], ['columnOffset', point.columnOffset, 1_023],
+        ['row', point.row, 1_048_575], ['rowOffset', point.rowOffset, 255],
+    ]) {
+        if (!Number.isSafeInteger(value) || value < 0 || value > maximum) {
+            throw new TypeError(`XLSX comment anchor ${label}.${name} is out of range`);
+        }
+    }
+    return point;
+}
+function serializeAnchor(anchor) {
+    return [
+        anchor.from.column, anchor.from.columnOffset, anchor.from.row, anchor.from.rowOffset,
+        anchor.to.column, anchor.to.columnOffset, anchor.to.row, anchor.to.rowOffset,
+    ].join(', ');
+}
+function findVmlNoteShape(root, cell) {
+    const reference = parseXlsxCellReference(cell);
+    return allVmlNoteShapes(root).find((shape) => {
+        const client = noteClientData(shape);
+        return Number(childText(client, 'Row')) === reference.row - 1
+            && Number(childText(client, 'Column')) === reference.column - 1;
+    });
+}
+function allVmlNoteShapes(root) {
+    return findOoxmlElements(root, VML_NAMESPACE, 'shape').filter((shape) => Boolean(noteClientData(shape)));
+}
+function noteClientData(shape) {
+    return findXlsxVmlNoteClients(shape)[0];
+}
+function childText(parent, localName) {
+    const child = childOoxmlElements(parent, parent.name.namespaceUri, localName)[0];
+    return child ? elementText(child).trim() : undefined;
+}
+function setChildText(parent, localName, value) {
+    const { prefix, namespaceUri } = parent.name;
+    let child = childOoxmlElements(parent, namespaceUri, localName)[0];
+    if (!child) {
+        child = textElement(prefix, localName, namespaceUri, value);
+        parent.children.push(child);
+    }
+    else
+        child.children = [textNode(value)];
+}
+function setPresenceChild(parent, localName, present) {
+    const { prefix, namespaceUri } = parent.name;
+    const existing = childOoxmlElements(parent, namespaceUri, localName)[0];
+    if (present && !existing) {
+        const anchor = childOoxmlElements(parent, namespaceUri, 'Anchor')[0];
+        const index = anchor ? parent.children.indexOf(anchor) : 0;
+        parent.children.splice(index, 0, ooxmlElement(ooxmlName(prefix, localName, namespaceUri)));
+    }
+    else if (!present && existing)
+        parent.children.splice(parent.children.indexOf(existing), 1);
+}
+function removeLegacyDrawingReference(entries, context, relationshipId) {
+    const source = readArchiveText(entries, context.sheet.partPath);
+    const document = parseOoxmlXml(source, context.sheet.partPath);
+    const root = requiredRoot(document, context.inspection.profile.spreadsheetml, 'worksheet', context.sheet.partPath);
+    const legacy = firstOoxmlElement(root, context.inspection.profile.spreadsheetml, 'legacyDrawing');
+    if (!legacy)
+        return;
+    const id = getOoxmlAttribute(legacy, context.inspection.profile.relationshipAttributes, 'id');
+    if (relationshipId === undefined || id === relationshipId)
+        root.children.splice(root.children.indexOf(legacy), 1);
+    writeArchiveText(entries, context.sheet.partPath, serializeOoxmlXml(document));
+}
+function sortComments(commentList, namespaceUri) {
+    const comments = childOoxmlElements(commentList, namespaceUri, 'comment');
+    const sorted = [...comments].sort((left, right) => {
+        const a = parseXlsxCellReference(getOoxmlAttribute(left, undefined, 'ref') ?? '');
+        const b = parseXlsxCellReference(getOoxmlAttribute(right, undefined, 'ref') ?? '');
+        return a.row - b.row || a.column - b.column;
+    });
+    if (comments.every((comment, index) => comment === sorted[index]))
+        return;
+    for (const comment of comments)
+        commentList.children.splice(commentList.children.indexOf(comment), 1);
+    commentList.children.push(...sorted);
+}
+function validateAuthor(author) {
+    if (typeof author !== 'string' || !author.trim() || author.length > 255
+        || /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/u.test(author)) {
+        throw new TypeError('XLSX comment author must be 1 to 255 valid XML characters');
+    }
+}
+function allocatePart(entries, directory, stem, extension) {
+    let index = 1;
+    while (entries.has(path.posix.join(directory, `${stem}${index}${extension}`)))
+        index += 1;
+    return path.posix.join(directory, `${stem}${index}${extension}`);
+}
+function allocateRelationshipId(existing, stem) {
+    const ids = new Set(existing);
+    let index = 1;
+    while (ids.has(`${stem}${index}`))
+        index += 1;
+    return `${stem}${index}`;
+}
+function allocateVmlShapeId(root) {
+    const ids = new Set(findOoxmlElements(root, VML_NAMESPACE, 'shape').map(getXlsxVmlShapeId));
+    let index = 1025;
+    while (ids.has(`_x0000_s${index}`))
+        index += 1;
+    return `_x0000_s${index}`;
+}
+function relativeTarget(sourcePart, targetPart) {
+    return path.posix.relative(path.posix.dirname(sourcePart), targetPart);
+}
+function ensureWorksheetChild(root, namespaceUri, localName) {
+    const existing = firstOoxmlElement(root, namespaceUri, localName);
+    if (existing)
+        return existing;
+    const element = ooxmlElement(ooxmlName(root.name.prefix, localName, namespaceUri));
+    const order = xlsxWorksheetChildOrder(localName);
+    const insertion = root.children.findIndex((node) => node.kind === 'element'
+        && node.name.namespaceUri === namespaceUri
+        && (xlsxWorksheetChildOrder(node.name.localName) ?? Number.MAX_SAFE_INTEGER) > order);
+    root.children.splice(insertion >= 0 ? insertion : root.children.length, 0, element);
+    return element;
+}
+function ensureNamespace(root, preferred, namespaceUri) {
+    const existing = root.attributes.find(({ name, value }) => name.prefix === 'xmlns' && name.namespaceUri === OOXML_NAMESPACE.xmlns
+        && value === namespaceUri);
+    if (existing)
+        return existing.name.localName;
+    let prefix = preferred;
+    let suffix = 1;
+    while (root.attributes.some(({ name }) => name.namespaceUri === OOXML_NAMESPACE.xmlns
+        && name.localName === prefix))
+        prefix = `${preferred}${suffix++}`;
+    root.attributes.push({ name: ooxmlName('xmlns', prefix, OOXML_NAMESPACE.xmlns), value: namespaceUri });
+    return prefix;
+}
+function requiredRoot(document, namespaceUri, localName, partPath) {
+    const roots = document.children.filter((node) => node.kind === 'element');
+    if (roots.length !== 1 || roots[0].name.namespaceUri !== namespaceUri || roots[0].name.localName !== localName) {
+        throw new Error(`XLSX ${localName} root is invalid: ${partPath}`);
+    }
+    return roots[0];
+}
+function requiredVmlRoot(document, partPath) {
+    const roots = document.children.filter((node) => node.kind === 'element');
+    if (roots.length !== 1 || roots[0].name.localName !== 'xml')
+        throw new Error(`XLSX VML drawing root is invalid: ${partPath}`);
+    return roots[0];
+}
+function textElement(prefix, localName, namespaceUri, text) {
+    return ooxmlElement(ooxmlName(prefix, localName, namespaceUri), [], [textNode(text)]);
+}
+function textNode(value) {
+    return { kind: 'text', value };
+}
+function elementText(element) {
+    return element.children.map((node) => {
+        if (node.kind === 'text' || node.kind === 'cdata')
+            return node.value;
+        return node.kind === 'element' ? elementText(node) : '';
+    }).join('');
+}
+function removeDescendant(root, target) {
+    const direct = root.children.indexOf(target);
+    if (direct >= 0) {
+        root.children.splice(direct, 1);
+        return true;
+    }
+    for (const child of childOoxmlElements(root))
+        if (removeDescendant(child, target))
+            return true;
+    return false;
+}
+function removeEmptyRelationshipPart(entries, sourcePart) {
+    const relationshipPart = path.posix.join(path.posix.dirname(sourcePart), '_rels', `${path.posix.basename(sourcePart)}.rels`);
+    if (!entries.has(relationshipPart))
+        return;
+    const set = parseOoxmlPackageModel(entries).relationshipSets.find(({ relationshipPart: candidate }) => candidate === relationshipPart);
+    if (set && set.relationships.length === 0)
+        entries.delete(relationshipPart);
+}
+function changedArchiveParts(before, after) {
+    const paths = new Set([...before.keys(), ...after.keys()]);
+    return [...paths].filter((partPath) => !sameBytes(before.get(partPath), after.get(partPath))).sort();
+}
+function sameBytes(left, right) {
+    if (left === right)
+        return true;
+    if (!left || !right || left.byteLength !== right.byteLength)
+        return false;
+    for (let index = 0; index < left.byteLength; index += 1)
+        if (left[index] !== right[index])
+            return false;
+    return true;
+}

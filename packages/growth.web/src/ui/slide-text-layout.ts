@@ -1,0 +1,209 @@
+import type { Fields } from './office-ribbon.js';
+
+const textWritingModes: Record<string, [string, string]> = {
+  horizontal: ['horizontal-tb','mixed'],
+  vertical: ['sideways-rl','mixed'],
+  'vertical-270': ['sideways-lr','mixed'],
+  'east-asian-vertical': ['vertical-rl','mixed'],
+  'mongolian-vertical': ['vertical-lr','mixed'],
+  'word-art-vertical': ['vertical-lr','upright'],
+  'word-art-vertical-rtl': ['vertical-rl','upright'],
+};
+
+export function configureSlideTextBox(box: HTMLElement, layout: Fields, pointSize: (value: number) => string) {
+  const direction = typeof layout.vertical === 'string' && Object.hasOwn(textWritingModes,layout.vertical) ? layout.vertical : 'horizontal';
+  const [writingMode, orientation] = textWritingModes[direction]!;
+  const columns = typeof layout.columns === 'number' && Number.isInteger(layout.columns) ? Math.max(1, Math.min(16, layout.columns)) : 1;
+  const verticalColumns = columns > 1 && direction !== 'horizontal';
+  box.dataset.slideTextDirection = direction;
+  box.dataset.slideTextFit = typeof layout.overflow === 'string' ? layout.overflow : 'none';
+  box.style.writingMode = verticalColumns ? 'horizontal-tb' : writingMode;
+  box.style.textOrientation = orientation;
+  if (columns > 1) {
+    box.style.columnGap = pointSize(typeof layout.columnSpacing === 'number' ? layout.columnSpacing : 0);
+    box.dir = layout.rightToLeftColumns === true ? 'rtl' : 'ltr';
+    if (verticalColumns) {
+      box.style.display = 'grid';
+      box.style.gridTemplateColumns = `repeat(${columns}, minmax(0, 1fr))`;
+      box.style.gridTemplateRows = 'minmax(0, 1fr)';
+    } else {
+      box.style.display = 'block';
+      box.style.columnCount = String(columns);
+      box.style.columnFill = 'auto';
+    }
+  }
+  box.style.overflowX = layout.horizontalOverflow === 'overflow' ? 'visible' : 'clip';
+  box.style.overflowY = layout.verticalOverflow === 'overflow' ? 'visible' : 'clip';
+  box.style.whiteSpace = layout.wrap === 'none' ? 'pre' : 'pre-wrap';
+  const scale = layout.overflow === 'text-autofit' && typeof layout.fontScale === 'number'
+    ? Math.max(.01, Math.min(1, layout.fontScale / 100)) : 1;
+  const reduction = layout.overflow === 'text-autofit' && typeof layout.lineSpaceReduction === 'number'
+    ? Math.max(0, Math.min(1, layout.lineSpaceReduction / 100)) : 0;
+  box.style.setProperty('--slide-text-scale', String(scale));
+  box.style.setProperty('--slide-line-scale', String(1 - reduction));
+  return {
+    scale,
+    direction,
+    columns,
+    verticalColumns,
+    writingMode,
+    orientation,
+    fontSize: (value: number) => `calc(${pointSize(value)} * var(--slide-text-scale, 1))`,
+  };
+}
+
+export function fitSlideTextBox(box: HTMLElement, shape: HTMLElement, layout: Fields,
+  configured: ReturnType<typeof configureSlideTextBox>, indicator?: HTMLElement, signal?: AbortSignal): void {
+  const horizontal = configured.direction === 'horizontal';
+  const blockMinimum = horizontal ? 'minHeight' : 'minWidth';
+  const sizing = layout.overflow === 'shape-autofit';
+  const shrinking = layout.overflow === 'text-autofit';
+  const initialScale = configured.scale;
+  const paragraphs = configured.verticalColumns ? [...box.children] : [];
+  const columns = configured.verticalColumns ? Array.from({ length: configured.columns }, () => {
+    const column = box.ownerDocument.createElement('div');
+    column.className = 'slide-text-column';
+    column.dir = 'ltr';
+    column.style.writingMode = configured.writingMode;
+    column.style.textOrientation = configured.orientation;
+    box.append(column);
+    return column;
+  }) : [];
+  let deferredColumns = columns.length > 0;
+  function flowColumns() {
+    if (!deferredColumns) return;
+    let index = 0;
+    for (const column of columns) column.replaceChildren();
+    for (const paragraph of paragraphs) {
+      const current = columns[index]!;
+      current.append(paragraph);
+      if (current.scrollWidth > current.clientWidth + 1 && index + 1 < columns.length && current.childElementCount > 1) {
+        columns[++index]!.append(paragraph);
+      }
+    }
+    deferredColumns = false;
+  }
+  let pending = 0;
+  const geometry = () => {
+    flowColumns();
+    return {
+      x: Math.max(box.scrollWidth - box.clientWidth, ...columns.map(column => column.scrollWidth - column.clientWidth)),
+      y: Math.max(box.scrollHeight - box.clientHeight, ...columns.map(column => column.scrollHeight - column.clientHeight)),
+    };
+  };
+  const exceeds = ({ x, y } = geometry()) => x > 1 || y > 1;
+  const scale = (value: number) => {
+    box.style.setProperty('--slide-text-scale', String(value));
+    deferredColumns = columns.length > 0;
+  };
+  const check = () => {
+    pending = 0;
+    if (!box.isConnected || signal?.aborted) { observer.disconnect(); return }
+    if (!box.clientWidth || !box.clientHeight) return;
+    deferredColumns = columns.length > 0;
+    if (shrinking) {
+      scale(initialScale);
+      if (exceeds()) {
+        let low = .01, high = initialScale;
+        for (let index = 0; index < 9; index++) {
+          const candidate = (low+high)/2;
+          scale(candidate);
+          if (exceeds()) high = candidate;
+          else low = candidate;
+        }
+        scale(low);
+      }
+    } else if (sizing) {
+      shape.style[blockMinimum] = '';
+      // More block extent lets multi-column text return from excess columns.
+      for (let attempt = 0; attempt < 6 && exceeds(); attempt++) {
+        const available = horizontal ? box.clientHeight : box.clientWidth;
+        const { x, y } = geometry();
+        const needed = available + (horizontal ? y : x);
+        const inlineOverflow = horizontal ? x : y;
+        if (needed <= available + 1 && !(configured.columns > 1 && inlineOverflow > 1)) break;
+        shape.style[blockMinimum] = Math.ceil(Math.max(needed, available * 1.25)) + 'px';
+        deferredColumns = columns.length > 0;
+      }
+    }
+    const { x, y } = geometry();
+    const clipped = x > 1 && layout.horizontalOverflow !== 'overflow'
+      || y > 1 && layout.verticalOverflow !== 'overflow';
+    box.toggleAttribute('data-slide-text-clipped', clipped);
+    if (indicator) indicator.hidden = !clipped;
+  };
+  const schedule = () => { if (!pending) pending = requestAnimationFrame(check) };
+  const observer = new ResizeObserver(schedule);
+  observer.observe(box);
+  if (sizing && shape.parentElement) observer.observe(shape.parentElement);
+  void box.ownerDocument.fonts.ready.then(schedule);
+  signal?.addEventListener('abort', () => { observer.disconnect(); cancelAnimationFrame(pending) }, { once: true });
+  schedule();
+}
+
+function alphabetical(value: number, alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'): string {
+  let label = '';
+  while (value > 0) {
+    value--;
+    label = alphabet[value % alphabet.length] + label;
+    value = Math.floor(value / alphabet.length);
+  }
+  return label;
+}
+
+function roman(value: number): string {
+  if (value >= 4000) return String(value);
+  let result = '';
+  for (const [number, glyph] of [[1000, 'M'], [900, 'CM'], [500, 'D'], [400, 'CD'], [100, 'C'], [90, 'XC'],
+    [50, 'L'], [40, 'XL'], [10, 'X'], [9, 'IX'], [5, 'V'], [4, 'IV'], [1, 'I']] as const) {
+    result += glyph.repeat(Math.floor(value / number));
+    value %= number;
+  }
+  return result;
+}
+
+function eastAsian(value: number): string {
+  const digits = '零一二三四五六七八九';
+  const places = ' 十百千万';
+  const decimal = String(value);
+  let result = '';
+  let zero = false;
+  for (const [index, digit] of [...decimal].entries()) {
+    const place = decimal.length - index - 1;
+    if (digit === '0') { zero = Boolean(result); continue }
+    if (zero) result += digits[0];
+    if (!(index === 0 && digit === '1' && place === 1)) result += digits[Number(digit)];
+    if (place) result += places[place];
+    zero = false;
+  }
+  return result;
+}
+
+export function slideNumberLabel(type: string, value: number): string {
+  let label = String(value);
+  if (type.startsWith('alpha')) label = alphabetical(value);
+  if (type.startsWith('roman')) label = roman(value);
+  if (type.startsWith('ea1') && value <= 99999) label = eastAsian(value);
+  if (type === 'arabicDbPlain') return label.replace(/\d/g, digit => String.fromCharCode(0xff10 + Number(digit)));
+  if (type === 'arabicDbPeriod' && value <= 20) return String.fromCharCode(0x2487 + value);
+  if (type.startsWith('circleNum') && value <= 10) {
+    return String.fromCharCode((type === 'circleNumWdBlackPlain' ? 0x2775 : 0x245f) + value);
+  }
+  if (type === 'arabic1Minus') label = alphabetical(value, 'أبتثجحخدذرزسشصضطظعغفقكلمنهوي');
+  if (type === 'arabic2Minus') label = alphabetical(value, 'أبجدهوزحطيكلمنسعفصقرشتثخذضظغ');
+  if (type === 'hebrew2Minus') label = alphabetical(value, 'אבגדהוזחטיכלמנסעפצקרשת');
+  if (type.startsWith('thaiAlpha')) label = alphabetical(value, 'กขคฆงจฉชซฌญฎฏฐฑฒณดตถทธนบปผฝพฟภมยรลวศษสหฬอฮ');
+  if (type.startsWith('hindiAlpha')) label = alphabetical(value, type.startsWith('hindiAlpha1') ? 'कखगघङचछजझञटठडढणतथदधनपफबभमयरलवशषसह' : 'अआइईउऊऋएऐओऔ');
+  if (type.startsWith('thaiNum') || type.startsWith('hindiNum')) {
+    const start = type.startsWith('thaiNum') ? 0x0e50 : 0x0966;
+    label = label.replace(/\d/g, digit => String.fromCharCode(start + Number(digit)));
+  }
+  if (type.includes('Lc')) label = label.toLowerCase();
+  if (type.endsWith('ParenBoth')) return '(' + label + ')';
+  if (type.endsWith('ParenR')) return label + ')';
+  if (type.endsWith('Minus')) return label + '-';
+  if (type === 'ea1JpnChsDbPeriod') return label + '．';
+  if (type.startsWith('ea1') && type.endsWith('Period')) return label + '、';
+  if (type.endsWith('Plain')) return label;
+  return label + '.';
+}

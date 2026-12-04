@@ -1,0 +1,205 @@
+import assert from 'node:assert/strict';
+import { copyFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { unzipSync } from 'fflate';
+
+const name = 'xlsx-49-north-basin-print-register.xlsx';
+export const xlsxPrintFixtures = [name];
+const sheetGrid = '.worksheet-grid td[data-cell="B3"]';
+const preview = '.spreadsheet-print-preview';
+const paper = preview + ' .sheet-paper-surface';
+const operation = label => `.document-ribbon [data-office-command=${JSON.stringify(label)}]:not(:disabled)`;
+const menu = label => `[role=menuitem][aria-label=${JSON.stringify(label)}]:not(:disabled)`;
+const editor = '.form-popover';
+
+export async function checkXlsxPrint({ openOffice, reopenSavedOffice, activeDocument, saveDocument, evaluate, until, shot, passed,
+  hit, click, valueOf, resize, project, savedChecklistSamples, host, ui, waitForForm, pressEnter, call, tree }) {
+  const nativeEngine = join(tree, 'node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/session.js');
+  const { createXlsxDocumentSession } = await import(pathToFileURL(nativeEngine).href);
+  const file = join(project, name);
+  const source = readFileSync(file);
+  const read = () => createXlsxDocumentSession(file, readFileSync(file));
+  const original = read();
+  const worksheet = original.ast().workbook.sheets[0];
+  const sheetId = worksheet.id;
+  const options = session => session.ast().worksheets.get(sheetId);
+  const f = index => original.readWorkbookView({ view: 'print', sheet: sheetId, page: index });
+  assert.deepEqual(original.ast().parseDiagnostics, []);
+  assert.deepEqual(original.ast().workbook.definedNames.map(entry => [entry.type, entry.formula]), [
+    ['printArea', "'Field report'!$A$1:$H$16,'Field report'!$A$19:$D$26"], ['printTitles', "'Field report'!$1:$1,'Field report'!$A:$A"],
+  ]);
+  const settings = options(original);
+  assert.deepEqual([settings.rowBreaks.breaks[0].position, settings.columnBreaks.breaks[0].position], [9, 4]);
+  assert.equal(settings.rowBreaks.breaks[0].manual && settings.columnBreaks.breaks[0].manual, true);
+  const start = settings.pageSetup;
+  assert.deepEqual([start.paperSize, start.orientation, start.scale, start.fitToWidth, start.fitToHeight, start.pageOrder,
+    start.firstPageNumber, start.useFirstPageNumber, start.blackAndWhite, start.draft], [9,'landscape',83,2,3,'overThenDown',7,true,true,true]);
+  assert.deepEqual(settings.pageMargins, { top: .65, bottom: .75, left: .6, right: .6, header: .25, footer: .3 });
+  const printerPath = start.printerSettingsPartPath;
+  assert.equal(printerPath, 'xl/printerSettings/printerSettings1.bin');
+  const rawPrinter = unzipSync(source)[printerPath];
+  assert.equal(rawPrinter.byteLength, 220);
+  assert.match(Buffer.from(rawPrinter).toString('utf16le'), /^North Basin A4/u);
+  assert.equal(f(1).count, 5);
+  assert.deepEqual([1,2,3,4,5].map(index => f(index).number), [7,8,9,10,11]);
+  assert.deepEqual(f(2).columns.map(col => col.index), [1,5,6,7,8]);
+  assert.deepEqual(f(3).rows.map(row => row.index), [1,10,11,12,13,14,15,16]);
+  assert.deepEqual(f(5).rows.map(row => row.index), [1,19,20,21,22,23,24,25,26]);
+  assert.equal(f(1).gridLines && f(1).headings && f(1).monochrome, true);
+
+  await resize(2240, 1140);
+  await openOffice(name, sheetGrid);
+  await hit('print editor', 'button.document-mode[aria-label="编辑"]');
+  await until(() => evaluate('Boolean(' + ui('.worksheet-formula-editing') + ')'), 'the editable workbook is painted');
+  const showPrint = async () => {
+    await hit('workbook file menu', '.document-ribbon:not([hidden]) .office-file-menu');
+    await hit('actual spreadsheet print dialog', menu('打印'));
+    await until(() => evaluate('Boolean(' + ui(preview + ' button[aria-label="导出 PDF"]:not(:disabled)') + ')'), 'all requested sheets are painted');
+  };
+  const selectScope = async (scope, predicate) => {
+    await valueOf(preview + ' select[aria-label="打印范围"]', scope);
+    await until(() => evaluate(`Boolean(${ui(preview + ' button[aria-label="导出 PDF"]:not(:disabled)')}) && (${predicate})`), scope + ' print scope');
+  };
+  const sheets = index => preview + ' .spreadsheet-print-page:nth-child(' + index + ') .sheet-paper-surface';
+  const countPages = () => evaluate('document.querySelectorAll(' + JSON.stringify(paper) + ').length');
+  const zone = (index, which, position) => sheets(index) + ` [data-sheet-paper-heading="${which}"] [data-section="${position}"]`;
+  const visibleText = selector => evaluate(ui(selector) + '?.textContent');
+  const close = async () => { await hit('close print preview', preview + ' button[aria-label="关闭"]'); };
+  const select = async range => {
+    await pressEnter('.worksheet-formula > input:first-child', range);
+    await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))');
+  };
+  await select('B2:C4');
+  await showPrint();
+  assert.equal(await countPages(), 5);
+  assert.equal(await evaluate(`(() => { const node = ${ui(sheets(1))}; const box = node.getBoundingClientRect();
+    return Math.abs(box.width / box.height - ${f(1).width / f(1).height}) < .01 && box.height > 400; })()`), true, 'whole landscape sheets retain their physical aspect ratio in the preview stack');
+  assert.equal(await evaluate(ui(sheets(1)) + '.dataset.pageNumber'), '7');
+  assert.equal(await visibleText(zone(1, 'header', 'center')), 'Survey cover');
+  assert.equal(await visibleText(zone(1, 'footer', 'right')), 'Approved');
+  assert.equal(await visibleText(zone(2, 'header', 'left')), 'West section');
+  assert.equal(await visibleText(zone(2, 'footer', 'center')), 'Page 8');
+  assert.equal(await visibleText(zone(3, 'header', 'center')), 'Inspection log');
+  assert.equal(await visibleText(zone(3, 'footer', 'right')), 'Receiving');
+  assert.equal(await evaluate('getComputedStyle(' + ui(zone(1, 'header', 'center') + ' span') + ').fontWeight'), '700');
+  assert.equal(await evaluate(ui(sheets(1) + ' table') + '.dataset.lines'), 'true');
+  assert.equal(await evaluate(ui(sheets(1)) + '.dataset.monochrome'), 'true');
+  assert.equal(await evaluate('getComputedStyle(' + ui(zone(1, 'header', 'left') + ' span:last-child') + ').color'), 'rgb(64, 64, 64)');
+  await shot('xlsx-49-authored-print-layout');
+  await selectScope('workbook', 'document.querySelectorAll(' + JSON.stringify(paper) + ').length === 6');
+  assert.equal(await visibleText(paper + '[data-sheet="Daily totals"] td[title="B4"]'), '25');
+  await selectScope('selection', 'document.querySelectorAll(' + JSON.stringify(paper) + ').length === 1');
+  assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll(${JSON.stringify(paper + ' td[title]')}), td => td.title)`), ['B2','C2','B3','C3','B4','C4']);
+  const downloads = join(project, 'printed-output');
+  mkdirSync(downloads);
+  await call('Page.setDownloadBehavior', { behavior: 'allow', downloadPath: downloads });
+  const pdf = join(downloads, name.replace(/\.xlsx$/u, '.pdf'));
+  await hit('export the same preview to PDF', preview + ' button[aria-label="导出 PDF"]');
+  await until(() => existsSync(pdf), 'spreadsheet PDF has downloaded', 30000);
+  if (savedChecklistSamples) copyFileSync(pdf, join(savedChecklistSamples, 'xlsx-49-rendered-selection.pdf'));
+  const exported = await host.runtime.dispatch('document.open', { path: pdf });
+  const exportedPages = (await host.runtime.dispatch('document.preview', { id: exported.id, view: 'text' })).content.pages;
+  assert.equal(exportedPages.length, 1);
+  const pdfText = exportedPages[0].text;
+  assert.match(pdfText, /Survey cover/u);
+  assert.match(pdfText, /Upper sump/u);
+  assert.doesNotMatch(pdfText, /North basin spring survey/u);
+  await call('Page.setDownloadBehavior', { behavior: 'default' });
+  await close();
+
+  await hit('page layout ribbon', '.document-ribbon-tabs [role=tab][aria-label="页面布局"]');
+  const projection = async () => (await host.runtime.dispatch('document.preview', { id: await activeDocument(), view: 'workbench' })).content.workbook.sheets[0];
+  const mutate = async (caption, action, verify) => {
+    const id = await activeDocument();
+    const before = (await host.runtime.dispatch('document.status', { id })).revision;
+    await action();
+    await until(async () => (await host.runtime.dispatch('document.status', { id })).revision > before && verify(await projection()), caption);
+    await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))');
+  };
+  const command = (caption, verify) => mutate(caption, () => hit(caption, operation(caption)), verify);
+  const choose = (caption, item, verify) => mutate(caption + ' ' + item, async () => {
+    await until(async () => {
+      if (await evaluate('Boolean(' + ui(menu(item)) + ')')) return true;
+      await evaluate(`if (!${ui('[role=menu]')}) ${ui(operation(caption))}?.click()`);
+      return false;
+    }, caption + ' menu item ' + item).catch(async cause => {
+      const state = await evaluate(`({
+        names: [...document.querySelectorAll('[role=menuitem]')].map(element => [element.getAttribute('aria-label'), element.disabled]),
+        active: [...document.querySelectorAll('.worksheet-active-cell')].map(cell => cell.dataset.cell),
+        field: ${ui('.worksheet-formula > input:first-child')}?.value,
+      })`);
+      throw new Error(cause.message + ' ' + JSON.stringify(state), { cause });
+    });
+    await hit(item, menu(item));
+  }, verify);
+  const form = (caption, values, verify) => mutate(caption, async () => {
+    await hit(caption, operation(caption));
+    for (const [label, value] of Object.entries(values)) await valueOf(editor + ' [aria-label=' + JSON.stringify(label) + ']', value);
+    await evaluate(ui(editor + ' form') + '.requestSubmit()');
+    await waitForForm();
+  }, verify);
+  await command('清除打印区域', data => !data.printArea);
+  await select('A1:G20');
+  await command('设置打印区域', data => data.printArea === "'Field report'!$A$1:$G$20");
+  await form('重复打印标题', { 行范围:'$1:$2',列范围:'$A:$B' }, data => data.printTitles === "'Field report'!$1:$2,'Field report'!$A:$B");
+  await select('F11');
+  await command('插入行分页符', data => data.printSettings.rowBreaks.breaks.some(item => item.position === 10));
+  await command('插入列分页符', data => data.printSettings.columnBreaks.breaks.some(item => item.position === 5));
+  await select('F11');
+  await choose('移除当前分页符', '移除行分页符', data => !data.printSettings.rowBreaks.breaks.some(item => item.position === 10));
+  await choose('纸张大小', 'A3', data => data.printSettings.pageSetup.paperSize === 8);
+  await command('纵向纸张', data => data.printSettings.pageSetup.orientation === 'portrait');
+  await form('页边距', { '左（英寸）':'0.55', '下（英寸）':'0.82' }, data => data.printSettings.margins.left === .55 && data.printSettings.margins.bottom === .82);
+  await form('编辑页眉', { 首页:'&LNorth basin&C&"Arial,Bold"Revised cover&R&P' }, data => data.printSettings.headerFooter.firstHeader.raw.includes('Revised cover'));
+  await form('编辑页脚', { 偶数页:'&LVerified&CPage &P+2&RShift lead' }, data => data.printSettings.headerFooter.evenFooter.raw.includes('Shift lead'));
+  await command('打印网格线', data => data.printSettings.options.gridLines === false);
+  await command('打印行列标题', data => data.printSettings.options.headings === false);
+  await form('适应页数', { 横向页数:'1', 纵向页数:'2' }, data => data.fitToPage && data.printSettings.pageSetup.fitToWidth === 1 && data.printSettings.pageSetup.fitToHeight === 2);
+  await showPrint();
+  assert.ok((await countPages()) <= 2, 'fitting reduces the paper stack to the requested height');
+  assert.ok(await visibleText(sheets(1) + ' td[title="G1"]'), 'the rightmost selected column fits on the first horizontal page');
+  await close();
+  await saveDocument();
+  const fitted = read();
+  assert.equal(options(fitted).properties.fitToPage, true);
+  assert.deepEqual([options(fitted).pageSetup.fitToWidth, options(fitted).pageSetup.fitToHeight], [1, 2]);
+  assert.ok(fitted.readWorkbookView({ view: 'print', sheet: sheetId, page: 1 }).count <= 2);
+  if (savedChecklistSamples) copyFileSync(file, join(savedChecklistSamples, 'xlsx-49-fitted-print-roundtrip.xlsx'));
+  await form('打印缩放', { 百分比:'91' }, data => !data.fitToPage && data.printSettings.pageSetup.scale === 91);
+  await choose('打印顺序', '先纵向后横向', data => data.printSettings.pageSetup.pageOrder === 'downThenOver');
+  await saveDocument();
+
+  const after = read();
+  assert.deepEqual(after.ast().parseDiagnostics, []);
+  const revision = options(after);
+  assert.deepEqual(revision.rowBreaks.breaks.map(item => item.position), [9]);
+  assert.ok(revision.columnBreaks.breaks.some(item => item.position === 5));
+  assert.deepEqual([revision.pageSetup.fitToWidth, revision.pageSetup.fitToHeight, revision.pageSetup.scale, revision.pageSetup.pageOrder], [1,2,91,'downThenOver']);
+  assert.equal(revision.pageSetup.printerSettingsPartPath, printerPath);
+  const written = unzipSync(readFileSync(file));
+  for (const file of [printerPath, 'xl/worksheets/_rels/sheet1.xml.rels', 'xl/worksheets/sheet2.xml', 'xl/styles.xml', '[Content_Types].xml']) {
+    assert.deepEqual(written[file], unzipSync(source)[file], file);
+  }
+  const native = createXlsxDocumentSession(file, source);
+  const change = native.apply({ kind: 'sheet.setPrintSettings', sheetId, pageSetup: { orientation:'portrait' } });
+  assert.deepEqual(change.changedNodeIds, [`xlsx:worksheet:${sheetId}:print`]);
+  assert.equal(native.state().legacyFallbackCount, 0);
+  assert.equal(createXlsxDocumentSession(file, native.save()).ast().worksheets.get(sheetId).pageSetup.orientation, 'portrait');
+  await reopenSavedOffice(name, sheetGrid);
+  await hit('reopened print editor', 'button.document-mode[aria-label="编辑"]');
+  await until(() => evaluate('Boolean(' + ui('.worksheet-formula-editing') + ')'), 'the reopened workbook editor is painted');
+  await showPrint();
+  assert.equal(await visibleText(zone(1, 'header', 'center')), 'Revised cover');
+  assert.equal(await visibleText(zone(2, 'footer', 'right')), 'Shift lead');
+  assert.equal(await visibleText(zone(2, 'footer', 'center')), 'Page 10');
+  assert.equal(await evaluate(ui(sheets(1) + ' table') + '.dataset.lines'), 'false');
+  assert.equal(await evaluate('Boolean(' + ui(sheets(1) + ' thead') + ')'), false);
+  assert.equal(await evaluate(ui(sheets(1)) + '.style.width'), '1122.52px');
+  await shot('xlsx-49-print-settings-reopened');
+  await close();
+  if (savedChecklistSamples) copyFileSync(file, join(savedChecklistSamples, 'xlsx-49-native-print-roundtrip.xlsx'));
+  passed(...[288,289,290,291,292,293,294,295,296,297,298,299,300,301,303,304,305,306].map(id => 'XLSX-P' + id),
+    ...[297,298,299,300,301,302,304,305,306,307,308,309,310,311,312,313,314,315,316,317].map(id => 'XLSX-E' + id),
+    'XLSX-R068', 'XLSX-R070', 'XLSX-R077', 'XLSX-R078', 'XLSX-R079');
+}

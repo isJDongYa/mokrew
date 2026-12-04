@@ -1,0 +1,58 @@
+// @ts-nocheck
+// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/graphics/pdfPatterns.mjs
+import { pdfDictFromValue, pdfNumberArray as numberArray, pdfNumericValue as numericValue, pdfStreamFromValue, } from '../syntax/pdfValueAccessors.js';
+function resolvePatternValue(context, value) {
+    return context.resolveValue(value);
+}
+function dictValue(context, dict, key) {
+    return resolvePatternValue(context, dict.entries[key]);
+}
+function integerInRange(value, allowedValues, fallback) {
+    const numberValue = numericValue(value);
+    return allowedValues.includes(numberValue ?? NaN) ? numberValue : fallback;
+}
+function normalizedPdfBox(value) {
+    const values = numberArray(value);
+    if (!values || values.length < 4) {
+        return null;
+    }
+    const [x1 = 0, y1 = 0, x2 = 0, y2 = 0] = values;
+    if (x1 === x2 || y1 === y2) {
+        return null;
+    }
+    return [x1, y1, x2, y2];
+}
+function normalizedPdfMatrix(value) {
+    const values = numberArray(value);
+    return values && values.length >= 6
+        ? values.slice(0, 6)
+        : [1, 0, 0, 1, 0, 0];
+}
+export function resolvePdfTilingPattern(context, value) {
+    const stream = pdfStreamFromValue(resolvePatternValue(context, value));
+    if (!stream) {
+        return null;
+    }
+    const patternType = numericValue(dictValue(context, stream.dict, 'PatternType'));
+    if (patternType !== 1) {
+        return null;
+    }
+    const bbox = normalizedPdfBox(dictValue(context, stream.dict, 'BBox'));
+    const xStep = numericValue(dictValue(context, stream.dict, 'XStep'));
+    const yStep = numericValue(dictValue(context, stream.dict, 'YStep'));
+    if (!bbox || xStep === null || yStep === null || xStep === 0 || yStep === 0) {
+        return null;
+    }
+    const resources = resolvePatternValue(context, stream.dict.entries.Resources);
+    return {
+        patternType: 1,
+        paintType: integerInRange(dictValue(context, stream.dict, 'PaintType'), [1, 2], 1),
+        tilingType: integerInRange(dictValue(context, stream.dict, 'TilingType'), [1, 2, 3], 1),
+        bbox,
+        xStep,
+        yStep,
+        matrix: normalizedPdfMatrix(dictValue(context, stream.dict, 'Matrix')),
+        resources: pdfDictFromValue(resources),
+        stream,
+    };
+}

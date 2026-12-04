@@ -1,0 +1,103 @@
+import { childOoxmlElements, getOoxmlAttribute, OOXML_NAMESPACE, parseOoxmlXml } from '@mokrew/document/opc/ooxml/index';
+import { parseRelationships } from '@mokrew/document/opc/projection/xml';
+
+type Key = { column: number; tag: string };
+type Digest = { hash: number };
+export type WordRecipientRule = { active: boolean } & (Key | Digest);
+type WordChild = Parameters<typeof getOoxmlAttribute>[0];
+type Part = Parameters<typeof parseRelationships>[0];
+
+const microsoftWordNamespace = 'http://schemas.microsoft.com/office/word/2006/wordml';
+const wordNamespaces = new Set([OOXML_NAMESPACE.wordprocessingml, OOXML_NAMESPACE.strictWordprocessingml, microsoftWordNamespace]);
+const links = [OOXML_NAMESPACE.relationshipAttributes, OOXML_NAMESPACE.strictRelationshipAttributes];
+
+export function parseWordRecipientRules(pkg: Part, settingsPart: string, odso: WordChild) {
+  if (!odso) return [];
+  const link = childOoxmlElements(odso, odso.name.namespaceUri, 'recipientData')[0];
+  if (!link) return [];
+  const id = links.map(namespace => getOoxmlAttribute(link, namespace, 'id')).find(Boolean);
+  const relation = id ? parseRelationships(pkg, settingsPart).get(id) : undefined;
+  if (!relation || relation.targetMode === 'External' || !/\/(?:recipientData|mailMergeRecipientData)$/u.test(relation.type)) return [];
+  const source = pkg.readText(relation.target);
+  if (!source || source.length > 5 * 1024 * 1024) return [];
+  const document = parseOoxmlXml(source, relation.target);
+  const root = [...wordNamespaces].map(namespace => childOoxmlElements(document, namespace, 'recipients')[0]).find(Boolean);
+  if (!root) return [];
+  const ns = root.name.namespaceUri;
+  const rules: WordRecipientRule[] = [];
+  for (const record of childOoxmlElements(root, ns, 'recipientData').slice(0, 10_000)) {
+    const value = (name: string) => getOoxmlAttribute(childOoxmlElements(record, ns, name)[0], ns, 'val');
+    const activeText = value('active');
+    const active = activeText === undefined || !/^(?:false|0|off)$/iu.test(activeText);
+    const hash = value('hash');
+    if (hash !== undefined && /^-?[0-9]{1,10}$/u.test(hash)) {
+      const parsed = Number(hash);
+      if (parsed >= -2_147_483_648 && parsed <= 0xffff_ffff) rules.push({ active, hash: parsed >>> 0 });
+      continue;
+    }
+    const column = value('column');
+    const tag = value('uniqueTag')?.replace(/\s/gu, '');
+    if (column !== undefined && /^[0-9]{1,5}$/u.test(column) && tag && tag.length <= 131_072
+      && tag.length % 4 === 0 && /^[a-z0-9+/]+={0,2}$/iu.test(tag)) {
+      rules.push({ active, column: Number(column), tag });
+    }
+  }
+  return rules;
+}
+
+function mix(previous: number, addition: number) {
+  const exact = (Math.imul(131, previous) + addition) >>> 0;
+  return exact >= 4_294_967_291 ? exact - 4_294_967_291 : exact;
+}
+
+export function wordMergeRowHash(row: readonly string[]): number {
+  let combined = 0;
+  for (const cell of row) {
+    let hashed = 0;
+    for (let index = 0; index < cell.length; index++) hashed = mix(hashed, cell.charCodeAt(index));
+    if (hashed) combined = mix(combined, hashed);
+  }
+  return combined;
+}
+
+export function wordUniqueTagFallback(hash: number) {
+  const tag = Buffer.alloc(128);
+  tag.writeUInt32LE(hash);
+  return tag.toString('base64');
+}
+
+export function wordExcludedRecipients(records: readonly string[][], rules: readonly WordRecipientRule[]) {
+  if (!rules.length) return [];
+  const hashes = new Map<number, boolean>();
+  const byColumn = new Map<number, Map<string, boolean>>();
+  const emptyColumns = new Map<number, boolean>();
+  for (const rule of rules) {
+    if ('hash' in rule) {
+      hashes.set(rule.hash, rule.active);
+      continue;
+    }
+    const bytes = Buffer.from(rule.tag, 'base64');
+    if (!emptyColumns.has(rule.column)) emptyColumns.set(rule.column, records.every(row => !row[rule.column]));
+    if (bytes.length === 128 && !bytes.subarray(4).some(Boolean)
+      && (rule.column === 62 || emptyColumns.get(rule.column))) {
+      hashes.set(bytes.readUInt32LE(), rule.active);
+      continue;
+    }
+    const values = byColumn.get(rule.column) ?? new Map<string, boolean>();
+    values.set(rule.tag, rule.active);
+    byColumn.set(rule.column, values);
+  }
+  return records.flatMap((row, index) => {
+    const hashed = hashes.size ? hashes.get(wordMergeRowHash(row)) : undefined;
+    if (hashed !== undefined) return hashed ? [] : [index];
+    for (const [column, values] of byColumn) {
+      const cell = row[column];
+      if (!cell) continue;
+      const utf8 = Buffer.from(cell, 'utf8').toString('base64');
+      const utf16 = Buffer.from(cell, 'utf16le').toString('base64');
+      const active = values.get(utf8) ?? values.get(utf16);
+      if (active !== undefined) return active ? [] : [index];
+    }
+    return [];
+  });
+}

@@ -1,0 +1,140 @@
+{
+  "id": "mokrew.terminals",
+  "version": "0.5.0",
+  "entry": "./dist/index.js",
+  "provides": [
+    {
+      "id": "mokrew.terminals.operations",
+      "version": 1,
+      "interaction": "mixed",
+      "operations": [
+        "terminal.list",
+        "terminal.start",
+        "terminal.read",
+        "terminal.write",
+        "terminal.resize",
+        "terminal.stop",
+        "terminal.close"
+      ]
+    },
+    {
+      "id": "mokrew.terminals",
+      "version": 1,
+      "interaction": "mixed",
+      "operations": [
+        "snapshot",
+        "subscribe"
+      ]
+    }
+  ],
+  "needs": [
+    {
+      "trait": {
+        "id": "mokrew.workspace",
+        "version": 1,
+        "interaction": "call",
+        "operations": [
+          "workspace",
+          "selected",
+          "snapshot",
+          "refresh",
+          "restoreIn",
+          "matchesRestored",
+          "movePathsIn"
+        ]
+      }
+    },
+    {
+      "trait": {
+        "id": "mokrew.tools",
+        "version": 1,
+        "interaction": "mixed",
+        "operations": [
+          "available",
+          "prepare",
+          "compactResult",
+          "isReadOnly",
+          "scope",
+          "setOutput",
+          "register",
+          "path",
+          "plan",
+          "output"
+        ]
+      }
+    },
+    {
+      "trait": {
+        "id": "mokrew.session.context",
+        "version": 1,
+        "interaction": "call",
+        "operations": [
+          "context"
+        ]
+      }
+    },
+    {
+      "trait": {
+        "id": "mokrew.environment",
+        "version": 1,
+        "interaction": "mixed",
+        "operations": [
+          "prepareShell",
+          "track"
+        ]
+      }
+    }
+  ],
+  "environment": [
+    {
+      "trait": {
+        "id": "sand.file",
+        "version": 1,
+        "interaction": "call",
+        "operations": [
+          "createReadStream",
+          "existsSync",
+          "mkdirSync",
+          "readFileSync",
+          "readdirSync",
+          "realpathSync",
+          "renameSync",
+          "rmSync",
+          "statSync",
+          "unlinkSync",
+          "atomicWrite"
+        ]
+      }
+    },
+    {
+      "trait": {
+        "id": "sand.process",
+        "version": 1,
+        "interaction": "mixed",
+        "operations": [
+          "spawn",
+          "openTerminal",
+          "startCommand"
+        ]
+      }
+    }
+  ],
+  "dependencies": [],
+  "optionalDependencies": [],
+  "views": [
+    "terminal"
+  ],
+  "tools": [
+    "terminal_query",
+    "terminal_run"
+  ],
+  "actions": [
+    "terminal.list",
+    "terminal.start",
+    "terminal.read",
+    "terminal.write",
+    "terminal.resize",
+    "terminal.stop",
+    "terminal.close"
+  ]
+}

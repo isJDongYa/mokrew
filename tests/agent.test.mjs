@@ -1,0 +1,1297 @@
+import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { once } from 'node:events';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { promisify } from 'node:util';
+import { RunningTree } from '../dist/tree/node_modules/@mokrew/tree/dist/startup.js';
+import { Host } from '../dist/tree/node_modules/@mokrew/tree/dist/transport.js';
+
+const run = promisify(execFile);
+const wait = () => AbortSignal.timeout(8000);
+const defaultWorkspace = mkdtempSync(join(tmpdir(), 'mokrew-agent-workspace-'));
+process.env.MOKREW_DEFAULT_WORKSPACE_DIR = defaultWorkspace;
+test.after(() => rmSync(defaultWorkspace, { recursive: true, force: true }));
+
+function runtimeFixture(t) {
+  const folder = mkdtempSync(join(tmpdir(), 'mokrew-test-'));
+  const runtime = new RunningTree(join(folder, 'data'));
+  t.after(async () => { await runtime.close(); rmSync(folder, { recursive: true, force: true }); });
+  return { runtime, folder };
+}
+
+async function fakeProvider(t, handler, title = () => text('')) {
+  const server = createServer(async (request, response) => {
+    try {
+      if (request.method === 'GET') {
+        response.setHeader('content-type', 'application/json');
+        response.end(JSON.stringify({ data: [{ id: 'fixture', context_window: 32768, max_output_tokens: 2048 }] }));
+        return;
+      }
+      const chunks = [];
+      for await (const chunk of request) chunks.push(chunk);
+      const body = JSON.parse(Buffer.concat(chunks).toString());
+      const summarize = body.messages?.[0]?.content?.startsWith('根据第一条消息生成会话标题。');
+      const reply = await (summarize ? title : handler)(body, request);
+      response.setHeader('content-type', 'text/event-stream');
+      response.end(reply.map(frame => 'data: ' + JSON.stringify(frame) + '\n\n').join('') + 'data: [DONE]\n\n');
+    } catch (error) {
+      response.statusCode = 500;
+      response.end(JSON.stringify({ error: { message: error.message } }));
+    }
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => { server.close(); server.closeAllConnections(); });
+  return 'http://127.0.0.1:' + server.address().port + '/v1';
+}
+
+function text(value) {
+  return [{ choices: [{ delta: { content: value } }] }, { choices: [{ delta: {}, finish_reason: 'stop' }] }];
+}
+function called(name, input, id = 'fixture-call') {
+  return [
+    { choices: [{ delta: { tool_calls: [{ index: 0, id, type: 'function', function: { name, arguments: JSON.stringify(input) } }] } }] },
+    { choices: [{ delta: {}, finish_reason: 'tool_calls' }] },
+  ];
+}
+async function choose(runtime, url) {
+  await runtime.dispatch('provider.set', { id: 'local', protocol: 'openai-chat', url, key: 'fake-key' });
+  await runtime.dispatch('model.use', { modelId: 'fixture' });
+}
+
+test('the first message saves a provisional title and summarizes independently without overriding manual names', { timeout: 25000 }, async t => {
+  const { runtime } = runtimeFixture(t);
+  const firstTitle = Promise.withResolvers();
+  const releaseFirst = Promise.withResolvers();
+  const manualTitle = Promise.withResolvers();
+  const releaseManual = Promise.withResolvers();
+  t.after(() => { releaseFirst.resolve(); releaseManual.resolve() });
+  let titleRequests = 0;
+  const url = await fakeProvider(t, body => {
+    assert.ok(body.tools.length > 0);
+    return text('main reply');
+  }, async body => {
+    assert.equal(body.model, 'fixture');
+    assert.equal(body.tools, undefined);
+    assert.equal(body.messages.length, 2);
+    titleRequests++;
+    if (body.messages.at(-1).content.startsWith('Keep the manual')) {
+      manualTitle.resolve();
+      await releaseManual.promise;
+      return text('A model title');
+    }
+    firstTitle.resolve();
+    await releaseFirst.promise;
+    return text('标题：“' + '题'.repeat(32) + '”\n解释');
+  });
+  await choose(runtime, url);
+  const input = { text: 'Inspect the first task. This second sentence stays out.', requestId: 'first-title-fixture' };
+  const first = await runtime.dispatch('message.send', input);
+  assert.equal((await runtime.dispatch('session.show', { id: first.sessionId })).name, 'Inspect the first task');
+  await firstTitle.promise;
+  const completed = await runtime.dispatch('message.wait', { requestId: first.requestId });
+  assert.equal(completed.turn.steps[0].text, 'main reply');
+  assert.equal((await runtime.dispatch('session.show', { id: first.sessionId })).name, 'Inspect the first task');
+  assert.deepEqual(await runtime.dispatch('message.send', input), completed.receipt);
+  releaseFirst.resolve();
+  await runtime.sessions.idle();
+  assert.equal((await runtime.dispatch('session.show', { id: first.sessionId })).name, '题'.repeat(24));
+  const follow = await runtime.dispatch('message.send', { session: first.sessionId, text: 'A follow-up' });
+  await runtime.dispatch('message.wait', { requestId: follow.requestId });
+  assert.equal(titleRequests, 1);
+
+  const manual = await runtime.dispatch('message.send', { text: 'Keep the manual name.' });
+  await manualTitle.promise;
+  await runtime.dispatch('session.rename', { id: manual.sessionId, name: 'My chosen title' });
+  releaseManual.resolve();
+  await runtime.sessions.idle();
+  assert.equal((await runtime.dispatch('session.show', { id: manual.sessionId })).name, 'My chosen title');
+  assert.equal(titleRequests, 2);
+});
+
+test('directory system prompts retain their ID when moved and existing chats retain their prompt', { timeout: 25000 }, async t => {
+  const { runtime, folder } = runtimeFixture(t);
+  const began = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  t.after(() => release.resolve());
+  const prompts = [];
+  const url = await fakeProvider(t, async body => {
+    prompts.push(body.messages[0].content);
+    if (prompts.length === 1) {
+      began.resolve();
+      await release.promise;
+      return called('terminal_query', { query: 'pwd' });
+    }
+    return text('Completed');
+  });
+  await choose(runtime, url);
+  const id = 'review-prompt';
+  const previous = await runtime.dispatch('template.save', {
+    id, name: 'Review prompt', category: '开发', purpose: 'Inspect changes',
+    tags: ['Git', ' Review ', 'git'], body: 'Review carefully.\nStay concise.',
+  });
+  assert.deepEqual(previous.tags, ['Git', 'Review']);
+  const root = join(folder, 'data', 'data', 'templates');
+  const firstPath = join(root, '开发', previous.name, 'PROMPT.md');
+  assert.match(readFileSync(firstPath, 'utf8'), /id: review-prompt/u);
+  assert.match(readFileSync(firstPath, 'utf8'), /Review carefully/u);
+  const listed = await runtime.dispatch('template.list');
+  assert.equal(listed[0].category, '开发');
+  assert.equal(Object.hasOwn(listed[0], 'body'), false);
+  const first = await runtime.dispatch('message.send', { template: id, text: 'First round' });
+  await began.promise;
+  const moved = await runtime.dispatch('template.save', { id, category: '维护', body: 'Use the updated instructions.' });
+  assert.equal(moved.id, id);
+  assert.equal(existsSync(firstPath), false);
+  assert.equal((await runtime.dispatch('template.show', { id })).category, '维护');
+  assert.equal(runtime.tools.available().some(tool => ['template_list', 'template_read'].includes(tool.name)), false);
+  release.resolve();
+  await runtime.dispatch('message.wait', { requestId: first.requestId });
+  const second = await runtime.dispatch('message.send', { session: first.sessionId, text: 'Second round' });
+  await runtime.dispatch('message.wait', { requestId: second.requestId });
+  const fresh = await runtime.dispatch('message.send', { template: id, text: 'New chat from the same template' });
+  await runtime.dispatch('message.wait', { requestId: fresh.requestId });
+  assert.equal(prompts.length, 4);
+  assert.ok(prompts[0].startsWith(previous.body));
+  assert.ok(prompts[1].startsWith(previous.body));
+  assert.ok(prompts[2].startsWith(previous.body));
+  assert.ok(prompts[3].startsWith(moved.body));
+  const session = await runtime.dispatch('session.show', { id: first.sessionId });
+  assert.equal(session.systemPrompt, previous.body);
+  await runtime.dispatch('template.remove', { id });
+  assert.equal((await runtime.dispatch('template.list')).length, 0);
+  assert.equal((await runtime.dispatch('session.show', { id: first.sessionId })).systemPrompt, previous.body);
+});
+
+test('Tasker freezes its locale and prompt while a message freezes its skill and reference context', async t => {
+  const { runtime, folder } = runtimeFixture(t);
+  const skill = join(runtime.store.paths.skills, 'citation-check');
+  mkdirSync(skill, { recursive: true });
+  writeFileSync(join(skill, 'SKILL.md'), '---\nname: Citation Check\ndescription: Check the cited material\n---\nOriginal selected skill body');
+  const file = join(folder, 'notes.txt');
+  writeFileSync(file, 'Referenced file contents');
+  const received = [];
+  await choose(runtime, await fakeProvider(t, body => {
+    received.push({ system: body.messages[0].content, latest: body.messages.at(-1).content, tools: body.tools.map(tool => tool.function.name) });
+    return text('verified');
+  }));
+  const chat = await runtime.dispatch('session.new', { language: 'en-US', name: 'English task' });
+  const work = await runtime.dispatch('message.send', { session: chat.id, language: 'zh-CN', text: 'Review these references',
+    references: [{ kind: 'file', path: file }, { kind: 'directory', path: folder }, { kind: 'skill', id: 'citation-check' }] });
+  writeFileSync(join(skill, 'SKILL.md'), 'Updated skill body');
+  const completed = await runtime.dispatch('message.wait', { requestId: work.requestId });
+  assert.match(received[0].latest, /\[REFERENCES\][\s\S]*notes\.txt/);
+  assert.match(received[0].latest, /\[SKILL MUST USE\][\s\S]*Original selected skill body/);
+  assert.equal(completed.turn.input.prompt, received[0].latest);
+  assert.equal(received[0].system, chat.systemPrompt);
+  assert.equal(received[0].system.match(/^## \d+\./gm).length, 8);
+  assert.match(chat.systemPrompt, /Tool operating procedures/);
+  assert.ok(!received[0].tools.includes('file_write'));
+  await runtime.dispatch('session.permissionMode', { id: chat.id, mode: 'full' });
+  const followUp = await runtime.dispatch('message.send', { session: chat.id, language: 'zh-CN', text: 'Follow up' });
+  await runtime.dispatch('message.wait', { requestId: followUp.requestId });
+  assert.equal(received[1].system, received[0].system);
+  assert.equal(received[1].latest, 'Follow up');
+  assert.ok(received[1].tools.includes('file_write'));
+  const chinese = await runtime.dispatch('session.new', { language: 'zh-CN' });
+  assert.equal(chinese.systemPrompt.match(/^## \d+\./gm).length, 8);
+  assert.match(chinese.systemPrompt, /任务执行者/);
+  assert.equal((await runtime.dispatch('message.send', { requestId: work.requestId, text: 'Different retry' })).requestId, work.requestId);
+});
+
+test('a cited home document keeps its native working copy when the first message starts a chat', async t => {
+  const { runtime, folder } = runtimeFixture(t);
+  const workspace = await runtime.dispatch('workspace.add', { path: folder });
+  const create = async name => {
+    const path = join(folder, name);
+    const file = await runtime.dispatch('tool.invoke', { name: 'document_create_docx', workspace: workspace.id,
+      input: { path } });
+    assert.equal(file.ok, true);
+    return runtime.dispatch('document.open', { path, homeWorkspace: workspace.id });
+  };
+  const doc = await create('reference.docx');
+  const privateDoc = await create('private.docx');
+  const scope = { id: doc.id, homeWorkspace: workspace.id };
+  await runtime.dispatch('document.mode', { ...scope, edit: true });
+  await runtime.dispatch('document.command', { ...scope, command: { kind: 'word.insertParagraph', text: 'Unsaved native reference' } });
+  const view = await runtime.dispatch('document.preview', scope);
+  const paragraph = view.content.word.blocks.find(item => item.text === 'Unsaved native reference');
+  assert.ok(paragraph.id);
+  let calls = 0;
+  await choose(runtime, await fakeProvider(t, body => {
+    calls++;
+    if (calls === 1) {
+      assert.match(body.messages.at(-1).content, /Unsaved native reference/);
+      return called('document_read', { id: doc.id }, 'cited-copy');
+    }
+    if (calls === 2) return called('document_read', { id: privateDoc.id }, 'unrelated-copy');
+    return text('verified');
+  }));
+  const first = await runtime.dispatch('message.send', { workspace: workspace.id, text: 'Read this selection',
+    references: [{ kind: 'document', documentId: doc.id, revision: view.document.revision, excerpt: paragraph.text,
+      anchor: { format: 'docx', start: { paragraphId: paragraph.id, offset: 0 }, end: { paragraphId: paragraph.id, offset: paragraph.text.length } } }] });
+  const { turn } = await runtime.dispatch('message.wait', { requestId: first.requestId });
+  assert.equal(calls, 3);
+  const tools = turn.steps.flatMap(step => step.kind === 'assistant' ? step.tools : []);
+  const cited = tools.find(step => step.id === 'cited-copy');
+  const unrelated = tools.find(step => step.id === 'unrelated-copy');
+  assert.equal(cited.result.ok, true);
+  const contents = cited.result.detailResource ? runtime.resources.bytes(cited.result.detailResource).toString() : cited.result.text;
+  assert.match(contents, /Unsaved native reference/);
+  assert.equal(unrelated.result.ok, false);
+});
+
+test('standalone CLI discovers a model, streams a response and reopens the persisted session', async t => {
+  const url = await fakeProvider(t, body => {
+    assert.equal(body.model, 'fixture');
+    assert.equal(body.messages.at(-1).content, '来自标准输入\n第二行');
+    return text('已收到');
+  });
+  const folder = mkdtempSync(join(tmpdir(), 'mokrew-cli-'));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  const env = { ...process.env, MOKREW_DATA_DIR: folder, MOKREW_RUNTIME_URL: '', MOKREW_RUNTIME_TOKEN: '' };
+  const command = (...args) => run(process.execPath, ['dist/tree/cli.js', ...args, '--json'], { env }).then(({ stdout }) => JSON.parse(stdout));
+  const provider = await command('provider', 'set', 'test', '--url', url, '--protocol', 'openai-chat');
+  assert.equal(provider.models[0].id, 'fixture');
+  await command('model', 'use', 'fixture');
+  const input = join(folder, 'input.txt');
+  const { writeFileSync, openSync, closeSync } = await import('node:fs');
+  const { spawn } = await import('node:child_process');
+  writeFileSync(input, '来自标准输入\n第二行');
+  const fd = openSync(input, 'r');
+  try {
+    const child = spawn(process.execPath, ['dist/tree/cli.js', 'msg', 'send', '--from-stdin', '--json'], { env, stdio: [fd, 'pipe', 'pipe'] });
+    const buffers = [];
+    child.stdout.on('data', chunk => buffers.push(chunk));
+    const [code] = await once(child, 'close');
+    assert.equal(code, 0);
+    const result = JSON.parse(Buffer.concat(buffers).toString());
+    assert.equal(result.receipt.state, 'complete');
+    assert.equal(result.turn.steps[0].text, '已收到');
+    const restored = await command('ss', 'show', result.sessionId);
+    assert.equal(restored.turns[0].steps[0].text, '已收到');
+    assert.equal(restored.permissionMode, 'read-only');
+    assert.equal((await command('session', 'permission', result.sessionId, 'full')).permissionMode, 'full');
+    assert.equal((await command('ss', 'show', result.sessionId)).permissionMode, 'full');
+    assert.equal((await command('ss', 'new', '--permission-mode=full')).permissionMode, 'full');
+  } finally {
+    closeSync(fd);
+  }
+});
+
+test('steering reaches the same turn before completion and ordinary input remains in FIFO order', async t => {
+  const { runtime } = runtimeFixture(t);
+  const first = Promise.withResolvers();
+  const proceed = Promise.withResolvers();
+  t.after(() => proceed.resolve());
+  const seen = [];
+  const url = await fakeProvider(t, async body => {
+    const users = body.messages.filter(message => message.role === 'user').map(message => message.content);
+    seen.push(users);
+    if (seen.length === 1) {
+      first.resolve();
+      await proceed.promise;
+      return text('first answer');
+    }
+    return text('answer for ' + users.at(-1));
+  });
+  await choose(runtime, url);
+  const initial = await runtime.dispatch('message.send', { text: 'first', requestId: 'one' });
+  await first.promise;
+  const current = runtime.sessions.get(initial.sessionId);
+  await runtime.dispatch('message.send', { session: current.id, text: 'queued', requestId: 'two' });
+  const steer = await runtime.dispatch('message.send', {
+    session: current.id, turnId: current.activeTurnId, text: 'adjusted', requestId: 'adjust', mode: 'steer',
+  });
+  assert.equal(steer.state, 'supplement');
+  await assert.rejects(runtime.dispatch('message.send', {
+    session: current.id, turnId: 'stale', text: 'wrong', mode: 'steer',
+  }), /轮次/);
+  proceed.resolve();
+  await runtime.sessions.waitRequest('two', wait(), false);
+  const history = runtime.sessions.get(current.id).turns;
+  assert.deepEqual(seen.map(users => users.at(-1)), ['first', 'adjusted', 'queued']);
+  assert.equal(history.length, 2);
+  assert.equal(history[0].id, current.activeTurnId);
+  assert.equal(history[0].steps[1].kind, 'supplement');
+  assert.equal(history[1].input.text, 'queued');
+});
+
+test('read-only and full sessions expose different tools and return paired results without approval', async t => {
+  const { runtime, folder } = runtimeFixture(t);
+  const advertised = [];
+  const url = await fakeProvider(t, body => {
+    const last = body.messages.at(-1);
+    if (last.role === 'tool') {
+      assert.equal(last.tool_call_id, 'fixture-call');
+      const result = JSON.parse(last.content);
+      return text(result.ok ? 'tool succeeded' : 'tool blocked');
+    }
+    advertised.push(body.tools.map(tool => tool.function.name));
+    if (last.content === 'write') return called('file_write', { path: 'effect.txt', content: 'workspace effect' });
+    if (last.content === 'read') return called('file_read', { path: 'source.txt' });
+    if (last.content === 'shell') return called('terminal_run', { command: 'printf altered > prohibited.txt' });
+    return text('edited');
+  });
+  await choose(runtime, url);
+  const work = await runtime.dispatch('workspace.add', { path: folder });
+  writeFileSync(join(folder, 'source.txt'), 'unchanged source');
+  const invoke = async (text, args = {}) => {
+    const request = await runtime.dispatch('message.send', { text, workspace: work.id, ...args });
+    const { turn, receipt } = await runtime.sessions.waitRequest(request.requestId, wait(), true);
+    assert.equal(receipt.state, 'complete');
+    assert.equal(turn.steps[0].tools[0].state, 'done');
+    return { request, turn, tool: turn.steps[0].tools[0] };
+  };
+  const readonly = await invoke('write');
+  assert.equal((await runtime.dispatch('session.show', { id: readonly.request.sessionId })).permissionMode, 'read-only');
+  assert.ok(advertised[0].includes('file_read'));
+  assert.ok(!advertised[0].includes('file_write') && !advertised[0].includes('terminal_run'));
+  assert.equal(readonly.tool.result.ok, false);
+  assert.match(readonly.tool.result.text, /只读/u);
+  assert.throws(() => readFileSync(join(folder, 'effect.txt')), { code: 'ENOENT' });
+  const shell = await invoke('shell', { session: readonly.request.sessionId });
+  assert.equal(shell.tool.result.ok, false);
+  assert.throws(() => readFileSync(join(folder, 'prohibited.txt')), { code: 'ENOENT' });
+  const reading = await invoke('read', { session: readonly.request.sessionId });
+  assert.equal(reading.tool.result.ok, true);
+  assert.equal(reading.tool.result.text, 'unchanged source');
+
+  const full = await invoke('write', { permissionMode: 'full' });
+  assert.equal((await runtime.dispatch('session.show', { id: full.request.sessionId })).permissionMode, 'full');
+  assert.equal(full.tool.result.ok, true);
+  assert.ok(advertised.at(-1).includes('file_write') && advertised.at(-1).includes('terminal_run'));
+  assert.equal(readFileSync(join(folder, 'effect.txt'), 'utf8'), 'workspace effect');
+  assert.equal((await runtime.dispatch('session.show', { id: readonly.request.sessionId })).permissionMode, 'read-only');
+  const request = full.request;
+  const replacement = await runtime.dispatch('message.send', { mode: 'replace', session: request.sessionId, text: 'new' });
+  await runtime.sessions.waitRequest(replacement.requestId, wait(), false);
+  assert.equal(readFileSync(join(folder, 'effect.txt'), 'utf8'), 'workspace effect');
+  const result = await runtime.dispatch('session.show', { id: request.sessionId });
+  assert.equal(result.turns.length, 1);
+  assert.equal(result.turns[0].input.text, 'new');
+  assert.notEqual(result.turns[0].id, full.turn.id);
+  assert.equal(result.turns[0].steps[0].text, 'edited');
+});
+
+test('changing to read-only immediately blocks pending writes and stops a running mutation', { timeout: 20000 }, async t => {
+  const { runtime, folder } = runtimeFixture(t);
+  const offered = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const executing = Promise.withResolvers();
+  t.after(() => release.resolve());
+  let interrupted = false;
+  runtime.tools.register({ name: 'fixture_waiting_mutation', description: 'fixture', parameters: { type: 'object' },
+    prepare: (_args, { signal }) => ({ target: 'fixture', canRetry: false, async execute() {
+      executing.resolve();
+      await new Promise((_, reject) => signal.addEventListener('abort', () => {
+        interrupted = true;
+        reject(signal.reason);
+      }, { once: true }));
+    } }),
+  });
+  const url = await fakeProvider(t, async body => {
+    const latest = body.messages.at(-1);
+    if (latest.role === 'tool') return text('observed tool result');
+    if (latest.content === 'start a running mutation') return called('fixture_waiting_mutation', {}, 'running-write');
+    offered.resolve();
+    await release.promise;
+    return called('file_write', { path: 'delayed.txt', content: 'blocked after downgrade' }, 'pending-write');
+  });
+  await choose(runtime, url);
+  const workspace = await runtime.dispatch('workspace.add', { path: folder });
+  const initial = await runtime.dispatch('message.send', { text: 'plan a write', workspace: workspace.id, permissionMode: 'full' });
+  const setMode = mode => runtime.dispatch('session.permissionMode', { id: initial.sessionId, mode });
+  await offered.promise;
+  assert.equal((await setMode('read-only')).permissionMode, 'read-only');
+  release.resolve();
+  const blocked = await runtime.sessions.waitRequest(initial.requestId, wait(), false);
+  assert.equal(blocked.receipt.state, 'complete');
+  assert.match(blocked.turn.steps[0].tools[0].result.text, /只读/u);
+  assert.throws(() => readFileSync(join(folder, 'delayed.txt')), { code: 'ENOENT' });
+
+  await setMode('full');
+  const active = await runtime.dispatch('message.send', { text: 'start a running mutation', session: initial.sessionId });
+  await executing.promise;
+  assert.equal((await setMode('read-only')).permissionMode, 'read-only');
+  assert.ok(interrupted);
+  const stopped = await runtime.sessions.waitRequest(active.requestId, wait(), false);
+  assert.equal(stopped.receipt.state, 'cancelled');
+  assert.equal(stopped.turn.status, 'stopped');
+  const call = stopped.turn.steps[0].tools[0];
+  assert.deepEqual([call.id, call.uncertainty, call.result.ok], ['running-write', 'cancelled', false]);
+  assert.equal(runtime.store.read().effects.filter(item => item.turnId === stopped.turn.id && item.callId === call.id).length, 1);
+});
+
+test('workspace replacement checks the entire preview and preserves text encodings beyond the displayed results', async t => {
+  const { runtime, folder } = runtimeFixture(t);
+  const project = join(folder, 'project');
+  const nested = join(project, 'nested');
+  mkdirSync(nested, { recursive: true });
+  const first = join(project, 'a.md');
+  const second = join(nested, 'b.md');
+  const excluded = join(nested, 'skip.md');
+  const bom = Buffer.from([0xff, 0xfe]);
+  const wideText = text => Buffer.concat([bom, Buffer.from(text, 'utf16le')]);
+  writeFileSync(first, wideText('Plan TO+DO\r\nTO+DO\r\n'));
+  writeFileSync(second, 'to+do and TO+DO\n');
+  writeFileSync(excluded, 'TO+DO');
+  const workspace = await runtime.dispatch('workspace.add', { path: project });
+  const invoke = (name, input) => runtime.dispatch('tool.invoke', { name, input, workspace: workspace.id });
+  const scope = { path: '.', query: 'to+do', include: '**/*.md', exclude: '*/skip.md' };
+  const scan = async () => (await invoke('file_search', { ...scope, details: true, limit: 1 })).value;
+  const preview = await scan();
+  assert.equal(preview.hits.length, 1);
+  assert.equal(preview.count, 4);
+  assert.equal(preview.paths.length, 2);
+  const plan = { ...scope, replacement: '$&', version: preview.version };
+  writeFileSync(second, 'changed to+do and TO+DO\n');
+  await assert.rejects(invoke('file_replace_all', plan), /搜索结果已变化/);
+  assert.deepEqual(readFileSync(first), wideText('Plan TO+DO\r\nTO+DO\r\n'));
+  const result = await invoke('file_replace_all', { ...plan, version: (await scan()).version });
+  assert.equal(result.value.paths.length, 2);
+  assert.equal(result.value.count, 4);
+  assert.deepEqual(readFileSync(first), wideText('Plan $&\r\n$&\r\n'));
+  assert.equal(readFileSync(second, 'utf8'), 'changed $& and $&\n');
+  assert.equal(readFileSync(excluded, 'utf8'), 'TO+DO');
+});
+
+test('archive holds workspace identity and restores through a deduplicated virtual workspace', async t => {
+  const { runtime, folder } = runtimeFixture(t);
+  const workspace = await runtime.dispatch('workspace.add', { path: folder, name: '原工作区' });
+  const first = await runtime.dispatch('session.new', { workspace: workspace.id });
+  const next = await runtime.dispatch('session.new', { workspace: workspace.id });
+  await assert.rejects(runtime.dispatch('workspace.delete', { id: workspace.id }), /关联未归档/);
+  await runtime.dispatch('session.archive.add', { id: first.id });
+  await runtime.dispatch('session.archive.add', { id: next.id });
+  await runtime.dispatch('workspace.delete', { id: workspace.id });
+  const restored1 = await runtime.dispatch('session.archive.restore', { id: first.id });
+  const restored2 = await runtime.dispatch('session.archive.restore', { id: next.id });
+  assert.equal(restored1.id, first.id);
+  assert.equal(restored1.workspaceId, restored2.workspaceId);
+  const virtual = await runtime.dispatch('workspace.show', { id: restored1.workspaceId });
+  assert.equal(virtual.path, undefined);
+  assert.equal(virtual.name, workspace.name);
+  await assert.rejects(runtime.dispatch('session.archive.delete', { id: first.id }), /未找到/);
+});
+
+test('explicit host protects actions and shuts down its listeners', async t => {
+  const directory = mkdtempSync(join(tmpdir(), 'mokrew-host-'));
+  const host = await Host.open(directory, { port: 0 });
+  try {
+    const endpoint = host.address.url + '/api/action';
+    const body = JSON.stringify({ action: 'runtime.status' });
+    assert.throws(() => new RunningTree(directory), /运行端|已占用/);
+    let response = await fetch(endpoint, { method: 'POST', body });
+    assert.equal(response.status, 401);
+    response = await fetch(endpoint, { method: 'POST', body, headers: {
+      authorization: 'Bearer ' + host.token, origin: 'https://example.invalid',
+    } });
+    assert.equal(response.status, 401);
+    response = await fetch(endpoint, { method: 'POST', body, headers: { authorization: 'Bearer ' + host.token } });
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).result.state, 'ready');
+  } finally {
+    await host.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('the standalone CLI delegates a one-level subtask with a dedicated persisted prompt', async t => {
+  const childPrompt = 'Review only the child payload. Return the shortest accurate finding.';
+  const url = await fakeProvider(t, body => {
+    const last = body.messages.at(-1);
+    if (last.role === 'tool') {
+      const value = JSON.parse(last.content);
+      if (last.tool_call_id === 'forged-child-tool') {
+        assert.equal(value.ok, false);
+        assert.match(value.text, /工具不可用/);
+        return text('child answered');
+      }
+      assert.equal(value.ok, true);
+      if (last.tool_call_id === 'create-child') {
+        const child = JSON.parse(value.text);
+        return called('subtask_wait', { request: child.requestId }, 'wait-child');
+      }
+      assert.match(value.text, /child answered/);
+      return text('parent finished');
+    }
+    if (last.content.includes('child payload')) {
+      assert.equal(body.messages[0].content, childPrompt);
+      assert.equal(body.tools.some(tool => /^(session|subtask)_/u.test(tool.function.name)), false);
+      return called('subtask_create', { text: 'nested', systemPrompt: 'Nested agent' }, 'forged-child-tool');
+    }
+    assert.match(body.messages[0].content, /Write a short child report/);
+    const spec = body.tools.find(tool => tool.function.name === 'subtask_create').function.parameters;
+    assert.equal(spec.properties.template, undefined);
+    assert.ok(spec.required.includes('systemPrompt'));
+    return called('subtask_create', { name: 'Child', text: 'child payload', systemPrompt: childPrompt }, 'create-child');
+  });
+  const home = mkdtempSync(join(tmpdir(), 'mokrew-child-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const env = { ...process.env, MOKREW_DATA_DIR: join(home, 'state'), MOKREW_RUNTIME_URL: '', MOKREW_RUNTIME_TOKEN: '' };
+  const command = (...args) => run(process.execPath, ['dist/tree/cli.js', ...args, '--json'], { env })
+    .then(({ stdout }) => JSON.parse(stdout));
+  const workspace = await command('ws', 'add', home, '--name', 'Scope');
+  await command('provider', 'set', 'echo', '--url', url, '--protocol', 'openai-chat');
+  await command('model', 'use', 'fixture');
+  await command('template', 'save', 'brief', 'Write a short child report', '--name', 'Brief', '--purpose', 'Different instructions');
+  const parent = await command('msg', 'send', 'parent task', '--workspace', workspace.id, '--template', 'brief', '--permission-mode', 'full');
+  assert.equal(parent.turn.steps.at(-1).text, 'parent finished');
+  const sessions = await command('ss', 'list');
+  const child = sessions.find(item => item.parentId === parent.sessionId);
+  assert.ok(child);
+  assert.equal(child.workspaceId, workspace.id);
+  const reopened = await command('session', 'show', child.id);
+  assert.equal(reopened.systemPrompt, childPrompt);
+  assert.equal(reopened.template, undefined);
+  assert.equal(reopened.turns[0].input.source.kind, 'session');
+  assert.equal(reopened.turns[0].input.source.sessionId, parent.sessionId);
+  assert.equal(reopened.turns[0].steps.at(-1).text, 'child answered');
+  assert.equal(reopened.permissionMode, 'full');
+  assert.equal(sessions.length, 2);
+});
+
+test('peer collaboration sends across workspaces, reads by turn and creates independent chats', { timeout: 25_000 }, async t => {
+  const { runtime, folder } = runtimeFixture(t);
+  const directory = join(folder, 'Second workspace');
+  mkdirSync(directory);
+  const workspace = await runtime.dispatch('workspace.add', { path: directory });
+  const parent = await runtime.dispatch('session.new', { name: 'Coordinator', permissionMode: 'full' });
+  const peer = await runtime.dispatch('session.new', { name: 'Partner', workspace: workspace.id });
+  const asset = await runtime.dispatch('resource.upload', { name: 'evidence.txt', workspace: parent.workspaceId,
+    base64: Buffer.from('explicitly shared evidence').toString('base64') });
+  await runtime.dispatch('template.save', { id: 'brief', name: 'Brief', body: 'Selected peer prompt.' });
+  let sent;
+  const url = await fakeProvider(t, body => {
+    const last = body.messages.at(-1);
+    if (last.role !== 'tool') {
+      if (last.content.includes('peer handoff')) {
+        assert.match(last.content, /explicitly shared evidence/);
+        assert.equal(body.tools.some(tool => tool.function.name === 'session_send'), false);
+        return text('peer deliverable');
+      }
+      assert.equal(body.tools.some(tool => /^template_/u.test(tool.function.name)), false);
+      return called('session_tree', {}, 'tree');
+    }
+    const { ok, value, text: output } = JSON.parse(last.content);
+    if (last.tool_call_id === 'custom-rejected') {
+      assert.equal(ok, false);
+      return called('session_create', { name: 'Selected', workspace: workspace.id, template: 'Brief' }, 'create-selected');
+    }
+    assert.equal(ok, true, output);
+    switch (last.tool_call_id) {
+      case 'tree':
+        assert.ok(value.workspaces.some(row => row.id === workspace.id));
+        assert.ok(value.sessions.some(row => row.id === peer.id && row.status === 'idle'));
+        return called('session_send', { session: peer.id, text: 'peer handoff', references: [{ kind: 'resource', id: asset.id }] }, 'send');
+      case 'send':
+        sent = value.requestId;
+        return called('session_wait', { request: sent }, 'wait');
+      case 'wait':
+        assert.equal(value.status, 'complete');
+        assert.deepEqual(value.replies, ['peer deliverable']);
+        return called('session_read_turns', { session: peer.id, turnId: value.turnId }, 'read');
+      case 'read':
+        assert.equal(value.turns[0].input.source.sessionId, parent.id);
+        assert.equal(value.turns[0].input.requestId, sent);
+        assert.deepEqual(value.turns[0].steps, [{ role: 'assistant', text: 'peer deliverable' }]);
+        assert.equal(value.turns[0].systemPrompt, undefined);
+        return called('session_create', { name: 'Independent', workspace: workspace.id }, 'create-default');
+      case 'create-default':
+        return called('session_create', { name: 'Rejected custom', systemPrompt: 'Hidden prompt' }, 'custom-rejected');
+      case 'create-selected':
+        return text('coordination done');
+      default:
+        throw new Error('Unexpected tool result ' + last.tool_call_id);
+    }
+  });
+  await choose(runtime, url);
+  const start = await runtime.dispatch('message.send', { session: parent.id, text: 'Coordinate and choose the Brief template for Selected.' });
+  const completed = await runtime.sessions.waitRequest(start.requestId, wait());
+  assert.equal(completed.turn.steps.at(-1).text, 'coordination done', completed.turn.error);
+  assert.deepEqual(completed.turn.children, []);
+  const roots = runtime.store.read().sessions;
+  assert.equal(roots.length, 4);
+  assert.ok(roots.every(session => !session.parentId));
+  const plain = roots.find(session => session.name === 'Independent');
+  assert.equal(plain.workspaceId, workspace.id);
+  assert.match(plain.systemPrompt, /## 1\. 岗位与职责/);
+  const custom = roots.find(session => session.name === 'Selected');
+  assert.equal(custom.workspaceId, workspace.id);
+  assert.equal(custom.systemPrompt, 'Selected peer prompt.');
+  assert.throws(() => runtime.resources.get(asset.id, { sessionId: custom.id, workspaceId: workspace.id }), /访问范围/);
+});
+
+test('cross-chat stop requires a single explicit confirmation tied to the selected turn', { timeout: 25_000 }, async t => {
+  const { runtime } = runtimeFixture(t);
+  const peer = await runtime.dispatch('session.new', { name: 'Long running peer' });
+  const controller = await runtime.dispatch('session.new', { name: 'Controller', permissionMode: 'full' });
+  const release = Promise.withResolvers();
+  const began = Promise.withResolvers();
+  t.after(() => release.resolve());
+  let targetTurn;
+  const url = await fakeProvider(t, async body => {
+    const last = body.messages.at(-1);
+    if (last.role === 'tool') return text(JSON.parse(last.content).ok ? 'stop approved' : 'stop declined');
+    if (last.content === 'Stay active') {
+      began.resolve();
+      await release.promise;
+      return text('late schedule');
+    }
+    return called('session_stop', { session: peer.id, turnId: targetTurn }, 'stop-one');
+  });
+  await choose(runtime, url);
+  const ongoing = await runtime.dispatch('message.send', { session: peer.id, text: 'Stay active' });
+  await began.promise;
+  targetTurn = runtime.sessions.status(ongoing.requestId).turn.id;
+  const sendStop = async () => {
+    const start = await runtime.dispatch('message.send', { session: controller.id, text: 'Stop the active turn in Long running peer.' });
+    for (let i = 0; i < 200; i++) {
+      const { turn } = runtime.sessions.status(start.requestId);
+      if (turn?.status === 'waiting') {
+        const call = turn.steps.at(-1).tools[0];
+        assert.equal(call.authorization.once, true);
+        return { start, card: { sessionId: controller.id, turnId: turn.id, callId: call.id, approvalId: call.authorization.id } };
+      }
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
+    assert.fail('stop confirmation did not appear');
+  };
+  const denied = await sendStop();
+  assert.equal(runtime.sessions.status(ongoing.requestId).turn.status, 'running');
+  await runtime.dispatch('approval.resolve', { ...denied.card, decision: 'deny' });
+  assert.equal((await runtime.sessions.waitRequest(denied.start.requestId, wait())).turn.steps.at(-1).text, 'stop declined');
+  assert.equal(runtime.sessions.status(ongoing.requestId).turn.status, 'running');
+  const allowed = await sendStop();
+  await runtime.dispatch('approval.resolve', { ...allowed.card, decision: 'allow' });
+  assert.equal((await runtime.sessions.waitRequest(allowed.start.requestId, wait())).turn.steps.at(-1).text, 'stop approved');
+  assert.equal(runtime.sessions.status(ongoing.requestId).turn.status, 'stopped');
+  assert.deepEqual(runtime.store.read().approvals ?? [], []);
+});
+
+test('peer waits detect cycles and time out without cancelling the target', { timeout: 10_000 }, async t => {
+  const { runtime } = runtimeFixture(t);
+  const first = await runtime.dispatch('session.new', { name: 'Waiting requester' });
+  const second = await runtime.dispatch('session.new', { name: 'Waiting partner' });
+  const at = new Date().toISOString();
+  runtime.store.write(next => {
+    for (const session of next.sessions) {
+      const id = session.id + '-turn';
+      const requestId = session.id + '-request';
+      session.activeTurnId = id;
+      session.turns.push({ id, startedAt: at, input: { requestId, at, text: 'pending', prompt: 'pending', references: [], source: { kind: 'user' } },
+        stage: 'model', status: 'running', steps: [], supplements: [], cancelledSupplements: [], children: [] });
+      next.receipts.push({ sessionId: session.id, requestId, turnId: id, state: 'active' });
+    }
+  });
+  const waiting = (session, target, timeoutMs, signal) => runtime.dispatch('tool.invoke', {
+    session, name: 'session_wait', input: { session: target, timeoutMs },
+  }, signal);
+  const cancel = new AbortController();
+  t.after(() => cancel.abort());
+  const cancelled = assert.rejects(waiting(first.id, second.id, 5000, cancel.signal), /cancelled wait fixture/);
+  await new Promise(resolve => setImmediate(resolve));
+  await assert.rejects(waiting(second.id, first.id, 1000), /等待形成循环/);
+  cancel.abort(new Error('cancelled wait fixture'));
+  await cancelled;
+  const timeout = await waiting(second.id, first.id, 25);
+  assert.equal(timeout.value.timedOut, true);
+  assert.equal(timeout.value.status, 'active');
+});
+
+test('interrupted external effects end as uncertain without replay or approval on restart', async t => {
+  const folder = mkdtempSync(join(tmpdir(), 'mokrew-interrupted-'));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  const started = Promise.withResolvers();
+  const effect = join(folder, 'uncertain.txt');
+  let requestCount = 0;
+  const url = await fakeProvider(t, () => {
+    requestCount += 1;
+    return called('fixture_interruptible_write', {}, 'persisted-call');
+  });
+  const home = join(folder, 'state');
+  const first = new RunningTree(home);
+  t.after(() => first.close());
+  first.tools.register({ name: 'fixture_interruptible_write', description: 'fixture', parameters: { type: 'object' },
+    prepare: (_args, { signal }) => ({ target: effect, canRetry: false,
+      async execute() {
+        writeFileSync(effect, 'effect issued');
+        started.resolve();
+        await new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
+      },
+    }),
+  });
+  await choose(first, url);
+  await first.dispatch('workspace.add', { name: 'Recovery', path: folder });
+  const initial = await first.dispatch('message.send', { text: 'possible effect', workspace: 'Recovery', permissionMode: 'full' });
+  await started.promise;
+  await first.close();
+  const fresh = await Host.open(home);
+  try {
+    assert.equal(requestCount, 1);
+    const restored = await fresh.runtime.dispatch('session.show', { id: initial.sessionId });
+    const turn = restored.turns[0];
+    const call = turn.steps[0].tools[0];
+    assert.equal(restored.permissionMode, 'full');
+    assert.equal(turn.status, 'failed');
+    assert.deepEqual([call.id, call.state, call.uncertainty, call.result.ok], ['persisted-call', 'done', 'interrupted', false]);
+    assert.equal((await fresh.runtime.sessions.waitRequest(initial.requestId, wait(), false)).receipt.state, 'failed');
+    assert.ok(fresh.runtime.store.read().effects.some(item => item.callId === call.id && item.turnId === turn.id));
+    assert.equal(requestCount, 1);
+    assert.equal(readFileSync(effect, 'utf8'), 'effect issued');
+  } finally { await fresh.close() }
+});
+
+test('MCP calls an explicitly configured server and exposes binary resources by reference', async t => {
+  const { runtime } = runtimeFixture(t);
+  const seen = [];
+  const server = createServer(async (request, response) => {
+    try {
+      const chunks = [];
+      for await (const chunk of request) chunks.push(chunk);
+      const input = JSON.parse(Buffer.concat(chunks).toString());
+      assert.equal(request.headers.authorization, 'Bearer fixture-secret');
+      assert.equal(request.headers['mcp-method'], input.method);
+      assert.equal(input.params._meta['io.modelcontextprotocol/protocolVersion'], '2026-07-28');
+      seen.push(input.method);
+      let result;
+      if (input.method === 'tools/list') {
+        result = { tools: [{ name: 'greet', inputSchema: { type: 'object', properties: { language: {
+          type: 'string', 'x-mcp-header': 'Language',
+        } } } }] };
+      } else if (input.method === 'tools/call') {
+        assert.equal(request.headers['mcp-name'], 'greet');
+        assert.equal(request.headers['mcp-param-language'], 'en');
+        result = { content: [{ type: 'text', text: 'Hello' }] };
+      } else {
+        result = { contents: [{ uri: input.params.uri, blob: Buffer.from('fixture bytes').toString('base64') }] };
+      }
+      response.setHeader('content-type', 'text/event-stream');
+      response.end('data: ' + JSON.stringify({ jsonrpc: '2.0', id: input.id, result }) + '\n\n');
+    } catch (error) { response.statusCode = 500; response.end(error.message) }
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => { server.close(); server.closeAllConnections() });
+  assert.equal(runtime.tools.available().some(item => item.name.startsWith('mcp_')), false);
+  const result = await runtime.dispatch('settings.set', { values: { mcp: [
+    { id: 'fixture', url: 'http://127.0.0.1:' + server.address().port + '/mcp', token: 'fixture-secret' },
+  ] } });
+  assert.equal(result.mcp[0].hasCredential, true);
+  assert.ok(!JSON.stringify(runtime.store.read()).includes('fixture-secret'));
+  const call = { name: 'mcp_tool_call', input: { server: 'fixture', name: 'greet', arguments: { language: 'en' } } };
+  assert.equal((await runtime.dispatch('tool.invoke', call)).text, 'Hello');
+  const resource = await runtime.dispatch('tool.invoke', { name: 'mcp_resource_read', input: { server: 'fixture', uri: 'bundle://bytes' } });
+  assert.equal(runtime.resources.bytes(resource.resources[0]).toString(), 'fixture bytes');
+  assert.deepEqual(seen, ['tools/list', 'tools/call', 'resources/read']);
+});
+
+test('an external write timeout ends the turn without replay under its original tool call ID', async t => {
+  const { runtime } = runtimeFixture(t);
+  let executions = 0;
+  runtime.tools.register({ name: 'fixture_write_timeout', description: 'fixture', parameters: { type: 'object' }, prepare: () => ({
+    target: 'fixture write', canRetry: false,
+    async execute() { executions += 1; throw new DOMException('Fixture deadline', 'TimeoutError') },
+  }) });
+  let requests = 0;
+  const url = await fakeProvider(t, () => {
+    requests += 1;
+    return called('fixture_write_timeout', {}, 'deadline-call');
+  });
+  await choose(runtime, url);
+  const sent = await runtime.dispatch('message.send', { text: 'write once', permissionMode: 'full' });
+  const result = await runtime.sessions.waitRequest(sent.requestId, wait(), true);
+  const call = result.turn.steps[0].tools[0];
+  assert.equal(call.id, 'deadline-call');
+  assert.equal(call.state, 'done');
+  assert.equal(call.uncertainty, 'timed-out');
+  assert.equal(call.result.ok, false);
+  assert.equal(result.receipt.state, 'failed');
+  assert.equal(executions, 1);
+  assert.equal(requests, 1);
+});
+
+test('Seed activates scoped endpoints and revokes them when the RunningTree closes', async t => {
+  const { runtime } = runtimeFixture(t);
+  const instance = runtime.tree.seed.incarnation;
+  assert.ok(runtime.tree.seed.facts().some(item => item.scope === 'environment' && item.trait === 'sand.credentials'));
+  assert.ok(runtime.tree.seed.facts().some(item => item.scope === 'intra-tree' && item.trait === 'mokrew.agent'));
+  assert.ok(runtime.tree.seed.facts().some(item => item.scope === 'intra-tree' && item.consumer === 'mokrew.entry'));
+  assert.equal((await runtime.dispatch('runtime.growths')).find(item => item.id === 'mokrew.agent').entry, './dist/index.js');
+  await runtime.close();
+  assert.ok(runtime.tree.seed.facts().every(item => item.revoked));
+  await assert.rejects(runtime.dispatch('runtime.status'), /运行端正在退出/);
+  const next = new RunningTree(runtime.store.directory);
+  try { assert.notEqual(next.tree.seed.incarnation, instance) } finally { await next.close() }
+});
+
+test('CLI drafts persist separately, preserve attachments, and reject stale copies', async t => {
+  const url = await fakeProvider(t, body => text('received ' + String(body.messages.at(-1).content)));
+  const folder = mkdtempSync(join(tmpdir(), 'mokrew-drafts-'));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  const { writeFileSync } = await import('node:fs');
+  const attachment = join(folder, 'notes.txt');
+  writeFileSync(attachment, 'longer notes');
+  const data = join(folder, 'state');
+  const env = { ...process.env, MOKREW_DATA_DIR: data, MOKREW_RUNTIME_URL: '', MOKREW_RUNTIME_TOKEN: '' };
+  const command = (...args) => run(process.execPath, ['dist/tree/cli.js', ...args, '--json'], { env }).then(({ stdout }) => JSON.parse(stdout));
+  await command('df', 'provider', 'set', 'api', '--url', url);
+  await command('draft', 'provider', 'edit', 'api', JSON.stringify({ url, protocol: 'openai-chat', key: 'provider-fixture-key' }));
+  assert.equal((await command('draft', 'provider', 'show', 'api')).hasKey, true);
+  assert.ok(!readFileSync(join(data, 'data', 'app.sqlite3'), 'utf8').includes('provider-fixture-key'));
+  const provider = await command('draft', 'provider', 'apply', 'api');
+  assert.equal(provider.models[0].id, 'fixture');
+  await command('model', 'use', 'fixture');
+  await command('draft', 'settings', 'edit', JSON.stringify({ preference: 'test', token: 'settings-fixture-key' }));
+  assert.ok(!readFileSync(join(data, 'data', 'app.sqlite3'), 'utf8').includes('settings-fixture-key'));
+  assert.deepEqual((await command('draft', 'settings', 'apply')).token, { hasCredential: true });
+  await command('df', 'msg', 'add', 'original');
+  const attached = await command('draft', 'message', 'attach', '--attach', attachment);
+  const originalId = attached.references[0].id;
+  assert.ok(originalId);
+  const edited = await command('draft', 'message', 'edit', 'first content');
+  assert.equal(edited.body, 'first content');
+  assert.deepEqual(edited.references.map(ref => ref.id), [originalId]);
+  const sent = await command('draft', 'msg', 'send');
+  assert.deepEqual(sent.turn.input.references.map(ref => ref.id), [originalId]);
+  assert.deepEqual(await command('draft', 'list'), []);
+  const target = ['--session', sent.sessionId];
+  const copied = await command('df', 'msg', 'copy-last', ...target);
+  assert.equal(copied.body, 'first content');
+  await assert.rejects(command('df', 'msg', 'copy-last', ...target), error => /原草稿保留/.test(error.stderr));
+  const replacement = await command('df', 'msg', 'edit', 'replacement draft', ...target);
+  assert.deepEqual(replacement.references.map(ref => ref.id), [originalId]);
+  assert.equal(replacement.copyFrom.turnId, sent.turn.id);
+  await command('msg', 'send', 'newest turn', ...target);
+  await assert.rejects(command('df', 'msg', 'send', '--replace-last', ...target), error => /来源已经变化/.test(error.stderr));
+  assert.equal((await command('df', 'msg', 'show', ...target)).body, 'replacement draft');
+  await command('df', 'msg', 'clear', ...target);
+  await command('df', 'msg', 'copy-last', ...target);
+  await command('df', 'msg', 'edit', 'successfully replaced', ...target);
+  const replaced = await command('df', 'msg', 'send', '--replace-last', ...target);
+  assert.equal(replaced.turn.input.text, 'successfully replaced');
+  assert.deepEqual(await command('draft', 'list'), []);
+});
+
+test('file moves update tracked resource paths and optimistic writes keep the original encoding', async t => {
+  const { runtime, folder } = runtimeFixture(t);
+  const { writeFileSync, mkdirSync, realpathSync } = await import('node:fs');
+  const project = join(folder, 'workspace');
+  mkdirSync(project);
+  const source = join(project, 'notes.txt');
+  writeFileSync(source, Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from('old\r\nline', 'utf16le')]));
+  const workspace = await runtime.dispatch('workspace.add', { path: project });
+  const call = (name, input) => runtime.dispatch('tool.invoke', { name, input, workspace: workspace.id });
+  const read = (await call('file_read', { path: source })).value;
+  const plan = { path: source, content: 'new\nline', version: read.version };
+  assert.equal((await call('file_write', plan)).ok, true);
+  const saved = readFileSync(source);
+  assert.ok(saved.subarray(0, 2).equals(Buffer.from([0xff, 0xfe])));
+  assert.equal(saved.subarray(2).toString('utf16le'), 'new\r\nline');
+  await assert.rejects(call('file_write', plan), /外部修改|版本/);
+  const path = join(project, 'renamed.txt');
+  const attached = await call('file_attach', { path: source });
+  assert.equal(runtime.resources.get(attached.resources[0]).sourcePath, realpathSync(source));
+  assert.equal((await call('file_move', { path: source, to: path })).ok, true);
+  assert.equal(runtime.resources.get(attached.resources[0]).sourcePath, realpathSync(path));
+  assert.ok(readFileSync(path).equals(saved));
+  assert.equal(runtime.snapshot().fileMoves.at(-1).to, realpathSync(path));
+});
+
+test('enabled Growth modules use the same declarations, can call a Bond, and cannot read outside their own folder', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'mokrew-growth-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const { mkdirSync, writeFileSync } = await import('node:fs');
+  const other = join(dir, 'private-marker.txt');
+  writeFileSync(other, 'inaccessible marker');
+  const root = join(dir, 'data');
+  const extensions = join(root, 'data', 'extensions', 'enabled');
+  const clock = { id: 'ext.clock.query', version: 1, interaction: 'call', operations: ['time'] };
+  function write({ id, provides, ...rest }, source) {
+    const folder = join(extensions, id);
+    mkdirSync(folder, { recursive: true });
+    const version = '1.0.0';
+    const entry = './entry.mjs';
+    writeFileSync(join(folder, 'package.json'), JSON.stringify({ name: id, version, type: 'module', exports: entry }));
+    writeFileSync(join(folder, 'growth.json'), JSON.stringify({
+      id, version, entry, provides, needs: [], environment: [], dependencies: [], optionalDependencies: [], isolation: 'process', ...rest,
+    }));
+    writeFileSync(join(folder, 'entry.mjs'), source);
+  }
+  write({ id: 'ext.clock', provides: [clock] }, 'export function start() { return { time() { return "fixture clock" } }; }');
+  write({
+    id: 'ext.verify', provides: [{ id: 'ext.verify.api', version: 1, interaction: 'call', operations: ['read'] }], needs: [{ trait: clock }],
+    views: ['view'], tools: ['ext_verify_read'],
+    viewDefinitions: [{ id: 'view', label: 'Fixture view', operation: 'read' }],
+    toolDefinitions: [{ name: 'read', operation: 'read', description: 'Fixture scoped Growth', readOnly: true }],
+  }, 'import { readFileSync } from "node:fs"; export function start(wiring) { const clock = wiring.use(' + JSON.stringify(clock)
+    + '); return { async read() { '
+    + 'let denied = false; try { readFileSync(' + JSON.stringify(other) + ') } catch (error) { denied = error.code === "ERR_ACCESS_DENIED" } '
+    + 'return { clock: await clock.time(), denied }; } }; }');
+  const runtime = new RunningTree(root);
+  try {
+    assert.equal(runtime.snapshot().extensions.entries.length, 2);
+    const output = await runtime.dispatch('growth.invoke', { growth: 'ext.verify', action: 'view' });
+    assert.deepEqual(output, { clock: 'fixture clock', denied: true });
+    const fromTool = await runtime.dispatch('tool.invoke', { name: 'ext_verify_read' });
+    assert.deepEqual(fromTool.value, output);
+    assert.ok(runtime.tree.seed.facts().some(item => item.consumer === 'ext.verify' && item.trait === 'ext.clock.query'));
+    assert.ok(runtime.tree.seed.facts().some(item => item.consumer === 'mokrew.extensions' && item.provider === 'ext.verify'));
+    const environments = await runtime.dispatch('environment.list');
+    const node = environments.groups.find(item => item.kind === 'node');
+    assert.equal(node.programs.filter(item => item.isolated).reduce((sum, item) => sum + item.active, 0), 2);
+    assert.ok(runtime.tree.seed.facts().some(item => item.consumer === 'mokrew.environment'
+      && item.trait === 'sand.programs' && item.scope === 'environment'));
+  } finally { await runtime.close() }
+});
+
+test('program registrations and defaults are separate, migrate previous paths, and select compatible programs',
+  { skip: process.platform === 'win32' }, async t => {
+    const { runtime, folder } = runtimeFixture(t);
+    const workspace = await runtime.dispatch('workspace.add', { path: folder });
+    const session = await runtime.dispatch('session.new', { name: 'Environment fixture', workspace: workspace.id });
+    const alias = name => {
+      const bin = join(folder, name);
+      mkdirSync(bin);
+      const executable = join(bin, 'node');
+      symlinkSync(process.execPath, executable);
+      return executable;
+    };
+    const first = alias('node-a');
+    const second = alias('node-b');
+    const legacy = alias('node-growth');
+    const scope = { workspace: workspace.id };
+    const change = (action, kind, path, revision, params = scope) =>
+      runtime.dispatch('environment.' + action, { ...params, kind, path, revision });
+    const group = (report, kind) => report.groups.find(item => item.kind === kind);
+    await assert.rejects(change('default', 'chrome', null), /整个运行端/);
+    await assert.rejects(change('register', 'node', join(folder, 'missing')), /路径不可用/);
+    await change('default', 'shell', '/bin/sh');
+    const registered = await change('register', 'node', first);
+    assert.equal(group(registered, 'node').preference, undefined);
+    assert.equal(group(registered, 'node').programs.find(item => item.path === first).registered, true);
+    await change('register', 'node', second);
+    const firstReport = await change('default', 'node', first);
+    assert.equal(group(firstReport, 'node').preference.path, first);
+    const terminal = await runtime.dispatch('terminal.start', { session: session.id });
+    const secondReport = await change('default', 'node', second, firstReport.revision);
+    assert.equal(group(secondReport, 'node').preference.path, second);
+    assert.equal(group(secondReport, 'node').programs.find(item => item.path === first).active, 1);
+    await assert.rejects(change('default', 'node', first, firstReport.revision), /清单已更新/);
+
+    const request = { name: 'terminal_run', session: session.id, input: { command: 'command -v node' } };
+    const execution = await runtime.dispatch('tool.invoke', request);
+    assert.equal(execution.value.stdout.trim(), second);
+    await runtime.dispatch('terminal.write', { id: terminal.id, session: session.id, input: 'command -v node; exit 0\r' });
+    const terminalExit = AbortSignal.timeout(8_000);
+    let finished;
+    do {
+      terminalExit.throwIfAborted();
+      finished = await runtime.dispatch('terminal.read', { id: terminal.id, session: session.id });
+      if (finished.active) await new Promise(resolve => setTimeout(resolve, 30));
+    } while (finished.active);
+    assert.ok(finished.data.includes(first), 'the previous terminal kept its original PATH');
+    assert.equal(group(await runtime.dispatch('environment.list', scope), 'node').programs.find(item => item.path === first).active, 0);
+    assert.equal(group(await runtime.dispatch('environment.list'), 'node').preference, undefined);
+
+    await runtime.close();
+    const reopened = new RunningTree(join(folder, 'data'));
+    try {
+      assert.equal(group(await reopened.dispatch('environment.list', scope), 'node').preference.path, second);
+      rmSync(second);
+      assert.equal(group(await reopened.dispatch('environment.refresh', scope), 'node').programs.find(item => item.path === second).problem, 'missing');
+      assert.ok((await reopened.dispatch('terminal.start', { session: session.id })).active, 'a missing default falls back to a working Node');
+      const automatic = await reopened.dispatch('environment.default', { ...scope, kind: 'node', path: null });
+      assert.equal(group(automatic, 'node').preference, undefined);
+      reopened.store.write(next => { next.environment = { revision: 3, defaults: { extensionNode: legacy, node: first },
+        workspaces: { [workspace.id]: { node: second } } } });
+    } finally { await reopened.close() }
+
+    const migrated = new RunningTree(join(folder, 'data'));
+    try {
+      const report = await migrated.dispatch('environment.list');
+      const node = group(report, 'node');
+      assert.equal(report.revision, 4);
+      assert.equal(node.preference.path, first);
+      assert.ok(node.programs.some(item => item.path === legacy && item.registered));
+      assert.equal(group(await migrated.dispatch('environment.list', scope), 'node').preference.path, second);
+      const olderNode = join(folder, 'older-node');
+      writeFileSync(olderNode, '#!/bin/sh\n[ "$1" = "--version" ] && echo v24.0.0\n', { mode: 0o700 });
+      await migrated.dispatch('environment.register', { kind: 'node', path: olderNode });
+      await migrated.dispatch('environment.default', { kind: 'node', path: olderNode });
+      if (Number(process.versions.node.split('.')[0]) >= 26) {
+        const environment = migrated.tree.startById('mokrew.environment');
+        const suitable = await environment.resolveProgram('extensionNode', new AbortController().signal);
+        assert.equal(suitable.isolated, true);
+        assert.notEqual(suitable.path, olderNode);
+      }
+    } finally { await migrated.close() }
+  });
+
+test('separate Trees verify both identities, accept only agreed Peer operations, and revoke access', async t => {
+  const folder = mkdtempSync(join(tmpdir(), 'mokrew-peer-'));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  const first = await Host.open(join(folder, 'first'));
+  const second = await Host.open(join(folder, 'second'));
+  try {
+    const a = first.runtime;
+    const b = second.runtime;
+    const invitation = await a.dispatch('peer.invite', { tree: b.tree.seed.tree, capabilities: ['status'] });
+    const base = { tree: a.tree.seed.tree, url: first.address.url, token: invitation.token };
+    await assert.rejects(b.dispatch('peer.connect', { ...base, capabilities: ['sessions'] }), /双方授权范围/);
+    const connection = await b.dispatch('peer.connect', { ...base, capabilities: ['status'] });
+    const peer = connection.peers[0];
+    assert.equal((await b.dispatch('peer.call', { id: peer.id, action: 'status' })).tree, a.tree.seed.tree);
+    await assert.rejects(b.dispatch('peer.call', { id: peer.id, action: 'sessions' }), /未取得有效/);
+    assert.ok(a.tree.seed.facts().some(item => item.scope === 'peer'));
+    assert.ok(b.tree.seed.facts().some(item => item.scope === 'peer'));
+    await a.dispatch('peer.revoke', { id: invitation.id });
+    await assert.rejects(b.dispatch('peer.call', { id: peer.id, action: 'status' }), /403/);
+    assert.ok(!JSON.stringify(a.snapshot()).includes(invitation.token));
+  } finally { await Promise.all([first.close(), second.close()]) }
+});
+
+test('CLI connects to one owner and completes the workspace, session, archive and configuration commands', async t => {
+  const folder = mkdtempSync(join(tmpdir(), 'mokrew-command-'));
+  const { mkdirSync, renameSync, realpathSync, writeFileSync } = await import('node:fs');
+  const { spawn } = await import('node:child_process');
+  const started = Promise.withResolvers();
+  const proceed = Promise.withResolvers();
+  t.after(() => proceed.resolve());
+  const url = await fakeProvider(t, async body => {
+    if (body.messages.at(-1).content === 'take time') { started.resolve(); await proceed.promise }
+    return text('fixture answer');
+  });
+  const host = await Host.open(join(folder, 'data'));
+  t.after(async () => { try { await host.close() } finally { rmSync(folder, { recursive: true, force: true }) } });
+  const env = { ...process.env, MOKREW_RUNTIME_URL: host.address.url, MOKREW_RUNTIME_TOKEN: host.token };
+  const command = (...args) => run(process.execPath, ['dist/tree/cli.js', ...args, '--json'], { env })
+    .then(({ stdout }) => JSON.parse(stdout));
+  const fromStdin = async (input, ...args) => {
+    const child = spawn(process.execPath, ['dist/tree/cli.js', ...args, '--json'], { env, stdio: ['pipe', 'pipe', 'pipe'] });
+    const stdout = [];
+    const stderr = [];
+    child.stdout.on('data', chunk => stdout.push(chunk));
+    child.stderr.on('data', chunk => stderr.push(chunk));
+    child.stdin.end(input);
+    const [code] = await once(child, 'close');
+    assert.equal(code, 0, Buffer.concat(stderr).toString());
+    return JSON.parse(Buffer.concat(stdout).toString());
+  };
+  assert.equal((await command('status')).tree, host.runtime.store.read().treeId);
+  const project = join(folder, 'Local project');
+  mkdirSync(project);
+  const workspace = await command('ws', 'add', project, '--name', 'Command Project');
+  assert.equal(workspace.name, 'Local project');
+  assert.equal((await command('workspace', 'show', workspace.id)).path, realpathSync(project));
+  assert.equal((await command('workspace', 'show', 'Command Project')).id, workspace.id);
+  const defaultId = host.runtime.snapshot().defaultWorkspaceId;
+  assert.deepEqual((await command('workspace', 'list')).map(item => item.id), [defaultId, workspace.id]);
+  await host.runtime.dispatch('workspace.select', { id: workspace.id });
+  const defaultSession = await command('session', 'new', '--name', 'Default fixture');
+  assert.equal(defaultSession.workspaceId, defaultId);
+  await fromStdin('fixture-key\n', 'provider', 'set', 'remote-fixture', '--url', url, '--protocol', 'openai-chat', '--key-stdin');
+  assert.equal((await command('provider', 'list'))[0].hasKey, true);
+  assert.equal((await command('provider', 'show', 'remote-fixture')).url, url);
+  assert.equal((await command('provider', 'test', 'remote-fixture')).models[0].id, 'fixture');
+  assert.equal((await command('model', 'list'))[0].id, 'fixture');
+  assert.equal((await command('model', 'show', 'fixture')).label, 'fixture');
+  await command('model', 'use', 'fixture');
+  const title = await command('version');
+  assert.match(typeof title === 'string' ? title : title.version, /^\d+\.\d+\.\d+$/);
+  await fromStdin('{"layoutScale":2}', 'settings', 'set', '--from-stdin');
+  assert.equal(await command('settings', 'get', 'layoutScale'), 2);
+  await fromStdin('{"layoutScale":3}', 'settings', 'set', '--from-stdin', '--scope', workspace.id);
+  assert.equal(await command('settings', 'get', 'layoutScale', '--scope', workspace.id), 3);
+  assert.equal(await command('settings', 'get', 'layoutScale'), 2);
+  const attachment = join(project, 'Fixture File.txt');
+  writeFileSync(attachment, 'workspace attachment');
+  const withFile = await command('message', 'send', 'With a file', '--workspace', workspace.id, '--attach', attachment);
+  assert.equal((await command('session', 'show', withFile.sessionId)).workspaceId, workspace.id);
+  const described = (await command('session', 'show', withFile.sessionId)).resources[0];
+  assert.equal(described.id, withFile.resources[0].id);
+  assert.equal(readFileSync(described.path, 'utf8'), 'workspace attachment');
+  await command('session', 'archive', 'add', withFile.sessionId);
+  await command('session', 'archive', 'delete', withFile.sessionId);
+  await command('template', 'save', 'entry', 'permanent prompt', '--name', 'My template');
+  assert.equal((await command('template', 'list'))[0].id, 'entry');
+  assert.equal((await command('template', 'show', 'entry')).body, 'permanent prompt');
+  const skill = join(host.runtime.store.paths.skills, 'fixture');
+  mkdirSync(skill, { recursive: true });
+  writeFileSync(join(skill, 'SKILL.md'), '---\nname: Fixture Skill\ndescription: Read fixtures\n---\nSkill body');
+  const imported = (await command('skill', 'list', '--workspace', workspace.id))[0];
+  assert.equal(imported.scope, 'user');
+  assert.equal(imported.path, join(realpathSync(skill), 'SKILL.md'));
+  assert.match((await command('skill', 'show', 'fixture', '--workspace', workspace.id)).body, /Skill body/);
+  const root = await command('session', 'new', '--workspace', workspace.id, '--template', 'entry');
+  await assert.rejects(command('ss', 'new', '--parent', root.id, '--name', 'Child fixture'), /Command failed/);
+  const separate = await command('ss', 'new', '--workspace', workspace.id, '--name', 'Separate fixture');
+  await command('session', 'rename', root.id, 'Parent fixture');
+  assert.equal((await command('ss', 'tree')).find(item => item.id === separate.id).workspaceId, workspace.id);
+  assert.equal((await command('session', 'show', root.id)).systemPrompt, 'permanent prompt');
+  await command('template', 'remove', 'entry');
+  const pending = await command('message', 'send', 'take time', '--session', separate.id, '--queue');
+  await started.promise;
+  const supplement = await command('message', 'send', 'adjust', '--session', separate.id, '--steer', '--queue');
+  assert.equal(supplement.turnId, (await command('session', 'show', separate.id)).activeTurnId);
+  await command('session', 'stop', separate.id);
+  assert.equal((await host.runtime.dispatch('message.receipt', { requestId: pending.requestId })).receipt.state, 'cancelled');
+  assert.equal((await host.runtime.dispatch('message.receipt', { requestId: supplement.requestId })).receipt.state, 'cancelled');
+  const retry = await command('message', 'send', 'adjust', '--session', separate.id, '--steer', '--queue',
+    '--request-id', supplement.requestId);
+  assert.equal(retry.turnId, supplement.turnId);
+  assert.equal(retry.state, 'cancelled');
+  proceed.resolve();
+  await command('session', 'archive', 'add', separate.id);
+  assert.equal((await command('session', 'archive', 'show', separate.id)).archive.workspaceId, workspace.id);
+  assert.equal((await command('ss', 'archive', 'list'))[0].id, separate.id);
+  await assert.rejects(command('ws', 'delete', workspace.id), /Command failed/);
+  await command('session', 'archive', 'delete', separate.id);
+  await command('session', 'archive', 'add', root.id);
+  await command('session', 'archive', 'restore', root.id);
+  renameSync(project, join(folder, 'Previous project'));
+  const virtual = await command('workspace', 'show', workspace.id);
+  assert.equal(virtual.id, workspace.id);
+  assert.equal(virtual.path, undefined);
+  assert.equal((await command('session', 'show', root.id)).workspaceId, workspace.id);
+  await command('session', 'archive', 'add', root.id);
+  await command('workspace', 'delete', workspace.id);
+  assert.deepEqual((await command('workspace', 'list')).map(item => item.id), [defaultId]);
+});
+
+test('stopping a parent cancels its delegated request while peer requests and independent inputs continue', async t => {
+  const { runtime } = runtimeFixture(t);
+  const childStarted = Promise.withResolvers();
+  const peerStarted = Promise.withResolvers();
+  const external = Promise.withResolvers();
+  const peer = await runtime.dispatch('session.new', { name: 'Independent partner' });
+  let peerRequest;
+  t.after(() => external.resolve());
+  const url = await fakeProvider(t, async body => {
+    const item = body.messages.at(-1);
+    if (item.role === 'tool') {
+      if (item.tool_call_id === 'sending-to-peer') {
+        peerRequest = JSON.parse(item.content).value.requestId;
+        return called('subtask_create', { text: 'owned child work', systemPrompt: 'Execute the owned child work.',
+          name: 'Parallel child' }, 'creating');
+      }
+      if (item.tool_call_id === 'creating') {
+        const value = JSON.parse(JSON.parse(item.content).text);
+        return called('subtask_wait', { request: value.requestId }, 'waiting');
+      }
+      return text('parent result');
+    }
+    if (String(item.content).includes('owned child work')) {
+      childStarted.resolve();
+      await external.promise;
+      return text('late child reply');
+    }
+    if (String(item.content).includes('independent peer work')) {
+      peerStarted.resolve();
+      await external.promise;
+      return text('peer work survived');
+    }
+    if (item.content === 'outside queue') return text('other request survived');
+    return called('session_send', { session: peer.id, text: 'independent peer work' }, 'sending-to-peer');
+  });
+  await choose(runtime, url);
+  const parent = await runtime.dispatch('message.send', { text: 'parent starts child', permissionMode: 'full' });
+  await Promise.all([childStarted.promise, peerStarted.promise]);
+  const child = runtime.store.read().sessions.find(item => item.parentId === parent.sessionId);
+  const invoke = (session, name, input) => runtime.dispatch('tool.invoke', { session, name, input });
+  const tree = await invoke(peer.id, 'session_tree', {});
+  assert.ok(tree.value.sessions.some(item => item.id === child.id && item.parentId === parent.sessionId && item.status === 'running'));
+  await assert.rejects(invoke(peer.id, 'subtask_read_turns', { session: child.id }), /直属子会话/);
+  const transcript = await invoke(peer.id, 'session_read_turns', { session: child.id });
+  assert.equal(transcript.value.turns[0].input.text, 'owned child work');
+  const prior = child.turns.at(-1).input.requestId;
+  const extra = await runtime.dispatch('message.send', { session: child.id, text: 'outside queue' });
+  await runtime.dispatch('session.stop', { id: parent.sessionId });
+  assert.equal(runtime.sessions.status(peerRequest).receipt.state, 'active');
+  await runtime.sessions.waitRequest(extra.requestId, wait(), false);
+  const result = await runtime.dispatch('session.show', { id: child.id });
+  assert.equal(runtime.sessions.status(prior).receipt.state, 'cancelled');
+  assert.equal(result.turns[0].steps.some(step => step.text === 'late child reply'), false);
+  assert.equal(result.turns[1].steps.at(-1).text, 'other request survived');
+  external.resolve();
+  assert.equal((await runtime.sessions.waitRequest(peerRequest, wait())).turn.steps.at(-1).text, 'peer work survived');
+});
+
+test('explicit user file and terminal operations run directly without Agent approval', async t => {
+  const { runtime, folder } = runtimeFixture(t);
+  const { mkdirSync, writeFileSync } = await import('node:fs');
+  const work = join(folder, 'selected');
+  const outsider = join(folder, 'outside.txt');
+  mkdirSync(work);
+  writeFileSync(outsider, 'outside workspace');
+  const workspace = await runtime.dispatch('workspace.add', { path: work });
+  const request = { name: 'file_read', workspace: workspace.id, input: { path: outsider } };
+  const allowed = await runtime.dispatch('tool.invoke', request);
+  assert.equal(allowed.text, 'outside workspace');
+  assert.equal((await runtime.dispatch('tool.invoke', { ...request, workspace: undefined })).ok, true);
+  await assert.rejects(runtime.dispatch('grant.list'), /未知操作/u);
+
+  const term = { name: 'terminal_run', workspace: workspace.id,
+    input: { command: "printf 'output'; printf 'diagnostic' >&2; exit 7" } };
+  const report = await runtime.dispatch('tool.invoke', term);
+  assert.equal(report.value.code, 7);
+  assert.equal(report.value.stdout, 'output');
+  assert.equal(report.value.stderr, 'diagnostic');
+});
+
+test('standalone CLI uploads an image and can reuse its stored resource ID', async t => {
+  const folder = mkdtempSync(join(tmpdir(), 'mokrew-image-'));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  const { writeFileSync } = await import('node:fs');
+  const source = join(folder, 'illustration.png');
+  const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jMZkAAAAASUVORK5CYII=';
+  writeFileSync(source, Buffer.from(png, 'base64'));
+  const url = await fakeProvider(t, request => {
+    const parts = request.messages.at(-1).content;
+    assert.equal(parts[1].image_url.url, 'data:image/png;base64,' + png);
+    return text('image attached');
+  });
+  const env = { ...process.env, MOKREW_DATA_DIR: join(folder, 'data'), MOKREW_RUNTIME_URL: '', MOKREW_RUNTIME_TOKEN: '' };
+  const command = (...args) => run(process.execPath, ['dist/tree/cli.js', ...args, '--json'], { env })
+    .then(({ stdout }) => JSON.parse(stdout));
+  await command('provider', 'set', 'fixture', '--url', url, '--protocol', 'openai-chat');
+  await command('model', 'use', 'fixture');
+  const first = await command('message', 'send', 'look', '--attach', source);
+  assert.equal(first.turn.steps[0].text, 'image attached');
+  const [{ id }] = first.turn.input.references;
+  const result = await command('message', 'send', 'look again', '--session', first.sessionId, '--resource', id);
+  assert.equal(result.turn.steps[0].text, 'image attached');
+  const detail = await command('session', 'show', first.sessionId);
+  assert.ok(readFileSync(detail.resources[0].path).equals(Buffer.from(png, 'base64')));
+});
+
+test('serve reports its actual address and removes its listener when the CLI exits', async t => {
+  const folder = mkdtempSync(join(tmpdir(), 'mokrew-serve-'));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  const { spawn } = await import('node:child_process');
+  const env = { ...process.env, MOKREW_DATA_DIR: folder, MOKREW_RUNTIME_URL: '', MOKREW_RUNTIME_TOKEN: '' };
+  const service = spawn(process.execPath, ['dist/tree/cli.js', 'serve', '--port', '0', '--json'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+  try {
+    const ready = JSON.parse(String((await once(service.stdout, 'data', { signal: wait() }))[0]));
+    assert.equal(ready.state, 'ready');
+    assert.equal(ready.pid, service.pid);
+    assert.equal((await fetch(ready.url)).status, 200);
+    const version = await run(process.execPath, ['dist/tree/cli.js', 'version', '--json'], { env });
+    assert.match(JSON.parse(version.stdout), /^\d+\.\d+\.\d+$/);
+    const closed = once(service, 'exit', { signal: wait() });
+    service.kill('SIGTERM');
+    assert.equal((await closed)[0], 0);
+    await assert.rejects(fetch(ready.url));
+  } finally {
+    if (service.signalCode === null && service.exitCode === null) {
+      const exit = once(service, 'exit');
+      service.kill('SIGKILL');
+      await exit;
+    }
+  }
+});

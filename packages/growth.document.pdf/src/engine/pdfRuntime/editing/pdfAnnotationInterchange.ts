@@ -1,0 +1,309 @@
+// @ts-nocheck
+import { isPdfDict, isPdfRef, objectKey } from '../syntax/pdfValues.js';
+import { pdfNameValue, pdfNumberArray, resolvePdfValue } from '../syntax/pdfValueAccessors.js';
+import { decodePdfTextString } from '../syntax/pdfTextString.js';
+import { pdfAnnotationCanHavePopup } from '../document/pdfAnnotationTypes.js';
+import { readPdfFileAttachmentBytes } from '../document/pdfAttachmentStructure.js';
+import { parsePdfXfdfAnnotations, serializePdfXfdfAnnotations, xfdfSubtype } from '../document/pdfXfdfAnnotations.js';
+import { createPdfCaretAnnotationAppearanceStream, pdfCaretAnnotationStyle, PDF_CARET_SYMBOLS } from './pdfCaretAnnotationEditing.js';
+import { createPdfFreeTextAppearanceStream, pdfFreeTextDefaultAppearance, pdfFreeTextStyle } from './pdfFreeTextEditing.js';
+import { createPdfInkAppearanceStream } from './pdfInkEditing.js';
+import { createPdfRedactAnnotationAppearanceStream, pdfRedactAnnotationStyle } from './pdfRedactAnnotationEditing.js';
+import { createPdfShapeAnnotationAppearanceStream, PDF_SHAPE_ANNOTATION_TYPES, pdfShapeAnnotationStyle } from './pdfShapeAnnotationEditing.js';
+import { createPdfStampAnnotationAppearanceStream, pdfStampAnnotationStyle } from './pdfStampAnnotationEditing.js';
+import { createPdfNoteAppearance } from './pdfTextAnnotationEditing.js';
+import { createPdfFileAttachmentAppearanceStream, createPdfFileAttachmentFileSpec, pdfFileAttachmentAnnotationStyle } from './pdfFileAttachmentAnnotationEditing.js';
+import { validatePdfAttachmentContentType, validatePdfAttachmentFilename } from './pdfAttachmentEditing.js';
+import { encodeFormValue as encodeText } from './pdfTextAppearanceEditing.js';
+import { createPdfTextMarkupAppearanceStream, PDF_TEXT_MARKUP_TYPES, pdfTextMarkupRect, validatePdfTextMarkupQuadPoints } from './pdfTextMarkupEditing.js';
+import { maxPdfObjectNumber, pdfDict as dict, pdfName as name, pdfRef as ref, pdfStream as stream } from './pdfSessionMutationValues.js';
+
+const refId = value => isPdfRef(value) ? objectKey(value.objectNumber, value.generationNumber) : undefined;
+const identity = (page, name) => JSON.stringify([page, name]);
+const geometryFields = [['quadPoints', 'QuadPoints'], ['linePoints', 'L'], ['vertices', 'Vertices'], ['inset', 'RD']];
+const textFields = [['name', 'NM'], ['title', 'T'], ['subject', 'Subj'], ['contents', 'Contents'],
+  ['createdAt', 'CreationDate'], ['modifiedAt', 'M'], ['state', 'State'], ['stateModel', 'StateModel'],
+  ['richText', 'RC'], ['defaultAppearance', 'DA'], ['defaultStyle', 'DS'], ['overlayText', 'OverlayText']];
+const numberFields = [['flags', 'F'], ['opacity', 'CA'], ['justification', 'Q']];
+const booleanFields = [['open', 'Open'], ['repeat', 'Repeat']];
+const nameFields = [['iconName', 'Name'], ['symbol', 'Sy'], ['intent', 'IT'], ['replyType', 'RT']];
+const rgb = (value, fallback) => value?.length === 3 ? value : value?.length === 1 ? [value[0], value[0], value[0]]
+  : value?.length === 4 ? value.slice(0, 3).map(channel => (1 - channel) * (1 - value[3])) : fallback;
+const resolve = (document, value) => resolvePdfValue(document.objects, value);
+const comparisons = value => JSON.stringify(value, (_key, item) => typeof item === 'number' ? Number(item.toFixed(6)) : item);
+
+function pageAnnotations(document, pages) {
+  const byPage = new Map();
+  for (const page of pages) {
+    const array = resolve(document, page.dict.entries.Annots);
+    byPage.set(page.pageNumber, !Array.isArray(array) ? [] : array.flatMap((value, index) => {
+      const annotation = resolve(document, value);
+      if (!isPdfDict(annotation)) return [];
+      const { entries } = annotation;
+      const get = key => resolve(document, entries[key]);
+      const subtype = pdfNameValue(get('Subtype'));
+      return subtype ? [{ page, ref: isPdfRef(value) ? value : undefined, id: 'annot:' + (refId(value)?.replace(' ', ':') ?? page.pageNumber + ':' + index),
+        subtype, name: decodePdfTextString(get('NM')), get, entries }] : [];
+    }));
+  }
+  return byPage;
+}
+
+function unboundAppearance(appearance, rendered, target) {
+  if (rendered.every((value, index) => value === target[index])) return appearance;
+  const dx = Number((rendered[0] - target[0]).toFixed(6));
+  const dy = Number((rendered[1] - target[1]).toFixed(6));
+  return stream(Buffer.concat([Buffer.from(`q\n1 0 0 1 ${dx} ${dy} cm\n`, 'ascii'), appearance.data, Buffer.from('\nQ', 'ascii')]),
+    { ...appearance.dict.entries, BBox: [0, 0, target[2] - target[0], target[3] - target[1]] });
+}
+
+function buildAnnotation(data, entries, original) {
+  Object.assign(entries, { Type: name('Annot'), Subtype: name(data.subtype), Rect: data.rect });
+  for (const [field, key] of textFields) if (data[field] !== undefined) entries[key] = encodeText(data[field]);
+  for (const [field, key] of [...geometryFields, ...numberFields, ...booleanFields]) if (data[field] !== undefined) entries[key] = data[field];
+  for (const [field, key] of nameFields) if (data[field] !== undefined) entries[key] = name(data[field]);
+  if (data.color) entries.C = data.color;
+  if (data.interiorColor) entries.IC = data.interiorColor;
+  if (data.lineEndings) entries.LE = data.lineEndings.map(name);
+  if (data.inkList) entries.InkList = data.inkList;
+  if (data.inReplyTo && !entries.RT) entries.RT = name('R');
+  if (data.stateModel && data.flags === undefined) entries.F = 2;
+  entries.F ??= data.subtype === 'Popup' ? 0 : 4;
+  if (data.width !== undefined || data.style !== undefined || data.dash) {
+    if (data.style !== undefined && !['S', 'D', 'B', 'I', 'U'].includes(data.style)) throw new TypeError('Unsupported XFDF border style: ' + data.style);
+    const previous = isPdfDict(original.BS) ? original.BS.entries : {};
+    const style = data.style ?? pdfNameValue(previous.S) ?? (data.dash ? 'D' : 'S');
+    const bs = { ...previous, Type: name('Border'), W: data.width ?? previous.W ?? 1, S: name(style) };
+    if (data.dash) bs.D = data.dash;
+    else if (style !== 'D') delete bs.D;
+    entries.BS = dict(bs);
+  }
+  const resolved = { ...original, ...entries };
+  if (!data.width && !data.style && !data.dash && original.BS) resolved.BS = original.BS;
+  for (const key of ['C', 'IC', 'LE', 'L', 'Vertices', 'InkList', 'CA', 'DA']) {
+    if (entries[key] === original[key] || isPdfRef(entries[key])) resolved[key] = original[key];
+  }
+  return resolved;
+}
+
+function appearanceFor(data, entries, source) {
+  const type = data.subtype;
+  const rect = data.rect;
+  const opacity = source.CA ?? 1;
+  if (type === 'Popup' || data.stateModel) return undefined;
+  if (PDF_TEXT_MARKUP_TYPES.includes(type)) {
+    validatePdfTextMarkupQuadPoints(data.quadPoints);
+    const appearance = createPdfTextMarkupAppearanceStream(type, data.quadPoints, rgb(source.C, [1, .92, .2]), source.CA ?? .35);
+    return unboundAppearance(appearance, pdfTextMarkupRect(data.quadPoints), rect);
+  }
+  if (PDF_SHAPE_ANNOTATION_TYPES.includes(type)) {
+    const style = pdfShapeAnnotationStyle({ shapeType: type, width: source.BS?.entries.W, color: rgb(source.C),
+      fillColor: rgb(source.IC), opacity }, source);
+    return createPdfShapeAnnotationAppearanceStream({ ...style, rect });
+  }
+  if (type === 'Ink') {
+    return createPdfInkAppearanceStream({ rect, inkList: data.inkList, color: rgb(source.C, [.15, .35, .8]),
+      opacity, width: source.BS?.entries.W ?? 1 });
+  }
+  if (type === 'Text') {
+    entries.Name ??= name(data.inReplyTo ? 'Comment' : 'Note');
+    return createPdfNoteAppearance(rect, rgb(source.C, [1, .82, 0]), opacity, Boolean(data.inReplyTo));
+  }
+  if (type === 'FreeText') {
+    const style = pdfFreeTextStyle({ text: decodePdfTextString(source.Contents) ?? '', color: rgb(source.C), fillColor: rgb(source.IC), opacity }, source);
+    entries.DA ??= pdfFreeTextDefaultAppearance(style);
+    return createPdfFreeTextAppearanceStream(style);
+  }
+  if (type === 'Stamp') {
+    const style = pdfStampAnnotationStyle({ color: rgb(source.C), opacity }, source);
+    entries.Name ??= name(style.stampName);
+    return createPdfStampAnnotationAppearanceStream(style);
+  }
+  if (type === 'Caret') {
+    if (data.symbol && !PDF_CARET_SYMBOLS.includes(data.symbol)) throw new TypeError('Unsupported XFDF caret symbol: ' + data.symbol);
+    const style = pdfCaretAnnotationStyle({ color: rgb(source.C), opacity }, source);
+    entries.Sy ??= name(style.symbol);
+    return createPdfCaretAnnotationAppearanceStream(style);
+  }
+  if (type === 'Redact') {
+    return createPdfRedactAnnotationAppearanceStream(pdfRedactAnnotationStyle({ color: rgb(source.C), opacity }, source));
+  }
+  if (type === 'FileAttachment') {
+    const style = pdfFileAttachmentAnnotationStyle({}, source);
+    entries.Name ??= name(style.iconName);
+    return createPdfFileAttachmentAppearanceStream(style);
+  }
+  return undefined;
+}
+
+export function buildPdfAnnotationImport(model, command) {
+  const base64 = command.dataBase64;
+  if (typeof base64 !== 'string' || !base64 || base64.length > 12_000_000 || !/^[A-Za-z0-9+/]+={0,2}$/u.test(base64)) {
+    throw new TypeError('A supported XFDF annotation file is required');
+  }
+  const items = parsePdfXfdfAnnotations(Buffer.from(base64, 'base64'));
+  if (!items.length) throw new TypeError('XFDF contains no annotations');
+  const pages = model.getPages();
+  const byPage = pageAnnotations(model, pages);
+  const existing = new Map();
+  const byRef = new Map();
+  for (const entry of [...byPage.values()].flat()) {
+    if (entry.ref) byRef.set(refId(entry.ref), entry);
+    if (!entry.name) continue;
+    const key = identity(entry.page.pageNumber, entry.name);
+    existing.set(key, existing.has(key) ? null : entry);
+  }
+  const byName = new Map();
+  const planned = new Map();
+  const additions = new Map();
+  const objectChanges = [];
+  const add = (ref, value) => objectChanges.push({ ref, value });
+  let ordinal = maxPdfObjectNumber(model);
+  const next = () => ref(++ordinal);
+  function bind(item, parent, existingPopup) {
+    const page = pages[item.pageNumber - 1];
+    if (!page || !isPdfRef(page.pageRef)) throw new RangeError('XFDF annotation page does not exist: ' + item.pageNumber);
+    const key = item.name ? identity(item.pageNumber, item.name) : undefined;
+    if (key && (byName.has(key) || existing.get(key) === null)) throw new TypeError('Ambiguous XFDF annotation name: ' + item.name);
+    const current = key ? existing.get(key) ?? existingPopup : existingPopup;
+    if (current && (current.subtype !== item.subtype || !current.ref)) throw new TypeError('XFDF annotation name is already used: ' + item.name);
+    if (current && (current.get('F') & (64 | 128 | 512))) throw new Error('A read-only or locked annotation cannot be changed: ' + item.name);
+    const target = current?.ref ?? next();
+    const entry = { item, parent, target, current, page };
+    planned.set(refId(target), entry);
+    if (key) byName.set(key, entry);
+    if (!current) {
+      const refs = additions.get(page.pageNumber) ?? [];
+      refs.push(target);
+      additions.set(page.pageNumber, refs);
+    }
+    if (item.popup) {
+      if (!pdfAnnotationCanHavePopup(item.subtype)) throw new TypeError('XFDF annotation type cannot have a popup: ' + item.subtype);
+      entry.popup = bind(item.popup, target, byRef.get(refId(current?.entries.Popup)));
+    }
+    return target;
+  }
+  items.forEach(item => bind(item));
+  for (const entry of planned.values()) {
+    const { item, current } = entry;
+    if (item.inReplyTo) {
+      const key = identity(item.pageNumber, item.inReplyTo);
+      const parent = byName.get(key);
+      const known = existing.get(key);
+      entry.reply = parent?.target ?? known?.ref;
+      if (!entry.reply || !pdfAnnotationCanHavePopup(parent?.item.subtype ?? known?.subtype)) {
+        throw new TypeError('Unknown XFDF annotation reply target: ' + item.inReplyTo);
+      }
+    } else {
+      entry.reply = current?.entries.IRT;
+    }
+  }
+  for (const entry of planned.values()) {
+    const visited = new Set([refId(entry.target)]);
+    let key = refId(entry.reply);
+    while (key) {
+      if (visited.has(key)) throw new TypeError('Circular XFDF annotation reply');
+      visited.add(key);
+      key = refId(planned.has(key) ? planned.get(key).reply : byRef.get(key)?.entries.IRT);
+    }
+  }
+  for (const entry of planned.values()) {
+    const { item, parent, target, current, page, popup, reply } = entry;
+    const source = current ? Object.fromEntries(Object.keys(current.entries).map(key => [key, current.get(key)])) : {};
+    const entries = { ...current?.entries, P: page.pageRef };
+    const prepared = buildAnnotation(item, entries, source);
+    if (parent) entries.Parent = parent;
+    if (popup) entries.Popup = popup;
+    if (reply) entries.IRT = reply;
+    if (item.attachment) {
+      const { filename, contentType, bytes } = item.attachment;
+      validatePdfAttachmentFilename(filename);
+      validatePdfAttachmentContentType(contentType);
+      const stored = current && readPdfFileAttachmentBytes(model, entries.FS);
+      if (!stored || stored.filename !== filename || stored.contentType !== contentType
+        || !Buffer.from(bytes).equals(stored.bytes)) {
+        entries.FS = createPdfFileAttachmentFileSpec({ filename, contentType, dataBase64: Buffer.from(bytes).toString('base64') }, { nextRef: next, addObject: add });
+      }
+    }
+    const rebuild = !entries.AP || ['Rect', 'C', 'IC', 'CA', 'BS', 'L', 'LE', 'Vertices', 'InkList', 'QuadPoints', 'DA', 'Name', 'Sy']
+      .concat(item.subtype === 'FreeText' ? ['Contents'] : []).some(key => comparisons(prepared[key]) !== comparisons(source[key]));
+    if (rebuild) {
+      const appearance = appearanceFor(item, entries, prepared);
+      if (appearance) {
+        const appearanceRef = next();
+        add(appearanceRef, appearance);
+        entries.AP = dict({ N: appearanceRef });
+      }
+    }
+    add(target, dict(entries));
+  }
+  for (const [pageNumber, refs] of additions) {
+    const page = pages[pageNumber - 1];
+    const previous = resolve(model, page.dict.entries.Annots);
+    add(page.pageRef, dict({ ...page.dict.entries, Annots: [...(Array.isArray(previous) ? previous : []), ...refs] }));
+  }
+  return { objects: objectChanges };
+}
+
+export function exportPdfAnnotations(document, selection, filename) {
+  const all = pageAnnotations(document, document.pages);
+  const pages = selection?.pageNumbers;
+  if (!Array.isArray(pages) || !pages.length || pages.some(page => !Number.isSafeInteger(page) || !all.has(page))) {
+    throw new RangeError('PDF annotation export requires valid selected pages');
+  }
+  const active = new Set(pages);
+  const index = [...all.values()].flat();
+  const byRef = new Map(index.filter(item => item.ref).map(item => [refId(item.ref), item]));
+  const requested = selection?.annotationIds;
+  if (requested !== undefined && (!Array.isArray(requested) || !requested.length
+    || requested.some(id => typeof id !== 'string' || !index.some(item => item.id === id && active.has(item.page.pageNumber))))) {
+    throw new RangeError('PDF annotation export selection no longer exists');
+  }
+  const ids = requested && new Set(requested);
+  const selected = new Set(index.filter(item => active.has(item.page.pageNumber)
+    && (ids ? ids.has(item.id) : !['Popup', 'Widget', 'Link'].includes(item.subtype))));
+  for (const entry of selected) {
+    const relation = refId(entry.entries.IRT ?? entry.entries.Parent);
+    if (!relation) continue;
+    const parent = byRef.get(relation);
+    if (!parent || parent.page !== entry.page) throw new Error('An exported reply or popup has no parent on the same page');
+    selected.add(parent);
+  }
+  const unsupported = [...selected].filter(item => !xfdfSubtype(item.subtype.toLowerCase()));
+  if (unsupported.length) throw new TypeError('XFDF export cannot represent these annotations: ' + [...new Set(unsupported.map(item => item.subtype))].join(', '));
+  const output = index.filter(item => selected.has(item) && item.subtype !== 'Popup');
+  if (!output.length) throw new Error('There are no annotations in the selected export range');
+  const named = new Map(index.filter(item => item.ref).map(item => [refId(item.ref), item.name || 'mokrew-' + refId(item.ref).replace(' ', '-')]));
+  function snapshot(entry, parent) {
+    const { get, subtype, page } = entry;
+    const rect = pdfNumberArray(get('Rect'));
+    if (rect?.length !== 4) throw new TypeError('PDF annotation has no valid rectangle: ' + entry.id);
+    const item = { subtype, pageNumber: page.pageNumber, rect };
+    for (const [field, key] of textFields) item[field] = decodePdfTextString(get(key));
+    for (const [field, key] of numberFields) if (typeof get(key) === 'number') item[field] = get(key);
+    for (const [field, key] of booleanFields) if (typeof get(key) === 'boolean') item[field] = get(key);
+    for (const [field, key] of nameFields) item[field] = pdfNameValue(get(key)) || undefined;
+    for (const [field, key] of geometryFields) item[field] = pdfNumberArray(get(key)) ?? undefined;
+    item.name = named.get(refId(entry.ref)) ?? item.name;
+    item.color = pdfNumberArray(get('C')) ?? undefined;
+    item.interiorColor = pdfNumberArray(get('IC')) ?? undefined;
+    if (Array.isArray(get('LE'))) item.lineEndings = get('LE').map(value => pdfNameValue(resolve(document, value)) ?? 'None');
+    if (Array.isArray(get('InkList'))) item.inkList = get('InkList').map(path => pdfNumberArray(resolve(document, path))).filter(Boolean);
+    const bs = get('BS');
+    if (isPdfDict(bs)) {
+      item.width = resolve(document, bs.entries.W) ?? undefined;
+      item.style = pdfNameValue(resolve(document, bs.entries.S)) ?? undefined;
+      item.dash = pdfNumberArray(resolve(document, bs.entries.D)) ?? undefined;
+    }
+    item.inReplyTo = named.get(refId(entry.entries.IRT));
+    if (subtype === 'FileAttachment') {
+      const file = readPdfFileAttachmentBytes(document, entry.entries.FS);
+      if (!file) throw new TypeError('PDF file attachment has no embedded resource: ' + entry.id);
+      item.attachment = file;
+    }
+    const popup = byRef.get(refId(entry.entries.Popup));
+    if (!parent && popup?.subtype === 'Popup' && popup.page === page) item.popup = snapshot(popup, true);
+    return item;
+  }
+  return serializePdfXfdfAnnotations(output.map(item => snapshot(item, false)), filename);
+}

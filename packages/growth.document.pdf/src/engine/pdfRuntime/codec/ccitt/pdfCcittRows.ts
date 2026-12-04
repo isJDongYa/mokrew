@@ -1,0 +1,120 @@
+// @ts-nocheck
+// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/codec/ccitt/pdfCcittRows.mjs
+import { readCcitt2DMode, readCcittRunLength, } from './pdfCcittTables.js';
+export function readCcittEol(reader) {
+    const start = reader.offset;
+    let bit;
+    let zeroCount = 0;
+    while ((bit = reader.readBit()) === 0) zeroCount += 1;
+    if (bit === 1 && zeroCount >= 11) return true;
+    reader.bitOffset = start;
+    return false;
+}
+export function seekCcittEol(reader) {
+    let zeros = 0;
+    let bit;
+    while ((bit = reader.readBit()) !== null) {
+        if (bit === 0) zeros += 1;
+        else if (zeros >= 11) {
+            reader.bitOffset -= zeros + 1;
+            return true;
+        } else zeros = 0;
+    }
+    return false;
+}
+export function readCcittBlockEnd(reader, k) {
+    const start = reader.offset;
+    const markers = k < 0 ? 2 : 6;
+    for (let index = 0; index < markers; index += 1) {
+        if (readCcittEol(reader) && (k <= 0 || reader.readBit() === 1)) continue;
+        reader.bitOffset = start;
+        return false;
+    }
+    return true;
+}
+function writeRun(row, start, end, black, blackIs1) {
+    for (let pixel = Math.max(0, start); pixel < end; pixel += 1) {
+        writePixel(row, pixel, black, blackIs1);
+    }
+}
+function writePixel(row, x, black, blackIs1) {
+    const bitValue = black ? blackIs1 : !blackIs1;
+    if (!bitValue) {
+        return;
+    }
+    row[x >> 3] = (row[x >> 3] ?? 0) | (0x80 >> (x & 7));
+}
+export function decodeCcitt1DRow(reader, params) {
+    const row = Buffer.alloc(Math.ceil(params.columns / 8));
+    const changes = [];
+    let x = 0;
+    let black = false;
+    while (x < params.columns) {
+        const runLength = readCcittRunLength(reader, black);
+        const end = x + runLength;
+        if (end > params.columns) throw new Error('CCITT Fax run exceeds its scan line');
+        writeRun(row, x, end, black, params.blackIs1);
+        if (end < params.columns) {
+            changes.push(end);
+        }
+        x += runLength;
+        black = !black;
+    }
+    return { row, changes };
+}
+function colorAfterChangeIndex(changeIndex) {
+    return changeIndex % 2 === 0;
+}
+function findB1(referenceChanges, a0, currentBlack, columns) {
+    for (let index = 0; index < referenceChanges.length; index += 1) {
+        const change = referenceChanges[index] ?? columns;
+        if (change < a0) {
+            continue;
+        }
+        if (change === a0 && change !== 0) {
+            continue;
+        }
+        if (colorAfterChangeIndex(index) !== currentBlack) {
+            return change;
+        }
+    }
+    return columns;
+}
+function findNextChange(referenceChanges, after, columns) {
+    return referenceChanges.find((change) => change > after) ?? columns;
+}
+export function decodeCcitt2DRow(reader, params, referenceChanges) {
+    const row = Buffer.alloc(Math.ceil(params.columns / 8));
+    const changes = [];
+    let a0 = 0;
+    let black = false;
+    const appendChangingRun = (end) => {
+        const clampedEnd = Math.max(0, Math.min(params.columns, end));
+        writeRun(row, a0, clampedEnd, black, params.blackIs1);
+        if (clampedEnd < params.columns) {
+            changes.push(clampedEnd);
+        }
+        a0 = clampedEnd;
+        black = !black;
+    };
+    while (a0 < params.columns) {
+        const mode = readCcitt2DMode(reader);
+        if (mode.kind === 'pass') {
+            const b1 = findB1(referenceChanges, a0, black, params.columns);
+            const b2 = findNextChange(referenceChanges, b1, params.columns);
+            writeRun(row, a0, b2, black, params.blackIs1);
+            a0 = Math.min(params.columns, b2);
+        }
+        else if (mode.kind === 'horizontal') {
+            const firstRun = readCcittRunLength(reader, black);
+            appendChangingRun(a0 + firstRun);
+            const secondRun = readCcittRunLength(reader, black);
+            appendChangingRun(a0 + secondRun);
+        }
+        else {
+            const b1 = findB1(referenceChanges, a0, black, params.columns);
+            appendChangingRun(b1 + mode.offset);
+        }
+    }
+    return { row, changes };
+}

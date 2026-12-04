@@ -1,0 +1,52 @@
+import {
+    collectPdfNameTree, pdfStructureResolvedArray, pdfStructureResolvedDict, pdfStructureResolvedValue, pdfStructureStringValue,
+} from './pdfDocumentStructureHelpers.js';
+import { pdfNameValue, pdfNumericValue } from '../syntax/pdfValueAccessors.js';
+import { isPdfStream } from '../syntax/pdfValues.js';
+
+export function extractPdfWebCapture(document: Parameters<typeof pdfStructureResolvedValue>[0]) {
+    const info = pdfStructureResolvedDict(document,document.catalog.entries.SpiderInfo);
+    if (!info) return undefined;
+    const names = pdfStructureResolvedDict(document,document.catalog.entries.Names);
+    const get = (value: unknown) => pdfStructureResolvedValue(document,value);
+    const text = (value: unknown) => pdfStructureStringValue(get(value));
+    const recordSource = (value: unknown) => {
+        const source = pdfStructureResolvedDict(document,value);
+        if (!source) return [];
+        const alias = pdfStructureResolvedDict(document,source.entries.AU);
+        const url = alias ? text(alias.entries.U) : text(source.entries.AU);
+        if (!url) return [];
+        const chains = pdfStructureResolvedArray(document,alias?.entries.C).flatMap((value: unknown) => {
+            const chain = pdfStructureResolvedArray(document,value).map(text).filter(Boolean);
+            return chain.length ? [chain] : [];
+        });
+        return [{url,chains,retrieved:text(source.entries.TS),expires:text(source.entries.E)}];
+    };
+    const sets = new Map();
+    for (const {value} of collectPdfNameTree(document,names?.entries.URLS).entries) {
+        const resolved = get(value);
+        for (const item of Array.isArray(resolved) ? resolved : [value]) {
+            const set = pdfStructureResolvedDict(document,item);
+            if (!set || sets.has(set)) continue;
+            const subtype = pdfNameValue(get(set.entries.S));
+            if (subtype!=='SPS' && subtype!=='SIS') continue;
+            const source = get(set.entries.SI);
+            sets.set(set,{
+                subtype,title:text(set.entries.T),contentType:text(set.entries.CT),captured:text(set.entries.TS),
+                objectCount:pdfStructureResolvedArray(document,set.entries.O).length,
+                sources:(Array.isArray(source) ? source : [set.entries.SI]).flatMap(recordSource),
+            });
+        }
+    }
+    const commands = pdfStructureResolvedArray(document,info.entries.C).flatMap((value: unknown) => {
+        const command = pdfStructureResolvedDict(document,value);
+        const url = text(command?.entries.URL);
+        if (!url) return [];
+        const posted = get(command.entries.P);
+        const post = typeof posted==='string' ? 'inline' : isPdfStream(posted) ? 'stream' : undefined;
+        const contentType = text(command.entries.CT) ?? 'application/x-www-form-urlencoded';
+        return [{url,levels:pdfNumericValue(get(command.entries.L)) ?? 1,
+            ...(post ? {method:'POST',contentType,payloadStorage:post} : {})}];
+    });
+    return {version:pdfNumericValue(get(info.entries.V)),commands,sets:[...sets.values()]};
+}

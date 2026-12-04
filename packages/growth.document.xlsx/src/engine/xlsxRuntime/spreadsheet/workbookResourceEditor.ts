@@ -1,0 +1,282 @@
+// @ts-nocheck
+// Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/workbookResourceEditor.mjs
+import { readArchiveText, writeArchiveText } from '@mokrew/document/opc/opc/package';
+import { updateOoxmlContentTypes } from '@mokrew/document/opc/ooxml/contentTypes';
+import { parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
+import { updateOoxmlRelationships } from '@mokrew/document/opc/ooxml/relationships';
+import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName, parseOoxmlXml, serializeOoxmlXml, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
+import { inspectXlsxPackage } from './package.js';
+import { rewriteXlsxExternalReferenceIndexes } from './formulaReferences.js';
+import { deleteOwnedPartGraph } from './workbookEditor.js';
+import { parseXlsxWorkbookModel } from './workbookModel.js';
+export function applyXlsxWorkbookResourceEdit(entries, edit) {
+    if (edit.kind === 'setConnection' || edit.kind === 'removeConnection')
+        return editConnection(entries, edit);
+    if (edit.kind === 'setPivotCache' || edit.kind === 'removePivotCache')
+        return editPivotCache(entries, edit);
+    if (edit.kind === 'removeExternalReference')
+        return removeExternalReference(entries, edit.externalReferenceId);
+    if (edit.kind === 'setWebPublishing')
+        return setWebPublishing(entries, edit);
+    return editCustomView(entries, edit);
+}
+function editConnection(entries, edit) {
+    validatePositiveId(edit.connectionId, 'connection id');
+    const inspection = inspectXlsxPackage(entries);
+    const packageModel = parseOoxmlPackageModel(entries);
+    const relationship = singleWorkbookRelationship(packageModel, inspection.parts.workbook, `${inspection.profile.documentRelationships}/connections`, 'connections');
+    if (!relationship || relationship.targetMode !== 'Internal' || !entries.has(relationship.resolvedTarget)) {
+        throw new Error(`XLSX connection was not found: ${edit.connectionId}`);
+    }
+    const partPath = relationship.resolvedTarget;
+    const source = readArchiveText(entries, partPath);
+    const document = parseOoxmlXml(source, partPath);
+    const root = requiredRoot(document, inspection.profile.spreadsheetml, 'connections', partPath);
+    const connection = childOoxmlElements(root, inspection.profile.spreadsheetml, 'connection').find((element) => Number(getOoxmlAttribute(element, undefined, 'id')) === edit.connectionId);
+    if (!connection)
+        throw new Error(`XLSX connection was not found: ${edit.connectionId}`);
+    if (edit.kind === 'removeConnection') {
+        root.children.splice(root.children.indexOf(connection), 1);
+        if (childOoxmlElements(root, inspection.profile.spreadsheetml, 'connection').length === 0) {
+            updateOoxmlRelationships(entries, inspection.parts.workbook, { removeIds: [relationship.id] });
+            deleteOwnedPartGraph(entries, packageModel, partPath);
+            updateOoxmlContentTypes(entries, { cleanupOrphans: true, cleanupUnusedDefaults: true });
+            return Object.freeze([inspection.parts.workbook, partPath, '[Content_Types].xml']);
+        }
+    }
+    else {
+        setBoolean(connection, 'background', edit.background);
+        setBoolean(connection, 'refreshOnLoad', edit.refreshOnLoad);
+        setBoolean(connection, 'saveData', edit.saveData);
+        setBoolean(connection, 'keepAlive', edit.keepAlive);
+    }
+    const serialized = serializeOoxmlXml(document);
+    if (serialized === source)
+        return Object.freeze([]);
+    writeArchiveText(entries, partPath, serialized);
+    return Object.freeze([partPath]);
+}
+function editPivotCache(entries, edit) {
+    validatePositiveId(edit.cacheId, 'pivot cache id');
+    const context = workbookContext(entries);
+    const cache = context.model.pivotCaches.find(({ cacheId }) => cacheId === edit.cacheId);
+    if (!cache)
+        throw new Error(`XLSX pivot cache was not found: ${edit.cacheId}`);
+    if (edit.kind === 'setPivotCache') {
+        const source = readArchiveText(entries, cache.partPath);
+        const document = parseOoxmlXml(source, cache.partPath);
+        const root = requiredRoot(document, context.inspection.profile.spreadsheetml, 'pivotCacheDefinition', cache.partPath);
+        setBoolean(root, 'saveData', edit.saveData);
+        setBoolean(root, 'refreshOnLoad', edit.refreshOnLoad);
+        const serialized = serializeOoxmlXml(document);
+        if (serialized === source)
+            return Object.freeze([]);
+        writeArchiveText(entries, cache.partPath, serialized);
+        return Object.freeze([cache.partPath]);
+    }
+    assertNoExternalInbound(context.packageModel, cache.partPath, context.inspection.parts.workbook, cache.relationshipId, 'pivot cache');
+    const container = firstOoxmlElement(context.root, context.inspection.profile.spreadsheetml, 'pivotCaches');
+    const element = childOoxmlElements(container ?? context.root, context.inspection.profile.spreadsheetml, 'pivotCache').find((candidate) => Number(getOoxmlAttribute(candidate, undefined, 'cacheId')) === edit.cacheId);
+    if (!container || !element)
+        throw new Error(`XLSX pivot cache declaration was not found: ${edit.cacheId}`);
+    container.children.splice(container.children.indexOf(element), 1);
+    if (childOoxmlElements(container, context.inspection.profile.spreadsheetml, 'pivotCache').length === 0) {
+        context.root.children.splice(context.root.children.indexOf(container), 1);
+    }
+    writeArchiveText(entries, context.partPath, serializeOoxmlXml(context.document));
+    updateOoxmlRelationships(entries, context.partPath, { removeIds: [cache.relationshipId] });
+    deleteOwnedPartGraph(entries, context.packageModel, cache.partPath);
+    updateOoxmlContentTypes(entries, { cleanupOrphans: true, cleanupUnusedDefaults: true });
+    return Object.freeze([context.partPath, cache.partPath, '[Content_Types].xml']);
+}
+function removeExternalReference(entries, externalReferenceId) {
+    const context = workbookContext(entries);
+    const reference = context.model.externalReferences.find(({ id }) => id === externalReferenceId);
+    if (!reference)
+        throw new Error(`XLSX external reference was not found: ${externalReferenceId}`);
+    const externalReferenceIndex = context.model.externalReferences.indexOf(reference) + 1;
+    const container = firstOoxmlElement(context.root, context.inspection.profile.spreadsheetml, 'externalReferences');
+    const element = childOoxmlElements(container ?? context.root, context.inspection.profile.spreadsheetml, 'externalReference').find((candidate) => getOoxmlAttribute(candidate, context.inspection.profile.relationshipAttributes, 'id') === reference.relationshipId);
+    if (!container || !element)
+        throw new Error(`XLSX external reference declaration was not found: ${externalReferenceId}`);
+    container.children.splice(container.children.indexOf(element), 1);
+    if (childOoxmlElements(container, context.inspection.profile.spreadsheetml, 'externalReference').length === 0) {
+        context.root.children.splice(context.root.children.indexOf(container), 1);
+    }
+    writeArchiveText(entries, context.partPath, serializeOoxmlXml(context.document));
+    updateOoxmlRelationships(entries, context.partPath, { removeIds: [reference.relationshipId] });
+    deleteOwnedPartGraph(entries, context.packageModel, reference.partPath);
+    updateOoxmlContentTypes(entries, { cleanupOrphans: true, cleanupUnusedDefaults: true });
+    rewriteXlsxExternalReferenceIndexes(entries, externalReferenceIndex);
+    return Object.freeze([context.partPath, reference.partPath, '[Content_Types].xml']);
+}
+function setWebPublishing(entries, edit) {
+    validateOptionalUnsigned(edit.dpi, 'web publishing dpi');
+    validateOptionalUnsigned(edit.codePage, 'web publishing code page');
+    validateOptionalText(edit.targetScreenSize, 'web publishing target screen size');
+    validateOptionalText(edit.characterSet, 'web publishing character set');
+    const context = workbookContext(entries);
+    const element = firstOoxmlElement(context.root, context.inspection.profile.spreadsheetml, 'webPublishing')
+        ?? insertWorkbookElement(context.root, context.inspection.profile.spreadsheetml, 'webPublishing', 15);
+    setBoolean(element, 'css', edit.css);
+    setBoolean(element, 'thicket', edit.thicket);
+    setBoolean(element, 'longFileNames', edit.longFileNames);
+    setBoolean(element, 'vml', edit.vml);
+    setBoolean(element, 'allowPng', edit.allowPng);
+    setOptional(element, 'targetScreenSize', edit.targetScreenSize);
+    setOptional(element, 'dpi', edit.dpi);
+    setOptional(element, 'codePage', edit.codePage);
+    setOptional(element, 'characterSet', edit.characterSet);
+    const serialized = serializeOoxmlXml(context.document);
+    const source = readArchiveText(entries, context.partPath);
+    if (serialized === source)
+        return Object.freeze([]);
+    writeArchiveText(entries, context.partPath, serialized);
+    return Object.freeze([context.partPath]);
+}
+function editCustomView(entries, edit) {
+    validateGuid(edit.guid);
+    const context = workbookContext(entries);
+    let container = firstOoxmlElement(context.root, context.inspection.profile.spreadsheetml, 'customWorkbookViews');
+    const existing = childOoxmlElements(container ?? context.root, context.inspection.profile.spreadsheetml, 'customWorkbookView').find((element) => (getOoxmlAttribute(element, undefined, 'guid') ?? '').toUpperCase() === edit.guid.toUpperCase());
+    if (edit.kind === 'deleteCustomView') {
+        if (!container || !existing)
+            throw new Error(`XLSX custom workbook view was not found: ${edit.guid}`);
+        container.children.splice(container.children.indexOf(existing), 1);
+        if (childOoxmlElements(container, context.inspection.profile.spreadsheetml, 'customWorkbookView').length === 0) {
+            context.root.children.splice(context.root.children.indexOf(container), 1);
+        }
+    }
+    else {
+        if (!edit.name)
+            throw new TypeError('XLSX custom workbook view name is invalid');
+        if (!Number.isSafeInteger(edit.activeSheet) || edit.activeSheet < 0 || edit.activeSheet >= context.model.sheets.length) {
+            throw new TypeError(`XLSX custom workbook view active sheet is invalid: ${edit.activeSheet}`);
+        }
+        if (edit.includePrintSettings !== undefined && typeof edit.includePrintSettings !== 'boolean') {
+            throw new TypeError('XLSX custom workbook view includePrintSettings must be a boolean');
+        }
+        container ??= insertWorkbookElement(context.root, context.inspection.profile.spreadsheetml, 'customWorkbookViews', 11);
+        const element = existing ?? ooxmlElement(ooxmlName(container.name.prefix, 'customWorkbookView', context.inspection.profile.spreadsheetml));
+        if (!existing)
+            container.children.push(element);
+        setOptional(element, 'name', edit.name);
+        setOptional(element, 'guid', edit.guid.toUpperCase());
+        setOptional(element, 'activeSheetId', edit.activeSheet);
+        setBoolean(element, 'includePrintSettings', edit.includePrintSettings ?? false);
+    }
+    const serialized = serializeOoxmlXml(context.document);
+    const source = readArchiveText(entries, context.partPath);
+    const changed = [];
+    if (serialized !== source) {
+        writeArchiveText(entries, context.partPath, serialized);
+        changed.push(context.partPath);
+    }
+    if (edit.kind === 'deleteCustomView') {
+        changed.push(...removeCustomSheetViewReferences(entries, context, edit.guid));
+    }
+    return Object.freeze([...new Set(changed)].sort());
+}
+function removeCustomSheetViewReferences(entries, context, guid) {
+    const changed = [];
+    for (const sheet of context.model.sheets) {
+        if (sheet.kind !== 'worksheet')
+            continue;
+        const source = readArchiveText(entries, sheet.partPath);
+        const document = parseOoxmlXml(source, sheet.partPath);
+        const root = requiredRoot(document, context.inspection.profile.spreadsheetml, 'worksheet', sheet.partPath);
+        const container = firstOoxmlElement(root, context.inspection.profile.spreadsheetml, 'customSheetViews');
+        if (!container)
+            continue;
+        for (const view of [...childOoxmlElements(container, context.inspection.profile.spreadsheetml, 'customSheetView')]) {
+            if ((getOoxmlAttribute(view, undefined, 'guid') ?? '').toUpperCase() === guid.toUpperCase()) {
+                container.children.splice(container.children.indexOf(view), 1);
+            }
+        }
+        if (childOoxmlElements(container, context.inspection.profile.spreadsheetml, 'customSheetView').length === 0) {
+            root.children.splice(root.children.indexOf(container), 1);
+        }
+        const serialized = serializeOoxmlXml(document);
+        if (serialized !== source) {
+            writeArchiveText(entries, sheet.partPath, serialized);
+            changed.push(sheet.partPath);
+        }
+    }
+    return changed;
+}
+function workbookContext(entries) {
+    const inspection = inspectXlsxPackage(entries);
+    const model = parseXlsxWorkbookModel(entries);
+    const packageModel = parseOoxmlPackageModel(entries);
+    const partPath = inspection.parts.workbook;
+    const document = parseOoxmlXml(readArchiveText(entries, partPath), partPath);
+    const root = requiredRoot(document, inspection.profile.spreadsheetml, 'workbook', partPath);
+    return { inspection, model, packageModel, partPath, document, root };
+}
+function singleWorkbookRelationship(model, workbookPart, type, label) {
+    const matches = model.relationshipSets.find(({ sourcePart }) => sourcePart === workbookPart)?.relationships.filter((relationship) => relationship.type === type) ?? [];
+    if (matches.length > 1)
+        throw new Error(`XLSX workbook has multiple ${label} relationships`);
+    return matches[0];
+}
+function assertNoExternalInbound(model, targetPart, allowedSource, allowedRelationshipId, label) {
+    const incoming = model.relationshipSets.flatMap((set) => set.relationships
+        .filter((relationship) => relationship.targetMode === 'Internal'
+        && relationship.resolvedTarget === targetPart
+        && !(set.sourcePart === allowedSource && relationship.id === allowedRelationshipId))
+        .map((relationship) => `${set.sourcePart}#${relationship.id}`));
+    if (incoming.length > 0)
+        throw new Error(`Cannot remove XLSX ${label}; it is still referenced by ${incoming.join(', ')}`);
+}
+function requiredRoot(document, namespaceUri, localName, partPath) {
+    const root = document.children.find((node) => node.kind === 'element');
+    if (!root || root.name.namespaceUri !== namespaceUri || root.name.localName !== localName) {
+        throw new Error(`XLSX ${localName} root is invalid: ${partPath}`);
+    }
+    return root;
+}
+function insertWorkbookElement(root, namespaceUri, localName, desiredOrder) {
+    const order = new Map([
+        ['fileVersion', 0], ['fileSharing', 1], ['workbookPr', 2], ['workbookProtection', 3], ['bookViews', 4],
+        ['sheets', 5], ['functionGroups', 6], ['externalReferences', 7], ['definedNames', 8], ['calcPr', 9],
+        ['oleSize', 10], ['customWorkbookViews', 11], ['pivotCaches', 12], ['smartTagPr', 13], ['smartTagTypes', 14],
+        ['webPublishing', 15], ['fileRecoveryPr', 16], ['webPublishObjects', 17], ['extLst', 18],
+    ]);
+    const element = ooxmlElement(ooxmlName(root.name.prefix, localName, namespaceUri));
+    const index = root.children.findIndex((node) => node.kind === 'element'
+        && node.name.namespaceUri === namespaceUri
+        && (order.get(node.name.localName) ?? Number.MAX_SAFE_INTEGER) > desiredOrder);
+    root.children.splice(index >= 0 ? index : root.children.length, 0, element);
+    return element;
+}
+function setBoolean(element, name, value) {
+    if (value === undefined)
+        return;
+    if (typeof value !== 'boolean')
+        throw new TypeError(`XLSX ${name} must be a boolean`);
+    setOoxmlAttribute(element, ooxmlName('', name, ''), value ? '1' : '0');
+}
+function setOptional(element, name, value) {
+    if (value === undefined)
+        return;
+    setOoxmlAttribute(element, ooxmlName('', name, ''), value === null ? undefined : String(value));
+}
+function validatePositiveId(value, label) {
+    if (!Number.isSafeInteger(value) || value <= 0 || value > 0xFFFF_FFFF)
+        throw new TypeError(`XLSX ${label} is invalid: ${value}`);
+}
+function validateOptionalUnsigned(value, label) {
+    if (value !== undefined && value !== null && (!Number.isSafeInteger(value) || value < 0 || value > 0xFFFF_FFFF)) {
+        throw new TypeError(`XLSX ${label} is invalid: ${value}`);
+    }
+}
+function validateOptionalText(value, label) {
+    if (value !== undefined && value !== null && (typeof value !== 'string' || value.length === 0)) {
+        throw new TypeError(`XLSX ${label} is invalid`);
+    }
+}
+function validateGuid(guid) {
+    if (!/^\{[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}\}$/iu.test(guid)) {
+        throw new TypeError(`XLSX custom workbook view GUID is invalid: ${guid}`);
+    }
+}

@@ -1,0 +1,280 @@
+// @ts-nocheck
+import { pdfPageUserSpaceTransform, pdfPageViewportSize } from '../geometry/pdfPageGeometry.js';
+import { isPdfDict, isPdfRef, isPdfStream } from '../syntax/pdfValues.js';
+import { decodePdfTextString, encodePdfTextStringHex } from '../syntax/pdfTextString.js';
+import { maxPdfObjectNumber, pdfDict as dict, pdfName as name, pdfRef as ref, pdfStream as stream } from './pdfSessionMutationValues.js';
+
+const ascii = text => Buffer.from(text, 'ascii');
+const format = value => value.toFixed(8).replace(/\.?0+$/u, '');
+const intersects = (a, b) => a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1];
+const validBox = box => Array.isArray(box) && box.length === 4 && box.every(Number.isFinite) && box[2] > box[0] && box[3] > box[1];
+
+export function transformPdfOcrBox(box, matrix) {
+    const [a, b, c, d, e, f] = matrix;
+    const corners = [[box[0], box[1]], [box[0], box[3]], [box[2], box[1]], [box[2], box[3]]];
+    const xs = corners.map(([x,y]) => a*x+c*y+e);
+    const ys = corners.map(([x,y]) => b*x+d*y+f);
+    return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+}
+function inverse(matrix) {
+    const [a, b, c, d, x, y] = matrix;
+    const det = a*d-b*c;
+    return [d/det, -b/det, -c/det, a/det, (c*y-d*x)/det, (b*x-a*y)/det];
+}
+
+export function planPdfOcrLayers(model, command) {
+    if (!Array.isArray(command.pages) || !command.pages.length || command.pages.length > 200) {
+        throw new RangeError('A searchable text layer requires up to 200 recognized PDF pages');
+    }
+    const pages = model.getPages();
+    const seen = new Set();
+    let total = 0;
+    return command.pages.map(({ pageNumber, region, runs }) => {
+        if (!Number.isSafeInteger(pageNumber) || seen.has(pageNumber) || !pages[pageNumber-1]?.pageRef) {
+            throw new RangeError('Invalid or repeated PDF OCR page');
+        }
+        seen.add(pageNumber);
+        const page = pages[pageNumber-1];
+        const { width, height } = pdfPageViewportSize(page);
+        const fits = box => validBox(box) && box[0] >= -.001 && box[1] >= -.001 && box[2] <= width+.001 && box[3] <= height+.001;
+        if (region !== undefined && !fits(region)) throw new RangeError('PDF OCR selection is outside the page');
+        if (!Array.isArray(runs) || !runs.length || runs.length > 1500) throw new RangeError('PDF OCR has no usable lines or exceeds the page limit');
+        for (const run of runs) {
+            if (!run || !fits(run.rect) || region && !intersects(run.rect, region)
+                || !validText(run.text) || (total += run.text.length) > 300_000
+                || !Number.isFinite(run.confidence) || run.confidence < 0 || run.confidence > 1) {
+                throw new RangeError('Invalid PDF OCR line, confidence or geometry');
+            }
+            encodePdfTextStringHex(run.text);
+        }
+        return { page, pageNumber, region, runs };
+    });
+}
+
+function validText(value) {
+    return typeof value === 'string' && value.length <= 1024 && Boolean(value.trim()) && !/[\x00-\x1f\x7f]/u.test(value);
+}
+
+const pathOperands = { m: 2, l: 2, c: 6, h: 0 };
+const validColor = value => Array.isArray(value) && value.length === 3 && value.every(channel => Number.isFinite(channel) && channel >= 0 && channel <= 1);
+const editableBlock = entries => entries.EchoInkOCR === true && typeof entries.EchoInkOCRText === 'string';
+const contentsOf = (model, page) => {
+    const current = page.dict.entries.Contents;
+    const resolved = model.resolve(current);
+    return Array.isArray(resolved) ? resolved : current === undefined ? [] : [current];
+};
+
+export function readPdfEditableOcrBlock(streamValue, source) {
+    const entries = streamValue.dict.entries;
+    if (!isPdfRef(source) || !editableBlock(entries)) return undefined;
+    return { ref: source.objectNumber + ':' + source.generationNumber, text: decodePdfTextString(entries.EchoInkOCRText) };
+}
+
+export function planPdfOcrBlockEdit(model, command) {
+    const { pageNumber, blockRef, text } = command;
+    const page = Number.isSafeInteger(pageNumber) && model.getPages()[pageNumber-1];
+    const targets = page && typeof blockRef === 'string' && contentsOf(model, page)
+        .filter(value => isPdfRef(value) && value.objectNumber + ':' + value.generationNumber === blockRef);
+    const target = targets?.length === 1 ? targets[0] : undefined;
+    const source = target && model.resolve(target);
+    if (!isPdfStream(source) || !editableBlock(source.dict.entries)) throw new Error('Choose an editable OCR block on this page');
+    if (!validText(text)) throw new RangeError('An editable OCR line must contain 1–1024 characters without line breaks');
+    encodePdfTextStringHex(text);
+    const { EchoInkOCRBox:rect, EchoInkOCRMatrix:matrix, EchoInkOCRBackground:background, EchoInkOCRColor:color,
+        EchoInkOCRConfidence:confidence } = source.dict.entries;
+    if (!validBox(rect) || !Array.isArray(matrix) || matrix.length !== 6 || matrix.some(value => !Number.isFinite(value))
+        || !validColor(background) || !validColor(color) || !Number.isFinite(confidence)) throw new Error('Invalid editable OCR block geometry');
+    return { page, target, matrix, runs: [{ rect, text, confidence, background, color }] };
+}
+
+export function preparePdfOcrEditPlan(model, command, mode) {
+    return mode === 'edit' ? [planPdfOcrBlockEdit(model, command)] : planPdfOcrLayers(model, command);
+}
+
+function validateEditableGlyphs(plan, source) {
+    const glyphs = new Map();
+    let segments = 0;
+    for (const { runs } of plan) for (const run of runs) {
+        if (!validColor(run.background) || !validColor(run.color)) throw new RangeError('Editable OCR block has invalid colors');
+        for (const char of run.text) {
+            if (glyphs.has(char)) continue;
+            const glyph = source && Object.hasOwn(source, char) ? source[char] : undefined;
+            if (glyphs.size >= 4096 || !glyph || !Number.isFinite(glyph.width) || glyph.width < 0 || glyph.width > 4000
+                || !Array.isArray(glyph.path) || glyph.path.length > 2048 || (segments += glyph.path.length) > 120_000 || !glyph.path.every(segment =>
+                    Array.isArray(segment) && Object.hasOwn(pathOperands, segment[0]) && segment.length === pathOperands[segment[0]] + 1
+                    && segment.slice(1).every(value => Number.isFinite(value) && Math.abs(value) <= 5000))) {
+                throw new RangeError('Editable OCR requires a valid outline for each character');
+            }
+            if (!glyph.path.length && !/^\s$/u.test(char)) throw new RangeError('Editable OCR has an empty outline');
+            const coordinates = glyph.path.flatMap(segment => segment.slice(1));
+            const xs = coordinates.filter((_, index) => index % 2 === 0);
+            const ys = coordinates.filter((_, index) => index % 2 !== 0);
+            const bounds = coordinates.length ? [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)] : [0,0,0,0];
+            glyphs.set(char, { ...glyph, bounds, outline: glyph.path.map(([op, ...args]) => [...args.map(format), op].join(' ')).join('\n') });
+        }
+    }
+    return glyphs;
+}
+
+function visibleTextGeometry(characters, glyphs, rect) {
+    let cursor = 0;
+    let left = 0, bottom = 0, right = 0, top = 0;
+    for (const char of characters) {
+        const { width, bounds } = glyphs.get(char);
+        left = Math.min(left, cursor + bounds[0]);
+        bottom = Math.min(bottom, bounds[1]);
+        right = Math.max(right, cursor + bounds[2]);
+        top = Math.max(top, bounds[3]);
+        cursor += width;
+    }
+    const w = rect[2] - rect[0], h = rect[3] - rect[1];
+    const size = h * .92 / Math.max(1, top - bottom) * 1000;
+    const scale = w * .98 / Math.max(1, right - left, cursor - left) / (size / 1000);
+    return { size, scale: scale*100, x: rect[0] + w*.01 - left*(size/1000)*scale,
+        y: rect[1] + h*.04 - bottom*(size/1000) };
+}
+
+function unicodeMap(characters) {
+    const rows = characters.map((char, index) =>
+        '<' + (index+1).toString(16).padStart(2, '0') + '> <' + encodePdfTextStringHex(char).slice(4) + '>');
+    const blocks = [];
+    for (let offset=0; offset<rows.length; offset+=64) {
+        const block=rows.slice(offset, offset+64);
+        blocks.push(block.length + ' beginbfchar\n' + block.join('\n') + '\nendbfchar');
+    }
+    return ascii('/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n'
+        + '/CIDSystemInfo << /Registry (Mokrew) /Ordering (OCR) /Supplement 0 >> def\n/CMapName /EchoInkOCR def\n/CMapType 2 def\n'
+        + '1 begincodespacerange\n<00> <FF>\nendcodespacerange\n' + blocks.join('\n')
+        + '\nendcmap\nCMapName currentdict /CMap defineresource pop\nend\nend\n');
+}
+
+export function buildPdfOcrLayers(model, command) {
+    const editing = command.kind === 'pdf.editOcrBlock';
+    const visible = command.kind === 'pdf.writeOcrEditableBlocks' || editing;
+    const plan = preparePdfOcrEditPlan(model, command, editing ? 'edit' : 'write');
+    const prepared = visible ? validateEditableGlyphs(plan, command.glyphs) : undefined;
+    const objects = [];
+    let sequence = maxPdfObjectNumber(model);
+    const add = value => {
+        const target = ref(++sequence);
+        objects.push({ ref: target, value });
+        return target;
+    };
+    // A blank glyph keeps the searchable layer invisible even in viewers that ignore Tr for Type 3.
+    const hiddenGlyph = visible ? undefined : add(stream(ascii('1000 0 0 0 1000 1000 d1\n')));
+    const glyphRefs = new Map();
+    for (const { page, region, runs, target, matrix = inverse(pdfPageUserSpaceTransform(page)) } of plan) {
+        if (!isPdfRef(page.pageRef)) throw new Error('PDF OCR requires an indirect page dictionary');
+        const scope = region && transformPdfOcrBox(region, matrix);
+        const runBoxes = visible && !editing ? runs.map(run => transformPdfOcrBox(run.rect, matrix)) : [];
+        let hasBoundary = false;
+        let editIndex = -1;
+        const contents = contentsOf(model, page).filter((value, index) => {
+            const content = model.resolve(value);
+            if (!isPdfStream(content)) return true;
+            const meta = content.dict.entries;
+            if (meta.EchoInkOCRBoundary === true) hasBoundary = true;
+            if (editing) {
+                if (value === target) { editIndex = index; return false }
+                return true;
+            }
+            if (meta.EchoInkOCR !== true) return true;
+            const bounds = meta.EchoInkOCRBounds;
+            if (visible) return !validBox(bounds) || !runBoxes.some(box => intersects(box, bounds));
+            return editableBlock(meta) || scope && validBox(bounds) && !intersects(scope, bounds);
+        });
+        if (!hasBoundary && contents.length && !editing) {
+            const head = add(stream(ascii('q\n'), { EchoInkOCRBoundary:true }));
+            const tail = add(stream(ascii('Q\n'), { EchoInkOCRBoundary:true }));
+            contents.unshift(head);
+            contents.push(tail);
+        }
+        const resources = { ...page.resources.entries };
+        const original = model.resolve(resources.Font);
+        const fonts = { ...(isPdfDict(original) ? original.entries : {}) };
+        const activeFonts = new Set(contents.flatMap(value => {
+            const content = model.resolve(value);
+            return isPdfStream(content) && content.dict.entries.EchoInkOCR === true
+                && Array.isArray(content.dict.entries.EchoInkOCRFonts)
+                ? content.dict.entries.EchoInkOCRFonts.map(item => item.value) : [];
+        }));
+        for (const key of Object.keys(fonts)) {
+            const source = model.resolve(fonts[key]);
+            if (isPdfDict(source) && source.entries.EchoInkOCRFont === true && !activeFonts.has(key)) delete fonts[key];
+        }
+        const outputRuns = visible ? runs : runs.filter(run => {
+            const box = transformPdfOcrBox(run.rect, matrix);
+            return !contents.some(value => {
+                const content = model.resolve(value);
+                return isPdfStream(content) && editableBlock(content.dict.entries)
+                    && validBox(content.dict.entries.EchoInkOCRBounds) && intersects(box, content.dict.entries.EchoInkOCRBounds);
+            });
+        });
+        const characters = Array.from(new Set(outputRuns.flatMap(run => Array.from(run.text))));
+        const codes = new Map();
+        let fontIndex = 0;
+        for (let offset=0; offset<characters.length; offset+=255) {
+            const group = characters.slice(offset,offset+255);
+            let resource;
+            do { resource = 'EchoInkOCR' + (++fontIndex) } while (Object.hasOwn(fonts, resource));
+            const labels = group.map((char,index) => {
+                const code = index+1;
+                codes.set(char, { resource, code });
+                return 'g'+code;
+            });
+            const widths = group.map(char => prepared ? prepared.get(char).width : 1000);
+            const bbox = prepared ? group.map(char => prepared.get(char).bounds).reduce((a, b) =>
+                [Math.min(a[0],b[0]), Math.min(a[1],b[1]), Math.max(a[2],b[2]), Math.max(a[3],b[3])], [0,0,0,0]) : [0,0,1000,1000];
+            const refs = group.map(char => {
+                if (!prepared) return hiddenGlyph;
+                if (!glyphRefs.has(char)) {
+                    const { width, bounds, outline } = prepared.get(char);
+                    const header = [width, 0, ...bounds].map(format).join(' ')+' d1\n';
+                    glyphRefs.set(char, add(stream(ascii(header + (outline ? outline+'\nf\n' : '')))));
+                }
+                return glyphRefs.get(char);
+            });
+            fonts[resource] = add(dict({
+                Type:name('Font'), Subtype:name('Type3'), Name:name(resource), EchoInkOCRFont:true,
+                FontBBox:bbox, FontMatrix:[.001,0,0,.001,0,0],
+                CharProcs:dict(Object.fromEntries(labels.map((label,index) => [label,refs[index]]))),
+                Encoding:dict({ Type:name('Encoding'), Differences:[1,...labels.map(name)] }),
+                FirstChar:1, LastChar:group.length, Widths:widths, Resources:dict({}),
+                ToUnicode:add(stream(unicodeMap(group))),
+            }));
+        }
+        for (const { text, rect, confidence, background, color } of outputRuns) {
+            const used = new Set();
+            const encoded = [];
+            const glyphs = Array.from(text);
+            for (const char of glyphs) {
+                const { code, resource } = codes.get(char);
+                used.add(resource);
+                if (encoded.at(-1)?.resource !== resource) encoded.push({ resource, hex:'' });
+                encoded.at(-1).hex += code.toString(16).padStart(2,'0');
+            }
+            const height = rect[3]-rect[1], width = rect[2]-rect[0];
+            const { size, scale, x, y } = prepared ? visibleTextGeometry(glyphs, prepared, rect)
+                : { size:height, scale:width/(glyphs.length*height)*100, x:rect[0], y:rect[1] };
+            const [a,b,c,d,e,f] = matrix;
+            const operator = [a,b,c,d,a*x+c*y+e,b*x+d*y+f].map(format).join(' ');
+            const drawText = 'BT\n'+(visible ? '0' : '3')+' Tr\n'+format(scale)+' Tz\n'+operator+' Tm\n'
+                +encoded.map(({resource,hex}) => '/'+resource+' '+format(size)+' Tf <'+hex+'> Tj').join('\n')+'\nET\n';
+            const rectangle = [rect[0],rect[1],width,height].map(format).join(' ');
+            const paint = visible ? 'q\n'+matrix.map(format).join(' ')+' cm\n'+background.map(format).join(' ')+' rg\n'
+                +rectangle+' re f\nQ\n'+color.map(format).join(' ')+' rg\n' : '';
+            const block = stream(ascii('q\n'+paint+drawText+'Q\n'), {
+                EchoInkOCR:true, EchoInkOCRBounds:transformPdfOcrBox(rect,matrix), EchoInkOCRConfidence:confidence,
+                EchoInkOCRFonts:[...used].map(name),
+                ...(visible ? { EchoInkOCRText:Buffer.from(encodePdfTextStringHex(text),'hex').toString('latin1'),
+                    EchoInkOCRBox:rect, EchoInkOCRMatrix:matrix, EchoInkOCRBackground:background, EchoInkOCRColor:color } : {}),
+            });
+            if (editing) {
+                contents.splice(editIndex, 0, add(block));
+            } else contents.push(add(block));
+        }
+        resources.Font = dict(fonts);
+        objects.push({ ref:page.pageRef, value:dict({ ...page.dict.entries, Resources:dict(resources), Contents:contents }) });
+    }
+    return { objects };
+}

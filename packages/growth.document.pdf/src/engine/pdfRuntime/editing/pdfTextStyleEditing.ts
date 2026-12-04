@@ -1,0 +1,251 @@
+import { parsePdfContentStreamAst, serializePdfContentStreamAstToBuffer } from '../content/pdfContentStream.js';
+import { interpretPdfPage } from '../content/pdfPageInterpreter.js';
+import { decodePdfStream } from '../content/pdfStreamContexts.js';
+import { createParsedPdfDocumentFromModel } from '../document/pdfParsedDocument.js';
+import type { parsePdfDocumentModel } from '../document/pdfDocumentModel.js';
+import { createPdfFontDefinition } from '../font/pdfFontDefinition.js';
+import { decodeAndMeasurePdfText } from '../font/pdfTextRun.js';
+import { multiplyPdfMatrix } from '../geometry/pdfGeometry.js';
+import { pdfDictFromValue } from '../syntax/pdfValueAccessors.js';
+import { isPdfDict, isPdfName, objectKey } from '../syntax/pdfValues.js';
+import { assertPageOwnedContentStream, encodePdfTextForFont, pageContentSources, validatePdfReplaceTextCommand } from './pdfPageTextEditing.js';
+import { maxPdfObjectNumber, pdfDict, pdfName, pdfRef, pdfStream } from './pdfSessionMutationValues.js';
+import { planPdfEditableFont } from './pdfEditableFont.js';
+import { measurePdfTextBlock } from './pdfTextBlockLayout.js';
+import type { PdfTextBlockOptions } from './pdfTextBlockLayout.js';
+
+type Pdf = ReturnType<typeof parsePdfDocumentModel>;
+type Ref = ReturnType<typeof pdfRef>;
+type Font = ReturnType<typeof createPdfFontDefinition>;
+type NativeRun = {
+  textMatrix: number[];
+  textState: { fontName:string; fontSize:number; charSpacing:number; wordSpacing:number; horizontalScale:number; textRise:number; renderingMode:number; leading:number };
+  font: Font;
+  decoded: { text:string; vertical:boolean; glyphs:{ text:string; codeBytes:number[]; advance:number }[] };
+};
+type Style = { family?:string; size?:number; color?:number[]; opacity?:number; bold?:boolean; italic?:boolean;
+  underline?:boolean; strike?:boolean; rise?:'super'|'sub'|'normal'; spacing?:number; risePoints?:number };
+type StyleCommand = { kind:string; pageNumber:number; target:{ streamObjectNumber:number;streamGenerationNumber:number;operatorIndex:number;textOperandIndex:number };
+  start:number; end:number; style?:Style; replacement?:{text:string; fontBase64:string}; layout?:PdfTextBlockOptions };
+
+const allowedTextSetup = new Set(['Tf','Tc','Tw','Tz','TL','Tr','Ts','Td','TD','T*','Tm']);
+const allowedStyles = new Set(['family','size','color','opacity','bold','italic','underline','strike','rise','spacing','risePoints']);
+const wrapperPrefix=new Set(['rg','RG','gs']);
+const wrapperSuffix=new Set(['cm','w','m','l','S']);
+const families = ['Helvetica','Times','Courier'];
+const node = (operator:string, operands:unknown[]=[])=>({operator,operands});
+const distinctName=(entries:Record<string,unknown>,hint:string)=>{
+  let name=hint;
+  for(let suffix=1;Object.hasOwn(entries,name);suffix++) name=hint+suffix;
+  return name;
+};
+
+export function planPdfTextStyle(model:Pdf, command:StyleCommand, inspect?:'layout'|'style') {
+  validatePdfReplaceTextCommand({...command,text:''});
+  const replacing=command.kind==='pdf.replaceTextWithFont';
+  const reflowing=command.kind==='pdf.reflowTextBlock';
+  const restoring=command.kind==='pdf.clearTextStyle';
+  const style=command.style ?? {};
+  if (replacing ? !command.replacement || typeof command.replacement.text!=='string' || Object.keys(style).length>0
+    : reflowing ? !command.layout || Object.keys(style).length>0
+    : restoring || inspect==='style' ? Object.keys(style).length>0
+    : !Object.keys(style).length || Object.keys(style).some(key=>!allowedStyles.has(key))) {
+    throw new Error('请选择要修改的文字格式。');
+  }
+  if (style.family!==undefined && !families.includes(style.family) || style.size!==undefined && (!Number.isFinite(style.size)||style.size<1||style.size>300)
+    || style.spacing!==undefined && (!Number.isFinite(style.spacing)||Math.abs(style.spacing)>50)
+    || style.opacity!==undefined && (!Number.isFinite(style.opacity)||style.opacity<0||style.opacity>1)
+    || style.color!==undefined && (!Array.isArray(style.color)||style.color.length!==3||style.color.some(v=>!Number.isFinite(v)||v<0||v>1))
+    || style.rise!==undefined && !['super','sub','normal'].includes(style.rise)
+    || style.risePoints!==undefined && (!Number.isFinite(style.risePoints)||Math.abs(style.risePoints)>300)) throw new RangeError('PDF 文字格式参数无效。');
+  for (const flag of [style.bold,style.italic,style.underline,style.strike]) {
+    if (flag!==undefined && typeof flag!=='boolean') throw new TypeError('PDF 文字式样必须是布尔值。');
+  }
+  const page=model.getPages()[command.pageNumber-1];
+  if (!page) throw new RangeError('请选择现有 PDF 页面。');
+  const key=objectKey(command.target.streamObjectNumber,command.target.streamGenerationNumber);
+  const source=pageContentSources(model,page).find(({key:refKey}:{key:string})=>key===refKey);
+  if (!source || source.stream.dict.entries.F!==undefined) throw new Error('源文字流无法安全编辑。');
+  assertPageOwnedContentStream(model,page,source);
+  const ast=parsePdfContentStreamAst(decodePdfStream(source.stream));
+  const operation=command.target.operatorIndex;
+  const start=ast.nodes.slice(0,operation).findLastIndex(({operator})=>operator==='BT');
+  if (start<0 || command.target.textOperandIndex!==0 || ast.nodes[operation]?.operator!=='Tj'
+    || ast.nodes[operation+1]?.operator!=='ET' || !ast.nodes.slice(start+1,operation).every(({operator})=>allowedTextSetup.has(operator))) {
+    throw new Error('这个选区跨越了共享文字格式块。请选择一个可独立设置格式的文字对象。');
+  }
+
+  const document=createParsedPdfDocumentFromModel(model);
+  let run:NativeRun|undefined;
+  let pathOpen=false;
+  let appearance:{color:number[];opacity:number}|undefined;
+  interpretPdfPage('text-style.pdf',document,page,undefined,undefined,undefined,undefined,{
+    operator(_value:unknown,ref:Ref|undefined,index:number,_resources:unknown,graphics:{fillColor:number[];fillAlpha:number},path: {pathOpen:boolean}) {
+      if (ref && objectKey(ref.objectNumber,ref.generationNumber)===key && index===operation) {
+        pathOpen=path.pathOpen;
+        appearance={color:[...graphics.fillColor],opacity:graphics.fillAlpha};
+      }
+    },
+    text(candidate:NativeRun & {stream?:Ref;operatorIndex:number;textOperandIndex:number}) {
+      const ref=candidate.stream;
+      if (ref && objectKey(ref.objectNumber,ref.generationNumber)===key && candidate.operatorIndex===operation
+        && candidate.textOperandIndex===0) run=candidate;
+    },
+  });
+  if (!run || run.decoded.vertical || run.textState.renderingMode!==0 || pathOpen && (style.underline || style.strike)) {
+    throw new Error('这个文字对象的绘制状态无法安全改写。');
+  }
+  const {decoded,textMatrix,textState}=run;
+  if (!Number.isSafeInteger(command.start) || !Number.isSafeInteger(command.end) || command.start<0 || command.end>decoded.text.length || command.end<=command.start) {
+    throw new RangeError('请选择有效的 PDF 字符范围。');
+  }
+  let markerIndex=start-1, markerEnd=operation+2;
+  while(markerIndex>=0 && wrapperPrefix.has(ast.nodes[markerIndex]!.operator)) markerIndex--;
+  while(markerEnd<ast.nodes.length && wrapperSuffix.has(ast.nodes[markerEnd]!.operator)) markerEnd++;
+  const marker=ast.nodes[markerIndex];
+  const tags=marker?.operator==='BDC' && isPdfDict(marker.operands[1]) ? marker.operands[1].entries : undefined;
+  const baseline=tags?.EchoInkTypography;
+  const authored=Array.isArray(baseline) && baseline.length===7 && isPdfName(baseline[0]) &&
+    baseline.slice(1).every(value=>typeof value==='number' && Number.isFinite(value)) &&
+    ast.nodes[markerIndex-1]?.operator==='q' && ast.nodes[markerEnd]?.operator==='Q' && ast.nodes[markerEnd+1]?.operator==='EMC';
+  if (inspect==='style') {
+    const displayName=String(run.font.displayName ?? '');
+    const family=families.find(name=>displayName.startsWith(name));
+    const captured:Style={size:textState.fontSize,spacing:textState.charSpacing,risePoints:textState.textRise,
+      ...appearance,
+      ...(family ? {family,bold:/Bold/u.test(displayName),italic:/Italic|Oblique/u.test(displayName)} : {}),
+      ...(authored ? {underline:tags?.Underline===true,strike:tags?.Strike===true} : {}),
+    };
+    return {objects:[],captured};
+  }
+  if (restoring) {
+    if (!authored || command.start!==0 || command.end!==decoded.text.length) {
+      throw new Error('请选择完整的、已单独应用格式的原生文字块。');
+    }
+    const [originalFont,size,charSpacing,wordSpacing,horizontalScale,rise,leading]=baseline;
+    const fonts=pdfDictFromValue(model.resolve(page.resources.entries.Font));
+    const dictionary=pdfDictFromValue(model.resolve(fonts?.entries[originalFont.value]));
+    if (!dictionary) throw new Error('找不到文字块应用直接式样前的字体。');
+    const font=createPdfFontDefinition(model.objects,originalFont.value,dictionary,null,undefined);
+    const originalText=encodePdfTextForFont(decoded.text,font);
+    const restored=[node('BT'),node('Tf',[originalFont,size]),node('Tc',[charSpacing]),node('Tw',[wordSpacing]),
+      node('Tz',[horizontalScale]),node('Ts',[rise]),node('Tr',[0]),node('TL',[leading]),node('Tm',textMatrix),
+      node('Tj',[originalText]),node('ET')];
+    ast.nodes.splice(markerIndex-1,markerEnd+3-markerIndex,...restored as typeof ast.nodes);
+    return {objects:[{ref:source.ref,value:writeTextStream(source.stream,ast)}]};
+  }
+  let reflow:ReturnType<typeof measurePdfTextBlock> | undefined;
+  if (reflowing) {
+    if (command.start!==0 || command.end!==decoded.text.length) throw new Error('请选取完整的原生文字块。');
+    reflow=measurePdfTextBlock(run.font,textState,command.layout!);
+    if (inspect==='layout') {
+      const {lines,usedWidth,usedHeight,overflow}=reflow;
+      return {objects:[],layout:{lines:lines.map(({text,x,y,width})=>({text,x,y,width})),usedWidth,usedHeight,overflow,fontSize:textState.fontSize}};
+    }
+    if (reflow.overflow) throw new Error('新文字超出了选定文字块。请扩大范围或缩短文字。');
+  }
+  const parts=[{codes:[] as number[],advance:0},{codes:[] as number[],advance:0},{codes:[] as number[],advance:0}];
+  let offset=0;
+  for (const glyph of decoded.glyphs) {
+    const next=offset+glyph.text.length;
+    if (offset<command.start && next>command.start || offset<command.end && next>command.end) throw new Error('不能拆分一个原生字形。');
+    const part=parts[offset<command.start ? 0 : offset<command.end ? 1 : 2]!;
+    part.codes.push(...glyph.codeBytes);
+    part.advance+=glyph.advance;
+    offset=next;
+  }
+  const bytes=(index:number)=>Buffer.from(parts[index]!.codes).toString('latin1');
+  if (!parts[1]!.codes.length) throw new Error('所选文字没有可修改的原生字形。');
+  const resources={...page.resources.entries};
+  const objects:{ref:Ref;value:unknown}[]=[];
+  let nextObject=maxPdfObjectNumber(model)+1;
+  let font=run.font, name=textState.fontName, selected=bytes(1);
+  if (replacing) {
+    const fonts={...pdfDictFromValue(model.resolve(resources.Font))?.entries};
+    name=distinctName(fonts,'MokrewEmbedded');
+    const embedded=planPdfEditableFont(command.replacement!.fontBase64,command.replacement!.text,()=>pdfRef(nextObject++));
+    selected=embedded.encoded;
+    objects.push(...embedded.objects);
+    resources.Font=pdfDict({...fonts,[name]:embedded.fontRef});
+  } else if (style.family!==undefined || style.bold!==undefined || style.italic!==undefined) {
+    const before=String(font.displayName ?? '');
+    const family=style.family ?? families.find(item=>before.startsWith(item));
+    if (!family) throw new Error('请选择一个可以匹配粗体或斜体的字体。');
+    const bold=style.bold ?? /Bold/u.test(before);
+    const italic=style.italic ?? /Italic|Oblique/u.test(before);
+    const base=family==='Times' ? 'Times-'+(bold ? italic?'BoldItalic':'Bold' : italic?'Italic':'Roman')
+      : family+(bold || italic ? '-'+(bold?'Bold':'')+(italic?'Oblique':'') : '');
+    const fonts={...pdfDictFromValue(model.resolve(resources.Font))?.entries};
+    name=distinctName(fonts,'MokrewTextStyle');
+    const ref=pdfRef(nextObject++);
+    const value=pdfDict({Type:pdfName('Font'),Subtype:pdfName('Type1'),BaseFont:pdfName(base),Encoding:pdfName('WinAnsiEncoding')});
+    font=createPdfFontDefinition(model.objects,name,value,null,undefined);
+    selected=encodePdfTextForFont(decoded.text.slice(command.start,command.end),font);
+    objects.push({ref,value});
+    resources.Font=pdfDict({...fonts,[name]:ref});
+  }
+  const size=style.size ?? textState.fontSize;
+  const rise=style.risePoints ?? (style.rise==='super' ? size*.36 : style.rise==='sub' ? -size*.24 : style.rise==='normal' ? 0 : textState.textRise);
+  const spacing=style.spacing ?? textState.charSpacing;
+  const recordStyle=!reflowing && !replacing;
+  const reuseWrapper=recordStyle && authored && command.start===0 && command.end===decoded.text.length;
+  const underline=style.underline ?? (reuseWrapper && tags?.Underline===true);
+  const strike=style.strike ?? (reuseWrapper && tags?.Strike===true);
+  if (pathOpen && (underline || strike)) throw new Error('当前打开的绘图路径无法安全添加文字装饰。');
+  const graphics=[node('q')];
+  if (recordStyle) {
+    const original=authored ? baseline : [pdfName(textState.fontName),textState.fontSize,textState.charSpacing,textState.wordSpacing,
+      textState.horizontalScale,textState.textRise,textState.leading];
+    graphics.push(node('BDC',[pdfName('Span'),pdfDict({EchoInkTypography:original,Underline:underline,Strike:strike})]));
+  }
+  const color=style.color ?? (reuseWrapper ? appearance?.color : undefined);
+  if (color) graphics.push(node('rg',color),node('RG',color));
+  const opacity=style.opacity ?? (reuseWrapper ? appearance?.opacity : undefined);
+  if (opacity!==undefined) {
+    const states={...pdfDictFromValue(model.resolve(resources.ExtGState))?.entries};
+    const state=distinctName(states,'MokrewTextAlpha');
+    resources.ExtGState=pdfDict({...states,[state]:pdfDict({Type:pdfName('ExtGState'),ca:opacity,CA:opacity})});
+    graphics.push(node('gs',[pdfName(state)]));
+  }
+  const set=(fontName:string,fontSize:number,charSpacing:number,textRise:number)=>[
+    node('Tf',[pdfName(fontName),fontSize]),node('Tc',[charSpacing]),node('Tw',[textState.wordSpacing]),
+    node('Tz',[textState.horizontalScale]),node('Ts',[textRise]),node('Tr',[0]),node('TL',[textState.leading]),
+  ];
+  const oldSet=set(textState.fontName,textState.fontSize,textState.charSpacing,textState.textRise);
+  const block=(offset:number,codes:string,properties=oldSet)=>[
+    node('BT'),...properties,node('Tm',multiplyPdfMatrix(textMatrix,[1,0,0,1,offset,0])),node('Tj',[codes]),node('ET'),
+  ];
+  const before=parts[0]!.advance;
+  const after=before+parts[1]!.advance;
+  const reflowNodes=reflow?.lines.flatMap(({x,y,codes,justified})=>[
+    node('Tm',multiplyPdfMatrix(textMatrix,[1,0,0,1,x,y])),
+    ...(codes ? [justified ? node('TJ',[justified]) : node('Tj',[codes])] : []),
+  ]);
+  const replacement=[...(parts[0]!.codes.length ? block(0,bytes(0)) : []),...graphics,
+    ...(reflowNodes ? [node('BT'),...oldSet,...reflowNodes,node('ET')] : block(before,selected,set(name,size,spacing,rise)))];
+  if (underline || strike) {
+    const width=decodeAndMeasurePdfText(selected,font,{...textState,fontSize:size,charSpacing:spacing,textRise:rise}).advance;
+    replacement.push(node('cm',textMatrix),node('w',[Math.max(.35,size*.055)]));
+    const line=(y:number)=>[node('m',[before,y]),node('l',[before+width,y]),node('S')];
+    if(underline) replacement.push(...line(rise-size*.12));
+    if(strike) replacement.push(...line(rise+size*.28));
+  }
+  replacement.push(node('Q'),...(recordStyle ? [node('EMC')] : []));
+  if (!reuseWrapper) replacement.push(...(parts[2]!.codes.length ? block(after,bytes(2)) : [node('BT'),...oldSet,node('ET')]));
+  const firstNode=reuseWrapper ? markerIndex-1 : start;
+  const lastNode=reuseWrapper ? markerEnd+2 : operation+2;
+  ast.nodes.splice(firstNode,lastNode-firstNode,...replacement as typeof ast.nodes);
+  objects.push({ref:source.ref,value:writeTextStream(source.stream,ast)});
+  if (resources.Font!==page.resources.entries.Font || resources.ExtGState!==page.resources.entries.ExtGState) {
+    objects.push({ref:page.pageRef,value:pdfDict({...page.dict.entries,Resources:pdfDict(resources)})});
+  }
+  return {objects};
+}
+
+function writeTextStream(stream: {dict:{entries:Record<string,unknown>}},ast:ReturnType<typeof parsePdfContentStreamAst>) {
+  const original={...stream.dict.entries};
+  delete original.Length;
+  delete original.Filter;
+  delete original.DecodeParms;
+  return pdfStream(serializePdfContentStreamAstToBuffer(ast),original);
+}

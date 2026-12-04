@@ -1,0 +1,57 @@
+{
+  "schema": 1,
+  "root": "mokrew.root",
+  "platforms": [
+    "darwin",
+    "linux",
+    "win32"
+  ],
+  "choices": {
+    "sand": {},
+    "growth": {}
+  },
+  "components": [
+    "@mokrew/seed",
+    "@mokrew/soil",
+    "@mokrew/sand.file",
+    "@mokrew/sand.process",
+    "@mokrew/sand.network",
+    "@mokrew/sand.window",
+    "@mokrew/sand.canvas",
+    "@mokrew/sand.credentials",
+    "@mokrew/growth.root",
+    "@mokrew/growth.workspaces",
+    "@mokrew/growth.templates",
+    "@mokrew/growth.skills",
+    "@mokrew/growth.resources",
+    "@mokrew/growth.tools",
+    "@mokrew/growth.models",
+    "@mokrew/growth.agent",
+    "@mokrew/growth.sessions",
+    "@mokrew/growth.document.docx",
+    "@mokrew/growth.document.xlsx",
+    "@mokrew/growth.document.pptx",
+    "@mokrew/growth.document.pdf",
+    "@mokrew/growth.documents",
+    "@mokrew/growth.files",
+    "@mokrew/growth.terminals",
+    "@mokrew/growth.browser",
+    "@mokrew/growth.computer",
+    "@mokrew/growth.mcp",
+    "@mokrew/growth.settings",
+    "@mokrew/growth.environment",
+    "@mokrew/growth.drafts",
+    "@mokrew/growth.peers",
+    "@mokrew/growth.extensions",
+    "@mokrew/growth.entry",
+    "@mokrew/growth.cli",
+    "@mokrew/growth.desktop",
+    "@mokrew/growth.web",
+    "@mokrew/growth.tui"
+  ],
+  "launchers": {
+    "cli": "@mokrew/growth.cli/cli",
+    "desktop": "@mokrew/growth.desktop/desktop",
+    "tui": "@mokrew/growth.tui/tui"
+  }
+}

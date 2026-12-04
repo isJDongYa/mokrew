@@ -1,0 +1,19 @@
+{
+  "id": "mokrew.sand.network",
+  "version": "0.5.0",
+  "entry": "./dist/index.js",
+  "provides": [
+    {
+      "id": "sand.network",
+      "version": 1,
+      "interaction": "stream",
+      "operations": [
+        "request"
+      ]
+    }
+  ],
+  "needs": [],
+  "environment": [],
+  "dependencies": [],
+  "optionalDependencies": []
+}

@@ -1,0 +1,70 @@
+import { createHash } from 'node:crypto';
+import { getCACertificates } from 'node:tls';
+import { fromBER, Null, OctetString, Sequence } from 'asn1js';
+import { AlgorithmIdentifier } from 'pkijs';
+import type { Attribute } from 'pkijs';
+
+export const digestNames = new Map([
+  ['1.3.14.3.2.26', 'sha1'],
+  ['2.16.840.1.101.3.4.2.1', 'sha256'],
+  ['2.16.840.1.101.3.4.2.2', 'sha384'],
+  ['2.16.840.1.101.3.4.2.3', 'sha512'],
+]);
+export const signerCertificates = ['1.2.840.113549.1.9.16.2.12', '1.2.840.113549.1.9.16.2.47'];
+
+export function derContents(contents: Buffer, tag = 0x30): Uint8Array<ArrayBuffer> | undefined {
+  if (contents[0] !== tag) return undefined;
+  const length = contents[1];
+  if (length === undefined || length === 0x80) return undefined;
+  let end = 2 + length;
+  if (length > 0x80) {
+    const count = length - 0x80;
+    if (count > 4 || contents.length < 2 + count || contents[2] === 0) return undefined;
+    const size = contents.readUIntBE(2, count);
+    if (size < 128) return undefined;
+    end = 2 + count + size;
+  }
+  if (end > contents.length || contents.subarray(end).some(byte => byte !== 0)) return undefined;
+  return Uint8Array.from(contents.subarray(0, end));
+}
+
+export function legacyPdfSignatureContents(contents: Buffer): Uint8Array<ArrayBuffer> | undefined {
+  const der = derContents(contents);
+  if (der || contents[0] !== 0x30 || contents[1] !== 0x80 || contents.length > 64 * 1024) return der;
+  // Adobe Reader Extensions emitted an indefinite-length outer CMS SEQUENCE in PDF 1.7.
+  const bytes = Uint8Array.from(contents);
+  const envelope = fromBER(bytes, { maxDepth: 24, maxNodes: 2048 });
+  if (envelope.offset < 4 || !(envelope.result instanceof Sequence) || contents.subarray(envelope.offset).some(byte => byte !== 0)) return;
+  return bytes.subarray(0, envelope.offset);
+}
+
+export function oneAttribute(attributes: Attribute[], kind: string) {
+  const matches = attributes.filter(attribute => attribute.type === kind);
+  return matches.length === 1 && matches[0]?.values.length === 1 ? matches[0].values[0] : undefined;
+}
+
+export function certificateBinding(attribute: Attribute, certificate: Buffer) {
+  if (attribute.values.length !== 1) return false;
+  const sequence = attribute.values[0];
+  const certificates = sequence instanceof Sequence ? sequence.valueBlock.value[0] : undefined;
+  const signer = certificates instanceof Sequence ? certificates.valueBlock.value[0] : undefined;
+  if (!(signer instanceof Sequence)) return false;
+  const v2 = attribute.type === signerCertificates[1];
+  const first = signer.valueBlock.value[0];
+  let hash = v2 ? 'sha256' : 'sha1';
+  let expected = first;
+  if (v2 && first instanceof Sequence) {
+    const algorithm = new AlgorithmIdentifier({ schema: first });
+    if (algorithm.algorithmParams !== undefined && !(algorithm.algorithmParams instanceof Null)) return false;
+    hash = digestNames.get(algorithm.algorithmId) ?? '';
+    expected = signer.valueBlock.value[1];
+  }
+  return hash !== '' && expected instanceof OctetString && !expected.idBlock.isConstructed
+    && createHash(hash).update(certificate).digest().equals(Buffer.from(expected.getValue()));
+}
+
+export function platformTrustAnchors() {
+  if (typeof getCACertificates !== 'function') return undefined;
+  try { return [...getCACertificates('system'), ...getCACertificates('extra')] } catch { return undefined }
+}
+

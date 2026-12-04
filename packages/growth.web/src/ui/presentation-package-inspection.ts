@@ -1,0 +1,167 @@
+import { button, element, input, textButton } from './dom.js';
+import { officeLabel } from './office-ribbon.js';
+import type { Caption, Fields } from './office-ribbon.js';
+import type { Workbench } from './web.js';
+
+const sections = {
+  overview: ['概况', 'Overview'], parts: ['部件', 'Parts'], relationships: ['关系', 'Relationships'],
+  zip: ['源 ZIP 条目', 'Source ZIP entries'], compatibility: ['兼容性', 'Compatibility'],
+  'source-elements': ['源元素', 'Source elements'], 'source-attributes': ['源属性', 'Source attributes'], signatures: ['签名', 'Signatures'],
+} satisfies Record<string, Caption>;
+const details: Record<string, Caption> = {
+  identity: ['文件身份', 'File identity'], family: ['一致性类别', 'Conformance'], contentType: ['内容类型', 'Content type'],
+  partCount: ['部件数', 'Number of parts'], slideCount: ['幻灯片数', 'Number of slides'], signatureCount: ['签名数', 'Number of signatures'],
+  thumbnail: ['缩略图', 'Thumbnail'], mismatch: ['与封装不符的后缀', 'File extension differs from package'], bytes: ['字节数', 'Bytes'],
+  source: ['来源', 'Source'], target: ['目标', 'Target'], part: ['部件', 'Part'], type: ['类型', 'Type'],
+  resolvedTarget: ['解析后的目标', 'Resolved target'], mode: ['目标模式', 'Target mode'], diagnostic: ['诊断', 'Diagnostic'],
+  compression: ['压缩方式', 'Compression'], compressedBytes: ['压缩后字节数', 'Compressed bytes'], crc32: ['CRC-32', 'CRC-32'],
+  piece: ['分片序号', 'Piece number'], last: ['最后一片', 'Last piece'], value: ['值', 'Value'],
+  kind: ['类别', 'Class'], position: ['源码位置', 'Source offset'], bindings: ['命名空间绑定', 'Namespace bindings'],
+  namespace: ['命名空间', 'Namespace'], selected: ['选用', 'Active'], requires: ['要理解的前缀', 'Required prefixes'],
+  supported: ['支持', 'Supported'], message: ['详情', 'Details'], status: ['状态', 'Status'],
+  origin: ['签名源', 'Signature origin'], signingTime: ['签名时间', 'Signing time'], timeFormat: ['时间格式', 'Time format'],
+  uri: ['引用 URI', 'Reference URI'], transforms: ['转换', 'Transforms'], selectedIds: ['关系 ID', 'Relationship IDs'],
+  selectedTypes: ['关系类型', 'Relationship types'], subject: ['证书主题', 'Certificate subject'],
+  issuer: ['签发者', 'Issuer'], fingerprint: ['证书指纹', 'Certificate fingerprint'],
+  name: ['限定名称', 'Qualified name'], parent: ['所属元素', 'Owning element'], path: ['源路径', 'Source path'],
+  line: ['源行', 'Source line'], column: ['源列', 'Source column'], end: ['源码末尾', 'Source end offset'],
+  length: ['长度', 'Length'], quote: ['引号', 'Quote'], raw: ['未经解码的值', 'Raw value'], truncated: ['值预览截断', 'Value preview truncated'],
+};
+const values: Record<string, Caption> = {
+  'integrity-valid': ['完整性通过，证书未验证', 'Integrity valid, certificate untrusted'],
+  invalid: ['无效', 'Invalid'], unavailable: ['无法验证', 'Unavailable'], untrusted: ['证书未验证', 'Certificate untrusted'],
+  match: ['摘要一致', 'Digest matches'], mismatch: ['摘要不一致', 'Digest mismatch'],
+  'invalid-external-uri': ['外部关系的 URI 无效', 'Invalid external relationship URI'],
+  fallback: ['回退分支', 'Fallback'], none: ['无', 'None'],
+};
+type Row = { key: string; detail: Record<string, string | number | boolean | null | undefined> };
+const signatureStates = {
+  present: ['当前文稿包含包签名。签名移除后可以编辑文稿。', 'This presentation contains package signatures. Remove them to edit the presentation.'],
+  'removal-pending': ['保存后将移除原签名。保存前可以撤销。', 'Saving will remove the original signatures. This change can be undone before saving.'],
+  removed: ['已保存签名移除操作。', 'Signature removal was saved.'],
+  unsigned: ['当前文稿没有包签名。', 'This presentation has no package signatures.'],
+} satisfies Record<string, Caption>;
+type Result = {
+  part: string; xmlParts: string[]; rows: Row[]; total: number; offset: number; pageSize: number;
+  signatureState?: keyof typeof signatureStates;
+};
+type Section = keyof typeof sections;
+
+export function openPresentationPackageInspection(app: Workbench, scope: Fields, name: string, parent: AbortSignal,
+  removeSignatures?: () => Promise<void>): void {
+  if (parent.aborted || document.querySelector('.presentation-package-dialog[open]')) return;
+  const local = (caption: Caption) => officeLabel(app, caption);
+  const title = local(['检查演示文稿封装', 'Inspect presentation package']);
+  const dialog = element('dialog', 'pdf-scan-preview pdf-signing-dialog workbook-package-dialog presentation-package-dialog');
+  dialog.setAttribute('aria-label', title);
+  const heading = element('div', 'pdf-signatures-heading');
+  heading.append(element('strong', '', title), element('small', 'muted', name));
+  const header = element('header');
+  header.append(heading, button(local(['关闭', 'Close']), () => dialog.close(), 'x'));
+  const nav = element('nav', 'pdf-signing-navigation');
+  nav.setAttribute('aria-label', local(['封装视图', 'Package views']));
+  const body = element('section', 'pdf-signing-body');
+  const filter = element('form', 'workbook-package-filter');
+  const query = input(local(['筛选封装记录', 'Filter package records']), '', 'search');
+  query.maxLength = 512;
+  const part = element('select');
+  part.setAttribute('aria-label', local(['XML 部件', 'XML part']));
+  filter.append(part, query, textButton(local(['查找', 'Find']), () => filter.requestSubmit(), 'search'));
+  const status = element('p', 'muted workbook-package-status');
+  status.setAttribute('role', 'status');
+  const actions = element('div', 'pdf-signing-actions');
+  const removeSignatureButton = textButton(local(['移除签名以编辑', 'Remove signatures to edit']), () => app.act(async () => {
+    removeSignatureButton.disabled = true;
+    try {
+      await removeSignatures?.();
+      if (!lifetime.signal.aborted) await load();
+    } finally {
+      removeSignatureButton.disabled = false;
+    }
+  }), 'shield-off');
+  const records = element('div', 'workbook-package-records');
+  const paging = element('footer', 'word-source-pager');
+  const range = element('span', 'muted');
+  const previous = button(local(['上页', 'Previous page']), () => void load(Math.max(0, start - pageSize)), 'chevron-left');
+  const next = button(local(['下页', 'Next page']), () => void load(start + pageSize), 'chevron-right');
+  paging.append(previous, range, next);
+  const lifetime = new AbortController();
+  let pending: AbortController | undefined;
+  let section: Section = 'overview', start = 0, pageSize = 40;
+  const remove = () => { lifetime.abort(); dialog.remove() };
+  parent.addEventListener('abort', remove, { once: true });
+  dialog.addEventListener('close', () => { parent.removeEventListener('abort', remove); remove() }, { once: true });
+  const tabs = (Object.entries(sections) as [Section, Caption][]).map(([access, caption]) => {
+    const tab = button(local(caption), () => { section = access; query.value = ''; void load() }, undefined, 'text-button');
+    tab.dataset.presentationPackageSection = access;
+    nav.append(tab);
+    return tab;
+  });
+  filter.addEventListener('submit', event => { event.preventDefault(); void load() });
+  part.addEventListener('change', () => void load());
+  body.append(filter, status, actions, records, paging);
+  dialog.append(header, nav, body);
+  document.body.append(dialog);
+  dialog.showModal();
+  void load();
+
+  function display(row: Row) {
+    const card = element('article', 'workbook-package-record');
+    const data = element('dl', 'pdf-certificate-details workbook-package-fields');
+    for (const [key, value] of Object.entries(row.detail)) {
+      if (value === undefined || value === null || value === '' && !['raw', 'value'].includes(key)) continue;
+      const caption = details[key];
+      const label = caption ? local(caption) : key;
+      const coded = typeof value === 'string' && Object.hasOwn(values, value) ? values[value] : undefined;
+      const content = coded ? local(coded) : typeof value === 'boolean'
+        ? value ? local(['是', 'Yes']) : local(['否', 'No']) : String(value);
+      const item = element('dd', '', content);
+      item.dataset.packageField = key;
+      data.append(element('dt', 'muted', label), item);
+    }
+    card.append(element('code', 'workbook-package-key', row.key), data);
+    return card;
+  }
+
+  async function load(offset = 0) {
+    pending?.abort();
+    pending = new AbortController();
+    const signal = AbortSignal.any([parent, lifetime.signal, pending.signal]);
+    for (const tab of tabs) tab.setAttribute('aria-pressed', String(tab.dataset.presentationPackageSection === section));
+    filter.hidden = paging.hidden = section === 'overview';
+    const chooseXmlPart = section === 'compatibility' || section === 'source-elements' || section === 'source-attributes';
+    part.hidden = !chooseXmlPart;
+    previous.disabled = next.disabled = true;
+    status.textContent = local(['正在读取演示文稿封装…', 'Reading presentation package…']);
+    delete status.dataset.signatureState;
+    actions.replaceChildren();
+    records.replaceChildren();
+    range.textContent = '';
+    try {
+      const { content } = await app.api<{ content: Result }>('document.preview', {
+        ...scope, view: 'presentation-package', section, query: query.value, offset,
+        ...(chooseXmlPart && part.value ? { part: part.value } : {}),
+      }, signal);
+      if (signal.aborted) return;
+      if (chooseXmlPart) {
+        part.replaceChildren(...content.xmlParts.map(path => new Option(path, path)));
+        part.value = content.part;
+      }
+      start = content.offset;
+      pageSize = content.pageSize;
+      status.textContent = content.total ? '' : local(['没有匹配的记录', 'No matching records']);
+      if (section === 'signatures' && content.signatureState) {
+        status.dataset.signatureState = content.signatureState;
+        status.textContent = local(signatureStates[content.signatureState]);
+        if (removeSignatures && content.signatureState === 'present') actions.append(removeSignatureButton);
+      }
+      range.textContent = content.total ? (start + 1) + '–' + (start + content.rows.length) + ' / ' + content.total : '';
+      previous.disabled = start === 0;
+      next.disabled = start + content.rows.length >= content.total;
+      records.append(...content.rows.map(display));
+      body.scrollTo({ top: 0 });
+    } catch (error) {
+      if (!signal.aborted) status.textContent = error instanceof Error ? error.message : String(error);
+    }
+  }
+}

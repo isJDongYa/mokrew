@@ -1,0 +1,110 @@
+import assert from 'node:assert/strict';
+import { copyFileSync, mkdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+const fixture = 'pdf-48-canal-issue-copy-page-decoration.pdf';
+export const pdfStationeryFixtures = [fixture];
+const ribbon = '.document-ribbon:not([hidden])';
+const mode = label => 'button.document-mode[aria-label=' + JSON.stringify(label) + ']';
+const paper = page => '.pdf-stage[data-page="' + page + '"]:not([hidden]) canvas.pdf-page';
+const field = label => '.form-popover input[aria-label=' + JSON.stringify(label) + ']';
+const button = caption => 'button[aria-label=' + JSON.stringify(caption) + ']';
+const rows = [
+  ['添加页眉', [1, 2], 'Canal issue copy', '#157900', ['Canal issue copy', 'Canal issue copy']],
+  ['添加页脚', [2, 3], 'Registry review', '#bd10a0', ['', 'Registry review', 'Registry review']],
+  ['插入页面编号', [1, 3], 'Page ', '#097081', ['Page 9', 'Page 10', 'Page 11'], 9],
+  ['插入 Bates 编号', [2, 3], 'CAN-', '#7c196d', ['', 'CAN-0017', 'CAN-0018'], 17, 4],
+  ['添加文字水印', [1, 2], 'REVIEW COPY', '#114fa8', ['REVIEW COPY', 'REVIEW COPY']],
+];
+
+export async function checkPdfStationeryDesktop(context) {
+  const { host, activeDocument, openOffice, saveDocument, reopenSavedOffice, evaluate, until, shot, passed,
+    hit, valueOf, resize, project, savedChecklistSamples, ui, waitForForm } = context;
+  const source = join(project, fixture);
+  const original = readFileSync(source);
+  const projected = async page => {
+    const { content } = await host.runtime.dispatch('document.preview', { id: await activeDocument(), page });
+    return content.pages[0];
+  };
+  const item = (page, text) => page.textItems.find(value => value.text === text);
+  const present = async (number, value) => Boolean(item(await projected(number), value));
+  const openTool = name => hit(name, ribbon + ' ' + button(name) + ':not(:disabled)');
+  const editTab = async label => hit('打开' + label, ribbon + ' [role=tab][aria-label=' + JSON.stringify(label) + ']');
+  const textLayer = page => '.pdf-stage[data-page="' + page + '"] .pdf-text';
+  const sampleColor = (page, hex, region) => {
+    const color = hex.slice(1).match(/../g).map(value => parseInt(value, 16));
+    return evaluate(`(() => {
+      const canvas = ${ui(paper(page))};
+      if (!canvas?.width || !canvas.height) return 0;
+      const [x, y, w, h] = ${JSON.stringify(region)}.map((n,i) => Math.floor(n * (i%2 ? canvas.height : canvas.width)));
+      const pixels = canvas.getContext('2d').getImageData(x,y,w,h).data;
+      const color = ${JSON.stringify(color)};
+      let exact = 0;
+      for (let i=0; i<pixels.length; i+=4) {
+        if (color.every((x,o) => Math.abs(pixels[i+o]-x) < 14)) ++exact;
+      }
+      return exact;
+    })()`);
+  };
+  const goto = async page => {
+    await valueOf('.document-reading-controls:not([hidden]) input[type=number]', String(page));
+    await until(() => evaluate('Boolean(' + ui(paper(page)) + ')'), 'render the edited stationery on page ' + page);
+  };
+  const property = async (row, index) => {
+    await openTool(row[0]);
+    for (const [name, value] of [['起始页', row[1][0]], ['结束页', row[1][1]], [row[5] !== undefined ? '前缀' : '文字', row[2]],
+      ['颜色', row[3]], ...(row[5] !== undefined ? [['从此编号开始', row[5]]] : []), ...(row[6] !== undefined ? [['最少位数', row[6]]] : [])]) {
+      await valueOf(field(name), String(value));
+    }
+    await evaluate(ui('.form-popover form') + '.requestSubmit()');
+    await waitForForm();
+    await until(() => present(row[1][0], row[5] !== undefined ? row[4][row[1][0] - 1] : row[2]), 'apply native range transaction ' + index);
+  };
+  await resize(1450, 910);
+  await openOffice(fixture, paper(1));
+  const alias = 'Native Courier resource alias keeps its original glyphs';
+  const before = item(await projected(1), alias);
+  assert.ok(before);
+  await hit('enter the native PDF editor', mode('编辑'));
+  await editTab('页面');
+  for (const [index, row] of rows.entries()) await property(row, index);
+  await hit('undo one multi-page watermark', '.office-quick-actions ' + button('撤销') + ':not(:disabled)');
+  await until(async () => !(await present(1, 'REVIEW COPY')) && !(await present(2, 'REVIEW COPY')), 'undo all watermark updates in one transaction');
+  assert.ok(await present(2, 'CAN-0017'));
+  await hit('redo one multi-page watermark', '.office-quick-actions ' + button('重做') + ':not(:disabled)');
+  await until(async () => await present(1, 'REVIEW COPY') && await present(2, 'REVIEW COPY'), 'redo all watermark updates in one transaction');
+  await saveDocument();
+  const saved = readFileSync(source);
+  assert.ok(saved.length > original.length);
+  assert.deepEqual(saved.subarray(0, original.length), original);
+  const edits = saved.subarray(original.length).toString('latin1');
+  assert.match(edits, /\/MokrewHelvetica 10 0 R/);
+  assert.match(edits, /\/MokrewHelvetica2 \d+ 0 R/);
+  await reopenSavedOffice(fixture, 'canvas.pdf-page');
+  for (const number of [1, 2, 3]) {
+    const underlying = await projected(number);
+    await goto(number);
+    for (const [index, row] of rows.entries()) {
+      const spelling = row[4][number - 1];
+      if (!spelling) {
+        assert.equal(underlying.textItems.some(value => value.text.startsWith(row[2])), false);
+        continue;
+      }
+      const witness = item(underlying, spelling);
+      assert.ok(witness, spelling + ' on page ' + number);
+      const region = index === 0 ? [0,0,.9,.17] : index === 4 ? [.1,.24,.8,.55] : [0,.84,1,.16];
+      await until(() => sampleColor(number, row[3], region).then(pixels => pixels > 6), 'paint ' + spelling + ' on saved page ' + number);
+      await until(() => evaluate(ui(textLayer(number)) + '?.textContent.includes(' + JSON.stringify(spelling) + ')'), 'expose authored native text ' + spelling);
+      if (index === 4) assert.ok(Math.abs(witness.transform[1]) > .3 && Math.abs(witness.transform[0]) > .3,
+        'diagonal watermark maintains a nonzero native text rotation');
+    }
+  }
+  const after = item(await projected(1), alias);
+  assert.deepEqual([after.text, after.width, after.transform], [before.text, before.width, before.transform]);
+  if (savedChecklistSamples) {
+    mkdirSync(savedChecklistSamples, { recursive: true });
+    copyFileSync(source, join(savedChecklistSamples, 'pdf-48-native-stationery-desktop-reopened.pdf'));
+  }
+  await shot('checklist-pdf-48-native-stationery-reopened');
+  passed('PDF-E027','PDF-E122','PDF-E123','PDF-E124','PDF-E125','PDF-E126');
+}

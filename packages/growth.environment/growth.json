@@ -1,0 +1,42 @@
+{
+  "id": "mokrew.environment",
+  "version": "0.5.0",
+  "entry": "./dist/index.js",
+  "provides": [
+    {
+      "id": "mokrew.environment",
+      "version": 1,
+      "interaction": "mixed",
+      "operations": ["resolveProgram", "prepareShell", "track", "snapshot", "subscribe"]
+    },
+    {
+      "id": "mokrew.environment.operations",
+      "version": 2,
+      "interaction": "mixed",
+      "operations": ["environment.list", "environment.refresh", "environment.register", "environment.default", "environment.remove"]
+    }
+  ],
+  "needs": [
+    {
+      "trait": {
+        "id": "mokrew.workspace",
+        "version": 1,
+        "interaction": "call",
+        "operations": ["workspace", "selected", "snapshot", "refresh", "restoreIn", "matchesRestored", "movePathsIn"]
+      }
+    }
+  ],
+  "environment": [
+    {
+      "trait": {
+        "id": "sand.programs",
+        "version": 1,
+        "interaction": "mixed",
+        "operations": ["programHost", "programCandidates", "inspectProgram", "shellLaunch"]
+      }
+    }
+  ],
+  "dependencies": [],
+  "optionalDependencies": [],
+  "actions": ["environment.list", "environment.refresh", "environment.register", "environment.default", "environment.remove"]
+}

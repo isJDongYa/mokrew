@@ -1,0 +1,88 @@
+import assert from 'node:assert/strict';
+import {copyFileSync,mkdirSync,readFileSync} from 'node:fs';
+import {join} from 'node:path';
+import {assertNativeCheckboxPackage,checkboxLabel,formCheckboxFixture,returnCell} from './check-xlsx-form-controls.mjs';
+
+export const formCheckboxFixtures=[formCheckboxFixture];
+
+export async function checkXlsxFormControls({openOffice,reopenSavedOffice,saveDocument,evaluate,ui,until,shot,hit,mouseClick,
+  resize,toggleMax,valueOf,waitForForm,pressEnter,project,savedChecklistSamples,gridValue,passed}) {
+  const path=join(project,formCheckboxFixture);
+  const original=readFileSync(path);
+  const grid='.worksheet-grid:not([hidden])';
+  const drawing='.worksheet-drawing[data-drawing-kind="control"][data-drawing-name='+JSON.stringify(checkboxLabel)+']';
+  const checkbox=drawing+' input[type=checkbox]';
+  const button=label=>'.document-ribbon button[aria-label='+JSON.stringify(label)+']:not(:disabled)';
+  const tab=label=>'.document-ribbon [role=tab][aria-label='+JSON.stringify(label)+']';
+  const form=label=>'.form-popover [aria-label='+JSON.stringify(label)+']';
+  const submit='.form-popover button[type=submit]';
+  const cell=ref=>grid+' td[data-cell='+JSON.stringify(ref)+']';
+  const ready=(selector,description)=>until(()=>evaluate('Boolean('+ui(selector)+')'),description);
+  const state=(checked,disabled=false)=>until(()=>evaluate(`(() => {
+    const control=${ui(checkbox)};
+    if (!control || control.checked!==${checked} || control.disabled!==${disabled}) return false;
+    const box=control.getBoundingClientRect(), drawing=${ui(drawing)}.getBoundingClientRect(), cell=${ui(cell('B4'))}.getBoundingClientRect();
+    return box.width>=13 && box.height>=13 && box.x>=drawing.x && box.y>=drawing.y
+      && Math.abs(drawing.x-cell.x)<2 && Math.abs(drawing.y-cell.y)<2
+      && control.getAttribute('aria-label')===${JSON.stringify(checkboxLabel)};
+  })()`),'paint the '+(checked?'checked':'unchecked')+' native control in cell B4');
+
+  await resize(1680,1000);
+  await openOffice(formCheckboxFixture,grid);
+  assert.equal(await evaluate('Boolean('+ui(drawing)+')'),false);
+  await hit('enter native workbook editing','button.document-mode[aria-label="编辑"]');
+  await ready('.worksheet-formula-editing','mount the editable worksheet');
+  await pressEnter('.worksheet-formula-editing input:first-child','B4');
+  await ready(cell('B4')+'.worksheet-active-cell','select the intended checkbox location');
+  await hit('open the Insert ribbon',tab('插入'));
+  await hit('insert a workbook form checkbox',button('插入复选框'));
+  await ready(submit,'show checkbox caption entry');
+  await valueOf(form('标签'),checkboxLabel);
+  await hit('commit the checkbox drawing',submit);
+  await waitForForm();
+  await state(false);
+  await shot('xlsx-107-created-native-checkbox');
+
+  await hit('select the new form control',drawing);
+  await hit('open the contextual form control ribbon',tab('表单控件'));
+  await hit('choose a native return-value cell',button('绑定返回值单元格'));
+  await ready(submit,'edit the control linkage');
+  await valueOf(form('返回值单元格'),"'Survey return'!B4");
+  await hit('bind checkbox to the workbook cell',submit);
+  await waitForForm();
+  await gridValue('Survey return','B4','FALSE');
+  await gridValue('Survey return','C4','Pending');
+  await gridValue('Choice board','A4','Gate sample');
+  await state(false);
+  await mouseClick(checkbox);
+  await state(true);
+  await shot('xlsx-107-checked-form-control');
+  await gridValue('Survey return','B4','TRUE');
+  await gridValue('Survey return','C4','Accepted');
+  await shot('xlsx-107-native-return-cell-and-formula');
+  await gridValue('Choice board','A4','Gate sample');
+  await mouseClick(checkbox);
+  await state(false);
+  await gridValue('Survey return','B4','FALSE');
+  await gridValue('Survey return','C4','Pending');
+  await gridValue('Choice board','A4','Gate sample');
+  await mouseClick(checkbox);
+  await state(true);
+  await saveDocument();
+  assertNativeCheckboxPackage(original,readFileSync(path));
+
+  await reopenSavedOffice(formCheckboxFixture,grid);
+  await gridValue('Choice board','A4','Gate sample');
+  await state(true,true);
+  await shot('xlsx-107-native-form-control-reopened');
+  await gridValue('Survey return','B4','TRUE');
+  await gridValue('Survey return','C4','Accepted');
+  await shot('xlsx-107-native-return-value-reopened');
+  if (savedChecklistSamples) {
+    mkdirSync(savedChecklistSamples,{recursive:true});
+    copyFileSync(path,join(savedChecklistSamples,formCheckboxFixture));
+  }
+  await toggleMax(false);
+  await resize(1280,900);
+  passed('XLSX-E238','XLSX-E239');
+}

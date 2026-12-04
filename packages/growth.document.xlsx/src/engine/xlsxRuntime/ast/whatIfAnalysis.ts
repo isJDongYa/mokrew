@@ -1,0 +1,237 @@
+// @ts-nocheck
+import { calculateXlsxModel } from '../spreadsheet/formulaCalculation.js';
+import { formatXlsxCellReference as address, parseXlsxCellReference, parseXlsxCellRangeReference } from '../spreadsheet/cellReference.js';
+import { applyXlsxNativeReportCellWrites } from '../spreadsheet/analysisReportEditor.js';
+import { applyXlsxSetScenariosEdit } from '../spreadsheet/worksheetReviewEditor.js';
+import { invalidateXlsxCalculationChain } from '../spreadsheet/calculationChain.js';
+
+const numericText = /^[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[-+]?\d+)?$/iu;
+const coordinate = (row,column) => address({row,column});
+const normalizeCell = ref => address(parseXlsxCellReference(ref));
+const maximumResults = 400;
+
+export function readXlsxWhatIf(ast, request, formulaEnvironment) {
+  const sheet = ast.worksheets.get(request.sheetId);
+  if (!sheet || sheet.opaqueSource) throw new Error('找不到模拟分析工作表');
+  if (request.action === 'scenarios') return sheet.scenarios ?? {items:[],summaryRanges:[]};
+  if (request.action === 'table') {
+    const plan = planXlsxTable(ast,sheet,request,formulaEnvironment);
+    return {range:plan.range.reference, rows:plan.rows.map(row => row.map(cell=>cell.content.value ?? cell.content.code ?? ''))};
+  }
+  if (request.action === 'seek') return seek(ast,sheet,request,formulaEnvironment);
+  throw new Error('无效的模拟分析命令');
+}
+
+export function applyXlsxWhatIf(entries, command, ast, formulaEnvironment) {
+  const sheet = ast.worksheets.get(command.sheetId);
+  if (!sheet || sheet.opaqueSource) throw new Error('找不到模拟分析工作表');
+  if (command.kind === 'sheet.createWhatIfTable') {
+    const plan = planXlsxTable(ast,sheet,command,formulaEnvironment);
+    applyXlsxNativeReportCellWrites(entries,{ sheetId:sheet.id,writes:plan.rows.flat() });
+    invalidateXlsxCalculationChain(entries);
+    return;
+  }
+  if (command.kind === 'sheet.applyGoalSeek') {
+    const expected = seek(ast,sheet,command,formulaEnvironment);
+    if (!expected.found || expected.proposed !== command.proposed) throw new Error('目标或输入已变化，请重新预览单变量求解');
+    applyXlsxNativeReportCellWrites(entries,{ sheetId:sheet.id,writes:[{cell:expected.input,content:{kind:'number',value:expected.proposed}}] });
+    invalidateXlsxCalculationChain(entries);
+    return;
+  }
+  const scenarios = sheet.scenarios ?? { items:[],summaryRanges:[] };
+  if (command.kind === 'sheet.saveWhatIfScenario') {
+    const name=String(command.name ?? '').trim();
+    if (!name || name.length>255 || !Array.isArray(command.inputs) || !command.inputs.length || command.inputs.length>32)
+      throw new Error('请输入方案名称和 1 到 32 个变量');
+    if (scenarios.items.some(item=>item.name.toLocaleLowerCase('und')===name.toLocaleLowerCase('und')))
+      throw new Error('此工作表已有同名方案');
+    const index = cellIndex(sheet);
+    const inputs = command.inputs.map(({reference,value})=>{
+      const cell = normalizeCell(reference);
+      assertVariable(index.get(cell),cell);
+      const lexical = String(value);
+      scenarioValue(lexical,index.get(cell)?.content);
+      const numberFormatId=sheet.cellPresentations.get(cell)?.resolvedStyle.numberFormat.id;
+      return {reference:cell,value:lexical,...(numberFormatId ? {numberFormatId} : {})};
+    });
+    applyXlsxSetScenariosEdit(entries,{sheetId:sheet.id,scenarios:{...scenarios,
+      items:[...scenarios.items,{name,inputs,...(command.comment ? {comment:String(command.comment)} : {})}] }});
+    return;
+  }
+  if (command.kind === 'sheet.applyWhatIfScenario') {
+    const active=scenarios.items.findIndex(item=>item.name===command.name);
+    if (active<0) throw new Error('请选择此工作表内已保存的方案');
+    const index = cellIndex(sheet);
+    const writes=scenarios.items[active].inputs.filter(input=>!input.deleted && !input.undone).map(input=>{
+      assertVariable(index.get(input.reference),input.reference);
+      return {cell:input.reference,content:scenarioValue(input.value,index.get(input.reference)?.content)};
+    });
+    if (!writes.length) throw new Error('该方案没有可以应用的变量');
+    applyXlsxSetScenariosEdit(entries,{sheetId:sheet.id,scenarios:{...scenarios,current:active,show:active}});
+    applyXlsxNativeReportCellWrites(entries,{sheetId:sheet.id,writes});
+    invalidateXlsxCalculationChain(entries);
+    return;
+  }
+  throw new Error('无效的模拟分析操作');
+}
+
+function scenarioValue(value,previous) {
+  const trimmed=value.trim();
+  if (previous?.kind==='boolean') {
+    if (!/^(true|false)$/iu.test(trimmed)) throw new Error('布尔变量须为 TRUE 或 FALSE');
+    return {kind:'boolean',value:trimmed.toUpperCase()==='TRUE'};
+  }
+  if (previous?.kind==='number' || !previous && numericText.test(trimmed)) {
+    return {kind:'number',value:finite(trimmed,'方案数字')};
+  }
+  if (!value) return {kind:'blank'};
+  if (['date','serialDateTime','time','duration','error'].includes(previous?.kind)) {
+    throw new Error('请先将方案变量改为数值、布尔值或文本');
+  }
+  return {kind:'inlineString',value:{kind:'plain',text:value}};
+}
+
+function assertVariable(cell,reference) {
+  if (cell?.formula || cell?.formulaMembership || cell?.metadata)
+    throw new Error('模拟输入不能替换公式或元数据所在单元格：'+reference);
+}
+function cellIndex(sheet) { return new Map(sheet.cells.map(cell=>[cell.reference,cell])); }
+function finite(value,label) {
+  const number = typeof value==='number' ? value : typeof value==='string' && numericText.test(value.trim()) ? Number(value) : NaN;
+  if (!Number.isFinite(number)) throw new RangeError(label+'必须是有限数值');
+  return number;
+}
+
+function evaluate(ast,sheet,target,variables,formulaEnvironment) {
+  const updates=new Map(variables);
+  const cells=sheet.cells.filter(cell=>!updates.has(cell.reference));
+  for (const [reference,value] of updates) cells.push({reference,...parseXlsxCellReference(reference),content:{kind:'number',value}});
+  const modeled=new Map(ast.worksheets);
+  modeled.set(sheet.id,{...sheet,cells});
+  return calculateXlsxModel(ast.workbook,modeled,ast.sharedStrings,{
+    references:[[sheet.id,target]],preserveUnavailable:false,skipDataTables:true,formulaEnvironment,
+  }).value(sheet.id,target);
+}
+
+export function recalculateXlsxWhatIfTables(ast,selection,options) {
+  const updated=new Map();
+  if (selection.references!==undefined && ast.workbook.calculation?.mode==='autoNoTable') return updated;
+  for (const [sheetId,sheet] of ast.worksheets) {
+    if (selection.sheetId && selection.sheetId!==sheetId) continue;
+    for (const cell of sheet.cells) {
+      const formula=cell.formula;
+      if (formula?.kind!=='dataTable' || formula.text || !formula.inputCell1 || formula.input1Deleted || formula.input2Deleted) continue;
+      const {start,end}=formula.range;
+      if (start.row<2 || start.column<2) continue;
+      let result;
+      try {
+        result=planXlsxTable(ast,sheet,{
+          orientation:formula.twoDimensional?'two':formula.rowInput?'row':'column',
+          range:coordinate(start.row-1,start.column-1)+':'+coordinate(end.row,end.column),
+          input1:formula.inputCell1,input2:formula.inputCell2,
+        },options?.formulaEnvironment,true);
+      } catch {
+        // Preserve native saved values when this authored table has an unsupported input shape.
+        continue;
+      }
+      const stored=updated.get(sheetId) ?? new Map();
+      for (const item of result.rows.flat()) {
+        if (item.content.kind==='error' && ['#NAME?','#BLOCKED!','#CALC!'].includes(item.content.code)) continue;
+        const value=item.content.kind==='formulaString' ? {kind:'text',value:item.content.value}
+          : item.content.kind==='inlineString' ? {kind:'text',value:item.content.value.text} : item.content;
+        stored.set(item.cell,value);
+      }
+      if (stored.size) updated.set(sheetId,stored);
+    }
+  }
+  return updated;
+}
+
+function planXlsxTable(ast,sheet,request,formulaEnvironment,refresh=false) {
+  const orientation=request.orientation;
+  if (!['column','row','two'].includes(orientation)) throw new Error('请选择行、列或双变量数据表');
+  const range=parseXlsxCellRangeReference(request.range);
+  const {start,end}=range;
+  const rowCount=end.row-start.row;
+  const columnCount=end.column-start.column;
+  if (!rowCount || !columnCount || rowCount*columnCount>maximumResults) throw new RangeError('数据表结果范围须包含 1 到 '+maximumResults+' 格');
+  const index=cellIndex(sheet);
+  const input1=normalizeCell(request.input1);
+  const input2=orientation==='two' ? normalizeCell(request.input2) : undefined;
+  if (input1===input2) throw new Error('双变量必须采用两个不同的输入单元格');
+  for (const reference of [input1,input2].filter(Boolean)) {
+    const cell=parseXlsxCellReference(reference);
+    if (cell.row>=start.row && cell.row<=end.row && cell.column>=start.column && cell.column<=end.column)
+      throw new Error('输入变量须在模拟表区域之外：'+reference);
+    assertVariable(index.get(reference),reference);
+  }
+  for (const item of sheet.mergedRanges ?? []) {
+    const merged=parseXlsxCellRangeReference(item.reference);
+    if (merged.start.row<=end.row && merged.end.row>=start.row && merged.start.column<=end.column && merged.end.column>=start.column)
+      throw new Error('模拟数据表区域不能与合并单元格相交');
+  }
+  const output = parseXlsxCellRangeReference(coordinate(start.row+1,start.column+1)+':'+coordinate(end.row,end.column));
+  const rows=[];
+  for (let row=start.row+1;row<=end.row;row++) {
+    const line=[];
+    for (let column=start.column+1;column<=end.column;column++) {
+      const cell=coordinate(row,column);
+      const occupied=index.get(cell);
+      if (!refresh && (occupied?.content && occupied.content.kind!=='blank' || occupied?.formula || occupied?.formulaMembership || occupied?.metadata))
+        throw new Error('模拟表生成区域已有内容：'+cell);
+      const target=orientation==='two' ? coordinate(start.row,start.column)
+        : orientation==='column' ? coordinate(start.row,column) : coordinate(row,start.column);
+      if (!index.get(target)?.formula || index.get(target).formula.kind==='dataTable')
+        throw new Error('找不到模拟表结果公式：'+target);
+      const header=orientation==='column' ? coordinate(row,start.column) : coordinate(start.row,column);
+      const numberAt=ref=>finite(index.get(ref)?.content?.value,ref+' 的变量');
+      const vars=[[input1,numberAt(header)],...(input2 ? [[input2,numberAt(coordinate(row,start.column))]] : [])];
+      const result=evaluate(ast,sheet,target,vars,formulaEnvironment);
+      if (!['number','boolean','text','error','blank'].includes(result?.kind))
+        throw new Error('该结果公式不能生成一个标量值：'+target);
+      const content=result.kind==='text' ? {kind:'formulaString',value:result.value} : result;
+      const formula=cell===output.startCell ? {
+        kind:'dataTable',range:output.reference,twoDimensional:orientation==='two',rowInput:orientation==='row',
+        inputCell1:input1,...(input2 ? {inputCell2:input2} : {}),
+      } : undefined;
+      // Text result cells without a formula are proper inline strings instead of untyped formula caches.
+      const scalar=!formula && content.kind==='formulaString' ? {kind:'inlineString',value:{kind:'plain',text:content.value}} : content;
+      line.push({cell,content:scalar,...(formula ? {formula} : {})});
+    }
+    rows.push(line);
+  }
+  return {range:output,rows};
+}
+
+function seek(ast,sheet,request,formulaEnvironment) {
+  const input=normalizeCell(request.input);
+  const target=normalizeCell(request.target);
+  const index=cellIndex(sheet);
+  assertVariable(index.get(input),input);
+  if (!index.get(target)?.formula || target===input) throw new Error('求解目标必须是另一格中的结果公式');
+  const current=finite(index.get(input)?.content?.value,'当前输入');
+  const goal=finite(request.goal,'目标值');
+  let min=finite(request.minimum,'下界'), max=finite(request.maximum,'上界');
+  if (min>=max) throw new RangeError('求解下界须小于上界');
+  const at=value=>{
+    const result=evaluate(ast,sheet,target,[[input,value]],formulaEnvironment);
+    if (result?.kind!=='number') throw new Error('此输入区间存在非数值结果：'+value);
+    return result.value;
+  };
+  const baseline=at(current);
+  const tolerance=Math.max(1e-9,Math.abs(goal)*1e-10);
+  const success=(proposed,result)=>({found:true,input,target,current,baseline,goal,proposed,result,residual:result-goal});
+  let low=at(min), high=at(max);
+  if (Math.abs(low-goal)<=tolerance) return success(min,low);
+  if (Math.abs(high-goal)<=tolerance) return success(max,high);
+  if (Math.sign(low-goal)===Math.sign(high-goal)) return {found:false,input,target,current,baseline,goal};
+  for (let iteration=0;iteration<65;iteration++) {
+    const mean=min/2+max/2;
+    if (mean===min || mean===max) break;
+    const result=at(mean);
+    if (Math.abs(result-goal)<=tolerance) return success(mean,result);
+    if (Math.sign(result-goal)===Math.sign(low-goal)) {min=mean;low=result}
+    else {max=mean;high=result}
+  }
+  return {found:false,input,target,current,baseline,goal};
+}

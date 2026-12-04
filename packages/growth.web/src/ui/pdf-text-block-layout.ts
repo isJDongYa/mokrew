@@ -1,0 +1,110 @@
+import { button, element, field, input, textButton } from './dom.js';
+import { numeric, records, stringValue } from './office-ribbon.js';
+import type { Fields, OfficeTools } from './office-ribbon.js';
+
+export function showPdfTextBlockLayout(tools:OfficeTools, target:Fields, initial:{text:string;width:number;height:number;fontSize:number},
+  signal:AbortSignal, inspect:(command:Fields,signal:AbortSignal)=>Promise<{plan:Fields;revision:number}>, apply:(command:Fields,revision:number)=>Promise<void>):void {
+  if (signal.aborted || document.querySelector('.pdf-text-block-layout[open]')) return;
+  const label = tools.label.bind(tools);
+  const dialog=element('dialog','pdf-scan-preview pdf-text-block-layout');
+  const title=label(['原生文字块排版','Native text block layout']);
+  dialog.setAttribute('aria-label',title);
+  const header=element('header');
+  header.append(element('strong','',title),button(label(['关闭','Close']),()=>dialog.close(),'x'));
+  const form=element('form','pdf-text-block-controls');
+  const fields=element('div','pdf-text-block-fields');
+  const editor=element('textarea');
+  editor.value=initial.text; editor.rows=3; editor.maxLength=4000;
+  const measureField=(caption:readonly[string,string],value:number)=>{
+    const fieldName=label(caption);
+    const control=input(fieldName,String(Math.round(value*10)/10),'number');
+    control.step='any';
+    fields.append(field(fieldName,control));
+    return control;
+  };
+  const width=measureField(['块宽度（pt）','Block width (pt)'],initial.width);
+  const height=measureField(['块高度（pt）','Block height (pt)'],initial.height);
+  const lineHeight=measureField(['基线行距（pt）','Baseline spacing (pt)'],initial.fontSize*1.25);
+  const indent=measureField(['首行缩进（pt）','First-line indent (pt)'],0);
+  const alignLabel=label(['段落对齐','Paragraph alignment']);
+  const align=element('select');
+  align.append(new Option(label(['左对齐','Left align']),'left'),new Option(label(['居中','Center']),'center'),
+    new Option(label(['右对齐','Right align']),'right'),new Option(label(['两端对齐','Justify']),'justify'));
+  fields.append(field(alignLabel,align));
+  const preview=textButton(label(['预览文字范围','Preview text bounds']),()=>form.requestSubmit(),'eye');
+  fields.append(preview);
+  form.append(field(label(['内容','Text content']),editor),fields);
+  const scroll=element('div','pdf-text-block-overview');
+  const bounds=element('div','pdf-text-block-boundary');
+  bounds.setAttribute('aria-label',label(['文字块边界','Text block boundary']));
+  scroll.append(bounds);
+  const status=element('p','muted');
+  status.setAttribute('role','status');
+  const footer=element('footer','pdf-clean-copy-footer');
+  const lifetime=new AbortController();
+  let running:AbortController|undefined;
+  let proposed:{command:Fields;revision:number}|undefined;
+  const commit=textButton(label(['应用排版','Apply text layout']),()=>tools.app.act(async()=>{
+    if (!proposed || commit.disabled) return;
+    const current=proposed;
+    commit.disabled=true;
+    try { await apply(current.command,current.revision); dialog.close(); }
+    catch(error) { status.textContent=error instanceof Error ? error.message : String(error); }
+  }), 'check','primary-button');
+  commit.disabled=true;
+  footer.append(status,commit);
+  function clear() {
+    running?.abort();
+    proposed=undefined;
+    commit.disabled=true;
+    bounds.replaceChildren();
+    status.textContent='';
+  }
+  for(const event of ['input','change']) form.addEventListener(event,clear);
+  form.addEventListener('submit',event=>{
+    event.preventDefault();
+    clear();
+    if (!editor.value.trim()) return;
+    const controller=new AbortController();
+    running=controller;
+    const cancel=AbortSignal.any([signal,lifetime.signal,controller.signal]);
+    const values={text:editor.value,width:Number(width.value),height:Number(height.value),
+      lineHeight:Number(lineHeight.value),indent:Number(indent.value),align:align.value};
+    const command={...target,kind:'pdf.reflowTextBlock',layout:values};
+    status.textContent=label(['正在测量原生字体…','Measuring the native font…']);
+    tools.app.act(async()=>{
+      try {
+        const {plan,revision}=await inspect(command,cancel);
+        if(cancel.aborted || controller!==running) return;
+        const scale=Math.min(2,520/Math.max(numeric(plan.usedWidth),values.width),260/Math.max(numeric(plan.usedHeight),values.height));
+        bounds.style.width=values.width*scale+'px';
+        bounds.style.height=values.height*scale+'px';
+        const fontSize=numeric(plan.fontSize)*scale;
+        for(const line of records(plan.lines)) {
+          const show=element('span','pdf-text-block-line',stringValue(line.text));
+          show.style.left=numeric(line.x)*scale+'px';
+          show.style.top=-numeric(line.y)*scale+'px';
+          show.style.width=numeric(line.width)*scale+'px';
+          show.style.fontSize=fontSize+'px';
+          const exceeds=numeric(line.x)+numeric(line.width)>values.width+.01 || -numeric(line.y)+numeric(plan.fontSize)>values.height+.01;
+          show.classList.toggle('pdf-text-block-overflow',exceeds);
+          bounds.append(show);
+        }
+        const overflow=plan.overflow===true;
+        bounds.toggleAttribute('data-overflow',overflow);
+        status.textContent=overflow ? label(['文字超出边界，请调整范围或缩短文字','Text exceeds the boundary. Adjust the area or shorten the text.'])
+          : label(['文字位于指定边界内','The text fits inside the selected boundary']);
+        if(!overflow) { proposed={command,revision}; commit.disabled=false; }
+      } catch(error) {
+        if(!cancel.aborted) status.textContent=error instanceof Error ? error.message : String(error);
+      }
+    });
+  });
+  const close=()=>{ lifetime.abort(); signal.removeEventListener('abort',close); dialog.remove(); };
+  dialog.addEventListener('close',close,{once:true});
+  signal.addEventListener('abort',close,{once:true});
+  dialog.append(header,form,scroll,footer);
+  document.body.append(dialog);
+  dialog.showModal();
+  editor.focus();
+}

@@ -1,0 +1,172 @@
+// @ts-nocheck
+// Ported from Echo Ink Studio echoink.document.opc/src/ooxml/contentTypes.mjs
+import * as path from 'node:path';
+import { readArchiveText, writeArchiveText } from '../opc/package.js';
+import { normalizePartPath } from '../projection/pathUtils.js';
+import { OOXML_NAMESPACE } from './namespaces.js';
+import { childOoxmlElements, getOoxmlAttribute, ooxmlElement, ooxmlName, parseOoxmlXml, serializeOoxmlXml, setOoxmlAttribute, } from './xmlAst.js';
+export function updateOoxmlContentTypes(entries, update) {
+    const normalized = normalizeUpdate(update);
+    const partPath = '[Content_Types].xml';
+    const source = readArchiveText(entries, partPath);
+    const document = parseOoxmlXml(source, partPath);
+    const root = document.children.find((node) => node.kind === 'element');
+    if (!root || root.name.namespaceUri !== OOXML_NAMESPACE.contentTypes || root.name.localName !== 'Types') {
+        throw new Error('OPC content types root is missing or uses the wrong namespace');
+    }
+    const defaults = indexDeclarations(root, 'Default', 'Extension');
+    const overrides = indexDeclarations(root, 'Override', 'PartName');
+    const added = new Set();
+    const updated = new Set();
+    const removed = new Set();
+    for (const [extension, contentType] of normalized.defaults) {
+        applyDeclaration(root, defaults, 'Default', 'Extension', extension, contentType, added, updated, removed);
+    }
+    for (const [normalizedPart, contentType] of normalized.overrides) {
+        const partName = `/${normalizedPart}`;
+        applyDeclaration(root, overrides, 'Override', 'PartName', partName, contentType, added, updated, removed);
+    }
+    if (update.cleanupOrphans) {
+        for (const [partName, element] of [...overrides]) {
+            const normalizedPart = normalizedOverridePath(partName);
+            if (!entries.has(normalizedPart)) {
+                removeElement(root, element);
+                overrides.delete(partName);
+                if (added.delete(partName)) {
+                    updated.delete(partName);
+                }
+                else {
+                    removed.add(partName);
+                }
+            }
+        }
+    }
+    if (update.cleanupUnusedDefaults) {
+        const usedExtensions = packageExtensions(entries);
+        for (const [extension, element] of [...defaults]) {
+            if (!usedExtensions.has(extension.toLowerCase())) {
+                removeElement(root, element);
+                defaults.delete(extension);
+                if (added.delete(extension)) {
+                    updated.delete(extension);
+                }
+                else {
+                    removed.add(extension);
+                }
+            }
+        }
+    }
+    const receipt = Object.freeze({
+        changed: added.size > 0 || updated.size > 0 || removed.size > 0,
+        added: Object.freeze([...added].sort()),
+        updated: Object.freeze([...updated].sort()),
+        removed: Object.freeze([...removed].sort()),
+    });
+    if (receipt.changed)
+        writeArchiveText(entries, partPath, serializeOoxmlXml(document));
+    return receipt;
+}
+function normalizeUpdate(update) {
+    const defaults = new Map();
+    for (const [rawExtension, contentType] of Object.entries(update.defaults ?? {})) {
+        const extension = rawExtension.trim().toLowerCase();
+        if (!extension || extension.includes('.') || !/^[a-z0-9][a-z0-9_-]*$/u.test(extension)) {
+            throw new TypeError(`OPC Default extension is invalid: ${rawExtension}`);
+        }
+        defaults.set(extension, contentType === null ? null : validatedContentType(contentType));
+    }
+    const overrides = new Map();
+    for (const [rawPartPath, contentType] of Object.entries(update.overrides ?? {})) {
+        const withoutLeadingSlash = rawPartPath.replace(/^\/+/, '');
+        const normalizedPartPath = normalizePartPath(rawPartPath);
+        if (!normalizedPartPath
+            || normalizedPartPath !== withoutLeadingSlash
+            || rawPartPath.includes('\\')
+            || rawPartPath.includes('?')
+            || rawPartPath.includes('#')) {
+            throw new TypeError(`OPC Override part path is invalid: ${rawPartPath}`);
+        }
+        overrides.set(normalizedPartPath, contentType === null ? null : validatedContentType(contentType));
+    }
+    return { defaults, overrides };
+}
+function validatedContentType(contentType) {
+    const value = contentType.trim();
+    if (!/^[A-Za-z0-9!#$&^_.+-]+\/[A-Za-z0-9!#$&^_.+-]+(?:\s*;\s*[A-Za-z0-9!#$&^_.+-]+=(?:"[^"]*"|[^\s;]+))*$/u.test(value)) {
+        throw new TypeError(`OPC Content type is invalid: ${contentType}`);
+    }
+    return value;
+}
+function indexDeclarations(root, localName, keyAttribute) {
+    const declarations = new Map();
+    for (const element of childOoxmlElements(root, OOXML_NAMESPACE.contentTypes, localName)) {
+        const rawKey = getOoxmlAttribute(element, undefined, keyAttribute) ?? '';
+        const key = localName === 'Default' ? rawKey.trim().toLowerCase() : `/${normalizedOverridePath(rawKey)}`;
+        if (!key || declarations.has(key))
+            throw new Error(`Duplicate or invalid OPC ${localName} declaration: ${rawKey}`);
+        declarations.set(key, element);
+    }
+    return declarations;
+}
+function normalizedOverridePath(partName) {
+    const normalized = normalizePartPath(partName);
+    if (!partName.startsWith('/') || !normalized)
+        throw new Error(`OPC Override PartName is invalid: ${partName}`);
+    return normalized;
+}
+function applyDeclaration(root, declarations, localName, keyAttribute, key, contentType, added, updated, removed) {
+    const existing = declarations.get(key);
+    if (contentType === null) {
+        if (!existing)
+            return;
+        removeElement(root, existing);
+        declarations.delete(key);
+        removed.add(key);
+        return;
+    }
+    if (existing) {
+        const previous = getOoxmlAttribute(existing, undefined, 'ContentType');
+        if (previous !== contentType) {
+            setOoxmlAttribute(existing, ooxmlName('', 'ContentType', ''), contentType);
+            updated.add(key);
+        }
+        return;
+    }
+    const element = ooxmlElement(ooxmlName(root.name.prefix, localName, OOXML_NAMESPACE.contentTypes), [
+        { name: ooxmlName('', keyAttribute, ''), value: key },
+        { name: ooxmlName('', 'ContentType', ''), value: contentType },
+    ]);
+    const insertionIndex = lastDeclarationIndex(root, localName) + 1;
+    root.children.splice(insertionIndex, 0, element);
+    declarations.set(key, element);
+    added.add(key);
+}
+function lastDeclarationIndex(root, localName) {
+    let index = -1;
+    for (let current = 0; current < root.children.length; current += 1) {
+        const node = root.children[current];
+        if (node.kind !== 'element' || node.name.namespaceUri !== OOXML_NAMESPACE.contentTypes)
+            continue;
+        if (localName === 'Default' && node.name.localName === 'Default')
+            index = current;
+        if (localName === 'Override' && (node.name.localName === 'Default' || node.name.localName === 'Override'))
+            index = current;
+    }
+    return index;
+}
+function removeElement(root, element) {
+    const index = root.children.indexOf(element);
+    if (index >= 0)
+        root.children.splice(index, 1);
+}
+function packageExtensions(entries) {
+    const extensions = new Set();
+    for (const partPath of entries.keys()) {
+        if (partPath === '[Content_Types].xml')
+            continue;
+        const extension = path.posix.extname(partPath).slice(1).toLowerCase();
+        if (extension)
+            extensions.add(extension);
+    }
+    return extensions;
+}

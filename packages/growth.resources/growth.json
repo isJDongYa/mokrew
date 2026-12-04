@@ -1,0 +1,94 @@
+{
+  "id": "mokrew.resources",
+  "version": "0.5.0",
+  "entry": "./dist/index.js",
+  "provides": [
+    {
+      "id": "mokrew.resources.operations",
+      "version": 1,
+      "interaction": "mixed",
+      "operations": [
+        "resource.upload",
+        "resource.import",
+        "resource.describe"
+      ]
+    },
+    {
+      "id": "mokrew.resources",
+      "version": 1,
+      "interaction": "mixed",
+      "operations": [
+        "create",
+        "addPath",
+        "get",
+        "bytes",
+        "describe",
+        "movedIn",
+        "stream",
+        "snapshot",
+        "prepareRead"
+      ]
+    }
+  ],
+  "needs": [
+    {
+      "trait": {
+        "id": "mokrew.workspace",
+        "version": 1,
+        "interaction": "call",
+        "operations": [
+          "workspace",
+          "selected",
+          "snapshot",
+          "refresh",
+          "restoreIn",
+          "matchesRestored",
+          "movePathsIn"
+        ]
+      }
+    },
+    {
+      "trait": {
+        "id": "mokrew.session.resources",
+        "version": 1,
+        "interaction": "call",
+        "operations": [
+          "referenceShared"
+        ]
+      },
+      "optional": true
+    }
+  ],
+  "environment": [
+    {
+      "trait": {
+        "id": "sand.file",
+        "version": 1,
+        "interaction": "call",
+        "operations": [
+          "createReadStream",
+          "existsSync",
+          "mkdirSync",
+          "readFileSync",
+          "readdirSync",
+          "realpathSync",
+          "renameSync",
+          "rmSync",
+          "statSync",
+          "unlinkSync",
+          "atomicWrite"
+        ]
+      }
+    }
+  ],
+  "dependencies": [],
+  "optionalDependencies": [],
+  "tools": [
+    "resource_read"
+  ],
+  "actions": [
+    "resource.upload",
+    "resource.import",
+    "resource.describe"
+  ]
+}

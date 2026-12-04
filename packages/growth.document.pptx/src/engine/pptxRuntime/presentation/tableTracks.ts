@@ -1,0 +1,73 @@
+import { randomInt } from 'node:crypto';
+import { getOoxmlAttribute, childOoxmlElements, ooxmlElement, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
+import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
+
+type Track = 'row' | 'column';
+type XmlNode = { name: ReturnType<typeof ooxmlName>; kind: string; children: { kind: string }[] };
+const identityNamespace = 'http://schemas.microsoft.com/office/drawing/2014/main';
+const tracks = {
+  row: ['rowId', '{0D108BD9-81ED-4DB2-BD59-A6C34878D82A}'],
+  column: ['colId', '{9D8B030D-6E8A-4147-A177-3AD203B41FA5}'],
+} as const;
+
+export function readPptxTableTrackId(node: XmlNode, kind: Track): number | undefined {
+  const [localName, uri] = tracks[kind];
+  const drawing = node.name.namespaceUri;
+  const list = childOoxmlElements(node, drawing, 'extLst')[0];
+  const extension = list && childOoxmlElements(list, drawing, 'ext')
+    .find((item: XmlNode) => getOoxmlAttribute(item, '', 'uri')?.toUpperCase() === uri);
+  const identity = extension && childOoxmlElements(extension, identityNamespace, localName)[0];
+  const raw: string | undefined = getOoxmlAttribute(identity, '', 'val')?.trim();
+  const value = Number(raw);
+  return raw && /^\d+$/u.test(raw) && value <= 0xffffffff ? value : undefined;
+}
+
+export function allocatePptxTableTrackId(existing: readonly (number | undefined)[]): number | undefined {
+  const assigned = new Set(existing.filter((value): value is number => value !== undefined));
+  if (!assigned.size) return undefined;
+  let value: number;
+  do { value = randomInt(0x100000000) } while (assigned.has(value));
+  return value;
+}
+
+export function preparePptxTableTrackClone(node: XmlNode, originals: readonly XmlNode[], kind: Track, identity?: number): void {
+  const drawing = node.name.namespaceUri;
+  const inherited = new Set(childOoxmlElements(node, drawing, 'extLst'));
+  node.children = node.children.filter(child => !inherited.has(child));
+  const known = originals.map(item => readPptxTableTrackId(item, kind));
+  const value = identity ?? allocatePptxTableTrackId(known);
+  if (value === undefined) return;
+  if (!Number.isInteger(value) || value < 0 || value > 0xffffffff || known.includes(value)) {
+    throw new Error('PPTX table track identity must be an unused unsigned integer');
+  }
+  const [localName, uri] = tracks[kind];
+  const marker = ooxmlElement(ooxmlName('a16', localName, identityNamespace));
+  setOoxmlAttribute(marker, ooxmlName('xmlns', 'a16', OOXML_NAMESPACE.xmlns), identityNamespace);
+  setOoxmlAttribute(marker, ooxmlName('', 'val', ''), String(value));
+  const extension: XmlNode = ooxmlElement(ooxmlName(node.name.prefix, 'ext', drawing));
+  setOoxmlAttribute(extension, ooxmlName('', 'uri', ''), uri);
+  extension.children.push(marker);
+  const list: XmlNode = ooxmlElement(ooxmlName(node.name.prefix, 'extLst', drawing));
+  list.children.push(extension);
+  node.children.push(list);
+}
+
+export function resizedPptxTableHeight(frame: number, before: number, after: number): number {
+  return frame > 0 && before > 0 ? Math.max(1, Math.round(frame * (after / before))) : after;
+}
+
+export function distributePptxTableTracks(sizes: readonly number[]): number[] {
+  if (sizes.some(size => !Number.isSafeInteger(size) || size <= 0)) throw new Error('PPTX table track sizes must be positive integers');
+  const total = sizes.reduce((sum, size) => sum + size, 0);
+  if (!Number.isSafeInteger(total)) throw new RangeError('PPTX table track total is too large');
+  const average = Math.floor(total / sizes.length);
+  const remainder = total % sizes.length;
+  return sizes.map((_, index) => average + Number(index < remainder));
+}
+
+export function pptxTableMarginInEmu(points: unknown, field: string): number {
+  if (typeof points !== 'number' || !Number.isFinite(points) || points < 0) throw new TypeError(`PPTX ${field} must be nonnegative`);
+  const emu = Math.round(points * 12_700);
+  if (emu > 2_147_483_647) throw new RangeError(`PPTX ${field} must fit ST_Coordinate32`);
+  return emu;
+}

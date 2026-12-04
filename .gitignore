@@ -1,0 +1,39 @@
+# 依赖、构建与本地发行包
+node_modules/
+dist/
+release/
+coverage/
+*.tsbuildinfo
+*.app/
+*.dmg
+*.pkg
+
+# 运行端数据、缓存与临时文件
+.mokrew/
+.data/
+qa/runtime-data/
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+__pycache__/
+.pytest_cache/
+*.log
+*.tmp
+
+# 本地配置与凭据
+.env
+.env.*
+!.env.example
+.npmrc
+*.pem
+*.key
+*.p12
+*.pfx
+
+# 系统和编辑器文件
+.DS_Store
+._*
+Thumbs.db
+/.idea/
+/.vscode/

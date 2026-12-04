@@ -1,0 +1,453 @@
+import { jsonFrames } from '@mokrew/contracts/streams';
+import { randomUUID } from 'node:crypto';
+import type { ContextOptions, Model, ModelCall, ModelMessage, ModelReply, Provider, Thinking, ToolResult, Usage } from '@mokrew/contracts/schema';
+import { joinReasoning, reasoningFromContinuation, reasoningParts } from '@mokrew/contracts/model-reasoning';
+import { endpoint, headersFor, requestFailure, serviceOf } from './providers.js';
+import { array, integer, obj, str } from '@mokrew/contracts/json-values';
+import type { Obj } from '@mokrew/contracts/json-values';
+
+function at(record: Obj, path: string, value: unknown): void {
+  const keys = path.split('.');
+  const last = keys.pop()!;
+  let target = record;
+  for (const key of keys) {
+    const next = obj(target[key]);
+    target[key] = next;
+    target = next;
+  }
+  target[last] = value;
+}
+
+function applyThinking(body: Obj, provider: Provider, model: Model, thinking?: Thinking): void {
+  if (!thinking) return;
+  const { level, mode, budget } = thinking;
+  const fields = model.thinking.fields ?? {};
+  if (level !== undefined && fields.level) at(body, fields.level, level);
+  if (mode !== undefined && fields.mode) {
+    const value = fields.mode === 'thinking.type'
+      ? { on: 'enabled', off: 'disabled', auto: 'auto' }[mode]
+      : fields.mode === 'reasoning_effort'
+        ? (mode === 'off' ? 'none' : 'high')
+        : mode === 'auto' ? 'auto' : mode === 'on';
+    at(body, fields.mode, value);
+  }
+  if (budget !== undefined && fields.budget) at(body, fields.budget, budget);
+  switch (provider.protocol) {
+    case 'openai-chat':
+      if (level !== undefined && !fields.level) body.reasoning_effort = level;
+      if (mode !== undefined && !fields.mode) body.thinking = { type: { on: 'enabled', off: 'disabled', auto: 'auto' }[mode] };
+      if (budget !== undefined && !fields.budget) body.thinking_budget = budget;
+      break;
+    case 'openai-responses':
+      if (level !== undefined && !fields.level) at(body, 'reasoning.effort', level);
+      if (mode !== undefined && !fields.mode) at(body, 'reasoning.enabled', mode !== 'off');
+      if (budget !== undefined && !fields.budget) at(body, 'reasoning.max_tokens', budget);
+      break;
+    case 'anthropic-messages':
+      if (level !== undefined && !fields.level) at(body, 'output_config.effort', level);
+      if ((!fields.mode && mode !== undefined) || (!fields.budget && budget !== undefined)) {
+        body.thinking = mode === 'off' ? { type: 'disabled' } : mode === 'auto'
+          ? { type: 'adaptive' } : { type: 'enabled', budget_tokens: budget ?? model.thinking.budget?.min ?? 1024 };
+      }
+      break;
+    case 'gemini-generate':
+      if (level !== undefined && !fields.level) at(body, 'generationConfig.thinkingConfig.thinkingLevel', level.toUpperCase());
+      if (budget !== undefined && !fields.budget) at(body, 'generationConfig.thinkingConfig.thinkingBudget', budget);
+      else if (mode !== undefined && !fields.mode) {
+        at(body, 'generationConfig.thinkingConfig.thinkingBudget', mode === 'off' ? 0 : -1);
+      }
+      break;
+  }
+}
+
+function toolText(result: ToolResult): string {
+  return JSON.stringify({ ok: result.ok, text: result.text, resources: result.resources, value: result.value });
+}
+function chatMessage(message: ModelMessage): Obj {
+  if (message.role === 'tool') return { role: 'tool', tool_call_id: message.callId, content: toolText(message.result) };
+  if (message.role === 'assistant') {
+    return {
+      role: 'assistant', content: message.text || (message.calls?.length ? null : ''),
+      tool_calls: message.calls?.length ? message.calls.map(call => ({
+        id: call.id, type: 'function', function: { name: call.name, arguments: JSON.stringify(call.input) },
+      })) : undefined,
+      reasoning_content: message.continuation?.chatReasoning,
+    };
+  }
+  if (!message.images?.length) return { role: message.role, content: message.text };
+  return {
+    role: message.role, content: [
+      { type: 'text', text: message.text },
+      ...message.images.map(image => ({ type: 'image_url', image_url: { url: 'data:' + image.mime + ';base64,' + image.data } })),
+    ],
+  };
+}
+function responsesItems(message: ModelMessage): Obj[] {
+  if (message.role === 'tool') return [{ type: 'function_call_output', call_id: message.callId, output: toolText(message.result) }];
+  if (message.role === 'assistant') {
+    const preserved = array(message.continuation?.responsesItems);
+    if (preserved.length) return preserved.map(obj);
+    return [
+      ...(message.text ? [{ role: message.role, content: message.text }] : []),
+      ...(message.calls ?? []).map(call => ({
+        type: 'function_call', call_id: call.id, name: call.name, arguments: JSON.stringify(call.input),
+      })),
+    ];
+  }
+  if (!message.images?.length) return [{ role: message.role, content: message.text }];
+  return [{ role: message.role, content: [
+    { type: 'input_text', text: message.text },
+    ...message.images.map(image => ({ type: 'input_image', image_url: 'data:' + image.mime + ';base64,' + image.data })),
+  ] }];
+}
+
+function appendContent(rows: { role: string; content: Obj[] }[], role: string, content: Obj[]): void {
+  const last = rows.at(-1);
+  if (last?.role === role) last.content.push(...content);
+  else rows.push({ role, content });
+}
+function anthropicMessages(messages: ModelMessage[]): Obj[] {
+  const rows: { role: string; content: Obj[] }[] = [];
+  for (const message of messages) {
+    if (message.role === 'tool') {
+      appendContent(rows, 'user', [{ type: 'tool_result', tool_use_id: message.callId, content: toolText(message.result), is_error: !message.result.ok }]);
+    } else if (message.role === 'assistant') {
+      const blocks = array(message.continuation?.anthropicBlocks).map(obj);
+      appendContent(rows, 'assistant', blocks.length ? blocks : [
+        ...(message.text ? [{ type: 'text', text: message.text }] : []),
+        ...(message.calls ?? []).map(call => ({ type: 'tool_use', id: call.id, name: call.name, input: call.input })),
+      ]);
+    } else {
+      appendContent(rows, 'user', [
+        { type: 'text', text: message.text },
+        ...(message.images ?? []).map(image => ({ type: 'image', source: { type: 'base64', media_type: image.mime, data: image.data } })),
+      ]);
+    }
+  }
+  return rows;
+}
+
+function geminiContents(messages: ModelMessage[]): Obj[] {
+  const rows: { role: string; content: Obj[] }[] = [];
+  const callIds = new Map<string, string | undefined>();
+  for (const message of messages) {
+    if (message.role === 'tool') {
+      appendContent(rows, 'user', [{
+        functionResponse: { id: callIds.get(message.callId), name: message.name, response: { result: message.result } },
+      }]);
+    } else if (message.role === 'assistant') {
+      const preserved = array(message.continuation?.geminiParts).map(obj);
+      const modelCalls = preserved.filter(part => part.functionCall).map(part => obj(part.functionCall));
+      (message.calls ?? []).forEach((call, i) => callIds.set(call.id, str(modelCalls[i]?.id)));
+      appendContent(rows, 'model', preserved.length ? preserved : [
+        ...(message.text ? [{ text: message.text }] : []),
+        ...(message.calls ?? []).map(call => ({ functionCall: { name: call.name, args: call.input } })),
+      ]);
+    } else {
+      appendContent(rows, 'user', [
+        { text: message.text },
+        ...(message.images ?? []).map(image => ({ inlineData: { mimeType: image.mime, data: image.data } })),
+      ]);
+    }
+  }
+  return rows.map(({ role, content }) => ({ role, parts: content }));
+}
+
+export function requestFor(provider: Provider, model: Model, options: ContextOptions): { url: URL; body: Obj } {
+  const max = options.budget;
+  const { system, messages, tools } = options;
+  let body: Obj;
+  let suffix: string;
+  switch (provider.protocol) {
+    case 'openai-chat':
+      suffix = '/chat/completions';
+      body = { model: model.id, stream: true, max_completion_tokens: max,
+        messages: [{ role: 'system', content: system }, ...messages.map(chatMessage)],
+        tools: tools.length ? tools.map(tool => ({ type: 'function', function: tool })) : undefined };
+      break;
+    case 'openai-responses':
+      suffix = '/responses';
+      body = { model: model.id, stream: true, store: false, include: ['reasoning.encrypted_content'],
+        instructions: system, max_output_tokens: max, input: messages.flatMap(responsesItems),
+        tools: tools.length ? tools.map(tool => ({ type: 'function', ...tool })) : undefined };
+      break;
+    case 'anthropic-messages':
+      suffix = '/messages';
+      body = { model: model.id, stream: true, max_tokens: max ?? 4096, system,
+        messages: anthropicMessages(messages), tools: tools.length ? tools.map(tool => ({
+          name: tool.name, description: tool.description, input_schema: tool.parameters,
+        })) : undefined };
+      break;
+    case 'gemini-generate':
+      suffix = '/models/' + encodeURIComponent(model.id) + ':streamGenerateContent';
+      body = { systemInstruction: { parts: [{ text: system }] }, contents: geminiContents(messages),
+        generationConfig: max ? { maxOutputTokens: max } : undefined,
+        tools: tools.length ? [{ functionDeclarations: tools.map(tool => ({
+          name: tool.name, description: tool.description, parametersJsonSchema: tool.parameters,
+        })) }] : undefined };
+      break;
+  }
+  applyThinking(body, provider, model, options.select.thinking);
+  const url = endpoint(provider, suffix);
+  const thinking = options.select.thinking;
+  if (options.onReasoning && thinking?.mode !== 'off' && thinking?.level !== 'none' && thinking?.budget !== 0) {
+    const service = serviceOf(url);
+    const capable = model.thinking.reasoning === true || model.thinking.reasoning !== false && Boolean(thinking);
+    if (provider.protocol === 'openai-responses' && service === 'openai' && capable) at(body, 'reasoning.summary', 'auto');
+    if (provider.protocol === 'gemini-generate' && service === 'gemini' && capable) at(body, 'generationConfig.thinkingConfig.includeThoughts', true);
+    if (provider.protocol === 'anthropic-messages' && service === 'anthropic') {
+      const type = obj(body.thinking).type;
+      if (type === 'enabled' || type === 'adaptive') at(body, 'thinking.display', 'summarized');
+    }
+  }
+  if (provider.protocol === 'gemini-generate') url.searchParams.set('alt', 'sse');
+  return { url, body };
+}
+
+function usageOf(value: unknown): Usage | undefined {
+  const raw = obj(value);
+  const input = integer(raw.prompt_tokens ?? raw.input_tokens ?? raw.promptTokenCount);
+  const output = integer(raw.completion_tokens ?? raw.output_tokens ?? raw.candidatesTokenCount);
+  const total = integer(raw.total_tokens ?? raw.totalTokenCount);
+  return input !== undefined || output !== undefined || total !== undefined ? { input, output, total } : undefined;
+}
+function mergeUsage(base: Usage | undefined, delta: Usage | undefined): Usage | undefined {
+  return delta ? { input: delta.input ?? base?.input, output: delta.output ?? base?.output, total: delta.total ?? base?.total } : base;
+}
+function inputOf(value: unknown): Obj {
+  if (typeof value === 'string') return value.trim() ? obj(JSON.parse(value)) : {};
+  return obj(value);
+}
+function stringOutput(value: unknown): string {
+  return typeof value === 'string' ? value : array(value).map(item => str(obj(item).text) ?? '').join('');
+}
+
+function orderedValues<T>(map: ReadonlyMap<number, T>): T[] {
+  return [...map].sort(([left], [right]) => left - right).map(([, value]) => value);
+}
+
+export async function complete(provider: Provider, key: string | undefined, model: Model, options: ContextOptions,
+  request: (input: string | URL | Request, init?: RequestInit) => Promise<Response> = fetch): Promise<ModelReply> {
+  const { url, body } = requestFor(provider, model, options);
+  const send = (body: string) => request(url, {
+    method: 'POST', headers: headersFor(provider, key, url), redirect: 'error',
+    body, signal: options.signal,
+  });
+  const json = JSON.stringify(body);
+  let response = await send(json);
+  if (options.onReasoning && [400, 403, 422].includes(response.status)) {
+    const fallback = JSON.stringify(requestFor(provider, model, { ...options, onReasoning: undefined }).body);
+    if (fallback !== json) {
+      const error = await requestFailure(response, '模型请求失败', key);
+      if (!/reasoning[._ ]summar(?:y|ies)|thinking[.\w: ]*display|include[_. ]?thoughts/iu.test(error.message)) throw error;
+      response = await send(fallback);
+    }
+  }
+  if (!response.ok) throw await requestFailure(response, '模型请求失败', key);
+
+  let text = '';
+  let reasoning = '';
+  let chatReasoning = '';
+  let usage: Usage | undefined;
+  let terminal = false;
+  const parts = new Map<number, Obj>();
+  const partialCalls = new Map<number, { id: string; name: string; json: string }>();
+  type ReasoningChannel = 'summary' | 'content';
+  const responseReasoning = new Map<number, Record<ReasoningChannel, Map<number, string>>>();
+  const geminiParts: Obj[] = [];
+  const geminiCalls: ModelCall[] = [];
+  const append = (delta: string) => {
+    if (!delta) return;
+    text += delta;
+    options.onDelta?.(delta);
+  };
+  const updateReasoning = (value: string) => {
+    if (value === reasoning) return;
+    reasoning = value;
+    options.onReasoning?.(reasoning);
+  };
+  const responseSections = (index: number, channel: ReasoningChannel) => {
+    let item = responseReasoning.get(index);
+    if (!item) {
+      item = { summary: new Map(), content: new Map() };
+      responseReasoning.set(index, item);
+    }
+    return item[channel];
+  };
+  const rememberReasoningItem = (index: number, item: Obj) => {
+    if (item.type !== 'reasoning') return;
+    reasoningParts(item.summary, 'summary_text').forEach((value, slot) => {
+      if (value) responseSections(index, 'summary').set(slot, value);
+    });
+    reasoningParts(item.content, 'reasoning_text').forEach((value, slot) => {
+      if (value) responseSections(index, 'content').set(slot, value);
+    });
+  };
+  const publishResponseReasoning = () => updateReasoning(joinReasoning(orderedValues(responseReasoning).map(({ summary, content }) =>
+    joinReasoning(orderedValues(summary)) || joinReasoning(orderedValues(content)))));
+  const publishAnthropicReasoning = () => updateReasoning(reasoningFromContinuation({ anthropicBlocks: orderedValues(parts) }) ?? '');
+
+  for await (const frame of jsonFrames(response)) {
+    const type = str(frame.type);
+    if (frame.error || type === 'error' || type === 'response.failed') {
+      let reason = str(obj(frame.error ?? obj(frame.response).error).message) ?? '模型服务返回错误';
+      if (key) reason = reason.replaceAll(key, '[已隐藏]');
+      throw new Error(reason.slice(0, 500));
+    }
+
+    switch (provider.protocol) {
+      case 'openai-chat': {
+        usage = mergeUsage(usage, usageOf(frame.usage));
+        const choice = obj(array(frame.choices)[0]);
+        const message = obj(choice.delta ?? choice.message);
+        const native = str(message.reasoning_content);
+        const thought = native || str(message.reasoning);
+        if (native) chatReasoning = choice.delta ? chatReasoning + native : native;
+        if (thought) updateReasoning(choice.delta ? reasoning + thought : thought);
+        append(stringOutput(message.content));
+        array(message.tool_calls).forEach((entry, index) => {
+          const item = obj(entry); const fn = obj(item.function);
+          const slot = integer(item.index) ?? index;
+          const call = partialCalls.get(slot) ?? { id: '', name: '', json: '' };
+          call.id = str(item.id) ?? call.id;
+          call.name += str(fn.name) ?? '';
+          call.json += str(fn.arguments) ?? '';
+          partialCalls.set(slot, call);
+        });
+        if (choice.finish_reason === 'length' || choice.finish_reason === 'content_filter') {
+          throw new Error('模型在完成该步骤前结束 ' + choice.finish_reason);
+        }
+        terminal ||= Boolean(choice.finish_reason ?? choice.message);
+        break;
+      }
+      case 'openai-responses': {
+        const index = integer(frame.output_index) ?? 0;
+        if (type === 'response.output_text.delta') append(str(frame.delta) ?? '');
+        if (type === 'response.output_item.done' || type === 'response.output_item.added') {
+          const item = obj(frame.item);
+          parts.set(index, item);
+          if (item.type === 'reasoning') {
+            rememberReasoningItem(index, item);
+            publishResponseReasoning();
+          }
+        }
+        const reasoningEvent = /^response\.reasoning_(summary_text|text)\.(delta|done)$/u.exec(type ?? '');
+        if (reasoningEvent) {
+          const summary = reasoningEvent[1] === 'summary_text';
+          const sections = responseSections(index, summary ? 'summary' : 'content');
+          const slot = integer(summary ? frame.summary_index : frame.content_index) ?? 0;
+          const previous = sections.get(slot) ?? '';
+          const value = reasoningEvent[2] === 'delta' ? previous + (str(frame.delta) ?? '') : str(frame.text) ?? previous;
+          sections.set(slot, value);
+          publishResponseReasoning();
+        }
+        if (type === 'response.function_call_arguments.delta') {
+          const item = parts.get(index) ?? {};
+          item.arguments = (str(item.arguments) ?? '') + (str(frame.delta) ?? '');
+          parts.set(index, item);
+        }
+        if (type === 'response.incomplete') throw new Error('模型响应未完成');
+        if (type === 'response.completed' || Array.isArray(frame.output)) {
+          const finished = type === 'response.completed' ? obj(frame.response) : frame;
+          if (Array.isArray(finished.output)) {
+            parts.clear();
+            array(finished.output).forEach((entry, index) => {
+              const item = obj(entry);
+              parts.set(index, item);
+              rememberReasoningItem(index, item);
+            });
+            publishResponseReasoning();
+          }
+          if (!text) {
+            for (const item of parts.values()) {
+              if (item.type === 'message') append(stringOutput(item.content));
+            }
+          }
+          usage = mergeUsage(usage, usageOf(finished.usage));
+          terminal = true;
+        }
+        break;
+      }
+      case 'anthropic-messages': {
+        const index = integer(frame.index) ?? 0;
+        if (type === 'message_start') usage = mergeUsage(usage, usageOf(obj(frame.message).usage));
+        if (type === 'content_block_start') {
+          const block = obj(frame.content_block);
+          parts.set(index, block);
+          if (block.type === 'text') append(str(block.text) ?? '');
+          if (block.type === 'thinking') publishAnthropicReasoning();
+        }
+        if (type === 'content_block_delta') {
+          const delta = obj(frame.delta);
+          const block = parts.get(index) ?? {};
+          if (delta.type === 'text_delta') {
+            const value = str(delta.text) ?? '';
+            block.text = (str(block.text) ?? '') + value;
+            append(value);
+          } else if (delta.type === 'input_json_delta') {
+            block.partial = (str(block.partial) ?? '') + (str(delta.partial_json) ?? '');
+          } else if (delta.type === 'thinking_delta') {
+            block.type ??= 'thinking';
+            block.thinking = (str(block.thinking) ?? '') + (str(delta.thinking) ?? '');
+          } else if (delta.type === 'signature_delta') block.signature = (str(block.signature) ?? '') + (str(delta.signature) ?? '');
+          parts.set(index, block);
+          if (delta.type === 'thinking_delta') publishAnthropicReasoning();
+        }
+        if (type === 'content_block_stop') {
+          const block = parts.get(index);
+          if (block && 'partial' in block) { block.input = inputOf(block.partial); delete block.partial }
+        }
+        if (type === 'message_delta') {
+          if (obj(frame.delta).stop_reason === 'max_tokens') throw new Error('模型达到了输出上限');
+          usage = mergeUsage(usage, usageOf(frame.usage));
+        }
+        if (type === 'message_stop') terminal = true;
+        if (Array.isArray(frame.content)) {
+          array(frame.content).forEach((entry, i) => parts.set(i, obj(entry)));
+          publishAnthropicReasoning();
+          if (!text) for (const block of parts.values()) if (block.type === 'text') append(str(block.text) ?? '');
+          usage = mergeUsage(usage, usageOf(frame.usage));
+          terminal = true;
+        }
+        break;
+      }
+      case 'gemini-generate': {
+        const candidate = obj(array(frame.candidates)[0]);
+        for (const entry of array(obj(candidate.content).parts)) {
+          const part = obj(entry);
+          const call = obj(part.functionCall);
+          geminiParts.push(part);
+          if (typeof call.name === 'string') {
+            geminiCalls.push({ id: str(call.id) ?? randomUUID(), name: call.name, input: inputOf(call.args) });
+          } else if (part.thought === true) updateReasoning(reasoning + (str(part.text) ?? ''));
+          else append(str(part.text) ?? '');
+        }
+        usage = mergeUsage(usage, usageOf(frame.usageMetadata));
+        const reason = str(candidate.finishReason);
+        if (reason && !['STOP', 'FINISH_REASON_UNSPECIFIED'].includes(reason)) throw new Error('模型响应提前结束 ' + reason);
+        if (reason === 'STOP') terminal = true;
+        if (obj(frame.promptFeedback).blockReason) throw new Error('模型服务拒绝了输入');
+        break;
+      }
+    }
+  }
+  if (!terminal) throw new Error('模型连接在完成步骤前中断');
+  const ordered = orderedValues(parts);
+  const output = { text, reasoning: reasoning.trim() ? reasoning : undefined, usage };
+  switch (provider.protocol) {
+    case 'openai-chat':
+      return { ...output, calls: orderedValues(partialCalls).map(call => ({
+        id: call.id || randomUUID(), name: call.name, input: inputOf(call.json),
+      })), continuation: chatReasoning ? { chatReasoning } : undefined };
+    case 'openai-responses':
+      return { ...output, calls: ordered.filter(item => item.type === 'function_call').map(item => ({
+        id: str(item.call_id) ?? randomUUID(), name: str(item.name) ?? '', input: inputOf(item.arguments),
+      })), continuation: { responsesItems: ordered } };
+    case 'anthropic-messages':
+      return { ...output, calls: ordered.filter(item => item.type === 'tool_use').map(item => ({
+        id: str(item.id) ?? randomUUID(), name: str(item.name) ?? '', input: inputOf(item.input),
+      })), continuation: { anthropicBlocks: ordered } };
+    case 'gemini-generate':
+      return { ...output, calls: geminiCalls, continuation: { geminiParts } };
+  }
+}

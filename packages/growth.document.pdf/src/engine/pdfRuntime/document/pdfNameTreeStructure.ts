@@ -1,0 +1,43 @@
+// @ts-nocheck
+// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/document/pdfNameTreeStructure.mjs
+import { isPdfRef } from '../syntax/pdfValues.js';
+import { collectPdfNameTree, pdfStructureRefSnapshot, pdfStructureResolvedDict, pdfStructureResolvedValue, pdfStructureValueType, } from './pdfDocumentStructureHelpers.js';
+import { pdfStructureActionSnapshot } from './pdfActionStructure.js';
+export function extractPdfNameTrees(document, namedDestinations) {
+    const names = pdfStructureResolvedDict(document, document.catalog.entries.Names);
+    if (!names) {
+        return [];
+    }
+    return Object.entries(names.entries).flatMap(([name, treeValue]) => {
+        const traversal = collectPdfNameTree(document, treeValue);
+        if (traversal.entries.length === 0) {
+            return [];
+        }
+        return [{
+                name,
+                ...(traversal.rootRef ? { rootRef: traversal.rootRef } : {}),
+                nodes: traversal.nodes,
+                entries: traversal.entries.map((entry) => {
+                    const rawRef = isPdfRef(entry.value) ? entry.value : null;
+                    const resolved = pdfStructureResolvedValue(document, entry.value);
+                    const snapshot = {
+                        key: entry.name,
+                        valueType: pdfStructureValueType(resolved),
+                        ...(entry.sourceNodeRef ? { sourceNodeRef: entry.sourceNodeRef } : {}),
+                        ...(entry.sourceNodeLimits ? { sourceNodeLimits: entry.sourceNodeLimits } : {}),
+                        indexInNode: entry.indexInNode,
+                        depth: entry.depth,
+                    };
+                    const ref = pdfStructureRefSnapshot(rawRef);
+                    if (ref) {
+                        snapshot.ref = ref;
+                    }
+                    const action = pdfStructureActionSnapshot(document, entry.value, namedDestinations);
+                    if (action) {
+                        snapshot.action = action;
+                    }
+                    return snapshot;
+                }),
+            }];
+    });
+}

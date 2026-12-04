@@ -1,0 +1,221 @@
+// @ts-nocheck
+import {
+  OOXML_NAMESPACE, cloneOoxmlNode, findOoxmlElements, getOoxmlAttribute, ooxmlName, serializeOoxmlXml, setOoxmlAttribute, visitOoxmlElements,
+} from '@mokrew/document/opc/ooxml/index';
+import { readArchiveText, writeArchiveText, writeOoxmlArchive } from '@mokrew/document/opc/opc/package';
+import { zipSync } from 'fflate';
+import { parseDocxDocumentAst, projectDocxDocumentAst } from './ast/documentAst.js';
+import { parseWordAst } from './engine/wordDocumentEditor.part04.js';
+import { createRun } from './engine/wordDocumentEditor.part06.js';
+import { deterministicWordIdentifier, directWordChild, isWord, wordAttribute, wordElement, wordName,
+  wordValElement } from './engine/wordDocumentEditor.part09.js';
+import { documentBytesAfterMerge, flattenWordMailMergeRecord, individualWordMergeFiles, materializeWordMailMergeRecord, wordMergeFileName } from './wordMailMergeRuntime.js';
+
+const documentMime = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+
+export function exportWordMailMerge(ast, entries, filePath, request, clock, signal, resources) {
+  if (!['combined', 'separate', 'print', 'email', 'envelope'].includes(request.destination)) {
+    throw new Error('Unsupported DOCX mail merge destination');
+  }
+  if (ast.word.settings?.documentProtection?.enforcement || ast.container.signatureInspection.signatures.length) {
+    throw new Error('This protected DOCX cannot be exported through mail merge');
+  }
+  const source = ast.word.mailMergeSource;
+  const outputs = individualWordMergeFiles(ast, entries, filePath, request, clock, signal);
+  if (request.destination === 'email') return previewMergeEmails(outputs, source, request.subject, ast);
+  if (request.destination === 'envelope') {
+    const record = materializeWordMailMergeRecord(ast, entries, filePath, request, clock);
+    if (record.merge.skipped) throw new Error('The selected recipient is excluded by a DOCX mail merge rule');
+    const lines = addressLines(source, record.merge.record);
+    if (!lines.length) throw new Error('Map the recipient’s address fields before creating an envelope');
+    flattenWordMailMergeRecord(record, clock);
+    renderEnvelope(record.entries, ast.container.documentPart, lines, request.sender);
+    return { name: wordMergeFileName(filePath, 'envelope'), mime: documentMime,
+      base64: writeOoxmlArchive(record.entries).toString('base64') };
+  }
+  if (request.destination === 'separate') {
+    const files = Object.create(null);
+    let total = 0;
+    for (const record of outputs) {
+      const { name, bytes } = documentBytesAfterMerge(record, filePath, clock);
+      total += bytes.length;
+      if (total > 24 * 1024 * 1024) throw new RangeError('The DOCX mail merge export exceeds 24 MiB');
+      files[name] = bytes;
+    }
+    return { mime: 'application/zip', name: wordMergeFileName(filePath, 'recipients').replace(/\.[^.]+$/u, '.zip'),
+      count: Object.keys(files).length, base64: Buffer.from(zipSync(files, { level: 1 })).toString('base64') };
+  }
+
+  const joined = joinWordMergeRecipients(outputs, ast.container.documentPart, clock);
+  if (request.destination === 'print') {
+    const projected = parseDocxDocumentAst(joined.entries, filePath);
+    return { ...projectDocxDocumentAst(projected, filePath, resources), recordCount: joined.count };
+  }
+  const output = writeOoxmlArchive(joined.entries);
+  if (output.length > 24 * 1024 * 1024) throw new RangeError('The DOCX mail merge export exceeds 24 MiB');
+  return { name: wordMergeFileName(filePath, 'merged'), mime: documentMime, count: joined.count, base64: output.toString('base64') };
+}
+
+function nativeBody(entries, path) {
+  return parseWordAst(readArchiveText(entries, path), path, entries);
+}
+
+function joinWordMergeRecipients(records, path, clock) {
+  let root;
+  let output;
+  let terminal;
+  let count = 0;
+  for (const record of records) {
+    flattenWordMailMergeRecord(record, clock);
+    const section = nativeBody(record.entries, path);
+    const end = directWordChild(section.body, 'sectPr');
+    if (!root) {
+      output = record.entries;
+      root = section;
+      terminal = end;
+      count++;
+      continue;
+    }
+    if (terminal && root.body.children.includes(terminal)) {
+      root.body.children.splice(root.body.children.indexOf(terminal), 1);
+    }
+    const separator = terminal ? cloneOoxmlNode(terminal) : wordElement(root, 'sectPr');
+    const type = directWordChild(separator, 'type');
+    if (type) setOoxmlAttribute(type, wordName(root, 'val'), 'nextPage');
+    else {
+      const index = separator.children.findIndex(node => node.kind === 'element' && !['headerReference', 'footerReference', 'footnotePr', 'endnotePr'].includes(node.name.localName));
+      separator.children.splice(index < 0 ? separator.children.length : index, 0, wordValElement(root, 'type', 'nextPage'));
+    }
+    root.body.children.push(wordElement(root, 'p', [], [wordElement(root, 'pPr', [], [separator])]));
+    const appended = { children: section.body.children.filter(node => node !== end).map(cloneOoxmlNode) };
+    reindexMergeRecipient(root, appended, count + 1, path);
+    root.body.children.push(...appended.children);
+    terminal = end ? cloneOoxmlNode(end) : undefined;
+    if (terminal) root.body.children.push(terminal);
+    count++;
+  }
+  if (!root) throw new Error('No selected DOCX recipients produced mail merge output');
+  writeArchiveText(output, path, serializeOoxmlXml(root.document));
+  return { entries: output, count };
+}
+
+function reindexMergeRecipient(context, copy, number, path) {
+  const namespace = context.wordNamespace;
+  const names = new Map();
+  const ids = new Map();
+  const existingIds = findOoxmlElements(context.root, namespace, 'bookmarkStart').map(node => Number(getOoxmlAttribute(node, namespace, 'id'))).filter(Number.isSafeInteger);
+  let bookmarkID = existingIds.reduce((largest, item) => Math.max(largest, item), 0) + 1;
+  let drawingID = 1;
+  visitOoxmlElements(context.body, node => {
+    if (node.name.localName !== 'docPr') return;
+    const value = Number(getOoxmlAttribute(node, '', 'id'));
+    if (Number.isSafeInteger(value)) drawingID = Math.max(drawingID, value + 1);
+  });
+  let index = 0;
+  visitOoxmlElements(copy, node => {
+    const name = node.name.localName;
+    if (isWord(node, 'p') && getOoxmlAttribute(node, OOXML_NAMESPACE.word2010, 'paraId')) {
+      setOoxmlAttribute(node, ooxmlName('w14', 'paraId', OOXML_NAMESPACE.word2010),
+        deterministicWordIdentifier(path, 'merge-paragraph-' + number, index++, 8, 0).toUpperCase());
+    }
+    if (getOoxmlAttribute(node, OOXML_NAMESPACE.mokrewWordIdentifiers, 'id')) {
+      setOoxmlAttribute(node, ooxmlName('eink', 'id', OOXML_NAMESPACE.mokrewWordIdentifiers),
+        deterministicWordIdentifier(path, 'merge-' + name + '-' + number, index++, 32, 0));
+    }
+    if (name === 'docPr' && getOoxmlAttribute(node, '', 'id')) setOoxmlAttribute(node, ooxmlName('', 'id', ''), String(drawingID++));
+    if (!isWord(node, 'bookmarkStart')) return;
+    const oldId = getOoxmlAttribute(node, namespace, 'id');
+    const oldName = getOoxmlAttribute(node, namespace, 'name');
+    if (oldId !== undefined) {
+      const id = String(bookmarkID++);
+      ids.set(oldId, id);
+      setOoxmlAttribute(node, wordName(context, 'id'), id);
+    }
+    if (oldName) {
+      const suffix = '_Merge' + number;
+      const name = oldName.slice(0, 40 - suffix.length) + suffix;
+      names.set(oldName, name);
+      setOoxmlAttribute(node, wordName(context, 'name'), name);
+    }
+  });
+  const reanchor = (instruction) => instruction.replace(/^(\s*(?:REF|PAGEREF|NOTEREF)\s+)("[^"]+"|[^\\\s]+)/iu,
+    (match, prefix, name) => {
+      const key = name.startsWith('"') ? name.slice(1, -1) : name;
+      const target = names.get(key);
+      return target ? prefix + target : match;
+    });
+  visitOoxmlElements(copy, node => {
+    if (isWord(node, 'bookmarkEnd')) {
+      const id = ids.get(getOoxmlAttribute(node, namespace, 'id'));
+      if (id) setOoxmlAttribute(node, wordName(context, 'id'), id);
+    } else if (isWord(node, 'hyperlink')) {
+      const anchor = names.get(getOoxmlAttribute(node, namespace, 'anchor'));
+      if (anchor) setOoxmlAttribute(node, wordName(context, 'anchor'), anchor);
+    } else if (isWord(node, 'fldSimple')) {
+      const instruction = getOoxmlAttribute(node, namespace, 'instr');
+      if (instruction) setOoxmlAttribute(node, wordName(context, 'instr'), reanchor(instruction));
+    } else if (isWord(node, 'instrText')) {
+      for (const child of node.children) if (child.kind === 'text' || child.kind === 'cdata') child.value = reanchor(child.value);
+    }
+  });
+}
+
+function addressLines(source, row) {
+  const lookup = role => {
+    const index = source.columns.indexOf(source.mappings[role]);
+    return index < 0 ? '' : source.records[row]?.[index] ?? '';
+  };
+  const name = ['Title', 'First Name', 'Middle Name', 'Last Name', 'Suffix'].map(lookup).filter(Boolean).join(' ');
+  const city = [lookup('City'), lookup('State')].filter(Boolean).join(', ');
+  const place = [city, lookup('Postal Code')].filter(Boolean).join(' ');
+  return [name, lookup('Company'), lookup('Address 1'), lookup('Address 2'), lookup('Address 3'), place, lookup('Country or Region')].filter(Boolean);
+}
+
+function renderEnvelope(entries, path, lines, returnAddress) {
+  if (returnAddress !== undefined && (typeof returnAddress !== 'string' || returnAddress.length > 2000
+    || /[\u0000-\u0008\u000b-\u001f]/u.test(returnAddress.replace(/\r\n?/gu, '\n')))) throw new Error('Invalid DOCX return address');
+  const context = nativeBody(entries, path);
+  const body = context.body;
+  const address = (text, left, before) => wordElement(context, 'p', [], [
+    wordElement(context, 'pPr', [], [
+      wordElement(context, 'spacing', [wordAttribute(context, 'before', String(before)), wordAttribute(context, 'after', '0')]),
+      wordElement(context, 'ind', [wordAttribute(context, 'left', String(left))]),
+    ]),
+    createRun(context, { text }),
+  ]);
+  body.children = [
+    ...(returnAddress?.trim() ? [address(returnAddress.replace(/\r\n?/gu, '\n').trim(), 0, 0)] : []),
+    address(lines.join('\n'), 4600, returnAddress?.trim() ? 1500 : 2600),
+    wordElement(context, 'sectPr', [], [
+      wordElement(context, 'pgSz', [wordAttribute(context, 'w', '13680'), wordAttribute(context, 'h', '5940')]),
+      wordElement(context, 'pgMar', [
+        wordAttribute(context, 'top', '540'), wordAttribute(context, 'right', '660'),
+        wordAttribute(context, 'bottom', '540'), wordAttribute(context, 'left', '660'),
+        wordAttribute(context, 'header', '0'), wordAttribute(context, 'footer', '0'), wordAttribute(context, 'gutter', '0'),
+      ]),
+    ]),
+  ];
+  writeArchiveText(entries, path, serializeOoxmlXml(context.document));
+}
+
+function previewMergeEmails(records, source, subject, ast) {
+  const line = subject ?? ast.word.settings.mailMerge?.mailSubject ?? '';
+  if (typeof line !== 'string' || line.length > 256 || /[\u0000-\u001f]/u.test(line)) throw new Error('Invalid DOCX mail merge subject');
+  const column = source.columns.indexOf(source.mappings['E-mail Address']);
+  if (column < 0) throw new Error('Map the email column before generating a DOCX mail merge preview');
+  const bodyText = blocks => blocks.flatMap(block => {
+    if (block.type === 'paragraph') return [block.runs?.filter(run => !run.hidden
+      && !/^(?:ASK|PRIVATE|PRINT|ADVANCE)(?:\s|$)/iu.test(run.field ?? ''))
+      .map(run => run.text ?? '').join('') ?? block.text];
+    if (block.type === 'table') return block.rows.map(row => row.cells.map(cell => bodyText(cell.blocks).join('\n')).join('\t'));
+    return [];
+  });
+  const messages = [];
+  for (const record of records) {
+    const to = String(source.records[record.merge.record]?.[column] ?? '').trim();
+    messages.push({ record: record.merge.record, to, subject: line, valid: /^[^\s@]+@[^\s@]+\.[^\s@]+$/u.test(to),
+      body: bodyText(record.ast.word.blocks).join('\n') });
+    if (messages.length > 1000) throw new Error('Select up to 1,000 DOCX email previews at a time');
+  }
+  return { messages };
+}

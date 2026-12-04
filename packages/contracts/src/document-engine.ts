@@ -1,0 +1,169 @@
+import { trait } from '@mokrew/trait';
+import type { PdfAccessPermission } from './pdf-protection.js';
+export { officePasswordRequiredCode, pdfCertificateRequiredCode, pdfPasswordRequiredCode, pdfAccessPermissions } from './pdf-protection.js';
+export type { PdfAccessPermission } from './pdf-protection.js';
+
+export type Format = 'docx' | 'xlsx' | 'pptx' | 'pdf';
+export type DocumentFields = Record<string, unknown>;
+export interface OpenDocument {
+  id: string;
+  name: string;
+  path?: string;
+  bytes: Uint8Array;
+  password?: string;
+  pdfRecipient?: { bundle: Uint8Array; password: string };
+  pdfExternalXrefFiles?: ReadonlyMap<string, Uint8Array>;
+  history: readonly DocumentFields[];
+  cursor: number;
+  cleanCursor: number;
+}
+export interface DocumentAsset { bytes: Uint8Array; mimeType: string }
+export interface DocumentEngine {
+  probe(name: string, signature?: Uint8Array): boolean;
+  open(source: OpenDocument): Promise<void>;
+  project(id: string, request: DocumentFields, signal?: AbortSignal): Promise<unknown>;
+  editable(id: string): void;
+  apply(id: string, command: DocumentFields): unknown;
+  undo(id: string): boolean;
+  redo(id: string): boolean;
+  serialize(id: string, unchanged: boolean, options?: { password?: string }): Promise<Uint8Array>;
+  asset(id: string, resource: string): Promise<DocumentAsset | undefined>;
+  render(id: string, page: number, signal: AbortSignal): Promise<DocumentAsset>;
+  saved(id: string): void;
+  close(id: string): void;
+}
+export const documentEngine = (format: Format) => trait<DocumentEngine>('mokrew.document.engine.' + format, 'mixed',
+  'probe', 'open', 'project', 'editable', 'apply', 'undo', 'redo', 'serialize', 'asset', 'render', 'saved', 'close');
+
+export type ScanImage = { name: string; bytes: Uint8Array };
+export type ScanPaper = 'image' | 'a4' | 'letter';
+export type ScanPdfOptions = { paper: ScanPaper; orientation: 'auto' | 'portrait' | 'landscape'; margin: number; dpi: number };
+export interface ScanPdfEngine {
+  inspectScanImage(source: ScanImage, signal: AbortSignal): Promise<{ width: number; height: number; thumbnail: string }>;
+  composeScanPdf(sources: ScanImage[], name: string, options: ScanPdfOptions, signal: AbortSignal): Promise<Uint8Array>;
+}
+export const scanPdfEngine = trait<ScanPdfEngine>('mokrew.document.scan-pdf', 'call', 'inspectScanImage', 'composeScanPdf');
+
+export interface CreateDocxEngine {
+  createBlankDocx(): Uint8Array;
+}
+export const createDocxEngine = trait<CreateDocxEngine>('mokrew.document.create-docx', 'call', 'createBlankDocx');
+export interface CreateXlsxEngine {
+  createBlankXlsx(): Uint8Array;
+}
+export const createXlsxEngine = trait<CreateXlsxEngine>('mokrew.document.create-xlsx', 'call', 'createBlankXlsx');
+export interface CreatePptxEngine {
+  createBlankPptx(): Uint8Array;
+}
+export const createPptxEngine = trait<CreatePptxEngine>('mokrew.document.create-pptx', 'call', 'createBlankPptx');
+
+export interface CreatePdfEngine { createBlankPdf(): Uint8Array }
+export const createPdfEngine = trait<CreatePdfEngine>('mokrew.document.create-pdf', 'call', 'createBlankPdf');
+
+export type PrintedPage = { label: string; width: number; height: number };
+export interface PrintPdfEngine {
+  labelPrintedPdf(bytes: Uint8Array, plan: readonly PrintedPage[]): Uint8Array;
+  rasterPrintedPdf(bytes: Uint8Array, plan: readonly PrintedPage[], signal: AbortSignal): Promise<{ label: string; base64: string }[]>;
+}
+export const printPdfEngine = trait<PrintPdfEngine>('mokrew.document.print-pdf', 'call', 'labelPrintedPdf', 'rasterPrintedPdf');
+
+export interface PdfReadAccess {
+  authenticatedAs: 'user' | 'owner';
+  method: 'AESV4' | 'AESV3' | 'AESV2' | 'RC4' | 'Identity';
+  keyLengthBits: number;
+  encryptMetadata: boolean;
+  permissions: PdfAccessPermission[];
+  print: boolean;
+  printHigh: boolean;
+  copy: boolean;
+  modify: boolean;
+  annotate: boolean;
+  form: boolean;
+  assemble: boolean;
+}
+
+interface PdfProtectionBase {
+  currentPassword?: string;
+  permissions: readonly PdfAccessPermission[];
+  encryptMetadata: boolean;
+}
+
+export interface PdfPasswordProtectionSettings extends PdfProtectionBase {
+  method?: 'password';
+  userPassword: string;
+  ownerPassword: string;
+}
+
+export interface PdfCertificateProtectionSettings extends PdfProtectionBase {
+  method: 'certificate';
+  certificates: readonly Uint8Array[];
+}
+
+export type PdfProtectionSettings = PdfPasswordProtectionSettings | PdfCertificateProtectionSettings;
+
+export interface PdfProtectionEngine {
+  protectPdf(input: Uint8Array, settings: PdfProtectionSettings): Uint8Array | Promise<Uint8Array>;
+}
+
+export const pdfProtectionEngine = trait<PdfProtectionEngine>('mokrew.document.protect-pdf', 'call', 'protectPdf');
+
+export interface PdfSigningIdentity {
+  fingerprint: string;
+  subject: string;
+  issuer: string;
+  validFrom: string;
+  validUntil: string;
+  algorithm: 'RSA' | 'EC';
+}
+
+export interface PdfSigningTargets {
+  fields: { id: string; label: string; staticDocumentCheck?: boolean; seed?: {
+    reasons?: string[];
+    certification?: 0 | 1 | 2 | 3;
+    timestampAuthority?: string;
+    credentialEnrollment?: string;
+    signaturePolicy?: {
+      oid: string;
+      confirmation: string;
+      digest?: { algorithm: string; value: string };
+      commitments: string[];
+      commitmentRequired: boolean;
+    };
+  } }[];
+  canCertify: boolean;
+  canTimestamp?: boolean;
+  reason?: string;
+}
+
+export interface PdfSigningRequest {
+  fieldId: string;
+  fingerprint: string;
+  kind: 'approval' | 'certification';
+  permission?: 1 | 2 | 3;
+  reason?: string;
+  timestampAuthority?: string;
+  staticDocumentCheck?: boolean;
+  approvedSignaturePolicy?: string;
+  signatureCommitment?: string;
+}
+
+export interface PdfSigningEngine {
+  inspectPdfSigningIdentities(pfx: Uint8Array, password: string, signal?: AbortSignal): Promise<PdfSigningIdentity[]>;
+  pdfSigningTargets(source: Uint8Array, signal?: AbortSignal): Promise<PdfSigningTargets>;
+  signPdf(source: Uint8Array, pfx: Uint8Array, password: string, request: PdfSigningRequest, signal?: AbortSignal): Promise<Uint8Array>;
+  appendPdfDocumentTimestamp(source: Uint8Array, authority: string, signal?: AbortSignal): Promise<Uint8Array>;
+}
+
+export const pdfSigningEngine = trait<PdfSigningEngine>('mokrew.document.sign-pdf', 'call',
+  'inspectPdfSigningIdentities', 'pdfSigningTargets', 'signPdf', 'appendPdfDocumentTimestamp');
+
+export interface PdfSigningCertificate extends PdfSigningIdentity {
+  id: string;
+  label: string;
+  removalPending?: true;
+}
+
+export interface StoredPdfSigningCertificate extends PdfSigningCertificate {
+  credential: string;
+  deleting?: true;
+}

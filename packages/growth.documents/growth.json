@@ -1,0 +1,320 @@
+{
+  "id": "mokrew.documents",
+  "version": "0.5.0",
+  "entry": "./dist/index.js",
+  "provides": [
+    {
+      "id": "mokrew.documents.operations",
+      "version": 1,
+      "interaction": "mixed",
+      "operations": [
+        "document.open",
+        "document.status",
+        "document.preview",
+        "document.scanSources",
+        "document.scanCreate",
+        "document.pdfSigningTargets",
+        "document.pdfSigningCertificates",
+        "document.pdfSigningImport",
+        "document.pdfSigningRename",
+        "document.pdfSigningRemove",
+        "document.pdfSign",
+        "document.pdfTimestamp",
+        "document.pdfProtect",
+        "document.resource",
+        "document.mode",
+        "document.command",
+        "document.save",
+        "document.download",
+        "document.discard"
+      ]
+    },
+    {
+      "id": "mokrew.document.state",
+      "version": 1,
+      "interaction": "call",
+      "operations": [
+        "movePathsIn",
+        "recover"
+      ]
+    }
+  ],
+  "needs": [
+    {
+      "trait": {
+        "id": "mokrew.resources",
+        "version": 1,
+        "interaction": "mixed",
+        "operations": [
+          "create",
+          "addPath",
+          "get",
+          "bytes",
+          "describe",
+          "movedIn",
+          "stream",
+          "snapshot",
+          "prepareRead"
+        ]
+      }
+    },
+    {
+      "trait": {
+        "id": "mokrew.tools",
+        "version": 1,
+        "interaction": "mixed",
+        "operations": [
+          "available",
+          "prepare",
+          "compactResult",
+          "isReadOnly",
+          "scope",
+          "setOutput",
+          "register",
+          "path",
+          "plan",
+          "output"
+        ]
+      }
+    },
+    {
+      "trait": {
+        "id": "mokrew.session.context",
+        "version": 1,
+        "interaction": "call",
+        "operations": [
+          "context"
+        ]
+      }
+    },
+    {
+      "trait": {
+        "id": "mokrew.document.engine.docx",
+        "version": 1,
+        "interaction": "mixed",
+        "operations": [
+          "probe",
+          "open",
+          "project",
+          "editable",
+          "apply",
+          "undo",
+          "redo",
+          "serialize",
+          "asset",
+          "render",
+          "saved",
+          "close"
+        ]
+      },
+      "optional": true
+    },
+    {
+      "trait": {
+        "id": "mokrew.document.engine.xlsx",
+        "version": 1,
+        "interaction": "mixed",
+        "operations": [
+          "probe",
+          "open",
+          "project",
+          "editable",
+          "apply",
+          "undo",
+          "redo",
+          "serialize",
+          "asset",
+          "render",
+          "saved",
+          "close"
+        ]
+      },
+      "optional": true
+    },
+    {
+      "trait": {
+        "id": "mokrew.document.engine.pptx",
+        "version": 1,
+        "interaction": "mixed",
+        "operations": [
+          "probe",
+          "open",
+          "project",
+          "editable",
+          "apply",
+          "undo",
+          "redo",
+          "serialize",
+          "asset",
+          "render",
+          "saved",
+          "close"
+        ]
+      },
+      "optional": true
+    },
+    {
+      "trait": {
+        "id": "mokrew.document.engine.pdf",
+        "version": 1,
+        "interaction": "mixed",
+        "operations": [
+          "probe",
+          "open",
+          "project",
+          "editable",
+          "apply",
+          "undo",
+          "redo",
+          "serialize",
+          "asset",
+          "render",
+          "saved",
+          "close"
+        ]
+      },
+      "optional": true
+    },
+    {
+      "trait": {
+        "id": "mokrew.document.create-docx",
+        "version": 1,
+        "interaction": "call",
+        "operations": ["createBlankDocx"]
+      },
+      "optional": true
+    },
+    {
+      "trait": {
+        "id": "mokrew.document.create-xlsx",
+        "version": 1,
+        "interaction": "call",
+        "operations": ["createBlankXlsx"]
+      },
+      "optional": true
+    },
+    {
+      "trait": {
+        "id": "mokrew.document.create-pptx",
+        "version": 1,
+        "interaction": "call",
+        "operations": ["createBlankPptx"]
+      },
+      "optional": true
+    },
+    {
+      "trait": {
+        "id": "mokrew.document.create-pdf",
+        "version": 1,
+        "interaction": "call",
+        "operations": ["createBlankPdf"]
+      },
+      "optional": true
+    },
+    {
+      "trait": {
+        "id": "mokrew.document.scan-pdf",
+        "version": 1,
+        "interaction": "call",
+        "operations": ["inspectScanImage", "composeScanPdf"]
+      },
+      "optional": true
+    },
+    {
+      "trait": {
+        "id": "mokrew.document.print-pdf",
+        "version": 1,
+        "interaction": "call",
+        "operations": ["labelPrintedPdf", "rasterPrintedPdf"]
+      },
+      "optional": true
+    },
+    {
+      "trait": {
+        "id": "mokrew.document.protect-pdf",
+        "version": 1,
+        "interaction": "call",
+        "operations": ["protectPdf"]
+      },
+      "optional": true
+    },
+    {
+      "trait": {
+        "id": "mokrew.document.sign-pdf",
+        "version": 1,
+        "interaction": "call",
+        "operations": ["inspectPdfSigningIdentities", "pdfSigningTargets", "signPdf", "appendPdfDocumentTimestamp"]
+      },
+      "optional": true
+    }
+  ],
+  "environment": [
+    {
+      "trait": {
+        "id": "sand.file",
+        "version": 1,
+        "interaction": "call",
+        "operations": [
+          "createReadStream",
+          "existsSync",
+          "mkdirSync",
+          "readFileSync",
+          "readdirSync",
+          "realpathSync",
+          "renameSync",
+          "rmSync",
+          "statSync",
+          "unlinkSync",
+          "atomicWrite",
+          "atomicWriteNew"
+        ]
+      }
+    },
+    {
+      "trait": {
+        "id": "sand.credentials",
+        "version": 1,
+        "interaction": "call",
+        "operations": [
+          "get",
+          "put",
+          "remove"
+        ]
+      }
+    }
+  ],
+  "dependencies": [],
+  "optionalDependencies": [],
+  "views": [
+    "document"
+  ],
+  "tools": [
+    "document_open",
+    "document_read",
+    "document_render",
+    "document_edit",
+    "document_save",
+    "document_export"
+  ],
+  "actions": [
+    "document.open",
+    "document.status",
+    "document.preview",
+    "document.scanSources",
+    "document.scanCreate",
+    "document.pdfSigningTargets",
+    "document.pdfSigningCertificates",
+    "document.pdfSigningImport",
+    "document.pdfSigningRename",
+    "document.pdfSigningRemove",
+    "document.pdfSign",
+    "document.pdfTimestamp",
+    "document.pdfProtect",
+    "document.resource",
+    "document.mode",
+    "document.command",
+    "document.save",
+    "document.download",
+    "document.discard"
+  ]
+}

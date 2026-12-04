@@ -1,0 +1,10 @@
+{
+  "id": "mokrew.seed",
+  "version": "0.5.0",
+  "entry": "./dist/index.js",
+  "provides": [],
+  "needs": [],
+  "environment": [],
+  "dependencies": [],
+  "optionalDependencies": []
+}

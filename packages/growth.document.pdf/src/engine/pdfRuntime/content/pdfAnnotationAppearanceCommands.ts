@@ -1,0 +1,157 @@
+// @ts-nocheck
+// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/content/pdfAnnotationAppearanceCommands.mjs
+import { restorePdfGraphicsState, snapshotPdfGraphicsState, } from './pdfGraphicsStateOperations.js';
+import { clearPdfPathState } from './pdfPathOperations.js';
+import { decodePdfStream } from './pdfStreamContexts.js';
+import { pdfAnnotationAppearanceStream, pdfAnnotationIsVisible, } from '../document/pdfAnnotationAppearanceResolver.js';
+import {pdfModelMarkupIsVisible} from '../model3d/pdfModelViewDetails.js';
+import { pdfAnnotationAppearancePlacement } from '../geometry/pdfAnnotationGeometry.js';
+import { pdfArrayValue, pdfDictFromValue, pdfDictValue, pdfNameValue, pdfNumberArray, pdfNumericValue, resolvePdfValue, } from '../syntax/pdfValueAccessors.js';
+import { isPdfRef, isPdfStream } from '../syntax/pdfValues.js';
+import { multiplyPdfMatrix } from '../geometry/pdfGeometry.js';
+import { createPdfInlineImageCommand } from './pdfImageCommands.js';
+import { createPdfPushButtonIconAppearance } from './pdfPushButtonIconAppearance.js';
+import { pdfAnnotationEmbeddedPoster } from '../document/pdfSpecialAnnotationStructure.js';
+import { pdfBlendModeFromValue, resolvePdfTransparencyGroup } from '../graphics/pdfTransparency.js';
+function restorePdfPathState(target, source) {
+    target.pathOpen = source.pathOpen;
+    target.currentPathPoint = source.currentPathPoint;
+    target.currentSubpathStart = source.currentSubpathStart;
+    target.pendingClip = source.pendingClip;
+}
+export function normalizedRect(rect) {
+    if (rect.length < 4) {
+        return null;
+    }
+    const [x1 = 0, y1 = 0, x2 = 0, y2 = 0] = rect;
+    return {
+        x: Math.min(x1, x2),
+        y: Math.min(y1, y2),
+        width: Math.abs(x2 - x1),
+        height: Math.abs(y2 - y1),
+    };
+}
+export function rgbColor(value) {
+    const components = pdfNumberArray(value);
+    if (!components) {
+        return null;
+    }
+    if (components.length === 1) {
+        const gray = Math.max(0, Math.min(1, components[0] ?? 0));
+        return [gray, gray, gray];
+    }
+    if (components.length === 3) {
+        return [
+            Math.max(0, Math.min(1, components[0] ?? 0)),
+            Math.max(0, Math.min(1, components[1] ?? 0)),
+            Math.max(0, Math.min(1, components[2] ?? 0)),
+        ];
+    }
+    if (components.length === 4) {
+        const [cyan = 0, magenta = 0, yellow = 0, black = 0] = components;
+        return [
+            Math.max(0, 1 - Math.min(1, cyan + black)),
+            Math.max(0, 1 - Math.min(1, magenta + black)),
+            Math.max(0, 1 - Math.min(1, yellow + black)),
+        ];
+    }
+    return null;
+}
+import { appendGeneratedAnnotationAppearance } from './pdfGeneratedAnnotationAppearances.js';
+import { pdfStructureRefKey } from '../document/pdfDocumentStructureHelpers.js';
+function appendEmbeddedPoster(context, value, subtype, rect) {
+    const stream=pdfAnnotationEmbeddedPoster(context.document,value,subtype);
+    if (!isPdfStream(stream) || pdfNameValue(pdfDictValue(context.document.objects,stream.dict,'Subtype'))!=='Image') return false;
+    const width=pdfNumericValue(pdfDictValue(context.document.objects,stream.dict,'Width'));
+    const height=pdfNumericValue(pdfDictValue(context.document.objects,stream.dict,'Height'));
+    const box=normalizedRect(rect);
+    if (!box?.width || !box.height || !Number.isInteger(width) || !Number.isInteger(height)
+        || width<=0 || height<=0 || width*height>4_194_304) return false;
+    try {
+        const image=createPdfInlineImageCommand({ ...context,objects:context.document.objects },stream.dict,stream.data);
+        context.renderOps.push({type:'save'}, {type:'transform',matrix:[box.width,0,0,box.height,box.x,box.y]},
+            image,{type:'restore'});
+        return true;
+    } catch { return false; }
+}
+export function appendPdfAnnotationAppearanceCommands(context) {
+    const { document, page } = context;
+    const annotations = pdfArrayValue(resolvePdfValue(document.objects, page.dict.entries.Annots));
+    const hidden = new Set();
+    let index = 0;
+    for (const value of annotations) {
+        const annotation = pdfDictFromValue(resolvePdfValue(document.objects, value));
+        const subtype=pdfNameValue(pdfDictValue(document.objects, annotation, 'Subtype'));
+        if (!annotation || !subtype) continue;
+        index += 1;
+        const id='annot:'+(isPdfRef(value) ? pdfStructureRefKey(value) : index);
+        if (context.comments === false && subtype !== 'Widget'
+            || !pdfAnnotationIsVisible(annotation, context.usage, document.objects)
+            || annotation.entries.ExData && !pdfModelMarkupIsVisible(document,annotation.entries.ExData,page)
+            || !context.optionalContent.isOptionalContentVisible(annotation.entries.OC, context.currentResources())) {
+            hidden.add(id);
+            continue;
+        }
+        const rect = pdfNumberArray(pdfDictValue(document.objects, annotation, 'Rect'));
+        const phase=context.usage!=='Print' && !['PrinterMark','TrapNet','Watermark'].includes(subtype)
+            && context.annotationAppearance?.id===id ? context.annotationAppearance.phase : 'N';
+        const authoredAppearance = pdfAnnotationAppearanceStream(document.objects, annotation, phase);
+        const appearance = authoredAppearance ?? (subtype === 'Widget' && rect
+            ? createPdfPushButtonIconAppearance(document, annotation, rect, phase)
+            : null);
+        const bbox = pdfNumberArray(pdfDictValue(document.objects, appearance?.dict, 'BBox'));
+        if (!rect) {
+            continue;
+        }
+        if (!appearance || !bbox) {
+            if (!appendEmbeddedPoster(context,value,subtype,rect)) appendGeneratedAnnotationAppearance(context, annotation, rect);
+            continue;
+        }
+        if (!context.optionalContent.isOptionalContentVisible(appearance.dict.entries.OC,context.currentResources())) continue;
+        const matrix = pdfAnnotationAppearancePlacement(rect, bbox, pdfNumberArray(pdfDictValue(document.objects, appearance.dict, 'Matrix')),
+            annotation,page,value=>resolvePdfValue(document.objects,value));
+        if (!matrix) {
+            continue;
+        }
+        const previousGraphicsState = snapshotPdfGraphicsState(context.graphicsState);
+        const previousPathState = { ...context.pathState };
+        const appearanceResources = pdfDictFromValue(pdfDictValue(document.objects, appearance.dict, 'Resources'))
+            ?? context.currentResources();
+        const blend=pdfBlendModeFromValue(pdfDictValue(document.objects,annotation,'BM')) ?? 'Normal';
+        const authoredGroup=resolvePdfTransparencyGroup(document.objects,appearance.dict.entries.Group,bbox);
+        const group=authoredGroup ?? (blend!=='Normal' ? {bbox,isolated:true,knockout:false} : undefined);
+        context.renderOps.push({ type: 'save' }, { type: 'transform', matrix: [...matrix] });
+        context.renderOps.push({ type: 'beginPath' }, {
+            type: 'rectangle',
+            x: Math.min(bbox[0] ?? 0, bbox[2] ?? 0),
+            y: Math.min(bbox[1] ?? 0, bbox[3] ?? 0),
+            width: Math.abs((bbox[2] ?? 0) - (bbox[0] ?? 0)),
+            height: Math.abs((bbox[3] ?? 0) - (bbox[1] ?? 0)),
+        }, { type: 'clip', rule: 'nonzero' }, { type: 'endPath' });
+        if (group) {
+            context.renderOps.push({type:'setGraphicsAlpha',fillAlpha:1,strokeAlpha:1},
+                {type:'setSoftMask',softMask:null},{type:'setGraphicsBlendMode',mode:blend},
+                {type:'beginTransparencyGroup',group});
+            context.graphicsState.fillAlpha=1;
+            context.graphicsState.strokeAlpha=1;
+            context.graphicsState.blendMode='Normal';
+            context.graphicsState.softMask=null;
+        }
+        context.resourceStack.push(appearanceResources);
+        context.graphicsState.ctm = multiplyPdfMatrix(context.graphicsState.ctm, matrix);
+        clearPdfPathState(context.pathState);
+        try {
+            context.processContent(decodePdfStream(appearance, document.objects).toString('latin1'), undefined, {
+                kind: 'annotation-appearance',
+            });
+        }
+        finally {
+            context.resourceStack.pop();
+            if (group) context.renderOps.push({type:'endTransparencyGroup'});
+            restorePdfGraphicsState(context.graphicsState, previousGraphicsState);
+            restorePdfPathState(context.pathState, previousPathState);
+            context.renderOps.push({ type: 'restore' });
+        }
+    }
+    return hidden;
+}

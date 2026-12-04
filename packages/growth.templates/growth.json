@@ -1,0 +1,61 @@
+{
+  "id": "mokrew.templates",
+  "version": "0.5.0",
+  "entry": "./dist/index.js",
+  "provides": [
+    {
+      "id": "mokrew.templates.operations",
+      "version": 1,
+      "interaction": "mixed",
+      "operations": [
+        "template.list",
+        "template.show",
+        "template.save",
+        "template.remove"
+      ]
+    },
+    {
+      "id": "mokrew.templates",
+      "version": 1,
+      "interaction": "call",
+      "operations": [
+        "templates",
+        "template"
+      ]
+    }
+  ],
+  "needs": [],
+  "environment": [
+    {
+      "trait": {
+        "id": "sand.file",
+        "version": 1,
+        "interaction": "call",
+        "operations": [
+          "createReadStream",
+          "existsSync",
+          "mkdirSync",
+          "readFileSync",
+          "readdirSync",
+          "realpathSync",
+          "renameSync",
+          "rmSync",
+          "statSync",
+          "unlinkSync",
+          "atomicWrite"
+        ]
+      }
+    }
+  ],
+  "dependencies": [],
+  "optionalDependencies": [],
+  "views": [
+    "templates"
+  ],
+  "actions": [
+    "template.list",
+    "template.show",
+    "template.save",
+    "template.remove"
+  ]
+}

@@ -1,0 +1,313 @@
+// @ts-nocheck
+// Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/formulaMetadata.mjs
+import { readArchiveText, writeArchiveText } from '@mokrew/document/opc/opc/package';
+import { updateOoxmlContentTypes } from '@mokrew/document/opc/ooxml/contentTypes';
+import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
+import { parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
+import { updateOoxmlRelationships } from '@mokrew/document/opc/ooxml/relationships';
+import { childOoxmlElements, findOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName, parseOoxmlXml, serializeOoxmlXml, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
+import { parseXlsxMetadataModel } from './metadata.js';
+import { ensureXlsxMetadataPart } from './metadataPackage.js';
+export const XLSX_DYNAMIC_ARRAY_NAMESPACE = 'http://schemas.microsoft.com/office/spreadsheetml/2017/dynamicarray';
+export const XLSX_DYNAMIC_ARRAY_METADATA_NAME = 'XLDAPR';
+export const XLSX_DYNAMIC_ARRAY_EXTENSION_URI = '{BDBB8CDC-FA1E-496E-A857-3C3F30C029C3}';
+/** Resolves the Microsoft XLDAPR metadata indirection used by modern spill formulas. */
+export function parseXlsxDynamicArrayMetadata(entries, partPath, spreadsheetNamespace, indexBase = 1) {
+    if (!partPath)
+        return new Map();
+    const document = parseOoxmlXml(readArchiveText(entries, partPath), partPath);
+    const root = document.children.find((node) => node.kind === 'element');
+    if (!root || root.name.namespaceUri !== spreadsheetNamespace || root.name.localName !== 'metadata') {
+        throw new Error(`XLSX metadata root is invalid: ${partPath}`);
+    }
+    const metadataTypes = firstOoxmlElement(root, spreadsheetNamespace, 'metadataTypes');
+    const cellMetadata = firstOoxmlElement(root, spreadsheetNamespace, 'cellMetadata');
+    if (!metadataTypes || !cellMetadata)
+        return new Map();
+    const types = childOoxmlElements(metadataTypes, spreadsheetNamespace, 'metadataType');
+    assertDeclaredCount(metadataTypes, types.length, 'metadataTypes');
+    const dynamicTypeIndexes = new Set();
+    for (const [index, type] of types.entries()) {
+        if (getOoxmlAttribute(type, undefined, 'name') === XLSX_DYNAMIC_ARRAY_METADATA_NAME) {
+            dynamicTypeIndexes.add(index + 1);
+        }
+    }
+    if (dynamicTypeIndexes.size === 0)
+        return new Map();
+    const futureSections = childOoxmlElements(root, spreadsheetNamespace, 'futureMetadata')
+        .filter((element) => getOoxmlAttribute(element, undefined, 'name') === XLSX_DYNAMIC_ARRAY_METADATA_NAME);
+    if (futureSections.length !== 1)
+        throw new Error('XLSX XLDAPR futureMetadata must occur exactly once');
+    const futureBlocks = childOoxmlElements(futureSections[0], spreadsheetNamespace, 'bk');
+    assertDeclaredCount(futureSections[0], futureBlocks.length, 'XLDAPR futureMetadata');
+    const futureRecords = futureBlocks.map((block, index) => parseDynamicArrayRecord(block, index, spreadsheetNamespace));
+    const blocks = childOoxmlElements(cellMetadata, spreadsheetNamespace, 'bk');
+    assertDeclaredCount(cellMetadata, blocks.length, 'cellMetadata');
+    const result = new Map();
+    for (const [blockIndex, block] of blocks.entries()) {
+        for (const record of childOoxmlElements(block, spreadsheetNamespace, 'rc')) {
+            const typeIndex = requiredUnsignedAttribute(record, 't', 'metadata record type');
+            if (!dynamicTypeIndexes.has(typeIndex))
+                continue;
+            const futureMetadataIndex = requiredUnsignedAttribute(record, 'v', 'metadata record value');
+            const dynamic = futureRecords[futureMetadataIndex];
+            if (!dynamic)
+                throw new Error(`XLSX XLDAPR metadata index is out of range: ${futureMetadataIndex}`);
+            if (!dynamic.enabled)
+                continue;
+            const cellMetadataIndex = blockIndex + indexBase;
+            result.set(cellMetadataIndex, Object.freeze({
+                partPath,
+                cellMetadataIndex,
+                metadataTypeIndex: typeIndex,
+                futureMetadataIndex,
+                collapsed: dynamic.collapsed,
+            }));
+        }
+    }
+    return result;
+}
+export function ensureXlsxDynamicArrayMetadata(entries, inspection) {
+    const indexBase = parseXlsxMetadataModel(entries)?.indexBase ?? (inspection.profile.conformance === 'strict' ? 0 : 1);
+    const existing = parseXlsxDynamicArrayMetadata(entries, inspection.parts.metadata, inspection.profile.spreadsheetml, indexBase);
+    const reusable = [...existing.values()][0];
+    if (reusable)
+        return reusable;
+    const partPath = ensureXlsxMetadataPart(entries, inspection, 'formulas', 'rFormulaMetadata');
+    const source = readArchiveText(entries, partPath);
+    const document = parseOoxmlXml(source, partPath);
+    const root = document.children.find((node) => node.kind === 'element');
+    if (!root || root.name.namespaceUri !== inspection.profile.spreadsheetml || root.name.localName !== 'metadata') {
+        throw new Error(`XLSX metadata root is invalid: ${partPath}`);
+    }
+    ensureNamespace(root, 'xda', XLSX_DYNAMIC_ARRAY_NAMESPACE);
+    let metadataTypes = firstOoxmlElement(root, inspection.profile.spreadsheetml, 'metadataTypes');
+    if (!metadataTypes) {
+        metadataTypes = ooxmlElement(ooxmlName(root.name.prefix, 'metadataTypes', inspection.profile.spreadsheetml));
+        root.children.splice(firstStandardElementIndex(root, inspection.profile.spreadsheetml), 0, metadataTypes);
+    }
+    const types = childOoxmlElements(metadataTypes, inspection.profile.spreadsheetml, 'metadataType');
+    const matchingTypes = types
+        .map((element, index) => ({ element, index }))
+        .filter(({ element }) => getOoxmlAttribute(element, undefined, 'name') === XLSX_DYNAMIC_ARRAY_METADATA_NAME);
+    if (matchingTypes.length > 1)
+        throw new Error('XLSX metadata contains duplicate XLDAPR metadata types');
+    let metadataTypeIndex;
+    if (matchingTypes[0]) {
+        metadataTypeIndex = matchingTypes[0].index + 1;
+    }
+    else {
+        metadataTypes.children.push(dynamicMetadataType(root.name.prefix, inspection.profile.spreadsheetml));
+        metadataTypeIndex = types.length + 1;
+    }
+    setOoxmlAttribute(metadataTypes, ooxmlName('', 'count', ''), String(childOoxmlElements(metadataTypes, inspection.profile.spreadsheetml, 'metadataType').length));
+    let futureSection = childOoxmlElements(root, inspection.profile.spreadsheetml, 'futureMetadata')
+        .find((element) => getOoxmlAttribute(element, undefined, 'name') === XLSX_DYNAMIC_ARRAY_METADATA_NAME);
+    if (!futureSection) {
+        futureSection = ooxmlElement(ooxmlName(root.name.prefix, 'futureMetadata', inspection.profile.spreadsheetml), [
+            { name: ooxmlName('', 'name', ''), value: XLSX_DYNAMIC_ARRAY_METADATA_NAME },
+        ]);
+        insertBeforeKinds(root, futureSection, inspection.profile.spreadsheetml, new Set(['cellMetadata', 'valueMetadata', 'extLst']));
+    }
+    let futureBlocks = childOoxmlElements(futureSection, inspection.profile.spreadsheetml, 'bk');
+    let futureMetadataIndex = futureBlocks.findIndex((block) => findOoxmlElements(block, XLSX_DYNAMIC_ARRAY_NAMESPACE, 'dynamicArrayProperties').some((properties) => optionalBooleanAttribute(properties, 'fDynamic') === true));
+    if (futureMetadataIndex < 0) {
+        futureSection.children.push(dynamicFutureBlock(root.name.prefix, inspection.profile.spreadsheetml));
+        futureMetadataIndex = futureBlocks.length;
+        futureBlocks = childOoxmlElements(futureSection, inspection.profile.spreadsheetml, 'bk');
+    }
+    setOoxmlAttribute(futureSection, ooxmlName('', 'count', ''), String(futureBlocks.length));
+    let cellMetadata = firstOoxmlElement(root, inspection.profile.spreadsheetml, 'cellMetadata');
+    if (!cellMetadata) {
+        cellMetadata = ooxmlElement(ooxmlName(root.name.prefix, 'cellMetadata', inspection.profile.spreadsheetml));
+        insertBeforeKinds(root, cellMetadata, inspection.profile.spreadsheetml, new Set(['valueMetadata', 'extLst']));
+    }
+    const blocks = childOoxmlElements(cellMetadata, inspection.profile.spreadsheetml, 'bk');
+    const record = ooxmlElement(ooxmlName(root.name.prefix, 'rc', inspection.profile.spreadsheetml), [
+        { name: ooxmlName('', 't', ''), value: String(metadataTypeIndex) },
+        { name: ooxmlName('', 'v', ''), value: String(futureMetadataIndex) },
+    ]);
+    cellMetadata.children.push(ooxmlElement(ooxmlName(root.name.prefix, 'bk', inspection.profile.spreadsheetml), [], [record]));
+    const cellMetadataIndex = blocks.length + indexBase;
+    setOoxmlAttribute(cellMetadata, ooxmlName('', 'count', ''), String(blocks.length + 1));
+    writeArchiveText(entries, partPath, serializeOoxmlXml(document));
+    return Object.freeze({
+        partPath,
+        cellMetadataIndex,
+        metadataTypeIndex,
+        futureMetadataIndex,
+        collapsed: false,
+    });
+}
+/** Removes only an engine-generated, dynamic-array-only metadata part after its last formula is gone. */
+export function cleanupUnusedXlsxDynamicArrayMetadata(entries, inspection) {
+    const partPath = inspection.parts.metadata;
+    if (!partPath)
+        return false;
+    const dynamicRecords = parseXlsxDynamicArrayMetadata(entries, partPath, inspection.profile.spreadsheetml, parseXlsxMetadataModel(entries)?.indexBase);
+    if (dynamicRecords.size === 0)
+        return false;
+    for (const sheet of inspection.parts.sheets) {
+        if (sheet.kind !== 'worksheet')
+            continue;
+        const document = parseOoxmlXml(readArchiveText(entries, sheet.partPath), sheet.partPath);
+        for (const cell of findOoxmlElements(document, inspection.profile.spreadsheetml, 'c')) {
+            const raw = getOoxmlAttribute(cell, undefined, 'cm');
+            if (raw !== undefined && /^\d+$/u.test(raw) && dynamicRecords.has(Number(raw)))
+                return false;
+        }
+    }
+    const document = parseOoxmlXml(readArchiveText(entries, partPath), partPath);
+    const root = document.children.find((node) => node.kind === 'element');
+    if (!root || !isDynamicOnlyMetadata(root, inspection.profile.spreadsheetml))
+        return false;
+    const packageModel = parseOoxmlPackageModel(entries);
+    const relationshipSet = packageModel.relationshipSets.find(({ sourcePart }) => sourcePart === inspection.parts.workbook);
+    const relationships = relationshipSet?.relationships.filter(({ type, resolvedTarget, targetMode }) => type === `${inspection.profile.documentRelationships}/sheetMetadata`
+        && resolvedTarget === partPath && targetMode === 'Internal') ?? [];
+    if (relationships.length !== 1)
+        return false;
+    const outgoing = packageModel.relationshipSets.find(({ sourcePart }) => sourcePart === partPath);
+    if (outgoing && outgoing.relationships.length > 0)
+        return false;
+    updateOoxmlRelationships(entries, inspection.parts.workbook, { removeIds: [relationships[0].id] });
+    entries.delete(partPath);
+    updateOoxmlContentTypes(entries, {
+        overrides: { [partPath]: null },
+        cleanupOrphans: true,
+        cleanupUnusedDefaults: true,
+    });
+    return true;
+}
+function parseDynamicArrayRecord(block, index, spreadsheetNamespace) {
+    const extensionList = firstOoxmlElement(block, spreadsheetNamespace, 'extLst');
+    if (!extensionList)
+        throw new Error(`XLSX XLDAPR metadata block ${index} is missing extLst`);
+    const matching = childOoxmlElements(extensionList, spreadsheetNamespace, 'ext')
+        .filter((extension) => (getOoxmlAttribute(extension, undefined, 'uri') ?? '').toUpperCase()
+        === XLSX_DYNAMIC_ARRAY_EXTENSION_URI);
+    if (matching.length !== 1)
+        throw new Error(`XLSX XLDAPR metadata block ${index} must contain one dynamic-array extension`);
+    const properties = childOoxmlElements(matching[0], XLSX_DYNAMIC_ARRAY_NAMESPACE, 'dynamicArrayProperties');
+    if (properties.length !== 1)
+        throw new Error(`XLSX XLDAPR metadata block ${index} must contain dynamicArrayProperties`);
+    const enabled = optionalBooleanAttribute(properties[0], 'fDynamic') ?? false;
+    const collapsed = optionalBooleanAttribute(properties[0], 'fCollapsed') ?? false;
+    if (collapsed)
+        throw new Error('XLSX dynamic-array fCollapsed must be false');
+    return Object.freeze({ enabled, collapsed });
+}
+function isDynamicOnlyMetadata(root, namespaceUri) {
+    const direct = childOoxmlElements(root);
+    if (direct.length !== 3 || direct.some(({ name }) => name.namespaceUri !== namespaceUri))
+        return false;
+    const metadataTypes = direct.find(({ name }) => name.localName === 'metadataTypes');
+    const future = direct.find(({ name }) => name.localName === 'futureMetadata');
+    const cellMetadata = direct.find(({ name }) => name.localName === 'cellMetadata');
+    if (!metadataTypes || !future || !cellMetadata)
+        return false;
+    const types = childOoxmlElements(metadataTypes);
+    if (types.length !== 1 || types[0].name.namespaceUri !== namespaceUri
+        || types[0].name.localName !== 'metadataType'
+        || getOoxmlAttribute(types[0], undefined, 'name') !== XLSX_DYNAMIC_ARRAY_METADATA_NAME
+        || childOoxmlElements(types[0]).length > 0)
+        return false;
+    if (getOoxmlAttribute(future, undefined, 'name') !== XLSX_DYNAMIC_ARRAY_METADATA_NAME)
+        return false;
+    const futureBlocks = childOoxmlElements(future);
+    if (futureBlocks.length < 1 || futureBlocks.some((block) => {
+        if (block.name.namespaceUri !== namespaceUri || block.name.localName !== 'bk')
+            return true;
+        const lists = childOoxmlElements(block);
+        if (lists.length !== 1 || lists[0].name.namespaceUri !== namespaceUri || lists[0].name.localName !== 'extLst')
+            return true;
+        const extensions = childOoxmlElements(lists[0]);
+        if (extensions.length !== 1 || extensions[0].name.namespaceUri !== namespaceUri || extensions[0].name.localName !== 'ext')
+            return true;
+        const properties = childOoxmlElements(extensions[0]);
+        return properties.length !== 1
+            || properties[0].name.namespaceUri !== XLSX_DYNAMIC_ARRAY_NAMESPACE
+            || properties[0].name.localName !== 'dynamicArrayProperties';
+    }))
+        return false;
+    const metadataBlocks = childOoxmlElements(cellMetadata);
+    return metadataBlocks.length >= 1 && metadataBlocks.every((block) => {
+        if (block.name.namespaceUri !== namespaceUri || block.name.localName !== 'bk')
+            return false;
+        const records = childOoxmlElements(block);
+        return records.length >= 1 && records.every((record) => record.name.namespaceUri === namespaceUri && record.name.localName === 'rc'
+            && getOoxmlAttribute(record, undefined, 't') === '1'
+            && childOoxmlElements(record).length === 0);
+    });
+}
+function dynamicMetadataType(prefix, namespaceUri) {
+    const truthy = ['copy', 'pasteAll', 'pasteValues', 'merge', 'splitFirst', 'rowColShift',
+        'clearFormats', 'clearComments', 'assign', 'coerce', 'cellMeta'];
+    return ooxmlElement(ooxmlName(prefix, 'metadataType', namespaceUri), [
+        { name: ooxmlName('', 'name', ''), value: XLSX_DYNAMIC_ARRAY_METADATA_NAME },
+        { name: ooxmlName('', 'minSupportedVersion', ''), value: '120000' },
+        ...truthy.map((name) => ({ name: ooxmlName('', name, ''), value: '1' })),
+    ]);
+}
+function dynamicFutureBlock(prefix, namespaceUri) {
+    return ooxmlElement(ooxmlName(prefix, 'bk', namespaceUri), [], [
+        ooxmlElement(ooxmlName(prefix, 'extLst', namespaceUri), [], [
+            ooxmlElement(ooxmlName(prefix, 'ext', namespaceUri), [
+                { name: ooxmlName('', 'uri', ''), value: XLSX_DYNAMIC_ARRAY_EXTENSION_URI },
+            ], [
+                ooxmlElement(ooxmlName('xda', 'dynamicArrayProperties', XLSX_DYNAMIC_ARRAY_NAMESPACE), [
+                    { name: ooxmlName('', 'fDynamic', ''), value: '1' },
+                    { name: ooxmlName('', 'fCollapsed', ''), value: '0' },
+                ]),
+            ]),
+        ]),
+    ]);
+}
+function ensureNamespace(root, prefix, namespaceUri) {
+    const existing = root.attributes.find(({ name }) => name.namespaceUri === OOXML_NAMESPACE.xmlns && name.localName === prefix);
+    if (existing && existing.value !== namespaceUri)
+        throw new Error(`XLSX metadata namespace prefix ${prefix} is already assigned`);
+    if (!existing)
+        root.attributes.push({ name: ooxmlName('xmlns', prefix, OOXML_NAMESPACE.xmlns), value: namespaceUri });
+}
+function firstStandardElementIndex(root, namespaceUri) {
+    const index = root.children.findIndex((node) => node.kind === 'element' && node.name.namespaceUri === namespaceUri);
+    return index < 0 ? root.children.length : index;
+}
+function insertBeforeKinds(root, element, namespaceUri, kinds) {
+    const index = root.children.findIndex((node) => node.kind === 'element'
+        && node.name.namespaceUri === namespaceUri && kinds.has(node.name.localName));
+    root.children.splice(index < 0 ? root.children.length : index, 0, element);
+}
+function assertDeclaredCount(element, actual, label) {
+    const raw = getOoxmlAttribute(element, undefined, 'count');
+    if (raw === undefined)
+        return;
+    const declared = unsignedInteger(raw, `${label} count`);
+    if (declared !== actual)
+        throw new Error(`XLSX ${label} count ${declared} does not match ${actual}`);
+}
+function requiredUnsignedAttribute(element, name, label) {
+    const raw = getOoxmlAttribute(element, undefined, name);
+    if (raw === undefined)
+        throw new Error(`XLSX ${label} is required`);
+    return unsignedInteger(raw, label);
+}
+function unsignedInteger(raw, label) {
+    if (!/^\d+$/u.test(raw))
+        throw new Error(`XLSX ${label} must be an unsigned integer: ${raw}`);
+    const value = Number(raw);
+    if (!Number.isSafeInteger(value) || value > 0xFFFF_FFFF)
+        throw new Error(`XLSX ${label} is out of range: ${raw}`);
+    return value;
+}
+function optionalBooleanAttribute(element, name) {
+    const raw = getOoxmlAttribute(element, undefined, name);
+    if (raw === undefined)
+        return undefined;
+    if (raw === '1' || raw === 'true')
+        return true;
+    if (raw === '0' || raw === 'false')
+        return false;
+    throw new Error(`XLSX ${name} must be a boolean: ${raw}`);
+}

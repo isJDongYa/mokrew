@@ -1,0 +1,73 @@
+import assert from 'node:assert/strict';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { unzipSync } from 'fflate';
+
+const file='pptx-81-reusable-survey-prism-model.pptx';
+const payload='ppt/media/survey-prism.glb';
+const raster='ppt/media/survey-prism-preview.png';
+const page=index=>'.office-center .document-body .slide-surface[data-document-page="'+index+'"]:not([hidden])';
+const pictures=index=>page(index)+' [data-slide-text-object] img';
+const ribbon='.document-ribbon:not([hidden])';
+const model=ribbon+' button[aria-label="下载三维模型"]';
+export const pptxNativeModel3dFixtures=[file];
+
+export async function checkPptxNativeModel3dDesktop(context) {
+  const { openOffice, saveDocument, reopenSavedOffice, evaluate, valueOf, ui, hit, resize, shot, until, passed,
+    toggleMax, project, savedChecklistSamples, activeDocument, host, call }=context;
+  const downloads=mkdtempSync(join(tmpdir(),'mokrew-pptx-model-download-'));
+  const downloaded=join(downloads,'survey-prism.glb');
+  const modelOf=async()=>(await host.runtime.dispatch('document.preview',{id:await activeDocument(),view:'workbench'})).content.presentation;
+  const decoded=(index)=>until(()=>evaluate(`(() => {
+    const images=[...document.querySelectorAll(${JSON.stringify(pictures(index))})];
+    return images.length===2 && images.every(image=>image.complete && image.naturalWidth===520 && image.naturalHeight===380
+      && image.getBoundingClientRect().width > 40);
+  })()`),'show actual rasterized models on page '+index);
+  const select=async id=>{
+    const shape=page(1)+' [data-slide-shape="'+id+'"]';
+    await hit('select the model fallback by its actual displayed shape',shape);
+    await until(()=>evaluate(`Boolean(${ui(shape+'.office-active-object')})`),'select the authored native model companion');
+    await hit('open native Picture format controls',ribbon+' [role=tab][aria-label="图片格式"]');
+  };
+  await resize(1580,970);
+  await openOffice(file,page(1));
+  await decoded(1);
+  const source=unzipSync(readFileSync(join(project,file)));
+  await shot('checklist-pptx-81-native-rasterized-model-previews');
+  await hit('enable the native PPTX editor','.document-mode[aria-label="编辑"]');
+  await select(88);
+  await until(()=>evaluate('!'+ui(model)),'avoid downloading an undeclared local payload for the linked model');
+  await select(87);
+  await call('Page.setDownloadBehavior',{behavior:'allow',downloadPath:downloads});
+  try {
+    await hit('download the original reusable binary GLB',model+':not(:disabled)');
+    await until(()=>existsSync(downloaded) && readFileSync(downloaded).length===source[payload].length,'download the actual native model bytes');
+    assert.deepEqual(readFileSync(downloaded),Buffer.from(source[payload]));
+  } finally { await call('Page.setDownloadBehavior',{behavior:'default'}) }
+  await hit('duplicate the source slide with the original model through the native editor',ribbon+' [role=tab][aria-label="开始"]');
+  await hit('duplicate the slide and its owned native graph',ribbon+' button[aria-label="复制幻灯片"]:not(:disabled)');
+  await until(async()=> (await modelOf()).slides.length===2,'duplicate the independently editable native slide');
+  await saveDocument();
+  const saved=unzipSync(readFileSync(join(project,file)));
+  assert.deepEqual(saved[payload],source[payload]);
+  assert.deepEqual(saved[raster],source[raster]);
+  assert.equal(Object.keys(saved).filter(part=>part.endsWith('.glb')).length,1);
+  await reopenSavedOffice(file,page(1));
+  await decoded(1);
+  await valueOf('.document-reading-controls:not([hidden]) input[aria-label="页码"]','2');
+  await decoded(2);
+  for (const slide of (await modelOf()).slides) {
+    assert.equal(slide.models3d[0].resourceId,payload);
+    assert.equal(slide.models3d[0].raster.resourceId,raster);
+    assert.equal(slide.models3d[1].externalTarget,'https://assets.example.invalid/survey-prism.glb');
+  }
+  await shot('checklist-pptx-81-native-duplicated-model-reopen');
+  if (savedChecklistSamples) {
+    mkdirSync(savedChecklistSamples,{recursive:true});
+    copyFileSync(join(project,file),join(savedChecklistSamples,'comparison-81-reusable-survey-prism-duplicated.pptx'));
+    copyFileSync(downloaded,join(savedChecklistSamples,'survey-prism.glb'));
+  }
+  passed('PPTX-P198');
+  await toggleMax(false);
+}

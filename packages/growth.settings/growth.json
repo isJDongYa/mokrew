@@ -1,0 +1,79 @@
+{
+  "id": "mokrew.settings",
+  "version": "0.5.0",
+  "entry": "./dist/index.js",
+  "provides": [
+    {
+      "id": "mokrew.settings.operations",
+      "version": 1,
+      "interaction": "mixed",
+      "operations": [
+        "settings.get",
+        "settings.set"
+      ]
+    },
+    {
+      "id": "mokrew.settings",
+      "version": 1,
+      "interaction": "call",
+      "operations": [
+        "apply",
+        "protect",
+        "snapshot"
+      ]
+    }
+  ],
+  "needs": [
+    {
+      "trait": {
+        "id": "mokrew.workspace",
+        "version": 1,
+        "interaction": "call",
+        "operations": [
+          "workspace",
+          "selected",
+          "snapshot",
+          "refresh",
+          "restoreIn",
+          "matchesRestored",
+          "movePathsIn"
+        ]
+      }
+    },
+    {
+      "trait": {
+        "id": "mokrew.mcp",
+        "version": 1,
+        "interaction": "call",
+        "operations": [
+          "list",
+          "configurations",
+          "writeConfigurations",
+          "validateConnections"
+        ]
+      }
+    }
+  ],
+  "environment": [
+    {
+      "trait": {
+        "id": "sand.credentials",
+        "version": 1,
+        "interaction": "call",
+        "operations": [
+          "get",
+          "put"
+        ]
+      }
+    }
+  ],
+  "dependencies": [],
+  "optionalDependencies": [],
+  "views": [
+    "settings"
+  ],
+  "actions": [
+    "settings.get",
+    "settings.set"
+  ]
+}

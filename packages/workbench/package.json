@@ -1,0 +1,53 @@
+{
+  "name": "@mokrew/workbench",
+  "version": "0.5.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.json"
+  },
+  "exports": {
+    "./theme/monacoColors": {
+      "types": "./src/theme/monacoColors.ts",
+      "default": "./dist/theme/monacoColors.js"
+    },
+    "./theme/monacoSyntax": {
+      "types": "./src/theme/monacoSyntax.ts",
+      "default": "./dist/theme/monacoSyntax.js"
+    },
+    "./theme/palettes": {
+      "types": "./src/theme/palettes.ts",
+      "default": "./dist/theme/palettes.js"
+    },
+    "./theme/terminalTheme": {
+      "types": "./src/theme/terminalTheme.ts",
+      "default": "./dist/theme/terminalTheme.js"
+    },
+    "./theme/theme": {
+      "types": "./src/theme/theme.ts",
+      "default": "./dist/theme/theme.js"
+    },
+    "./workbench": {
+      "types": "./src/workbench.ts",
+      "default": "./dist/workbench.js"
+    },
+    "./window-layout": {
+      "types": "./src/window-layout.ts",
+      "default": "./dist/window-layout.js"
+    },
+    "./workbench-ui": {
+      "types": "./src/workbench-ui.ts",
+      "default": "./dist/workbench-ui.js"
+    }
+  },
+  "dependencies": {
+    "@mokrew/contracts": "0.5.0"
+  },
+  "devDependencies": {
+    "@mokrew/tree": "0.5.0"
+  },
+  "files": [
+    "dist",
+    "src"
+  ]
+}

@@ -1,0 +1,36 @@
+{
+  "name": "@mokrew/growth",
+  "version": "0.5.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.json"
+  },
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./dist/index.js"
+    },
+    "./module": {
+      "types": "./src/module.ts",
+      "default": "./dist/module.js"
+    },
+    "./manifest": {
+      "types": "./src/manifest.ts",
+      "default": "./dist/manifest.js"
+    }
+  },
+  "dependencies": {
+    "@mokrew/bond": "0.5.0",
+    "@mokrew/trait": "0.5.0"
+  },
+  "devDependencies": {
+    "@mokrew/seed": "0.5.0",
+    "@mokrew/soil": "0.5.0",
+    "@mokrew/storage": "0.5.0"
+  },
+  "files": [
+    "dist",
+    "src"
+  ]
+}

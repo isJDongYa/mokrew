@@ -1,0 +1,431 @@
+import type { PrintedPage } from '@mokrew/contracts/document-engine';
+import { button, element, field, input, textButton } from './dom.js';
+import { officeLabel, stringValue } from './office-ribbon.js';
+import type { Fields } from './office-ribbon.js';
+import { exportWordPrintImages, exportWordPrintPdf, printOfficePages, printableClone, printWordPagesWithSettings } from './office-print.js';
+import type { PrintedWordImage, WordPrintSettings } from './office-print.js';
+import { wordPrintSides } from './word-print-layout.js';
+import type { WordPrintBinding, WordPrintLayout, WordPrintPaper, WordPrintSide } from './word-print-layout.js';
+import { wordPrintThumbnails } from './word-print-thumbnails.js';
+import { wordCommentAnchor, wordCommentThreads } from './word-comments.js';
+import type { Workbench } from './web.js';
+
+type Scope = 'all' | 'current' | 'range';
+type WordPrintSource = {
+  pages: readonly HTMLElement[];
+  comments: readonly Fields[];
+  prepare?: (indices: readonly number[]) => Promise<void>;
+};
+type PrintOptions = {
+  name: string;
+  current: number;
+  hasRevisions: boolean;
+  hasComments: boolean;
+  markup: boolean;
+  layout: WordPrintLayout;
+  binding: WordPrintBinding;
+  pagesPerBooklet: number;
+  fonts: readonly FontFace[];
+  read: (markup: boolean, signal: AbortSignal) => Promise<WordPrintSource>;
+  finalize: (base64: string, plan: PrintedPage[], signal: AbortSignal) => Promise<string>;
+  images: (base64: string, plan: PrintedPage[], signal: AbortSignal) => Promise<PrintedWordImage[]>;
+};
+type PrintThread = { id: string; messages: Fields[]; paragraph: HTMLElement };
+
+export function wordPrintRange(value: string, count: number): number[] | undefined {
+  const pages = new Set<number>();
+  for (const part of value.split(/[,，]/u)) {
+    const range = /^\s*(\d+)\s*(?:[-–—]\s*(\d+)\s*)?$/u.exec(part);
+    if (!range) return;
+    const start = Number(range[1]);
+    const end = Number(range[2] ?? range[1]);
+    if (start < 1 || start > end || end > count) return;
+    for (let index = start; index <= end; index++) pages.add(index);
+  }
+  return [...pages].sort((a, b) => a - b);
+}
+
+function commentsByPage(source: WordPrintSource) {
+  const paragraphs = new Map<string, HTMLElement[]>();
+  const owners = new Map<HTMLElement, number>();
+  for (const [index, page] of source.pages.entries()) {
+    for (const paragraph of page.querySelectorAll<HTMLElement>('[data-paragraph]')) {
+      if (paragraph.closest('.word-page-story, .word-notes, tr[data-word-repeated-header]')) continue;
+      const id = paragraph.dataset.paragraph!;
+      const fragments = paragraphs.get(id) ?? [];
+      fragments.push(paragraph);
+      paragraphs.set(id, fragments);
+      owners.set(paragraph, index);
+    }
+  }
+  const { roots, replies } = wordCommentThreads(source.comments);
+  const assignments = new Map<number, PrintThread[]>();
+  for (const comment of roots) {
+    const paragraph = wordCommentAnchor(comment, paragraphs);
+    if (!paragraph) continue;
+    const index = owners.get(paragraph)!;
+    const id = stringValue(comment.id);
+    const threads = assignments.get(index) ?? [];
+    threads.push({ id, messages: [comment, ...(replies.get(id) ?? [])], paragraph });
+    assignments.set(index, threads);
+  }
+  return assignments;
+}
+
+function previewPage(source: HTMLElement, index: number, background: boolean, markup: boolean,
+  comments: readonly PrintThread[],
+  unknownAuthor: string): WordPrintPaper {
+  const width = parseFloat(source.style.inlineSize);
+  const height = parseFloat(source.style.minBlockSize);
+  const label = source.dataset.pageLabel ?? String(index);
+  const sheet = element('div', 'word-print-paper');
+  sheet.dataset.wordPrintPage = String(index);
+  sheet.dataset.wordPrintLabel = label;
+  sheet.style.inlineSize = width + 'px';
+  sheet.style.blockSize = height + 'px';
+  sheet.style.backgroundColor = background && source.style.backgroundColor || 'white';
+  const content = printableClone(source);
+  const original = comments.length ? [...source.querySelectorAll<HTMLElement>('[data-paragraph]')] : [];
+  const printed = comments.length ? [...content.querySelectorAll<HTMLElement>('[data-paragraph]')] : [];
+  content.removeAttribute('data-document-page');
+  content.style.removeProperty('zoom');
+  content.style.backgroundColor = 'transparent';
+  if (!background) content.querySelector('.word-page-background-image')?.remove();
+  for (const node of content.querySelectorAll('.word-comment-rail, .word-picture-resize, .word-picture-anchor-handle, .word-page-story[data-empty]')) node.remove();
+  for (const node of content.querySelectorAll<HTMLElement>('[tabindex], [data-inline-editable], [data-word-cell-selected], [data-word-revision-located], [data-word-anchor-target], [contenteditable], [data-selected]')) {
+    for (const attribute of ['tabindex', 'data-inline-editable', 'data-word-cell-selected', 'data-word-revision-located', 'data-word-anchor-target', 'contenteditable', 'data-selected']) {
+      node.removeAttribute(attribute);
+    }
+  }
+  if (markup) for (const node of content.querySelectorAll<HTMLElement>('[data-word-revision]')) {
+    node.dataset.wordRevisionVisible = 'true';
+  }
+  sheet.append(content);
+  if (comments.length) {
+    sheet.dataset.wordPrintComments = '';
+    const margin = element('aside', 'word-print-comments');
+    for (const [position, { id, messages, paragraph }] of comments.entries()) {
+      const number = String(position + 1);
+      const note = element('div', 'word-print-comment');
+      note.dataset.wordPrintComment = id;
+      for (const [messageIndex, message] of messages.entries()) {
+        const line = element('div', 'word-print-comment-message');
+        const author = stringValue(message.author) || unknownAuthor;
+        line.append(element('strong', '', messageIndex ? author : '[' + number + '] ' + author),
+          element('div', '', stringValue(message.text)));
+        note.append(line);
+      }
+      const anchor = printed[original.indexOf(paragraph)];
+      if (anchor) anchor.prepend(element('span', 'word-print-comment-marker', '[' + number + ']'));
+      margin.append(note);
+    }
+    sheet.append(margin);
+  }
+  return { node: sheet, index, label, width, height };
+}
+
+function isolatePrintLinks(papers: readonly WordPrintPaper[]): void {
+  const ids = new Map<string, string>();
+  for (const { node } of papers) for (const anchor of node.querySelectorAll<HTMLElement>('[id^="word-"]')) {
+    const id = 'print-' + anchor.id;
+    ids.set(anchor.id, id);
+    anchor.id = id;
+  }
+  for (const { node } of papers) {
+    for (const cell of node.querySelectorAll<HTMLTableCellElement>('td[headers]')) {
+      cell.headers = cell.headers.split(/\s+/u).map(id => ids.get(id) ?? id).join(' ');
+    }
+    for (const link of node.querySelectorAll<HTMLAnchorElement>('a[href^="#word-"]')) {
+      const id = ids.get(link.getAttribute('href')!.slice(1));
+      if (id) link.href = '#' + id;
+      else link.removeAttribute('href');
+    }
+  }
+}
+
+export function openWordPrintPreview(app: Workbench, options: PrintOptions): HTMLDialogElement {
+  const title = (zh: string, en: string) => officeLabel(app, [zh, en]);
+  const dialog = element('dialog', 'office-print-preview word-print-preview');
+  const caption = app.tr('printPreview');
+  dialog.setAttribute('aria-label', caption);
+  const toolbar = element('div', 'panel-toolbar');
+  const settings = element('div', 'word-print-settings');
+  const sheets = element('div', 'office-print-sheets word-print-sheets');
+  const body = element('div', 'word-print-preview-body');
+  const thumbnails = wordPrintThumbnails(title('纸面缩略图', 'Paper thumbnails'), jump);
+  body.append(thumbnails.rail, sheets);
+  const status = element('output', 'word-print-status');
+  status.setAttribute('aria-live', 'polite');
+  const controller = new AbortController();
+  const source = new Map<boolean, Promise<WordPrintSource>>();
+  let papers: WordPrintSide[] = [];
+  let active = 0;
+  let generation = 0;
+  let busy = false;
+  const rangeMode = element('select');
+  rangeMode.dataset.wordPrintScope = '';
+  for (const [value, label] of [
+    ['all', title('全部页', 'All pages')], ['current', title('当前页', 'Current page')], ['range', title('自定义范围', 'Custom range')],
+  ]) rangeMode.add(new Option(label, value));
+  const range = input(title('页范围，例如 2,4-6', 'Page range, e.g. 2,4-6'));
+  range.dataset.wordPrintRange = '';
+  range.hidden = true;
+  const toggle = (key: string, text: string, checked: boolean, disabled = false) => {
+    const control = element('input');
+    control.type = 'checkbox';
+    control.dataset.wordPrintOption = key;
+    control.checked = checked;
+    control.disabled = disabled;
+    settings.append(field(text, control));
+    control.addEventListener('change', render);
+    return control;
+  };
+  settings.append(field(title('页范围', 'Pages'), rangeMode), range);
+  const desktop = Boolean(window.mokrew?.wordPrinters && window.mokrew?.wordPrint);
+  const printer = element('select');
+  printer.dataset.wordPrintDevice = '';
+  printer.add(new Option(title('系统打印对话框', 'System print dialog'), ''));
+  const copies = input(title('份数', 'Copies'), '1', 'number');
+  copies.dataset.wordPrintCopies = '';
+  copies.min = '1';
+  copies.max = '99';
+  copies.step = '1';
+  const duplexMode = element('select');
+  duplexMode.dataset.wordPrintDuplex = '';
+  for (const [value, label] of [
+    ['simplex', title('单面', 'One-sided')], ['longEdge', title('双面沿长边', 'Two-sided, long edge')],
+    ['shortEdge', title('双面沿短边', 'Two-sided, short edge')],
+  ]) duplexMode.add(new Option(label, value));
+  if (desktop) {
+    settings.append(field(title('打印机', 'Printer'), printer), field(title('份数', 'Copies'), copies),
+      field(title('双面设置', 'Sides'), duplexMode));
+    void window.mokrew!.wordPrinters().then(devices => {
+      if (controller.signal.aborted) return;
+      for (const device of devices) printer.add(new Option(device.displayName || device.name, device.name));
+    }, () => { /* The system print dialog remains available. */ });
+  }
+  const collate = desktop && toggle('collate', title('逐份打印', 'Collate copies'), true);
+  const reverse = toggle('reverse', title('倒序', 'Reverse order'), false);
+  const revisions = toggle('revisions', title('包含修订', 'Include revisions'), options.markup && options.hasRevisions, !options.hasRevisions);
+  const notes = toggle('comments', title('包含批注', 'Include comments'), false, !options.hasComments);
+  const background = toggle('background', title('打印背景', 'Print background'), false);
+  const layout = element('select');
+  layout.dataset.wordPrintLayout = '';
+  for (const [value, label] of [
+    ['single', title('每面一页', 'One page per side')], ['two', title('每面两页', 'Two pages per side')],
+    ['four', title('每面四页', 'Four pages per side')], ['booklet', title('册页', 'Booklet')],
+  ]) layout.add(new Option(label, value));
+  layout.value = options.layout;
+  const binding = element('select');
+  binding.dataset.wordPrintBinding = '';
+  binding.add(new Option(title('左侧', 'Left'), 'left'));
+  binding.add(new Option(title('右侧', 'Right'), 'right'));
+  binding.value = options.binding;
+  const bindingField = field(title('装订方向', 'Binding'), binding);
+  bindingField.hidden = layout.value !== 'booklet';
+  if (layout.value === 'booklet') duplexMode.value = 'shortEdge';
+  const thumbSize = element('select');
+  thumbSize.dataset.wordPrintThumbSize = '';
+  for (const [value, label] of [['64', title('小', 'Small')], ['100', title('中', 'Medium')], ['144', title('大', 'Large')]]) {
+    thumbSize.add(new Option(label, value));
+  }
+  thumbSize.value = '100';
+  thumbSize.addEventListener('change', () => thumbnails.resize(Number(thumbSize.value)));
+  settings.append(field(title('纸面布局', 'Paper layout'), layout), bindingField, field(title('缩略图', 'Thumbnail size'), thumbSize));
+  const print = textButton(title('打印', 'Print'), () => app.act(() => produce('print')), 'printer');
+  print.dataset.wordPrint = '';
+  const exportPdf = window.mokrew?.wordPrintPdf ? textButton(title('导出 PDF', 'Export PDF'), () =>
+    app.act(() => produce('pdf')), 'file-down') : undefined;
+  const exportImages = window.mokrew?.wordPrintPdf ? textButton(title('导出页面图片', 'Export page images'), () =>
+    app.act(() => produce('image')), 'image-down') : undefined;
+  if (exportPdf) exportPdf.dataset.wordPrintExportPdf = '';
+  if (exportImages) exportImages.dataset.wordPrintExportImages = '';
+  const controls = [print, exportPdf, exportImages].filter(control => Boolean(control));
+  for (const control of controls) control!.disabled = true;
+  toolbar.append(element('strong', '', caption), element('span', 'spacer'), status, print, ...(exportPdf ? [exportPdf, exportImages!] : []),
+    button(app.tr('close'), () => dialog.close(), 'x'));
+
+  function printSettings(): WordPrintSettings | undefined {
+    const number = copies.valueAsNumber;
+    if (!Number.isInteger(number) || number < 1 || number > 99) return;
+    const duplex = duplexMode.value as WordPrintSettings['duplex'];
+    return { deviceName: printer.value, copies: number, collate: Boolean(collate && collate.checked), duplex, background: background.checked };
+  }
+
+  async function produce(kind: 'print' | 'pdf' | 'image') {
+    if (busy || !papers.length) return;
+    const settings = printSettings();
+    if (kind === 'print' && desktop && !settings) return;
+    busy = true;
+    for (const control of controls) control!.disabled = true;
+    status.textContent = kind === 'print' ? title('准备打印…', 'Preparing print…')
+      : kind === 'pdf' ? title('正在生成 PDF…', 'Creating PDF…') : title('正在生成图片…', 'Creating images…');
+    try {
+      if (kind === 'image') await exportWordPrintImages(options.name, papers, controller.signal, options.images);
+      else if (kind === 'pdf') await exportWordPrintPdf(options.name, papers, controller.signal, options.finalize);
+      else if (desktop) await printWordPagesWithSettings(options.name, papers, controller.signal, settings!);
+      else await printOfficePages(options.name, papers, options.fonts, 'word');
+    } catch (error) {
+      if (!controller.signal.aborted) throw error;
+    } finally {
+      busy = false;
+      if (!controller.signal.aborted) render();
+    }
+  }
+  copies.addEventListener('input', () => {
+    if (printSettings()) copies.removeAttribute('aria-invalid');
+    else copies.setAttribute('aria-invalid', 'true');
+    if (collate) collate.disabled = copies.valueAsNumber === 1;
+    print.disabled = busy || !papers.length || !printSettings();
+  });
+  if (collate) collate.disabled = true;
+  dialog.append(toolbar, settings, body);
+  rangeMode.addEventListener('change', render);
+  range.addEventListener('input', render);
+  layout.addEventListener('change', () => {
+    if (layout.value === 'booklet') duplexMode.value = 'shortEdge';
+    render();
+  });
+  binding.addEventListener('change', render);
+  sheets.addEventListener('scroll', trackPaper, { signal: controller.signal, passive: true });
+  const size = new ResizeObserver(resize);
+  size.observe(sheets);
+  dialog.addEventListener('close', () => {
+    controller.abort();
+    size.disconnect();
+    thumbnails.dispose();
+    dialog.remove();
+  }, { once: true });
+  document.body.append(dialog);
+  dialog.showModal();
+  render();
+  return dialog;
+
+  function paperCaption(paper: WordPrintSide): string {
+    if (paper.sheet && paper.face) {
+      const face = paper.face === 'front' ? title('正面', 'Front') : title('背面', 'Back');
+      return title('纸张 ' + paper.sheet, 'Sheet ' + paper.sheet) + ' · ' + face;
+    }
+    if (paper.node.dataset.wordPrintOutputSide !== undefined) return title('第 ' + paper.index + ' 面', 'Side ' + paper.index);
+    const page = title('第 ' + paper.index + ' 页', 'Page ' + paper.index);
+    return page + (paper.label && paper.label !== String(paper.index) ? ' · ' + paper.label : '');
+  }
+
+  function changeActive(index: number, reveal = false): void {
+    active = index;
+    thumbnails.selected(active, reveal);
+  }
+
+  function jump(index: number): void {
+    const figure = papers[index]?.node.parentElement;
+    if (!figure) return;
+    const inset = parseFloat(getComputedStyle(sheets).paddingTop) || 0;
+    sheets.scrollTop += figure.getBoundingClientRect().top - sheets.getBoundingClientRect().top - inset;
+    changeActive(index);
+  }
+
+  function trackPaper(): void {
+    if (!papers.length) return;
+    const top = sheets.getBoundingClientRect().top + 28;
+    if (sheets.scrollTop > 0 && sheets.scrollTop + sheets.clientHeight >= sheets.scrollHeight - 2) {
+      changeActive(papers.length - 1, true);
+      return;
+    }
+    let low = 0;
+    let high = papers.length - 1;
+    while (low < high) {
+      const mid = Math.ceil((low + high) / 2);
+      if (papers[mid]!.node.getBoundingClientRect().top <= top) low = mid;
+      else high = mid - 1;
+    }
+    if (low !== active) changeActive(low, true);
+  }
+
+  function resize(): void {
+    const width = sheets.clientWidth - 30;
+    const height = sheets.clientHeight - 50;
+    const widest = papers.reduce((maximum, paper) => Math.max(maximum, paper.width), 1);
+    const tallest = papers.reduce((maximum, paper) => Math.max(maximum, paper.height), 1);
+    if (width > 0 && height > 0) for (const paper of papers) {
+      const preview = paper.node.parentElement;
+      if (preview) preview.style.zoom = String(Math.min(1, width / widest, height / tallest));
+      for (const margin of paper.node.querySelectorAll<HTMLElement>('.word-print-comments')) {
+        margin.style.zoom = '1';
+        const available = parseFloat(margin.parentElement!.style.blockSize) - 48;
+        if (margin.scrollHeight > available) margin.style.zoom = String(available / margin.scrollHeight);
+      }
+    }
+  }
+
+  function render(): void {
+    const ticket = ++generation;
+    const scope = rangeMode.value as Scope;
+    const markup = revisions.checked;
+    range.hidden = scope !== 'range';
+    const paperLayout = layout.value as WordPrintLayout;
+    bindingField.hidden = paperLayout !== 'booklet';
+    print.disabled = true;
+    if (exportPdf) exportPdf.disabled = true;
+    if (exportImages) exportImages.disabled = true;
+    status.textContent = title('正在生成页面…', 'Rendering pages…');
+    let pending = source.get(markup);
+    if (!pending) {
+      pending = options.read(markup, controller.signal);
+      source.set(markup, pending);
+    }
+    void pending.then(async content => {
+      if (controller.signal.aborted || ticket !== generation) return;
+      const count = content.pages.length;
+      const selected = scope === 'range' ? wordPrintRange(range.value, count)
+        : scope === 'current' ? [Math.min(count, options.current)] : content.pages.map((_, index) => index + 1);
+      if (!selected?.length || !count) {
+        if (!selected) range.setAttribute('aria-invalid', 'true');
+        papers = [];
+        sheets.replaceChildren();
+        thumbnails.mount([], paperCaption);
+        status.textContent = scope === 'range' && count ? title('请输入 1 至 ' + count + ' 之间的有效页范围', 'Enter a valid range from 1 to ' + count)
+          : title('没有可打印的页面', 'No printable pages');
+        return;
+      }
+      range.removeAttribute('aria-invalid');
+      await content.prepare?.(selected);
+      if (controller.signal.aborted || ticket !== generation) return;
+      const comments = notes.checked ? commentsByPage(content) : new Map();
+      const pageOrder = reverse.checked && paperLayout !== 'booklet' ? selected.toReversed() : selected;
+      const logical = pageOrder.map(index => previewPage(content.pages[index - 1]!, index, background.checked, markup,
+        comments.get(index - 1) ?? [], title('未知作者', 'Unknown author')));
+      isolatePrintLinks(logical);
+      papers = wordPrintSides(logical, paperLayout, binding.value as WordPrintBinding, options.pagesPerBooklet);
+      if (reverse.checked && paperLayout === 'booklet') {
+        const sheetOrder = new Map<number, WordPrintSide[]>();
+        for (const paper of papers) {
+          const order = sheetOrder.get(paper.sheet!) ?? [];
+          order.push(paper);
+          sheetOrder.set(paper.sheet!, order);
+        }
+        papers = [...sheetOrder.values()].reverse().flat();
+      }
+      sheets.replaceChildren(...papers.map(paper => {
+        const preview = element('figure', 'word-print-sheet');
+        preview.append(paper.node, element('figcaption', 'word-print-sheet-label', paperCaption(paper)));
+        return preview;
+      }));
+      status.textContent = paperLayout === 'single' ? selected.length + ' / ' + count
+        : title(papers.length + ' 面 · ' + selected.length + ' / ' + count + ' 页',
+          papers.length + ' sides · ' + selected.length + ' / ' + count + ' pages');
+      thumbnails.mount(papers, paperCaption);
+      resize();
+      jump(Math.min(active, papers.length - 1));
+      print.disabled = busy || (desktop && !printSettings());
+      if (exportPdf) exportPdf.disabled = busy;
+      if (exportImages) exportImages.disabled = busy;
+    }).catch(error => {
+      if (source.get(markup) === pending) source.delete(markup);
+      if (controller.signal.aborted || ticket !== generation) return;
+      papers = [];
+      sheets.replaceChildren();
+      thumbnails.mount([], paperCaption);
+      status.textContent = error instanceof Error ? error.message : String(error);
+    });
+  }
+}

@@ -1,0 +1,278 @@
+import { zipSync } from 'fflate';
+import type { PrintedPage } from '@mokrew/contracts/document-engine';
+import { element } from './dom.js';
+
+const printableCss = `
+  * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact }
+  @page { margin: 0 }
+  body { margin: 0; background: white; color: #222; font: 14px/1.35 system-ui, sans-serif }
+  .print-page { break-after: page; margin: 0; overflow: hidden; }
+  .print-page:last-child { break-after: auto }
+  .office-page { position: relative; padding: var(--page-top,20px) var(--page-right,20px) var(--page-bottom,20px) var(--page-left,20px); white-space: pre-wrap; overflow-wrap: anywhere }
+  .word-page-story { position: absolute; inset-inline: var(--page-left, 20px) var(--page-right, 20px) }
+  .office-page p { margin: .36em 0 }
+  .word-list-marker[data-list-marker]::before { content: attr(data-list-marker) }
+  .word-run { font-size: var(--run-size) }
+  [data-word-line-rule="exact"] .word-run { line-height: 0 }
+  [data-word-line-rule="atLeast"] .word-run { line-height: normal }
+  .grid-table, .office-slide-table { border-collapse: collapse }
+  .grid-table td, .grid-table th, .office-slide-table td { border: 1px solid #ccd8e1; padding: 2px 4px }
+  .slide-surface { position: relative; width: 100%; overflow: hidden; container-type: inline-size }
+  .slide-shape { overflow: hidden; font-size: 1.5cqw }
+  .slide-text-box { display: flex; flex-direction: column; width: 100%; height: 100% }
+  .slide-text-paragraph { position: relative; flex: none }
+  .slide-paragraph-marker { text-indent: 0 }
+  .slide-picture-frame, .slide-picture-outline { position: absolute; inset: 0; border-radius: inherit }
+  .slide-picture-frame { overflow: hidden }
+  .slide-picture-frame > img { position: absolute; inline-size: 100%; block-size: 100%; max-width: none; max-height: none; object-fit: fill; margin: 0 }
+  .office-slide-table, .office-chart, .slide-shape > img { width: 100%; height: 100% }
+  .sheet-paper-surface { position: relative; overflow: hidden }
+  .sheet-paper-content { position: absolute; display: flex }
+  .sheet-paper-heading { position: absolute; inset-inline: 10%; text-align: center; font-size: 12px }
+  .sheet-paper-heading:has(.sheet-paper-heading-zone) { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px }
+  .sheet-paper-heading-zone { min-width: 0; overflow: hidden; white-space: pre-wrap }
+  .sheet-paper-grid { border-collapse: separate; border-spacing: 0; table-layout: fixed; font-size: 11px }
+  .sheet-paper-grid th { background: #eceff3; color: #4b5568 }
+  .sheet-paper-surface[data-monochrome] .sheet-paper-grid th { background: #eee; color: #555 }
+  .sheet-paper-grid td, .sheet-paper-grid th { position: relative; padding: 0; line-height: 1.15; white-space: nowrap; overflow: hidden }
+  .worksheet-cell-content, .worksheet-cell-diagonal { position: absolute; inset: 0; overflow: hidden }
+  .worksheet-cell-diagonal { width: 100%; height: 100% }
+  .worksheet-cell-text { position: absolute; white-space: pre; line-height: 1.15 }
+  .worksheet-cell-image { display: block; width: 100%; height: 100%; object-fit: contain }
+  .sheet-paper-grid[data-lines="false"] td { border-color: transparent }
+  img { max-width: 100%; object-fit: contain }
+`;
+
+export type PrintablePage = { node: HTMLElement; width: number; height: number };
+
+export function printableClone(source: HTMLElement): HTMLElement {
+  const clone = source.cloneNode(true) as HTMLElement;
+  clone.hidden = false;
+  const sourceCanvases = [...source.querySelectorAll('canvas')];
+  clone.querySelectorAll('canvas').forEach((canvas, index) => {
+    const image = element('img', canvas.className);
+    image.src = sourceCanvases[index]!.toDataURL();
+    canvas.replaceWith(image);
+  });
+  return clone;
+}
+
+
+const wordPrintCss = `
+  @page { margin: 0 }
+  .word-print-output { display: block; block-size: auto; overflow: visible; background: white; color-scheme: light }
+  .word-print-output * { -webkit-print-color-adjust: exact; print-color-adjust: exact }
+  .word-print-output .print-page { break-after: page; margin: 0; overflow: hidden }
+  .word-print-output .print-page:last-child { break-after: auto }
+  .word-print-output .office-slide-print-paper { margin: 0; box-shadow: none }
+`;
+
+function mountPrintPages(target: HTMLElement, pages: readonly PrintablePage[], word: boolean): string {
+  const paperSizes = new Map<string, string>();
+  const doc = target.ownerDocument;
+  for (const page of pages) {
+    const width = Math.max(72, word ? page.width : Math.round(page.width));
+    const height = Math.max(72, word ? page.height : Math.round(page.height));
+    const size = `${width}px ${height}px`;
+    const identifier = paperSizes.get(size) ?? `sheet${paperSizes.size + 1}`;
+    paperSizes.set(size, identifier);
+    const sheet = doc.createElement('div');
+    sheet.className = 'print-page';
+    sheet.style.width = `${width}px`;
+    sheet.style.minHeight = `${height}px`;
+    sheet.style.setProperty('page', identifier);
+    sheet.append(doc.importNode(page.node, true));
+    target.append(sheet);
+  }
+  return [...paperSizes].map(([size, name]) => `@page ${name} { size: ${size}; margin: 0 }`).join('\n');
+}
+
+export type WordPrintSettings = {
+  deviceName: string;
+  copies: number;
+  collate: boolean;
+  duplex: 'simplex' | 'longEdge' | 'shortEdge';
+  background: boolean;
+};
+
+export function printWordPagesWithSettings(name: string, pages: readonly PrintablePage[], signal: AbortSignal, settings: WordPrintSettings) {
+  return withPrintPages(name, pages, signal, async () => {
+    if (!window.mokrew?.wordPrint) throw new Error('Desktop printing is unavailable.');
+    return window.mokrew.wordPrint(settings);
+  });
+}
+
+export function printPdfPagesWithDevice(name: string, pages: readonly PrintablePage[], signal: AbortSignal, deviceName: string) {
+  return withPrintPages(name, pages, signal, async () => {
+    if (!window.mokrew?.wordPrint) throw new Error('Desktop printing is unavailable.');
+    return window.mokrew.wordPrint({ deviceName, copies: 1, collate: true, duplex: 'simplex', background: true }, 'pdf');
+  }, 'pdf');
+}
+
+async function withPrintPages<T>(name: string, pages: readonly PrintablePage[], signal: AbortSignal,
+  action: () => Promise<T>, format: 'word' | 'sheet' | 'slide' | 'pdf' = 'word'): Promise<T> {
+  const word = format === 'word' || format === 'slide';
+  const output = element('div', 'office-print-export ' + (word ? 'word-print-output ' : '') + format + '-print-export');
+  output.setAttribute('aria-hidden', 'true');
+  const paperRules = mountPrintPages(output, pages, word || format === 'pdf');
+  const style = element('style');
+  style.textContent = `
+    @media screen { .office-print-export { display: none !important } }
+    @media print {
+      body:has(> .office-print-export) { display: block; block-size: auto; overflow: visible; background: white }
+      body:has(> .office-print-export) > :not(.office-print-export) { display: none !important }
+      body:has(> .office-print-export) > dialog::backdrop { display: none !important }
+      ${word ? wordPrintCss : printableCss}
+      ${paperRules}
+    }
+  `;
+  const oldTitle = document.title;
+  document.title = name;
+  document.head.append(style);
+  document.body.append(output);
+  try {
+    await Promise.allSettled([...output.querySelectorAll('img')].map(image => image.decode()));
+    await document.fonts.ready;
+    signal.throwIfAborted();
+    return await action();
+  } finally {
+    output.remove();
+    style.remove();
+    document.title = oldTitle;
+  }
+}
+
+export type PrintedWordImage = { base64: string; label: string };
+
+async function wordPrintPdfSource(name: string, pages: readonly (PrintablePage & PrintedPage)[], signal: AbortSignal) {
+  if (!window.mokrew?.wordPrintPdf || !pages.length) throw new Error('Word PDF output is unavailable.');
+  const bytes = await withPrintPages(name, pages, signal, () => window.mokrew!.wordPrintPdf());
+  signal.throwIfAborted();
+  const base64 = await printPdfBase64(bytes);
+  const plan = pages.map(({ label, width, height }) => ({ label, width, height }));
+  return { base64, plan };
+}
+
+function printPdfBase64(bytes: Uint8Array) {
+  return new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.addEventListener('load', () => resolve(String(reader.result).split(',', 2)[1]!), { once: true });
+    reader.addEventListener('error', () => reject(reader.error), { once: true });
+    reader.readAsDataURL(new Blob([new Uint8Array(bytes)], { type: 'application/pdf' }));
+  });
+}
+
+function downloadPrintedFile(name: string, mimeType: string, bytes: Uint8Array) {
+  const url = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: mimeType }));
+  const link = element('a');
+  link.href = url;
+  link.download = name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+}
+const decoded = (base64: string) => Uint8Array.from(atob(base64), character => character.charCodeAt(0));
+
+export async function exportWordPrintPdf(name: string, pages: readonly (PrintablePage & PrintedPage)[], signal: AbortSignal,
+  finalize: (base64: string, plan: PrintedPage[], signal: AbortSignal) => Promise<string>): Promise<void> {
+  const { base64, plan } = await wordPrintPdfSource(name, pages, signal);
+  const pdf = await finalize(base64, plan, signal);
+  if (!signal.aborted) downloadPrintedFile(name.replace(/\.[^.]+$/u, '') + '.pdf', 'application/pdf', decoded(pdf));
+}
+
+export async function exportSheetPrintPdf(name: string, pages: readonly PrintablePage[], signal: AbortSignal): Promise<void> {
+  if (!window.mokrew?.wordPrintPdf || !pages.length) throw new Error('Spreadsheet PDF output is unavailable.');
+  const bytes = await withPrintPages(name, pages, signal, () => window.mokrew!.wordPrintPdf(), 'sheet');
+  if (!signal.aborted) downloadPrintedFile(name.replace(/\.[^.]+$/u, '') + '.pdf', 'application/pdf', new Uint8Array(bytes));
+}
+
+export async function exportSlidePrintPdf(name: string, pages: readonly PrintablePage[], signal: AbortSignal): Promise<void> {
+  if (!window.mokrew?.wordPrintPdf || !pages.length) throw new Error('Presentation PDF output is unavailable.');
+  const bytes = await withPrintPages(name, pages, signal, () => window.mokrew!.wordPrintPdf(), 'slide');
+  if (!signal.aborted) downloadPrintedFile(name.replace(/\.[^.]+$/u, '') + '.pdf', 'application/pdf', new Uint8Array(bytes));
+}
+
+export async function exportPdfPrintLayout(name: string, pages: readonly PrintablePage[], signal: AbortSignal): Promise<void> {
+  if (!window.mokrew?.wordPrintPdf || !pages.length) throw new Error('PDF print layout is unavailable.');
+  const bytes = await withPrintPages(name, pages, signal, () => window.mokrew!.wordPrintPdf(), 'pdf');
+  if (!signal.aborted) downloadPrintedFile(name.replace(/\.pdf$/iu, '') + '-print.pdf', 'application/pdf', new Uint8Array(bytes));
+}
+
+export async function exportSheetSelectionImage(name: string, range: string, page: PrintablePage, signal: AbortSignal,
+  render: (pdf: string, plan: PrintedPage[], signal: AbortSignal) => Promise<PrintedWordImage[]>): Promise<void> {
+  if (!window.mokrew?.wordPrintPdf) throw new Error('Spreadsheet image output is unavailable.');
+  const width = Math.max(72, Math.round(page.width));
+  const height = Math.max(72, Math.round(page.height));
+  const bytes = await withPrintPages(name, [page], signal, () => window.mokrew!.wordPrintPdf(), 'sheet');
+  const images = await render(await printPdfBase64(bytes), [{ label: '1', width, height }], signal);
+  signal.throwIfAborted();
+  const output = images[0];
+  if (!output) throw new Error('Spreadsheet image output is empty.');
+  let result = decoded(output.base64);
+  if (page.width < 72 || page.height < 72) {
+    const bitmap = await createImageBitmap(new Blob([new Uint8Array(result)], { type: 'image/png' }));
+    const clipped = element('canvas');
+    clipped.width = Math.max(1, Math.round(bitmap.width * Math.min(1, page.width / width)));
+    clipped.height = Math.max(1, Math.round(bitmap.height * Math.min(1, page.height / height)));
+    clipped.getContext('2d')?.drawImage(bitmap, 0, 0);
+    bitmap.close();
+    result = decoded(clipped.toDataURL('image/png').split(',', 2)[1]!);
+  }
+  downloadPrintedFile(name.replace(/\.[^.]+$/u, '') + '-' + range.replace(/[^A-Z\d]+/giu, '-') + '.png', 'image/png', result);
+}
+
+export async function exportWordPrintImages(name: string, pages: readonly (PrintablePage & PrintedPage)[], signal: AbortSignal,
+  finalize: (base64: string, plan: PrintedPage[], signal: AbortSignal) => Promise<PrintedWordImage[]>): Promise<void> {
+  if (pages.length > 40) throw new Error('Choose up to 40 output pages at a time.');
+  const { base64, plan } = await wordPrintPdfSource(name, pages, signal);
+  const images = await finalize(base64, plan, signal);
+  signal.throwIfAborted();
+  const entries = images.map((image, index) => [`page-${String(index + 1).padStart(3, '0')}.png`, decoded(image.base64)] as const);
+  const base = name.replace(/\.[^.]+$/u, '');
+  if (entries.length === 1) downloadPrintedFile(base + '-' + entries[0]![0], 'image/png', entries[0]![1]);
+  else if (entries.length) downloadPrintedFile(base + '-pages.zip', 'application/zip', officeArchive(Object.fromEntries(entries)));
+}
+
+export async function printOfficePages(name: string, pages: readonly PrintablePage[], fonts: readonly FontFace[] = [],
+  format?: 'word' | 'slide'): Promise<void> {
+  if (!pages.length) return;
+  const frame = element('iframe', 'office-print-frame');
+  frame.tabIndex = -1;
+  frame.setAttribute('aria-hidden', 'true');
+  document.body.append(frame);
+  const target = frame.contentDocument;
+  const window = frame.contentWindow;
+  if (!target || !window) { frame.remove(); throw new Error('Print view unavailable') }
+  target.title = name;
+  const word = format === 'word' || format === 'slide';
+  const styles = word ? [...document.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]')]
+    .filter(link => /\/(theme|workbench|panels|katex\.min)\.css$/u.test(new URL(link.href).pathname))
+    .map(link => new Promise<void>((resolve, reject) => {
+      const copy = target.createElement('link');
+      copy.rel = 'stylesheet';
+      copy.href = link.href;
+      copy.addEventListener('load', () => resolve(), { once: true });
+      copy.addEventListener('error', () => reject(new Error('Print stylesheet unavailable')), { once: true });
+      target.head.append(copy);
+    })) : [];
+  if (word) {
+    target.documentElement.dataset.theme = 'light';
+    target.body.className = 'word-print-output';
+  }
+  for (const face of fonts) target.fonts.add(face);
+  const stylesheet = target.createElement('style');
+  stylesheet.textContent = (word ? wordPrintCss : printableCss) + mountPrintPages(target.body, pages, word);
+  target.head.append(stylesheet);
+  const dispose = () => frame.remove();
+  window.addEventListener('afterprint', dispose, { once: true });
+  try {
+    await Promise.all(styles);
+    await Promise.allSettled([...target.images].map(image => image.decode()));
+    await target.fonts.ready;
+    window.focus();
+    window.print();
+  } catch (error) { dispose(); throw error }
+}
+
+export function officeArchive(entries: Record<string, Uint8Array>): Uint8Array {
+  return zipSync(entries, { level: 0 });
+}

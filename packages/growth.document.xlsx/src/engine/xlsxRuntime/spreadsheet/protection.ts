@@ -1,0 +1,93 @@
+import { sheetCellWritable } from '@mokrew/document/sheet-layout';
+import type { SheetProtectionRanges } from '@mokrew/document/sheet-layout';
+import { parseXlsxCellReference, formatXlsxCellReference } from '@mokrew/document/xlsx/cell-reference';
+import { xlsxRangeMoveBounds } from './rangeMove.js';
+import { parseXlsxStylesModel, resolveXlsxCellFormat } from './styles.js';
+
+const structureCommands = new Set(['workbook.addSheet', 'workbook.createChartDashboard', 'workbook.importDelimitedSheet', 'workbook.importWorksheet', 'workbook.renameSheet', 'workbook.copySheet',
+  'workbook.moveSheet', 'workbook.setSheetState', 'workbook.deleteSheet', 'sheet.setTabColor', 'sheet.moveChartToSheet']);
+const protectedViewCommands = new Set(['sheet.setViewState', 'sheet.setPrintSettings', 'sheet.recalculate', 'sheet.setCellWatches']);
+const permissionFields = new Map([
+  ['sheet.setRangeStyle', 'formatCells'], ['sheet.setAutoFilterColumn', 'autoFilter'], ['sheet.setAutoFilter', 'autoFilter'],
+  ['sheet.filterRange', 'autoFilter'], ['sheet.setSortState', 'sort'], ['sheet.sortRange', 'sort'],
+  ['sheet.setColumnProperties', 'formatColumns'], ['sheet.setRowProperties', 'formatRows'],
+]);
+export const nativeProtectionEdits = new Set(['workbook.setSecurity', 'sheet.setProtection', 'sheet.setProtectedRanges']);
+
+type Worksheet = { name: string; protection?: Record<string, unknown>; protectedRanges?: SheetProtectionRanges;
+  cellPresentations?: ReadonlyMap<string, { resolvedStyle: { protection: { locked: boolean } } }>;
+  rows: readonly { index: number; customFormat?: boolean; styleIndex?: number }[];
+  columnRanges?: readonly { min: number; max: number; styleIndex?: number }[] };
+type ProtectionAst = { workbook: { security: { protection: { lockStructure: boolean; lockWindows: boolean;
+  lockRevision: boolean; workbookVerifier?: unknown; revisionsVerifier?: unknown } } }; worksheets: ReadonlyMap<string, Worksheet> };
+
+export function assertWorkbookProtection(ast: ProtectionAst, entries: ReadonlyMap<string, Uint8Array>, command: Record<string, unknown>): void {
+  const kind = command.kind;
+  if (typeof kind !== 'string') return;
+  const workbook = ast.workbook.security.protection;
+  if (workbook.lockStructure && structureCommands.has(kind)) throw new Error('工作簿结构受保护，无法更改工作表。');
+  if (kind === 'workbook.setSecurity') {
+    if ((workbook.lockStructure || workbook.lockWindows) && workbook.workbookVerifier
+      && (command.lockStructure === false || command.lockWindows === false || command.workbookVerifier !== undefined)) {
+      throw new Error('工作簿结构由密码验证保护，无法用此命令解除。');
+    }
+    if (workbook.lockRevision && workbook.revisionsVerifier && (command.lockRevision === false || command.revisionsVerifier !== undefined)) {
+      throw new Error('工作簿修订由密码验证保护，无法用此命令解除。');
+    }
+    return;
+  }
+  if (kind === 'sheet.moveRange' || kind === 'sheet.copyRange') {
+    const { sourceSheetId, destinationSheetId, source, destination, height, width } = xlsxRangeMoveBounds(command);
+    const writes = kind === 'sheet.moveRange' ? [[sourceSheetId, source], [destinationSheetId, destination]] as const
+      : [[destinationSheetId, destination]] as const;
+    for (const [id, bounds] of writes) {
+      const protection = ast.worksheets.get(id)?.protection;
+      if (!protection?.sheet) continue;
+      if (protection.formatCells !== false) throw new Error('工作表受保护，无法剪切或粘贴单元格格式。');
+      assertWorkbookProtection(ast, entries, { kind: 'sheet.setRange', sheetId: id,
+        startCell: formatXlsxCellReference(bounds.start), values: Array.from({length:height}, () => Array(width).fill(null)) });
+    }
+    return;
+  }
+  if (!kind.startsWith('sheet.') || kind === 'sheet.setTabColor') return;
+  const key = command.sheetId ?? command.sheet ?? command.targetSheetId;
+  if (typeof key !== 'string') return;
+  const sheet = ast.worksheets.get(key) ?? [...ast.worksheets.values()].find(row => row.name === key);
+  const protection = sheet?.protection;
+  if (!sheet || !protection?.sheet) return;
+  if (protectedViewCommands.has(kind)) return;
+  if (kind === 'sheet.setProtection') {
+    if (!protection.verifier && command.protection === null) return;
+    throw new Error('请先解除现有工作表保护，再改变保护设置。');
+  }
+  if (kind === 'sheet.setCell' || kind === 'sheet.setTypedCell' || kind === 'sheet.setRange') {
+    const range = kind === 'sheet.setRange';
+    const cell = range ? command.startCell : command.cell;
+    const values = range ? command.values : [[null]];
+    if (typeof cell !== 'string' || !Array.isArray(values) || values.some(row => !Array.isArray(row))) {
+      throw new Error('请输入有效的工作表单元格或区域。');
+    }
+    const { row, column } = parseXlsxCellReference(cell);
+    let styles;
+    for (const [rowOffset, columns] of values.entries()) {
+      for (const columnOffset of columns.keys()) {
+        const targetRow = row + rowOffset, targetColumn = column + columnOffset;
+        const ref = formatXlsxCellReference({ row: targetRow, column: targetColumn });
+        let locked = sheet.cellPresentations?.get(ref)?.resolvedStyle.protection.locked;
+        if (locked === undefined) {
+          const rowStyle = sheet.rows.find(item => item.index === targetRow && item.customFormat)?.styleIndex;
+          const columnStyle = sheet.columnRanges?.find(item => item.min <= targetColumn && item.max >= targetColumn)?.styleIndex;
+          styles ??= parseXlsxStylesModel(entries);
+          locked = resolveXlsxCellFormat(styles, rowStyle ?? columnStyle ?? 0).protection?.locked !== false;
+        }
+        if (!sheetCellWritable(true, sheet.protectedRanges ?? [], targetRow, targetColumn, locked)) {
+          throw new Error(`工作表受保护，单元格 ${ref} 已锁定。`);
+        }
+      }
+    }
+    return;
+  }
+  const field = kind === 'sheet.setOutline' ? (command.axis === 'row' ? 'formatRows' : 'formatColumns') : permissionFields.get(kind);
+  if (field && protection[field] === false && !(command.style && typeof command.style === 'object' && 'protection' in command.style)) return;
+  throw new Error('工作表受保护，无法执行此操作。');
+}

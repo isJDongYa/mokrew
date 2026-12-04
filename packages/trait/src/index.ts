@@ -1,0 +1,131 @@
+import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
+
+export type BondKind = 'environment' | 'intra-tree' | 'peer';
+export type Isolation = 'local' | 'process' | 'peer';
+export type Interaction = 'call' | 'stream' | 'mixed';
+export interface Trait<T extends object = object> {
+  readonly id: string;
+  readonly version: number;
+  readonly interaction: Interaction;
+  readonly operations: readonly string[];
+  readonly schema?: string;
+  readonly contract?: T;
+}
+export function trait<T extends object>(id: string, interaction: Interaction, ...operations: (keyof T & string)[]): Trait<T> {
+  return Object.freeze({ id, version: 1, interaction, operations: Object.freeze(operations) });
+}
+export interface Need {
+  readonly trait: Trait;
+  readonly optional?: boolean;
+  readonly provider?: string;
+  readonly isolation?: Isolation;
+  readonly delegate?: boolean;
+}
+export interface Declaration {
+  readonly id: string;
+  readonly version: string;
+  readonly entry: string;
+  readonly provides: readonly Trait[];
+  readonly needs: readonly Need[];
+  readonly environment: readonly Need[];
+  readonly dependencies: readonly string[];
+  readonly optionalDependencies: readonly string[];
+  readonly isolation?: Isolation;
+  readonly imports?: readonly { namespace: string; isolation: Isolation }[];
+  readonly evidence?: string;
+  readonly views?: readonly string[];
+  readonly actions?: readonly string[];
+  readonly tools?: readonly string[];
+}
+export interface Component {
+  readonly id: string;
+  readonly instance: string;
+  readonly kind: 'sand' | 'growth';
+  readonly isolation: Isolation;
+  readonly evidence: string;
+  readonly boot: string;
+}
+export interface Requirement {
+  readonly consumer: Component;
+  readonly need: Need;
+}
+export interface Expression {
+  readonly provider: Component;
+  readonly trait: Trait;
+}
+export interface CompatibilityReceipt {
+  readonly id: string;
+  readonly verifier: string;
+  readonly requires: string;
+  readonly expresses: string;
+  readonly evidence: readonly string[];
+  readonly operations: readonly string[];
+  readonly proof: string;
+}
+export interface Selection {
+  readonly id: string;
+  readonly candidates: readonly string[];
+  readonly provider: string;
+  readonly reason: 'configured' | 'sole-candidate' | 'peer-agreement';
+  readonly receipt: string;
+}
+
+export function digest(value: unknown): string {
+  const serialized = JSON.stringify(value, (_key, entry: unknown) => entry && typeof entry === 'object' && !Array.isArray(entry)
+    ? Object.fromEntries(Object.entries(entry).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)) : entry);
+  return createHash('sha256').update(serialized).digest('hex');
+}
+export function compatible(need: Need, expression: Trait, provider: Component): boolean {
+  const demand = need.trait;
+  return demand.id === expression.id && demand.version === expression.version && demand.interaction === expression.interaction
+    && (!demand.schema || demand.schema === expression.schema)
+    && (!need.provider || need.provider === provider.id) && (!need.isolation || need.isolation === provider.isolation)
+    && demand.operations.every(name => expression.operations.includes(name));
+}
+
+export function receiptIssuer() {
+  const identity = randomUUID();
+  const secret = randomBytes(32);
+  const sign = (value: Omit<CompatibilityReceipt, 'proof'>) => createHmac('sha256', secret).update(digest(value)).digest('hex');
+  return {
+    issue(requirement: Requirement, expression: Expression): CompatibilityReceipt {
+      if (!compatible(requirement.need, expression.trait, expression.provider)) throw new Error('Trait 契约不兼容 ' + requirement.need.trait.id);
+      const body = {
+        id: randomUUID(), verifier: identity, requires: digest(requirement), expresses: digest(expression),
+        evidence: [requirement.consumer.evidence, expression.provider.evidence], operations: [...requirement.need.trait.operations],
+      };
+      return { ...body, proof: sign(body) };
+    },
+    verify(receipt: CompatibilityReceipt): boolean {
+      const { proof, ...value } = receipt;
+      return receipt.verifier === identity && /^[a-f0-9]{64}$/u.test(proof)
+        && timingSafeEqual(Buffer.from(proof, 'hex'), Buffer.from(sign(value), 'hex'));
+    },
+  };
+}
+export type ReceiptIssuer = ReturnType<typeof receiptIssuer>;
+
+export function declarationCheck(declaration: Declaration): void {
+  const { id, version, entry, provides, needs, environment } = declaration;
+  if (!/^[a-z][a-z\d.-]+$/u.test(id) || !/^\d+\.\d+\.\d+$/u.test(version) || typeof entry !== 'string' || !entry) {
+    throw new Error('Growth 或 Sand 声明无效 ' + id);
+  }
+  if (declaration.imports && (!Array.isArray(declaration.imports) || declaration.imports.some(rule =>
+    !/^[a-z][a-z\d.-]*\.$/u.test(rule.namespace) || !['local', 'process', 'peer'].includes(rule.isolation)))) {
+    throw new Error('Growth 的 Trait 导入范围无效 ' + id);
+  }
+  for (const group of [provides.map(trait => ({ trait, provider: undefined })), needs, environment]) {
+    if (new Set(group.map(item => JSON.stringify([item.trait.id, item.provider]))).size !== group.length) throw new Error('重复声明 Trait ' + id);
+    for (const { trait: item } of group) {
+      if (!/^[a-z][a-z\d._-]+$/iu.test(item.id) || !Number.isSafeInteger(item.version) || item.version < 1
+        || !['call', 'stream', 'mixed'].includes(item.interaction)
+        || !item.operations.length || new Set(item.operations).size !== item.operations.length
+        || item.operations.some(name => !/^[a-z][a-z\d._-]*$/iu.test(name)
+          || ['constructor', 'prototype', '__proto__'].includes(name))) throw new Error('Trait 声明无效 ' + id);
+    }
+  }
+}
+export function allowsImport(consumer: Declaration, need: Need, provider: Component): boolean {
+  return need.provider === provider.id && Boolean(consumer.imports?.some(rule =>
+    provider.isolation === rule.isolation && need.trait.id.startsWith(rule.namespace)));
+}

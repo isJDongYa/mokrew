@@ -1,0 +1,264 @@
+import { sheetConditionalIcon } from './sheet-conditional-icons.js';
+import { sheetTextFamily, sheetTextFont, sheetTextLayout, sheetTextPadding } from '@mokrew/document/xlsx/text-layout';
+import type { SheetRichText, SheetTextLayout, SheetTextMeasure, SheetTextStyle } from '@mokrew/document/xlsx/text-layout';
+
+type CellStyle = SheetTextStyle & {
+  backgroundColor?: string; background?: string; backgroundImage?: string; bold?: boolean; locked?: boolean;
+  horizontal?: string; wrapText?: boolean; borderTop?: string; borderRight?: string; borderBottom?: string; borderLeft?: string;
+  fontVerticalAlign?: string;
+  numberFormat?: string;
+  conditionalUnderline?: string; conditionalStrike?: boolean;
+  diagonalBorder?: { up: boolean; down: boolean; style: string; color: string; width: number };
+};
+type ConditionalVisual =
+  | { kind: 'dataBar'; percentage: number; color: string; showValue: boolean }
+  | { kind: 'iconSet'; iconSet: string; iconIndex: number; iconCount: number; showValue: boolean }
+  | { kind: 'colorScale'; color: string };
+export type Cell = { ref: string; row: number; column: number; value?: unknown; rawValue?: unknown; formulaBarValue?: string; style?: CellStyle;
+  textKind?: string; occupied?: boolean; richText?: SheetRichText;
+  temporal?: { kind: string };
+  styleDiagnostic?: { code:'invalid-style-index'; value:string; styleCount:number; fallback:number };
+  offlineFormula?: {state:'cached'|'pending'; sources: string[] };
+  hyperlink?: { kind: string; target?: string; location?: string; tooltip?: string; display?: string; activation?: string; localPath?: string };
+  cellImage?: { resourceId: string; alt?: string };
+  conditionalFormatting?: { ruleIds: string[]; matchedRuleIds: string[]; style?: CellStyle; visuals?: ConditionalVisual[] } };
+export type SheetRows = { index: number; cells: Cell[] }[];
+export type SheetCellSize = { width: number; height: number };
+
+export const scalar = (value: unknown): string => typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean' ? String(value) : '';
+
+const measurers = new WeakMap<Document, SheetTextMeasure>();
+function browserMeasure(document: Document): SheetTextMeasure {
+  const previous = measurers.get(document);
+  if (previous) return previous;
+  const context = document.createElement('canvas').getContext('2d');
+  const cache = new Map<string, ReturnType<SheetTextMeasure>>();
+  const measure: SheetTextMeasure = (value, style) => {
+    const font = sheetTextFont(style);
+    const key = font + '\0' + value;
+    const known = cache.get(key);
+    if (known) return known;
+    const pixels = (style.fontSize ?? 11) * 4 / 3;
+    if (context) context.font = font;
+    const size = { width: context?.measureText(value).width ?? [...value].length * pixels * 0.5, height: pixels * 1.15 };
+    if (cache.size >= 8_192) cache.clear();
+    cache.set(key, size);
+    return size;
+  };
+  measurers.set(document, measure);
+  return measure;
+}
+
+export function layoutSheetCell(document: Document, cell: Cell, width: number) {
+  return sheetTextLayout(scalar(cell.value), textStyle(cell), cell.richText, width, browserMeasure(document));
+}
+
+function textStyle(cell: Cell): CellStyle {
+  const style = cell.style;
+  const overlay = cell.conditionalFormatting?.style;
+  const combined = { ...style, ...(style?.bold ? { fontWeight: 700 } : {}),
+    ...(style?.wrapText ? { whiteSpace: 'pre-wrap' } : {}), ...overlay };
+  if (overlay?.conditionalUnderline !== undefined || overlay?.conditionalStrike !== undefined) {
+    const underline = overlay.conditionalUnderline === undefined ? combined.textDecoration?.includes('underline') : overlay.conditionalUnderline !== 'none';
+    const strike = overlay.conditionalStrike ?? combined.textDecoration?.includes('line-through');
+    combined.textDecoration = [underline ? 'underline' : '', strike ? 'line-through' : ''].filter(Boolean).join(' ') || 'none';
+  }
+  return combined;
+}
+
+function font(node: HTMLElement, style: SheetTextStyle) {
+  if (style.fontFamily) node.style.fontFamily = sheetTextFamily(style.fontFamily);
+  if (style.fontSize) node.style.fontSize = style.fontSize + 'pt';
+  if (style.fontWeight) node.style.fontWeight = String(style.fontWeight);
+  if (style.fontStyle) node.style.fontStyle = style.fontStyle;
+  if (style.color) node.style.color = style.color;
+  if (style.textDecoration) node.style.textDecorationLine = style.textDecoration;
+  if (style.doubleUnderline) node.style.textDecorationStyle = 'double';
+  if (style.verticalAlign === 'superscript' || style.verticalAlign === 'subscript') {
+    node.style.verticalAlign = style.verticalAlign === 'superscript' ? 'super' : 'sub';
+  }
+}
+
+export function sheetCellAlignment(cell: Cell): 'left' | 'center' | 'right' {
+  const style = textStyle(cell);
+  const horizontal = style.textAlign ?? style.horizontal;
+  if (horizontal === 'left' || horizontal === 'center' || horizontal === 'right') return horizontal;
+  if (cell.textKind === 'boolean' || cell.textKind === 'error') return 'center';
+  if (cell.textKind === 'number' || cell.textKind === 'date' || cell.style?.readingOrder === 2) return 'right';
+  return 'left';
+}
+
+export function sheetTextLeft(cell: Cell, layout: SheetTextLayout, width: number) {
+  const alignment = sheetCellAlignment(cell);
+  if (alignment === 'right') return width - sheetTextPadding.horizontal - layout.indent - layout.boxWidth;
+  if (alignment === 'center') return (width - layout.boxWidth) / 2;
+  return sheetTextPadding.horizontal + layout.indent;
+}
+
+export function paintSheetText(container: HTMLElement, cell: Cell, size: SheetCellSize,
+  layout: SheetTextLayout, offset = 0, pageScale = 1): void {
+  const document = container.ownerDocument;
+  const style = textStyle(cell);
+  const block = document.createElement('div');
+  block.className = 'worksheet-cell-text';
+  const { width, height, boxWidth, boxHeight } = layout;
+  const x = sheetTextLeft(cell, layout, size.width) + offset;
+  const vertical = style.verticalAlign;
+  const y = vertical === 'top' ? 1 : vertical === 'middle' || vertical === 'center' ? (size.height - boxHeight) / 2
+    : size.height - boxHeight - 1;
+  block.style.left = (x + boxWidth / 2) * pageScale - width / 2 + 'px';
+  block.style.top = (y + boxHeight / 2) * pageScale - height / 2 + 'px';
+  block.style.width = width + 'px';
+  block.style.height = height + 'px';
+  block.style.transform = `rotate(${layout.angle}deg) scale(${layout.scale * pageScale})`;
+  if (style.readingOrder === 2 || style.readingOrder === 1) block.dir = style.readingOrder === 2 ? 'rtl' : 'ltr';
+  else block.dir = 'auto';
+  font(block, { fontFamily: 'Calibri', fontSize: 11, ...style });
+  if (style.fontVerticalAlign === 'superscript' || style.fontVerticalAlign === 'subscript') {
+    block.dataset.fontScript = style.fontVerticalAlign;
+  }
+  const alignment = sheetCellAlignment(cell);
+  for (const line of layout.lines) {
+    const content = document.createElement('div');
+    content.className = 'worksheet-cell-line';
+    content.dataset.alignment = alignment;
+    content.style.height = line.height + 'px';
+    content.style.textAlign = alignment;
+    if (line.height > line.baseHeight) content.classList.add('worksheet-cell-pronunciations');
+    for (const atom of line.units) {
+      const base = document.createElement('span');
+      base.className = 'worksheet-cell-base';
+      for (const run of atom.runs) {
+        if (!run.style) {
+          base.append(document.createTextNode(run.text));
+          continue;
+        }
+        const node = document.createElement('span');
+        node.className = 'worksheet-cell-run';
+        font(node, run.style);
+        node.textContent = run.text;
+        base.append(node);
+      }
+      if (!atom.pronunciation) {
+        content.append(base);
+        continue;
+      }
+      const ruby = document.createElement('ruby');
+      ruby.className = 'worksheet-cell-ruby';
+      ruby.dataset.start = String(atom.pronunciation.start);
+      ruby.dataset.end = String(atom.pronunciation.end);
+      ruby.style.width = atom.width + 'px';
+      ruby.style.alignItems = atom.pronunciation.alignment === 'left' ? 'start' : 'center';
+      const label = document.createElement('rt');
+      label.className = 'worksheet-cell-reading';
+      label.setAttribute('aria-hidden', 'true');
+      label.textContent = atom.pronunciation.text;
+      font(label, atom.pronunciation.style ?? {});
+      if (atom.pronunciation.alignment?.startsWith('distributed')) {
+        label.style.width = '100%';
+        label.style.textAlign = 'justify';
+        label.style.textAlignLast = 'justify';
+      }
+      ruby.append(label, base);
+      content.append(ruby);
+    }
+    block.append(content);
+  }
+  container.append(block);
+}
+
+function paintConditionalVisual(content: HTMLElement, visual: ConditionalVisual, pageScale: number): number {
+  if (visual.kind === 'colorScale') return 0;
+  const node = content.ownerDocument.createElement('span');
+  if (visual.kind === 'dataBar') {
+    node.className = 'worksheet-conditional-bar';
+    node.style.inlineSize = visual.percentage + '%';
+    node.style.background = 'linear-gradient(to right,' + visual.color + ', transparent)';
+    node.dataset.percentage = String(visual.percentage);
+    node.setAttribute('aria-hidden', 'true');
+    content.append(node);
+    return 0;
+  }
+  const icon = sheetConditionalIcon(content.ownerDocument, visual.iconSet, visual.iconIndex, visual.iconCount, pageScale);
+  if (!icon) return 0;
+  content.append(icon);
+  return 16;
+}
+
+export function applySheetCell(td: HTMLTableCellElement, cell: Cell | undefined, size: SheetCellSize, pageScale = 1): void {
+  const content = td.ownerDocument.createElement('div');
+  content.className = 'worksheet-cell-content';
+  td.replaceChildren(content);
+  delete td.dataset.cellDisplay;
+  if (!cell) return;
+  const style = textStyle(cell);
+  // Keep the editor and table semantics on the same typeface and foreground as the visible text.
+  font(td, { ...style, textDecoration: undefined });
+  const background = style?.backgroundColor ?? style?.background;
+  if (background) td.style.backgroundColor = background;
+  if (style?.backgroundImage) td.style.backgroundImage = style.backgroundImage;
+  for (const border of ['borderTop','borderRight','borderBottom','borderLeft'] as const) {
+    if (style[border]) td.style[border] = style[border];
+  }
+  if (style.diagonalBorder) paintDiagonal(td, size, style.diagonalBorder, pageScale);
+  const visuals = cell.conditionalFormatting?.visuals ?? [];
+  const inset = Math.max(0, ...visuals.map(visual => paintConditionalVisual(content, visual, pageScale)));
+  if (scalar(cell.value) && !visuals.some(visual => visual.kind !== 'colorScale' && !visual.showValue)) {
+    const natural = { width: Math.max(1, size.width / pageScale - inset), height: size.height / pageScale };
+    const layout = layoutSheetCell(td.ownerDocument, cell, natural.width);
+    if (cell.textKind === 'error') td.dataset.cellDisplay = 'error';
+    const isNumber = cell.textKind === 'number' || cell.textKind === 'date';
+    const available = natural.width - 2 * sheetTextPadding.horizontal - layout.indent;
+    if (isNumber && layout.angle === 0 && style.whiteSpace !== 'pre-wrap' && layout.boxWidth > available + .25) {
+      const measure = browserMeasure(td.ownerDocument);
+      const source = Number(cell.rawValue);
+      const compact = style.numberFormat?.toLocaleLowerCase('und') === 'general' && Number.isFinite(source)
+        ? compactSheetNumber(source, available, style, measure) : undefined;
+      const markerWidth = Math.max(1, measure('#', style).width);
+      const value = compact ?? '#'.repeat(Math.max(1, Math.floor(available / markerWidth)));
+      if (!compact) td.dataset.cellDisplay = 'width-overflow';
+      const presentation = { ...cell, richText: undefined, value };
+      paintSheetText(content, presentation, natural, layoutSheetCell(td.ownerDocument, presentation, natural.width), inset, pageScale);
+    } else paintSheetText(content, cell, natural, layout, inset, pageScale);
+  }
+}
+
+function compactSheetNumber(value: number, width: number, style: CellStyle, measure: SheetTextMeasure): string | undefined {
+  for (let digits = 6; digits >= 0; digits -= 1) {
+    const rounded = String(Number(value.toPrecision(digits + 1)));
+    if (rounded !== '0' && measure(rounded, style).width <= width) return rounded;
+    const scientific = value.toExponential(digits).replace(/e([+-])(\d+)$/u, (_matched, sign, exponent) => `E${sign}${exponent.padStart(2, '0')}`);
+    if (measure(scientific, style).width <= width) return scientific;
+  }
+  return undefined;
+}
+
+function paintDiagonal(td: HTMLTableCellElement, size: SheetCellSize, border: NonNullable<CellStyle['diagonalBorder']>, scale: number) {
+  const document = td.ownerDocument;
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.classList.add('worksheet-cell-diagonal');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.setAttribute('viewBox', `0 0 ${size.width} ${size.height}`);
+  svg.setAttribute('preserveAspectRatio', 'none');
+  svg.setAttribute('stroke', border.color);
+  svg.setAttribute('stroke-width', String(border.width * scale));
+  const dash = ({ dashed: [4, 3], mediumDashed: [5, 3], dotted: [1, 2], hair: [1, 2], dashDot: [4, 2, 1, 2],
+    mediumDashDot: [5, 3, 1, 3], slantDashDot: [5, 2, 1, 2], dashDotDot: [4, 2, 1, 2, 1, 2],
+    mediumDashDotDot: [5, 3, 1, 3, 1, 3] } as Record<string, number[]>)[border.style];
+  if (dash) svg.setAttribute('stroke-dasharray', dash.map(length => length * scale).join(' '));
+  for (const [direction, slopingDown] of [['up', false], ['down', true]] as const) {
+    if (!border[direction]) continue;
+    for (const offset of border.style === 'double' ? [-scale, scale] : [0]) {
+      const line = document.createElementNS(ns, 'line');
+      line.dataset.direction = direction;
+      line.setAttribute('x1', '0');
+      line.setAttribute('x2', String(size.width));
+      line.setAttribute('y1', String((slopingDown ? 0 : size.height) + offset));
+      line.setAttribute('y2', String((slopingDown ? size.height : 0) + offset));
+      if (border.style === 'double') line.setAttribute('stroke-width', String(scale));
+      svg.append(line);
+    }
+  }
+  td.prepend(svg);
+}

@@ -1,0 +1,87 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { unzipSync } from 'fflate';
+
+const file = 'pdf-47-viewport-physical-scale.pdf';
+export const pdfPageCopyFixtures = [file];
+const paper = page => `.pdf-stage[data-page="${page}"] canvas.pdf-page`;
+const controls = 'button[aria-label=';
+const extracted = file.replace('.pdf','-pages.pdf');
+const archive = file.replace('.pdf','-parts.zip');
+const size = name => execFileSync('pdfinfo',['-box',name],{encoding:'utf8'});
+
+export async function checkPdfPageCopiesDesktop(context) {
+  const { host, activeDocument, openOffice, saveDocument, reopenSavedOffice, evaluate, until, shot, passed, hit,
+    valueOf, resize, project, savedChecklistSamples, ui, call, waitForForm } = context;
+  const source = join(project,file);
+  const original = readFileSync(source);
+  const read = async page => (await host.runtime.dispatch('document.preview',{id:await activeDocument(),page})).content;
+  const exports = join(project,'native-pdf-parts');
+  mkdirSync(exports,{recursive:true});
+  await resize(1500,965);
+  await openOffice(file,paper(1));
+  await hit('enter the native editor',controls+'"编辑"].document-mode');
+  await hit('organize original pages','.pdf-organize-tools '+controls+'"组织页面"]');
+  await hit('select the original page named SHEET-8','.office-nav [data-office-pdf-page="2"]');
+  await call('Page.setDownloadBehavior',{behavior:'allow',downloadPath:exports});
+  await hit('open selected page extraction','.pdf-organize-tools '+controls+'"抽取选中页"]');
+  assert.equal(await evaluate(ui('.form-popover input[aria-label="抽取页码范围"]')+'.value'),'2');
+  await evaluate(ui('.form-popover form') + '.requestSubmit()');
+  await waitForForm();
+  const extractedFile=join(exports,extracted);
+  await until(()=>existsSync(extractedFile),'receive the independent one-page native PDF');
+  const info = size(extractedFile);
+  assert.match(info,/^Pages:\s+1$/m);
+  assert.match(info,/^Page rot:\s+90$/m);
+  assert.deepEqual(readFileSync(source),original);
+  await hit('open the split ranges dialog','.pdf-organize-tools '+controls+'"按范围拆分"]');
+  await valueOf('.form-popover input[aria-label="拆分范围（用分号分组）"]','1；2–3');
+  await evaluate(ui('.form-popover form') + '.requestSubmit()');
+  await waitForForm();
+  await until(()=>existsSync(join(exports,archive)),'receive both requested separate PDF files in one ZIP');
+  await call('Page.setDownloadBehavior',{behavior:'default'});
+  const contents = unzipSync(readFileSync(join(exports,archive)));
+  const parts = Object.entries(contents).map(([name,bytes])=>{
+    const target=join(exports,name); writeFileSync(target,bytes); return target;
+  });
+  assert.equal(parts.length,2);
+  assert.match(size(parts[0]),/^Pages:\s+1$/m);
+  assert.match(size(parts[1]),/^Pages:\s+2$/m);
+  for (const [output,page] of [[extractedFile,1],[parts[1],2]]) {
+    const independent = join(exports,'poppler-'+page);
+    execFileSync('pdftoppm',['-f',String(page),'-l',String(page),'-cropbox','-r','72','-png','-singlefile',output,independent]);
+    assert.ok(readFileSync(independent+'.png').length>1000);
+  }
+  assert.deepEqual(readFileSync(source),original);
+  const available = (await read(2)).pages[0].textItems.map(item=>item.text).join(' ');
+  assert.match(available,/Source Rotate 90/u);
+  await shot('checklist-pdf-47-part-exports-source-unchanged');
+  await context.toggleMax(false);
+  await evaluate(`${ui('.file-list')}.dispatchEvent(new KeyboardEvent('keydown',{key:'F10',shiftKey:true,bubbles:true}))`);
+  await hit('refresh the file tree after the native downloads','[role=menuitem][aria-label="刷新"]');
+  await hit('expand the export folder in the regular file tree','.file-row[aria-label="native-pdf-parts"]');
+  await openOffice(extracted,paper(1));
+  assert.equal((await read(1)).pageCount,1);
+  assert.match((await read(1)).pages[0].textItems.map(item=>item.text).join(' '),/Source Rotate 90/u);
+  await hit('enter the extracted document editor',controls+'"编辑"].document-mode');
+  await hit('open native editing tools','.document-ribbon [role=tab][aria-label="编辑"]');
+  await hit('make a native revision after exports','.document-ribbon '+controls+'"添加文字"]');
+  await valueOf('.form-popover input[aria-label="文字"]','Native page separation proof');
+  await evaluate(ui('.form-popover form')+'.requestSubmit()');
+  await waitForForm();
+  await saveDocument();
+  await reopenSavedOffice(extracted,paper(1));
+  assert.equal((await read(1)).pageCount,1);
+  assert.ok((await read(1)).pages[0].textItems.some(item=>item.text==='Native page separation proof'));
+  const readonlyRaster=join(exports,'poppler-extract-edited');
+  execFileSync('pdftoppm',['-cropbox','-r','72','-png','-singlefile',extractedFile,readonlyRaster]);
+  assert.notDeepEqual(readFileSync(readonlyRaster+'.png'),readFileSync(join(exports,'poppler-1.png')));
+  assert.deepEqual(readFileSync(source),original);
+  if (savedChecklistSamples) {
+    mkdirSync(savedChecklistSamples,{recursive:true});
+    for (const output of [extractedFile,...parts,source]) copyFileSync(output,join(savedChecklistSamples,output.split('/').at(-1)));
+  }
+  passed('PDF-E112','PDF-E113');
+}

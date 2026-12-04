@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>mokrew</title>
+  <link rel="stylesheet" href="/theme.css">
+  <link rel="stylesheet" href="/workbench.css">
+  <link rel="stylesheet" href="/conversation.css">
+  <link rel="stylesheet" href="/panels.css">
+  <link rel="stylesheet" href="/path-picker.css">
+  <link rel="stylesheet" href="/vendor/katex/katex.min.css">
+  <link rel="stylesheet" href="/vendor/xterm.css">
+  <link rel="stylesheet" href="/markdown.css">
+  <script src="/vendor/purify.js" defer></script>
+  <script src="/vendor/katex/katex.min.js" defer></script>
+  <script type="importmap">
+  {
+    "imports": {
+      "@mokrew/contracts/": "/_pkg/contracts/dist/",
+      "@mokrew/workbench/": "/_pkg/workbench/dist/",
+      "@mokrew/document/": "/_pkg/document/dist/"
+    }
+  }
+  </script>
+</head>
+<body>
+  <main id="connection" hidden></main>
+  <main id="workbench" hidden>
+    <nav id="activity"></nav>
+    <section id="docks"></section>
+  </main>
+  <footer id="status"></footer>
+  <div id="overlays"></div>
+  <div id="notice" role="status"></div>
+  <script type="module" src="/_pkg/growth.web/dist/ui/web.js"></script>
+</body>
+</html>

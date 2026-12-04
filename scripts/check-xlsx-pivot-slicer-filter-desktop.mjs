@@ -1,0 +1,88 @@
+import assert from 'node:assert/strict';
+import { copyFileSync,mkdirSync,readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { unzipSync } from 'fflate';
+
+const workbook='xlsx-121-harbor-pivot-linked-filter.xlsx';
+const grid='.worksheet-grid';
+const dialog='.sheet-pivot-slicer-editor[role=dialog]';
+const slicer='[data-drawing-kind="slicer"] .worksheet-slicer';
+const name='.worksheet-formula-editing > input:first-child';
+const sheet='Port summary';
+const cache='xl/slicerCaches/mokrewFilter1.xml';
+const pivot='xl/pivotTables/mokrewPivot1.xml';
+export const xlsxPivotSlicerFilterFixtures=[workbook];
+
+export async function checkXlsxPivotSlicerFilter(context){
+  const {openOffice,reopenSavedOffice,hit,until,gridValue,ui,evaluate,shot,saveDocument,project,
+    savedChecklistSamples,passed,resize,toggleMax,pressEnter,valueOf}=context;
+  const target=join(project,workbook);
+  const exists=(selector,expected)=>until(()=>evaluate('Boolean('+ui(selector)+')'),expected);
+  const text=(selector,expected)=>until(()=>evaluate(ui(selector)+'?.textContent.includes('+JSON.stringify(expected)+')'),'show '+expected);
+  const choice=index=>slicer+' [role=option][data-slicer-item='+JSON.stringify(String(index))+']';
+  async function selected(index,expected){
+    await until(()=>evaluate(ui(choice(index))+'?.getAttribute("aria-selected") === '+JSON.stringify(String(expected))),
+      'paint slicer selection '+index+'='+expected);
+  }
+
+  await resize(1536,960);
+  await openOffice(workbook,grid);
+  await gridValue(sheet,'B6','210');
+  await hit('show worksheet edit mode','.document-mode[aria-label="编辑"]');
+  await exists(name,'the native name box appears');
+  await pressEnter(name,'A3');
+  await until(()=>evaluate(ui('td.worksheet-active-cell')+'?.dataset.cell === "A3"'),'select the native pivot');
+  await hit('select the Insert ribbon','[role=tab][aria-label="插入"]');
+  await hit('open native slicer insertion','button[aria-label="插入透视表切片器"]:not(:disabled)');
+  await text(dialog+' [role=status]','PortTotals');
+  await valueOf(dialog+' select[aria-label="切片器字段"]','0');
+  await valueOf(dialog+' input[aria-label="锚定单元格"]','D3');
+  await valueOf(dialog+' input[aria-label="切片器标题"]','Harbor location');
+  await hit('insert the chosen PivotTable slicer',dialog+' button[aria-label="插入切片器"]:not(:disabled)');
+  await until(()=>evaluate('!'+ui(dialog)),'the native slicer appears');
+  await exists(slicer+' [role=listbox][aria-readonly="false"]','native slicer choices are interactive in edit mode');
+  await selected(0,true);
+  await selected(1,true);
+  await saveDocument();
+  const original=unzipSync(readFileSync(target));
+
+  await hit('filter the bound report to North',choice(0));
+  await selected(0,true);
+  await selected(1,false);
+  await gridValue(sheet,'A4','North');
+  await gridValue(sheet,'A5','Grand Total');
+  await gridValue(sheet,'B5','80');
+  await shot('checklist-xlsx-121-slicer-filter-north');
+  await hit('clear the native slicer filter',slicer+' button[aria-label="清除切片筛选"]');
+  await selected(1,true);
+  await gridValue(sheet,'B6','210');
+  await hit('filter the bound report to South',choice(1));
+  await selected(0,false);
+  await selected(1,true);
+  await gridValue(sheet,'A4','South');
+  await gridValue(sheet,'A5','Grand Total');
+  await gridValue(sheet,'B5','130');
+  await shot('checklist-xlsx-121-slicer-filter-south');
+  await gridValue('Shift summary','B6','210');
+  await gridValue(sheet,'B5','130');
+  await saveDocument();
+
+  const saved=unzipSync(readFileSync(target));
+  const changed=Object.keys(original).filter(key=>!Buffer.from(original[key]).equals(saved[key])).sort();
+  assert.deepEqual(changed,[pivot,cache,'xl/worksheets/sheet2.xml'].sort());
+  assert.match(Buffer.from(saved[cache]).toString(),/<x14:i x="0" s="0"\/><x14:i x="1" s="1"\/>/u);
+  assert.match(Buffer.from(saved[pivot]).toString(),/<items count="2"><item x="1"\/><item x="0" h="1"\/><\/items>/u);
+  await reopenSavedOffice(workbook,grid);
+  await gridValue(sheet,'A4','South');
+  await gridValue(sheet,'B5','130');
+  await exists(slicer+' [role=listbox][aria-readonly="true"]','the saved slicer is read-only after reopening');
+  await selected(0,false);
+  await selected(1,true);
+  await shot('checklist-xlsx-121-native-slicer-filter-reopened');
+  if(savedChecklistSamples) {
+    mkdirSync(savedChecklistSamples,{recursive:true});
+    copyFileSync(target,join(savedChecklistSamples,'xlsx-121-desktop-slicer-filter-reopened.xlsx'));
+  }
+  await toggleMax(false);
+  passed('XLSX-E216');
+}

@@ -1,0 +1,44 @@
+// @ts-nocheck
+import { pdfNameValue, pdfNumberArray } from '../syntax/pdfValueAccessors.js';
+import { readPdfAnnotationPath, supportsPdfAnnotationPath } from '../document/pdfAnnotationPath.js';
+import { existingPdfAnnotationContext } from './pdfAnnotationEditingContext.js';
+import { pdfFixedPrintWatermark } from '../geometry/pdfAnnotationGeometry.js';
+
+export function planPdfAnnotationMove(model, page, command) {
+    const annotation = existingPdfAnnotationContext(model, page, command.annotationId);
+    if (!Number.isFinite(command.x) || !Number.isFinite(command.y)) throw new TypeError('PDF annotation position must contain two finite coordinates');
+    const entries = { ...annotation.object.value.entries };
+    const rect = pdfNumberArray(model.resolve(entries.Rect));
+    if (rect?.length !== 4) throw new Error('The PDF annotation has no editable rectangle');
+    const watermark = pdfFixedPrintWatermark(rect,annotation.object.value,page,value=>model.resolve(value));
+    const location = watermark?.pageRect ?? rect;
+    const dx = command.x - Math.min(location[0], location[2]);
+    const dy = command.y - Math.min(location[1], location[3]);
+    if (watermark) {
+        const [a,b,c,d] = watermark.toMedia;
+        const [xx,xy,yx,yy,x,y] = watermark.matrix;
+        const matrix = [xx,xy,yx,yy,x+a*dx+c*dy,y+b*dx+d*dy];
+        if (!matrix.every(Number.isFinite)) throw new RangeError('PDF watermark position is outside representable page coordinates');
+        entries.FixedPrint = { kind:'dict',entries:{...watermark.fixed.entries,Matrix:matrix} };
+    }
+    const translate = points => {
+        const values = pdfNumberArray(model.resolve(points));
+        if (!values || values.length % 2 !== 0) throw new TypeError('The PDF annotation has malformed coordinate pairs');
+        const moved = values.map((value, index) => value + (index % 2 === 0 ? dx : dy));
+        if (!moved.every(Number.isFinite)) throw new RangeError('PDF annotation position is outside representable page coordinates');
+        return moved;
+    };
+    for (const key of ['Rect', 'QuadPoints', 'L', 'Vertices', 'CL']) if (entries[key] !== undefined) entries[key] = translate(entries[key]);
+    if (entries.InkList !== undefined) {
+        const paths = model.resolve(entries.InkList);
+        if (!Array.isArray(paths)) throw new TypeError('The PDF annotation has an invalid ink path');
+        entries.InkList = paths.map(translate);
+    }
+    const subtype = pdfNameValue(model.resolve(entries.Subtype));
+    if (entries.Path !== undefined && supportsPdfAnnotationPath(model,subtype)) {
+        const path = readPdfAnnotationPath(entries.Path,value => model.resolve(value));
+        if (!path) throw new TypeError('The PDF annotation has a malformed Path');
+        entries.Path = path.map(translate);
+    }
+    return { ref: annotation.ref, entries };
+}

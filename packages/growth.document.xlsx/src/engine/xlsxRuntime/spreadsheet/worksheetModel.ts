@@ -1,0 +1,770 @@
+// @ts-nocheck
+// Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/worksheetModel.mjs
+import { readArchiveText } from '@mokrew/document/opc/opc/package';
+import { OOXML_NAMESPACE, SUPPORTED_XLSX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
+import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
+import { childOoxmlElements, findOoxmlElements, firstOoxmlElement, getOoxmlAttribute, parseOoxmlXml, } from '@mokrew/document/opc/ooxml/xmlAst';
+import { inspectXlsxPackage } from './package.js';
+import { parseXlsxWorkbookModel } from './workbookModel.js';
+import { formatXlsxCellReference, parseXlsxCellRangeReference, parseXlsxCellReference, parseXlsxSequenceOfReferences, } from './cellReference.js';
+import { xlsxWorksheetChildOrder, } from './worksheetSchema.js';
+import { resolveXlsxCells, resolveXlsxRows } from './worksheetGridXml.js';
+import { parseXlsxCellContent, } from './cellContent.js';
+import { countXlsxSharedStrings } from './sharedStrings.js';
+import { resolveXlsxFormulaGroups, } from './formula.js';
+import { parseXlsxDynamicArrayMetadata, } from './formulaMetadata.js';
+import { XLSX_SHOW_DATA_TYPE_ICONS_NAMESPACE, parseXlsxMetadataModel, resolveXlsxCellMetadata, } from './metadata.js';
+import { parseXlsxWorksheetHyperlinks, } from './hyperlink.js';
+import { parseXlsxWorksheetComments, } from './comments.js';
+import { parseXlsxWorksheetDataValidations, } from './dataValidation.js';
+import { parseXlsxWorksheetConditionalFormatting, } from './conditionalFormatting.js';
+import { parseXlsxWorksheetSparklines, } from './sparkline.js';
+import { parseXlsxWorksheetProtection, parseXlsxProtectedRanges, parseXlsxScenarios, parseXlsxCellWatches, parseXlsxIgnoredErrors, } from './worksheetReview.js';
+import { parseXlsxPhoneticProperties, } from './richText.js';
+import { parseXlsxPageMargins, parseXlsxPageSetup, parseXlsxHeaderFooter, parseXlsxPageBreaks, parseXlsxPrintOptions, } from './worksheetPrint.js';
+import { parseXlsxAutoFilter, parseXlsxSortState, } from './filter.js';
+import { parseXlsxCustomSheetViews } from './customSheetView.js';
+import { parseXlsxWorksheetCustomProperties, } from './customProperty.js';
+import { parseXlsxCellSmartTags } from './smartTag.js';
+import { parseXlsxWebPublishItems } from './webPublish.js';
+import { parseXlsxWorksheetExtensions, } from './worksheetExtension.js';
+import { parseXlsxWorksheetTables } from './table.js';
+import { parseXlsxWorksheetDrawings } from './spreadsheetDrawing.js';
+import { parseXlsxThreadedReview } from './threadedComments.js';
+import { defaultXlsxStylesModel, parseXlsxStyleColor, parseXlsxStylesModel, resolveXlsxDifferentialFormat, resolveXlsxNormalFont, resolveXlsxStyle } from './styles.js';
+import { parseXlsxThemeModel } from './theme.js';
+import { evaluateXlsxNumberFormat, xlsxTemporalFormatKind } from './numberFormat.js';
+import { xlsxSerialToDateTime, xlsxSerialToDuration } from './dateSerial.js';
+const ADDITIONAL_CHARACTERISTICS_NAMESPACE = OOXML_NAMESPACE.spreadsheet2010AdditionalCharacteristics;
+const REPEATABLE_WORKSHEET_CHILDREN = new Set([
+    'conditionalFormatting',
+]);
+export function parseXlsxWorksheetModel(entries, stableSheetId, sharedMetadata) {
+    const inspection = inspectXlsxPackage(entries);
+    const workbook = parseXlsxWorkbookModel(entries);
+    const sheet = workbook.sheets.find(({ id }) => id === stableSheetId);
+    if (!sheet)
+        throw new Error(`XLSX worksheet was not found: ${stableSheetId}`);
+    if (sheet.kind !== 'worksheet')
+        throw new Error(`XLSX ${sheet.kind} does not have worksheet child grammar: ${sheet.name}`);
+    const sourceDocument = parseOoxmlXml(readArchiveText(entries, sheet.partPath), sheet.partPath);
+    const sourceRoot = sourceDocument.children.find((node) => node.kind === 'element');
+    const document = processMarkupCompatibility(sourceDocument, SUPPORTED_XLSX_NAMESPACES);
+    const root = document.children.find((node) => node.kind === 'element');
+    if (!root || root.name.namespaceUri !== inspection.profile.spreadsheetml || root.name.localName !== 'worksheet') {
+        throw new Error(`XLSX worksheet root is invalid: ${sheet.partPath}`);
+    }
+    const occurrences = new Map();
+    let previousOrder = -1;
+    const children = [];
+    for (const [position, element] of childOoxmlElements(root).entries()) {
+        if (element.name.namespaceUri !== inspection.profile.spreadsheetml) {
+            if (isMceIgnorableDirectChild(root, element))
+                continue;
+            throw new Error(`Unsupported direct XLSX worksheet extension element: ${element.name.qualifiedName}`);
+        }
+        const kind = element.name.localName;
+        const order = xlsxWorksheetChildOrder(kind);
+        if (order === undefined)
+            throw new Error(`Unsupported XLSX worksheet child: ${element.name.localName}`);
+        if (order < previousOrder) {
+            throw new Error(`XLSX worksheet child order is invalid at ${kind}`);
+        }
+        previousOrder = order;
+        const occurrence = occurrences.get(kind) ?? 0;
+        if (occurrence > 0 && !REPEATABLE_WORKSHEET_CHILDREN.has(kind)) {
+            throw new Error(`Duplicate XLSX worksheet singleton child: ${kind}`);
+        }
+        occurrences.set(kind, occurrence + 1);
+        children.push(Object.freeze({
+            id: `${stableSheetId}:child:${kind}:${occurrence}`,
+            kind,
+            position,
+            occurrence,
+            attributes: Object.freeze(Object.fromEntries(element.attributes.map(({ name, value }) => [name.qualifiedName, value]))),
+            childElementCount: childOoxmlElements(element).length,
+        }));
+    }
+    if (!occurrences.has('sheetData'))
+        throw new Error(`XLSX worksheet sheetData is missing: ${sheet.name}`);
+    const properties = parseWorksheetProperties(firstOoxmlElement(root, inspection.profile.spreadsheetml, 'sheetPr'));
+    const dimension = parseWorksheetDimension(firstOoxmlElement(root, inspection.profile.spreadsheetml, 'dimension'));
+    const sheetViews = firstOoxmlElement(root, inspection.profile.spreadsheetml, 'sheetViews');
+    const views = sheetViews
+        ? childOoxmlElements(sheetViews, inspection.profile.spreadsheetml, 'sheetView').map((view) => parseWorksheetView(view, stableSheetId, Math.max(1, workbook.views.length), inspection.profile.spreadsheetml))
+        : [];
+    const workbookViewIds = new Set();
+    for (const view of views) {
+        if (workbookViewIds.has(view.workbookViewId)) {
+            throw new Error(`Duplicate XLSX sheetView workbookViewId: ${view.workbookViewId}`);
+        }
+        workbookViewIds.add(view.workbookViewId);
+    }
+    const format = parseWorksheetFormat(firstOoxmlElement(root, inspection.profile.spreadsheetml, 'sheetFormatPr'));
+    const protection = parseXlsxWorksheetProtection(firstOoxmlElement(root, inspection.profile.spreadsheetml, 'sheetProtection'));
+    const protectedRanges = parseXlsxProtectedRanges(firstOoxmlElement(root, inspection.profile.spreadsheetml, 'protectedRanges'), inspection.profile.spreadsheetml, stableSheetId);
+    const scenarios = parseXlsxScenarios(firstOoxmlElement(root, inspection.profile.spreadsheetml, 'scenarios'), inspection.profile.spreadsheetml, stableSheetId);
+    const cellWatches = parseXlsxCellWatches(firstOoxmlElement(root, inspection.profile.spreadsheetml, 'cellWatches'), inspection.profile.spreadsheetml, stableSheetId);
+    const ignoredErrors = parseXlsxIgnoredErrors(firstOoxmlElement(root, inspection.profile.spreadsheetml, 'ignoredErrors'), inspection.profile.spreadsheetml, stableSheetId);
+    const autoFilter = parseXlsxAutoFilter(firstOoxmlElement(root, inspection.profile.spreadsheetml, 'autoFilter'), inspection.profile.spreadsheetml, `${stableSheetId}:auto-filter`);
+    const sortState = parseXlsxSortState(firstOoxmlElement(root, inspection.profile.spreadsheetml, 'sortState'), inspection.profile.spreadsheetml, `${stableSheetId}:sort-state`);
+    const customViews = parseXlsxCustomSheetViews(entries, firstOoxmlElement(root, inspection.profile.spreadsheetml, 'customSheetViews'), {
+        namespaceUri: inspection.profile.spreadsheetml,
+        stableSheetId,
+        worksheetPart: sheet.partPath,
+        relationshipAttributeNamespace: inspection.profile.relationshipAttributes,
+        documentRelationshipNamespace: inspection.profile.documentRelationships,
+        workbookViewGuids: new Set(workbook.customWorkbookViews.map(({ guid }) => guid.toUpperCase())),
+    });
+    const customProperties = parseXlsxWorksheetCustomProperties(entries, firstOoxmlElement(root, inspection.profile.spreadsheetml, 'customProperties'), {
+        stableSheetId,
+        worksheetPart: sheet.partPath,
+        namespaceUri: inspection.profile.spreadsheetml,
+        relationshipAttributeNamespace: inspection.profile.relationshipAttributes,
+        documentRelationshipNamespace: inspection.profile.documentRelationships,
+    });
+    const smartTags = parseXlsxCellSmartTags(firstOoxmlElement(root, inspection.profile.spreadsheetml, 'smartTags'), inspection.profile.spreadsheetml, stableSheetId, workbook.smartTagTypes);
+    const webPublishItems = parseXlsxWebPublishItems(firstOoxmlElement(root, inspection.profile.spreadsheetml, 'webPublishItems'), inspection.profile.spreadsheetml, stableSheetId);
+    const extensions = parseXlsxWorksheetExtensions(sourceRoot ?? root, inspection.profile.spreadsheetml, stableSheetId);
+    const columns = firstOoxmlElement(root, inspection.profile.spreadsheetml, 'cols');
+    const columnRanges = columns
+        ? childOoxmlElements(columns, inspection.profile.spreadsheetml, 'col').map((column, index) => parseColumnRange(column, stableSheetId, index))
+        : [];
+    const sheetData = firstOoxmlElement(root, inspection.profile.spreadsheetml, 'sheetData');
+    const sharedStringCount = countXlsxSharedStrings(entries, inspection.parts.sharedStrings, inspection.profile.spreadsheetml);
+    const metadata = sharedMetadata ?? parseXlsxMetadataModel(entries);
+    const dynamicArrayMetadata = parseXlsxDynamicArrayMetadata(entries, inspection.parts.metadata, inspection.profile.spreadsheetml, metadata?.indexBase);
+    const parsedStyles = parseXlsxStylesModel(entries);
+    const styles = parsedStyles?.cellFormats.length ? parsedStyles : defaultXlsxStylesModel();
+    const theme = parseXlsxThemeModel(entries);
+    validateWorksheetStyleIndexes(columnRanges, styles, 'column');
+    const grid = parseRows(sheetData, stableSheetId, inspection.profile.spreadsheetml, sharedStringCount, dynamicArrayMetadata, metadata, {
+        styles, theme, columnRanges, dateSystem: workbook.properties.dateSystem,
+    });
+    const layout = createWorksheetLayout(format, columnRanges, grid.rows, resolveXlsxNormalFont(styles, theme));
+    const mergedRanges = parseMergedCellRanges(firstOoxmlElement(root, inspection.profile.spreadsheetml, 'mergeCells'), stableSheetId, inspection.profile.spreadsheetml);
+    const phoneticElement = firstOoxmlElement(root, inspection.profile.spreadsheetml, 'phoneticPr');
+    const phoneticProperties = phoneticElement
+        ? parseXlsxPhoneticProperties(phoneticElement)
+        : undefined;
+    const printOptions = parseXlsxPrintOptions(firstOoxmlElement(root, inspection.profile.spreadsheetml, 'printOptions'));
+    const pageMargins = parseXlsxPageMargins(firstOoxmlElement(root, inspection.profile.spreadsheetml, 'pageMargins'));
+    const pageSetup = parseXlsxPageSetup(entries, firstOoxmlElement(root, inspection.profile.spreadsheetml, 'pageSetup'), {
+        worksheetPart: sheet.partPath,
+        relationshipAttributeNamespace: inspection.profile.relationshipAttributes,
+        documentRelationshipNamespace: inspection.profile.documentRelationships,
+    });
+    const headerFooter = parseXlsxHeaderFooter(firstOoxmlElement(root, inspection.profile.spreadsheetml, 'headerFooter'), inspection.profile.spreadsheetml);
+    const rowBreaks = parseXlsxPageBreaks(firstOoxmlElement(root, inspection.profile.spreadsheetml, 'rowBreaks'), inspection.profile.spreadsheetml, stableSheetId, 'row');
+    const columnBreaks = parseXlsxPageBreaks(firstOoxmlElement(root, inspection.profile.spreadsheetml, 'colBreaks'), inspection.profile.spreadsheetml, stableSheetId, 'column');
+    const hyperlinks = parseXlsxWorksheetHyperlinks(entries, firstOoxmlElement(root, inspection.profile.spreadsheetml, 'hyperlinks'), {
+        stableSheetId,
+        worksheetPart: sheet.partPath,
+        spreadsheetNamespace: inspection.profile.spreadsheetml,
+        relationshipAttributeNamespace: inspection.profile.relationshipAttributes,
+        documentRelationshipNamespace: inspection.profile.documentRelationships,
+    });
+    const comments = parseXlsxWorksheetComments(entries, {
+        stableSheetId,
+        worksheetPart: sheet.partPath,
+        spreadsheetNamespace: inspection.profile.spreadsheetml,
+        relationshipAttributeNamespace: inspection.profile.relationshipAttributes,
+        documentRelationshipNamespace: inspection.profile.documentRelationships,
+        worksheetRoot: root,
+    });
+    const dataValidations = parseXlsxWorksheetDataValidations(root, stableSheetId, inspection.profile.spreadsheetml);
+    const conditionalFormatting = parseXlsxWorksheetConditionalFormatting(root, stableSheetId, inspection.profile.spreadsheetml);
+    const conditionalFormattingRules = conditionalFormatting.rules.map((rule) => Object.freeze({
+        ...rule,
+        ...(rule.dxfId !== undefined ? {
+            differentialStyle: resolveXlsxDifferentialFormat(styles, theme, rule.dxfId),
+        } : {}),
+    }));
+    const sparklines = parseXlsxWorksheetSparklines(root, stableSheetId, inspection.profile.spreadsheetml);
+    const tables = parseXlsxWorksheetTables(entries, root, {
+        stableSheetId,
+        namespaceUri: inspection.profile.spreadsheetml,
+        worksheetPart: sheet.partPath,
+        relationshipAttributeNamespace: inspection.profile.relationshipAttributes,
+        documentRelationshipNamespace: inspection.profile.documentRelationships,
+    });
+    const drawings = parseXlsxWorksheetDrawings(entries, root, {
+        stableSheetId,
+        spreadsheetNamespace: inspection.profile.spreadsheetml,
+        worksheetPart: sheet.partPath,
+        relationshipAttributeNamespace: inspection.profile.relationshipAttributes,
+        documentRelationshipNamespace: inspection.profile.documentRelationships,
+    });
+    const threadedReview = parseXlsxThreadedReview(entries, {
+        stableSheetId,
+        workbookPart: inspection.parts.workbook,
+        worksheetPart: sheet.partPath,
+        legacyComments: comments.comments,
+    });
+    return Object.freeze({
+        id: sheet.id,
+        sheetId: sheet.sheetId,
+        name: sheet.name,
+        partPath: sheet.partPath,
+        properties,
+        ...(dimension ? { dimension } : {}),
+        views: Object.freeze(views),
+        ...(format ? { format } : {}),
+        ...(protection ? { protection } : {}),
+        protectedRanges,
+        ...(scenarios ? { scenarios } : {}),
+        cellWatches,
+        ignoredErrors,
+        ...(autoFilter ? { autoFilter } : {}),
+        ...(sortState ? { sortState } : {}),
+        customViews,
+        customProperties,
+        smartTags,
+        webPublishItems,
+        extensions,
+        columnRanges: Object.freeze(columnRanges),
+        layout,
+        rows: Object.freeze(grid.rows),
+        cells: Object.freeze(grid.cells),
+        cellPresentations: grid.presentations,
+        mergedRanges,
+        ...(phoneticProperties ? { phoneticProperties } : {}),
+        ...(printOptions ? { printOptions } : {}),
+        ...(pageMargins ? { pageMargins } : {}),
+        ...(pageSetup ? { pageSetup } : {}),
+        ...(headerFooter ? { headerFooter } : {}),
+        ...(rowBreaks ? { rowBreaks } : {}),
+        ...(columnBreaks ? { columnBreaks } : {}),
+        hyperlinks,
+        commentAuthors: comments.authors,
+        comments: comments.comments,
+        ...(comments.commentsPartPath ? { commentsPartPath: comments.commentsPartPath } : {}),
+        ...(comments.legacyDrawingPartPath ? { legacyDrawingPartPath: comments.legacyDrawingPartPath } : {}),
+        dataValidationCollections: dataValidations.collections,
+        dataValidations: dataValidations.validations,
+        conditionalFormattings: conditionalFormatting.formattings,
+        conditionalFormattingRules: Object.freeze(conditionalFormattingRules),
+        sparklineGroups: sparklines.groups,
+        sparklines: sparklines.sparklines,
+        tables,
+        drawings,
+        persons: threadedReview.persons,
+        threadedComments: threadedReview.comments,
+        reviewConversations: threadedReview.conversations,
+        children: Object.freeze(children),
+    });
+}
+function parseMergedCellRanges(container, stableSheetId, namespaceUri) {
+    if (!container)
+        return Object.freeze([]);
+    const elements = childOoxmlElements(container);
+    if (elements.some((element) => element.name.namespaceUri !== namespaceUri || element.name.localName !== 'mergeCell')) {
+        throw new Error('XLSX mergeCells contains an unsupported child element');
+    }
+    const rawCount = getOoxmlAttribute(container, undefined, 'count');
+    if (rawCount !== undefined) {
+        if (!/^\d+$/u.test(rawCount) || Number(rawCount) !== elements.length) {
+            throw new Error(`XLSX mergeCells count ${rawCount} does not match ${elements.length} mergeCell elements`);
+        }
+    }
+    const ranges = [];
+    for (const element of elements) {
+        const raw = getOoxmlAttribute(element, undefined, 'ref');
+        if (!raw)
+            throw new Error('XLSX mergeCell ref is required');
+        const range = parseXlsxCellRangeReference(raw);
+        if (range.startCell === range.endCell) {
+            throw new Error(`XLSX merged-cell range must contain at least two cells: ${range.reference}`);
+        }
+        const duplicate = ranges.find(({ reference }) => reference === range.reference);
+        if (duplicate)
+            throw new Error(`Duplicate XLSX merged-cell range: ${range.reference}`);
+        const overlap = ranges.find((candidate) => cellRangesOverlap(candidate, range));
+        if (overlap) {
+            throw new Error(`XLSX merged-cell ranges overlap: ${overlap.reference} and ${range.reference}`);
+        }
+        ranges.push(Object.freeze({
+            id: `${stableSheetId}:merge:${range.reference}`,
+            reference: range.reference,
+            startCell: range.startCell,
+            endCell: range.endCell,
+            topLeftCell: range.startCell,
+            rowCount: range.end.row - range.start.row + 1,
+            columnCount: range.end.column - range.start.column + 1,
+        }));
+    }
+    return Object.freeze(ranges);
+}
+function cellRangesOverlap(left, right) {
+    const first = parseXlsxCellRangeReference(left.reference);
+    return first.start.column <= right.end.column
+        && first.end.column >= right.start.column
+        && first.start.row <= right.end.row
+        && first.end.row >= right.start.row;
+}
+function isMceIgnorableDirectChild(worksheet, child) {
+    const namespaceByPrefix = new Map();
+    const ignorablePrefixes = new Set();
+    for (const element of [worksheet, child]) {
+        for (const attribute of element.attributes) {
+            if (attribute.name.namespaceUri !== OOXML_NAMESPACE.xmlns)
+                continue;
+            const prefix = attribute.name.qualifiedName === 'xmlns' ? '' : attribute.name.localName;
+            namespaceByPrefix.set(prefix, attribute.value);
+        }
+        for (const prefix of (getOoxmlAttribute(element, OOXML_NAMESPACE.markupCompatibility, 'Ignorable') ?? '').trim().split(/\s+/u).filter(Boolean)) {
+            ignorablePrefixes.add(prefix);
+        }
+    }
+    for (const prefix of ignorablePrefixes) {
+        if (namespaceByPrefix.get(prefix) === child.name.namespaceUri)
+            return true;
+    }
+    return false;
+}
+function parseWorksheetProperties(element) {
+    if (!element)
+        return Object.freeze({});
+    const syncReference = getOoxmlAttribute(element, undefined, 'syncRef');
+    const pageSetup = firstOoxmlElement(element, element.name.namespaceUri, 'pageSetUpPr');
+    const tabColor = firstOoxmlElement(element, element.name.namespaceUri, 'tabColor');
+    const outline = firstOoxmlElement(element, element.name.namespaceUri, 'outlinePr');
+    return Object.freeze({
+        ...(tabColor ? { tabColor: parseXlsxStyleColor(tabColor, 'worksheet tab color') } : {}),
+        ...(outline ? { summaryBelow: booleanAttribute(outline, 'summaryBelow', true),
+            summaryRight: booleanAttribute(outline, 'summaryRight', true) } : {}),
+        ...optionalProperty('syncHorizontal', optionalBooleanAttribute(element, 'syncHorizontal')),
+        ...optionalProperty('syncVertical', optionalBooleanAttribute(element, 'syncVertical')),
+        ...(syncReference === undefined ? {} : {
+            syncReference: parseXlsxCellRangeReference(syncReference).reference,
+        }),
+        ...optionalProperty('transitionEvaluation', optionalBooleanAttribute(element, 'transitionEvaluation')),
+        ...optionalProperty('transitionEntry', optionalBooleanAttribute(element, 'transitionEntry')),
+        ...optionalProperty('published', optionalBooleanAttribute(element, 'published')),
+        ...optionalProperty('codeName', getOoxmlAttribute(element, undefined, 'codeName')),
+        ...optionalProperty('filterMode', optionalBooleanAttribute(element, 'filterMode')),
+        ...optionalProperty('enableFormatConditionsCalculation', optionalBooleanAttribute(element, 'enableFormatConditionsCalculation')),
+        ...(pageSetup ? optionalProperty('fitToPage', optionalBooleanAttribute(pageSetup, 'fitToPage')) : {}),
+    });
+}
+function parseWorksheetDimension(element) {
+    if (!element)
+        return undefined;
+    const raw = getOoxmlAttribute(element, undefined, 'ref');
+    if (!raw)
+        throw new Error('XLSX worksheet dimension ref is required');
+    const range = parseXlsxCellRangeReference(raw);
+    return Object.freeze({
+        reference: range.reference,
+        startCell: range.startCell,
+        endCell: range.endCell,
+    });
+}
+function parseWorksheetView(element, stableSheetId, workbookViewCount, namespaceUri) {
+    const workbookViewId = requiredUnsignedInteger(element, 'workbookViewId');
+    if (workbookViewId >= workbookViewCount) {
+        throw new Error(`XLSX sheetView workbookViewId does not identify a workbook view: ${workbookViewId}`);
+    }
+    const view = getOoxmlAttribute(element, undefined, 'view') ?? 'normal';
+    if (!isWorksheetViewKind(view))
+        throw new Error(`XLSX sheet view kind is invalid: ${view}`);
+    const topLeftCell = optionalCellReference(element, 'topLeftCell');
+    const colorId = optionalUnsignedInteger(element, 'colorId');
+    const zoomScale = optionalZoomScale(element, 'zoomScale');
+    const zoomScaleNormal = optionalZoomScale(element, 'zoomScaleNormal');
+    const zoomScaleSheetLayoutView = optionalZoomScale(element, 'zoomScaleSheetLayoutView');
+    const zoomScalePageLayoutView = optionalZoomScale(element, 'zoomScalePageLayoutView');
+    const panes = childOoxmlElements(element, namespaceUri, 'pane');
+    if (panes.length > 1)
+        throw new Error('XLSX sheetView contains duplicate pane elements');
+    const pane = panes[0] ? parseXlsxWorksheetPane(panes[0]) : undefined;
+    const selections = childOoxmlElements(element, namespaceUri, 'selection').map(parseXlsxWorksheetSelection);
+    const selectionPanes = new Set();
+    for (const selection of selections) {
+        if (selectionPanes.has(selection.pane)) {
+            throw new Error(`Duplicate XLSX selection pane: ${selection.pane}`);
+        }
+        selectionPanes.add(selection.pane);
+    }
+    return Object.freeze({
+        id: `${stableSheetId}:view:${workbookViewId}`,
+        workbookViewId,
+        windowProtection: booleanAttribute(element, 'windowProtection', false),
+        showFormulas: booleanAttribute(element, 'showFormulas', false),
+        showGridLines: booleanAttribute(element, 'showGridLines', true),
+        showRowColumnHeaders: booleanAttribute(element, 'showRowColHeaders', true),
+        showZeros: booleanAttribute(element, 'showZeros', true),
+        rightToLeft: booleanAttribute(element, 'rightToLeft', false),
+        tabSelected: booleanAttribute(element, 'tabSelected', false),
+        showRuler: booleanAttribute(element, 'showRuler', true),
+        showOutlineSymbols: booleanAttribute(element, 'showOutlineSymbols', true),
+        defaultGridColor: booleanAttribute(element, 'defaultGridColor', true),
+        showWhiteSpace: booleanAttribute(element, 'showWhiteSpace', true),
+        showDataTypeIcons: parseShowDataTypeIcons(element),
+        view,
+        ...(topLeftCell ? { topLeftCell } : {}),
+        ...(colorId !== undefined ? { colorId } : {}),
+        ...(zoomScale !== undefined ? { zoomScale } : {}),
+        ...(zoomScaleNormal !== undefined ? { zoomScaleNormal } : {}),
+        ...(zoomScaleSheetLayoutView !== undefined ? { zoomScaleSheetLayoutView } : {}),
+        ...(zoomScalePageLayoutView !== undefined ? { zoomScalePageLayoutView } : {}),
+        ...(pane ? { pane } : {}),
+        selections: Object.freeze(selections),
+    });
+}
+function parseShowDataTypeIcons(element) {
+    const declarations = findOoxmlElements(element, XLSX_SHOW_DATA_TYPE_ICONS_NAMESPACE, 'showDataTypeIcons');
+    if (declarations.length > 1)
+        throw new Error('XLSX sheet view contains duplicate showDataTypeIcons extensions');
+    return declarations[0] ? booleanAttribute(declarations[0], 'visible', true) : true;
+}
+export function parseXlsxWorksheetPane(element) {
+    const xSplit = optionalFiniteNonNegativeNumber(element, 'xSplit');
+    const ySplit = optionalFiniteNonNegativeNumber(element, 'ySplit');
+    const topLeftCell = optionalCellReference(element, 'topLeftCell');
+    const activePane = getOoxmlAttribute(element, undefined, 'activePane') ?? 'topLeft';
+    const state = getOoxmlAttribute(element, undefined, 'state') ?? 'split';
+    if (!isPanePosition(activePane))
+        throw new Error(`XLSX pane activePane is invalid: ${activePane}`);
+    if (!isPaneState(state))
+        throw new Error(`XLSX pane state is invalid: ${state}`);
+    validateFrozenSplits(state, xSplit, ySplit);
+    return Object.freeze({
+        ...(xSplit !== undefined ? { xSplit } : {}),
+        ...(ySplit !== undefined ? { ySplit } : {}),
+        ...(topLeftCell ? { topLeftCell } : {}),
+        activePane,
+        state,
+    });
+}
+export function parseXlsxWorksheetSelection(element) {
+    const pane = getOoxmlAttribute(element, undefined, 'pane') ?? 'topLeft';
+    if (!isPanePosition(pane))
+        throw new Error(`XLSX selection pane is invalid: ${pane}`);
+    const activeCell = optionalCellReference(element, 'activeCell') ?? 'A1';
+    const activeCellId = optionalUnsignedInteger(element, 'activeCellId') ?? 0;
+    const sqref = getOoxmlAttribute(element, undefined, 'sqref');
+    const ranges = sqref === undefined ? Object.freeze(['A1']) : parseXlsxSequenceOfReferences(sqref);
+    if (activeCellId >= ranges.length) {
+        throw new Error(`XLSX selection activeCellId ${activeCellId} exceeds sqref range count ${ranges.length}`);
+    }
+    return Object.freeze({ pane, activeCell, activeCellId, ranges });
+}
+function parseWorksheetFormat(element) {
+    if (!element)
+        return undefined;
+    const defaultRowHeight = constrainedFiniteNumber(element, 'defaultRowHeight', 0, 409.5, true);
+    const defaultColumnWidth = constrainedFiniteNumber(element, 'defaultColWidth', 0, 65_535.999_999, false);
+    const dyDescent = namespacedFiniteNumber(element, ADDITIONAL_CHARACTERISTICS_NAMESPACE, 'dyDescent', 0);
+    return Object.freeze({
+        baseColumnWidth: constrainedUnsignedInteger(element, 'baseColWidth', 255, false) ?? 8,
+        ...(defaultColumnWidth !== undefined ? { defaultColumnWidth } : {}),
+        defaultRowHeight,
+        customHeight: booleanAttribute(element, 'customHeight', false),
+        zeroHeight: booleanAttribute(element, 'zeroHeight', false),
+        thickTop: booleanAttribute(element, 'thickTop', false),
+        thickBottom: booleanAttribute(element, 'thickBottom', false),
+        outlineLevelRow: constrainedUnsignedInteger(element, 'outlineLevelRow', 7, false) ?? 0,
+        outlineLevelColumn: constrainedUnsignedInteger(element, 'outlineLevelCol', 7, false) ?? 0,
+        ...(dyDescent !== undefined ? { dyDescent } : {}),
+    });
+}
+function parseColumnRange(element, stableSheetId, index) {
+    const min = constrainedUnsignedInteger(element, 'min', 16_384, true);
+    const max = constrainedUnsignedInteger(element, 'max', 16_384, true);
+    if (min < 1 || max < 1 || min > max) {
+        throw new Error(`XLSX column range is invalid: ${min}:${max}`);
+    }
+    const width = constrainedFiniteNumber(element, 'width', 0, 255, false);
+    const styleIndex = constrainedUnsignedInteger(element, 'style', 65_429, false);
+    return Object.freeze({
+        id: `${stableSheetId}:column-range:${index}`,
+        min,
+        max,
+        ...(width !== undefined ? { width } : {}),
+        ...(styleIndex !== undefined ? { styleIndex } : {}),
+        hidden: booleanAttribute(element, 'hidden', false),
+        bestFit: booleanAttribute(element, 'bestFit', false),
+        customWidth: booleanAttribute(element, 'customWidth', false),
+        phonetic: booleanAttribute(element, 'phonetic', false),
+        outlineLevel: constrainedUnsignedInteger(element, 'outlineLevel', 7, false) ?? 0,
+        collapsed: booleanAttribute(element, 'collapsed', false),
+    });
+}
+function parseRows(sheetData, stableSheetId, namespaceUri, sharedStringCount, dynamicArrayMetadata, metadata, styleContext) {
+    const cells = [];
+    const presentations = new Map();
+    const rows = resolveXlsxRows(sheetData, namespaceUri).map(({ element, index }) => {
+        const styleIndex = constrainedUnsignedInteger(element, 's', 65_490, false);
+        if (styleIndex !== undefined)
+            assertWorksheetStyleIndex(styleIndex, styleContext.styles, `row ${index}`);
+        const height = constrainedFiniteNumber(element, 'ht', 0, 409.5, false);
+        const dyDescent = namespacedFiniteNumber(element, ADDITIONAL_CHARACTERISTICS_NAMESPACE, 'dyDescent', 0);
+        for (const cell of resolveXlsxCells(element, index, namespaceUri)) {
+            const rawStyleIndex = getOoxmlAttribute(cell.element, undefined, 's');
+            const parsedStyleIndex = rawStyleIndex !== undefined && /^\d+$/u.test(rawStyleIndex.trim()) ? Number(rawStyleIndex) : undefined;
+            const styleCount = styleContext.styles.cellFormats.length;
+            const cellStyleIndex = Number.isSafeInteger(parsedStyleIndex) && parsedStyleIndex < styleCount ? parsedStyleIndex : undefined;
+            const cellMetadataIndex = optionalUnsignedInteger(cell.element, 'cm');
+            const valueMetadataIndex = optionalUnsignedInteger(cell.element, 'vm');
+            const dynamicMetadata = cellMetadataIndex === undefined
+                ? undefined
+                : dynamicArrayMetadata.get(cellMetadataIndex);
+            const resolvedMetadata = resolveXlsxCellMetadata(metadata, cellMetadataIndex, valueMetadataIndex);
+            const parsedContent = parseXlsxCellContent(cell.element, namespaceUri, sharedStringCount, `${stableSheetId}:cell:${cell.address}:inline`, cell.address, dynamicMetadata);
+            if (dynamicMetadata && !parsedContent.formula) {
+                throw new Error(`XLSX dynamic-array metadata on ${cell.address} requires an array formula`);
+            }
+            const rowStyleIndex = styleIndex !== undefined && booleanAttribute(element, 'customFormat', false) ? styleIndex : undefined;
+            const inheritedColumnStyle = columnStyleIndex(styleContext.columnRanges, cell.reference.column);
+            const effectiveStyleIndex = cellStyleIndex ?? rowStyleIndex ?? inheritedColumnStyle ?? 0;
+            const resolvedStyle = resolveXlsxStyle(styleContext.styles, styleContext.theme, effectiveStyleIndex);
+            const styleDiagnostic = rawStyleIndex !== undefined && cellStyleIndex === undefined
+                ? Object.freeze({ code:'invalid-style-index', value:rawStyleIndex, styleCount, fallback:effectiveStyleIndex }) : undefined;
+            const display = xlsxCellDisplayPresentation(parsedContent.content, resolvedStyle.numberFormat.code, styleContext.dateSystem);
+            presentations.set(cell.address, Object.freeze({
+                effectiveStyleIndex,
+                styleSource: Object.freeze({
+                    kind: cellStyleIndex !== undefined ? 'cell' : rowStyleIndex !== undefined ? 'row'
+                        : inheritedColumnStyle !== undefined ? 'column' : 'default',
+                    cell: cellStyleIndex, row: rowStyleIndex, column: inheritedColumnStyle,
+                }),
+                resolvedStyle,
+                ...(styleDiagnostic ? { styleDiagnostic } : {}),
+                ...display,
+            }));
+            cells.push(Object.freeze({
+                id: `${stableSheetId}:cell:${cell.address}`,
+                reference: cell.address,
+                row: cell.reference.row,
+                column: cell.reference.column,
+                ...(cellStyleIndex !== undefined ? { styleIndex: cellStyleIndex } : {}),
+                ...(styleDiagnostic ? { styleDiagnostic } : {}),
+                ...(cellMetadataIndex !== undefined ? { cellMetadataIndex } : {}),
+                ...(valueMetadataIndex !== undefined ? { valueMetadataIndex } : {}),
+                ...(resolvedMetadata ? { metadata: resolvedMetadata } : {}),
+                phonetic: booleanAttribute(cell.element, 'ph', false),
+                storageType: parsedContent.storageType,
+                ...(parsedContent.content ? { content: parsedContent.content } : {}),
+                ...(parsedContent.formula ? { formula: parsedContent.formula } : {}),
+            }));
+        }
+        return Object.freeze({
+            id: `${stableSheetId}:row:${index}`,
+            index,
+            spans: parseColumnSpans(getOoxmlAttribute(element, undefined, 'spans')),
+            ...(styleIndex !== undefined ? { styleIndex } : {}),
+            customFormat: booleanAttribute(element, 'customFormat', false),
+            ...(height !== undefined ? { height } : {}),
+            hidden: booleanAttribute(element, 'hidden', false),
+            customHeight: booleanAttribute(element, 'customHeight', false),
+            outlineLevel: constrainedUnsignedInteger(element, 'outlineLevel', 7, false) ?? 0,
+            collapsed: booleanAttribute(element, 'collapsed', false),
+            thickTop: booleanAttribute(element, 'thickTop', false),
+            thickBottom: booleanAttribute(element, 'thickBot', false),
+            phonetic: booleanAttribute(element, 'ph', false),
+            ...(dyDescent !== undefined ? { dyDescent } : {}),
+        });
+    });
+    const resolutions = resolveXlsxFormulaGroups(cells);
+    const resolvedCells = cells.map((cell) => {
+        const resolution = resolutions.get(cell.reference);
+        if (!resolution)
+            return cell;
+        const { formula: _formula, formulaMembership: _membership, ...base } = cell;
+        return Object.freeze({
+            ...base,
+            ...(resolution.formula ? { formula: resolution.formula } : {}),
+            ...(resolution.membership ? { formulaMembership: resolution.membership } : {}),
+        });
+    });
+    return Object.freeze({ rows: Object.freeze(rows), cells: Object.freeze(resolvedCells), presentations });
+}
+
+function validateWorksheetStyleIndexes(columnRanges, styles, label) {
+    for (const range of columnRanges) {
+        if (range.styleIndex !== undefined)
+            assertWorksheetStyleIndex(range.styleIndex, styles, `${label} ${range.min}:${range.max}`);
+    }
+}
+
+function assertWorksheetStyleIndex(index, styles, label) {
+    if (index < 0 || index >= styles.cellFormats.length)
+        throw new RangeError(`XLSX ${label} style index ${index} is outside cellXfs 0:${styles.cellFormats.length - 1}`);
+}
+
+function columnStyleIndex(ranges, column) {
+    return ranges.find(({ min, max }) => column >= min && column <= max)?.styleIndex;
+}
+
+function xlsxCellDisplayPresentation(content, formatCode, dateSystem) {
+    if (!content)
+        return {};
+    if (content.kind === 'number') {
+        const numberFormatEvaluation = evaluateXlsxNumberFormat(content.value, formatCode, { dateSystem });
+        let temporal;
+        if (numberFormatEvaluation.kind === 'dateTime') {
+            const style = xlsxTemporalFormatKind(formatCode, numberFormatEvaluation.sectionIndex);
+            const value = style === 'elapsed' ? xlsxSerialToDuration(content.value) : xlsxSerialToDateTime(content.value,dateSystem);
+            const kind = style === 'calendar' && value.kind ? value.kind : style;
+            temporal = Object.freeze({ kind, dateSystem, serial:content.value, value });
+        }
+        return { displayValue: numberFormatEvaluation.text, numberFormatEvaluation, ...(temporal ? { temporal } : {}) };
+    }
+    if (content.kind === 'date') return { displayValue:content.iso, temporal:Object.freeze({kind:'isoDate', iso:content.iso}) };
+    if (content.kind === 'boolean')
+        return { displayValue: content.value ? 'TRUE' : 'FALSE' };
+    if (content.kind === 'inlineString' || content.kind === 'formulaString')
+        return { displayValue: content.value?.text ?? content.value };
+    return {};
+}
+
+function createWorksheetLayout(format, columnRanges, rows, normalFont) {
+    const columns = new Map();
+    for (const range of columnRanges) {
+        for (let column = range.min; column <= range.max; column += 1)
+            columns.set(column, Object.freeze({ ...range, column }));
+    }
+    const rowMap = new Map(rows.map((row) => [row.index, Object.freeze({
+        row: row.index,
+        height: row.height ?? format?.defaultRowHeight ?? 15,
+        hidden: row.hidden,
+        outlineLevel: row.outlineLevel,
+        collapsed: row.collapsed,
+        ...(row.styleIndex !== undefined ? { styleIndex: row.styleIndex } : {}),
+    })]));
+    return Object.freeze({
+        defaultRowHeight: format?.defaultRowHeight ?? 15,
+        defaultColumnWidth: format?.defaultColumnWidth,
+        baseColumnWidth: format?.baseColumnWidth ?? 8,
+        normalFont,
+        rows: rowMap,
+        columns,
+    });
+}
+function parseColumnSpans(raw) {
+    if (raw === undefined || !raw.trim())
+        return Object.freeze([]);
+    return Object.freeze(raw.trim().split(/\s+/u).map((token) => {
+        const match = /^(\d+):(\d+)$/u.exec(token);
+        if (!match)
+            throw new Error(`XLSX row column span is invalid: ${token}`);
+        const min = Number(match[1]);
+        const max = Number(match[2]);
+        if (!Number.isSafeInteger(min) || !Number.isSafeInteger(max) || min < 1 || max > 16_384 || min > max) {
+            throw new Error(`XLSX row column span is invalid: ${token}`);
+        }
+        return Object.freeze({ min, max });
+    }));
+}
+function optionalCellReference(element, name) {
+    const raw = getOoxmlAttribute(element, undefined, name);
+    return raw === undefined ? undefined : formatXlsxCellReference(parseXlsxCellReference(raw));
+}
+function constrainedUnsignedInteger(element, name, maximum, required) {
+    const raw = getOoxmlAttribute(element, undefined, name);
+    if (raw === undefined) {
+        if (required)
+            throw new Error(`XLSX ${name} is required`);
+        return undefined;
+    }
+    const value = parseUnsignedInteger(raw, name);
+    if (value > maximum)
+        throw new Error(`XLSX ${name} is out of range: ${value}`);
+    return value;
+}
+function constrainedFiniteNumber(element, name, minimum, maximum, required) {
+    const raw = getOoxmlAttribute(element, undefined, name);
+    if (raw === undefined) {
+        if (required)
+            throw new Error(`XLSX ${name} is required`);
+        return undefined;
+    }
+    const value = Number(raw);
+    if (!Number.isFinite(value) || value < minimum || value > maximum) {
+        throw new Error(`XLSX ${name} must be between ${minimum} and ${maximum}: ${raw}`);
+    }
+    return value;
+}
+function namespacedFiniteNumber(element, namespaceUri, name, minimum) {
+    const raw = getOoxmlAttribute(element, namespaceUri, name);
+    if (raw === undefined)
+        return undefined;
+    const value = Number(raw);
+    if (!Number.isFinite(value) || value < minimum) {
+        throw new Error(`XLSX ${name} must be a finite number no smaller than ${minimum}: ${raw}`);
+    }
+    return value;
+}
+function optionalBooleanAttribute(element, name) {
+    const raw = getOoxmlAttribute(element, undefined, name);
+    return raw === undefined ? undefined : parseBooleanLexical(raw, name);
+}
+function booleanAttribute(element, name, fallback) {
+    const raw = getOoxmlAttribute(element, undefined, name);
+    return raw === undefined ? fallback : parseBooleanLexical(raw, name);
+}
+function parseBooleanLexical(raw, name) {
+    if (raw === '1' || raw === 'true' || raw === 'on')
+        return true;
+    if (raw === '0' || raw === 'false' || raw === 'off')
+        return false;
+    throw new Error(`XLSX ${name} boolean is invalid: ${raw}`);
+}
+function requiredUnsignedInteger(element, name) {
+    const raw = getOoxmlAttribute(element, undefined, name);
+    if (raw === undefined)
+        throw new Error(`XLSX ${name} is required`);
+    return parseUnsignedInteger(raw, name);
+}
+function optionalUnsignedInteger(element, name) {
+    const raw = getOoxmlAttribute(element, undefined, name);
+    return raw === undefined ? undefined : parseUnsignedInteger(raw, name);
+}
+function parseUnsignedInteger(raw, name) {
+    if (!/^\d+$/u.test(raw))
+        throw new Error(`XLSX ${name} must be an unsigned integer: ${raw}`);
+    const value = Number(raw);
+    if (!Number.isSafeInteger(value) || value > 0xFFFF_FFFF)
+        throw new Error(`XLSX ${name} is out of range: ${raw}`);
+    return value;
+}
+function optionalFiniteNonNegativeNumber(element, name) {
+    const raw = getOoxmlAttribute(element, undefined, name);
+    if (raw === undefined)
+        return undefined;
+    const value = Number(raw);
+    if (!Number.isFinite(value) || value < 0) {
+        throw new Error(`XLSX ${name} must be a finite non-negative number: ${raw}`);
+    }
+    return value;
+}
+function optionalZoomScale(element, name) {
+    const value = optionalUnsignedInteger(element, name);
+    if (value !== undefined && (value < 10 || value > 400)) {
+        throw new Error(`XLSX ${name} zoom scale must be between 10 and 400: ${value}`);
+    }
+    return value;
+}
+function validateFrozenSplits(state, xSplit, ySplit) {
+    if (state === 'split')
+        return;
+    if (xSplit !== undefined && !Number.isSafeInteger(xSplit)) {
+        throw new Error(`XLSX frozen pane xSplit must be an integer: ${xSplit}`);
+    }
+    if (ySplit !== undefined && !Number.isSafeInteger(ySplit)) {
+        throw new Error(`XLSX frozen pane ySplit must be an integer: ${ySplit}`);
+    }
+}
+function isPanePosition(value) {
+    return value === 'topLeft' || value === 'topRight' || value === 'bottomLeft' || value === 'bottomRight';
+}
+function isPaneState(value) {
+    return value === 'split' || value === 'frozen' || value === 'frozenSplit';
+}
+function isWorksheetViewKind(value) {
+    return value === 'normal' || value === 'pageBreakPreview' || value === 'pageLayout';
+}
+function optionalProperty(key, value) {
+    return value === undefined ? {} : { [key]: value };
+}

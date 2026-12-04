@@ -1,0 +1,3 @@
+Adobe Mapping Resources for PDF
+https://github.com/adobe-type-tools/mapping-resources-pdf/tree/2dd5e53fb74a01718b9dfd448a0d1cce6fff2aa5/pdf2unicode
+Original ToUnicode character collection mappings. See LICENSE.txt.

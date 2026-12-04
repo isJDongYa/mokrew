@@ -1,0 +1,84 @@
+import { OOXML_NAMESPACE } from '../opc/ooxml/namespaces.js';
+import { ooxmlName, serializeOoxmlXml } from '../opc/ooxml/xmlAst.js';
+import { writeArchiveText, writeOoxmlArchive } from '../opc/opc/package.js';
+import { sheetColumn } from '../sheet-layout.js';
+
+export const CHART_WORKBOOK_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+const WORKSHEET_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml';
+const WORKBOOK_TYPE = CHART_WORKBOOK_TYPE + '.main+xml';
+const RELATIONSHIPS_TYPE = 'application/vnd.openxmlformats-package.relationships+xml';
+const SHEET = 'Sheet1';
+type Series = { name: string; categories: string[]; values: number[] };
+type Attribute = { name: ReturnType<typeof ooxmlName>; value: string };
+type Text = { kind: 'text'; value: string };
+type Element = { kind: 'element'; name: Attribute['name']; attributes: Attribute[]; children: (Element | Text)[] };
+
+const prop = (key: string, value: string | number): Attribute => ({ name: ooxmlName('', key, ''), value: String(value) });
+const namespace = (prefix: string, value: string): Attribute => ({ name: prefix
+  ? ooxmlName('xmlns', prefix, OOXML_NAMESPACE.xmlns) : ooxmlName('', 'xmlns', OOXML_NAMESPACE.xmlns), value });
+const contents = (value: string | number) => [{ kind: 'text' as const, value: String(value) }];
+const element = (name: string, uri: string, attributes: Attribute[] = [], children: (Element | Text)[] = []): Element =>
+  ({ kind: 'element', name: ooxmlName('', name, uri), attributes, children });
+
+export function createChartWorkbook(series: Series[], strict: boolean) {
+  if (series.length * 2 > 16_384 || series.some(item => item.values.length > 1_048_575)) {
+    throw new RangeError('Office chart data does not fit an embedded worksheet');
+  }
+  const spreadsheet = strict ? OOXML_NAMESPACE.strictSpreadsheetml : OOXML_NAMESPACE.spreadsheetml;
+  const officeRelations = strict ? OOXML_NAMESPACE.strictRelationshipAttributes : OOXML_NAMESPACE.relationshipAttributes;
+  const packageRelations = OOXML_NAMESPACE.relationships;
+  const contentTypes = OOXML_NAMESPACE.contentTypes;
+  const node = (name: string, attrs: Attribute[] = [], children: (Element | Text)[] = []) => element(name, spreadsheet, attrs, children);
+  const rowMap = new Map<number, Element[]>();
+  const addCell = (column: string, row: number, value: string | number) => {
+    const children = rowMap.get(row) ?? [];
+    const address = column + row;
+    children.push(typeof value === 'number'
+      ? node('c', [prop('r', address), prop('t', 'n')], [node('v', [], contents(value))])
+      : node('c', [prop('r', address), prop('t', 'inlineStr')], [
+        node('is', [], [node('t', [{ name: ooxmlName('xml', 'space', OOXML_NAMESPACE.xml), value: 'preserve' }], contents(value))]),
+      ]));
+    rowMap.set(row, children);
+  };
+  const references = series.map((item, index) => {
+    const labels = sheetColumn(index * 2 + 1);
+    const measures = sheetColumn(index * 2 + 2);
+    addCell(labels, 1, 'Category');
+    addCell(measures, 1, item.name);
+    for (const [offset, label] of item.categories.entries()) {
+      addCell(labels, offset + 2, label);
+      addCell(measures, offset + 2, item.values[offset]!);
+    }
+    const last = item.values.length + 1;
+    return {
+      name: SHEET + '!$' + measures + '$1',
+      categories: SHEET + '!$' + labels + '$2:$' + labels + '$' + last,
+      values: SHEET + '!$' + measures + '$2:$' + measures + '$' + last,
+    };
+  });
+  const entries = new Map<string, Uint8Array>();
+  const write = (path: string, root: Element) => writeArchiveText(entries, path,
+    serializeOoxmlXml({ kind: 'document', declarations: [], children: [root] }));
+  const typeNode = (name: string, props: Attribute[]) => element(name, contentTypes, props);
+  write('[Content_Types].xml', element('Types', contentTypes, [namespace('', contentTypes)], [
+    typeNode('Default', [prop('Extension', 'rels'), prop('ContentType', RELATIONSHIPS_TYPE)]),
+    typeNode('Override', [prop('PartName', '/xl/workbook.xml'), prop('ContentType', WORKBOOK_TYPE)]),
+    typeNode('Override', [prop('PartName', '/xl/worksheets/sheet1.xml'), prop('ContentType', WORKSHEET_TYPE)]),
+  ]));
+  const relations = (kind: string, target: string) =>
+    element('Relationships', packageRelations, [namespace('', packageRelations)], [
+      element('Relationship', packageRelations,
+        [prop('Id', 'rId1'), prop('Type', officeRelations + '/' + kind), prop('Target', target)]),
+    ]);
+  write('_rels/.rels', relations('officeDocument', 'xl/workbook.xml'));
+  write('xl/_rels/workbook.xml.rels', relations('worksheet', 'worksheets/sheet1.xml'));
+  write('xl/workbook.xml', node('workbook', [namespace('', spreadsheet), namespace('r', officeRelations)], [
+    node('sheets', [], [node('sheet', [prop('name', SHEET), prop('sheetId', 1),
+      { name: ooxmlName('r', 'id', officeRelations), value: 'rId1' }])]),
+    node('calcPr', [prop('fullCalcOnLoad', 1)]),
+  ]));
+  write('xl/worksheets/sheet1.xml', node('worksheet', [namespace('', spreadsheet)], [
+    node('sheetData', [], [...rowMap].map(([row, cells]) => node('row', [prop('r', row)], cells))),
+  ]));
+  return { bytes: writeOoxmlArchive(entries), references };
+}

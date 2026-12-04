@@ -1,0 +1,192 @@
+// @ts-nocheck
+// Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/editor.mjs
+import { readArchiveText, writeArchiveText } from '@mokrew/document/opc/opc/package';
+import { childOoxmlElements, findOoxmlElements, firstOoxmlElement, ooxmlElement, ooxmlName, parseOoxmlXml, serializeOoxmlXml, } from '@mokrew/document/opc/ooxml/xmlAst';
+import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
+import { OOXML_NAMESPACE, SUPPORTED_XLSX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
+import { inspectXlsxPackage } from './package.js';
+import { parseXlsxWorkbookModel } from './workbookModel.js';
+import { xlsxWorksheetChildOrder } from './worksheetSchema.js';
+import { formatXlsxCellReference, parseXlsxCellReference, } from './cellReference.js';
+import { ensureXlsxCell, ensureXlsxRow, resolveXlsxCells, resolveXlsxRows, updateXlsxWorksheetDimension, xlsxCellHasNoSemanticContent, xlsxRowHasNoSemanticContent, } from './worksheetGridXml.js';
+import { validateXlsxTypedCellContent, writeXlsxTypedCellContent, } from './cellContent.js';
+import { countXlsxSharedStrings } from './sharedStrings.js';
+import { parseXlsxWorksheetModel } from './worksheetModel.js';
+import { applyXlsxFormulaMetadataAssignment, applyXlsxMetadataCellOperation, writeXlsxPlannedMetadata, } from './metadataEditor.js';
+import { enforceXlsxDataValidationInputs } from './dataSemantics.js';
+export function applyXlsxWorksheetEdit(entries, edit, nativeMetadata, validated = false) {
+    const inspection = inspectXlsxPackage(entries);
+    const workbook = parseXlsxWorkbookModel(entries);
+    const worksheet = workbook.sheets.find(({ id, name }) => id === edit.sheet || name === edit.sheet);
+    if (!worksheet)
+        throw new Error(`XLSX worksheet was not found: ${edit.sheet}`);
+    if (worksheet.kind !== 'worksheet' || worksheet.capabilities.content !== 'grid-read-write') {
+        throw new Error(`XLSX ${worksheet.kind} ${worksheet.name} does not expose an editable cell grid`);
+    }
+    const mutations = worksheetMutations(edit);
+    if (!validated) {
+        const model = parseXlsxWorksheetModel(entries, worksheet.id);
+        enforceXlsxDataValidationInputs(model, mutations.map(mutation => ({
+            reference: mutation.reference, value: mutationValue(mutation.content), formula: mutation.formula,
+        })));
+    }
+    const sharedStringCount = countXlsxSharedStrings(entries, inspection.parts.sharedStrings, inspection.profile.spreadsheetml);
+    for (const mutation of mutations) {
+        validateXlsxTypedCellContent(mutation.content, mutation.formula, sharedStringCount, workbook.properties.dateSystem, formatXlsxCellReference(mutation.reference));
+    }
+    const source = readArchiveText(entries, worksheet.partPath);
+    const document = parseOoxmlXml(source, worksheet.partPath);
+    const root = document.children.find((node) => node.kind === 'element');
+    if (!root
+        || root.name.namespaceUri !== inspection.profile.spreadsheetml
+        || root.name.localName !== 'worksheet') {
+        throw new Error(`XLSX worksheet root is invalid: ${worksheet.partPath}`);
+    }
+    const namespace = inspection.profile.spreadsheetml;
+    const compatible = source.includes(OOXML_NAMESPACE.markupCompatibility) && /AlternateContent|ProcessContent/u.test(source);
+    const active = compatible ? activeGrid(root, namespace) : undefined;
+    const sheetData = active?.originalData ?? ensureSheetData(root, namespace);
+    for (const mutation of mutations) {
+        applyCellMutation(sheetData, namespace, mutation, workbook.properties.dateSystem, active);
+    }
+    if (nativeMetadata) writeXlsxPlannedMetadata(entries, sheetData, namespace, nativeMetadata);
+    updateXlsxWorksheetDimension(root, sheetData, namespace, compatible ? activeGrid(root, namespace, false) : undefined);
+    const serialized = serializeOoxmlXml(document);
+    const changed = new Set();
+    if (serialized !== source) {
+        writeArchiveText(entries, worksheet.partPath, serialized);
+        changed.add(worksheet.partPath);
+    }
+    if (nativeMetadata) return Object.freeze([...changed].sort());
+    for (const operation of ['edit', 'clearContents']) {
+        const addresses = mutations
+            .filter(({ content }) => (content.kind === 'blank' ? 'clearContents' : 'edit') === operation)
+            .map(({ reference }) => formatXlsxCellReference(reference));
+        for (const partPath of applyXlsxMetadataCellOperation(entries, worksheet.partPath, addresses, operation)) {
+            changed.add(partPath);
+        }
+    }
+    for (const mutation of mutations) {
+        if (mutation.formula?.kind !== 'normal')
+            continue;
+        for (const partPath of applyXlsxFormulaMetadataAssignment(entries, {
+            sheetId: worksheet.id,
+            cell: formatXlsxCellReference(mutation.reference),
+            content: mutation.content,
+            formula: mutation.formula,
+        }))
+            changed.add(partPath);
+    }
+    return Object.freeze([...changed].sort());
+}
+function worksheetMutations(edit) {
+    if (edit.kind === 'setCell') {
+        validateCellValue(edit.value);
+        return Object.freeze([Object.freeze({
+                reference: parseXlsxCellReference(edit.cell),
+                content: typedContent(edit.value, edit.formula),
+                ...(edit.formula !== undefined ? { formula: edit.formula } : {}),
+            })]);
+    }
+    const start = parseXlsxCellReference(edit.startCell);
+    const mutations = [];
+    for (let rowOffset = 0; rowOffset < edit.values.length; rowOffset += 1) {
+        const row = edit.values[rowOffset];
+        for (let columnOffset = 0; columnOffset < row.length; columnOffset += 1) {
+            const value = row[columnOffset];
+            validateCellValue(value);
+            const reference = Object.freeze({
+                column: start.column + columnOffset,
+                row: start.row + rowOffset,
+            });
+            formatXlsxCellReference(reference);
+            mutations.push(Object.freeze({ reference, content: typedContent(value, undefined) }));
+        }
+    }
+    return Object.freeze(mutations);
+}
+function validateCellValue(value) {
+    if (typeof value === 'number' && !Number.isFinite(value)) {
+        throw new TypeError('XLSX cell number must be finite');
+    }
+}
+function typedContent(value, formula) {
+    if (value === null)
+        return Object.freeze({ kind: 'blank' });
+    if (typeof value === 'number')
+        return Object.freeze({ kind: 'number', value });
+    if (typeof value === 'boolean')
+        return Object.freeze({ kind: 'boolean', value });
+    if (formula === undefined) {
+        const content = { kind: 'inlineString', value: { kind: 'plain', text: value } };
+        return Object.freeze(content);
+    }
+    return Object.freeze({ kind: 'formulaString', value });
+}
+function mutationValue(content) {
+    if (content.kind === 'blank')
+        return '';
+    if (content.kind === 'inlineString')
+        return content.value.text;
+    return content.value;
+}
+function activeGrid(root, namespace, indexCells = true) {
+    const originals = new WeakMap();
+    const projected = processMarkupCompatibility({ kind: 'document', children: [root] }, SUPPORTED_XLSX_NAMESPACES, {
+        onElement(original, element) { originals.set(element, original); },
+    }).children.find(node => node.kind === 'element');
+    const data = firstOoxmlElement(projected, namespace, 'sheetData');
+    if (!data) return undefined;
+    const originalData = originals.get(data);
+    if (!indexCells) return { root: projected, data, original: element => originals.get(element) };
+    const parents = new WeakMap();
+    function indexParents(parent) {
+        for (const element of childOoxmlElements(parent)) {
+            parents.set(element, parent);
+            indexParents(element);
+        }
+    }
+    indexParents(root);
+    const rows = new Map();
+    const cells = new Map();
+    for (const { element, index } of resolveXlsxRows(data, namespace)) {
+        rows.set(index, originals.get(element));
+        for (const { element: projectedCell, address } of resolveXlsxCells(element, index, namespace)) {
+            cells.set(address, originals.get(projectedCell));
+        }
+    }
+    return { originalData, rows, cells, parents };
+}
+function ensureSheetData(root, namespaceUri) {
+    const existing = firstOoxmlElement(root, namespaceUri, 'sheetData');
+    if (existing)
+        return existing;
+    const nested = findOoxmlElements(root, namespaceUri, 'sheetData');
+    if (nested.length === 1)
+        return nested[0];
+    if (nested.length > 1)
+        throw new Error('XLSX worksheet has multiple MCE candidate sheetData elements');
+    const sheetData = ooxmlElement(ooxmlName(root.name.prefix, 'sheetData', namespaceUri));
+    const desiredOrder = xlsxWorksheetChildOrder('sheetData');
+    const insertionIndex = root.children.findIndex((child) => child.kind === 'element'
+        && child.name.namespaceUri === namespaceUri
+        && (xlsxWorksheetChildOrder(child.name.localName) ?? Number.MAX_SAFE_INTEGER) > desiredOrder);
+    root.children.splice(insertionIndex >= 0 ? insertionIndex : root.children.length, 0, sheetData);
+    return sheetData;
+}
+function applyCellMutation(sheetData, namespace, mutation, dateSystem, active) {
+    const reference = formatXlsxCellReference(mutation.reference);
+    const row = active?.rows.get(mutation.reference.row) ?? ensureXlsxRow(sheetData, namespace, mutation.reference.row);
+    const cell = active?.cells.get(reference) ?? ensureXlsxCell(row, namespace, mutation.reference);
+    writeXlsxTypedCellContent(cell, namespace, mutation.content, mutation.formula, dateSystem, reference);
+    if (xlsxCellHasNoSemanticContent(cell)) {
+        const parent = active?.parents.get(cell) ?? row;
+        parent.children.splice(parent.children.indexOf(cell), 1);
+        active?.cells.delete(reference);
+    }
+    if (xlsxRowHasNoSemanticContent(row)) {
+        const parent = active?.parents.get(row) ?? sheetData;
+        parent.children.splice(parent.children.indexOf(row), 1);
+        active?.rows.delete(mutation.reference.row);
+    }
+}

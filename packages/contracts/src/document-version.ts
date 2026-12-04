@@ -1,0 +1,31 @@
+export const wordSaveConflictCode = 'word-save-conflict';
+export const xlsxSaveConflictCode = 'xlsx-save-conflict';
+export const pptxSaveConflictCode = 'pptx-save-conflict';
+export const pdfSaveConflictCode = 'pdf-save-conflict';
+export function isOfficeSaveConflictCode(code: unknown): code is
+  typeof wordSaveConflictCode | typeof xlsxSaveConflictCode | typeof pptxSaveConflictCode | typeof pdfSaveConflictCode {
+  return code === wordSaveConflictCode || code === xlsxSaveConflictCode || code === pptxSaveConflictCode || code === pdfSaveConflictCode;
+}
+
+export const officeSourceVersionViews = {
+  docx: 'word-file-versions',
+  xlsx: 'xlsx-source-version',
+  pptx: 'pptx-file-versions',
+  pdf: 'pdf-source-version',
+} as const;
+
+export type WordFileVersion = {
+  version: string;
+  size: number;
+  modifiedAt?: string;
+};
+
+export type WordSourceVersions = {
+  source: { kind: 'file' | 'resource'; name: string; path?: string; resourceId?: string; version: string };
+  disk: { state: 'available'; file: WordFileVersion } | { state: 'missing' | 'unreadable' | 'resource' };
+  backup?: WordFileVersion;
+  loadedVersion: string;
+  revision: number;
+  dirty: boolean;
+  conflict: boolean;
+};

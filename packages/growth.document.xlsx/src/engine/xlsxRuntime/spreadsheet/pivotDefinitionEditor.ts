@@ -1,0 +1,216 @@
+// @ts-nocheck
+import { posix as path } from 'node:path';
+import { readArchiveText, writeArchiveText } from '@mokrew/document/opc/opc/package';
+import { updateOoxmlContentTypes } from '@mokrew/document/opc/ooxml/contentTypes';
+import { parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
+import { updateOoxmlRelationships } from '@mokrew/document/opc/ooxml/relationships';
+import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName, parseOoxmlXml, serializeOoxmlXml, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
+import { applyXlsxNativeReportCellWrites } from './analysisReportEditor.js';
+import { invalidateXlsxCalculationChain } from './calculationChain.js';
+import { inspectXlsxPackage } from './package.js';
+
+const content='application/vnd.openxmlformats-officedocument.spreadsheetml.';
+const xmlns='http://www.w3.org/2000/xmlns/';
+const xml=value=>String(value).replace(/[&<>"'\t\r\n]/gu,character=>({
+  '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&apos;','\t':'&#9;','\r':'&#13;','\n':'&#10;',
+})[character]);
+const decl='<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
+const itemKey=item=>JSON.stringify([item.kind,item.value ?? item.code ?? null]);
+
+export function xlsxPivotPartPaths(workbookPart,cacheId) {
+  const folder=path.dirname(workbookPart);
+  return {
+    tablePart:path.join(folder,'pivotTables','mokrewPivot'+cacheId+'.xml'),
+    cachePart:path.join(folder,'pivotCache','mokrewCache'+cacheId+'.xml'),
+    recordsPart:path.join(folder,'pivotCache','mokrewRecords'+cacheId+'.xml'),
+  };
+}
+
+export function applyXlsxPivotDefinition(entries,edit) {
+  const {profile,parts}=inspectXlsxPackage(entries);
+  const workbookPart=parts.workbook;
+  const {tablePart,cachePart,recordsPart}=xlsxPivotPartPaths(workbookPart,edit.cacheId);
+  if([tablePart,cachePart,recordsPart].some(part=>entries.has(part))) throw new Error('A pivot package part already uses this identifier');
+  const {spreadsheetml:ns, relationshipAttributes:relations,documentRelationships:relationTypes}=profile;
+  const model=parseOoxmlPackageModel(entries);
+  const idFor=part=>{
+    const taken=new Set(model.relationshipSets.find(set=>set.sourcePart===part)?.relationships.map(item=>item.id));
+    let index=1;
+    while(taken.has('rId'+index)) index+=1;
+    return 'rId'+index;
+  };
+  const addRelation=(from,to,type,id)=>updateOoxmlRelationships(entries,from,{
+    upsert:[{id,type:relationTypes+'/'+type,target:path.relative(path.dirname(from),to),targetMode:'Internal'}],
+  });
+  const workbookLink=idFor(workbookPart);
+  writeArchiveText(entries,cachePart,cacheDefinition(edit,ns,relations));
+  writeArchiveText(entries,recordsPart,cacheRecords(edit,ns));
+  writeArchiveText(entries,tablePart,pivotDefinition(edit,ns));
+  addRelation(workbookPart,cachePart,'pivotCacheDefinition',workbookLink);
+  addRelation(edit.destinationPart,tablePart,'pivotTable',idFor(edit.destinationPart));
+  addRelation(cachePart,recordsPart,'pivotCacheRecords','rId1');
+  addRelation(tablePart,cachePart,'pivotCacheDefinition','rId1');
+  updateOoxmlContentTypes(entries,{overrides:{
+    [cachePart]:content+'pivotCacheDefinition+xml',[recordsPart]:content+'pivotCacheRecords+xml',[tablePart]:content+'pivotTable+xml',
+  }});
+  const document=parseOoxmlXml(readArchiveText(entries,workbookPart),workbookPart);
+  const root=document.children.find(node=>node.kind==='element');
+  let container=firstOoxmlElement(root,ns,'pivotCaches');
+  if(!container) {
+    container=ooxmlElement(ooxmlName(root.name.prefix,'pivotCaches',ns));
+    const later=new Set(['smartTagPr','smartTagTypes','webPublishing','fileRecoveryPr','webPublishObjects','extLst']);
+    const insertion=root.children.findIndex(node=>node.kind==='element' && node.name.namespaceUri===ns && later.has(node.name.localName));
+    root.children.splice(insertion<0 ? root.children.length : insertion,0,container);
+  }
+  const declaration=ooxmlElement(ooxmlName(container.name.prefix,'pivotCache',ns),[
+    {name:ooxmlName('','cacheId',''),value:String(edit.cacheId)},
+    {name:ooxmlName('xmlns','echoPivotRel',xmlns),value:relations},
+    {name:ooxmlName('echoPivotRel','id',relations),value:workbookLink},
+  ]);
+  container.children.push(declaration);
+  writeArchiveText(entries,workbookPart,serializeOoxmlXml(document));
+}
+
+function pivotValue(value) {
+  if(value.kind==='blank') return '<m/>';
+  const kind={text:'s',number:'n',boolean:'b',error:'e',date:'d'}[value.kind];
+  if(!kind) throw new Error('Unsupported cell value in the pivot cache');
+  const raw=value.kind==='error' ? value.code : value.kind==='boolean' ? Number(value.value) : value.value;
+  return '<'+kind+' v="'+xml(raw)+'"/>';
+}
+function sharedItems(values) {
+  if(!values.length) return '';
+  const types=new Set(values.map(value=>value.kind));
+  const attrs=[
+    ['containsSemiMixedTypes',Number(types.has('text') || types.has('boolean') || types.has('error') || types.has('blank'))],
+    ['containsString',Number(types.has('text'))],['containsBlank',Number(types.has('blank'))],
+    ...(types.has('date')?[['containsDate',1],['containsNonDate',Number(types.size>1)]]:[]),
+    ['containsNumber',Number(types.has('number'))],
+    ['containsInteger',Number(types.has('number') && values.filter(value=>value.kind==='number').every(value=>Number.isInteger(value.value)))],
+  ].map(([name,value])=>' '+name+'="'+value+'"').join('');
+  return '<sharedItems count="'+values.length+'"'+attrs+'>'+values.map(pivotValue).join('')+'</sharedItems>';
+}
+function cacheDefinition(edit,ns,relations) {
+  return decl+'<pivotCacheDefinition xmlns="'+ns+'" xmlns:r="'+relations+'" r:id="rId1" recordCount="'+edit.records.length+
+    '" createdVersion="3" refreshedVersion="3" minRefreshableVersion="3" saveData="1">'+
+    '<cacheSource type="worksheet"><worksheetSource sheet="'+xml(edit.sourceSheet)+'" ref="'+xml(edit.sourceRange)+'"/></cacheSource>'+
+    '<cacheFields count="'+edit.headers.length+'">'+edit.headers.map((name,index)=>'<cacheField name="'+xml(name)+'" numFmtId="0">'+
+      sharedItems(edit.shared[index])+dateGroup(edit.grouping,index)+'</cacheField>').join('')+'</cacheFields></pivotCacheDefinition>';
+}
+function dateGroup(group,index) {
+  if(group?.field!==index) return '';
+  return '<fieldGroup base="'+index+'"><rangePr groupBy="'+group.unit+'" startDate="'+xml(group.start)+'" endDate="'+xml(group.end)+'"/>'+
+    '<groupItems count="'+group.labels.length+'">'+group.labels.map(value=>pivotValue({kind:'text',value})).join('')+'</groupItems></fieldGroup>';
+}
+function cacheRecords(edit,ns) {
+  const indices=edit.shared.map(items=>new Map(items.map((item,index)=>[itemKey(item),index])));
+  return decl+'<pivotCacheRecords xmlns="'+ns+'" count="'+edit.records.length+'">'+edit.records.map(row=>'<r>'+row.map((value,index)=>
+    indices[index].size ? '<x v="'+indices[index].get(itemKey(value))+'"/>' : pivotValue(value)).join('')+'</r>').join('')+'</pivotCacheRecords>';
+}
+function axisCacheIndexes(edit,index) {
+  return edit.axisCacheIndexes?.[index]??edit.shared[index].map((_,item)=>item);
+}
+function axisItems(edit,index,prefix) {
+  if(index===null) return '';
+  const items=axisCacheIndexes(edit,index);
+  return '<'+prefix+'Fields count="1"><field x="'+index+'"/></'+prefix+'Fields><'+prefix+'Items count="'+(items.length+1)+'">'+
+    items.map((_,item)=>'<i><x'+(item ? ' v="'+item+'"' : '')+'/></i>').join('')+'<i t="grand"><x/></i></'+prefix+'Items>';
+}
+function pivotDefinition(edit,ns) {
+  const fields=edit.headers.map((_,index)=>{
+    const axis=index===edit.rowField?'axisRow':index===edit.columnField?'axisCol':'';
+    const atoms=axis ? ' axis="'+axis+'" defaultSubtotal="0"' : (index===edit.valueField ? ' dataField="1"' : '');
+    const members=axis?axisCacheIndexes(edit,index):[];
+    const hidden=edit.hiddenAxisMembers?.[index]??[];
+    const items=axis ? '<items count="'+(members.length+hidden.length)+'">'+members.map(item=>'<item x="'+item+'"/>').join('')+
+      hidden.map(item=>'<item x="'+item+'" h="1"/>').join('')+'</items>' : '';
+    return '<pivotField compact="0" showAll="0"'+atoms+'>'+items+'</pivotField>';
+  }).join('');
+  const twoAxes=edit.columnField!==null;
+  const defaultColumns=twoAxes ? '' : '<colItems count="1"><i t="data"><x/></i></colItems>';
+  return decl+'<pivotTableDefinition xmlns="'+ns+'" name="'+xml(edit.name)+'" cacheId="'+edit.cacheId+'" dataCaption="'+xml(edit.dataCaption)+
+    '" grandTotalCaption="Grand Total" showDrill="1" compact="0" compactData="0" outline="0" outlineData="0" rowGrandTotals="1" colGrandTotals="1" createdVersion="3" updatedVersion="3">'+
+    '<location ref="'+xml(edit.location)+'" firstHeaderRow="'+Number(twoAxes)+'" firstDataRow="'+(twoAxes?2:1)+'" firstDataCol="1"/>'+
+    '<pivotFields count="'+edit.headers.length+'">'+fields+'</pivotFields>'+
+    axisItems(edit,edit.rowField,'row')+axisItems(edit,edit.columnField,'col')+defaultColumns+
+    '<dataFields count="1"><dataField name="'+xml(edit.fieldCaption)+'" fld="'+edit.valueField+'" subtotal="'+edit.subtotal+'" numFmtId="0"/></dataFields>'+
+    '<pivotTableStyleInfo name="PivotStyleLight16" showRowHeaders="1" showColHeaders="1" showLastColumn="1"/></pivotTableDefinition>';
+}
+
+function sourceTree(entries,part) {
+  const document=parseOoxmlXml(readArchiveText(entries,part),part);
+  const root=document.children.find(node=>node.kind==='element');
+  if(!root) throw new Error('Missing XLSX pivot part '+part);
+  return {document,root};
+}
+
+function nativeChildren(parent,children) {
+  const ns=parent.name.namespaceUri;
+  function rebase(node) {
+    if(node.kind!=='element') return node;
+    return {...node,name:node.name.namespaceUri===ns?ooxmlName(parent.name.prefix,node.name.localName,ns):node.name,
+      children:node.children.map(rebase)};
+  }
+  return children.map(rebase);
+}
+
+export function applyXlsxPivotRevisionParts(entries,revision) {
+  const {profile}=inspectXlsxPackage(entries);
+  const {spreadsheetml:ns,relationshipAttributes:relations}=profile;
+  const {cache,plans}=revision;
+  const attr=local=>ooxmlName('',local,'');
+  if(!revision.preserveCache) {
+    const first=plans[0];
+    const {document:cacheFile,root:cacheRoot}=sourceTree(entries,cache.partPath);
+    const cachedFields=firstOoxmlElement(cacheRoot,ns,'cacheFields');
+    const generated=parseOoxmlXml(cacheDefinition(first,ns,relations),cache.partPath).children.find(node=>node.kind==='element');
+    const newFields=childOoxmlElements(firstOoxmlElement(generated,ns,'cacheFields'),ns,'cacheField');
+    const oldFields=childOoxmlElements(cachedFields,ns,'cacheField');
+    if(newFields.length!==oldFields.length) throw new Error('Pivot cache field count changed');
+    for(const [index,field] of oldFields.entries()){
+      const keys=new Set(['sharedItems','fieldGroup']);
+      const fresh=childOoxmlElements(newFields[index],ns).filter(node=>keys.has(node.name.localName));
+      field.children=[...nativeChildren(field,fresh),...field.children.filter(node=>
+        node.kind!=='element'||node.name.namespaceUri!==ns||!keys.has(node.name.localName))];
+    }
+    setOoxmlAttribute(cacheRoot,attr('recordCount'),String(first.records.length));
+    writeArchiveText(entries,cache.partPath,serializeOoxmlXml(cacheFile));
+    writeArchiveText(entries,cache.records.partPath,cacheRecords(first,ns));
+
+  }
+
+  const editableSections=new Set(['location','pivotFields','rowFields','rowItems','colFields','colItems','dataFields']);
+  for(const plan of plans){
+    const {document,root}=sourceTree(entries,plan.table.partPath);
+    const replacement=parseOoxmlXml(pivotDefinition(plan,ns),plan.table.partPath).children.find(node=>node.kind==='element');
+    const newChildren=childOoxmlElements(replacement,ns).filter(node=>editableSections.has(node.name.localName));
+    const originalFields=childOoxmlElements(firstOoxmlElement(root,ns,'pivotFields'),ns,'pivotField');
+    const plannedFields=childOoxmlElements(firstOoxmlElement(replacement,ns,'pivotFields'),ns,'pivotField');
+    if(originalFields.length!==plannedFields.length) throw new Error('Pivot report field count changed');
+    for(const [index,field] of plannedFields.entries()){
+      const original=originalFields[index];
+      const updates=new Set(['axis','dataField','defaultSubtotal','showAll']);
+      field.attributes=[...original.attributes.filter(attribute=>!updates.has(attribute.name.localName)),
+        ...field.attributes.filter(attribute=>updates.has(attribute.name.localName))];
+      field.children.push(...original.children.filter(child=>child.kind!=='element'||child.name.localName!=='items'));
+    }
+    const plannedMeasure=firstOoxmlElement(firstOoxmlElement(replacement,ns,'dataFields'),ns,'dataField');
+    const originalMeasure=firstOoxmlElement(firstOoxmlElement(root,ns,'dataFields'),ns,'dataField');
+    plannedMeasure.attributes.push(...originalMeasure.attributes.filter(attribute=>
+      !['name','fld','subtotal','numFmtId'].includes(attribute.name.localName)));
+    const numberFormat=getOoxmlAttribute(originalMeasure,'','numFmtId');
+    if(numberFormat!==undefined) setOoxmlAttribute(plannedMeasure,attr('numFmtId'),numberFormat);
+    const originalLocation=firstOoxmlElement(root,ns,'location');
+    const plannedLocation=firstOoxmlElement(replacement,ns,'location');
+    plannedLocation.attributes.push(...originalLocation.attributes.filter(attribute=>
+      !['ref','firstHeaderRow','firstDataRow','firstDataCol'].includes(attribute.name.localName)));
+    const editable=node=>node.kind==='element'&&node.name.namespaceUri===ns&&editableSections.has(node.name.localName);
+    const firstIndex=root.children.findIndex(editable);
+    if(firstIndex<0) throw new Error('Pivot report layout is missing');
+    root.children=[...root.children.slice(0,firstIndex),...nativeChildren(root,newChildren),
+      ...root.children.slice(firstIndex).filter(node=>!editable(node))];
+    writeArchiveText(entries,plan.table.partPath,serializeOoxmlXml(document));
+    applyXlsxNativeReportCellWrites(entries,{sheetId:plan.sheetId,writes:plan.writes});
+  }
+  invalidateXlsxCalculationChain(entries);
+}

@@ -1,0 +1,309 @@
+import assert from 'node:assert/strict';
+import {execFileSync,spawn} from 'node:child_process';
+import {createHash} from 'node:crypto';
+import {existsSync,mkdirSync,readFileSync,writeFileSync} from 'node:fs';
+import {basename,join,resolve} from 'node:path';
+import {pathToFileURL} from 'node:url';
+import {test} from 'node:test';
+import {createCanvas,DOMMatrix,Image} from '@napi-rs/canvas';
+
+const root = resolve(process.argv[2] ?? '../../test_echo_code/test1/__echoink_document_fixtures__/pdf');
+const output = resolve(process.argv[3] ?? 'dist/test-results/pdf-protected-edit');
+const fixtures = join(root,'arlington-authored-protected-edit');
+const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
+const pkg = join(tree,'node_modules/@mokrew/growth.document.pdf/dist');
+const load = path=>import(pathToFileURL(join(pkg,path)).href);
+const core = path=>load('engine/pdfRuntime/'+path);
+const {create:pdfFormat} = await load('format.js');
+const {parsePdfDocumentModel} = await core('document/pdfDocumentModel.js');
+const {loadProtectedPdfForReading,summarizePdfAccess} = await core('document/pdfDocumentAccess.js');
+const {createPdf2DocumentSession} = await core('editing/pdfDocumentSession.js');
+const {objectKey} = await core('syntax/pdfValues.js');
+const packagedQpdf = join(tree,'node_modules/@mokrew/sand.process/qpdf/bin/qpdf');
+const qpdf = process.env.MOKREW_QPDF ?? (existsSync(packagedQpdf) ? packagedQpdf
+  : resolve('release/mokrew.app/Contents/Resources/app/node_modules/@mokrew/sand.process/qpdf/bin/qpdf'));
+const owner = 'synthetic-protected-edit-owner';
+const user = 'synthetic-protected-edit-reader';
+const secretText = 'PROTECTED AST CHECK 92';
+const title = '受保护原生保存 · calibration';
+const sha = bytes=>createHash('sha256').update(bytes).digest('hex');
+const proof = [];
+const accessOptions = () => pdfFormat({context:async()=>({createCanvas,DOMMatrix,Image})},{existsSync,readFileSync},{spawn});
+const sourceDocument = (id,bytes,password) => ({id,name:id,bytes,password,history:[],cursor:0,cleanCursor:0});
+const fileFromRecord = filename=>join(fixtures,filename);
+const profile = JSON.parse(readFileSync(join(fixtures,'manifest.json'),'utf8'));
+const signal = new AbortController().signal;
+mkdirSync(output,{recursive:true});
+const pageText = page=>page.textItems.map(item=>item.text).join(' ');
+
+async function raster(driver,id,page) {
+  const image = await driver.render(id,page,signal);
+  assert.equal(image.mimeType,'image/png');
+  assert.ok(image.bytes.length>500);
+  return sha(image.bytes);
+}
+
+function referenceRaster(file,page,password) {
+  const bytes = execFileSync('pdftoppm',[...(password ? ['-opw',password] : []),'-r','72','-f',String(page),'-l',String(page),
+    '-singlefile','-png',file],{stdio:['ignore','pipe','pipe'],maxBuffer:12*1024*1024});
+  assert.ok(bytes.length>500);
+  return sha(bytes);
+}
+
+function checkProtection(original,reopened,readerPassword=user,ownerPassword=owner) {
+  const before = loadProtectedPdfForReading(original,ownerPassword);
+  const after = loadProtectedPdfForReading(reopened,ownerPassword);
+  assert.deepEqual(after.trailer.entries.Encrypt,before.trailer.entries.Encrypt);
+  assert.deepEqual(after.resolve(after.trailer.entries.Encrypt),before.resolve(before.trailer.entries.Encrypt));
+  assert.equal(after.security.fileIds[0],before.security.fileIds[0]);
+  assert.notEqual(after.security.fileIds[1],before.security.fileIds[1]);
+  assert.equal(after.xref.revisions.length,before.xref.revisions.length+1);
+  assert.deepEqual(summarizePdfAccess(after),summarizePdfAccess(before));
+  assert.throws(()=>loadProtectedPdfForReading(reopened,'incorrect-password'),{code:'pdf-password-required'});
+  if (readerPassword) {
+    const reader = loadProtectedPdfForReading(reopened,readerPassword);
+    assert.equal(summarizePdfAccess(reader).authenticatedAs,'user');
+    assert.equal(summarizePdfAccess(reader).modify,false);
+  }
+  return {before,after};
+}
+
+test('owner-only PDF 2.0 AESV3 history retains encryption, passwords, policy and render across native AST save',async()=>{
+  for (const record of profile.records.filter(row=>row.filename.includes('aes-r6'))) {
+    const source = fileFromRecord(record.filename);
+    const bytes = readFileSync(source);
+    assert.equal(sha(bytes),record.sha256);
+    const {filename} = record;
+    const format = accessOptions();
+    const userId = 'reader-'+filename;
+    const ownerId = 'owner-'+filename;
+    const reopenedId = 'reopened-'+filename;
+    try {
+      await assert.rejects(format.open(sourceDocument(ownerId,bytes)),{code:'pdf-password-required'});
+      await assert.rejects(format.open(sourceDocument(ownerId,bytes,'incorrect')),{code:'pdf-password-required'});
+      await format.open(sourceDocument(userId,bytes,user));
+      assert.throws(()=>format.editable(userId),/仅可预览/u);
+      assert.equal((await format.project(userId,{view:'security'})).access.copy,false);
+      await assert.rejects(format.project(userId,{view:'text'}),/不允许复制/u);
+      await format.open(sourceDocument(ownerId,bytes,owner));
+      format.editable(ownerId);
+      assert.equal((await format.project(ownerId,{view:'security'})).writable,true);
+      assert.equal((await format.project(ownerId,{page:1})).pdfWritableProtected,true);
+      assert.deepEqual(await format.serialize(ownerId,true),bytes);
+      await assert.rejects(format.project(ownerId,{view:'page-copy',pageNumbers:[1]}),/unencrypted/u);
+      const pages = (await format.project(ownerId,{pageLimit:0})).pageCount;
+      assert.ok(pages>0);
+      const sourceRaster = [];
+      for (let page=1;page<=pages;page++) sourceRaster.push({
+        page,echo:await raster(format,ownerId,page),poppler:referenceRaster(source,page,owner),
+      });
+      format.apply(ownerId,{kind:'pdf.setMetadata',values:{Title:title}});
+      assert.equal(format.undo(ownerId),true);
+      assert.equal(format.redo(ownerId),true);
+      const saved = Buffer.from(await format.serialize(ownerId,false));
+      assert.deepEqual(saved.subarray(0,bytes.length),bytes);
+      assert.equal(saved.subarray(bytes.length).includes(Buffer.from('calibration','latin1')),false);
+      const {before,after} = checkProtection(bytes,saved);
+      const excluded = before.trailer.entries.Info;
+      const changed = excluded ? objectKey(excluded.objectNumber,excluded.generationNumber) : undefined;
+      for (const [key,entry] of before.objects) {
+        if (key!==changed) assert.deepEqual(after.objects.get(key)?.value,entry.value,key);
+      }
+      const destination = join(output,basename(source,'.pdf')+'-native-reopened.pdf');
+      writeFileSync(destination,saved);
+      execFileSync(qpdf,['--password='+user,'--check',destination],{stdio:'pipe'});
+      await format.open(sourceDocument(reopenedId,saved,owner));
+      assert.equal((await format.project(reopenedId,{page:1})).documentInfo.Title,title);
+      for (const {page,echo,poppler} of sourceRaster) {
+        assert.equal(await raster(format,reopenedId,page),echo);
+        assert.equal(referenceRaster(destination,page,owner),poppler);
+      }
+      if (record.filename.includes('requirement')) {
+        const initial = await format.project(reopenedId,{page:1});
+        assert.deepEqual(initial.catalogResources.requirements.map(entry=>[entry.type,entry.penalty]),[['Encryption',30]]);
+        format.apply(reopenedId,{kind:'pdf.setRequirementPenalty',index:0,penalty:38});
+        assert.equal((await format.project(reopenedId,{page:1})).catalogResources.requirements[0].penalty,38);
+        const {after:changed} = checkProtection(saved, Buffer.from(await format.serialize(reopenedId,false)));
+        const requirement=changed.resolve(changed.resolve(changed.catalog.entries.Requirements)[0]);
+        assert.equal(requirement.entries.Penalty,38);
+        assert.deepEqual(requirement.entries.Encrypt,changed.trailer.entries.Encrypt);
+      }
+      proof.push({source,sourceSha256:sha(bytes),reopened:destination,reopenedSha256:sha(saved),pages,
+        sourceRender:sourceRaster,status:'verified'});
+    } finally { await format.release() }
+    assert.deepEqual(readFileSync(source),bytes);
+  }
+});
+
+test('ordinary text, metadata and explicit stream edits preserve the original crypt policy',async()=>{
+  const source = fileFromRecord('pdf20-aes-r6-clear-metadata.pdf');
+  const bytes = readFileSync(source);
+  const format = accessOptions();
+  const id = 'changed-content.pdf';
+  try {
+    await format.open(sourceDocument(id,bytes,owner));
+    const before = await raster(format,id,1);
+    format.apply(id,{kind:'pdf.appendText',text:secretText,pageNumber:1,x:32,y:84});
+    format.apply(id,{kind:'pdf.setCatalogMetadata',xmp:{title:'Public XMP label'},language:'en-GB'});
+    const saved = Buffer.from(await format.serialize(id,false));
+    assert.ok(!saved.subarray(bytes.length).includes(Buffer.from(secretText)));
+    const {after} = checkProtection(bytes,saved);
+    assert.equal(after.security.encryptMetadata,false);
+    const destination = join(output,'clear-metadata-with-edits.pdf');
+    writeFileSync(destination,saved);
+    execFileSync(qpdf,['--password='+owner,'--check',destination],{stdio:'pipe'});
+    const label = await format.project(id,{page:1});
+    assert.ok(pageText(label.pages[0]).includes(secretText));
+    assert.equal(label.documentMetadata.title,'Public XMP label');
+    const outId = 'reopened-content.pdf';
+    await format.open(sourceDocument(outId,saved,owner));
+    const rasterAfter = await raster(format,outId,1);
+    assert.notEqual(before,rasterAfter);
+    assert.notEqual(referenceRaster(source,1,owner),referenceRaster(destination,1,owner));
+    assert.equal(await raster(format,id,1),rasterAfter);
+
+    const explicitPath = join(root,'comparison-34-r6-explicit-crypt-filters.pdf');
+    const mixed = readFileSync(explicitPath);
+    const key = 'synthetic-owner-34';
+    const originalId = 'mixed-original.pdf';
+    await format.open(sourceDocument(originalId,mixed,key));
+    const session = createPdf2DocumentSession(explicitPath,mixed,{password:key});
+    try {
+      session.apply({kind:'pdf.setMetadata',values:{Title:'Unencrypted strings remain public when the source specifies Identity'}});
+      session.apply({kind:'pdf.appendText',text:secretText,pageNumber:2,x:25,y:100});
+      const rewritten = session.save();
+      const {before:old,after:next} = checkProtection(mixed,rewritten,null,key);
+      assert.deepEqual(next.security.cryptFilters,old.security.cryptFilters);
+      const stdCF = next.resolve(next.resolve(next.trailer.entries.Encrypt).entries.CF).entries.StdCF;
+      assert.equal(next.resolve(stdCF).entries.Type.value,'CryptFilter');
+      const path = join(output,'explicit-mixed-edit.pdf');
+      writeFileSync(path,rewritten);
+      execFileSync(qpdf,['--password='+key,'--check',path],{stdio:'pipe'});
+      const reader = 'mixed-reopened.pdf';
+      await format.open(sourceDocument(reader,rewritten,key));
+      assert.ok(pageText((await format.project(reader,{page:2})).pages[0]).includes(secretText));
+      const pages = next.getPages().length;
+      const sourceRender = [], reopenedRender = [];
+      // Poppler cannot decode the explicit Crypt/Flate combination in these files.
+      // Have qpdf independently authenticate and decode before comparing the page pixels.
+      const sourceClear = join(output,'explicit-mixed-source-render.pdf');
+      const reopenedClear = join(output,'explicit-mixed-edit-render.pdf');
+      for (const [encrypted,clear] of [[explicitPath,sourceClear],[path,reopenedClear]]) {
+        execFileSync(qpdf,['--password='+key,'--decrypt','--decode-level=all','--stream-data=uncompress',encrypted,clear]);
+      }
+      for (let page=1; page<=pages; page++) {
+        sourceRender.push({echo:await raster(format,originalId,page),poppler:referenceRaster(sourceClear,page)});
+        reopenedRender.push({echo:await raster(format,reader,page),poppler:referenceRaster(reopenedClear,page)});
+      }
+      assert.deepEqual(sourceRender[0],reopenedRender[0]);
+      assert.notEqual(sourceRender[1].echo,reopenedRender[1].echo);
+      assert.notEqual(sourceRender[1].poppler,reopenedRender[1].poppler);
+      assert.deepEqual(sourceRender[2],reopenedRender[2]);
+      proof.push({source:explicitPath,sourceSha256:sha(mixed),reopened:path,reopenedSha256:sha(rewritten),
+        pages,sourceRender,reopenedRender,referenceRenderer:'qpdf decrypted streams, Poppler rendered pages',status:'verified'});
+    } finally { session.close() }
+  } finally { await format.release() }
+});
+
+test('unencrypted cover page retains a real attached encrypted payload, descriptor and hidden collection',async()=>{
+  const filename = 'pdf20-encrypted-payload-wrapper.pdf';
+  const file = fileFromRecord(filename);
+  const bytes = readFileSync(file);
+  assert.equal(sha(bytes),profile.records.find(row=>row.filename===filename).sha256);
+  const expectedPayload = readFileSync(fileFromRecord('pdf20-aes-r6-requirement.pdf'));
+  const format = accessOptions();
+  try {
+    await format.open(sourceDocument(filename,bytes));
+    const snapshot = await format.project(filename,{page:1});
+    assert.equal(snapshot.catalogResources.collection.view,'H');
+    assert.equal(snapshot.catalogResources.collection.initialDocument,'dispatch-payload.pdf');
+    const [record] = snapshot.attachments;
+    assert.equal(record.association,'EncryptedPayload');
+    assert.deepEqual(record.encryptedPayload,{subtype:'Standard',version:'2.0'});
+    assert.ok(pageText(snapshot.pages[0]).includes('Calibration dispatch'));
+    const {bytes:payloadBytes} = await format.asset(filename,record.resourceId);
+    assert.deepEqual(payloadBytes,expectedPayload);
+    assert.throws(()=>loadProtectedPdfForReading(payloadBytes),{code:'pdf-password-required'});
+    assert.equal(loadProtectedPdfForReading(payloadBytes,owner).security.revision,6);
+    const before = await raster(format,filename,1);
+    format.apply(filename,{kind:'pdf.setMetadata',values:{Title:title}});
+    const saved = Buffer.from(await format.serialize(filename,false));
+    const destination = join(output,'pdf20-encrypted-payload-wrapper-native-reopened.pdf');
+    writeFileSync(destination,saved);
+    execFileSync(qpdf,['--check',destination],{stdio:'pipe'});
+    const reopenedId = 'payload-reopened.pdf';
+    await format.open(sourceDocument(reopenedId,saved));
+    const after = await format.project(reopenedId,{page:1});
+    assert.deepEqual(after.attachments,snapshot.attachments);
+    assert.deepEqual(after.catalogResources.collection,snapshot.catalogResources.collection);
+    assert.deepEqual((await format.asset(reopenedId,record.resourceId)).bytes,payloadBytes);
+    assert.equal(await raster(format,reopenedId,1),before);
+    const poppler = referenceRaster(file,1);
+    assert.equal(referenceRaster(destination,1),poppler);
+    proof.push({source:file,sourceSha256:sha(bytes),reopened:destination,reopenedSha256:sha(saved),pages:1,
+      sourceRender:[{page:1,echo:before,poppler}],status:'verified'});
+  } finally { await format.release() }
+});
+
+test('a user password, pre-AESV2 PDF version and RC4 refuse protected writes',()=>{
+  for (const [filename,password] of [
+    ['comparison-38-aes-gcm-with-pdf-mac.pdf','synthetic-mac-software-proof-38'],
+    ['comparison-34-aes128-calibration-packet.pdf','synthetic-owner-34'],
+    ['comparison-34-rc4-calibration-packet.pdf','synthetic-owner-34'],
+  ]) {
+    const bytes = readFileSync(join(root,filename));
+    assert.ok(loadProtectedPdfForReading(bytes,password).getPages().length);
+    assert.throws(()=>createPdf2DocumentSession(filename,bytes,{password}),/Encrypted PDF editing is unavailable/u);
+  }
+});
+
+test('protected workspace drafts use the encrypted vault and replay after restart', {
+  skip:!existsSync(join(tree,'tree-lock.sha256')),
+},async()=>{
+  const {RunningTree} = await import(pathToFileURL(join(tree,'node_modules/@mokrew/tree/dist/startup.js')).href);
+  const state = join(output,'runtime');
+  const work = join(output,'workspace');
+  const path = join(work,'protected-edit-restart.pdf');
+  mkdirSync(work,{recursive:true});
+  writeFileSync(path,readFileSync(fileFromRecord('pdf20-aes-r6-object-stream.pdf')));
+  process.env.MOKREW_DEFAULT_WORKSPACE_DIR = join(output,'default');
+  let runtime = new RunningTree(state);
+  try {
+    const workspace = await runtime.dispatch('workspace.add',{path:work});
+    const scope = {workspace:workspace.id};
+    const item = await runtime.dispatch('document.open',{...scope,path,password:owner});
+    const target = {...scope,id:item.id};
+    await runtime.dispatch('document.mode',{...target,edit:true});
+    await runtime.dispatch('document.command',{...target,command:{kind:'pdf.appendText',text:secretText,pageNumber:1,x:35,y:86}});
+    const statePath = join(state,'state.json');
+    const raw = readFileSync(statePath,'utf8');
+    assert.ok(!raw.includes(secretText));
+    const stored = JSON.parse(raw).documents.find(value=>value.id===item.id);
+    assert.deepEqual(stored.history,[]);
+    assert.equal(stored.protectedHistory.length,1);
+    const credential = join(state,'credentials',stored.protectedHistory.credential);
+    assert.ok(!readFileSync(credential).includes(Buffer.from(secretText)));
+    await runtime.close();
+    runtime = new RunningTree(state);
+    const result = await runtime.dispatch('document.preview',{...target,page:1});
+    assert.ok(pageText(result.content.pages[0]).includes(secretText));
+    await runtime.dispatch('document.command',{...target,direction:'undo'});
+    assert.ok(!pageText((await runtime.dispatch('document.preview',{...target,page:1})).content.pages[0]).includes(secretText));
+    await runtime.dispatch('document.command',{...target,direction:'redo'});
+    assert.equal((await runtime.dispatch('document.save',target)).dirty,false);
+    const saved = readFileSync(path);
+    assert.ok(!saved.includes(Buffer.from(secretText)));
+    assert.doesNotThrow(()=>loadProtectedPdfForReading(saved,user));
+    execFileSync(qpdf,['--password='+user,'--check',path],{stdio:'pipe'});
+    await runtime.dispatch('document.discard',target);
+    assert.equal(existsSync(credential),false);
+  } finally { await runtime.close() }
+});
+
+test.after(()=>{
+  const lock = join(tree,'tree-lock.sha256');
+  writeFileSync(join(output,'roundtrip.json'),JSON.stringify({
+    summary:{treeLock:existsSync(lock)?readFileSync(lock,'utf8').trim():undefined,files:proof.length,verified:proof.length,unverified:0},
+    results:proof,
+  },null,2)+'\n');
+});

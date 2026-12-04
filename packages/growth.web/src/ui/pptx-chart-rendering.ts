@@ -1,0 +1,258 @@
+import { numeric, object, records, solidColor, stringValue } from './office-ribbon.js';
+import type { Fields } from './office-ribbon.js';
+
+type Series = { index: number; label: string; labels: string[]; values: number[] };
+const colors = ['#4F81BD','#C0504D','#9BBB59','#8064A2','#4BACC6','#F79646'];
+
+function chartTicks(min: number,max: number,step: number): number[] {
+  const output = [];
+  for (let index = 0; index <= 120; index++) {
+    const value = min + index * step;
+    if (value > max + step * 1e-7) break;
+    output.push(value);
+  }
+  return output;
+}
+
+function markerPath(context: CanvasRenderingContext2D, centerX: number, centerY: number, radius: number, symbol: string): void {
+  if (symbol === 'none') return;
+  context.beginPath();
+  if (symbol === 'circle' || symbol === 'dot' || symbol === 'picture') {
+    context.arc(centerX,centerY,symbol === 'dot' ? radius*.55 : radius,0,Math.PI*2);
+  } else if (symbol === 'plus' || symbol === 'x' || symbol === 'dash') {
+    const diagonal = symbol === 'x' ? radius : 0;
+    context.moveTo(centerX-radius,centerY-diagonal);
+    context.lineTo(centerX+radius,centerY+diagonal);
+    if (symbol !== 'dash') {
+      context.moveTo(centerX+diagonal,centerY-radius);
+      context.lineTo(centerX-diagonal,centerY+radius);
+    }
+    context.stroke();
+    return;
+  } else {
+    const sides = symbol === 'triangle' ? 3 : symbol === 'star' ? 10 : 4;
+    for (let index = 0; index < sides; index++) {
+      const angle = (index / sides * 2 - (symbol === 'square' ? .25 : .5)) * Math.PI;
+      const distance = symbol === 'star' && index % 2 ? radius*.45 : radius;
+      context.lineTo(centerX+Math.cos(angle)*distance,centerY+Math.sin(angle)*distance);
+    }
+    context.closePath();
+  }
+  context.fill();
+}
+
+function paintDataTable(
+  context: CanvasRenderingContext2D, table: Fields, series: Series[], left: number, top: number,
+  step: number, rowHeight: number, ink: (index: number) => string,
+): void {
+  const columns = Math.max(1,...series.map(item => item.values.length));
+  const headerWidth = Math.max(44,Math.min(left-7,112));
+  const start = Math.max(3,left - headerWidth);
+  const right = left + step * columns;
+  const bottom = top + (series.length+1) * rowHeight;
+  context.save();
+  context.fillStyle = '#ffffff';
+  context.fillRect(start,top,right-start,bottom-top);
+  context.strokeStyle = '#b3bfc9';
+  context.lineWidth = 1;
+  if (table.outline) context.strokeRect(start,top,right-start,bottom-top);
+  context.beginPath();
+  if (table.vertical) for (let column = 0; column < columns; column++) {
+    const x = left + column * step;
+    context.moveTo(x,top); context.lineTo(x,bottom);
+  }
+  if (table.horizontal) for (let row = 1; row <= series.length; row++) {
+    const y = top + row * rowHeight;
+    context.moveTo(start,y); context.lineTo(right,y);
+  }
+  context.stroke();
+  context.font = String(Math.min(11,rowHeight-4)) + 'px sans-serif';
+  context.textBaseline = 'middle';
+  context.textAlign = 'center';
+  context.fillStyle = '#394552';
+  series[0]?.labels.forEach((label,column) => context.fillText(label,left+step*(column+.5),top+rowHeight/2,step-6));
+  for (const [index,item] of series.entries()) {
+    const y = top + (index+1.5) * rowHeight;
+    if (table.keys) {
+      context.fillStyle = ink(index);
+      context.fillRect(start+4,y-3,7,6);
+    }
+    context.fillStyle = '#394552';
+    context.textAlign = 'left';
+    const labelOffset = table.keys ? 15 : 4;
+    context.fillText(item.label,start+labelOffset,y,left-start-labelOffset-3);
+    context.textAlign = 'center';
+    item.values.forEach((value,column) => context.fillText(String(value),left+step*(column+.5),y,step-6));
+  }
+  context.restore();
+}
+
+export function paintPptxChart(
+  context: CanvasRenderingContext2D, width: number, height: number, series: Series[], appearance: Fields, theme: Fields, palette: string[],
+): void {
+  const legend = object(appearance.legend);
+  const position = stringValue(legend.position);
+  const axes = object(appearance.axisTitles);
+  const titleX = stringValue(axes.category), titleY = stringValue(axes.value);
+  const leftLegend = position === 'l', rightLegend = position === 'r' || position === 'tr';
+  const sideLegend = leftLegend || rightLegend;
+  const inLayout = !legend.overlay;
+  const layout = object(appearance.layout);
+  const x = numeric(layout.x), y = numeric(layout.y), w = numeric(layout.width), h = numeric(layout.height);
+  const manual = layout.target === 'inner' && layout.xMode === 'edge' && layout.yMode === 'edge'
+    && layout.wMode === 'factor' && layout.hMode === 'factor' && x >= 0 && y >= 0 && w > 0 && h > 0 && x + w <= 1 && y + h <= 1;
+  const left = manual ? x * width : 52 + (titleY ? 19 : 0) + (leftLegend && inLayout ? 116 : 0);
+  const right = manual ? (x + w) * width : width - 27 - (rightLegend && inLayout ? 125 : 0);
+  const top = manual ? y * height : 49 + (position === 't' && inLayout ? 24 : 0);
+  const table = object(appearance.dataTable);
+  const rowHeight = Math.max(10,Math.min(18,Math.floor(height*.35/(series.length+1))));
+  const below = (titleX ? 18 : 0) + (position === 'b' && inLayout ? 25 : 0);
+  const tableSpace = appearance.dataTable ? 8 + rowHeight*(series.length+1) : 36;
+  const lateBottom = height - below - tableSpace;
+  const bottom = manual ? Math.min((y+h)*height, appearance.dataTable ? lateBottom : height) : lateBottom;
+  const values = series.flatMap(item => item.values);
+  const scale = object(appearance.scale);
+  const base = numeric(scale.logBase);
+  const logarithmic = base >= 2 && base <= 1000 && values.length > 0 && values.every(value => value > 0)
+    && (scale.min === undefined || numeric(scale.min) > 0) && (scale.max === undefined || numeric(scale.max) > 0);
+  const log = (value: number) => Math.log(value)/Math.log(base);
+  const min = logarithmic ? numeric(scale.min) || base ** Math.floor(log(Math.min(...values)))
+    : typeof scale.min === 'number' ? scale.min : Math.min(0,...values);
+  const max = logarithmic ? Math.max(numeric(scale.max) || base ** Math.ceil(log(Math.max(...values))),min * (1+1e-8))
+    : Math.max(typeof scale.max === 'number' ? scale.max : Math.max(1,...values),min + .001);
+  const tickStep = numeric(scale.step) > 0 ? numeric(scale.step) : (max-min) / 4;
+  const logTicks = logarithmic ? chartTicks(Math.ceil(log(min)-1e-9),Math.floor(log(max)+1e-9),1).map(index => base**index) : [];
+  const ticks = logarithmic ? logTicks : chartTicks(min,max,tickStep);
+  const step = (right-left) / Math.max(1,...series.map(item => item.values.length));
+  const ratio = logarithmic ? (value: number) => (log(value)-log(min)) / (log(max)-log(min))
+    : (value: number) => (value-min) / (max-min);
+  const mapY = (value: number) => bottom - ratio(value) * (bottom-top);
+  const mapX = (index: number) => left + step * (index+.5);
+  const linePlot = appearance.plot === 'line';
+  const ink = (index: number) => palette.length ? palette[index % palette.length]!
+    : solidColor(theme['accent' + (index % colors.length + 1)]) || colors[index % colors.length]!;
+  const fill = (index: number, from: number, to: number) => {
+    const color = ink(index);
+    if (appearance.style !== 26 || Math.abs(to-from) < 1) return color;
+    const gradient = context.createLinearGradient(0,from,0,to);
+    gradient.addColorStop(0,color);
+    const hex = color.slice(1);
+    const tint = [0,2,4].map(at => Math.round((parseInt(hex.slice(at,at+2),16) + 255) / 2));
+    gradient.addColorStop(1,'rgb(' + tint.join(',') + ')');
+    return gradient;
+  };
+
+  context.font = '11px sans-serif';
+  context.textAlign = 'right';
+  const grid = object(appearance.minorGridlines);
+  if (appearance.minorGridlines && !grid.hidden) {
+    const color = stringValue(grid.color);
+    const substep = numeric(scale.minorStep) > 0 ? numeric(scale.minorStep) : tickStep/2;
+    const secondary = logarithmic ? [
+      ...(logTicks[0] === undefined ? [base**Math.floor(log(min))] : [logTicks[0]/base]),
+      ...logTicks,
+    ].flatMap(power => Array.from({length: Math.min(12,Math.ceil(base)-2)}, (_, index) => power*(index+2)))
+      : chartTicks(min,max,substep);
+    context.save();
+    context.strokeStyle = /^[0-9a-f]{6}$/iu.test(color) ? '#'+color : '#839b9f';
+    context.setLineDash(grid.dash === 'solid' ? [] : [1,3]);
+    context.beginPath();
+    for (const value of secondary) {
+      if (value <= min || value >= max || ticks.some(tick => Math.abs(mapY(value)-mapY(tick)) < .5)) continue;
+      const y = mapY(value);
+      context.moveTo(left,y); context.lineTo(right,y);
+    }
+    context.stroke();
+    context.restore();
+  }
+  for (const value of ticks) {
+    const y = mapY(value);
+    context.strokeStyle = '#d4dee7';
+    context.beginPath(); context.moveTo(left,y); context.lineTo(right,y); context.stroke();
+    context.fillStyle = '#536171';
+    context.fillText(Number(value.toPrecision(4)).toString(),left - 5,y + 3);
+  }
+  const models = records(appearance.series);
+  const labels: { x:number;y:number;text:string;max:number;align:CanvasTextAlign }[] = [];
+  const barWidth = Math.min(65,step * .76 / series.length);
+  context.save();
+  context.beginPath(); context.rect(left,top,right-left,bottom-top); context.clip();
+  for (const [i,item] of series.entries()) {
+    const dominant = models.find(model => model.index === item.index);
+    context.strokeStyle = ink(i);
+    context.lineWidth = 2;
+    if (linePlot) {
+      context.beginPath();
+      item.values.forEach((value,index) => context.lineTo(mapX(index),mapY(value)));
+      context.stroke();
+    }
+    for (const [index,value] of item.values.entries()) {
+      const y = mapY(value);
+      const zero = mapY(logarithmic ? min : Math.max(0,min));
+      const x = mapX(index) + (linePlot ? 0 : (i - (series.length-1)/2) * barWidth);
+      context.fillStyle = fill(i,zero,y);
+      if (linePlot) {
+        const marker = object(dominant?.marker);
+        const radius = typeof marker.size === 'number' ? Math.max(2,Math.min(72,marker.size))/2 : 3;
+        markerPath(context,x,y,radius,stringValue(marker.symbol) || 'circle');
+      } else context.fillRect(x-barWidth/2,Math.min(y,zero),barWidth,Math.abs(zero-y));
+      const pointIndex = Array.isArray(dominant?.indices) ? dominant.indices[index] ?? index : index;
+      const point = records(dominant?.points).find(label => label.index === pointIndex);
+      if (!appearance.labels && !dominant?.labels && !point) continue;
+      const options = { ...object(appearance.labels), ...object(dominant?.labels), ...point };
+      if (options.hidden) continue;
+      const text = stringValue(point?.text) || [
+        options.showSeries && item.label, options.showCategory && item.labels[index], options.showValue && String(value),
+      ].filter(Boolean).join(typeof options.separator === 'string' ? options.separator : ', ');
+      if (!text) continue;
+      const where = stringValue(options.position);
+      const middle = linePlot || where !== 'ctr' ? y : (y+zero)/2;
+      const down = !linePlot && value < 0;
+      const targetY = where === 'inBase' ? zero + (down ? 13 : -5) : where === 'inEnd' ? y + (down ? -6 : 13)
+        : where === 'b' || where === 'outEnd' && down ? y+14 : ['outEnd','t'].includes(where) ? y-6 : middle + 3;
+      const align = where === 'l' ? 'right' : where === 'r' ? 'left' : 'center';
+      const max = linePlot ? Math.max(34,step / series.length-3) : Math.max(12,barWidth-3);
+      labels.push({ x:x+(where === 'l' ? -6 : where === 'r' ? 6 : 0),y:targetY,text,max,align });
+    }
+  }
+  context.restore();
+  context.font = '11px sans-serif';
+  context.fillStyle = '#28323c';
+  for (const label of labels) {
+    context.textAlign = label.align;
+    const lines = label.text.split('\n');
+    lines.forEach((line,i) => context.fillText(line,label.x,label.y-(lines.length-1-i)*12,label.max));
+  }
+  context.fillStyle = '#536171';
+  context.textAlign = 'center';
+  if (appearance.dataTable) {
+    paintDataTable(context,table,series,left,bottom+7,step,rowHeight,ink);
+  } else series[0]?.labels.forEach((label,index) => {
+    if (index % Math.max(1,Math.ceil(45/step)) === 0) context.fillText(label,mapX(index),bottom+16,Math.max(23,step-2));
+  });
+  context.fillStyle = '#28323c';
+  context.font = 'bold 12px sans-serif';
+  if (titleX) context.fillText(titleX,(left+right)/2,bottom+(appearance.dataTable ? tableSpace+13 : 34),right-left);
+  if (titleY) {
+    context.save();
+    context.translate(Math.max(13,left-43),(top+bottom)/2);
+    context.rotate(-Math.PI/2);
+    context.fillText(titleY,0,0,bottom-top);
+    context.restore();
+  }
+  if (!position) return;
+  context.font = '11px sans-serif';
+  const lengths = series.map(item => Math.min(111,context.measureText(item.label).width)+21);
+  let xLegend = sideLegend ? (leftLegend ? 15 : width - 122)
+    : (width-lengths.reduce((sum,value) => sum+value,0))/2;
+  for (const [i,item] of series.entries()) {
+    const y = sideLegend ? (position === 'tr' ? top + 8 : (top+bottom)/2 - (series.length-1)*8) + i*16
+      : position === 't' ? 52 : height-12;
+    context.fillStyle = fill(i,y+3,y-7);
+    context.fillRect(xLegend,y-7,11,9);
+    context.fillStyle = '#28323c';
+    context.textAlign = 'left';
+    context.fillText(item.label,xLegend+15,y+1,110);
+    if (!sideLegend) xLegend += lengths[i]!;
+  }
+}

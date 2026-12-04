@@ -1,0 +1,32 @@
+import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
+import { writeArchiveText, writeOoxmlArchive } from '@mokrew/document/opc/opc/package';
+
+export function createBlankXlsx(): Uint8Array {
+  const parts = new Map<string, Uint8Array>();
+  const xml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
+  const ns = OOXML_NAMESPACE;
+  const add = (name: string, content: string) => writeArchiveText(parts, name, xml + content);
+  add('[Content_Types].xml', `<Types xmlns="${ns.contentTypes}">
+    <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+    <Default Extension="xml" ContentType="application/xml"/>
+    <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
+    <Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+  </Types>`);
+  add('_rels/.rels', `<Relationships xmlns="${ns.relationships}">
+    <Relationship Id="rId1" Type="${ns.relationshipAttributes}/officeDocument" Target="xl/workbook.xml"/>
+  </Relationships>`);
+  add('xl/workbook.xml', `<workbook xmlns="${ns.spreadsheetml}" xmlns:r="${ns.relationshipAttributes}">
+    <bookViews><workbookView activeTab="0"/></bookViews>
+    <sheets><sheet name="Sheet1" sheetId="1" r:id="rId1"/></sheets>
+  </workbook>`);
+  add('xl/_rels/workbook.xml.rels', `<Relationships xmlns="${ns.relationships}">
+    <Relationship Id="rId1" Type="${ns.relationshipAttributes}/worksheet" Target="worksheets/sheet1.xml"/>
+  </Relationships>`);
+  add('xl/worksheets/sheet1.xml', `<worksheet xmlns="${ns.spreadsheetml}">
+    <dimension ref="A1"/>
+    <sheetViews><sheetView workbookViewId="0"><selection activeCell="A1" sqref="A1"/></sheetView></sheetViews>
+    <sheetFormatPr defaultRowHeight="15"/>
+    <sheetData/>
+  </worksheet>`);
+  return writeOoxmlArchive(parts);
+}

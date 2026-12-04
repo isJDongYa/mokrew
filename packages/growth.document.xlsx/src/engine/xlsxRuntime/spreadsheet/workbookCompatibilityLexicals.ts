@@ -1,0 +1,122 @@
+import type { WorkbookCompatibilityLexical, WorkbookPackageRelationship } from '@mokrew/contracts/spreadsheet-package';
+import { childOoxmlElements, decodeOoxmlXmlSource, findOoxmlElements, getOoxmlAttribute, parseOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
+import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
+import { SUPPORTED_XLSX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
+
+type LexicalPart = ReturnType<typeof parseOoxmlXml>;
+type Entries = ReadonlyMap<string,Uint8Array>;
+type Layout = { workbook:string; sheets:readonly { partPath:string; name:string }[] };
+type Profile = { spreadsheetml:string; documentRelationships:string; conformance:'strict'|'transitional' };
+type Criteria = { kind:string; type?:string; value?:number; maximumValue?:number; valueIso?:string; maximumValueIso?:string };
+type AutoFilter = { reference:string; columns: readonly { columnId:number; criteria?: Criteria; hiddenButton:boolean; showButton:boolean }[] };
+
+export type WorkbookCompatibilityAst = {
+  workbook: {
+    properties: { dateSystem:string };
+    security: { sharing: { verifier?: {kind:string}; readOnlyRecommended:boolean; userName?:string } };
+    calculationChain?: { partPath:string; cells: readonly { sheetId:string; cell:string; referenceAttribute:'r'|'ref';
+      newDependencyLevel:boolean; childChain:boolean; newThread:boolean; arrayFormula:boolean }[] };
+  };
+  worksheets: ReadonlyMap<string,{
+    name:string; partPath:string;
+    cells: readonly { reference:string; storageType:string }[];
+    cellPresentations?: ReadonlyMap<string,{ displayValue?:string; temporal?:{kind:string;iso?:string;serial?:number;dateSystem?:string} }>;
+    autoFilter?: AutoFilter;
+    tables?: readonly { partPath:string; autoFilter?:AutoFilter }[];
+  }>;
+};
+
+const read = (node: unknown,key:string) => getOoxmlAttribute(node,'',key) as string|undefined;
+const authored = (node: unknown,keys:readonly string[]) => keys.map(key=>[key,read(node,key)] as const);
+
+export function inspectWorkbookCompatibilityLexicals(entries:Entries, relationships:readonly WorkbookPackageRelationship[],
+  layout:Layout,profile:Profile,ast:WorkbookCompatibilityAst,signal?:AbortSignal):WorkbookCompatibilityLexical[] {
+  const rows:WorkbookCompatibilityLexical[] = [];
+  const ns = profile.spreadsheetml;
+  const family = profile.conformance;
+  const source = (part:string):LexicalPart|undefined => {
+    signal?.throwIfAborted();
+    const bytes = entries.get(part);
+    return bytes && processMarkupCompatibility(parseOoxmlXml(decodeOoxmlXmlSource(bytes),part),SUPPORTED_XLSX_NAMESPACES);
+  };
+  const dateSystem = ast.workbook.properties.dateSystem;
+  const add = (kind:WorkbookCompatibilityLexical['kind'],part:string,title:string,
+    values:readonly (readonly [string,string|number|boolean|undefined])[],sheet?:string,reference?:string) => {
+    const details = [{key:'conformance',value:family},...values.flatMap(([key,value])=>value===undefined ? [] : [{key,value:String(value)}])];
+    rows.push({kind,part,title,details,...(sheet?{sheet}:{}),...(reference?{reference}:{})});
+  };
+
+  const filters = (part:string,sheet:string,filter:AutoFilter|undefined) => {
+    for (const column of filter?.columns ?? []) {
+      const criterion = column.criteria;
+      if (criterion?.kind!=='dynamic') continue;
+      add('dynamic-filter',part,'dynamicFilter',[
+        ['colId',column.columnId],['type',criterion.type],['val',criterion.value],
+        ['maxVal',criterion.maximumValue],['valIso',criterion.valueIso],['maxValIso',criterion.maximumValueIso],
+        ['hiddenButton',column.hiddenButton],['showButton',column.showButton],
+      ],sheet,filter?.reference);
+    }
+  };
+  for (const sheet of ast.worksheets.values()) {
+    for (const cell of sheet.cells) {
+      signal?.throwIfAborted();
+      const presentation = sheet.cellPresentations?.get(cell.reference);
+      const time = presentation?.temporal;
+      if (!time) continue;
+      add('date-storage',sheet.partPath,'Calendar storage',[
+        ['t',cell.storageType],['v',time.iso??time.serial],['logical type',time.kind],
+        ['date system',time.dateSystem??dateSystem],['display',presentation?.displayValue],
+      ],sheet.name,cell.reference);
+    }
+    filters(sheet.partPath,sheet.name,sheet.autoFilter);
+    for (const table of sheet.tables ?? []) filters(table.partPath,sheet.name,table.autoFilter);
+  }
+  const chain = ast.workbook.calculationChain;
+  for (const item of chain?.cells ?? []) {
+    signal?.throwIfAborted();
+    add('calculation-reference',chain!.partPath,'calcChain',[
+      [item.referenceAttribute,item.cell],['l',item.newDependencyLevel],['s',item.childChain],
+      ['t',item.newThread],['a',item.arrayFormula],
+    ],ast.worksheets.get(item.sheetId)?.name,item.cell);
+  }
+
+  const sharing = ast.workbook.security.sharing;
+  const workbook = source(layout.workbook);
+  const sharingElement = workbook && findOoxmlElements(workbook,ns,'fileSharing')[0];
+  if (sharingElement) add('file-sharing',layout.workbook,'fileSharing',[
+    ['readOnlyRecommended',sharing.readOnlyRecommended],['userName',sharing.userName],
+    ['reservationPassword',sharing.verifier?.kind==='legacy'?'legacy verifier':undefined],
+    ['algorithmName',sharing.verifier?.kind==='modern'?read(sharingElement,'algorithmName'):undefined],
+  ]);
+
+  const role = (name:string) => profile.documentRelationships+'/'+name;
+  const registered = new Set(layout.sheets.map(sheet=>sheet.partPath));
+  const seen = new Set<string>();
+  for (const link of relationships) {
+    if (link.mode!=='Internal' || link.issue || seen.has(link.resolved)) continue;
+    if ((link.type===role('pivotTable')&&registered.has(link.source))
+        || (link.type===role('pivotCacheDefinition')&&link.source===layout.workbook)) {
+      seen.add(link.resolved);
+      const pivot = source(link.resolved);
+      if (!pivot) continue;
+      for (const area of findOoxmlElements(pivot,ns,'pivotArea')) add('pivot-area',link.resolved,'pivotArea',
+        authored(area,['type','field','axis','dataOnly','labelOnly','grandRow','grandCol','cacheIndex','outline','offset','fieldPosition']));
+    }
+    if (link.type!==role('connections')||link.source!==layout.workbook) continue;
+    seen.add(link.resolved);
+    const connectionSource = source(link.resolved);
+    if (!connectionSource) continue;
+    for (const connection of findOoxmlElements(connectionSource,ns,'connection')) {
+      for (const text of childOoxmlElements(connection,ns,'textPr')) {
+        const fields = childOoxmlElements(text,ns,'textFields')[0];
+        add('text-source',link.resolved,read(connection,'name')??'textPr',[
+          ...authored(text,['sourceFile','fileType','characterSet','codePage','firstRow','prompt','delimited','decimal','thousands',
+            'tab','space','comma','semicolon','consecutive','qualifier','delimiter']),
+          ...((fields&&childOoxmlElements(fields,ns,'textField'))??[]).map((field:unknown,index:number)=>
+            ['textField '+(index+1),[read(field,'type'),read(field,'position')].filter(Boolean).join(' · ')] as const),
+        ]);
+      }
+    }
+  }
+  return rows;
+}

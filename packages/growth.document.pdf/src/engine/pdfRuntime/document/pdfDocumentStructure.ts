@@ -1,0 +1,68 @@
+// @ts-nocheck
+// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/document/pdfDocumentStructure.mjs
+import { extractPdfCatalogResources } from './pdfCatalogResources.js';
+import { extractPdfAcroForm, extractPdfAcroFormFields } from './pdfAcroformStructure.js';
+import { extractPdfAttachments } from './pdfAttachmentStructure.js';
+import { extractPdfPageAnnotations } from './pdfAnnotationStructure.js';
+import { extractPdfAnnotationTabOrders } from './pdfAnnotationTabOrder.js';
+import { extractPdfFontStructures } from './pdfFontStructure.js';
+import { extractPdfLogicalStructure } from './pdfLogicalStructure.js';
+import { extractPdfMetadata, extractPdfObjectMetadata } from './pdfMetadataStructure.js';
+import { extractPdfDocumentInfo } from './pdfDocumentInfoStructure.js';
+import { extractPdfNamedDestinations } from './pdfDestinationStructure.js';
+import { extractPdfNameTrees } from './pdfNameTreeStructure.js';
+import { extractPdfObjectIndex } from './pdfObjectIndexStructure.js';
+import { extractPdfSyntax } from './pdfDocumentHeader.js';
+import { extractPdfOptionalContent } from './pdfOptionalContentStructure.js';
+import { extractPdfOutline } from './pdfOutlineStructure.js';
+import { pdfDeclaredProfileChecks } from './pdfProfileChecks.js';
+import { pdfDocumentPartIndex } from './pdfDocumentPartStructure.js';
+import { extractPdfOutputIntents } from './pdfOutputIntentStructure.js';
+import { extractPdfOpenDestination } from './pdfPresentationStructure.js';
+import { extractPdfPageLabels } from './pdfPageLabelStructure.js';
+import { extractPdfStreamFilters } from './pdfStreamFilterStructure.js';
+import { extractPdfViewerPreferences } from './pdfViewerPreferencesStructure.js';
+import { pdfStructureActionSnapshot, pdfStructureAdditionalActionsSnapshot } from './pdfActionStructure.js';
+export function extractPdfDocumentStructure(document) {
+    const formFields = extractPdfAcroFormFields(document);
+    const pageLabels = extractPdfPageLabels(document);
+    const namedDestinations = extractPdfNamedDestinations(document);
+    const openDestination = extractPdfOpenDestination(document, namedDestinations);
+    const openAction = pdfStructureActionSnapshot(document, document.catalog.entries.OpenAction, namedDestinations)
+        ?? (openDestination ? { destination: openDestination } : undefined);
+    const pageAnnotations = extractPdfPageAnnotations(document, namedDestinations);
+    const viewerPreferences = extractPdfViewerPreferences(document);
+    const annotationTabOrders = extractPdfAnnotationTabOrders(document, pageAnnotations, viewerPreferences?.direction === 'R2L');
+    const metadata = extractPdfMetadata(document);
+    const logicalStructure = extractPdfLogicalStructure(document);
+    return {
+        objectIndex: extractPdfObjectIndex(document),
+        syntax: extractPdfSyntax(document),
+        streamFilters: extractPdfStreamFilters(document),
+        namedDestinations,
+        openDestination,
+        openAction,
+        additionalActions: pdfStructureAdditionalActionsSnapshot(document, document.catalog.entries.AA, namedDestinations),
+        outline: extractPdfOutline(document, namedDestinations),
+        ...pageLabels,
+        attachments: extractPdfAttachments(document),
+        pageAnnotations,
+        annotationTabOrders,
+        formFields,
+        acroForm: extractPdfAcroForm(document, formFields),
+        fonts: extractPdfFontStructures(document),
+        metadata: metadata.metadata,
+        documentLanguage: metadata.language,
+        profileDeclarations: metadata.declarations,
+        profileChecks: pdfDeclaredProfileChecks(document, metadata.declarations, logicalStructure, pageAnnotations),
+        objectMetadata: extractPdfObjectMetadata(document),
+        documentInfo: extractPdfDocumentInfo(document),
+        outputIntents: extractPdfOutputIntents(document),
+        documentParts: pdfDocumentPartIndex(document)?.snapshot,
+        catalogResources: extractPdfCatalogResources(document, metadata.declarations.some(entry => entry.family === 'PDF/R')),
+        nameTrees: extractPdfNameTrees(document, namedDestinations),
+        optionalContent: extractPdfOptionalContent(document),
+        logicalStructure,
+        viewerPreferences,
+    };
+}

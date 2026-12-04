@@ -1,0 +1,93 @@
+import * as cryptography from 'node:crypto';
+import { pdfPasswordRequiredCode } from '@mokrew/contracts/document-engine';
+import { pdfCertificateRequiredCode } from '@mokrew/contracts/pdf-protection';
+import type { PdfAccessPermission, PdfReadAccess } from '@mokrew/contracts/document-engine';
+import { loadPdfRecipientMaterial } from '../editing/pdfSigningIdentity.js';
+import type { PdfDocumentModel } from './pdfDocumentModel.js';
+import { parsePdfDocumentModel } from './pdfDocumentModel.js';
+import { InvalidPdfPassword } from './pdfSecurity.js';
+import { recipientKeyForPdf } from './pdfPublicKeyProtection.js';
+import type { PdfRecipientKey } from './pdfPublicKeyProtection.js';
+
+export class PdfPasswordRequired extends Error {
+  readonly code = pdfPasswordRequiredCode;
+
+  constructor() { super('此 PDF 需要有效的打开密码。'); }
+}
+
+export class PdfCertificateRequired extends Error {
+  readonly code = pdfCertificateRequiredCode;
+
+  constructor() { super('此 PDF 使用证书加密，需要收件人的证书和私钥。'); }
+}
+
+const environmentBonds = { requireById: (id: string) => id === 'mokrew.trait.environment.cryptography' ? cryptography : undefined };
+
+export function loadProtectedPdfForReading(input: Uint8Array, password?: string) {
+  return authenticatePdfForReading(parsePdfDocumentModel(Buffer.from(input)), password);
+}
+
+export function authenticatePdfForReading(detected: PdfDocumentModel, password?: string) {
+  if (detected.trailer.entries.Encrypt === undefined) return undefined;
+  if (detected.security.publicKeyHandler) throw new PdfCertificateRequired();
+  const revision = detected.security.revision ?? 0;
+  if (!detected.security.encrypted || detected.security.filter !== 'Standard' || ![2, 3, 4, 5, 6, 7].includes(revision)
+    || revision === 7 && detected.security.version !== 6)
+    throw new Error('此 PDF 使用当前无法解锁的保护方式。');
+  let model: PdfDocumentModel;
+  try { model = parsePdfDocumentModel(detected.originalBytes, { password: password ?? '', environmentBonds }); }
+  catch (error) {
+    if (error instanceof InvalidPdfPassword) throw new PdfPasswordRequired();
+    throw error;
+  }
+  if (model.security.decryption.status !== 'authenticated') {
+    if (model.security.decryption.status === 'unsupported' && model.security.decryption.reason.includes('integrity MAC'))
+      throw new Error('此 PDF 带有无法验证的文档完整性保护。');
+    throw new Error('此 PDF 的加密筛选器暂不支持。');
+  }
+  return model;
+}
+
+export async function loadCertificateProtectedPdf(input: Uint8Array, identity: {bundle: Uint8Array; password: string}) {
+  return withCertificateProtectedPdf(input, identity, model => model);
+}
+
+export async function withCertificateProtectedPdf<T>(input: Uint8Array, identity: {bundle: Uint8Array; password: string},
+  use: (model: PdfDocumentModel, locked: PdfDocumentModel, recipient: PdfRecipientKey) => T): Promise<T> {
+  const bytes = Buffer.from(input);
+  const detected = parsePdfDocumentModel(bytes);
+  if (!detected.security.publicKeyHandler) throw new PdfCertificateRequired();
+  const identities = await loadPdfRecipientMaterial(identity.bundle, identity.password).catch(() => { throw new PdfCertificateRequired() });
+  const recipient = recipientKeyForPdf(detected, identities);
+  if (!recipient) throw new PdfCertificateRequired();
+  try {
+    const model = parsePdfDocumentModel(bytes, { environmentBonds, recipient });
+    if (model.security.decryption.status !== 'authenticated') throw new PdfCertificateRequired();
+    return use(model, detected, recipient);
+  } finally { recipient.fileKey.fill(0) }
+}
+
+export function summarizePdfAccess(model: PdfDocumentModel): PdfReadAccess | undefined {
+  const security = model.security;
+  if (!security.encrypted || security.decryption.status !== 'authenticated') return undefined;
+  const revision = security.revision ?? (security.publicKeyHandler && (security.version ?? 0) >= 4 ? 3 : 0);
+  const owner = security.decryption.authenticatedAs === 'owner';
+  const allowsUser = (number: number) => Boolean((security.permissions ?? 0) & (1 << (number - 1)));
+  const allowed = (number: number) => owner || allowsUser(number);
+  const permissionBits = { print: 3, printHigh: 12, copy: 5, content: 4, annotations: 6, form: 9, assembly: 11 } as const;
+  const permissions = (Object.keys(permissionBits) as PdfAccessPermission[]).filter(permission => {
+    if (revision < 3 && permission === 'printHigh') return allowsUser(3);
+    if (revision < 3 && permission === 'assembly') return allowsUser(4);
+    if (permission === 'form') return allowsUser(6) || revision >= 3 && allowsUser(9);
+    return allowsUser(permissionBits[permission]) && (permission !== 'printHigh' || allowsUser(3));
+  });
+  return {
+    authenticatedAs: security.decryption.authenticatedAs,
+    method: security.decryption.method,
+    keyLengthBits: security.decryption.keyLengthBits,
+    encryptMetadata: security.encryptMetadata ?? true, permissions,
+    print: allowed(3), printHigh: allowed(3) && (revision < 3 || allowed(12)),
+    copy: allowed(5), modify: allowed(4), annotate: allowed(6), form: revision < 3 ? allowed(6) : allowed(9) || allowed(6),
+    assemble: revision < 3 ? allowed(4) : allowed(11),
+  };
+}

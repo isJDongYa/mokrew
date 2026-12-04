@@ -1,0 +1,36 @@
+// @ts-nocheck
+import { extractPdfOutputIntents } from './pdfOutputIntentStructure.js';
+import { pdfStructureRefKey, pdfStructureResolvedArray, pdfStructureResolvedDict, pdfStructureResolvedValue } from './pdfDocumentStructureHelpers.js';
+import { isPdfRef, isPdfStream } from '../syntax/pdfValues.js';
+import { decodePdfEmbeddedStreamData } from '../filters/pdfEmbeddedStreamData.js';
+import { transformPdfIccColor } from '../color/pdfIccRuntime.js';
+
+const deviceSpaces = { GRAY:'DeviceGray', RGB:'DeviceRGB', CMYK:'DeviceCMYK' };
+const deviceChannels = { GRAY:1, RGB:3, CMYK:4 };
+
+export function selectPdfProofProfile(document, pageNumber, id, environmentBonds, external = false) {
+  const profile = extractPdfOutputIntents(document).find(item=>item.id===id && (!item.pageNumber || item.pageNumber===pageNumber));
+  const destination = profile?.destinationOutputProfile;
+  const color = destination?.colorSpace?.trim();
+  const kind = deviceSpaces[color];
+  const components = deviceChannels[color];
+  if (!profile || !kind || destination?.validHeader !== true || destination.colorComponents !== components) {
+    throw new Error('The selected output intent has no supported embedded ICC profile for this page.');
+  }
+  const page=profile.pageNumber && document.getPages()[profile.pageNumber-1];
+  const scope=page ? page.dict : document.catalog;
+  const prefix='output-intent:' + (page ? 'page:' + page.pageNumber + ':' : '');
+  const matching=pdfStructureResolvedArray(document,scope.entries.OutputIntents).find((value,index)=>
+    prefix+(isPdfRef(value) ? pdfStructureRefKey(value) : index+1) === id);
+  const intent=pdfStructureResolvedDict(document,matching);
+  const stream=pdfStructureResolvedValue(document,intent?.entries.DestOutputProfile);
+  if (!isPdfStream(stream)) throw new Error('PDF output intent ICC stream is unavailable.');
+  const bytes=decodePdfEmbeddedStreamData(document.objects,stream);
+  if (external) return {profile,bytes};
+  const convert=(values,intentName) => transformPdfIccColor(environmentBonds,bytes,components,values,intentName);
+  if (!convert(new Array(components).fill(0),'RelativeColorimetric')) {
+    throw new Error('The selected ICC profile cannot be used for this color simulation.');
+  }
+  return { profile, bytes, proofSpace:{ kind:'ICCBased', components, range:Array.from({length:components},()=>[0,1]).flat(),
+    alternate:{kind}, transform:convert } };
+}

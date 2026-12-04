@@ -1,0 +1,29 @@
+{
+  "id": "mokrew.root",
+  "version": "0.5.0",
+  "entry": "./dist/index.js",
+  "provides": [],
+  "needs": [
+    {
+      "trait": {
+        "id": "mokrew.entry",
+        "version": 1,
+        "interaction": "mixed",
+        "operations": [
+          "dispatch",
+          "snapshot",
+          "cursor",
+          "subscribe",
+          "recover",
+          "asset",
+          "acceptPeer"
+        ]
+      },
+      "optional": true
+    }
+  ],
+  "environment": [],
+  "dependencies": [],
+  "optionalDependencies": [],
+  "actions": []
+}

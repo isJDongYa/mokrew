@@ -1,0 +1,217 @@
+import { button, element, field, icon, input } from './dom.js';
+import { officeLabel } from './office-ribbon.js';
+import type { Workbench } from './web.js';
+
+export type SheetValidationRule = {
+  id: string; source: 'base' | 'x14'; ranges: string[]; type: string; errorStyle: string; operator: string;
+  allowBlank: boolean; showDropDown: boolean; showInputMessage: boolean; showErrorMessage: boolean;
+  promptTitle?: string; prompt?: string; errorTitle?: string; error?: string;
+  formula1?: string; formula2?: string; listText?: string; imeMode?: string; referenceState?: Record<string, boolean>;
+};
+export type SheetValidationCollection = Partial<Record<SheetValidationRule['source'], { disablePrompts?: boolean }>>;
+type ValidationIssue = { cell?: string; title?: string; message?: string; severity?: string; related?: string[] };
+type Fields = Record<string, unknown>;
+
+function label(app: Workbench, zh: string, en: string) { return officeLabel(app, [zh, en]) }
+
+function options(values: [string, string][], current: string, name: string) {
+  const node = element('select');
+  node.setAttribute('aria-label', name);
+  for (const [value, caption] of values) {
+    const option = element('option', '', caption);
+    option.value = value;
+    node.append(option);
+  }
+  node.value = current;
+  return node;
+}
+
+export function openSheetDataValidation(app: Workbench, anchor: HTMLElement, sheetId: string, range: string,
+  rule: SheetValidationRule | undefined, apply: (command: Fields) => Promise<void>): void {
+  const localized = (zh: string, en: string) => label(app, zh, en);
+  const panel = element('div', 'menu form-popover sheet-validation-dialog');
+  panel.setAttribute('role', 'dialog');
+  panel.setAttribute('aria-label', localized('数据验证', 'Data validation'));
+  const tabs = element('div', 'sheet-validation-tabs');
+  tabs.setAttribute('role', 'tablist');
+  const form = element('form');
+  function textField(caption: string, value: string, max?: number, multiline = false) {
+    const node = multiline ? element('textarea') : input('', '');
+    node.setAttribute('aria-label', caption);
+    node.value = value;
+    if (max) node.maxLength = max;
+    return { node, field: field(caption, node) };
+  }
+  function check(caption: string, value: boolean) {
+    const node = element('input');
+    node.type = 'checkbox';
+    node.checked = value;
+    const box = element('label', 'sheet-validation-checkbox');
+    box.append(node, element('span', '', caption));
+    return { node, field: box };
+  }
+  const target = textField(localized('应用范围', 'Applies to'), rule?.ranges.join(' ') ?? range);
+  const typeLabel = localized('规则类型', 'Validation type');
+  const type = options([
+    ['none', localized('任意值', 'Any value')], ['list', localized('列表', 'List')],
+    ['custom', localized('自定义公式', 'Custom formula')], ['whole', localized('整数', 'Whole number')],
+    ['decimal', localized('小数', 'Decimal')], ['date', localized('日期', 'Date')],
+    ['time', localized('时间', 'Time')], ['textLength', localized('文本长度', 'Text length')],
+  ], rule?.type ?? 'list', typeLabel);
+  const currentFormula = rule?.listText ?? rule?.formula1 ?? '';
+  const inline = currentFormula.startsWith('"') && currentFormula.endsWith('"');
+  const listModeLabel = localized('来源类型', 'List source type');
+  const listMode = options([
+    ['items', localized('输入候选项', 'Literal items')], ['reference', localized('区域或名称', 'Range or name')],
+  ], inline || !currentFormula ? 'items' : 'reference', listModeLabel);
+  const listModeField = field(listModeLabel, listMode);
+  const listSource = textField(localized('列表来源', 'List source'), rule?.type === 'list'
+    ? inline ? currentFormula.slice(1, -1).replaceAll('""', '"') : currentFormula : '');
+  const listHelp = element('p', 'muted sheet-validation-help');
+  const dropdown = check(localized('显示单元格下拉列表', 'Show in-cell dropdown'), !rule?.showDropDown);
+  const blank = check(localized('忽略空白', 'Ignore blank'), rule?.allowBlank ?? true);
+  const formula = textField(localized('验证公式', 'Validation formula'), rule?.type === 'custom' ? currentFormula : '');
+  const first = textField(localized('比较值或下限', 'Value or lower limit'), rule?.type !== 'list' && rule?.type !== 'custom' ? currentFormula : '');
+  const second = textField(localized('上限', 'Upper limit'), rule?.formula2 ?? '');
+  const operatorLabel = localized('比较方式', 'Comparison');
+  const operator = options([
+    ['between', localized('介于', 'Between')], ['notBetween', localized('不介于', 'Not between')],
+    ['equal', localized('等于', 'Equal')], ['notEqual', localized('不等于', 'Not equal')],
+    ['greaterThan', localized('大于', 'Greater than')], ['greaterThanOrEqual', localized('大于等于', 'Greater than or equal')],
+    ['lessThan', localized('小于', 'Less than')], ['lessThanOrEqual', localized('小于等于', 'Less than or equal')],
+  ], rule?.operator ?? 'between', operatorLabel);
+  const operatorField = field(operatorLabel, operator);
+  const showPrompt = check(localized('选择单元格时显示输入提示', 'Show input message when cell is selected'), rule?.showInputMessage ?? false);
+  const promptTitle = textField(localized('提示标题', 'Input message title'), rule?.promptTitle ?? '', 32);
+  const prompt = textField(localized('提示内容', 'Input message'), rule?.prompt ?? '', 255, true);
+  const showError = check(localized('输入无效时显示错误警告', 'Show error alert after invalid input'), rule?.showErrorMessage ?? true);
+  const errorStyleLabel = localized('警告级别', 'Alert style');
+  const errorStyle = options([
+    ['stop', localized('停止', 'Stop')], ['warning', localized('警告', 'Warning')], ['information', localized('信息', 'Information')],
+  ], rule?.errorStyle ?? 'stop', errorStyleLabel);
+  const errorTitle = textField(localized('警告标题', 'Error alert title'), rule?.errorTitle ?? '', 32);
+  const error = textField(localized('警告内容', 'Error alert message'), rule?.error ?? '', 225, true);
+  const settings = element('div', 'sheet-validation-tab');
+  const prompts = element('div', 'sheet-validation-tab');
+  const errors = element('div', 'sheet-validation-tab');
+  settings.append(target.field, field(typeLabel, type), listModeField, listSource.field, listHelp, dropdown.field,
+    operatorField, first.field, second.field, formula.field, blank.field);
+  prompts.append(showPrompt.field, promptTitle.field, prompt.field);
+  errors.append(showError.field, field(errorStyleLabel, errorStyle), errorTitle.field, error.field);
+  const panes = [
+    { caption: localized('规则', 'Settings'), body: settings },
+    { caption: localized('输入提示', 'Input message'), body: prompts },
+    { caption: localized('错误警告', 'Error alert'), body: errors },
+  ];
+  const tabButtons = panes.map(({ caption }, index) => button(caption, () => chooseTab(index)));
+  function chooseTab(index: number) {
+    for (const [i, pane] of panes.entries()) {
+      pane.body.hidden = i !== index;
+      tabButtons[i]!.setAttribute('aria-selected', String(i === index));
+    }
+  }
+  tabs.append(...tabButtons);
+  tabButtons.forEach(tab => tab.setAttribute('role', 'tab'));
+  function refresh() {
+    const list = type.value === 'list';
+    const custom = type.value === 'custom';
+    const measure = !list && !custom && type.value !== 'none';
+    listModeField.hidden = listSource.field.hidden = listHelp.hidden = dropdown.field.hidden = !list;
+    formula.field.hidden = !custom;
+    operatorField.hidden = first.field.hidden = !measure;
+    second.field.hidden = !measure || !['between', 'notBetween'].includes(operator.value);
+    listHelp.textContent = listMode.value === 'items'
+      ? localized('用逗号分隔候选项。', 'Separate choices with commas.')
+      : localized('例如 $K$5:$K$7 或 InspectionMethods。', 'For example, $K$5:$K$7 or InspectionMethods.');
+  }
+  type.addEventListener('change', refresh);
+  listMode.addEventListener('change', refresh);
+  operator.addEventListener('change', refresh);
+  const status = element('div', 'sheet-validation-status');
+  status.setAttribute('role', 'status');
+  const footer = element('div', 'sheet-validation-actions');
+  const submit = element('button', 'primary-button', app.tr('confirm'));
+  submit.type = 'submit';
+  const close = button(app.tr('cancel'), () => app.popups.close(true));
+  footer.append(close, submit);
+  form.append(tabs, ...panes.map(pane => pane.body), status, footer);
+  panel.append(form);
+  form.addEventListener('submit', event => {
+    event.preventDefault();
+    if (submit.disabled) return;
+    const ranges = target.node.value.trim().toUpperCase().split(/[\s,]+/u).filter(Boolean);
+    const category = type.value;
+    const content = (node: HTMLInputElement | HTMLTextAreaElement) => node.value.trim().replace(/^=/u, '');
+    const isList = category === 'list';
+    const source = content(listSource.node);
+    const unchangedListExtension = Boolean(rule?.listText && isList && source === currentFormula);
+    const formula1 = isList ? listMode.value === 'items'
+      ? '"' + source.split(',').map(item => item.trim().replaceAll('"', '""')).join(',') + '"'
+      : source : category === 'custom' ? content(formula.node) : category === 'none' ? undefined : content(first.node);
+    const formula2 = !second.field.hidden ? content(second.node) : undefined;
+    if (!ranges.length || (category !== 'none' && (isList ? !source : !formula1))) {
+      status.textContent = localized('请填写范围和规则。', 'Enter a range and validation rule.');
+      chooseTab(0);
+      return;
+    }
+    if (formula1 && isList && listMode.value === 'items' && formula1.length > 257) {
+      status.textContent = localized('候选项超过 255 字符，请使用区域来源。', 'Use a range source for lists longer than 255 characters.');
+      chooseTab(0);
+      return;
+    }
+    submit.disabled = true;
+    void apply({
+      kind: 'sheet.setDataValidation', sheetId, validationId: rule?.id,
+      source: rule?.source === 'x14' || (isList && listMode.value === 'reference' && source.includes('!')) ? 'x14' : 'base',
+      ranges, type: category, operator: operator.value, imeMode: rule?.imeMode, referenceState: rule?.referenceState,
+      allowBlank: blank.node.checked, showDropDown: isList && !dropdown.node.checked,
+      showInputMessage: showPrompt.node.checked, promptTitle: promptTitle.node.value,
+      prompt: prompt.node.value, showErrorMessage: showError.node.checked, errorStyle: errorStyle.value,
+      errorTitle: errorTitle.node.value, error: error.node.value,
+      ...(unchangedListExtension ? { listText: currentFormula } : { formula1 }), formula2,
+    }).then(() => { if (panel.isConnected) app.popups.close(true) }).catch(reason => {
+      if (panel.isConnected) {
+        status.textContent = reason instanceof Error ? reason.message : String(reason);
+        submit.disabled = false;
+      }
+    });
+  });
+  chooseTab(0);
+  refresh();
+  app.popups.open(anchor.getBoundingClientRect(), panel, true, false);
+  target.node.focus();
+}
+
+export function promptSheetValidation(app: Workbench, issue: ValidationIssue, keepCurrent = false): Promise<'accepted' | 'cancelled' | 'retry'> {
+  const severity = issue.severity ?? 'stop';
+  const title = issue.title || (severity === 'stop' ? label(app, '输入不符合验证规则', 'Value does not meet validation rules')
+    : severity === 'warning' ? label(app, '数据验证警告', 'Data validation warning') : label(app, '数据验证提示', 'Data validation information'));
+  const alert = element('div', 'menu sheet-validation-alert');
+  alert.dataset.severity = severity;
+  alert.setAttribute('aria-label', title);
+  alert.setAttribute('role', 'alertdialog');
+  alert.setAttribute('aria-modal', 'true');
+  const heading = element('div', 'sheet-validation-severity');
+  heading.append(icon(severity === 'stop' ? 'octagon-x' : severity === 'warning' ? 'triangle-alert' : 'info'),
+    element('strong', '', title));
+  alert.append(heading);
+  alert.append(element('p', '', issue.message || label(app, '输入与该单元格的验证规则不符。', 'The value does not meet this cell’s validation rule.')));
+  const cells = [issue.cell, ...(issue.related ?? [])].filter(Boolean);
+  if (cells.length) alert.append(element('small', 'muted',
+    cells.slice(0, 8).join(', ') + (cells.length > 8 ? ' · +' + (cells.length - 8) : '')));
+  const actions = element('div', 'sheet-validation-actions');
+  alert.append(actions);
+  return new Promise(resolve => {
+    let decision: 'accepted' | 'cancelled' | 'retry' = 'cancelled';
+    const finish = (outcome: typeof decision) => { decision = outcome; app.popups.close(true) };
+    const cancel = button(app.tr('cancel'), () => finish('cancelled'));
+    const confirm = button(severity === 'stop' ? label(app, '重试', 'Retry')
+      : severity === 'warning' ? label(app, '仍然输入', 'Continue anyway') : app.tr('confirm'),
+    () => finish(severity === 'stop' ? 'retry' : 'accepted'), undefined, 'primary-button');
+    actions.append(cancel);
+    if (severity === 'warning') actions.append(button(label(app, '重试', 'Retry'), () => finish('retry')));
+    actions.append(confirm);
+    app.popups.open(new DOMRect(innerWidth / 2 - 164, innerHeight / 2 - 72, 0, 0), alert, !keepCurrent, true, 'bottom', () => resolve(decision));
+    cancel.focus();
+  });
+}

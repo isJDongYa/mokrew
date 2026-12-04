@@ -1,0 +1,110 @@
+// @ts-nocheck
+// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/functions/pdfFunctions.mjs
+import { pdfArrayValue as arrayValue, pdfDictFromValue as dictFromValue, pdfNumberArray as numberArray, pdfNumericValue as numericValue, pdfStreamFromValue as streamFromValue, } from '../syntax/pdfValueAccessors.js';
+import { evaluateCalculatorPdfFunction } from './pdfCalculatorFunction.js';
+import { clampPdfFunctionInputs, clampPdfFunctionOutputs, normalizeFunctionDomainOffset, normalizePdfColorTriple, pdfFunctionDictValue, resolvePdfFunctionValue, } from './pdfFunctionHelpers.js';
+import { evaluateSampledPdfFunction } from './pdfSampledFunction.js';
+function evaluateExponentialPdfFunction(dict, input) {
+    const c0 = numberArray(dict.entries.C0) ?? [0];
+    const c1 = numberArray(dict.entries.C1) ?? [1];
+    const exponent = numericValue(dict.entries.N) ?? 1;
+    const interpolation = Math.pow(input, exponent);
+    const componentCount = Math.max(c0.length, c1.length, 1);
+    const values = [];
+    for (let index = 0; index < componentCount; index += 1) {
+        const start = c0[index] ?? 0;
+        const end = c1[index] ?? 1;
+        values.push(start + interpolation * (end - start));
+    }
+    return values;
+}
+function evaluateStitchedPdfFunction(context, dict, input, domain, depth) {
+    const functions = arrayValue(pdfFunctionDictValue(context, dict, 'Functions'));
+    const bounds = numberArray(dict.entries.Bounds) ?? [];
+    const encode = numberArray(dict.entries.Encode) ?? [];
+    if (functions.length === 0 || bounds.length !== functions.length - 1 || encode.length !== functions.length * 2) return null;
+    let functionIndex = 0;
+    while (functionIndex < bounds.length && input >= bounds[functionIndex]) {
+        functionIndex += 1;
+    }
+    const segmentStart = functionIndex === 0 ? domain[0] ?? 0 : bounds[functionIndex - 1] ?? domain[0] ?? 0;
+    const segmentEnd = functionIndex === functions.length - 1 ? domain[1] ?? 1 : bounds[functionIndex] ?? domain[1] ?? 1;
+    const encodeStart = encode[functionIndex * 2] ?? 0;
+    const encodeEnd = encode[functionIndex * 2 + 1] ?? 1;
+    const localOffset = normalizeFunctionDomainOffset(input, [segmentStart, segmentEnd]);
+    const encodedInput = encodeStart + localOffset * (encodeEnd - encodeStart);
+    return evaluatePdfFunctionValue(context, functions[functionIndex], [encodedInput], depth + 1);
+}
+export function evaluatePdfFunctionValue(context, value, inputs, depth = 0) {
+    if (depth >= 32) return null;
+    const resolved = resolvePdfFunctionValue(context, value);
+    const stream = streamFromValue(resolved);
+    const dict = stream?.dict ?? dictFromValue(resolved);
+    if (!dict) {
+        return null;
+    }
+    const functionType = numericValue(dict.entries.FunctionType);
+    const domain = numberArray(dict.entries.Domain) ?? [0, 1];
+    const clampedInputs = clampPdfFunctionInputs(inputs, domain);
+    const input = clampedInputs[0] ?? 0;
+    if (functionType === 0 && stream) {
+        return evaluateSampledPdfFunction(context, stream, dict, clampedInputs);
+    }
+    if (functionType === 2 || functionType === 3) {
+        const outputs = functionType === 2
+            ? evaluateExponentialPdfFunction(dict, input)
+            : evaluateStitchedPdfFunction(context, dict, input, domain, depth);
+        return outputs?.every(Number.isFinite) ? clampPdfFunctionOutputs(outputs, numberArray(dict.entries.Range) ?? []) : null;
+    }
+    if (functionType === 4 && stream) {
+        return evaluateCalculatorPdfFunction(context, stream, dict, clampedInputs);
+    }
+    return null;
+}
+function pdfFunctionDictionary(context, value) {
+    const resolved = resolvePdfFunctionValue(context, value);
+    return streamFromValue(resolved)?.dict ?? dictFromValue(resolved);
+}
+export function evaluatePdfShadingFunctions(context, value, inputs) {
+    const resolved = resolvePdfFunctionValue(context, value);
+    if (!Array.isArray(resolved)) return evaluatePdfFunctionValue(context, resolved, inputs);
+    const channels = resolved.map(component => evaluatePdfFunctionValue(context, component, inputs)?.[0]);
+    return channels.length && channels.every(Number.isFinite) ? channels : null;
+}
+export function pdfFunctionGradientComponentStops(context, value, domain = [0, 1]) {
+    const resolved = resolvePdfFunctionValue(context, value);
+    const functions = Array.isArray(resolved) ? resolved : [resolved];
+    const [start,end] = domain;
+    const breakpoints = new Set([start,end]);
+    for (const fn of functions) {
+        const dict = pdfFunctionDictionary(context, fn);
+        if (!dict) return [];
+        if (numericValue(dict.entries.FunctionType) === 3) {
+            for (const bound of numberArray(dict.entries.Bounds) ?? []) {
+                if (bound > start && bound < end) breakpoints.add(bound);
+            }
+        }
+    }
+    const output = [];
+    const sorted = [...breakpoints].sort((a,b)=>a-b);
+    for (let segment = 0; segment < sorted.length - 1; segment += 1) {
+        const left = sorted[segment];
+        const right = sorted[segment+1];
+        const steps = Math.max(1, Math.ceil(64 * (right - left) / (end - start)));
+        for (let sample = 0; sample <= steps; sample++) {
+            const location = left + (right - left) * sample / steps;
+            const beforeDiscontinuity = sample === steps && segment + 1 < sorted.length - 1;
+            const lookup = beforeDiscontinuity ? right - (right - left) * 1e-9 : location;
+            const components = evaluatePdfShadingFunctions(context, resolved, [lookup]);
+            if (!components) return [];
+            output.push({ offset: normalizeFunctionDomainOffset(location, domain), components });
+        }
+    }
+    return output;
+}
+export function pdfFunctionGradientStops(context, value) {
+    return pdfFunctionGradientComponentStops(context, value).map((stop) => ({
+        offset: stop.offset,
+        color: normalizePdfColorTriple(stop.components),
+    }));
+}

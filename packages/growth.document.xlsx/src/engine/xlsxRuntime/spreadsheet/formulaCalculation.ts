@@ -1,0 +1,2111 @@
+// @ts-nocheck
+// Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/formulaCalculation.mjs
+import { readOoxmlArchive } from '@mokrew/document/opc/opc/package';
+import { parseXlsxCellReference, parseXlsxCellRangeReference, formatXlsxCellReference, MAX_XLSX_COLUMN, MAX_XLSX_ROW } from './cellReference.js';
+import { visitXlsxFormula } from '@mokrew/document/xlsx/formula-language';
+import { createXlsxLocalCubeEvaluator, localCubeFunctions } from './localCubeFormula.js';
+import { cubeKey, loadLocalCubeFacts } from './localCubeModel.js';
+import { parseXlsxFormula, serializeXlsxFormula } from './formulaLanguage.js';
+import { calculateXlsxNumericIterations } from './iterativeCalculation.js';
+import { offlineProviderFunctions } from './offlineFormulaSources.js';
+import { xlsxFilterVisibility } from '../ast/worksheetFilters.js';
+import { alignXlsxCriteriaArea, collectXlsxReferenceAreas, createXlsxReferenceContext, lexicalXlsxName, resolveXlsxName, resolveXlsxReference, xlsxAreaContains, xlsxAreaSize } from './formulaAreas.js';
+import { translateXlsxFormulaA1References } from './formulaReferences.js';
+import { parseXlsxSharedStringTable } from './sharedStrings.js';
+import { parseXlsxWorkbookModel } from './workbookModel.js';
+import { parseXlsxWorksheetModel } from './worksheetModel.js';
+import { xlsxDateTimeToSerial, xlsxSerialToDateTime, xlsxTimeToSerial } from './dateSerial.js';
+import { evaluateXlsxCalendar, parseDateText } from './formulaCalendar.js';
+import { evaluateXlsxMath, xlsxMultinomial } from './formulaMath.js';
+import { frequencyDistribution, multiplyMatrices, probabilityBetween, regressionArray, solveSquareMatrix } from './formulaMatrix.js';
+import { eastAsianTextFunctions, evaluateXlsxEastAsianText } from './formulaEastAsianText.js';
+import { evaluateAdditionalXlsxText, isAdditionalXlsxTextFunction } from './formulaAdditionalText.js';
+import { evaluateXlsxEngineering, isXlsxEngineeringFunction, variadicEngineeringFunctions } from './formulaEngineering.js';
+import { evaluateProbabilityFunction, isProbabilityFunction } from './formulaProbability.js';
+import { chiSquareTest, fTest, tTest, zTest } from './probabilityTests.js';
+import { evaluateFinanceFunction, isFinanceFunction } from './formulaFinance.js';
+import { internalRate, modifiedInternalRate, netPresentValue, scheduledFutureValue } from './financialCashFlows.js';
+import { evaluateBondFunction, isBondFunction } from './bondSchedule.js';
+import { evaluateSecurityFunction, isSecurityFunction } from './securityPricing.js';
+import { formatXlsxNumber } from './numberFormat.js';
+import { orderStatisticFunctions, percentileRankFunctions, rankFunctions, xlsxOrderStatistic } from './formulaOrderStatistics.js';
+import { distributionStatistic, distributionStatistics, regressionStatistic, regressionStatistics, trimmedMean } from './formulaStatistics.js';
+import { xlsxAddress, xlsxIndexAxes, xlsxLookupCoordinate, xlsxR1C1ToA1 } from './formulaLookupReferences.js';
+
+import { xlsxCellInformation, xlsxEnvironmentInformation } from './formulaInformation.js';
+import { resolveXlsxPivotResult } from './formulaPivot.js';
+import { dynamicXlsxFunctions, evaluateXlsxDynamicArray, valueRows } from './formulaDynamicArrays.js';
+
+const MAX_DENSE_CELLS = 1_000_000;
+const evaluatedErrors = new WeakSet();
+const textAggregates = new Map([['AVERAGEA', 'AVERAGE'], ['MAXA', 'MAX'], ['MINA', 'MIN'],
+    ['STDEVA', 'STDEV'], ['STDEVPA', 'STDEVP'], ['VARA', 'VAR'], ['VARPA', 'VARP']]);
+const aggregateFunctions = new Set(['SUM', 'AVERAGE', 'MIN', 'MAX', 'COUNT', 'PRODUCT', 'SUMSQ', 'MEDIAN',
+    'VAR', 'VAR.S', 'VARP', 'VAR.P', 'STDEV', 'STDEV.S', 'STDEVP', 'STDEV.P', 'DEVSQ', 'GEOMEAN', 'HARMEAN',
+    ...textAggregates.keys(), ...distributionStatistics]);
+const pairedSquares = new Map([
+    ['SUMX2MY2', (x, y) => x === y ? 0 : (x - y) * (x + y)],
+    ['SUMX2PY2', (x, y) => x ** 2 + y ** 2],
+    ['SUMXMY2', (x, y) => (x - y) ** 2],
+]);
+const probabilityTests = new Map([['CHITEST', 'chi'], ['CHISQ.TEST', 'chi'], ['FTEST', 'f'], ['F.TEST', 'f'],
+    ['TTEST', 't'], ['T.TEST', 't'], ['ZTEST', 'z'], ['Z.TEST', 'z']]);
+const cashFlowFunctions = new Set(['NPV', 'IRR', 'MIRR', 'XIRR', 'XNPV', 'FVSCHEDULE']);
+const matrixFunctions = new Set(['TRANSPOSE', 'FREQUENCY', 'MDETERM', 'MINVERSE', 'MMULT', 'PROB', 'LINEST', 'LOGEST', 'TREND', 'GROWTH']);
+const databaseAggregates = new Map([
+    ['DAVERAGE', 'AVERAGE'], ['DMAX', 'MAX'], ['DMIN', 'MIN'], ['DPRODUCT', 'PRODUCT'],
+    ['DSTDEV', 'STDEV'], ['DSTDEVP', 'STDEVP'], ['DSUM', 'SUM'], ['DVAR', 'VAR'], ['DVARP', 'VARP'],
+]);
+const ERRORS = new Map([
+    ['#NULL!', error('#NULL!')], ['#DIV/0!', error('#DIV/0!')], ['#VALUE!', error('#VALUE!')],
+    ['#REF!', error('#REF!')], ['#NAME?', error('#NAME?')], ['#NUM!', error('#NUM!')],
+    ['#N/A', error('#N/A')], ['#SPILL!', error('#SPILL!')], ['#CALC!', error('#CALC!')],
+    ['#BLOCKED!', error('#BLOCKED!')], ['#UNKNOWN!', error('#UNKNOWN!')],
+]);
+
+export function calculateXlsxWorkbook(input, options = {}) {
+    const entries = input instanceof Map ? input : readOoxmlArchive(input);
+    const workbook = parseXlsxWorkbookModel(entries);
+    const sharedStrings = parseXlsxSharedStringTable(entries)?.items ?? [];
+    const models = new Map(workbook.sheets.filter(({ kind }) => kind === 'worksheet')
+        .map(sheet => [sheet.id, parseXlsxWorksheetModel(entries, sheet.id)]));
+    return calculateXlsxModel(workbook, models, sharedStrings, options);
+}
+
+export function calculateXlsxModel(workbook, models, sharedStrings, options = {}) {
+    const sheets = workbook.sheets.flatMap(sheet => {
+        const model = models.get(sheet.id);
+        return model && !model.opaqueSource ? [{ sheet, model }] : [];
+    });
+    const sheetById = new Map(sheets.map((item) => [item.sheet.id, item]));
+    const referenceContext = createXlsxReferenceContext(workbook, sheets);
+    const cells = new Map();
+    const formulas = new Map();
+    const graph = new Map();
+    const reverseGraph = new Map();
+    const dependencyAreas = new Map();
+    const wideRanges = new Map();
+    const volatileReferences = [];
+    const diagnostics = [];
+    for (const item of sheets) {
+        for (const cell of item.model.cells) {
+            const key = cellKey(item.sheet.id, cell.reference);
+            cells.set(key, contentValue(cell.content, sharedStrings, workbook.properties.dateSystem));
+            if (!cell.formula)
+                continue;
+            const text = formulaText(cell);
+            if (text === undefined) {
+                formulas.set(key, { item, cell, error: error('#BLOCKED!') });
+                graph.set(key, Object.freeze([]));
+                continue;
+            }
+            try {
+                const ast = parseXlsxFormula(text);
+                let volatile = false;
+                const areas = collectXlsxReferenceAreas(ast, item, cell, referenceContext, () => { volatile = true; });
+                if (volatile) volatileReferences.push([item.sheet.id, cell.reference]);
+                dependencyAreas.set(key, areas);
+                const dependencies = new Set();
+                for (const area of areas) {
+                    if (xlsxAreaSize(area) <= 256) {
+                        for (let row = area.top; row <= area.bottom; row++) {
+                            for (let column = area.left; column <= area.right; column++) {
+                                dependencies.add(cellKey(area.sheetId, formatXlsxCellReference({ row, column })));
+                            }
+                        }
+                    } else {
+                        const ranges = wideRanges.get(area.sheetId) ?? [];
+                        ranges.push({ key, area });
+                        wideRanges.set(area.sheetId, ranges);
+                        for (const candidate of sheetById.get(area.sheetId).model.cells) {
+                            if (xlsxAreaContains(area, candidate.row, candidate.column)) dependencies.add(cellKey(area.sheetId, candidate.reference));
+                        }
+                    }
+                }
+                formulas.set(key, { item, cell, text, ast });
+                graph.set(key, Object.freeze([...dependencies].sort()));
+            }
+            catch (reason) {
+                formulas.set(key, { item, cell, error: error('#CALC!') });
+                graph.set(key, Object.freeze([]));
+                diagnostics.push(Object.freeze({ kind: 'parse-error', sheetId: item.sheet.id, cell: cell.reference, formula: text, message: reason instanceof Error ? reason.message : String(reason) }));
+            }
+        }
+    }
+    const results = new Map(cells);
+    const legacyArrayMembers = new Map();
+    const legacyArrays = new Map();
+    const dynamicArrays = new Map();
+    const dynamicRanges = new Map();
+    const spillBlockers = new Map();
+    const arrayFollowers = new Map();
+    for (const [key, formula] of formulas) {
+        const dynamic = formula.cell.formula.kind === 'dynamicArray';
+        const legacy = formula.cell.formula.kind === 'array' && formula.ast?.kind === 'call' && matrixFunctions.has(formula.ast.name);
+        if (!dynamic && !legacy) continue;
+        const sourceRange = formula.cell.formula.range;
+        const { start, end } = typeof sourceRange === 'string' ? parseXlsxCellRangeReference(sourceRange) : sourceRange;
+        const rows = end.row - start.row + 1;
+        const columns = end.column - start.column + 1;
+        if (start.row !== formula.cell.row || start.column !== formula.cell.column
+            || rows * columns > MAX_DENSE_CELLS - legacyArrayMembers.size) continue;
+        const sheetId = formula.item.sheet.id;
+        const members = [];
+        for (let row = 0; row < rows; row++) {
+            for (let column = 0; column < columns; column++) {
+                if (!row && !column) continue;
+                const reference = formatXlsxCellReference({ row: start.row + row, column: start.column + column });
+                members.push({ sheetId, reference, key: cellKey(sheetId, reference), row, column });
+            }
+        }
+        if (members.some(member => formulas.has(member.key) || legacyArrayMembers.has(member.key))) continue;
+        if (dynamic) dynamicArrays.set(key, members);
+        else legacyArrays.set(key, members);
+        for (const member of members) {
+            legacyArrayMembers.set(member.key, key);
+            graph.set(member.key, [key]);
+        }
+    }
+    for (const [formulaKey, dependencies] of graph) {
+        for (const dependency of dependencies) {
+            const dependents = reverseGraph.get(dependency) ?? [];
+            dependents.push(formulaKey);
+            reverseGraph.set(dependency, dependents);
+        }
+    }
+    for (const [key, dependents] of reverseGraph)
+        reverseGraph.set(key, Object.freeze([...new Set(dependents)].sort()));
+    const state = new Map();
+    const order = [];
+    let calculationTime;
+    const clock = typeof options.clock?.now === 'function' ? { now: () => calculationTime ??= options.clock.now() } : undefined;
+    const hyperlinkTargets = new Map();
+    const context = {
+        workbook, sharedStrings, formulas, results, state, order, diagnostics, sheetById, referenceContext,
+        clock, legacyArrays, legacyArrayMembers, dynamicArrays, dynamicRanges, spillBlockers, arrayFollowers, preserveUnavailable: options.preserveUnavailable,
+        unavailable: new Set(), namesInProgress: new Set(),
+        retiredDefinedNames: options.retiredDefinedNames,
+        formulaTrace: options.formulaTrace,
+        random: options.random, formulaEnvironment: options.formulaEnvironment, visibleCell: options.visibleCell,
+        recentCell: options.recentCell ?? options.references?.at(-1), hyperlinkTargets,
+    };
+    const localCubeSources = new Map((workbook.localCubes ?? []).flatMap(definition => {
+        const source = sheets.find(({sheet}) => sheet.name === definition.sheetName);
+        return source ? [[cubeKey(definition.connectionName), {definition, source}]] : [];
+    }));
+    const localCubes = new Map();
+    if (localCubeSources.size) context.unavailableCubeInputs = new WeakSet();
+    context.localCube = localCubeSources.size ? createXlsxLocalCubeEvaluator(connection => {
+        const key = cubeKey(connection);
+        if (!localCubes.has(key)) {
+            const binding = localCubeSources.get(key);
+            const cube = binding && !binding.source.model.cells.some(cell =>
+                (cell.formula || cell.content?.kind === 'error') && containsSourceCell(binding.definition.source, cell))
+                ? loadLocalCubeFacts(binding.definition, reference => cells.get(cellKey(binding.source.sheet.id, reference))?.value)
+                : undefined;
+            localCubes.set(key, cube);
+        }
+        return localCubes.get(key);
+    }) : undefined;
+    const changed = options.references === undefined ? undefined : [...options.references, ...volatileReferences];
+    if (changed) {
+        const touchesCube = [...localCubeSources.values()].some(({definition, source}) => options.references
+            .some(([sheetId, reference]) => sheetId === source.sheet.id && containsSourceCell(definition.source, parseXlsxCellReference(reference))));
+        if (touchesCube) {
+            for (const {item, cell, ast} of formulas.values()) {
+                if (!ast || !/CUBE/i.test(formulaText(cell) ?? '')) continue;
+                let usesCube = false;
+                visitXlsxFormula(ast, node => {
+                    if (node.kind === 'call' && localCubeFunctions.has(node.name)) usesCube = true;
+                    return !usesCube;
+                });
+                if (usesCube) changed.push([item.sheet.id, cell.reference]);
+            }
+        }
+        const touchedSheets = new Set(options.references.map(([sheet]) => sheet));
+        for (const { item, cell } of formulas.values()) {
+            if (cell.formula.kind === 'dynamicArray' && cell.content?.code === '#SPILL!' && touchedSheets.has(item.sheet.id)) {
+                changed.push([item.sheet.id, cell.reference]);
+            }
+        }
+    }
+    const targets = changed === undefined ? [...formulas.keys()].filter(key => !options.sheetId || formulas.get(key).item.sheet.id === options.sheetId)
+        : [...new Set([...changed.map(([sheetId, reference]) => cellKey(sheetId, canonicalCell(reference))),
+            ...affectedFormulaCells(changed, reverseGraph, wideRanges)])].filter(key => formulas.has(key));
+    const active = targets.filter(key => !options.skipDataTables || formulas.get(key).cell.formula.kind !== 'dataTable');
+    calculateXlsxNumericIterations(workbook.calculation,active,graph,reverseGraph,formulas,cells,(key,iterationGuesses)=>{
+        const formula=formulas.get(key);
+        return evaluateAst(formula.ast,formula.item,{...context,formulaTrace:undefined,cell:formula.cell,iterationGuesses});
+    },(key,result)=>{
+        context.results.set(key,result);
+        context.state.set(key,'done');
+        context.order.push(key);
+    });
+    for (const key of active) if (dynamicArrays.has(key)) evaluateCell(key, context);
+    for (const key of active) evaluateCell(key, context);
+    return Object.freeze({
+        results,
+        arrayFollowers,
+        dynamicRanges,
+        spillBlockers,
+        hyperlinkTargets,
+        graph,
+        reverseGraph,
+        dependencyAreas,
+        order: Object.freeze([...order]),
+        targets: Object.freeze(active),
+        unavailable: Object.freeze([...context.unavailable]),
+        diagnostics: Object.freeze([...diagnostics]),
+        evaluateAt(sheetId, reference, formula) {
+            const item = sheetById.get(sheetId);
+            if (!item) return error('#REF!');
+            const cell = { ...parseXlsxCellReference(reference), reference };
+            try {
+                return evaluateAst(parseXlsxFormula(formula), item, { ...context, cell });
+            } catch {
+                return error('#CALC!');
+            }
+        },
+        readAt: (sheetId, reference) => evaluateCell(cellKey(sheetId, canonicalCell(reference)), context),
+        value: (sheetId, reference) => results.get(cellKey(sheetId, canonicalCell(reference))) ?? blank(),
+        dependencies: (sheetId, reference) => graph.get(cellKey(sheetId, canonicalCell(reference))) ?? Object.freeze([]),
+        dependents: (sheetId, reference) => formulaDependents(cellKey(sheetId, canonicalCell(reference)), reverseGraph, wideRanges),
+        affectedBy: (references) => affectedFormulaCells(references, reverseGraph, wideRanges),
+    });
+}
+
+function containsSourceCell(range, cell) {
+    return !!cell && cell.row >= range.start.row && cell.row <= range.end.row
+        && cell.column >= range.start.column && cell.column <= range.end.column;
+}
+
+function formulaDependents(key, reverseGraph, wideRanges) {
+    const split = key.lastIndexOf('!');
+    const ranges = wideRanges.get(key.slice(0, split));
+    if (!ranges?.length) return reverseGraph.get(key) ?? Object.freeze([]);
+    const cell = parseXlsxCellReference(key.slice(split + 1));
+    const direct = new Set(reverseGraph.get(key) ?? []);
+    for (const { key: dependent, area } of ranges) if (xlsxAreaContains(area, cell.row, cell.column)) direct.add(dependent);
+    return Object.freeze([...direct].sort());
+}
+
+function affectedFormulaCells(references, reverseGraph, wideRanges) {
+    if (!Array.isArray(references))
+        throw new TypeError('XLSX affectedBy references must be an array');
+    const output = new Set();
+    const pending = references.map(([sheetId, reference]) => cellKey(sheetId, canonicalCell(reference)));
+    for (let index = 0; index < pending.length; index++) {
+        const current = pending[index];
+        if (output.has(current))
+            continue;
+        output.add(current);
+        for (const dependent of formulaDependents(current, reverseGraph, wideRanges))
+            pending.push(dependent);
+    }
+    return Object.freeze([...output].sort());
+}
+
+export function formulaText(cell) {
+    const formula = cell.formula;
+    if (formula.kind === 'shared' && formula.role === 'follower') {
+        const master = parseXlsxCellReference(formula.masterCell);
+        return translateXlsxFormulaA1References(formula.masterText, cell.row - master.row, cell.column - master.column);
+    }
+    if (formula.kind === 'dataTable')
+        return formula.text || undefined;
+    return formula.text;
+}
+
+function evaluateCell(key, context) {
+    const iterationValue = context.iterationGuesses?.get(key);
+    if (iterationValue) return iterationValue;
+    if (!context.formulas.has(key)) {
+        const owner = context.legacyArrayMembers.get(key);
+        if (owner && context.state.get(owner) !== 'done') evaluateCell(owner, context);
+        return context.results.get(key) ?? blank();
+    }
+    if (context.state.get(key) === 'done')
+        return context.results.get(key);
+    if (context.state.get(key) === 'visiting') {
+        context.diagnostics.push(Object.freeze({ kind: 'circular-reference', cell: key }));
+        return error('#NUM!');
+    }
+    context.state.set(key, 'visiting');
+    const formula = context.formulas.get(key);
+    let result;
+    if (formula.error)
+        result = formula.error;
+    else result = evaluateAst(formula.ast, formula.item, { ...context, cell: formula.cell, arrayMode: context.dynamicArrays.has(key) });
+    if (result.kind === 'lambda') result = evaluatedError('#CALC!');
+    if (context.dynamicArrays.has(key) && !unavailableError(result)) result = stageDynamicSpill(key, formula, result, context);
+    const members = context.legacyArrays.get(key);
+    if (members && (result.kind !== 'error' || !['#NAME?', '#BLOCKED!', '#CALC!'].includes(result.code))) {
+        for (const member of members) {
+            const value = result.kind === 'array' ? result.rows[member.row]?.[member.column] ?? error('#N/A')
+                : result.kind === 'error' ? result : error('#N/A');
+            const normalized = value.kind === 'blank' ? number(0) : value;
+            context.results.set(member.key, normalized);
+            context.arrayFollowers.set(member.key, { ...member, result: normalized });
+        }
+    }
+    if (result.kind === 'array')
+        result = result.rows[0]?.[0] ?? error('#CALC!');
+    if (result.kind === 'sparse') result = result.first;
+    if (result.kind === 'reference')
+        result = evaluateCell(result.key, context);
+    if (result.kind === 'blank' && formula.ast?.kind === 'reference')
+        result = number(0);
+    if (result.kind === 'error' && result.code === '#NUM!' && context.state.get(key) === 'visiting') {
+        for (const [candidate, state] of context.state) {
+            if (state === 'visiting')
+                context.results.set(candidate, result);
+        }
+    }
+    if (result.kind === 'error') context.hyperlinkTargets.delete(key);
+    if (result.kind === 'error' && result.code === '#BLOCKED!') {
+        context.diagnostics.push(Object.freeze({ kind: 'blocked', sheetId: formula.item.sheet.id, cell: formula.cell.reference, formula: formula.text }));
+    }
+    if (context.preserveUnavailable && unavailableError(result)) {
+        context.unavailable.add(key);
+        result = contentValue(formula.cell.content, context.sharedStrings, context.workbook.properties.dateSystem);
+        context.unavailableCubeInputs?.add(result);
+    }
+    context.results.set(key, result);
+    context.state.set(key, 'done');
+    context.order.push(key);
+    return result;
+}
+
+function unavailableError(value) {
+    return value.kind === 'error' && !evaluatedErrors.has(value) && ['#NAME?', '#BLOCKED!', '#CALC!'].includes(value.code);
+}
+
+function stageDynamicSpill(anchor, formula, value, context) {
+    const { row, column, reference } = formula.cell;
+    const { item } = formula;
+    const sheetId = item.sheet.id;
+    const previous = context.dynamicArrays.get(anchor);
+    const rows = value.kind === 'array' ? value.rows : [[value]];
+    const end = { row: row + rows.length - 1, column: column + (rows[0]?.length ?? 0) - 1 };
+    const next = new Map();
+    let blocked = end.row > MAX_XLSX_ROW || end.column > MAX_XLSX_COLUMN || !rows[0]?.length;
+    if (!blocked && (rows.length > 1 || rows[0].length > 1)) {
+        const intersects = range => row <= range.end.row && end.row >= range.start.row
+            && column <= range.end.column && end.column >= range.start.column;
+        const overlap = [...(item.model.mergedRanges ?? []).map(item => item.reference),
+            ...(item.model.tables ?? []).map(item => item.range)].map(parseXlsxCellRangeReference).find(intersects);
+        blocked = Boolean(overlap);
+        if (overlap) context.spillBlockers.set(anchor, [overlap.startCell]);
+        for (const [i,line] of rows.entries()) {
+            if (blocked) break;
+            for (const [j,item] of line.entries()) {
+                if (!i && !j) continue;
+                const target = formatXlsxCellReference({ row: row + i, column: column + j });
+                const key = cellKey(sheetId, target);
+                const owner = context.legacyArrayMembers.get(key);
+                const existing = context.results.get(key);
+                if (context.formulas.has(key) || owner && owner !== anchor || !owner && existing && existing.kind !== 'blank') {
+                    blocked = true;
+                    context.spillBlockers.set(anchor, [target]);
+                    break;
+                }
+                const result = item.kind === 'blank' ? number(0) : item;
+                next.set(key, { sheetId, reference: target, key, row:i, column:j, result });
+            }
+        }
+    }
+    if (blocked) next.clear();
+    for (const member of previous) if (!next.has(member.key) && context.results.has(member.key)) {
+        const result = blank();
+        context.results.set(member.key,result);
+        context.arrayFollowers.set(member.key,{...member,result});
+    }
+    for (const [key,member] of next) {
+        context.arrayFollowers.set(key,member);
+        context.legacyArrayMembers.set(key,anchor);
+        context.results.set(key,member.result);
+    }
+    const through = !blocked && next.size ? formatXlsxCellReference(end) : reference;
+    context.dynamicRanges.set(anchor,through === reference ? reference : reference + ':' + through);
+    return blocked ? evaluatedError('#SPILL!') : value;
+}
+
+function readReferenceAreas(areas, context, cellOnly = false) {
+    const read = (area, row, column) => evaluateCell(cellKey(area.sheetId, formatXlsxCellReference({ row, column })), context);
+    const area = areas[0];
+    if (cellOnly && areas.length === 1) return read(area, area.top, area.left);
+    if (areas.length === 1 && xlsxAreaSize(area) <= MAX_DENSE_CELLS) {
+        return array(Array.from({ length: area.bottom - area.top + 1 }, (_, row) =>
+            Array.from({ length: area.right - area.left + 1 }, (_, column) => read(area, area.top + row, area.left + column))));
+    }
+    const values = [];
+    let capacity = 0;
+    for (const bounds of areas) {
+        capacity += xlsxAreaSize(bounds);
+        for (const cell of context.sheetById.get(bounds.sheetId).model.cells) {
+            if (xlsxAreaContains(bounds, cell.row, cell.column)) values.push(evaluateCell(cellKey(bounds.sheetId, cell.reference), context));
+        }
+    }
+    return { kind: 'sparse', values, implicitBlanks: capacity - values.length, first: read(area, area.top, area.left) };
+}
+
+function calculationReference(node, current, context, names) {
+    return resolveXlsxReference(node, current, context.cell, context.referenceContext, names,
+        (call, sheet, cell, scopedNames) => {
+            const nested = { ...context, cell };
+            if (call.kind === 'spill') return spillReference(call.operand, sheet, nested, scopedNames);
+            if (call.name === 'ANCHORARRAY') return call.arguments.length === 1
+                ? spillReference(call.arguments[0], sheet, nested, scopedNames) : '#VALUE!';
+            return lookupReference(call, sheet, nested, scopedNames);
+        });
+}
+
+function spillReference(operand, current, context, names) {
+    const areas = calculationReference(operand, current, context, names);
+    if (typeof areas === 'string') return areas;
+    if (areas?.length !== 1 || xlsxAreaSize(areas[0]) !== 1) return '#REF!';
+    const area = areas[0];
+    const key = cellKey(area.sheetId, formatXlsxCellReference({ row: area.top, column: area.left }));
+    const anchor = context.formulas.get(key)?.cell.formula;
+    if (anchor?.kind !== 'dynamicArray') return '#REF!';
+    const result = evaluateCell(key, context);
+    if (result.kind === 'error') return result.code === '#SPILL!' ? '#REF!' : result.code;
+    const range = context.dynamicRanges.get(key) ?? anchor.range;
+    const { start, end } = typeof range === 'string' ? parseXlsxCellRangeReference(range) : range;
+    if (start.row !== area.top || start.column !== area.left) return '#REF!';
+    return [{ ...area, bottom: end.row, right: end.column }];
+}
+
+function implicitIntersection(operand, current, context) {
+    const areas = calculationReference(operand, current, context);
+    if (typeof areas === 'string') return error(areas);
+    if (!areas?.length) return scalar(evaluateAst(operand, current, context));
+    if (areas.length !== 1) return error('#VALUE!');
+    const area = areas[0];
+    const row = area.top === area.bottom ? area.top : context.cell.row;
+    const column = area.left === area.right ? area.left : context.cell.column;
+    if (!xlsxAreaContains(area, row, column)) return error('#VALUE!');
+    return evaluateCell(cellKey(area.sheetId, formatXlsxCellReference({ row, column })), context);
+}
+
+function evaluateAst(ast,current,context) {
+    const capture=context.formulaTrace;
+    if (!capture || capture.sheetId!==current?.sheet.id || capture.reference!==context.cell?.reference) {
+        return evaluateAstNode(ast,current,context);
+    }
+    const depth=context.traceDepth ?? 0;
+    const result=evaluateAstNode(ast,current,{...context,traceDepth:depth+1});
+    if (capture.steps.length < 384) {
+        const value=result.kind==='range' ? scalar(result) : result;
+        const display=value.kind==='array' ? String(value.rows.length)+' × '+String(value.rows[0]?.length ?? 0)
+            : value.kind==='lambda' ? 'LAMBDA'
+            : value.kind==='boolean' ? (value.value?'TRUE':'FALSE') : String(value.value ?? value.code ?? '');
+        let expression;
+        try { expression=serializeXlsxFormula(ast) }
+        catch { expression=ast.kind }
+        capture.steps.push({ depth, expression, result:display, kind:value.kind });
+    } else capture.limit=true;
+    return result;
+}
+
+function evaluateAstNode(ast, current, context) {
+    if (ast.kind === 'number') return number(ast.value);
+    if (ast.kind === 'text' || ast.kind === 'cubeMember') return text(ast.value);
+    if (ast.kind === 'boolean') return boolean(ast.value);
+    if (ast.kind === 'error') return error(ast.code);
+    if (ast.kind === 'missing') return blank();
+    if (ast.kind === 'group') return evaluateAst(ast.expression, current, context);
+    if (ast.kind === 'array') return array(ast.rows.map((row) => row.map((value) => evaluateAst(value, current, context))));
+    if (['reference', 'axisRange', 'range', 'structured', 'union', 'intersection', 'name', 'spill'].includes(ast.kind)) {
+        if (ast.kind === 'name' && ast.workbook === undefined) return evaluateName(ast, current, context);
+        const areas = calculationReference(ast, current, context);
+        if (typeof areas === 'string') return error(areas);
+        if (!areas?.length) return error('#CALC!');
+        return readReferenceAreas(areas, context, ast.kind === 'reference');
+    }
+    if (ast.kind === 'percent') {
+        const operand = scalar(evaluateAst(ast.operand, current, context));
+        return operand.kind === 'error' ? operand : numericResult(operand, (value) => value / 100);
+    }
+    if (ast.kind === 'unary') {
+        if (ast.operator === '@') return implicitIntersection(ast.operand, current, context);
+        const operand = scalar(evaluateAst(ast.operand, current, context));
+        if (operand.kind === 'error') return operand;
+        return numericResult(operand, (value) => ast.operator === '-' ? -value : value);
+    }
+    if (ast.kind === 'binary')
+        return evaluateBinary(ast, current, context);
+    if (ast.kind === 'invoke') return invokeLambda(evaluateAst(ast.callee,current,context),
+        ast.arguments.map(argument => evaluateAst(argument,current,context)),context);
+    if (ast.kind === 'call') return evaluateCall(ast, current, context);
+    return error('#CALC!');
+}
+
+function evaluateBinary(ast, current, context) {
+    const first = evaluateAst(ast.left, current, context);
+    if (first.kind === 'error') return first;
+    const second = evaluateAst(ast.right, current, context);
+    if (context.arrayMode && (first.kind === 'array' || second.kind === 'array')) {
+        const left = valueRows(first);
+        const right = valueRows(second);
+        const width = Math.max(left[0].length,right[0].length);
+        const height = Math.max(left.length,right.length);
+        if (width * height > MAX_DENSE_CELLS) return evaluatedError('#SPILL!');
+        const at = (matrix,row,column) => matrix[matrix.length === 1 ? 0 : row]?.[matrix[0].length === 1 ? 0 : column] ?? error('#N/A');
+        return array(Array.from({length:height},(_,row) => Array.from({length:width},(_,column) =>
+            evaluateBinaryValues(ast.operator,at(left,row,column),at(right,row,column)))));
+    }
+    return evaluateBinaryValues(ast.operator,scalar(first),scalar(second));
+}
+
+function evaluateBinaryValues(operator, left, right) {
+    if (left.kind === 'error') return left;
+    if (right.kind === 'error') return right;
+    if (operator === '&') return text(toText(left) + toText(right));
+    if (['=', '<>', '<', '<=', '>', '>='].includes(operator)) {
+        const comparison = compareValues(left, right);
+        return boolean(matchesComparison(operator, comparison));
+    }
+    const leftNumber = toNumber(left);
+    const rightNumber = toNumber(right);
+    if (leftNumber === undefined || rightNumber === undefined) return error('#VALUE!');
+    if (operator === '/' && rightNumber === 0) return error('#DIV/0!');
+    const value = operator === '+' ? leftNumber + rightNumber : operator === '-' ? leftNumber - rightNumber
+        : operator === '*' ? leftNumber * rightNumber : operator === '/' ? leftNumber / rightNumber
+            : Math.pow(leftNumber, rightNumber);
+    return Number.isFinite(value) ? number(value) : error('#NUM!');
+}
+
+function containsUnavailableCubeInput(value, unavailable) {
+    if (unavailable.has(value)) return true;
+    if (value.kind === 'array') return value.rows.some(row => row.some(item => containsUnavailableCubeInput(item, unavailable)));
+    return value.kind === 'sparse' && value.values.some(item => containsUnavailableCubeInput(item, unavailable));
+}
+
+function evaluateCall(ast, current, context) {
+    if (ast.name === 'LET') return evaluateLet(ast.arguments,current,context);
+    if (ast.name === 'LAMBDA') return createLambda(ast.arguments,current,context);
+    if (['MAP','BYROW','BYCOL'].includes(ast.name)) return evaluateLambdaArray(ast,current,context);
+    const local = context.lexical?.get(lexicalXlsxName(ast.name));
+    if (local) return invokeLambda(local,ast.arguments.map(argument => evaluateAst(argument,current,context)),context);
+    if (dynamicXlsxFunctions.has(ast.name)) {
+        const args = ast.arguments.map(argument => evaluateAst(argument, current, { ...context, arrayMode: true }));
+        if (args.some(value => value.kind === 'sparse')) return evaluatedError('#CALC!');
+        return evaluateXlsxDynamicArray(ast.name, args, {
+            number, error: evaluatedError, array, numeric: toNumber, boolean: toBoolean, maximumCells: MAX_DENSE_CELLS,
+        });
+    }
+    if (ast.name === 'SINGLE') return ast.arguments.length === 1
+        ? implicitIntersection(ast.arguments[0], current, context) : error('#VALUE!');
+    if (ast.name === 'ANCHORARRAY') {
+        const areas = calculationReference(ast, current, context);
+        return typeof areas === 'string' ? error(areas) : readReferenceAreas(areas, context);
+    }
+    if (['CELL', 'INFO', 'HYPERLINK'].includes(ast.name)) return evaluateMetadataFormula(ast, current, context);
+    if (ast.name === 'GETPIVOTDATA') return evaluatePivotFormula(ast.arguments, current, context);
+    if (ast.name === 'PHONETIC') return evaluatePhonetic(ast.arguments, current, context);
+    if (ast.name === 'SUBTOTAL') return evaluateSubtotal(ast.arguments, current, context);
+    if (ast.name === 'RTD' && context.formulaEnvironment?.rtd) {
+        if (ast.arguments.length < 3 || ast.arguments.length > 255) return error('#VALUE!');
+        const args = ast.arguments.map(argument => scalar(evaluateAst(argument, current, context)));
+        const failure = args.find(value => value.kind === 'error');
+        if (failure) return failure;
+        const [program, host, ...topics] = args;
+        if (program.kind !== 'text' || !['text','blank'].includes(host.kind)) return error('#VALUE!');
+        const match = context.formulaEnvironment.rtd(program.value, host.value ?? '', topics.map(topic => topic.value ?? null));
+        if (!match) return error('#BLOCKED!');
+        const { value } = match;
+        if (value === undefined) return error('#N/A');
+        const cell = value => value === null ? blank() : typeof value === 'boolean' ? boolean(value)
+            : typeof value === 'number' ? number(value) : text(value);
+        return Array.isArray(value) ? array(value.map(row => row.map(cell))) : cell(value);
+    }
+    if (context.localCube && localCubeFunctions.has(ast.name)) {
+        const args = ast.arguments.map(argument => evaluateAst(argument, current, context));
+        if (args.some(value => containsUnavailableCubeInput(value, context.unavailableCubeInputs))) return error('#BLOCKED!');
+        return context.localCube(ast.name, args) ?? error('#BLOCKED!');
+    }
+    if (offlineProviderFunctions.has(ast.name)) return error('#BLOCKED!');
+    if (['AREAS', 'COLUMN', 'COLUMNS', 'ROW', 'ROWS'].includes(ast.name)) return evaluateReferenceFunction(ast, current, context);
+    if (ast.name === 'ADDRESS') return evaluateAddress(ast.arguments, current, context);
+    if (['OFFSET', 'INDIRECT', 'INDEX'].includes(ast.name)) {
+        const areas = lookupReference(ast, current, context);
+        if (typeof areas === 'string') return error(areas);
+        if (areas?.length) return lookupResult(readReferenceAreas(areas, context, xlsxAreaSize(areas[0]) === 1));
+        return evaluateIndexArray(ast, current, context);
+    }
+    if (ast.name === 'IF') {
+        if (ast.arguments.length < 2 || ast.arguments.length > 3) return error('#VALUE!');
+        const condition = scalar(evaluateAst(ast.arguments[0] ?? { kind: 'missing' }, current, context));
+        if (condition.kind === 'error') return condition;
+        const branch = ast.arguments[toBoolean(condition) ? 1 : 2];
+        if (branch?.kind === 'missing') return number(0);
+        return branch ? evaluateAst(branch, current, context) : boolean(false);
+    }
+    if (ast.name === 'IFERROR') {
+        const value = evaluateAst(ast.arguments[0] ?? { kind: 'missing' }, current, context);
+        return scalar(value).kind === 'error' ? evaluateAst(ast.arguments[1] ?? { kind: 'text', value: '' }, current, context) : value;
+    }
+    if (ast.name === 'IFNA') {
+        if (ast.arguments.length !== 2) return error('#VALUE!');
+        const value = evaluateAst(ast.arguments[0], current, context);
+        return scalar(value).kind === 'error' && scalar(value).code === '#N/A'
+            ? evaluateAst(ast.arguments[1], current, context)
+            : value;
+    }
+    if (ast.name === 'IFS') {
+        if (ast.arguments.length < 2 || ast.arguments.length > 254 || ast.arguments.length % 2 !== 0)
+            return error('#VALUE!');
+        for (let index = 0; index < ast.arguments.length; index += 2) {
+            const condition = scalar(evaluateAst(ast.arguments[index], current, context));
+            if (condition.kind === 'error') return condition;
+            if (toBoolean(condition)) return evaluateAst(ast.arguments[index + 1], current, context);
+        }
+        return error('#N/A');
+    }
+    if (ast.name === 'SWITCH') {
+        if (ast.arguments.length < 3 || ast.arguments.length > 254) return error('#VALUE!');
+        const expression = scalar(evaluateAst(ast.arguments[0], current, context));
+        if (expression.kind === 'error') return expression;
+        const hasDefault = ast.arguments.length % 2 === 0;
+        const pairEnd = hasDefault ? ast.arguments.length - 1 : ast.arguments.length;
+        for (let index = 1; index < pairEnd; index += 2) {
+            const candidate = scalar(evaluateAst(ast.arguments[index], current, context));
+            if (candidate.kind === 'error') return candidate;
+            if (compareValues(expression, candidate) === 0)
+                return evaluateAst(ast.arguments[index + 1], current, context);
+        }
+        return hasDefault
+            ? evaluateAst(ast.arguments.at(-1), current, context)
+            : error('#N/A');
+    }
+    if (ast.name === 'CHOOSE') {
+        if (ast.arguments.length < 2 || ast.arguments.length > 255) return error('#VALUE!');
+        const indexValue = scalar(evaluateAst(ast.arguments[0], current, context));
+        if (indexValue.kind === 'error') return indexValue;
+        const numericIndex = toNumber(indexValue);
+        if (numericIndex === undefined || !Number.isFinite(numericIndex)) return error('#VALUE!');
+        const selectedIndex = Math.trunc(numericIndex);
+        return selectedIndex < 1 || selectedIndex >= ast.arguments.length
+            ? error('#VALUE!')
+            : evaluateAst(ast.arguments[selectedIndex], current, context);
+    }
+    if (ast.name === 'NA')
+        return ast.arguments.length === 0 ? error('#N/A') : error('#VALUE!');
+    if (ast.name === 'TRUE' || ast.name === 'FALSE')
+        return ast.arguments.length === 0 ? boolean(ast.name === 'TRUE') : error('#VALUE!');
+    if (['COUNTIF', 'SUMIF', 'AVERAGEIF', 'COUNTIFS', 'SUMIFS', 'AVERAGEIFS'].includes(ast.name)) {
+        return evaluateCriteriaFunction(ast, current, context);
+    }
+    if (databaseAggregates.has(ast.name) || ['DCOUNT', 'DCOUNTA', 'DGET'].includes(ast.name)) {
+        return evaluateDatabaseFunction(ast, current, context);
+    }
+    if (ast.name === 'SUMPRODUCT') return evaluateSumProduct(ast.arguments, current, context);
+    if (pairedSquares.has(ast.name)) return evaluatePairedSquares(pairedSquares.get(ast.name), ast.arguments, current, context);
+    if (regressionStatistics.has(ast.name)) return evaluateRegression(ast, current, context);
+    if (probabilityTests.has(ast.name)) return evaluateProbabilityTest(probabilityTests.get(ast.name), ast.arguments, current, context);
+    if (cashFlowFunctions.has(ast.name)) return evaluateCashFlow(ast.name, ast.arguments, current, context);
+    if (['MATCH', 'XMATCH', 'LOOKUP', 'VLOOKUP', 'HLOOKUP', 'XLOOKUP'].includes(ast.name)) return evaluateLookupFunction(ast, current, context);
+    const args = ast.arguments.map((argument) => evaluateAst(argument, current, context));
+    if (matrixFunctions.has(ast.name)) return evaluateMatrixFunction(ast, args);
+    if (['ISBLANK', 'ISERR', 'ISERROR', 'ISLOGICAL', 'ISNA', 'ISNONTEXT', 'ISNUMBER', 'ISTEXT', 'TYPE', 'ISREF', 'ERROR.TYPE', 'N'].includes(ast.name)) {
+        if (args.length !== 1) return error('#VALUE!');
+        return evaluateInformationFunction(ast.name, args[0], ast.arguments[0], current, context);
+    }
+    if (orderStatisticFunctions.has(ast.name)) return evaluateOrderStatistic(ast, args);
+    if (ast.name === 'TRIMMEAN') {
+        if (args.length !== 2) return error('#VALUE!');
+        const values = flatten([args[0]]);
+        const percent = scalar(args[1]);
+        const failure = values.find(value => value.kind === 'error') ?? (percent.kind === 'error' ? percent : undefined);
+        if (failure) return failure;
+        const proportion = toNumber(percent);
+        if (proportion === undefined) return error('#VALUE!');
+        return numericStatistic(trimmedMean(values.filter(value => value.kind === 'number').map(value => value.value), proportion));
+    }
+    const values = flatten(args);
+    if (ast.name === 'COUNTA') return number(values.filter(({ kind }) => kind !== 'blank').length);
+    if (ast.name === 'COUNTBLANK') return args.length === 1
+        ? number(values.filter(value => value.kind === 'blank' || value.kind === 'text' && value.value === '').length + (args[0].implicitBlanks ?? 0))
+        : error('#VALUE!');
+    if (aggregateFunctions.has(ast.name)) return evaluateAggregate(ast.name, ast.arguments, args);
+    const firstError = values.find(({ kind }) => kind === 'error');
+    if (firstError) return firstError;
+    if (isXlsxEngineeringFunction(ast.name)) {
+        const variadic = variadicEngineeringFunctions.has(ast.name);
+        if (variadic && (!args.length || args.length > 255)) return error('#VALUE!');
+        const operands = variadic ? values.filter(value => value.kind !== 'blank') : args.map(scalar);
+        const result = evaluateXlsxEngineering(ast.name, operands.map((value, index) => {
+            if (!variadic && ast.arguments[index].kind === 'missing') return undefined;
+            return value.kind === 'blank' ? null : value.value;
+        }));
+        if (typeof result === 'number') return finiteNumber(result);
+        return result.startsWith('#') ? error(result) : text(result);
+    }
+    const numbers = args.map(value => toNumber(scalar(value)));
+    if (ast.name === 'ISEVEN' || ast.name === 'ISODD') {
+        if (numbers.length !== 1 || numbers[0] === undefined) return error('#VALUE!');
+        return boolean((Math.abs(Math.trunc(numbers[0])) % 2 === 0) === (ast.name === 'ISEVEN'));
+    }
+    if (ast.name === 'MULTINOMIAL') {
+        const list = [];
+        for (const [index, argument] of args.entries()) {
+            if (argument.kind === 'array' || argument.kind === 'sparse' || ast.arguments[index].kind === 'reference') {
+                list.push(...flatten([argument]).filter(value => value.kind === 'number').map(value => value.value));
+            } else if (numbers[index] === undefined) return error('#VALUE!');
+            else list.push(numbers[index]);
+        }
+        return numericStatistic(xlsxMultinomial(list));
+    }
+    if (ast.name === 'SERIESSUM') {
+        if (args.length !== 4 || numbers.slice(0, 3).includes(undefined)) return error('#VALUE!');
+        const [value, start, step] = numbers;
+        const coefficients = flatten([args[3]]).map(toNumber);
+        if (!coefficients.length || coefficients.includes(undefined)) return error('#VALUE!');
+        return finiteNumber(coefficients.reduce((sum, coefficient, index) => sum + coefficient * value ** (start + step * index), 0));
+    }
+    if (isAdditionalXlsxTextFunction(ast.name) || eastAsianTextFunctions.has(ast.name)) {
+        const scalars = args.map((value, index) => {
+            if (ast.arguments[index].kind === 'missing') return undefined;
+            const operand = scalar(value);
+            return operand.kind === 'blank' ? null : operand.value;
+        });
+        return eastAsianTextFunctions.has(ast.name) ? evaluateXlsxEastAsianText(ast.name, scalars, wildcardSearchExpression)
+            : evaluateAdditionalXlsxText(ast.name, scalars, context.workbook.properties.dateSystem,
+                () => (context.clock?.now?.() ?? new Date()).getFullYear());
+    }
+    if (isProbabilityFunction(ast.name) || isFinanceFunction(ast.name) || isBondFunction(ast.name) || isSecurityFunction(ast.name)) {
+        const parameters = numbers.map((value, index) => ast.arguments[index].kind === 'missing' ? undefined : value);
+        if (parameters.some((value, index) => value === undefined && ast.arguments[index].kind !== 'missing')) return error('#VALUE!');
+        if (isBondFunction(ast.name)) return numericStatistic(evaluateBondFunction(ast.name, parameters, context.workbook.properties.dateSystem));
+        if (isSecurityFunction(ast.name)) return numericStatistic(evaluateSecurityFunction(ast.name, parameters, context.workbook.properties.dateSystem));
+        if (isFinanceFunction(ast.name)) return numericStatistic(evaluateFinanceFunction(ast.name, parameters));
+        return numericStatistic(evaluateProbabilityFunction(ast.name, parameters));
+    }
+    const math = evaluateXlsxMath(ast.name, numbers);
+    if (math !== undefined) return typeof math === 'number' ? number(math) : error(math);
+    if (ast.name === 'TEXT') {
+        if (args.length !== 2 || numbers[0] === undefined) return error('#VALUE!');
+        try {
+            return text(formatXlsxNumber(numbers[0], toText(scalar(args[1])), { dateSystem: context.workbook.properties.dateSystem }));
+        } catch { return error('#VALUE!'); }
+    }
+    if (ast.name === 'T') return args.length !== 1 ? error('#VALUE!') : scalar(args[0]).kind === 'text' ? scalar(args[0]) : text('');
+    if (['CONCAT', 'CONCATENATE', 'EXACT', 'FIND', 'LEFT', 'LEN', 'LOWER', 'MID', 'REPLACE', 'RIGHT', 'SEARCH', 'SUBSTITUTE', 'TEXTJOIN', 'TRIM', 'UPPER'].includes(ast.name)) {
+        return evaluateTextFunction(ast.name, args, values);
+    }
+    if (ast.name === 'AND') return boolean(values.every(toBoolean));
+    if (ast.name === 'OR') return boolean(values.some(toBoolean));
+    if (ast.name === 'NOT') return boolean(!toBoolean(values[0] ?? blank()));
+    if (ast.name === 'DATE') return dateFunction(numbers, context.workbook.properties.dateSystem);
+    if (ast.name === 'TIME') return timeFunction(numbers);
+    const calendar = evaluateXlsxCalendar(ast.name, args, context.workbook.properties.dateSystem,
+        () => (context.clock?.now?.() ?? new Date()).getFullYear());
+    if (calendar !== undefined) return typeof calendar === 'number' ? number(calendar) : error(calendar);
+    if (ast.name === 'TODAY' || ast.name === 'NOW') return volatileDate(ast.name, context);
+    if (ast.name === 'RAND') return randomNumber(context);
+    if (ast.name === 'RANDBETWEEN') return numbers.length !== 2 || numbers.includes(undefined) ? error('#VALUE!') : randomBetween(numbers[0], numbers[1], context);
+    if (!ast.namespace) {
+        const named = evaluateName({ name: ast.name }, current, context);
+        if (named.kind === 'lambda') return invokeLambda(named,args,context);
+    }
+    return error('#NAME?');
+}
+
+function evaluatePivotFormula(args, current, context) {
+    if (args.length < 2 || args.length > 254 || args.length % 2 !== 0 || args[1].kind === 'missing') return error('#VALUE!');
+    const name = lookupArgument(args[0], current, context);
+    if (name?.kind === 'error') return name;
+    if (name?.kind !== 'text') return error('#VALUE!');
+    const areas = calculationReference(args[1], current, context);
+    if (typeof areas === 'string') return error(areas);
+    if (!areas?.length) return error('#REF!');
+    const fields = [];
+    for (let index = 2; index < args.length; index += 2) {
+        const field = lookupArgument(args[index], current, context);
+        const item = lookupArgument(args[index + 1], current, context);
+        if (field?.kind === 'error') return field;
+        if (item?.kind === 'error') return item;
+        if (field?.kind !== 'text' || !item) return error('#VALUE!');
+        fields.push({ field: field.value, value: item.value ?? null });
+    }
+    const result = resolveXlsxPivotResult(context.workbook.advancedData, context.sheetById.values(), areas,
+        name.value, fields, context.workbook.properties.dateSystem);
+    return result ? evaluateCell(cellKey(result.sheetId, formatXlsxCellReference(result)), context) : error('#REF!');
+}
+
+function evaluateMetadataFormula({ name, arguments: args }, current, context) {
+    if (args.length < 1 || args.length > (name === 'INFO' ? 1 : 2)) return error('#VALUE!');
+    const key = lookupArgument(args[0], current, context);
+    if (key?.kind === 'error') return key;
+    if (key?.kind !== 'text') return error('#VALUE!');
+    if (name === 'HYPERLINK') {
+        const friendly = lookupArgument(args[1], current, context);
+        if (friendly?.kind === 'error') return friendly;
+        if (key.value) context.hyperlinkTargets.set(cellKey(current.sheet.id, context.cell.reference), key.value);
+        return friendly?.kind === 'blank' ? number(0) : friendly ?? key;
+    }
+    if (name === 'INFO') {
+        const selectedSheet = context.sheetById.get(context.visibleCell?.sheetId)
+            ?? context.sheetById.get(context.workbook.sheets[context.workbook.views?.[0]?.activeTab]?.id) ?? current;
+        const view = selectedSheet.model.views?.[0];
+        const pane = view?.pane;
+        const savedOrigin = parseXlsxCellReference(pane?.topLeftCell ?? view?.topLeftCell ?? 'A1');
+        const frozen = pane?.state === 'frozen' || pane?.state === 'frozenSplit';
+        const origin = context.visibleCell?.reference ?? formatXlsxCellReference({
+            row: frozen && pane.ySplit > 0 ? 1 : savedOrigin.row,
+            column: frozen && pane.xSplit > 0 ? 1 : savedOrigin.column,
+        });
+        return xlsxEnvironmentInformation(key.value, context.formulaEnvironment, {
+            sheets: context.sheetById.size, mode: context.workbook.calculation?.mode, origin,
+        });
+    }
+    let sheet = current;
+    let coordinate;
+    if (args[1] && args[1].kind !== 'missing') {
+        const areas = calculationReference(args[1], current, context);
+        if (typeof areas === 'string') return error(areas);
+        if (areas?.length !== 1) return error('#VALUE!');
+        const area = areas[0];
+        sheet = context.sheetById.get(area.sheetId);
+        coordinate = { row: area.top, column: area.left };
+    } else {
+        const [sheetId, reference] = context.recentCell ?? [];
+        sheet = context.sheetById.get(sheetId) ?? current;
+        const selection = sheet.model.views?.[0]?.selections?.[0];
+        coordinate = parseXlsxCellReference(reference ?? selection?.activeCell ?? context.cell.reference);
+    }
+    if (!sheet) return error('#REF!');
+    const { row, column } = coordinate;
+    const address = formatXlsxCellReference(coordinate);
+    const sourceKey = cellKey(sheet.sheet.id, address);
+    const columnWidth = sheet.model.columnRanges.findLast(range => column >= range.min && column <= range.max)?.width
+        ?? sheet.model.format?.defaultColumnWidth ?? sheet.model.format?.baseColumnWidth ?? 8.43;
+    return xlsxCellInformation(key.value, {
+        row, column, worksheet: sheet.sheet.name, path: context.formulaEnvironment?.documentPath, columnWidth,
+        style: sheet.model.cellPresentations.get(address)?.resolvedStyle, hasFormula: context.formulas.has(sourceKey),
+        value: () => evaluateCell(sourceKey, context),
+    });
+}
+
+function evaluateReferenceFunction(ast, current, context) {
+    const { name, arguments: args } = ast;
+    if (args.length > 1) return error('#VALUE!');
+    if (!args.length) {
+        if (name === 'ROW') return number(context.cell.row);
+        if (name === 'COLUMN') return number(context.cell.column);
+        return error('#VALUE!');
+    }
+    const areas = calculationReference(args[0], current, context);
+    if (typeof areas === 'string') return error(areas);
+    if (areas?.length) {
+        if (name === 'AREAS') return number(areas.length);
+        if (areas.length !== 1) return error('#VALUE!');
+        const { top, bottom, left, right } = areas[0];
+        if (name === 'ROWS') return number(bottom - top + 1);
+        if (name === 'COLUMNS') return number(right - left + 1);
+        if (name === 'COLUMN') return array([Array.from({ length: right - left + 1 }, (_, index) => number(left + index))]);
+        if (bottom - top + 1 > MAX_DENSE_CELLS) return error('#CALC!');
+        return array(Array.from({ length: bottom - top + 1 }, (_, index) => [number(top + index)]));
+    }
+    if (name === 'ROWS' || name === 'COLUMNS') {
+        const value = evaluateAst(args[0], current, context);
+        if (value.kind === 'error') return value;
+        if (value.kind === 'array') return number(name === 'ROWS' ? value.rows.length : value.rows[0]?.length ?? 0);
+    }
+    return error('#VALUE!');
+}
+
+function lookupArgument(node, current, context) {
+    return !node || node.kind === 'missing' ? undefined : scalar(evaluateAst(node, current, context));
+}
+
+function referenceFlag(value, fallback = true) {
+    if (value === undefined) return fallback;
+    return value.kind === 'text' && /^(?:TRUE|FALSE)$/iu.test(value.value)
+        ? value.value.toUpperCase() === 'TRUE' : toBoolean(value);
+}
+
+function evaluateAddress(args, current, context) {
+    if (args.length < 2 || args.length > 5 || args[0].kind === 'missing' || args[1].kind === 'missing') return error('#VALUE!');
+    const values = args.map(node => lookupArgument(node, current, context));
+    const failure = values.find(value => value?.kind === 'error');
+    if (failure) return failure;
+    const row = integerArgument(values[0]);
+    const column = integerArgument(values[1]);
+    const mode = integerArgument(values[2], 1);
+    if ([row, column, mode].includes(undefined)) return error('#VALUE!');
+    const result = xlsxAddress(row, column, mode, referenceFlag(values[3]), values[4] ? toText(values[4]) : '');
+    return result === undefined ? error('#NUM!') : text(result);
+}
+
+function lookupReference({ name, arguments: args }, current, context, names) {
+    if (name === 'INDIRECT') {
+        if (args.length < 1 || args.length > 2 || args[0].kind === 'missing') return '#VALUE!';
+        const input = lookupArgument(args[0], current, context);
+        const mode = lookupArgument(args[1], current, context);
+        if (input.kind === 'error' || mode?.kind === 'error') return input.code ?? mode.code;
+        const source = toText(input).trim();
+        if (!source || source.startsWith('=')) return '#REF!';
+        const a1 = referenceFlag(mode);
+        const translated = a1 ? source : xlsxR1C1ToA1(source, context.cell);
+        let reference;
+        try { reference = parseXlsxFormula(translated ?? source); } catch { return '#REF!'; }
+        if (!translated && reference.kind !== 'name') return '#REF!';
+        if (!['reference', 'axisRange', 'range', 'name', 'structured'].includes(reference.kind)) return '#REF!';
+        const result = calculationReference(reference, current, context, names);
+        return !result || result === '#BLOCKED!' ? '#REF!' : result;
+    }
+    if (name !== 'OFFSET' && name !== 'INDEX') return;
+    const offset = name === 'OFFSET';
+    if (args.length < (offset ? 3 : 2) || args.length > (offset ? 5 : 4) || args[0].kind === 'missing') return '#VALUE!';
+    const areas = calculationReference(args[0], current, context, names);
+    if (typeof areas === 'string') return areas;
+    if (!areas?.length) return offset ? '#VALUE!' : undefined;
+    const options = args.slice(1).map(node => lookupArgument(node, current, context));
+    const failure = options.find(value => value?.kind === 'error');
+    if (failure) return failure.code;
+    const numbers = options.map(value => integerArgument(value));
+    if (numbers.some((value, index) => value === undefined && options[index] !== undefined)) return '#VALUE!';
+    if (offset) {
+        if (areas.length !== 1) return '#VALUE!';
+        const [area] = areas;
+        const [rows = 0, columns = 0, height = area.bottom - area.top + 1, width = area.right - area.left + 1] = numbers;
+        const top = area.top + rows;
+        const left = area.left + columns;
+        const bottom = top + height - 1;
+        const right = left + width - 1;
+        if (height < 1 || width < 1) return '#VALUE!';
+        if (![top, bottom].every(value => xlsxLookupCoordinate(value, MAX_XLSX_ROW))
+            || ![left, right].every(value => xlsxLookupCoordinate(value, MAX_XLSX_COLUMN))) return '#REF!';
+        return [{ sheetId: area.sheetId, top, bottom, left, right }];
+    }
+    if (areas.some(area => area.sheetId !== areas[0].sheetId)) return '#VALUE!';
+    const [row = 0, column, selection = 1] = numbers;
+    const area = areas[selection - 1];
+    if (!area) return '#REF!';
+    const axes = xlsxIndexAxes(area.bottom - area.top + 1, area.right - area.left + 1, row, column);
+    if (!axes) return '#REF!';
+    return [{ sheetId: area.sheetId, top: area.top + axes.top, bottom: area.top + axes.bottom,
+        left: area.left + axes.left, right: area.left + axes.right }];
+}
+
+function evaluateIndexArray({ arguments: args }, current, context) {
+    if (args.length > 3) return error('#VALUE!');
+    const grid = formulaGrid(args[0], current, context);
+    if (grid.kind === 'error') return grid;
+    const row = lookupArgument(args[1], current, context);
+    const column = lookupArgument(args[2], current, context);
+    if (row?.kind === 'error' || column?.kind === 'error') return row?.kind === 'error' ? row : column;
+    const start = integerArgument(row, 0);
+    const cross = integerArgument(column);
+    if (start === undefined || column && cross === undefined) return error('#VALUE!');
+    const axes = xlsxIndexAxes(grid.rows, grid.columns, start, cross);
+    if (!axes) return error('#REF!');
+    if (axes.top === axes.bottom && axes.left === axes.right) return lookupResult(gridCell(grid, axes.top * grid.columns + axes.left));
+    return array(Array.from({ length: axes.bottom - axes.top + 1 }, (_, row) =>
+        Array.from({ length: axes.right - axes.left + 1 }, (_, column) => gridCell(grid, (axes.top + row) * grid.columns + axes.left + column))));
+}
+
+function evaluateOrderStatistic({ name, arguments: operands }, args) {
+    const rank = rankFunctions.has(name);
+    const option = rank || percentileRankFunctions.has(name);
+    if (args.length < 2 || args.length > (option ? 3 : 2)) return error('#VALUE!');
+    const data = flatten([args[rank ? 1 : 0]]);
+    const selected = scalar(args[rank ? 0 : 1]);
+    const extra = args[2] && operands[2].kind !== 'missing' ? scalar(args[2]) : undefined;
+    const failure = [selected, extra].find(value => value?.kind === 'error') ?? data.find(value => value.kind === 'error');
+    if (failure) return failure;
+    const value = toNumber(selected);
+    const parameter = extra && toNumber(extra);
+    if (value === undefined || extra && parameter === undefined) return error('#VALUE!');
+    const result = xlsxOrderStatistic(name, data.filter(value => value.kind === 'number').map(value => value.value), value, parameter);
+    return typeof result === 'number' ? finiteNumber(result) : error(result);
+}
+
+function evaluateAggregate(name, operands, args) {
+    if (!args.length || args.length > 255) return error('#VALUE!');
+    const includeText = textAggregates.has(name);
+    const operation = textAggregates.get(name) ?? name;
+    const usesReference = node => node.kind === 'group' ? usesReference(node.expression) :
+        ['reference', 'axisRange', 'range', 'structured', 'name', 'union', 'intersection'].includes(node.kind);
+    const numbers = [];
+    for (const [index, argument] of args.entries()) {
+        const referenced = argument.kind === 'array' || argument.kind === 'sparse' || usesReference(operands[index]);
+        for (const value of flatten([argument])) {
+            if (value.kind === 'error' && operation !== 'COUNT') return value;
+            if (value.kind === 'blank') continue;
+            if (value.kind === 'number') numbers.push(value.value);
+            else if (referenced && includeText && value.kind === 'text') numbers.push(0);
+            else if (referenced && includeText && value.kind === 'boolean') numbers.push(Number(value.value));
+            else if (!referenced) {
+                const numeric = toNumber(value);
+                if (numeric !== undefined) numbers.push(numeric);
+                else if (value.kind === 'text' && operation !== 'COUNT') return error('#VALUE!');
+            }
+        }
+    }
+    return evaluateNumericAggregate(operation, numbers);
+}
+
+const subtotalOperations = [undefined, 'AVERAGE', 'COUNT', 'COUNTA', 'MAX', 'MIN', 'PRODUCT',
+    'STDEV', 'STDEVP', 'SUM', 'VAR', 'VARP'];
+
+function evaluateSubtotal([selection, ...operands], current, context) {
+    if (operands.length < 1 || operands.length > 254 || !selection) return error('#VALUE!');
+    const argument = scalar(evaluateAst(selection, current, context));
+    if (argument.kind === 'error') return argument;
+    const code = toNumber(argument);
+    const excludeHidden = code > 100;
+    const operation = Number.isInteger(code) ? subtotalOperations[code - (excludeHidden ? 100 : 0)] : undefined;
+    if (!operation) return error(code === undefined ? '#VALUE!' : '#NUM!');
+    const values = [];
+    let nonblank = 0;
+    const hasSubtotal = node => !!node && (node.kind === 'call' && node.name === 'SUBTOTAL'
+        || Object.values(node).some(child => typeof child === 'object'
+            && (Array.isArray(child) ? child.flat().some(hasSubtotal) : hasSubtotal(child))));
+    const visibility = new Map();
+    for (const operand of operands) {
+        const areas = calculationReference(operand, current, context);
+        if (typeof areas === 'string') return error(areas);
+        if (!areas?.length) return error('#VALUE!');
+        for (const area of areas) {
+            const model = context.sheetById.get(area.sheetId)?.model;
+            if (!model) return error('#REF!');
+            if (!visibility.has(area.sheetId)) {
+                const filtered = xlsxFilterVisibility(model, context.sharedStrings).excluded;
+                const hiddenRows = excludeHidden ? model.rows.filter(row => row.hidden).map(row => row.index) : [];
+                visibility.set(area.sheetId, new Set([...filtered, ...hiddenRows]));
+            }
+            const hidden = visibility.get(area.sheetId);
+            for (const cell of model.cells) {
+                if (!xlsxAreaContains(area, cell.row, cell.column) || hidden.has(cell.row)) continue;
+                const key = cellKey(area.sheetId, cell.reference);
+                if (hasSubtotal(context.formulas.get(key)?.ast)) continue;
+                const value = evaluateCell(key, context);
+                if (value.kind !== 'blank') nonblank += 1;
+                if (value.kind === 'number') values.push(value.value);
+                if (value.kind === 'error' && operation !== 'COUNT' && operation !== 'COUNTA') return value;
+            }
+        }
+    }
+    return operation === 'COUNTA' ? number(nonblank) : evaluateNumericAggregate(operation, values);
+}
+
+export function evaluateNumericAggregate(operation, numbers) {
+    const count = numbers.length;
+    if (distributionStatistics.has(operation)) return numericStatistic(distributionStatistic(operation, numbers));
+    const sum = () => numbers.reduce((total, value) => total + value, 0);
+    if (operation === 'COUNT') return number(count);
+    if (operation === 'SUM') return finiteNumber(sum());
+    if (operation === 'SUMSQ') return finiteNumber(numbers.reduce((total, value) => total + value * value, 0));
+    if (operation === 'PRODUCT') return finiteNumber(count ? numbers.reduce((total, value) => total * value, 1) : 0);
+    if (operation === 'MIN' || operation === 'MAX') {
+        const comparison = operation === 'MIN' ? Math.min : Math.max;
+        return number(count ? numbers.reduce((best, value) => comparison(best, value)) : 0);
+    }
+    if (operation === 'GEOMEAN' || operation === 'HARMEAN') {
+        if (!count || numbers.some(value => value <= 0)) return error('#NUM!');
+        if (operation === 'GEOMEAN') return finiteNumber(Math.exp(numbers.reduce((total, value) => total + Math.log(value), 0) / count));
+        const smallest = numbers.reduce((low, value) => Math.min(low, value));
+        return finiteNumber(smallest * (count / numbers.reduce((total, value) => total + smallest / value, 0)));
+    }
+    if (!count) return error(operation === 'MEDIAN' ? '#NUM!' : '#DIV/0!');
+    if (operation === 'MEDIAN') {
+        numbers.sort((left, right) => left - right);
+        const middle = Math.floor(count / 2);
+        return number(count % 2 ? numbers[middle] : numbers[middle - 1] / 2 + numbers[middle] / 2);
+    }
+    const mean = sum() / count;
+    if (operation === 'AVERAGE') return finiteNumber(mean);
+    const deviations = numbers.reduce((total, value) => total + (value - mean) ** 2, 0);
+    if (operation === 'DEVSQ') return finiteNumber(deviations);
+    const population = ['VARP', 'VAR.P', 'STDEVP', 'STDEV.P'].includes(operation);
+    const divisor = population ? count : count - 1;
+    if (!divisor) return error('#DIV/0!');
+    const variance = deviations / divisor;
+    return finiteNumber(operation.startsWith('STDEV') ? Math.sqrt(variance) : variance);
+}
+
+function numericStatistic(result) {
+    return typeof result === 'number' ? finiteNumber(result) : error(result);
+}
+
+function evaluateCashFlow(name, operands, current, context) {
+    const fixed = { IRR: [1, 2], MIRR: [3, 3], XIRR: [2, 3], XNPV: [3, 3], FVSCHEDULE: [2, 2], NPV: [2, 255] }[name];
+    if (operands.length < fixed[0] || operands.length > fixed[1]) return error('#VALUE!');
+    const read = index => scalar(evaluateAst(operands[index], current, context));
+    const numeric = index => {
+        const actual = read(index);
+        if (actual.kind === 'error') return actual;
+        const value = toNumber(actual);
+        return value === undefined ? error('#VALUE!') : value;
+    };
+    if (name === 'NPV') {
+        const rate = numeric(0);
+        if (typeof rate !== 'number') return rate;
+        const values = [];
+        for (const operand of operands.slice(1)) {
+            const grid = formulaGrid(operand, current, context);
+            if (grid.kind === 'error') continue;
+            if (grid.area || grid.rows !== 1 || grid.columns !== 1 || operand.kind === 'array') {
+                for (const value of orderedCashCells(grid)) if (value.kind === 'number') values.push(value.value);
+            } else {
+                const amount = toNumber(gridCell(grid, 0));
+                if (amount !== undefined) values.push(amount);
+            }
+        }
+        if (rate === -1) return error('#DIV/0!');
+        return finiteNumber(netPresentValue(rate, values));
+    }
+    const first = name === 'FVSCHEDULE' || name === 'XNPV' ? 1 : 0;
+    const grid = formulaGrid(operands[first], current, context);
+    if (grid.kind === 'error') return grid;
+    const cells = orderedCashCells(grid);
+    const failure = cells.find(value => value.kind === 'error');
+    if (failure) return failure;
+    const amounts = cells.filter(cell => cell.kind === 'number').map(cell => cell.value);
+    if (name === 'FVSCHEDULE') {
+        const principal = numeric(0);
+        if (typeof principal !== 'number') return principal;
+        if (amounts.length !== cells.length) return error('#VALUE!');
+        return finiteNumber(scheduledFutureValue(principal, amounts));
+    }
+    if (name === 'MIRR') {
+        const finance = numeric(1);
+        const reinvest = numeric(2);
+        if (typeof finance !== 'number') return finance;
+        if (typeof reinvest !== 'number') return reinvest;
+        return numericStatistic(modifiedInternalRate(amounts, finance, reinvest));
+    }
+    const dated = name !== 'IRR';
+    const option = dated ? name === 'XIRR' ? 2 : 0 : 1;
+    const rate = operands[option] && operands[option].kind !== 'missing' ? numeric(option) : .1;
+    if (typeof rate !== 'number') return rate;
+    if (!dated) return numericStatistic(internalRate(amounts, rate));
+    const dateGrid = formulaGrid(operands[first + 1], current, context);
+    if (dateGrid.kind === 'error') return dateGrid;
+    const calendar = orderedCashCells(dateGrid);
+    const dateError = calendar.find(value => value.kind === 'error');
+    if (dateError) return dateError;
+    const count = grid.rows * grid.columns;
+    if (count !== dateGrid.rows * dateGrid.columns || count !== calendar.length || count !== cells.length) return error('#NUM!');
+    if (amounts.length !== cells.length || calendar.some(cell => cell.kind !== 'number')) return error('#VALUE!');
+    const dates = calendar.map(cell => Math.trunc(cell.value));
+    try {
+        for (const day of dates) {
+            xlsxSerialToDateTime(day, context.workbook.properties.dateSystem);
+            if (day < dates[0]) return error('#NUM!');
+        }
+    } catch { return error('#NUM!'); }
+    if (name === 'XIRR') return numericStatistic(internalRate(amounts, rate, dates));
+    if (!amounts.some(value => value > 0) || !amounts.some(value => value < 0)) return error('#NUM!');
+    return finiteNumber(netPresentValue(rate, amounts, dates));
+}
+
+function orderedCashCells(grid) {
+    return [...grid.values].sort(([a], [b]) => a - b).map(([, value]) => value);
+}
+
+function evaluateProbabilityTest(kind, operands, current, context) {
+    if (kind === 'z' ? operands.length < 2 || operands.length > 3 : operands.length !== (kind === 't' ? 4 : 2)) return error('#VALUE!');
+    const first = formulaGrid(operands[0], current, context);
+    const second = kind === 'z' ? undefined : formulaGrid(operands[1], current, context);
+    for (const grid of second ? [first, second] : [first]) {
+        if (grid.kind === 'error') return grid;
+        for (const value of grid.values.values()) if (value.kind === 'error') return value;
+    }
+    const numbers = grid => [...grid.values.values()].filter(value => value.kind === 'number').map(value => value.value);
+    const parameters = operands.slice(kind === 'z' ? 1 : 2).map(node => node.kind === 'missing' ? undefined
+        : scalar(evaluateAst(node, current, context)));
+    const failure = parameters.find(value => value?.kind === 'error');
+    if (failure) return failure;
+    const numeric = parameters.map(value => value && toNumber(value));
+    if (numeric.some((value, index) => value === undefined && parameters[index] !== undefined)) return error('#VALUE!');
+    if (kind === 'z') return numeric[0] === undefined ? error('#VALUE!') : numericStatistic(zTest(numbers(first), numeric[0], numeric[1]));
+    if (kind === 'f') return numericStatistic(fTest(numbers(first), numbers(second)));
+    if (kind === 'chi') {
+        if (!sameGrid(first, second)) return error('#N/A');
+        const pairs = [];
+        for (const position of gridKeys([first, second])) {
+            const observed = gridCell(first, position);
+            const expected = gridCell(second, position);
+            if (observed.kind === 'blank' && expected.kind === 'blank') continue;
+            if ([observed, expected].some(value => value.kind !== 'number' && value.kind !== 'blank')) continue;
+            pairs.push([toNumber(observed), toNumber(expected)]);
+        }
+        return numericStatistic(chiSquareTest(pairs, first.rows, first.columns));
+    }
+    if (numeric.includes(undefined)) return error('#VALUE!');
+    const [tails, testKind] = numeric.map(Math.trunc);
+    if (![1, 2].includes(tails) || ![1, 2, 3].includes(testKind)) return error('#NUM!');
+    if (testKind !== 1) return numericStatistic(tTest(numbers(first), numbers(second), tails, testKind));
+    if (first.rows * first.columns !== second.rows * second.columns) return error('#N/A');
+    const left = [];
+    const right = [];
+    for (const [position, observed] of first.values) {
+        const paired = gridCell(second, position);
+        if (observed.kind === 'number' && paired.kind === 'number') { left.push(observed.value); right.push(paired.value); }
+    }
+    return numericStatistic(tTest(left, right, tails, testKind));
+}
+
+function evaluateRegression({ name, arguments: operands }, current, context) {
+    const forecast = name.startsWith('FORECAST');
+    if (operands.length !== (forecast ? 3 : 2)) return error('#VALUE!');
+    let input;
+    if (forecast) {
+        const value = scalar(evaluateAst(operands[0], current, context));
+        if (value.kind === 'error') return value;
+        input = toNumber(value);
+        if (input === undefined) return error('#VALUE!');
+    }
+    const offset = Number(forecast);
+    const y = formulaGrid(operands[offset], current, context);
+    if (y.kind === 'error') return y;
+    const x = formulaGrid(operands[offset + 1], current, context);
+    if (x.kind === 'error') return x;
+    if (x.rows * x.columns !== y.rows * y.columns) return error('#N/A');
+    const pairs = [];
+    for (const index of gridKeys([y, x])) {
+        const dependent = gridCell(y, index);
+        const independent = gridCell(x, index);
+        if (dependent.kind === 'error') return dependent;
+        if (independent.kind === 'error') return independent;
+        if (dependent.kind === 'number' && independent.kind === 'number') pairs.push([dependent.value, independent.value]);
+    }
+    return numericStatistic(regressionStatistic(name, pairs, input));
+}
+
+function evaluateMatrixFunction(ast, args) {
+    const name = ast.name;
+    const arity = args.length;
+    const fault = flatten(args).find(value => value.kind === 'error');
+    if (fault) return fault;
+    const grid = value => value?.kind === 'array' ? value.rows : value?.kind === 'sparse' || !value ? undefined : [[value]];
+    const numeric = value => {
+        const rows = grid(value);
+        return rows?.every(row => row.every(cell => cell.kind === 'number')) ? rows.map(row => row.map(cell => cell.value)) : undefined;
+    };
+    const fromMatrix = result => typeof result === 'string' ? error(result) : typeof result === 'number' ? finiteNumber(result)
+        : array(result.map(row => row.map(value => typeof value === 'string' ? error(value) : finiteNumber(value))));
+    if (name === 'TRANSPOSE') {
+        const rows = grid(args[0]);
+        if (arity !== 1 || !rows?.length || !rows[0]?.length) return error('#VALUE!');
+        return array(rows[0].map((_, column) => rows.map(row => row[column].kind === 'blank' ? number(0) : row[column])));
+    }
+    if (name === 'FREQUENCY') {
+        if (arity !== 2) return error('#VALUE!');
+        const numbers = value => flatten([value]).filter(cell => cell.kind === 'number').map(cell => cell.value);
+        return fromMatrix(frequencyDistribution(numbers(args[0]), numbers(args[1])));
+    }
+    if (name === 'PROB') {
+        if (arity < 3 || arity > 4) return error('#VALUE!');
+        const data = numeric(args[0]);
+        const probabilities = numeric(args[1]);
+        const lower = toNumber(scalar(args[2]));
+        const upper = arity === 4 && ast.arguments[3].kind !== 'missing' ? toNumber(scalar(args[3])) : lower;
+        return !data || !probabilities || lower === undefined || upper === undefined ? error('#VALUE!')
+            : numericStatistic(probabilityBetween(data.flat(), probabilities.flat(), lower, upper));
+    }
+    const first = numeric(args[0]);
+    const second = ast.arguments[1]?.kind === 'missing' ? undefined : numeric(args[1]);
+    if (!first || arity >= 2 && ast.arguments[1].kind !== 'missing' && !second) return error('#VALUE!');
+    if (name === 'MDETERM' || name === 'MINVERSE') {
+        return arity === 1 ? fromMatrix(solveSquareMatrix(first, name === 'MINVERSE')) : error('#VALUE!');
+    }
+    if (name === 'MMULT') return arity === 2 && second ? fromMatrix(multiplyMatrices(first, second)) : error('#VALUE!');
+    if (arity > 4 || !arity) return error('#VALUE!');
+    const predict = name === 'TREND' || name === 'GROWTH';
+    const option = (index, fallback) => ast.arguments[index] && ast.arguments[index].kind !== 'missing'
+        ? referenceFlag(scalar(args[index])) : fallback;
+    const newX = predict && arity >= 3 && ast.arguments[2].kind !== 'missing' ? numeric(args[2]) : undefined;
+    if (predict && arity >= 3 && ast.arguments[2].kind !== 'missing' && !newX) return error('#VALUE!');
+    return fromMatrix(regressionArray(name, {
+        knownY: first, knownX: second, newX, constant: option(predict ? 3 : 2, true), statistics: !predict && option(3, false),
+    }));
+}
+
+function evaluatePhonetic(arguments_, current, context) {
+    if (arguments_.length !== 1) return error('#VALUE!');
+    const source = arguments_[0];
+    const areas = calculationReference(source, current, context);
+    if (typeof areas === 'string') return error(areas);
+    if (areas?.length > 1) return error('#N/A');
+    if (!areas?.length) {
+        const value = scalar(evaluateAst(source, current, context));
+        return value.kind === 'error' || value.kind === 'text' ? value : error('#VALUE!');
+    }
+    const { sheetId, top, left } = areas[0];
+    const reference = formatXlsxCellReference({ row: top, column: left });
+    const cell = context.sheetById.get(sheetId).model.cells.find(item => item.reference === reference);
+    const content = cell?.content;
+    const string = content?.kind === 'sharedString' ? context.sharedStrings[content.index]
+        : content?.kind === 'inlineString' ? content.value : undefined;
+    if (string?.phoneticRuns?.length) return text(string.phoneticRuns.map(run => run.text).join(''));
+    const value = evaluateCell(cellKey(sheetId, reference), context);
+    return value.kind === 'error' ? value : text(toText(value));
+}
+
+function evaluateTextFunction(name, args, flattenedValues) {
+    const values = args.map((value) => scalar(value));
+    if (name === 'CONCAT' || name === 'CONCATENATE')
+        return text(flattenedValues.map(toText).join(''));
+    if (name === 'TEXTJOIN') {
+        if (args.length < 3 || args.length > 254) return error('#VALUE!');
+        const delimiter = toText(values[0]);
+        const ignoreEmpty = toBoolean(values[1]);
+        const parts = flatten(args.slice(2))
+            .filter((value) => !ignoreEmpty || (value.kind !== 'blank' && toText(value) !== ''))
+            .map(toText);
+        const joined = parts.join(delimiter);
+        return textCharacters(joined).length > 32_767 ? error('#VALUE!') : text(joined);
+    }
+    if (name === 'LEN')
+        return values.length === 1 ? number(textCharacters(toText(values[0])).length) : error('#VALUE!');
+    if (name === 'LOWER' || name === 'UPPER' || name === 'TRIM') {
+        if (values.length !== 1) return error('#VALUE!');
+        const value = toText(values[0]);
+        if (name === 'LOWER') return text(value.toLocaleLowerCase('und'));
+        if (name === 'UPPER') return text(value.toLocaleUpperCase('und'));
+        return text(value.trim().replace(/\s+/gu, ' '));
+    }
+    if (name === 'LEFT' || name === 'RIGHT') {
+        if (values.length < 1 || values.length > 2) return error('#VALUE!');
+        const count = values[1] === undefined ? 1 : integerTextArgument(values[1]);
+        if (count === undefined || count < 0) return error('#VALUE!');
+        const characters = textCharacters(toText(values[0]));
+        return text(name === 'LEFT' ? characters.slice(0, count).join('') : characters.slice(-count || characters.length).join(''));
+    }
+    if (name === 'MID') {
+        if (values.length !== 3) return error('#VALUE!');
+        const start = integerTextArgument(values[1]);
+        const count = integerTextArgument(values[2]);
+        if (start === undefined || count === undefined || start < 1 || count < 0) return error('#VALUE!');
+        return text(textCharacters(toText(values[0])).slice(start - 1, start - 1 + count).join(''));
+    }
+    if (name === 'EXACT') {
+        return values.length === 2 ? boolean(toText(values[0]) === toText(values[1])) : error('#VALUE!');
+    }
+    if (name === 'FIND' || name === 'SEARCH') {
+        if (values.length < 2 || values.length > 3) return error('#VALUE!');
+        const start = values[2] === undefined ? 1 : integerTextArgument(values[2]);
+        const within = toText(values[1]);
+        const characters = textCharacters(within);
+        if (start === undefined || start < 1 || start > characters.length + 1) return error('#VALUE!');
+        const remainder = characters.slice(start - 1).join('');
+        const matchIndex = name === 'FIND'
+            ? remainder.indexOf(toText(values[0]))
+            : (wildcardSearchExpression(toText(values[0])).exec(remainder)?.index ?? -1);
+        return matchIndex < 0 ? error('#VALUE!') : number(start + textCharacters(remainder.slice(0, matchIndex)).length);
+    }
+    if (name === 'REPLACE') {
+        if (values.length !== 4) return error('#VALUE!');
+        const start = integerTextArgument(values[1]);
+        const count = integerTextArgument(values[2]);
+        if (start === undefined || count === undefined || start < 1 || count < 0) return error('#VALUE!');
+        const characters = textCharacters(toText(values[0]));
+        characters.splice(start - 1, count, ...textCharacters(toText(values[3])));
+        return text(characters.join(''));
+    }
+    if (name === 'SUBSTITUTE') {
+        if (values.length < 3 || values.length > 4) return error('#VALUE!');
+        const original = toText(values[0]);
+        const source = toText(values[1]);
+        const replacement = toText(values[2]);
+        if (!source) return text(original);
+        if (values[3] === undefined) return text(original.split(source).join(replacement));
+        const instance = integerTextArgument(values[3]);
+        if (instance === undefined || instance < 1) return error('#VALUE!');
+        let occurrence = 0;
+        let offset = 0;
+        while (offset <= original.length) {
+            const found = original.indexOf(source, offset);
+            if (found < 0) return text(original);
+            occurrence += 1;
+            if (occurrence === instance)
+                return text(`${original.slice(0, found)}${replacement}${original.slice(found + source.length)}`);
+            offset = found + source.length;
+        }
+        return text(original);
+    }
+    return error('#NAME?');
+}
+
+function integerTextArgument(value) {
+    const numeric = toNumber(value);
+    return numeric === undefined || !Number.isFinite(numeric) ? undefined : Math.trunc(numeric);
+}
+
+function textCharacters(value) {
+    return Array.from(value);
+}
+
+function wildcardSearchExpression(value) {
+    let source = '';
+    for (let index = 0; index < value.length; index += 1) {
+        const character = value[index];
+        if (character === '~' && index + 1 < value.length)
+            source += escapeRegularExpression(value[++index]);
+        else if (character === '*') source += '.*?';
+        else if (character === '?') source += '.';
+        else source += escapeRegularExpression(character);
+    }
+    return new RegExp(source, 'iu');
+}
+
+function evaluateInformationFunction(name, value, operand, current, context) {
+    if (name === 'TYPE' && (value.kind === 'array' || value.kind === 'sparse')) return number(64);
+    const candidate = scalar(value);
+    if (name === 'ISREF') return boolean(Array.isArray(calculationReference(operand, current, context)));
+    if (name === 'ISBLANK') return boolean(candidate.kind === 'blank');
+    if (name === 'ISERROR') return boolean(candidate.kind === 'error');
+    if (name === 'ISERR') return boolean(candidate.kind === 'error' && candidate.code !== '#N/A');
+    if (name === 'ISNA') return boolean(candidate.kind === 'error' && candidate.code === '#N/A');
+    if (name === 'ISNUMBER') return boolean(candidate.kind === 'number');
+    if (name === 'ISTEXT') return boolean(candidate.kind === 'text');
+    if (name === 'ISNONTEXT') return boolean(candidate.kind !== 'text');
+    if (name === 'ISLOGICAL') return boolean(candidate.kind === 'boolean');
+    if (name === 'N') return candidate.kind === 'error' ? candidate : number(candidate.kind === 'text' ? 0 : toNumber(candidate) ?? 0);
+    if (name === 'ERROR.TYPE') {
+        const index = ['#NULL!', '#DIV/0!', '#VALUE!', '#REF!', '#NAME?', '#NUM!', '#N/A'].indexOf(candidate.code);
+        return index < 0 ? error('#N/A') : number(index + 1);
+    }
+    return number(candidate.kind === 'number' ? 1 : candidate.kind === 'text' ? 2
+        : candidate.kind === 'boolean' ? 4 : candidate.kind === 'error' ? 16
+            : candidate.kind === 'array' ? 64 : 1);
+}
+
+function matchesComparison(operator, comparison) {
+    return operator === '=' ? comparison === 0 : operator === '<>' ? comparison !== 0
+        : operator === '<' ? comparison < 0 : operator === '<=' ? comparison <= 0
+            : operator === '>' ? comparison > 0 : comparison >= 0;
+}
+
+function criteriaNumber(value) {
+    if (typeof value === 'number') return value;
+    if (typeof value !== 'string') return;
+    const lexical = value.trim();
+    if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?%?$/u.test(lexical)) return;
+    const numeric = Number(lexical.replace(/%$/u, ''));
+    if (Number.isFinite(numeric)) return lexical.endsWith('%') ? numeric / 100 : numeric;
+}
+
+function criterionPredicate(input, name, context) {
+    const criterion = input.kind === 'blank' ? number(0) : input;
+    const expression = criterion.kind === 'text' ? /^(<=|>=|<>|=|<|>)([\s\S]*)$/u.exec(criterion.value) : undefined;
+    const operator = expression?.[1] ?? '=';
+    const target = expression ? expression[2] : criterion.value;
+    const equality = operator === '=' || operator === '<>';
+    if (target === '' && equality) {
+        return candidate => (operator === '=') === (candidate.kind === 'blank' || candidate.kind === 'text' && candidate.value === '');
+    }
+    const expectedNumber = criteriaNumber(target) ?? (typeof target === 'string' && /[/:-]/u.test(target)
+        ? parseDateText(target, context.workbook.properties.dateSystem, () => (context.clock?.now?.() ?? new Date()).getFullYear()) : undefined);
+    const expectedBoolean = typeof target === 'boolean' ? target
+        : typeof target === 'string' && /^(?:TRUE|FALSE)$/iu.test(target) ? target.toUpperCase() === 'TRUE' : undefined;
+    const prefix = name === 'database' && !expression && typeof target === 'string'
+        && expectedNumber === undefined && expectedBoolean === undefined;
+    const wildcard = typeof target === 'string' && equality && (prefix || /[*?~]/u.test(target)) ? wildcardExpression(target, prefix) : undefined;
+    const compareText = lexical => matchesComparison(operator, lexical.localeCompare(target, 'und', { sensitivity: 'accent' }));
+    return candidate => {
+        if (candidate.kind === 'error') return typeof target === 'string' && ERRORS.has(target.toUpperCase()) && compareText(candidate.code);
+        if (candidate.kind === 'boolean' && name === 'AVERAGEIF') return false;
+        const unequal = operator === '<>' && candidate.kind !== 'blank';
+        if (expectedNumber !== undefined) {
+            const value = candidate.kind === 'number' || candidate.kind === 'text' ? criteriaNumber(candidate.value)
+                : name === 'AVERAGEIFS' && candidate.kind === 'boolean' ? Number(candidate.value)
+                    : candidate.kind === 'blank' && (name === 'AVERAGEIFS' || name === 'COUNTIFS') ? 0 : undefined;
+            return value === undefined ? unequal : matchesComparison(operator, value - expectedNumber);
+        }
+        if (expectedBoolean !== undefined) return candidate.kind === 'boolean'
+            ? matchesComparison(operator, Number(candidate.value) - Number(expectedBoolean)) : unequal;
+        if (wildcard) return (operator === '=') === (candidate.kind === 'text' && wildcard(candidate.value));
+        return candidate.kind === 'text' ? compareText(candidate.value) : unequal;
+    };
+}
+
+export function wildcardExpression(value, prefix = false) {
+    const tokens = [];
+    const characters = Array.from(value.toLocaleLowerCase('und'));
+    for (let index = 0; index < characters.length; index++) {
+        const character = characters[index];
+        if (character === '~' && ['~', '*', '?'].includes(characters[index + 1])) tokens.push({ literal: characters[++index] });
+        else if (character === '*' || character === '?') tokens.push({ wildcard: character });
+        else tokens.push({ literal: character });
+    }
+    if (prefix) tokens.push({ wildcard: '*' });
+    return candidate => {
+        const text = Array.from(candidate.toLocaleLowerCase('und'));
+        let position = 0;
+        let token = 0;
+        let star = -1;
+        let resume = 0;
+        while (position < text.length) {
+            const part = tokens[token];
+            if (part?.wildcard === '*') { star = token++; resume = position; }
+            else if (part?.wildcard === '?' || part?.literal === text[position]) { token++; position++; }
+            else if (star >= 0) { token = star + 1; position = ++resume; }
+            else return false;
+        }
+        return tokens.slice(token).every(part => part.wildcard === '*');
+    };
+}
+
+function formulaGrid(node, current, context, size) {
+    const areas = calculationReference(node, current, context);
+    if (typeof areas === 'string') return error(areas);
+    if (areas?.length > 1) return error('#VALUE!');
+    if (areas?.length) {
+        const area = size?.area ? alignXlsxCriteriaArea(areas[0], size.area) : areas[0];
+        if (!area) return error('#REF!');
+        const rows = area.bottom - area.top + 1;
+        const columns = area.right - area.left + 1;
+        const values = new Map();
+        const model = context.sheetById.get(area.sheetId).model;
+        function read(row, column, ref) {
+            const value = evaluateCell(cellKey(area.sheetId, ref), context);
+            if (value.kind !== 'blank') values.set((row - area.top) * columns + column - area.left, value);
+        }
+        if (rows * columns <= Math.min(256, model.cells.length)) {
+            for (let row = area.top; row <= area.bottom; row++) for (let column = area.left; column <= area.right; column++) {
+                read(row, column, formatXlsxCellReference({ row, column }));
+            }
+        } else {
+            for (const cell of model.cells) if (xlsxAreaContains(area, cell.row, cell.column)) read(cell.row, cell.column, cell.reference);
+        }
+        return { rows, columns, values, area, empty: blank() };
+    }
+    const value = evaluateAst(node, current, context);
+    if (value.kind === 'error') return value;
+    if (value.kind === 'sparse') return error('#VALUE!');
+    const matrix = valueMatrix(value);
+    const columns = matrix[0]?.length ?? 0;
+    if (!columns || matrix.some(row => row.length !== columns)) return error('#VALUE!');
+    const values = new Map();
+    for (const [row, items] of matrix.entries()) for (const [column, item] of items.entries()) {
+        if (item.kind !== 'blank') values.set(row * columns + column, item);
+    }
+    return { rows: matrix.length, columns, values, empty: blank() };
+}
+
+const sameGrid = (a, b) => a.rows === b.rows && a.columns === b.columns;
+function gridKeys(grids) {
+    const keys = new Set();
+    for (const grid of grids) for (const index of grid.values.keys()) keys.add(index);
+    return keys;
+}
+const gridCell = (grid, index) => grid.values.get(index) ?? grid.empty;
+
+function databaseFieldLabels(grid) {
+    const labels = new Map();
+    for (const [index, value] of grid.values) {
+        if (index >= grid.columns || value.kind !== 'text') continue;
+        const heading = value.value.toLocaleLowerCase('und');
+        labels.set(heading, Math.min(index, labels.get(heading) ?? index));
+    }
+    return labels;
+}
+
+function databaseFormulaCriterion(criteria, index, context) {
+    const area = criteria.area;
+    if (!area) return;
+    const reference = formatXlsxCellReference({ row: area.top + Math.floor(index / criteria.columns), column: area.left + index % criteria.columns });
+    const formula = context.formulas.get(cellKey(area.sheetId, reference));
+    if (!formula?.ast) return;
+    return row => {
+        const ast = row === 1 ? formula.ast : parseXlsxFormula(translateXlsxFormulaA1References(formula.text, row - 1, 0));
+        const value = scalar(evaluateAst(ast, formula.item, { ...context, cell: formula.cell }));
+        return value.kind === 'boolean' && value.value;
+    };
+}
+
+function evaluateDatabaseFunction({ name, arguments: args }, current, context) {
+    if (args.length !== 3) return error('#VALUE!');
+    const database = formulaGrid(args[0], current, context);
+    const criteria = formulaGrid(args[2], current, context);
+    if (database.kind === 'error') return database;
+    if (criteria.kind === 'error') return criteria;
+    if (criteria.rows < 2) return error('#VALUE!');
+    const field = scalar(evaluateAst(args[1], current, context));
+    if (field.kind === 'error') return field;
+    const labels = databaseFieldLabels(database);
+    const countRecords = args[1].kind === 'missing' && (name === 'DCOUNT' || name === 'DCOUNTA');
+    const column = field.kind === 'text' ? labels.get(field.value.toLocaleLowerCase('und'))
+        : field.kind === 'number' ? Math.trunc(field.value) - 1 : undefined;
+    if (!countRecords && (column === undefined || column < 0 || column >= database.columns)) return error('#VALUE!');
+
+    // Each criteria row is an alternative. Repeated headings within it filter the same field.
+    const alternatives = new Map();
+    for (const [index, target] of criteria.values) {
+        if (index < criteria.columns) continue;
+        const heading = gridCell(criteria, index % criteria.columns);
+        const field = heading.kind === 'text' ? labels.get(heading.value.toLocaleLowerCase('und')) : undefined;
+        let test = field === undefined ? databaseFormulaCriterion(criteria, index, context) : undefined;
+        if (!test) {
+            if (target.kind === 'text' && target.value === '') continue;
+            if (field === undefined) return error('#VALUE!');
+            const matches = target.kind === 'error' ? () => false : criterionPredicate(target, 'database', context);
+            test = row => matches(gridCell(database, row * database.columns + field));
+        }
+        const row = Math.floor(index / criteria.columns);
+        const conditions = alternatives.get(row) ?? [];
+        conditions.push(test);
+        alternatives.set(row, conditions);
+    }
+    const unrestricted = alternatives.size < criteria.rows - 1;
+    if (unrestricted && countRecords) return number(database.rows - 1);
+    const clauses = [...alternatives.values()];
+    let count = 0;
+    let single;
+    let failure;
+    const numbers = [];
+    for (let row = 1; row < database.rows; row++) {
+        if (!unrestricted && !clauses.some(tests => tests.every(matches => matches(row)))) continue;
+        if (countRecords) { count++; continue; }
+        const value = gridCell(database, row * database.columns + column);
+        if (name === 'DGET') {
+            if (single) return error('#NUM!');
+            single = value;
+        } else if (name === 'DCOUNT') count += Number(value.kind === 'number');
+        else if (name === 'DCOUNTA') count += Number(value.kind !== 'blank');
+        else if (value.kind === 'error') failure ??= value;
+        else if (value.kind === 'number') numbers.push(value.value);
+    }
+    if (name === 'DGET') return !single ? error('#VALUE!') : single.kind === 'blank' ? number(0) : single;
+    if (name === 'DCOUNT' || name === 'DCOUNTA') return number(count);
+    return failure ?? evaluateNumericAggregate(databaseAggregates.get(name), numbers);
+}
+
+function evaluateCriteriaFunction({ name, arguments: args }, current, context) {
+    const countOnly = name.startsWith('COUNT');
+    const multiple = name.endsWith('S');
+    const resultFirst = multiple && !countOnly;
+    const pairs = multiple ? args.slice(resultFirst ? 1 : 0) : args.slice(0, 2);
+    if (multiple ? pairs.length < 2 || pairs.length > 254 || pairs.length % 2
+        : args.length < 2 || args.length > (countOnly ? 2 : 3)) return error('#VALUE!');
+    const filters = [];
+    for (let index = 0; index < pairs.length; index += 2) {
+        const grid = formulaGrid(pairs[index], current, context);
+        if (grid.kind === 'error') return grid;
+        if (filters.length && !sameGrid(filters[0].grid, grid)) return error('#VALUE!');
+        const criterion = scalar(evaluateAst(pairs[index + 1], current, context));
+        if (criterion.kind === 'error') return criterion;
+        filters.push({ grid, matches: criterionPredicate(criterion, name, context) });
+    }
+    const { grid: size } = filters[0];
+    const matches = index => filters.every(({ grid, matches }) => matches(gridCell(grid, index)));
+    if (countOnly) {
+        const keys = gridKeys(filters.map(filter => filter.grid));
+        let count = matches(-1) ? size.rows * size.columns - keys.size : 0;
+        for (const index of keys) if (matches(index)) count++;
+        return number(count);
+    }
+    const output = resultFirst ? args[0] : args[2];
+    const result = output && output.kind !== 'missing' ? formulaGrid(output, current, context, multiple ? undefined : size) : size;
+    if (result.kind === 'error') return result;
+    if (!sameGrid(size, result)) return error('#VALUE!');
+    let sum = 0;
+    let count = 0;
+    for (const [index, value] of result.values) {
+        if (!matches(index)) continue;
+        if (value.kind === 'error') return value;
+        if (value.kind === 'number') { sum += value.value; count++ }
+        else if (value.kind === 'boolean' && name === 'SUMIFS') sum += Number(value.value);
+    }
+    if (name.startsWith('SUM')) return finiteNumber(sum);
+    return count ? finiteNumber(sum / count) : error('#DIV/0!');
+}
+
+function productGrid(node, current, context) {
+    if (node.kind === 'group') return productGrid(node.expression, current, context);
+    if (node.kind === 'unary' && node.operator !== '@' || node.kind === 'percent') {
+        const source = productGrid(node.operand, current, context);
+        if (source.kind === 'error') return source;
+        const factor = node.kind === 'percent' ? .01 : node.operator === '-' ? -1 : 1;
+        const apply = value => value.kind === 'error' ? value : numericResult(value, number => number * factor);
+        return { ...source, empty: apply(source.empty), values: new Map([...source.values].map(([index, value]) => [index, apply(value)])) };
+    }
+    if (node.kind !== 'binary') return formulaGrid(node, current, context);
+    const left = productGrid(node.left, current, context);
+    if (left.kind === 'error') return left;
+    const right = productGrid(node.right, current, context);
+    if (right.kind === 'error') return right;
+    const compatible = sameGrid(left, right);
+    const scalarLeft = !compatible && left.rows === 1 && left.columns === 1;
+    const scalarRight = !compatible && right.rows === 1 && right.columns === 1;
+    if (!compatible && !scalarLeft && !scalarRight) return error('#VALUE!');
+    const size = scalarLeft ? right : left;
+    const keys = compatible ? gridKeys([left, right]) : size.values.keys();
+    const combine = index => evaluateBinaryValues(node.operator, gridCell(left, scalarLeft ? 0 : index), gridCell(right, scalarRight ? 0 : index));
+    return { rows: size.rows, columns: size.columns, empty: combine(-1),
+        values: new Map([...keys].map(index => [index, combine(index)])) };
+}
+
+function evaluateSumProduct(args, current, context) {
+    if (!args.length || args.length > 255) return error('#VALUE!');
+    const grids = args.map(node => productGrid(node, current, context));
+    const invalid = grids.find(grid => grid.kind === 'error');
+    if (invalid) return invalid;
+    const first = grids[0];
+    if (!grids.every(grid => sameGrid(grid, first))) return error('#VALUE!');
+    const keys = gridKeys(grids);
+    const product = index => {
+        let result = 1;
+        for (const grid of grids) {
+            const value = gridCell(grid, index);
+            if (value.kind === 'error') return value;
+            result *= value.kind === 'number' ? value.value : 0;
+        }
+        return result;
+    };
+    const remaining = first.rows * first.columns - keys.size;
+    const defaultProduct = remaining ? product(-1) : 0;
+    if (typeof defaultProduct !== 'number') return defaultProduct;
+    let sum = remaining * defaultProduct;
+    for (const index of keys) {
+        const value = product(index);
+        if (typeof value !== 'number') return value;
+        sum += value;
+    }
+    return finiteNumber(sum);
+}
+
+function evaluatePairedSquares(operation, args, current, context) {
+    if (args.length !== 2) return error('#VALUE!');
+    const [left, right] = args.map(arg => productGrid(arg, current, context));
+    if (left.kind === 'error') return left;
+    if (right.kind === 'error') return right;
+    const size = left.rows * left.columns;
+    if (size !== right.rows * right.columns) return error('#N/A');
+    const keys = gridKeys([left, right]);
+    const paired = index => {
+        const x = gridCell(left, index);
+        const y = gridCell(right, index);
+        if (x.kind === 'error') return x;
+        if (y.kind === 'error') return y;
+        return x.kind === 'number' && y.kind === 'number' ? operation(x.value, y.value) : 0;
+    };
+    const remaining = size - keys.size;
+    const empty = remaining ? paired(-1) : 0;
+    if (typeof empty !== 'number') return empty;
+    let result = empty * remaining;
+    for (const index of keys) {
+        const value = paired(index);
+        if (typeof value !== 'number') return value;
+        result += value;
+    }
+    return finiteNumber(result);
+}
+
+function escapeRegularExpression(value) {
+    return value.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+}
+
+function lookupResult(value) {
+    return value.kind === 'blank' ? number(0) : value;
+}
+
+function lookupVector(grid, horizontal, offset = 0) {
+    return { length: horizontal ? grid.columns : grid.rows,
+        get: index => gridCell(grid, horizontal ? offset * grid.columns + index : index * grid.columns + offset) };
+}
+
+const lookupTypeOrder = { number: 0, text: 1, boolean: 2, blank: 3, error: 4 };
+function compareLookupValue(value, key) {
+    if (value.kind !== key.kind || value.kind === 'error' || value.kind === 'blank') return undefined;
+    return value.kind === 'text' ? value.value.localeCompare(key.value, 'und', { sensitivity: 'accent' })
+        : Number(value.value) - Number(key.value);
+}
+
+function lookupPosition(lookup, vector, matchMode, searchMode) {
+    const wildcard = matchMode === 2 && lookup.kind === 'text' ? wildcardExpression(lookup.value) : undefined;
+    const direction = searchMode < 0 ? -1 : 1;
+    const binary = Math.abs(searchMode) === 2 && !wildcard;
+    let low = 0;
+    let high = vector.length - 1;
+    let best = -1;
+    while (low <= high) {
+        const index = binary ? Math.floor((low + high) / 2) : direction > 0 ? low : high;
+        const value = vector.get(index);
+        const comparison = compareLookupValue(value, lookup);
+        if (wildcard ? value.kind === 'text' && wildcard(value.value) : comparison === 0) return index;
+        if ((matchMode === -1 && comparison < 0 || matchMode === 1 && comparison > 0)
+            && (best < 0 || matchMode * compareLookupValue(value, vector.get(best)) < 0)) best = index;
+        const order = comparison ?? lookupTypeOrder[value.kind] - lookupTypeOrder[lookup.kind];
+        if (binary ? direction * order < 0 : direction > 0) low = index + 1;
+        else high = index - 1;
+    }
+    return best;
+}
+
+function evaluateLookupFunction({ name, arguments: args }, current, context) {
+    const limits = { MATCH: [2, 3], XMATCH: [2, 4], LOOKUP: [2, 3], VLOOKUP: [3, 4], HLOOKUP: [3, 4], XLOOKUP: [3, 6] };
+    const [minimum, maximum] = limits[name];
+    if (args.length < minimum || args.length > maximum || args[1].kind === 'missing') return error('#VALUE!');
+    const key = lookupArgument(args[0], current, context) ?? blank();
+    if (key.kind === 'error') return key;
+    const lookup = lookupResult(key);
+    const grid = formulaGrid(args[1], current, context);
+    if (grid.kind === 'error') return grid;
+    const third = () => lookupArgument(args[2], current, context);
+    const fourth = () => lookupArgument(args[3], current, context);
+    const legacyTable = name === 'VLOOKUP' || name === 'HLOOKUP';
+    if (legacyTable) {
+        const requested = third();
+        const range = fourth();
+        if (requested?.kind === 'error' || range?.kind === 'error') return requested?.kind === 'error' ? requested : range;
+        const index = integerArgument(requested);
+        if (index === undefined || index < 1) return error('#VALUE!');
+        const horizontal = name === 'HLOOKUP';
+        if (index > (horizontal ? grid.rows : grid.columns)) return error('#REF!');
+        const approximate = referenceFlag(range);
+        const position = lookupPosition(lookup, lookupVector(grid, horizontal), approximate ? -1 : 2, approximate ? -1 : 1);
+        return position < 0 ? error('#N/A') : lookupResult(lookupVector(grid, horizontal, index - 1).get(position));
+    }
+
+    const horizontal = grid.columns > grid.rows;
+    const vector = lookupVector(grid, horizontal);
+    const isVector = grid.rows === 1 || grid.columns === 1;
+    if (!isVector && (name !== 'LOOKUP' || args.length === 3)) return error('#N/A');
+    if (name === 'LOOKUP') {
+        const position = lookupPosition(lookup, vector, -1, -1);
+        if (position < 0) return error('#N/A');
+        if (!args[2] || args[2].kind === 'missing') {
+            return lookupResult(lookupVector(grid, horizontal, (horizontal ? grid.rows : grid.columns) - 1).get(position));
+        }
+        const result = formulaGrid(args[2], current, context);
+        if (result.kind === 'error') return result;
+        if (result.rows > 1 && result.columns > 1 || result.rows * result.columns !== vector.length) return error('#N/A');
+        return lookupResult(gridCell(result, position));
+    }
+
+    const mode = name === 'XLOOKUP' ? lookupArgument(args[4], current, context) : third();
+    const direction = name === 'XLOOKUP' ? lookupArgument(args[5], current, context) : name === 'XMATCH' ? fourth() : undefined;
+    if (mode?.kind === 'error' || direction?.kind === 'error') return mode?.kind === 'error' ? mode : direction;
+    const match = integerArgument(mode, name === 'MATCH' ? 1 : 0);
+    if (name === 'MATCH') {
+        if (![0, 1, -1].includes(match)) return error('#N/A');
+        const position = lookupPosition(lookup, vector, match === 0 ? 2 : -match, match === 0 ? 1 : -1);
+        return position < 0 ? error('#N/A') : number(position + 1);
+    }
+    const search = integerArgument(direction, 1);
+    if (![0, 1, -1, 2].includes(match) || ![1, -1, 2, -2].includes(search)) return error('#VALUE!');
+    const position = lookupPosition(lookup, vector, match, search);
+    if (name === 'XMATCH') return position < 0 ? error('#N/A') : number(position + 1);
+    if (args[2].kind === 'missing') return error('#VALUE!');
+    const result = formulaGrid(args[2], current, context);
+    if (result.kind === 'error') return result;
+    if ((horizontal ? result.columns : result.rows) !== vector.length) return error('#VALUE!');
+    if (position < 0) return args[3] && args[3].kind !== 'missing' ? evaluateAst(args[3], current, context) : error('#N/A');
+    if ((horizontal ? result.rows : result.columns) === 1) return lookupResult(gridCell(result, position));
+    return array(horizontal
+        ? Array.from({ length: result.rows }, (_, row) => [lookupResult(gridCell(result, row * result.columns + position))])
+        : [Array.from({ length: result.columns }, (_, column) => lookupResult(gridCell(result, position * result.columns + column)))]);
+}
+
+function parameterName(value) {
+    if (value.kind !== 'name' || value.sheet !== undefined || value.workbook !== undefined) return undefined;
+    const name = lexicalXlsxName(value.name);
+    return ['r','c'].includes(name) ? undefined : name;
+}
+
+function evaluateLet(args, sheet, context) {
+    if (args.length < 3 || args.length > 253 || args.length % 2 === 0) return evaluatedError('#VALUE!');
+    const lexical = new Map(context.lexical);
+    const inside = { ...context, lexical };
+    for (let index = 0; index < args.length - 1; index += 2) {
+        const name = parameterName(args[index]);
+        if (!name) return evaluatedError('#VALUE!');
+        lexical.set(name,evaluateAst(args[index+1],sheet,inside));
+    }
+    return evaluateAst(args.at(-1),sheet,inside);
+}
+
+function createLambda(args,sheet,context) {
+    if (!args.length || args.length > 254) return evaluatedError('#VALUE!');
+    const params = args.slice(0,-1).map(parameterName);
+    if (params.includes(undefined) || new Set(params).size !== params.length) return evaluatedError('#VALUE!');
+    return {kind:'lambda',params,body:args.at(-1),sheet,lexical:new Map(context.lexical)};
+}
+
+function invokeLambda(closure, values, context) {
+    if (closure.kind === 'error') return closure;
+    if (closure.kind !== 'lambda' || values.length !== closure.params.length) return evaluatedError('#VALUE!');
+    const depth = (context.lambdaDepth ?? 0) + 1;
+    if (depth > 128) return evaluatedError('#NUM!');
+    const lexical = new Map(closure.lexical);
+    closure.params.forEach((name,index) => lexical.set(name,values[index]));
+    return evaluateAst(closure.body,closure.sheet,{ ...context,lexical,lambdaDepth:depth });
+}
+
+function evaluateLambdaArray(ast, sheet, context) {
+    const { name, arguments: args } = ast;
+    const map = name === 'MAP';
+    if (args.length < 2 || !map && args.length !== 2) return evaluatedError('#VALUE!');
+    const closure = evaluateAst(args.at(-1),sheet,context);
+    if (closure.kind === 'error') return closure;
+    if (closure.kind !== 'lambda' || closure.params.length !== (map ? args.length-1 : 1)) return evaluatedError('#VALUE!');
+    const inputs = args.slice(0,-1).map(argument => evaluateAst(argument,sheet,{ ...context,arrayMode:true }));
+    const failure = inputs.find(value => value.kind === 'error');
+    if (failure) return failure;
+    if (inputs.some(value => value.kind === 'sparse')) return evaluatedError('#CALC!');
+    const matrices = inputs.map(valueRows);
+    const first = matrices[0];
+    const rows = first.length;
+    const columns = first[0]?.length;
+    if (!rows || !columns || rows * columns > MAX_DENSE_CELLS
+        || matrices.some(matrix => matrix.length !== rows || matrix[0]?.length !== columns)) return evaluatedError('#VALUE!');
+    const invoke = values => {
+        const value = invokeLambda(closure,values,context);
+        return value.kind === 'array' || value.kind === 'sparse' || value.kind === 'lambda' ? evaluatedError('#CALC!') : value;
+    };
+    if (map) return array(first.map((row,rowId) => row.map((_value,columnId) => invoke(matrices.map(input => input[rowId][columnId])))));
+    if (name === 'BYROW') return array(first.map(row => [invoke([array([row])])]));
+    return array([first[0].map((_value,columnId) => invoke([array(first.map(row => [row[columnId]]))]))]);
+}
+
+function valueMatrix(value) {
+    return value.kind === 'array' ? value.rows : [[value]];
+}
+
+function integerArgument(value, fallback) {
+    if (value === undefined) return fallback;
+    const numeric = toNumber(scalar(value));
+    return numeric === undefined || !Number.isFinite(numeric) ? undefined : Math.trunc(numeric);
+}
+
+function evaluateName(node, current, context) {
+    const local = node.sheet === undefined && context.lexical?.get(lexicalXlsxName(node.name));
+    if (local) return local;
+    const name = resolveXlsxName(node, current, context.referenceContext);
+    if (!name?.expression) return context.retiredDefinedNames?.has(node.name.toLocaleLowerCase('und'))
+        ? evaluatedError('#NAME?') : error('#NAME?');
+    if (context.namesInProgress.has(name.definition.id)) return error('#NUM!');
+    context.namesInProgress.add(name.definition.id);
+    try {
+        return evaluateAst(name.expression, name.target, context);
+    }
+    catch {
+        return error('#NAME?');
+    }
+    finally {
+        context.namesInProgress.delete(name.definition.id);
+    }
+}
+function contentValue(content, sharedStrings, dateSystem) {
+    if (!content) return blank();
+    if (content.kind === 'number') return number(content.value);
+    if (content.kind === 'boolean') return boolean(content.value);
+    if (content.kind === 'error') return error(content.code);
+    if (content.kind === 'formulaString') return text(content.value);
+    if (content.kind === 'inlineString') return text(content.value.text ?? content.value.runs?.map(({ text: value }) => value).join('') ?? '');
+    if (content.kind === 'sharedString') return text(sharedStrings[content.index]?.text ?? '');
+    if (content.kind === 'date') return number(dateIsoSerial(content.iso, dateSystem));
+    if (content.kind === 'serialDateTime') return number(xlsxDateTimeToSerial(content.value, dateSystem));
+    if (content.kind === 'time') return number(xlsxTimeToSerial(content.value));
+    return blank();
+}
+function dateIsoSerial(value, dateSystem) {
+    const date = new Date(value);
+    return xlsxDateTimeToSerial({ year: date.getUTCFullYear(), month: date.getUTCMonth() + 1, day: date.getUTCDate(), hour: date.getUTCHours(), minute: date.getUTCMinutes(), second: date.getUTCSeconds(), nanosecond: date.getUTCMilliseconds() * 1_000_000 }, dateSystem);
+}
+function dateFunction(values, dateSystem) {
+    if (values.length !== 3 || values.includes(undefined)) return error('#VALUE!');
+    const [year, month, day] = values.map(Math.trunc);
+    if (year < 0 || year >= 10_000) return error('#NUM!');
+    const actualYear = year < 1900 ? year + 1900 : year;
+    const first = new Date(Date.UTC(actualYear, month - 1, 1));
+    try {
+        if (first.getUTCFullYear() >= (dateSystem === '1900' ? 1900 : 1904)) {
+            const serial = xlsxDateTimeToSerial({ year: first.getUTCFullYear(), month: first.getUTCMonth() + 1, day: 1 }, dateSystem) + day - 1;
+            xlsxSerialToDateTime(serial, dateSystem);
+            return number(serial);
+        }
+        const normalized = new Date(Date.UTC(actualYear, month - 1, day));
+        return number(xlsxDateTimeToSerial({ year: normalized.getUTCFullYear(), month: normalized.getUTCMonth() + 1, day: normalized.getUTCDate() }, dateSystem));
+    }
+    catch { return error('#NUM!'); }
+}
+function timeFunction(values) {
+    if (values.length !== 3 || values.includes(undefined)) return error('#VALUE!');
+    const seconds = Math.trunc(values[0]) * 3600 + Math.trunc(values[1]) * 60 + Math.trunc(values[2]);
+    return seconds < 0 ? error('#NUM!') : number((seconds % 86400) / 86400);
+}
+function volatileDate(kind, context) {
+    if (typeof context.clock?.now !== 'function') return error('#BLOCKED!');
+    const value = context.clock.now();
+    const date = { year: value.getFullYear(), month: value.getMonth() + 1, day: value.getDate() };
+    const time = kind === 'TODAY' ? {} : { hour: value.getHours(), minute: value.getMinutes(), second: value.getSeconds(),
+        nanosecond: value.getMilliseconds() * 1_000_000 };
+    try { return number(xlsxDateTimeToSerial({ ...date, ...time }, context.workbook.properties.dateSystem)); }
+    catch { return error('#NUM!'); }
+}
+function randomNumber(context) {
+    if (typeof context.random !== 'function') return error('#BLOCKED!');
+    const value = context.random();
+    return Number.isFinite(value) && value >= 0 && value < 1 ? number(value) : error('#NUM!');
+}
+function randomBetween(minimum, maximum, context) {
+    minimum = Math.ceil(minimum);
+    maximum = Math.floor(maximum);
+    if (maximum < minimum) return error('#NUM!');
+    const random = randomNumber(context);
+    if (random.kind === 'error') return random;
+    return number(Math.floor(random.value * (maximum - minimum + 1)) + minimum);
+}
+function finiteNumber(value) {
+    return Number.isFinite(value) ? number(value === 0 ? 0 : value) : error('#NUM!');
+}
+function flatten(values) {
+    return values.flatMap((value) => value.kind === 'array' ? value.rows.flat() : value.kind === 'sparse' ? value.values : [value]);
+}
+function scalar(value) {
+    return value.kind === 'array' ? value.rows[0]?.[0] ?? blank() : value.kind === 'sparse' ? value.first : value;
+}
+function numericResult(value, operation) {
+    const numeric = toNumber(value);
+    if (numeric === undefined) return error('#VALUE!');
+    const result = operation(numeric);
+    return Number.isFinite(result) ? number(result) : error('#NUM!');
+}
+function toNumber(value) {
+    if (value.kind === 'number') return value.value;
+    if (value.kind === 'boolean') return value.value ? 1 : 0;
+    if (value.kind === 'blank') return 0;
+    if (value.kind === 'text' && value.value.trim() && Number.isFinite(Number(value.value))) return Number(value.value);
+    return undefined;
+}
+function toBoolean(value) {
+    if (value.kind === 'boolean') return value.value;
+    if (value.kind === 'number') return value.value !== 0;
+    if (value.kind === 'text') return value.value.length > 0;
+    return false;
+}
+function toText(value) {
+    if (value.kind === 'text') return value.value;
+    if (value.kind === 'number') return String(value.value);
+    if (value.kind === 'boolean') return value.value ? 'TRUE' : 'FALSE';
+    if (value.kind === 'error') return value.code;
+    return '';
+}
+function compareValues(left, right) {
+    const leftNumber = toNumber(left);
+    const rightNumber = toNumber(right);
+    if (leftNumber !== undefined && rightNumber !== undefined) return leftNumber - rightNumber;
+    return toText(left).localeCompare(toText(right), 'und', { sensitivity: 'base' });
+}
+function canonicalCell(reference) {
+    const parsed = parseXlsxCellReference(reference.replaceAll('$', ''));
+    return formatXlsxCellReference(parsed);
+}
+function cellKey(sheetId, reference) {
+    return `${sheetId}!${reference}`;
+}
+function blank() { return Object.freeze({ kind: 'blank' }); }
+function number(value) { return Object.freeze({ kind: 'number', value }); }
+function text(value) { return Object.freeze({ kind: 'text', value }); }
+function boolean(value) { return Object.freeze({ kind: 'boolean', value }); }
+function error(code) { return Object.freeze({ kind: 'error', code }); }
+function evaluatedError(code) { const value = error(code); evaluatedErrors.add(value); return value; }
+function array(rows) { return Object.freeze({ kind: 'array', rows: Object.freeze(rows.map((row) => Object.freeze(row))) }); }

@@ -1,0 +1,460 @@
+// @ts-nocheck
+// Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/conditionalFormatting.mjs
+import { childOoxmlElements, getOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
+import { parseXlsxSequenceOfReferences } from './cellReference.js';
+const TYPES = [
+    'expression', 'cellIs', 'colorScale', 'dataBar', 'iconSet', 'top10', 'uniqueValues',
+    'duplicateValues', 'containsText', 'notContainsText', 'beginsWith', 'endsWith',
+    'containsBlanks', 'notContainsBlanks', 'containsErrors', 'notContainsErrors',
+    'timePeriod', 'aboveAverage',
+];
+const OPERATORS = [
+    'lessThan', 'lessThanOrEqual', 'equal', 'notEqual', 'greaterThanOrEqual', 'greaterThan',
+    'between', 'notBetween', 'containsText', 'notContains', 'beginsWith', 'endsWith',
+];
+const TIME_PERIODS = [
+    'today', 'yesterday', 'tomorrow', 'last7Days', 'thisMonth', 'lastMonth', 'nextMonth',
+    'thisWeek', 'lastWeek', 'nextWeek',
+];
+const VISUAL_TYPES = ['colorScale', 'dataBar', 'iconSet'];
+const THRESHOLD_TYPES = ['num', 'percent', 'max', 'min', 'formula', 'percentile'];
+const ICON_SETS = [
+    '3Arrows', '3ArrowsGray', '3Flags', '3TrafficLights1', '3TrafficLights2', '3Signs',
+    '3Symbols', '3Symbols2', '4Arrows', '4ArrowsGray', '4RedToBlack', '4Rating',
+    '4TrafficLights', '5Arrows', '5ArrowsGray', '5Rating', '5Quarters',
+];
+const TEXT_TYPES = new Set([
+    'containsText', 'notContainsText', 'beginsWith', 'endsWith',
+]);
+const UINT32_MAX = 4_294_967_295;
+export function parseXlsxWorksheetConditionalFormatting(root, stableSheetId, spreadsheetNamespace) {
+    const formattings = [];
+    const rules = [];
+    const priorities = new Set();
+    for (const [formattingIndex, element] of childOoxmlElements(root, spreadsheetNamespace, 'conditionalFormatting').entries()) {
+        const formattingId = `${stableSheetId}:conditional-formatting:${formattingIndex}`;
+        const ranges = parseSqref(getOoxmlAttribute(element, undefined, 'sqref'));
+        const pivot = booleanAttribute(element, 'pivot', false);
+        const children = childOoxmlElements(element);
+        const ruleElements = childOoxmlElements(element, spreadsheetNamespace, 'cfRule');
+        const extensionLists = childOoxmlElements(element, spreadsheetNamespace, 'extLst');
+        if (ruleElements.length < 1)
+            throw new Error('XLSX conditional formatting requires at least one cfRule');
+        if (extensionLists.length > 1 || children.some((child) => child.name.namespaceUri !== spreadsheetNamespace
+            || (child.name.localName !== 'cfRule' && child.name.localName !== 'extLst'))) {
+            throw new Error('XLSX conditional formatting contains an unsupported child');
+        }
+        if (extensionLists[0] && children.indexOf(extensionLists[0]) < children.indexOf(ruleElements.at(-1))) {
+            throw new Error('XLSX conditional formatting extLst must follow every cfRule');
+        }
+        const formattingRuleIds = [];
+        for (const [ruleIndex, ruleElement] of ruleElements.entries()) {
+            const rule = parseRule(ruleElement, {
+                formattingId, formattingIndex, ruleIndex, ranges, pivot, spreadsheetNamespace,
+            });
+            if (priorities.has(rule.priority)) {
+                throw new Error(`Duplicate XLSX conditional formatting priority: ${rule.priority}`);
+            }
+            priorities.add(rule.priority);
+            rules.push(rule);
+            formattingRuleIds.push(rule.id);
+        }
+        formattings.push(Object.freeze({
+            id: formattingId,
+            index: formattingIndex,
+            ranges: Object.freeze([...ranges]),
+            pivot,
+            ruleIds: Object.freeze(formattingRuleIds),
+        }));
+    }
+    return Object.freeze({
+        formattings: Object.freeze(formattings),
+        rules: Object.freeze(rules.sort((left, right) => left.priority - right.priority)),
+    });
+}
+export function validateXlsxConditionalFormattingRule(rule) {
+    parseSqrefFromArray(rule.ranges);
+    if (!TYPES.includes(rule.type))
+        throw new TypeError(`XLSX conditional formatting type is invalid: ${rule.type}`);
+    validatePositivePriority(rule.priority);
+    optionalUint32(rule.dxfId, 'dxfId', true);
+    optionalUint32(rule.rank, 'rank', false);
+    if (rule.stdDev !== undefined && rule.stdDev !== null
+        && (!Number.isSafeInteger(rule.stdDev) || rule.stdDev < 0 || rule.stdDev > 2_147_483_647)) {
+        throw new RangeError('XLSX conditional formatting stdDev must be a non-negative 32-bit integer');
+    }
+    for (const field of ['stopIfTrue', 'aboveAverage', 'percent', 'bottom', 'equalAverage']) {
+        if (rule[field] !== undefined && typeof rule[field] !== 'boolean') {
+            throw new TypeError(`XLSX conditional formatting ${field} must be boolean`);
+        }
+    }
+    if (rule.operator !== undefined && rule.operator !== null && !OPERATORS.includes(rule.operator)) {
+        throw new TypeError(`XLSX conditional formatting operator is invalid: ${rule.operator}`);
+    }
+    if (rule.timePeriod !== undefined && rule.timePeriod !== null && !TIME_PERIODS.includes(rule.timePeriod)) {
+        throw new TypeError(`XLSX conditional formatting time period is invalid: ${rule.timePeriod}`);
+    }
+    validateOptionalText(rule.text, 'text');
+    const formulas = [...(rule.formulas ?? [])];
+    if (formulas.length > 3)
+        throw new RangeError('XLSX conditional formatting permits at most three formulas');
+    formulas.forEach((formula, index) => validateFormula(formula, index));
+    validateRuleSemantics(rule.type, rule.operator ?? undefined, rule.text ?? undefined, rule.timePeriod ?? undefined, rule.rank ?? undefined, formulas);
+    validateVisualPayload(rule.type, rule.visual);
+}
+function parseRule(element, context) {
+    const type = optionalEnumAttribute(element, 'type', TYPES);
+    const priority = requiredIntegerAttribute(element, 'priority');
+    validatePositivePriority(priority);
+    const dxfId = optionalUnsignedIntegerAttribute(element, 'dxfId');
+    const rank = optionalUnsignedIntegerAttribute(element, 'rank');
+    const stdDev = optionalIntegerAttribute(element, 'stdDev');
+    const operator = optionalEnumAttribute(element, 'operator', OPERATORS);
+    const timePeriod = optionalEnumAttribute(element, 'timePeriod', TIME_PERIODS);
+    const text = getOoxmlAttribute(element, undefined, 'text');
+    const formulas = childOoxmlElements(element, context.spreadsheetNamespace, 'formula')
+        .map((formula, index) => {
+        const value = elementText(formula);
+        validateFormula(value, index);
+        return value;
+    });
+    if (formulas.length > 3)
+        throw new RangeError('XLSX conditional formatting permits at most three formulas');
+    const visualChildren = VISUAL_TYPES.flatMap((kind) => childOoxmlElements(element, context.spreadsheetNamespace, kind).map((child) => ({ kind, child })));
+    if (visualChildren.length > 1)
+        throw new Error('XLSX conditional formatting rule has multiple visual payloads');
+    const extensionLists = childOoxmlElements(element, context.spreadsheetNamespace, 'extLst');
+    if (extensionLists.length > 1)
+        throw new Error('XLSX conditional formatting rule has duplicate extLst');
+    const allowed = new Set(['formula', 'colorScale', 'dataBar', 'iconSet', 'extLst']);
+    if (childOoxmlElements(element).some((child) => child.name.namespaceUri !== context.spreadsheetNamespace || !allowed.has(child.name.localName))) {
+        throw new Error('XLSX conditional formatting rule contains an unsupported child');
+    }
+    const visualRuleKind = visualChildren[0]?.kind;
+    const visual = visualChildren[0]
+        ? parseVisualPayload(visualChildren[0].kind, visualChildren[0].child, context.spreadsheetNamespace)
+        : undefined;
+    if (type && VISUAL_TYPES.includes(type)) {
+        if (visualRuleKind !== type)
+            throw new Error(`XLSX conditional formatting ${type} rule has a mismatched visual payload`);
+    }
+    else if (visualRuleKind !== undefined) {
+        throw new Error('XLSX non-visual conditional formatting rule has a visual payload');
+    }
+    if (type)
+        validateRuleSemantics(type, operator, text, timePeriod, rank, formulas);
+    optionalUint32(dxfId, 'dxfId', true);
+    if (stdDev !== undefined && (stdDev < 0 || stdDev > 2_147_483_647)) {
+        throw new RangeError('XLSX conditional formatting stdDev must be a non-negative 32-bit integer');
+    }
+    const id = `${context.formattingId}:rule:${context.ruleIndex}`;
+    return Object.freeze({
+        id,
+        formattingId: context.formattingId,
+        formattingIndex: context.formattingIndex,
+        index: context.ruleIndex,
+        ranges: Object.freeze([...context.ranges]),
+        pivot: context.pivot,
+        ...(type !== undefined ? { type } : {}),
+        priority,
+        ...(dxfId !== undefined ? { dxfId } : {}),
+        stopIfTrue: booleanAttribute(element, 'stopIfTrue', false),
+        aboveAverage: booleanAttribute(element, 'aboveAverage', true),
+        percent: booleanAttribute(element, 'percent', false),
+        bottom: booleanAttribute(element, 'bottom', false),
+        ...(operator !== undefined ? { operator } : {}),
+        ...(text !== undefined ? { text } : {}),
+        ...(timePeriod !== undefined ? { timePeriod } : {}),
+        ...(rank !== undefined ? { rank } : {}),
+        ...(stdDev !== undefined ? { stdDev } : {}),
+        equalAverage: booleanAttribute(element, 'equalAverage', false),
+        formulas: Object.freeze(formulas),
+        ...(visualRuleKind !== undefined ? { visualRuleKind } : {}),
+        ...(visual !== undefined ? { visual } : {}),
+    });
+}
+
+function parseVisualPayload(kind, element, namespaceUri) {
+    if (kind === 'colorScale') {
+        const thresholds = childOoxmlElements(element, namespaceUri, 'cfvo').map(parseThreshold);
+        const colors = childOoxmlElements(element, namespaceUri, 'color').map(parseVisualColor);
+        assertOnlyChildren(element, namespaceUri, new Set(['cfvo', 'color']), 'colorScale');
+        const visual = { kind, thresholds, colors };
+        validateVisualPayload(kind, visual);
+        return Object.freeze({ kind, thresholds: Object.freeze(thresholds), colors: Object.freeze(colors) });
+    }
+    if (kind === 'dataBar') {
+        const thresholds = childOoxmlElements(element, namespaceUri, 'cfvo').map(parseThreshold);
+        const colors = childOoxmlElements(element, namespaceUri, 'color').map(parseVisualColor);
+        assertOnlyChildren(element, namespaceUri, new Set(['cfvo', 'color']), 'dataBar');
+        const visual = {
+            kind,
+            minLength: unsignedIntegerAttribute(element, 'minLength', 0, 100, 10),
+            maxLength: unsignedIntegerAttribute(element, 'maxLength', 0, 100, 90),
+            showValue: booleanAttribute(element, 'showValue', true),
+            thresholds,
+            color: colors[0],
+        };
+        validateVisualPayload(kind, visual);
+        return Object.freeze({ ...visual, thresholds: Object.freeze(thresholds) });
+    }
+    const thresholds = childOoxmlElements(element, namespaceUri, 'cfvo').map(parseThreshold);
+    assertOnlyChildren(element, namespaceUri, new Set(['cfvo']), 'iconSet');
+    const visual = {
+        kind,
+        iconSet: enumAttribute(element, 'iconSet', ICON_SETS, '3TrafficLights1'),
+        showValue: booleanAttribute(element, 'showValue', true),
+        percent: booleanAttribute(element, 'percent', true),
+        reverse: booleanAttribute(element, 'reverse', false),
+        thresholds,
+    };
+    validateVisualPayload(kind, visual);
+    return Object.freeze({ ...visual, thresholds: Object.freeze(thresholds) });
+}
+
+function parseThreshold(element) {
+    const type = enumAttribute(element, 'type', THRESHOLD_TYPES);
+    const value = getOoxmlAttribute(element, undefined, 'val');
+    const gteRaw = getOoxmlAttribute(element, undefined, 'gte');
+    return Object.freeze({
+        type,
+        ...(value !== undefined ? { value } : {}),
+        ...(gteRaw !== undefined ? { greaterThanOrEqual: booleanAttribute(element, 'gte', true) } : {}),
+    });
+}
+
+function parseVisualColor(element) {
+    const candidates = ['auto', 'rgb', 'indexed', 'theme'].filter((name) => getOoxmlAttribute(element, undefined, name) !== undefined);
+    if (candidates.length !== 1)
+        throw new Error('XLSX conditional formatting color must specify exactly one source');
+    const kind = candidates[0];
+    const tint = optionalNumberAttribute(element, 'tint', -1, 1);
+    if (kind === 'auto') {
+        if (!booleanAttribute(element, 'auto', false))
+            throw new Error('XLSX conditional formatting auto color must be true');
+        return Object.freeze({ kind: 'auto' });
+    }
+    if (kind === 'rgb') {
+        const rgb = getOoxmlAttribute(element, undefined, 'rgb');
+        if (!/^[0-9A-Fa-f]{8}$/u.test(rgb ?? ''))
+            throw new Error(`XLSX conditional formatting ARGB color is invalid: ${rgb ?? '<missing>'}`);
+        return Object.freeze({ kind, rgb: rgb.toUpperCase(), ...(tint !== undefined ? { tint } : {}) });
+    }
+    const index = unsignedIntegerAttribute(element, kind, 0, 0xFFFF_FFFF);
+    return Object.freeze({ kind, index, ...(tint !== undefined ? { tint } : {}) });
+}
+
+function validateVisualPayload(type, visual) {
+    const visualType = VISUAL_TYPES.includes(type);
+    if (!visualType) {
+        if (visual !== undefined)
+            throw new Error(`XLSX ${type} conditional formatting cannot contain a visual payload`);
+        return;
+    }
+    if (!visual || visual.kind !== type)
+        throw new Error(`XLSX ${type} conditional formatting requires a matching visual payload`);
+    if (!Array.isArray(visual.thresholds))
+        throw new TypeError(`XLSX ${type} conditional formatting thresholds must be an array`);
+    const expected = type === 'colorScale' ? [2, 3] : type === 'dataBar' ? [2] : [2, 3, 4, 5];
+    if (!expected.includes(visual.thresholds.length))
+        throw new RangeError(`XLSX ${type} conditional formatting threshold count is invalid`);
+    visual.thresholds.forEach((threshold, index) => validateThreshold(threshold, index));
+    if (type === 'colorScale') {
+        if (!Array.isArray(visual.colors) || visual.colors.length !== visual.thresholds.length)
+            throw new RangeError('XLSX colorScale colors must match its threshold count');
+        visual.colors.forEach((color, index) => validateVisualColor(color, `colorScale color ${index}`));
+    }
+    else if (type === 'dataBar') {
+        validateIntegerRange(visual.minLength ?? 10, 0, 100, 'dataBar minLength');
+        validateIntegerRange(visual.maxLength ?? 90, 0, 100, 'dataBar maxLength');
+        if ((visual.minLength ?? 10) > (visual.maxLength ?? 90))
+            throw new RangeError('XLSX dataBar minLength cannot exceed maxLength');
+        validateOptionalBoolean(visual.showValue, 'dataBar showValue');
+        validateVisualColor(visual.color, 'dataBar color');
+    }
+    else {
+        if (!ICON_SETS.includes(visual.iconSet ?? '3TrafficLights1'))
+            throw new TypeError(`XLSX iconSet value is invalid: ${visual.iconSet}`);
+        validateOptionalBoolean(visual.showValue, 'iconSet showValue');
+        validateOptionalBoolean(visual.percent, 'iconSet percent');
+        validateOptionalBoolean(visual.reverse, 'iconSet reverse');
+    }
+}
+
+function validateThreshold(threshold, index) {
+    if (!threshold || typeof threshold !== 'object' || !THRESHOLD_TYPES.includes(threshold.type))
+        throw new TypeError(`XLSX conditional formatting threshold ${index} is invalid`);
+    if (!['min', 'max'].includes(threshold.type) && (typeof threshold.value !== 'string' || threshold.value.length === 0))
+        throw new TypeError(`XLSX conditional formatting threshold ${index} value is required`);
+    validateOptionalBoolean(threshold.greaterThanOrEqual, `threshold ${index} greaterThanOrEqual`);
+}
+
+function validateVisualColor(color, label) {
+    if (!color || typeof color !== 'object')
+        throw new TypeError(`XLSX ${label} is required`);
+    if (color.kind === 'rgb') {
+        if (!/^[0-9A-Fa-f]{8}$/u.test(color.rgb ?? ''))
+            throw new TypeError(`XLSX ${label} ARGB value is invalid`);
+    }
+    else if (color.kind === 'theme' || color.kind === 'indexed') {
+        validateIntegerRange(color.index, 0, 0xFFFF_FFFF, `${label} index`);
+    }
+    else if (color.kind !== 'auto')
+        throw new TypeError(`XLSX ${label} kind is invalid`);
+    if (color.tint !== undefined && (!Number.isFinite(color.tint) || color.tint < -1 || color.tint > 1))
+        throw new RangeError(`XLSX ${label} tint is outside -1:1`);
+}
+
+function assertOnlyChildren(element, namespaceUri, allowed, label) {
+    if (childOoxmlElements(element).some((child) => child.name.namespaceUri !== namespaceUri || !allowed.has(child.name.localName)))
+        throw new Error(`XLSX conditional formatting ${label} contains an unsupported child`);
+}
+
+function enumAttribute(element, name, values, fallback) {
+    const value = getOoxmlAttribute(element, undefined, name) ?? fallback;
+    if (value === undefined || !values.includes(value))
+        throw new Error(`XLSX conditional formatting ${name} is invalid: ${value ?? '<missing>'}`);
+    return value;
+}
+
+function unsignedIntegerAttribute(element, name, minimum, maximum, fallback) {
+    const raw = getOoxmlAttribute(element, undefined, name);
+    if (raw === undefined && fallback !== undefined)
+        return fallback;
+    if (!/^\d+$/u.test(raw ?? ''))
+        throw new Error(`XLSX conditional formatting ${name} must be an unsigned integer`);
+    const value = Number(raw);
+    validateIntegerRange(value, minimum, maximum, name);
+    return value;
+}
+
+function optionalNumberAttribute(element, name, minimum, maximum) {
+    const raw = getOoxmlAttribute(element, undefined, name);
+    if (raw === undefined)
+        return undefined;
+    const value = Number(raw);
+    if (!raw.trim() || !Number.isFinite(value) || value < minimum || value > maximum)
+        throw new RangeError(`XLSX conditional formatting ${name} is outside ${minimum}:${maximum}`);
+    return value;
+}
+
+function validateIntegerRange(value, minimum, maximum, label) {
+    if (!Number.isSafeInteger(value) || value < minimum || value > maximum)
+        throw new RangeError(`XLSX conditional formatting ${label} is outside ${minimum}:${maximum}`);
+}
+
+function validateOptionalBoolean(value, label) {
+    if (value !== undefined && typeof value !== 'boolean')
+        throw new TypeError(`XLSX conditional formatting ${label} must be boolean`);
+}
+function validateRuleSemantics(type, operator, text, timePeriod, rank, formulas) {
+    if (type === 'expression' && formulas.length !== 1) {
+        throw new Error('XLSX expression conditional formatting requires exactly one formula');
+    }
+    if (type === 'cellIs') {
+        if (!operator)
+            throw new Error('XLSX cellIs conditional formatting requires an operator');
+        const expected = operator === 'between' || operator === 'notBetween' ? 2 : 1;
+        if (formulas.length !== expected) {
+            throw new Error(`XLSX ${operator} conditional formatting requires ${expected} formula${expected === 1 ? '' : 's'}`);
+        }
+    }
+    if (type === 'top10' && (rank === undefined || rank < 1)) {
+        throw new Error('XLSX top10 conditional formatting rank must be at least one');
+    }
+    if (TEXT_TYPES.has(type) && (text === undefined || !text.length)) {
+        throw new Error(`XLSX ${type} conditional formatting requires text`);
+    }
+    if (type === 'timePeriod' && timePeriod === undefined) {
+        throw new Error('XLSX timePeriod conditional formatting requires a time period');
+    }
+    if (VISUAL_TYPES.includes(type) && formulas.length > 0) {
+        throw new Error(`XLSX ${type} conditional formatting must use its visual payload instead of formulas`);
+    }
+}
+function parseSqref(raw) {
+    if (raw === undefined || !raw.trim())
+        throw new Error('XLSX conditional formatting sqref is required');
+    return parseXlsxSequenceOfReferences(raw);
+}
+function parseSqrefFromArray(ranges) {
+    if (!Array.isArray(ranges) || ranges.length < 1) {
+        throw new Error('XLSX conditional formatting ranges must not be empty');
+    }
+    parseXlsxSequenceOfReferences(ranges.join(' '));
+}
+function validatePositivePriority(value) {
+    if (!Number.isSafeInteger(value) || value < 1 || value > 2_147_483_647) {
+        throw new RangeError('XLSX conditional formatting priority must be a positive 32-bit integer');
+    }
+}
+function optionalUint32(value, label, allowZero) {
+    if (value === undefined || value === null)
+        return;
+    if (!Number.isSafeInteger(value) || value < (allowZero ? 0 : 1) || value > UINT32_MAX) {
+        throw new RangeError(`XLSX conditional formatting ${label} is outside its unsigned integer range`);
+    }
+}
+function validateOptionalText(value, label) {
+    if (value === undefined || value === null)
+        return;
+    if (typeof value !== 'string' || /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/u.test(value)) {
+        throw new TypeError(`XLSX conditional formatting ${label} is invalid`);
+    }
+}
+function validateFormula(value, index) {
+    if (typeof value !== 'string' || !value.length || /^[=]/u.test(value)
+        || /[\u0000-\u001F\u007F]/u.test(value)) {
+        throw new TypeError(`XLSX conditional formatting formula ${index + 1} is invalid`);
+    }
+}
+function optionalEnumAttribute(element, name, values) {
+    const raw = getOoxmlAttribute(element, undefined, name);
+    if (raw === undefined)
+        return undefined;
+    if (!values.includes(raw))
+        throw new Error(`XLSX conditional formatting ${name} is invalid: ${raw}`);
+    return raw;
+}
+function requiredIntegerAttribute(element, name) {
+    const raw = getOoxmlAttribute(element, undefined, name);
+    if (raw === undefined || !/^-?\d+$/u.test(raw) || !Number.isSafeInteger(Number(raw))) {
+        throw new Error(`XLSX conditional formatting ${name} is required and must be an integer`);
+    }
+    return Number(raw);
+}
+function optionalIntegerAttribute(element, name) {
+    const raw = getOoxmlAttribute(element, undefined, name);
+    if (raw === undefined)
+        return undefined;
+    if (!/^-?\d+$/u.test(raw) || !Number.isSafeInteger(Number(raw))) {
+        throw new Error(`XLSX conditional formatting ${name} must be an integer`);
+    }
+    return Number(raw);
+}
+function optionalUnsignedIntegerAttribute(element, name) {
+    const raw = getOoxmlAttribute(element, undefined, name);
+    if (raw === undefined)
+        return undefined;
+    if (!/^\d+$/u.test(raw) || !Number.isSafeInteger(Number(raw)) || Number(raw) > UINT32_MAX) {
+        throw new Error(`XLSX conditional formatting ${name} must be an unsigned integer`);
+    }
+    return Number(raw);
+}
+function booleanAttribute(element, name, fallback) {
+    const raw = getOoxmlAttribute(element, undefined, name);
+    if (raw === undefined)
+        return fallback;
+    if (raw === '1' || raw === 'true' || raw === 'on')
+        return true;
+    if (raw === '0' || raw === 'false' || raw === 'off')
+        return false;
+    throw new Error(`XLSX conditional formatting ${name} boolean is invalid: ${raw}`);
+}
+function elementText(element) {
+    return element.children.map((node) => {
+        if (node.kind === 'text' || node.kind === 'cdata')
+            return node.value;
+        return node.kind === 'element' ? elementText(node) : '';
+    }).join('');
+}

@@ -1,0 +1,211 @@
+// @ts-nocheck
+import { decodePdfStreamDataWithDiagnostics } from '../filters/pdfFilters.js';
+import { isPdfDict, isPdfRef, isPdfStream, objectKey } from '../syntax/pdfValues.js';
+import { skipPdfTrivia } from '../syntax/objectParser/pdfStreamBoundaries.js';
+
+const MAX_HINT_BYTES = 32 * 1024 * 1024;
+const MAX_SHARED_REFERENCES = 1_000_000;
+const hintTables = {
+    S: 'sharedObjects', T: 'thumbnails', A: 'threads', E: 'namedDestinations',
+    O: 'outlines', V: 'forms', I: 'information', C: 'structure', L: 'pageLabels',
+    R: 'renditions', B: 'embeddedFiles',
+};
+
+class HintReader {
+    constructor(bytes) {
+        this.bytes = bytes;
+        this.bit = 0;
+    }
+    get(width) {
+        if (width > 32 || this.bit + width > this.bytes.length * 8) throw new Error('Truncated or invalid hint table field');
+        let value = 0;
+        for (let index = 0; index < width; index += 1, this.bit += 1) {
+            value = value * 2 + ((this.bytes[this.bit >>> 3] >>> (7 - (this.bit & 7))) & 1);
+        }
+        return value;
+    }
+    row(entries, width, assign) {
+        for (const entry of entries) assign(entry, this.get(width));
+        this.align();
+    }
+    align() {
+        this.bit = Math.ceil(this.bit / 8) * 8;
+    }
+}
+
+function readPageHints(bytes, pageCount, adjustOffset) {
+    const reader = new HintReader(bytes);
+    const minObjects = reader.get(32);
+    const firstPageOffset = adjustOffset(reader.get(32));
+    const objectBits = reader.get(16);
+    const minPageLength = reader.get(32);
+    const pageLengthBits = reader.get(16);
+    const minContentOffset = reader.get(32);
+    const contentOffsetBits = reader.get(16);
+    const minContentLength = reader.get(32);
+    const contentLengthBits = reader.get(16);
+    const sharedCountBits = reader.get(16);
+    const sharedIdBits = reader.get(16);
+    const numeratorBits = reader.get(16);
+    const sharedDenominator = reader.get(16);
+    const pages = Array.from({ length: pageCount }, () => ({}));
+    reader.row(pages, objectBits, (page, delta) => { page.objectCount = minObjects + delta; });
+    reader.row(pages, pageLengthBits, (page, delta) => { page.byteLength = minPageLength + delta; });
+    let totalReferences = 0;
+    reader.row(pages, sharedCountBits, (page, count) => {
+        totalReferences += count;
+        if (totalReferences > MAX_SHARED_REFERENCES) throw new Error('Hint table shared references exceed the decoding budget');
+        page.shared = Array.from({ length: count }, () => ({}));
+    });
+    for (const [width, field] of [[sharedIdBits, 'group'], [numeratorBits, 'numerator']]) {
+        for (const page of pages) for (const shared of page.shared) shared[field] = reader.get(width);
+        reader.align();
+    }
+    reader.row(pages, contentOffsetBits, (page, delta) => { page.contentOffset = minContentOffset + delta; });
+    reader.row(pages, contentLengthBits, (page, delta) => { page.contentLength = minContentLength + delta; });
+    return { firstPageOffset, pages, sharedDenominator };
+}
+
+function readSharedHints(bytes, objectCount, adjustOffset) {
+    const reader = new HintReader(bytes);
+    const firstObjectNumber = reader.get(32);
+    const firstObjectOffset = adjustOffset(reader.get(32));
+    const firstPageGroups = reader.get(32);
+    const totalGroups = reader.get(32);
+    const objectBits = reader.get(16);
+    const minLength = reader.get(32);
+    const lengthBits = reader.get(16);
+    if (totalGroups > objectCount || firstPageGroups > totalGroups) throw new Error('Invalid shared object hint group count');
+    const groups = Array.from({ length: totalGroups }, () => ({}));
+    reader.row(groups, lengthBits, (group, delta) => { group.byteLength = minLength + delta; });
+    reader.row(groups, 1, (group, present) => { group.hasSignature = Boolean(present); });
+    for (const group of groups) {
+        if (group.hasSignature) group.signature = Array.from({ length: 4 }, () => reader.get(32).toString(16).padStart(8, '0')).join('');
+    }
+    reader.row(groups, objectBits, (group, encoded) => { group.objectCount = encoded + 1; });
+    return { firstObjectNumber, firstObjectOffset, firstPageGroups, groups };
+}
+
+function byteCount(value) {
+    return Number.isSafeInteger(value) && value >= 0;
+}
+
+function hintStream(document, source, offset, length) {
+    if (!source || !byteCount(offset) || !byteCount(length) || length === 0 ||
+        length > document.originalBytes.length - offset) throw new Error('Hint stream range is outside the PDF');
+    const stream = document.objects.get(objectKey(source.objectNumber, source.generationNumber))?.value;
+    if (!isPdfStream(stream)) throw new Error('Hint range does not point to a stream');
+    let end = source.objectSpan.endOffset;
+    const ref = stream.dict.entries.Length;
+    if (isPdfRef(ref)) {
+        const lengthSource = document.objectSources.get(objectKey(ref.objectNumber, ref.generationNumber));
+        if (lengthSource?.objectSpan && lengthSource.offset === skipPdfTrivia(document.originalBytes, end)) {
+            end = lengthSource.objectSpan.endOffset;
+        }
+    }
+    if (offset + length < end || skipPdfTrivia(document.originalBytes, end) < offset + length) {
+        throw new Error('Hint stream length does not agree with its declared byte range');
+    }
+    const decoded = decodePdfStreamDataWithDiagnostics(stream.data, stream.dict, { limits: { maxDecodedBytes: MAX_HINT_BYTES } });
+    if (decoded.unsupportedFilters.length) throw new Error('Hint stream uses an unavailable filter');
+    return { bytes: decoded.data, dict: stream.dict.entries };
+}
+
+export function inspectPdfLinearization(document) {
+    if (!document.header.span) return undefined;
+    const firstOffset = skipPdfTrivia(document.originalBytes, document.header.span.endOffset);
+    let parameterKey, parameterSource;
+    for (const [key, source] of document.objectSources) {
+        if (source.kind !== 'in-use' || source.offset !== firstOffset) continue;
+        parameterKey = key;
+        parameterSource = source;
+        break;
+    }
+    if (!parameterSource) return undefined;
+    const parameter = document.objects.get(parameterKey)?.value;
+    if (!isPdfDict(parameter) || !Object.hasOwn(parameter.entries, 'Linearized')) return undefined;
+    const { Linearized, L, H, O, E, N, T, P = 0 } = parameter.entries;
+    const basic = { version: Linearized, parameterRef: parameterKey.replace(' ', ':'), parameterSpan: parameterSource.valueSpan };
+    const fieldSpan = name => {
+        const tokens = document.inspectObjectSyntax(parameterKey)?.tokens ?? [];
+        const token = tokens.find(token => token.kind === 'name' &&
+            document.originalBytes.toString('latin1', token.span.startOffset, token.span.endOffset) === '/' + name);
+        return token?.span ?? basic.parameterSpan;
+    };
+    const fail = (status, field, message, span = fieldSpan(field)) => ({ ...basic, status, issues: [{ field, span, message }] });
+    if (!Number.isFinite(Linearized) || Math.floor(Linearized) !== 1) {
+        return fail('unavailable', 'Linearized', 'Unsupported linearization format version');
+    }
+    if (L !== document.originalBytes.length) return fail('stale', 'L', 'Original linearization length differs from the current file length');
+    for (const [field, value] of Object.entries({ L, O, E, N, T, P })) {
+        if (!byteCount(value)) return fail('invalid', field, 'Linearization parameter must be a nonnegative integer');
+    }
+    if (E > L || E === 0) return fail('invalid', 'E', 'First-page section ends outside the PDF');
+    if (T >= L || T === 0) return fail('invalid', 'T', 'Main cross-reference position lies outside the PDF');
+    const pages = document.getPages();
+    if (N !== pages.length || N === 0) return fail('invalid', 'N', 'Linearized page count differs from the current page tree');
+    if (P >= N) return fail('invalid', 'P', 'Linearized first page index is outside the page tree');
+    const firstPage = pages[P].pageRef;
+    if (firstPage.objectNumber !== O) return fail('invalid', 'O', 'Linearized first-page object differs from the current page tree');
+    if (!Array.isArray(H) || (H.length !== 2 && H.length !== 4) || !H.every(byteCount)) {
+        return fail('invalid', 'H', 'Linearization requires one or two hint stream byte ranges');
+    }
+
+    const byOffset = new Map([...document.objectSources.values()].filter(source => source.kind === 'in-use').map(source => [source.offset, source]));
+    const [offset, length, overflowOffset = 0, overflowLength = 0] = H;
+    if (H.length === 4 && (!overflowOffset || !overflowLength || overflowOffset < offset + length)) {
+        return fail('invalid', 'H', 'Linearization overflow hint range is empty or overlaps the primary stream');
+    }
+    const adjustOffset = value => value >= offset ? value + length : value;
+    const streams = [{ offset, length }, ...(overflowOffset ? [{ offset: overflowOffset, length: overflowLength }] : [])];
+    try {
+        const [primary, ...overflow] = streams.map(range => hintStream(document, byOffset.get(range.offset), range.offset, range.length));
+        const bytes = Buffer.concat([primary.bytes, ...overflow.map(stream => stream.bytes)]);
+        if (bytes.length > MAX_HINT_BYTES) throw new Error('Combined hint streams exceed the decoding budget');
+        const offsets = {};
+        for (const [key, description] of Object.entries(hintTables)) {
+            const position = primary.dict[key];
+            if (position === undefined) continue;
+            if (!byteCount(position) || position >= bytes.length) throw new Error('Hint table offset /' + key + ' is outside the decoded stream');
+            offsets[description] = position;
+        }
+        const sharedOffset = offsets.sharedObjects;
+        if (sharedOffset === undefined || sharedOffset < 36) throw new Error('Invalid shared object hint table offset');
+        const pageHints = readPageHints(bytes.subarray(0, sharedOffset), N, adjustOffset);
+        const sharedObjectHints = readSharedHints(bytes.subarray(sharedOffset), document.objects.size, adjustOffset);
+        if (pageHints.pages.some(page => page.shared.some(shared => shared.group >= sharedObjectHints.groups.length))) {
+            throw new Error('Page hint references an unknown shared object group');
+        }
+
+        const firstPageKey = objectKey(firstPage.objectNumber, firstPage.generationNumber);
+        const physicalStart = document.objectSources.get(firstPageKey)?.offset;
+        if (pageHints.firstPageOffset !== physicalStart || physicalStart >= E) {
+            throw new Error('First-page hint offset disagrees with the cross-reference position');
+        }
+        const firstPageObjects = [...byOffset.values()].filter(source => source.offset >= physicalStart && source.offset < E)
+            .sort((left, right) => left.offset - right.offset)
+            .map(source => ({ objectRef: source.objectNumber + ':' + source.generationNumber, offset: source.offset }));
+        return {
+            ...basic, status: 'valid', expectedLength: L, pageCount: N, mainXrefOffset: T,
+            firstPage: { index: P, objectRef: firstPageKey.replace(' ', ':'), startOffset: physicalStart, endOffset: E, objects: firstPageObjects },
+            hints: { streams, offsets, pageHints, sharedObjectHints },
+            issues: [],
+        };
+    }
+    catch (error) {
+        const source = byOffset.get(offset);
+        return fail('invalid', 'H', error.message, source?.objectSpan);
+    }
+}
+
+export function retirePdfLinearization(document, changes) {
+    const linearization = inspectPdfLinearization(document);
+    if (linearization?.status !== 'valid') return [];
+    const replaced = new Set(changes.map(({ ref }) => ref.objectNumber));
+    const offsets = new Set(linearization.hints.streams.map(stream => stream.offset));
+    const sources = [...document.objectSources.entries()].filter(([key, source]) =>
+        key.replace(' ', ':') === linearization.parameterRef || offsets.has(source.offset));
+    if (sources.length !== 1 + offsets.size || sources.some(([key, source]) =>
+        replaced.has(source.objectNumber) || document.objectReferences.incoming.has(key))) return [];
+    return sources.map(([, source]) => ({ objectNumber: source.objectNumber, generationNumber: source.generationNumber }));
+}

@@ -1,0 +1,179 @@
+import assert from 'node:assert/strict';
+import { copyFileSync, mkdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { unzipSync } from 'fflate';
+
+const signed = 'pptx-39-signed-dispatch-register.pptx';
+const opaque = 'comparison-36-opaque-mce-lexicals.pptx';
+const strict = 'pptx-37-strict-channel-survey.pptx';
+const sourceTitle = 'Dock transfer inspection';
+const approved = 'Transfer inspection approved';
+const surface = '.slide-surface[data-document-page="1"]';
+const details = '.presentation-package-dialog[open]';
+const versions = '.pptx-file-versions[open]';
+const properties = '.word-inspection-dialog[open][aria-label="自定义属性"]';
+const ribbon = '.document-ribbon:not([hidden])';
+const slidePart = 'package/hall/inspection.xml';
+
+export const pptxPackageEditingFixtures = [signed, opaque, strict];
+
+export async function checkPptxPackageEditingDesktop(context) {
+  const { openOffice, reopenSavedOffice, saveDocument, evaluate, until, shot, passed, hit, valueOf, resize,
+    toggleMax, project, savedChecklistSamples, ui, waitForForm } = context;
+  const text = (selector, phrase) => until(() => evaluate(ui(selector) + '?.textContent.includes(' + JSON.stringify(phrase) + ')'), 'show ' + phrase);
+  const present = selector => evaluate('Boolean(' + ui(selector) + ')');
+  const edit = async () => {
+    if (!(await present(ribbon))) await hit('enable native presentation editing', '.document-mode[aria-label="编辑"]');
+    await until(() => present(ribbon + ' .office-file-menu'), 'render editing File menu');
+  };
+  const fileMenu = async label => {
+    await hit('open presentation File menu', ribbon + ' .office-file-menu');
+    await hit(label, '[role=menuitem][aria-label=' + JSON.stringify(label) + ']');
+  };
+  const close = dialog => hit('close the active presentation dialog', dialog + ' button[aria-label="关闭"]');
+  const showSignature = async (state, phrase) => {
+    await fileMenu('检查演示文稿封装');
+    await hit('view package signatures', details + ' [data-presentation-package-section="signatures"]');
+    await signatureState(state, phrase);
+  };
+  const signatureState = (state, phrase) => text(details + ' [data-signature-state=' + JSON.stringify(state) + ']', phrase);
+  const image = () => until(() => evaluate('Array.from(document.querySelectorAll(' + JSON.stringify(surface + ' img')
+    + ')).some(img => img.naturalWidth > 0 && img.getBoundingClientRect().width > 0)'), 'paint the authored slide image');
+  const showTop = () => evaluate(ui(surface) + '.scrollIntoView({ block: "start", inline: "nearest", behavior: "instant" })');
+  const saveReceipt = (input, name) => {
+    if (!savedChecklistSamples) return;
+    mkdirSync(savedChecklistSamples, { recursive: true });
+    copyFileSync(join(project, input), join(savedChecklistSamples, name));
+  };
+  const rawFallback = filename => {
+    const xml = Buffer.from(unzipSync(readFileSync(join(project, filename)))[slidePart]);
+    const first = xml.indexOf('<mc:Fallback>');
+    const end = xml.indexOf('</mc:Fallback>', first);
+    assert.ok(first >= 0 && end > first);
+    return xml.subarray(first, end + '</mc:Fallback>'.length);
+  };
+  const approve = async () => {
+    await edit();
+    await hit('select native presentation Home tools', ribbon + ' [role=tab][aria-label="开始"]');
+    await hit('open native presentation replace command', ribbon + ' button[aria-label="替换文字"]');
+    await evaluate(`(() => {
+      const form = ${ui('.form-popover form')};
+      const [search, replacement] = form.querySelectorAll('input');
+      search.value = ${JSON.stringify(sourceTitle)};
+      replacement.value = ${JSON.stringify(approved)};
+      form.requestSubmit();
+    })()`);
+    await waitForForm();
+    await text(surface, approved);
+  };
+  const removeSeal = () => hit('stage explicit signature removal', details + ' button[aria-label="移除签名以编辑"]:not(:disabled)');
+
+  await resize(1540, 960);
+  await openOffice(opaque, surface);
+  await text(surface, sourceTitle);
+  await image();
+  const fallback = rawFallback(opaque);
+  assert.match(fallback.toString(), /<!\[CDATA\[FR-91: preserve & transfer\]\]>/u);
+  await approve();
+  await saveDocument();
+  await reopenSavedOffice(opaque, surface);
+  await showTop();
+  await text(surface, approved);
+  await image();
+  assert.deepEqual(rawFallback(opaque), fallback);
+  await shot('checklist-pptx-36-opaque-fallback-edit-reopened');
+  saveReceipt(opaque, 'pptx-36-opaque-fallback-desktop-reopened.pptx');
+  await toggleMax(false);
+  passed('PPTX-V017');
+
+  await openOffice(strict, surface);
+  await text(surface, 'Strict channel survey');
+  await edit();
+  const enterProperty = async (name, value, kind = 'lpwstr') => {
+    await fileMenu('自定义属性');
+    await valueOf(properties + ' input[aria-label="属性名称"]', name);
+    await valueOf(properties + ' select[aria-label="属性类型"]', kind);
+    await valueOf(properties + ' input[aria-label="属性值"]', value);
+    await hit('apply a typed custom presentation property', properties + ' button[aria-label="应用属性"]');
+    await until(() => evaluate('!' + ui(properties)), 'close the native property form');
+  };
+  await enterProperty('Reviewed rows', '21', 'i4');
+  await saveDocument();
+  await reopenSavedOffice(strict, surface);
+  await showTop();
+  await text(surface, 'Strict channel survey');
+  await image();
+  await edit();
+  await fileMenu('自定义属性');
+  const existing = properties + ' select[aria-label="现有属性"]';
+  await until(() => evaluate('Array.from(' + ui(existing) + '?.options ?? []).some(item => item.value === "Reviewed rows")'),
+    'list the saved typed property');
+  await valueOf(existing, 'Reviewed rows');
+  assert.equal(await evaluate(ui(properties + ' select[aria-label="属性类型"]') + '?.value'), 'i4');
+  assert.equal(await evaluate(ui(properties + ' input[aria-label="属性值"]') + '?.value'), '21');
+  await shot('checklist-pptx-37-typed-custom-property-reopened');
+  await close(properties);
+  const nativeParts = unzipSync(readFileSync(join(project, strict)));
+  assert.match(Buffer.from(nativeParts['docProps/custom.xml']).toString(), /<vt:i4>21<\/vt:i4>/u);
+  assert.match(Buffer.from(nativeParts['_rels/.rels']).toString(), /purl\.oclc\.org\/ooxml\/officeDocument\/relationships\/customProperties/u);
+  saveReceipt(strict, 'pptx-37-custom-property-desktop-reopened.pptx');
+  await toggleMax(false);
+  passed('PPTX-E337');
+
+  await openOffice(signed, surface);
+  await edit();
+  await text(surface, sourceTitle);
+  await image();
+  const original = readFileSync(join(project, signed));
+  await showSignature('present', '当前文稿包含包签名');
+  await text(details + ' .workbook-package-records', '完整性通过，证书未验证');
+  await removeSeal();
+  await signatureState('removal-pending', '保存后将移除原签名。保存前可以撤销。');
+  assert.deepEqual(readFileSync(join(project, signed)), original);
+  await shot('checklist-pptx-39-signature-removal-pending');
+  await close(details);
+  await hit('undo unsaved signature removal', ribbon + ' .office-quick-actions button[aria-label="撤销"]:not(:disabled)');
+  await showSignature('present', '当前文稿包含包签名');
+  await text(details + ' .workbook-package-records', '完整性通过，证书未验证');
+  await removeSeal();
+  await signatureState('removal-pending', '保存后将移除原签名');
+  await close(details);
+  await approve();
+  await saveDocument();
+  await showSignature('removed', '已保存签名移除操作。');
+  await shot('checklist-pptx-39-signature-removal-saved');
+  await close(details);
+  const after = readFileSync(join(project, signed));
+  assert.notDeepEqual(after, original);
+  assert.ok(Object.keys(unzipSync(after)).every(part => !part.startsWith('_xmlsignatures/')));
+  await reopenSavedOffice(signed, surface);
+  await showTop();
+  await text(surface, approved);
+  await image();
+  await edit();
+  await showSignature('unsigned', '当前文稿没有包签名。');
+  await close(details);
+  await fileMenu('文件版本');
+  await text(versions, '上次保存前备份');
+  await text(versions, '当前磁盘版本');
+  await shot('checklist-pptx-39-available-file-history');
+  await hit('restore a separate presentation copy from saved file history', versions + ' button[aria-label="恢复备份副本"]');
+  await hit('save the recovered presentation to its own path', 'dialog.path-picker[open] .path-picker-accept:not(:disabled)');
+  const recovered = signed.replace('.pptx', '-restored.pptx');
+  await until(() => present('.tab[data-active=true] button[aria-label=' + JSON.stringify(recovered) + ']'),
+    'open the independent historical presentation');
+  await text(surface, sourceTitle);
+  await showTop();
+  await image();
+  assert.deepEqual(readFileSync(join(project, recovered)), original);
+  assert.deepEqual(readFileSync(join(project, signed)), after);
+  await edit();
+  await showSignature('present', '当前文稿包含包签名');
+  await text(details + ' .workbook-package-records', '完整性通过，证书未验证');
+  await shot('checklist-pptx-39-recovered-signed-register');
+  await close(details);
+  saveReceipt(signed, 'pptx-39-desktop-save-without-signature.pptx');
+  saveReceipt(recovered, 'pptx-39-desktop-restored-original-signature.pptx');
+  await toggleMax(false);
+  passed('PPTX-E333', 'PPTX-E334', 'PPTX-E336');
+}

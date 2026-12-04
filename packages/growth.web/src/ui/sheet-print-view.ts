@@ -1,0 +1,302 @@
+import { intersectsSheetMerge, sheetColumn } from '@mokrew/document/sheet-layout';
+import type { SheetMerge } from '@mokrew/document/sheet-layout';
+import { bindPageKeys, createPageControls, pageMode, pageNumber } from './document-pages.js';
+import { button, element } from './dom.js';
+import { applySheetCell } from './sheet-cell.js';
+import type { Cell, SheetRows } from './sheet-cell.js';
+import type { Workbench } from './web.js';
+import { sheetTextFamily } from '@mokrew/document/xlsx/text-layout';
+
+type PrintRuns = Record<'left' | 'center' | 'right', { text?: string; name?: string; points?: number; color?: string;
+  image?: { resourceId: string; width?: number; height?: number };
+  bold?: boolean; italic?: boolean; underline?: string; strikethrough?: boolean; script?: string }[]>;
+
+type PrintPage = {
+  index: number; count: number; number: number; width: number; height: number; scale: number;
+  gridStart?: { row: number; column: number };
+  gridEnd?: { row: number; column: number };
+  rows: { index: number; size: number }[]; columns: { index: number; size: number }[]; cells: SheetRows;
+  merges?: SheetMerge[]; mergeAnchors?: Cell[];
+  padding: { left: number; right: number; top: number; bottom: number; header: number; footer: number };
+  headings: boolean; gridLines: boolean; monochrome: boolean; header: string; footer: string;
+  headerSections?: PrintRuns; footerSections?: PrintRuns;
+  horizontalCentered: boolean; verticalCentered: boolean; rightToLeft?: boolean;
+};
+type Read = (page: number, signal: AbortSignal, reference?: string) => Promise<Record<string, unknown>>;
+
+export async function resolveSheetPaper(page: PrintPage, pictureUrl: (resource: string) => Promise<string>): Promise<HTMLElement> {
+  const images = new Set([...Object.values(page.headerSections ?? {}), ...Object.values(page.footerSections ?? {})]
+    .flat().flatMap(run => run.image ? [run.image.resourceId] : []));
+  const cells = [...page.cells.flatMap(row => row.cells), ...(page.mergeAnchors ?? [])];
+  for (const cell of cells) if (cell.cellImage) images.add(cell.cellImage.resourceId);
+  const assets = new Map(await Promise.all([...images].map(async id => [id, await pictureUrl(id).catch(() => '')] as const)));
+  return renderSheetPaper(page, assets);
+}
+
+export function renderSheetPaper(page: PrintPage, assets: ReadonlyMap<string, string> = new Map()): HTMLElement {
+  const surface = element('div', 'sheet-paper-surface');
+  surface.style.width = page.width + 'px';
+  surface.style.height = page.height + 'px';
+  const content = element('div', 'sheet-paper-content');
+  content.dir = page.rightToLeft ? 'rtl' : 'ltr';
+  for (const side of ['top', 'bottom', 'left', 'right'] as const) content.style[side] = page.padding[side] + 'px';
+  if (page.horizontalCentered) content.style.justifyContent = 'center';
+  if (page.verticalCentered) content.style.alignItems = 'center';
+  const table = element('table', 'grid-table sheet-paper-grid');
+  table.dataset.lines = String(page.gridLines);
+  const widths = element('colgroup');
+  if (page.headings) {
+    const column = element('col');
+    column.style.width = '38px';
+    widths.append(column);
+  }
+  for (const item of page.columns) {
+    const column = element('col');
+    column.style.width = item.size + 'px';
+    widths.append(column);
+  }
+  table.style.width = page.columns.reduce((width, item) => width + item.size, page.headings ? 38 : 0) + 'px';
+  table.append(widths);
+  if (page.headings) {
+    const headings = element('thead');
+    const row = element('tr');
+    row.append(element('th'), ...page.columns.map(item => element('th', '', sheetColumn(item.index))));
+    headings.append(row);
+    table.append(headings);
+  }
+  const body = element('tbody');
+  const data = new Map(page.cells.flatMap(row => row.cells.map(cell => [cell.ref, cell] as const)));
+  for (const anchor of page.mergeAnchors ?? []) data.set(anchor.ref, anchor);
+  const merges = (page.merges ?? []).map(merge => ({
+    merge, rows: page.rows.filter(item => item.index >= merge.startRow && item.index <= merge.endRow),
+    columns: page.columns.filter(item => item.index >= merge.startColumn && item.index <= merge.endColumn),
+  }));
+  for (const item of page.rows) {
+    const row = element('tr');
+    row.style.height = item.size + 'px';
+    if (page.headings) row.append(element('th', '', String(item.index)));
+    for (const column of page.columns) {
+      const portion = merges.find(({ merge }) => intersectsSheetMerge(merge, item.index, column.index, item.index, column.index));
+      if (portion && (portion.rows[0]?.index !== item.index || portion.columns[0]?.index !== column.index)) continue;
+      const cell = element('td');
+      const anchor = portion?.merge;
+      cell.title = sheetColumn(anchor?.startColumn ?? column.index) + (anchor?.startRow ?? item.index);
+      if (portion) { cell.rowSpan = portion.rows.length; cell.colSpan = portion.columns.length }
+      const model = data.get(cell.title);
+      applySheetCell(cell, model, {
+        width: portion?.columns.reduce((width, column) => width + column.size, 0) ?? column.size,
+        height: portion?.rows.reduce((height, row) => height + row.size, 0) ?? item.size,
+      }, page.scale);
+      const asset = model?.cellImage && assets.get(model.cellImage.resourceId);
+      if (asset && model?.cellImage) {
+        const picture = element('img', 'worksheet-cell-image');
+        picture.src = asset;
+        picture.alt = model.cellImage.alt ?? '';
+        cell.querySelector('.worksheet-cell-content')?.replaceChildren(picture);
+      }
+      row.append(cell);
+    }
+    body.append(row);
+  }
+  table.append(body);
+  content.append(table);
+  surface.append(content);
+  if (page.header || Object.values(page.headerSections ?? {}).some(runs => runs.length)) {
+    const header = printHeading(page.header, page.headerSections, 'header', page, assets);
+    header.style.top = page.padding.header + 'px';
+    surface.append(header);
+  }
+  if (page.footer || Object.values(page.footerSections ?? {}).some(runs => runs.length)) {
+    const footer = printHeading(page.footer, page.footerSections, 'footer', page, assets);
+    footer.style.bottom = page.padding.footer + 'px';
+    surface.append(footer);
+  }
+  if (page.monochrome) {
+    surface.dataset.monochrome = 'true';
+    applyPrintGrayscale(surface);
+    for (const image of surface.querySelectorAll('img')) image.style.filter = 'grayscale(1)';
+  }
+  return surface;
+}
+
+function applyPrintGrayscale(surface: HTMLElement) {
+  const colors = /#[\da-f]{8}\b|#[\da-f]{6}\b|#[\da-f]{3}\b|rgba?\(\s*(\d+)[, ]+\s*(\d+)[, ]+\s*(\d+)(?:\s*[,/]\s*([\d.]+))?\s*\)/giu;
+  const grayscale = (value: string): string => value.replace(colors, (match, first, second, third, opacity) => {
+    let channels = [Number(first), Number(second), Number(third)];
+    let alpha = opacity === undefined ? 1 : Number(opacity);
+    if (match.startsWith('#')) {
+      const hex = match.length === 4 ? match.slice(1).replace(/./gu, character => character.repeat(2)) : match.slice(1);
+      channels = [0,2,4].map(offset => Number.parseInt(hex.slice(offset, offset + 2), 16));
+      if (hex.length === 8) alpha = Number.parseInt(hex.slice(6), 16) / 255;
+    }
+    const gray = Math.round(channels[0]! * .2126 + channels[1]! * .7152 + channels[2]! * .0722);
+    return alpha < 1 ? `rgba(${gray}, ${gray}, ${gray}, ${alpha})` : `rgb(${gray}, ${gray}, ${gray})`;
+  });
+  for (const node of surface.querySelectorAll<HTMLElement | SVGElement>('[style], [stroke], [fill]')) {
+    for (const property of Array.from(node.style).filter(name => /^(--worksheet-icon-color|color|background(?:-.+)?|border(?:-.+)?)$/u.test(name))) {
+      const value = node.style.getPropertyValue(property);
+      const tile = /^url\("data:image\/svg\+xml,(.+)"\)$/u.exec(value);
+      const mono = tile ? `url("data:image/svg+xml,${encodeURIComponent(grayscale(decodeURIComponent(tile[1]!)))}")` : grayscale(value);
+      if (mono !== value) node.style.setProperty(property, mono);
+    }
+    for (const attribute of ['stroke', 'fill']) {
+      const value = node.getAttribute(attribute);
+      if (value) node.setAttribute(attribute, grayscale(value));
+    }
+  }
+}
+
+function printHeading(fallback: string, sections: PrintRuns | undefined, type: 'header' | 'footer', page: PrintPage, assets: ReadonlyMap<string, string>) {
+  const heading = element('div', 'sheet-paper-heading');
+  heading.dataset.sheetPaperHeading = type;
+  heading.style.left = page.padding.left + 'px';
+  heading.style.right = page.padding.right + 'px';
+  if (!sections || !Object.values(sections).some(runs => runs.length)) {
+    heading.textContent = fallback;
+    return heading;
+  }
+  for (const position of ['left', 'center', 'right'] as const) {
+    const zone = element('div', 'sheet-paper-heading-zone');
+    zone.dataset.section = position;
+    zone.style.textAlign = position;
+    for (const run of sections[position]) {
+      const uri = run.image && assets.get(run.image.resourceId);
+      if (run.image && uri) {
+        const img = element('img', 'sheet-paper-heading-image');
+        img.src = uri;
+        img.alt = '';
+        if (run.image.width) img.style.width = run.image.width + 'px';
+        if (run.image.height) img.style.height = run.image.height + 'px';
+        zone.append(img);
+        continue;
+      }
+      const span = element('span', '', run.text);
+      if (run.name) span.style.fontFamily = sheetTextFamily(run.name);
+      if (run.points) span.style.fontSize = run.points + 'pt';
+      if (run.color) span.style.color = run.color;
+      if (run.bold) span.style.fontWeight = 'bold';
+      if (run.italic) span.style.fontStyle = 'italic';
+      span.style.textDecorationLine = [run.underline ? 'underline' : '', run.strikethrough ? 'line-through' : ''].filter(Boolean).join(' ');
+      if (run.underline === 'double') span.style.textDecorationStyle = 'double';
+      if (run.script) span.style.verticalAlign = run.script === 'superscript' ? 'super' : 'sub';
+      zone.append(span);
+    }
+    heading.append(zone);
+  }
+  return heading;
+}
+
+export async function mountSheetPrint(app: Workbench, viewport: HTMLElement, toolbar: HTMLElement, storage: string,
+  signal: AbortSignal, read: Read, pictureUrl: (resource: string) => Promise<string>, locate: (reference: string) => void,
+  reference?: string): Promise<void> {
+  const key = storage + ':mode';
+  const fitKey = storage + ':fit';
+  let mode = pageMode(key);
+  let fit = localStorage.getItem(fitKey) === 'page' ? 'page' : 'width';
+  const initial = await read(Number(localStorage.getItem(storage + ':page')) || 1, signal, reference) as unknown as PrintPage;
+  signal.throwIfAborted();
+  let current = pageNumber(initial.index, initial.count);
+  let scale = 1;
+  let stride = 1;
+  const track = element('div', 'sheet-print-track');
+  const active = new Map<number, { slot: HTMLElement; controller: AbortController }>();
+  const controls = createPageControls(app, initial.count, jump, next => {
+    if (mode === next) return;
+    mode = next;
+    localStorage.setItem(key, mode);
+    resize();
+  });
+  const label = (zh: string, en: string) => app.language.startsWith('zh') ? zh : en;
+  const widthFit = button(label('适合宽度', 'Fit width'), () => changeFit('width'), 'move-horizontal');
+  const pageFit = button(label('适合整页', 'Fit page'), () => changeFit('page'), 'maximize');
+  const grid = button(label('定位到该页网格', 'Go to this page in the grid'), () => {
+    const reference = active.get(current)?.slot.dataset.cell;
+    if (reference) locate(reference);
+  }, 'locate-fixed');
+  const fits = element('div', 'page-mode-controls');
+  fits.append(widthFit, pageFit);
+  controls.bar.append(fits, grid);
+  toolbar.replaceChildren(controls.bar);
+  viewport.append(track);
+
+  function changeFit(value: 'width' | 'page') {
+    fit = value;
+    localStorage.setItem(fitKey, value);
+    resize();
+  }
+
+  function add(index: number): void {
+    const slot = element('div', 'sheet-paper');
+    slot.dataset.documentPage = String(index);
+    track.append(slot);
+    const controller = new AbortController();
+    active.set(index, { slot, controller });
+    function load(): void {
+      slot.replaceChildren();
+      const data = index === initial.index ? Promise.resolve(initial) : read(index, controller.signal) as unknown as Promise<PrintPage>;
+      void data.then(async value => {
+        if (controller.signal.aborted) return;
+        const paper = await resolveSheetPaper(value, pictureUrl);
+        if (controller.signal.aborted) return;
+        slot.replaceChildren(paper);
+        const first = value.gridStart;
+        if (first) slot.dataset.cell = sheetColumn(first.column) + first.row;
+        if (index === current) grid.disabled = !slot.dataset.cell;
+      }).catch(() => {
+        if (!controller.signal.aborted) slot.replaceChildren(button(app.tr('retryDocumentPage'), load));
+      });
+    }
+    load();
+  }
+  function draw(): void {
+    const dense = stride < initial.height * scale;
+    const low = mode === 'single' || dense ? current : Math.max(1, current - 1);
+    const high = mode === 'single' || dense ? current : Math.min(initial.count, current + 1 + Math.ceil(viewport.clientHeight / stride));
+    for (const [index, entry] of active) if (index < low || index > high) {
+      entry.controller.abort();
+      entry.slot.remove();
+      active.delete(index);
+    }
+    for (let index = low; index <= high; index++) {
+      if (!active.has(index)) add(index);
+      const slot = active.get(index)!.slot;
+      slot.style.width = initial.width * scale + 'px';
+      slot.style.height = initial.height * scale + 'px';
+      slot.style.top = (mode === 'single' ? 8 : (index - 1) * stride + 8) + 'px';
+      slot.style.setProperty('--sheet-paper-scale', String(scale));
+    }
+    grid.disabled = !active.get(current)?.slot.dataset.cell;
+    controls.update(current, mode);
+    localStorage.setItem(storage + ':page', String(current));
+  }
+  function jump(number: number): void {
+    current = pageNumber(number, initial.count);
+    viewport.scrollTop = mode === 'single' ? 0 : (current - 1) * stride;
+    draw();
+  }
+  function resize(): void {
+    const widthScale = Math.max(1, viewport.clientWidth - 24) / initial.width;
+    const heightScale = Math.max(1, viewport.clientHeight - 20) / initial.height;
+    scale = Math.min(1, widthScale, fit === 'page' ? heightScale : 1);
+    widthFit.setAttribute('aria-pressed', String(fit === 'width'));
+    pageFit.setAttribute('aria-pressed', String(fit === 'page'));
+    const height = initial.height * scale;
+    stride = Math.min(height + 12, 16_000_000 / Math.max(1, initial.count));
+    track.style.height = (mode === 'single' ? height + 16 : stride * (initial.count - 1) + height + 16) + 'px';
+    jump(current);
+  }
+  viewport.addEventListener('scroll', () => {
+    if (mode === 'single') return;
+    const last = viewport.scrollHeight > viewport.clientHeight && viewport.scrollTop + viewport.clientHeight >= viewport.scrollHeight - 1;
+    const next = last ? initial.count : pageNumber(Math.floor((viewport.scrollTop + 4) / stride) + 1, initial.count);
+    if (next !== current) { current = next; draw() }
+  }, { signal, passive: true });
+  bindPageKeys(viewport, () => current, initial.count, jump, signal);
+  const observer = new ResizeObserver(resize);
+  observer.observe(viewport);
+  signal.addEventListener('abort', () => {
+    observer.disconnect();
+    for (const entry of active.values()) entry.controller.abort();
+  }, { once: true });
+  resize();
+}

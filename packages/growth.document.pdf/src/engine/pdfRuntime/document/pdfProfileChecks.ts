@@ -1,0 +1,37 @@
+// @ts-nocheck
+import { pdfStructureResolvedDict } from './pdfDocumentStructureHelpers.js';
+import { isStandardPdfStructureRole } from './pdfStructureRoles.js';
+
+function requiredAppearance(annotation) {
+    const rect = annotation.rect;
+    return (!Array.isArray(rect) || rect[0] !== rect[2] || rect[1] !== rect[3]) && ['3D','RichMedia'].includes(annotation.subtype);
+}
+
+export function pdfDeclaredProfileChecks(document, declarations, logicalStructure, pageAnnotations) {
+    return declarations.flatMap(({ label }) => {
+        if (label === 'PDF/A-4f') {
+            const names = pdfStructureResolvedDict(document,document.catalog.entries.Names);
+            const tree = pdfStructureResolvedDict(document,names?.entries.EmbeddedFiles);
+            return [{ label, code:'pdfa4f-embedded-file-tree', passed:!!tree }];
+        }
+        if (label === 'PDF/A-4e') {
+            const missing = [...pageAnnotations.values()].flatMap(items => items.filter(annotation =>
+                requiredAppearance(annotation) && !annotation.appearance?.normal?.length).map(item => item.id));
+            return [{ label, code:'pdfa4e-engineering-appearance', passed:missing.length === 0, objects:missing }];
+        }
+        if (label === 'PDF/UA-2') {
+            const tags = logicalStructure?.elements ?? [];
+            const invalidRoles = tags.filter(tag => {
+                const { role, namespace, cycle } = tag.effectiveRole;
+                return cycle || namespace?.standard !== 'MathML' && !isStandardPdfStructureRole(role,namespace?.standard);
+            });
+            const unnumberedHeadings = tags.filter(tag => tag.effectiveRole.role === 'H');
+            return [
+                { label, code:'pdfua2-structure-tree', passed:tags.length > 0 },
+                { label, code:'pdfua2-structure-types', passed:tags.length > 0 && !invalidRoles.length, objects:invalidRoles.map(tag=>tag.id) },
+                { label, code:'pdfua2-numbered-headings', passed:tags.length > 0 && !unnumberedHeadings.length, objects:unnumberedHeadings.map(tag=>tag.id) },
+            ];
+        }
+        return [];
+    });
+}

@@ -1,0 +1,149 @@
+import { OOXML_NAMESPACE } from '../opc/ooxml/namespaces.js';
+import { discoverOoxmlDigitalSignatureParts, parseOoxmlPackageModel, resolveOoxmlOfficeDocumentPart } from '../opc/ooxml/packageModel.js';
+import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName, parseOoxmlXml,
+  serializeOoxmlXml, setOoxmlAttribute } from '../opc/ooxml/xmlAst.js';
+import { readArchiveText, readOoxmlArchive, writeArchiveText, writeOoxmlArchive } from '../opc/opc/package.js';
+import { sheetColumn, sheetRange } from '../sheet-layout.js';
+
+type ChartNode = { children: readonly { kind: string; name?: { localName: string } }[] };
+type Relationship = { id: string; type: string; target: string; targetMode: string; resolvedTarget: string };
+type XmlElement = { kind: string; name: ReturnType<typeof ooxmlName>; children: XmlChild[] };
+type XmlChild = { kind: string; name?: XmlElement['name']; value?: string };
+export function chartWorkbook(root: ChartNode | undefined, relationships: readonly Relationship[]) {
+  const data = root?.children.find(node => node.kind === 'element' && node.name?.localName === 'externalData');
+  if (!data) return;
+  const id = getOoxmlAttribute(data, OOXML_NAMESPACE.relationshipAttributes, 'id')
+    ?? getOoxmlAttribute(data, OOXML_NAMESPACE.strictRelationshipAttributes, 'id');
+  const relationship = relationships.find(relation => relation.id === id && relation.type.endsWith('/package'));
+  if (!relationship) return { kind: 'missing' as const, relationshipId: id };
+  if (relationship.targetMode === 'External') return { kind: 'external' as const, relationshipId: id, target: relationship.target };
+  return { kind: 'embedded' as const, relationshipId: id, partPath: relationship.resolvedTarget };
+}
+
+type CellChange = { sheet: string; cell: string; value: string | number };
+function readChartWorkbook(bytes: Uint8Array) {
+  const entries = readOoxmlArchive(bytes);
+  const model = parseOoxmlPackageModel(entries);
+  const workbookPart = resolveOoxmlOfficeDocumentPart(entries, {
+    label: 'XLSX',
+    relationshipTypes: [OOXML_NAMESPACE.relationshipAttributes + '/officeDocument', OOXML_NAMESPACE.strictRelationshipAttributes + '/officeDocument'],
+    contentTypes: ['application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml'],
+  }, model);
+  const workbook = parseOoxmlXml(readArchiveText(entries, workbookPart), workbookPart);
+  const root = (workbook.children as readonly XmlElement[]).find(node => node.kind === 'element');
+  const namespace = root?.name.namespaceUri;
+  if (namespace !== OOXML_NAMESPACE.spreadsheetml && namespace !== OOXML_NAMESPACE.strictSpreadsheetml) {
+    throw new Error('Invalid embedded workbook namespace');
+  }
+  const relations: readonly Relationship[] = model.relationshipSets.find(({ sourcePart }: { sourcePart: string }) => sourcePart === workbookPart)?.relationships ?? [];
+  const sheets = childOoxmlElements(firstOoxmlElement(root, namespace, 'sheets'), namespace, 'sheet');
+  return { entries, workbookPart, workbook, root, namespace, relations, sheets };
+}
+
+function chartSheet(source: ReturnType<typeof readChartWorkbook>, name: string) {
+  const { entries, namespace, sheets, relations } = source;
+  const sheet = sheets.find((candidate: unknown) => getOoxmlAttribute(candidate, undefined, 'name')?.toLowerCase() === name.toLowerCase());
+  const id = getOoxmlAttribute(sheet, OOXML_NAMESPACE.relationshipAttributes, 'id')
+    ?? getOoxmlAttribute(sheet, OOXML_NAMESPACE.strictRelationshipAttributes, 'id');
+  const part = relations.find(item => item.id === id && item.type.endsWith('/worksheet') && item.targetMode === 'Internal')?.resolvedTarget;
+  if (!part || !entries.has(part)) throw new Error('Cannot find the chart worksheet: ' + name);
+  const worksheet = parseOoxmlXml(readArchiveText(entries, part), part);
+  const sheetRoot = worksheet.children.find((node: { kind: string }) => node.kind === 'element');
+  const data = firstOoxmlElement(sheetRoot, namespace, 'sheetData');
+  const cells = new Map<string, XmlElement>(childOoxmlElements(data, namespace, 'row').flatMap((row: unknown) =>
+    childOoxmlElements(row, namespace, 'c').map((cell: unknown) => [getOoxmlAttribute(cell, undefined, 'r'), cell])));
+  return { part, sheetRoot, worksheet, cells };
+}
+
+type ChartWorkbook = ReturnType<typeof readChartWorkbook>;
+
+function readChartWorkbookName(source: ChartWorkbook, formula: string): string {
+  const range = sheetRange(formula);
+  if (!range?.sheet || range.start.column !== range.end.column || range.start.row !== range.end.row) {
+    throw new Error('The chart series name requires a single local cell');
+  }
+  const { namespace, relations, entries } = source;
+  const address = sheetColumn(range.start.column) + range.start.row;
+  const cell = chartSheet(source, range.sheet).cells.get(address);
+  const error = 'The chart series requires a saved text name at ' + address;
+  if (!cell) throw new Error(error);
+  const text = (node: XmlElement | undefined) => node?.children.map((item: XmlChild) => item.value ?? '').join('') ?? '';
+  const richText = (item: XmlElement | undefined) => item ? childOoxmlElements(item, namespace, undefined)
+    .map((child: XmlElement) => child.name.localName === 't' ? text(child)
+      : child.name.localName === 'r' ? text(firstOoxmlElement(child,namespace,'t')) : '').join('') : '';
+  const type = getOoxmlAttribute(cell,undefined,'t');
+  const value = text(firstOoxmlElement(cell,namespace,'v'));
+  let name = type === 'inlineStr' ? richText(firstOoxmlElement(cell,namespace,'is')) : type === 'str' ? value : '';
+  if (type === 's' && /^\d+$/u.test(value)) {
+    const part = relations.find(item => item.targetMode === 'Internal' && item.type.endsWith('/sharedStrings'))?.resolvedTarget;
+    if (part && entries.has(part)) {
+      const table = parseOoxmlXml(readArchiveText(entries,part),part).children.find((node: XmlChild) => node.kind === 'element');
+      if (table) name = richText(childOoxmlElements(table,namespace,'si')[Number(value)]);
+    }
+  }
+  if (!name.trim() || name.length > 512) throw new Error(error);
+  return name;
+}
+
+export function readChartWorkbookSeries(bytes: Uint8Array, nameFormula: string, valueFormula: string, expected: number) {
+  const source = readChartWorkbook(bytes);
+  return { name:readChartWorkbookName(source,nameFormula), values:chartWorkbookValues(source,valueFormula,expected) };
+}
+
+export function readChartWorkbookValues(bytes: Uint8Array, formula: string, expected: number): number[] {
+  return chartWorkbookValues(readChartWorkbook(bytes),formula,expected);
+}
+
+function chartWorkbookValues(source: ChartWorkbook, formula: string, expected: number): number[] {
+  const range = sheetRange(formula);
+  if (!range?.sheet) throw new Error('The chart workbook source must be a local cell range');
+  const rows = range.end.row - range.start.row;
+  const cols = range.end.column - range.start.column;
+  if (!Number.isSafeInteger(expected) || expected < 1 || rows + cols + 1 !== expected || rows > 0 && cols > 0) {
+    throw new Error('The chart source values must match the existing category count in one row or column');
+  }
+  const { cells } = chartSheet(source, range.sheet);
+  return Array.from({ length: expected }, (_, offset) => {
+    const address = sheetColumn(range.start.column + (cols ? offset : 0)) + (range.start.row + (rows ? offset : 0));
+    const cell = cells.get(address);
+    const storageType = getOoxmlAttribute(cell, undefined, 't');
+    const value = cell ? firstOoxmlElement(cell, source.namespace, 'v')?.children.map((item: XmlChild) => item.value ?? '').join('') ?? '' : '';
+    if (!cell || storageType && storageType !== 'n'
+      || !/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/iu.test(value) || !Number.isFinite(Number(value))) {
+      throw new Error('The chart source requires a saved numeric value at ' + address);
+    }
+    return Number(value);
+  });
+}
+
+export function writeChartWorkbook(bytes: Uint8Array, changes: readonly CellChange[]): Uint8Array {
+  const source = readChartWorkbook(bytes);
+  const { entries, workbookPart, workbook, root, namespace } = source;
+  if (discoverOoxmlDigitalSignatureParts(entries).length) throw new Error('The chart workbook is digitally signed');
+  const bySheet = Map.groupBy(changes, item => item.sheet.toLowerCase());
+  for (const [name, updates] of bySheet) {
+    const { part, sheetRoot, worksheet, cells } = chartSheet(source, name);
+    const protection = firstOoxmlElement(sheetRoot, namespace, 'sheetProtection');
+    if (['1', 'true'].includes(getOoxmlAttribute(protection, undefined, 'sheet'))) throw new Error('The chart worksheet is protected: ' + name);
+    for (const change of updates) {
+      const cell = cells.get(change.cell);
+      if (!cell || firstOoxmlElement(cell, namespace, 'f')) throw new Error('The chart source is not a writable data cell: ' + change.cell);
+      const tag = (localName: string) => ooxmlName(cell.name.prefix, localName, namespace);
+      const value = { kind: 'text', value: String(change.value) };
+      const isText = typeof change.value === 'string';
+      setOoxmlAttribute(cell, ooxmlName('', 't', ''), isText ? 'inlineStr' : 'n');
+      const replacement = { ...ooxmlElement(tag(isText ? 'is' : 'v')), children: isText ? [{
+        ...ooxmlElement(tag('t')), children: [value], attributes: [{ name: ooxmlName('xml', 'space', OOXML_NAMESPACE.xml), value: 'preserve' }],
+      }] : [value] };
+      cell.children = cell.children.filter(node => node.kind !== 'element' || !node.name || !['v', 'is'].includes(node.name.localName));
+      cell.children.unshift(replacement);
+    }
+    writeArchiveText(entries, part, serializeOoxmlXml(worksheet));
+  }
+  const calculation = firstOoxmlElement(root, namespace, 'calcPr');
+  if (calculation) {
+    setOoxmlAttribute(calculation, ooxmlName('', 'fullCalcOnLoad', ''), '1');
+    writeArchiveText(entries, workbookPart, serializeOoxmlXml(workbook));
+  }
+  return writeOoxmlArchive(entries);
+}

@@ -1,0 +1,219 @@
+// @ts-nocheck
+// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/filters/pdfFilters.mjs
+import { brotliDecompressSync, inflateSync, constants as zlibConstants } from 'node:zlib';
+import { decodePdfAscii85, decodePdfAsciiHex, decodePdfRunLength, } from './pdfAsciiFilters.js';
+import { decodePdfCcittFaxData } from '../codec/ccitt/pdfCcitt.js';
+import { decodePdfDctData } from '../codec/pdfDct.js';
+import { decodePdfJbig2Data } from '../codec/pdfJbig2.js';
+import { decodePdfJpxData } from '../codec/pdfJpx.js';
+import { decodePdfLzw } from './pdfLzwFilter.js';
+import { applyPdfPredictor } from './pdfPredictors.js';
+import { isPdfDict, isPdfName, isPdfStream, } from '../syntax/pdfValues.js';
+export const PDF_STREAM_DECODE_LIMITS = Object.freeze({
+    maxFilterCount: 16,
+    maxDecodedBytes: 256 * 1024 * 1024,
+    maxExpansionRatio: 1_000,
+    minimumExpansionBytes: 1024 * 1024,
+});
+function numericFilterValue(value) {
+    return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
+export function canonicalPdfStreamFilterName(filter) {
+    const aliases = {
+        AHx: 'ASCIIHexDecode',
+        A85: 'ASCII85Decode',
+        LZW: 'LZWDecode',
+        Fl: 'FlateDecode',
+        RL: 'RunLengthDecode',
+        CCF: 'CCITTFaxDecode',
+        DCT: 'DCTDecode',
+    };
+    return aliases[filter] ?? filter;
+}
+export function isPdfStreamFilterDecoded(filter) {
+    return [
+        'ASCIIHexDecode',
+        'ASCII85Decode',
+        'LZWDecode',
+        'FlateDecode',
+        'BrotliDecode',
+        'RunLengthDecode',
+        'DCTDecode',
+        'CCITTFaxDecode',
+        'JPXDecode',
+        'JBIG2Decode',
+        'Crypt',
+    ].includes(canonicalPdfStreamFilterName(filter));
+}
+export function getPdfStreamFilters(dict) {
+    const filter = dict.entries.Filter;
+    if (isPdfName(filter)) {
+        return [filter.value];
+    }
+    if (Array.isArray(filter)) {
+        return filter.filter(isPdfName).map((entry) => entry.value);
+    }
+    return [];
+}
+export function getPdfStreamDecodeParams(dict) {
+    const params = dict.entries.DecodeParms ?? dict.entries.DP;
+    if (isPdfDict(params)) {
+        return [params];
+    }
+    if (Array.isArray(params)) {
+        return params.map((entry) => (isPdfDict(entry) ? entry : null));
+    }
+    return [];
+}
+function ccittFaxKValue(params) {
+    const value = params?.entries.K;
+    return typeof value === 'number' && Number.isFinite(value) ? Math.floor(value) : 0;
+}
+function isCcittFaxDecodeSupported(params) {
+    return Number.isFinite(ccittFaxKValue(params));
+}
+function isIdentityCryptFilter(params) {
+    const name = params?.entries.Name;
+    return isPdfName(name) && name.value === 'Identity';
+}
+function jbig2Globals(params) {
+    const globals = params?.entries.JBIG2Globals;
+    return isPdfStream(globals) ? globals.data : undefined;
+}
+export function getUnsupportedPdfStreamFilters(dict) {
+    const filters = getPdfStreamFilters(dict);
+    const decodeParams = getPdfStreamDecodeParams(dict);
+    return filters.flatMap((filter, index) => {
+        const canonicalFilter = canonicalPdfStreamFilterName(filter);
+        if (!isPdfStreamFilterDecoded(canonicalFilter)) {
+            return [canonicalFilter];
+        }
+        if (canonicalFilter === 'CCITTFaxDecode' && !isCcittFaxDecodeSupported(decodeParams[index])) {
+            return [canonicalFilter];
+        }
+        if (canonicalFilter === 'Crypt' && !isIdentityCryptFilter(decodeParams[index])) {
+            return [canonicalFilter];
+        }
+        return [];
+    });
+}
+export function decodePdfStreamDataWithDiagnostics(data, dict, options = {}) {
+    const filters = getPdfStreamFilters(dict);
+    const decodeParams = getPdfStreamDecodeParams(dict);
+    const limits = pdfStreamDecodeLimits(options.limits);
+    if (filters.length > limits.maxFilterCount) {
+        throw new RangeError(`PDF stream filter count exceeds the resource budget (${filters.length} > ${limits.maxFilterCount})`);
+    }
+    const outputLimit = pdfStreamOutputLimit(data.length, limits);
+    assertPdfStreamOutputBudget(data.length, outputLimit, limits);
+    let decoded = data;
+    const appliedFilters = [];
+    const unsupportedFilters = [];
+    for (const [index, filter] of filters.entries()) {
+        const canonicalFilter = canonicalPdfStreamFilterName(filter);
+        const params = decodeParams[index];
+        if (canonicalFilter === 'FlateDecode') {
+            decoded = applyPdfPredictor(decodePdfCompressed(decoded, outputLimit, 'Flate', inflateSync), params);
+        }
+        else if (canonicalFilter === 'BrotliDecode') {
+            decoded = applyPdfPredictor(decodePdfCompressed(decoded, outputLimit, 'Brotli', brotliDecompressSync, {
+                [zlibConstants.BROTLI_DECODER_PARAM_LARGE_WINDOW]: 1,
+            }), params);
+        }
+        else if (canonicalFilter === 'ASCIIHexDecode') {
+            decoded = decodePdfAsciiHex(decoded);
+        }
+        else if (canonicalFilter === 'ASCII85Decode') {
+            decoded = decodePdfAscii85(decoded, outputLimit.maximum);
+        }
+        else if (canonicalFilter === 'RunLengthDecode') {
+            decoded = decodePdfRunLength(decoded, outputLimit.maximum);
+        }
+        else if (canonicalFilter === 'LZWDecode') {
+            decoded = applyPdfPredictor(decodePdfLzw(decoded, numericFilterValue(params?.entries.EarlyChange) ?? 1, outputLimit.maximum), params);
+        }
+        else if (canonicalFilter === 'DCTDecode') {
+            decoded = decodePdfDctData(decoded, outputLimit.maximum, numericFilterValue(params?.entries.ColorTransform));
+        }
+        else if (canonicalFilter === 'JPXDecode') {
+            decoded = decodePdfJpxData(decoded, outputLimit.maximum);
+        }
+        else if (canonicalFilter === 'JBIG2Decode') {
+            assertPdfStreamOutputBudget(Math.ceil((numericFilterValue(dict.entries.Width) ?? 0) / 8)
+                * (numericFilterValue(dict.entries.Height) ?? 0), outputLimit, limits);
+            decoded = decodePdfJbig2Data(decoded, {
+                width: numericFilterValue(dict.entries.Width) ?? 0,
+                height: numericFilterValue(dict.entries.Height) ?? 0,
+                globals: jbig2Globals(params),
+                environmentBonds: options.environmentBonds,
+            });
+        }
+        else if (canonicalFilter === 'CCITTFaxDecode' && isCcittFaxDecodeSupported(params)) {
+            decoded = decodePdfCcittFaxData(decoded, {
+                kind: 'dict', entries: { Height: dict.entries.Height, DecodeParms: params },
+            }, outputLimit.maximum);
+        }
+        else if (canonicalFilter !== 'Crypt' || !isIdentityCryptFilter(params)) {
+            unsupportedFilters.push(canonicalFilter);
+            break;
+        }
+        assertPdfStreamOutputBudget(decoded.length, outputLimit, limits);
+        appliedFilters.push(canonicalFilter);
+    }
+    return { data: decoded, appliedFilters, unsupportedFilters };
+}
+
+function pdfStreamDecodeLimits(value = {}) {
+    const limits = { ...PDF_STREAM_DECODE_LIMITS, ...value };
+    if (!Number.isSafeInteger(limits.maxFilterCount) || limits.maxFilterCount < 0) {
+        throw new TypeError('PDF stream maxFilterCount resource budget must be a non-negative safe integer');
+    }
+    if (!Number.isSafeInteger(limits.maxDecodedBytes) || limits.maxDecodedBytes < 1) {
+        throw new TypeError('PDF stream maxDecodedBytes resource budget must be a positive safe integer');
+    }
+    if (!Number.isFinite(limits.maxExpansionRatio) || limits.maxExpansionRatio <= 0) {
+        throw new TypeError('PDF stream maxExpansionRatio resource budget must be positive and finite');
+    }
+    if (!Number.isSafeInteger(limits.minimumExpansionBytes) || limits.minimumExpansionBytes < 0) {
+        throw new TypeError('PDF stream minimumExpansionBytes resource budget must be a non-negative safe integer');
+    }
+    return limits;
+}
+
+function pdfStreamOutputLimit(encodedLength, limits) {
+    const ratioMaximum = Math.max(limits.minimumExpansionBytes, Math.floor(encodedLength * limits.maxExpansionRatio));
+    return {
+        maximum: Math.min(limits.maxDecodedBytes, ratioMaximum),
+        reason: limits.maxDecodedBytes <= ratioMaximum ? 'decoded bytes' : 'expansion ratio',
+    };
+}
+
+function assertPdfStreamOutputBudget(length, outputLimit, limits) {
+    if (length <= outputLimit.maximum) return;
+    if (outputLimit.reason === 'expansion ratio') {
+        throw new RangeError(`PDF stream expansion ratio exceeds the resource budget (${length} bytes; ratio ${limits.maxExpansionRatio})`);
+    }
+    throw new RangeError(`PDF stream decoded bytes exceed the resource budget (${length} > ${limits.maxDecodedBytes})`);
+}
+
+function decodePdfCompressed(data, outputLimit, name, decompress, params) {
+    try {
+        const { buffer, engine } = decompress(data, {
+            info: true, maxOutputLength: outputLimit.maximum,
+            ...(params ? { params } : {}),
+        });
+        if (engine.bytesWritten !== data.length) throw new Error('PDF ' + name + ' stream has trailing bytes');
+        return buffer;
+    }
+    catch (error) {
+        if (error.code === 'ERR_BUFFER_TOO_LARGE') throw new RangeError('PDF ' + name + ' stream exceeds the resource budget', { cause: error });
+        throw error;
+    }
+}
+export function decodePdfStreamData(data, dict, options = {}) {
+    const decoded = decodePdfStreamDataWithDiagnostics(data, dict, options);
+    if (decoded.unsupportedFilters.length > 0) {
+        throw new Error(`Unsupported PDF stream filters: ${decoded.unsupportedFilters.join(', ')}`);
+    }
+    return decoded.data;
+}

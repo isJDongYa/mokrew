@@ -1,0 +1,270 @@
+// @ts-nocheck
+// Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/mergedCellEditor.mjs
+import { readArchiveText, writeArchiveText } from '@mokrew/document/opc/opc/package';
+import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName, parseOoxmlXml, serializeOoxmlXml, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
+import { formatXlsxCellReference, parseXlsxCellRangeReference, } from './cellReference.js';
+import { inspectXlsxPackage } from './package.js';
+import { parseXlsxWorkbookModel } from './workbookModel.js';
+import { parseXlsxWorksheetModel } from './worksheetModel.js';
+import { ensureXlsxCell, ensureXlsxRow, resolveXlsxCells, resolveXlsxRows, updateXlsxWorksheetDimension, xlsxCellHasNoSemanticContent, xlsxRowHasNoSemanticContent, } from './worksheetGridXml.js';
+import { xlsxWorksheetChildOrder } from './worksheetSchema.js';
+import { compactXlsxCellMetadata, internXlsxMetadataBlock, writeXlsxPlannedMetadata, } from './metadataEditor.js';
+import { parseXlsxMetadataModel, xlsxMetadataBlock, } from './metadata.js';
+import { compactXlsxValueMetadata } from './richValueEditor.js';
+const MAX_MERGED_RANGE_CELLS = 100_000;
+export function applyXlsxMergeCellsEdit(entries, edit, nativeMetadata) {
+    const before = new Map(entries);
+    const context = resolveEditContext(entries, edit.sheetId);
+    const range = validateMergedRange(edit.range);
+    const overlap = context.model.mergedRanges.find((candidate) => rangesOverlap(parseXlsxCellRangeReference(candidate.reference), range));
+    if (overlap)
+        throw new Error(`XLSX merged-cell range overlaps ${overlap.reference}: ${range.reference}`);
+    assertFormulaGroupsUnaffected(context.model, range);
+    const covered = context.model.cells.filter((cell) => cell.reference !== range.startCell && cellInsideRange(cell.row, cell.column, range));
+    const destructive = covered.filter((cell) => cell.content !== undefined || cell.formula !== undefined || cell.metadata?.richValue);
+    if (destructive.length > 0 && edit.discardCoveredContent !== true) {
+        throw new Error(`XLSX merged-cell range covers cell content (${destructive.map(({ reference }) => reference).join(', ')}); set discardCoveredContent to merge`);
+    }
+    const worksheet = openWorksheet(entries, context.sheet.partPath, context.inspection.profile.spreadsheetml);
+    const sheetData = requiredSheetData(worksheet.root, context.inspection.profile.spreadsheetml, context.sheet.partPath);
+    for (const { element: row, index } of resolveXlsxRows(sheetData, context.inspection.profile.spreadsheetml)) {
+        for (const { element: cell, reference, address } of resolveXlsxCells(row, index, context.inspection.profile.spreadsheetml)) {
+            if (address === range.startCell || !cellInsideRange(reference.row, reference.column, range))
+                continue;
+            clearCoveredCell(cell, context.inspection.profile.spreadsheetml);
+            if (xlsxCellHasNoSemanticContent(cell))
+                row.children.splice(row.children.indexOf(cell), 1);
+        }
+        if (xlsxRowHasNoSemanticContent(row))
+            sheetData.children.splice(sheetData.children.indexOf(row), 1);
+    }
+    if (nativeMetadata) writeXlsxPlannedMetadata(entries, sheetData, context.inspection.profile.spreadsheetml, nativeMetadata);
+    else applyMergeMetadata(entries, worksheet, sheetData, range, context.inspection.profile.spreadsheetml);
+    const mergeCells = ensureWorksheetChild(worksheet.root, context.inspection.profile.spreadsheetml, 'mergeCells');
+    mergeCells.children.push(ooxmlElement(ooxmlName(mergeCells.name.prefix, 'mergeCell', context.inspection.profile.spreadsheetml), [{ name: ooxmlName('', 'ref', ''), value: range.reference }]));
+    sortMergeCells(mergeCells, context.inspection.profile.spreadsheetml);
+    setOoxmlAttribute(mergeCells, ooxmlName('', 'count', ''), String(childOoxmlElements(mergeCells, context.inspection.profile.spreadsheetml, 'mergeCell').length));
+    updateXlsxWorksheetDimension(worksheet.root, sheetData, context.inspection.profile.spreadsheetml);
+    writeArchiveText(entries, context.sheet.partPath, serializeOoxmlXml(worksheet.document));
+    if (!nativeMetadata) compactMetadata(entries);
+    parseXlsxWorksheetModel(entries, edit.sheetId);
+    return Object.freeze(changedArchiveParts(before, entries));
+}
+export function applyXlsxUnmergeCellsEdit(entries, edit, nativeMetadata) {
+    const before = new Map(entries);
+    const context = resolveEditContext(entries, edit.sheetId);
+    const range = validateMergedRange(edit.range);
+    if (!context.model.mergedRanges.some(({ reference }) => reference === range.reference)) {
+        throw new Error(`XLSX merged-cell range does not exist: ${range.reference}`);
+    }
+    const worksheet = openWorksheet(entries, context.sheet.partPath, context.inspection.profile.spreadsheetml);
+    const sheetData = requiredSheetData(worksheet.root, context.inspection.profile.spreadsheetml, context.sheet.partPath);
+    if (nativeMetadata) writeXlsxPlannedMetadata(entries, sheetData, context.inspection.profile.spreadsheetml, nativeMetadata);
+    else applySplitMetadata(entries, worksheet, sheetData, range, context.inspection.profile.spreadsheetml);
+    const mergeCells = firstOoxmlElement(worksheet.root, context.inspection.profile.spreadsheetml, 'mergeCells');
+    const target = childOoxmlElements(mergeCells, context.inspection.profile.spreadsheetml, 'mergeCell')
+        .find((element) => parseXlsxCellRangeReference(getOoxmlAttribute(element, undefined, 'ref') ?? '').reference === range.reference);
+    mergeCells.children.splice(mergeCells.children.indexOf(target), 1);
+    const remaining = childOoxmlElements(mergeCells, context.inspection.profile.spreadsheetml, 'mergeCell');
+    if (remaining.length === 0)
+        worksheet.root.children.splice(worksheet.root.children.indexOf(mergeCells), 1);
+    else
+        setOoxmlAttribute(mergeCells, ooxmlName('', 'count', ''), String(remaining.length));
+    updateXlsxWorksheetDimension(worksheet.root, sheetData, context.inspection.profile.spreadsheetml);
+    writeArchiveText(entries, context.sheet.partPath, serializeOoxmlXml(worksheet.document));
+    if (!nativeMetadata) compactMetadata(entries);
+    parseXlsxWorksheetModel(entries, edit.sheetId);
+    return Object.freeze(changedArchiveParts(before, entries));
+}
+function resolveEditContext(entries, sheetId) {
+    if (!sheetId)
+        throw new TypeError('XLSX worksheet sheetId must not be empty');
+    const inspection = inspectXlsxPackage(entries);
+    const sheet = parseXlsxWorkbookModel(entries).sheets.find(({ id }) => id === sheetId);
+    if (!sheet)
+        throw new Error(`XLSX worksheet was not found: ${sheetId}`);
+    if (sheet.kind !== 'worksheet')
+        throw new Error(`XLSX ${sheet.kind} does not expose merged cells: ${sheet.name}`);
+    const model = parseXlsxWorksheetModel(entries, sheetId);
+    return { inspection, sheet, model };
+}
+function validateMergedRange(raw) {
+    const range = parseXlsxCellRangeReference(raw);
+    const size = (range.end.row - range.start.row + 1) * (range.end.column - range.start.column + 1);
+    if (size < 2)
+        throw new Error(`XLSX merged-cell range must contain at least two cells: ${range.reference}`);
+    if (size > MAX_MERGED_RANGE_CELLS) {
+        throw new RangeError(`XLSX merged-cell range exceeds ${MAX_MERGED_RANGE_CELLS} cells: ${range.reference}`);
+    }
+    return range;
+}
+function assertFormulaGroupsUnaffected(model, range) {
+    const grouped = model.cells.find((cell) => cellInsideRange(cell.row, cell.column, range)
+        && (cell.formulaMembership !== undefined
+            || (cell.formula !== undefined && cell.formula.kind !== 'normal')));
+    if (grouped) {
+        throw new Error(`XLSX merged-cell edit would corrupt a formula group at ${grouped.reference}`);
+    }
+}
+function clearCoveredCell(cell, namespaceUri) {
+    for (const child of [...childOoxmlElements(cell)]) {
+        if (child.name.namespaceUri === namespaceUri && ['f', 'v', 'is'].includes(child.name.localName)) {
+            cell.children.splice(cell.children.indexOf(child), 1);
+        }
+    }
+    setOoxmlAttribute(cell, ooxmlName('', 't', ''), undefined);
+    setOoxmlAttribute(cell, ooxmlName('', 'cm', ''), undefined);
+    setOoxmlAttribute(cell, ooxmlName('', 'vm', ''), undefined);
+}
+function applyMergeMetadata(entries, worksheet, sheetData, range, namespaceUri) {
+    const metadata = parseXlsxMetadataModel(entries);
+    if (!metadata)
+        return;
+    const topLeft = findCell(sheetData, namespaceUri, range.startCell);
+    if (!topLeft)
+        return;
+    const opened = openMetadata(entries, metadata, namespaceUri);
+    filterMetadataAttribute(topLeft, 'cm', 'cellMetadata', metadata.cellMetadata, opened.root, ({ type }) => type.behaviors.merge);
+    filterMetadataAttribute(topLeft, 'vm', 'valueMetadata', metadata.valueMetadata, opened.root, ({ type }) => type.behaviors.merge);
+    writeArchiveText(entries, metadata.partPath, serializeOoxmlXml(opened.document));
+}
+function applySplitMetadata(entries, worksheet, sheetData, range, namespaceUri) {
+    const metadata = parseXlsxMetadataModel(entries);
+    if (!metadata)
+        return;
+    const topLeft = findCell(sheetData, namespaceUri, range.startCell);
+    if (!topLeft)
+        return;
+    const opened = openMetadata(entries, metadata, namespaceUri);
+    for (const [attribute, container, blocks] of [
+        ['cm', 'cellMetadata', metadata.cellMetadata],
+        ['vm', 'valueMetadata', metadata.valueMetadata],
+    ]) {
+        const source = recordsForCell(topLeft, attribute, container, blocks);
+        const first = source.filter(({ type }) => type.behaviors.splitFirst || type.behaviors.splitAll);
+        setMetadataAttribute(topLeft, attribute, container, blocks, opened.root, first);
+        const all = source.filter(({ type }) => type.behaviors.splitAll);
+        if (all.length === 0)
+            continue;
+        forEachRangeCell(range, (rowIndex, column, address) => {
+            if (address === range.startCell)
+                return;
+            const row = ensureXlsxRow(sheetData, namespaceUri, rowIndex);
+            const cell = ensureXlsxCell(row, namespaceUri, { row: rowIndex, column });
+            const existing = recordsForCell(cell, attribute, container, blocks);
+            const incomingTypes = new Set(all.map(({ typeIndex }) => typeIndex));
+            setMetadataAttribute(cell, attribute, container, blocks, opened.root, [
+                ...existing.filter(({ typeIndex }) => !incomingTypes.has(typeIndex)),
+                ...all,
+            ]);
+        });
+    }
+    writeArchiveText(entries, metadata.partPath, serializeOoxmlXml(opened.document));
+}
+function filterMetadataAttribute(cell, attribute, container, blocks, root, predicate) {
+    setMetadataAttribute(cell, attribute, container, blocks, root, recordsForCell(cell, attribute, container, blocks).filter(predicate));
+}
+function recordsForCell(cell, attribute, container, blocks) {
+    const raw = getOoxmlAttribute(cell, undefined, attribute);
+    if (raw === undefined)
+        return Object.freeze([]);
+    const block = xlsxMetadataBlock(blocks, Number(raw));
+    if (!block)
+        throw new Error(`XLSX ${container} index is out of range: ${raw}`);
+    return block.records;
+}
+function setMetadataAttribute(cell, attribute, container, blocks, root, records) {
+    setOoxmlAttribute(cell, ooxmlName('', attribute, ''), records.length === 0
+        ? undefined
+        : String(internXlsxMetadataBlock(root, container, blocks, records)));
+}
+function compactMetadata(entries) {
+    compactXlsxCellMetadata(entries);
+    const metadata = parseXlsxMetadataModel(entries);
+    if (metadata)
+        compactXlsxValueMetadata(entries, metadata);
+}
+function openWorksheet(entries, partPath, namespaceUri) {
+    const document = parseOoxmlXml(readArchiveText(entries, partPath), partPath);
+    return { document, root: requiredRoot(document, namespaceUri, 'worksheet', partPath) };
+}
+function openMetadata(entries, metadata, namespaceUri) {
+    const document = parseOoxmlXml(readArchiveText(entries, metadata.partPath), metadata.partPath);
+    return { document, root: requiredRoot(document, namespaceUri, 'metadata', metadata.partPath) };
+}
+function requiredRoot(document, namespaceUri, localName, partPath) {
+    const roots = document.children.filter((node) => node.kind === 'element');
+    if (roots.length !== 1 || roots[0].name.namespaceUri !== namespaceUri || roots[0].name.localName !== localName) {
+        throw new Error(`XLSX ${localName} root is invalid: ${partPath}`);
+    }
+    return roots[0];
+}
+function requiredSheetData(root, namespaceUri, partPath) {
+    const sheetData = firstOoxmlElement(root, namespaceUri, 'sheetData');
+    if (!sheetData)
+        throw new Error(`XLSX worksheet sheetData is missing: ${partPath}`);
+    return sheetData;
+}
+function ensureWorksheetChild(root, namespaceUri, localName) {
+    const existing = firstOoxmlElement(root, namespaceUri, localName);
+    if (existing)
+        return existing;
+    const element = ooxmlElement(ooxmlName(root.name.prefix, localName, namespaceUri));
+    const order = xlsxWorksheetChildOrder(localName);
+    const insertion = root.children.findIndex((node) => node.kind === 'element'
+        && node.name.namespaceUri === namespaceUri
+        && (xlsxWorksheetChildOrder(node.name.localName) ?? Number.MAX_SAFE_INTEGER) > order);
+    root.children.splice(insertion >= 0 ? insertion : root.children.length, 0, element);
+    return element;
+}
+function sortMergeCells(container, namespaceUri) {
+    const elements = childOoxmlElements(container, namespaceUri, 'mergeCell');
+    const sorted = [...elements].sort((left, right) => {
+        const a = parseXlsxCellRangeReference(getOoxmlAttribute(left, undefined, 'ref') ?? '');
+        const b = parseXlsxCellRangeReference(getOoxmlAttribute(right, undefined, 'ref') ?? '');
+        return a.start.row - b.start.row || a.start.column - b.start.column
+            || a.end.row - b.end.row || a.end.column - b.end.column;
+    });
+    if (elements.every((element, index) => element === sorted[index]))
+        return;
+    for (const element of elements)
+        container.children.splice(container.children.indexOf(element), 1);
+    container.children.push(...sorted);
+}
+function findCell(sheetData, namespaceUri, address) {
+    for (const { element: row, index } of resolveXlsxRows(sheetData, namespaceUri)) {
+        const found = resolveXlsxCells(row, index, namespaceUri).find((cell) => cell.address === address);
+        if (found)
+            return found.element;
+    }
+    return undefined;
+}
+function forEachRangeCell(range, callback) {
+    for (let row = range.start.row; row <= range.end.row; row += 1) {
+        for (let column = range.start.column; column <= range.end.column; column += 1) {
+            callback(row, column, formatXlsxCellReference({ row, column }));
+        }
+    }
+}
+function cellInsideRange(row, column, range) {
+    return row >= range.start.row && row <= range.end.row
+        && column >= range.start.column && column <= range.end.column;
+}
+function rangesOverlap(left, right) {
+    return left.start.column <= right.end.column && left.end.column >= right.start.column
+        && left.start.row <= right.end.row && left.end.row >= right.start.row;
+}
+function changedArchiveParts(before, after) {
+    const paths = new Set([...before.keys(), ...after.keys()]);
+    return [...paths].filter((partPath) => !sameBytes(before.get(partPath), after.get(partPath))).sort();
+}
+function sameBytes(left, right) {
+    if (left === right)
+        return true;
+    if (!left || !right || left.byteLength !== right.byteLength)
+        return false;
+    for (let index = 0; index < left.byteLength; index += 1)
+        if (left[index] !== right[index])
+            return false;
+    return true;
+}

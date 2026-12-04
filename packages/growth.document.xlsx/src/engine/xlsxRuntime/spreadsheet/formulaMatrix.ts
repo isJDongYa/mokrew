@@ -1,0 +1,186 @@
+type Matrix = ReadonlyArray<ReadonlyArray<number>>;
+type MatrixError = '#NUM!' | '#VALUE!' | '#N/A' | '#DIV/0!';
+type MatrixValue = number | MatrixError;
+const dot = (a: readonly number[], b: readonly number[]) => a.reduce((sum, value, index) => sum + value * b[index]!, 0);
+const transpose = (rows: Matrix): number[][] => rows[0]!.map((_, column) => rows.map(row => row[column]!));
+const maxDenseOperations = 32_000_000;
+
+export function multiplyMatrices(left: Matrix, right: Matrix): number[][] | MatrixError {
+  if (left[0]!.length !== right.length) return '#VALUE!';
+  const width = right[0]!.length;
+  if (left.length * right.length * width > maxDenseOperations) return '#NUM!';
+  const columns = transpose(right);
+  const result = left.map(row => columns.map(column => dot(row, column)));
+  return result.every(row => row.every(Number.isFinite)) ? result : '#NUM!';
+}
+
+export function solveSquareMatrix(source: Matrix, invert: boolean): number | number[][] | MatrixError {
+  const size = source.length;
+  if (source[0]!.length !== size) return '#VALUE!';
+  if (size ** 3 > maxDenseOperations) return '#NUM!';
+  const rowWidth = invert ? size * 2 : size;
+  const data = source.map((row, index) => invert
+    ? [...row, ...Array.from({ length: size }, (_, column) => Number(index === column))]
+    : [...row]);
+  let determinant = 1;
+  for (let index = 0; index < size; index++) {
+    let pivot = index;
+    for (let row = index + 1; row < size; row++) {
+      if (Math.abs(data[row]![index]!) > Math.abs(data[pivot]![index]!)) pivot = row;
+    }
+    if (pivot !== index) {
+      [data[index], data[pivot]] = [data[pivot]!, data[index]!];
+      determinant = -determinant;
+    }
+    const row = data[index]!;
+    const value = row[index]!;
+    if (!value) return invert ? '#NUM!' : 0;
+    determinant *= value;
+    if (invert) for (let column = index; column < rowWidth; column++) row[column] = row[column]! / value;
+    for (let index2 = invert ? 0 : index + 1; index2 < size; index2++) {
+      if (index2 === index) continue;
+      const other = data[index2]!;
+      const scale = invert ? other[index]! : other[index]! / value;
+      other[index] = 0;
+      for (let column = index + 1; column < rowWidth; column++) other[column] = other[column]! - scale * row[column]!;
+    }
+  }
+  if (invert) {
+    const inverse = data.map(row => row.slice(size).map(value => value || 0));
+    return inverse.every(row => row.every(Number.isFinite)) ? inverse : '#NUM!';
+  }
+  return Number.isFinite(determinant) ? determinant || 0 : '#NUM!';
+}
+
+export function frequencyDistribution(data: readonly number[], bins: readonly number[]): number[][] {
+  const order = bins.map((value, index) => ({ value, index })).sort((a, b) => a.value - b.value);
+  const counts = Array.from({ length: bins.length + 1 }, () => [0]);
+  for (const value of data) {
+    let left = 0;
+    let right = order.length;
+    while (left < right) {
+      const center = (left + right) >>> 1;
+      if (order[center]!.value < value) left = center + 1;
+      else right = center;
+    }
+    const index = order[left]?.index ?? bins.length;
+    counts[index]![0] = counts[index]![0]! + 1;
+  }
+  return counts;
+}
+
+export function probabilityBetween(values: readonly number[], probabilities: readonly number[], lower: number, upper: number): MatrixValue {
+  if (values.length !== probabilities.length || !values.length) return '#N/A';
+  if (probabilities.some(value => value <= 0 || value > 1)) return '#NUM!';
+  const total = probabilities.reduce((sum, value) => sum + value, 0);
+  if (Math.abs(total - 1) > 1e-12) return '#NUM!';
+  return probabilities.reduce((sum, value, index) => values[index]! >= lower && values[index]! <= upper ? sum + value : sum, 0);
+}
+
+/** Orthogonal columns avoid squaring the condition number as normal equations do. */
+function fitRegression(predictors: Matrix, observed: readonly number[], constant: boolean) {
+  const columns = transpose(predictors);
+  const count = observed.length;
+  const columnsWithConstant = constant ? [observed.map(() => 1), ...columns] : columns;
+  if (count * columnsWithConstant.length ** 2 > maxDenseOperations) return;
+  const retained: number[] = [];
+  const basis: number[][] = [];
+  const triangular: number[][] = [];
+  for (const [index, column] of columnsWithConstant.entries()) {
+    const residual = [...column];
+    const projections = basis.map(() => 0);
+    for (let pass = 0; pass < 2; pass++) {
+      for (const [axis, normalized] of basis.entries()) {
+        const scale = dot(normalized, residual);
+        projections[axis] = projections[axis]! + scale;
+        for (let item = 0; item < count; item++) residual[item] = residual[item]! - scale * normalized[item]!;
+      }
+    }
+    const norm = Math.sqrt(dot(residual, residual));
+    if (!Number.isFinite(norm)) return;
+    if (norm <= Math.sqrt(dot(column, column)) * Number.EPSILON * Math.max(1, count) * 8) continue;
+    for (const [axis, projection] of projections.entries()) triangular[axis]!.push(projection);
+    triangular.push([...basis.map(() => 0), norm]);
+    basis.push(residual.map(value => value / norm));
+    retained.push(index);
+  }
+  if (!basis.length) return;
+  const coefficients = columnsWithConstant.map(() => 0);
+  const solve = (target: number[]) => {
+    for (let row = target.length - 1; row >= 0; row--) {
+      for (let column = row + 1; column < target.length; column++) {
+        target[row] = target[row]! - triangular[row]![column]! * target[column]!;
+      }
+      target[row] = target[row]! / triangular[row]![row]!;
+    }
+    return target;
+  };
+  solve(basis.map(axis => dot(axis, observed))).forEach((value, index) => { coefficients[retained[index]!] = value; });
+  if (!coefficients.every(Number.isFinite)) return;
+  const intercept = constant ? coefficients[0]! : 0;
+  const slopes = constant ? coefficients.slice(1) : coefficients;
+  const predict = (row: readonly number[]) => intercept + dot(row, slopes);
+  const residualSS = observed.reduce((sum, truth, index) => sum + (truth - predict(predictors[index]!)) ** 2, 0);
+  const mean = constant ? observed.reduce((sum, value) => sum + value, 0) / count : 0;
+  const totalSS = observed.reduce((sum, truth) => sum + (truth - mean) ** 2, 0);
+  const df = count - retained.length;
+  const regressionDF = retained.length - Number(constant);
+  const standardVariance = df ? residualSS / df : NaN;
+  const errors = () => {
+    const variances = coefficients.map(() => 0);
+    for (const col of retained.keys()) {
+      const inverse = solve(retained.map((_, index) => Number(col === index)));
+      inverse.forEach((value, index) => {
+        const key = retained[index]!;
+        variances[key] = variances[key]! + value ** 2;
+      });
+    }
+    return variances.map(value => Math.sqrt(value * standardVariance));
+  };
+  return { intercept, slopes, predict, residualSS, totalSS, df, regressionDF, errors, standardVariance };
+}
+
+type RegressionInput = { knownY: Matrix; knownX?: Matrix; newX?: Matrix; constant: boolean; statistics: boolean };
+export function regressionArray(name: string, input: RegressionInput): MatrixValue[][] | MatrixError {
+  const { knownY, knownX, newX, constant, statistics } = input;
+  const exponential = name === 'GROWTH' || name === 'LOGEST';
+  const predict = name === 'TREND' || name === 'GROWTH';
+  const observed = knownY.flat();
+  if (exponential && observed.some(value => value <= 0)) return '#NUM!';
+  const horizontal = knownY.length === 1;
+  const equal = knownX && knownY.length === knownX.length && knownY[0]!.length === knownX[0]!.length;
+  const independent = !knownX ? observed.map((_, index) => [index + 1]) : equal ? knownX.flat().map(value => [value])
+    : horizontal ? transpose(knownX) : knownY[0]!.length === 1 ? knownX : undefined;
+  if (independent?.length !== observed.length) return '#VALUE!';
+  const model = fitRegression(independent, exponential ? observed.map(Math.log) : observed, constant);
+  if (!model) return '#NUM!';
+  const transform = (value: number): number => exponential ? Math.exp(value) : value;
+  if (predict) {
+    const size = independent[0]!.length;
+    const inputs = !newX ? independent : size === 1 ? newX.flat().map(value => [value])
+      : horizontal ? transpose(newX) : newX;
+    if (!inputs.every(row => row.length === size)) return '#VALUE!';
+    const values = inputs.map(row => transform(model.predict(row)));
+    if (values.some(value => !Number.isFinite(value))) return '#NUM!';
+    if (size > 1) return horizontal ? [values] : values.map(value => [value]);
+    const shape = newX ?? knownY;
+    let index = 0;
+    return shape.map(row => row.map(() => values[index++]!));
+  }
+  const coefficients = [...model.slopes].reverse().map(transform);
+  coefficients.push(transform(model.intercept));
+  if (!coefficients.every(Number.isFinite)) return '#NUM!';
+  if (!statistics) return [coefficients];
+  const standardErrors = model.errors();
+  const slopeErrors = (constant ? standardErrors.slice(1) : standardErrors).reverse();
+  const diagnostic = (value: number): MatrixValue => Number.isFinite(value) ? value : '#DIV/0!';
+  const ssreg = Math.max(0, model.totalSS - model.residualSS);
+  const padded = (...items: MatrixValue[]) => [...items, ...coefficients.slice(items.length).map(() => '#N/A' as MatrixValue)];
+  return [
+    coefficients,
+    [...slopeErrors.map(diagnostic), constant ? diagnostic(standardErrors[0]!) : '#N/A'],
+    padded(diagnostic(ssreg / model.totalSS), diagnostic(Math.sqrt(model.standardVariance))),
+    padded(diagnostic(ssreg / model.regressionDF / model.standardVariance), model.df),
+    padded(ssreg, model.residualSS),
+  ];
+}

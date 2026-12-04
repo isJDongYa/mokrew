@@ -1,0 +1,139 @@
+import type { DocumentFields } from '@mokrew/contracts/document-engine';
+import { sheetAddress, sheetCellWritable, sheetColumn, sheetRange } from '@mokrew/document/sheet-layout';
+import type { SheetProtectionRanges } from '@mokrew/document/sheet-layout';
+import { diagnoseXlsxFormula } from '../spreadsheet/formulaLanguage.js';
+
+type Address = { row: number; column: number };
+type GridCell = Address & { ref: string; value?: unknown; rawValue?: unknown; formula?: string; formulaBarValue?: string;
+  style?: DocumentFields; styleId?: string | number };
+type Row = { index: number; cells: readonly GridCell[] };
+type Text = { kind?: string; text?: string; phoneticRuns?: readonly unknown[] };
+type Cell = { reference: string; formula?: unknown; formulaMembership?: unknown; phonetic?: boolean; metadata?: unknown;
+  content?: { kind: string; index?: number; value?: unknown } };
+type Worksheet = { cells: readonly Cell[]; opaqueSource?: boolean; protection?: DocumentFields; protectedRanges?: SheetProtectionRanges;
+  cellPresentations?: Map<string, { effectiveStyleIndex: number }> };
+type View = {
+  outline: { id: string; name: string; state?: string; kind?: string; review?: { classicComments?: { ref: string; text: string; author?: string }[];
+    conversations?: { reference: string; messages: { text: string }[] }[] } };
+  byIndex: Map<number, Row>;
+  rows: readonly Row[];
+};
+type Hit = { sheet: string; name: string; ref: string; text: string; formula: boolean;
+  replacement?: string; issue?: 'protected' | 'formula-syntax' | 'unsupported' | 'unchanged'; command?: DocumentFields };
+const limit = 250;
+
+function addressInRange(cell: Address, range: NonNullable<ReturnType<typeof sheetRange>>): boolean {
+  return cell.row >= range.start.row && cell.row <= range.end.row && cell.column >= range.start.column && cell.column <= range.end.column;
+}
+
+export function searchXlsxWorkbook(views: ReadonlyMap<string, View>, worksheets: ReadonlyMap<string, Worksheet>,
+  sharedStrings: readonly Text[], request: DocumentFields) {
+  const query = typeof request.query === 'string' ? request.query : '';
+  const replacement = typeof request.replacement === 'string' && query ? request.replacement : undefined;
+  const queryMode = request.queryMode === 'formula' || request.queryMode === 'annotation' ? request.queryMode : 'value';
+  const needle = query.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+  const flags = request.matchCase === true ? 'gu' : 'giu';
+  const pattern = new RegExp(request.wholeCell === true ? '^(?:'+needle+')(?![\\s\\S])' : needle, flags);
+  const start = typeof request.sheet === 'string' ? views.get(request.sheet) : undefined;
+  if (request.sheet !== undefined && (!start || start.outline.state === 'hidden' || start.outline.state === 'veryHidden')) {
+    throw new Error('找不到查找范围内的可见工作表。');
+  }
+  const ranges = Array.isArray(request.ranges) ? request.ranges.map(range => typeof range === 'string' ? sheetRange(range) : undefined) : [];
+  if (ranges.some(range => !range || !start || range.sheet && range.sheet.toLowerCase() !== start.outline.name.toLowerCase())) {
+    throw new Error('请输入当前工作表内有效的查找选区。');
+  }
+  const within = (address: Address) => !ranges.length || ranges.some(range => addressInRange(address, range!));
+  const format = request.formatSample as { sheet?: string; cell?: string } | undefined;
+  let sampleStyle: number | undefined;
+  if (format) {
+    const sample = format.sheet && views.get(format.sheet);
+    const address = typeof format.cell === 'string' && sheetAddress(format.cell);
+    if (!sample || !address || sample.outline.state === 'hidden' || sample.outline.state === 'veryHidden') {
+      throw new Error('请输入有效的格式示例单元格。');
+    }
+    const cell = sample.byIndex.get(address.row)?.cells.find(cell => cell.column === address.column);
+    const ref = sheetColumn(address.column)+address.row;
+    sampleStyle = worksheets.get(sample.outline.id)?.cellPresentations?.get(ref)?.effectiveStyleIndex ?? Number(cell?.styleId ?? 0);
+  }
+  const matches: Hit[] = [];
+  if (!query && sampleStyle === undefined) return { matches, truncated: false };
+  for (const { outline, rows } of start ? [start] : views.values()) {
+    if (outline.state === 'hidden' || outline.state === 'veryHidden') continue;
+    const worksheet = worksheets.get(outline.id);
+    if (queryMode === 'annotation') {
+      const conversations = outline.review?.conversations ?? [];
+      const threaded = new Set(conversations.map(item => item.reference));
+      const add = (ref: string, text: string) => {
+        const address = sheetAddress(ref);
+        if (address && within(address) && text.search(pattern) >= 0) matches.push({
+          sheet: outline.id, name: outline.name, ref, text, formula: false,
+        });
+      };
+      for (const item of outline.review?.classicComments ?? []) {
+        if (item.author?.startsWith('tc=') && threaded.has(item.ref)) continue;
+        add(item.ref,item.text);
+        if (matches.length > limit) break;
+      }
+      if (matches.length <= limit) for (const item of conversations) {
+        add(item.reference,item.messages.map(message => message.text).join('\n'));
+        if (matches.length > limit) break;
+      }
+      if (matches.length > limit) break;
+      continue;
+    }
+    if (outline.kind && outline.kind !== 'worksheet') continue;
+    const native = replacement === undefined ? undefined : new Map(worksheet?.cells.map(cell => [cell.reference,cell]));
+    for (const row of rows) {
+      for (const cell of row.cells) {
+        if (!within(cell)) continue;
+        const style = worksheet?.cellPresentations?.get(cell.ref)?.effectiveStyleIndex ?? Number(cell.styleId ?? 0);
+        if (sampleStyle !== undefined && style !== sampleStyle) continue;
+        const formula = typeof cell.formula === 'string';
+        if (queryMode === 'formula' && !formula) continue;
+        const text = String((queryMode === 'formula' ? cell.formulaBarValue : cell.value) ?? '');
+        if (query && text.search(pattern) < 0) continue;
+        const hit: Hit = { sheet: outline.id, name: outline.name, ref: cell.ref, text, formula };
+        const source = native?.get(cell.ref);
+        if (replacement !== undefined) {
+          const next = text.replace(pattern, () => replacement);
+          hit.replacement = next;
+          if (next === text) hit.issue = 'unchanged';
+          else if (!sheetCellWritable(worksheet?.protection?.sheet === true, worksheet?.protectedRanges ?? [],
+            cell.row, cell.column, cell.style?.locked !== false)) hit.issue = 'protected';
+          else if (!source || worksheet?.opaqueSource || source.formulaMembership || source.metadata) hit.issue = 'unsupported';
+          else installReplacement(hit, source, cell, sharedStrings, next, queryMode);
+        }
+        matches.push(hit);
+        if (matches.length > limit) break;
+      }
+      if (matches.length > limit) break;
+    }
+    if (matches.length > limit) break;
+  }
+  return { matches: matches.slice(0,limit), truncated: matches.length > limit };
+}
+
+function installReplacement(hit: Hit, source: Cell, cell: GridCell, strings: readonly Text[], next: string, mode: string): void {
+  const command = { kind: 'sheet.setCell', sheet: hit.sheet, cell: hit.ref };
+  const content = source.content;
+  if (mode === 'formula') {
+    if ((source.formula as { kind?: string } | undefined)?.kind !== 'normal') { hit.issue = 'unsupported'; return }
+    if (!next.startsWith('=') || !diagnoseXlsxFormula(next.slice(1)).valid) { hit.issue = 'formula-syntax'; return }
+    const cached = typeof content?.value === 'number' || typeof content?.value === 'boolean' ? content.value : '';
+    hit.command = { ...command, value: cached, formula: { kind: 'normal', text: next.slice(1) } };
+    return;
+  }
+  if (hit.formula) { hit.issue = 'unsupported'; return }
+  const text = content?.kind === 'inlineString' ? content.value as Text | undefined
+    : content?.kind === 'sharedString' && content.index !== undefined ? strings[content.index] : undefined;
+  if (text?.kind === 'plain' && !text.phoneticRuns?.length && !source.phonetic) {
+    hit.command = { ...command, value: next };
+    return;
+  }
+  if (content?.kind === 'number' && String(cell.rawValue ?? '') === hit.text
+      && /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[Ee][+-]?\d+)?$/u.test(next) && Number.isFinite(Number(next))) {
+    hit.command = { ...command, value: Number(next) };
+    return;
+  }
+  hit.issue = 'unsupported';
+}

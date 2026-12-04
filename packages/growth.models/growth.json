@@ -1,0 +1,86 @@
+{
+  "id": "mokrew.models",
+  "version": "0.5.0",
+  "entry": "./dist/index.js",
+  "provides": [
+    {
+      "id": "mokrew.models.operations",
+      "version": 1,
+      "interaction": "mixed",
+      "operations": [
+        "provider.list",
+        "provider.show",
+        "provider.set",
+        "provider.test",
+        "model.list",
+        "model.show",
+        "model.use",
+        "model.reviewText"
+      ]
+    },
+    {
+      "id": "mokrew.model",
+      "version": 1,
+      "interaction": "mixed",
+      "operations": [
+        "info",
+        "request",
+        "setProvider",
+        "snapshot"
+      ]
+    }
+  ],
+  "needs": [
+    {
+      "trait": {
+        "id": "mokrew.session.model",
+        "version": 1,
+        "interaction": "call",
+        "operations": [
+          "modelForSession",
+          "setModelForSession"
+        ]
+      },
+      "optional": true
+    }
+  ],
+  "environment": [
+    {
+      "trait": {
+        "id": "sand.credentials",
+        "version": 1,
+        "interaction": "call",
+        "operations": [
+          "get",
+          "put"
+        ]
+      }
+    },
+    {
+      "trait": {
+        "id": "sand.network",
+        "version": 1,
+        "interaction": "stream",
+        "operations": [
+          "request"
+        ]
+      }
+    }
+  ],
+  "dependencies": [],
+  "optionalDependencies": [],
+  "views": [
+    "providers",
+    "models"
+  ],
+  "actions": [
+    "provider.list",
+    "provider.show",
+    "provider.set",
+    "provider.test",
+    "model.list",
+    "model.show",
+    "model.use",
+    "model.reviewText"
+  ]
+}

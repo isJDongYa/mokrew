@@ -1,0 +1,140 @@
+import assert from 'node:assert/strict';
+import { copyFileSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { unzipSync } from 'fflate';
+
+const file = 'xlsx-86-structured-table-lifecycle.xlsx';
+const sheetLabel = 'Supply intake';
+const grid = '.worksheet-grid';
+const nameBox = '.worksheet-formula > input:first-child';
+const formulaBox = '.worksheet-formula > input:last-child';
+const ribbon = '.document-ribbon:not([hidden])';
+const tableTab = ribbon + ' [role=tab][aria-label="表格设计"]';
+const cell = address => grid + ' td[data-cell=' + JSON.stringify(address) + ']';
+export const xlsxStructuredTableFixtures = [file];
+
+export async function checkXlsxStructuredTable({ openOffice, activeDocument, reopenSavedOffice, saveDocument, evaluate, until,
+  gridValue, project, host, tree, ui, hit, pressEnter, valueOf, waitForForm, resize, shot, passed, savedChecklistSamples }) {
+  const runtime = join(tree, 'node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/session.js');
+  const { createXlsxDocumentSession } = await import(pathToFileURL(runtime).href);
+  const path = join(project,file);
+  const initial = readFileSync(path);
+  const open = () => createXlsxDocumentSession(file,readFileSync(path));
+  const source = createXlsxDocumentSession(file,initial);
+  const sheet = source.ast().workbook.sheets.find(item => item.name === sheetLabel);
+  const model = session => session.ast().worksheets.get(sheet.id);
+  const parsedCell = (session,address) => model(session).cells.find(item => item.reference === address);
+  const status = async () => host.runtime.dispatch('document.status',{ id:await activeDocument() });
+  const show = (address,value) => gridValue(sheetLabel,address,String(value));
+  const select = async address => {
+    await pressEnter(nameBox,address);
+    await until(() => evaluate('Boolean(' + ui(cell(address) + '.worksheet-active-cell') + ')'), 'select ' + address);
+    await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))');
+  };
+  const editMode = async () => hit('edit table workbook','button.document-mode[aria-label="编辑"]');
+  const set = async (address,expression) => {
+    await select(address);
+    const before = (await status()).revision;
+    await pressEnter(formulaBox,expression);
+    await until(async () => (await status()).revision > before,'write ' + address);
+  };
+  const command = label => ribbon + ' button[aria-label=' + JSON.stringify(label) + ']';
+  const fields = label => '.form-popover [aria-label=' + JSON.stringify(label) + ']';
+  const change = async (label, work) => {
+    const before = (await status()).revision;
+    await work();
+    await until(async () => (await status()).revision > before,label);
+  };
+  const form = async (label, inputs) => {
+    await hit('open ' + label, command(label));
+    for (const [field,value] of Object.entries(inputs)) await valueOf(fields(field),value);
+    await change(label, () => hit('submit ' + label,'.form-popover button[type=submit]'));
+    await waitForForm();
+  };
+  const tableTools = () => hit('show contextual table tools',tableTab);
+  const tabState = expected => until(() => evaluate('Boolean(' + ui(tableTab) + ') === ' + expected), 'table tab visibility ' + expected);
+  const toggle = label => change(label, () => hit(label,command(label)));
+
+  await resize(1700,960);
+  await openOffice(file,grid);
+  await show('A1','Harbor supply tracking');
+  await show('A8','Larch');
+  await editMode();
+  await select('A4');
+  await hit('open Insert tab',ribbon + ' [role=tab][aria-label="插入"]');
+  await form('表格',{ '区域':'A4:C7','表名':'InventoryIntake','首行是表头':'no','自定义列名（逗号分隔）':'Station,Reading,Doubled' });
+  await tabState(true);
+  await tableTools();
+  await form('调整表格范围',{ '表格范围':'A4:C8' });
+  await toggle('表头行');
+  await show('A3','Station');
+  await show('B3','Reading');
+  await show('C3','Doubled');
+  await set('E11','=SUM(InventoryIntake[Reading])');
+  await show('E11','61');
+  await select('B5');
+  await tableTools();
+  await form('重命名当前列',{ '列名':'Count' });
+  await show('B3','Count');
+  await select('C6');
+  await tableTools();
+  await form('计算列公式',{ '公式':'=[@Count]*2' });
+  await show('C5','28');
+  await show('C8','12');
+  await toggle('汇总行');
+  await show('A9','Total');
+  await show('B9','61');
+  await show('C9','122');
+  await show('E11','61');
+  await shot('xlsx-86-table-design-with-calculated-totals');
+  await saveDocument();
+
+  const preserved = open();
+  const [table] = model(preserved).tables;
+  assert.equal(table.name,'InventoryIntake');
+  assert.equal(table.range,'A3:C9');
+  assert.equal(table.headerRowCount,1);
+  assert.equal(table.totalsRowShown,true);
+  assert.deepEqual(table.columns.map(item => item.name),['Station','Count','Doubled']);
+  assert.equal(table.columns[2].calculatedColumnFormula.text,'[@Count]*2');
+  assert.match(parsedCell(preserved,'E11').formula.text,/InventoryIntake\[Count\]/u);
+  assert.equal(parsedCell(preserved,'B9').content.value,61);
+  assert.equal(parsedCell(preserved,'C9').content.value,122);
+  assert.equal(parsedCell(preserved,'E12').content.value,777);
+  const decoder = new TextDecoder();
+  assert.match(decoder.decode(unzipSync(readFileSync(path))[table.partPath]),/<autoFilter ref="A3:C8"/u);
+  preserved.close();
+  if (savedChecklistSamples) copyFileSync(path,join(savedChecklistSamples,'xlsx-86-with-native-table.xlsx'));
+
+  await reopenSavedOffice(file,grid);
+  await show('C9','122');
+  await show('E11','61');
+  await editMode();
+  await select('A5');
+  await tableTools();
+  await hit('open conversion confirmation',command('转换为普通范围'));
+  await change('remove the table and rewrite its references',() =>
+    hit('keep cells and convert','[role=menuitem][aria-label="保留单元格并转换"]'));
+  await tabState(false);
+  await show('B9','61');
+  await show('C9','122');
+  await show('E11','61');
+  await saveDocument();
+  const ordinary = open();
+  assert.deepEqual(model(ordinary).tables,[]);
+  assert.equal(parsedCell(ordinary,'C5').formula.text,"'Supply intake'!$B$5*2");
+  assert.equal(parsedCell(ordinary,'E11').formula.text,"SUM('Supply intake'!$B$4:$B$8)");
+  assert.equal(parsedCell(ordinary,'E12').content.value,777);
+  assert.ok(!Object.hasOwn(unzipSync(readFileSync(path)),table.partPath));
+  ordinary.close();
+  await reopenSavedOffice(file,grid);
+  await show('B3','Count');
+  await show('B9','61');
+  await show('C9','122');
+  await show('E11','61');
+  await shot('xlsx-86-converted-and-reopened');
+  if (savedChecklistSamples) copyFileSync(path,join(savedChecklistSamples,'xlsx-86-converted-native-range.xlsx'));
+  source.close();
+  passed('XLSX-E180','XLSX-E181','XLSX-E182','XLSX-E183','XLSX-E184','XLSX-E185','XLSX-E186');
+}

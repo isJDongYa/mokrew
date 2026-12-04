@@ -1,0 +1,115 @@
+// @ts-nocheck
+// Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/hyperlink.mjs
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { getOoxmlAttribute, childOoxmlElements } from '@mokrew/document/opc/ooxml/xmlAst';
+import { parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
+import { parseXlsxCellRangeReference } from './cellReference.js';
+const MAX_WORKSHEET_HYPERLINKS = 100_000;
+const BLOCKED_HYPERLINK_SCHEMES = new Set([
+    'javascript', 'data', 'vbscript', 'shell', 'command', 'powershell', 'ms-msdt',
+]);
+const DIRECT_HYPERLINK_SCHEMES = new Set(['http', 'https', 'mailto']);
+export function parseXlsxWorksheetHyperlinks(entries, container, context) {
+    if (!container)
+        return Object.freeze([]);
+    const elements = childOoxmlElements(container);
+    if (elements.length === 0)
+        throw new Error('XLSX hyperlinks must contain at least one hyperlink');
+    if (elements.length > MAX_WORKSHEET_HYPERLINKS) {
+        throw new RangeError(`XLSX worksheet hyperlink count exceeds ${MAX_WORKSHEET_HYPERLINKS}`);
+    }
+    if (elements.some((element) => element.name.namespaceUri !== context.spreadsheetNamespace
+        || element.name.localName !== 'hyperlink')) {
+        throw new Error('XLSX hyperlinks contains an unsupported child element');
+    }
+    const relationships = parseOoxmlPackageModel(entries).relationshipSets
+        .find(({ sourcePart }) => sourcePart === context.worksheetPart)?.relationships ?? [];
+    const output = [];
+    for (const element of elements) {
+        const rawReference = getOoxmlAttribute(element, undefined, 'ref');
+        if (!rawReference)
+            throw new Error('XLSX hyperlink ref is required');
+        const range = parseXlsxCellRangeReference(rawReference);
+        const overlap = output.find((candidate) => rangesOverlap(parseXlsxCellRangeReference(candidate.reference), range));
+        if (overlap)
+            throw new Error(`XLSX hyperlink ranges overlap: ${overlap.reference} and ${range.reference}`);
+        const relationshipId = getOoxmlAttribute(element, context.relationshipAttributeNamespace, 'id');
+        const relationship = relationshipId === undefined
+            ? undefined
+            : relationships.find(({ id }) => id === relationshipId);
+        if (relationshipId !== undefined && !relationship) {
+            throw new Error(`XLSX hyperlink relationship is missing: ${context.worksheetPart}#${relationshipId}`);
+        }
+        if (relationship) {
+            const expectedType = `${context.documentRelationshipNamespace}/hyperlink`;
+            if (relationship.type !== expectedType) {
+                throw new Error(`XLSX hyperlink relationship type is invalid: ${relationship.type}`);
+            }
+            if (relationship.targetMode !== 'External') {
+                throw new Error(`XLSX hyperlink relationship must be external: ${relationshipId}`);
+            }
+        }
+        const location = optionalAttribute(element, 'location');
+        const tooltip = optionalAttribute(element, 'tooltip');
+        const display = optionalAttribute(element, 'display');
+        const target = relationship?.target;
+        const policy = target === undefined
+            ? { activation: 'allowed' }
+            : classifyXlsxHyperlinkTarget(target);
+        output.push(Object.freeze({
+            id: `${context.stableSheetId}:hyperlink:${range.reference}`,
+            reference: range.reference,
+            startCell: range.startCell,
+            endCell: range.endCell,
+            kind: target !== undefined ? 'external' : location !== undefined ? 'internal' : 'none',
+            ...(relationshipId !== undefined ? { relationshipId } : {}),
+            ...(target !== undefined ? { target } : {}),
+            ...(location !== undefined ? { location } : {}),
+            ...(tooltip !== undefined ? { tooltip } : {}),
+            ...(display !== undefined ? { display } : {}),
+            ...policy,
+        }));
+    }
+    return Object.freeze(output);
+}
+export function classifyXlsxHyperlinkTarget(target) {
+    const value = target.trim();
+    const match = /^[A-Za-z][A-Za-z0-9+.-]*:/u.exec(value);
+    const windowsDrive = /^[A-Za-z]:[\\/]/u.test(value);
+    const scheme = windowsDrive ? undefined : match?.[0].slice(0, -1).toLowerCase();
+    if (scheme && BLOCKED_HYPERLINK_SCHEMES.has(scheme)) {
+        return Object.freeze({ activation: 'blocked', scheme });
+    }
+    if (scheme && DIRECT_HYPERLINK_SCHEMES.has(scheme)) {
+        return Object.freeze({ activation: 'allowed', scheme });
+    }
+    return Object.freeze({
+        activation: 'confirmation-required',
+        ...(scheme ? { scheme } : {}),
+    });
+}
+export function formulaXlsxHyperlink(target, sourcePath) {
+    const destination = target.trim();
+    if (!destination || /[\u0000-\u001F\u007F]/u.test(destination)) return undefined;
+    if (destination.startsWith('#')) {
+        const location = destination.slice(1);
+        return location ? { kind: 'internal', location, activation: 'allowed' } : undefined;
+    }
+    const policy = classifyXlsxHyperlinkTarget(destination);
+    let localPath;
+    if (policy.activation === 'confirmation-required') {
+        try {
+            if (policy.scheme === 'file') localPath = fileURLToPath(new URL(destination));
+            else if (!policy.scheme && sourcePath) localPath = resolve(dirname(sourcePath), destination);
+        } catch { /* Invalid or platform-specific local path. */ }
+    }
+    return { kind: 'external', target, ...policy, ...(localPath ? { localPath } : {}) };
+}
+function optionalAttribute(element, name) {
+    return getOoxmlAttribute(element, undefined, name);
+}
+function rangesOverlap(left, right) {
+    return left.start.column <= right.end.column && left.end.column >= right.start.column
+        && left.start.row <= right.end.row && left.end.row >= right.start.row;
+}

@@ -1,0 +1,77 @@
+// @ts-nocheck
+// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/editing/pdfAnnotationReviewEditing.mjs
+import { isPdfName } from '../syntax/pdfValues.js';
+import { validatePdfTextString } from './pdfEditingValidation.js';
+import { pdfAnnotationCanHavePopup } from '../document/pdfAnnotationTypes.js';
+
+const PDF_MARKUP_ANNOTATION_ADDITIONS = new Set([
+    'pdf.addTextAnnotation', 'pdf.addReplyAnnotation', 'pdf.addStampAnnotation',
+    'pdf.addCaretAnnotation', 'pdf.addFileAttachmentAnnotation', 'pdf.addTextMarkupAnnotation', 'pdf.addFreeTextAnnotation',
+    'pdf.addInkAnnotation', 'pdf.addShapeAnnotation',
+]);
+
+const PDF_MARKUP_ANNOTATION_UPDATES = new Set([
+    'pdf.updateTextAnnotation', 'pdf.updateStampAnnotation', 'pdf.updateCaretAnnotation', 'pdf.updateFileAttachmentAnnotation',
+    'pdf.updateTextMarkupAnnotation', 'pdf.updateFreeTextAnnotation',
+    'pdf.updateInkAnnotation', 'pdf.updateShapeAnnotation',
+    'pdf.setAnnotationState', 'pdf.updateAnnotationReviewMetadata',
+]);
+
+export function validatePdfAnnotationReviewMetadataCommand(command, entries) {
+    const subtype = isPdfName(entries.Subtype) ? entries.Subtype.value : undefined;
+    if (!pdfAnnotationCanHavePopup(subtype)) {
+        throw new Error(`PDF review metadata requires a markup annotation, received ${subtype ?? 'unknown'}`);
+    }
+    if (command.authorName === undefined && command.subject === undefined) {
+        throw new TypeError('PDF review metadata update must change authorName or subject');
+    }
+    validateOptionalReviewText(command.authorName, 'authorName');
+    validateOptionalReviewText(command.subject, 'subject');
+}
+
+export function updatePdfAnnotationReviewMetadataEntries(entries, command) {
+    const next = { ...entries };
+    updateOptionalEntry(next, 'T', command.authorName);
+    updateOptionalEntry(next, 'Subj', command.subject);
+    if (command.modifiedAt) next.M = command.modifiedAt;
+    return next;
+}
+
+export function withPdfAnnotationTimestamps(command, clock) {
+    if (!PDF_MARKUP_ANNOTATION_ADDITIONS.has(command.kind)
+        && !PDF_MARKUP_ANNOTATION_UPDATES.has(command.kind)) return command;
+    const timestamp = pdfDateString(clock?.now?.());
+    if (!timestamp) return command;
+    return PDF_MARKUP_ANNOTATION_ADDITIONS.has(command.kind)
+        ? { ...command, createdAt: timestamp, modifiedAt: timestamp }
+        : { ...command, modifiedAt: timestamp };
+}
+
+export function pdfAnnotationTimestampEntries(command) {
+    return {
+        ...(command.createdAt ? { CreationDate: command.createdAt } : {}),
+        ...(command.modifiedAt ? { M: command.modifiedAt } : {}),
+    };
+}
+
+function validateOptionalReviewText(value, field) {
+    if (value === undefined || value === null) return;
+    if (typeof value !== 'string' || !value.trim()) {
+        throw new TypeError(`PDF review ${field} must be a non-empty string or null`);
+    }
+    validatePdfTextString(value);
+}
+
+function updateOptionalEntry(entries, key, value) {
+    if (value === undefined) return;
+    if (value === null) delete entries[key];
+    else entries[key] = value.trim();
+}
+
+export function pdfDateString(value) {
+    if (value === undefined || value === null) return undefined;
+    const date = value instanceof Date ? value : new Date(value);
+    if (!Number.isFinite(date.getTime())) throw new TypeError('PDF editing clock returned an invalid date');
+    const part = (number) => String(number).padStart(2, '0');
+    return `D:${date.getUTCFullYear()}${part(date.getUTCMonth() + 1)}${part(date.getUTCDate())}${part(date.getUTCHours())}${part(date.getUTCMinutes())}${part(date.getUTCSeconds())}Z`;
+}

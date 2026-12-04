@@ -1,0 +1,171 @@
+import { element } from './dom.js';
+import { numeric, object, records, stringValue } from './office-ribbon.js';
+import type { Fields, OfficeOption, OfficeTab } from './office-ribbon.js';
+import type { OfficeView } from './office-workbench.js';
+import { renderWordArt, wordInsertArtTool, wordArtRibbon } from './word-art.js';
+export { wordInsertArtTool };
+
+type TextBoxFlow = Map<string, Fields[]>;
+const measure = (point: number) => (point * 4 / 3) + 'px';
+const size = (run: Fields) => Math.max(1, Math.min(300, numeric(run.fontSize) || 11));
+const boxId = (drawing: Fields) => stringValue(drawing.id);
+
+export function wordTextBoxFlows(blocks: Fields[]): TextBoxFlow {
+  const flows: TextBoxFlow = new Map();
+  const chain = new Map<number, Fields[]>();
+  function collect(contents: Fields[]) {
+    for (const block of contents) {
+      for (const run of records(block.runs)) {
+        const drawing = object(run.image);
+        const box = object(drawing.box);
+        if (typeof box.story !== 'number' || !boxId(drawing)) continue;
+        const boxes = chain.get(box.story) ?? [];
+        boxes.push(drawing);
+        chain.set(box.story, boxes);
+      }
+      for (const row of records(block.rows)) for (const cell of records(row.cells)) collect(records(cell.blocks));
+      if (Array.isArray(block.blocks)) collect(records(block.blocks));
+    }
+  }
+  collect(blocks);
+  const painter = document.createElement('canvas').getContext('2d');
+  if (!painter) return flows;
+  for (const boxes of chain.values()) {
+    const ordered = boxes.toSorted((a, b) => numeric(object(a.box).sequence) - numeric(object(b.box).sequence));
+    if (ordered.length < 2 || ordered.some((item, index) => object(item.box).sequence !== index || object(item.box).direction !== 'horz')) continue;
+    const remaining = records(object(ordered[0]?.box).paragraphs).slice();
+    for (const [index, drawing] of ordered.entries()) {
+      if (index === ordered.length - 1) {
+        flows.set(boxId(drawing), remaining.slice());
+        break;
+      }
+      const insets = object(object(drawing.box).insets);
+      const width = (numeric(drawing.width) - numeric(insets.left) - numeric(insets.right) - 2) * 4 / 3;
+      let room = (numeric(drawing.height) - numeric(insets.top) - numeric(insets.bottom) - 2) * 4 / 3;
+      const part = [];
+      while (remaining.length && room > 0 && width > 0) {
+        const result = fitTextBoxParagraph(painter, remaining[0]!, width, room);
+        if (!result.taken) break;
+        part.push(result.taken);
+        room -= result.height;
+        if (result.left) { remaining[0] = result.left; break }
+        remaining.shift();
+      }
+      flows.set(boxId(drawing), part);
+    }
+  }
+  return flows;
+}
+
+function fitTextBoxParagraph(ctx: CanvasRenderingContext2D, paragraph: Fields, width: number, height: number) {
+  const runs = records(paragraph.runs);
+  const line = Math.max(11, ...runs.map(size)) * 4 / 3 * 1.23;
+  const allowed = Math.floor(height / line);
+  if (!allowed) return { height: 0 };
+  let current = 1, advance = 0, seen = 0, limit = 0;
+  const words = new Intl.Segmenter(undefined, { granularity: 'word' });
+  for (const run of runs) {
+    ctx.font = (run.italic ? 'italic ' : '') + (run.bold ? 'bold ' : '') + measure(size(run)) + ' serif';
+    for (const { segment } of words.segment(stringValue(run.text))) {
+      if (segment === '\n') { current++; advance = 0 }
+      else {
+        const length = ctx.measureText(segment).width;
+        if (advance && advance + length > width && !/^\s+$/u.test(segment)) { current++; advance = 0 }
+        advance += length;
+      }
+      seen += segment.length;
+      if (current <= allowed) limit = seen;
+    }
+  }
+  if (current <= allowed) return { taken: paragraph, height: current * line };
+  if (!limit) return { height: 0 };
+  let offset = 0;
+  const first: Fields[] = [], second: Fields[] = [];
+  for (const run of runs) {
+    const text = stringValue(run.text);
+    const split = Math.min(text.length, Math.max(0, limit - offset));
+    if (split) first.push({ ...run, text: text.slice(0, split) });
+    if (split < text.length) second.push({ ...run, text: text.slice(split) });
+    offset += text.length;
+  }
+  return { taken: { ...paragraph, runs: first }, left: { ...paragraph, runs: second }, height: allowed * line };
+}
+
+export function renderWordTextBox(drawing: Fields, flows: TextBoxFlow): HTMLElement {
+  const authored = object(drawing.box);
+  const insets = object(authored.insets);
+  const frame = element('span', 'word-text-box');
+  const width = numeric(drawing.width) || 240, height = numeric(drawing.height) || 90;
+  frame.style.width = measure(width);
+  frame.style.height = measure(height);
+  frame.style.backgroundColor = stringValue(authored.fill) || 'transparent';
+  frame.style.border = measure(numeric(authored.lineWidth)) + ' solid ' + (stringValue(authored.border) || 'transparent');
+  frame.style.padding = ['top', 'right', 'bottom', 'left'].map(edge => measure(numeric(insets[edge]))).join(' ');
+  frame.style.borderRadius = authored.geometry === 'roundRect' ? '7%' : '';
+  frame.setAttribute('role', 'group');
+  frame.setAttribute('aria-label', stringValue(drawing.alt || drawing.name) || 'Text box');
+  if (typeof authored.story === 'number') frame.dataset.textBoxStory = String(authored.story);
+  if (typeof authored.sequence === 'number') frame.dataset.textBoxSequence = String(authored.sequence);
+  const wordArt = renderWordArt(authored, width, height);
+  if (wordArt) {
+    frame.dataset.wordArt = stringValue(authored.wordArtPreset);
+    frame.append(wordArt);
+    return frame;
+  }
+  const block = element('span', 'word-text-box-story');
+  const direction = stringValue(authored.direction);
+  if (direction !== 'horz') {
+    block.style.writingMode = direction === 'vert270' || direction === 'mongolianVert' ? 'vertical-lr' : 'vertical-rl';
+    block.style.textOrientation = ['eaVert','wordArtVert','wordArtVertRtl'].includes(direction) ? 'upright' : 'mixed';
+    if (direction === 'vert270') block.style.transform = 'rotate(180deg)';
+  }
+  if (authored.edge === 'ctr') frame.style.justifyContent = 'center';
+  else if (authored.edge === 'b') frame.style.justifyContent = 'flex-end';
+  frame.append(block);
+  for (const paragraph of flows.get(boxId(drawing)) ?? records(authored.paragraphs)) {
+    const row = element('span', 'word-text-box-paragraph');
+    if (authored.wrap === false) row.style.whiteSpace = 'pre';
+    const align = stringValue(paragraph.alignment);
+    if (['left','right','center','justify'].includes(align)) row.style.textAlign = align;
+    for (const run of records(paragraph.runs)) {
+      const span = element('span', '', stringValue(run.text));
+      span.style.fontSize = measure(size(run));
+      if (run.color) span.style.color = stringValue(run.color);
+      if (run.bold) span.style.fontWeight = 'bold';
+      if (run.italic) span.style.fontStyle = 'italic';
+      row.append(span);
+    }
+    if (!row.textContent) row.append(element('br'));
+    block.append(row);
+  }
+  return frame;
+}
+
+export function wordInsertTextBox(view: OfficeView, disabled: boolean, afterParagraphId: string) {
+  const tools = view.tools;
+  return tools.form(['插入文本框', 'Insert text box'], 'square-pen', [
+    { id: 'name', label: ['名称', 'Name'], value: tools.label(['文本框', 'Text box']) },
+    { id: 'text', label: ['文本', 'Text'], type: 'textarea' },
+    { id: 'width', label: ['宽（pt）', 'Width (pt)'], type: 'number', value: '252' },
+    { id: 'height', label: ['高（pt）', 'Height (pt)'], type: 'number', value: '90' },
+  ], disabled ? undefined : values => ({ kind: 'word.insertTextBox', text: values.text ?? '', name: values.name,
+    width: Number(values.width), height: Number(values.height), ...(afterParagraphId ? { afterParagraphId } : {}) }));
+}
+
+export function wordTextBoxRibbon(view: OfficeView, drawing: Fields, candidates: Fields[], readOnly: boolean): OfficeTab {
+  if (object(drawing.box).wordArtPreset) return wordArtRibbon(view, drawing, readOnly);
+  const tools = view.tools;
+  const drawingId = stringValue(drawing.drawingId);
+  const empty: OfficeOption[] = candidates.flatMap(item => {
+    const id = stringValue(item.drawingId), box = object(item.box);
+    if (!id || id === drawingId || box.simple !== true || box.continuation || box.wordArtPreset || records(box.paragraphs).some(p => stringValue(p.text).trim())) return [];
+    const name = stringValue(item.name) || id;
+    return [[id, [name, name]]];
+  });
+  return { ...tools.tab('word-text-box', ['文本框', 'Text box'], tools.group(['文本流', 'Text flow'],
+    tools.form(['链接到空文本框', 'Link to an empty text box'], 'link-2', [
+      { id: 'target', label: ['目标文本框', 'Destination text box'], options: empty, value: empty[0]?.[0] },
+    ], readOnly || !drawingId || object(drawing.box).continuation || !empty.length ? undefined : values => ({
+      kind: 'word.linkTextBoxes', drawingId, targetDrawingId: values.target,
+    })))), contextual: true };
+}

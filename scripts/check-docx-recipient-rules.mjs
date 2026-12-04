@@ -1,0 +1,79 @@
+import assert from 'node:assert/strict';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { test } from 'node:test';
+import { unzipSync, zipSync } from 'fflate';
+import { recipientRuleFixtures } from './docx-recipient-rules-cases.mjs';
+import { createDocxDocumentSession as open } from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/session.js';
+
+const fixtures = join(resolve(process.argv[2] ?? '../../test_echo_code/test1'), '__echoink_document_fixtures__', 'docx');
+const [standard, legacy, csv] = recipientRuleFixtures;
+const input = name => readFileSync(join(fixtures, name));
+const sourceName = 'word/mailMerge/' + csv;
+const reads = name => open(name, input(name));
+const names = snapshot => snapshot.word.blocks.filter(block => block.type === 'paragraph').map(block => block.text);
+const select = (session, ordinal, include) => session.apply({ kind: 'word.setMailMergeRecipientIncluded', ordinal, include });
+const merged = session => {
+  const result = session.exportMailMerge({ destination: 'combined' });
+  return open(result.name, Buffer.from(result.base64, 'base64'));
+};
+const copy = (name, bytes) => {
+  const output = process.argv[3];
+  if (output) {
+    mkdirSync(output, { recursive: true });
+    writeFileSync(join(output, name), bytes);
+  }
+};
+
+test('DOCX-P225 honors existing native keyed inclusion rules and persists a selection across file reopening and recipient reorder', async () => {
+  const session = reads(standard);
+  const origin = session.ast().word.mailMergeSource;
+  assert.deepEqual(origin.recipientRules, [
+    { active: false, column: 0, tag: 'RC0yQg==' }, { active: true, column: 0, tag: 'RC00RA==' },
+  ]);
+  assert.deepEqual(origin.excludedRecords, [1]);
+  assert.ok(names(session.previewMailMerge({ index: 1 })).includes('Recipient: Cleo Ford'));
+  assert.ok(names(session.previewMailMerge({ rows: [0, 1, 2], index: 1 })).includes('Source number: 3'));
+  assert.ok(!names(merged(session).preview()).includes('Recipient: Bo Chen'));
+  select(session, 1, true);
+  select(session, 2, false);
+  const saved = session.save();
+  const reopened = open(standard, saved);
+  assert.equal(session.state().legacyFallbackCount, 0);
+  assert.deepEqual(reopened.ast().word.mailMergeSource.excludedRecords, [2]);
+  assert.match(reopened.readPart('word/recipientData.xml').toString(), /<w:uniqueTag w:val="RC0zQw=="\/>/u);
+  assert.deepEqual(reopened.readPart(sourceName), input(csv));
+  assert.equal((await reopened.validateSchema()).issueCount, 0);
+  assert.deepEqual(names(merged(reopened).preview()).filter(line => line.startsWith('Recipient:')), ['Recipient: Asha Lane',
+    'Recipient: Bo Chen', 'Recipient: Denu Ali']);
+  assert.ok(!Object.hasOwn(unzipSync(merged(reopened).serialize()), 'word/recipientData.xml'));
+  assert.ok(!Object.hasOwn(unzipSync(merged(reopened).serialize()), sourceName));
+
+  const rewritten = unzipSync(saved);
+  const [head, a, b, c, d] = input(csv).toString().trimEnd().split('\r\n');
+  rewritten[sourceName] = Buffer.from([head, c, d, a, b].join('\r\n') + '\r\n');
+  const reordered = open(standard, zipSync(rewritten));
+  assert.deepEqual(reordered.ast().word.mailMergeSource.excludedRecords, [0]);
+  assert.deepEqual(names(merged(reordered).preview()).filter(line => line.startsWith('Recipient:')), ['Recipient: Denu Ali',
+    'Recipient: Asha Lane', 'Recipient: Bo Chen']);
+  copy('docx-78-native-recipient-selection.docx', saved);
+});
+
+test('DOCX-P225 consumes Microsoft Word hashed recipient rules and stores padded fallback keys if no unique column exists', async () => {
+  const session = reads(legacy);
+  assert.deepEqual(session.ast().word.mailMergeSource.excludedRecords, [2]);
+  assert.ok(Object.hasOwn(session.ast().word.mailMergeSource.recipientRules[0], 'hash'));
+  session.apply({ kind: 'word.setMailMergeMappings', mappings: { ...session.ast().word.mailMergeSource.mappings, Unique: '' } });
+  select(session, 1, false);
+  const archive = session.save();
+  const reopened = open(legacy, archive);
+  const rules = reopened.ast().word.mailMergeSource.recipientRules;
+  assert.deepEqual(reopened.ast().word.mailMergeSource.excludedRecords, [1, 2]);
+  assert.ok(rules.every(rule => rule.column === 62 && Buffer.from(rule.tag, 'base64').length === 128));
+  assert.equal((await reopened.validateSchema()).issueCount, 0);
+  select(reopened, 1, true);
+  select(reopened, 2, true);
+  const restored = open(legacy, reopened.save());
+  assert.equal(restored.ast().word.mailMergeSource.excludedRecords, undefined);
+  assert.ok(!Object.hasOwn(unzipSync(restored.serialize()), 'word/recipientData.xml'));
+});

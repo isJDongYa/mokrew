@@ -1,0 +1,390 @@
+// @ts-nocheck
+// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/document/pdfLogicalStructure.mjs
+import { pdfArrayValue, pdfNameValue, pdfNumericValue, resolvePdfValue, } from '../syntax/pdfValueAccessors.js';
+import { isPdfDict, isPdfRef, } from '../syntax/pdfValues.js';
+import { collectPdfNameTree, pdfStructureRefSnapshot, pdfStructureResolvedArray, pdfStructureResolvedDict, pdfStructureStringValue, pdfStructureValueType, } from './pdfDocumentStructureHelpers.js';
+function extractRoleMap(document, root) {
+    const roleMap = pdfStructureResolvedDict(document, root.entries.RoleMap);
+    if (!roleMap) {
+        return {};
+    }
+    return Object.fromEntries(Object.entries(roleMap.entries).flatMap(([source, target]) => {
+        const targetName = pdfNameValue(target);
+        return targetName ? [[source, targetName]] : [];
+    }));
+}
+function extractClassMapKeys(document, root) {
+    const classMap = pdfStructureResolvedDict(document, root.entries.ClassMap);
+    return classMap ? Object.keys(classMap.entries) : [];
+}
+function extractClassMapEntries(document, root) {
+    const classMap = pdfStructureResolvedDict(document, root.entries.ClassMap);
+    if (!classMap) {
+        return [];
+    }
+    return Object.entries(classMap.entries).map(([className, value]) => {
+        const attributes = structureAttributes(document, value);
+        return {
+            className,
+            valueType: pdfStructureValueType(value),
+            ...(attributes ? { attributes } : {}),
+        };
+    });
+}
+function extractTopLevelStructureTypes(document, value) {
+    const values = Array.isArray(value) ? value : typeof value !== 'undefined' ? [value] : [];
+    return values.flatMap((entry) => {
+        const dict = pdfStructureResolvedDict(document, entry);
+        const type = pdfNameValue(dict?.entries.S);
+        return type ? [type] : [];
+    });
+}
+function refSnapshot(value) {
+    return pdfStructureRefSnapshot(value) ?? undefined;
+}
+function structureElementType(document, value) {
+    const dict = pdfStructureResolvedDict(document, value);
+    return pdfNameValue(dict?.entries.S) ?? undefined;
+}
+function structureKidSnapshot(document, value, fallbackPageRef) {
+    if (Number.isSafeInteger(value) && value >= 0) {
+        return { kind:'mcid', mcid:value, ...(fallbackPageRef ? { pageRef:fallbackPageRef } : {}) };
+    }
+    const dict = pdfStructureResolvedDict(document, value);
+    if (!dict) return isPdfRef(value) ? { kind:'unresolved', ref:refSnapshot(value) } : null;
+    const type = pdfNameValue(dict.entries.Type);
+    if (type === 'StructElem' || (type === null && dict.entries.S !== undefined)) return {
+        kind:'element', ...(isPdfRef(value) ? { ref:refSnapshot(value) } : {}), type:structureElementType(document,value),
+    };
+    const pageRef = isPdfRef(dict.entries.Pg) ? refSnapshot(dict.entries.Pg) : fallbackPageRef;
+    if (type === 'MCR') {
+        const mcid = pdfNumericValue(dict.entries.MCID);
+        return Number.isSafeInteger(mcid) ? { kind: 'marked-content', mcid, ...(pageRef ? { pageRef } : {}),
+            ...(isPdfRef(dict.entries.Stm) ? { streamRef:refSnapshot(dict.entries.Stm) } : {}) } : null;
+    }
+    if (type === 'OBJR') {
+        const objectRef = isPdfRef(dict.entries.Obj) ? refSnapshot(dict.entries.Obj) : undefined;
+        return { kind: 'object', ...(objectRef ? { ref: objectRef } : {}), ...(pageRef ? { pageRef } : {}) };
+    }
+    return null;
+}
+function structureKids(document, dict, pageRef) {
+    const rawKids = dict.entries.K;
+    const resolved = resolvePdfValue(document.objects,rawKids);
+    const kids = Array.isArray(resolved) ? resolved : typeof rawKids !== 'undefined' ? [rawKids] : [];
+    return kids.flatMap((kid) => {
+        const snapshot = structureKidSnapshot(document, kid, pageRef);
+        return snapshot ? [snapshot] : [];
+    });
+}
+const LEGACY_STRUCTURE_NAMESPACE = 'http://iso.org/pdf/ssn';
+const PDF2_STRUCTURE_NAMESPACE = 'http://iso.org/pdf2/ssn';
+const MATHML_NAMESPACE = 'http://www.w3.org/1998/Math/MathML';
+
+function structureNamespace(document, value) {
+    const ref = isPdfRef(value) ? refSnapshot(value) : undefined;
+    const dict = pdfStructureResolvedDict(document, value);
+    const name = pdfStructureStringValue(resolvePdfValue(document.objects, dict?.entries.NS));
+    const standard = name === LEGACY_STRUCTURE_NAMESPACE ? 'PDF1.7' :
+        name === PDF2_STRUCTURE_NAMESPACE ? 'PDF2.0' : name === MATHML_NAMESPACE ? 'MathML' : undefined;
+    return ref || name ? { ...(ref ? { ref } : {}), ...(name ? { name } : {}), ...(standard ? { standard } : {}) } : undefined;
+}
+function structureFile(document, value) {
+    const file = pdfStructureResolvedDict(document, value);
+    const filename = pdfStructureStringValue(file?.entries.UF ?? file?.entries.F ??
+        resolvePdfValue(document.objects, value));
+    const ref = refSnapshot(value);
+    return filename || ref ? { ...(filename ? { filename } : {}), ...(ref ? { ref } : {}) } : undefined;
+}
+function extractNamespaceDefinitions(document, root) {
+    return pdfStructureResolvedArray(document, root.entries.Namespaces).flatMap(value => {
+        const namespace = structureNamespace(document, value);
+        if (!namespace) return [];
+        const dict = pdfStructureResolvedDict(document,value);
+        const map = pdfStructureResolvedDict(document,dict?.entries.RoleMapNS);
+        const schema = structureFile(document,dict?.entries.Schema);
+        const roleMap = Object.fromEntries(Object.entries(map?.entries ?? {}).flatMap(([role,value]) => {
+            const target = resolvePdfValue(document.objects,value);
+            const targetRole = pdfNameValue(Array.isArray(target) ? target[0] : target);
+            if (!targetRole) return [];
+            const namespace = Array.isArray(target) ? structureNamespace(document,target[1]) : undefined;
+            return [[role,{ role:targetRole, ...(namespace ? { namespace } : {}) }]];
+        }));
+        return [{ ...namespace, roleMap, ...(schema ? { schema } : {}) }];
+    });
+}
+function effectiveRole(element, globalMap, definitions) {
+    let role = element.type;
+    let namespace = element.namespace;
+    const used = new Set();
+    while (role && used.size < 128) {
+        const key = (namespace?.ref ?? namespace?.name ?? '') + '#' + role;
+        if (used.has(key)) return { role, namespace, cycle:true };
+        used.add(key);
+        if (!namespace) {
+            const mapped = Object.hasOwn(globalMap,role) ? globalMap[role] : undefined;
+            if (mapped) {
+                role = mapped;
+                continue;
+            }
+        } else {
+            const definition = definitions.find(entry => namespace.ref ? entry.ref === namespace.ref : entry.name === namespace.name);
+            const mapped = definition && Object.hasOwn(definition.roleMap,role) ? definition.roleMap[role] : undefined;
+            if (mapped) {
+                role = mapped.role;
+                namespace = mapped.namespace ?? { name:LEGACY_STRUCTURE_NAMESPACE, standard:'PDF1.7' };
+                continue;
+            }
+        }
+        return { role, namespace:namespace ?? { name:LEGACY_STRUCTURE_NAMESPACE, standard:'PDF1.7' } };
+    }
+    return { role, namespace, ...(role ? { cycle:true } : {}) };
+}
+function structureAttributeValue(document, value, depth = 0) {
+    if (depth > 10) return undefined;
+    if (isPdfRef(value)) return { ref:refSnapshot(value) };
+    if (Array.isArray(value)) return value.map(item => structureAttributeValue(document,item,depth + 1));
+    if (isPdfDict(value)) return Object.fromEntries(Object.entries(value.entries).map(([key,item]) =>
+        [key, structureAttributeValue(document,item,depth + 1)]));
+    return pdfStructureStringValue(value) ?? pdfNameValue(value) ?? value;
+}
+function structureAttributeSnapshot(document, value) {
+    const ref = isPdfRef(value) ? refSnapshot(value) : undefined;
+    const dict = pdfStructureResolvedDict(document, value);
+    if (!dict) {
+        return null;
+    }
+    const keys = Object.keys(dict.entries).filter((key) => key !== 'O' && key !== 'R');
+    const owner = pdfNameValue(dict.entries.O) ?? undefined;
+    const revision = pdfNumericValue(dict.entries.R);
+    return {
+        ...(ref ? { ref } : {}),
+        ...(owner ? { owner } : {}),
+        ...(typeof revision === 'number' ? { revision } : {}),
+        keys,
+        valueTypes: Object.fromEntries(keys.map((key) => [key, pdfStructureValueType(dict.entries[key])])),
+        values: Object.fromEntries(keys.map(key => [key, structureAttributeValue(document,dict.entries[key])])),
+        ...(structureNamespace(document,dict.entries.NS) ? { namespace:structureNamespace(document,dict.entries.NS) } : {}),
+    };
+}
+function structureAttributes(document, value) {
+    const resolved = resolvePdfValue(document.objects,value);
+    const values = Array.isArray(resolved) ? resolved : value !== undefined ? [value] : [];
+    const attributes = values.flatMap((entry,index) => {
+        const snapshot = structureAttributeSnapshot(document, entry);
+        const revision = Number.isSafeInteger(values[index+1]) ? values[index+1] : undefined;
+        return snapshot ? [{ ...snapshot, ...(revision === undefined ? {} : { revision }) }] : [];
+    });
+    return attributes.length > 0 ? attributes : undefined;
+}
+function collectStructureElements(document, value, output, visited, context = {}, depth = 0) {
+    if (depth > 80) return;
+    const resolved = resolvePdfValue(document.objects,value);
+    const values = Array.isArray(resolved) ? resolved : value !== undefined ? [value] : [];
+    for (const entry of values) {
+        const ref = isPdfRef(entry) ? refSnapshot(entry) : undefined;
+        if (ref) {
+            if (visited.has(ref)) {
+                continue;
+            }
+            visited.add(ref);
+        }
+        const dict = pdfStructureResolvedDict(document, entry);
+        if (!dict || !pdfNameValue(dict.entries.S) || ![null,'StructElem'].includes(pdfNameValue(dict.entries.Type))) {
+            continue;
+        }
+        const pageRef = isPdfRef(dict.entries.Pg) ? refSnapshot(dict.entries.Pg) : context.pageRef;
+        const parentRef = isPdfRef(dict.entries.P) ? refSnapshot(dict.entries.P) : undefined;
+        const type = pdfNameValue(dict.entries.S) ?? undefined;
+        const classValue = resolvePdfValue(document.objects,dict.entries.C);
+        const classes = (Array.isArray(classValue) ? classValue : [classValue]).flatMap(value => {
+            const name = pdfNameValue(value);
+            return name ? [name] : [];
+        });
+        const attributes = structureAttributes(document, dict.entries.A);
+        const namespace = structureNamespace(document, dict.entries.NS);
+        const language = pdfStructureStringValue(dict.entries.Lang);
+        const revision = pdfNumericValue(dict.entries.R);
+        const id = ref ? `struct:${ref}` : `struct:inline:${output.length + 1}`;
+        output.push({
+            id,
+            ...(ref ? { ref } : {}),
+            ...(type ? { type } : {}),
+            ...(pdfStructureStringValue(dict.entries.ID) ? { structureId: pdfStructureStringValue(dict.entries.ID) } : {}),
+            ...(pdfStructureStringValue(dict.entries.T) ? { title: pdfStructureStringValue(dict.entries.T) } : {}),
+            ...(language ? { language } : {}),
+            ...(language || context.language ? { effectiveLanguage:language || context.language } : {}),
+            ...(context.parentRef && context.parentRef !== parentRef ? { mismatchedParent:true } : {}),
+            ...(context.treeParentId ? { treeParentId:context.treeParentId } : {}),
+            ...(pdfStructureStringValue(dict.entries.Alt) ? { alternateDescription: pdfStructureStringValue(dict.entries.Alt) } : {}),
+            ...(pdfStructureStringValue(dict.entries.E) ? { expandedForm: pdfStructureStringValue(dict.entries.E) } : {}),
+            ...(pdfStructureStringValue(dict.entries.ActualText) ? { actualText: pdfStructureStringValue(dict.entries.ActualText) } : {}),
+            ...(parentRef ? { parentRef } : {}),
+            ...(pageRef ? { pageRef } : {}),
+            ...(classes.length > 0 ? { classes } : {}),
+            ...(attributes ? { attributes } : {}),
+            ...(namespace ? { namespace } : {}),
+            ...(Number.isSafeInteger(revision) && revision >= 0 ? { revision } : {}),
+            kids: structureKids(document, dict, pageRef),
+        });
+        if (dict.entries.K !== undefined) collectStructureElements(document,dict.entries.K,output,visited,{
+            pageRef, language:language || context.language, parentRef:ref, treeParentId:id,
+        },depth + 1);
+    }
+}
+function parentTreeElementRefs(value) {
+    if (isPdfRef(value)) {
+        const ref = refSnapshot(value);
+        return ref ? [ref] : [];
+    }
+    if (Array.isArray(value)) {
+        return value.flatMap(parentTreeElementRefs);
+    }
+    return [];
+}
+function collectParentTreeEntries(document, value, output, visited) {
+    const ref = isPdfRef(value) ? refSnapshot(value) : undefined;
+    if (ref) {
+        if (visited.has(ref)) {
+            return;
+        }
+        visited.add(ref);
+    }
+    const tree = pdfStructureResolvedDict(document, value);
+    if (!tree) {
+        return;
+    }
+    const nums = pdfArrayValue(resolvePdfValue(document.objects, tree.entries.Nums));
+    for (let index = 0; index + 1 < nums.length; index += 2) {
+        const key = nums[index];
+        const rawValue = nums[index + 1];
+        if (typeof key === 'number' && typeof rawValue !== 'undefined') {
+            output.push({
+                key,
+                valueType: pdfStructureValueType(rawValue),
+                elementRefs: parentTreeElementRefs(rawValue),
+            });
+        }
+    }
+    for (const kid of pdfArrayValue(resolvePdfValue(document.objects, tree.entries.Kids))) {
+        collectParentTreeEntries(document, kid, output, visited);
+    }
+}
+function extractParentTree(document, root) {
+    const entries = [];
+    collectParentTreeEntries(document, root.entries.ParentTree, entries, new Set());
+    return entries.length > 0 ? { entries } : undefined;
+}
+function extractIdTree(document, root) {
+    const traversal = collectPdfNameTree(document, root.entries.IDTree);
+    if (traversal.nodes.length === 0 && traversal.entries.length === 0) {
+        return undefined;
+    }
+    return {
+        ...(traversal.rootRef ? { rootRef: traversal.rootRef } : {}),
+        nodes: traversal.nodes,
+        entries: traversal.entries.map((entry) => ({
+            key: entry.name,
+            valueType: pdfStructureValueType(entry.value),
+            ...(isPdfRef(entry.value) ? { elementRef: refSnapshot(entry.value) } : {}),
+            ...(entry.sourceNodeRef ? { sourceNodeRef: entry.sourceNodeRef } : {}),
+            ...(entry.sourceNodeLimits ? { sourceNodeLimits: entry.sourceNodeLimits } : {}),
+            indexInNode: entry.indexInNode,
+            depth: entry.depth,
+        })),
+    };
+}
+export function extractPdfLogicalStructure(document) {
+    const root = pdfStructureResolvedDict(document, document.catalog.entries.StructTreeRoot);
+    if (!root) {
+        return undefined;
+    }
+    const parentTreeNextKey = pdfNumericValue(root.entries.ParentTreeNextKey);
+    const classMap = extractClassMapEntries(document, root);
+    const namespaces = extractNamespaceDefinitions(document, root);
+    const markInfo = pdfStructureResolvedDict(document,document.catalog.entries.MarkInfo);
+    const snapshot = {
+        roleMap: extractRoleMap(document, root),
+        classMapKeys: classMap.length > 0 ? classMap.map((entry) => entry.className) : extractClassMapKeys(document, root),
+        topLevelTypes: extractTopLevelStructureTypes(document, root.entries.K),
+        topLevelKids: structureKids(document, root),
+        elements: [],
+    };
+    collectStructureElements(document, root.entries.K, snapshot.elements, new Set(), {
+        parentRef:isPdfRef(document.catalog.entries.StructTreeRoot) ? refSnapshot(document.catalog.entries.StructTreeRoot) : undefined,
+        language:pdfStructureStringValue(document.catalog.entries.Lang),
+    });
+    if (namespaces.length) snapshot.namespaces = namespaces;
+    const suspects = resolvePdfValue(document.objects,markInfo?.entries.Suspects);
+    if (typeof suspects==='boolean') snapshot.suspects = suspects;
+    const pronunciationLexicons = pdfStructureResolvedArray(document,root.entries.PronunciationLexicon)
+        .filter(isPdfRef).map(value => structureFile(document,value)).filter(Boolean);
+    if (pronunciationLexicons.length) snapshot.pronunciationLexicons = pronunciationLexicons;
+    for (const element of snapshot.elements) {
+        element.effectiveRole = effectiveRole(element,snapshot.roleMap,namespaces);
+        if (element.effectiveRole.role!=='FENote') continue;
+        const attribute=element.attributes?.find(item=>item.owner==='FENote');
+        const type=attribute?.values.NoteType;
+        if (['Footnote','Endnote','None'].includes(type)) element.noteType=type;
+    }
+    const reachable = new Set(snapshot.elements.map(element => element.ref));
+    const orphanedRefs = [...document.objects.values()].flatMap(object => {
+        if (!isPdfDict(object.value) || pdfNameValue(object.value.entries.Type) !== 'StructElem') return [];
+        const ref = refSnapshot(object);
+        return reachable.has(ref) ? [] : [ref];
+    });
+    const unlinkedRefs = [...new Set(snapshot.elements.flatMap(element => element.kids
+        .filter(kid => kid.kind === 'unresolved').map(kid => kid.ref)))];
+    if (orphanedRefs.length || unlinkedRefs.length) snapshot.unlinkedElements = { orphanedRefs, unlinkedRefs };
+    const parentTree = extractParentTree(document, root);
+    if (parentTree) {
+        snapshot.parentTree = parentTree;
+    }
+    if (classMap.length > 0) {
+        snapshot.classMap = classMap;
+    }
+    const idTree = extractIdTree(document, root);
+    if (idTree) {
+        snapshot.idTree = idTree;
+    }
+    const rootType = pdfNameValue(root.entries.Type);
+    if (rootType) {
+        snapshot.rootType = rootType;
+    }
+    if (typeof parentTreeNextKey === 'number') {
+        snapshot.parentTreeNextKey = parentTreeNextKey;
+    }
+    return snapshot;
+}
+
+export function pdfPageMarkedContent(page, operations, structure) {
+    const pageRef = isPdfRef(page.pageRef) ? refSnapshot(page.pageRef) : undefined;
+    const byMcid = new Map();
+    for (const element of structure?.elements ?? []) {
+        for (const kid of element.kids) {
+            if (kid.pageRef !== pageRef || !Number.isSafeInteger(kid.mcid)) continue;
+            const key = (kid.streamRef ?? '') + ':' + kid.mcid;
+            const ids = byMcid.get(key) ?? [];
+            ids.push(element.id);
+            byMcid.set(key,ids);
+        }
+    }
+    return operations.flatMap((operation,index) => {
+        const tagged = operation.markedContent;
+        if (!tagged) return [];
+        const properties = tagged.properties ?? {};
+        const ref = operation.scope?.contentReference?.join(':');
+        const local = !operation.scope?.resources?.length;
+        const artifact = tagged.tag === 'Artifact';
+        const hasId = Number.isSafeInteger(properties.MCID);
+        if (!hasId && !artifact && tagged.actualText===undefined && typeof properties.Lang !== 'string') return [];
+        const elementIds = hasId ? [...new Set([
+            ...(byMcid.get(ref + ':' + properties.MCID) ?? []),
+            ...(local ? byMcid.get(':' + properties.MCID) ?? [] : []),
+        ])] : [];
+        return [{ operationIndex:index, tag:tagged.tag, streamRef:ref, ...(hasId ? { mcid:properties.MCID, elementIds } : {}),
+            ...(artifact ? { artifact:true, properties } : {}),
+            ...(tagged.actualText!==undefined ? { actualText:tagged.actualText } : {}),
+            ...(typeof properties.Lang === 'string' ? { language:pdfStructureStringValue(properties.Lang) } : {}) }];
+    });
+}

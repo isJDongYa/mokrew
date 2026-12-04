@@ -1,0 +1,58 @@
+import { NativeFormat, resourceUrl } from '@mokrew/document/native';
+import type { NativeSession } from '@mokrew/document/native';
+import { imageRecognition } from '@mokrew/document/canvas/image-recognition';
+import type { FileEnvironment, ProcessEnvironment } from '@mokrew/contracts/environment';
+import { officePasswordRequiredCode } from '@mokrew/contracts/document-engine';
+import { inspectOfficeCompoundContainer } from '@mokrew/document/opc/ooxml/encryption';
+import { hasOoxmlZipSignature } from '@mokrew/document/opc/opc/package';
+import { searchPptxPresentation } from './engine/pptxRuntime/presentation/search.js';
+import type { SearchablePresentation } from './engine/pptxRuntime/presentation/search.js';
+
+type PresentationSession = NativeSession & {
+  inspectPackage(request: Record<string, unknown>, signal?: AbortSignal): unknown;
+  validateSchema(request: Record<string, unknown>, signal?: AbortSignal): Promise<unknown>;
+};
+
+export function create(files?: Pick<FileEnvironment, 'existsSync'>, processes?: Pick<ProcessEnvironment, 'spawn'>) {
+  const ocr = files && processes ? imageRecognition(processes.spawn, files.existsSync) : undefined;
+  return new NativeFormat('pptx', {
+    originalIfUnchanged: true,
+    async open({ name, bytes, password }) {
+      const compound = inspectOfficeCompoundContainer(bytes);
+      if (compound?.kind === 'legacy-presentation') throw new Error('此文件使用旧版 PowerPoint 二进制格式（.ppt），请在 PowerPoint 中另存为 PPTX。');
+      if (!compound && !hasOoxmlZipSignature(bytes)) throw new Error('未找到 OOXML ZIP 文件签名，无法打开演示文稿。');
+      if (compound && compound.kind !== 'encrypted') throw new Error('OLE 复合文件缺少可识别的 PowerPoint 文稿或 Office 加密记录。');
+      if (/\.ppt$/iu.test(name)) throw new Error('扩展名 .ppt 与 Office Open XML 封装不符，请核对原文件的 PowerPoint 格式。');
+      const engine = await import('./engine/pptxRuntime/session.js');
+      if (compound?.kind !== 'encrypted') return engine.createPptxDocumentSession(name, bytes) as unknown as NativeSession;
+      if (compound.method === 'unknown') throw new Error('不支持此 Office 加密版本 ' + compound.version);
+      const prompt = () => Object.assign(new Error('此演示文稿需要打开密码。'), { code: officePasswordRequiredCode });
+      if (!password) throw prompt();
+      try { return await engine.createPptxDocumentSessionWithPassword(name, bytes, { password }) as unknown as NativeSession }
+      catch (error) {
+        if (error instanceof Error && 'code' in error && error.code === 'INVALID_OFFICE_PASSWORD') throw prompt();
+        throw error;
+      }
+    },
+    projection({ native }, request, signal) {
+      const presentation = native as PresentationSession | undefined;
+      if (request.view === 'presentation-package') return presentation?.inspectPackage(request, signal);
+      if (request.view === 'presentation-schema-validation') return presentation?.validateSchema(request, signal);
+      if (request.view === 'presentation-timing-structure') return native?.preview?.(request);
+      if (request.view === 'screenshot-ocr') {
+        if (!ocr) throw new Error('Local image recognition is unavailable');
+        const base64 = request.pngBase64;
+        if (typeof base64 !== 'string' || base64.length > 16_000_000) throw new RangeError('PPTX OCR image exceeds the local limit');
+        const png = Buffer.from(base64, 'base64');
+        if (!png.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) throw new TypeError('PPTX OCR requires a PNG image');
+        return ocr.recognize(png, request.languages ?? [], [0, 0, 1, 1], signal).then(lines => ({ lines }));
+      }
+      if (typeof request.view === 'string' && ['shape-clipboard','svg-paint','presentation-dependencies','presentation-dependency-bundle'].includes(request.view)) return native?.preview?.(request);
+      if (request.view !== 'search') return native?.preview?.({ resourceUrlBuilder: resourceUrl });
+      const ast = native?.ast?.() as { presentation?: SearchablePresentation } | undefined;
+      const query = typeof request.query === 'string' ? request.query.trim() : '';
+      const page = typeof request.page === 'number' ? request.page : undefined;
+      return { matches: ast?.presentation ? searchPptxPresentation(ast.presentation, query, page) : [] };
+    },
+  });
+}

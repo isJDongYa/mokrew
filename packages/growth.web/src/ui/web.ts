@@ -1,0 +1,1421 @@
+import { officePasswordRequiredCode, pdfCertificateRequiredCode, pdfExternalXrefRequiredCode, pdfPasswordRequiredCode } from '@mokrew/contracts/pdf-protection';
+import { isOfficeSaveConflictCode } from '@mokrew/contracts/document-version';
+import { requestDocumentPassword, requestPdfCertificate } from './pdf-protection.js';
+import { extent, sessionDraftKey, shrinkingDocks, tabKey, toolOwnerArgs, toolOwnerKey } from '@mokrew/workbench/workbench';
+import type { Direction, Rect, SessionHome, Tab, ToolOwner } from '@mokrew/workbench/workbench';
+import { changeWindowLayout, displayedDocks, dockNumbers, editorTab, initialWindowLayout,
+  occupiedDocks, validWindowLayout, windowKind } from '@mokrew/workbench/window-layout';
+import type { OccupiedDock, WindowAction, WindowKind, WindowLayout } from '@mokrew/workbench/window-layout';
+import { eventReader, newerThan } from '@mokrew/contracts/entries';
+import { browserSearchEngine } from '@mokrew/contracts/browser-search';
+import { obj } from '@mokrew/contracts/json-values';
+import { availableViews, say, viewTab } from '@mokrew/workbench/workbench-ui';
+import type { Language, Label, Snapshot } from '@mokrew/workbench/workbench-ui';
+import type { Resource, ResultView, Session, WorkbenchRecord } from '@mokrew/contracts/schema';
+import type { ConversationReference } from '@mokrew/contracts/references';
+import { referenceKey, referenceLabel } from '@mokrew/contracts/references';
+import { Popups, button, cursor, element, field, icon, input, resourceIcon } from './dom.js';
+import type { Anchor, MenuAction } from './dom.js';
+import { createSessionView, createTreeView } from './conversation.js';
+import type { ComposerDraft, DraftInput } from './composer.js';
+import { createPanel, documentFormats, invoke, output } from './panels.js';
+import type { Panel } from './panels.js';
+import type { EditorLocation, EditorState } from './editor.js';
+import { createManagement, defaultPreferences } from './management.js';
+import type { ManagementPage, Preferences, SettingsSection } from './management.js';
+import { openPathPicker } from './path-picker.js';
+import { openExternalTabs } from './browser-connection.js';
+import type { WordPrintSettings } from './office-print.js';
+
+declare global {
+  interface Window { flushMokrewWorkbench?: () => Promise<void>; mokrew?: {
+    connection(): Promise<{ token: string; local: boolean; browserHost: boolean }>;
+    wordPrintPdf(): Promise<Uint8Array>;
+    wordPrinters(): Promise<{ name: string; displayName: string }[]>;
+    wordPrint(settings: WordPrintSettings, format?: 'pdf'): Promise<boolean>;
+    presentationDisplays(): Promise<{ id: number; label: string; width: number; height: number; current: boolean }[]>;
+    presentationWindow(displayId: number): Promise<string>;
+    wordSuggestions?(word: string, language: string): Promise<string[]>;
+    checkSpelling?(words: string[], language: string): Promise<{ word:string; suggestions:string[] }[]>;
+    spellingLanguageOverride?: boolean;
+    presentBrowser(id: string, bounds?: { x: number; y: number; width: number; height: number }): Promise<void>;
+  } }
+}
+
+const slab = document.querySelector<HTMLElement>('#workbench')!;
+const connection = document.querySelector<HTMLElement>('#connection')!;
+const activity = document.querySelector<HTMLElement>('#activity')!;
+const board = document.querySelector<HTMLElement>('#docks')!;
+const status = document.querySelector<HTMLElement>('#status')!;
+const notice = document.querySelector<HTMLElement>('#notice')!;
+const compactWidth = 768;
+const centerPages: Record<string, ManagementPage | undefined> = { settings: 'settings', templates: 'library' };
+const defaultSideWidth = () => Math.max(1, Math.round(extent * Math.min(.25, 224 / Math.max(1, innerWidth - 48))));
+const graphicalLayout = () => initialWindowLayout(defaultSideWidth());
+const windowEntries = [
+  { id: 'sessions', label: 'sessionTree', icon: 'message-square', feature: 'sessions' },
+  { id: 'session', label: 'session', icon: 'messages-square', feature: 'sessions' },
+  { id: 'archived', label: 'archive', icon: 'archive', feature: 'sessions' },
+  { id: 'files', label: 'files', icon: 'folder-open', feature: 'files' },
+  { id: 'search', label: 'search', icon: 'search', feature: 'search' },
+  { id: 'approvals', label: 'approvals', icon: 'shield-check', feature: 'approvals' },
+  { id: 'skills', label: 'skills', icon: 'book-open', feature: 'skills' },
+  { id: 'editor', label: 'editor', icon: 'code-xml', feature: 'files' },
+  { id: 'terminal', label: 'terminal', icon: 'square-terminal', feature: 'terminal' },
+  { id: 'browser', label: 'browser', icon: 'globe', feature: 'browser' },
+  { id: 'growth', label: 'extensions', icon: 'puzzle', feature: 'extensions' },
+] as const satisfies { id: WindowKind; label: Label; icon: string; feature: string }[];
+
+interface EditorTabs { files: Tab[]; activeFile?: string }
+interface WindowContent { session?: string; home?: SessionHome; editors: Record<string, EditorTabs>; extension?: Tab }
+interface MountedWindow { body: HTMLElement; panel: Panel }
+function retained<T>(key: string, fallback: T): T {
+  try { const text = localStorage.getItem(key); return text ? JSON.parse(text) as T : fallback }
+  catch { return fallback }
+}
+function restoreEditor(data?: Partial<EditorTabs>, owner: ToolOwner = {}): EditorTabs {
+  const files = new Map<string, Tab>();
+  let activeFile: string | undefined;
+  for (const tab of Array.isArray(data?.files) ? data.files : []) {
+    if (!tab || typeof tab.name !== 'string' || typeof tab.resource !== 'string' || !editorTab(tab)) continue;
+    const scoped = { ...tab, sessionId: owner.sessionId, homeWorkspaceId: owner.homeWorkspaceId };
+    const key = tabKey(scoped);
+    files.set(key, scoped);
+    if (data?.activeFile === tabKey(tab)) activeFile = key;
+  }
+  return { files: [...files.values()], activeFile: activeFile ?? [...files.keys()].at(-1) };
+}
+function updateTabOverflow(strip: HTMLElement, revealActive = false): void {
+  const row = strip.parentElement;
+  if (row?.hasAttribute('data-editor-tabs')) {
+    const controls = [...row.querySelectorAll<HTMLButtonElement>('.tab-pagination')];
+    const room = strip.clientWidth + controls.reduce((sum, control) => sum + control.offsetWidth, 0);
+    const content = [...strip.children].reduce((sum, tab) => sum + (tab as HTMLElement).offsetWidth, 0);
+    row.toggleAttribute('data-tab-overflow', content > room + 1);
+    if (revealActive) revealActiveTab(strip);
+    const previous = controls[0];
+    const next = controls[1];
+    if (previous) previous.disabled = strip.scrollLeft <= 1;
+    if (next) next.disabled = strip.scrollLeft + strip.clientWidth >= strip.scrollWidth - 1;
+  }
+}
+function revealActiveTab(strip: HTMLElement): void {
+  const active = strip.querySelector<HTMLElement>('.tab[data-active="true"]');
+  if (!active) return;
+  const visible = strip.getBoundingClientRect();
+  const tab = active.getBoundingClientRect();
+  if (tab.right > visible.right) strip.scrollLeft += tab.right - visible.right;
+  else if (tab.left < visible.left) strip.scrollLeft += tab.left - visible.left;
+}
+
+export class Workbench {
+  private token = '';
+  private timer?: number;
+  private updating?: Promise<void>;
+  private eventSignal?: AbortController;
+  private offline = false;
+  localRuntime = false;
+  nativeBrowser = false;
+  private get entry() { return window.mokrew ? 'desktop' : 'web' }
+  private headers() { return { authorization: 'Bearer ' + this.token, 'x-mokrew-entry': this.entry } }
+  state?: Snapshot;
+  private layout: WindowLayout = graphicalLayout();
+  private content: WindowContent = { editors: {} };
+  language: Language = retained('mokrew-language', defaultPreferences.language);
+  theme: 'dark' | 'light' = retained('mokrew-theme', defaultPreferences.theme);
+  private conversationSize = Math.min(20, Math.max(12, Number(retained('mokrew-conversation-size', defaultPreferences.conversationSize)) || defaultPreferences.conversationSize));
+  popups = new Popups(document.querySelector<HTMLElement>('#overlays')!);
+  private readonly windows = new Map<WindowKind, MountedWindow>();
+  editors = new Map<string, EditorState>();
+  private readonly editorLocations = new Map<string, EditorLocation>();
+  private readonly dirtyDocuments = new Set<string>();
+  private readonly drafts = new Map<string, ComposerDraft>();
+  private readonly locations = new Map<string, { terminal?: string; browser?: string }>();
+  private readonly storedEditors: Record<string, EditorTabs> = {};
+  private readonly writes = new Map<string, Promise<WorkbenchRecord | null>>();
+  private readonly storedValues = new Map<string, string>();
+  private readonly pendingDrafts = new Map<string, number>();
+  folds = new Set<string>();
+  private draggedWindow?: WindowKind;
+  private draggedFile?: string;
+  private preview?: HTMLElement;
+  private management?: ReturnType<typeof createManagement>;
+  private externalTabPanel?: ReturnType<typeof openExternalTabs>;
+  private managementReturn?: HTMLElement;
+  private compact = false;
+
+  tr(label: Label, values?: Record<string, string | number>): string { return say(this.language, label, values) }
+  get searchEngine() { return browserSearchEngine(obj(obj(this.state?.settings).runtime).browserSearchEngine) }
+  storage(suffix = ''): string { return 'mokrew:' + this.state?.tree + suffix }
+  private saveLayout(): void { localStorage.setItem(this.storage(':window-layout'), JSON.stringify(this.layout)) }
+  private saveContent(): void {
+    const { editors, ...window } = this.content;
+    localStorage.setItem(this.storage(':window-content'), JSON.stringify(window));
+    for (const [owner, editor] of Object.entries(editors)) {
+      const scope = this.recordScope(owner);
+      void this.persist('editors', owner, scope, editor).catch(error => this.report(error));
+    }
+  }
+  private recordScope(owner: string): { workspace?: string; session?: string } {
+    if (owner.startsWith('home:')) {
+      const workspace = owner.slice(5);
+      return this.state?.workspaces.some(item => item.id === workspace) ? { workspace } : {};
+    }
+    if (owner.startsWith('new:workspace:')) return { workspace: owner.slice(14) };
+    if (owner === 'new') return { workspace: this.state?.defaultWorkspaceId };
+    if (this.session(owner)?.archive) return {};
+    return { session: owner };
+  }
+  private persist(kind: WorkbenchRecord['kind'], slot: string, scope: { workspace?: string; session?: string },
+    value: unknown): Promise<WorkbenchRecord | null> {
+    if (!scope.workspace && !scope.session) return Promise.resolve(null);
+    const id = kind + ':' + slot;
+    const serialized = JSON.stringify(value);
+    const queued = this.writes.get(id);
+    if (serialized === this.storedValues.get(id) && queued) return queued;
+    this.storedValues.set(id, serialized);
+    const write = (queued?.catch(() => null) ?? Promise.resolve(null))
+      .then(() => this.api<WorkbenchRecord | null>('workbench.save', { kind, slot, ...scope, value: JSON.parse(serialized) },
+        undefined, kind === 'composer'));
+    this.writes.set(id, write);
+    void write.catch(() => { if (this.writes.get(id) === write) this.storedValues.delete(id); });
+    return write;
+  }
+  savedLocation(owner: ToolOwner, tool: 'terminal' | 'browser'): string | undefined {
+    const key = toolOwnerKey(owner);
+    return key ? this.locations.get(key)?.[tool] : undefined;
+  }
+  rememberLocation(owner: ToolOwner, tool: 'terminal' | 'browser', location: string): void {
+    const key = toolOwnerKey(owner);
+    if (!key || this.savedLocation(owner, tool) === location) return;
+    const value = { ...this.locations.get(key), [tool]: location };
+    this.locations.set(key, value);
+    void this.persist('tools', key, this.recordScope(key), value).catch(error => this.report(error));
+  }
+  private report(error: unknown): void { this.act(() => { throw error }); }
+  get selectedSession(): string | undefined { return this.content.session }
+  get toolOwner(): ToolOwner {
+    const session = this.activeSession();
+    return session ? { sessionId: session.id } : { homeWorkspaceId: this.sessionHome().workspace };
+  }
+  private editorTabs(owner = this.toolOwner): EditorTabs | undefined {
+    const key = toolOwnerKey(owner);
+    return key ? this.content.editors[key] : undefined;
+  }
+  activeEditorFile(): Tab | undefined {
+    const editor = this.editorTabs();
+    return editor?.files.find(file => tabKey(file) === editor.activeFile);
+  }
+  private requireToolOwner(owner = this.toolOwner): ToolOwner {
+    if (owner.sessionId) return { sessionId: this.requireSession(owner.sessionId) };
+    if (owner.homeWorkspaceId && this.state?.workspaces.some(workspace => workspace.id === owner.homeWorkspaceId)) {
+      return { homeWorkspaceId: owner.homeWorkspaceId };
+    }
+    throw new Error(this.tr('chooseWorkspace'));
+  }
+  private requireSession(id = this.selectedSession): string {
+    const session = id ? this.session(id) : undefined;
+    if (!session || session.archive) throw new Error(this.tr('selectCurrentSession'));
+    return session.id;
+  }
+  saveFolds(): void { localStorage.setItem(this.storage(':folds'), JSON.stringify([...this.folds])) }
+  editorBuffer(key: string): EditorState | undefined { return this.editors.get(key) }
+  saveEditor(key: string, value: EditorState | null): void {
+    const owner = (JSON.parse(key) as string[])[3];
+    if (!owner) return;
+    if (value) this.editors.set(key, value);
+    else this.editors.delete(key);
+    void this.persist('editor', key, this.recordScope(owner), value).catch(error => this.report(error));
+  }
+  takeEditorLocation(key: string): EditorLocation | undefined {
+    const location = this.editorLocations.get(key);
+    this.editorLocations.delete(key);
+    return location;
+  }
+  dirtyFile(paths: string[]): string | undefined {
+    const matches = new Set(paths);
+    const editors = Object.values(this.content.editors);
+    for (const tab of editors.flatMap(editor => editor?.files ?? [])) {
+      if (tab.type !== 'editor' || !tab.resource || !matches.has(tab.resource)) continue;
+      const buffer = this.editorBuffer(tabKey(tab));
+      if (buffer && buffer.text !== buffer.original) return tab.name;
+    }
+    return undefined;
+  }
+  refreshFiles(paths: string[]): void {
+    if (!paths.length) return;
+    const changed = new Set(paths);
+    const panel = this.windows.get('editor')?.panel;
+    if (panel?.refreshFiles) this.act(() => panel.refreshFiles!(changed));
+  }
+  draft(id: string): ComposerDraft {
+    let entry = this.drafts.get(id);
+    if (!entry) {
+      entry = { value: { text: '', references: [] } };
+      this.drafts.set(id, entry);
+    }
+    return entry;
+  }
+  addConversationReferences(items: ConversationReference[]): void {
+    const session = this.activeSession();
+    const key = session?.id ?? this.homeDraftKey();
+    const entry = this.draft(key);
+    if (entry.pending || session?.turns.some(turn => turn.id === session.activeTurnId && turn.status === 'waiting')) {
+      throw new Error(this.tr('approvalSwitchToResolve'));
+    }
+    const value = [...new Map([...entry.value.references, ...items].map(item => [referenceKey(item), item])).values()];
+    this.putDraft(key, { ...entry.value, references: value, submission: undefined });
+    if (!this.compact && !this.layout.maximized && !occupiedDocks(this.layout).some(dock => dock.window === 'session')) {
+      this.mutate({ type: 'show', window: 'session' });
+    }
+  }
+  putDraft(id: string, draft: DraftInput): void {
+    const entry = this.draft(id);
+    entry.value = draft;
+    entry.update?.();
+    clearTimeout(this.pendingDrafts.get(id));
+    this.pendingDrafts.set(id, window.setTimeout(() => this.savePendingDraft(id), 120));
+  }
+  savePendingDraft(id: string): void {
+    if (this.pendingDrafts.has(id)) void this.flushDraft(id).catch(error => this.report(error));
+  }
+  flushDraft(id: string, value = this.draft(id).value): Promise<WorkbenchRecord | null> {
+    clearTimeout(this.pendingDrafts.get(id));
+    this.pendingDrafts.delete(id);
+    const empty = !value.text && !value.references.length && !value.template && !value.permissionMode;
+    return this.persist('composer', id, this.recordScope(id), empty ? null : value);
+  }
+  acceptDraft(id: string): void {
+    this.storedValues.delete('composer:' + id);
+    this.writes.delete('composer:' + id);
+    const entry = this.draft(id);
+    entry.value = { text: '', references: [], template: entry.value.template, permissionMode: entry.value.permissionMode };
+    entry.update?.();
+  }
+  async flushWorkbench(): Promise<void> {
+    await Promise.allSettled([...this.writes.values(), ...[...this.pendingDrafts.keys()].map(id => this.flushDraft(id))]);
+  }
+  markTabDirty(tab: Tab, dirty: boolean): void {
+    const key = tabKey(tab);
+    if (tab.type === 'document') {
+      if (dirty) this.dirtyDocuments.add(key);
+      else this.dirtyDocuments.delete(key);
+    }
+    for (const label of board.querySelectorAll<HTMLElement>('.tab[data-tab-key]')) {
+      if (label.dataset.tabKey === key) label.querySelector<HTMLElement>('.tab-dirty')!.hidden = !dirty;
+    }
+  }
+
+  async api<T>(action: string, args: Record<string, unknown> = {}, signal?: AbortSignal, keepalive = false): Promise<T> {
+    const payload = JSON.stringify({ action, args });
+    const response = await fetch('/api/action', {
+      method: 'POST', credentials: 'omit', headers: { ...this.headers(), 'content-type': 'application/json' },
+      body: payload, signal, keepalive: keepalive && new TextEncoder().encode(payload).length <= 32 * 1024,
+    });
+    const body = await response.json() as { result: T; error?: string; code?: string; fileName?: string };
+    if (!response.ok) {
+      const error = new Error(body.error ?? String(response.status));
+      if (body.code === pdfExternalXrefRequiredCode) throw Object.assign(error, { code: body.code, fileName: body.fileName });
+      throw body.code === pdfPasswordRequiredCode || body.code === pdfCertificateRequiredCode || body.code === officePasswordRequiredCode || isOfficeSaveConflictCode(body.code)
+        ? Object.assign(error, { code: body.code }) : error;
+    }
+    return body.result;
+  }
+
+  async resourceBlob(id: string, signal?: AbortSignal): Promise<Blob> {
+    const response = await fetch('/api/resource/' + encodeURIComponent(id), { headers: this.headers(), signal });
+    if (!response.ok) throw new Error(this.tr('resourceUnavailable'));
+    return response.blob();
+  }
+  async objectUrl(id: string): Promise<string> {
+    return URL.createObjectURL(await this.resourceBlob(id));
+  }
+  async resultDetails<T>(id: string, signal?: AbortSignal): Promise<T> {
+    const response = await fetch('/api/resource/' + encodeURIComponent(id), {
+      headers: this.headers(), credentials: 'omit', signal,
+    });
+    if (!response.ok) throw new Error(this.tr('resourceUnavailable'));
+    return response.json() as Promise<T>;
+  }
+  async upload(file: File, workspace?: string): Promise<Resource> {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    let binary = '';
+    for (let i = 0; i < bytes.length; i += 4096) binary += String.fromCharCode(...bytes.subarray(i, i + 4096));
+    return this.api('resource.upload', { name: file.name, base64: btoa(binary), workspace });
+  }
+  alert(message: unknown): void {
+    notice.textContent = message instanceof Error ? message.message : String(message);
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = window.setTimeout(() => { notice.textContent = '' }, 5000);
+  }
+  act(run: () => void | Promise<unknown>): void {
+    void Promise.resolve().then(run).catch(error => this.alert(error));
+  }
+
+  connect(): void {
+    document.documentElement.dataset.theme = this.theme;
+    document.documentElement.lang = this.language;
+    document.documentElement.style.setProperty('--conversation-font-size', this.conversationSize + 'px');
+    this.renderStatus();
+    window.addEventListener('pagehide', () => {
+      for (const id of this.pendingDrafts.keys()) this.savePendingDraft(id);
+    });
+    window.addEventListener('resize', () => {
+      if (!this.state) return;
+      const compact = innerWidth < compactWidth;
+      if (compact !== this.compact) this.render();
+      else for (const strip of board.querySelectorAll<HTMLElement>('.tabs')) updateTabOverflow(strip, true);
+    });
+    this.act(async () => {
+      const desktop = await window.mokrew?.connection().catch(() => undefined);
+      this.localRuntime = desktop?.local === true;
+      this.nativeBrowser = desktop?.browserHost === true;
+      const token = desktop?.token || sessionStorage.getItem('mokrew-token');
+      if (!token) { this.showLogin(); return }
+      try { await this.signIn(token) } catch (error) { this.showLogin(error) }
+    });
+  }
+  private showLogin(failure?: unknown): void {
+    const form = element('form', 'login');
+    const password = input('', '', 'password');
+    password.setAttribute('aria-label', this.tr('token'));
+    password.autocomplete = 'off';
+    password.required = true;
+    const go = element('button', 'primary-button', this.tr('connect'));
+    go.type = 'submit';
+    const error = element('p', 'connection-error');
+    error.setAttribute('role', 'alert');
+    const report = (value?: unknown) => {
+      error.hidden = value === undefined;
+      error.textContent = value === undefined ? '' : this.tr('connectionFailed', {
+        reason: value instanceof Error ? value.message : String(value),
+      });
+    };
+    report(failure);
+    form.append(field(this.tr('token'), password), error, go);
+    connection.replaceChildren(form);
+    connection.hidden = false;
+    form.addEventListener('submit', e => {
+      e.preventDefault();
+      if (go.disabled) return;
+      go.disabled = true;
+      go.textContent = this.tr('connecting');
+      form.setAttribute('aria-busy', 'true');
+      report();
+      this.act(async () => {
+        try { await this.signIn(password.value) }
+        catch (failure) { report(failure); password.focus(); password.select() }
+        finally {
+          form.removeAttribute('aria-busy');
+          go.textContent = this.tr('connect');
+          go.disabled = false;
+        }
+      });
+    });
+    password.focus();
+  }
+  private async signIn(token: string): Promise<void> {
+    this.token = token.trim();
+    try {
+      this.state = await this.api('runtime.snapshot');
+    } catch (error) { this.token = ''; throw error }
+    sessionStorage.setItem('mokrew-token', this.token);
+    for (const item of await this.api<WorkbenchRecord[]>('workbench.list')) {
+      const id = item.kind + ':' + item.slot;
+      this.storedValues.set(id, JSON.stringify(item.value));
+      this.writes.set(id, Promise.resolve(item));
+      if (item.kind === 'composer') this.drafts.set(item.slot, { value: item.value as DraftInput });
+      if (item.kind === 'editor') this.editors.set(item.slot, item.value as EditorState);
+      if (item.kind === 'editors') this.storedEditors[item.slot] = item.value as EditorTabs;
+      if (item.kind === 'tools') this.locations.set(item.slot, item.value as { terminal?: string; browser?: string });
+    }
+    this.restoreWorkspace();
+    this.folds = new Set(retained(this.storage(':folds'), []));
+    this.updateMovedFiles();
+    connection.hidden = true;
+    connection.replaceChildren();
+    slab.hidden = false;
+    this.render();
+    this.events();
+  }
+  private restoreWorkspace(): void {
+    this.layout = graphicalLayout();
+    this.content = { editors: {} };
+    const saved = retained<WindowLayout | undefined>(this.storage(':window-layout'), undefined);
+    if (saved && validWindowLayout(saved)) this.layout = saved;
+    const content = retained<Partial<WindowContent> | undefined>(this.storage(':window-content'), undefined);
+    if (content) {
+      this.content.home = content.home && {
+        workspace: typeof content.home.workspace === 'string' ? content.home.workspace : undefined,
+      };
+      if (content.extension?.type === 'growth') this.content.extension = content.extension;
+
+
+    }
+    this.content.editors = Object.fromEntries(Object.entries(this.storedEditors).map(([key, editor]) => [
+      key, restoreEditor(editor, key.startsWith('home:') ? { homeWorkspaceId: key.slice(5) } : { sessionId: key }),
+    ]));
+    this.saveLayout();
+    this.saveContent();
+  }
+  refresh(): Promise<void> {
+    return this.updating ??= this.read().finally(() => { this.updating = undefined });
+  }
+  private async read(): Promise<void> {
+    const snapshot = await this.api<Snapshot>('runtime.snapshot');
+    const previous = this.activeSession();
+    const home = this.sessionHome();
+    this.state = snapshot;
+    const session = this.activeSession();
+    const sessionMissing = Boolean(this.content.session && !session);
+    const nextHome = this.sessionHome();
+    const homeChanged = !this.content.session && nextHome.workspace !== home.workspace;
+    if (sessionMissing || homeChanged) {
+      if (sessionMissing || home.workspace !== nextHome.workspace) this.releaseSessionWindows();
+      delete this.content.session;
+      this.content.home = sessionMissing ? this.sessionHome({ workspace: previous?.workspaceId }) : nextHome;
+      this.saveContent();
+    }
+    const filesChanged = this.updateMovedFiles();
+    this.offline = false;
+    if (sessionMissing || homeChanged || previous?.name !== session?.name || previous?.workspaceId !== session?.workspaceId
+      || filesChanged) { this.render(); return }
+    this.renderStatus();
+    for (const window of this.windows.values()) window.panel.update?.();
+    this.management?.update();
+    this.externalTabPanel?.update();
+  }
+  private updateMovedFiles(): boolean {
+    const key = this.storage(':file-revision');
+    const moves = this.state?.fileMoves ?? [];
+    const latest = moves.at(-1)?.revision ?? 0;
+    const saved = Number(localStorage.getItem(key) ?? latest);
+    const pending = moves.filter(move => move.revision > saved);
+    if (!pending.length) { localStorage.setItem(key, String(latest)); return false }
+    const editors = Object.values(this.content.editors);
+    const tabs = editors.flatMap(editor => editor?.files.flatMap(tab => tab.type === 'editor' && tab.resource
+      ? [{ editor, tab, path: tab.resource }] : []) ?? []);
+    const changes = tabs.flatMap(item => {
+      let path = item.path;
+      for (const move of pending) {
+        if (path === move.from || path.startsWith(move.from + '/') || path.startsWith(move.from + '\\')) {
+          path = move.to + path.slice(move.from.length);
+        }
+      }
+      return path === item.path ? [] : [{ ...item, next: path }];
+    });
+    if (changes.length) {
+      this.windows.get('editor')?.panel.dispose?.();
+      this.windows.delete('editor');
+      for (const item of changes) {
+        const old = tabKey(item.tab);
+        item.tab.resource = item.next;
+        item.tab.name = item.next.split(/[\\/]/).at(-1) ?? item.tab.name;
+        const newKey = tabKey(item.tab);
+        if (item.editor.activeFile === old) item.editor.activeFile = newKey;
+        const editor = this.editors.get(old);
+        if (editor) { this.saveEditor(old, null); this.saveEditor(newKey, editor) }
+
+      }
+      this.saveContent();
+    }
+    localStorage.setItem(key, String(latest));
+    return changes.length > 0;
+  }
+  private events(): void {
+    this.eventSignal?.abort();
+    const signal = this.eventSignal = new AbortController();
+    const follow = async () => {
+      let update: number | undefined;
+      while (!signal.signal.aborted) {
+        try {
+          await this.refresh();
+          const result = await fetch('/api/events', { headers: this.headers(), signal: signal.signal });
+          if (!result.ok || !result.body) throw new Error(this.tr('eventConnectionFailed'));
+          const reader = result.body.getReader();
+          const consume = eventReader(cursor => {
+            if (!this.state || !newerThan(cursor, this.state.cursor) || update) return;
+            update = window.setTimeout(() => {
+              update = undefined;
+              void this.refresh().catch(() => { this.offline = true; this.renderStatus() });
+            }, 42);
+          });
+          try {
+            for (;;) {
+              const { done, value } = await reader.read();
+              if (done) break;
+              consume(value);
+            }
+          } finally { await reader.cancel().catch(() => undefined); reader.releaseLock() }
+        } catch {
+          if (signal.signal.aborted) return;
+          this.offline = true; this.renderStatus();
+        }
+        await new Promise(resolve => setTimeout(resolve, 1000));
+      }
+    };
+    void follow();
+  }
+
+  private mutate(action: WindowAction): void {
+    this.popups.closeAll();
+    this.layout = changeWindowLayout(this.layout, action);
+    this.saveLayout();
+    this.render();
+  }
+  private updateFocus(dock: OccupiedDock): void {
+    if (this.layout.focus === dock.id) return;
+    this.layout = changeWindowLayout(this.layout, { type: 'focus', dock: dock.id });
+    this.saveLayout();
+    if (this.compact) this.render();
+    else {
+      for (const surface of board.querySelectorAll<HTMLElement>('[data-dock]')) surface.dataset.focused = String(surface.dataset.dock === String(dock.id));
+    }
+  }
+  open(tab: Tab): void {
+    const page = centerPages[tab.type];
+    if (page) { this.openManagement(page); return }
+    const window = windowKind(tab.type);
+    if (!window) throw new Error(this.tr('viewUnavailable'));
+    if (window === 'session' && tab.resource) { this.openSession(tab.resource); return }
+    if (editorTab(tab)) {
+      const owner = this.requireToolOwner(toolOwnerKey(tab) ? tab : undefined);
+      const ownerKey = toolOwnerKey(owner)!;
+      const file = { ...tab, ...owner };
+      const editor = this.content.editors[ownerKey] ??= { files: [] };
+      const key = tabKey(file);
+      if (!editor.files.some(item => tabKey(item) === key)) editor.files.push(file);
+      editor.activeFile = key;
+      this.saveContent();
+      if (toolOwnerKey(this.toolOwner) !== ownerKey) return;
+    }
+    if (window === 'browser' && tab.resource) {
+      this.act(() => this.revealBrowserPage(tab));
+      return;
+    }
+    if (window === 'growth') { this.content.extension = tab; this.saveContent() }
+    this.mutate({ type: 'show', window });
+    if (window === 'editor') this.windows.get('editor')?.panel.reveal?.();
+  }
+  private async revealBrowserPage(tab: Tab): Promise<void> {
+    const id = tab.resource!;
+    const owner = this.requireToolOwner(toolOwnerKey(tab) ? tab : undefined);
+    const key = toolOwnerKey(owner);
+    const find = () => this.state?.browser.find(page => page.id === id && toolOwnerKey(page) === key);
+    if (!find()) await this.refresh();
+    if (key !== toolOwnerKey(this.toolOwner)) return;
+    const page = find();
+    if (!page) throw new Error(this.tr('resourceUnavailable'));
+    if (page.externalBrowser) await this.api('browser.focus', { ...toolOwnerArgs(owner), id });
+    else {
+      this.mutate({ type: 'show', window: 'browser' });
+      this.windows.get('browser')?.panel.selectPage?.(id);
+    }
+  }
+  session(id: string): Session | undefined { return this.state?.sessions.find(session => session.id === id) }
+  private activeSession(): Session | undefined {
+    const session = this.content.session ? this.session(this.content.session) : undefined;
+    return session?.archive ? undefined : session;
+  }
+  private releaseSessionWindows(): void {
+    for (const window of ['editor', 'terminal', 'browser'] as const) {
+      this.windows.get(window)?.panel.dispose?.();
+      this.windows.delete(window);
+    }
+  }
+  openSession(id: string): void {
+    const session = this.session(id);
+    if (!session || session.archive) throw new Error(this.tr('sessionUnavailable'));
+    if (this.selectedSession !== id) this.releaseSessionWindows();
+    this.content.session = id;
+    delete this.content.home;
+    this.saveContent();
+    this.mutate({ type: 'show', window: 'session' });
+  }
+  sessionHome(home = this.content.home): SessionHome {
+    const workspace = home?.workspace;
+    return {
+      workspace: this.state?.workspaces.some(item => item.id === workspace) ? workspace : this.state?.defaultWorkspaceId,
+    };
+  }
+  homeDraftKey(home = this.sessionHome()): string {
+    return sessionDraftKey({ workspace: home.workspace }, this.state?.defaultWorkspaceId);
+  }
+  newSession(home: SessionHome = {}): void {
+    const owner = this.toolOwner;
+    const current = this.activeSession()?.workspaceId ?? owner.homeWorkspaceId;
+    const target = this.sessionHome({ ...home, workspace: home.workspace ?? current });
+    if (owner.sessionId || owner.homeWorkspaceId !== target.workspace) this.releaseSessionWindows();
+    delete this.content.session;
+    this.content.home = target;
+    this.saveContent();
+    this.mutate({ type: 'show', window: 'session' });
+    board.querySelector<HTMLTextAreaElement>('.session-home textarea')?.focus({ preventScroll: true });
+  }
+  async openSentSession(id: string, draftKey: string): Promise<void> {
+    await this.refresh();
+    if (!this.session(id)) await this.refresh();
+    const session = this.session(id);
+    if (!session) throw new Error(this.tr('sessionUnavailable'));
+    const workspaceRevealed = this.folds.delete('workspace:' + (session.workspaceId ?? ''));
+    const parentRevealed = session.parentId && this.folds.delete(session.parentId);
+    if (workspaceRevealed || parentRevealed) this.saveFolds();
+    if (!this.content.session && this.homeDraftKey() === draftKey
+      && displayedDocks(this.layout, this.compact).some(dock => dock.window === 'session')) this.openSession(id);
+    else if (workspaceRevealed || parentRevealed) this.windows.get('sessions')?.panel.update?.();
+  }
+  private pickPdfExternalXref(file: string, workspace?: string): Promise<string | undefined> {
+    return new Promise(resolve => {
+      let chosen: string | undefined;
+      const picker = openPathPicker(this, {
+        kind: 'file', title: this.tr('pdfExternalXrefTitle', { file }), accept: this.tr('confirm'), workspace,
+        confirm: async ([path]) => {
+          if (path.split(/[\\/]/u).at(-1) !== file) throw new Error(this.tr('pdfExternalXrefExpected', { file }));
+          chosen = path;
+        },
+        accepted: () => resolve(chosen),
+        cancelled: () => resolve(undefined),
+      });
+      if (!picker) resolve(undefined);
+    });
+  }
+
+  private async requestDocument(name: string, args: Record<string, unknown>) {
+    type Opened = { id: string; name: string };
+    const workspace = typeof args.workspace === 'string' ? args.workspace : undefined;
+    const companions = new Map<string, string>();
+    const open = async (options: Record<string, unknown>, signal?: AbortSignal): Promise<Opened | undefined> => {
+      while (true) {
+        try {
+          return await this.api<Opened>('document.open', { ...options,
+            ...(companions.size ? { pdfExternalXrefPaths: [...companions.values()] } : {}),
+          }, signal);
+        } catch (error) {
+          if (!(error instanceof Error) || !('code' in error) || error.code !== pdfExternalXrefRequiredCode
+            || !('fileName' in error) || typeof error.fileName !== 'string') throw error;
+          const file = error.fileName;
+          if (!this.localRuntime || typeof options.path !== 'string') throw new Error(this.tr('pdfExternalXrefDesktopOnly', { file }));
+          if (options.password !== undefined || options.recipientIdentityPath !== undefined) throw new Error(this.tr('pdfExternalXrefEncrypted'));
+          if (companions.has(file)) throw new Error(this.tr('pdfExternalXrefUnavailable', { file }));
+          const path = await this.pickPdfExternalXref(file, workspace);
+          if (!path || signal?.aborted) return;
+          companions.set(file, path);
+        }
+      }
+    };
+    try { return await open(args) }
+    catch (error) {
+      if (!(error instanceof Error) || !('code' in error)) throw error;
+      if (companions.size && (error.code === pdfCertificateRequiredCode || error.code === pdfPasswordRequiredCode)) {
+        throw new Error(this.tr('pdfExternalXrefEncrypted'));
+      }
+      if (error.code === pdfCertificateRequiredCode) {
+        return requestPdfCertificate(this, name, workspace, (recipientIdentityPath, recipientIdentityPassword, signal) =>
+          open({ ...args, recipientIdentityPath, recipientIdentityPassword }, signal));
+      }
+      if (error.code !== pdfPasswordRequiredCode && error.code !== officePasswordRequiredCode) throw error;
+      return requestDocumentPassword(this, name, error.code, (password, signal) => open({ ...args, password }, signal));
+    }
+  }
+
+  async openPath(path: string, workspaceId?: string, location?: EditorLocation, requestedOwner?: ToolOwner, readOnly?: boolean): Promise<void> {
+    const owner = this.requireToolOwner(requestedOwner);
+    if (documentFormats.test(path)) {
+      const value = await this.requestDocument(path.split(/[\\/]/).at(-1) || path, { path, workspace: workspaceId, ...toolOwnerArgs(owner) });
+      if (!value) return;
+      this.open({ type: 'document', name: value.name, resource: value.id, path, workspaceId, readOnly, ...owner });
+    } else {
+      const tab = { type: 'editor', name: path.split(/[\\/]/).at(-1) || path, resource: path, workspaceId, readOnly, ...owner };
+      if (location) this.editorLocations.set(tabKey(tab), location);
+      this.open(tab);
+    }
+  }
+  async openDetectedDocument(tab: Tab, active: () => boolean): Promise<void> {
+    const owner = this.requireToolOwner(tab);
+    const key = tabKey(tab);
+    const value = await this.requestDocument(tab.name, {
+      path: tab.resource, workspace: tab.workspaceId, ...toolOwnerArgs(owner),
+    });
+    if (!value) return;
+    const editor = this.editorTabs(owner);
+    if (!editor || !active() || editor.activeFile !== key) return;
+    const document: Tab = { type: 'document', name: value.name, resource: value.id, path: tab.resource, workspaceId: tab.workspaceId, ...owner };
+    const nextKey = tabKey(document);
+    if (editor.files.some(file => tabKey(file) === nextKey)) editor.files = editor.files.filter(file => tabKey(file) !== key);
+    else editor.files = editor.files.map(file => tabKey(file) === key ? document : file);
+    this.editorLocations.delete(key);
+    this.open(document);
+  }
+  async openResult(view: ResultView, workspaceId?: string, sessionId?: string): Promise<void> {
+    if (view.type === 'file') { await this.openPath(view.resource, workspaceId, undefined, sessionId ? { sessionId } : undefined); return }
+    if (view.type === 'webpage') { await this.revealBrowserPage({ ...view, workspaceId, sessionId }); return }
+    this.open({ ...view, workspaceId, sessionId });
+  }
+  private readonly documentReferences = new Map<string, Extract<ConversationReference, { kind: 'document' }>>();
+  private directoryReference?: Extract<ConversationReference, { kind: 'directory' | 'file' }>;
+
+  takeDocumentReference(id: string): Extract<ConversationReference, { kind: 'document' }> | undefined {
+    const value = this.documentReferences.get(id);
+    this.documentReferences.delete(id);
+    return value;
+  }
+
+  takeDirectoryReference() {
+    const value = this.directoryReference;
+    delete this.directoryReference;
+    return value;
+  }
+
+  showReferenceExcerpt(value: ConversationReference, changed = false): void {
+    const panel = element('dialog', 'path-picker skill-reference-picker');
+    const heading = element('header', 'path-picker-header');
+    heading.append(element('h2', 'path-picker-title', referenceLabel(value)),
+      button(this.tr('close'), () => panel.close(), 'x', 'path-picker-icon'));
+    panel.append(heading);
+    if (changed) panel.append(element('p', 'navigator-feedback', this.tr('referenceChanged')));
+    const content = 'excerpt' in value ? value.excerpt : value.kind === 'skill' ? value.content : undefined;
+    const location = value.kind === 'document' ? JSON.stringify(value.anchor, null, 2) : 'path' in value ? value.path : '';
+    panel.append(element('pre', 'reference-excerpt', [content, location].filter(Boolean).join('\n\n')));
+    panel.addEventListener('close', () => panel.remove(), { once: true });
+    document.body.append(panel);
+    panel.showModal();
+  }
+
+  async openConversationReference(value: ConversationReference, session?: Session): Promise<void> {
+    const requestedOwner = session ? { sessionId: session.id } : undefined;
+    if (value.kind === 'resource') { await this.openResource(value.id, session); return }
+    if (value.kind === 'skill') {
+      if (value.content) this.showReferenceExcerpt(value);
+      else {
+        const skill = await this.api<{ name: string; body: string }>('skill.show', { id: value.id });
+        this.showReferenceExcerpt({ ...value, name: skill.name, content: skill.body });
+      }
+      return;
+    }
+    if (value.kind === 'directory') {
+      if (!value.workspaceId) { this.showReferenceExcerpt(value); return }
+      this.directoryReference = value;
+      this.openFiles();
+      this.windows.get('files')?.panel.update?.();
+      return;
+    }
+    if (value.kind === 'document') {
+      const owner = this.requireToolOwner(requestedOwner);
+      const status = await this.api<{ revision: number; version: string; name: string }>('document.status', { id: value.documentId,
+        ...toolOwnerArgs(owner) }).catch(() => undefined);
+      if (!status || status.revision !== value.revision || (value.version && value.version !== status.version)) {
+        this.showReferenceExcerpt(value, true);
+        return;
+      }
+      this.documentReferences.set(value.documentId, value);
+      this.open({ type: 'document', name: status.name, path: value.path, resource: value.documentId, workspaceId: value.workspaceId, ...owner });
+      this.windows.get('editor')?.panel.update?.();
+      return;
+    }
+    const location = value.kind === 'text' ? { ...value.start, endLine: value.end.line, endColumn: value.end.column,
+      version: value.version, excerpt: value.excerpt } : undefined;
+    await this.openPath(value.path, value.workspaceId, location, requestedOwner);
+  }
+  async openResource(id: string, session?: Session): Promise<void> {
+    const requestedOwner = session ? { sessionId: session.id } : this.toolOwner;
+    const resource = await this.api<Resource>('resource.describe', { id });
+    if (documentFormats.test(resource.name)) {
+      const owner = this.requireToolOwner(requestedOwner);
+      const value = await this.requestDocument(resource.name, {
+        resource: id, workspace: session?.workspaceId, ...toolOwnerArgs(owner),
+      });
+      if (!value) return;
+      this.open({ type: 'document', name: value.name, resource: value.id, workspaceId: session?.workspaceId, ...owner });
+    } else if (resource.mime.startsWith('image/')) {
+      this.open({ type: 'image', name: resource.name, resource: id, mime: resource.mime, ...requestedOwner });
+    } else {
+      const url = await this.objectUrl(id);
+      const entry = element('a');
+      entry.href = url; entry.download = resource.name; entry.click();
+      setTimeout(() => URL.revokeObjectURL(url), 2000);
+    }
+  }
+
+  saveDocumentAs(scope: { id?: string; workspace?: string } & ReturnType<typeof toolOwnerArgs>, document: { name: string; path?: string },
+    accepted: () => void | Promise<void>): void {
+    const editor = this.editorTabs(this.toolOwner);
+    openPathPicker(this, { kind: 'save', title: this.tr('saveAs'), accept: this.tr('save'), workspace: scope.workspace,
+      name: document.name, path: document.path, confirm: async ([path]) => {
+        const saved = await this.api<{ name: string; path: string }>('document.save', { ...scope, path });
+        const tab = editor?.files.find(item => item.type === 'document' && item.resource === scope.id);
+        if (tab && tab.path !== saved.path) {
+          tab.name = saved.name;
+          tab.path = saved.path;
+          this.saveContent();
+          this.render();
+        }
+      }, accepted });
+  }
+
+  form(anchor: Anchor, fields: { id: string; label: string; value?: string; type?: string; step?: string; options?: { value: string; label: string }[] }[],
+    run: (form: Record<string, string>) => unknown | Promise<unknown>, accept = this.tr('confirm')): void {
+    const panel = element('div', 'menu form-popover');
+    const form = element('form');
+    const inputs = fields.map(spec => {
+      const control = spec.options ? element('select') : spec.type === 'textarea' ? element('textarea') : input('', spec.value, spec.type);
+      if (control instanceof HTMLSelectElement) control.append(...(spec.options ?? []).map(item => new Option(item.label, item.value)));
+      if (control instanceof HTMLInputElement && spec.step) control.step = spec.step;
+      if (spec.value !== undefined) control.value = spec.value;
+      control.setAttribute('aria-label', spec.label);
+      return { id: spec.id, control, view: field(spec.label, control) };
+    });
+    const submit = element('button', 'primary-button', accept);
+    submit.type = 'submit';
+    form.append(...inputs.map(item => item.view), submit);
+    panel.append(form);
+    form.addEventListener('submit', event => {
+      event.preventDefault();
+      if (submit.disabled) return;
+      submit.disabled = true;
+      this.act(async () => {
+        try {
+          await run(Object.fromEntries(inputs.map(item => [item.id, item.control.value])));
+          if (panel.isConnected) this.popups.close();
+        } finally { submit.disabled = false }
+      });
+    });
+    this.popups.open(anchor, panel);
+  }
+  preferences(): Preferences {
+    return { theme: this.theme, language: this.language, conversationSize: this.conversationSize };
+  }
+  applyPreferences(preference: Preferences): void {
+    const relabel = this.language !== preference.language || this.theme !== preference.theme;
+    this.theme = preference.theme;
+    this.language = preference.language;
+    this.conversationSize = preference.conversationSize;
+    localStorage.setItem('mokrew-theme', JSON.stringify(this.theme));
+    localStorage.setItem('mokrew-language', JSON.stringify(this.language));
+    localStorage.setItem('mokrew-conversation-size', JSON.stringify(this.conversationSize));
+    document.documentElement.dataset.theme = this.theme;
+    document.documentElement.lang = this.language;
+    document.documentElement.style.setProperty('--conversation-font-size', this.conversationSize + 'px');
+    if (relabel) this.render(true);
+  }
+  openManagement(page: ManagementPage = 'home', section?: SettingsSection): void {
+    if (!this.management) {
+      this.managementReturn = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
+      this.management = createManagement(this, () => this.closeManagement());
+      slab.inert = true;
+      document.body.append(this.management.root);
+      activity.querySelector('[data-rail-view="settings"]')?.setAttribute('aria-expanded', 'true');
+    }
+    this.management.show(page, section);
+  }
+  private closeManagement(): void {
+    this.popups.closeAll();
+    this.management?.dispose();
+    this.management = undefined;
+    slab.inert = false;
+    const gear = activity.querySelector<HTMLElement>('[data-rail-view="settings"]');
+    gear?.setAttribute('aria-expanded', 'false');
+    const saved = this.managementReturn;
+    this.managementReturn = undefined;
+    if (saved?.isConnected) saved.focus({ preventScroll: true });
+    else gear?.focus({ preventScroll: true });
+  }
+  showExternalTabs(browserId?: string): void {
+    if (this.externalTabPanel) { this.externalTabPanel.close(); return }
+    const owner = this.requireToolOwner();
+    if (this.management) this.closeManagement();
+    const anchor = activity.querySelector<HTMLButtonElement>('[data-rail-view="external-browser-tabs"]');
+    if (!anchor) throw new Error(this.tr('viewUnavailable'));
+    anchor.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    anchor.focus({ preventScroll: true });
+    let closed = false;
+    const panel = openExternalTabs(this, anchor, owner, () => { closed = true; this.externalTabPanel = undefined }, browserId);
+    if (!closed) this.externalTabPanel = panel;
+  }
+  private windowLabel(window: WindowKind): string {
+    return this.tr(windowEntries.find(item => item.id === window)!.label);
+  }
+  private availableWindows() {
+    const enabled = new Set<string>(availableViews(this.state).map(view => view.id));
+    const extensions = this.content.extension || this.state?.extensions.entries.some(entry => entry.views.length);
+    return windowEntries.filter(entry => {
+      if (entry.id === 'growth') return Boolean(extensions);
+      if (entry.id === 'approvals') return this.state?.available.actions.includes('approval.revoke');
+      return enabled.has(entry.feature);
+    });
+  }
+  openFiles(): void { this.mutate({ type: 'show', window: 'files' }) }
+  private activateRail(window: WindowKind): void {
+    const current = displayedDocks(this.layout, this.compact).find(dock => dock.window === window);
+    this.mutate(current ? { type: 'hide', docks: [current.id] } : { type: 'show', window });
+  }
+  private dockChoices(window: WindowKind): MenuAction[] {
+    return dockNumbers.map(id => {
+      const occupant = this.layout.docks[id - 1]?.window;
+      return {
+        label: this.tr('dockNumber', { number: id }) + (occupant ? ' · ' + this.windowLabel(occupant) : ''),
+        icon: id === this.layout.assignments[window] ? 'check' : undefined,
+        run: () => this.mutate({ type: 'show', dock: id, window }),
+      };
+    });
+  }
+  private renderActivity(): void {
+    this.externalTabPanel?.close();
+    const previous = (document.activeElement as HTMLElement | null)?.dataset.railView;
+    const shown = new Set(displayedDocks(this.layout, this.compact).map(dock => dock.window));
+    const navigation = element('div', 'rail-main');
+    const utility = element('div', 'rail-utility');
+    for (const entry of this.availableWindows()) {
+      const control = button(this.tr(entry.label), () => this.activateRail(entry.id), entry.icon);
+      const visible = String(shown.has(entry.id));
+      control.dataset.railView = entry.id;
+      control.dataset.selected = visible;
+      control.setAttribute('aria-pressed', visible);
+      const menu = (anchor: Anchor) => this.popups.menu(anchor, this.dockChoices(entry.id), { caption: this.tr('moveToDock') });
+      control.addEventListener('contextmenu', event => { event.preventDefault(); menu(cursor(event)) });
+      control.addEventListener('keydown', event => {
+        if (event.key === 'ContextMenu' || event.shiftKey && event.key === 'F10') { event.preventDefault(); menu(control) }
+      });
+      if (entry.id === 'files' || entry.id === 'editor') navigation.append(element('div', 'rail-separator'));
+      navigation.append(control);
+    }
+    if (this.state?.available.actions.includes('browser.external.tabs')) {
+      const external = button(this.tr('externalTabs'), () => this.act(() => this.showExternalTabs()), 'external-link');
+      external.dataset.railView = 'external-browser-tabs';
+      external.setAttribute('aria-haspopup', 'dialog');
+      external.setAttribute('aria-expanded', 'false');
+      navigation.append(external);
+    }
+    const resetLayout = button(this.tr('restoreDefaultLayout'),
+      () => this.mutate({ type: 'reset', sideWidth: defaultSideWidth() }), 'panels-top-left');
+    resetLayout.dataset.railView = 'layout';
+    utility.append(resetLayout);
+    if (availableViews(this.state).some(view => view.id === 'settings')) {
+      const gear = button(this.tr('management'), () => this.openManagement(), 'settings');
+      gear.dataset.railView = 'settings';
+      gear.setAttribute('aria-haspopup', 'dialog');
+      gear.setAttribute('aria-expanded', String(Boolean(this.management)));
+      utility.append(element('div', 'rail-separator'), gear);
+    }
+    activity.replaceChildren(navigation, utility);
+    if (previous) activity.querySelector<HTMLElement>('[data-rail-view="' + CSS.escape(previous) + '"]')?.focus({ preventScroll: true });
+  }
+
+  private renderStatus(): void {
+    status.replaceChildren(element('span', 'dot' + (!this.state ? ' idle' : this.offline ? ' offline' : '')),
+      element('span', '', this.tr(!this.state ? 'awaitingConnection' : this.offline ? 'disconnected' : 'connected')));
+  }
+  private splitPicker(dock: OccupiedDock, direction: Direction, anchor: Anchor): void {
+    const shown = new Set(occupiedDocks(this.layout).map(item => item.window));
+    this.popups.menu(anchor, this.availableWindows().filter(entry => entry.id !== dock.window).map(entry => ({
+      label: this.tr(entry.label), disabled: shown.size >= dockNumbers.length && !shown.has(entry.id),
+      run: () => this.act(() => this.mutate({ type: 'split', dock: dock.id, direction, window: entry.id })),
+    })));
+  }
+  private dockMenu(dock: OccupiedDock, anchor: Anchor): void {
+    const maximized = this.layout.maximized === dock.id;
+    this.popups.menu(anchor, [
+      { label: this.tr('moveToDock'), run: () => {}, children: this.dockChoices(dock.window) },
+      { label: this.tr(maximized ? 'restoreDockSize' : 'maximize'), icon: maximized ? 'minimize-2' : 'maximize-2',
+        run: () => this.mutate({ type: 'maximize', dock: dock.id }) },
+    ], { caption: this.tr('dockNumber', { number: dock.id }) });
+  }
+  private removeTabs(tabs: Tab[], discarded: boolean): void {
+    const editor = this.editorTabs(tabs[0]);
+    if (!editor) return;
+    const keys = new Set(tabs.map(tabKey));
+    const mounted = this.windows.get('editor');
+    if (mounted && keys.has(mounted.panel.key)) {
+      mounted.panel.dispose?.();
+      this.windows.delete('editor');
+    }
+    const index = editor.files.findIndex(file => tabKey(file) === editor.activeFile);
+    editor.files = editor.files.filter(file => !keys.has(tabKey(file)));
+    if (editor.activeFile && keys.has(editor.activeFile)) {
+      const next = editor.files[Math.min(Math.max(0, index), editor.files.length - 1)];
+      editor.activeFile = next && tabKey(next);
+    }
+    for (const key of keys) { this.dirtyDocuments.delete(key); this.editorLocations.delete(key) }
+    this.popups.closeAll();
+    this.saveContent();
+    this.render();
+    if (!discarded) return;
+    for (const tab of tabs) if (tab.type === 'editor') {
+      const key = tabKey(tab);
+      const draft = this.editorBuffer(key);
+      if (draft && draft.text !== draft.original) {
+        this.saveEditor(key, null);
+      }
+    }
+  }
+  private closeTabs(tabs: Tab[]): void {
+    if (!tabs.length) return;
+    if (!tabs.some(tab => tab.type === 'editor' || tab.type === 'document')) { this.removeTabs(tabs, false); return }
+    this.act(async () => {
+      const items = await Promise.all(tabs.map(async tab => {
+        const scope = { id: tab.resource, workspace: tab.workspaceId, ...toolOwnerArgs(tab) };
+        const document = tab.type === 'document' ? await this.api<{ dirty: boolean; path?: string }>('document.status', scope) : undefined;
+        const draft = tab.type === 'editor' ? this.editorBuffer(tabKey(tab)) : undefined;
+        return { tab, scope, document, draft };
+      }));
+      const dirty = items.filter(({ document, draft }) => document?.dirty || draft && draft.text !== draft.original);
+      if (!dirty.length) { this.removeTabs(tabs, false); return }
+      if (document.querySelector('.editor-close-dialog[open]')) return;
+      const dialog = element('dialog', 'editor-close-dialog');
+      dialog.setAttribute('aria-label', this.tr('unsavedChanges'));
+      const dismiss = () => { dialog.close(); dialog.remove() };
+      const list = element('ul');
+      for (const { tab } of dirty) list.append(element('li', '', tab.name));
+      const buttons = element('div', 'actions');
+      const cancel = button(this.tr('cancel'), dismiss, undefined, 'flat-button');
+      cancel.autofocus = true;
+      const discard = button(this.tr('discard'), () => {
+        dismiss();
+        this.act(async () => {
+          for (const item of dirty) if (item.document?.dirty) await this.api('document.discard', item.scope);
+          this.removeTabs(tabs, true);
+        });
+      }, undefined, 'flat-button');
+      const saveNext = async (index: number): Promise<void> => {
+        const item = dirty[index];
+        if (!item) {
+          const changed = dirty.find(({ draft }) => draft && draft.original !== draft.text);
+          if (changed) throw new Error(changed.tab.name + ' · ' + this.tr('unsavedChanges'));
+          this.removeTabs(tabs, false);
+          return;
+        }
+        if (item.document?.dirty) {
+          const save = async (path?: string) => {
+            await this.api('document.save', { ...item.scope, path });
+            await saveNext(index + 1);
+          };
+          if (item.document.path) await save();
+          else this.saveDocumentAs(item.scope, { name: item.tab.name }, () => saveNext(index + 1));
+          return;
+        }
+        const draft = item.draft!;
+        const content = draft.text;
+        if (content === draft.original) { await saveNext(index + 1); return }
+        const result = await invoke(this, 'file_write',
+          { path: item.tab.resource, content, version: draft.version, encoding: draft.encoding }, item.tab.workspaceId);
+        draft.original = content;
+        draft.version = output<{ version: string }>(result).version;
+        this.saveEditor(tabKey(item.tab), draft);
+        this.markTabDirty(item.tab, draft.text !== draft.original);
+        if (draft.text !== draft.original) throw new Error(item.tab.name + ' · ' + this.tr('unsavedChanges'));
+        await saveNext(index + 1);
+      };
+      const save = button(this.tr('saveAndClose'), () => {
+        dismiss();
+        this.act(() => saveNext(0));
+      }, undefined, 'primary-button');
+      buttons.append(cancel, discard, save);
+      dialog.append(element('strong', '', this.tr('unsavedChanges')), list, buttons);
+      dialog.addEventListener('cancel', event => { event.preventDefault(); dismiss() });
+      document.body.append(dialog);
+      dialog.showModal();
+    });
+  }
+  private tabMenu(tab: Tab, anchor: Anchor): void {
+    const files = this.editorTabs(tab)?.files ?? [];
+    const others = files.filter(file => tabKey(file) !== tabKey(tab));
+    this.popups.menu(anchor, [
+      { label: this.tr('close'), icon: 'x', run: () => this.closeTabs([tab]) },
+      { label: this.tr('closeOtherFiles'), disabled: !others.length, run: () => this.closeTabs(others) },
+      { label: this.tr('closeAllFiles'), run: () => this.closeTabs([...files]) },
+    ]);
+  }
+  private place(node: HTMLElement, rect: Rect): void {
+    node.style.left = rect.x / 100 + '%';
+    node.style.top = rect.y / 100 + '%';
+    node.style.width = rect.width / 100 + '%';
+    node.style.height = rect.height / 100 + '%';
+  }
+  private clearPreview(): void {
+    this.preview?.remove(); this.preview = undefined;
+    for (const region of board.querySelectorAll('.fold-preview')) region.remove();
+  }
+  private enableDrop(node: HTMLElement, dock: OccupiedDock): void {
+    node.addEventListener('dragover', event => {
+      if (!this.draggedWindow || this.draggedWindow === dock.window) return;
+      event.preventDefault();
+      if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+      if (this.preview?.dataset.target === String(dock.id)) return;
+      this.clearPreview();
+      this.preview = element('div', 'drop');
+      this.preview.dataset.target = String(dock.id);
+      this.place(this.preview, dock.rect);
+      board.append(this.preview);
+    });
+    node.addEventListener('dragleave', event => {
+      if (!node.contains(event.relatedTarget as Node)) this.clearPreview();
+    });
+    node.addEventListener('drop', event => {
+      const window = this.draggedWindow;
+      if (!window) return;
+      event.preventDefault();
+      this.clearPreview(); this.draggedWindow = undefined;
+      if (window !== dock.window) this.act(() => this.mutate({ type: 'show', window, dock: dock.id }));
+    });
+  }
+  private handle(node: HTMLElement, dock: OccupiedDock, direction: 'right' | 'down'): void {
+    const edge = element('div', 'handle ' + direction);
+    edge.tabIndex = 0;
+    edge.setAttribute('role', 'separator');
+    edge.setAttribute('aria-orientation', direction === 'right' ? 'vertical' : 'horizontal');
+    const horizontal = direction === 'right';
+    const axis = (event: PointerEvent) => horizontal ? event.clientX : event.clientY;
+    const scale = () => extent / Math.max(1, horizontal ? board.clientWidth : board.clientHeight);
+    edge.addEventListener('keydown', event => {
+      if (event.key === 'Enter') { event.preventDefault(); this.splitPicker(dock, direction, edge); return }
+      if (event.key === 'ArrowLeft' || event.key === 'ArrowRight' || event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+        event.preventDefault();
+        this.mutate({ type: 'resize', dock: dock.id, direction, delta: event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -150 : 150, minimum: 700 });
+      }
+    });
+    edge.addEventListener('pointerdown', event => {
+      event.preventDefault();
+      if (event.altKey) { this.splitPicker(dock, direction, edge); return }
+      this.popups.closeAll();
+      const checkpoint = this.layout;
+      const initial = axis(event);
+      let preview = checkpoint;
+      let folded: OccupiedDock[] = [];
+      let cancelled = false;
+      const move = (next: PointerEvent) => {
+        const delta = (axis(next) - initial) * scale();
+        folded = shrinkingDocks(occupiedDocks(checkpoint), dock, direction, delta, 300);
+        this.clearPreview();
+        preview = folded.length ? checkpoint
+          : changeWindowLayout(checkpoint, { type: 'resize', dock: dock.id, direction, delta, minimum: 600 });
+        for (const item of occupiedDocks(preview)) {
+          const view = board.querySelector<HTMLElement>('[data-dock="' + item.id + '"]');
+          if (view) this.place(view, item.rect);
+        }
+        for (const item of folded) {
+          const overlay = element('div', 'drop fold-preview', this.tr('foldPreview') + ' · ' + this.windowLabel(item.window));
+          this.place(overlay, item.rect);
+          board.append(overlay);
+        }
+      };
+      const finish = () => {
+        document.removeEventListener('pointermove', move);
+        document.removeEventListener('pointerup', finish);
+        document.removeEventListener('pointercancel', cancel);
+        document.removeEventListener('keydown', escape);
+        this.clearPreview();
+        this.layout = cancelled ? checkpoint : folded.length
+          ? changeWindowLayout(checkpoint, { type: 'hide', docks: folded.map(item => item.id) }) : preview;
+        this.saveLayout(); this.render();
+      };
+      const cancel = () => { cancelled = true; finish() };
+      const escape = (key: KeyboardEvent) => { if (key.key === 'Escape') cancel() };
+      document.addEventListener('pointermove', move);
+      document.addEventListener('pointerup', finish);
+      document.addEventListener('pointercancel', cancel);
+      document.addEventListener('keydown', escape);
+    });
+    node.append(edge);
+  }
+
+  private fileContext(tab: Tab): string {
+    const duplicate = this.editorTabs(tab)?.files.some(item => item.name === tab.name && tabKey(item) !== tabKey(tab));
+    if (!duplicate) return '';
+    const workspace = this.state?.workspaces.find(item => item.id === tab.workspaceId);
+    const path = (tab.path ?? (tab.type === 'editor' ? tab.resource : undefined))?.replaceAll('\\', '/');
+    const root = workspace?.path?.replaceAll('\\', '/').replace(/\/$/, '');
+    const relative = path && root && path.startsWith(root + '/') ? path.slice(root.length + 1) : path;
+    const folder = relative?.split('/').slice(0, -1).join('/');
+    return [workspace?.name, folder].filter(Boolean).join(' / ') || this.tr('unassignedWorkspace');
+  }
+  private windowHandle(heading: HTMLElement, dock: OccupiedDock): void {
+    heading.draggable = true;
+    heading.oncontextmenu = event => { event.preventDefault(); this.dockMenu(dock, cursor(event)) };
+    heading.onkeydown = event => {
+      if (event.defaultPrevented) return;
+      if (event.key === 'ContextMenu' || event.shiftKey && event.key === 'F10') {
+        event.preventDefault();
+        this.dockMenu(dock, heading);
+      }
+    };
+    heading.ondragstart = event => {
+      this.draggedWindow = dock.window;
+      event.dataTransfer?.setData('text/plain', this.windowLabel(dock.window));
+      if (event.dataTransfer) event.dataTransfer.effectAllowed = 'move';
+    };
+    heading.ondragend = () => { this.draggedWindow = undefined; this.clearPreview() };
+  }
+  private windowMenuButton(dock: OccupiedDock): HTMLButtonElement {
+    return button(this.tr('more'), event => this.dockMenu(dock, event.currentTarget as HTMLElement), 'ellipsis', 'dock-nav-menu');
+  }
+  private editorHeader(dock: OccupiedDock): HTMLElement {
+    const editor: EditorTabs = this.editorTabs() ?? { files: [] };
+    const row = element('div', 'tabrow');
+    row.setAttribute('data-editor-tabs', '');
+    this.windowHandle(row, dock);
+    const tabs = element('div', 'tabs');
+    const select = (file: Tab) => {
+      editor.activeFile = tabKey(file);
+      this.saveContent();
+      this.popups.closeAll();
+      this.render();
+    };
+    for (const file of editor.files) {
+      const key = tabKey(file);
+      const active = key === editor.activeFile;
+      const tab = element('div', 'tab');
+      tab.dataset.active = String(active);
+      tab.dataset.tabKey = key;
+      tab.dataset.fileTab = 'true';
+      const context = this.fileContext(file);
+      const label = button(file.name, () => select(file), undefined, 'title');
+      label.title = file.path ?? (file.type === 'editor' ? file.resource ?? file.name : file.name);
+      const copy = element('span', 'tab-copy');
+      copy.append(element('span', 'tab-name', file.name));
+      if (context) {
+        copy.append(element('span', 'tab-context', context));
+        label.setAttribute('aria-label', file.name + ' · ' + context);
+      }
+      label.replaceChildren(resourceIcon(file.name), copy);
+      if (active) label.setAttribute('aria-current', 'true');
+      const close = button(this.tr('close'), () => this.closeTabs([file]), 'x', 'tab-close');
+      const dirty = element('span', 'tab-dirty');
+      dirty.title = this.tr('unsavedChanges');
+      dirty.setAttribute('role', 'img');
+      dirty.setAttribute('aria-label', dirty.title);
+      const buffer = file.type === 'editor' ? this.editorBuffer(key) : undefined;
+      dirty.hidden = !(this.dirtyDocuments.has(key) || buffer && buffer.text !== buffer.original);
+      tab.append(label, dirty, close);
+      tab.addEventListener('contextmenu', event => { event.preventDefault(); event.stopPropagation(); this.tabMenu(file, cursor(event)) });
+      label.addEventListener('keydown', event => {
+        if (event.key === 'ContextMenu' || event.shiftKey && event.key === 'F10') {
+          event.preventDefault(); this.tabMenu(file, label);
+        }
+      });
+      tab.draggable = true;
+      tab.addEventListener('dragstart', event => {
+        event.stopPropagation();
+        this.draggedFile = key;
+        event.dataTransfer?.setData('text/plain', file.name);
+        if (event.dataTransfer) event.dataTransfer.effectAllowed = 'move';
+      });
+      tab.addEventListener('dragend', () => { this.draggedFile = undefined });
+      tab.addEventListener('dragover', event => { if (this.draggedFile) event.preventDefault() });
+      tab.addEventListener('drop', event => {
+        if (!this.draggedFile) return;
+        event.preventDefault(); event.stopPropagation();
+        const from = editor.files.findIndex(item => tabKey(item) === this.draggedFile);
+        const to = editor.files.indexOf(file);
+        this.draggedFile = undefined;
+        if (from < 0 || from === to) return;
+        const [moved] = editor.files.splice(from, 1);
+        editor.files.splice(to, 0, moved!);
+        this.saveContent();
+        this.render();
+      });
+      tabs.append(tab);
+    }
+    if (!editor.files.length) tabs.append(element('h2', 'window-title', this.tr('editor')));
+    const step = (direction: number) => tabs.scrollBy({ left: direction * Math.max(65, tabs.clientWidth * .75), behavior: 'instant' });
+    const list = button(this.tr('openFiles'), event => this.popups.menu(event.currentTarget as HTMLElement,
+      editor.files.map(file => {
+        const context = this.fileContext(file);
+        return { label: file.name + (context ? ' · ' + context : ''), icon: tabKey(file) === editor.activeFile ? 'check' : undefined,
+          run: () => select(file) };
+      })), 'list', 'tab-pagination');
+    list.setAttribute('aria-haspopup', 'menu');
+    row.append(button(this.tr('previousTabs'), () => step(-1), 'chevron-left', 'tab-pagination'), tabs,
+      button(this.tr('nextTabs'), () => step(1), 'chevron-right', 'tab-pagination'), list, this.windowMenuButton(dock));
+    tabs.addEventListener('scroll', () => updateTabOverflow(tabs), { passive: true });
+    tabs.addEventListener('wheel', event => {
+      if (event.ctrlKey || event.metaKey || tabs.scrollWidth <= tabs.clientWidth || Math.abs(event.deltaX) >= Math.abs(event.deltaY)) return;
+      event.preventDefault();
+      tabs.scrollLeft += event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? tabs.clientWidth : 1);
+    }, { passive: false });
+    return row;
+  }
+  private windowContent(window: WindowKind): Tab {
+    const session = this.activeSession();
+    if (window === 'editor') {
+      return this.activeEditorFile() ?? { ...viewTab('editor-empty', this.language), ...this.toolOwner };
+    }
+    if (window === 'session') {
+      return { type: 'session', name: session?.name ?? this.tr('sessionHome'), resource: session?.id };
+    }
+    if (window === 'terminal' || window === 'browser') {
+      const owner = this.toolOwner;
+      return { type: window, name: this.windowLabel(window), workspaceId: session?.workspaceId ?? owner.homeWorkspaceId, ...owner };
+    }
+    if (window === 'growth' && this.content.extension) return this.content.extension;
+    return { type: window, name: this.windowLabel(window) };
+  }
+  private mount(window: WindowKind, tab: Tab): MountedWindow {
+    const home = this.sessionHome();
+    const key = window === 'session' && !tab.resource ? this.homeDraftKey(home) : tabKey(tab);
+    const previous = this.windows.get(window);
+    if (previous?.panel.key === key) return previous;
+    previous?.panel.dispose?.();
+    const body = element('div', 'view');
+    const panel = window === 'sessions' ? createTreeView(this, body)
+      : window === 'session' ? createSessionView(this, tab, body) : createPanel(this, tab, body);
+    panel.key = key;
+    const mounted = { body, panel };
+    this.windows.set(window, mounted);
+    return mounted;
+  }
+
+  render(rebuild = false): void {
+    if (!this.state) return;
+    const focused = document.activeElement instanceof HTMLElement && board.contains(document.activeElement) ? document.activeElement : undefined;
+    if (rebuild) {
+      for (const window of this.windows.values()) window.panel.dispose?.();
+      this.windows.clear();
+    }
+    this.compact = innerWidth < compactWidth;
+    const docks = displayedDocks(this.layout, this.compact);
+    this.renderActivity(); this.renderStatus();
+    const nodes = document.createDocumentFragment();
+    if (!docks.length) nodes.append(element('p', 'empty-dock-actions muted', this.tr('showWorkbenchWindow')));
+    for (const dock of docks) {
+      const node = element('section', 'dock');
+      const tab = this.windowContent(dock.window);
+      const { body, panel } = this.mount(dock.window, tab);
+      node.dataset.dock = String(dock.id);
+      node.dataset.focused = String(dock.id === this.layout.focus);
+      node.dataset.window = dock.window;
+      node.dataset.view = tab.type;
+      node.setAttribute('aria-label', this.tr('dockNumber', { number: dock.id }) + ' · ' + this.windowLabel(dock.window));
+      this.place(node, dock.rect);
+      this.enableDrop(node, dock);
+      const navigator = body.querySelector<HTMLElement>('.navigator-head');
+      if (dock.window === 'editor') node.append(this.editorHeader(dock));
+      else {
+        const heading = panel.header ?? navigator ?? element('div', 'tabrow window-header');
+        if (panel.header) node.append(heading);
+        else if (!navigator) {
+          heading.append(element('h2', 'window-title', tab.name));
+          if (panel.headerAction) heading.append(panel.headerAction);
+          node.append(heading);
+        }
+        heading.querySelector('.dock-nav-menu')?.remove();
+        heading.append(this.windowMenuButton(dock));
+        this.windowHandle(heading, dock);
+      }
+      node.append(body);
+      node.addEventListener('pointerdown', () => this.updateFocus(dock));
+      if (!this.compact && !this.layout.maximized) {
+        if (dock.rect.x + dock.rect.width < extent) this.handle(node, dock, 'right');
+        if (dock.rect.y + dock.rect.height < extent) this.handle(node, dock, 'down');
+      }
+      nodes.append(node);
+    }
+    board.replaceChildren(nodes);
+    for (const strip of board.querySelectorAll<HTMLElement>('.tabs')) updateTabOverflow(strip, true);
+    for (const dock of docks) this.windows.get(dock.window)?.panel.update?.();
+    if (focused?.isConnected && !this.management) focused.focus({ preventScroll: true });
+    this.management?.update();
+  }
+}
+
+const workbench = new Workbench();
+window.flushMokrewWorkbench = () => workbench.flushWorkbench();
+workbench.connect();

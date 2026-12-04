@@ -1,0 +1,32 @@
+{
+  "name": "@mokrew/growth.terminals",
+  "version": "0.5.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.json"
+  },
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./dist/index.js"
+    },
+    "./terminals": {
+      "types": "./src/terminals.ts"
+    }
+  },
+  "dependencies": {
+    "@mokrew/contracts": "0.5.0"
+  },
+  "devDependencies": {
+    "@mokrew/growth.environment": "0.5.0",
+    "@mokrew/growth": "0.5.0",
+    "@mokrew/growth.tools": "0.5.0",
+    "node-pty": "1.1.0"
+  },
+  "files": [
+    "dist",
+    "src",
+    "growth.json"
+  ]
+}

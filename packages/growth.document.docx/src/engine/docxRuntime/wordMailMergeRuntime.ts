@@ -1,0 +1,96 @@
+// @ts-nocheck
+import { basename, extname } from 'node:path';
+import { cloneArchiveEntries, writeOoxmlArchive } from '@mokrew/document/opc/opc/package';
+import { applyWordDocumentCommand } from './engine/wordDocumentEditor.js';
+import { parseDocxDocumentAst, projectDocxDocumentAst } from './ast/documentAst.js';
+import { evaluateWordFieldResults } from './wordFieldEvaluation.js';
+import { wordMailMergeRows, wordMergeOpcodes } from './wordMailMergeRules.js';
+
+export function wordMailMergeSelection(ast, request) {
+  const source = ast.word.mailMergeSource;
+  if (source?.kind !== 'table') throw new Error('Select an available DOCX mail merge source');
+  const rows = wordMailMergeRows(source, request.rows);
+  return { source, rows };
+}
+
+function relevantFields(ast) {
+  const fields = ast.word.fields.filter(field => field.sourcePartPath === ast.container.documentPart);
+  const active = new Set(fields.filter(field => wordMergeOpcodes.has(field.instruction.trim().split(/\s/u, 1)[0]?.toUpperCase()))
+    .map(field => field.id));
+  for (const field of fields) {
+    if (field.instructionSegments?.some(segment => typeof segment !== 'string' && active.has(segment.fieldId))) active.add(field.id);
+  }
+  return fields.filter(field => active.has(field.id));
+}
+
+export function materializeWordMailMergeRecord(ast, entries, filePath, request, clock) {
+  const { source, rows } = wordMailMergeSelection(ast, request);
+  const index = request.index ?? 0;
+  if (!Number.isSafeInteger(index) || index < 0 || index >= rows.length) throw new Error('Choose a DOCX mail merge recipient');
+  const fields = relevantFields(ast);
+  if (!fields.length) throw new Error('The DOCX document does not contain mail merge fields');
+  const result = evaluateWordFieldResults(ast, {
+    fieldIds: fields.map(field => field.id),
+    mailMerge: { rows, index, sequence: request.sequence },
+    locale: request.locale,
+  });
+  const changed = cloneArchiveEntries(entries);
+  if (result.writes.length) {
+    const edits = result.writes.map(({ paragraphId, ordinal, instruction, result, dirty }) => ({
+      paragraphId, ordinal, instruction, changes: { result, dirty },
+    }));
+    applyWordDocumentCommand(changed, { kind: 'word.applyFieldEdits', edits }, clock);
+  }
+  const projectedAst = result.writes.length ? parseDocxDocumentAst(changed, filePath) : ast;
+  const unresolved = new Set(result.unresolved);
+  return {
+    entries: changed, ast: projectedAst, fields, unresolved,
+    merge: { index, record: rows[index], count: rows.length, skipped: result.skipped === true,
+      values: Object.fromEntries(source.columns.map((name, indexInRow) => [name, source.records[rows[index]][indexInRow]])),
+      ...(result.unresolved.length ? { unresolvedFields: result.unresolved } : {}),
+    },
+  };
+}
+
+export function projectWordMailMergeRecord(ast, entries, filePath, request, clock, resourceUrlBuilder) {
+  const record = materializeWordMailMergeRecord(ast, entries, filePath, request, clock);
+  return { ...projectDocxDocumentAst(record.ast, filePath, resourceUrlBuilder), mailMergePreview: record.merge };
+}
+
+export function wordMergeFileName(filePath, suffix) {
+  const extension = extname(filePath);
+  const title = basename(filePath, extension).replace(/[^a-z0-9\p{L}._-]/giu, '_').slice(0, 128) || 'Word';
+  return title + '-' + suffix + extension;
+}
+
+export function* individualWordMergeFiles(ast, entries, filePath, request, clock, signal) {
+  const { rows } = wordMailMergeSelection(ast, request);
+  if (!rows.length || rows.length > 1000) throw new Error('Choose between 1 and 1,000 DOCX mail merge recipients per export');
+  let sequence = 1;
+  let produced = 0;
+  for (let index = 0; index < rows.length; index++) {
+    signal?.throwIfAborted();
+    const record = materializeWordMailMergeRecord(ast, entries, filePath, { ...request, rows, index, sequence }, clock);
+    if (record.merge.skipped) continue;
+    const unresolved = [...record.unresolved].filter(id => record.fields.find(field => field.id === id)?.locked !== true);
+    if (unresolved.length) throw new Error('The DOCX mail merge contains unmapped or unsupported fields');
+    yield record;
+    produced++;
+    sequence++;
+  }
+  if (!produced) throw new Error('No selected DOCX recipients produced mail merge output');
+}
+
+export function flattenWordMailMergeRecord(record, clock) {
+  const entries = record.entries;
+  const fieldSet = new Set(record.fields.map(field => field.id));
+  const edits = record.ast.word.fields.filter(field => fieldSet.has(field.id) && !field.hiddenByParent)
+    .map(field => ({ paragraphId: field.paragraphId, ordinal: field.ordinal, instruction: field.instruction, result: field.result }));
+  applyWordDocumentCommand(entries, { kind: 'word.flattenMailMergeFields', edits }, clock);
+  return entries;
+}
+
+export function documentBytesAfterMerge(record, filePath, clock) {
+  const entries = flattenWordMailMergeRecord(record, clock);
+  return { name: wordMergeFileName(filePath, 'recipient-' + (record.merge.record + 1)), bytes: writeOoxmlArchive(entries) };
+}

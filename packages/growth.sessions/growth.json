@@ -1,0 +1,204 @@
+{
+  "id": "mokrew.sessions",
+  "version": "0.5.0",
+  "entry": "./dist/index.js",
+  "provides": [
+    {
+      "id": "mokrew.sessions.operations",
+      "version": 1,
+      "interaction": "mixed",
+      "operations": [
+        "session.list",
+        "session.tree",
+        "session.show",
+        "session.new",
+        "session.rename",
+        "session.associate",
+        "session.permissionMode",
+        "approval.resolve",
+        "approval.revoke",
+        "session.stop",
+        "session.archive.add",
+        "session.archive.list",
+        "session.archive.show",
+        "session.archive.restore",
+        "session.archive.delete",
+        "message.send",
+        "message.progress",
+        "message.receipt",
+        "message.wait"
+      ]
+    },
+    {
+      "id": "mokrew.sessions",
+      "version": 1,
+      "interaction": "mixed",
+      "operations": [
+        "get",
+        "submit",
+        "snapshot",
+        "subscribe",
+        "recover",
+        "tree"
+      ]
+    },
+    {
+      "id": "mokrew.session.model",
+      "version": 1,
+      "interaction": "call",
+      "operations": [
+        "modelForSession",
+        "setModelForSession"
+      ]
+    },
+    {
+      "id": "mokrew.session.context",
+      "version": 1,
+      "interaction": "call",
+      "operations": [
+        "context"
+      ]
+    },
+    {
+      "id": "mokrew.session.resources",
+      "version": 1,
+      "interaction": "call",
+      "operations": [
+        "referenceShared"
+      ]
+    }
+  ],
+  "needs": [
+    {
+      "trait": {
+        "id": "mokrew.workspace",
+        "version": 1,
+        "interaction": "call",
+        "operations": [
+          "workspace",
+          "selected",
+          "snapshot",
+          "refresh",
+          "restoreIn",
+          "matchesRestored",
+          "movePathsIn"
+        ]
+      }
+    },
+    {
+      "trait": {
+        "id": "mokrew.templates",
+        "version": 1,
+        "interaction": "call",
+        "operations": [
+          "template"
+        ]
+      }
+    },
+    {
+      "trait": {
+        "id": "mokrew.skills",
+        "version": 1,
+        "interaction": "call",
+        "operations": [
+          "skills",
+          "readSkill",
+          "readSkillFile"
+        ]
+      }
+    },
+    {
+      "trait": {
+        "id": "mokrew.resources",
+        "version": 1,
+        "interaction": "mixed",
+        "operations": [
+          "create",
+          "addPath",
+          "get",
+          "bytes",
+          "describe",
+          "movedIn",
+          "stream",
+          "snapshot",
+          "prepareRead"
+        ]
+      }
+    },
+    {
+      "trait": {
+        "id": "mokrew.tools",
+        "version": 1,
+        "interaction": "mixed",
+        "operations": [
+          "available",
+          "prepare",
+          "compactResult",
+          "isReadOnly",
+          "scope",
+          "setOutput",
+          "register",
+          "path",
+          "plan",
+          "output"
+        ]
+      }
+    },
+    {
+      "trait": {
+        "id": "mokrew.agent",
+        "version": 1,
+        "interaction": "stream",
+        "operations": [
+          "request",
+          "title",
+          "tool"
+        ]
+      }
+    }
+  ],
+  "environment": [],
+  "dependencies": [],
+  "optionalDependencies": [],
+  "views": [
+    "sessions",
+    "approvals",
+    "conversation",
+    "archive"
+  ],
+  "tools": [
+    "session_tree",
+    "session_read_turns",
+    "session_create",
+    "session_send",
+    "session_wait",
+    "session_stop",
+    "subtask_create",
+    "subtask_list",
+    "subtask_read_turns",
+    "subtask_send",
+    "subtask_wait",
+    "subtask_stop"
+  ],
+  "actions": [
+    "session.list",
+    "session.tree",
+    "session.show",
+    "session.new",
+    "session.rename",
+    "session.associate",
+    "session.permissionMode",
+    "approval.resolve",
+    "approval.revoke",
+    "session.stop",
+    "session.archive.add",
+    "session.archive.list",
+    "session.archive.show",
+    "session.archive.restore",
+    "session.archive.delete",
+    "message.send",
+    "message.progress",
+    "message.receipt",
+    "message.wait"
+  ]
+}

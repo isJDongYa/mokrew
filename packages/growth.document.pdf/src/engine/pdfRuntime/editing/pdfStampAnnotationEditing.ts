@@ -1,0 +1,98 @@
+// @ts-nocheck
+// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/editing/pdfStampAnnotationEditing.mjs
+import { isPdfName } from '../syntax/pdfValues.js';
+import { validatePdfTextString } from './pdfEditingValidation.js';
+
+export const PDF_STANDARD_STAMP_NAMES = Object.freeze([
+    'Approved', 'Experimental', 'NotApproved', 'AsIs', 'Expired',
+    'NotForPublicRelease', 'Confidential', 'Final', 'Sold', 'Departmental',
+    'ForComment', 'TopSecret', 'Draft', 'ForPublicRelease',
+]);
+
+export function validatePdfStampAnnotationCommand(command, { update = false } = {}) {
+    const geometry = ['x', 'y', 'width', 'height'];
+    const hasGeometry = geometry.some((key) => command[key] !== undefined);
+    if (!update || hasGeometry) {
+        if (geometry.some((key) => !Number.isFinite(command[key]))) {
+            throw new TypeError('PDF Stamp annotation geometry requires finite x, y, width, and height');
+        }
+        if (command.width <= 0 || command.height <= 0) {
+            throw new RangeError('PDF Stamp annotation size must be positive');
+        }
+    }
+    if (!update || command.stampName !== undefined) validateStampName(command.stampName);
+    if (command.text !== undefined && typeof command.text !== 'string') {
+        throw new TypeError('PDF Stamp annotation text must be a string');
+    }
+    if (command.text !== undefined) validatePdfTextString(command.text);
+    if (command.color !== undefined) validateRgb(command.color);
+    if (command.opacity !== undefined && (!Number.isFinite(command.opacity) || command.opacity < 0 || command.opacity > 1)) {
+        throw new RangeError('PDF Stamp annotation opacity must be from 0 through 1');
+    }
+    if (update && !hasGeometry && command.stampName === undefined && command.text === undefined
+        && command.color === undefined && command.opacity === undefined) {
+        throw new TypeError('PDF Stamp update must change geometry, stampName, text, color, or opacity');
+    }
+}
+
+export function pdfStampAnnotationStyle(command, entries = {}) {
+    const rect = command.x === undefined
+        ? normalizedRect(entries.Rect)
+        : [command.x, command.y, command.x + command.width, command.y + command.height];
+    const stampName = command.stampName ?? (isPdfName(entries.Name) ? entries.Name.value : 'Draft');
+    validateStampName(stampName);
+    return Object.freeze({
+        rect,
+        stampName,
+        text: command.text ?? (typeof entries.Contents === 'string' ? entries.Contents : ''),
+        color: command.color ?? rgb(entries.C, [0.8, 0.15, 0.12]),
+        opacity: command.opacity ?? (typeof entries.CA === 'number' ? entries.CA : 1),
+    });
+}
+
+export function createPdfStampAnnotationAppearanceStream(style) {
+    const width = style.rect[2] - style.rect[0];
+    const height = style.rect[3] - style.rect[1];
+    const label = stampLabel(style.stampName);
+    const fontSize = Math.max(6, Math.min(height * 0.46, width / Math.max(1, label.length * 0.62)));
+    const textWidth = label.length * fontSize * 0.56;
+    const textX = Math.max(3, (width - textWidth) / 2);
+    const textY = Math.max(2, (height - fontSize) / 2 + fontSize * 0.18);
+    const color = style.color.map(formatNumber).join(' ');
+    const commands = [
+        'q', '/GS0 gs', `${color} RG`, `${color} rg`, '2 w',
+        `1 1 ${formatNumber(Math.max(0, width - 2))} ${formatNumber(Math.max(0, height - 2))} re`, 'S',
+        'BT', `/HelvB ${formatNumber(fontSize)} Tf`, `${color} rg`,
+        `1 0 0 1 ${formatNumber(textX)} ${formatNumber(textY)} Tm`, `(${label}) Tj`, 'ET', 'Q',
+    ];
+    return stream(Buffer.from(commands.join('\n'), 'latin1'), {
+        Type: name('XObject'), Subtype: name('Form'), FormType: 1, BBox: [0, 0, width, height],
+        Resources: dict({
+            Font: dict({ HelvB: dict({ Type: name('Font'), Subtype: name('Type1'), BaseFont: name('Helvetica-Bold'), Encoding: name('WinAnsiEncoding') }) }),
+            ExtGState: dict({ GS0: dict({ Type: name('ExtGState'), CA: style.opacity, ca: style.opacity }) }),
+        }),
+    });
+}
+
+function normalizedRect(value) {
+    if (!Array.isArray(value) || value.length !== 4 || value.some((item) => !Number.isFinite(item))) {
+        throw new Error('PDF Stamp annotation has no editable Rect');
+    }
+    return [Math.min(value[0], value[2]), Math.min(value[1], value[3]), Math.max(value[0], value[2]), Math.max(value[1], value[3])];
+}
+function validateStampName(value) {
+    if (!PDF_STANDARD_STAMP_NAMES.includes(value)) {
+        throw new RangeError(`PDF standard Stamp name must be one of ${PDF_STANDARD_STAMP_NAMES.join(', ')}`);
+    }
+}
+function validateRgb(value) {
+    if (!Array.isArray(value) || value.length !== 3 || value.some((item) => !Number.isFinite(item) || item < 0 || item > 1)) {
+        throw new TypeError('PDF Stamp annotation color must contain three numbers from 0 through 1');
+    }
+}
+function rgb(value, fallback) { return Array.isArray(value) && value.length === 3 && value.every(Number.isFinite) ? [...value] : [...fallback]; }
+function stampLabel(value) { return value.replace(/([a-z])([A-Z])/gu, '$1 $2').toLocaleUpperCase('en-US'); }
+function name(value) { return { kind: 'name', value }; }
+function dict(entries) { return { kind: 'dict', entries }; }
+function stream(data, entries) { return { kind: 'stream', dict: dict(entries), data }; }
+function formatNumber(value) { return Number.isInteger(value) ? String(value) : String(Number(value.toFixed(6))); }

@@ -1,0 +1,37 @@
+// @ts-nocheck
+import { pdfAnnotationTabModes } from '../document/pdfAnnotationTabOrder.js';
+import { pdfStructureRefKey } from '../document/pdfDocumentStructureHelpers.js';
+import { pdfNameValue } from '../syntax/pdfValueAccessors.js';
+import { isPdfRef } from '../syntax/pdfValues.js';
+import { pdfName, resolvePdfArray, resolvedPdfDict } from './pdfSessionMutationValues.js';
+
+function widgetsOnPage(model, values) {
+    return values.filter(value => pdfNameValue(resolvedPdfDict(model, value)?.entries.Subtype) === 'Widget');
+}
+
+const widgetId = value => isPdfRef(value) ? 'annot:' + pdfStructureRefKey(value) : undefined;
+
+export function validatePdfTabOrder(model, page, command) {
+    if (command.mode !== null && !pdfAnnotationTabModes.has(command.mode)) throw new RangeError('Invalid PDF annotation tab order');
+    if (command.widgetIds === undefined) return;
+    if (command.mode !== 'W' || !Array.isArray(command.widgetIds) || !command.widgetIds.length) {
+        throw new TypeError('Manual PDF widget order requires /Tabs /W and all widget identities');
+    }
+    const expected = widgetsOnPage(model, resolvePdfArray(model, page.dict.entries.Annots)).map(widgetId);
+    if (expected.includes(undefined) || expected.length !== command.widgetIds.length
+        || new Set(command.widgetIds).size !== expected.length || !command.widgetIds.every(id => expected.includes(id))) {
+        throw new RangeError('PDF widget order must contain each widget on the selected page exactly once');
+    }
+}
+
+export function writePdfTabOrder(model, entries, command) {
+    if (command.mode === null) delete entries.Tabs;
+    else entries.Tabs = pdfName(command.mode);
+    if (!command.widgetIds) return;
+    const annotations = resolvePdfArray(model, entries.Annots);
+    const widgets = new Map(widgetsOnPage(model, annotations).map(value => [widgetId(value), value]));
+    const ordered = command.widgetIds.filter(id => widgets.has(id)).map(id => widgets.get(id));
+    if (ordered.length !== widgets.size) throw new Error('PDF widget order no longer matches the page');
+    let index = 0;
+    entries.Annots = annotations.map(value => widgets.has(widgetId(value)) ? ordered[index++] : value);
+}

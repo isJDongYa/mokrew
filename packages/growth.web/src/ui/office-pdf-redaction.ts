@@ -1,0 +1,167 @@
+import { button, element, textButton } from './dom.js';
+import { numeric, object, officeLabel, stringValue } from './office-ribbon.js';
+import type { Fields } from './office-ribbon.js';
+import type { OfficeView, PdfSelection } from './office-workbench.js';
+import type { PdfReviewTools } from './office-pdf-annotations.js';
+import type { Workbench } from './web.js';
+
+type Box = [number, number, number, number];
+type Point = { x: number; y: number };
+type Appearance = { before: string; preview: string; page: number };
+export type PdfRedactionMark = { id: string; annotationId: string; page: number; index: number };
+
+function bounds(points: Point[]) {
+  const x = Math.min(...points.map(point => point.x));
+  const y = Math.min(...points.map(point => point.y));
+  return { x, y, width: Math.max(...points.map(point => point.x)) - x, height: Math.max(...points.map(point => point.y)) - y };
+}
+
+function selectedQuads(target: PdfSelection) {
+  const quads = target.quadPoints;
+  if (!target.selectedText || !quads?.length || quads.length % 8 !== 0) return undefined;
+  const unique = new Map<string, number[]>();
+  for (let offset = 0; offset < quads.length; offset += 8) {
+    const quad = quads.slice(offset, offset + 8).map(value => Number(value.toFixed(6)));
+    unique.set(quad.join(','), quad);
+  }
+  return [...unique.values()].flat();
+}
+
+export function pdfRedactionTools(view: OfficeView, target: PdfSelection, review?: PdfReviewTools) {
+  const { tools } = view;
+  const selected = object(target.annotation);
+  const annotationId = selected.subtype === 'Redact' && typeof selected.ref === 'string' ? stringValue(selected.id) : '';
+  const rect = Array.isArray(selected.rect) && selected.rect.length === 4 && selected.rect.every(Number.isFinite) ? selected.rect as Box : undefined;
+  const writable = Boolean(annotationId) && !(numeric(selected.flags) & (64 | 128));
+  const position = (kind: string, pageNumber: number, fields: Fields) => ({ kind: 'pdf.' + kind, pageNumber, ...fields });
+  const create = (pageNumber: number, box: Fields, quadPoints?: number[]) => position('addRedactAnnotation', pageNumber, {
+    ...box, ...(quadPoints ? { quadPoints } : {}), text: tools.label(['待遮盖', 'Marked for redaction']),
+  });
+  const quads = selectedQuads(target);
+  const points: Point[] = [];
+  if (quads) for (let index = 0; index < quads.length; index += 2) points.push({ x: quads[index]!, y: quads[index + 1]! });
+  const text = tools.command(['标记待遮盖文字', 'Mark selected text for redaction'], 'highlighter',
+    quads ? create(target.page, bounds(points), quads) : undefined);
+  const area = tools.action(['标记待遮盖区域', 'Mark area for redaction'], 'scan', () => {
+    if (target.selectedArea && target.box) {
+      const box = target.box;
+      tools.app.act(() => tools.dispatch(create(target.page, box)));
+      return;
+    }
+    review?.draw?.('redaction-area', ({ page, points }) => tools.app.act(() => tools.dispatch(create(page, bounds(points)))));
+  }, { disabled: !review?.draw && !target.selectedArea });
+  const preview = tools.action(['预览遮盖外观', 'Preview redaction appearance'], 'eye',
+    () => tools.app.act(() => review?.previewRedaction(target.page, annotationId)), { disabled: !annotationId || !review });
+  const apply = tools.action(['导出脱敏副本', 'Export redacted copy'], 'file-output',
+    () => tools.app.act(() => review?.applyRedaction(target.page, annotationId)), { disabled: !review });
+  const move = tools.action(['移动遮盖范围', 'Move redaction mark'], 'move', () => {
+    if (!rect || !writable) return;
+    review?.draw?.('redaction-move', ({ page, points }) => {
+      const first = points[0]!, last = points.at(-1)!;
+      tools.app.act(() => tools.dispatch(position('moveAnnotation', page, {
+        annotationId, x: rect[0] + last.x - first.x, y: rect[1] + last.y - first.y,
+      })));
+    }, { page: target.page, rect });
+  }, { disabled: !rect || !writable || !review?.draw });
+  const withdraw = tools.command(['撤回遮盖标记', 'Remove redaction mark'], 'trash-2',
+    writable ? position('deleteAnnotation', target.page, { annotationId }) : undefined);
+  return { text, area, preview, move, withdraw, apply };
+}
+
+export function showPdfRedactionPreview(app: Workbench, result: Appearance, signal: AbortSignal) {
+  const local = (zh: string, en: string) => officeLabel(app, [zh, en]);
+  const dialog = element('dialog', 'pdf-scan-preview pdf-redaction-preview');
+  const title = local('遮盖外观预览', 'Redaction appearance preview') + ' · ' + result.page;
+  dialog.setAttribute('aria-label', title);
+  const head = element('header');
+  head.append(element('strong', '', title), button(local('关闭预览', 'Close preview'), () => dialog.close(), 'x'));
+  const images = element('div', 'pdf-scan-comparison');
+  for (const [side, caption] of [
+    ['before', local('当前标记', 'Current mark')], ['preview', local('遮盖外观', 'Redaction appearance')],
+  ] as const) {
+    const item = element('figure');
+    const image = element('img');
+    image.alt = caption;
+    image.dataset.side = side;
+    image.src = 'data:image/png;base64,' + result[side];
+    item.append(element('figcaption', '', caption), image);
+    images.append(item);
+  }
+  const explanation = element('footer', 'muted', local('当前为预览，原文档内容仍可读取。', 'The document content is still readable during this preview.'));
+  dialog.append(head, images, explanation);
+  const close = () => dialog.remove();
+  dialog.addEventListener('close', () => {
+    signal.removeEventListener('abort', close);
+    close();
+  }, { once: true });
+  signal.addEventListener('abort', close, { once: true });
+  document.body.append(dialog);
+  dialog.showModal();
+}
+
+export function showPdfRedactedCopy(app: Workbench, marks: PdfRedactionMark[], selected: Pick<PdfRedactionMark, 'page' | 'annotationId'>,
+  signal: AbortSignal, download: (markIds: string[]) => Promise<void>) {
+  const local = (zh: string, en: string) => officeLabel(app, [zh,en]);
+  const title = local('导出脱敏副本', 'Export redacted copy');
+  const dialog = element('dialog', 'pdf-scan-preview pdf-clean-copy pdf-text-redaction');
+  dialog.setAttribute('aria-label', title);
+  const header = element('header');
+  header.append(element('strong', '', title), button(local('关闭', 'Close'), () => dialog.close(), 'x'));
+  const fields = element('fieldset');
+  fields.append(element('legend', '', local('要应用的标记', 'Marks to apply')));
+  const options = marks.map(mark => {
+    const label = element('label', 'pdf-clean-copy-option');
+    const input = element('input');
+    input.type = 'checkbox';
+    input.value = mark.id;
+    input.checked = mark.page === selected.page && mark.annotationId === selected.annotationId;
+    label.append(input, element('span', '', local('第 ' + mark.page + ' 页 · 标记 ' + mark.index, 'Page ' + mark.page + ' · Mark ' + mark.index)));
+    fields.append(label);
+    return input;
+  });
+  const content = element('div', 'pdf-clean-copy-options');
+  content.append(element('p', 'muted', local('在副本中移除所选文字和路径，并按图像的实际像素改写命中区域。请先核对标记范围。',
+    'Remove selected text and paths, and rewrite affected image regions at their native pixel resolution. Review the marked regions first.')));
+  if (marks.length) content.append(fields);
+  else content.append(element('p', 'muted', local('请先在 PDF 中标记要删除的范围。', 'Mark the regions you want to remove first.')));
+  const error = element('p', 'muted');
+  error.setAttribute('role', 'status');
+  error.hidden = true;
+  content.append(error);
+  const clearError = () => { error.textContent = ''; error.hidden = true; };
+  const footer = element('footer', 'pdf-clean-copy-footer');
+  const save = textButton(local('下载脱敏副本', 'Download redacted copy'), async () => {
+    save.disabled = true;
+    fields.disabled = true;
+    clearError();
+    try {
+      await download(options.filter(option => option.checked).map(option => option.value));
+      if (!signal.aborted) dialog.close();
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : String(cause);
+      const knownMessages = [
+        ['intersects a graphic or image', '标记碰到了无法直接处理的图形或图像，请调整范围。'],
+        ['Select the complete OCR line', '请选中整行 OCR 文字后再导出。'],
+        ['shares its PDF content stream', '所选页面与其他页面共用内容流，无法在该范围内单独脱敏。'],
+        ['outside the selected marks', '相同像素在其他位置仍然可见，请同时标记相关区域。'],
+        ['whose visibility could not be verified', '无法确认这张共享图像及其透明遮罩的所有放置位置。'],
+        ['unsupported pixel encoding', '这个图像的编码、遮罩或替代图像暂时无法改写。'],
+      ] as const;
+      const translation = knownMessages.find(([part]) => message.includes(part))?.[1];
+      error.textContent = translation ? local(translation,message) : message;
+      error.hidden = false;
+    } finally {
+      fields.disabled = false;
+      save.disabled = !options.some(option => option.checked);
+    }
+  }, 'download', 'primary-button');
+  save.disabled = !options.some(option => option.checked);
+  fields.addEventListener('change', () => { clearError(); save.disabled = !options.some(option => option.checked); });
+  footer.append(save);
+  dialog.append(header, content, footer);
+  const close = () => dialog.remove();
+  dialog.addEventListener('close', () => { signal.removeEventListener('abort', close); close(); }, { once: true });
+  signal.addEventListener('abort', close, { once: true });
+  document.body.append(dialog);
+  dialog.showModal();
+}

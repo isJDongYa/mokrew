@@ -1,0 +1,237 @@
+// @ts-nocheck
+// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/syntax/objectParser/pdfObjectParser.mjs
+import { isPdfDelimiter, isPdfWhitespace } from './pdfObjectParserChars.js';
+import { readPdfHexString, readPdfKeyword, readPdfLiteralString, readPdfName, readPdfNumber, } from './pdfObjectParserStrings.js';
+import { isPdfKeyword, isPdfName, } from '../pdfValues.js';
+import { findPdfInlineImageBoundary } from './pdfInlineImageBoundary.js';
+import { PdfSyntaxError } from '../pdfSyntaxError.js';
+export { parsePdfIndirectObjectAt } from './pdfIndirectObjectParser.js';
+export class PdfObjectParser {
+    text;
+    index;
+    baseOffset;
+    maxDepth;
+    depth = 0;
+    locations;
+    commentStarts;
+    constructor(text, index = 0, options = {}) {
+        this.text = text;
+        this.index = index;
+        this.baseOffset = options.baseOffset ?? 0;
+        this.maxDepth = options.maxDepth ?? 128;
+        if (options.trackSource) {
+            this.locations = [];
+            this.commentStarts = new Set();
+        }
+    }
+    position() {
+        return this.index;
+    }
+    eof() {
+        this.skipTrivia();
+        return this.index >= this.text.length;
+    }
+    readValue() {
+        this.skipTrivia();
+        const start = this.index;
+        if (this.depth >= this.maxDepth) {
+            throw this.syntaxError('PDF object nesting exceeds the resource budget', 'depth-limit');
+        }
+        this.depth += 1;
+        try {
+            const value = this.readValueToken();
+            if (this.locations) this.recordValue(start, value);
+            return value;
+        }
+        catch (error) {
+            if (error instanceof PdfSyntaxError) throw error;
+            throw this.syntaxError(error.message);
+        }
+        finally {
+            this.depth -= 1;
+        }
+    }
+    readValueToken() {
+        const char = this.text[this.index];
+        if (!char) {
+            throw this.syntaxError('PDF object token expected', 'unexpected-end');
+        }
+        if (char === '<' && this.text[this.index + 1] === '<') {
+            return this.readDict();
+        }
+        if (char === '[') {
+            return this.readArray();
+        }
+        if (char === '(') {
+            return this.readLiteralString();
+        }
+        if (char === '<') {
+            return this.readHexString();
+        }
+        if (char === '/') {
+            return this.readName();
+        }
+        if (char === '+' || char === '-' || char === '.' || /\d/.test(char)) {
+            return this.readNumberOrRef();
+        }
+        return this.readKeyword();
+    }
+    syntaxError(message, code) {
+        return new PdfSyntaxError(message, this.baseOffset + this.index, code);
+    }
+    sourceSpan(start, end) {
+        return { startOffset: this.baseOffset + start, endOffset: this.baseOffset + end };
+    }
+    recordValue(start, value) {
+        const first = this.text[start];
+        const raw = typeof value === 'number' ? this.text.slice(start, this.index) : undefined;
+        const kind = raw !== undefined ? (raw.includes('.') ? 'real' : 'integer')
+            : Array.isArray(value) ? 'array'
+                : value === null ? 'null'
+                    : typeof value === 'boolean' ? 'boolean'
+                        : typeof value === 'string' ? (first === '(' ? 'literal-string' : 'hex-string')
+                            : value.kind;
+        this.locations.push({ kind, span: this.sourceSpan(start, this.index), ...(raw !== undefined ? { raw } : {}) });
+    }
+    sourceLocations() {
+        return this.locations?.sort((a, b) => a.span.startOffset - b.span.startOffset
+            || b.span.endOffset - a.span.endOffset) ?? [];
+    }
+    readInlineImage() {
+        const entries = {};
+        this.skipTrivia();
+        const dictionaryStart = this.index;
+        let idStart;
+        while (this.index < this.text.length) {
+            this.skipTrivia();
+            const keyStart = this.index;
+            const key = this.readValue();
+            if (isPdfKeyword(key) && key.value === 'ID') {
+                idStart = keyStart;
+                break;
+            }
+            if (!isPdfName(key)) {
+                break;
+            }
+            entries[key.value] = this.readValue();
+        }
+        const idEnd = this.index;
+        if (this.text[this.index] === '\r' && this.text[this.index + 1] === '\n') {
+            this.index += 2;
+        }
+        else if (isPdfWhitespace(this.text[this.index] ?? '')) {
+            this.index += 1;
+        }
+        const dataStart = this.index;
+        const boundary = idStart === undefined ? undefined : findPdfInlineImageBoundary(this.text, dataStart, entries);
+        const dataEnd = boundary?.dataEnd ?? this.text.length;
+        this.index = boundary ? boundary.endOperator + 2 : this.text.length;
+        return {
+            dict: { kind: 'dict', entries },
+            data: Buffer.from(this.text.slice(dataStart, dataEnd), 'latin1'),
+            spans: {
+                dictionary: { start: dictionaryStart, end: idStart ?? idEnd },
+                data: { start: dataStart, end: dataEnd },
+                ...(idStart !== undefined ? { id: { start: idStart, end: idEnd } } : {}),
+                ...(boundary ? { ei: { start: boundary.endOperator, end: boundary.endOperator + 2 } } : {}),
+            },
+        };
+    }
+    skipTrivia() {
+        while (this.index < this.text.length) {
+            const char = this.text[this.index];
+            if (isPdfWhitespace(char)) {
+                this.index += 1;
+                continue;
+            }
+            if (char === '%') {
+                const start = this.index;
+                while (this.index < this.text.length && this.text[this.index] !== '\n' && this.text[this.index] !== '\r') {
+                    this.index += 1;
+                }
+                if (this.locations && !this.commentStarts.has(start)) {
+                    this.commentStarts.add(start);
+                    this.locations.push({ kind: 'comment', span: this.sourceSpan(start, this.index) });
+                }
+                continue;
+            }
+            break;
+        }
+    }
+    readDict() {
+        this.index += 2;
+        const entries = {};
+        while (this.index < this.text.length) {
+            this.skipTrivia();
+            if (this.text[this.index] === '>' && this.text[this.index + 1] === '>') {
+                this.index += 2;
+                return { kind: 'dict', entries };
+            }
+            const key = this.readValue();
+            if (isPdfKeyword(key) && (key.value === 'endobj' || key.value === 'endstream')) {
+                throw new Error('PDF dictionary must terminate with >>');
+            }
+            if (!isPdfName(key)) {
+                throw new Error('PDF dictionary keys must be names');
+            }
+            entries[key.value] = this.readValue();
+        }
+        throw this.syntaxError('PDF dictionary must terminate with >>', 'unexpected-end');
+    }
+    readArray() {
+        this.index += 1;
+        const items = [];
+        while (this.index < this.text.length) {
+            this.skipTrivia();
+            if (this.text[this.index] === ']') {
+                this.index += 1;
+                return items;
+            }
+            items.push(this.readValue());
+        }
+        throw this.syntaxError('PDF array must terminate with ]', 'unexpected-end');
+    }
+    readLiteralString() {
+        const token = readPdfLiteralString(this.text, this.index, this.baseOffset);
+        this.index = token.nextIndex;
+        return token.value;
+    }
+    readHexString() {
+        const token = readPdfHexString(this.text, this.index, this.baseOffset);
+        this.index = token.nextIndex;
+        return token.value;
+    }
+    readName() {
+        const token = readPdfName(this.text, this.index);
+        this.index = token.nextIndex;
+        return token.value;
+    }
+    readNumberOrRef() {
+        const first = readPdfNumber(this.text, this.index);
+        const afterFirst = first.nextIndex;
+        this.index = afterFirst;
+        this.skipTrivia();
+        if (!(/^\d+$/u.test(first.raw) && Number.isSafeInteger(first.value) && /\d/.test(this.text[this.index] ?? ''))) {
+            this.index = afterFirst;
+            return first.value;
+        }
+        const second = readPdfNumber(this.text, this.index);
+        this.index = second.nextIndex;
+        this.skipTrivia();
+        if (/^\d+$/u.test(second.raw) && Number.isSafeInteger(second.value) && second.value <= 65535
+            && this.text[this.index] === 'R' && isPdfDelimiter(this.text[this.index + 1] ?? ' ')) {
+            this.index += 1;
+            return { kind: 'ref', objectNumber: first.value, generationNumber: second.value };
+        }
+        this.index = afterFirst;
+        return first.value;
+    }
+    readKeyword() {
+        const token = readPdfKeyword(this.text, this.index);
+        this.index = token.nextIndex;
+        return token.value;
+    }
+}
+export function parsePdfValue(text) {
+    return new PdfObjectParser(text).readValue();
+}

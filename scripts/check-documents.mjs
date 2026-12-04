@@ -1,0 +1,393 @@
+import assert from 'node:assert/strict';
+import * as cryptography from 'node:crypto';
+import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { basename, dirname, extname, join, relative, resolve } from 'node:path';
+import { RunningTree } from '../dist/tree/node_modules/@mokrew/tree/dist/startup.js';
+import { readArchiveText, readOoxmlArchive } from '../dist/tree/node_modules/@mokrew/document/dist/opc/opc/package.js';
+import { decryptOfficeOpenXmlPackage } from '../dist/tree/node_modules/@mokrew/document/dist/opc/ooxml/encryption.js';
+import { parseOoxmlPackageModel, ooxmlContentTypeForPart } from '../dist/tree/node_modules/@mokrew/document/dist/opc/ooxml/packageModel.js';
+import { firstOoxmlElement, getOoxmlAttribute, parseOoxmlXml } from '../dist/tree/node_modules/@mokrew/document/dist/opc/ooxml/xmlAst.js';
+import { inspectXlsxPackage } from '../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/spreadsheet/package.js';
+import { sheetAddress, sheetRange } from '../dist/tree/node_modules/@mokrew/document/dist/sheet-layout.js';
+
+const wordExtensions = new Set(['docx', 'docm', 'dotx', 'dotm']);
+const spreadsheetExtensions = new Set(['xlsx', 'xlsm', 'xltx', 'xltm']);
+const presentationExtensions = new Set(['pptx', 'pptm', 'potx', 'potm', 'ppsx', 'ppsm']);
+const extensions = new Set([...wordExtensions, ...spreadsheetExtensions, ...presentationExtensions, 'pdf']);
+const revisionText = 'mokrew document regression';
+const documentRoot = resolve(process.argv[2] ?? '../../test_echo_code');
+const output = resolve(process.argv[3] ?? 'dist/test-results/documents.json');
+const encryptedFixtures = new Set([
+  'pdf-34-calibration-packet-protection.pdf',
+  'comparison-34-aes128-calibration-packet.pdf',
+  'comparison-34-rc4-calibration-packet.pdf',
+  'comparison-34-r6-mixed-crypt-filters.pdf',
+  'comparison-34-r6-explicit-crypt-filters.pdf',
+].map(name => join('__echoink_document_fixtures__', 'pdf', name)));
+const encryptedOfficeFixtures = new Map([
+  ...['docx-41-standard-password.docx', 'docx-41-agile-password.docx']
+    .map(name => [join('__echoink_document_fixtures__', 'docx', name), 'Registry-A41-Only']),
+  ...['xlsx-37-standard-intake-vault.xlsx', 'xlsx-37-agile-intake-vault.xlsx']
+    .map(name => [join('__echoink_document_fixtures__', 'xlsx', name), 'Canal-Intake-37-Only']),
+  ...['comparison-39-standard-dispatch-vault.pptx', 'comparison-39-agile-dispatch-vault.pptx']
+    .map(name => [join('__echoink_document_fixtures__', 'pptx', name), 'Fictitious-Dispatch-39']),
+]);
+const protectedPdfRecognitionFixtures = new Map([
+  ['comparison-38-cms-recipient-certificate.pdf', /此 PDF 使用证书加密，需要收件人的证书和私钥。/u],
+  [join('certificate-85', 'comparison-85-two-recipients-aes256.pdf'), /此 PDF 使用证书加密，需要收件人的证书和私钥。/u],
+  ...['pdf17-certificate-aes128-harbor.pdf', 'pdf17-certificate-aes128-harbor-le.pdf', 'pdf20-certificate-aes256-harbor.pdf']
+    .map(name => [join('arlington-public-key-protection', name), /此 PDF 使用证书加密，需要收件人的证书和私钥。/u]),
+  ...['attachment-only.pdf', 'legacy-recipients.pdf'].map(name =>
+    [join('arlington-v002-storage-certificate', name), /此 PDF 使用证书加密，需要收件人的证书和私钥。/u]),
+  [join('arlington-v002-mac-variants', 'certificate-mac.pdf'), /此 PDF 使用证书加密，需要收件人的证书和私钥。/u],
+].map(([name, error]) => [join('__echoink_document_fixtures__', 'pdf', name), error]));
+const attachedPdfMac = join('__echoink_document_fixtures__', 'pdf', 'arlington-v002-mac-variants', 'attached-mac.pdf');
+const encryptedStoragePdfFixtures = new Set(['pdf20-storage-identity.pdf', 'pdf20-storage-xref-mac.pdf'].map(name =>
+  join('__echoink_document_fixtures__', 'pdf', 'arlington-v002-storage', name)));
+const externalPdfXrefFixtures = new Set(['1.5','1.6','1.7'].map(version =>
+  join('__echoink_document_fixtures__', 'pdf', 'arlington-v002-external-xref', 'pdf-' + version, 'reference-external.pdf')));
+const malformedPdfCiphertext = join('__echoink_document_fixtures__', 'pdf', 'comparison-38-damaged-crypt-filter.pdf');
+const malformedPdfImage = join('__echoink_document_fixtures__', 'pdf', 'comparison-38-damaged-image-filters.pdf');
+const authenticatedPdfFixtures = new Set(['aes-gcm-with-pdf-mac', 'aes-cbc-with-pdf-mac', 'aes-gcm-without-mac', 'aes-cbc-with-object-streams']
+  .map(name => join('__echoink_document_fixtures__', 'pdf', 'comparison-38-' + name + '.pdf')));
+const protectedEditFixtures = new Set(['pdf20-aes-r6-clear-metadata.pdf','pdf20-aes-r6-object-stream.pdf','pdf20-aes-r6-requirement.pdf']
+  .map(name=>join('__echoink_document_fixtures__','pdf','arlington-authored-protected-edit',name)));
+const legacyPageReorderFixtures = new Set([
+  ...['standard','compatibility'].flatMap(family=>[56,96,128].map(bits=>family+'-rc4-'+bits+'.pdf')),
+  'standard-rc4-96-labels.pdf', 'standard-rc4-96-signature-dictionary.pdf',
+].map(name=>join('__echoink_document_fixtures__','pdf','arlington-legacy-rc4-page-order',name)));
+const authenticatedEditFixtures = new Set(['pdf20-cbc-standalone-mac.pdf','pdf20-gcm-standalone-mac.pdf','pdf20-gcm-object-authentication.pdf']
+  .flatMap(name=>['arlington-authored-authenticated-incremental','arlington-authored-authenticated-incremental-clean']
+    .map(folder=>join('__echoink_document_fixtures__','pdf',folder,name))));
+const standardAes128Fixtures = new Set([
+  'pdf17-standard-aes128-embedded-encrypted.pdf', 'pdf17-standard-aes128-embedded-identity.pdf',
+].map(name=>join('__echoink_document_fixtures__','pdf','arlington-standard-aes128',name)));
+const invalidPageTreeFixtures = new Map([
+  ['comparison-35-pages-inner-count-mismatch.pdf', /Pages Count at object 7 0 .+\(1 declared, 2 found\)/u],
+  ['comparison-35-pages-root-count-mismatch.pdf', /Pages Count at object 21 0 .+\(5 declared, 3 found\)/u],
+  ['comparison-35-pages-self-parent.pdf', /a cycle in Parent references at object 7 0/u],
+  ['comparison-35-pages-parent-cycle.pdf', /a cycle in Parent references at object 7 0/u],
+].map(([name, error]) => [join('__echoink_document_fixtures__', 'pdf', name), error]));
+const invalidWordPackages = new Map([
+  ['docx-41-invalid-document-crc.docx', /ZIP checksum.*word\/document\.xml/u],
+  ['docx-41-legacy-identity.docx', /旧版二进制 Word/u],
+].map(([name, error]) => [join('__echoink_document_fixtures__', 'docx', name), error]));
+
+function corpus(directory) {
+  return readdirSync(directory, { withFileTypes: true }).flatMap(entry => {
+    const path = join(directory, entry.name);
+    if (entry.isDirectory()) return entry.name === '.git' ? [] : corpus(path);
+    return entry.isFile() && extensions.has(extname(path).slice(1).toLowerCase()) ? [path] : [];
+  }).sort();
+}
+function previewRequest(format) { return format === 'pdf' ? { page: 1 } : {} }
+function validatePreview(format, content) {
+  if (format === 'docx') assert.ok(Array.isArray(content.word?.blocks), '缺少 DOCX 段落结构');
+  if (format === 'xlsx') assert.ok(Array.isArray(content.workbook?.sheets) && content.workbook.sheets.length, '缺少 XLSX 工作表');
+  if (format === 'pptx') assert.ok(Array.isArray(content.presentation?.slides), '缺少 PPTX 幻灯片结构');
+  if (format === 'pdf') assert.ok(content.pages?.length === 1 && content.pageSizes?.length, '缺少 PDF 首页面绘制指令');
+}
+function worksheetEdit(content) {
+  const worksheets = content.workbook.sheets.filter(item => !item.kind || item.kind === 'worksheet');
+  const available = worksheets.find(item => !item.protection?.sheet);
+  if (available) return { kind: 'sheet.setCell', sheet: available.id, cell: 'A1', value: revisionText };
+  for (const sheet of worksheets) {
+    const range = sheet.protectedRanges?.find(entry => !entry.verifier && !entry.securityDescriptors?.length);
+    const fromRange = range?.ranges.find(reference => sheetRange(reference));
+    const fromStyle = sheet.rows?.flatMap(row => row.cells).find(cell => cell.style?.locked === false)?.ref;
+    const cell = fromRange?.split(':')[0] ?? fromStyle;
+    if (cell) return { kind: 'sheet.setCell', sheet: sheet.id, cell, value: revisionText };
+  }
+}
+function editFor(format, content) {
+  if (format === 'docx') return { kind: 'word.insertParagraph', text: revisionText };
+  if (format === 'xlsx') return worksheetEdit(content);
+  if (format === 'pptx') return { kind: 'presentation.addSlide', name: revisionText };
+  return { kind: 'pdf.appendText', pageNumber: 1, text: revisionText, x: 24, y: 24 };
+}
+function validateInvalidatedCalculationChain(before, after, missing) {
+  const original = new Map(Object.entries(before));
+  const saved = new Map(Object.entries(after));
+  const packageModel = parseOoxmlPackageModel(original);
+  const chain = inspectXlsxPackage(original, packageModel).parts.calcChain;
+  assert.equal(missing, chain, '丢失的部件并非工作簿原计算链');
+  assert.equal(ooxmlContentTypeForPart(packageModel.contentTypes, chain),
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.calcChain+xml');
+  const { parts, profile } = inspectXlsxPackage(saved);
+  assert.equal(parts.calcChain, undefined, '保存后仍存在计算链关系');
+  const workbook = parseOoxmlXml(readArchiveText(saved, parts.workbook), parts.workbook);
+  const root = firstOoxmlElement(workbook, profile.spreadsheetml, 'workbook');
+  const flags = firstOoxmlElement(root, profile.spreadsheetml, 'calcPr');
+  for (const name of ['fullCalcOnLoad', 'forceFullCalc', 'calcOnSave']) {
+    assert.ok(['1', 'true'].includes(getOoxmlAttribute(flags, '', name)), '计算链移除后应设置 ' + name);
+  }
+  assert.ok(['0', 'false'].includes(getOoxmlAttribute(flags, '', 'calcCompleted')), '计算链移除后应标记重算未完成');
+}
+
+function validatePackage(format, original, result) {
+  assert.ok(!original.equals(result), '原生文件未发生变化');
+  if (format === 'pdf') {
+    assert.ok(result.subarray(0, original.length).equals(original), 'PDF 未保留原文件字节');
+    return;
+  }
+  const logicalParts = bytes => Object.fromEntries(readOoxmlArchive(bytes));
+  const before = logicalParts(original);
+  const after = logicalParts(result);
+  const missing = Object.keys(before).filter(part => !part.endsWith('/') && !after[part]);
+  if (format === 'xlsx' && missing.length === 1) validateInvalidatedCalculationChain(before, after, missing[0]);
+  else assert.deepEqual(missing, [], 'OOXML 组件丢失');
+  assert.ok(Object.entries(after).some(([part, bytes]) =>
+    part.endsWith('.xml') && Buffer.from(bytes).includes(revisionText)), '写回的 XML 中没有编辑内容');
+}
+
+const entries = corpus(documentRoot);
+assert.ok(entries.length, '测试目录没有四种格式的文件');
+const root = mkdtempSync(join(tmpdir(), 'mokrew-corpus-'));
+process.env.MOKREW_DEFAULT_WORKSPACE_DIR = join(root, 'default-workspace');
+const work = join(root, 'copies');
+mkdirSync(work);
+const data = join(root, 'state');
+let runtime = new RunningTree(data);
+const workspace = await runtime.dispatch('workspace.add', { name: 'Actual documents', path: work });
+const results = [];
+const restarted = new Set();
+let number = 0;
+try {
+  for (const source of entries) {
+    const file = relative(documentRoot, source);
+    const extension = extname(source).slice(1).toLowerCase();
+    const format = wordExtensions.has(extension) ? 'docx' : spreadsheetExtensions.has(extension) ? 'xlsx'
+      : presentationExtensions.has(extension) ? 'pptx' : extension;
+    const result = { file, format, bytes: statSync(source).size, steps: [] };
+    results.push(result);
+    const folder = join(work, String(++number));
+    const target = join(folder, basename(source));
+    const scope = { workspace: workspace.id };
+    let id;
+    let stage = 'copy';
+    const brokenWord = invalidWordPackages.get(file);
+    const protectedPdf = protectedPdfRecognitionFixtures.get(file);
+    const invalidCiphertext = file === malformedPdfCiphertext ? /wrong final block length|bad decrypt|Invalid AESV3 encrypted PDF object/u : undefined;
+    const expectedFailure = brokenWord ?? protectedPdf ?? invalidCiphertext ?? invalidPageTreeFixtures.get(file);
+    try {
+      mkdirSync(folder);
+      copyFileSync(source, target);
+      const original = readFileSync(target);
+      stage = 'open';
+      const authenticatedSample = authenticatedPdfFixtures.has(file);
+      const protectedEditingSample = protectedEditFixtures.has(file);
+      const authenticatedEditingSample = authenticatedEditFixtures.has(file);
+      const standardAes128Sample = standardAes128Fixtures.has(file);
+      const legacyPageReorderSample = legacyPageReorderFixtures.has(file);
+      const encryptedStorageSample = encryptedStoragePdfFixtures.has(file);
+      const protectedSample = authenticatedSample || encryptedFixtures.has(file) || Boolean(invalidCiphertext) || protectedEditingSample
+        || authenticatedEditingSample || standardAes128Sample || legacyPageReorderSample || encryptedStorageSample;
+      const officePassword = encryptedOfficeFixtures.get(file);
+      const openPassword = officePassword ?? (file === attachedPdfMac ? 'synthetic-v002-signed-mac-owner'
+        : encryptedStorageSample ? 'synthetic-storage-atlas-owner'
+        : legacyPageReorderSample ? 'fixture-reorder-owner'
+        : standardAes128Sample ? 'synthetic-survey-owner-96'
+        : authenticatedEditingSample ? 'synthetic-v001-v002-increment-owner'
+        : protectedEditingSample ? 'synthetic-protected-edit-reader'
+        : authenticatedSample ? 'synthetic-mac-software-proof-38' : protectedSample ? 'synthetic-owner-34' : undefined);
+      const openArgs = { ...scope, path:target, ...(openPassword ? { password:openPassword } : {}) };
+      if (externalPdfXrefFixtures.has(file)) {
+        const sidecar = 'offset-table.bin';
+        const companion = join(folder, sidecar);
+        await assert.rejects(runtime.dispatch('document.open', openArgs), { code:'pdf-external-xref-required', fileName:sidecar });
+        copyFileSync(join(dirname(source), sidecar), companion);
+        openArgs.pdfExternalXrefPaths = [companion];
+      }
+      const opened = await runtime.dispatch('document.open', openArgs);
+      id = opened.id;
+      assert.equal(opened.mode, 'read');
+      result.steps.push(stage);
+      stage = 'preview';
+      const { content } = await runtime.dispatch('document.preview', { id, ...previewRequest(format) });
+      if (expectedFailure) throw new Error('损坏或不支持的文件未被检测到');
+      validatePreview(format, content);
+      result.steps.push(stage);
+      if (format === 'pdf') {
+        stage = 'raster';
+        const render = () => runtime.dispatch('tool.invoke', { name: 'document_render', input: { id, page: 1 }, ...scope });
+        if (protectedEditingSample) {
+          assert.equal(content.pdfAccess.copy,false);
+          await assert.rejects(render(),/不允许导出图像/u);
+        } else {
+          const image = await render();
+          const png = runtime.resources.bytes(image.resources[0]);
+          assert.notEqual(file, malformedPdfImage, '损坏的 JPEG 必须返回明确的解码错误');
+          assert.equal(png.subarray(1, 4).toString(), 'PNG');
+          assert.ok(png.readUInt32BE(16) > 0 && png.readUInt32BE(20) > 0, 'PDF 预览尺寸无效');
+        }
+        result.steps.push(stage);
+      }
+      stage = 'edit';
+      const command = editFor(format, content);
+      if (command) await assert.rejects(runtime.dispatch('document.command', { id, command }), /只读/);
+      const signatureReport = format === 'pdf'
+        ? (await runtime.dispatch('document.preview', { id, view: 'signatures' })).content : undefined;
+      const hasSignedRevision = signatureReport?.entries.some(item => item.reference && item.integrity !== 'unsigned');
+      const opcSignatures = format === 'docx' ? content.wordPackage?.signatures : format === 'xlsx'
+        ? (await runtime.dispatch('document.preview', { id, view: 'workbook-package', section: 'signatures' })).content.rows
+        : format === 'pptx' && content.presentation.package?.specialParts.signatures.length
+          ? (await runtime.dispatch('document.preview', { id, view: 'presentation-package', section: 'signatures' })).content.rows.map(row => row.detail)
+          : undefined;
+      if (opcSignatures?.length) {
+        stage = 'inspect-signatures';
+        assert.ok(opcSignatures.some(item => item.status === 'integrity-valid'));
+        await runtime.dispatch('document.mode', { id, edit: true });
+        await assert.rejects(runtime.dispatch('document.command', { id, command }), /digitally signed/u);
+        await runtime.dispatch('document.save', { id });
+        assert.deepEqual(readFileSync(target), original);
+        assert.deepEqual(readFileSync(source), original);
+        result.steps.push(stage);
+      } else if (format === 'xlsx' && !command) {
+        stage = 'inspect-workbook-edit-restriction';
+        const locked = content.workbook.sheets.find(item => item.protection?.sheet);
+        assert.ok(locked, '工作簿缺少可编辑工作表和明确的工作表保护');
+        await runtime.dispatch('document.mode', { id, edit: true });
+        await assert.rejects(runtime.dispatch('document.command', { id,
+          command: { kind: 'sheet.setCell', sheet: locked.id, cell: 'A1', value: revisionText },
+        }), /工作表受保护/u);
+        await runtime.dispatch('document.save', { id });
+        assert.deepEqual(readFileSync(target), original);
+        assert.deepEqual(readFileSync(source), original);
+        await runtime.dispatch('document.discard', { id });
+        id = (await runtime.dispatch('document.open', { ...scope, path: target, ...(officePassword ? { password: officePassword } : {}) })).id;
+        const reopened = (await runtime.dispatch('document.preview', { id })).content;
+        assert.equal(reopened.workbook.sheets.find(item => item.id === locked.id)?.protection?.sheet, true);
+        result.steps.push(stage);
+      } else if (format === 'docx' && content.word.settings?.documentProtection?.enforcement === true
+        && ['readOnly', 'forms'].includes(content.word.settings.documentProtection.edit)) {
+        stage = 'inspect-word-edit-restriction';
+        const protectionMode = content.word.settings.documentProtection.edit;
+        await runtime.dispatch('document.mode', { id, edit: true });
+        await assert.rejects(runtime.dispatch('document.command', { id, command }), protectionMode === 'forms' ? /窗体保护/u : /只读保护/u);
+        await runtime.dispatch('document.save', { id });
+        assert.deepEqual(readFileSync(target), original);
+        await runtime.dispatch('document.discard', { id });
+        id = (await runtime.dispatch('document.open', { ...scope, path: target })).id;
+        const reopened = (await runtime.dispatch('document.preview', { id, ...previewRequest(format) })).content;
+        validatePreview(format, reopened);
+        assert.equal(reopened.word.settings.documentProtection.edit, protectionMode);
+        assert.equal(reopened.word.settings.documentProtection.enforcement, true);
+        assert.deepEqual(readFileSync(source), original);
+        result.steps.push(stage);
+      } else if (hasSignedRevision || protectedSample) {
+        stage = protectedSample ? 'inspect-protection' : 'inspect-signatures';
+        let writable = false;
+        if (protectedSample) {
+          assert.equal(content.metadata.encrypted, true);
+          const credential = protectedEditingSample || file.endsWith('/comparison-38-aes-gcm-with-pdf-mac.pdf') ? 'user' : 'owner';
+          assert.equal(content.pdfAccess.authenticatedAs, credential);
+          const access = (await runtime.dispatch('document.preview',{id,view:'security'})).content;
+          writable = access.writable===true && !hasSignedRevision;
+          if (legacyPageReorderSample) {
+            const expected = !/-labels\.pdf$|-signature-dictionary\.pdf$/u.test(file);
+            assert.equal(access.legacyPageReorderOnly === true,expected);
+            assert.equal(content.pdfLegacyPageReorderOnly === true,expected);
+            assert.equal(content.pdfWritableProtected === true,false);
+          }
+        } else assert.ok(signatureReport.revisions >= 1);
+        if (writable) {
+          assert.equal(content.pdfAccess.authenticatedAs,'owner');
+          await runtime.dispatch('document.mode',{id,edit:true});
+          if (legacyPageReorderSample) await assert.rejects(runtime.dispatch('document.command',{id,command}),/只允许移动页面/u);
+          const allowed = legacyPageReorderSample ? {kind:'pdf.movePage',pageNumber:1,position:2} : command;
+          assert.equal((await runtime.dispatch('document.command',{id,command:allowed})).dirty,true);
+          assert.equal((await runtime.dispatch('document.command',{id,direction:'undo'})).dirty,false);
+          await runtime.dispatch('document.mode',{id,edit:false});
+        } else {
+          await assert.rejects(runtime.dispatch('document.mode', { id, edit: true }), /仅可预览，原生编辑不可用/u);
+        }
+        assert.deepEqual(readFileSync(target), original, '受保护文件在预览及验证后必须保持原始字节');
+        assert.equal((await runtime.dispatch('document.status', { id })).mode, 'read');
+        result.steps.push(stage);
+      } else {
+        await runtime.dispatch('document.mode', { id, edit: true });
+        assert.equal((await runtime.dispatch('document.command', { id, command })).dirty, true);
+        result.steps.push(stage);
+        stage = 'undo/redo';
+        assert.equal((await runtime.dispatch('document.command', { id, direction: 'undo' })).dirty, false);
+        assert.equal((await runtime.dispatch('document.command', { id, direction: 'redo' })).dirty, true);
+        result.steps.push(stage);
+        stage = 'read/edit';
+        assert.equal((await runtime.dispatch('document.mode', { id, edit: false })).dirty, true);
+        if (format === 'docx') {
+          const { content: edited } = await runtime.dispatch('document.preview', { id });
+          const index = edited.word.blocks.findIndex(block => block.text === revisionText);
+          assert.ok(edited.word.sections.some(section => index >= section.startBlockIndex && index < section.endBlockIndex),
+            '只读预览的章节范围未包含新增段落');
+        }
+        assert.equal((await runtime.dispatch('document.mode', { id, edit: true })).dirty, true);
+        result.steps.push(stage);
+        if (!officePassword && !restarted.has(format)) {
+          stage = 'restart';
+          await runtime.close();
+          runtime = new RunningTree(data);
+          assert.equal((await runtime.dispatch('document.status', { id })).dirty, true);
+          assert.equal((await runtime.dispatch('document.command', { id, direction: 'undo' })).dirty, false);
+          assert.equal((await runtime.dispatch('document.command', { id, direction: 'redo' })).dirty, true);
+          restarted.add(format);
+          result.steps.push(stage);
+        }
+        stage = 'save';
+        assert.equal((await runtime.dispatch('document.save', { id })).dirty, false);
+        const saved = readFileSync(target);
+        if (officePassword) {
+          const unlock = bytes => decryptOfficeOpenXmlPackage(bytes, { password: officePassword, cryptography });
+          validatePackage(format, unlock(original), unlock(saved));
+        } else validatePackage(format, original, saved);
+        assert.ok(readFileSync(source).equals(original), '实际文档被修改');
+        result.steps.push(stage);
+        stage = 'reopen';
+        await runtime.dispatch('document.discard', { id });
+        id = (await runtime.dispatch('document.open', openArgs)).id;
+        const reopened = (await runtime.dispatch('document.preview', { id, ...previewRequest(format) })).content;
+        validatePreview(format, reopened);
+        if (format === 'docx') assert.ok(reopened.word.blocks.some(block => block.text === revisionText), '重开后缺少写入的段落');
+        if (format === 'pptx') assert.equal(reopened.presentation.slides.length, content.presentation.slides.length + 1);
+        if (format === 'pdf') assert.ok(JSON.stringify(reopened.pages).includes(revisionText), '重开后缺少写入的 PDF 文字');
+        if (format === 'xlsx') {
+          const { row, column } = sheetAddress(command.cell);
+          const grid = (await runtime.dispatch('document.preview', {
+            id, sheet: command.sheet, rowStart: row, columnStart: column, rowCount: 1, columnCount: 1,
+          })).content;
+          assert.equal(grid.rows[0].cells[0].value, revisionText);
+        }
+        result.steps.push(stage);
+      }
+    } catch (failure) {
+      if (file === malformedPdfImage && stage === 'raster' && /JPEG image is missing its frame, scan, or end marker/u.test(failure.message)
+        && readFileSync(source).equals(readFileSync(target))) result.steps.push('expected-corrupt-image-rejection');
+      else if (expectedFailure && ['open', 'preview'].includes(stage) && expectedFailure.test(failure.message)
+        && readFileSync(source).equals(readFileSync(target))) {
+        result.steps.push(brokenWord ? 'expected-word-package-rejection'
+          : protectedPdf ? 'expected-protected-pdf-recognition'
+            : invalidCiphertext ? 'expected-corrupt-ciphertext-rejection' : 'expected-page-tree-rejection');
+      }
+      else result.failure = { stage, reason: failure.message.slice(0, 500) };
+    } finally {
+      if (id) await runtime.dispatch('document.discard', { id }).catch(error => {
+        result.failure ??= { stage: 'close', reason: error.message.slice(0, 500) };
+      });
+      rmSync(folder, { recursive: true, force: true });
+    }
+    if (number % 12 === 0 || number === entries.length) {
+      console.log(number + '/' + entries.length + ' checked, ' + results.filter(item => item.failure).length + ' failed');
+    }
+  }
+} finally {
+  await runtime.close();
+  rmSync(root, { recursive: true, force: true });
+  mkdirSync(dirname(output), { recursive: true });
+  writeFileSync(output, JSON.stringify(results, null, 2) + '\n');
+}
+if (results.some(result => result.failure)) {
+  for (const item of results.filter(result => result.failure)) {
+    console.error(item.file + ' [' + item.failure.stage + '] ' + item.failure.reason);
+  }
+  process.exitCode = 1;
+}

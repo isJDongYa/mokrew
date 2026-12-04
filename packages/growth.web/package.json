@@ -1,0 +1,54 @@
+{
+  "name": "@mokrew/growth.web",
+  "version": "0.5.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.json"
+  },
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./dist/index.js"
+    },
+    "./ui/web": {
+      "types": "./src/ui/web.ts",
+      "default": "./dist/ui/web.js"
+    }
+  },
+  "dependencies": {
+    "@mokrew/contracts": "0.5.0",
+    "@mokrew/document": "0.5.0",
+    "@mokrew/workbench": "0.5.0",
+    "@xterm/addon-fit": "0.10.0",
+    "@xterm/xterm": "5.5.0",
+    "dompurify": "3.3.3",
+    "fflate": "0.8.2",
+    "katex": "0.16.46",
+    "lucide-static": "1.83.0",
+    "monaco-editor": "0.52.2",
+    "pdfjs-dist": "6.1.200",
+    "qrcode": "1.5.4"
+  },
+  "devDependencies": {
+    "@mokrew/growth": "0.5.0",
+    "@mokrew/growth.documents": "0.5.0",
+    "@mokrew/growth.skills": "0.5.0",
+    "hast-util-to-html": "9.0.5",
+    "material-icon-theme": "5.35.0",
+    "mermaid": "11.15.0",
+    "refractor": "5.0.0",
+    "remark-gfm": "4.0.1",
+    "remark-math": "6.0.0",
+    "remark-parse": "11.0.0",
+    "remark-rehype": "11.1.2",
+    "unified": "11.0.5",
+    "utif": "3.1.0"
+  },
+  "files": [
+    "dist",
+    "src",
+    "growth.json",
+    "assets"
+  ]
+}

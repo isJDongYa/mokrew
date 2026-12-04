@@ -1,0 +1,689 @@
+// @ts-nocheck
+// Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/styleEditor.mjs
+import * as path from 'node:path';
+import { readArchiveText, writeArchiveText } from '@mokrew/document/opc/opc/package';
+import { updateOoxmlContentTypes } from '@mokrew/document/opc/ooxml/contentTypes';
+import { parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
+import { updateOoxmlRelationships } from '@mokrew/document/opc/ooxml/relationships';
+import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName, parseOoxmlXml, serializeOoxmlXml, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
+import { formatXlsxCellReference, parseXlsxCellRangeReference, parseXlsxCellReference } from './cellReference.js';
+import { inspectXlsxPackage } from './package.js';
+import { XLSX_BUILTIN_NUMBER_FORMATS, parseXlsxNumberFormat } from './numberFormat.js';
+import {
+    XLSX_BORDER_STYLE_VALUES,
+    XLSX_FILL_PATTERN_VALUES,
+    XLSX_FONT_SCHEME_VALUES,
+    XLSX_FONT_UNDERLINE_VALUES,
+    XLSX_FONT_VERTICAL_ALIGNMENT_VALUES,
+    XLSX_GRADIENT_TYPE_VALUES,
+    XLSX_HORIZONTAL_ALIGNMENT_VALUES,
+    XLSX_VERTICAL_ALIGNMENT_VALUES,
+    parseXlsxStylesModel,
+    resolveXlsxCellFormat,
+    validateXlsxTextRotation,
+    xlsxPresetCellStyles,
+} from './styles.js';
+import { parseXlsxWorkbookModel } from './workbookModel.js';
+import { parseXlsxWorksheetModel } from './worksheetModel.js';
+import { ensureXlsxCell, ensureXlsxRow, updateXlsxWorksheetDimension } from './worksheetGridXml.js';
+
+const STYLES_CONTENT_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml';
+const STYLE_ORDER = new Map([
+    ['numFmts', 0], ['fonts', 1], ['fills', 2], ['borders', 3], ['cellStyleXfs', 4],
+    ['cellXfs', 5], ['cellStyles', 6], ['dxfs', 7], ['tableStyles', 8], ['colors', 9], ['extLst', 10],
+]);
+const MAX_RANGE_STYLE_CELLS = 1_000_000;
+
+export function appendXlsxConditionalStyle(entries, index, style) {
+    let inspection = inspectXlsxPackage(entries);
+    const namespaceUri = inspection.profile.spreadsheetml;
+    const partPath = inspection.parts.styles ?? createStylesPart(entries, inspection);
+    if (!inspection.parts.styles) ensureBaseline(entries, partPath, namespaceUri);
+    const document = parseOoxmlXml(readArchiveText(entries, partPath), partPath);
+    const root = document.children.find(node => node.kind === 'element');
+    if (!root || root.name.namespaceUri !== namespaceUri || root.name.localName !== 'styleSheet') {
+        throw new Error(`XLSX style sheet root is invalid: ${partPath}`);
+    }
+    const collection = ensureContainer(root, namespaceUri, 'dxfs');
+    const formats = childOoxmlElements(collection, namespaceUri, 'dxf');
+    if (formats.length !== index) {
+        throw new Error('XLSX differential formatting style indices have changed');
+    }
+    const prefix = root.name.prefix;
+    const original = style.sourceId === undefined ? undefined : formats[style.sourceId];
+    if (!original && style.sourceId !== undefined) throw new Error('XLSX source differential style is missing');
+    const dxf = original ? structuredClone(original) : ooxmlElement(ooxmlName(prefix, 'dxf', namespaceUri));
+    if (style.font) {
+        let font = firstOoxmlElement(dxf, namespaceUri, 'font');
+        if (!font) {
+            font = ooxmlElement(ooxmlName(prefix, 'font', namespaceUri));
+            dxf.children.unshift(font);
+        }
+        const order = ['b','i','strike','condense','extend','outline','shadow','u','vertAlign','sz','color','name','family','charset','scheme'];
+        for (const [property, childName] of [['bold','b'], ['italic','i'], ['strike','strike']]) {
+            if (style.font[property] === undefined) continue;
+            setOrderedChild(font, namespaceUri, ooxmlElement(ooxmlName(prefix, childName, namespaceUri),
+                style.font[property] ? [] : [attribute('val', '0')]), order);
+        }
+        if (style.font.underline) setOrderedChild(font, namespaceUri, valueElement(prefix, namespaceUri, 'u', style.font.underline), order);
+        if (style.font.color) setOrderedChild(font, namespaceUri, createColor(prefix, namespaceUri, 'color', style.font.color), order);
+    }
+    if (style.fill) setOrderedChild(dxf, namespaceUri, createFill(prefix, namespaceUri, style.fill),
+        ['font','numFmt','fill','alignment','border','protection','extLst']);
+    collection.children.push(dxf);
+    synchronizeCount(collection, namespaceUri, 'dxf');
+    writeArchiveText(entries, partPath, serializeOoxmlXml(document));
+    parseXlsxStylesModel(entries);
+}
+
+export function insertXlsxDifferentialStyleXml(entries, xml) {
+    const inspection = inspectXlsxPackage(entries);
+    const ns = inspection.profile.spreadsheetml;
+    const partPath = inspection.parts.styles ?? createStylesPart(entries, inspection);
+    if (!inspection.parts.styles) ensureBaseline(entries, partPath, ns);
+    const document = parseOoxmlXml(readArchiveText(entries, partPath), partPath);
+    const root = firstOoxmlElement(document, ns, 'styleSheet');
+    const copied = firstOoxmlElement(parseOoxmlXml(xml, 'differential style'), ns, 'dxf');
+    if (!root || !copied) throw new Error('无法读取复制的差异样式。');
+    const collection = ensureContainer(root, ns, 'dxfs');
+    const index = childOoxmlElements(collection, ns, 'dxf').length;
+    collection.children.push(copied);
+    synchronizeCount(collection, ns, 'dxf');
+    writeArchiveText(entries, partPath, serializeOoxmlXml(document));
+    return index;
+}
+
+function setOrderedChild(parent, namespaceUri, replacement, order) {
+    const localName = replacement.name.localName;
+    const existing = firstOoxmlElement(parent, namespaceUri, localName);
+    if (existing) {
+        parent.children.splice(parent.children.indexOf(existing), 1, replacement);
+        return;
+    }
+    const rank = order.indexOf(localName);
+    const index = parent.children.findIndex(node => node.kind === 'element' && node.name.namespaceUri === namespaceUri
+        && order.indexOf(node.name.localName) > rank);
+    parent.children.splice(index < 0 ? parent.children.length : index, 0, replacement);
+}
+
+export function applyXlsxRangeStyleEdit(entries, edit) {
+    validateEdit(edit);
+    const before = new Map(entries);
+    const workbook = parseXlsxWorkbookModel(entries);
+    const sheet = workbook.sheets.find(({ id }) => id === edit.sheetId);
+    if (!sheet)
+        throw new Error(`XLSX worksheet was not found: ${edit.sheetId}`);
+    if (sheet.kind !== 'worksheet' || sheet.capabilities.content !== 'grid-read-write')
+        throw new Error(`XLSX ${sheet.kind} ${sheet.name} does not expose an editable cell grid`);
+    const inspection = inspectXlsxPackage(entries);
+    const range = parseXlsxCellRangeReference(edit.range);
+    const size = (range.end.row - range.start.row + 1) * (range.end.column - range.start.column + 1);
+    if (size > MAX_RANGE_STYLE_CELLS)
+        throw new RangeError(`XLSX range style edit exceeds ${MAX_RANGE_STYLE_CELLS} cells: ${edit.range}`);
+    const source = readArchiveText(entries, sheet.partPath);
+    const document = parseOoxmlXml(source, sheet.partPath);
+    const root = document.children.find((node) => node.kind === 'element');
+    if (!root || root.name.namespaceUri !== inspection.profile.spreadsheetml || root.name.localName !== 'worksheet')
+        throw new Error(`XLSX worksheet root is invalid: ${sheet.partPath}`);
+    const sheetData = firstOoxmlElement(root, inspection.profile.spreadsheetml, 'sheetData');
+    if (!sheetData)
+        throw new Error(`XLSX worksheet has no sheetData: ${sheet.partPath}`);
+    const worksheet = parseXlsxWorksheetModel(entries, sheet.id);
+    let copiedStyle;
+    if (edit.source) {
+        const sourceSheetId = edit.source.sheetId ?? sheet.id;
+        const sourceSheet = sourceSheetId === sheet.id ? worksheet : parseXlsxWorksheetModel(entries, sourceSheetId);
+        const location = parseXlsxCellReference(edit.source.cell);
+        const reference = formatXlsxCellReference(location);
+        copiedStyle = sourceSheet.cellPresentations.get(reference)?.effectiveStyleIndex
+            ?? sourceSheet.rows.find(row => row.index === location.row && row.customFormat)?.styleIndex
+            ?? sourceSheet.columnRanges.find(range => range.min <= location.column && location.column <= range.max)?.styleIndex
+            ?? 0;
+    }
+    const formattedRows = new Map(worksheet.rows.filter(row => row.customFormat).map(row => [row.index, row.styleIndex]));
+    const styleIndexes = new Map();
+    const clearFormats = edit.style === null ? parseXlsxStylesModel(entries) : undefined;
+    const clearNamed = new Map(clearFormats?.namedStyles.filter(style => style.builtinId !== 0 && style.xfId !== 0)
+        .map(style => [style.xfId, style.name]));
+    for (let rowIndex = range.start.row; rowIndex <= range.end.row; rowIndex += 1) {
+        let row;
+        for (let column = range.start.column; column <= range.end.column; column += 1) {
+            const reference = formatXlsxCellReference({ row: rowIndex, column });
+            const presentation = worksheet.cellPresentations.get(reference);
+            if (edit.style === null && presentation?.styleSource.cell === undefined) continue;
+            row ??= ensureXlsxRow(sheetData, inspection.profile.spreadsheetml, rowIndex);
+            const cell = ensureXlsxCell(row, inspection.profile.spreadsheetml, { row: rowIndex, column });
+            const baseStyleIndex = presentation?.effectiveStyleIndex
+                ?? formattedRows.get(rowIndex)
+                ?? worksheet.columnRanges.find(range => range.min <= column && column <= range.max)?.styleIndex
+                ?? 0;
+            let styleIndex = copiedStyle;
+            const retainedName = clearNamed.get(clearFormats?.cellFormats[baseStyleIndex]?.xfId);
+            if (retainedName) {
+                if (!styleIndexes.has(retainedName)) styleIndexes.set(retainedName, ensureXlsxCellStyle(entries, { namedStyle: retainedName }, baseStyleIndex));
+                styleIndex = styleIndexes.get(retainedName);
+            }
+            if (!edit.source && edit.style !== null) {
+                const base = edit.replace === true ? 0 : baseStyleIndex;
+                if (!styleIndexes.has(base))
+                    styleIndexes.set(base, ensureXlsxCellStyle(entries, edit.style, base));
+                styleIndex = styleIndexes.get(base);
+            }
+            setOoxmlAttribute(cell, ooxmlName('', 's', ''), styleIndex === undefined ? undefined : String(styleIndex));
+        }
+    }
+    updateXlsxWorksheetDimension(root, sheetData, inspection.profile.spreadsheetml);
+    const serialized = serializeOoxmlXml(document);
+    if (serialized !== source)
+        writeArchiveText(entries, sheet.partPath, serialized);
+    return Object.freeze(changedArchiveParts(before, entries));
+}
+
+export function ensureXlsxCellStyle(entries, input, baseStyleIndex = 0) {
+    let inspection = inspectXlsxPackage(entries);
+    const partPath = inspection.parts.styles ?? createStylesPart(entries, inspection);
+    inspection = inspectXlsxPackage(entries);
+    ensureBaseline(entries, partPath, inspection.profile.spreadsheetml);
+    let styles = parseXlsxStylesModel(entries);
+    const source = readArchiveText(entries, partPath);
+    const document = parseOoxmlXml(source, partPath);
+    const root = document.children.find((node) => node.kind === 'element');
+    const namespaceUri = inspection.profile.spreadsheetml;
+    const prefix = root.name.prefix;
+    const sourceBase = styles.cellFormats[baseStyleIndex] ?? styles.cellFormats[0];
+    const selectedNamedStyle = input.namedStyle === undefined
+        ? undefined
+        : resolveNamedStyle(styles, input.namedStyle) ?? importPresetCellStyle(root, namespaceUri, styles, input.namedStyle);
+    if (selectedNamedStyle?.presetBase) {
+        writeArchiveText(entries, partPath, serializeOoxmlXml(document));
+        styles = parseXlsxStylesModel(entries);
+    }
+    const namedBase = selectedNamedStyle
+        ? styles.cellStyleFormats[selectedNamedStyle.xfId]
+        : undefined;
+    const base = namedBase ? {
+        ...namedBase,
+        xfId: selectedNamedStyle.xfId,
+        applyNumberFormat: false,
+        applyFont: false,
+        applyFill: false,
+        applyBorder: false,
+        applyAlignment: false,
+        applyProtection: false,
+    } : sourceBase;
+    const effective = namedBase ?? resolveXlsxCellFormat(styles, baseStyleIndex);
+    const font = input.font === undefined ? undefined : normalizedFont(mergeStylePatch(styles.fonts[effective.fontId], input.font));
+    const baseFill = styles.fills[effective.fillId];
+    const fillKind = input.fill?.kind ?? (input.fill?.pattern ? 'pattern' : baseFill?.kind);
+    const fill = input.fill === undefined ? undefined : normalizedFill(mergeStylePatch(
+        fillKind === baseFill?.kind ? baseFill : undefined, { ...input.fill, kind: fillKind },
+    ));
+    const border = input.border === undefined ? undefined : normalizedBorder(mergeStylePatch(styles.borders[effective.borderId], input.border));
+    const fontId = font === undefined ? base.fontId : ensureResource(root, namespaceUri, 'fonts', 'font', styles.fonts, font, createFont);
+    const fillId = fill === undefined ? base.fillId : ensureResource(root, namespaceUri, 'fills', 'fill', styles.fills, fill, createFill);
+    const borderId = border === undefined ? base.borderId : ensureResource(root, namespaceUri, 'borders', 'border', styles.borders, border, createBorder);
+    const numFmtId = input.numberFormat === undefined ? base.numFmtId : ensureNumberFormat(root, namespaceUri, styles, input.numberFormat);
+    const alignment = input.alignment === undefined ? base.alignment : normalizedAlignment(mergeStylePatch(effective.alignment, input.alignment));
+    const protection = input.protection === undefined ? base.protection : normalizedProtection(mergeStylePatch(effective.protection, input.protection));
+    const candidate = {
+        numFmtId, fontId, fillId, borderId, xfId: base.xfId ?? 0,
+        ...optionalProperty('applyNumberFormat', input.numberFormat !== undefined ? true : base.applyNumberFormat),
+        ...optionalProperty('applyFont', input.font !== undefined ? true : base.applyFont),
+        ...optionalProperty('applyFill', input.fill !== undefined ? true : base.applyFill),
+        ...optionalProperty('applyBorder', input.border !== undefined ? true : base.applyBorder),
+        ...optionalProperty('applyAlignment', input.alignment !== undefined ? true : base.applyAlignment),
+        ...optionalProperty('applyProtection', input.protection !== undefined ? true : base.applyProtection),
+        quotePrefix: input.quotePrefix ?? base.quotePrefix, pivotButton: input.pivotButton ?? base.pivotButton,
+        ...(alignment ? { alignment } : {}),
+        ...(protection ? { protection } : {}),
+    };
+    if (serializeOoxmlXml(document) !== source) {
+        writeArchiveText(entries, partPath, serializeOoxmlXml(document));
+        styles = parseXlsxStylesModel(entries);
+    }
+    const existing = styles.cellFormats.find((format) => canonicalKey(stripIndex(format)) === canonicalKey(candidate));
+    if (existing)
+        return existing.index;
+    const latestSource = readArchiveText(entries, partPath);
+    const latestDocument = parseOoxmlXml(latestSource, partPath);
+    const latestRoot = latestDocument.children.find((node) => node.kind === 'element');
+    const cellXfs = ensureContainer(latestRoot, namespaceUri, 'cellXfs');
+    cellXfs.children.push(createFormat(prefix, namespaceUri, candidate));
+    synchronizeCount(cellXfs, namespaceUri, 'xf');
+    writeArchiveText(entries, partPath, serializeOoxmlXml(latestDocument));
+    return styles.cellFormats.length;
+}
+
+function resolveNamedStyle(styles, name) {
+    if (typeof name !== 'string' || !name.trim() || name.length > 255)
+        throw new TypeError('XLSX named style must contain 1 to 255 characters');
+    const normalized = name.trim().toLocaleLowerCase('und');
+    return styles.namedStyles.find((candidate) => candidate.name.toLocaleLowerCase('und') === normalized);
+}
+
+function importPresetCellStyle(root, namespaceUri, target, name) {
+    const preset = xlsxPresetCellStyles().get(name.trim().toLocaleLowerCase('und'));
+    if (!preset) throw new Error(`XLSX named style was not found: ${name}`);
+    const { parent, styles } = preset;
+    const resources = { ...parent,
+        fontId: ensureResource(root, namespaceUri, 'fonts', 'font', target.fonts, normalizedFont(stripIndex(styles.fonts[parent.fontId])), createFont),
+        fillId: ensureResource(root, namespaceUri, 'fills', 'fill', target.fills, normalizedFill(stripIndex(styles.fills[parent.fillId])), createFill),
+        borderId: ensureResource(root, namespaceUri, 'borders', 'border', target.borders, normalizedBorder(stripIndex(styles.borders[parent.borderId])), createBorder),
+        numFmtId: styles.numberFormats.has(parent.numFmtId)
+            ? ensureNumberFormat(root, namespaceUri, target, styles.numberFormats.get(parent.numFmtId)) : parent.numFmtId,
+        xfId: undefined,
+    };
+    const xfId = target.cellStyleFormats.length;
+    const baseFormats = ensureContainer(root, namespaceUri, 'cellStyleXfs');
+    baseFormats.children.push(createFormat(root.name.prefix, namespaceUri, resources));
+    synchronizeCount(baseFormats, namespaceUri, 'xf');
+    const cellStyles = ensureContainer(root, namespaceUri, 'cellStyles');
+    cellStyles.children.push(ooxmlElement(ooxmlName(root.name.prefix, 'cellStyle', namespaceUri), [
+        attribute('name', preset.name), attribute('xfId', String(xfId)), attribute('builtinId', String(preset.builtinId)),
+        ...optionalAttribute('iLevel', preset.outlineLevel),
+    ]));
+    synchronizeCount(cellStyles, namespaceUri, 'cellStyle');
+    return { xfId, presetBase: true };
+}
+
+function mergeStylePatch(base, patch) {
+    const output = { ...stripIndex(base ?? {}), ...patch };
+    for (const [key, value] of Object.entries(patch)) {
+        if (value && typeof value === 'object' && !Array.isArray(value)
+            && base?.[key] && typeof base[key] === 'object' && !Array.isArray(base[key])) {
+            output[key] = { ...base[key], ...value };
+        }
+    }
+    return output;
+}
+
+function ensureBaseline(entries, partPath, namespaceUri) {
+    const source = readArchiveText(entries, partPath);
+    const document = parseOoxmlXml(source, partPath);
+    const root = document.children.find((node) => node.kind === 'element');
+    if (!root || root.name.namespaceUri !== namespaceUri || root.name.localName !== 'styleSheet')
+        throw new Error(`XLSX style sheet root is invalid: ${partPath}`);
+    const prefix = root.name.prefix;
+    const fonts = ensureContainer(root, namespaceUri, 'fonts');
+    if (childOoxmlElements(fonts, namespaceUri, 'font').length === 0)
+        fonts.children.push(createFont(prefix, namespaceUri, normalizedFont(undefined)));
+    synchronizeCount(fonts, namespaceUri, 'font');
+    const fills = ensureContainer(root, namespaceUri, 'fills');
+    const fillElements = childOoxmlElements(fills, namespaceUri, 'fill');
+    if (fillElements.length === 0)
+        fills.children.push(createFill(prefix, namespaceUri, normalizedFill(undefined)));
+    if (childOoxmlElements(fills, namespaceUri, 'fill').length === 1)
+        fills.children.push(createFill(prefix, namespaceUri, { kind: 'pattern', pattern: 'gray125' }));
+    synchronizeCount(fills, namespaceUri, 'fill');
+    const borders = ensureContainer(root, namespaceUri, 'borders');
+    if (childOoxmlElements(borders, namespaceUri, 'border').length === 0)
+        borders.children.push(createBorder(prefix, namespaceUri, normalizedBorder(undefined)));
+    synchronizeCount(borders, namespaceUri, 'border');
+    const baseFormat = { numFmtId: 0, fontId: 0, fillId: 0, borderId: 0, xfId: 0, applyNumberFormat: false,
+        applyFont: false, applyFill: false, applyBorder: false, applyAlignment: false, applyProtection: false,
+        quotePrefix: false, pivotButton: false };
+    const cellStyleXfs = ensureContainer(root, namespaceUri, 'cellStyleXfs');
+    if (childOoxmlElements(cellStyleXfs, namespaceUri, 'xf').length === 0)
+        cellStyleXfs.children.push(createFormat(prefix, namespaceUri, { ...baseFormat, xfId: undefined }));
+    synchronizeCount(cellStyleXfs, namespaceUri, 'xf');
+    const cellXfs = ensureContainer(root, namespaceUri, 'cellXfs');
+    if (childOoxmlElements(cellXfs, namespaceUri, 'xf').length === 0)
+        cellXfs.children.push(createFormat(prefix, namespaceUri, baseFormat));
+    synchronizeCount(cellXfs, namespaceUri, 'xf');
+    const cellStyles = ensureContainer(root, namespaceUri, 'cellStyles');
+    if (childOoxmlElements(cellStyles, namespaceUri, 'cellStyle').length === 0) {
+        cellStyles.children.push(ooxmlElement(ooxmlName(prefix, 'cellStyle', namespaceUri), [
+            attribute('name', 'Normal'), attribute('xfId', '0'), attribute('builtinId', '0'),
+        ]));
+    }
+    synchronizeCount(cellStyles, namespaceUri, 'cellStyle');
+    const serialized = serializeOoxmlXml(document);
+    if (serialized !== source)
+        writeArchiveText(entries, partPath, serialized);
+}
+
+function ensureResource(root, namespaceUri, containerName, childName, resources, candidate, factory) {
+    const existing = resources.find((resource) => canonicalKey(stripIndex(resource)) === canonicalKey(candidate));
+    if (existing)
+        return existing.index;
+    const container = ensureContainer(root, namespaceUri, containerName);
+    container.children.push(factory(root.name.prefix, namespaceUri, candidate));
+    synchronizeCount(container, namespaceUri, childName);
+    return resources.length;
+}
+
+function ensureNumberFormat(root, namespaceUri, styles, formatCode) {
+    if (formatCode === undefined || formatCode === null || formatCode === 'General')
+        return 0;
+    if (typeof formatCode !== 'string' || !formatCode || formatCode.length > 255)
+        throw new TypeError('XLSX number format must contain 1 to 255 characters');
+    parseXlsxNumberFormat(formatCode);
+    for (const [id, code] of XLSX_BUILTIN_NUMBER_FORMATS) {
+        if (code === formatCode)
+            return id;
+    }
+    for (const [id, code] of styles.numberFormats) {
+        if (code === formatCode)
+            return id;
+    }
+    let id = 164;
+    const used = new Set([...styles.numberFormats.keys(), ...XLSX_BUILTIN_NUMBER_FORMATS.keys()]);
+    while (used.has(id))
+        id += 1;
+    const container = ensureContainer(root, namespaceUri, 'numFmts');
+    container.children.push(ooxmlElement(ooxmlName(root.name.prefix, 'numFmt', namespaceUri), [attribute('numFmtId', String(id)), attribute('formatCode', formatCode)]));
+    synchronizeCount(container, namespaceUri, 'numFmt');
+    return id;
+}
+
+function createStylesPart(entries, inspection) {
+    const directory = path.posix.dirname(inspection.parts.workbook);
+    let index = 1;
+    let partPath = path.posix.join(directory, 'styles.xml');
+    while (entries.has(partPath)) {
+        partPath = path.posix.join(directory, 'styles', `styles${index++}.xml`);
+    }
+    writeArchiveText(entries, partPath, `<styleSheet xmlns="${inspection.profile.spreadsheetml}"/>`);
+    updateOoxmlContentTypes(entries, { overrides: { [partPath]: STYLES_CONTENT_TYPE } });
+    const packageModel = parseOoxmlPackageModel(entries);
+    const relationships = packageModel.relationshipSets.find(({ sourcePart }) => sourcePart === inspection.parts.workbook)?.relationships ?? [];
+    const ids = new Set(relationships.map(({ id }) => id));
+    let relationshipId = 'rStyles';
+    let suffix = 1;
+    while (ids.has(relationshipId))
+        relationshipId = `rStyles${suffix++}`;
+    updateOoxmlRelationships(entries, inspection.parts.workbook, { upsert: [{
+        id: relationshipId,
+        type: `${inspection.profile.documentRelationships}/styles`,
+        target: path.posix.relative(directory, partPath),
+        targetMode: 'Internal',
+    }] });
+    return partPath;
+}
+
+function ensureContainer(root, namespaceUri, localName) {
+    const existing = firstOoxmlElement(root, namespaceUri, localName);
+    if (existing)
+        return existing;
+    const container = ooxmlElement(ooxmlName(root.name.prefix, localName, namespaceUri));
+    const order = STYLE_ORDER.get(localName);
+    const insertion = root.children.findIndex((node) => node.kind === 'element' && node.name.namespaceUri === namespaceUri
+        && (STYLE_ORDER.get(node.name.localName) ?? Number.MAX_SAFE_INTEGER) > order);
+    root.children.splice(insertion < 0 ? root.children.length : insertion, 0, container);
+    return container;
+}
+
+function synchronizeCount(container, namespaceUri, childName) {
+    setOoxmlAttribute(container, ooxmlName('', 'count', ''), String(childOoxmlElements(container, namespaceUri, childName).length));
+}
+
+function normalizedFont(font = {}) {
+    validateObject(font, 'font');
+    return {
+        bold: font.bold ?? false, italic: font.italic ?? false, strike: font.strike ?? false,
+        outline: font.outline ?? false, shadow: font.shadow ?? false, condense: font.condense ?? false, extend: font.extend ?? false,
+        ...(font.size !== null ? { size: numberInRange(font.size ?? 11, 1, 409, 'font size') } : {}),
+        ...(font.name !== null ? { name: stringValue(font.name ?? 'Calibri', 'font name') } : {}),
+        ...(font.underline !== undefined && font.underline !== null ? { underline: enumValue(font.underline, XLSX_FONT_UNDERLINE_VALUES, 'font underline') } : {}),
+        ...(font.verticalAlignment !== undefined && font.verticalAlignment !== null ? { verticalAlignment: enumValue(font.verticalAlignment, XLSX_FONT_VERTICAL_ALIGNMENT_VALUES, 'font vertical alignment') } : {}),
+        ...(font.color ? { color: normalizedColor(font.color) } : {}),
+        ...(font.family !== undefined && font.family !== null ? { family: integerInRange(font.family, 0, 14, 'font family') } : {}),
+        ...(font.charset !== undefined && font.charset !== null ? { charset: integerInRange(font.charset, 0, 255, 'font charset') } : {}),
+        ...(font.scheme !== undefined && font.scheme !== null ? { scheme: enumValue(font.scheme, XLSX_FONT_SCHEME_VALUES, 'font scheme') } : {}),
+    };
+}
+
+function normalizedFill(fill = {}) {
+    validateObject(fill, 'fill');
+    if (fill.kind === 'gradient') {
+        const type = enumValue(fill.type ?? 'linear', XLSX_GRADIENT_TYPE_VALUES, 'gradient fill type');
+        if (!Array.isArray(fill.stops) || fill.stops.length < 2 || fill.stops.length > 256)
+            throw new RangeError('XLSX gradient fill editing requires 2 to 256 color stops');
+        let previousPosition = -1;
+        const stops = fill.stops.map((stop, index) => {
+            validateObject(stop, `gradient stop ${index}`);
+            const position = numberInRange(stop.position, 0, 1, `gradient stop ${index} position`);
+            if (position < previousPosition)
+                throw new RangeError('XLSX gradient fill stops must be ordered by position');
+            previousPosition = position;
+            return { position, color: normalizedColor(stop.color) };
+        });
+        return {
+            kind: 'gradient', type,
+            ...(fill.degree !== undefined ? { degree: numberInRange(fill.degree, 0, 360, 'gradient degree') } : {}),
+            ...(fill.left !== undefined ? { left: numberInRange(fill.left, 0, 1, 'gradient left') } : {}),
+            ...(fill.right !== undefined ? { right: numberInRange(fill.right, 0, 1, 'gradient right') } : {}),
+            ...(fill.top !== undefined ? { top: numberInRange(fill.top, 0, 1, 'gradient top') } : {}),
+            ...(fill.bottom !== undefined ? { bottom: numberInRange(fill.bottom, 0, 1, 'gradient bottom') } : {}),
+            stops,
+        };
+    }
+    if (fill.kind !== undefined && fill.kind !== 'pattern')
+        throw new TypeError(`XLSX fill kind is invalid: ${fill.kind}`);
+    return { kind: 'pattern', pattern: enumValue(fill.pattern ?? 'none', XLSX_FILL_PATTERN_VALUES, 'fill pattern'),
+        ...(fill.foreground ? { foreground: normalizedColor(fill.foreground) } : {}),
+        ...(fill.background ? { background: normalizedColor(fill.background) } : {}),
+    };
+}
+
+function normalizedBorder(border = {}) {
+    validateObject(border, 'border');
+    const value = { diagonalUp: border.diagonalUp ?? false, diagonalDown: border.diagonalDown ?? false, outline: border.outline ?? true };
+    for (const side of ['start', 'end', 'left', 'right', 'top', 'bottom', 'diagonal', 'vertical', 'horizontal']) {
+        if (!border[side])
+            continue;
+        validateObject(border[side], `border ${side}`);
+        value[side] = { ...(border[side].style ? { style: enumValue(border[side].style, XLSX_BORDER_STYLE_VALUES, `border ${side} style`) } : {}),
+            ...(border[side].color ? { color: normalizedColor(border[side].color) } : {}) };
+    }
+    return value;
+}
+
+function normalizedAlignment(alignment) {
+    validateObject(alignment, 'alignment');
+    return {
+        ...(alignment.horizontal !== undefined && alignment.horizontal !== null ? { horizontal: enumValue(alignment.horizontal, XLSX_HORIZONTAL_ALIGNMENT_VALUES, 'alignment horizontal') } : {}),
+        ...(alignment.vertical !== undefined && alignment.vertical !== null ? { vertical: enumValue(alignment.vertical, XLSX_VERTICAL_ALIGNMENT_VALUES, 'alignment vertical') } : {}),
+        ...(alignment.textRotation !== undefined && alignment.textRotation !== null ? { textRotation: validateXlsxTextRotation(alignment.textRotation) } : {}),
+        wrapText: alignment.wrapText ?? false, shrinkToFit: alignment.shrinkToFit ?? false,
+        justifyLastLine: alignment.justifyLastLine ?? false,
+        ...(alignment.indent !== undefined && alignment.indent !== null ? { indent: integerInRange(alignment.indent, 0, 250, 'alignment indent') } : {}),
+        ...(alignment.relativeIndent !== undefined && alignment.relativeIndent !== null ? { relativeIndent: integerInRange(alignment.relativeIndent, -15, 15, 'alignment relative indent') } : {}),
+        ...(alignment.readingOrder !== undefined && alignment.readingOrder !== null ? { readingOrder: integerInRange(alignment.readingOrder, 0, 2, 'alignment reading order') } : {}),
+    };
+}
+
+function normalizedProtection(protection) {
+    validateObject(protection, 'protection');
+    return { locked: protection.locked ?? true, hidden: protection.hidden ?? false };
+}
+
+function normalizedColor(color) {
+    validateObject(color, 'color');
+    if (color.kind === 'rgb') {
+        if (!/^[0-9A-Fa-f]{8}$/u.test(color.rgb ?? ''))
+            throw new TypeError('XLSX style ARGB color is invalid');
+        return { kind: 'rgb', rgb: color.rgb.toUpperCase(),
+            ...(color.tint !== undefined ? { tint: numberInRange(color.tint, -1, 1, 'color tint') } : {}) };
+    }
+    if (color.kind === 'theme' || color.kind === 'indexed')
+        return { kind: color.kind, index: integerInRange(color.index, 0, 0xFFFF_FFFF, `${color.kind} color index`),
+            ...(color.tint !== undefined ? { tint: numberInRange(color.tint, -1, 1, 'color tint') } : {}) };
+    if (color.kind === 'auto')
+        return { kind: 'auto' };
+    throw new TypeError(`XLSX style color kind is invalid: ${color.kind}`);
+}
+
+function createFont(prefix, namespaceUri, font) {
+    const children = [];
+    for (const [property, localName] of [['bold', 'b'], ['italic', 'i'], ['strike', 'strike'], ['condense', 'condense'], ['extend', 'extend'], ['outline', 'outline'], ['shadow', 'shadow']]) {
+        if (font[property])
+            children.push(ooxmlElement(ooxmlName(prefix, localName, namespaceUri)));
+    }
+    if (font.underline)
+        children.push(valueElement(prefix, namespaceUri, 'u', font.underline));
+    if (font.verticalAlignment)
+        children.push(valueElement(prefix, namespaceUri, 'vertAlign', font.verticalAlignment));
+    if (font.size !== undefined)
+        children.push(valueElement(prefix, namespaceUri, 'sz', String(font.size)));
+    if (font.color)
+        children.push(createColor(prefix, namespaceUri, 'color', font.color));
+    if (font.name !== undefined)
+        children.push(valueElement(prefix, namespaceUri, 'name', font.name));
+    if (font.family !== undefined)
+        children.push(valueElement(prefix, namespaceUri, 'family', String(font.family)));
+    if (font.charset !== undefined)
+        children.push(valueElement(prefix, namespaceUri, 'charset', String(font.charset)));
+    if (font.scheme)
+        children.push(valueElement(prefix, namespaceUri, 'scheme', font.scheme));
+    return ooxmlElement(ooxmlName(prefix, 'font', namespaceUri), [], children);
+}
+
+function createFill(prefix, namespaceUri, fill) {
+    if (fill.kind === 'gradient') {
+        const gradient = ooxmlElement(ooxmlName(prefix, 'gradientFill', namespaceUri), [
+            ...(fill.type !== 'linear' ? [attribute('type', fill.type)] : []),
+            ...optionalAttribute('degree', fill.degree),
+            ...optionalAttribute('left', fill.left),
+            ...optionalAttribute('right', fill.right),
+            ...optionalAttribute('top', fill.top),
+            ...optionalAttribute('bottom', fill.bottom),
+        ], fill.stops.map((stop) => ooxmlElement(ooxmlName(prefix, 'stop', namespaceUri), [
+            attribute('position', String(stop.position)),
+        ], [createColor(prefix, namespaceUri, 'color', stop.color)])));
+        return ooxmlElement(ooxmlName(prefix, 'fill', namespaceUri), [], [gradient]);
+    }
+    const pattern = ooxmlElement(ooxmlName(prefix, 'patternFill', namespaceUri), [attribute('patternType', fill.pattern)]);
+    if (fill.foreground)
+        pattern.children.push(createColor(prefix, namespaceUri, 'fgColor', fill.foreground));
+    if (fill.background)
+        pattern.children.push(createColor(prefix, namespaceUri, 'bgColor', fill.background));
+    return ooxmlElement(ooxmlName(prefix, 'fill', namespaceUri), [], [pattern]);
+}
+
+function createBorder(prefix, namespaceUri, border) {
+    const element = ooxmlElement(ooxmlName(prefix, 'border', namespaceUri), [
+        ...(border.diagonalUp ? [attribute('diagonalUp', '1')] : []), ...(border.diagonalDown ? [attribute('diagonalDown', '1')] : []),
+        ...(border.outline === false ? [attribute('outline', '0')] : []),
+    ]);
+    for (const side of ['left', 'right', 'top', 'bottom', 'diagonal', 'vertical', 'horizontal', 'start', 'end']) {
+        const model = border[side];
+        if (!model)
+            continue;
+        const child = ooxmlElement(ooxmlName(prefix, side, namespaceUri), model?.style ? [attribute('style', model.style)] : []);
+        if (model?.color)
+            child.children.push(createColor(prefix, namespaceUri, 'color', model.color));
+        element.children.push(child);
+    }
+    return element;
+}
+
+function createFormat(prefix, namespaceUri, format) {
+    const attributes = [attribute('numFmtId', String(format.numFmtId)), attribute('fontId', String(format.fontId)),
+        attribute('fillId', String(format.fillId)), attribute('borderId', String(format.borderId))];
+    if (format.xfId !== undefined)
+        attributes.push(attribute('xfId', String(format.xfId)));
+    for (const [property, name] of [['applyNumberFormat', 'applyNumberFormat'], ['applyFont', 'applyFont'], ['applyFill', 'applyFill'], ['applyBorder', 'applyBorder'], ['applyAlignment', 'applyAlignment'], ['applyProtection', 'applyProtection'], ['quotePrefix', 'quotePrefix'], ['pivotButton', 'pivotButton']]) {
+        if (format[property] !== undefined)
+            attributes.push(attribute(name, format[property] ? '1' : '0'));
+    }
+    const children = [];
+    if (format.alignment)
+        children.push(ooxmlElement(ooxmlName(prefix, 'alignment', namespaceUri), objectAttributes(format.alignment)));
+    if (format.protection)
+        children.push(ooxmlElement(ooxmlName(prefix, 'protection', namespaceUri), objectAttributes(format.protection)));
+    return ooxmlElement(ooxmlName(prefix, 'xf', namespaceUri), attributes, children);
+}
+
+function createColor(prefix, namespaceUri, localName, color) {
+    if (color.kind === 'rgb')
+        return ooxmlElement(ooxmlName(prefix, localName, namespaceUri), [
+            attribute('rgb', color.rgb),
+            ...(color.tint !== undefined ? [attribute('tint', String(color.tint))] : []),
+        ]);
+    if (color.kind === 'auto')
+        return ooxmlElement(ooxmlName(prefix, localName, namespaceUri), [attribute('auto', '1')]);
+    return ooxmlElement(ooxmlName(prefix, localName, namespaceUri), [attribute(color.kind, String(color.index)), ...(color.tint !== undefined ? [attribute('tint', String(color.tint))] : [])]);
+}
+
+function valueElement(prefix, namespaceUri, localName, value) {
+    return ooxmlElement(ooxmlName(prefix, localName, namespaceUri), [attribute('val', value)]);
+}
+
+function objectAttributes(value) {
+    return Object.entries(value).flatMap(([name, item]) => item === undefined ? [] : [attribute(name, typeof item === 'boolean' ? (item ? '1' : '0') : String(item))]);
+}
+
+function attribute(localName, value) {
+    return { name: ooxmlName('', localName, ''), value };
+}
+
+function optionalProperty(name, value) {
+    return value === undefined ? {} : { [name]: value };
+}
+
+function optionalAttribute(name, value) {
+    return value === undefined ? [] : [attribute(name, String(value))];
+}
+
+function stripIndex(value) {
+    const { index: _index, ...rest } = value;
+    return rest;
+}
+
+function canonicalKey(value) {
+    if (Array.isArray(value))
+        return `[${value.map(canonicalKey).join(',')}]`;
+    if (value && typeof value === 'object')
+        return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${canonicalKey(value[key])}`).join(',')}}`;
+    return JSON.stringify(value);
+}
+
+function validateEdit(edit) {
+    if (!edit.sheetId)
+        throw new TypeError('XLSX range style sheetId must not be empty');
+    parseXlsxCellRangeReference(edit.range);
+    if (edit.source !== undefined) {
+        validateObject(edit.source, 'source style');
+        parseXlsxCellReference(edit.source.cell);
+        if (edit.style !== undefined) throw new TypeError('XLSX style copy cannot include a style patch');
+    } else if (edit.style !== null)
+        validateObject(edit.style, 'style');
+}
+
+function validateObject(value, label) {
+    if (!value || typeof value !== 'object' || Array.isArray(value))
+        throw new TypeError(`XLSX ${label} must be an object`);
+}
+
+function stringValue(value, label) {
+    if (typeof value !== 'string' || !value || value.length > 255)
+        throw new TypeError(`XLSX ${label} must contain 1 to 255 characters`);
+    return value;
+}
+
+function enumValue(value, allowed, label) {
+    if (typeof value !== 'string' || !allowed.includes(value))
+        throw new TypeError(`XLSX ${label} is invalid: ${String(value)}`);
+    return value;
+}
+
+function numberInRange(value, minimum, maximum, label) {
+    if (!Number.isFinite(value) || value < minimum || value > maximum)
+        throw new RangeError(`XLSX ${label} is outside ${minimum}:${maximum}: ${value}`);
+    return value;
+}
+
+function integerInRange(value, minimum, maximum, label) {
+    if (!Number.isSafeInteger(value) || value < minimum || value > maximum)
+        throw new RangeError(`XLSX ${label} is outside ${minimum}:${maximum}: ${value}`);
+    return value;
+}
+
+function changedArchiveParts(before, after) {
+    return [...new Set([...before.keys(), ...after.keys()])].filter((partPath) => !sameBytes(before.get(partPath), after.get(partPath))).sort();
+}
+
+function sameBytes(left, right) {
+    return left === right || (left && right && left.length === right.length && left.every((value, index) => value === right[index]));
+}

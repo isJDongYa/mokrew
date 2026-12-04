@@ -1,0 +1,221 @@
+// @ts-nocheck
+// Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/workbookResources.mjs
+import { readArchiveText } from '@mokrew/document/opc/opc/package';
+import { SUPPORTED_XLSX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
+import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
+import { parseXlsxLocalCubeDefinitions } from './localCubeModel.js';
+import { parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
+import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, parseOoxmlXml, } from '@mokrew/document/opc/ooxml/xmlAst';
+export function parseXlsxWorkbookResourceCatalog(entries, inspection, workbookRoot) {
+    const packageModel = parseOoxmlPackageModel(entries);
+    const relationships = packageModel.relationshipSets
+        .find(({ sourcePart }) => sourcePart === inspection.parts.workbook)?.relationships ?? [];
+    const externalReferencesElement = firstOoxmlElement(workbookRoot, inspection.profile.spreadsheetml, 'externalReferences');
+    const externalReferences = childOoxmlElements(externalReferencesElement ?? workbookRoot, inspection.profile.spreadsheetml, 'externalReference').map((element, index) => parseExternalReference(entries, inspection, packageModel, relationships, element, index));
+    const connections = parseConnections(entries, inspection, relationships);
+    const pivotCachesElement = firstOoxmlElement(workbookRoot, inspection.profile.spreadsheetml, 'pivotCaches');
+    const pivotCaches = childOoxmlElements(pivotCachesElement ?? workbookRoot, inspection.profile.spreadsheetml, 'pivotCache').map((element) => parsePivotCache(entries, inspection, relationships, element));
+    const webPublishingElement = firstOoxmlElement(workbookRoot, inspection.profile.spreadsheetml, 'webPublishing');
+    const webPublishing = webPublishingElement ? parseWebPublishing(webPublishingElement) : undefined;
+    const customViewsElement = firstOoxmlElement(workbookRoot, inspection.profile.spreadsheetml, 'customWorkbookViews');
+    const customWorkbookViews = childOoxmlElements(customViewsElement ?? workbookRoot, inspection.profile.spreadsheetml, 'customWorkbookView').map(parseCustomWorkbookView);
+    return Object.freeze({
+        externalReferences: Object.freeze(externalReferences),
+        connections: Object.freeze(connections),
+        localCubes: Object.freeze(parseXlsxLocalCubeDefinitions(entries, packageModel, inspection.parts.workbook, connections)),
+        pivotCaches: Object.freeze(pivotCaches),
+        ...(webPublishing ? { webPublishing } : {}),
+        customWorkbookViews: Object.freeze(customWorkbookViews),
+    });
+}
+function parseExternalReference(entries, inspection, packageModel, relationships, element, index) {
+    const relationshipId = requiredRelationshipId(element, inspection, 'external reference');
+    const relationship = requiredRelationship(relationships, relationshipId, `${inspection.profile.documentRelationships}/externalLink`, 'external reference');
+    const partPath = requiredInternalTarget(entries, relationship, 'external reference');
+    const root = semanticPartRoot(entries, partPath, inspection, 'externalLink');
+    const externalBook = firstOoxmlElement(root, inspection.profile.spreadsheetml, 'externalBook');
+    const sheetNamesElement = firstOoxmlElement(externalBook ?? root, inspection.profile.spreadsheetml, 'sheetNames');
+    const sheetNames = childOoxmlElements(sheetNamesElement ?? root, inspection.profile.spreadsheetml, 'sheetName')
+        .map((sheet) => getOoxmlAttribute(sheet, undefined, 'val') ?? '')
+        .filter(Boolean);
+    const externalRelationships = packageModel.relationshipSets.find(({ sourcePart }) => sourcePart === partPath)?.relationships ?? [];
+    const externalPaths = externalRelationships.filter(({ type }) => type === `${inspection.profile.documentRelationships}/externalLinkPath`);
+    if (externalPaths.length > 1)
+        throw new Error(`XLSX external link has multiple external paths: ${partPath}`);
+    const externalPath = externalPaths[0];
+    if (externalPath && externalPath.targetMode !== 'External') {
+        throw new Error(`XLSX external link path must be external: ${partPath}`);
+    }
+    return Object.freeze({
+        id: `workbook:external-reference:${index}`,
+        relationshipId,
+        partPath,
+        ...(externalPath ? { externalTarget: externalPath.target } : {}),
+        sheetNames: Object.freeze(sheetNames),
+        policy: 'inert-no-auto-refresh',
+    });
+}
+function parseConnections(entries, inspection, relationships) {
+    const matches = relationships.filter(({ type }) => type === `${inspection.profile.documentRelationships}/connections`);
+    if (matches.length > 1)
+        throw new Error('XLSX workbook has multiple connections parts');
+    if (matches.length === 0)
+        return [];
+    const partPath = requiredInternalTarget(entries, matches[0], 'connections');
+    const root = semanticPartRoot(entries, partPath, inspection, 'connections');
+    const ids = new Set();
+    return childOoxmlElements(root, inspection.profile.spreadsheetml, 'connection').map((element) => {
+        const connectionId = requiredUnsignedInteger(element, 'id');
+        if (ids.has(connectionId))
+            throw new Error(`Duplicate XLSX connection id: ${connectionId}`);
+        ids.add(connectionId);
+        const name = getOoxmlAttribute(element, undefined, 'name') ?? '';
+        if (!name)
+            throw new Error(`XLSX connection name is missing: ${connectionId}`);
+        const database = firstOoxmlElement(element, inspection.profile.spreadsheetml, 'dbPr');
+        const type = optionalUnsignedInteger(element, 'type');
+        const refreshedVersion = optionalUnsignedInteger(element, 'refreshedVersion');
+        const commandType = optionalUnsignedInteger(database, 'commandType');
+        const connectionString = getOoxmlAttribute(database, undefined, 'connection');
+        const command = getOoxmlAttribute(database, undefined, 'command');
+        return Object.freeze({
+            id: `workbook:connection:${connectionId}`,
+            connectionId,
+            name,
+            ...(type !== undefined ? { type } : {}),
+            ...(refreshedVersion !== undefined ? { refreshedVersion } : {}),
+            background: parseBoolean(element, 'background', false),
+            refreshOnLoad: parseBoolean(element, 'refreshOnLoad', false),
+            saveData: parseBoolean(element, 'saveData', false),
+            keepAlive: parseBoolean(element, 'keepAlive', false),
+            ...(database ? {
+                source: Object.freeze({
+                    kind: 'database',
+                    ...(connectionString !== undefined ? { connectionString } : {}),
+                    ...(command !== undefined ? { command } : {}),
+                    ...(commandType !== undefined ? { commandType } : {}),
+                }),
+            } : {}),
+            policy: 'inert-no-auto-refresh',
+        });
+    });
+}
+function parsePivotCache(entries, inspection, relationships, element) {
+    const cacheId = requiredUnsignedInteger(element, 'cacheId');
+    const relationshipId = requiredRelationshipId(element, inspection, `pivot cache ${cacheId}`);
+    const relationship = requiredRelationship(relationships, relationshipId, `${inspection.profile.documentRelationships}/pivotCacheDefinition`, `pivot cache ${cacheId}`);
+    const partPath = requiredInternalTarget(entries, relationship, `pivot cache ${cacheId}`);
+    const root = semanticPartRoot(entries, partPath, inspection, 'pivotCacheDefinition');
+    const cacheSource = firstOoxmlElement(root, inspection.profile.spreadsheetml, 'cacheSource');
+    const sourceType = getOoxmlAttribute(cacheSource, undefined, 'type');
+    const worksheetSource = firstOoxmlElement(cacheSource ?? root, inspection.profile.spreadsheetml, 'worksheetSource');
+    const recordCount = optionalUnsignedInteger(root, 'recordCount');
+    return Object.freeze({
+        id: `workbook:pivot-cache:${cacheId}`,
+        cacheId,
+        relationshipId,
+        partPath,
+        saveData: parseBoolean(root, 'saveData', true),
+        refreshOnLoad: parseBoolean(root, 'refreshOnLoad', false),
+        ...(recordCount !== undefined ? { recordCount } : {}),
+        ...(sourceType === 'worksheet' && worksheetSource ? {
+            source: Object.freeze({
+                kind: 'worksheet',
+                ...(getOoxmlAttribute(worksheetSource, undefined, 'sheet') !== undefined
+                    ? { sheetName: getOoxmlAttribute(worksheetSource, undefined, 'sheet') }
+                    : {}),
+                ...(getOoxmlAttribute(worksheetSource, undefined, 'ref') !== undefined
+                    ? { reference: getOoxmlAttribute(worksheetSource, undefined, 'ref') }
+                    : {}),
+                ...(getOoxmlAttribute(worksheetSource, undefined, 'name') !== undefined
+                    ? { definedName: getOoxmlAttribute(worksheetSource, undefined, 'name') }
+                    : {}),
+            }),
+        } : {}),
+        policy: 'preserve-cache-no-auto-refresh',
+    });
+}
+function parseWebPublishing(element) {
+    const targetScreenSize = getOoxmlAttribute(element, undefined, 'targetScreenSize');
+    const dpi = optionalUnsignedInteger(element, 'dpi');
+    const codePage = optionalUnsignedInteger(element, 'codePage');
+    const characterSet = getOoxmlAttribute(element, undefined, 'characterSet');
+    return Object.freeze({
+        css: parseBoolean(element, 'css', false),
+        thicket: parseBoolean(element, 'thicket', false),
+        longFileNames: parseBoolean(element, 'longFileNames', false),
+        vml: parseBoolean(element, 'vml', false),
+        allowPng: parseBoolean(element, 'allowPng', false),
+        ...(targetScreenSize ? { targetScreenSize } : {}),
+        ...(dpi !== undefined ? { dpi } : {}),
+        ...(codePage !== undefined ? { codePage } : {}),
+        ...(characterSet ? { characterSet } : {}),
+    });
+}
+function parseCustomWorkbookView(element) {
+    const name = getOoxmlAttribute(element, undefined, 'name') ?? '';
+    const guid = getOoxmlAttribute(element, undefined, 'guid') ?? '';
+    if (!name || !/^\{[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}\}$/iu.test(guid)) {
+        throw new Error(`XLSX custom workbook view name or GUID is invalid: ${name || '<unnamed>'}`);
+    }
+    return Object.freeze({
+        id: `workbook:custom-view:${encodeURIComponent(guid.toUpperCase())}`,
+        name,
+        guid,
+        activeSheet: optionalUnsignedInteger(element, 'activeSheetId') ?? 0,
+        includePrintSettings: parseBoolean(element, 'includePrintSettings', false),
+    });
+}
+function semanticPartRoot(entries, partPath, inspection, localName) {
+    const document = processMarkupCompatibility(parseOoxmlXml(readArchiveText(entries, partPath), partPath), SUPPORTED_XLSX_NAMESPACES);
+    const root = document.children.find((node) => node.kind === 'element');
+    if (!root || root.name.namespaceUri !== inspection.profile.spreadsheetml || root.name.localName !== localName) {
+        throw new Error(`XLSX ${localName} root is invalid: ${partPath}`);
+    }
+    return root;
+}
+function requiredRelationshipId(element, inspection, label) {
+    const id = getOoxmlAttribute(element, inspection.profile.relationshipAttributes, 'id') ?? '';
+    if (!id)
+        throw new Error(`XLSX ${label} relationship id is missing`);
+    return id;
+}
+function requiredRelationship(relationships, id, type, label) {
+    const matches = relationships.filter((relationship) => relationship.id === id && relationship.type === type);
+    if (matches.length !== 1)
+        throw new Error(`XLSX ${label} relationship is missing, duplicated, or has the wrong type: ${id}`);
+    return matches[0];
+}
+function requiredInternalTarget(entries, relationship, label) {
+    if (relationship.targetMode !== 'Internal' || !entries.has(relationship.resolvedTarget)) {
+        throw new Error(`XLSX ${label} relationship target must be an existing internal part`);
+    }
+    return relationship.resolvedTarget;
+}
+function requiredUnsignedInteger(element, name) {
+    const value = optionalUnsignedInteger(element, name);
+    if (value === undefined)
+        throw new Error(`XLSX ${name} is required`);
+    return value;
+}
+function optionalUnsignedInteger(element, name) {
+    const raw = getOoxmlAttribute(element, undefined, name);
+    if (raw === undefined)
+        return undefined;
+    if (!/^\d+$/u.test(raw))
+        throw new Error(`XLSX ${name} must be an unsigned integer: ${raw}`);
+    const value = Number(raw);
+    if (!Number.isSafeInteger(value) || value > 0xFFFF_FFFF)
+        throw new Error(`XLSX ${name} is out of range: ${raw}`);
+    return value;
+}
+function parseBoolean(element, name, fallback) {
+    const raw = getOoxmlAttribute(element, undefined, name);
+    if (raw === undefined)
+        return fallback;
+    if (raw === '1' || raw === 'true' || raw === 'on')
+        return true;
+    if (raw === '0' || raw === 'false' || raw === 'off')
+        return false;
+    throw new Error(`XLSX ${name} boolean is invalid: ${raw}`);
+}

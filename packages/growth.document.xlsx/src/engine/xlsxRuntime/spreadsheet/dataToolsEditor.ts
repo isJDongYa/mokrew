@@ -1,0 +1,221 @@
+// @ts-nocheck
+// Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/dataToolsEditor.mjs
+import { parseXlsxCellRangeReference, formatXlsxCellReference } from './cellReference.js';
+import { applyXlsxWorksheetEdit } from './editor.js';
+import { applyXlsxWorksheetRowPropertiesEdit } from './worksheetDimensionEditor.js';
+import { parseXlsxSharedStringTable } from './sharedStrings.js';
+import { parseXlsxWorkbookModel } from './workbookModel.js';
+import { parseXlsxWorksheetModel } from './worksheetModel.js';
+import { compactXlsxNativeRows } from './dataCompactionEditor.js';
+import { applyXlsxSetAutoFilterEdit, applyXlsxSetSortStateEdit } from './filterEditor.js';
+
+const MAX_DATA_TOOL_CELLS = 1_000_000;
+
+export function applyXlsxSortRangeEdit(entries, edit) {
+    const context = dataContext(entries, edit, true);
+    const { range, model, sharedStrings, sheet } = context;
+    const keys = edit.keys;
+    if (!Array.isArray(keys) || !keys.length || keys.length > 64)
+        throw new TypeError('请输入 1 到 64 个排序条件');
+    const width = range.end.column - range.start.column + 1;
+    const columns = new Set();
+    for (const key of keys) {
+        if (!Number.isSafeInteger(key.column) || key.column < 1 || key.column > width || columns.has(key.column))
+            throw new RangeError('排序列必须位于区域内，且不能重复');
+        if (key.order !== 'ascending' && key.order !== 'descending')
+            throw new TypeError('排序方向必须是升序或降序');
+        columns.add(key.column);
+    }
+    const first = range.start.row + Number(edit.hasHeader === true);
+    if (first > range.end.row) throw new Error('请至少选择一行数据用于排序');
+    const intersects = reference => {
+        const bound = typeof reference === 'string' ? parseXlsxCellRangeReference(reference) : reference;
+        return bound.start.row <= range.end.row && bound.end.row >= first
+            && bound.start.column <= range.end.column && bound.end.column >= range.start.column;
+    };
+    if (model.mergedRanges.some(merge => intersects(merge.reference))
+        || model.cells.some(cell => cell.row >= first && inside(range,cell)
+            && (cell.formulaMembership || cell.formula && cell.formula.kind !== 'normal'))
+        || (model.hyperlinks ?? []).some(link => intersects(link.reference))
+        || [...model.comments,...model.threadedComments].some(comment => comment.reference && intersects(comment.reference))) {
+        throw new Error('排序区域包含合并单元格、公式组或独立的链接及批注对象。');
+    }
+    const index = new Map(model.cells.filter(cell => cell.row >= first && inside(range,cell))
+        .map(cell => [cell.reference,cell]));
+    const hidden = new Set(model.rows.filter(row => row.hidden).map(row => row.index));
+    const rows = Array.from({ length: range.end.row - first + 1 }, (_,offset) => first + offset);
+    const order = rows.filter(row => !hidden.has(row)).map(row => ({
+        row, values: keys.map(key => {
+            const reference = formatXlsxCellReference({ row, column: range.start.column + key.column - 1 });
+            return scalarValue(index.get(reference)?.content, sharedStrings, true);
+        }),
+    }));
+    order.sort((left, right) => {
+        for (const [index,key] of keys.entries()) {
+            const a = left.values[index], b = right.values[index];
+            const comparison = compareValues(a,b);
+            if (comparison) return a == null || b == null || key.order === 'ascending' ? comparison : -comparison;
+        }
+        return left.row - right.row;
+    });
+    let cursor = 0;
+    const retained = rows.map(row => hidden.has(row) ? row : order[cursor++].row);
+    const reordered = retained.some((row,index) => row !== rows[index]);
+    if (reordered) {
+        compactXlsxNativeRows(entries,{ sheetId:sheet.id, range:range.reference, first, retained, styles:{} });
+    }
+    const changed = new Set(applyXlsxSetSortStateEdit(entries,{
+        sheetId:sheet.id,
+        sortState:{
+            reference:range.reference,
+            conditions:keys.map((key) => {
+                const column = range.start.column + key.column - 1;
+                return {
+                    reference:formatXlsxCellReference({row:first,column}) + ':' + formatXlsxCellReference({row:range.end.row,column}),
+                    descending:key.order === 'descending',sortBy:'value',
+                };
+            }),
+        },
+    }));
+    if (reordered) changed.add(sheet.partPath);
+    return Object.freeze([...changed].sort());
+}
+
+export function applyXlsxFilterRangeEdit(entries, edit) {
+    const context = dataContext(entries, edit);
+    const width = context.range.end.column - context.range.start.column + 1;
+    if (!Number.isSafeInteger(edit.column) || edit.column < 1 || edit.column > width)
+        throw new RangeError(`XLSX filter column is outside 1:${width}`);
+    if (!Array.isArray(edit.acceptedValues))
+        throw new TypeError('XLSX filter acceptedValues must be an array');
+    const accepted = new Set(edit.acceptedValues.map(normalizedKey));
+    const matrix = scalarMatrix(context);
+    const changed = new Set();
+    const firstRow = context.range.start.row + (edit.hasHeader === true ? 1 : 0);
+    for (let row = firstRow; row <= context.range.end.row; row += 1) {
+        const hidden = !accepted.has(normalizedKey(matrix[row - context.range.start.row]?.[edit.column - 1]));
+        for (const partPath of applyXlsxWorksheetRowPropertiesEdit(entries, {
+            sheetId: context.sheet.id, row, hidden,
+        })) changed.add(partPath);
+    }
+    for (const partPath of applyXlsxSetAutoFilterEdit(entries, {
+        sheetId: context.sheet.id,
+        filter: {
+            reference: context.range.reference,
+            columns: [{ columnId: edit.column - 1, criteria: {
+                kind: 'values', values: edit.acceptedValues.map(String), dateGroups: [], blank: edit.acceptedValues.some((value) => value === null || value === ''),
+            } }],
+        },
+    })) changed.add(partPath);
+    return Object.freeze([...changed].sort());
+}
+
+export function applyXlsxRemoveDuplicatesEdit(entries, edit) {
+    const context = dataContext(entries, edit);
+    const matrix = scalarMatrix(context);
+    const width = context.range.end.column - context.range.start.column + 1;
+    const columns = edit.columns ?? Array.from({ length: width }, (_, index) => index + 1);
+    if (!Array.isArray(columns) || columns.length < 1 || columns.some((column) => !Number.isSafeInteger(column) || column < 1 || column > width))
+        throw new RangeError(`XLSX duplicate columns must be within 1:${width}`);
+    const output = edit.hasHeader === true ? [matrix.shift()] : [];
+    const seen = new Set();
+    for (const row of matrix) {
+        const identity = JSON.stringify(columns.map((column) => normalizedKey(row[column - 1])));
+        if (seen.has(identity))
+            continue;
+        seen.add(identity);
+        output.push(row);
+    }
+    while (output.length < context.height)
+        output.push(Array.from({ length: width }, () => null));
+    return applyXlsxWorksheetEdit(entries, {
+        kind: 'setRange', sheet: context.sheet.id, startCell: context.range.startCell, values: output,
+    });
+}
+
+export function applyXlsxTextToColumnsEdit(entries, edit) {
+    const context = dataContext(entries, edit);
+    if (context.range.start.column !== context.range.end.column)
+        throw new Error('XLSX text-to-columns source must contain exactly one column');
+    if (typeof edit.delimiter !== 'string' || edit.delimiter.length !== 1)
+        throw new TypeError('XLSX text-to-columns delimiter must be one character');
+    const rows = scalarMatrix(context).map(([value]) => String(value ?? '').split(edit.delimiter));
+    const maximum = Math.max(...rows.map((row) => row.length));
+    if (context.range.start.column + maximum - 1 > 16_384)
+        throw new RangeError('XLSX text-to-columns output exceeds the worksheet');
+    return applyXlsxWorksheetEdit(entries, {
+        kind: 'setRange', sheet: context.sheet.id, startCell: context.range.startCell,
+        values: rows.map((row) => [...row, ...Array.from({ length: maximum - row.length }, () => null)]),
+    });
+}
+
+function dataContext(entries, edit, allowFormulas = false) {
+    if (!edit.sheetId)
+        throw new TypeError('XLSX data tool sheetId must not be empty');
+    const workbook = parseXlsxWorkbookModel(entries);
+    const sheet = workbook.sheets.find(({ id }) => id === edit.sheetId);
+    if (!sheet || sheet.kind !== 'worksheet')
+        throw new Error(`XLSX editable worksheet was not found: ${edit.sheetId}`);
+    const range = parseXlsxCellRangeReference(edit.range);
+    const height = range.end.row - range.start.row + 1;
+    const size = height * (range.end.column - range.start.column + 1);
+    if (size > MAX_DATA_TOOL_CELLS)
+        throw new RangeError(`XLSX data tool range exceeds ${MAX_DATA_TOOL_CELLS} cells`);
+    const model = parseXlsxWorksheetModel(entries, sheet.id);
+    const sharedStrings = parseXlsxSharedStringTable(entries)?.items ?? [];
+    for (const cell of model.cells) {
+        if (!allowFormulas && inside(range, cell) && cell.formula)
+            throw new Error(`XLSX data tool requires scalar cells; formula found at ${cell.reference}`);
+    }
+    return { workbook, sheet, range, height, model, sharedStrings };
+}
+function scalarMatrix(context) {
+    const byReference = new Map(context.model.cells.map((cell) => [cell.reference, cell]));
+    const rows = [];
+    for (let row = context.range.start.row; row <= context.range.end.row; row += 1) {
+        const values = [];
+        for (let column = context.range.start.column; column <= context.range.end.column; column += 1) {
+            values.push(scalarValue(byReference.get(formatXlsxCellReference({ row, column }))?.content, context.sharedStrings));
+        }
+        rows.push(values);
+    }
+    return rows;
+}
+function scalarValue(content, sharedStrings, typed = false) {
+    if (!content) return null;
+    if (content.kind === 'number' || content.kind === 'boolean') return content.value;
+    if (content.kind === 'error') return content.code;
+    if (content.kind === 'formulaString') return content.value;
+    if (content.kind === 'inlineString') {
+        if (!typed && content.value.kind !== 'plain')
+            throw new Error('XLSX data tools do not flatten rich inline strings');
+        return content.value.text;
+    }
+    if (content.kind === 'sharedString') {
+        const value = sharedStrings[content.index];
+        if (!value || !typed && value.kind !== 'plain')
+            throw new Error('XLSX data tools do not flatten rich shared strings');
+        return value.text;
+    }
+    if (content.kind === 'date') return content.iso;
+    if (content.kind === 'serialDateTime' || content.kind === 'time' || content.kind === 'duration') {
+        if (typed) return content.serial ?? content.value ?? content.iso ?? null;
+        throw new Error(`XLSX data tool does not coerce ${content.kind} values`);
+    }
+    return null;
+}
+function inside(range, cell) {
+    return cell.row >= range.start.row && cell.row <= range.end.row
+        && cell.column >= range.start.column && cell.column <= range.end.column;
+}
+function compareValues(left, right) {
+    if (left === right) return 0;
+    if (left === null || left === undefined) return 1;
+    if (right === null || right === undefined) return -1;
+    if (typeof left === 'number' && typeof right === 'number') return left - right;
+    if (typeof left === 'number' || typeof right === 'number') return typeof left === 'number' ? -1 : 1;
+    return String(left).localeCompare(String(right), 'und', { numeric: true, sensitivity: 'base' });
+}
+function normalizedKey(value) {
+    return typeof value === 'string' ? value.toLocaleLowerCase('und') : JSON.stringify(value);
+}

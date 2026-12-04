@@ -1,0 +1,74 @@
+import type { CredentialEnvironment } from '@mokrew/contracts/environment';
+import { browserSearchEngine } from '@mokrew/contracts/browser-search';
+import type { Workspaces } from '@mokrew/contracts/catalog';
+import type { Mcp } from '@mokrew/growth.mcp/mcp';
+import type { Store } from '@mokrew/storage';
+import { optionalString, record, string } from '@mokrew/contracts/schema';
+import type { Operations } from '@mokrew/contracts/operations';
+
+export function publicSettings(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(publicSettings);
+  if (!value || typeof value !== 'object') return value;
+  const fields = record(value);
+  if ('credentialRef' in fields) return { hasCredential: true };
+  return Object.fromEntries(Object.entries(fields).map(([key, entry]) => [key, publicSettings(entry)]));
+}
+
+export class Settings {
+  constructor(private readonly store: Store, private readonly workspaces: Pick<Workspaces, 'workspace'>,
+    private readonly mcp: Pick<Mcp, 'list' | 'configurations' | 'writeConfigurations' | 'validateConnections'>,
+    private readonly credentials: CredentialEnvironment) {}
+
+  private scope(id: string): string { return id === 'runtime' ? id : this.workspaces.workspace(id).id }
+  snapshot() { return { settings: publicSettings(this.store.read().settings) } }
+
+  get(scope: string, key?: string): unknown {
+    const id = this.scope(scope);
+    const current = this.store.read().settings[id];
+    const values = current && typeof current === 'object' && !Array.isArray(current) ? record(current) : {};
+    const effective = id === 'runtime'
+      ? { ...values, browserSearchEngine: browserSearchEngine(values.browserSearchEngine), mcp: this.mcp.list() }
+      : values;
+    return publicSettings(key === undefined ? effective : effective[key]) ?? null;
+  }
+
+  protect(values: Record<string, unknown>): Record<string, unknown> {
+    for (const [key, value] of Object.entries(values)) {
+      if (/(password|secret|token|credential|api.?key)$/i.test(key) && typeof value === 'string') {
+        values[key] = { credentialRef: this.credentials.put(value) };
+      } else if (value && typeof value === 'object') {
+        this.protect(value as Record<string, unknown>);
+      }
+    }
+    return values;
+  }
+
+  apply(values: Record<string, unknown>, scope: string, requestId?: string): unknown {
+    const accepted = requestId ? this.store.read().configReceipts?.find(receipt => receipt.id === requestId) : undefined;
+    if (accepted) return accepted.value;
+    const scopeId = this.scope(scope);
+    const { mcp, ...remaining } = values;
+    if (mcp !== undefined && scopeId !== 'runtime') throw new Error('MCP 服务在运行端范围配置');
+    if ('browserSearchEngine' in remaining) {
+      if (scopeId !== 'runtime') throw new Error('默认搜索引擎在运行端范围配置');
+      if (browserSearchEngine(remaining.browserSearchEngine) !== remaining.browserSearchEngine) throw new Error('默认搜索引擎无效');
+    }
+    const configurations = mcp === undefined ? undefined : this.mcp.configurations(mcp);
+    const masked = this.protect(remaining);
+    const result = this.store.write(next => {
+      const partial = { ...record(next.settings[scopeId] ?? {}), ...masked };
+      next.settings[scopeId] = partial;
+      const normalized = this.mcp.writeConfigurations(next, configurations);
+      const value = publicSettings(scopeId === 'runtime' ? { ...partial, mcp: normalized } : partial);
+      if (requestId) (next.configReceipts ??= []).push({ id: requestId, value });
+      return value;
+    });
+    if (configurations) this.mcp.validateConnections();
+    return result;
+  }
+}
+export const settingsOperations = {
+  'settings.get': (owner, args) => owner.get(optionalString(args.scope, '范围') ?? 'runtime',
+    args.key === undefined ? undefined : string(args.key, '设置键')),
+  'settings.set': (owner, args) => owner.apply(record(args.values, '设置'), optionalString(args.scope, '范围') ?? 'runtime'),
+} satisfies Operations<Settings>;

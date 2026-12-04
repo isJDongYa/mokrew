@@ -1,0 +1,78 @@
+import assert from 'node:assert/strict';
+import {mkdirSync,readFileSync,writeFileSync} from 'node:fs';
+import {join,resolve} from 'node:path';
+import {pathToFileURL} from 'node:url';
+import {test} from 'node:test';
+
+const tree=resolve(process.env.MOKREW_DOCUMENT_TREE??'dist/tree');
+const fixtures=resolve(process.argv[2]??'../../test_echo_code/test1/__echoink_document_fixtures__/xlsx');
+const output=resolve(process.argv[3]??'dist/test-results/xlsx-sheet-ops');
+const {createXlsxDocumentSession}=await import(pathToFileURL(join(tree,'node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/session.js')).href);
+const file=join(fixtures,'xlsx-85-native-sheet-operations.xlsx');
+const original=readFileSync(file);
+const source='workbook:sheet:1';
+const summary='workbook:sheet:2';
+const retired='workbook:sheet:3';
+const renamed="Station gate's values";
+const open=(bytes=original)=>createXlsxDocumentSession(file,bytes);
+const cell=(session,sheet,ref)=>session.readWorkbookView({view:'grid',sheet,rowStart:1,rowCount:12,columnStart:1,columnCount:10})
+  .rows.flatMap(row=>row.cells).find(cell=>cell.ref===ref);
+const details=(session,sheet=source)=>session.ast().worksheets.get(sheet);
+const outline=session=>session.readWorkbookView({view:'workbench'}).workbook.sheets.find(sheet=>sheet.id===source).outlineGroups;
+
+test('native worksheet operations preserve source content, copied table identity, reference errors and drawing anchors',()=>{
+  const session=open();
+  const ws=(kind,fields)=>session.apply({kind:'sheet.'+kind,sheetId:source,...fields});
+  session.apply({kind:'workbook.addSheet',name:'Daily notes'});
+  session.apply({kind:'workbook.renameSheet',sheetId:source,name:renamed});
+  assert.equal(cell(session,summary,'A2').formula,"'Station gate''s values'!B5");
+  session.apply({kind:'workbook.copySheet',sheetId:source,name:'Intake snapshot'});
+  const copy=session.ast().workbook.sheets.find(sheet=>sheet.name==='Intake snapshot');
+  assert.equal(cell(session,copy.id,'A5').value,'Pine');
+  assert.equal(cell(session,copy.id,'H2').formula,'SUM(ValveReadings_2[Flow])');
+  assert.equal(details(session,copy.id).tables[0].displayName,'ValveReadings_2');
+  assert.notEqual(details(session,copy.id).tables[0].numericId,details(session).tables[0].numericId);
+  assert.notEqual(details(session,copy.id).drawings[0].drawingPartPath,details(session).drawings[0].drawingPartPath);
+  session.apply({kind:'workbook.moveSheet',sheetId:source,position:1});
+  session.apply({kind:'workbook.deleteSheet',sheetId:retired});
+  assert.equal(cell(session,summary,'B2').formula,'#REF!');
+  assert.equal(cell(session,summary,'B2').value,'#REF!');
+  ws('setTabColor',{rgb:'FF087F77'});
+  ws('insertRows',{beforeRow:3,count:1});
+  assert.equal(details(session).tables[0].range,'A2:C8');
+  assert.equal(details(session).drawings[0].anchor.from.row,4);
+  assert.equal(cell(session,summary,'A2').formula,"'Station gate''s values'!B6");
+  ws('insertColumns',{beforeColumn:2,count:1});
+  assert.equal(details(session).tables[0].range,'A2:D8');
+  assert.deepEqual(details(session).tables[0].columns.map(column=>column.name),['Valve','Column2','Flow','Stage']);
+  assert.equal(cell(session,source,'B2').value,'Column2');
+  assert.equal(details(session).drawings[0].anchor.from.column,7);
+  assert.equal(cell(session,summary,'A2').formula,"'Station gate''s values'!C6");
+  ws('deleteRows',{startRow:6,count:1});
+  assert.equal(cell(session,summary,'A2').value,'#REF!');
+  assert.equal(cell(session,source,'A6').value,'Maple');
+  ws('deleteColumns',{startColumn:2,count:1});
+  assert.equal(details(session).tables[0].range,'A2:C7');
+  assert.deepEqual(details(session).tables[0].columns.map(column=>column.name),['Valve','Flow','Stage']);
+  assert.equal(cell(session,source,'B2').value,'Flow');
+  assert.equal(details(session).drawings[0].anchor.from.column,6);
+  for(const axis of ['row','column']) {
+    const bounds={axis,first:3,last:4};
+    ws('setOutline',{...bounds,action:'group'});
+    ws('setOutline',{...bounds,action:'collapse',level:1});
+  }
+  assert.equal(session.state().legacyFallbackCount,0);
+  const bytes=session.save();
+  const reopened=open(bytes);
+  assert.deepEqual(reopened.ast().workbook.sheets.map(sheet=>sheet.name),['Linked summary',renamed,'Daily notes','Intake snapshot']);
+  assert.equal(details(reopened).properties.tabColor.rgb,'FF087F77');
+  assert.deepEqual(outline(reopened).map(group=>[group.axis,group.collapsed]),[['row',true],['column',true]]);
+  assert.equal(details(reopened).rows.find(row=>row.index===3).hidden,true);
+  assert.equal(details(reopened).rows.find(row=>row.index===5).collapsed,true);
+  assert.ok(details(reopened).columnRanges.some(column=>column.min===3&&column.max===4&&column.hidden&&column.outlineLevel===1));
+  for(const axis of ['row','column']) reopened.apply({kind:'sheet.setOutline',sheetId:source,axis,first:3,last:4,action:'expand',level:1});
+  assert.deepEqual(outline(reopened).map(group=>group.collapsed),[false,false]);
+  assert.equal(cell(reopened,source,'A4').value,'Oak');
+  mkdirSync(output,{recursive:true});
+  writeFileSync(join(output,'xlsx-85-native-sheet-operations-reopened.xlsx'),bytes);
+});

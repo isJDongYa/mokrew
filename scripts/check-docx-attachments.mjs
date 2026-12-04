@@ -1,0 +1,80 @@
+import assert from 'node:assert/strict';
+import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { test } from 'node:test';
+import { unzipSync } from 'fflate';
+import { attachmentDocument, attachmentName, fallbackImage, assertPackageAttachment, assertUpdatedFallback } from './docx-attachment-cases.mjs';
+
+const dir = resolve(process.argv[2] ?? '../../test_echo_code/test1/__echoink_document_fixtures__/docx');
+const output = resolve(process.argv[3] ?? 'dist/test-results/docx-attachments');
+const library = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree', 'node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/session.js');
+const { createDocxDocumentSession: open } = await import(pathToFileURL(library));
+const read = name => readFileSync(join(dir, name));
+const original = read(attachmentDocument);
+const source = () => open(attachmentDocument, original);
+const objects = session => session.preview().word.blocks.filter(block => block.drawingKind === 'embedded-object');
+const picture = { fileName: fallbackImage, mimeType: 'image/png', base64: read(fallbackImage).toString('base64') };
+const originalObject = 'archive-capsule-preview';
+mkdirSync(output, { recursive: true });
+const reopen = (working, as) => {
+  const path = join(output, as + '-' + attachmentDocument);
+  writeFileSync(path, working.save());
+  const bytes = readFileSync(path);
+  return [open(path, bytes), bytes];
+};
+
+test('DOCX-E193 inserts a real OLE file attachment with original Unicode name and exact file bytes', async () => {
+  const session = source();
+  const afterParagraphId = session.preview().word.blocks.find(block => block.text?.includes('Registry witness')).id;
+  const payload = read(attachmentName);
+  const command = { kind: 'word.insertFileAttachment', afterParagraphId, fileName: attachmentName,
+    base64: payload.toString('base64'), previewImage: picture };
+  const apply = session.apply(command);
+  assert.ok(apply.changed);
+  assert.equal(session.state().legacyFallbackCount, 0);
+  assert.equal(objects(session).find(object => object.programId === 'Package').attachmentName, attachmentName);
+  assert.throws(() => session.apply({ ...command, fileName: '../unchecked.csv' }), /filename/iu);
+  assert.throws(() => session.apply({ ...command, base64: '???' }), /bytes/iu);
+  assert.throws(() => session.apply({ ...command, previewImage: { ...picture, base64: payload.toString('base64') } }), /declared format/iu);
+  assert.ok(session.undo());
+  assert.ok(!objects(session).some(object => object.programId === 'Package'));
+  assert.ok(session.redo());
+  const [again, bytes] = reopen(session, 'embedded');
+  const part = assertPackageAttachment(bytes, payload);
+  const object = objects(again).find(candidate => candidate.partPath === part);
+  assert.equal(object.attachmentName, attachmentName);
+  assert.ok(object.previewResourceId);
+  const parts = unzipSync(bytes);
+  assert.match(Buffer.from(parts['[Content_Types].xml']).toString(), /application\/vnd\.openxmlformats-officedocument\.oleObject/u);
+  assert.deepEqual((await again.validateSchema()).issues, []);
+
+  assert.ok(again.apply(command).changed);
+  const second = objects(again).find(candidate => candidate.programId === 'Package' && candidate.drawingId !== object.drawingId);
+  assert.ok(second?.previewResourceId);
+  assert.ok(again.apply({ kind: 'word.deleteDrawing', drawingId: object.drawingId }).changed);
+  const [retained, survivingBytes] = reopen(again, 'after-first-attachment-removal');
+  const survivingPart = assertPackageAttachment(survivingBytes, payload);
+  const nativeXml = Buffer.from(retained.readPart('word/document.xml')).toString();
+  assert.match(nativeXml, /v:shapetype\b[^>]*id="_x0000_t75_1026"/u);
+  assert.match(nativeXml, /v:shape\b[^>]*type="#_x0000_t75_1026"/u);
+  assert.notEqual(survivingPart, part);
+  assert.equal(objects(retained).find(candidate => candidate.partPath === survivingPart).drawingId, second.drawingId);
+  assert.deepEqual((await retained.validateSchema()).issues, []);
+});
+
+test('DOCX-E194 replaces just the selected object picture even if another shape shares its relationship', async () => {
+  const session = source();
+  const before = objects(session).find(block => block.drawingId === originalObject);
+  assert.ok(before.previewResourceId);
+  const { changed } = session.apply({ kind: 'word.setEmbeddedObjectPreview', drawingId: originalObject, previewImage: picture });
+  assert.ok(changed);
+  assert.equal(session.state().legacyFallbackCount, 0);
+  const [again, bytes] = reopen(session, 'updated-fallback');
+  const updated = objects(again).find(block => block.drawingId === originalObject);
+  assert.notEqual(updated.previewResourceId, before.previewResourceId);
+  assert.deepEqual([updated.name, updated.partPath, updated.objectResourceId, updated.width, updated.height],
+    [before.name, before.partPath, before.objectResourceId, before.width, before.height]);
+  assertUpdatedFallback(bytes, original, read(fallbackImage));
+  assert.deepEqual((await again.validateSchema()).issues, []);
+});

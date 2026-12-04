@@ -1,0 +1,103 @@
+{
+  "id": "mokrew.computer",
+  "version": "0.5.0",
+  "entry": "./dist/index.js",
+  "provides": [
+    {
+      "id": "mokrew.computer.operations",
+      "version": 1,
+      "interaction": "mixed",
+      "operations": [
+        "computer.status",
+        "computer.requestPermission"
+      ]
+    }
+  ],
+  "needs": [
+    {
+      "trait": {
+        "id": "mokrew.tools",
+        "version": 1,
+        "interaction": "mixed",
+        "operations": [
+          "available",
+          "prepare",
+          "compactResult",
+          "isReadOnly",
+          "scope",
+          "setOutput",
+          "register",
+          "path",
+          "plan",
+          "output"
+        ]
+      }
+    },
+    {
+      "trait": {
+        "id": "mokrew.resources",
+        "version": 1,
+        "interaction": "mixed",
+        "operations": [
+          "create",
+          "addPath",
+          "get",
+          "bytes",
+          "describe",
+          "movedIn",
+          "stream",
+          "snapshot",
+          "prepareRead"
+        ]
+      }
+    }
+  ],
+  "environment": [
+    {
+      "trait": {
+        "id": "sand.file",
+        "version": 1,
+        "interaction": "call",
+        "operations": [
+          "createReadStream",
+          "existsSync",
+          "mkdirSync",
+          "readFileSync",
+          "readdirSync",
+          "realpathSync",
+          "renameSync",
+          "rmSync",
+          "statSync",
+          "unlinkSync",
+          "atomicWrite"
+        ]
+      }
+    },
+    {
+      "trait": {
+        "id": "sand.process",
+        "version": 1,
+        "interaction": "mixed",
+        "operations": [
+          "spawn",
+          "openTerminal",
+          "startCommand"
+        ]
+      }
+    }
+  ],
+  "dependencies": [],
+  "optionalDependencies": [],
+  "tools": [
+    "computer_status",
+    "computer_windows",
+    "computer_inspect",
+    "computer_screenshot",
+    "computer_focus",
+    "computer_act"
+  ],
+  "actions": [
+    "computer.status",
+    "computer.requestPermission"
+  ]
+}

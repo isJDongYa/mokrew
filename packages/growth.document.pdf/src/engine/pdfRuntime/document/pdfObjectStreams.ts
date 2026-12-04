@@ -1,0 +1,144 @@
+// @ts-nocheck
+// Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/document/pdfObjectStreams.mjs
+import { decodePdfEmbeddedStreamData } from '../filters/pdfEmbeddedStreamData.js';
+import { PdfObjectParser } from '../syntax/objectParser/pdfObjectParser.js';
+import { pdfIntegerValue, pdfNameValue } from '../syntax/pdfValueAccessors.js';
+import { isPdfStream, objectKey } from '../syntax/pdfValues.js';
+function groupCompressedEntriesByStream(xref) {
+    const entriesByStream = new Map();
+    for (const entry of xref.entries.values()) {
+        if (entry.kind !== 'compressed') {
+            continue;
+        }
+        if (!Number.isInteger(entry.objectStreamNumber) || entry.objectStreamNumber <= 0) {
+            throw new Error(`Compressed xref entry ${entry.objectNumber} 0 has an invalid object stream number`);
+        }
+        const entries = entriesByStream.get(entry.objectStreamNumber) ?? [];
+        entries.push(entry);
+        entriesByStream.set(entry.objectStreamNumber, entries);
+    }
+    return entriesByStream;
+}
+function objectStreamValue(objects, objectStreamNumber) {
+    const object = objects.get(objectKey(objectStreamNumber, 0));
+    if (!object) {
+        throw new Error(`Object stream ${objectStreamNumber} referenced by compressed xref entries was not found`);
+    }
+    if (!isPdfStream(object.value) || pdfNameValue(object.value.dict.entries.Type) !== 'ObjStm') {
+        throw new Error(`Object ${objectStreamNumber} 0 is not an object stream`);
+    }
+    return object.value;
+}
+function parseObjectStreamHeader(objectStreamNumber, headerText, count) {
+    const tokens = headerText.trim().length > 0 ? headerText.trim().split(/\s+/) : [];
+    if (tokens.length !== count * 2) {
+        throw new Error(`Object stream ${objectStreamNumber} header contains ${tokens.length / 2} entries but /N is ${count}`);
+    }
+    const entries = [];
+    for (let index = 0; index < tokens.length; index += 2) {
+        const objectNumberToken = tokens[index] ?? '';
+        const offsetToken = tokens[index + 1] ?? '';
+        if (!/^\d+$/.test(objectNumberToken) || !/^\d+$/.test(offsetToken)) {
+            throw new Error(`Object stream ${objectStreamNumber} header contains a non-integer object number or offset`);
+        }
+        const objectNumber = Number(objectNumberToken);
+        const offset = Number(offsetToken);
+        if (!Number.isSafeInteger(objectNumber) || objectNumber <= 0 || !Number.isSafeInteger(offset)) {
+            throw new Error(`Object stream ${objectStreamNumber} header contains an out-of-range object number or offset`);
+        }
+        entries.push({ objectNumber, offset });
+    }
+    return entries;
+}
+function validateObjectStreamOffsets(objectStreamNumber, headerEntries, bodyLength) {
+    for (let index = 0; index < headerEntries.length; index += 1) {
+        const current = headerEntries[index];
+        const nextOffset = headerEntries[index + 1]?.offset ?? bodyLength;
+        if (!current || current.offset < 0 || current.offset >= nextOffset || nextOffset > bodyLength) {
+            throw new Error(`Object stream ${objectStreamNumber} offsets must be strictly increasing and inside the stream body`);
+        }
+    }
+}
+function validateCompressedXrefEntries(objectStreamNumber, headerEntries, compressedEntries) {
+    const entriesByIndex = new Map();
+    for (const entry of compressedEntries) {
+        if (!Number.isInteger(entry.objectStreamIndex) || entry.objectStreamIndex < 0 || entry.objectStreamIndex >= headerEntries.length) {
+            throw new Error(`Compressed xref entry ${entry.objectNumber} 0 points outside object stream ${objectStreamNumber}`);
+        }
+        if (entriesByIndex.has(entry.objectStreamIndex)) {
+            throw new Error(`Object stream ${objectStreamNumber} has duplicate compressed xref entries for index ${entry.objectStreamIndex}`);
+        }
+        const headerEntry = headerEntries[entry.objectStreamIndex];
+        if (!headerEntry || headerEntry.objectNumber !== entry.objectNumber) {
+            throw new Error(`Compressed xref entry ${entry.objectNumber} 0 points at object stream ${objectStreamNumber} index ${entry.objectStreamIndex}, but the header contains object ${headerEntry?.objectNumber ?? 'none'}`);
+        }
+        entriesByIndex.set(entry.objectStreamIndex, entry);
+    }
+    return entriesByIndex;
+}
+function expandObjectStream(objects, objectSources, objectStreamNumber, compressedEntries) {
+    const stream = objectStreamValue(objects, objectStreamNumber);
+    const count = pdfIntegerValue(stream.dict.entries.N);
+    const first = pdfIntegerValue(stream.dict.entries.First);
+    if (count === null || count <= 0) {
+        throw new Error(`Object stream ${objectStreamNumber} has an invalid /N value`);
+    }
+    const decoded = decodePdfEmbeddedStreamData(objects,stream);
+    if (first === null || first < 0 || first > decoded.length) {
+        throw new Error(`Object stream ${objectStreamNumber} has an invalid /First value`);
+    }
+    const headerEntries = parseObjectStreamHeader(objectStreamNumber, decoded.subarray(0, first).toString('latin1'), count);
+    const body = decoded.subarray(first);
+    validateObjectStreamOffsets(objectStreamNumber, headerEntries, body.length);
+    // A newer revision can replace a compressed object without changing its old stream.
+    const entriesByIndex = validateCompressedXrefEntries(objectStreamNumber, headerEntries, compressedEntries);
+    for (const [index, entry] of entriesByIndex) {
+        const headerEntry = headerEntries[index];
+        const key = objectKey(headerEntry.objectNumber, 0);
+        if (objects.has(key)) {
+            throw new Error(`Compressed object ${headerEntry.objectNumber} 0 already exists outside object stream ${objectStreamNumber}`);
+        }
+        const nextOffset = headerEntries[index + 1]?.offset ?? body.length;
+        const decodedStart = first + headerEntry.offset;
+        const decodedEnd = first + nextOffset;
+        const objectText = decoded.subarray(decodedStart, decodedEnd).toString('latin1');
+        const parser = new PdfObjectParser(objectText, 0, { baseOffset: decodedStart });
+        if (parser.eof()) {
+            throw new Error(`Object stream ${objectStreamNumber} contains an empty object at index ${index}`);
+        }
+        const valueStart = decodedStart + parser.position();
+        const value = parser.readValue();
+        const valueEnd = decodedStart + parser.position();
+        if (!parser.eof()) throw new Error(`Object stream ${objectStreamNumber} contains excess tokens at index ${index}`);
+        objects.set(key, {
+            objectNumber: headerEntry.objectNumber,
+            generationNumber: 0,
+            value,
+        });
+        objectSources.set(key, {
+            kind: 'compressed',
+            objectNumber: headerEntry.objectNumber,
+            generationNumber: 0,
+            revisionIndex: entry.source.revisionIndex,
+            sectionIndex: entry.source.sectionIndex,
+            sectionStartOffset: entry.source.sectionStartOffset,
+            sectionKind: entry.source.sectionKind,
+            sectionSource: entry.source.sectionSource,
+            objectStreamNumber,
+            objectStreamGenerationNumber: 0,
+            objectStreamIndex: entry.objectStreamIndex,
+            decodedSpan: {
+                startOffset: headerEntry.offset,
+                endOffset: nextOffset,
+            },
+            valueSpan: { startOffset: valueStart, endOffset: valueEnd },
+            syntaxSpan: { startOffset: decodedStart, endOffset: decodedEnd },
+        });
+    }
+}
+export function expandPdfObjectStreams(objects, xref, objectSources) {
+    const entriesByStream = groupCompressedEntriesByStream(xref);
+    for (const [objectStreamNumber, compressedEntries] of entriesByStream) {
+        expandObjectStream(objects, objectSources, objectStreamNumber, compressedEntries);
+    }
+}

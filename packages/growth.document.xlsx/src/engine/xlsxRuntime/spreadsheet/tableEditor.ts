@@ -1,0 +1,455 @@
+// @ts-nocheck
+// Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/tableEditor.mjs
+import * as path from 'node:path';
+import { readArchiveText, writeArchiveText } from '@mokrew/document/opc/opc/package';
+import { updateOoxmlContentTypes } from '@mokrew/document/opc/ooxml/contentTypes';
+import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
+import { parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
+import { updateOoxmlRelationships } from '@mokrew/document/opc/ooxml/relationships';
+import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName, parseOoxmlXml, serializeOoxmlXml, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
+import { formatXlsxCellReference, parseXlsxCellRangeReference } from './cellReference.js';
+import { inspectXlsxPackage } from './package.js';
+import { parseXlsxWorkbookModel } from './workbookModel.js';
+import { parseXlsxWorksheetModel } from './worksheetModel.js';
+import { xlsxWorksheetChildOrder } from './worksheetSchema.js';
+
+const TABLE_CONTENT_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.table+xml';
+const TOTALS_ROW_FUNCTIONS = new Set([
+    'none', 'sum', 'min', 'max', 'average', 'count', 'countNums', 'stdDev', 'var', 'custom',
+]);
+
+export function applyXlsxAddTableEdit(entries, edit) {
+    const before = new Map(entries);
+    const context = tableContext(entries, edit.sheetId);
+    validateTableName(edit.name);
+    const range = parseXlsxCellRangeReference(edit.range);
+    const width = range.end.column - range.start.column + 1;
+    if (!Array.isArray(edit.columns) || edit.columns.length !== width)
+        throw new Error(`XLSX table columns must contain exactly ${width} names`);
+    const columns = normalizeTableColumns(edit.columns);
+    if (new Set(columns.map(({ name }) => name.toLocaleLowerCase('und'))).size !== columns.length)
+        throw new Error('XLSX table column names must be unique');
+    const rowSettings = tableRowSettings(edit, range, {
+        headerRowCount: 1, totalsRowCount: 0, totalsRowShown: false,
+    });
+    validateTableFilterRows(edit.autoFilter !== false, rowSettings);
+    const allTables = context.workbook.sheets.flatMap((sheet) => sheet.kind === 'worksheet'
+        ? parseXlsxWorksheetModel(entries, sheet.id).tables : []);
+    if (allTables.some(({ name, displayName }) => name.toLocaleLowerCase('und') === edit.name.toLocaleLowerCase('und')
+        || displayName.toLocaleLowerCase('und') === edit.name.toLocaleLowerCase('und')))
+        throw new Error(`Duplicate XLSX table name: ${edit.name}`);
+    if (allTables.some((table) => table.partPath && tableRangeOverlaps(table, context.sheet, range)))
+        throw new Error(`XLSX table range overlaps another table: ${edit.range}`);
+    const numericId = Math.max(0, ...allTables.map(({ numericId }) => numericId)) + 1;
+    const tablePart = allocateTablePart(entries, context.inspection.parts.workbook);
+    const relationshipId = allocateRelationshipId(context.relationships);
+    writeArchiveText(entries, tablePart, serializeTable(context, { ...edit, columns, ...rowSettings }, range, numericId));
+    updateOoxmlContentTypes(entries, { overrides: { [tablePart]: TABLE_CONTENT_TYPE } });
+    updateOoxmlRelationships(entries, context.sheet.partPath, { upsert: [{
+        id: relationshipId,
+        type: `${context.inspection.profile.documentRelationships}/table`,
+        target: path.posix.relative(path.posix.dirname(context.sheet.partPath), tablePart),
+        targetMode: 'Internal',
+    }] });
+    const document = parseOoxmlXml(context.source, context.sheet.partPath);
+    const root = requiredWorksheetRoot(document, context);
+    const container = ensureWorksheetChild(root, context.inspection.profile.spreadsheetml, 'tableParts');
+    const relationshipPrefix = ensureNamespace(root, 'r', context.inspection.profile.relationshipAttributes);
+    container.children.push(ooxmlElement(ooxmlName(container.name.prefix, 'tablePart', context.inspection.profile.spreadsheetml), [
+        { name: ooxmlName(relationshipPrefix, 'id', context.inspection.profile.relationshipAttributes), value: relationshipId },
+    ]));
+    setOoxmlAttribute(container, ooxmlName('', 'count', ''), String(childOoxmlElements(container, context.inspection.profile.spreadsheetml, 'tablePart').length));
+    writeArchiveText(entries, context.sheet.partPath, serializeOoxmlXml(document));
+    parseXlsxWorksheetModel(entries, edit.sheetId);
+    return Object.freeze(changedParts(before, entries));
+}
+
+export function applyXlsxDeleteTableEdit(entries, edit) {
+    const before = new Map(entries);
+    const context = tableContext(entries, edit.sheetId);
+    const model = parseXlsxWorksheetModel(entries, edit.sheetId);
+    const table = model.tables.find(({ id }) => id === edit.tableId);
+    if (!table)
+        throw new Error(`XLSX table was not found: ${edit.tableId}`);
+    const document = parseOoxmlXml(context.source, context.sheet.partPath);
+    const root = requiredWorksheetRoot(document, context);
+    const container = firstOoxmlElement(root, context.inspection.profile.spreadsheetml, 'tableParts');
+    const element = childOoxmlElements(container, context.inspection.profile.spreadsheetml, 'tablePart')
+        .find((candidate) => getOoxmlAttribute(candidate, context.inspection.profile.relationshipAttributes, 'id') === table.relationshipId);
+    if (!element)
+        throw new Error(`XLSX tablePart reference is missing: ${table.id}`);
+    container.children.splice(container.children.indexOf(element), 1);
+    const remaining = childOoxmlElements(container, context.inspection.profile.spreadsheetml, 'tablePart');
+    if (remaining.length === 0)
+        root.children.splice(root.children.indexOf(container), 1);
+    else
+        setOoxmlAttribute(container, ooxmlName('', 'count', ''), String(remaining.length));
+    writeArchiveText(entries, context.sheet.partPath, serializeOoxmlXml(document));
+    updateOoxmlRelationships(entries, context.sheet.partPath, { removeIds: [table.relationshipId] });
+    entries.delete(table.partPath);
+    updateOoxmlContentTypes(entries, { overrides: { [table.partPath]: null }, cleanupOrphans: true });
+    parseXlsxWorksheetModel(entries, edit.sheetId);
+    return Object.freeze(changedParts(before, entries));
+}
+
+export function applyXlsxUpdateTableEdit(entries, edit) {
+    const before = new Map(entries);
+    const context = tableContext(entries, edit.sheetId);
+    const tables = workbookTables(entries, context.workbook);
+    const table = tables.find(({ id }) => id === edit.tableId);
+    if (!table || !table.id.startsWith(`${context.sheet.id}:table:`))
+        throw new Error(`XLSX table was not found: ${edit.tableId}`);
+    if (['name', 'range', 'columns', 'headerRowCount', 'totalsRowCount', 'totalsRowShown', 'autoFilter', 'style']
+        .every((field) => edit[field] === undefined))
+        throw new TypeError('XLSX table update must contain at least one change');
+
+    const name = edit.name ?? table.name;
+    validateTableName(name);
+    const range = parseXlsxCellRangeReference(edit.range ?? table.range);
+    const width = range.end.column - range.start.column + 1;
+    const columns = edit.columns === undefined
+        ? table.columns.map((column) => ({ ...column }))
+        : normalizeTableColumns(edit.columns, table.columns);
+    if (!Array.isArray(columns) || columns.length !== width)
+        throw new Error(`XLSX table columns must contain exactly ${width} names`);
+    if (new Set(columns.map(({ name: column }) => column.toLocaleLowerCase('und'))).size !== columns.length)
+        throw new Error('XLSX table column names must be unique');
+    const rowSettings = tableRowSettings(edit, range, table);
+    validateTableFilterRows(edit.autoFilter ?? table.autoFilter, rowSettings);
+    if (tables.some((candidate) => candidate.id !== table.id
+        && (candidate.name.toLocaleLowerCase('und') === name.toLocaleLowerCase('und')
+            || candidate.displayName.toLocaleLowerCase('und') === name.toLocaleLowerCase('und'))))
+        throw new Error(`Duplicate XLSX table name: ${name}`);
+    if (tables.some((candidate) => candidate.id !== table.id
+        && candidate.partPath && tableRangeOverlaps(candidate, context.sheet, range)))
+        throw new Error(`XLSX table range overlaps another table: ${range.reference}`);
+    validateTableStyleEdit(edit.style);
+    if (edit.autoFilter !== undefined && typeof edit.autoFilter !== 'boolean')
+        throw new TypeError('XLSX table autoFilter must be boolean');
+
+    const document = parseOoxmlXml(readArchiveText(entries, table.partPath), table.partPath);
+    const root = requiredTableRoot(document, context, table.partPath);
+    setOoxmlAttribute(root, ooxmlName('', 'name', ''), name);
+    setOoxmlAttribute(root, ooxmlName('', 'displayName', ''), name);
+    setOoxmlAttribute(root, ooxmlName('', 'ref', ''), range.reference);
+    updateTableRows(root, rowSettings);
+    if (edit.columns !== undefined)
+        updateTableColumns(root, context.inspection.profile.spreadsheetml, columns);
+    updateTableAutoFilter(root, context.inspection.profile.spreadsheetml, edit.autoFilter, tableFilterReference(range, rowSettings));
+    updateTableStyle(root, context.inspection.profile.spreadsheetml, edit.style);
+    writeArchiveText(entries, table.partPath, serializeOoxmlXml(document));
+    parseXlsxWorksheetModel(entries, edit.sheetId);
+    return Object.freeze(changedParts(before, entries));
+}
+
+function tableContext(entries, sheetId) {
+    if (!sheetId) throw new TypeError('XLSX table sheetId must not be empty');
+    const inspection = inspectXlsxPackage(entries);
+    const workbook = parseXlsxWorkbookModel(entries);
+    const sheet = workbook.sheets.find(({ id }) => id === sheetId);
+    if (!sheet || sheet.kind !== 'worksheet')
+        throw new Error(`XLSX editable worksheet was not found: ${sheetId}`);
+    const relationships = parseOoxmlPackageModel(entries).relationshipSets
+        .find(({ sourcePart }) => sourcePart === sheet.partPath)?.relationships ?? [];
+    return { inspection, workbook, sheet, relationships, source: readArchiveText(entries, sheet.partPath) };
+}
+function workbookTables(entries, workbook) {
+    return workbook.sheets.flatMap((sheet) => sheet.kind === 'worksheet'
+        ? parseXlsxWorksheetModel(entries, sheet.id).tables : []);
+}
+function serializeTable(context, edit, range, numericId) {
+    const namespaceUri = context.inspection.profile.spreadsheetml;
+    const root = ooxmlElement(ooxmlName('', 'table', namespaceUri), [
+        { name: ooxmlName('', 'xmlns', OOXML_NAMESPACE.xmlns), value: namespaceUri },
+        { name: ooxmlName('', 'id', ''), value: String(numericId) },
+        { name: ooxmlName('', 'name', ''), value: edit.name },
+        { name: ooxmlName('', 'displayName', ''), value: edit.name },
+        { name: ooxmlName('', 'ref', ''), value: range.reference },
+        { name: ooxmlName('', 'headerRowCount', ''), value: String(edit.headerRowCount) },
+        { name: ooxmlName('', 'totalsRowCount', ''), value: String(edit.totalsRowCount) },
+        { name: ooxmlName('', 'totalsRowShown', ''), value: edit.totalsRowShown ? '1' : '0' },
+    ]);
+    if (edit.autoFilter !== false)
+        root.children.push(ooxmlElement(ooxmlName('', 'autoFilter', namespaceUri), [{ name: ooxmlName('', 'ref', ''), value: tableFilterReference(range, edit) }]));
+    root.children.push(ooxmlElement(ooxmlName('', 'tableColumns', namespaceUri), [
+        { name: ooxmlName('', 'count', ''), value: String(edit.columns.length) },
+    ], edit.columns.map((column, index) => serializeTableColumn(namespaceUri, column, index + 1))));
+    if (edit.style) {
+        root.children.push(ooxmlElement(ooxmlName('', 'tableStyleInfo', namespaceUri), [
+            ...(edit.style.name ? [{ name: ooxmlName('', 'name', ''), value: edit.style.name }] : []),
+            { name: ooxmlName('', 'showFirstColumn', ''), value: edit.style.showFirstColumn ? '1' : '0' },
+            { name: ooxmlName('', 'showLastColumn', ''), value: edit.style.showLastColumn ? '1' : '0' },
+            { name: ooxmlName('', 'showRowStripes', ''), value: edit.style.showRowStripes ? '1' : '0' },
+            { name: ooxmlName('', 'showColumnStripes', ''), value: edit.style.showColumnStripes ? '1' : '0' },
+        ]));
+    }
+    return serializeOoxmlXml({ kind: 'document', declarations: [], children: [root] });
+}
+function serializeTableColumn(namespaceUri, column, id) {
+    const element = ooxmlElement(ooxmlName('', 'tableColumn', namespaceUri), [
+        { name: ooxmlName('', 'id', ''), value: String(id) },
+        { name: ooxmlName('', 'name', ''), value: column.name },
+        { name: ooxmlName('', 'totalsRowFunction', ''), value: column.totalsRowFunction },
+        ...(column.totalsRowLabel !== undefined
+            ? [{ name: ooxmlName('', 'totalsRowLabel', ''), value: column.totalsRowLabel }] : []),
+    ]);
+    if (column.calculatedColumnFormula)
+        element.children.push(tableFormulaElement('', namespaceUri, 'calculatedColumnFormula', column.calculatedColumnFormula));
+    if (column.totalsRowFormula)
+        element.children.push(tableFormulaElement('', namespaceUri, 'totalsRowFormula', column.totalsRowFormula));
+    return element;
+}
+function tableRangeOverlaps(table, sheet, range) {
+    if (!table.id.startsWith(`${sheet.id}:table:`)) return false;
+    const existing = parseXlsxCellRangeReference(table.range);
+    return range.start.row <= existing.end.row && range.end.row >= existing.start.row
+        && range.start.column <= existing.end.column && range.end.column >= existing.start.column;
+}
+function requiredTableRoot(document, context, partPath) {
+    const root = document.children.find((node) => node.kind === 'element');
+    if (!root || root.name.namespaceUri !== context.inspection.profile.spreadsheetml || root.name.localName !== 'table')
+        throw new Error(`XLSX table root is invalid: ${partPath}`);
+    return root;
+}
+function updateTableColumns(root, namespaceUri, columns) {
+    const container = firstOoxmlElement(root, namespaceUri, 'tableColumns');
+    if (!container)
+        throw new Error('XLSX tableColumns is missing');
+    const existing = childOoxmlElements(container, namespaceUri, 'tableColumn');
+    const usedIds = new Set(existing.map((element) => Number(getOoxmlAttribute(element, undefined, 'id')))
+        .filter((value) => Number.isSafeInteger(value) && value > 0));
+    for (let index = 0; index < Math.min(existing.length, columns.length); index += 1)
+        updateTableColumn(existing[index], namespaceUri, columns[index]);
+    for (let index = existing.length - 1; index >= columns.length; index -= 1)
+        container.children.splice(container.children.indexOf(existing[index]), 1);
+    let nextId = Math.max(0, ...usedIds) + 1;
+    for (let index = existing.length; index < columns.length; index += 1) {
+        while (usedIds.has(nextId)) nextId += 1;
+        const element = serializeTableColumn(namespaceUri, columns[index], nextId);
+        element.name = ooxmlName(root.name.prefix, 'tableColumn', namespaceUri);
+        const lastColumn = childOoxmlElements(container, namespaceUri, 'tableColumn').at(-1);
+        const insertion = lastColumn ? container.children.indexOf(lastColumn) + 1 : 0;
+        container.children.splice(insertion, 0, element);
+        usedIds.add(nextId);
+        nextId += 1;
+    }
+    setOoxmlAttribute(container, ooxmlName('', 'count', ''), String(columns.length));
+}
+function updateTableColumn(element, namespaceUri, column) {
+    setOoxmlAttribute(element, ooxmlName('', 'name', ''), column.name);
+    setOoxmlAttribute(element, ooxmlName('', 'totalsRowFunction', ''), column.totalsRowFunction);
+    setOoxmlAttribute(element, ooxmlName('', 'totalsRowLabel', ''), column.totalsRowLabel);
+    updateTableFormula(element, namespaceUri, 'calculatedColumnFormula', column.calculatedColumnFormula);
+    updateTableFormula(element, namespaceUri, 'totalsRowFormula', column.totalsRowFormula);
+}
+function updateTableFormula(column, namespaceUri, localName, formula) {
+    let element = firstOoxmlElement(column, namespaceUri, localName);
+    if (!formula) {
+        if (element) column.children.splice(column.children.indexOf(element), 1);
+        return;
+    }
+    if (!element) {
+        element = tableFormulaElement(column.name.prefix, namespaceUri, localName, formula);
+        const order = localName === 'calculatedColumnFormula' ? 0 : 1;
+        const insertion = column.children.findIndex((node) => node.kind === 'element'
+            && tableColumnChildOrder(node.name.localName) > order);
+        column.children.splice(insertion < 0 ? column.children.length : insertion, 0, element);
+        return;
+    }
+    setOoxmlAttribute(element, ooxmlName('', 'array', ''), formula.array ? '1' : '0');
+    element.children = [{ kind: 'text', value: formula.text }];
+}
+function tableFormulaElement(prefix, namespaceUri, localName, formula) {
+    return ooxmlElement(ooxmlName(prefix, localName, namespaceUri), [
+        { name: ooxmlName('', 'array', ''), value: formula.array ? '1' : '0' },
+    ], [{ kind: 'text', value: formula.text }]);
+}
+function tableColumnChildOrder(localName) {
+    return ({ calculatedColumnFormula: 0, totalsRowFormula: 1, xmlColumnPr: 2, extLst: 3 })[localName]
+        ?? Number.MAX_SAFE_INTEGER;
+}
+function tableFilterReference(range, settings) {
+    if (!settings.totalsRowCount) return range.reference;
+    return range.startCell + ':' + formatXlsxCellReference({
+        row: range.end.row - settings.totalsRowCount, column: range.end.column,
+    });
+}
+function updateTableAutoFilter(root, namespaceUri, requested, range) {
+    let element = firstOoxmlElement(root, namespaceUri, 'autoFilter');
+    if (requested === false && element) {
+        root.children.splice(root.children.indexOf(element), 1);
+        return;
+    }
+    if (requested === true && !element) {
+        element = ooxmlElement(ooxmlName(root.name.prefix, 'autoFilter', namespaceUri));
+        const columns = firstOoxmlElement(root, namespaceUri, 'tableColumns');
+        const insertion = columns ? root.children.indexOf(columns) : root.children.length;
+        root.children.splice(insertion, 0, element);
+    }
+    if (element)
+        setOoxmlAttribute(element, ooxmlName('', 'ref', ''), range);
+}
+function tableRowSettings(edit, range, current) {
+    const headerRowCount = edit.headerRowCount ?? current.headerRowCount;
+    const totalsRowCount = edit.totalsRowCount
+        ?? (edit.totalsRowShown === true && current.totalsRowCount === 0 ? 1 : current.totalsRowCount);
+    const totalsRowShown = edit.totalsRowShown ?? (edit.totalsRowCount !== undefined
+        ? edit.totalsRowCount > 0 : current.totalsRowShown);
+    for (const [field, value] of Object.entries({ headerRowCount, totalsRowCount })) {
+        if (!Number.isSafeInteger(value) || value < 0)
+            throw new TypeError(`XLSX table ${field} must be a non-negative safe integer`);
+    }
+    if (typeof totalsRowShown !== 'boolean')
+        throw new TypeError('XLSX table totalsRowShown must be boolean');
+    const height = range.end.row - range.start.row + 1;
+    if (headerRowCount + totalsRowCount > height)
+        throw new RangeError(`XLSX table row count exceeds its ${height}-row range`);
+    return { headerRowCount, totalsRowCount, totalsRowShown };
+}
+function updateTableRows(root, settings) {
+    setOoxmlAttribute(root, ooxmlName('', 'headerRowCount', ''), String(settings.headerRowCount));
+    setOoxmlAttribute(root, ooxmlName('', 'totalsRowCount', ''), String(settings.totalsRowCount));
+    setOoxmlAttribute(root, ooxmlName('', 'totalsRowShown', ''), settings.totalsRowShown ? '1' : '0');
+}
+function validateTableFilterRows(autoFilter, settings) {
+    if (autoFilter && settings.headerRowCount === 0)
+        throw new Error('XLSX table filter buttons require a header row');
+}
+function normalizeTableColumns(values, current = []) {
+    return values.map((value, index) => normalizeTableColumn(value, current[index]));
+}
+function normalizeTableColumn(value, current) {
+    const column = typeof value === 'string' ? { name: value } : value;
+    if (!column || typeof column !== 'object' || Array.isArray(column))
+        throw new TypeError('XLSX table column must be a name or column object');
+    validateColumnName(column.name);
+    const totalsRowFunction = column.totalsRowFunction ?? current?.totalsRowFunction ?? 'none';
+    if (!TOTALS_ROW_FUNCTIONS.has(totalsRowFunction))
+        throw new TypeError(`XLSX table totalsRowFunction is invalid: ${totalsRowFunction}`);
+    const totalsRowLabel = nullableColumnText(column, current, 'totalsRowLabel');
+    const calculatedColumnFormula = normalizedTableFormula(column, current, 'calculatedColumnFormula');
+    const totalsRowFormula = normalizedTableFormula(column, current, 'totalsRowFormula');
+    if (totalsRowFormula && totalsRowFunction !== 'custom')
+        throw new Error('XLSX table totals row formula requires totalsRowFunction custom');
+    if (totalsRowFunction === 'custom' && !totalsRowFormula)
+        throw new Error('XLSX table custom totalsRowFunction requires a totals row formula');
+    return {
+        name: column.name,
+        totalsRowFunction,
+        ...(totalsRowLabel !== undefined ? { totalsRowLabel } : {}),
+        ...(calculatedColumnFormula ? { calculatedColumnFormula } : {}),
+        ...(totalsRowFormula ? { totalsRowFormula } : {}),
+    };
+}
+function nullableColumnText(column, current, field) {
+    if (!(field in column))
+        return current?.[field];
+    const value = column[field];
+    if (value === null)
+        return undefined;
+    if (typeof value !== 'string' || value.length > 32_767)
+        throw new TypeError(`XLSX table column ${field} must be a string or null`);
+    return value;
+}
+function normalizedTableFormula(column, current, field) {
+    if (!(field in column))
+        return current?.[field] ? { ...current[field] } : undefined;
+    const formula = column[field];
+    if (formula === null)
+        return undefined;
+    if (!formula || typeof formula !== 'object' || Array.isArray(formula)
+        || typeof formula.text !== 'string'
+        || (formula.array !== undefined && typeof formula.array !== 'boolean'))
+        throw new TypeError(`XLSX table column ${field} must be a formula object or null`);
+    return { text: formula.text, array: formula.array === true };
+}
+function validateTableStyleEdit(style) {
+    if (style === undefined || style === null)
+        return;
+    if (!style || typeof style !== 'object' || Array.isArray(style))
+        throw new TypeError('XLSX table style must be an object or null');
+    if (style.name !== undefined && style.name !== null
+        && (typeof style.name !== 'string' || !style.name || style.name.length > 255))
+        throw new TypeError('XLSX table style name must contain 1 to 255 characters or be null');
+    for (const field of ['showFirstColumn', 'showLastColumn', 'showRowStripes', 'showColumnStripes']) {
+        if (style[field] !== undefined && typeof style[field] !== 'boolean')
+            throw new TypeError(`XLSX table style ${field} must be boolean`);
+    }
+}
+function updateTableStyle(root, namespaceUri, style) {
+    if (style === undefined)
+        return;
+    let element = firstOoxmlElement(root, namespaceUri, 'tableStyleInfo');
+    if (style === null) {
+        if (element) root.children.splice(root.children.indexOf(element), 1);
+        return;
+    }
+    if (!element) {
+        element = ooxmlElement(ooxmlName(root.name.prefix, 'tableStyleInfo', namespaceUri));
+        const extension = firstOoxmlElement(root, namespaceUri, 'extLst');
+        const insertion = extension ? root.children.indexOf(extension) : root.children.length;
+        root.children.splice(insertion, 0, element);
+    }
+    if (style.name !== undefined)
+        setOoxmlAttribute(element, ooxmlName('', 'name', ''), style.name === null ? undefined : style.name);
+    for (const field of ['showFirstColumn', 'showLastColumn', 'showRowStripes', 'showColumnStripes']) {
+        if (style[field] !== undefined)
+            setOoxmlAttribute(element, ooxmlName('', field, ''), style[field] ? '1' : '0');
+    }
+}
+function validateTableName(value) {
+    if (typeof value !== 'string' || !/^[A-Za-z_\\][A-Za-z0-9_.\\]{0,254}$/u.test(value)
+        || /^\$?[A-Za-z]{1,3}\$?[1-9]\d*$/u.test(value))
+        throw new TypeError(`XLSX table name is invalid: ${value}`);
+}
+function validateColumnName(value) {
+    if (typeof value !== 'string' || !value || value.length > 255)
+        throw new TypeError('XLSX table column name must contain 1 to 255 characters');
+}
+function allocateTablePart(entries, workbookPart) {
+    const directory = path.posix.join(path.posix.dirname(workbookPart), 'tables');
+    let index = 1;
+    while (entries.has(path.posix.join(directory, `table${index}.xml`))) index += 1;
+    return path.posix.join(directory, `table${index}.xml`);
+}
+function allocateRelationshipId(relationships) {
+    const used = new Set(relationships.map(({ id }) => id));
+    let index = 1;
+    while (used.has(`rIdMokrewTable${index}`)) index += 1;
+    return `rIdMokrewTable${index}`;
+}
+function requiredWorksheetRoot(document, context) {
+    const root = document.children.find((node) => node.kind === 'element');
+    if (!root || root.name.namespaceUri !== context.inspection.profile.spreadsheetml || root.name.localName !== 'worksheet')
+        throw new Error(`XLSX worksheet root is invalid: ${context.sheet.partPath}`);
+    return root;
+}
+function ensureWorksheetChild(root, namespaceUri, localName) {
+    const existing = firstOoxmlElement(root, namespaceUri, localName);
+    if (existing) return existing;
+    const element = ooxmlElement(ooxmlName(root.name.prefix, localName, namespaceUri));
+    const order = xlsxWorksheetChildOrder(localName);
+    const insertion = root.children.findIndex((node) => node.kind === 'element' && node.name.namespaceUri === namespaceUri
+        && (xlsxWorksheetChildOrder(node.name.localName) ?? Number.MAX_SAFE_INTEGER) > order);
+    root.children.splice(insertion < 0 ? root.children.length : insertion, 0, element);
+    return element;
+}
+function ensureNamespace(root, preferred, namespaceUri) {
+    const existing = root.attributes.find(({ name, value }) => name.namespaceUri === OOXML_NAMESPACE.xmlns && value === namespaceUri);
+    if (existing) return existing.name.localName;
+    let prefix = preferred;
+    let suffix = 2;
+    while (root.attributes.some(({ name }) => name.namespaceUri === OOXML_NAMESPACE.xmlns && name.localName === prefix))
+        prefix = `${preferred}${suffix++}`;
+    root.attributes.push({ name: ooxmlName('xmlns', prefix, OOXML_NAMESPACE.xmlns), value: namespaceUri });
+    return prefix;
+}
+function changedParts(before, after) {
+    const paths = new Set([...before.keys(), ...after.keys()]);
+    return [...paths].filter((partPath) => !same(before.get(partPath), after.get(partPath))).sort();
+}
+function same(left, right) {
+    if (left === right) return true;
+    if (!left || !right || left.byteLength !== right.byteLength) return false;
+    return left.every((value, index) => value === right[index]);
+}

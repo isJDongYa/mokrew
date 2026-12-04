@@ -1,0 +1,399 @@
+import { button, element, input } from './dom.js';
+import type { Workbench } from './web.js';
+import { officeLabel } from './office-ribbon.js';
+
+export type PageMode = 'continuous' | 'single';
+
+export function pageMode(key: string, initial: PageMode = 'continuous'): PageMode {
+  const value = localStorage.getItem(key);
+  return value === 'single' || value === 'continuous' ? value : initial;
+}
+
+export function pageNumber(value: number, count: number): number {
+  return Math.min(Math.max(1, count), Math.max(1, Math.floor(value) || 1));
+}
+
+export function createPageControls(app: Workbench, count: number, navigate: (page: number) => void,
+  changeMode: (mode: PageMode) => void, label = app.tr('page'), turn = (page: number, step: number) => page + step) {
+  let current = 1;
+  const bar = element('div', 'page-controls');
+  const field = input(label, '1', 'number');
+  field.min = '1';
+  field.max = String(count);
+  const previous = button(app.tr('previousPage'), () => navigate(turn(current, -1)), 'chevron-left');
+  const next = button(app.tr('nextPage'), () => navigate(turn(current, 1)), 'chevron-right');
+  const continuous = button(app.tr('continuousPages'), () => changeMode('continuous'), 'rows-3');
+  const single = button(app.tr('singlePage'), () => changeMode('single'), 'scan');
+  const modes = element('div', 'page-mode-controls');
+  modes.setAttribute('role', 'group');
+  modes.setAttribute('aria-label', app.tr('pageView'));
+  modes.append(continuous, single);
+  bar.append(previous, field, element('span', 'pdf-total', '/ ' + count), next, modes);
+  field.addEventListener('change', () => {
+    const page = pageNumber(Number(field.value), count);
+    field.value = String(page);
+    navigate(page);
+  });
+  field.addEventListener('keydown', event => {
+    if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); field.blur() }
+  });
+  return {
+    bar, modes,
+    update(page: number, mode?: PageMode) {
+      current = page;
+      if (document.activeElement !== field) field.value = String(page);
+      previous.disabled = turn(page, -1) < 1;
+      next.disabled = turn(page, 1) > count;
+      continuous.setAttribute('aria-pressed', String(mode === 'continuous'));
+      single.setAttribute('aria-pressed', String(mode === 'single'));
+    },
+  };
+}
+
+export function bindPageKeys(viewport: HTMLElement, getPage: () => number, count: number,
+  navigate: (page: number) => void, signal: AbortSignal, turn = (page: number, step: number) => page + step, horizontal = false): void {
+  viewport.tabIndex = 0;
+  viewport.addEventListener('keydown', event => {
+    if (event.isComposing || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey
+      || event.target instanceof Element && event.target.closest('input, select, textarea, button, [contenteditable]')) return;
+    const key = horizontal && event.key === 'ArrowLeft' ? 'PageUp' : horizontal && event.key === 'ArrowRight' ? 'PageDown' : event.key;
+    const page = { Home: 1, End: count, PageUp: turn(getPage(), -1), PageDown: turn(getPage(), 1) }[key];
+    if (page === undefined) return;
+    event.preventDefault();
+    if (page >= 1 && page <= count) navigate(page);
+  }, { signal });
+}
+
+type PageListOptions = {
+  initial: number;
+  modeKey: string;
+  signal: AbortSignal;
+  select: (page: number) => void;
+  label?: string;
+  defaultMode?: PageMode;
+  slideSize?: { width: number; height: number };
+  papers?: readonly { width: number; height: number; label?: string }[];
+  populate?: (index: number, signal: AbortSignal) => void | Promise<void>;
+  cancelObsoletePages?: boolean;
+};
+
+export function mountZoomControls(app: Workbench, toolbar: HTMLElement, storage: string, apply: (scale: number) => void) {
+  let scale = Math.min(300, Math.max(25, Number(localStorage.getItem(storage)) || 100));
+  const tools = element('div', 'page-controls zoom-controls');
+  const field = input(app.tr('zoomLevel'));
+  field.dataset.zoom = '';
+  const out = button(app.tr('zoomOut'), () => change(scale - 10), 'minus');
+  const into = button(app.tr('zoomIn'), () => change(scale + 10), 'plus');
+  const reset = button(app.tr('actualSize'), () => change(100), 'ratio');
+  function change(value: number): void {
+    if (Number.isFinite(value) && value > 0) scale = Math.round(Math.min(300, Math.max(25, value)));
+    field.value = scale + '%';
+    out.disabled = scale === 25;
+    into.disabled = scale === 300;
+    localStorage.setItem(storage, String(scale));
+    apply(scale / 100);
+  }
+  field.addEventListener('change', () => change(Number(field.value.replace(/\s*%$/u, ''))));
+  field.addEventListener('keydown', event => {
+    if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); field.blur() }
+  });
+  tools.append(out, field, into, reset);
+  toolbar.append(tools);
+  change(scale);
+  return tools;
+}
+
+function mountPageZoom(app: Workbench, viewport: HTMLElement, toolbar: HTMLElement, storage: string,
+  dimensions: () => { width: number; height: number; gap?: number }, apply: (scale: number) => void,
+  signal: AbortSignal, paper = false) {
+  type Zoom = 'width' | 'page' | 'natural' | number;
+  const saved = localStorage.getItem(storage);
+  const savedNumber = Number(saved);
+  let mode: Zoom = saved === 'page' || saved === 'width' ? saved
+    : savedNumber >= 10 && savedNumber <= 400 ? savedNumber : paper ? 'natural' : 'width';
+  let scale = 1;
+  const tools = element('div', 'page-controls ' + (paper ? 'word-zoom-controls' : 'slide-zoom-controls'));
+  const field = input(app.tr('zoomLevel'));
+  field.dataset.zoom = '';
+  const smaller = button(app.tr('zoomOut'), () => change(scale * 100 - 10), 'minus');
+  const larger = button(app.tr('zoomIn'), () => change(scale * 100 + 10), 'plus');
+  const width = button(app.tr('fitWidth'), () => change('width'), 'move-horizontal');
+  const page = button(app.tr('fitPage'), () => change('page'), 'maximize-2');
+  const actual = button(app.tr('actualSize'), () => change(100), 'ratio');
+  tools.append(smaller, field, larger, width, page, actual);
+  toolbar.append(tools);
+
+  function resize(): void {
+    if (!viewport.clientWidth || !viewport.clientHeight || signal.aborted) return;
+    const style = getComputedStyle(viewport);
+    const size = dimensions();
+    const usable = (available: number, start: string, end: string) => Math.max(24, available - (parseFloat(start) || 0) - (parseFloat(end) || 0));
+    const fitWidth = Math.max(24, usable(viewport.clientWidth, style.paddingLeft, style.paddingRight) - (size.gap ?? 0)) / size.width;
+    const fitHeight = usable(viewport.clientHeight, style.paddingTop, style.paddingBottom) / size.height;
+    scale = mode === 'width' ? fitWidth : mode === 'page' ? Math.min(fitWidth, fitHeight)
+      : mode === 'natural' ? Math.min(1, fitWidth) : mode / 100;
+    apply(scale);
+    if (document.activeElement !== field) field.value = Math.round(scale * 100) + '%';
+    width.setAttribute('aria-pressed', String(mode === 'width'));
+    page.setAttribute('aria-pressed', String(mode === 'page'));
+    actual.setAttribute('aria-pressed', String(mode === 100));
+    smaller.disabled = scale <= .1;
+    larger.disabled = scale >= 4;
+  }
+  function change(next: Zoom): void {
+    if (typeof next !== 'number' || Number.isFinite(next) && next > 0) {
+      mode = typeof next === 'number' ? Math.max(10, Math.min(400, next)) : next;
+      localStorage.setItem(storage, String(mode));
+    }
+    resize();
+    field.value = Math.round(scale * 100) + '%';
+  }
+  field.addEventListener('change', () => change(Number(field.value.replace(/\s*%$/u, ''))));
+  field.addEventListener('keydown', event => {
+    if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); field.blur() }
+  });
+  const observer = new ResizeObserver(resize);
+  observer.observe(viewport);
+  signal.addEventListener('abort', () => observer.disconnect(), { once: true });
+  resize();
+  return resize;
+}
+
+export function mountDocumentPages(app: Workbench, viewport: HTMLElement, toolbar: HTMLElement,
+  pages: readonly HTMLElement[], options: PageListOptions) {
+  const stack = element('div', 'document-pages');
+  const count = pages.length;
+  let current = pageNumber(options.initial, count);
+  let mode: PageMode | 'spread' = options.papers && localStorage.getItem(options.modeKey) === 'spread'
+    ? 'spread' : pageMode(options.modeKey, options.defaultMode);
+  const coverKey = options.modeKey + ':cover';
+  let cover = localStorage.getItem(coverKey) === 'true';
+  let spreadRows: { node: HTMLElement; start: number; end: number; width: number; spacer?: HTMLElement; spacerWidth?: number }[] = [];
+  let resizeZoom: (() => void) | undefined;
+  const title = (zh: string, en: string) => officeLabel(app, [zh, en]);
+  const detail = options.papers ? element('span', 'word-page-label') : undefined;
+  let pendingScroll = 0;
+  let scrollTarget: number | undefined;
+  for (const [index, page] of pages.entries()) page.dataset.documentPage = String(index + 1);
+  if (options.papers) stack.dataset.wordPages = '';
+  arrange();
+  viewport.append(stack);
+
+  const pending = new Set(options.populate ? pages : []);
+  const rendering = new Map<HTMLElement, AbortController>();
+  const observer = options.populate ? new IntersectionObserver(entries => {
+    for (const entry of entries) if (entry.target instanceof HTMLElement) {
+      const index = Number(entry.target.dataset.documentPage);
+      if (entry.isIntersecting && !entry.target.hidden) populate(index);
+      else if (options.cancelObsoletePages && index !== current) cancel(entry.target);
+    }
+  }, { root: viewport, rootMargin: '160px 0px' }) : undefined;
+  for (const page of pending) observer?.observe(page);
+  options.signal.addEventListener('abort', () => observer?.disconnect(), { once: true });
+  function populate(index: number): void {
+    const page = pages[index - 1];
+    if (!page || !options.populate || options.signal.aborted || !pending.delete(page)) return;
+    const controller = new AbortController();
+    rendering.set(page, controller);
+    const signal = AbortSignal.any([options.signal, controller.signal]);
+    const settled = () => {
+      if (rendering.get(page) !== controller) return;
+      rendering.delete(page);
+      observer?.unobserve(page);
+    };
+    void Promise.resolve(options.populate(index, signal)).then(settled, settled);
+  }
+  function cancel(page: HTMLElement): void {
+    const controller = rendering.get(page);
+    if (!controller) return;
+    rendering.delete(page);
+    controller.abort();
+    page.replaceChildren();
+    pending.add(page);
+  }
+  function update(): void {
+    controls.update(current, mode === 'spread' ? undefined : mode);
+    spreadButton?.setAttribute('aria-pressed', String(mode === 'spread'));
+    if (coverButton) {
+      coverButton.hidden = mode !== 'spread';
+      coverButton.setAttribute('aria-pressed', String(cover));
+    }
+    if (detail) {
+      const label = options.papers?.[current - 1]?.label ?? '';
+      detail.textContent = label;
+      detail.hidden = !label || label === String(current);
+      detail.setAttribute('aria-label', title('文档编号 ', 'Document page label ') + label);
+    }
+    options.select(current);
+    if (options.cancelObsoletePages) for (const page of rendering.keys()) {
+      const distance = Math.abs(Number(page.dataset.documentPage) - current);
+      if (distance > (mode === 'single' ? 0 : 2)) cancel(page);
+    }
+    populate(current);
+  }
+  function position(page: HTMLElement): number {
+    return viewport.scrollTop + page.getBoundingClientRect().top - viewport.getBoundingClientRect().top;
+  }
+  function atEnd(): boolean {
+    return viewport.scrollHeight > viewport.clientHeight && viewport.scrollTop + viewport.clientHeight >= viewport.scrollHeight - 1;
+  }
+  function arrange(): void {
+    spreadRows = [];
+    if (mode !== 'spread' || !options.papers) {
+      stack.replaceChildren(...pages);
+      return;
+    }
+    const fragment = document.createDocumentFragment();
+    for (let index = 0; index < count;) {
+      const first = cover && index === 0;
+      const end = Math.min(count, index + (first ? 1 : 2));
+      const members = pages.slice(index, end);
+      const node = element('div', 'document-spread');
+      const spacer = members.length === 1 ? element('div', 'document-spread-spacer') : undefined;
+      const spacerWidth = spacer ? options.papers[index]?.width ?? 1 : 0;
+      if (first && spacer) node.append(spacer);
+      node.append(...members);
+      if (!first && spacer) node.append(spacer);
+      const width = options.papers.slice(index, end).reduce((total, paper) => total + paper.width, spacerWidth);
+      spreadRows.push({ node, start: index + 1, end, width, spacer, spacerWidth });
+      fragment.append(node);
+      index = end;
+    }
+    stack.replaceChildren(fragment);
+  }
+  function turn(page: number, step: number): number {
+    if (mode !== 'spread') return page + step;
+    const index = spreadRows.findIndex(row => page >= row.start && page <= row.end);
+    return spreadRows[index + step]?.start ?? (step < 0 ? 0 : count + 1);
+  }
+  function pageAtViewport(): number {
+    if (atEnd()) return count;
+    let low = 0;
+    let high = count - 1;
+    const edge = viewport.getBoundingClientRect().top + 20;
+    while (low < high) {
+      const middle = Math.ceil((low + high) / 2);
+      if (pages[middle]!.getBoundingClientRect().top <= edge) low = middle;
+      else high = middle - 1;
+    }
+    return low + 1;
+  }
+  function relayout(change: () => void): void {
+    const end = mode === 'continuous' && atEnd();
+    const atJump = scrollTarget !== undefined && Math.abs(viewport.scrollTop - scrollTarget) < 1;
+    const index = mode !== 'continuous' || atJump ? current : pageAtViewport();
+    const page = pages[index - 1];
+    const base = page ? position(page) - 8 : 0;
+    const offset = (viewport.scrollTop - base) / Math.max(1, page?.getBoundingClientRect().height ?? 1);
+    change();
+    if (end) {
+      current = count;
+      viewport.scrollTop = viewport.scrollHeight;
+    } else if (page) {
+      current = index;
+      viewport.scrollTop = position(page) - 8 + page.getBoundingClientRect().height * offset;
+    }
+    scrollTarget = viewport.scrollTop;
+    update();
+  }
+  function resizeSlide(scale: number): void {
+    const slide = pages[current - 1];
+    const frame = viewport.getBoundingClientRect();
+    const x = frame.left + viewport.clientWidth / 2;
+    const y = frame.top + viewport.clientHeight / 2;
+    const before = slide?.getBoundingClientRect();
+    const fraction = (offset: number, size: number) => Math.min(1, Math.max(0, offset / Math.max(size, 1)));
+    for (const page of pages) page.style.inlineSize = options.slideSize!.width * scale + 'px';
+    if (slide && before) {
+      const after = slide.getBoundingClientRect();
+      viewport.scrollLeft += after.left + fraction(x - before.left, before.width) * after.width - x;
+      viewport.scrollTop += after.top + fraction(y - before.top, before.height) * after.height - y;
+    }
+    scrollTarget = viewport.scrollTop;
+    update();
+  }
+  function jump(page: number, offset = 0): void {
+    current = pageNumber(page, count);
+    if (mode === 'spread') for (const row of spreadRows) {
+      const shown = current >= row.start && current <= row.end;
+      row.node.hidden = !shown;
+      for (const page of pages.slice(row.start - 1, row.end)) page.hidden = !shown;
+    } else {
+      for (const [index, page] of pages.entries()) page.hidden = mode === 'single' && index + 1 !== current;
+    }
+    const target = pages[current - 1];
+    if (target) viewport.scrollTop = offset || mode === 'continuous'
+      ? position(target) - 8 + target.getBoundingClientRect().height * offset : 0;
+    scrollTarget = viewport.scrollTop;
+    update();
+  }
+  function setMode(next: PageMode | 'spread', nextCover = cover): void {
+    if (mode === next && cover === nextCover) return;
+    const selection = viewport.ownerDocument.getSelection();
+    const selectedText = selection?.anchorNode && selection.focusNode && viewport.contains(selection.anchorNode) && viewport.contains(selection.focusNode)
+      ? { anchor: selection.anchorNode, anchorOffset: selection.anchorOffset, focus: selection.focusNode, focusOffset: selection.focusOffset }
+      : undefined;
+    const selected = pages[current - 1];
+    const offset = options.papers && selected ? Math.max(0, (viewport.scrollTop - position(selected) + 8)
+      / Math.max(1, selected.getBoundingClientRect().height)) : 0;
+    const index = current;
+    mode = next;
+    cover = nextCover;
+    localStorage.setItem(options.modeKey, mode);
+    localStorage.setItem(coverKey, String(cover));
+    arrange();
+    jump(index, offset);
+    resizeZoom?.();
+    jump(index, offset);
+    if (selection && selectedText && viewport.contains(selectedText.anchor) && viewport.contains(selectedText.focus)) {
+      selection.setBaseAndExtent(selectedText.anchor, selectedText.anchorOffset, selectedText.focus, selectedText.focusOffset);
+    }
+  }
+  const controls = createPageControls(app, count, jump, setMode, options.label, turn);
+  const spreadButton = options.papers ? button(title('对页', 'Facing pages'), () => setMode('spread'), 'book-open') : undefined;
+  const coverButton = options.papers ? button(title('独立封面', 'Separate cover'), () => setMode('spread', !cover), 'book') : undefined;
+  if (spreadButton && coverButton) controls.modes.append(spreadButton, coverButton);
+  if (detail) controls.bar.append(detail);
+  toolbar.append(controls.bar);
+  jump(current);
+  const zoomKey = options.modeKey.replace(/:edit-mode$/u, ':mode');
+  if (options.slideSize) {
+    stack.dataset.slidePages = '';
+    mountPageZoom(app, viewport, toolbar, zoomKey + ':slide-zoom', () => options.slideSize!, resizeSlide, options.signal);
+    jump(current);
+  } else if (options.papers) {
+    const papers = options.papers;
+    const widest = papers.reduce((maximum, paper) => Math.max(maximum, paper.width), 1);
+    const tallest = papers.reduce((maximum, paper) => Math.max(maximum, paper.height), 1);
+    resizeZoom = mountPageZoom(app, viewport, toolbar, zoomKey + ':paper-zoom', () => ({
+      width: mode === 'spread' ? spreadRows.reduce((maximum, row) => Math.max(maximum, row.width), 1) : widest,
+      height: tallest, gap: mode === 'spread' ? 12 : 0,
+    }), scale => relayout(() => {
+      for (const page of pages) page.style.zoom = String(scale);
+      for (const row of spreadRows) if (row.spacer) row.spacer.style.inlineSize = row.spacerWidth! * scale + 'px';
+    }), options.signal, true);
+  } else {
+    mountZoomControls(app, toolbar, zoomKey + ':zoom', scale => {
+      stack.style.zoom = String(scale);
+      stack.style.inlineSize = scale > 1 ? '100%' : '';
+      jump(current);
+    });
+  }
+  viewport.addEventListener('scroll', () => {
+    if (mode !== 'continuous' || pendingScroll || !count) return;
+    pendingScroll = requestAnimationFrame(() => {
+      pendingScroll = 0;
+      if (mode !== 'continuous') return;
+      if (scrollTarget !== undefined) {
+        const atTarget = Math.abs(viewport.scrollTop - scrollTarget) < 1;
+        scrollTarget = undefined;
+        if (atTarget) return;
+      }
+      current = pageAtViewport();
+      update();
+    });
+  }, { signal: options.signal, passive: true });
+  options.signal.addEventListener('abort', () => cancelAnimationFrame(pendingScroll), { once: true });
+  bindPageKeys(viewport, () => current, count, jump, options.signal, turn, !!options.slideSize);
+  return { jump, relayout };
+}
