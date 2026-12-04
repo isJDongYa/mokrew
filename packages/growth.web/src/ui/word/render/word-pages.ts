@@ -11,6 +11,7 @@ import type { WordFloatingFrame, WordFloatingPlacement } from './word-floating-l
 import { planWordWrappedParagraph } from './word-wrapped-paragraph.js';
 import { wordFloatingTableOrigin } from './word-floating-table.js';
 import { paintWordReferencePageFields } from './word-field-pagination.js';
+import { wordFootnoteCounter, wordFootnotesRestartByPage } from './word-footnote-numbering.js';
 
 type Fields = Record<string, unknown>;
 type RenderBlock = (block: Fields, story?: true) => HTMLElement;
@@ -27,6 +28,7 @@ type Margin = { top: number; right: number; bottom: number; left: number };
 type PageStories = { header?: HTMLElement; footer?: HTMLElement };
 type Paper = { node: HTMLDivElement; section: Fields; margin: Margin; width: number; height: number; used: number;
   notes: HTMLElement[]; separator?: HTMLElement; reserved: number; stories: PageStories; first: boolean; blank: boolean };
+type WordPageLayout = { papers: Paper[]; revisedFootnoteLabels?: ReadonlyMap<string, string> };
 
 function explicitPages(block: Fields): { block: Fields; before?: Break }[] {
   let before: Break | undefined = object(block.paragraphFormat).pageBreakBefore === true ? 'page' : undefined;
@@ -110,15 +112,51 @@ function pageNumberText(value: number, format: unknown): string {
   return String(value);
 }
 
+function paintNoteReferenceLabel(marker: HTMLAnchorElement, label: string): void {
+  const current = marker.textContent ? ' ' + marker.textContent : '';
+  const accessible = marker.getAttribute('aria-label') ?? '';
+  const title = current && accessible.endsWith(current) ? accessible.slice(0, -current.length) : accessible;
+  marker.textContent = label;
+  marker.setAttribute('aria-label', label ? title + ' ' + label : title);
+}
+
+function repaintFootnoteLabels(papers: readonly Paper[], labels: ReadonlyMap<string, string>): void {
+  for (const { node } of papers) {
+    for (const marker of node.querySelectorAll<HTMLAnchorElement>('a[data-word-note-ref]')) {
+      const label = labels.get(marker.dataset.wordNoteRef!);
+      if (label !== undefined) paintNoteReferenceLabel(marker, label);
+    }
+    for (const entry of node.querySelectorAll<HTMLElement>('[data-word-note-key]')) {
+      const label = labels.get(entry.dataset.wordNoteKey!);
+      if (label !== undefined && entry.firstElementChild) entry.firstElementChild.textContent = label;
+    }
+  }
+}
+
 export function wordPages(word: Fields, viewport: HTMLElement, render: RenderBlock, editStories = false,
   frames = new Map<string, WordFloatingFrame>(), watermark?: (mark: Fields) => HTMLElement | undefined, borderImage?: (resource: string) => Promise<string>): HTMLElement[] {
-  let papers = layoutWordPages(word, viewport, render, editStories, [], watermark);
+  let footnoteLabels = new Map<string, string>() as ReadonlyMap<string, string>;
+  function compose(floating: readonly WordFloatingPlacement[]): Paper[] {
+    let result = layoutWordPages(word, viewport, render, editStories, floating, watermark, footnoteLabels);
+    // A restart can change the measured width of the reference and the note.
+    for (let pass = 0; pass < 4 && result.revisedFootnoteLabels; pass++) {
+      footnoteLabels = result.revisedFootnoteLabels;
+      frames.clear();
+      result = layoutWordPages(word, viewport, render, editStories, floating, watermark, footnoteLabels);
+    }
+    if (result.revisedFootnoteLabels) {
+      footnoteLabels = result.revisedFootnoteLabels;
+      repaintFootnoteLabels(result.papers, footnoteLabels);
+    }
+    return result.papers;
+  }
+  let papers = compose([]);
   if (frames.size) {
     let placements = floatingWordPlacements(papers, viewport, frames);
     // Recompose floating objects with the measured anchors before adding margin decorations.
     for (let pass = 0; pass < 3 && placements.some(item => item.anchor.wrap !== 'none'); pass++) {
       frames.clear();
-      papers = layoutWordPages(word, viewport, render, editStories, placements, watermark);
+      papers = compose(placements);
       const next = floatingWordPlacements(papers, viewport, frames);
       const stable = sameWordFloatPositions(placements, next);
       placements = next;
@@ -131,7 +169,8 @@ export function wordPages(word: Fields, viewport: HTMLElement, render: RenderBlo
 }
 
 function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBlock, editStories: boolean,
-  floating: readonly WordFloatingPlacement[], watermark?: (mark: Fields) => HTMLElement | undefined): Paper[] {
+  floating: readonly WordFloatingPlacement[], watermark: ((mark: Fields) => HTMLElement | undefined) | undefined,
+  footnoteLabels: ReadonlyMap<string, string>): WordPageLayout {
   const blocks = items(word.blocks);
   const originalSections = items(word.sections);
   const sections = originalSections.length ? originalSections : [{ startBlockIndex: 0, endBlockIndex: blocks.length, pageLayout: word.pageLayout }];
@@ -141,25 +180,36 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
     if (typeof note.id === 'string') noteStories.set(type + ':' + note.id, note);
   }
   const labels = new Map<string, string>();
-  const noteCounts = { footnote: 0, endnote: 0 };
+  const countFootnotes = wordFootnoteCounter(word);
+  const footnoteSections = new Map<string, Fields>();
+  const footnotePages = new Map<string, number>();
+  const restartByPage = wordFootnotesRestartByPage(word, sections);
+  let endnoteCount = 0;
   const assignedFootnotes = new Set<string>();
   const noteSeparators = items(word.noteSpecialStories).filter(story => story.noteType === 'footnote');
   const settings = object(object(word.settings).flags);
-  function labelReference(marker: HTMLAnchorElement): void {
+  function labelReference(marker: HTMLAnchorElement, section: Fields): void {
     const key = marker.dataset.wordNoteRef!;
     if (!noteStories.has(key)) return;
-    const type = key.startsWith('footnote:') ? 'footnote' : 'endnote';
-    const existing = labels.get(key);
-    const label = existing ?? String(++noteCounts[type]);
-    if (!existing) labels.set(key, label);
-    marker.textContent = label;
+    let label = labels.get(key);
+    if (label === undefined) {
+      if (key.startsWith('footnote:')) {
+        const { value, format } = countFootnotes({ section });
+        label = footnoteLabels.get(key) ?? pageNumberText(value, format);
+        if (restartByPage) footnoteSections.set(key, section);
+      } else {
+        label = String(++endnoteCount);
+      }
+      labels.set(key, label);
+      marker.id = 'word-ref-' + key;
+    }
+    paintNoteReferenceLabel(marker, label);
     marker.href = '#word-note-' + key;
-    if (!existing) marker.id = 'word-ref-' + key;
-    marker.setAttribute('aria-label', (marker.getAttribute('aria-label') ?? '') + ' ' + label);
   }
   function noteBody(key: string): HTMLElement {
     const note = noteStories.get(key)!;
     const entry = element('div', 'word-note-entry');
+    entry.dataset.wordNoteKey = key;
     const marker = element('a', 'word-note-back', labels.get(key));
     marker.dataset.wordNoteBack = key;
     marker.id = 'word-note-' + key;
@@ -281,7 +331,7 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
     probe.append(probeBody);
     viewport.append(probe);
     const notes = new Map<string, { node: HTMLElement; height: number }>();
-    for (const marker of probe.querySelectorAll<HTMLAnchorElement>('a[data-word-note-ref]')) labelReference(marker);
+    for (const marker of probe.querySelectorAll<HTMLAnchorElement>('a[data-word-note-ref]')) labelReference(marker, section);
     const noteProbe = element('div', 'word-notes');
     noteProbe.style.inlineSize = paperWidth - sample.margin.left - sample.margin.right + 'px';
     probe.append(noteProbe);
@@ -377,6 +427,7 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
     function addNotes(keys: readonly string[]): void {
       for (const key of keys) {
         assignedFootnotes.add(key);
+        if (restartByPage) footnotePages.set(key, pages.length);
         remainingNotes.push(notes.get(key)!.node);
       }
       if (remainingNotes.length) fillNotes();
@@ -677,6 +728,13 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
     paintWordTabBars(node);
   }
   paintWordReferencePageFields(pages.map(page => page.node), word);
-  return pages;
+  const nextFootnoteNumber = wordFootnoteCounter(word);
+  const revised = new Map<string, string>();
+  for (const [key, section] of footnoteSections) {
+    const { value, format } = nextFootnoteNumber({ section, page: footnotePages.get(key) });
+    revised.set(key, pageNumberText(value, format));
+  }
+  const changed = [...revised].some(([key, label]) => labels.get(key) !== label);
+  return { papers: pages, ...(changed ? { revisedFootnoteLabels: revised } : {}) };
 }
 

@@ -1,6 +1,7 @@
 // @ts-nocheck
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { childOoxmlElements, getOoxmlAttribute, findOoxmlElements } from '@mokrew/document/opc/ooxml/xmlAst';
+import { paint } from './wordDiagramDrawing.js';
 
 const wps = OOXML_NAMESPACE.wordprocessingShape;
 const word = new Set([OOXML_NAMESPACE.wordprocessingml, OOXML_NAMESPACE.strictWordprocessingml]);
@@ -13,13 +14,6 @@ const prop = (node, key) => getOoxmlAttribute(node, undefined, key);
 const point = (value, fallback) => Number.isFinite(Number(value)) && value !== undefined ? Number(value) / 12_700 : fallback;
 const unsignedShort = value => /^\d{1,5}$/u.test(value ?? '') && Number(value) <= 65_535 ? Number(value) : undefined;
 const text = node => node?.children?.filter(child => child.kind === 'text').map(child => child.value).join('') ?? '';
-
-function shapeColor(container) {
-    if (pick(container, drawing, 'noFill')) return 'transparent';
-    const solid = pick(container, drawing, 'solidFill');
-    const value = prop(pick(solid, drawing, 'srgbClr'), 'val');
-    return /^[0-9a-f]{6}$/iu.test(value ?? '') ? '#' + value : undefined;
-}
 
 function wordStoryParagraph(paragraph) {
     const nativeId = getOoxmlAttribute(paragraph, OOXML_NAMESPACE.word2010, 'paraId');
@@ -72,7 +66,7 @@ export function wordArtTextNode(shape) {
         item === stringNode || namespace(item, word) && item.name.localName === 'rPr') ? stringNode : undefined;
 }
 
-export function readWordTextBox(drawingElement) {
+export function readWordTextBox(drawingElement, theme) {
     if (!drawingElement) return;
     const shapes = findOoxmlElements(drawingElement, wps, 'wsp');
     if (shapes.length !== 1) return;
@@ -106,8 +100,8 @@ export function readWordTextBox(drawingElement) {
             top: Math.max(0, point(prop(body, 'tIns'), 3.6)), bottom: Math.max(0, point(prop(body, 'bIns'), 3.6)),
         },
         wrap: prop(body, 'wrap') !== 'none',
-        fill: shapeColor(surface),
-        border: shapeColor(line),
+        fill: paint(surface, theme),
+        border: paint(line, theme),
         lineWidth: Math.max(0, point(prop(line, 'w'), 0.75)),
         geometry: prop(pick(surface, drawing, 'prstGeom'), 'prst') ?? 'rect',
     };

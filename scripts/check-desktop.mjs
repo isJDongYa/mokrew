@@ -160,6 +160,8 @@ try {
     } : {
       sourceAttributes: ['./check-docx-source-attributes-desktop.mjs', 'wordSourceAttributeFixtures', 'checkDocxSourceAttributes'],
       astFidelity: ['./check-docx-ast-fidelity-desktop.mjs', 'astFidelityFixtures', 'checkDocxAstFidelity'],
+      evidencePipeline: ['./check-docx-evidence-desktop.mjs', 'evidenceFixtures', 'checkDocxEvidence'],
+      vendorExtension: ['./check-docx-vendor-extension-desktop.mjs', 'vendorExtensionFixtures', 'checkDocxVendorExtension'],
       ...(process.env.MOKREW_VOICEOVER_SIGNAL_DIR ? { voiceOver: ['./check-docx-voiceover-desktop.mjs', 'wordVoiceOverFixtures', 'checkDocxVoiceOver'] } : {}),
     };
     const scenario = process.env.MOKREW_DOCX_SCENARIO;
@@ -934,10 +936,11 @@ try {
 
   const nativeDocxVoiceOver = nativeVoiceOver && process.env.MOKREW_DOCX_SCENARIO === 'voiceOver';
   const nativePptxVoiceOver = nativeVoiceOver && process.env.MOKREW_PPTX_SCENARIO === 'voiceOver';
-  const strictStyleParts = docxBatch === '41' && process.env.MOKREW_DOCX_SCENARIO === 'strictStyleParts';
-  if (strictStyleParts || nativeIme || nativeDocxVoiceOver || nativePptxVoiceOver || nativeVoiceOver && process.env.MOKREW_PDF_SCENARIO === 'pdfVoiceOver') {
+  const focusedDocx = nativeDocxVoiceOver || docxBatch === '41' && process.env.MOKREW_DOCX_SCENARIO === 'strictStyleParts'
+    || docxBatch === '46' && process.env.MOKREW_DOCX_SCENARIO === 'vendorExtension';
+  if (focusedDocx || nativeIme || nativePptxVoiceOver || nativeVoiceOver && process.env.MOKREW_PDF_SCENARIO === 'pdfVoiceOver') {
     await hit('open the isolated fixture file tree', '#activity [data-rail-view="files"]');
-    const focused = strictStyleParts || nativeDocxVoiceOver ? docxScenarios : nativePptxVoiceOver ? pptxScenarios : pdfScenarios;
+    const focused = focusedDocx ? docxScenarios : nativePptxVoiceOver ? pptxScenarios : pdfScenarios;
     for (const checkNative of focused) await checkNative({openOffice, activeDocument, reopenSavedOffice, saveDocument,
       evaluate, until, shot, passed, hit, click, valueOf, toggleMax, resize, project, savedChecklistSamples, host, call,
       pressEnter, mouseClick, ui, mediaFixture, waitForForm, readable, gridValue, tree, desktopPid });

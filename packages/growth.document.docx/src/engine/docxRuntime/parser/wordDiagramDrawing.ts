@@ -161,7 +161,7 @@ export function parseLabel(node: XmlElement, theme: Record<string, string>): Dia
     ...(frame?.width && frame.height ? { frame } : {}) };
 }
 
-export function paint(properties: XmlElement | undefined, theme: Record<string, string>): string | undefined {
+export function paint(properties: XmlElement | undefined, theme: Record<string, string> = {}): string | undefined {
   if (child(properties, 'noFill')) return 'transparent';
   return diagramColor(children(child(properties, 'solidFill'))[0], theme);
 }
@@ -169,6 +169,10 @@ export function paint(properties: XmlElement | undefined, theme: Record<string, 
 function diagramColor(solid: XmlElement | undefined, theme: Record<string, string>): string | undefined {
   const kind = local(solid);
   const key = attr(solid, 'val') ?? '';
+  if (kind === 'prstClr' && /^[a-z][a-zA-Z]+$/u.test(key) && !children(solid).length) {
+    // DrawingML uses abbreviated prefixes for some of the CSS named colors.
+    return key.replace(/^dk(?=[A-Z])/u, 'dark').replace(/^lt(?=[A-Z])/u, 'light').replace(/^med(?=[A-Z])/u, 'medium').toLowerCase();
+  }
   const aliases: Record<string, string> = { bg1: 'lt1', bg2: 'lt2', tx1: 'dk1', tx2: 'dk2' };
   const defaults: Record<string, string> = { lt1: 'FFFFFF', lt2: 'EEECE1', dk1: '000000', dk2: '1F497D',
     accent1: '4472C4', accent2: 'ED7D31', accent3: 'A5A5A5', accent4: 'FFC000', accent5: '5B9BD5', accent6: '70AD47' };

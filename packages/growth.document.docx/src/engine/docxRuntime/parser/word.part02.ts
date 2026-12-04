@@ -683,7 +683,8 @@ function parseRunImages(run, relationships, context) {
         && output.length === 0
         && (descendantsByLocalName(run, 'wsp').length > 0 || descendantsByLocalName(run, 'sp').length > 0
             || descendantsByLocalName(run, 'cxnSp').length > 0)) {
-        const box = readWordTextBox(drawingElement);
+        const theme = context.themeFonts?.themePalette?.palette;
+        const box = readWordTextBox(drawingElement, theme);
         const text = descendantsByLocalName(run, 'txbxContent').map(visibleText).join('\n');
         const geometry = getOoxmlAttribute(descendantsByLocalName(run, 'prstGeom')[0], undefined, 'prst');
         const shape = descendantsByLocalName(run, 'wsp')[0] ?? descendantsByLocalName(run, 'sp')[0] ?? descendantsByLocalName(run, 'cxnSp')[0];
@@ -691,7 +692,6 @@ function parseRunImages(run, relationships, context) {
         const line = properties && childOoxmlElements(properties, undefined, 'ln')[0];
         const transform = properties && childOoxmlElements(properties,undefined,'xfrm')[0];
         const geometryDetail = !box && readWordShapeGeometry(properties, (width ?? 0) * 12_700, (height ?? 0) * 12_700);
-        const theme = context.themeFonts?.themePalette?.palette;
         output.push({
             type: 'drawing',
             id: `word:drawing:${context.drawingIndex++}`,

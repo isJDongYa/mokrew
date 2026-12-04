@@ -9,6 +9,7 @@ const sourceWitnesses = {
   headers: 'docx-10-section-columns-and-breaks.docx',
   defaults: 'comparison-layout-defaults-and-note-numbering.docx',
 };
+const footnoteScopes = 'comparison-footnote-numbering-scopes.docx';
 export const layoutFixtures = [
   'docx-14-embedded-font-and-paragraph-flow.docx',
   'docx-16-character-formatting.docx',
@@ -17,6 +18,7 @@ export const layoutFixtures = [
   'docx-09-section-paper-settings.docx',
   'docx-11-section-caret.docx',
   ...Object.values(sourceWitnesses),
+  footnoteScopes,
 ];
 
 const contents = (project, name) => unzipSync(readFileSync(join(project, name)));
@@ -27,6 +29,129 @@ const copySample = (project, name, saved, output = name) => {
 const currentWord = async (host, activeDocument) => (await host.runtime.dispatch('document.preview', {
   id: await activeDocument(), view: 'workbench',
 })).content.word;
+
+async function checkDocxFootnoteNumbering(context) {
+  const { openOffice, reopenSavedOffice, saveDocument, activeDocument, host, evaluate, until, shot, passed, hit, click,
+    valueOf, resize, project, savedChecklistSamples, toggleMax, ui } = context;
+  const pane = '.document-body .office-page';
+  const firstReference = pane + ' a[data-word-note-ref="footnote:1"]';
+  const preview = '.document-reading-controls:not([hidden])';
+  const controls = preview + ' .page-controls input[type=number]';
+  const state = () => evaluate(`(() => {
+    const page = node => Number(node.closest('.office-page').dataset.documentPage);
+    const refs = [...document.querySelectorAll(${JSON.stringify(pane + ' a[data-word-note-ref]')})].map(ref => {
+      const target = document.getElementById(ref.hash.slice(1));
+      const back = target?.querySelector('[data-word-note-back]');
+      const box = ref.getBoundingClientRect();
+      return { key: ref.dataset.wordNoteRef, label: ref.textContent, page: page(ref),
+        section: ref.closest('[data-word-section]').dataset.wordSection,
+        accessible: ref.getAttribute('aria-label'), returnMatch: back?.hash === '#' + ref.id,
+        notePage: target && page(target), noteLabel: back?.textContent, drawn: box.width>0 && box.height>0 };
+    });
+    const long = [...document.querySelectorAll(${JSON.stringify(pane + ' [data-word-note-key="footnote:2"]')})];
+    const content = long.map(part => part.querySelector('.word-note-content').textContent).join('');
+    const overlaps = [...document.querySelectorAll(${JSON.stringify(pane + ' > .word-page-notes')})]
+      .filter(region => {
+        const top = region.getBoundingClientRect().top;
+        return [...region.parentElement.children].some(node =>
+          !node.matches('.word-page-story, .word-page-notes') && node.getBoundingClientRect().bottom > top + 1);
+      }).map(page);
+    return { refs, parts: long.map(part => {
+      const label = part.firstElementChild;
+      return { label:label.textContent, hidden:getComputedStyle(label).visibility==='hidden',
+        page:page(part), continued:part.hasAttribute('data-word-footnote-continuation') };
+    }), overlaps, full:content.includes('START-OF-LONG-NOTE.') && content.includes('END-OF-LONG-NOTE.'),
+    numbers:[...content.matchAll(/calibration-(\\d{3})/gu)].map(match=>Number(match[1])) };
+  })()`);
+  const check = async expected => {
+    const current = await state();
+    assert.deepEqual(current.refs.map(({key,label})=>[key,label]),expected.map(([id,label])=>['footnote:'+id,label]));
+    assert.ok(current.refs.every(ref => ref.label===ref.noteLabel && ref.page===ref.notePage && ref.returnMatch
+      && ref.accessible.endsWith(' '+ref.label) && ref.drawn),JSON.stringify(current.refs));
+    assert.deepEqual(current.overlaps,[],'no footnotes overlap actual painted body text');
+    assert.ok(current.full);
+    assert.deepEqual(current.numbers,Array.from({length:108},(_,index)=>index+1));
+    assert.ok(current.parts.length>1,JSON.stringify(current.parts));
+    const owner = current.refs.find(ref=>ref.key==='footnote:2');
+    assert.deepEqual(current.parts[0],{label:owner.label,hidden:false,page:owner.page,continued:false});
+    assert.ok(current.parts.slice(1).every(part=>part.label===owner.label && part.hidden && part.continued && part.page>owner.page),
+      JSON.stringify(current.parts));
+    return current;
+  };
+  const editSaveReopen = async name => {
+    const before = await currentWord(host,activeDocument);
+    const first = before.blocks[0];
+    const settings = contents(project,name);
+    await hit('open the native editor for the footnote sample', 'button.document-mode[aria-label="编辑"]');
+    await until(() => evaluate('Boolean(' + ui('.document-ribbon:not([hidden])') + ')'), 'the native footnote editor is visible');
+    const id = await activeDocument();
+    await host.runtime.dispatch('document.command',{id,command:{
+      kind:'word.setRunFormat',paragraphId:first.id,startOffset:0,endOffset:1,format:{color:'#2357a1'},
+    }});
+    await saveDocument();
+    await reopenSavedOffice(name,firstReference);
+    const edited = contents(project,name);
+    assert.deepEqual(edited['word/settings.xml'],settings['word/settings.xml']);
+    assert.deepEqual(edited['word/footnotes.xml'],settings['word/footnotes.xml']);
+    const after = await currentWord(host,activeDocument);
+    assert.deepEqual(after.noteNumbering,before.noteNumbering);
+    assert.deepEqual(after.sections.map(section=>section.noteNumbering),before.sections.map(section=>section.noteNumbering));
+    const target = pane + ' [data-paragraph=' + JSON.stringify(first.id) + '] .word-run';
+    await until(() => evaluate(`[...document.querySelectorAll(${JSON.stringify(target)})].some(run =>
+      run.textContent===${JSON.stringify(first.text[0])} && getComputedStyle(run).color==='rgb(35, 87, 161)')`),
+    'Word paints the new native formatting after the footnote package is reopened');
+    copySample(project,name,savedChecklistSamples);
+  };
+
+  await resize(1536,960);
+  const original = sourceWitnesses.defaults;
+  await openOffice(original,firstReference);
+  const overriding = [[1,'iv'],[2,'v']];
+  const initial = await check(overriding);
+  assert.equal(initial.refs[1].section,initial.refs[0].section,'the original sample inherits the document start and format within its section');
+  await editSaveReopen(original);
+  await check(overriding);
+  await toggleMax(false);
+
+  await openOffice(footnoteScopes,firstReference);
+  const labels = [[1,'iv'],[3,'v'],[4,'iv'],[2,'v'],[5,'G'],[6,'H'],[7,'10'],[8,'11'],[9,'12']];
+  const verifyScopes = async () => {
+    const result = await check(labels);
+    const [a,b,c,d,e,f,g,h,i] = result.refs;
+    assert.equal(a.page,b.page);
+    assert.equal(c.page,d.page);
+    assert.ok(c.page>b.page);
+    assert.ok(e.page>d.page && f.page>e.page && i.page>h.page);
+    assert.equal(e.section,f.section);
+    assert.notEqual(f.section,g.section);
+    assert.equal(f.page,g.page,'a continuous section restart shares the preceding physical paper');
+    return result;
+  };
+  await verifyScopes();
+  await hit('enter the native footnote editor','button.document-mode[aria-label="编辑"]');
+  await until(() => evaluate('Boolean(' + ui('.document-ribbon:not([hidden])') + ')'), 'the editable paper paints its notes');
+  await verifyScopes();
+  await hit('return to the numbered Word reading view','button.document-mode[aria-label="只读"]');
+  await until(() => evaluate('Boolean(' + ui(preview) + ')'), 'the Word reader is visible again');
+  await editSaveReopen(footnoteScopes);
+  const saved = await verifyScopes();
+  await valueOf(controls,String(saved.refs[2].page));
+  await shot('docx-footnote-numbering-reopened');
+  await valueOf(controls,String(saved.refs[6].page));
+  await shot('docx-footnote-same-paper-section-restart');
+  await valueOf(controls,String(saved.parts[1].page));
+  await shot('docx-footnote-continuation-retains-number');
+  await hit('open the print preview with the saved footnote settings',preview + ' button[aria-label="打印预览"]');
+  const print = '.word-print-preview[open] .word-print-sheets';
+  await until(() => evaluate('Boolean(' + ui(print + ' a[data-word-note-ref="footnote:9"]') + ')'),'print uses the same numbered paper sequence');
+  const printed = await evaluate(`[...${ui(print)}.querySelectorAll('a[data-word-note-ref]')]
+    .map(ref=>[ref.dataset.wordNoteRef,ref.textContent])`);
+  assert.deepEqual(printed,labels.map(([id,label])=>['footnote:'+id,label]));
+  await click('.word-print-preview[open] button[aria-label="关闭"]');
+  await toggleMax(false);
+  await resize(1280,900);
+  passed('DOCX-P172');
+}
 
 async function checkDocxLayoutSources(context) {
   const { openOffice, reopenSavedOffice, saveDocument, activeDocument, host, evaluate, until, shot, passed, hit,
@@ -779,6 +904,7 @@ export async function checkDocxLayout(context) {
     paper: checkDocxSectionPaper,
     breaks: checkDocxExplicitBreaks,
     sources: checkDocxLayoutSources,
+    footnotes: checkDocxFootnoteNumbering,
   };
   for (const name of process.env.MOKREW_DOCX_LAYOUT_CASES?.split(',') ?? Object.keys(cases)) {
     assert.ok(Object.hasOwn(cases,name),'unknown Word layout test ' + name);
