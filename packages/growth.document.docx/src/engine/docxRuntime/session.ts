@@ -63,8 +63,8 @@ export function createDocxDocumentSession(filePath, input, options = {}) {
   });
   const applyOne = (working, command) => {
     assertWordReadOnlyRangeEdit(working.ast.word, command);
-    if (working.ast.noteEdits.length || working.ast.bookmarkEdits.length || working.ast.sectionBreakEdits.length
-      || (command.kind === 'word.insertSectionBreak' || command.kind === 'word.deleteSectionBreak') && working.ast.dirtyNodeIds.length) {
+    const editMainPart = supportsDocxMainPartEdit(command);
+    if (working.ast.noteEdits.length || working.ast.bookmarkEdits.length || editMainPart && working.ast.dirtyNodeIds.length) {
       const entries = materializeDocxDocumentAst(working.ast, working.sourceEntries, options.clock);
       working = { ...working, sourceEntries: entries, ast: parseDocxDocumentAst(entries, filePath) };
     }
@@ -89,21 +89,21 @@ export function createDocxDocumentSession(filePath, input, options = {}) {
     }
     if (!command.kind.startsWith('word.')) throw new Error(`DOCX does not support edit command ${command.kind}`);
     const change = applyDocxDocumentAstCommand(working.ast, command, { sourceByteLength });
+    if (editMainPart) {
+      const { writeCommand, skipWrite, ...native } = change ?? {};
+      if (skipWrite) return { ...working, result: legacyChangeResult(command, []) };
+      const edit = editDocxMainPart(working.ast.mainPart, working.sourceEntries, writeCommand ?? command, options.clock);
+      if (!edit.changedParts.length) return { ...working, result: legacyChangeResult(command, []) };
+      const ast = parseDocxDocumentAst(edit.entries, filePath, edit.mainPart);
+      const result = { ...legacyChangeResult(command, edit.changedParts), ...native, ast, changed: true };
+      return { ...working, ast, sourceEntries: edit.entries, result: Object.freeze(result) };
+    }
     if (change) {
       const { writeCommand, skipWrite, ...native } = change;
       if (skipWrite) return { ...working, result: Object.freeze({ changed: false, changedParts: Object.freeze([]) }) };
-      if (supportsDocxMainPartEdit(command) && !working.ast.dirtyNodeIds.length) {
-        const edit = editDocxMainPart(working.ast.mainPart, working.sourceEntries, writeCommand ?? command, options.clock);
-        if (!edit.changedParts.length) return { ...working, result: Object.freeze({ changed: false, changedParts: Object.freeze([]) }) };
-        const ast = parseDocxDocumentAst(edit.entries, filePath, edit.mainPart);
-        return {
-          ...working, ast, sourceEntries: edit.entries,
-          result: Object.freeze({ ...native, ast, changedParts: edit.changedParts }),
-        };
-      }
       const before = materializeDocxDocumentAst(working.ast, working.sourceEntries, options.clock);
       const validationEntries = cloneEntries(before);
-      applyWordDocumentCommand(validationEntries, writeCommand ?? native.ast.sectionBreakEdits.at(-1) ?? native.ast.bookmarkEdits.at(-1) ?? native.ast.noteEdits.at(-1) ?? command, options.clock);
+      applyWordDocumentCommand(validationEntries, writeCommand ?? native.ast.bookmarkEdits.at(-1) ?? native.ast.noteEdits.at(-1) ?? command, options.clock);
       const changedParts = changedArchiveParts(before, validationEntries);
       if (!changedParts.length) {
         return {

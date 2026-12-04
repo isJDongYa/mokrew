@@ -1,5 +1,8 @@
 import { isDeepStrictEqual } from 'node:util';
 import { applyWordDocumentCommand } from '../engine/wordDocumentEditor.js';
+import { isWordTableContentEdit } from '../engine/wordTableContentEditing.js';
+import { isWordTableLayoutEdit } from '../engine/wordTableLayoutEditing.js';
+import { isWordTextSelectionEdit } from '../engine/wordTextSelection.js';
 import { createDocxMainPartDraft, type DocxMainPart } from './mainPart.js';
 
 const mainPartCommands = new Set([
@@ -8,7 +11,17 @@ const mainPartCommands = new Set([
   'word.setParagraphFormat',
   'word.setRunFormat',
   'word.setParagraphColumnBreak',
+  'word.insertParagraph',
+  'word.deleteParagraph',
+  'word.splitParagraph',
+  'word.mergeParagraph',
+  'word.moveParagraphs',
+  'word.moveText',
   'word.replaceText',
+  'word.insertPageBreak',
+  'word.insertHardBreak',
+  'word.insertSectionBreak',
+  'word.deleteSectionBreak',
   'word.insertTable',
   'word.setTableProperties',
   'word.setTableRowProperties',
@@ -22,10 +35,16 @@ const mainPartCommands = new Set([
   'word.resolveRevision',
   'word.resolveRevisions',
   'word.setSectionLayout',
+  'word.setSectionPageBorders',
+  'word.setSectionLineNumbers',
+  'word.setPageBackground',
 ]);
 
 export function supportsDocxMainPartEdit(command: { kind: string }) {
-  return mainPartCommands.has(command.kind);
+  return mainPartCommands.has(command.kind)
+    || isWordTextSelectionEdit(command)
+    || isWordTableContentEdit(command)
+    || isWordTableLayoutEdit(command);
 }
 
 export function editDocxMainPart(

@@ -7,6 +7,7 @@ import { writeOoxmlArchive } from '../dist/tree/node_modules/@mokrew/document/di
 import { compileDocxPackageEntries } from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/ast/compiler.js';
 import { readDocxMainPart } from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/ast/mainPart.js';
 import { createDocxDocumentSession as open } from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/session.js';
+import { assertWordStructureEdits, structureFixtures, wordStructureEdits } from './check-docx-structure-desktop.mjs';
 
 const fixtureRoot = resolve(process.argv[2] ?? '../../test_echo_code/test1');
 const output = process.argv[3] && resolve(process.argv[3]);
@@ -211,4 +212,52 @@ test('DOCX original and final views use scratch ASTs and preserve comments when 
     mkdirSync(output, { recursive: true });
     writeFileSync(join(output, 'docx-05-review-ast.docx'), saved);
   }
+});
+
+test('DOCX compiles combined page, column and section breaks from the modified native tree without edit history', async () => {
+  const [name] = structureFixtures;
+  const input = readFileSync(fixture(name));
+  const session = open(name, input);
+  const baseline = session.ast();
+  const originalSchema = await session.validateSchema();
+  const entries = new Map(Object.entries(unzipSync(input)));
+  const plan = wordStructureEdits(baseline.word);
+  const storyPaths = {
+    headers: [['default', 'word/header1.xml'], ['first', 'word/header3.xml'], ['even', 'word/header2.xml']],
+    footers: [['default', 'word/footer1.xml'], ['first', 'word/footer3.xml'], ['even', 'word/footer2.xml']],
+  };
+  for (const [index, section] of baseline.word.sections.entries()) {
+    for (const [kind, paths] of Object.entries(storyPaths)) {
+      assert.deepEqual(section[kind].map(story => [story.type, story.partPath, story.inherited]),
+        paths.map(([type, path]) => [type, path, index !== 0]));
+    }
+  }
+  const commands = [...plan.sections, ...plan.breaks].map(step => step.command);
+  const result = session.apply({ kind: 'document.batch', commands });
+  assert.deepEqual(result.changedParts, [baseline.mainPart.path]);
+  assert.equal(session.state().legacyFallbackCount, 0);
+  const snapshot = session.ast();
+  assert.equal(snapshot.mainPart.modified, true);
+  assert.equal(snapshot.dirtyNodeIds.length, 0);
+  assertWordStructureEdits(snapshot.word, plan);
+  assertWordStructureEdits(session.preview().word, plan);
+
+  const compiled = compileDocxPackageEntries(snapshot.mainPart, entries);
+  const output = writeOoxmlArchive(compiled);
+  assert.deepEqual(unzipSync(session.serialize()), unzipSync(output));
+  const reopened = open(name, output);
+  assertWordStructureEdits(reopened.ast().word, plan);
+  for (const section of reopened.ast().word.sections) {
+    for (const [kind, paths] of Object.entries(storyPaths)) {
+      assert.deepEqual(section[kind].map(story => [story.type, story.partPath]), paths);
+    }
+  }
+  assert.deepEqual((await reopened.validateSchema()).issues, originalSchema.issues);
+  for (const [path, bytes] of entries) {
+    if (path !== baseline.mainPart.path) assert.deepEqual(compiled.get(path), Buffer.from(bytes));
+  }
+  assert.equal(session.undo(), true);
+  assert.strictEqual(session.ast(), baseline);
+  assert.equal(session.redo(), true);
+  assert.strictEqual(session.ast(), snapshot);
 });

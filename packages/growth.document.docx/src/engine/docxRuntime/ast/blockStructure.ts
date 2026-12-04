@@ -1,9 +1,6 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.docx/src/docxRuntime/ast/blockStructure.mjs
-import { createNodeMeta } from '@mokrew/document/metadata/metadata';
-import { stripBlockMetadata } from './documentTree.js';
-
-export function applyDocxBlockStructureCommand(ast, command) {
+export function prepareDocxBlockMove(ast, command) {
   if (command.kind !== 'word.moveParagraphs') return undefined;
   if (!Array.isArray(command.paragraphIds)
     || command.paragraphIds.length === 0
@@ -38,46 +35,14 @@ export function applyDocxBlockStructureCommand(ast, command) {
     throw new Error('DOCX paragraph move source paragraphs must be contiguous block siblings');
   }
 
-  const inverse = inverseMove(container, firstIndex, lastIndex, requestedIds);
-  if (!inverse) return undefined;
-  const sourceIds = new Set(requestedIds);
-  const moved = container
-    .slice(firstIndex, lastIndex + 1)
-    .map((paragraph) => Object.freeze({ ...paragraph, meta: dirtyMeta(paragraph.meta) }));
-  const remaining = container.filter((block) => !sourceIds.has(normalizedBlockId(block)));
-  const targetIndex = remaining.findIndex((block) => normalizedBlockId(block) === targetId);
-  const insertionIndex = targetIndex + (command.position === 'after' ? 1 : 0);
-  const reordered = Object.freeze([
-    ...remaining.slice(0, insertionIndex), ...moved, ...remaining.slice(insertionIndex),
-  ]);
-  if (container.every((block, index) => block === reordered[index])) return noChange(ast);
-
-  const blocks = replaceContainer(ast.word.blocks, container, reordered);
-  const changedNodeIds = Object.freeze(moved.map(({ meta }) => meta.nodeId));
-  const rootMeta = dirtyMeta(ast.meta);
+  const changedNodeIds = Object.freeze(container.slice(firstIndex, lastIndex + 1).map(({ meta }) => meta.nodeId));
   return Object.freeze({
-    ast: Object.freeze({
-      ...ast,
-      meta: rootMeta,
-      word: Object.freeze({ ...ast.word, blocks }),
-      projectionWord: Object.freeze({
-        ...ast.projectionWord,
-        blocks: stripBlockMetadata(blocks),
-      }),
-      blockStructureEdits: Object.freeze([...ast.blockStructureEdits, Object.freeze({
-        kind: command.kind,
-        paragraphIds: Object.freeze([...command.paragraphIds]),
-        targetParagraphId: command.targetParagraphId,
-        position: command.position,
-      })]),
-      dirtyNodeIds: Object.freeze([...new Set([...ast.dirtyNodeIds, ...changedNodeIds])]),
-    }),
+    ast,
     changed: true,
     changedNodeIds,
-    structuralChanges: Object.freeze(changedNodeIds.map((nodeId) => Object.freeze({
-      kind: 'move', nodeId,
-    }))),
-    inverse: Object.freeze(inverse),
+    structuralChanges: Object.freeze(changedNodeIds.map(nodeId => Object.freeze({ kind: 'move', nodeId }))),
+    inverse: Object.freeze(inverseMove(container, firstIndex, lastIndex, requestedIds)
+      ?? { kind: 'docx.internal.restore', commandKind: command.kind }),
   });
 }
 
@@ -110,46 +75,9 @@ function requiredLocation(locations, id) {
   return location;
 }
 
-function replaceContainer(blocks, target, replacement) {
-  if (blocks === target) return replacement;
-  let changed = false;
-  const next = blocks.map((block) => {
-    if (block.type !== 'table') return block;
-    let tableChanged = false;
-    const rows = block.rows.map((row) => {
-      let rowChanged = false;
-      const cells = row.cells.map((cell) => {
-        const nested = replaceContainer(cell.blocks, target, replacement);
-        if (nested === cell.blocks) return cell;
-        rowChanged = true;
-        return Object.freeze({ ...cell, blocks: nested });
-      });
-      if (!rowChanged) return row;
-      tableChanged = true;
-      return Object.freeze({ ...row, cells: Object.freeze(cells) });
-    });
-    if (!tableChanged) return block;
-    changed = true;
-    return Object.freeze({ ...block, rows: Object.freeze(rows) });
-  });
-  return changed ? Object.freeze(next) : blocks;
-}
-
 function normalizedId(value) {
   if (typeof value !== 'string' || !value.trim()) {
     throw new TypeError('DOCX paragraph id must be non-empty text');
   }
   return value.trim().toLowerCase();
-}
-
-function normalizedBlockId(block) {
-  return typeof block.id === 'string' ? block.id.toLowerCase() : '';
-}
-
-function dirtyMeta(meta) {
-  return meta.dirtyState === 'modified' ? meta : createNodeMeta({ ...meta, dirtyState: 'modified' });
-}
-
-function noChange(ast) {
-  return Object.freeze({ ast, changed: false, changedNodeIds: Object.freeze([]), structuralChanges: Object.freeze([]) });
 }

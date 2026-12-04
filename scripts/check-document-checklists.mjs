@@ -327,6 +327,10 @@ test('DOCX-E200 saves a collapsed caret at its exact visible text offset and pre
   writeResult('bookmarked-at-caret.docx', bytes);
 });
 test('DOCX-P165 parses an explicitly restarted page number and preserves other sections', () => {
+  const authored = open('docx', 30).ast().word.sections.map(({ pageLayout }) => [
+    pageLayout.pageNumberStart, pageLayout.pageNumberFormat,
+  ]);
+  assert.deepEqual(authored, [[3, 'lowerRoman'], [21, 'decimal'], [105, 'decimal']]);
   const entries = unzipSync(readFileSync(fixture('docx', 2)));
   const part = 'word/document.xml';
   const xml = Buffer.from(entries[part]).toString();

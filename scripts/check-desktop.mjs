@@ -125,6 +125,7 @@ try {
       vmlanchors: ['./check-docx-vml-anchors-desktop.mjs', 'wordVmlAnchorFixtures', 'checkDocxVmlAnchors'],
       pagination: ['./check-docx-field-pagination-desktop.mjs', 'fieldPaginationFixtures', 'checkDocxFieldPagination'],
       sharedCommand: ['./check-docx-shared-command-desktop.mjs', 'sharedCommandFixtures', 'checkDocxSharedCommand'],
+      structure: ['./check-docx-structure-desktop.mjs', 'structureFixtures', 'checkDocxStructure'],
       cover: ['./check-docx-cover-page-desktop.mjs', 'coverPageFixtures', 'checkDocxCoverPage'],
       protectedCommands: ['./check-docx-protected-commands-desktop.mjs', 'protectedCommandFixtures', 'checkDocxProtectedCommands'],
       inspection: ['./check-docx-inspection-desktop.mjs', 'wordInspectionFixtures', 'checkDocxInspection'],

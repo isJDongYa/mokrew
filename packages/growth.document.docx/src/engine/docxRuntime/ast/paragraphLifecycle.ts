@@ -1,15 +1,9 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.docx/src/docxRuntime/ast/paragraphLifecycle.mjs
-import { createNodeMeta } from '@mokrew/document/metadata/metadata';
-import {
-  findParagraphLocation,
-  replaceBlockContainer,
-  stripBlockMetadata,
-  stripSectionMetadata,
-} from './documentTree.js';
+import { findParagraphLocation } from './documentTree.js';
 
-export function applyDocxParagraphLifecycleCommand(ast, command) {
-  // The XML writer preserves the insertion order when body content follows the final section properties.
+export function prepareDocxParagraphLifecycleEdit(ast, command) {
+  // The native editor preserves the insertion order when body content follows the final section properties.
   const lastSection = ast.word.sections.at(-1);
   if (lastSection && lastSection.endBlockIndex < ast.word.blocks.length) return undefined;
   if (command.kind === 'word.insertParagraph') return insertParagraph(ast, command);
@@ -29,38 +23,11 @@ function insertParagraph(ast, command) {
   if (command.afterParagraphId !== undefined && !location) {
     throw new Error(`DOCX paragraph was not found: ${command.afterParagraphId}`);
   }
-  const style = command.styleId === undefined
-    ? undefined
-    : ast.word.styles.find(({ id: styleId }) => styleId === command.styleId);
-  const runFormat = style?.run ?? {};
-  const paragraphFormat = Object.freeze({ ...(style?.paragraph ?? {}), ...(command.styleId ? { styleId: command.styleId } : {}) });
-  const directParagraphFormat = Object.freeze(command.styleId ? { styleId: command.styleId } : {});
-  const runs = Object.freeze([Object.freeze({ text: command.text, ...runFormat })]);
-  const paragraph = Object.freeze({
-    type: 'paragraph', id, text: command.text, runs,
-    paragraphFormat, directParagraphFormat,
-    ...(command.styleId ? { styleId: command.styleId } : {}),
-    meta: dirtyNodeMeta(id),
-  });
-  const container = location?.container ?? ast.word.blocks;
-  const insertionIndex = location ? location.index + 1 : container.length;
-  const nextContainer = Object.freeze([
-    ...container.slice(0, insertionIndex), paragraph, ...container.slice(insertionIndex),
-  ]);
-  const blocks = replaceBlockContainer(ast.word.blocks, container, nextContainer);
-  return lifecycleChange(ast, blocks, {
-    command: Object.freeze({
-      kind: command.kind,
-      ...(location ? { afterParagraphId: location.paragraph.id } : {}),
-      text: command.text,
-      ...(command.styleId ? { styleId: command.styleId } : {}),
-      paragraphId: id,
-    }),
-    nodeId: paragraph.meta.nodeId,
-    structuralKind: 'insert',
-    inverse: Object.freeze({ kind: 'word.deleteParagraph', paragraphId: id }),
-    blockIndex: insertionIndex,
-  });
+  return describeEdit(ast, {
+    ...command,
+    ...(location ? { afterParagraphId: location.paragraph.id } : {}),
+    paragraphId: id,
+  }, `docx:${id}`, 'insert', { kind: 'word.deleteParagraph', paragraphId: id });
 }
 
 function deleteParagraph(ast, command) {
@@ -68,73 +35,33 @@ function deleteParagraph(ast, command) {
   if (!location) throw new Error(`DOCX paragraph was not found: ${command.paragraphId}`);
   if (paragraphCount(ast.word.blocks) <= 1) throw new Error('A DOCX document must retain at least one paragraph');
   if (!isSimpleParagraph(location.paragraph)) return undefined;
-  // Deleting a section break changes the section metadata. Reparse the edited XML in that case.
+  // A paragraph ending a section must be restored from the original AST.
   if (location.container === ast.word.blocks
     && ast.word.sections.slice(0, -1).some(section => section.endBlockIndex === location.index + 1)) return undefined;
   const previous = location.container[location.index - 1];
   if (previous && previous.type !== 'paragraph') return undefined;
   if (!previous && location.container !== ast.word.blocks) return undefined;
 
-  const nextContainer = Object.freeze(location.container.filter((_, index) => index !== location.index));
-  const blocks = replaceBlockContainer(ast.word.blocks, location.container, nextContainer);
   const paragraph = location.paragraph;
-  const inverse = Object.freeze({
+  const inverse = {
     kind: 'word.insertParagraph',
     ...(previous ? { afterParagraphId: previous.id } : {}),
     text: paragraph.text,
     ...(paragraph.styleId ? { styleId: paragraph.styleId } : {}),
     paragraphId: paragraph.id,
-  });
-  return lifecycleChange(ast, blocks, {
-    command: Object.freeze({ kind: command.kind, paragraphId: paragraph.id }),
-    nodeId: paragraph.meta.nodeId,
-    structuralKind: 'remove',
-    inverse,
-    deletedParagraphId: paragraph.id,
-    blockIndex: location.index,
-  });
+  };
+  return describeEdit(ast, { ...command, paragraphId: paragraph.id }, paragraph.meta.nodeId, 'remove', inverse);
 }
 
-function lifecycleChange(ast, blocks, descriptor) {
-  const rootMeta = dirtyMeta(ast.meta);
-  const delta = blocks.length - ast.word.blocks.length;
-  const sections = delta ? shiftSectionRanges(ast.word.sections, descriptor.blockIndex, delta) : ast.word.sections;
-  const paragraphEdits = descriptor.deletedParagraphId === undefined
-    ? ast.paragraphEdits
-    : Object.freeze(ast.paragraphEdits.filter(({ paragraphId }) => (
-      paragraphId.toLowerCase() !== descriptor.deletedParagraphId.toLowerCase()
-    )));
+function describeEdit(ast, writeCommand, nodeId, kind, inverse) {
   return Object.freeze({
-    ast: Object.freeze({
-      ...ast,
-      meta: rootMeta,
-      word: Object.freeze({ ...ast.word, blocks, sections }),
-      projectionWord: Object.freeze({
-        ...ast.projectionWord,
-        blocks: stripBlockMetadata(blocks),
-        sections: delta ? stripSectionMetadata(sections) : ast.projectionWord.sections,
-      }),
-      paragraphEdits,
-      blockStructureEdits: Object.freeze([...ast.blockStructureEdits, descriptor.command]),
-      dirtyNodeIds: Object.freeze([...new Set([...ast.dirtyNodeIds, descriptor.nodeId])]),
-    }),
+    ast,
     changed: true,
-    changedNodeIds: Object.freeze([descriptor.nodeId]),
-    structuralChanges: Object.freeze([Object.freeze({
-      kind: descriptor.structuralKind, nodeId: descriptor.nodeId,
-    })]),
-    inverse: descriptor.inverse,
+    writeCommand: Object.freeze(writeCommand),
+    changedNodeIds: Object.freeze([nodeId]),
+    structuralChanges: Object.freeze([Object.freeze({ kind, nodeId })]),
+    inverse: Object.freeze(inverse),
   });
-}
-
-function shiftSectionRanges(sections, blockIndex, delta) {
-  const sectionIndex = sections.findIndex(item => blockIndex < item.endBlockIndex);
-  const changedSection = sectionIndex === -1 ? sections.length - 1 : sectionIndex;
-  return Object.freeze(sections.map((item, index) => index < changedSection ? item : Object.freeze({
-    ...item,
-    startBlockIndex: item.startBlockIndex + (index === changedSection ? 0 : delta),
-    endBlockIndex: item.endBlockIndex + delta,
-  })));
 }
 
 function isSimpleParagraph(paragraph) {
@@ -182,17 +109,4 @@ function paragraphIds(blocks, result = new Set()) {
     }
   }
   return result;
-}
-
-function dirtyNodeMeta(id) {
-  return createNodeMeta({
-    nodeId: `docx:${id}`,
-    sourceAnchor: { containerId: 'docx-package', locator: 'word/document.xml' },
-    extensionSlots: [],
-    dirtyState: 'modified',
-  });
-}
-
-function dirtyMeta(meta) {
-  return meta.dirtyState === 'modified' ? meta : createNodeMeta({ ...meta, dirtyState: 'modified' });
 }

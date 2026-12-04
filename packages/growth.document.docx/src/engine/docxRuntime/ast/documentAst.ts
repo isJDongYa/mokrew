@@ -11,13 +11,13 @@ import { isWordShapeGroupCommand } from '../engine/wordShapeGrouping.js';
 import { wordThemeRequest } from '../engine/wordThemeEditing.js';
 import { wordWatermarkRequest } from '../engine/wordWatermarkEditing.js';
 import { normalizeWordDocumentGrid } from '../engine/wordDocumentGrid.js';
-import { applyDocxBlockStructureCommand } from './blockStructure.js';
+import { prepareDocxBlockMove } from './blockStructure.js';
 import { findParagraph, findParagraphLocation, replaceParagraph, stripBlockMetadata, stripSectionMetadata } from './documentTree.js';
 import { applyDocxInlineSymbolCommand } from './inlineSymbols.js';
-import { applyDocxParagraphLifecycleCommand } from './paragraphLifecycle.js';
+import { prepareDocxParagraphLifecycleEdit } from './paragraphLifecycle.js';
 import { applyDocxNoteCommand } from './notes.js';
 import { applyDocxBookmarkCommand } from './bookmarks.js';
-import { applyDocxSectionBreakCommand } from './sectionBreaks.js';
+import { prepareDocxBreakEdit } from './sectionBreaks.js';
 import { validateWordRunFormat } from '../engine/runFormatting.js';
 import { isWordStyleEdit } from '../engine/wordStyleEditing.js';
 import { applyWordListCommand } from './wordListCommands.js';
@@ -68,12 +68,8 @@ export function parseDocxDocumentAst(entries, filePath, parsedMainPart) {
     preview: freeze({ ...preview, word: undefined }),
     resourcePaths: Object.freeze(Object.keys(preview.resources).sort()),
     paragraphEdits: Object.freeze([]),
-    blockStructureEdits: Object.freeze([]),
     noteEdits: Object.freeze([]),
     bookmarkEdits: Object.freeze([]),
-    sectionBreakEdits: Object.freeze([]),
-    dirtyTableProperties: Object.freeze({}),
-    dirtySectionLayouts: Object.freeze({}),
     dirtySettingsFields: Object.freeze([]),
     dirtyPagination: false,
     dirtyNodeIds: Object.freeze([]),
@@ -271,7 +267,7 @@ export function applyDocxDocumentAstCommand(ast, command, fieldContext = {}) {
   if (command.kind === 'word.setLastRenderedPageBreaks') return setLastRenderedPageBreaks(ast, command);
   const bookmark = applyDocxBookmarkCommand(ast, command);
   if (bookmark) return bookmark;
-  const sectionBreak = applyDocxSectionBreakCommand(ast, command);
+  const sectionBreak = prepareDocxBreakEdit(ast, command);
   if (sectionBreak) return sectionBreak;
   if (command.kind === 'word.setRunFormat') return formatRunSelection(ast, command);
   if (command.kind === 'word.setParagraphColumnBreak') {
@@ -322,9 +318,9 @@ export function applyDocxDocumentAstCommand(ast, command, fieldContext = {}) {
   if (ast.word.trackChanges) return undefined;
   const note = applyDocxNoteCommand(ast, command);
   if (note) return note;
-  const paragraphLifecycle = applyDocxParagraphLifecycleCommand(ast, command);
+  const paragraphLifecycle = prepareDocxParagraphLifecycleEdit(ast, command);
   if (paragraphLifecycle) return paragraphLifecycle;
-  const blockStructure = applyDocxBlockStructureCommand(ast, command);
+  const blockStructure = prepareDocxBlockMove(ast, command);
   if (blockStructure) return blockStructure;
   const inlineSymbol = applyDocxInlineSymbolCommand(ast, command);
   if (inlineSymbol) return inlineSymbol;
@@ -829,7 +825,6 @@ const SECTION_LAYOUT_FIELDS = Object.freeze([
   'orientation', 'pageWidth', 'pageHeight', 'margins', 'gutter',
   'headerDistance', 'footerDistance', 'columns', 'sectionStart', 'pageNumberStart', 'grid',
 ]);
-const PAGE_SIZE_FIELDS = new Set(['orientation', 'pageWidth', 'pageHeight']);
 
 function setSectionLayout(ast, command) {
   const section = command.sectionId === undefined
@@ -876,20 +871,6 @@ function setSectionLayout(ast, command) {
   else if (command.pageNumberStart !== undefined) pageLayout.pageNumberStart = command.pageNumberStart;
   if (JSON.stringify(before) === JSON.stringify(pageLayout)) return noChange(ast);
 
-  const replacement = Object.freeze({
-    ...section, pageLayout: freeze(pageLayout), meta: dirtyMeta(section.meta),
-  });
-  const sections = Object.freeze(ast.word.sections.map((candidate) => (
-    sameWordId(candidate.id, section.id) ? replacement : candidate
-  )));
-  const previousDirty = ast.dirtySectionLayouts[section.id] ?? { fields: [], marginFields: [] };
-  const marginFields = command.margins === undefined
-    ? previousDirty.marginFields
-    : [...new Set([
-        ...previousDirty.marginFields,
-        ...['top', 'right', 'bottom', 'left'].filter((side) => command.margins[side] !== undefined),
-      ])];
-  const rootMeta = dirtyMeta(ast.meta);
   const inverse = { kind: 'word.setSectionLayout', sectionId: section.id };
   for (const field of touched) {
     if (field === 'pageWidth') inverse.pageWidth = before.width;
@@ -901,24 +882,11 @@ function setSectionLayout(ast, command) {
     else inverse[field] = structuredClone(before[field]);
   }
   return Object.freeze({
-    ast: Object.freeze({
-      ...ast,
-      meta: rootMeta,
-      word: Object.freeze({ ...ast.word, sections }),
-      projectionWord: Object.freeze({ ...ast.projectionWord, sections: stripSectionMetadata(sections) }),
-      dirtySectionLayouts: Object.freeze({
-        ...ast.dirtySectionLayouts,
-        [section.id]: Object.freeze({
-          fields: Object.freeze([...new Set([...previousDirty.fields, ...touched])]),
-          marginFields: Object.freeze(marginFields),
-        }),
-      }),
-      dirtyNodeIds: Object.freeze([...new Set([...ast.dirtyNodeIds, section.meta.nodeId])]),
-    }),
+    ast,
     changed: true,
     changedNodeIds: Object.freeze([section.meta.nodeId]),
     structuralChanges: Object.freeze([Object.freeze({
-      kind: 'property', nodeId: section.meta.nodeId, property: 'pageLayout', before, after: replacement.pageLayout,
+      kind: 'property', nodeId: section.meta.nodeId, property: 'pageLayout', before, after: freeze(pageLayout),
     })]),
     inverse: Object.freeze(inverse),
   });
@@ -978,32 +946,9 @@ function tablePropertyChange(ast, command, target, targetKind, allowedFields, ta
   const inverseProperties = Object.fromEntries(touched.map((field) => [field,
     target[directKey]?.[field] === undefined ? null : structuredClone(target[directKey][field]),
   ]));
-  const nextTargetValue = {
-    ...target,
-    ...Object.fromEntries(allowedFields.map((field) => [field, effective[field]])),
-    [directKey]: direct,
-    meta: dirtyMeta(target.meta),
-  };
-  for (const field of allowedFields) if (effective[field] === undefined) delete nextTargetValue[field];
-  const nextTarget = Object.freeze(nextTargetValue);
-  const blocks = updateTableTarget(ast.word.blocks, table.id, targetKind, target.id, nextTarget);
   const nodeId = target.meta.nodeId;
-  const dirtyTableProperties = addDirtyTableProperties(ast.dirtyTableProperties, nodeId, {
-    kind: command.kind,
-    tableId: table.id,
-    targetId: target.id,
-    fields: touched,
-  });
-  const rootMeta = dirtyMeta(ast.meta);
   return Object.freeze({
-    ast: Object.freeze({
-      ...ast,
-      meta: rootMeta,
-      word: Object.freeze({ ...ast.word, blocks }),
-      projectionWord: Object.freeze({ ...ast.projectionWord, blocks: stripBlockMetadata(blocks) }),
-      dirtyTableProperties,
-      dirtyNodeIds: Object.freeze([...new Set([...ast.dirtyNodeIds, nodeId])]),
-    }),
+    ast,
     changed: true,
     changedNodeIds: Object.freeze([nodeId]),
     structuralChanges: Object.freeze(touched.map((property) => Object.freeze({
@@ -1035,17 +980,6 @@ function mergeTablePropertyLayer(inherited, direct, kind) {
     merged.margins = { ...(inherited.margins ?? {}), ...(direct.margins ?? {}) };
   }
   return merged;
-}
-
-function addDirtyTableProperties(current, nodeId, addition) {
-  const previous = current[nodeId];
-  return Object.freeze({
-    ...current,
-    [nodeId]: Object.freeze({
-      ...addition,
-      fields: Object.freeze([...new Set([...(previous?.fields ?? []), ...addition.fields])]),
-    }),
-  });
 }
 
 function capitalize(value) {
@@ -1290,61 +1224,11 @@ export function materializeDocxDocumentAst(ast, sourceEntries, clock) {
       protection: ast.word.settings?.documentProtection ?? null,
     }, clock);
   }
-  for (const descriptor of Object.values(ast.dirtyTableProperties)) {
-    const table = findTable(ast.word.blocks, descriptor.tableId);
-    if (!table) continue;
-    const target = descriptor.kind === 'word.setTableProperties'
-      ? table
-      : descriptor.kind === 'word.setTableRowProperties'
-        ? table.rows.find(({ id }) => sameWordId(id, descriptor.targetId))
-        : table.rows.flatMap(({ cells }) => cells).find(({ id }) => sameWordId(id, descriptor.targetId));
-    if (!target) continue;
-    const targetKind = descriptor.kind === 'word.setTableProperties'
-      ? 'table'
-      : descriptor.kind === 'word.setTableRowProperties' ? 'row' : 'cell';
-    const direct = target[`direct${capitalize(targetKind)}Properties`] ?? {};
-    const properties = Object.fromEntries(descriptor.fields.map((field) => [
-      field, direct[field] === undefined ? null : structuredClone(direct[field]),
-    ]));
-    applyWordDocumentCommand(entries, {
-      kind: descriptor.kind,
-      materializeDirect: true,
-      tableId: table.id,
-      ...(targetKind === 'row' ? { rowId: target.id } : {}),
-      ...(targetKind === 'cell' ? { cellId: target.id } : {}),
-      properties,
-    }, clock);
-  }
-  for (const [sectionId, descriptor] of Object.entries(ast.dirtySectionLayouts)) {
-    const section = ast.word.sections.find(({ id }) => sameWordId(id, sectionId));
-    if (!section) continue;
-    const layout = section.pageLayout;
-    const fields = new Set(descriptor.fields);
-    const command = { kind: 'word.setSectionLayout', sectionId: section.id };
-    if ([...PAGE_SIZE_FIELDS].some((field) => fields.has(field))) {
-      command.orientation = layout.orientation;
-      command.pageWidth = layout.width;
-      command.pageHeight = layout.height;
-    }
-    if (fields.has('margins')) command.margins = Object.fromEntries(
-      descriptor.marginFields.map((side) => [side, layout.margins[side]]),
-    );
-    for (const field of ['gutter', 'headerDistance', 'footerDistance', 'columns', 'sectionStart']) {
-      if (fields.has(field)) command[field] = structuredClone(layout[field]);
-    }
-    if (fields.has('pageNumberStart')) command.pageNumberStart = layout.pageNumberStart ?? null;
-    if (fields.has('grid')) command.grid = structuredClone(layout.grid ?? null);
-    applyWordDocumentCommand(entries, { ...command, materializeDirect: true }, clock);
-  }
-  for (const command of ast.blockStructureEdits) {
-    applyWordDocumentCommand(entries, { ...command, materializeDirect: true }, clock);
-  }
   for (const command of ast.paragraphEdits) {
     applyWordDocumentCommand(entries, { ...command, materializeDirect: true }, clock);
   }
   for (const command of ast.noteEdits) applyWordDocumentCommand(entries, command, clock);
   for (const command of ast.bookmarkEdits) applyWordDocumentCommand(entries, command, clock);
-  for (const command of ast.sectionBreakEdits) applyWordDocumentCommand(entries, command, clock);
   if (ast.dirtyPagination) applyWordDocumentCommand(entries, {
     kind: 'word.setLastRenderedPageBreaks',
     materializeDirect: true,
@@ -1409,37 +1293,6 @@ function findTable(blocks, tableId) {
     }
   }
   return undefined;
-}
-
-function updateTableTarget(blocks, tableId, targetKind, targetId, replacement) {
-  return Object.freeze(blocks.map((block) => {
-    if (block.type !== 'table') return block;
-    if (sameWordId(block.id, tableId)) {
-      if (targetKind === 'table') return replacement;
-      return Object.freeze({
-        ...block,
-        rows: Object.freeze(block.rows.map((row) => {
-          if (targetKind === 'row' && sameWordId(row.id, targetId)) return replacement;
-          return Object.freeze({
-            ...row,
-            cells: Object.freeze(row.cells.map((cell) => (
-              targetKind === 'cell' && sameWordId(cell.id, targetId) ? replacement : cell
-            ))),
-          });
-        })),
-      });
-    }
-    return Object.freeze({
-      ...block,
-      rows: Object.freeze(block.rows.map((row) => Object.freeze({
-        ...row,
-        cells: Object.freeze(row.cells.map((cell) => Object.freeze({
-          ...cell,
-          blocks: updateTableTarget(cell.blocks, tableId, targetKind, targetId, replacement),
-        }))),
-      }))),
-    });
-  }));
 }
 
 function sameWordId(left, right) {
