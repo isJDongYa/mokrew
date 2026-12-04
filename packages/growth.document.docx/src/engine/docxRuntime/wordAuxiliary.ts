@@ -5,6 +5,7 @@ import { ooxmlContentTypeForPart, parseOoxmlPackageModel } from '@mokrew/documen
 import { OOXML_NAMESPACE, SUPPORTED_DOCX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
 import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
 import { childOoxmlElements, getOoxmlAttribute, parseOoxmlXml, visitOoxmlElements } from '@mokrew/document/opc/ooxml/xmlAst';
+import { docxXmlPartLocations, type DocxArchiveReader, type DocxXmlPart } from './ast/xmlPart.js';
 
 const { wordprocessingml, strictWordprocessingml, relationshipAttributes, strictRelationshipAttributes } = OOXML_NAMESPACE;
 const wordNamespaces = new Set<string>([wordprocessingml, strictWordprocessingml]);
@@ -53,8 +54,8 @@ function switchValue(node: Element, name: string): boolean | undefined {
 const relationshipId = (node: Element): string | undefined =>
   getOoxmlAttribute(node, relationshipAttributes, 'id') ?? getOoxmlAttribute(node, strictRelationshipAttributes, 'id');
 
-export function readWordAuxiliary(entries: ReadonlyMap<string, Uint8Array>, documentPart: string,
-  model: ReturnType<typeof parseOoxmlPackageModel>) {
+export function readWordAuxiliary(entries: DocxArchiveReader, documentPart: string,
+  model: ReturnType<typeof parseOoxmlPackageModel>, mainPart?: DocxXmlPart) {
   const relationshipSets: readonly RelationshipSet[] = model.relationshipSets;
   const { contentTypes } = model;
   const bySource = new Map(relationshipSets.map(set => [set.sourcePart, set]));
@@ -76,21 +77,27 @@ export function readWordAuxiliary(entries: ReadonlyMap<string, Uint8Array>, docu
     return result;
   }
 
-  function compatible(xml: string, part: string): Document {
-    const locations = new WeakMap<Element, Span>();
-    return processMarkupCompatibility(parseOoxmlXml(xml, part, { locations }), SUPPORTED_DOCX_NAMESPACES, {
+  function compatible(xml: string | undefined, part: string, native?: DocxXmlPart): Document {
+    const locations = native ? docxXmlPartLocations(native) : new WeakMap<Element, Span>();
+    const tree = native?.tree ?? parseOoxmlXml(xml, part, { locations });
+    return processMarkupCompatibility(tree, SUPPORTED_DOCX_NAMESPACES, {
       onElement(source: Element, projected: Element) {
-        const span = locations.get(source);
+        const span = locations?.get(source);
         if (span) positions.set(projected, span);
       },
     });
   }
 
   const subdocuments: Reference[] = [];
-  const documentXml = readArchiveText(entries, documentPart);
-  if (/\bsubDoc[\s/>]/u.test(documentXml)) {
-    visitOoxmlElements(compatible(documentXml, documentPart), (node: Element) => {
-      if (wordNamespaces.has(node.name.namespaceUri) && node.name.localName === 'subDoc') {
+  const isSubdocument = (node: Element) => wordNamespaces.has(node.name.namespaceUri) && node.name.localName === 'subDoc';
+  const documentXml = mainPart ? undefined : readArchiveText(entries, documentPart);
+  let hasSubdocument = documentXml !== undefined && /\bsubDoc[\s/>]/u.test(documentXml);
+  if (mainPart) {
+    visitOoxmlElements(mainPart.tree, (node: Element) => { hasSubdocument ||= isSubdocument(node); });
+  }
+  if (hasSubdocument) {
+    visitOoxmlElements(compatible(documentXml, documentPart, mainPart), (node: Element) => {
+      if (isSubdocument(node)) {
         subdocuments.push(reference(documentPart, node, 'subDocument'));
       }
     });

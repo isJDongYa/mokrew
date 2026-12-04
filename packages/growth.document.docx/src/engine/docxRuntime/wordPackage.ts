@@ -1,6 +1,7 @@
 import { ooxmlContentTypeForPart, parseOoxmlPackageModel, resolveOoxmlOfficeDocumentPart } from '@mokrew/document/opc/ooxml/packageModel';
 import { inspectOoxmlDigitalSignatures } from '@mokrew/document/opc/ooxml/digitalSignatures';
 import { readWordAuxiliary } from './wordAuxiliary.js';
+import type { DocxArchiveReader, DocxXmlPart } from './ast/xmlPart.js';
 
 const officeRelationship = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument';
 const strictOfficeRelationship = 'http://purl.oclc.org/ooxml/officeDocument/relationships/officeDocument';
@@ -11,7 +12,7 @@ const identities = {
   'application/vnd.ms-word.template.macroEnabledTemplate.main+xml': 'macroTemplate',
 } as const;
 
-export function readWordPackage(entries: ReadonlyMap<string, Uint8Array>) {
+export function readWordPackage(entries: DocxArchiveReader, readXmlPart?: (path: string) => DocxXmlPart) {
   const model = parseOoxmlPackageModel(entries, { allowEquivalentDefaults: true });
   const documentPart: string = resolveOoxmlOfficeDocumentPart(entries, {
     label: 'DOCX', relationshipTypes: [officeRelationship, strictOfficeRelationship], contentTypes: Object.keys(identities),
@@ -31,5 +32,6 @@ export function readWordPackage(entries: ReadonlyMap<string, Uint8Array>) {
     }
   }
   return { documentPart, identity: identities[contentType], contentType, parts, missingTargets, invalidExternalUris,
-    signatureInspection: inspectOoxmlDigitalSignatures(entries, model), auxiliary: readWordAuxiliary(entries, documentPart, model), ...model };
+    signatureInspection: inspectOoxmlDigitalSignatures(entries, model),
+    auxiliary: readWordAuxiliary(entries, documentPart, model, readXmlPart?.(documentPart)), ...model };
 }

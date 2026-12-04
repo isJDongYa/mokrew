@@ -1385,7 +1385,7 @@ test('DOCX-E252 writes subsequent text edits to revision nodes after the native 
     assert.ok(valveReviewParagraphs(valveReviewState(session, 'final')).some(p => p.text === 'Log each verified reading daily.'));
     assert.ok(valveReviewParagraphs(valveReviewState(session, 'original')).some(p => p.text === 'Log each verified reading.'));
   });
-  assert.match(packagePart(bytes, 'word/settings.xml'), /<w:trackChanges\s*\/>/u);
+  assert.match(packagePart(bytes, 'word/settings.xml'), /<w:trackRevisions\s*\/>/u);
   assert.match(packagePart(bytes, 'word/document.xml'), /<w:ins\b[^>]*w:author="Dot Shaw"[^>]*>[\s\S]*?<w:t\b[^>]*> daily<\/w:t>/u);
   writeResult('docx-25-native-track.docx', bytes);
 });

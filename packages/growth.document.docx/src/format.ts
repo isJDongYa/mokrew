@@ -4,9 +4,12 @@ import type { WordConformance, WordConversion, WordSourceAttributes } from '@mok
 import { officePasswordRequiredCode } from '@mokrew/contracts/document-engine';
 import { compareWordDocuments } from './engine/docxRuntime/wordComparison.js';
 import { inspectWordDocument } from './engine/docxRuntime/wordInspection.js';
+import { readDocxAgentView } from './engine/docxRuntime/ast/agentView.js';
+import type { DocxReadAst } from './engine/docxRuntime/ast/agentView.js';
 
 type Word = Parameters<typeof compareWordDocuments>[0];
-type WordSession = NativeSession & {
+type WordSession = Omit<NativeSession, 'ast'> & {
+  ast(): DocxReadAst;
   validateSchema(signal?: AbortSignal, partPath?: string): Promise<unknown>;
   inspectSourceAttributes(request: Record<string, unknown>, signal?: AbortSignal): WordSourceAttributes;
   convertConformance(target: WordConformance, publish: ((bytes: Uint8Array) => void) | undefined,
@@ -21,6 +24,10 @@ export function create() {
   return new NativeFormat('docx', {
     originalIfUnchanged: true,
     async projection({ native, source }, request, signal) {
+      if (request.view === 'word-agent-ast') {
+        if (!native) throw new Error('Word 文档没有可读取的原生 AST');
+        return readDocxAgentView((native as WordSession).ast(), request.selector);
+      }
       if (request.view === 'word-conformance-conversion') {
         const target = request.target;
         if (!native || (target !== 'strict' && target !== 'transitional')) throw new Error('请选择 Word 的目标一致性类别');

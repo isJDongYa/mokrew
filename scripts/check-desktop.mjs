@@ -126,6 +126,8 @@ try {
       pagination: ['./check-docx-field-pagination-desktop.mjs', 'fieldPaginationFixtures', 'checkDocxFieldPagination'],
       sharedCommand: ['./check-docx-shared-command-desktop.mjs', 'sharedCommandFixtures', 'checkDocxSharedCommand'],
       structure: ['./check-docx-structure-desktop.mjs', 'structureFixtures', 'checkDocxStructure'],
+      pageStories: ['./check-docx-page-stories-desktop.mjs', 'pageStoryFixtures', 'checkDocxPageStories'],
+      nativeNotes: ['./check-docx-note-ast-desktop.mjs', 'noteAstFixtures', 'checkDocxNoteAst'],
       cover: ['./check-docx-cover-page-desktop.mjs', 'coverPageFixtures', 'checkDocxCoverPage'],
       protectedCommands: ['./check-docx-protected-commands-desktop.mjs', 'protectedCommandFixtures', 'checkDocxProtectedCommands'],
       inspection: ['./check-docx-inspection-desktop.mjs', 'wordInspectionFixtures', 'checkDocxInspection'],
@@ -1550,7 +1552,7 @@ try {
 
   for (const checkDocx of docxScenarios) {
     await checkDocx({ openOffice, activeDocument, reopenSavedOffice, saveDocument, evaluate, until, shot, passed,
-      hit, click, valueOf, toggleMax, resize, project, savedChecklistSamples, host, call, pressEnter, mouseClick, ui, mediaFixture,
+      hit, click, valueOf, toggleMax, resize, project, savedChecklistSamples, host, call, pressEnter, mouseClick, mousePoint, ui, mediaFixture,
       waitForForm, readable, desktopPid });
   }
 
@@ -2254,104 +2256,9 @@ try {
   }
 
   if (checklist) {
-    {
-      const name = 'docx-22-relay-cabinet-stories.docx';
-      const paper = page => '.office-page[data-document-page="' + page + '"]';
-      const region = (page, story) => paper(page) + ' > ' + story;
-      const dialog = '.word-story-dialog[open]';
-      const control = label => dialog + ' [aria-label="' + label + '"]';
-      const editable = dialog + ' fieldset:not(:disabled)';
-      const shown = (selector, expected) => until(() => evaluate(`${ui(selector)}?.textContent.includes(${JSON.stringify(expected)})`),
-        'Word page region shows ' + expected);
-      const ready = () => until(() => evaluate('Boolean(' + ui(editable) + ')'), 'the Story editor reloads the native revision');
-      const openStory = async (page, story, type = 'default') => {
-        const target = region(page, story);
-        await evaluate(`${ui(target)}.scrollIntoView({ block: 'center' })`);
-        const at = await mousePoint(target);
-        for (const clickCount of [1, 2]) {
-          await call('Input.dispatchMouseEvent', { type: 'mousePressed', ...at, button: 'left', buttons: 1, clickCount });
-          await call('Input.dispatchMouseEvent', { type: 'mouseReleased', ...at, button: 'left', clickCount });
-        }
-        await ready();
-        assert.equal(await evaluate(`${ui(dialog)}.dataset.wordStory`), story);
-        assert.equal(await evaluate(`${ui(dialog)}.dataset.wordStoryType`), type);
-      };
-      const setText = async value => {
-        await evaluate(`(() => {
-          const field = ${ui(control('内容'))};
-          field.value = ${JSON.stringify(value)};
-          field.dispatchEvent(new InputEvent('input', { bubbles: true }));
-        })()`);
-        await click(control('应用文字'));
-        await ready();
-      };
-      const closeStory = async () => {
-        await click(control('关闭'));
-        await until(() => evaluate('!' + ui(dialog)), 'dismiss Word page story');
-      };
-      await openOffice(name, paper(4));
-      assert.equal(await evaluate('document.querySelectorAll("[data-word-story]").length'), 0);
-      await click('button.document-mode[aria-label="编辑"]');
-      await until(() => evaluate('Boolean(' + ui(region(2, 'header') + '[data-word-story="header"]') + ')'), 'native Word page story hit areas');
-      await openStory(2, 'header');
-      assert.equal(await evaluate(`${ui(control('内容'))}.value`), 'Cabinet inspection · ');
-      assert.equal(await evaluate(`${ui(control('链接到上一节'))}.checked`), false);
-      passed('DOCX-E135');
-      await click(control('链接到上一节'));
-      await ready();
-      await shown(region(2, 'header'), 'Relay inspection');
-      assert.equal(await evaluate(`${ui(control('链接到上一节'))}.checked`), true);
-      passed('DOCX-E137');
-      await click(control('首页不同'));
-      await ready();
-      await valueOf(control('页面类型'), 'first');
-      await setText('Inspection handover');
-      await shown(region(2, 'header'), 'Inspection handover');
-      await shown(region(3, 'header'), 'Relay inspection');
-      passed('DOCX-E139');
-      await closeStory();
-
-      await openStory(3, 'footer');
-      assert.equal(await evaluate(`${ui(control('内容'))}.value`), 'Service records · ');
-      assert.equal(await evaluate(`${ui(control('链接到上一节'))}.checked`), true);
-      passed('DOCX-E136');
-      await click(control('链接到上一节'));
-      await ready();
-      assert.equal(await evaluate(`${ui(control('链接到上一节'))}.checked`), false);
-      await setText('Section checks · ');
-      await shown(region(1, 'footer'), 'Service records');
-      await shown(region(3, 'footer'), 'Section checks');
-      assert.equal(await evaluate(`${ui(region(3, 'footer') + ' a')}.getAttribute('href')`), 'https://example.com/relay-inspection-log');
-      passed('DOCX-E138');
-      await click(control('奇偶页不同'));
-      await ready();
-      await valueOf(control('页面类型'), 'even');
-      await setText('Even inspection folio · ');
-      await shown(region(3, 'footer'), 'Section checks');
-      await shown(region(4, 'footer'), 'Even inspection folio');
-      passed('DOCX-E140');
-      await click(control('插入页码字段'));
-      await ready();
-      await shown(region(4, 'footer') + ' [data-word-page-field="PAGE"]', '4');
-      await shot('checklist-docx-page-stories-dialog');
-      await closeStory();
-      await saveDocument();
-      const saved = unzipSync(readFileSync(join(project, name)));
-      const source = unzipSync(readFileSync(join(mediaFixture, '__echoink_document_fixtures__', 'docx', name)));
-      assert.deepEqual(saved['word/footer1.xml'], source['word/footer1.xml']);
-      assert.deepEqual(saved['word/_rels/footer2.xml.rels'], source['word/_rels/footer1.xml.rels']);
-      assert.match(Buffer.from(saved['word/footer3.xml']).toString(), /<w:fldSimple w:instr=" PAGE ">/u);
-      if (savedChecklistSamples) copyFileSync(join(project, name), join(savedChecklistSamples, 'docx-22-desktop-saved.docx'));
-      await click('[role=tab][aria-label="插入"]');
-      await hit('Word ribbon page number shortcut', '.office-ribbon-body button[aria-label="页码"]');
-      await ready();
-      assert.equal(await evaluate(`document.activeElement === ${ui(control('插入页码字段'))}`), true);
-      await closeStory();
-      await readable('check the saved Word story in the normal reader');
-      await shown(region(4, 'footer'), 'Even inspection folio · 4');
-      passed('DOCX-E141');
-      await toggleMax(false);
-    }
+    const { checkDocxRelayPageStories } = await import('./check-docx-page-stories-desktop.mjs');
+    await checkDocxRelayPageStories({ openOffice, reopenSavedOffice, saveDocument, resize, evaluate, until, hit,
+      click, mousePoint, valueOf, ui, call, passed, shot, project, savedChecklistSamples, toggleMax, host, activeDocument });
 
     {
       const name = 'docx-23-valve-marker-pictures.docx';

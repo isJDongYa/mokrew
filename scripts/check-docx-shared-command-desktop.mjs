@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { unzipSync } from 'fflate';
-import { fullText, selectedText, sharedCommandFixtures as formatFixtures, wordFormatCommand } from './docx-shared-command-cases.mjs';
+import { fullText, selectedText, sharedCommandFixtures as formatFixtures } from './docx-shared-command-cases.mjs';
 
 const revisionFixture = 'docx-05-tracked-changes-comments.docx';
 export const sharedCommandFixtures = [...formatFixtures, revisionFixture];
@@ -48,17 +48,26 @@ export async function checkDocxSharedCommand(context) {
   const scope = { workspace: entry.workspaceId, ...(entry.homeWorkspaceId ? { homeWorkspace: entry.homeWorkspaceId } : {}),
     ...(entry.sessionId ? { session: entry.sessionId } : {}) };
   const invoke = (method, input) => host.runtime.dispatch('tool.invoke', { ...scope, name: method, input });
-  const toolRead = async () => {
-    let response = await invoke('document_read', { id });
+  const toolRead = async (word, documentId = id) => {
+    let response = await invoke('document_read', { id: documentId, ...(word ? { word } : {}) });
     if (response.detailResource) response = JSON.parse(host.runtime.resources.bytes(response.detailResource).toString());
     assert.equal(response.ok, true);
     return JSON.parse(response.text);
   };
-  const view = await toolRead();
-  const model = view.content.word.blocks.find(block => block.text === fullText);
+  const search = await toolRead({ scope: 'search', query: selectedText });
+  assert.equal(search.content.word.items.length, 1);
+  const [selection] = search.content.word.items;
+  const view = await toolRead({ scope: 'paragraph', id: selection.paragraphId,
+    offset: selection.startOffset, limit: selection.endOffset - selection.startOffset });
+  const model = view.content.word;
   assert.equal(view.document.id, id);
+  assert.equal(view.document.revision, search.document.revision);
+  assert.equal(model.text, selectedText);
   assert.ok(model.runs.find(run => run.text === selectedText)?.bold);
-  const expected = { id, revision: view.document.revision, command: wordFormatCommand(model.id, { italic: true }) };
+  const expected = { id, revision: view.document.revision, command: {
+    kind: 'word.setRunFormat', paragraphId: model.id, startOffset: model.startOffset, endOffset: model.endOffset,
+    format: { italic: true },
+  } };
   const change = await invoke('document_edit', expected);
   assert.equal(change.ok, true);
   assert.equal(change.value.id, id);
@@ -125,20 +134,59 @@ export async function checkDocxSharedCommand(context) {
   await shot('docx-83-unsaved-ast-reader');
   await hit('Return to the existing edit session', editMode);
 
+  const tableRead = await toolRead({ scope: 'table', id: table.id, offset: 1, limit: 1 });
+  assert.equal(tableRead.content.word.table.columnCount, 2);
+  assert.equal(tableRead.content.word.total, 3);
+  const [middle] = tableRead.content.word.items;
+  const [left, right] = middle.cells;
+  const mergedText = ['Combined handover', 'Pressure and flow verified'];
+  const merge = await invoke('document_edit', {
+    id,
+    revision: tableRead.document.revision,
+    command: { kind: 'document.batch', commands: [
+      { kind: 'word.setParagraph', paragraphId: left.firstBlock.id, runs: [{ text: mergedText[0] }] },
+      { kind: 'word.setParagraph', paragraphId: right.firstBlock.id, runs: [{ text: mergedText[1] }] },
+      { kind: 'word.mergeTableCells', tableId: table.id, startCellId: left.id, endCellId: right.id },
+    ] },
+  });
+  assert.equal(merge.ok, true);
+  const visibleMergedTable = () => evaluate(`(() => {
+    const table = document.querySelector(${q(paper + ' table')});
+    if (!table || table.rows.length !== 3 || table.querySelectorAll(':scope > colgroup > col').length !== 2) return false;
+    const [first, row, last] = table.rows;
+    const merged = row.cells[0];
+    if (row.dataset.wordRow !== ${q(middle.id)} || row.cells.length !== 1 || merged?.colSpan !== 2
+        || first.cells.length !== 2 || last.cells.length !== 2 || merged.dataset.wordCell !== ${q(left.id)}) return false;
+    const box = merged.getBoundingClientRect();
+    return box.height > 0 && Math.abs(box.left - first.cells[0].getBoundingClientRect().left) < 1
+      && Math.abs(box.right - first.cells[1].getBoundingClientRect().right) < 1
+      && [...merged.querySelectorAll('p')].map(p => p.textContent).join('|') === ${q(mergedText.join('|'))};
+  })()`);
+  await until(visibleMergedTable, 'The merged middle row spans the rendered width of both native grid columns');
+  const mergedTable = await toolRead({ scope: 'table', id: table.id, column: 2, offset: 1, limit: 1 });
+  assert.equal(mergedTable.content.word.table.columnCount, 2);
+  assert.deepEqual(mergedTable.content.word.items[0].cells.map(cell => [cell.id, cell.column, cell.colSpan]), [[left.id, 1, 2]]);
+  assert.deepEqual(readFileSync(join(project, name)), beforeFile);
+  await shot('docx-83-scoped-agent-merged-row-before-save');
+
   await saveDocument();
   const bytes = readFileSync(join(project, name));
   const xml = Buffer.from(unzipSync(bytes)['word/document.xml']).toString();
   assert.match(xml, /<w:rPr><w:b\/><w:bCs\/><w:i\/><w:iCs\/><\/w:rPr><w:t>Pilot valve/u);
+  assert.match(xml, /<w:gridSpan w:val="2"\s*\/>/u);
   if (savedChecklistSamples) {
     mkdirSync(savedChecklistSamples, { recursive: true });
     writeFileSync(join(savedChecklistSamples, 'docx-83-saved-agent-and-editor.docx'), bytes);
   }
   await reopenSavedOffice(name, '.office-page');
   await visibleFormat(true, 'Reopening the saved DOCX paints both styles on the original native text range');
-  await until(() => visibleTable(3), 'The compiler output reopens with the same rendered three-row table');
+  await until(visibleMergedTable, 'The compiler output reopens with the same three rows and rendered two-column span');
+  const reopenedTable = await toolRead({ scope: 'table', id: table.id, column: 2, offset: 1, limit: 1 }, await activeDocument());
+  assert.deepEqual(reopenedTable.content.word, mergedTable.content.word);
   await until(async () => (await paperWidth()) > oldPaperWidth, 'Reopened page retains the edited dimensions');
   await shot('docx-83-reopened-shared-native-run');
-  passed('DOCX-E025', 'DOCX-E028', 'DOCX-E150', 'DOCX-E503', 'DOCX-E504', 'DOCX-E512', 'DOCX-R402', 'DOCX-R403');
+  passed('DOCX-E025', 'DOCX-E028', 'DOCX-E150', 'DOCX-E503', 'DOCX-E504', 'DOCX-E512', 'DOCX-R402', 'DOCX-R403',
+    'DOCX-A024', 'DOCX-E519', 'DOCX-R048');
 
   const focusedText = text => evaluate(`[...document.querySelectorAll('.document-body p[data-paragraph]')]
     .some(node => node.innerText === ${q(text)} && node.getBoundingClientRect().height > 0)`);

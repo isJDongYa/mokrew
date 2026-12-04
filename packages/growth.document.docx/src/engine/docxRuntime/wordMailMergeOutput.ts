@@ -4,11 +4,12 @@ import {
 } from '@mokrew/document/opc/ooxml/index';
 import { readArchiveText, writeArchiveText, writeOoxmlArchive } from '@mokrew/document/opc/opc/package';
 import { zipSync } from 'fflate';
-import { parseDocxDocumentAst, projectDocxDocumentAst } from './ast/documentAst.js';
-import { parseWordAst } from './engine/wordDocumentEditor.part04.js';
-import { createRun } from './engine/wordDocumentEditor.part06.js';
+import { parseDocxDocumentAst } from './parser/document.js';
+import { projectDocxDocumentAst } from './render/projection.js';
+import { parseWordAst } from './editor/native/wordDocumentEditor.part04.js';
+import { createRun } from './editor/native/wordDocumentEditor.part06.js';
 import { deterministicWordIdentifier, directWordChild, isWord, wordAttribute, wordElement, wordName,
-  wordValElement } from './engine/wordDocumentEditor.part09.js';
+  wordValElement } from './editor/native/wordDocumentEditor.part09.js';
 import { documentBytesAfterMerge, flattenWordMailMergeRecord, individualWordMergeFiles, materializeWordMailMergeRecord, wordMergeFileName } from './wordMailMergeRuntime.js';
 
 const documentMime = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';

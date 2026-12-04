@@ -9,22 +9,20 @@ import { extname } from 'node:path';
 import { removeOoxmlDigitalSignatures } from '@mokrew/document/opc/ooxml/digitalSignatures';
 import { decryptOfficeOpenXmlPackage, encryptOfficeOpenXmlPackage, inspectOfficeCompoundContainer } from '@mokrew/document/opc/ooxml/encryption';
 import { normalizePartPath } from '@mokrew/document/opc/projection/pathUtils';
-import {
-  applyDocxDocumentAstCommand,
-  materializeDocxDocumentAst,
-  parseDocxDocumentAst,
-  projectDocxDocumentAst,
-} from './ast/documentAst.js';
-import { applyWordDocumentCommand, projectWordReviewNodes } from './engine/wordDocumentEditor.js';
-import { editDocxMainPart, supportsDocxMainPartEdit } from './ast/editor.js';
-import { createDocxMainPartDraft, readDocxMainPart } from './ast/mainPart.js';
+import { parseDocxDocumentAst } from './parser/document.js';
+import { projectDocxDocumentAst } from './render/projection.js';
+import { prepareDocxCommand } from './editor/commands.js';
+import { compileDocxArchive, compileDocxPackageEntries } from './compiler/package.js';
+import { applyWordDocumentCommand, projectWordReviewNodes } from './editor/native/wordDocumentEditor.js';
+import { editDocxParts, supportsDocxPartEdit } from './editor/transaction.js';
+import { createDocxXmlPartDraft } from './ast/xmlPart.js';
 import { exportWordMailMerge } from './wordMailMergeOutput.js';
 import { projectWordMailMergeRecord } from './wordMailMergeRuntime.js';
-import { readWordFontPart } from './preview/wordFontPart.js';
+import { readWordFontPart } from './parser/wordFontPart.js';
 import { readWordPackage } from './wordPackage.js';
 import { inspectWordSourceAttributes, wordSourceParts } from './wordSourceAttributes.js';
 import { applyOoxmlCustomPropertyCommand } from '@mokrew/document/opc/ooxml/properties';
-import { readWordReferencedDocument } from './ast/wordLinkedEdits.js';
+import { readWordReferencedDocument } from './editor/wordLinkedEdits.js';
 import { assertWordReadOnlyRangeEdit } from './wordPermissionRanges.js';
 
 const officeCryptography = { createCipheriv, createDecipheriv, createHash, createHmac, timingSafeEqual };
@@ -49,7 +47,7 @@ export function createDocxDocumentSession(filePath, input, options = {}) {
   const sourceDigest = sha256Hex(originalBytes);
 
   const snapshot = () => Object.freeze({ ast: documentAst, sourceEntries, legacyFallbackCount });
-  const materializedEntries = () => materializeDocxDocumentAst(documentAst, sourceEntries, options.clock);
+  const materializedEntries = () => compileDocxPackageEntries(documentAst.xmlParts, sourceEntries);
   const restore = (value) => {
     documentAst = value.ast;
     sourceEntries = value.sourceEntries;
@@ -63,13 +61,8 @@ export function createDocxDocumentSession(filePath, input, options = {}) {
   });
   const applyOne = (working, command) => {
     assertWordReadOnlyRangeEdit(working.ast.word, command);
-    const editMainPart = supportsDocxMainPartEdit(command);
-    if (working.ast.noteEdits.length || working.ast.bookmarkEdits.length || editMainPart && working.ast.dirtyNodeIds.length) {
-      const entries = materializeDocxDocumentAst(working.ast, working.sourceEntries, options.clock);
-      working = { ...working, sourceEntries: entries, ast: parseDocxDocumentAst(entries, filePath) };
-    }
     if (command.kind === 'document.removeDigitalSignatures') {
-      const entries = materializeDocxDocumentAst(working.ast, working.sourceEntries, options.clock);
+      const entries = compileDocxPackageEntries(working.ast.xmlParts, working.sourceEntries);
       const before = cloneEntries(entries);
       removeOoxmlDigitalSignatures(entries, working.ast.container);
       const changedParts = changedArchiveParts(before, entries);
@@ -79,7 +72,7 @@ export function createDocxDocumentSession(filePath, input, options = {}) {
       };
     }
     if (command.kind === 'word.setCustomProperty') {
-      const entries = materializeDocxDocumentAst(working.ast, working.sourceEntries, options.clock);
+      const entries = compileDocxPackageEntries(working.ast.xmlParts, working.sourceEntries);
       const receipt = applyOoxmlCustomPropertyCommand(entries, command);
       if (!receipt.changed) return { ...working, result: legacyChangeResult(command, []) };
       return {
@@ -88,47 +81,27 @@ export function createDocxDocumentSession(filePath, input, options = {}) {
       };
     }
     if (!command.kind.startsWith('word.')) throw new Error(`DOCX does not support edit command ${command.kind}`);
-    const change = applyDocxDocumentAstCommand(working.ast, command, { sourceByteLength });
-    if (editMainPart) {
-      const { writeCommand, skipWrite, ...native } = change ?? {};
-      if (skipWrite) return { ...working, result: legacyChangeResult(command, []) };
-      const edit = editDocxMainPart(working.ast.mainPart, working.sourceEntries, writeCommand ?? command, options.clock);
+    const change = prepareDocxCommand(working.ast, command, { sourceByteLength });
+    const { ast: _plannedAst, writeCommand = command, skipWrite, ...metadata } = change ?? {};
+    if (skipWrite) return { ...working, result: legacyChangeResult(command, []) };
+
+    if (supportsDocxPartEdit(writeCommand)) {
+      const edit = editDocxParts(working.ast, working.sourceEntries, writeCommand, options.clock);
       if (!edit.changedParts.length) return { ...working, result: legacyChangeResult(command, []) };
-      const ast = parseDocxDocumentAst(edit.entries, filePath, edit.mainPart);
-      const result = { ...legacyChangeResult(command, edit.changedParts), ...native, ast, changed: true };
+      const ast = parseDocxDocumentAst(edit.entries, filePath, edit.xmlParts);
+      const result = { ...legacyChangeResult(command, edit.changedParts), ...metadata, changed: true, ast };
       return { ...working, ast, sourceEntries: edit.entries, result: Object.freeze(result) };
     }
-    if (change) {
-      const { writeCommand, skipWrite, ...native } = change;
-      if (skipWrite) return { ...working, result: Object.freeze({ changed: false, changedParts: Object.freeze([]) }) };
-      const before = materializeDocxDocumentAst(working.ast, working.sourceEntries, options.clock);
-      const validationEntries = cloneEntries(before);
-      applyWordDocumentCommand(validationEntries, writeCommand ?? native.ast.bookmarkEdits.at(-1) ?? native.ast.noteEdits.at(-1) ?? command, options.clock);
-      const changedParts = changedArchiveParts(before, validationEntries);
-      if (!changedParts.length) {
-        return {
-          ast: working.ast,
-          sourceEntries: working.sourceEntries,
-          fallbackCount: working.fallbackCount,
-          result: Object.freeze({ changed: false, changedParts: Object.freeze([]) }),
-        };
-      }
-      const ast = native.reparseAfterWrite ? parseDocxDocumentAst(validationEntries, filePath) : native.ast;
-      return {
-        ast, sourceEntries: native.reparseAfterWrite ? validationEntries : working.sourceEntries,
-        fallbackCount: working.fallbackCount,
-        result: Object.freeze({ ...native, ast, changedParts: Object.freeze(changedParts) }),
-      };
-    }
-    const entries = materializeDocxDocumentAst(working.ast, working.sourceEntries, options.clock);
-    const before = cloneEntries(entries);
-    applyWordDocumentCommand(entries, command, options.clock);
+
+    const before = compileDocxPackageEntries(working.ast.xmlParts, working.sourceEntries);
+    const entries = cloneEntries(before);
+    applyWordDocumentCommand(entries, writeCommand, options.clock);
     const changedParts = changedArchiveParts(before, entries);
+    if (!changedParts.length) return { ...working, result: legacyChangeResult(command, []) };
+    const ast = parseDocxDocumentAst(entries, filePath);
     return {
-      ast: changedParts.length ? parseDocxDocumentAst(entries, filePath) : working.ast,
-      sourceEntries: changedParts.length ? entries : working.sourceEntries,
-      fallbackCount: changedParts.length ? working.fallbackCount + 1 : working.fallbackCount,
-      result: legacyChangeResult(command, changedParts),
+      ast, sourceEntries: entries, fallbackCount: working.fallbackCount + (change ? 0 : 1),
+      result: Object.freeze({ ...legacyChangeResult(command, changedParts), ...metadata, changed: true, ast }),
     };
   };
   const execute = (command) => {
@@ -169,7 +142,7 @@ export function createDocxDocumentSession(filePath, input, options = {}) {
       history = historyBefore;
     } });
   };
-  const serializePackage = () => documentAst === originalAst ? Buffer.from(originalBytes) : writeOoxmlArchive(materializedEntries());
+  const serializePackage = () => documentAst === originalAst ? Buffer.from(originalBytes) : compileDocxArchive(documentAst, sourceEntries);
 
   const recordSerialized = output => {
     lastSerialized = { ast: documentAst, byteLength: output.length };
@@ -289,13 +262,12 @@ export function createDocxDocumentSession(filePath, input, options = {}) {
       if (!previews) reviewProjections.set(documentAst, previews = new Map());
       let projection = previews.get(reviewMode);
       if (!projection) {
-        const hasPendingEdits = documentAst.dirtyNodeIds.length > 0;
-        const entries = hasPendingEdits ? materializedEntries() : sourceEntries;
-        const path = documentAst.mainPart.path;
-        const source = hasPendingEdits ? readDocxMainPart(path, entries) : documentAst.mainPart;
-        const draft = createDocxMainPartDraft(source);
-        projectWordReviewNodes(entries, path, draft.tree, documentAst.word.revisions, reviewMode === 'final' ? 'accept' : 'reject');
-        projection = parseDocxDocumentAst(entries, filePath, draft.commit());
+        const source = documentAst.mainPart;
+        const draft = createDocxXmlPartDraft(source);
+        projectWordReviewNodes(sourceEntries, source.path, draft.tree, documentAst.word.revisions,
+          reviewMode === 'final' ? 'accept' : 'reject');
+        const parts = documentAst.xmlParts.map(part => part === source ? draft.commit() : part);
+        projection = parseDocxDocumentAst(sourceEntries, filePath, parts);
         previews.set(reviewMode, projection);
       }
       const result = projectDocxDocumentAst(projection, filePath, resourceUrlBuilder);

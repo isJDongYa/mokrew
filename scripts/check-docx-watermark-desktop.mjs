@@ -68,7 +68,7 @@ export async function checkDocxWatermark({openOffice,reopenSavedOffice,saveDocum
   const textArchive=saved();
   const textHeader=nativeHeaders(textArchive)[0];
   assert.match(textHeader,/<wp:anchor[^>]+behindDoc="1"/u);
-  assert.match(textHeader,/<wp:docPr[^>]+name="MokrewWatermarkText"/u);
+  assert.match(textHeader,/<wp:docPr[^>]+name="EchoInkWatermarkText"/u);
   assert.match(textHeader,/<w:t[^>]*>REVIEW COPY<\/w:t>/u);
   assert.match(textHeader,/<w14:alpha w14:val="34000"/u);
   assert.ok(!textHeader.includes('PowerPlusWaterMarkObject077'));
@@ -96,10 +96,16 @@ export async function checkDocxWatermark({openOffice,reopenSavedOffice,saveDocum
   await saveDocument();
   const pictureArchive=saved();
   const pictureHeader=nativeHeaders(pictureArchive)[0];
-  assert.match(pictureHeader,/<wp:docPr[^>]+name="MokrewWatermarkPicture"/u);
+  assert.match(pictureHeader,/<wp:docPr[^>]+name="EchoInkWatermarkPicture"/u);
   assert.match(pictureHeader,/<a:alphaModFix amt="28000"\/>/u);
-  assert.ok(Object.entries(pictureArchive).some(([path,value])=>path.startsWith('word/media/')
-    && Buffer.from(value).equals(readFileSync(picture))),'the isolated picture is stored as an unmodified native embedded part');
+  const pictureBytes = readFileSync(picture);
+  const mediaPart = Object.keys(pictureArchive).find(path => path.startsWith('word/media/')
+    && Buffer.from(pictureArchive[path]).equals(pictureBytes));
+  assert.ok(mediaPart, 'the isolated picture is stored as an unmodified native embedded part');
+  const imageReference = 'Target="' + mediaPart.slice('word/'.length) + '"';
+  const hasImageReference = archive => Object.entries(archive).some(([path, value]) =>
+    /^word\/_rels\/header\d+\.xml\.rels$/u.test(path) && Buffer.from(value).toString().includes(imageReference));
+  assert.equal(hasImageReference(pictureArchive), true);
   await reopenSavedOffice(name,paper(1));
   await waitMark(1,'picture');
   await waitMark(2,'picture');
@@ -119,9 +125,9 @@ export async function checkDocxWatermark({openOffice,reopenSavedOffice,saveDocum
 
   const finalArchive=saved();
   const remaining=nativeHeaders(finalArchive);
-  assert.ok(remaining.some(value=>value.includes(headerText) && !value.includes('MokrewWatermark')));
-  assert.ok(remaining.some(value=>value.includes(headerText) && value.includes('MokrewWatermarkPicture')));
-  assert.equal(remaining.filter(value=>value.includes('MokrewWatermarkPicture')).length,1);
+  assert.ok(remaining.some(value=>value.includes(headerText) && !value.includes('EchoInkWatermark')));
+  assert.ok(remaining.some(value=>value.includes(headerText) && value.includes('EchoInkWatermarkPicture')));
+  assert.equal(remaining.filter(value=>value.includes('EchoInkWatermarkPicture')).length,1);
   await reopenSavedOffice(name,paper(1));
   await waitMark(2,'picture');
   assert.equal(await evaluate('Boolean('+q(watermark(1))+')'),false);
@@ -135,6 +141,23 @@ export async function checkDocxWatermark({openOffice,reopenSavedOffice,saveDocum
   await shot('docx-77-section-watermark-isolated-reopen');
   copy('docx-watermark-final-saved.docx');
   passed('DOCX-E145');
+
+  await enterDesign();
+  await evaluate(q(center(2))+'.scrollIntoView({block:"center"});'+q(center(2))+'.focus({preventScroll:true})');
+  await evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
+  await hit('remove the final section watermark',action('Remove section watermark'));
+  const noPictures = () => evaluate('!'+q(watermark(1))+'&&!'+q(watermark(2)));
+  await until(noPictures, 'removing the last owner removes both visible watermarks');
+  await saveDocument();
+  const withoutImage = saved();
+  assert.equal(withoutImage[mediaPart], undefined);
+  assert.equal(hasImageReference(withoutImage), false);
+  await reopenSavedOffice(name,paper(2));
+  await until(noPictures, 'reopening the saved document keeps both headers clear of watermarks');
+  assert.equal(await story(1),headerText);
+  assert.equal(await story(2),headerText);
+  copy('docx-watermark-without-assets-saved.docx');
+  passed('DOCX-C015');
   await toggleMax(false);
   await resize(1280,900);
 }

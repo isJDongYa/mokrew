@@ -4,8 +4,8 @@ import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { unzipSync } from 'fflate';
 import { writeOoxmlArchive } from '../dist/tree/node_modules/@mokrew/document/dist/opc/opc/package.js';
-import { compileDocxPackageEntries } from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/ast/compiler.js';
-import { readDocxMainPart } from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/ast/mainPart.js';
+import { compileDocxPackageEntries } from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/compiler/package.js';
+import { readDocxXmlPart } from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/parser/xmlPart.js';
 import { createDocxDocumentSession as open } from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/session.js';
 import { assertWordStructureEdits, structureFixtures, wordStructureEdits } from './check-docx-structure-desktop.mjs';
 
@@ -58,7 +58,7 @@ test('DOCX direct AST combines text formatting, table insertion and sectional la
   assert.ok(Object.isFrozen(before.mainPart.tree.children));
   assert.equal(before.word.documentFamily, 'transitional');
   assert.equal(before.mainPart.path, 'word/document.xml');
-  const parsedMain = readDocxMainPart(before.mainPart.path, new Map(Object.entries(originalEntries)));
+  const parsedMain = readDocxXmlPart(before.mainPart.path, new Map(Object.entries(originalEntries)));
   assert.equal(parsedMain.tree.children.find(node => node.kind === 'element').name.localName, 'document');
   assert.deepEqual(parsedMain.tree, before.mainPart.tree);
 
@@ -102,7 +102,7 @@ test('DOCX direct AST combines text formatting, table insertion and sectional la
       assert.deepEqual(compiledEntries[path], originalEntries[path], path);
     }
   }
-  const fromSnapshot = compileDocxPackageEntries(after.mainPart, new Map(Object.entries(originalEntries)));
+  const fromSnapshot = compileDocxPackageEntries(after.xmlParts, new Map(Object.entries(originalEntries)));
   const compilerOnly = open(documentName, writeOoxmlArchive(fromSnapshot));
   const reopened = open(documentName, outputBytes);
   verifyDocument(compilerOnly, target.id, grid.rows[0].id, section.pageLayout.width);
@@ -238,11 +238,11 @@ test('DOCX compiles combined page, column and section breaks from the modified n
   assert.equal(session.state().legacyFallbackCount, 0);
   const snapshot = session.ast();
   assert.equal(snapshot.mainPart.modified, true);
-  assert.equal(snapshot.dirtyNodeIds.length, 0);
+  assert.deepEqual(snapshot.xmlParts.filter(part => part.modified).map(part => part.path), [baseline.mainPart.path]);
   assertWordStructureEdits(snapshot.word, plan);
   assertWordStructureEdits(session.preview().word, plan);
 
-  const compiled = compileDocxPackageEntries(snapshot.mainPart, entries);
+  const compiled = compileDocxPackageEntries(snapshot.xmlParts, entries);
   const output = writeOoxmlArchive(compiled);
   assert.deepEqual(unzipSync(session.serialize()), unzipSync(output));
   const reopened = open(name, output);

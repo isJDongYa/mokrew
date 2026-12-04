@@ -1,8 +1,9 @@
 // @ts-nocheck
 import { basename, extname } from 'node:path';
 import { cloneArchiveEntries, writeOoxmlArchive } from '@mokrew/document/opc/opc/package';
-import { applyWordDocumentCommand } from './engine/wordDocumentEditor.js';
-import { parseDocxDocumentAst, projectDocxDocumentAst } from './ast/documentAst.js';
+import { applyWordDocumentCommand } from './editor/native/wordDocumentEditor.js';
+import { parseDocxDocumentAst } from './parser/document.js';
+import { projectDocxDocumentAst } from './render/projection.js';
 import { evaluateWordFieldResults } from './wordFieldEvaluation.js';
 import { wordMailMergeRows, wordMergeOpcodes } from './wordMailMergeRules.js';
 

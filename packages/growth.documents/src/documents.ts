@@ -31,6 +31,21 @@ const xrefCompanionLimit = 8;
 const xrefStorageId = /^xref-[a-f0-9-]{36}$/u;
 type NativeDocumentCommand = Fields & { kind: string };
 const commandKind = /^[a-z][a-z0-9]*(?:\.[A-Za-z][A-Za-z0-9]*)+$/u;
+const wordReadSelectorSchema = {
+  type: 'object',
+  description: 'DOCX 仅返回当前 AST 的所需范围。没有指定 word 时返回原有预览结构。',
+  required: ['scope'],
+  properties: {
+    scope: { type: 'string', enum: ['overview', 'outline', 'body', 'section', 'paragraph', 'table', 'cell', 'search'],
+      description: 'overview 列出各节及版式，outline 列出标题，body 列出正文块。section、paragraph、table、cell 按节点 ID 读取。search 在正文和表格内查找文字。' },
+    id: { type: 'string', description: 'section、paragraph、table 或 cell 对应的节点 ID，从此前读取结果中取得。' },
+    query: { type: 'string', minLength: 1, maxLength: 512, description: 'search 需要的文字，按字面匹配，忽略大小写。' },
+    offset: { type: 'integer', minimum: 0, description: '分页起点，默认 0，续读使用上次返回的 nextOffset。paragraph 的单位为 UTF-16。' },
+    limit: { type: 'integer', minimum: 1, description: '本次最多返回的条数（最高 100）。paragraph 按 UTF-16 文字长度限制（最高 8000）。' },
+    column: { type: 'integer', minimum: 1, description: 'table 可选，只返回与指定网格列相交的单元格。第一列为 1。' },
+  },
+  additionalProperties: false,
+};
 const nativeDocumentCommandSchema = {
   type: 'object',
   required: ['kind'],
@@ -414,6 +429,9 @@ export class Documents {
   }
   async preview(id: string, request: Fields = {}, signal?: AbortSignal): Promise<unknown> {
     const entry = this.get(id);
+    if (request.view === 'word-agent-ast' && entry.format !== 'docx') {
+      throw new Error('Word AST 按需读取只支持 DOCX 文档');
+    }
     const officeConversion = request.view === 'pdf-pptx-conversion' ? 'pptx'
       : request.view === 'pdf-xlsx-conversion' ? 'xlsx' : request.view === 'pdf-docx-conversion' ? 'docx' : undefined;
     if (officeConversion) {
@@ -449,7 +467,11 @@ export class Documents {
       }
       return { document: this.view(entry), content };
     }
-    return { document: this.view(entry), content: await provider.project(id, request, signal) };
+    const content = await provider.project(id, request, signal);
+    if (request.view === 'word-agent-ast' && this.get(id).revision !== entry.revision) {
+      throw new Error('Word 文档版本在读取期间发生变化，请重新读取');
+    }
+    return { document: this.view(entry), content };
   }
 
   private async previewPdfOffice(entry:DocumentEntry,format:'pptx'|'xlsx'|'docx',pages:unknown,context:ToolContext) {
@@ -1135,14 +1157,16 @@ export class Documents {
         return { ok: true, text: JSON.stringify(value), value, views: [{ type: 'document', resource: value.id, name: value.name }] };
       });
     }, true));
-    this.tools.register(tool('document_read', '读取共享文档引擎的结构、当前文档 revision 和预览数据。', {
-      id: text, page: { type: 'integer' },
+    this.tools.register(tool('document_read', '读取当前文档的结构和 revision。DOCX 可用 word 指定要读取的 AST 范围。', {
+      id: text, page: { type: 'integer' }, word: wordReadSelectorSchema,
     }, ['id'], (args, context) => {
       const value = document(args, context);
       return { canRetry: true,
         execute: async () => {
-          const request = context.callId === undefined ? args : {};
-          const content = await this.preview(value.id, { ...request, page: args.page ?? 1 }, context.signal);
+          const request = args.word === undefined
+            ? { ...(context.callId === undefined ? args : {}), page: args.page ?? 1 }
+            : { view: 'word-agent-ast', selector: args.word };
+          const content = await this.preview(value.id, request, context.signal);
           return { ok: true, text: JSON.stringify(content) };
         },
       };
