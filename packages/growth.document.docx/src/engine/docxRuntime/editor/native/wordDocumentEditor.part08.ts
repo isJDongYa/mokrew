@@ -915,26 +915,27 @@ function replacePartRelationshipTarget(entries, sourcePartPath, relationshipId, 
     return oldPartPath;
 }
 
-function removeRelationshipAndUnusedPart(entries, sourcePartPath, relationshipId) {
-    const target = relationshipTargetById(entries, sourcePartPath, relationshipId);
-    removePartRelationship(entries, sourcePartPath, relationshipId);
-    removePartIfUnreferenced(entries, target);
+function removeRelationshipAndUnusedPart(entries, sourcePartPath, relationshipId, partChanges?) {
+    const target = relationshipTargetById(entries, sourcePartPath, relationshipId, partChanges);
+    removePartRelationship(entries, sourcePartPath, relationshipId, partChanges);
+    removePartIfUnreferenced(entries, target, partChanges);
 }
 
-function removePartIfUnreferenced(entries, partPath) {
-    if (!partPath || !entries.has(partPath) || archivePartIsReferenced(entries, partPath))
+function removePartIfUnreferenced(entries, partPath, partChanges?) {
+    const parts = partChanges ?? entries;
+    if (!partPath || !parts.has(partPath) || archivePartIsReferenced(entries, partPath, partChanges))
         return;
-    entries.delete(partPath);
-    entries.delete(relationshipPartPath(partPath));
-    removeContentTypeOverride(entries, `/${partPath}`);
+    parts.delete(partPath);
+    parts.delete(relationshipPartPath(partPath));
+    removeContentTypeOverride(entries, `/${partPath}`, partChanges);
 }
 
-function archivePartIsReferenced(entries, partPath) {
-    for (const relationshipsPath of entries.keys()) {
+function archivePartIsReferenced(entries, partPath, partChanges?) {
+    for (const relationshipsPath of (partChanges ?? entries).keys()) {
         if (!relationshipsPath.endsWith('.rels'))
             continue;
         const sourcePartPath = sourcePartPathFromRelationships(relationshipsPath);
-        const document = parseOoxmlXml(readArchiveText(entries, relationshipsPath), relationshipsPath);
+        const document = partChanges?.inspect(relationshipsPath) ?? parseOoxmlXml(readArchiveText(entries, relationshipsPath), relationshipsPath);
         const root = document.children.find((node) => node.kind === 'element');
         if (!root)
             continue;

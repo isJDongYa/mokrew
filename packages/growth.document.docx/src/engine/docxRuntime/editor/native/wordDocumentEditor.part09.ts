@@ -280,17 +280,19 @@ function drawingOffsetFromPlacement(placement, name) {
     return Number.isFinite(parsed) ? parsed / 12_700 : undefined;
 }
 
-function addImageRelationship(entries, sourcePartPath, target, wordNamespace) {
+function addImageRelationship(entries, sourcePartPath, target, wordNamespace, partChanges?) {
     return ensurePartRelationship(entries, sourcePartPath, wordNamespace === OOXML_NAMESPACE.strictWordprocessingml
         ? 'http://purl.oclc.org/ooxml/officeDocument/relationships/image'
-        : 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/image', target);
+        : 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/image', target, undefined, partChanges);
 }
 
-function ensurePartRelationship(entries, sourcePartPath, type, target, targetMode) {
+function ensurePartRelationship(entries, sourcePartPath, type, target, targetMode, partChanges?) {
     const relationshipsPath = relationshipPartPath(sourcePartPath);
-    const document = entries.has(relationshipsPath)
-        ? parseOoxmlXml(readArchiveText(entries, relationshipsPath), relationshipsPath)
-        : parseOoxmlXml(`<Relationships xmlns="${OOXML_NAMESPACE.relationships}"/>`);
+    const document = (partChanges ?? entries).has(relationshipsPath)
+        ? partChanges?.read(relationshipsPath) ?? parseOoxmlXml(readArchiveText(entries, relationshipsPath), relationshipsPath)
+        : { kind: 'document', children: [ooxmlElement(ooxmlName('', 'Relationships', OOXML_NAMESPACE.relationships), [
+            { name: ooxmlName('', 'xmlns', 'http://www.w3.org/2000/xmlns/'), value: OOXML_NAMESPACE.relationships },
+        ])] };
     const root = document.children.find((node) => node.kind === 'element' && node.name.localName === 'Relationships');
     if (!root)
         throw new Error(`DOCX relationships root is missing: ${relationshipsPath}`);
@@ -312,12 +314,13 @@ function ensurePartRelationship(entries, sourcePartPath, type, target, targetMod
         unqualifiedAttribute('Target', target),
         ...(targetMode ? [unqualifiedAttribute('TargetMode', targetMode)] : []),
     ]));
-    writeArchiveText(entries, relationshipsPath, serializeOoxmlXml(document));
+    if (partChanges) partChanges.write(relationshipsPath, document);
+    else writeArchiveText(entries, relationshipsPath, serializeOoxmlXml(document));
     return id;
 }
 
-function relationshipTargetById(entries, sourcePartPath, relationshipId) {
-    const relationship = partRelationshipById(entries, sourcePartPath, relationshipId);
+function relationshipTargetById(entries, sourcePartPath, relationshipId, partChanges?) {
+    const relationship = partRelationshipById(entries, sourcePartPath, relationshipId, false, partChanges);
     const target = relationship?.target;
     if (!target || relationship?.targetMode === 'External')
         return undefined;
@@ -326,11 +329,11 @@ function relationshipTargetById(entries, sourcePartPath, relationshipId) {
         : path.posix.normalize(path.posix.join(path.posix.dirname(sourcePartPath), target));
 }
 
-function partRelationshipById(entries, sourcePartPath, relationshipId, allowExternal = false) {
+function partRelationshipById(entries, sourcePartPath, relationshipId, allowExternal = false, partChanges?) {
     const relationshipsPath = relationshipPartPath(sourcePartPath);
-    if (!entries.has(relationshipsPath))
+    if (!(partChanges ?? entries).has(relationshipsPath))
         return undefined;
-    const document = parseOoxmlXml(readArchiveText(entries, relationshipsPath), relationshipsPath);
+    const document = partChanges?.inspect(relationshipsPath) ?? parseOoxmlXml(readArchiveText(entries, relationshipsPath), relationshipsPath);
     const root = document.children.find((node) => (node.kind === 'element' && node.name.localName === 'Relationships'));
     const relationship = root && childOoxmlElements(root).find((element) => (element.name.localName === 'Relationship'
         && getOoxmlAttribute(element, undefined, 'Id') === relationshipId
@@ -343,18 +346,19 @@ function partRelationshipById(entries, sourcePartPath, relationshipId, allowExte
     return { type, target, ...(targetMode ? { targetMode } : {}) };
 }
 
-function removePartRelationship(entries, sourcePartPath, relationshipId) {
+function removePartRelationship(entries, sourcePartPath, relationshipId, partChanges?) {
     const relationshipsPath = relationshipPartPath(sourcePartPath);
-    if (!entries.has(relationshipsPath))
+    if (!(partChanges ?? entries).has(relationshipsPath))
         return;
-    const document = parseOoxmlXml(readArchiveText(entries, relationshipsPath), relationshipsPath);
+    const document = partChanges?.read(relationshipsPath) ?? parseOoxmlXml(readArchiveText(entries, relationshipsPath), relationshipsPath);
     const root = document.children.find((node) => (node.kind === 'element' && node.name.localName === 'Relationships'));
     const relationship = root && childOoxmlElements(root).find((element) => (element.name.localName === 'Relationship'
         && getOoxmlAttribute(element, undefined, 'Id') === relationshipId));
     if (!root || !relationship)
         throw new Error(`DOCX relationship does not exist: ${relationshipId}`);
     removeNode(root, relationship);
-    writeArchiveText(entries, relationshipsPath, serializeOoxmlXml(document));
+    if (partChanges) partChanges.write(relationshipsPath, document);
+    else writeArchiveText(entries, relationshipsPath, serializeOoxmlXml(document));
 }
 
 function nextWordStoryPartPath(entries, documentPartPath, story) {
@@ -383,9 +387,9 @@ function removeWordDocumentSetting(entries, documentPartPath, context, localName
     writeArchiveText(entries, settingsPath, serializeOoxmlXml(document));
 }
 
-function ensureContentTypeOverride(entries, partName, contentType) {
+function ensureContentTypeOverride(entries, partName, contentType, partChanges?) {
     const partPath = '[Content_Types].xml';
-    const document = parseOoxmlXml(readArchiveText(entries, partPath), partPath);
+    const document = partChanges?.read(partPath) ?? parseOoxmlXml(readArchiveText(entries, partPath), partPath);
     const root = document.children.find((node) => node.kind === 'element' && node.name.localName === 'Types');
     if (!root)
         throw new Error('OOXML content types root is missing');
@@ -402,12 +406,13 @@ function ensureContentTypeOverride(entries, partName, contentType) {
             unqualifiedAttribute('ContentType', contentType),
         ]));
     }
-    writeArchiveText(entries, partPath, serializeOoxmlXml(document));
+    if (partChanges) partChanges.write(partPath, document);
+    else writeArchiveText(entries, partPath, serializeOoxmlXml(document));
 }
 
-function removeContentTypeOverride(entries, partName) {
+function removeContentTypeOverride(entries, partName, partChanges?) {
     const partPath = '[Content_Types].xml';
-    const document = parseOoxmlXml(readArchiveText(entries, partPath), partPath);
+    const document = partChanges?.read(partPath) ?? parseOoxmlXml(readArchiveText(entries, partPath), partPath);
     const root = document.children.find((node) => (node.kind === 'element' && node.name.localName === 'Types'));
     if (!root)
         throw new Error('OOXML content types root is missing');
@@ -415,12 +420,13 @@ function removeContentTypeOverride(entries, partName) {
         && getOoxmlAttribute(element, undefined, 'PartName') === partName));
     if (override)
         removeNode(root, override);
-    writeArchiveText(entries, partPath, serializeOoxmlXml(document));
+    if (partChanges) partChanges.write(partPath, document);
+    else writeArchiveText(entries, partPath, serializeOoxmlXml(document));
 }
 
-function ensureImageContentType(entries, extension, mimeType) {
+function ensureImageContentType(entries, extension, mimeType, partChanges?) {
     const partPath = '[Content_Types].xml';
-    const document = parseOoxmlXml(readArchiveText(entries, partPath), partPath);
+    const document = partChanges?.read(partPath) ?? parseOoxmlXml(readArchiveText(entries, partPath), partPath);
     const root = document.children.find((node) => node.kind === 'element' && node.name.localName === 'Types');
     if (!root)
         throw new Error('OOXML content types root is missing');
@@ -435,7 +441,8 @@ function ensureImageContentType(entries, extension, mimeType) {
             unqualifiedAttribute('ContentType', mimeType),
         ]));
     }
-    writeArchiveText(entries, partPath, serializeOoxmlXml(document));
+    if (partChanges) partChanges.write(partPath, document);
+    else writeArchiveText(entries, partPath, serializeOoxmlXml(document));
 }
 
 function patchValChild(context, parent, localName, value) {

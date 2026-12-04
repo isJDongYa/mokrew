@@ -109,6 +109,8 @@ try {
       gridTable: ['./check-docx-grid-table-desktop.mjs', 'gridTableFixtures', 'checkDocxGridTable'],
       tableBorders: ['./check-docx-table-borders-desktop.mjs', 'tableBorderFixtures', 'checkDocxTableBorders'],
       themes: ['./check-docx-theme-desktop.mjs', 'themeFixtures', 'checkDocxTheme'],
+      namedStyles: ['./check-docx-named-styles-desktop.mjs', 'namedStyleFixtures', 'checkDocxNamedStyles'],
+      strictStyleParts: ['./check-docx-named-styles-desktop.mjs', 'strictNewStyleFixtures', 'checkDocxStrictNewStyleParts'],
       linkedFields: ['./check-docx-linked-fields-desktop.mjs', 'linkedFieldFixtures', 'checkDocxLinkedFields'],
       database: ['./check-docx-database-desktop.mjs', 'databaseFixtures', 'checkDocxDatabase'],
       controls: ['./check-docx-control-design-desktop.mjs', 'controlDesignFixtures', 'checkDocxControlDesign'],
@@ -167,6 +169,9 @@ try {
     'docx-38-intake-typography-log.docx', 'docx-39-west-reach-calibration-release.docx'];
   const docxInfrastructureName = 'sample1-infrastructure-e2e.docx';
   const docxBoundControlsName = 'sample1-content-controls-e2e.docx';
+  if (docxBatch === '41' && (!process.env.MOKREW_DOCX_SCENARIO || process.env.MOKREW_DOCX_SCENARIO === 'controls')) {
+    copyFileSync(join(mediaFixture, '__echoink_docx_e2e__', docxBoundControlsName), join(project, docxBoundControlsName));
+  }
   if (docxSource) {
     for (const name of docxSourceNames) copyFileSync(join(mediaFixture, '__echoink_document_fixtures__', 'docx', name), join(project, name));
     for (const name of [docxInfrastructureName, docxBoundControlsName]) copyFileSync(join(mediaFixture, '__echoink_docx_e2e__', name), join(project, name));
@@ -902,9 +907,11 @@ try {
   };
 
   const nativePptxVoiceOver = nativeVoiceOver && process.env.MOKREW_PPTX_SCENARIO === 'voiceOver';
-  if (nativeIme || nativePptxVoiceOver || nativeVoiceOver && process.env.MOKREW_PDF_SCENARIO === 'pdfVoiceOver') {
+  const strictStyleParts = docxBatch === '41' && process.env.MOKREW_DOCX_SCENARIO === 'strictStyleParts';
+  if (strictStyleParts || nativeIme || nativePptxVoiceOver || nativeVoiceOver && process.env.MOKREW_PDF_SCENARIO === 'pdfVoiceOver') {
     await hit('open the isolated fixture file tree', '#activity [data-rail-view="files"]');
-    for (const checkNative of nativePptxVoiceOver ? pptxScenarios : pdfScenarios) await checkNative({openOffice, activeDocument, reopenSavedOffice, saveDocument,
+    const focused = strictStyleParts ? docxScenarios : nativePptxVoiceOver ? pptxScenarios : pdfScenarios;
+    for (const checkNative of focused) await checkNative({openOffice, activeDocument, reopenSavedOffice, saveDocument,
       evaluate, until, shot, passed, hit, click, valueOf, toggleMax, resize, project, savedChecklistSamples, host, call,
       pressEnter, mouseClick, ui, mediaFixture, waitForForm, readable, gridValue, tree, desktopPid });
   } else {
@@ -4329,125 +4336,9 @@ try {
     }
 
     {
-      const name = 'docx-18-named-style-inheritance.docx';
-      await openOffice(name, '.office-page[data-document-page="1"]');
-      await click('button.document-mode[aria-label="编辑"]');
-      await hit('open Word formatting controls', '[role=tab][aria-label="开始"]');
-      const p = prefix => `(Array.from(document.querySelectorAll('.office-page p[data-paragraph]')).find(node => node.textContent.startsWith(${JSON.stringify(prefix)})))`;
-      const selectParagraph = async prefix => {
-        await until(() => evaluate(`(() => {
-          window.getSelection().removeAllRanges();
-          const paragraph = ${p(prefix)};
-          if (!paragraph) return false;
-          paragraph.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
-          return paragraph.classList.contains('office-active-object');
-        })()`), 'select paragraph ' + prefix);
-        await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
-      };
-      const first = p('Transfer entry');
-      const sibling = p('Sibling transfer entry');
-      const unstyled = p('Unstyled dispatch');
-      await until(() => evaluate(`(() => {
-        const paragraph = ${first};
-        const run = Array.from(paragraph?.querySelectorAll('.word-run') ?? []).find(node => node.textContent === 'reference reading');
-        if (!run) return false;
-        const range = document.createRange();
-        range.setStart(run.firstChild, 0);
-        range.setEnd(run.firstChild, 9);
-        const selection = window.getSelection();
-        selection.removeAllRanges();
-        selection.addRange(range);
-        paragraph.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
-        return selection.toString() === 'reference' && paragraph.classList.contains('office-active-object');
-      })()`), 'select only the first part of a named character span with local overrides');
-      await until(() => evaluate(ui('select[aria-label="字号"]') + '?.value === "21"'), 'Word ribbon refreshes to the selected local font size');
-      await hit('open character effects', 'button[aria-label="文字效果"]:not(:disabled)');
-      await hit('clear direct character overrides', '[role=menuitem][aria-label="清除文字格式"]');
-      await until(() => evaluate(`(() => {
-        const runs = Array.from(${first}?.querySelectorAll('.word-run') ?? []);
-        const selected = runs.find(run => run.textContent === 'reference');
-        const remainder = runs.find(run => run.textContent === ' reading');
-        if (!selected || !remainder) return false;
-        const a = getComputedStyle(selected);
-        const b = getComputedStyle(remainder);
-        return a.color === 'rgb(99, 60, 150)' && a.fontStyle === 'italic' && Math.abs(parseFloat(a.fontSize) - 56/3) < .03
-          && a.backgroundColor === 'rgba(0, 0, 0, 0)' && b.color === 'rgb(173, 49, 49)' && b.fontSize === '28px'
-          && b.backgroundColor === 'rgb(255, 255, 0)';
-      })()`), 'clearing direct overrides keeps the underlying named style and adjacent highlight');
-      passed('DOCX-E100');
-
-      const styleSelect = 'select[aria-label="段落样式"]';
-      await selectParagraph('Unstyled dispatch');
-      await valueOf(styleSelect, 'TransferNote');
-      await until(() => evaluate(`(() => {
-        const paragraph = ${unstyled};
-        const run = paragraph?.querySelector('.word-run');
-        return run && paragraph.style.marginLeft === '8pt' && paragraph.style.marginRight === '35pt'
-          && getComputedStyle(run).color === 'rgb(35, 78, 110)';
-      })()`), 'selecting a paragraph style updates the paper and keeps local right indentation');
-      passed('DOCX-E101');
-
-      await hit('open Word named style settings', '[role=tab][aria-label="设计"]');
-      await hit('show malformed inherited styles', 'button[aria-label="样式继承问题"]');
-      await until(() => evaluate('Boolean(' + ui('[role=menuitem][aria-label="FaultLoopA → FaultLoopB → FaultLoopA"]') + ')'),
-        'the named style ribbon identifies the actual import cycle');
-      await click('.document-pane .office-page');
-      passed('DOCX-P130');
-
-      const fillForm = async values => {
-        await evaluate(`(() => {
-          const form = ${ui('.form-popover form')};
-          for (const [name, value] of Object.entries(${JSON.stringify(values)})) form.querySelector('[aria-label="' + name + '"]').value = value;
-          form.requestSubmit();
-        })()`);
-        await waitForForm();
-      };
-      const modify = async (style, values) => {
-        await hit('open named style modification', 'button[aria-label="修改样式"]');
-        await hit('edit ' + style, '[role=menuitem][aria-label="' + style + ' · 段落"]');
-        await fillForm(values);
-      };
-      await hit('create a native paragraph style', 'button[aria-label="新建样式"]');
-      await fillForm({ '样式名称': 'Night Dispatch' });
-      await until(() => evaluate('Boolean(' + ui(styleSelect + ' option[value="NightDispatch"]') + ')'), 'new style is offered immediately');
-      await selectParagraph('Unstyled dispatch');
-      await valueOf(styleSelect, 'NightDispatch');
-      await until(() => evaluate(`${unstyled}?.style.marginRight === '35pt' && !${unstyled}.style.marginLeft`),
-        'new paragraph style changes its adopted formatting and preserves the direct right indent');
-      passed('DOCX-E102');
-
-      await modify('MeasurementBase', { '样式字号（pt）': '20', '样式字体颜色（#RRGGBB）': '#0088C1', '样式段后距（pt）': '24' });
-      await until(() => evaluate(`[ ${first}, ${sibling} ].every((p, index) => {
-        const span = p?.querySelector('.word-run');
-        const run = span && getComputedStyle(span);
-        return run && Math.abs(parseFloat(run.fontSize) - 80/3) < .03 && run.color === 'rgb(0, 136, 193)'
-          && p.style.marginBottom === (index ? '24pt' : '5pt');
-      })`), 'editing the native parent style instantly restyles derived paragraphs with their local overrides');
-      passed('DOCX-E104');
-
-      await modify('TransferNote', { '父样式': 'ReleaseBase' });
-      await until(() => evaluate(`[ ${first}, ${sibling} ].every(p => {
-        const span = p?.querySelector('.word-run');
-        const run = span && getComputedStyle(span);
-        return run && run.fontFamily.includes('Georgia') && Math.abs(parseFloat(run.fontSize) - 68/3) < .03
-          && run.fontStyle === 'italic' && p.style.marginLeft === '28pt';
-      })`), 'changing the named parent applies the new font and layout live');
-      passed('DOCX-E103');
-
-      await hit('delete an unused native style', 'button[aria-label="删除未使用样式"]');
-      await fillForm({ '要删除的样式': 'SpareJacket' });
-      await until(() => evaluate('!' + ui(styleSelect + ' option[value="SpareJacket"]')), 'deleted style leaves the paragraph picker');
-      await saveDocument();
-      const saved = unzipSync(readFileSync(join(project, name)));
-      for (const part of ['word/styles.xml', 'word/stylesWithEffects.xml']) {
-        const styles = Buffer.from(saved[part]).toString();
-        assert.doesNotMatch(styles, /w:styleId="SpareJacket"/u);
-        assert.match(styles, /w:styleId="NightDispatch"/u);
-        assert.match(styles, /w:styleId="TransferNote"[^>]*>(?:(?!<\/w:style>)[\s\S])*?<w:basedOn w:val="ReleaseBase"/u);
-      }
-      passed('DOCX-E105');
-      await shot('checklist-docx-named-styles');
-      await toggleMax(false);
+      const { checkDocxNamedStyles } = await import('./check-docx-named-styles-desktop.mjs');
+      await checkDocxNamedStyles({ openOffice, reopenSavedOffice, saveDocument, evaluate, until, hit, click, ui,
+        shot, passed, valueOf, toggleMax, resize, project, savedChecklistSamples, host, activeDocument, waitForForm });
     }
 
     {

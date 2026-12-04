@@ -1,10 +1,14 @@
 import { isDeepStrictEqual } from 'node:util';
+import { removeOoxmlDigitalSignatures } from '@mokrew/document/opc/ooxml/digitalSignatures';
+import { applyOoxmlCustomPropertyCommand } from '@mokrew/document/opc/ooxml/properties';
+import type { parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
 import { applyWordDocumentCommand } from './native/wordDocumentEditor.js';
 import { isWordTableContentEdit } from './native/wordTableContentEditing.js';
 import { isWordTableLayoutEdit } from './native/wordTableLayoutEditing.js';
 import { isWordTextSelectionEdit } from './native/wordTextSelection.js';
 import { changedDocxXmlPart, createDocxXmlPartDraft, forkDocxXmlPart, type DocxXmlPart } from '../ast/xmlPart.js';
 import { readDocxXmlPart } from '../parser/xmlPart.js';
+import { docxXmlPartBytes } from '../opc/xmlPartBytes.js';
 
 const nativeCommands = new Set([
   'word.setParagraph',
@@ -72,6 +76,23 @@ const nativeCommands = new Set([
   'word.deleteMath',
   'word.moveImageAnchor',
   'word.shiftImageLayer',
+  'word.insertImage',
+  'word.replaceImage',
+  'word.insertChart',
+  'word.updateChart',
+  'word.createStyle',
+  'word.updateStyle',
+  'word.deleteStyle',
+  'word.setDocumentTheme',
+  'word.insertContentControl',
+  'word.setContentControlBinding',
+  'word.updateContentControl',
+  'word.updateContentControlOptions',
+  'word.insertRepeatingSectionItem',
+  'word.deleteRepeatingSectionItem',
+  'word.insertCoverPage',
+  'word.setCustomProperty',
+  'document.removeDigitalSignatures',
 ]);
 
 export function supportsDocxPartEdit(command: { kind: string }) {
@@ -82,17 +103,65 @@ export function supportsDocxPartEdit(command: { kind: string }) {
 }
 
 export function editDocxParts(
-  ast: { mainPart: DocxXmlPart; xmlParts: readonly DocxXmlPart[] },
+  ast: { mainPart: DocxXmlPart; xmlParts: readonly DocxXmlPart[]; container: ReturnType<typeof parseOoxmlPackageModel> },
   sourceEntries: ReadonlyMap<string, Uint8Array>,
   command: { kind: string },
   clock?: { now: () => Date },
 ) {
-  const entries = new Map(sourceEntries);
+  const resources = new Map(sourceEntries);
   const parts = new Map(ast.xmlParts.map(part => [part.path, part]));
   const changedParts = new Set<string>();
-  const existingPart = (path: string) => parts.get(path) ?? readDocxXmlPart(path, entries);
+  const compiled = new WeakMap<DocxXmlPart, Uint8Array>();
+  const entries = {
+    get size() { return new Set([...resources.keys(), ...parts.keys()]).size; },
+    has: (path: string) => parts.has(path) || resources.has(path),
+    keys: () => new Set([...resources.keys(), ...parts.keys()]).keys(),
+    get(path: string) {
+      const part = parts.get(path);
+      const resource = resources.get(path);
+      if (!part || !part.modified && resource) return resource;
+      let bytes = compiled.get(part);
+      if (!bytes) {
+        bytes = docxXmlPartBytes(part);
+        compiled.set(part, bytes);
+      }
+      return bytes;
+    },
+    set(path: string, bytes: Uint8Array) {
+      const previous = this.get(path);
+      if (previous === bytes || previous && Buffer.from(previous).equals(bytes)) return this;
+      resources.set(path, bytes);
+      parts.delete(path);
+      if (path === '[Content_Types].xml' || path.toLowerCase().endsWith('.rels')) {
+        const parsed = readDocxXmlPart(path, this);
+        parts.set(path, changedDocxXmlPart(path, parsed.tree));
+      }
+      changedParts.add(path);
+      return this;
+    },
+    delete(path: string) {
+      const part = parts.delete(path);
+      const resource = resources.delete(path);
+      if (part || resource) changedParts.add(path);
+      return part || resource;
+    },
+    *[Symbol.iterator]() {
+      for (const path of this.keys()) yield [path, this.get(path)] as const;
+    },
+  };
+  const existingPart = (path: string) => {
+    let part = parts.get(path);
+    if (!part) {
+      part = readDocxXmlPart(path, entries);
+      parts.set(path, part);
+    }
+    return part;
+  };
   const partChanges = {
-    has: (path: string) => parts.has(path) || entries.has(path),
+    has: entries.has,
+    keys: entries.keys,
+    delete: (path: string) => entries.delete(path),
+    peek: (path: string) => parts.get(path)?.tree,
     inspect: (path: string) => existingPart(path).tree,
     read: (path: string) => createDocxXmlPartDraft(existingPart(path)).tree,
     write(path: string, tree: DocxXmlPart['tree']) {
@@ -105,27 +174,15 @@ export function editDocxParts(
       changedParts.add(target);
     },
   };
-  const main = ast.mainPart;
-  const draft = createDocxXmlPartDraft(main);
-  applyWordDocumentCommand(entries, command, clock, draft.tree, partChanges);
-  partChanges.write(main.path, draft.tree);
-  for (const [path, bytes] of entries) {
-    const original = sourceEntries.get(path);
-    if (original === undefined || (bytes !== original && !Buffer.from(bytes).equals(original))) {
-      if (path === '[Content_Types].xml' || path.endsWith('.rels')) {
-        const parsed = readDocxXmlPart(path, entries);
-        parts.set(path, changedDocxXmlPart(path, parsed.tree));
-      } else {
-        parts.delete(path);
-      }
-      changedParts.add(path);
-    }
+  if (command.kind === 'document.removeDigitalSignatures') {
+    removeOoxmlDigitalSignatures(entries, ast.container, partChanges);
+  } else if (command.kind === 'word.setCustomProperty') {
+    applyOoxmlCustomPropertyCommand(entries, command, { model: ast.container, xmlParts: partChanges });
+  } else {
+    const main = ast.mainPart;
+    const draft = createDocxXmlPartDraft(main);
+    applyWordDocumentCommand(entries, command, clock, draft.tree, partChanges);
+    partChanges.write(main.path, draft.tree);
   }
-  for (const path of sourceEntries.keys()) {
-    if (!entries.has(path)) {
-      parts.delete(path);
-      changedParts.add(path);
-    }
-  }
-  return { xmlParts: [...parts.values()], entries, changedParts: Object.freeze([...changedParts].sort()) };
+  return { xmlParts: [...parts.values()], entries: resources, changedParts: Object.freeze([...changedParts].sort()) };
 }

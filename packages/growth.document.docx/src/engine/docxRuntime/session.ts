@@ -6,7 +6,6 @@ import { documentFormat } from '@mokrew/contracts/file-format';
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { createOoxmlPartLookup, readOoxmlArchive, writeOoxmlArchive } from '@mokrew/document/opc/opc/package';
 import { extname } from 'node:path';
-import { removeOoxmlDigitalSignatures } from '@mokrew/document/opc/ooxml/digitalSignatures';
 import { decryptOfficeOpenXmlPackage, encryptOfficeOpenXmlPackage, inspectOfficeCompoundContainer } from '@mokrew/document/opc/ooxml/encryption';
 import { normalizePartPath } from '@mokrew/document/opc/projection/pathUtils';
 import { parseDocxDocumentAst } from './parser/document.js';
@@ -21,7 +20,6 @@ import { projectWordMailMergeRecord } from './wordMailMergeRuntime.js';
 import { readWordFontPart } from './parser/wordFontPart.js';
 import { readWordPackage } from './wordPackage.js';
 import { inspectWordSourceAttributes, wordSourceParts } from './wordSourceAttributes.js';
-import { applyOoxmlCustomPropertyCommand } from '@mokrew/document/opc/ooxml/properties';
 import { readWordReferencedDocument } from './editor/wordLinkedEdits.js';
 import { assertWordReadOnlyRangeEdit } from './wordPermissionRanges.js';
 
@@ -61,27 +59,9 @@ export function createDocxDocumentSession(filePath, input, options = {}) {
   });
   const applyOne = (working, command) => {
     assertWordReadOnlyRangeEdit(working.ast.word, command);
-    if (command.kind === 'document.removeDigitalSignatures') {
-      const entries = compileDocxPackageEntries(working.ast.xmlParts, working.sourceEntries);
-      const before = cloneEntries(entries);
-      removeOoxmlDigitalSignatures(entries, working.ast.container);
-      const changedParts = changedArchiveParts(before, entries);
-      return {
-        ast: parseDocxDocumentAst(entries, filePath), sourceEntries: entries,
-        fallbackCount: working.fallbackCount, result: legacyChangeResult(command, changedParts),
-      };
-    }
-    if (command.kind === 'word.setCustomProperty') {
-      const entries = compileDocxPackageEntries(working.ast.xmlParts, working.sourceEntries);
-      const receipt = applyOoxmlCustomPropertyCommand(entries, command);
-      if (!receipt.changed) return { ...working, result: legacyChangeResult(command, []) };
-      return {
-        ast: parseDocxDocumentAst(entries, filePath), sourceEntries: entries,
-        fallbackCount: working.fallbackCount, result: legacyChangeResult(command, receipt.changedParts),
-      };
-    }
-    if (!command.kind.startsWith('word.')) throw new Error(`DOCX does not support edit command ${command.kind}`);
-    const change = prepareDocxCommand(working.ast, command, { sourceByteLength });
+    const wordCommand = command.kind.startsWith('word.');
+    if (!wordCommand && !supportsDocxPartEdit(command)) throw new Error(`DOCX does not support edit command ${command.kind}`);
+    const change = wordCommand ? prepareDocxCommand(working.ast, command, { sourceByteLength }) : undefined;
     const { ast: _plannedAst, writeCommand = command, skipWrite, ...metadata } = change ?? {};
     if (skipWrite) return { ...working, result: legacyChangeResult(command, []) };
 

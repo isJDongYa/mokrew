@@ -11,6 +11,8 @@ const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const load = spec => import(pathToFileURL(join(tree, 'node_modules/@mokrew', spec)).href);
 const { createDocxDocumentSession: open } = await load('growth.document.docx/dist/engine/docxRuntime/session.js');
 const { create } = await load('growth.document.docx/dist/format.js');
+const { compileDocxArchive } = await load('growth.document.docx/dist/engine/docxRuntime/compiler/package.js');
+const { readOoxmlArchive } = await load('document/dist/opc/opc/package.js');
 const body = 'word/document.xml';
 const review = 'docx-54-inspection-register.docx';
 const ranges = 'docx-54-editable-ranges.docx';
@@ -63,11 +65,25 @@ test('DOCX-E263 edits typed custom properties and saves valid Strict and Transit
   ];
   for (const name of [ranges, strict]) {
     const session = source(name);
+    const initial = session.ast();
     for (const [name, valueType, value] of values) apply(session, { kind: 'word.setCustomProperty', name, valueType, value });
     apply(session, { kind: 'word.setCustomProperty', name: 'Inspection Desk Code', valueType: 'lpwstr', value: 'Gate 54 / checked' });
     assert.ok(session.undo());
     assert.ok(session.redo());
+    const snapshot = session.ast();
+    const partPath = snapshot.container.propertyParts.custom;
+    assert.equal(snapshot.mainPart, initial.mainPart);
+    for (const path of [partPath, '_rels/.rels', '[Content_Types].xml']) {
+      assert.equal(snapshot.xmlParts.find(part => part.path === path)?.modified, true, path);
+    }
+    assert.deepEqual(snapshot.container.properties.custom.map(({ name, valueType, value }) => [name, valueType, value]),
+      meta(session).custom.map(({ name, valueType, value }) => [name, valueType, value]));
+    const revision = session.state().revision;
+    assert.equal(session.apply({ kind: 'word.setCustomProperty', name: 'Inspection Desk Code', valueType: 'lpwstr', value: 'Gate 54 / checked' }).changed, false);
+    assert.equal(session.state().revision, revision);
+    assert.equal(session.ast(), snapshot);
     const reopened = save(name, session, 'custom');
+    assert.deepEqual(unzipSync(compileDocxArchive(snapshot, readOoxmlArchive(read(name)))), unzipSync(reopened.serialize()));
     const actual = meta(reopened).custom.map(({ name, valueType, value }) => [name, valueType, value]);
     assert.ok(actual.some(([name, type, value]) => name === 'Inspection Desk Code' && type === 'lpwstr' && value === 'Gate 54 / checked'));
     assert.ok(actual.some(([name, type, value]) => name === 'Previous Readings' && type === 'i4' && value === 54));

@@ -5,6 +5,7 @@ import { updateOoxmlContentTypes } from './contentTypes.js';
 import { parseOoxmlPackageModel } from './packageModel.js';
 import { updateOoxmlRelationships } from './relationships.js';
 import { childOoxmlElements, getOoxmlAttribute, ooxmlElement, ooxmlName, parseOoxmlXml, serializeOoxmlXml, setOoxmlAttribute, } from './xmlAst.js';
+import type { OoxmlPartDrafts } from './xmlAst.js';
 const CORE_NAMESPACE = 'http://schemas.openxmlformats.org/package/2006/metadata/core-properties';
 const DC_NAMESPACE = 'http://purl.org/dc/elements/1.1/';
 const DCTERMS_NAMESPACE = 'http://purl.org/dc/terms/';
@@ -19,11 +20,13 @@ const XMLNS_NAMESPACE = 'http://www.w3.org/2000/xmlns/';
 const CUSTOM_PROPERTY_FORMAT_ID = '{D5CDD505-2E9C-101B-9397-08002B2CF9AE}';
 const customTextTypes = new Set(['lpwstr', 'lpstr', 'bstr']);
 
-export function applyOoxmlCustomPropertyCommand(entries: Map<string, Uint8Array>, command: Record<string, unknown>) {
+type PropertyDraftOptions = { model?: ReturnType<typeof parseOoxmlPackageModel>; xmlParts?: OoxmlPartDrafts };
+
+export function applyOoxmlCustomPropertyCommand(entries, command: Record<string, unknown>, options?: PropertyDraftOptions) {
     const name = typeof command.name === 'string' ? command.name.trim() : '';
     if (!name || Array.from(name).length > 255) throw new TypeError('请输入 1 至 255 个字符的自定义属性名称');
     const mutation = command.remove === true ? null : editableCustomValue(command.valueType, command.value);
-    return updateOoxmlPackageProperties(entries, { custom: { [name]: mutation } });
+    return updateOoxmlPackageProperties(entries, { custom: { [name]: mutation } }, options);
 }
 
 function editableCustomValue(type: unknown, value: unknown): { type: string; value: string | number | boolean } {
@@ -39,9 +42,9 @@ function editableCustomValue(type: unknown, value: unknown): { type: string; val
     throw new TypeError('自定义属性值与选定类型不匹配');
 }
 
-export function updateOoxmlPackageProperties(entries, update) {
+export function updateOoxmlPackageProperties(entries, update, { model: currentModel, xmlParts }: PropertyDraftOptions = {}) {
     validatePropertyUpdate(update);
-    const model = parseOoxmlPackageModel(entries, { allowEquivalentDefaults: true });
+    const model = currentModel ?? parseOoxmlPackageModel(entries, { allowEquivalentDefaults: true });
     const changedParts = new Set();
     const requestedKinds = ['core', 'extended', 'custom'].filter((kind) => Object.keys(update[kind] ?? {}).length > 0);
     const paths = { ...model.propertyParts };
@@ -52,9 +55,11 @@ export function updateOoxmlPackageProperties(entries, update) {
     for (const kind of requestedKinds) {
         if (paths[kind] || Object.values(update[kind]).every(value => value === null))
             continue;
-        const partPath = uniquePropertyPartPath(entries, kind);
+        const partPath = uniquePropertyPartPath(xmlParts ?? entries, kind);
         paths[kind] = partPath;
-        writeArchiveText(entries, partPath, emptyPropertyDocument(kind, relationshipBase.startsWith('http://purl.oclc.org/')));
+        const empty = emptyPropertyDocument(kind, relationshipBase.startsWith('http://purl.oclc.org/'));
+        if (xmlParts) xmlParts.write(partPath, parseOoxmlXml(empty, partPath));
+        else writeArchiveText(entries, partPath, empty);
         changedParts.add(partPath);
         contentTypeOverrides[partPath] = propertyContentType(kind);
         relationshipMutations.push(Object.freeze({
@@ -65,28 +70,28 @@ export function updateOoxmlPackageProperties(entries, update) {
         }));
     }
     if (Object.keys(contentTypeOverrides).length > 0) {
-        const receipt = updateOoxmlContentTypes(entries, { overrides: contentTypeOverrides });
+        const receipt = updateOoxmlContentTypes(entries, { overrides: contentTypeOverrides }, xmlParts);
         if (receipt.changed)
             changedParts.add('[Content_Types].xml');
     }
     if (relationshipMutations.length > 0) {
-        const receipt = updateOoxmlRelationships(entries, '', { upsert: relationshipMutations });
+        const receipt = updateOoxmlRelationships(entries, '', { upsert: relationshipMutations }, xmlParts);
         for (const partPath of receipt.changedParts)
             changedParts.add(partPath);
     }
-    if (update.core && paths.core && editCoreProperties(entries, paths.core, update.core))
+    if (update.core && paths.core && editCoreProperties(entries, paths.core, update.core, xmlParts))
         changedParts.add(paths.core);
-    if (update.extended && paths.extended && editExtendedProperties(entries, paths.extended, update.extended)) {
+    if (update.extended && paths.extended && editExtendedProperties(entries, paths.extended, update.extended, xmlParts)) {
         changedParts.add(paths.extended);
     }
-    if (update.custom && paths.custom && editCustomProperties(entries, paths.custom, update.custom))
+    if (update.custom && paths.custom && editCustomProperties(entries, paths.custom, update.custom, xmlParts))
         changedParts.add(paths.custom);
     return Object.freeze({
         changed: changedParts.size > 0,
         changedParts: Object.freeze([...changedParts].sort()),
     });
 }
-function editCoreProperties(entries, partPath, update) {
+function editCoreProperties(entries, partPath, update, xmlParts) {
     return editSimpleProperties(entries, partPath, CORE_NAMESPACE, 'coreProperties', update, (name) => {
         if (name === 'created' || name === 'modified') {
             return {
@@ -99,16 +104,15 @@ function editCoreProperties(entries, partPath, update) {
             return { prefix: 'dc', namespaceUri: DC_NAMESPACE, attributes: [] };
         }
         return { prefix: 'cp', namespaceUri: CORE_NAMESPACE, attributes: [] };
-    });
+    }, xmlParts);
 }
-function editExtendedProperties(entries, partPath, update) {
+function editExtendedProperties(entries, partPath, update, xmlParts) {
     return editSimpleProperties(entries, partPath, EXTENDED_NAMESPACE, 'Properties', update, () => ({
         prefix: '', namespaceUri: EXTENDED_NAMESPACE, attributes: [],
-    }));
+    }), xmlParts);
 }
-function editSimpleProperties(entries, partPath, rootNamespace, rootLocalName, update, nameProfile) {
-    const source = readArchiveText(entries, partPath);
-    const document = parseOoxmlXml(source, partPath);
+function editSimpleProperties(entries, partPath, rootNamespace, rootLocalName, update, nameProfile, xmlParts) {
+    const document = xmlParts ? xmlParts.read(partPath) : parseOoxmlXml(readArchiveText(entries, partPath), partPath);
     const root = propertyRoot(document, rootNamespace, rootLocalName, partPath);
     let changed = false;
     for (const [name, value] of Object.entries(update)) {
@@ -133,13 +137,11 @@ function editSimpleProperties(entries, partPath, rootNamespace, rootLocalName, u
         root.children.push(ooxmlElement(ooxmlName(profile.prefix, name, profile.namespaceUri), [...profile.attributes], [{ kind: 'text', value: text }]));
         changed = true;
     }
-    if (changed)
-        writeArchiveText(entries, partPath, serializeOoxmlXml(document));
+    if (changed) writePropertyPart(entries, partPath, document, xmlParts);
     return changed;
 }
-function editCustomProperties(entries, partPath, update) {
-    const source = readArchiveText(entries, partPath);
-    const document = parseOoxmlXml(source, partPath);
+function editCustomProperties(entries, partPath, update, xmlParts) {
+    const document = xmlParts ? xmlParts.read(partPath) : parseOoxmlXml(readArchiveText(entries, partPath), partPath);
     const root = document.children.find(node => node.kind === 'element');
     const namespace = root?.name.namespaceUri;
     if (root?.name.localName !== 'Properties' || namespace !== CUSTOM_NAMESPACE && namespace !== STRICT_CUSTOM_NAMESPACE) {
@@ -202,9 +204,12 @@ function editCustomProperties(entries, partPath, update) {
         byName.set(name, property);
         changed = true;
     }
-    if (changed)
-        writeArchiveText(entries, partPath, serializeOoxmlXml(document));
+    if (changed) writePropertyPart(entries, partPath, document, xmlParts);
     return changed;
+}
+function writePropertyPart(entries, partPath, document, xmlParts) {
+    if (xmlParts) xmlParts.write(partPath, document);
+    else writeArchiveText(entries, partPath, serializeOoxmlXml(document));
 }
 function customValueElement(type, value, namespace, prefix) {
     return ooxmlElement(ooxmlName(prefix, type, namespace), [], [{ kind: 'text', value }]);

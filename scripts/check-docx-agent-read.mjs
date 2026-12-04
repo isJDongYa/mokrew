@@ -142,3 +142,80 @@ test('DOCX agent reads scoped live AST selections and writes the same selections
     rmSync(temporary, { recursive: true, force: true });
   }
 });
+
+test('DOCX agent locates live chart, content control and named style AST objects and edits them by revision', async () => {
+  const temporary = realpathSync(mkdtempSync(join(tmpdir(), 'mokrew-docx-agent-objects-')));
+  const project = join(temporary, 'Project');
+  mkdirSync(project);
+  process.env.MOKREW_DEFAULT_WORKSPACE_DIR = join(temporary, 'Home');
+  const tree = new RunningTree(join(temporary, 'runtime'));
+  try {
+    const workspace = (await tree.dispatch('workspace.add', { name: 'Word objects', path: project })).id;
+    const cases = [
+      { name: 'docx-45-pressure-trends-during-drawdown.docx', scope: 'charts', select: item => item.drawingId === '11',
+        edit(item) { return { kind: 'word.updateChart', drawingId: item.id, title: 'Pressure check by Agent' }; },
+        checkBefore(view) {
+          assert.equal(view.items[0].valueFormula, "'Review Data'!$B$2:$B$4");
+          assert.deepEqual(view.items[0].values, [42, 39, 52]);
+          assert.equal(view.nextOffset, 1);
+          assert.equal(view.chart.workbook.kind, 'embedded');
+        },
+        checkAfter: view => assert.equal(view.chart.title, 'Pressure check by Agent') },
+      { name: 'docx-76-xml-control-mapping.docx', scope: 'controls', select: item => item.title === 'Dispatch reference',
+        edit(item) { return { kind: 'word.updateContentControl', contentControlId: item.id, value: 'Agent dispatch 76' }; },
+        checkBefore: view => assert.equal(view.control.binding.xpath, '/fac:inspection[1]/fac:dispatch[1]/fac:reference[1]'),
+        checkAfter(view) {
+          assert.equal(view.control.text, 'Agent dispatch 76');
+          assert.equal(view.control.binding.value, 'Agent dispatch 76');
+        } },
+      { name: 'docx-18-named-style-inheritance.docx', scope: 'styles', select: item => item.id === 'TransferNote',
+        edit(item) { return { kind: 'word.updateStyle', styleId: item.id, basedOn: 'ReleaseBase', runFormat: { color: '#23536A' } }; },
+        checkBefore: view => assert.notEqual(view.style.basedOn, 'ReleaseBase'),
+        checkAfter(view) {
+          assert.equal(view.style.basedOn, 'ReleaseBase');
+          assert.equal(view.style.runFormat.color, '#23536A');
+        } },
+    ];
+    for (const entry of cases) {
+      const path = join(project, entry.name);
+      const original = readFileSync(join(fixtures, entry.name));
+      copyFileSync(join(fixtures, entry.name), path);
+      const open = () => tree.dispatch('document.open', { workspace, path });
+      let { id } = await open();
+      await tree.dispatch('document.mode', { id, edit: true });
+      const invoke = async (name, args) => {
+        let reply = await tree.dispatch('tool.invoke', { workspace, name, input: { id, ...args } });
+        if (reply.detailResource) reply = JSON.parse(tree.resources.bytes(reply.detailResource).toString());
+        assert.equal(reply.ok, true);
+        return JSON.parse(reply.text);
+      };
+      const read = selectors => invoke('document_read', { word: { scope: entry.scope, ...selectors } });
+      let offset = 0;
+      let summary;
+      while (offset !== undefined && !summary) {
+        const { content } = await read({ offset, limit: 8 });
+        summary = content.word.items.find(entry.select);
+        offset = content.word.nextOffset;
+      }
+      assert.ok(summary?.id, entry.name);
+      const before = await read({ id: summary.id, limit: 1 });
+      entry.checkBefore(before.content.word);
+      await invoke('document_edit', { revision: before.document.revision, command: entry.edit(summary) });
+      const after = await read({ id: summary.id, limit: 1 });
+      assert.equal(after.document.revision, before.document.revision + 1);
+      entry.checkAfter(after.content.word);
+      assert.deepEqual(readFileSync(path), original);
+      await tree.dispatch('document.save', { id });
+      await tree.dispatch('document.discard', { id });
+      ({ id } = await open());
+      entry.checkAfter((await read({ id: summary.id, limit: 1 })).content.word);
+      if (output) {
+        mkdirSync(output, { recursive: true });
+        copyFileSync(path, join(output, 'agent-' + entry.name));
+      }
+    }
+  } finally {
+    await tree.close();
+    rmSync(temporary, { recursive: true, force: true });
+  }
+});

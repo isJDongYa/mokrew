@@ -5,11 +5,11 @@ import { readArchiveText, writeArchiveText } from '../opc/package.js';
 import { normalizePartPath } from '../projection/pathUtils.js';
 import { OOXML_NAMESPACE } from './namespaces.js';
 import { childOoxmlElements, getOoxmlAttribute, ooxmlElement, ooxmlName, parseOoxmlXml, serializeOoxmlXml, setOoxmlAttribute, } from './xmlAst.js';
-export function updateOoxmlContentTypes(entries, update) {
+import type { OoxmlPartDrafts } from './xmlAst.js';
+export function updateOoxmlContentTypes(entries, update, xmlParts?: OoxmlPartDrafts) {
     const normalized = normalizeUpdate(update);
     const partPath = '[Content_Types].xml';
-    const source = readArchiveText(entries, partPath);
-    const document = parseOoxmlXml(source, partPath);
+    const document = xmlParts ? xmlParts.read(partPath) : parseOoxmlXml(readArchiveText(entries, partPath), partPath);
     const root = document.children.find((node) => node.kind === 'element');
     if (!root || root.name.namespaceUri !== OOXML_NAMESPACE.contentTypes || root.name.localName !== 'Types') {
         throw new Error('OPC content types root is missing or uses the wrong namespace');
@@ -29,7 +29,7 @@ export function updateOoxmlContentTypes(entries, update) {
     if (update.cleanupOrphans) {
         for (const [partName, element] of [...overrides]) {
             const normalizedPart = normalizedOverridePath(partName);
-            if (!entries.has(normalizedPart)) {
+            if (!(xmlParts ?? entries).has(normalizedPart)) {
                 removeElement(root, element);
                 overrides.delete(partName);
                 if (added.delete(partName)) {
@@ -42,7 +42,7 @@ export function updateOoxmlContentTypes(entries, update) {
         }
     }
     if (update.cleanupUnusedDefaults) {
-        const usedExtensions = packageExtensions(entries);
+        const usedExtensions = packageExtensions(xmlParts ?? entries);
         for (const [extension, element] of [...defaults]) {
             if (!usedExtensions.has(extension.toLowerCase())) {
                 removeElement(root, element);
@@ -62,8 +62,10 @@ export function updateOoxmlContentTypes(entries, update) {
         updated: Object.freeze([...updated].sort()),
         removed: Object.freeze([...removed].sort()),
     });
-    if (receipt.changed)
-        writeArchiveText(entries, partPath, serializeOoxmlXml(document));
+    if (receipt.changed) {
+        if (xmlParts) xmlParts.write(partPath, document);
+        else writeArchiveText(entries, partPath, serializeOoxmlXml(document));
+    }
     return receipt;
 }
 function normalizeUpdate(update) {

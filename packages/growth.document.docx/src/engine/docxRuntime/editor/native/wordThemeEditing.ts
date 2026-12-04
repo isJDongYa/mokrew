@@ -1,8 +1,8 @@
 import { posix } from 'node:path';
 import { OOXML_NAMESPACE, childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName,
-  parseOoxmlXml, serializeOoxmlXml, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
-import { officePackageFromArchive, readArchiveText, writeArchiveText } from '@mokrew/document/opc/opc/package';
-import { parseRelationships } from '@mokrew/document/opc/projection/xml';
+  parseOoxmlXml, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
+import type { OoxmlPartDrafts } from '@mokrew/document/opc/ooxml/xmlAst';
+import { findRelatedWordPart } from './wordDocumentEditor.part03.js';
 import { ensureContentTypeOverride, ensurePartRelationship } from './wordDocumentEditor.part09.js';
 import { wordDefaultPalette, wordThemeFontRoles, wordThemeRoot, wordThemeSlots } from '../../parser/wordTheme.js';
 import type { WordThemeElement } from '../../parser/wordTheme.js';
@@ -10,6 +10,7 @@ import type { WordThemeElement } from '../../parser/wordTheme.js';
 const themeMime = 'application/vnd.openxmlformats-officedocument.theme+xml';
 const elements = 'themeElements';
 const raw = (name: string) => ooxmlName('', name, '');
+type ThemePartChanges = OoxmlPartDrafts & { inspect: OoxmlPartDrafts['read'] };
 
 function defaults(namespace: string): string {
   const colors = wordThemeSlots.map(slot => '<a:'+slot+'><a:srgbClr val="'+wordDefaultPalette[slot]+'"/></a:'+slot+'>').join('');
@@ -49,22 +50,21 @@ export function wordThemeRequest(command: Record<string,unknown>) {
     fontName: typeof command.fontName === 'string' ? command.fontName.trim() : undefined };
 }
 
-export function writeWordTheme(entries: Map<string,Uint8Array>, pkg: ReturnType<typeof officePackageFromArchive>,
+export function writeWordTheme(entries: Map<string, Uint8Array>, changes: ThemePartChanges,
   main: string, strict: boolean, command: Record<string,unknown>): void {
   const update = wordThemeRequest(command);
-  let path = [...parseRelationships(pkg,main).values()].find(relation =>
-    relation.type.endsWith('/theme') && relation.targetMode !== 'External' && pkg.hasPart(relation.target))?.target;
+  let path = findRelatedWordPart(entries, main, /\/theme$/u, changes);
   const namespace = strict ? OOXML_NAMESPACE.strictDrawingml : OOXML_NAMESPACE.drawingml;
-  const replacing = Boolean(path);
   if (!path) {
     const parent = posix.dirname(main);
     let index = 1;
-    do { path = posix.join(parent,'theme','theme'+String(index++)+'.xml') } while (pkg.hasPart(path));
+    do { path = posix.join(parent, 'theme', 'theme' + String(index++) + '.xml') } while (changes.has(path));
     const office = strict ? 'http://purl.oclc.org/ooxml/officeDocument/relationships' : 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
-    ensurePartRelationship(entries,main,office+'/theme',posix.relative(parent,path),undefined);
-    ensureContentTypeOverride(entries,'/'+path,themeMime);
+    ensurePartRelationship(entries, main, office + '/theme', posix.relative(parent, path), undefined, changes);
   }
-  const theme = parseOoxmlXml(replacing ? readArchiveText(entries,path) : defaults(namespace),path);
+  const existing = changes.has(path);
+  const theme = existing ? changes.read(path) : parseOoxmlXml(defaults(namespace), path);
+  if (!existing) ensureContentTypeOverride(entries, '/' + path, themeMime, changes);
   const root = wordThemeRoot(theme);
   if (!root) throw new Error('The DOCX theme part has no DrawingML theme root');
   const ns = root.name.namespaceUri;
@@ -96,5 +96,5 @@ export function writeWordTheme(entries: Map<string,Uint8Array>, pkg: ReturnType<
   }
   if (update.colorName) setOoxmlAttribute(colors,raw('name'),update.colorName);
   if (update.fontName) setOoxmlAttribute(fonts,raw('name'),update.fontName);
-  writeArchiveText(entries,path,serializeOoxmlXml(theme));
+  changes.write(path, theme);
 }

@@ -2,6 +2,14 @@
 // Ported from Echo Ink Studio echoink.document.opc/src/ooxml/xmlAst.mjs
 import { SaxesParser } from 'saxes';
 import { OOXML_NAMESPACE } from './namespaces.js';
+
+export type OoxmlPartDrafts = {
+    has(path: string): boolean;
+    keys(): Iterable<string>;
+    read(path: string): ReturnType<typeof parseOoxmlXml>;
+    write(path: string, tree: ReturnType<typeof parseOoxmlXml>): void;
+};
+
 const DEFAULT_XML_LIMITS = Object.freeze({
     maxSourceCharacters: 256 * 1024 * 1024,
     maxDepth: 512,

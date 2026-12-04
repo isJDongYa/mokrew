@@ -86,13 +86,14 @@ export function applyWordDocumentCommand(entries, command, clock, mainPartDraft,
         return;
     }
     if (command.kind === 'word.setDocumentTheme') {
-        return writeWordTheme(entries,pkg,partPath,context.wordNamespace === OOXML_NAMESPACE.strictWordprocessingml,command);
+        return writeWordTheme(entries, partChanges, partPath, context.wordNamespace === OOXML_NAMESPACE.strictWordprocessingml, command);
     }
     if (isWordStyleEdit(command)) return editWordStyles(entries, context, command);
     if (command.kind === 'word.editPageStory') return writeWordPageStory(entries, partPath, context, command);
     if (command.kind === 'word.setSectionWatermark') return writeWordSectionWatermarks(entries, partPath, context, command);
     if (command.kind === 'word.setTrackChanges') return setWordTrackChanges(entries, partPath, context, command.enabled);
     if (command.kind === 'word.setDocumentProtection') return setWordDocumentProtection(entries, partPath, context, command.protection);
+    if (command.kind === 'word.updateChart') return updateWordChart(entries, partPath, context, command);
     ensureStableContextStructuralIdentifiers(context, ensureStableParagraphIdentifiers(context));
     const trackChanges = command.materializeDirect === true
         ? false
@@ -430,9 +431,6 @@ export function applyWordDocumentCommand(entries, command, clock, mainPartDraft,
     else if (command.kind === 'word.insertChart') {
         insertWordChart(entries, partPath, context, command);
     }
-    else if (command.kind === 'word.updateChart') {
-        updateWordChart(entries, partPath, context, command);
-    }
     else if (command.kind === 'word.updateDiagram') {
         updateWordDiagram(entries, partPath, context, command);
     }
@@ -723,7 +721,7 @@ function insertWordContentControl(entries, documentPart, pkg, context, command) 
         const glossary = parseRelationships(pkg, documentPart);
         const target = [...glossary.values()].find(rel => rel.targetMode !== 'External' && rel.type.endsWith('/glossaryDocument'))?.target;
         if (!target || !entries.has(target)) throw new Error('DOCX glossary is missing');
-        const source = parseOoxmlXml(readArchiveText(entries, target), target);
+        const source = context.partChanges?.inspect(target) ?? parseOoxmlXml(readArchiveText(entries, target), target);
         const entry = findOoxmlElements(source, context.wordNamespace, 'docPart').find(item => {
             const name = directWordChild(directWordChild(item, 'docPartPr'), 'name');
             return getOoxmlAttribute(name, context.wordNamespace, 'val') === command.glossaryName;
@@ -773,9 +771,9 @@ function insertWordContentControl(entries, documentPart, pkg, context, command) 
 }
 
 function updateWordContentControlOptions(entries, pkg, context, command) {
-    const { sdt, write } = openWordContentControl(entries, context, command.contentControlId);
-    assertWordContentControlEditable(sdt);
-    const list = directWordChild(directWordChild(sdt, 'sdtPr'), 'dropDownList');
+    const target = openWordContentControl(entries, context, command.contentControlId);
+    assertWordContentControlEditable(target.sdt);
+    const list = directWordChild(directWordChild(target.sdt, 'sdtPr'), 'dropDownList');
     if (!list) throw new Error('DOCX dropdown control was not found');
     const choices = command.options;
     if (!Array.isArray(choices) || choices.length < 1 || choices.length > 128 || choices.some(choice =>
@@ -787,8 +785,7 @@ function updateWordContentControlOptions(entries, pkg, context, command) {
     }
     list.children = [...list.children.filter(node => !isWord(node, 'listItem')), ...choices.map(choice =>
         wordElement(context, 'listItem', [wordAttribute(context, 'value', choice.value), wordAttribute(context, 'displayText', choice.displayText)]))];
-    write();
-    updateWordContentControl(entries, pkg, context, { ...command, value: command.selectedValue });
+    updateWordContentControlValue(entries, pkg, context, target, { value: command.selectedValue });
 }
 
 function setWordContentControlBinding(entries, pkg, context, command) {
@@ -800,7 +797,7 @@ function setWordContentControlBinding(entries, pkg, context, command) {
     const target = openWordContentControl(entries, context, contentControlId);
     assertWordContentControlEditable(target.sdt);
     const properties = directWordChild(target.sdt, 'sdtPr');
-    const stores = parseWordCustomXmlStores(pkg);
+    const stores = parseWordCustomXmlStores(pkg, context.partChanges?.read);
     const resolved = resolveWordCustomXmlBinding(stores, { storeItemId, xpath, prefixMappings });
     const selection = resolved?.selections[0];
     if (!selection || resolved.selections.length !== 1 || selection.kind === 'element'
@@ -819,13 +816,16 @@ function setWordContentControlBinding(entries, pkg, context, command) {
     setOoxmlAttribute(binding, wordName(context, 'storeItemID'), resolved.store.storeItemId);
     setOoxmlAttribute(binding, wordName(context, 'xpath'), xpath.trim());
     setOoxmlAttribute(binding, wordName(context, 'prefixMappings'), prefixMappings || undefined);
-    target.write();
-    updateWordContentControl(entries, pkg, context, { contentControlId, value: wordCustomXmlSelectionValue(selection) }, false);
+    updateWordContentControlValue(entries, pkg, context, target, { value: wordCustomXmlSelectionValue(selection) }, false);
 }
 
-function updateWordContentControl(entries, pkg, mainContext, command, writeLinkedValue = true) {
+function updateWordContentControl(entries, pkg, mainContext, command) {
     const target = openWordContentControl(entries, mainContext, command.contentControlId);
     assertWordContentControlEditable(target.sdt);
+    updateWordContentControlValue(entries, pkg, mainContext, target, command);
+}
+
+function updateWordContentControlValue(entries, pkg, mainContext, target, command, writeLinkedValue = true) {
     const properties = directWordChild(target.sdt, 'sdtPr');
     if (!properties)
         throw new Error('DOCX content control properties are missing');
@@ -872,7 +872,7 @@ function updateWordContentControl(entries, pkg, mainContext, command, writeLinke
     const binding = directWordChild(properties, 'dataBinding');
     if (binding && type !== 'rich-text' && writeLinkedValue) {
         const rawBinding = wordDataBinding(binding);
-        const stores = parseWordCustomXmlStores(pkg);
+        const stores = parseWordCustomXmlStores(pkg, mainContext.partChanges?.read);
         const resolved = resolveWordCustomXmlBinding(stores, rawBinding);
         if (!resolved) {
             throw new Error(`DOCX content control binding is disconnected: ${rawBinding.xpath ?? '(missing XPath)'}`);
@@ -882,7 +882,7 @@ function updateWordContentControl(entries, pkg, mainContext, command, writeLinke
         if (!selection)
             throw new Error('DOCX content control binding did not resolve the repeated item');
         setWordCustomXmlSelectionValue(selection, storedValue);
-        writeArchiveText(entries, resolved.store.partPath, serializeOoxmlXml(resolved.store.document));
+        writeWordContentControlPart(entries, mainContext, resolved.store.partPath, resolved.store.document);
     }
     target.write();
 }
@@ -903,7 +903,7 @@ function insertWordRepeatingSectionItem(entries, pkg, mainContext, command) {
     clearClonedRepeatingSectionItem(clone);
     const sourceIndex = repeating.content.children.indexOf(sourceItem);
     repeating.content.children.splice(sourceIndex + (command.position === 'after' ? 1 : 0), 0, clone);
-    const resolved = resolveRepeatingSectionBinding(pkg, repeating.properties);
+    const resolved = resolveRepeatingSectionBinding(pkg, repeating.properties, mainContext.partChanges?.read);
     if (resolved) {
         const sourceSelection = resolved.selections[command.itemIndex];
         if (!sourceSelection || sourceSelection.kind !== 'element') {
@@ -916,7 +916,7 @@ function insertWordRepeatingSectionItem(entries, pkg, mainContext, command) {
         const customClone = cloneOoxmlNode(sourceSelection.element);
         clearCustomXmlLeafValues(customClone);
         customParent.children.splice(customIndex + (command.position === 'after' ? 1 : 0), 0, customClone);
-        writeArchiveText(entries, resolved.store.partPath, serializeOoxmlXml(resolved.store.document));
+        writeWordContentControlPart(entries, mainContext, resolved.store.partPath, resolved.store.document);
     }
     target.write();
 }
@@ -929,7 +929,7 @@ function deleteWordRepeatingSectionItem(entries, pkg, mainContext, command) {
     assertArrayIndex(command.itemIndex, items.length, 'repeating section item');
     const item = items[command.itemIndex];
     repeating.content.children.splice(repeating.content.children.indexOf(item), 1);
-    const resolved = resolveRepeatingSectionBinding(pkg, repeating.properties);
+    const resolved = resolveRepeatingSectionBinding(pkg, repeating.properties, mainContext.partChanges?.read);
     if (resolved) {
         const selection = resolved.selections[command.itemIndex];
         if (!selection || selection.kind !== 'element') {
@@ -939,7 +939,7 @@ function deleteWordRepeatingSectionItem(entries, pkg, mainContext, command) {
         if (!customParent)
             throw new Error('DOCX repeating-section custom XML parent is missing');
         customParent.children.splice(customParent.children.indexOf(selection.element), 1);
-        writeArchiveText(entries, resolved.store.partPath, serializeOoxmlXml(resolved.store.document));
+        writeWordContentControlPart(entries, mainContext, resolved.store.partPath, resolved.store.document);
     }
     target.write();
 }
@@ -956,11 +956,11 @@ function openWordContentControl(entries, mainContext, contentControlId) {
     const partPath = value.slice(0, separator);
     const id = value.slice(separator + 1);
     const isMainDocument = partPath === mainContext.partPath;
-    if (!isMainDocument && !entries.has(partPath))
+    if (!isMainDocument && !(mainContext.partChanges?.has(partPath) ?? entries.has(partPath)))
         throw new Error(`DOCX content control part was not found: ${partPath}`);
     const document = isMainDocument
         ? mainContext.document
-        : parseOoxmlXml(readArchiveText(entries, partPath), partPath);
+        : mainContext.partChanges?.read(partPath) ?? parseOoxmlXml(readArchiveText(entries, partPath), partPath);
     const root = document.children.find((node) => node.kind === 'element');
     if (!root)
         throw new Error(`DOCX content control part root is missing: ${partPath}`);
@@ -975,9 +975,14 @@ function openWordContentControl(entries, mainContext, contentControlId) {
         sdt,
         write: () => {
             if (!isMainDocument)
-                writeArchiveText(entries, partPath, serializeOoxmlXml(document));
+                writeWordContentControlPart(entries, mainContext, partPath, document);
         },
     };
+}
+
+function writeWordContentControlPart(entries, context, partPath, tree) {
+    if (context.partChanges) context.partChanges.write(partPath, tree);
+    else writeArchiveText(entries, partPath, serializeOoxmlXml(tree));
 }
 
 function wordContentControlType(properties) {
@@ -1111,11 +1116,11 @@ function assertArrayIndex(index, length, label) {
     }
 }
 
-function resolveRepeatingSectionBinding(pkg, properties) {
+function resolveRepeatingSectionBinding(pkg, properties, readData) {
     const binding = directWordChild(properties, 'dataBinding');
     if (!binding)
         return undefined;
-    const resolved = resolveWordCustomXmlBinding(parseWordCustomXmlStores(pkg), wordDataBinding(binding));
+    const resolved = resolveWordCustomXmlBinding(parseWordCustomXmlStores(pkg, readData), wordDataBinding(binding));
     if (!resolved)
         throw new Error('DOCX repeating-section binding is disconnected');
     return resolved;

@@ -3,8 +3,10 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { unzipSync } from 'fflate';
+import { compileDocxArchive } from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/compiler/package.js';
 import { createDocxDocumentSession as open } from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/session.js';
 import { readChartWorkbookValues } from '../dist/tree/node_modules/@mokrew/document/dist/drawing/chartWorkbook.js';
+import { OOXML_NAMESPACE, findOoxmlElements, getOoxmlAttribute } from '../dist/tree/node_modules/@mokrew/document/dist/opc/ooxml/index.js';
 
 const samples = resolve(process.argv[2] ?? '../../test_echo_code/test1');
 const output = process.argv[3] && resolve(process.argv[3]);
@@ -15,13 +17,26 @@ const workbookPart = 'word/embeddings/Microsoft_Excel_Sheet1.xlsx';
 const oldRange = "'Review Data'!$B$2:$B$4";
 const range = "'Review Data'!$D$2:$D$4";
 const original = () => open(name, input);
-const drawings = session => session.ast().word.blocks.flatMap(block =>
+const chartDrawings = word => word.blocks.flatMap(block =>
   (block.runs ?? []).map(run => run.image).filter(image => image?.drawingKind === 'chart'));
+const drawings = session => chartDrawings(session.ast().word);
 const plot = session => drawings(session)[0].chart.plots[0];
 const series = session => plot(session).series[0];
 const update = changes => ({ kind: 'word.updateChart', drawingId: '11', ...changes });
 const editSeries = changes => update({ embeddedSeries: { plotIndex: 0, seriesIndex: 0, ...changes } });
 const nativeText = (session, part) => Buffer.from(session.readPart(part)).toString();
+const xmlPart = (snapshot, path) => snapshot.xmlParts.find(part => part.path === path);
+const insert = (title, chartType = 'pie') => ({
+  kind: 'word.insertChart', title, chartType,
+  series: [{ name: 'Stage totals', categories: ['Pump', 'Return', 'Reserve'], values: [12, 7, 5] }],
+});
+const nativeBatch = commands => ({ kind: 'document.batch', commands });
+
+function save(name, buffer) {
+  if (!output) return;
+  mkdirSync(output, { recursive: true });
+  writeFileSync(join(output, name + '.docx'), buffer);
+}
 
 test('DOCX-P254 reads the independent name, category and value source ranges', () => {
   const session = original();
@@ -49,9 +64,21 @@ test('DOCX-P256 resolves the chart workbook relative to its chart part', () => {
 function trip(id, description, command, verify) {
   test(id + ' ' + description, () => {
     const session = original();
-    const change = session.apply(command(session));
+    const before = session.ast();
+    const operation = command(session);
+    const change = session.apply(operation);
     assert.ok(change.changed && change.changedNodeIds.length);
     assert.equal(session.state().legacyFallbackCount, 0);
+    const after = session.ast();
+    if (operation.kind === 'word.insertChart') {
+      assert.equal(xmlPart(after, drawings(session)[1].partPath).modified, true);
+      assert.strictEqual(xmlPart(after, chartPart).tree, xmlPart(before, chartPart).tree);
+      assert.equal(xmlPart(after, '[Content_Types].xml').modified, true);
+    } else {
+      assert.strictEqual(after.mainPart, before.mainPart);
+      assert.equal(xmlPart(after, chartPart).modified, true);
+      assert.notStrictEqual(xmlPart(after, chartPart).tree, xmlPart(before, chartPart).tree);
+    }
     verify(session);
     const saved = session.serialize();
     assert.ok(session.undo());
@@ -59,10 +86,7 @@ function trip(id, description, command, verify) {
     assert.ok(session.redo());
     assert.deepEqual(session.serialize(), saved);
     verify(open(name, saved));
-    if (output) {
-      mkdirSync(output, { recursive: true });
-      writeFileSync(join(output, id.toLowerCase() + '.docx'), saved);
-    }
+    save(id.toLowerCase(), saved);
   });
 }
 
@@ -137,4 +161,90 @@ test('external or mismatched chart references and writes overlapping another ser
   const saved = session.serialize();
   assert.throws(() => session.apply(editSeries({ values: [40, 44, 57] })), /share these cells/u);
   assert.deepEqual(session.serialize(), saved);
+});
+
+test('chart drawing, plot and OPC relationship drafts compile together and roll back as a group', async () => {
+  const session = original();
+  const before = session.ast();
+  const edits = [
+    editSeries({ valueFormula: range }),
+    editSeries({ values: [49, 55, 61] }),
+    update({ title: 'Pressure verification', chartType: 'line' }),
+    insert('Valve staging'),
+    insert('Valve pressure totals', 'bar'),
+  ];
+  const invalid = update({ drawingId: '99999', title: 'Invalid chart' });
+  assert.throws(() => session.apply(nativeBatch([...edits, invalid])), /drawing was not found: 99999/u);
+  assert.strictEqual(session.ast(), before);
+  assert.deepEqual(session.serialize(), input);
+
+  const receipt = session.apply(nativeBatch(edits));
+  assert.ok(receipt.changed);
+  assert.equal(session.state().revision, 1);
+  const after = session.ast();
+  const charts = chartDrawings(after.word);
+  const [existing, pie, bar] = charts;
+  assert.deepEqual(charts.map(item => item.chart.title), ['Pressure verification', 'Valve staging', 'Valve pressure totals']);
+  assert.deepEqual(charts.map(item => item.chart.plots[0].type), ['line', 'pie', 'bar']);
+  assert.deepEqual(existing.chart.plots[0].series[0].values, [49, 55, 61]);
+  assert.equal(new Set(charts.map(item => item.partPath)).size, 3);
+  assert.equal(new Set(charts.map(item => item.chart.workbook.partPath)).size, 3);
+  assert.deepEqual(chartDrawings(session.preview().word), charts);
+  const nativeTree = xmlPart(after, existing.partPath).tree;
+  assert.equal(findOoxmlElements(nativeTree, OOXML_NAMESPACE.chart, 'lineChart').length, 1);
+  assert.equal(findOoxmlElements(nativeTree, OOXML_NAMESPACE.chart, 'barChart').length, 0);
+  const relationships = xmlPart(after, 'word/_rels/document.xml.rels');
+  assert.equal(relationships.modified, true);
+  for (const chart of [pie, bar]) {
+    const name = chart.partPath.split('/').at(-1);
+    const chartRelPart = xmlPart(after, `word/charts/_rels/${name}.rels`);
+    assert.equal(chartRelPart.modified, true);
+  }
+
+  const binaryResources = new Map(Object.entries(unzipSync(input)));
+  for (const { chart } of charts) {
+    const path = chart.workbook.partPath;
+    binaryResources.set(path, session.readPart(path));
+  }
+  const detached = compileDocxArchive(after, binaryResources);
+  assert.deepEqual(unzipSync(detached), unzipSync(session.serialize()));
+  const reopened = open(name, detached);
+  assert.deepEqual(drawings(reopened), charts);
+  const beforeSchema = await original().validateSchema();
+  const afterSchema = await reopened.validateSchema();
+  const diagnostic = ({ part, detail, xpath }) => ({ part, detail, xpath: xpath?.replace('/c:barChart/', '/c:lineChart/') });
+  assert.equal(afterSchema.checkedParts, beforeSchema.checkedParts + 2);
+  assert.deepEqual(afterSchema.issues.map(diagnostic), beforeSchema.issues.map(diagnostic));
+  assert.deepEqual(readChartWorkbookValues(binaryResources.get(workbookPart), range, 3), [49, 55, 61]);
+  assert.ok(session.undo());
+  assert.strictEqual(session.ast(), before);
+  assert.ok(session.redo());
+  assert.strictEqual(session.ast(), after);
+  save('docx-45-chart-ast-combination', detached);
+});
+
+test('Strict DOCX creates Strict chart and worksheet parts without adding new schema diagnostics', async () => {
+  const fixture = 'docx-37-canal-service-notice-strict.docx';
+  const input = readFileSync(join(samples, '__echoink_document_fixtures__', 'docx', fixture));
+  const session = open(fixture, input);
+  assert.equal(session.ast().word.documentFamily, 'strict');
+  session.apply(insert('Canal service totals', 'line'));
+  const snapshot = session.ast();
+  const chart = drawings(session).find(drawing => drawing.chart.title === 'Canal service totals');
+  assert.ok(chart);
+  const rootNamespace = OOXML_NAMESPACE.strictChart;
+  const nativePart = xmlPart(snapshot, chart.partPath);
+  const [plotNode] = findOoxmlElements(nativePart.tree, rootNamespace, 'lineChart');
+  assert.ok(plotNode && nativePart.modified);
+  const [workbookRef] = findOoxmlElements(nativePart.tree, rootNamespace, 'externalData');
+  assert.equal(getOoxmlAttribute(workbookRef, OOXML_NAMESPACE.strictRelationshipAttributes, 'id'), chart.chart.workbook.relationshipId);
+  const workbook = chart.chart.workbook.partPath;
+  const values = chart.chart.plots[0].series[0].valueFormula;
+  assert.deepEqual(readChartWorkbookValues(session.readPart(workbook), values, 3), [12, 7, 5]);
+  const saved = session.serialize();
+  const reopened = open(fixture, saved);
+  assert.deepEqual(drawings(reopened), drawings(session));
+  const schema = await reopened.validateSchema(undefined, chart.partPath);
+  assert.deepEqual([schema.family, schema.checkedParts, schema.invalidParts, schema.issueCount], ['strict', 1, 0, 0], JSON.stringify(schema));
+  save('docx-37-strict-chart-reopen', saved);
 });

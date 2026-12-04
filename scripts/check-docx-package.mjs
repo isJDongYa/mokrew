@@ -8,6 +8,8 @@ import { documentFormat } from '../dist/tree/node_modules/@mokrew/contracts/dist
 import { create } from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/format.js';
 import { createDocxDocumentSession as open, createDocxDocumentSessionWithPassword as unlock, inspectDocxContainer } from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/session.js';
 import { relationshipTransform } from '../dist/tree/node_modules/@mokrew/document/dist/opc/ooxml/digitalSignatures.js';
+import { readOoxmlArchive } from '../dist/tree/node_modules/@mokrew/document/dist/opc/opc/package.js';
+import { compileDocxArchive } from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/compiler/package.js';
 
 const source = resolve(process.argv[2] ?? '../../test_echo_code/test1');
 const output = resolve(process.argv[3] ?? 'dist/test-results/docx-package-native');
@@ -185,13 +187,24 @@ test('DOCX-P055 diagnoses an invalid external URI at its exact relationship and 
 });
 test('DOCX-P057 preserves signature and certificate bytes until an explicit removal', () => {
   const session = load(signed);
+  const original = session.ast();
   assert.throws(() => session.apply(change), /digitally signed/u);
   assert.deepEqual(session.save(), fixture(signed));
   edit(session, { kind:'document.removeDigitalSignatures' });
   assert.equal(pkg(session).signatures.length, 0);
+  const unsigned = session.ast();
+  assert.equal(unsigned.mainPart, original.mainPart);
+  assert.equal(unsigned.xmlParts.find(part => part.path === '_rels/.rels')?.modified, true);
+  assert.equal(unsigned.xmlParts.find(part => part.path === '[Content_Types].xml')?.modified, true);
+  assert.deepEqual(unsigned.container.signatureInspection, { origins: [], signatures: [] });
+  const compiled = unzipSync(compileDocxArchive(unsigned, readOoxmlArchive(fixture(signed))));
+  assert.deepEqual(compiled, unzipSync(session.serialize()));
+  for (const part of [origin, seal, cert]) assert.equal(compiled[part], undefined, part);
   assert.ok(session.undo());
+  assert.equal(session.ast(), original);
   assert.deepEqual(session.serialize(), fixture(signed));
   assert.ok(session.redo());
+  assert.equal(session.ast(), unsigned);
   edit(session);
   const reopened = save(session, 'docx-41-explicitly-unsigned.docx');
   assert.equal(pkg(reopened).signatures.length, 0);

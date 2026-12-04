@@ -1,6 +1,9 @@
+import { docxObjectScopes, readDocxAgentObjects } from './agentObjects.js';
+import type { DocxAgentDrawing, DocxAgentObjectWord } from './agentObjects.js';
+
 type Fields = Record<string, unknown>;
 
-type Run = Fields & { text: string; revision?: { id?: string; type?: string } };
+type Run = Fields & { text: string; image?: DocxAgentDrawing; revision?: { id?: string; type?: string } };
 type Paragraph = {
   type: 'paragraph'; id: string; text: string; runs: readonly Run[];
   outlineLevel?: number; styleId?: string; paragraphFormat?: Fields;
@@ -19,7 +22,7 @@ type Section = {
   differentFirstPage?: boolean; headers?: readonly Story[]; footers?: readonly Story[];
 };
 export type DocxReadAst = {
-  word: {
+  word: Omit<DocxAgentObjectWord, 'blocks'> & {
     blocks: readonly Block[]; sections: readonly Section[]; trackChanges?: boolean; revisions?: readonly unknown[];
   };
 };
@@ -28,7 +31,7 @@ type LocatedNode = { kind: 'paragraph'; node: Paragraph; location: Location }
   | { kind: 'table'; node: Table; location: Location }
   | { kind: 'cell'; node: Cell; location: Location };
 
-const scopes = ['overview', 'outline', 'body', 'section', 'paragraph', 'table', 'cell', 'search'] as const;
+const scopes = ['overview', 'outline', 'body', 'section', 'paragraph', 'table', 'cell', 'search', ...docxObjectScopes] as const;
 const identifiers = new Set(['section', 'paragraph', 'table', 'cell']);
 const paragraphProperties = ['alignment', 'leftIndent', 'rightIndent', 'startIndent', 'endIndent', 'firstLineIndent',
   'hangingIndent', 'spaceBefore', 'spaceAfter', 'lineSpacing', 'lineRule', 'keepNext', 'keepLines', 'pageBreakBefore',
@@ -197,7 +200,9 @@ function readTable(table: Table, offset: number, limit: number, column?: number)
 
 function readSelection(word: DocxReadAst['word'], request: Fields, scope: typeof scopes[number]): Fields {
   const { id, query } = request;
-  if (identifiers.has(scope) ? typeof id !== 'string' || !id : id !== undefined) {
+  const objectScope = docxObjectScopes.find(value => value === scope);
+  if (id !== undefined && (typeof id !== 'string' || !id || !objectScope && !identifiers.has(scope))
+    || id === undefined && identifiers.has(scope)) {
     throw new TypeError(`Word ${scope} 读取${identifiers.has(scope) ? '需要' : '无需'}节点 id`);
   }
   if (scope === 'search' ? typeof query !== 'string' || !query.trim() || query.length > 512 : query !== undefined) {
@@ -207,6 +212,7 @@ function readSelection(word: DocxReadAst['word'], request: Fields, scope: typeof
   const offset = boundedInteger(request.offset, 'offset', 0, Number.MAX_SAFE_INTEGER, 0);
   const limit = boundedInteger(request.limit, 'limit', 1, scope === 'paragraph' ? 8000 : 100,
     scope === 'paragraph' ? 1600 : scope === 'table' ? 6 : 24);
+  if (objectScope) return readDocxAgentObjects(word, objectScope, id as string | undefined, offset, limit);
   if (scope === 'overview') return {
     blockCount: word.blocks.length, trackChanges: word.trackChanges === true, revisionCount: word.revisions?.length ?? 0,
     ...arrayPage(word.sections, offset, limit, (section, index) => summarizeSection(section, sectionEnd(word, index))),

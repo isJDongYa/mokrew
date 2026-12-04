@@ -13,7 +13,10 @@ const identities = {
 } as const;
 
 export function readWordPackage(entries: DocxArchiveReader, readXmlPart?: (path: string) => DocxXmlPart) {
-  const model = parseOoxmlPackageModel(entries, { allowEquivalentDefaults: true });
+  const model = parseOoxmlPackageModel(entries, {
+    allowEquivalentDefaults: true,
+    readXmlPart: readXmlPart && ((path: string) => readXmlPart(path).tree),
+  });
   const documentPart: string = resolveOoxmlOfficeDocumentPart(entries, {
     label: 'DOCX', relationshipTypes: [officeRelationship, strictOfficeRelationship], contentTypes: Object.keys(identities),
   }, model);

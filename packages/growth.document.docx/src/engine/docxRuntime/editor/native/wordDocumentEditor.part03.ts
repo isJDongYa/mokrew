@@ -6,9 +6,9 @@ import { activeWordElements } from './wordDocumentEditor.part04.js';
 import { replaceWordMathLinear } from '../../wordMathLinear.js';
 import { isEmptyMathArgument, isWordMathRoot, wordMathRoots } from '../../wordMathStructure.js';
 import * as path from 'node:path';
-import { resolveOfficeDocumentPart } from '@mokrew/document/opc/projection/xml';
+import { resolveOfficeDocumentPart, resolveRelationshipTarget } from '@mokrew/document/opc/projection/xml';
 import { OOXML_NAMESPACE, childOoxmlElements, findOoxmlElements, getOoxmlAttribute, ooxmlElement, ooxmlName, parseOoxmlXml, serializeOoxmlXml, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/index';
-import { officePackageFromArchive, readArchiveText, writeArchiveText, } from '@mokrew/document/opc/opc/package';
+import { createOoxmlPartLookup, officePackageFromArchive, readArchiveText, writeArchiveText } from '@mokrew/document/opc/opc/package';
 import { syntheticWordParagraphId } from '../../wordIdentifiers.js';
 import { findWordCustomXmlParent, parseWordCustomXmlStores, resolveWordCustomXmlBinding, setWordCustomXmlSelectionValue, } from '../../parser/customXmlBinding.js';
 import { parseWordAltChunkSource, } from '../../parser/wordAltChunk.js';
@@ -853,21 +853,27 @@ function removeWordCommentAnchors(parent, wordNamespace, id) {
     }
 }
 
-function findRelatedWordPart(entries, sourcePartPath, relationshipType) {
-    const relationshipsPath = relationshipPartPath(sourcePartPath);
-    if (!entries.has(relationshipsPath))
+function findRelatedWordPart(entries, sourcePartPath, relationshipType, partChanges) {
+    const resolvePart = createOoxmlPartLookup(partChanges ?? entries);
+    const relationshipsPath = resolvePart(relationshipPartPath(sourcePartPath));
+    if (!relationshipsPath)
         return undefined;
-    const document = parseOoxmlXml(readArchiveText(entries, relationshipsPath), relationshipsPath);
+    const document = partChanges?.inspect(relationshipsPath)
+        ?? parseOoxmlXml(readArchiveText(entries, relationshipsPath), relationshipsPath);
     const root = document.children.find((node) => node.kind === 'element' && node.name.localName === 'Relationships');
-    const relationship = root && childOoxmlElements(root).find((element) => element.name.localName === 'Relationship'
-        && relationshipType.test(getOoxmlAttribute(element, undefined, 'Type') ?? '')
-        && getOoxmlAttribute(element, undefined, 'TargetMode') !== 'External');
-    const target = getOoxmlAttribute(relationship, undefined, 'Target');
-    if (!target)
-        return undefined;
-    return target.startsWith('/')
-        ? target.slice(1)
-        : path.posix.normalize(path.posix.join(path.posix.dirname(sourcePartPath), target));
+    let missingPart;
+    for (const element of root ? childOoxmlElements(root) : []) {
+        if (element.name.localName !== 'Relationship' || getOoxmlAttribute(element, undefined, 'TargetMode') === 'External'
+            || !relationshipType.test(getOoxmlAttribute(element, undefined, 'Type') ?? '')) continue;
+        const target = getOoxmlAttribute(element, undefined, 'Target');
+        if (!target) continue;
+        const resolved = resolveRelationshipTarget(sourcePartPath, target);
+        if (!resolved || /^[a-z]+:/iu.test(resolved)) continue;
+        const part = resolvePart(resolved);
+        if (part) return part;
+        missingPart ??= resolved;
+    }
+    return missingPart;
 }
 
 function validatedTextOffset(value, maximum, name) {

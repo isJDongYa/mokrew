@@ -135,6 +135,8 @@ export async function checkDocxEditing(context) {
 
   await edit();
   await chooseTab('开发工具');
+  await form('文本控件', { 标题: 'Dispatch memo', 初始内容: 'Check relief line' });
+  await form('日期控件', { 标题: 'Restock date', 日期: '2026-03-12' });
   await form('富文本控件', { 标题: 'Meter observation', 初始内容: 'Line inspected\nValve cleared' });
   await form('复选框控件', { 标题: 'Seal accepted', 初始状态: 'true' });
   await form('构建基块控件', { 文档部件: 'Gate release note' });
@@ -142,6 +144,7 @@ export async function checkDocxEditing(context) {
     '每行一个选项，值=显示文字': 'continue=Resume service\nhold=On standby\ninspect=Inspect again', 选中值: 'hold',
   });
   await form('添加重复记录', { 在第几条记录后: '1' });
+  await form('下拉控件', { 标题: 'Inspection outcome', '选项（逗号分隔）': 'Await approval, Proceed' });
   await hit('insert native picture content control', button('图片内容控件'));
   const picker = '.path-picker[open]';
   const address = picker + ' .path-picker-toolbar input';
@@ -160,6 +163,7 @@ export async function checkDocxEditing(context) {
       const text = root.innerText;
       const repeats = [...root.querySelectorAll('p[data-paragraph]')].filter(node => node.textContent.startsWith('Assignment '));
       return portrait && /Line inspected\\s+Valve cleared/u.test(text) && text.includes('☒') && text.includes('On standby')
+        && text.includes('Check relief line') && text.includes('2026-03-12') && text.includes('Await approval')
         && text.includes('Dispatch confirms that the gate may be returned to service.') && repeats.length === 3;
     })()`), 'the saved rich, checkbox, picture, glossary, dropdown and repeat results are all painted');
   };
@@ -169,11 +173,12 @@ export async function checkDocxEditing(context) {
   await checkControls();
   const output = saved('controls');
   const xml = mainText(output);
-  for (const token of ['<w:richText', '<w14:checkbox', '<w:picture', '<w:docPartObj', 'w:lastValue="hold"']) assert.ok(xml.includes(token), token);
+  for (const token of ['<w:text', '<w:richText', '<w:date w:fullDate="2026-03-12T00:00:00Z"', '<w14:checkbox', '<w:picture', '<w:docPartObj',
+    'w:lastValue="hold"', 'w:value="Await approval"']) assert.ok(xml.includes(token), token);
   assert.equal(xml.match(/<w15:repeatingSectionItem\/>/gu).length, 3);
   assert.ok(output['word/media/' + imageName]);
   await shot('docx-43-controls-reopened');
-  passed('DOCX-E223', 'DOCX-E226', 'DOCX-E227', 'DOCX-E228', 'DOCX-E229', 'DOCX-E230');
+  passed('DOCX-E222', 'DOCX-E223', 'DOCX-E224', 'DOCX-E225', 'DOCX-E226', 'DOCX-E227', 'DOCX-E228', 'DOCX-E229', 'DOCX-E230');
 
   await edit();
   const id = await activeDocument();

@@ -293,7 +293,11 @@ function patchParagraphFormat(context, paragraph, format) {
     const effectiveLineRule = format.lineRule === null
         ? null
         : format.lineRule ?? (format.lineSpacing === null ? null : format.lineSpacing === undefined ? undefined : 'auto');
-    patchValChild(context, properties, 'pStyle', format.styleId);
+    if (format.styleId !== undefined && format.styleId !== null && !directWordChild(properties, 'pStyle')) {
+        insertWordPropertyChild(context, properties, wordValElement(context, 'pStyle', format.styleId));
+    } else {
+        patchValChild(context, properties, 'pStyle', format.styleId);
+    }
     patchValChild(context, properties, 'jc', format.alignment === 'justify' ? 'both' : format.alignment);
     patchNumericProperty(context, properties, 'spacing', {
         before: pointUpdate(format.spaceBefore),

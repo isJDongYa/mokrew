@@ -1,8 +1,7 @@
 // @ts-nocheck
 import path from 'node:path';
-import { OOXML_NAMESPACE, childOoxmlElements, getOoxmlAttribute, ooxmlName, parseOoxmlXml, serializeOoxmlXml,
+import { OOXML_NAMESPACE, childOoxmlElements, decodeOoxmlXmlSource, getOoxmlAttribute, ooxmlName, parseOoxmlXml,
     setOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
-import { readArchiveText, writeArchiveText } from '@mokrew/document/opc/opc/package';
 import { effectiveWordStyleParent } from '../../styleInheritance.js';
 import { cloneOoxmlNode, findRelatedWordPart } from './wordDocumentEditor.part03.js';
 import { patchParagraphFormat } from './wordDocumentEditor.part05.js';
@@ -39,10 +38,10 @@ export function editWordStyles(entries, context, command) {
         if (parts.some(part => value(part.nodes.get(id), 'default') && !['0', 'false', 'off'].includes(value(part.nodes.get(id), 'default')))) {
             throw new Error('The default DOCX style is in use');
         }
-        guardStyleDeletion(entries, parts, id, childValue(selected, 'name'));
+        guardStyleDeletion(entries, context.partChanges, parts, id, childValue(selected, 'name'));
         for (const part of parts) {
             const node = part.nodes.get(id);
-            if (node) { removeNode(part.root, node); savePart(entries, part) }
+            if (node) { removeNode(part.root, node); commitStylePart(part) }
         }
         return;
     }
@@ -74,35 +73,37 @@ export function editWordStyles(entries, context, command) {
             if (partner && childValue(partner, 'link') === id) patchStyleValue(part.context, partner, 'link', null);
         }
         if (typeof command.link === 'string') patchStyleValue(part.context, part.nodes.get(command.link), 'link', id);
-        if (!previous || JSON.stringify(source) !== original || command.link !== undefined) savePart(entries, part);
+        if (!previous || JSON.stringify(source) !== original || command.link !== undefined) commitStylePart(part);
     }
 }
 
 function openStyles(entries, context, companion, create) {
-    const relation = findRelatedWordPart(entries, context.partPath, companion ? /\/stylesWithEffects$/u : /\/styles$/u);
+    const changes = context.partChanges;
+    const relation = findRelatedWordPart(entries, context.partPath, companion ? /\/stylesWithEffects$/u : /\/styles$/u, changes);
     const ordinary = path.posix.join(path.posix.dirname(context.partPath), 'styles.xml');
-    const partPath = relation ?? (companion || !create && !entries.has(ordinary) ? undefined : ordinary);
+    const partPath = relation ?? (companion || !create && !changes.has(ordinary) ? undefined : ordinary);
     if (!partPath) return undefined;
-    const existing = entries.has(partPath);
+    const existing = changes.has(partPath);
     if (!existing && !create) throw new Error(`DOCX style definitions part is missing: ${partPath}`);
     const namespace = context.wordNamespace;
-    const source = existing ? readArchiveText(entries, partPath) : `<w:styles xmlns:w="${namespace}"/>`;
-    const document = parseOoxmlXml(source, partPath);
+    const document = existing ? changes.read(partPath) : parseOoxmlXml(`<w:styles xmlns:w="${namespace}"/>`, partPath);
     const root = childOoxmlElements(document).find(node => node.name.namespaceUri === namespace && node.name.localName === 'styles');
     if (!root) throw new Error(`Invalid DOCX style definitions part: ${partPath}`);
     const nodes = new Map(childOoxmlElements(root).filter(node => isWord(node, 'style') && value(node, 'styleId')).map(node => [value(node, 'styleId'), node]));
     if (!relation && !companion) {
         const base = namespace === OOXML_NAMESPACE.strictWordprocessingml ? 'http://purl.oclc.org/ooxml/officeDocument/relationships'
             : 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
-        ensurePartRelationship(entries, context.partPath, `${base}/styles`, path.posix.relative(path.posix.dirname(context.partPath), partPath));
+        ensurePartRelationship(entries, context.partPath, `${base}/styles`, path.posix.relative(path.posix.dirname(context.partPath), partPath), undefined, changes);
     }
-    if (!companion && (!relation || !existing)) ensureContentTypeOverride(entries, `/${partPath}`, 'application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml');
+    if (!companion && (!relation || !existing)) {
+        ensureContentTypeOverride(entries, `/${partPath}`, 'application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml', changes);
+    }
     return { root, nodes, document, partPath, context: { ...context, root, wordPrefix: root.name.prefix || 'w' } };
 }
 
-function savePart(entries, part) {
+function commitStylePart(part) {
     if (!part.root.name.prefix) ensureNamespace(part.root, part.context.wordPrefix, part.context.wordNamespace);
-    writeArchiveText(entries, part.partPath, serializeOoxmlXml(part.document));
+    part.context.partChanges.write(part.partPath, part.document);
 }
 
 function value(node, name) { return getOoxmlAttribute(node, node?.name.namespaceUri, name) }
@@ -251,14 +252,17 @@ function copyStyleInto(part, source) {
     return clone;
 }
 
-function guardStyleDeletion(entries, parts, id, name) {
+function guardStyleDeletion(entries, changes, parts, id, name) {
     const parsed = new Map(parts.map(part => [part.partPath, part]));
-    for (const partPath of entries.keys()) {
-        if (!partPath.endsWith('.xml')) continue;
+    for (const partPath of changes.keys()) {
         const current = parsed.get(partPath);
-        const source = current ? '' : readArchiveText(entries, partPath);
-        if (!current && (!source.includes(OOXML_NAMESPACE.wordprocessingml) && !source.includes(OOXML_NAMESPACE.strictWordprocessingml))) continue;
-        const document = current?.document ?? parseOoxmlXml(source, partPath);
+        let document = current?.document ?? changes.peek(partPath);
+        if (!document) {
+            if (!/\.xml$/iu.test(partPath)) continue;
+            const source = decodeOoxmlXmlSource(entries.get(partPath));
+            if (!source.includes(OOXML_NAMESPACE.wordprocessingml) && !source.includes(OOXML_NAMESPACE.strictWordprocessingml)) continue;
+            document = changes.inspect(partPath);
+        }
         const target = current?.nodes.get(id);
         const pending = childOoxmlElements(document);
         let instructions = '';

@@ -3,24 +3,21 @@
 import { childOoxmlElements, getOoxmlAttribute, parseOoxmlXml, } from '@mokrew/document/opc/ooxml/index';
 import { parseRelationships } from '@mokrew/document/opc/projection/xml';
 const CUSTOM_XML_DATASTORE_NAMESPACE = 'http://schemas.openxmlformats.org/officeDocument/2006/customXml';
-export function parseWordCustomXmlStores(pkg) {
+export function parseWordCustomXmlStores(pkg, readData = partPath => readWordCustomXmlPart(pkg, partPath)) {
     return pkg.parts()
         .filter((partPath) => /^customXml\/(?!itemProps)[^/]+\.xml$/iu.test(partPath))
         .sort((left, right) => left.localeCompare(right, undefined, { numeric: true }))
         .flatMap((partPath) => {
-        const source = pkg.readText(partPath);
-        if (!source)
+        const document = readData(partPath);
+        if (!document)
             return [];
-        const document = parseOoxmlXml(source, partPath);
         const root = childOoxmlElements(document)[0];
         if (!root)
             return [];
         const propertiesPartPath = [...parseRelationships(pkg, partPath).values()]
             .find(({ type }) => /\/customXmlProps$/u.test(type))?.target;
-        const propertiesSource = propertiesPartPath ? pkg.readText(propertiesPartPath) : null;
-        const properties = propertiesSource
-            ? childOoxmlElements(parseOoxmlXml(propertiesSource, propertiesPartPath))[0]
-            : undefined;
+        const propertiesDocument = propertiesPartPath && readWordCustomXmlPart(pkg, propertiesPartPath);
+        const properties = propertiesDocument && childOoxmlElements(propertiesDocument)[0];
         const schemaUris = properties
             ? descendants(properties, CUSTOM_XML_DATASTORE_NAMESPACE, 'schemaRef')
                 .flatMap((schema) => {
@@ -43,6 +40,15 @@ export function parseWordCustomXmlStores(pkg) {
             }];
     });
 }
+
+function readWordCustomXmlPart(pkg, partPath) {
+    if (!pkg.hasPart(partPath)) return undefined;
+    const part = pkg.readXmlPart?.(partPath);
+    if (part) return part.tree;
+    const source = pkg.readText(partPath);
+    return source ? parseOoxmlXml(source, partPath) : undefined;
+}
+
 export function summarizeWordCustomXmlStore(store) {
     return {
         partPath: store.partPath,

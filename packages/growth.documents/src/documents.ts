@@ -36,9 +36,9 @@ const wordReadSelectorSchema = {
   description: 'DOCX 仅返回当前 AST 的所需范围。没有指定 word 时返回原有预览结构。',
   required: ['scope'],
   properties: {
-    scope: { type: 'string', enum: ['overview', 'outline', 'body', 'section', 'paragraph', 'table', 'cell', 'search'],
-      description: 'overview 列出各节及版式，outline 列出标题，body 列出正文块。section、paragraph、table、cell 按节点 ID 读取。search 在正文和表格内查找文字。' },
-    id: { type: 'string', description: 'section、paragraph、table 或 cell 对应的节点 ID，从此前读取结果中取得。' },
+    scope: { type: 'string', enum: ['overview', 'outline', 'body', 'section', 'paragraph', 'table', 'cell', 'search', 'charts', 'controls', 'styles'],
+      description: 'overview 列出各节及版式，outline 列出标题，body 列出正文块。section、paragraph、table、cell 按节点 ID 读取。search 在正文和表格内查找文字。charts 列出正文图表，controls 列出内容控件，styles 列出命名样式。后三种可以传 ID 查看对象细节。' },
+    id: { type: 'string', description: '从此前读取结果取得的节点 ID。section、paragraph、table、cell 必填，charts、controls、styles 可填。' },
     query: { type: 'string', minLength: 1, maxLength: 512, description: 'search 需要的文字，按字面匹配，忽略大小写。' },
     offset: { type: 'integer', minimum: 0, description: '分页起点，默认 0，续读使用上次返回的 nextOffset。paragraph 的单位为 UTF-16。' },
     limit: { type: 'integer', minimum: 1, description: '本次最多返回的条数（最高 100）。paragraph 按 UTF-16 文字长度限制（最高 8000）。' },
@@ -1180,7 +1180,7 @@ export class Documents {
         return { ok: true, text: image.name, resources: [image.id] };
       } };
     }, true));
-    this.tools.register(tool('document_edit', '执行文档格式支持的原生命令，和编辑器共享同一工作副本。', {
+    this.tools.register(tool('document_edit', '提交文档格式支持的编辑操作，和编辑器共享同一工作副本。', {
       id: text, command: nativeDocumentCommandSchema,
       revision: { type: 'integer', minimum: 0, description: '使用 document_read 返回的当前 revision，防止基于过期选区写入。' },
     }, ['id', 'command'], (args, context) => {

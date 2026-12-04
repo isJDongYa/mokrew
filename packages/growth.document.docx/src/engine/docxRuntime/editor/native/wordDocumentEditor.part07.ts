@@ -3,13 +3,13 @@ import { wordSvgExtension, wordSvgMime, wordVectorIconBytes } from '../../wordVe
 // Ported from Echo Ink Studio echoink.growth.document.docx/src/docxRuntime/engine/wordDocumentEditor.part07.mjs
 import { nextDocumentIdentifierBytes } from '@mokrew/document/opc/opc/documentIdentifier';
 import { chartWorkbook, readChartWorkbookValues, writeChartWorkbook } from '@mokrew/document/drawing/chart-workbook';
-import { CHART_WORKBOOK_TYPE, applyOfficeChartSeriesPaint, createOfficeChart } from '@mokrew/document/drawing/chart-creation';
+import { CHART_WORKBOOK_TYPE, applyOfficeChartSeriesPaint, createOfficeChartParts } from '@mokrew/document/drawing/chart-creation';
 import { sheetColumn, sheetRange } from '@mokrew/document/sheet-layout';
-import { parseRelationships } from '@mokrew/document/opc/projection/xml';
+import { resolveRelationshipTarget } from '@mokrew/document/opc/projection/xml';
 import * as path from 'node:path';
 import { resolveOfficeDocumentPart } from '@mokrew/document/opc/projection/xml';
 import { OOXML_NAMESPACE, childOoxmlElements, findOoxmlElements, getOoxmlAttribute, ooxmlElement, ooxmlName, parseOoxmlXml, serializeOoxmlXml, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/index';
-import { officePackageFromArchive, readArchiveText, writeArchiveText, } from '@mokrew/document/opc/opc/package';
+import { createOoxmlPartLookup, readArchiveText, writeArchiveText, } from '@mokrew/document/opc/opc/package';
 import { syntheticWordParagraphId } from '../../wordIdentifiers.js';
 import { wordPicturePart, writeWordPictureCrop } from '../../wordPictures.js';
 import { patchWordAnchorOptions } from './wordAnchorEditing.js';
@@ -852,8 +852,9 @@ function addWordImagePart(entries, documentPartPath, context, command) {
     const mediaDirectory = path.posix.join(path.posix.dirname(documentPartPath), 'media');
     const partPath = uniquePartPath(entries, mediaDirectory, requestedName);
     entries.set(partPath, bytes);
-    ensureImageContentType(entries, extension, command.mimeType);
-    const relationshipId = addImageRelationship(entries, documentPartPath, path.posix.relative(path.posix.dirname(documentPartPath), partPath), context.wordNamespace);
+    ensureImageContentType(entries, extension, command.mimeType, context.partChanges);
+    const relationshipId = addImageRelationship(entries, documentPartPath, path.posix.relative(path.posix.dirname(documentPartPath), partPath),
+        context.wordNamespace, context.partChanges);
     return { relationshipId, requestedName };
 }
 
@@ -901,8 +902,8 @@ function addWordImage(entries, documentPartPath, context, command) {
         const directory = path.posix.dirname(documentPartPath);
         const svgPart = uniquePartPath(entries, path.posix.join(directory, 'media'), sanitizeImageName(command.fileName, 'svg'));
         entries.set(svgPart, svg);
-        ensureContentTypeOverride(entries, '/' + svgPart, wordSvgMime);
-        const id = addImageRelationship(entries, documentPartPath, path.posix.relative(directory, svgPart), context.wordNamespace);
+        ensureContentTypeOverride(entries, '/' + svgPart, wordSvgMime, context.partChanges);
+        const id = addImageRelationship(entries, documentPartPath, path.posix.relative(directory, svgPart), context.wordNamespace, context.partChanges);
         const blip = descendantElementsByLocalName(paragraph, 'blip')[0];
         const svgBlip = ooxmlElement(ooxmlName('asvg', 'svgBlip', OOXML_NAMESPACE.drawingSvg), [
             { name: ooxmlName('xmlns', 'asvg', OOXML_NAMESPACE.xmlns), value: OOXML_NAMESPACE.drawingSvg },
@@ -1026,6 +1027,7 @@ function patchWordImageProperties(entries, documentPartPath, context, command) {
 }
 
 export function insertWordChart(entries, documentPartPath, context, command) {
+    const { partChanges } = context;
     const strict = context.wordNamespace === OOXML_NAMESPACE.strictWordprocessingml;
     const c = strict ? OOXML_NAMESPACE.strictChart : OOXML_NAMESPACE.chart;
     const a = strict ? OOXML_NAMESPACE.strictDrawingml : OOXML_NAMESPACE.drawingml;
@@ -1041,45 +1043,60 @@ export function insertWordChart(entries, documentPartPath, context, command) {
             || typeof item.name !== 'string' || item.name.length > 512)) {
         throw new TypeError('The chart must have at most 32 series and 10,000 categories per series');
     }
-    const created = createOfficeChart({
-        profile: { conformance: strict ? 'strict' : 'transitional', chart: c, drawingml: a, relationshipAttributes: r },
-        workbookRelationshipId: 'rId1', chartType: command.chartType, title, series, explicitPaint: true,
-    });
     const parent = path.posix.dirname(documentPartPath);
-    const chartPath = uniquePartPath(entries, path.posix.join(parent, 'charts'), 'chart.xml');
-    const workbookPath = uniquePartPath(entries, path.posix.join(parent, 'embeddings'), 'chart-data.xlsx');
-    const id = ensurePartRelationship(entries, documentPartPath, r + '/chart', path.posix.relative(parent, chartPath));
-    ensurePartRelationship(entries, chartPath, r + '/package', path.posix.relative(path.posix.dirname(chartPath), workbookPath));
-    ensureContentTypeOverride(entries, '/' + chartPath, 'application/vnd.openxmlformats-officedocument.drawingml.chart+xml');
-    ensureContentTypeOverride(entries, '/' + workbookPath, CHART_WORKBOOK_TYPE);
-    writeArchiveText(entries, chartPath, created.chartXml);
+    const chartPath = uniquePartPath(partChanges, path.posix.join(parent, 'charts'), 'chart.xml');
+    const workbookPath = uniquePartPath(partChanges, path.posix.join(parent, 'embeddings'), 'chart-data.xlsx');
+    const id = ensurePartRelationship(entries, documentPartPath, r + '/chart', path.posix.relative(parent, chartPath), undefined, partChanges);
+    const workbookTarget = path.posix.relative(path.posix.dirname(chartPath), workbookPath);
+    const workbookRelationshipId = ensurePartRelationship(entries, chartPath, r + '/package', workbookTarget, undefined, partChanges);
+    const created = createOfficeChartParts({
+        profile: { conformance: strict ? 'strict' : 'transitional', chart: c, drawingml: a, relationshipAttributes: r },
+        workbookRelationshipId, chartType: command.chartType, title, series, explicitPaint: true,
+    });
+    ensureContentTypeOverride(entries, '/' + chartPath, 'application/vnd.openxmlformats-officedocument.drawingml.chart+xml', partChanges);
+    ensureContentTypeOverride(entries, '/' + workbookPath, CHART_WORKBOOK_TYPE, partChanges);
+    partChanges.write(chartPath, created.chart);
     entries.set(workbookPath, created.workbook);
     const occupied = new Set(descendantElementsByLocalName(context.root, 'docPr')
         .map(node => getOoxmlAttribute(node, undefined, 'id')));
     const drawingId = nextNumericId(occupied, 1);
-    const name = escapeXml(title || 'Chart ' + drawingId);
-    const xml = `<w:p xmlns:w="${context.wordNamespace}" xmlns:r="${r}" xmlns:wp="${wp}" xmlns:a="${a}" xmlns:c="${c}"><w:r><w:drawing><wp:inline><wp:extent cx="4572000" cy="2286000"/><wp:docPr id="${drawingId}" name="${name}"/><a:graphic><a:graphicData uri="${c}"><c:chart r:id="${id}"/></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>`;
-    const paragraph = parseOoxmlXml(xml).children.find(node => node.kind === 'element');
-    insertBodyBlock(context, command.afterParagraphId, paragraph);
+    const namespaces = { w: context.wordNamespace, r, wp, a, c };
+    const inline = ooxmlElement(ooxmlName('wp', 'inline', wp), [], [
+        ooxmlElement(ooxmlName('wp', 'extent', wp), [unqualifiedAttribute('cx', '4572000'), unqualifiedAttribute('cy', '2286000')]),
+        ooxmlElement(ooxmlName('wp', 'docPr', wp), [unqualifiedAttribute('id', drawingId), unqualifiedAttribute('name', title || 'Chart ' + drawingId)]),
+        ooxmlElement(ooxmlName('a', 'graphic', a), [], [
+            ooxmlElement(ooxmlName('a', 'graphicData', a), [unqualifiedAttribute('uri', c)], [
+                ooxmlElement(ooxmlName('c', 'chart', c), [{ name: ooxmlName('r', 'id', r), value: id }]),
+            ]),
+        ]),
+    ]);
+    const declarations = Object.entries(namespaces).map(([prefix, value]) => ({
+        name: ooxmlName('xmlns', prefix, 'http://www.w3.org/2000/xmlns/'), value,
+    }));
+    const drawing = ooxmlElement(ooxmlName('w', 'drawing', namespaces.w), [], [inline]);
+    const run = ooxmlElement(ooxmlName('w', 'r', namespaces.w), [], [drawing]);
+    insertBodyBlock(context, command.afterParagraphId, ooxmlElement(ooxmlName('w', 'p', namespaces.w), declarations, [run]));
 }
 
 function updateWordChart(entries, documentPartPath, context, command) {
+    const { partChanges } = context;
     const drawing = requireWordDrawing(context, command.drawingId, 'chart');
     const chartReference = descendantElementsByLocalName(drawing, 'chart')[0];
     const relationshipId = getOoxmlAttribute(chartReference, undefined, 'id');
-    const chartPartPath = relationshipId
-        ? relationshipTargetById(entries, documentPartPath, relationshipId)
+    const chartTarget = relationshipId
+        ? relationshipTargetById(entries, documentPartPath, relationshipId, partChanges)
         : undefined;
-    if (!chartPartPath || !entries.has(chartPartPath)) {
+    const chartPartPath = chartTarget && createOoxmlPartLookup(partChanges)(chartTarget);
+    if (!chartPartPath) {
         throw new Error(`DOCX chart part does not exist: ${command.drawingId}`);
     }
-    const document = parseOoxmlXml(readArchiveText(entries, chartPartPath), chartPartPath);
+    const document = partChanges.read(chartPartPath);
     const root = document.children.find((node) => node.kind === 'element');
     const chart = root && (root.name.localName === 'chart' ? root : descendantElementsByLocalName(root, 'chart')[0]);
     if (!root || !chart)
         throw new Error(`DOCX chart XML is invalid: ${chartPartPath}`);
     const chartNamespace = chart.name.namespaceUri;
-    const chartPrefix = chart.name.prefix || 'c';
+    const chartPrefix = chart.name.prefix;
     const drawingNamespace = chartNamespace.includes('purl.oclc.org')
         ? OOXML_NAMESPACE.strictDrawingml
         : OOXML_NAMESPACE.drawingml;
@@ -1088,7 +1105,7 @@ function updateWordChart(entries, documentPartPath, context, command) {
     if (chartNamespace === 'http://schemas.microsoft.com/office/drawing/2014/chartex') {
         if (command.embeddedSeries || command.chartType) throw new Error('The ChartEx series source or chart type cannot be changed here');
         updateWordChartEx(root, chart, command, chartPrefix, chartNamespace);
-        writeArchiveText(entries, chartPartPath, serializeOoxmlXml(document));
+        partChanges.write(chartPartPath, document);
         return;
     }
     if (command.title !== undefined) {
@@ -1149,7 +1166,7 @@ function updateWordChart(entries, documentPartPath, context, command) {
         .filter(({ name }) => CHART_PLOT_LOCAL_NAMES.has(name.localName));
     if (command.chartType) changeWordChartType(plots, command.chartType, chartPrefix, chartNamespace, drawingNamespace);
     if (command.embeddedSeries) {
-        patchWordEmbeddedChartSeries(entries, chartPartPath, root, plots, command.embeddedSeries, chartPrefix, chartNamespace);
+        patchWordEmbeddedChartSeries(entries, partChanges, chartPartPath, root, plots, command.embeddedSeries, chartPrefix, chartNamespace);
     }
     for (const edit of command.series ?? []) {
         const plot = plots[validatedStructureIndex(edit.plotIndex, plots.length, false, 'chart plot index')];
@@ -1177,7 +1194,7 @@ function updateWordChart(entries, documentPartPath, context, command) {
             patchChartSeriesValues(target, 'bubbleSize', edit.bubbleSizes, true, chartPrefix, chartNamespace);
         }
     }
-    writeArchiveText(entries, chartPartPath, serializeOoxmlXml(document));
+    partChanges.write(chartPartPath, document);
 }
 
 function changeWordChartType(plots, type, prefix, namespace, drawingNamespace) {
@@ -1217,7 +1234,7 @@ function changeWordChartType(plots, type, prefix, namespace, drawingNamespace) {
     if (type === 'column') plot.children.unshift(chartElement(prefix, namespace, 'barDir', [unqualifiedAttribute('val', 'col')]));
 }
 
-function patchWordEmbeddedChartSeries(entries, part, root, plots, edit, prefix, namespace) {
+function patchWordEmbeddedChartSeries(entries, partChanges, part, root, plots, edit, prefix, namespace) {
     const plot = plots[validatedStructureIndex(edit.plotIndex, plots.length, false, 'chart plot index')];
     const series = childOoxmlElements(plot).filter(({ name }) => name.localName === 'ser');
     const target = series[validatedStructureIndex(edit.seriesIndex, series.length, false, 'chart series index')];
@@ -1226,10 +1243,11 @@ function patchWordEmbeddedChartSeries(entries, part, root, plots, edit, prefix, 
     const previous = formula ? textContentInEngine(formula) : '';
     const count = Number(getOoxmlAttribute(directDrawingChild(directDrawingChild(numberReference, 'numCache'), 'ptCount'), undefined, 'val'));
     if (!previous || !Number.isSafeInteger(count) || count < 1 || count > 100_000) throw new Error('The series requires an existing numeric cell reference and cache');
-    const pkg = officePackageFromArchive(entries);
-    const relationships = [...parseRelationships(pkg, part).values()].map(relationship => ({
-        ...relationship, resolvedTarget: relationship.target,
-    }));
+    const id = getOoxmlAttribute(directDrawingChild(root, 'externalData'), undefined, 'id');
+    const relationship = id && partRelationshipById(entries, part, id, true, partChanges);
+    const resolvedTarget = relationship && relationship.targetMode !== 'External'
+        ? createOoxmlPartLookup(partChanges)(resolveRelationshipTarget(part, relationship.target)) : undefined;
+    const relationships = relationship ? [{ id, ...relationship, resolvedTarget }] : [];
     const workbook = chartWorkbook(root, relationships);
     const bytes = workbook?.kind === 'embedded' && entries.get(workbook.partPath);
     if (!bytes) throw new Error('Editing series data requires a local embedded XLSX workbook');

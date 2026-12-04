@@ -27,7 +27,7 @@ export function writeWordCoverPage(entries, pkg, context, command) {
   const glossaryRel = [...parseRelationships(pkg, main).values()].find(item => item.type.endsWith('/glossaryDocument') && item.targetMode !== 'External');
   if (!glossaryRel) throw new Error('This DOCX has no native cover page gallery');
   const location = glossaryRel.target;
-  const glossary = parseOoxmlXml(readArchiveText(entries, location), location);
+  const glossary = context.partChanges?.inspect(location) ?? parseOoxmlXml(readArchiveText(entries, location), location);
   const root = children(glossary).find(node => isWord(node, 'glossaryDocument'));
   const entriesInGallery = children(wordChild(root, 'docParts')).filter(node => isWord(node, 'docPart'));
   const selected = entriesInGallery[command.ordinal];
@@ -71,7 +71,8 @@ export function writeWordCoverPage(entries, pkg, context, command) {
           if (!relation || relation.targetMode === 'External' || !relation.type.endsWith('/image') || !entries.has(relation.target)) {
             throw new Error('The DOCX cover points to a missing or external gallery asset');
           }
-          translated.set(attr.value, ensurePartRelationship(entries, main, relation.type, posix.relative(posix.dirname(main), relation.target), 'Internal'));
+          const target = posix.relative(posix.dirname(main), relation.target);
+          translated.set(attr.value, ensurePartRelationship(entries, main, relation.type, target, 'Internal', context.partChanges));
         }
         attr.value = translated.get(attr.value);
       }
@@ -113,8 +114,8 @@ export function writeWordCoverPage(entries, pkg, context, command) {
       for (const attr of node.attributes) if (attr.name.namespaceUri === namespace) oldImageIDs.delete(attr.value);
     });
     for (const id of oldImageIDs) {
-      const relation = partRelationshipById(entries, main, id, true);
-      if (relation?.type.endsWith('/image')) removeRelationshipAndUnusedPart(entries, main, id);
+      const relation = partRelationshipById(entries, main, id, true, context.partChanges);
+      if (relation?.type.endsWith('/image')) removeRelationshipAndUnusedPart(entries, main, id, context.partChanges);
     }
   }
 }

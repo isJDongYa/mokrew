@@ -68,7 +68,7 @@ export async function checkDocxChart({ openOffice, reopenSavedOffice, saveDocume
   await resize(1600, 1000);
   await openOffice(name, paper);
   const originalImage = await painted(initial);
-  await shot('docx-38-pressure-columns-cache');
+  await shot('docx-45-pressure-columns-cache');
   await hit('edit the original Word chart', 'button.document-mode[aria-label="编辑"]');
   await selectChart();
   const sourceButton = '[role=group][aria-label="数据来源"] ' + measured;
@@ -93,6 +93,7 @@ export async function checkDocxChart({ openOffice, reopenSavedOffice, saveDocume
   assert.deepEqual(await evaluate('[...' + ui(form + ' ' + typeSelect) + '.options].map(option => option.value)'), ['bar', 'line', 'pie']);
   await applyForm({ title: 'Valve staging', type: 'pie', name: 'Stage totals', data: 'Pump\t12\nReturn\t7\nReserve\t5' });
   await painted('Valve staging');
+  await shot('docx-45-charts-native-ast-before-save');
   await saveDocument();
   const savedParts = unzipSync(readFileSync(savedPath));
   const series = Buffer.from(savedParts[chartPart]).toString();
@@ -116,7 +117,7 @@ export async function checkDocxChart({ openOffice, reopenSavedOffice, saveDocume
   await reopenSavedOffice(name, paper);
   await painted(title);
   await painted('Valve staging');
-  await shot('docx-38-pressure-line-and-pie-reopened');
+  await shot('docx-45-pressure-line-and-pie-reopened');
   if (savedChecklistSamples) copyFileSync(savedPath, join(savedChecklistSamples, 'docx-45-native-charts-reopened.docx'));
   passed('DOCX-P254', 'DOCX-P255', 'DOCX-P256', 'DOCX-E185', 'DOCX-E186', 'DOCX-E187', 'DOCX-E188', 'DOCX-E189');
   await toggleMax(false);

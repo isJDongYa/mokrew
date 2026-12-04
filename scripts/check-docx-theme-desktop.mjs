@@ -90,9 +90,11 @@ export async function checkDocxTheme({ openOffice,activeDocument,reopenSavedOffi
   assert.equal(ast.themePalette.palette.accent1,'B44918');
   assert.equal(ast.themePalette.colorName,'南闸巡检');
   assert.equal(ast.themePalette.fontName,'三语巡检字体');
+  assert.deepEqual(ast.blocks.find(block => block.id === 'word:para:00007352').runs[0].fontReferences,
+    { asciiTheme: 'majorAscii', hAnsiTheme: 'majorHAnsi' });
   await shot('docx-73-native-theme-reopened');
   if (savedChecklistSamples) copyFileSync(join(project,name),join(savedChecklistSamples,'docx-theme-saved.docx'));
-  passed('DOCX-E147','DOCX-E148');
+  passed('DOCX-P097', 'DOCX-P137', 'DOCX-P253', 'DOCX-E147', 'DOCX-E148');
   await toggleMax(false);
   await resize(1280,900);
 }

@@ -39,16 +39,18 @@ const CHARTEX_PLOTS = new Map([
     ['waterfall', 'waterfall'],
 ]);
 export function parseWordChartContent(pkg, partPath) {
-    const xml = pkg.readText(partPath);
-    if (!xml)
+    if (!pkg.hasPart(partPath))
         return undefined;
-    const root = firstElement(parseOoxmlXml(xml));
+    const nativePart = pkg.readXmlPart?.(partPath);
+    const root = firstElement(nativePart?.tree ?? parseOoxmlXml(pkg.readText(partPath)));
     if (root?.name.namespaceUri === 'http://schemas.microsoft.com/office/drawing/2014/chartex') {
         return parseChartExContent(root);
     }
-    const relationships = [...parseRelationships(pkg, partPath).values()].map(relationship => ({
-        ...relationship, resolvedTarget: relationship.target,
-    }));
+    const relationships = pkg.relationshipsBySource
+        ? pkg.relationshipsBySource.get(partPath) ?? []
+        : [...parseRelationships(pkg, partPath).values()].map(relationship => ({
+            ...relationship, resolvedTarget: relationship.target,
+        }));
     const data = chartWorkbook(root, relationships);
     const workbook = data?.kind === 'embedded' && !pkg.hasPart(data.partPath)
         ? { kind: 'missing', relationshipId: data.relationshipId, partPath: data.partPath } : data;

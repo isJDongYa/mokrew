@@ -14,7 +14,8 @@ export function parseDocxWordContent(entries, filePath, container, readXmlPart) 
   };
   const { documentPart, identity, contentType, contentTypes, parts, missingTargets, invalidExternalUris, properties,
     specialParts, signatureInspection, auxiliary } = container;
-  const word = parseWordContent({ ...officePackageFromArchive(entries), readXmlPart }, addResource, documentPart);
+  const relationshipsBySource = new Map(container.relationshipSets.map(({ sourcePart, relationships }) => [sourcePart, relationships]));
+  const word = parseWordContent({ ...officePackageFromArchive(entries), readXmlPart, relationshipsBySource }, addResource, documentPart);
   const expectedExtension = { document: '.docx', macroDocument: '.docm', template: '.dotx', macroTemplate: '.dotm' }[identity];
   return {
     word,
