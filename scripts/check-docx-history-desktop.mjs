@@ -35,6 +35,16 @@ export async function checkDocxHistory({ reopenSavedOffice, evaluate, until, sho
   async function textIs(value) {
     await until(() => evaluate(q(paragraph) + '?.innerText === ' + JSON.stringify(value)), value + ' in paginated Word');
   }
+  async function commandAvailability(selector, label, enabled) {
+    const button = selector + ' button[aria-label=' + JSON.stringify(label) + ']';
+    await until(() => evaluate(q(button) + '?.disabled === ' + !enabled), label + (enabled ? ' is available' : ' is disabled'));
+  }
+  async function historyAvailability(id, canUndo, canRedo) {
+    await commandAvailability('.office-quick-actions', '撤销', canUndo);
+    await commandAvailability('.office-quick-actions', '重做', canRedo);
+    const status = await host.runtime.dispatch('document.status', { id });
+    assert.deepEqual([status.canUndo, status.canRedo], [canUndo, canRedo]);
+  }
   const currentRange = () => evaluate('(() => {const selected=getSelection();' +
     'const owner=selected.anchorNode?.parentElement.closest("[data-paragraph]")?.dataset.paragraph;' +
     'return [owner,selected.anchorOffset,selected.focusOffset,selected.toString()];})()');
@@ -50,6 +60,8 @@ export async function checkDocxHistory({ reopenSavedOffice, evaluate, until, sho
   await tabTo(mode('编辑'));
   await key('Enter');
   await until(() => evaluate('Boolean(' + q('.document-ribbon:not([hidden])') + ')'),'keyboard activates the native Word editor');
+  const id = await activeDocument();
+  await historyAvailability(id, false, false);
   await tabTo(paragraph);
   await key('F2');
   await until(() => isFocused(field),'keyboard enters the selected Word paragraph');
@@ -61,20 +73,22 @@ export async function checkDocxHistory({ reopenSavedOffice, evaluate, until, sho
   await call('Input.insertText',{text:changed});
   await key('Tab');
   await textIs(changed+' witness paragraph');
+  await historyAvailability(id, true, false);
   await tabTo(paragraph);
   await key('z',primary);
   await textIs('Replace witness paragraph');
   assert.deepEqual(await currentRange(),['word:para:00005802',0,'Replace'.length,'Replace']);
+  await historyAvailability(id, false, true);
   passed('DOCX-E017');
 
   assert.equal(await isFocused(paragraph),true);
   await key('z',primary | 8);
   await textIs(changed+' witness paragraph');
   assert.deepEqual(await currentRange(),['word:para:00005802',changed.length,changed.length,'']);
+  await historyAvailability(id, true, false);
   passed('DOCX-E018');
 
   await key('s',primary);
-  const id=await activeDocument();
   await until(async () => !(await host.runtime.dispatch('document.status',{id})).dirty,'keyboard Save durably commits the native Word edit');
   const archive=unzipSync(readFileSync(join(project,name)));
   assert.match(Buffer.from(archive['word/document.xml']).toString(),/>Verified correction<[\s\S]*?> witness paragraph</u);
@@ -85,7 +99,7 @@ export async function checkDocxHistory({ reopenSavedOffice, evaluate, until, sho
   await reopenSavedOffice(name,paper);
   await textIs(changed+' witness paragraph');
   if (savedChecklistSamples) copyFileSync(join(project,name),join(savedChecklistSamples,'docx-history-saved.docx'));
-  passed('DOCX-V097');
+  passed('DOCX-U010', 'DOCX-V097');
   await toggleMax(false);
   await resize(1280,900);
 }

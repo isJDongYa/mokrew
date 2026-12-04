@@ -140,7 +140,10 @@ checks(ledger, [
     assert.ok(session.readPart('ledger/register.xml'));
   }],
   ['P012', 'locate the source of an unresolved internal target', session => {
-    assert.deepEqual(session.preview().wordPackage.missingTargets, [{ part: rel, id: 'rSlip', target: '../assets/dated-slip.xml' }]);
+    const [{ sourceSpan, ...reference }] = session.preview().wordPackage.missingTargets;
+    assert.deepEqual(reference, { part: rel, id: 'rSlip', target: '../assets/dated-slip.xml' });
+    const source = session.readPart(rel).toString();
+    assert.match(source.slice(sourceSpan.start, sourceSpan.end), /^<Relationship\b[^>]*\bId="rSlip"[^>]*Target="\.\.\/assets\/dated-slip\.xml"[^>]*\/>$/u);
   }],
   ['P014', 'classify Transitional separately from Strict', session => {
     assert.equal(session.preview().wordPackage.schemaFamily, 'transitional');

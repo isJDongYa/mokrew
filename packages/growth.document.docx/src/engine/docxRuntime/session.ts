@@ -18,7 +18,7 @@ import { createDocxXmlPartDraft } from './ast/xmlPart.js';
 import { exportWordMailMerge } from './wordMailMergeOutput.js';
 import { projectWordMailMergeRecord } from './wordMailMergeRuntime.js';
 import { readWordFontPart } from './parser/wordFontPart.js';
-import { readWordPackage } from './wordPackage.js';
+import { readWordPackage } from './parser/wordPackage.js';
 import { inspectWordSourceAttributes, wordSourceParts } from './wordSourceAttributes.js';
 import { readWordReferencedDocument } from './editor/wordLinkedEdits.js';
 import { assertWordReadOnlyRangeEdit } from './wordPermissionRanges.js';
@@ -59,12 +59,12 @@ export function createDocxDocumentSession(filePath, input, options = {}) {
     assertWordReadOnlyRangeEdit(working.ast.word, command);
     const wordCommand = command.kind.startsWith('word.');
     if (!wordCommand && !supportsDocxPartEdit(command)) throw new Error(`DOCX does not support edit command ${command.kind}`);
-    const change = wordCommand ? prepareDocxCommand(working.ast, command, { sourceByteLength }) : undefined;
+    const change = wordCommand ? prepareDocxCommand(working.ast, command, { filePath, sourceByteLength }) : undefined;
     const { ast: _plannedAst, writeCommand = command, skipWrite, ...metadata } = change ?? {};
     if (skipWrite) return { ...working, result: partChangeResult(command, []) };
     const edit = editDocxParts(working.ast, working.sourceEntries, writeCommand, options.clock);
     if (!edit.changedParts.length) return { ...working, result: partChangeResult(command, []) };
-    const ast = parseDocxDocumentAst(edit.entries, filePath, edit.xmlParts);
+    const ast = parseDocxDocumentAst(edit.entries, filePath, edit.xmlParts, working.ast.sourceMissingTargets);
     const result = { ...partChangeResult(command, edit.changedParts), ...metadata, changed: true, ast };
     return { ast, sourceEntries: edit.entries, result: Object.freeze(result) };
   };
@@ -230,7 +230,7 @@ export function createDocxDocumentSession(filePath, input, options = {}) {
         projectWordReviewNodes(sourceEntries, source.path, draft.tree, documentAst.word.revisions,
           reviewMode === 'final' ? 'accept' : 'reject');
         const parts = documentAst.xmlParts.map(part => part === source ? draft.commit() : part);
-        projection = parseDocxDocumentAst(sourceEntries, filePath, parts);
+        projection = parseDocxDocumentAst(sourceEntries, filePath, parts, documentAst.sourceMissingTargets);
         previews.set(reviewMode, projection);
       }
       const result = projectDocxDocumentAst(projection, filePath, resourceUrlBuilder);

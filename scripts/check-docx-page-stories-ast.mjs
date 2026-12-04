@@ -4,6 +4,7 @@ import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { unzipSync, zipSync } from 'fflate';
 import { parseOoxmlPackageModel } from '../dist/tree/node_modules/@mokrew/document/dist/opc/ooxml/packageModel.js';
+import { createDocxXmlPartDraft } from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/ast/xmlPart.js';
 import { compileDocxArchive } from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/compiler/package.js';
 import { createDocxDocumentSession } from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/session.js';
 import {
@@ -64,6 +65,9 @@ function assertArchive(buffer, main, roles, family) {
 
 function assertRelay(word) {
   const [first, second] = word.sections;
+  assert.deepEqual(word.sections.map(({ startBlockIndex, endBlockIndex }) => [startBlockIndex, endBlockIndex]), [[0, 8], [8, 28]]);
+  assert.deepEqual([word.blocks[first.startBlockIndex].text, word.blocks[second.startBlockIndex].text, word.blocks[26].text],
+    ['Relay Cabinet Service Record', 'Cabinet Inspection', 'Distribution']);
   assert.equal(word.evenAndOddHeaders, true);
   assert.equal(first.differentFirstPage, false);
   assert.equal(second.differentFirstPage, true);
@@ -166,8 +170,70 @@ test('DOCX relay cabinet page Stories share one native AST transaction and reope
     [...receipt.changedParts].sort());
   const reopened = createDocxDocumentSession(relayPageStoryFixture, saved);
   assertRelay(reopened.ast().word);
+  const { word } = reopened.preview();
+  const body = word.stories.find(story => story.kind === 'body');
+  assert.equal(body.partPath, 'word/document.xml');
+  assert.ok(word.blocks.every(block => !block.id || body.blockIds.includes(block.id)));
+  for (const [kind, type, text] of [['header', 'first', relayPageStoryText.first], ['footer', 'even', relayPageStoryText.even]]) {
+    const pageStory = variant(word.sections[1], kind, type);
+    const story = word.stories.find(value => value.kind === kind && value.partPath === pageStory.partPath);
+    assert.deepEqual(story.references, [{ sectionId: word.sections[1].id, slot: type, inherited: false }]);
+    assert.ok(story.blockIds.every(id => !body.blockIds.includes(id)));
+    assert.equal(pageStory.textParagraphs[0][0], text);
+  }
   assert.deepEqual((await reopened.validateSchema()).issues, baselineSchema.issues);
   save('docx-22-page-stories-ast.docx', saved);
+
+  const originalEntries = new Map(Object.entries(original));
+  const full = compileDocxArchive(after, originalEntries, 'full');
+  const regenerated = assertArchive(full, 'word/document.xml', roles, 'transitional');
+  assert.notDeepEqual(regenerated.archive['word/footer1.xml'], original['word/footer1.xml']);
+  assert.deepEqual(Object.keys(regenerated.archive).sort(), Object.keys(archive).sort());
+  const modeled = new Set(after.xmlParts.map(value => value.path));
+  for (const path of Object.keys(archive)) {
+    if (!modeled.has(path)) assert.deepEqual(regenerated.archive[path], archive[path], path);
+  }
+  const fullReopen = createDocxDocumentSession(relayPageStoryFixture, full);
+  assertRelay(fullReopen.ast().word);
+  assert.deepEqual(fullReopen.ast().container.relationshipSets, reopened.ast().container.relationshipSets);
+  const wordSemantics = value => JSON.parse(JSON.stringify(value, (key, item) => key === 'sourceSpan' ? undefined : item));
+  assert.deepEqual(wordSemantics(fullReopen.preview().word), wordSemantics(reopened.preview().word));
+  assert.deepEqual((await fullReopen.validateSchema()).issues, baselineSchema.issues);
+  save('docx-22-page-stories-full.docx', full);
+});
+
+test('DOCX-C016 verifies the emitted relationship targets even when the detached AST index is stale', () => {
+  const input = read(relayPageStoryFixture);
+  const session = createDocxDocumentSession(relayPageStoryFixture, input);
+  const baseline = session.ast();
+  const entries = new Map(Object.entries(unzipSync(input)));
+  assert.deepEqual(baseline.sourceMissingTargets, []);
+
+  const relationshipPath = 'word/_rels/document.xml.rels';
+  const draft = createDocxXmlPartDraft(part(baseline, relationshipPath));
+  const relationship = draft.tree.children.find(node => node.kind === 'element').children.find(node =>
+    node.kind === 'element' && node.attributes.some(value => value.name.localName === 'Id' && value.value === 'rId1'));
+  relationship.attributes.find(value => value.name.localName === 'Target').value = '../customXml/missing.xml';
+  const forged = { ...baseline, xmlParts: baseline.xmlParts.map(value => value.path === relationshipPath ? draft.commit() : value) };
+  for (const mode of ['incremental', 'full']) {
+    assert.throws(() => compileDocxArchive(forged, entries, mode),
+      /word\/_rels\/document\.xml\.rels#rId1 -> \.\.\/customXml\/missing\.xml/u);
+  }
+  const removed = { ...baseline, container: { ...baseline.container,
+    parts: baseline.container.parts.filter(value => value.path !== 'customXml/item1.xml') } };
+  assert.throws(() => compileDocxArchive(removed, entries), /#rId1 -> /u);
+
+  const damagedName = 'docx-36-north-weir-package-ledger.docx';
+  const damaged = createDocxDocumentSession(damagedName, read(damagedName));
+  const sourceIssues = damaged.ast().container.missingTargets;
+  assert.ok(sourceIssues.some(value => value.id === 'rSlip'));
+  const text = 'The operator added an entry after inspecting the original broken link.';
+  damaged.apply({ kind: 'word.insertParagraph', text });
+  const saved = damaged.save();
+  const reopened = createDocxDocumentSession(damagedName, saved);
+  assert.deepEqual(reopened.ast().container.missingTargets, sourceIssues);
+  assert.ok(reopened.preview().word.blocks.some(block => block.text === text));
+  save('docx-36-compiler-existing-diagnostics.docx', saved);
 });
 
 test('DOCX forks a nested footer relationship AST and rebases its internal target', () => {

@@ -23,7 +23,8 @@ function lineMetrics(p) {
   const segmenter = new Intl.Segmenter('und',{granularity:'grapheme'});
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
     const owner = node.parentElement;
-    runs.push([owner.dataset.wordFontRole ?? '',getComputedStyle(owner).fontFamily,owner.lang,node.data]);
+    const appearance = getComputedStyle(owner);
+    runs.push([owner.dataset.wordFontRole ?? '',appearance.fontFamily,owner.lang,node.data,appearance.fontSize]);
     for (const { index, segment } of segmenter.segment(node.data)) {
       const range = new Range();
       range.setStart(node,index);
@@ -65,6 +66,7 @@ export async function checkDocxTrilingual({ openOffice, activeDocument, reopenSa
     assert.ok(position(right.lines[1],'.') < position(right.lines[1],'ث') && position(right.lines[1],'，') < position(right.lines[1],'水'));
     const [latin,han,arabic] = left.runs;
     assert.deepEqual([latin[0],latin[2],han[0],han[2],arabic[2]],['ascii','en-US','eastAsia','zh-CN','ar-SA']);
+    assert.deepEqual([latin[4],han[4],arabic[4]],['16px','16px','16px'], '24 half-points produce 16 CSS pixels per em');
     assert.match(latin[1],/Arial/u);
     assert.match(han[1],/Hiragino Sans GB/u);
     assert.match(arabic[1],/Geeza Pro/u);
@@ -73,6 +75,14 @@ export async function checkDocxTrilingual({ openOffice, activeDocument, reopenSa
     assert.equal(middleDot[0],'eastAsia');
     assert.match(middleDot[1],/Hiragino Sans GB/u);
     assert.equal(middleDot[2],'zh-CN');
+    const dimensions = await evaluate(`(() => {
+      const page = ${q(paper)}, style = getComputedStyle(page);
+      return [page.style.inlineSize, page.style.minBlockSize, ...['top', 'right', 'bottom', 'left']
+        .map(side => style.getPropertyValue('--page-' + side))].map(parseFloat);
+    })()`);
+    for (const [index, twips] of [6768, 9360, 1008, 1080, 1008, 1080].entries()) {
+      assert.ok(Math.abs(dimensions[index] - twips / 15) < .01, 'the paper and its margins use the exact physical sizes from the section');
+    }
   }
   const xmlFor = archive => Buffer.from(archive['word/document.xml']).toString();
   const xmlParagraph = (xml,id) => xml.match(new RegExp('<w:p[^>]*w14:paraId="0000660'+id+'"[^>]*>([\\s\\S]*?)</w:p>','u'))?.[1];
@@ -116,7 +126,7 @@ export async function checkDocxTrilingual({ openOffice, activeDocument, reopenSa
   await checkPaper();
   await shot('docx-66-trilingual-saved');
   if (savedChecklistSamples) copyFileSync(join(project,name),join(savedChecklistSamples,'docx-trilingual-saved.docx'));
-  passed('DOCX-P137','DOCX-V106');
+  passed('DOCX-P137','DOCX-R029','DOCX-R033','DOCX-R411','DOCX-V106');
   await toggleMax(false);
   await resize(1280,900);
 }

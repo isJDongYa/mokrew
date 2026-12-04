@@ -4,7 +4,7 @@ import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { fieldPaginationFixtures } from './docx-field-pagination-cases.mjs';
 import { createDocxDocumentSession as open } from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/session.js';
-import { settleWordPagination } from '../packages/growth.web/dist/ui/word-field-pagination.js';
+import { settleWordPagination } from '../dist/tree/node_modules/@mokrew/growth.web/dist/ui/word/render/word-field-pagination.js';
 
 const [name] = fieldPaginationFixtures;
 const fixtures = join(resolve(process.argv[2] ?? '../../test_echo_code/test1'), '__echoink_document_fixtures__', 'docx');

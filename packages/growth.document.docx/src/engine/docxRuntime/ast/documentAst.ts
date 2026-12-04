@@ -3,7 +3,7 @@ import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 
 export const DOCX_DOCUMENT_AST_KIND = 'docx.document-ast';
 
-export function createDocxDocumentAst(container, mainPart, parts, content) {
+export function createDocxDocumentAst(container, mainPart, parts, content, sourceMissingTargets = container.missingTargets) {
   const { documentPart } = container;
   const { word, ...view } = content;
   freezeDocxTree(word);
@@ -16,6 +16,7 @@ export function createDocxDocumentAst(container, mainPart, parts, content) {
     kind: DOCX_DOCUMENT_AST_KIND,
     meta: nodeMeta('docx:document', documentPart),
     container,
+    sourceMissingTargets: freezeDocxTree(sourceMissingTargets),
     mainPart,
     xmlParts: Object.freeze([...parts.values()]),
     word: Object.freeze({ ...word, blocks, sections }),

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
-import { copyFileSync, readFileSync } from 'node:fs';
+import { copyFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { unzipSync } from 'fflate';
 
 import { checkDocxHeaderVariants, wordHeaderVariantFixtures } from './check-docx-header-variants-desktop.mjs';
@@ -19,7 +20,7 @@ export async function checkDocxPageStories(context) {
 }
 
 export async function checkDocxRelayPageStories({ openOffice, reopenSavedOffice, saveDocument, resize, evaluate, until,
-  hit, click, mousePoint, valueOf, ui, call, passed, shot, project, savedChecklistSamples, toggleMax, host, activeDocument }) {
+  hit, click, mousePoint, valueOf, ui, call, passed, shot, project, savedChecklistSamples, toggleMax, host, activeDocument, tree }) {
   const name = relayPageStoryFixture;
   const paper = page => '.office-page[data-document-page="' + page + '"]';
   const region = (page, story) => paper(page) + ' > ' + story;
@@ -129,6 +130,28 @@ export async function checkDocxRelayPageStories({ openOffice, reopenSavedOffice,
   await evaluate(`${ui(region(4, 'footer'))}.scrollIntoView({ block: 'center' })`);
   await shot('docx-22-page-stories-reopened');
   passed('DOCX-E135','DOCX-E136','DOCX-E137','DOCX-E138','DOCX-E139','DOCX-E140','DOCX-E141','DOCX-E142','DOCX-R044');
+
+  const runtime = join(tree, 'node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime');
+  const [{ createDocxDocumentSession }, { compileDocxArchive }] = await Promise.all([
+    import(pathToFileURL(join(runtime, 'session.js')).href),
+    import(pathToFileURL(join(runtime, 'compiler/package.js')).href),
+  ]);
+  const loaded = createDocxDocumentSession(name, readFileSync(file));
+  const full = compileDocxArchive(loaded.ast(), new Map(Object.entries(saved)), 'full');
+  loaded.close();
+  writeFileSync(file, full);
+  if (savedChecklistSamples) copyFileSync(file, join(savedChecklistSamples, 'docx-22-desktop-fully-compiled.docx'));
+  await reopenSavedOffice(name, paper(4));
+  await shown(region(2, 'header'), 'Inspection handover');
+  await shown(region(3, 'header'), 'Relay inspection');
+  await shown(region(3, 'footer'), 'Section checks');
+  await shown(region(4, 'footer'), relayPageStoryText.even + '22');
+  const fullProjection = await preview(await activeDocument());
+  assert.equal(fullProjection.word.sections[1].pageLayout.pageNumberStart, 20);
+  assert.equal(fullProjection.word.evenAndOddHeaders, true);
+  await evaluate(`${ui(region(4, 'footer'))}.scrollIntoView({ block: 'center' })`);
+  await shot('docx-22-page-stories-full-reopened');
+  passed('DOCX-C007');
   await toggleMax(false);
 }
 

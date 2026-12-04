@@ -1,0 +1,432 @@
+import assert from 'node:assert/strict';
+import { copyFileSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { unzipSync } from 'fflate';
+
+const reviewSource = 'docx-25-relief-valve-review.docx';
+const batchSource = 'docx-26-tide-gate-revision-batches.docx';
+const comparisonSource = 'docx-28-auxiliary-relay-original.docx';
+const comparisonRevision = 'docx-28-auxiliary-relay-revised.docx';
+
+export const reviewEditFixtures = [reviewSource, batchSource, comparisonSource, comparisonRevision];
+
+async function reopenReviewCopy({ host, workspace, project, savedChecklistSamples }, id, name, copyName) {
+  const path = join(project, copyName);
+  copyFileSync(join(project, name), path);
+  const opened = await host.runtime.dispatch('document.open', { workspace: workspace.id, path });
+  assert.notEqual(opened.id, id);
+  const { word } = (await host.runtime.dispatch('document.preview', { id: opened.id })).content;
+  if (savedChecklistSamples) copyFileSync(path, join(savedChecklistSamples, copyName));
+  return word;
+}
+
+export async function checkDocxReviewEdits(context) {
+  await checkDocxRevisionColors(context);
+  await checkDocxRevisionBatches(context);
+  await checkDocxComparison(context);
+}
+
+// DOCX-25 revision review and individual native resolutions.
+export async function checkDocxRevisionColors({ openOffice, activeDocument, saveDocument, evaluate, until, shot,
+  passed, hit, toggleMax, resize, project, savedChecklistSamples, host, call, mouseClick, ui, waitForForm, workspace }) {
+  const name = reviewSource;
+  const surface = '.document-body';
+  const contents = () => evaluate(`${ui(surface)}.textContent`);
+  const marker = id => `[data-word-revision="${id}"]`;
+  const menu = label => `[role=menuitem][aria-label="${label}"]`;
+  const displayMode = '[aria-label="修订显示"]';
+  const reviewTab = '[role=tab][aria-label="审阅"]';
+  const projected = mode => until(() => evaluate(`
+    ${ui(surface)}?.dataset.wordReviewMode === ${JSON.stringify(mode)}
+    && Boolean(${ui(surface + ' .office-page[data-document-page="2"]')})`), 'the two-page ' + mode + ' DOCX projection has mounted');
+  const chooseMode = async (label, mode) => {
+    await hit('open review display modes', displayMode + ':not(:disabled)');
+    await hit('display ' + mode, menu(label));
+    await projected(mode);
+  };
+  const paragraphText = value => evaluate(`Array.from(${ui(surface)}.querySelectorAll('[data-paragraph]')).some(node =>
+    node.textContent === ${JSON.stringify(value)})`);
+  const scope = { host, workspace, project, savedChecklistSamples };
+  await resize(1536, 960);
+  await openOffice(name, '.office-page');
+  const id = await activeDocument();
+  const state = async () => (await host.runtime.dispatch('document.preview', { id })).content.word;
+  const reviewIdentity = revisions => revisions.filter(item => ['410', '411', '417'].includes(item.id))
+    .map(({ id, type, author, paragraphId }) => [id, type, author, paragraphId]);
+  const [deletionIdentity, insertionIdentity, formatIdentity] = reviewIdentity((await state()).revisions);
+  assert.deepEqual(deletionIdentity.slice(0, 3), ['410', 'delete', 'Marta Chen']);
+  assert.deepEqual(insertionIdentity.slice(0, 3), ['411', 'insert', 'Luis Reed']);
+  assert.deepEqual(formatIdentity.slice(0, 3), ['417', 'run-format', 'Marta Chen']);
+  assert.ok(deletionIdentity[3] && insertionIdentity[3] && formatIdentity[3]);
+  await projected('markup');
+  await chooseMode('最终稿', 'final');
+  assert.equal(await paragraphText('Joined instruction begins and ends at the isolation seal.'), true);
+  assert.ok((await contents()).includes('Midday window 11:45') && !(await contents()).includes('Dawn window'));
+  assert.ok((await contents()).includes('Added downstream inspection') && !(await contents()).includes('Retired bypass entry'));
+  assert.equal(await evaluate(`${ui('p[data-paragraph]')}?.closest('.office-page')?.dataset.documentPage`), '1');
+  passed('DOCX-R061');
+
+  await chooseMode('原稿', 'original');
+  assert.equal(await paragraphText('Route instruction begins and ends beside the status lamp.'), true);
+  assert.ok((await contents()).includes('Dawn window 06:10') && !(await contents()).includes('Midday window'));
+  assert.ok((await contents()).includes('Retired bypass entry') && !(await contents()).includes('Added downstream inspection'));
+  passed('DOCX-R062');
+
+  await chooseMode('标记视图', 'markup');
+  const stableText = await contents();
+  const css = selector => evaluate(`(() => {
+    const mark = ${ui(selector)};
+    const css = getComputedStyle(mark);
+    return { visible: mark.dataset.wordRevisionVisible, color: css.color, decoration: css.textDecorationLine, caption: mark.title };
+  })()`);
+  const deletion = await css(marker('410'));
+  const insertion = await css(marker('411'));
+  assert.match(deletion.decoration, /line-through/u);
+  assert.match(insertion.decoration, /underline/u);
+  assert.match(deletion.caption, /Marta Chen/u);
+  assert.match(insertion.caption, /Luis Reed/u);
+  assert.equal(await evaluate(`${ui(marker('412'))}?.parentElement.textContent.trim()`), 'Joined instruction begins');
+  assert.equal(await evaluate(`${ui(marker('413'))}?.closest('tr').textContent.includes('Added downstream inspection')`), true);
+  assert.equal(await evaluate(`${ui(marker('417'))}?.textContent`), 'signal plate');
+  passed('DOCX-R063');
+  assert.notEqual(deletion.color, insertion.color);
+  await hit('switch DOCX to edit mode', 'button.document-mode[aria-label="编辑"]');
+  await hit('show Word review ribbon', reviewTab);
+  const authors = '.office-word-review-authors';
+  const showAuthors = async () => {
+    if (!(await evaluate(`Boolean(${ui(authors)})`))) {
+      await hit('open per-author marking controls', 'button[aria-label="修订作者"]:not(:disabled)');
+    }
+    await until(() => evaluate(`Boolean(${ui(authors + ' input[type="checkbox"]')})`), 'author checklist is ready');
+  };
+  await showAuthors();
+  const marta = `${ui(authors)}.querySelectorAll('label')`;
+  await evaluate(`Array.from(${marta}).find(label => label.textContent === 'Marta Chen').querySelector('input').click()`);
+  assert.equal((await css(marker('410'))).visible, 'false');
+  assert.equal((await css(marker('412'))).visible, 'false');
+  assert.equal((await css(marker('411'))).visible, 'true');
+  assert.equal(await contents(), stableText);
+  await shot('checklist-docx-25-revision-author-hidden');
+  await showAuthors();
+  await evaluate(`Array.from(${marta}).find(label => label.textContent === 'Marta Chen').querySelector('input').click()`);
+  await showAuthors();
+  const color = authors + ' input[aria-label="Marta Chen · 标记颜色"]';
+  await evaluate(`(() => {
+    const input = ${ui(color)};
+    input.value = '#7032a1';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  })()`);
+  assert.equal((await css(marker('410'))).color, 'rgb(112, 50, 161)');
+  assert.equal((await css(marker('412'))).color, 'rgb(112, 50, 161)');
+  assert.equal((await css(marker('411'))).color, insertion.color);
+  await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+  await chooseMode('最终稿', 'final');
+  await chooseMode('标记视图', 'markup');
+  assert.equal((await css(marker('410'))).color, 'rgb(112, 50, 161)');
+  assert.equal((await css(marker('411'))).color, insertion.color);
+  await shot('checklist-docx-25-revision-author-color');
+
+  const tracking = 'button[aria-label="修订"][aria-pressed]';
+  await hit('enable Word tracking for a later edit', tracking + '[aria-pressed="false"]');
+  await until(async () => (await state()).trackChanges && await evaluate(`Boolean(${ui(tracking + '[aria-pressed="true"]')})`),
+    'file settings and ribbon both confirm change tracking');
+  await evaluate(`Array.from(${ui(surface)}.querySelectorAll('p[data-inline-editable]')).find(node =>
+    node.textContent === 'Log each verified reading.').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))`);
+  const inline = surface + ' textarea';
+  await until(() => evaluate(`Boolean(${ui(inline)})`), 'tracked text editor opens on the untouched paragraph');
+  await evaluate(`(() => {
+    const editor = ${ui(inline)};
+    editor.value = 'Log each verified reading daily.';
+    editor.dispatchEvent(new Event('input', { bubbles: true }));
+    editor.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  })()`);
+  await until(async () => (await state()).revisions.some(item => item.type === 'insert' && item.text === ' daily')
+    && await evaluate(`Array.from(${ui(surface)}.querySelectorAll('[data-word-revision]')).some(mark => mark.textContent === ' daily')`),
+    'subsequent text writes a native insertion and the page reflects the saved revision');
+  passed('DOCX-E252');
+
+  async function resolve(label, revisionId, targetId) {
+    await until(() => evaluate(`Boolean(${ui(marker(targetId))})`), 'the exact revision is selectable');
+    await evaluate(`${ui(marker(targetId))}.scrollIntoView({ block: 'center' })`);
+    await mouseClick(marker(targetId));
+    await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+    await hit('open ' + label, `button[aria-label="${label}"]:not(:disabled)`);
+    const form = '.form-popover';
+    const select = form + ' select[aria-label="修订"]';
+    await until(() => evaluate(`Boolean(${ui(select)})`), 'individual revision form');
+    assert.equal(await evaluate(`${ui(select)}.value`), revisionId);
+    await hit('apply ' + label, form + ' button[type="submit"]');
+    await waitForForm();
+    await until(async () => !(await state()).revisions.some(item => item.id === revisionId)
+      && await evaluate(`!${ui(marker(revisionId))}`), 'the exact revision disappears from the native document and the page');
+  }
+  await resolve('接受修订', '411', '411');
+  assert.ok((await state()).revisions.some(item => item.id === '410'));
+  assert.ok((await contents()).includes('Midday window 11:45'));
+  passed('DOCX-E253');
+  await resolve('拒绝修订', '410', '410');
+  assert.ok((await contents()).includes('Dawn window 06:10') && (await contents()).includes('Midday window 11:45'));
+  passed('DOCX-E254');
+  await saveDocument();
+  const saved = await reopenReviewCopy(scope, id, name, 'docx-25-desktop-review.docx');
+  assert.deepEqual(reviewIdentity(saved.revisions), [formatIdentity]);
+  assert.equal(saved.comments[0].text, 'Keep the signed card with the inspection photographs.');
+  assert.ok(saved.revisions.some(item => item.type === 'insert' && item.text === ' daily'));
+  passed('DOCX-P419', 'DOCX-E250', 'DOCX-E251');
+  await shot('checklist-docx-review-modes');
+  await toggleMax(false);
+  await resize(1280, 900);
+}
+
+// DOCX-26 author batches, source selections and paired moves.
+export async function checkDocxRevisionBatches({ openOffice, activeDocument, saveDocument, evaluate, until, shot,
+  passed, hit, toggleMax, resize, project, savedChecklistSamples, host, ui, workspace }) {
+  const name = batchSource;
+  const surface = '.document-body';
+  const marker = id => `[data-word-revision="${id}"]:not([data-word-revision-badge])`;
+  const menu = label => `[role=menuitem][aria-label="${label}"]`;
+  const action = label => `button[aria-label="${label}"]:not(:disabled)`;
+  const reviewTab = '[role=tab][aria-label="审阅"]';
+  const group = id => `[data-word-move-group="${id}"]`;
+  await resize(1536, 960);
+  await openOffice(name, '.office-page[data-document-page="2"]');
+  await hit('edit the tracked DOCX', 'button.document-mode[aria-label="编辑"]');
+  await hit('open the review ribbon', reviewTab);
+  const rejectSelected = 'button[aria-label="拒绝选区修订"]';
+  await until(() => evaluate(`Boolean(${ui(rejectSelected + ':disabled')})`),
+    'the selection-specific action is disabled without a native revision range');
+  const id = await activeDocument();
+  const state = async () => (await host.runtime.dispatch('document.preview', { id })).content.word;
+  const pending = async () => (await state()).revisions.map(item => item.id).sort();
+  const initial = ['610','611','612','613','614','621','623','632','637'];
+  assert.deepEqual(await pending(), initial);
+  const status = () => host.runtime.dispatch('document.status', { id });
+  const scope = { host, workspace, project, savedChecklistSamples };
+  const saveReview = async (copyName, ids) => {
+    await saveDocument();
+    const word = await reopenReviewCopy(scope, id, name, copyName);
+    assert.deepEqual(word.revisions.map(item => item.id).sort(), ids);
+    assert.equal(word.comments[0].text, 'Match this card to the calibration record before filing.');
+    return word;
+  };
+  const ready = (ids, evidence, description) => until(async () => JSON.stringify(await pending()) === JSON.stringify(ids)
+    && await evaluate(evidence), description);
+  const undo = async () => {
+    await hit('undo one native revision action', '.office-quick-actions ' + action('撤销'));
+    await ready(initial, 'Boolean(' + ui(marker('610')) + ') && Boolean(' + ui(marker('613')) + ')'
+      + ' && Boolean(' + ui(marker('623')) + ')', 'one undo restores all source marks and the second page');
+  };
+
+  const beforeAuthor = (await status()).revision;
+  const authorRemainder = ['611', '613', '614', '632', '637'];
+  await hit('list the exact revision authors and logical counts', action('按作者接受修订'));
+  await until(() => evaluate('Boolean(' + ui(menu('marta chen · 1')) + ')'), 'case-distinct authors are independent');
+  await hit('accept the three changes by Marta Chen', menu('Marta Chen · 3'));
+  await ready(authorRemainder, '!' + ui(marker('610')) + ' && !' + ui(marker('621')),
+    'author accept removes only the exact author and both sides of her move');
+  assert.equal((await status()).revision, beforeAuthor + 1);
+  assert.equal((await state()).comments[0].text, 'Match this card to the calibration record before filing.');
+  await saveReview('docx-26-author-accepted.docx', authorRemainder);
+  await shot('checklist-docx-26-author-batch-accepted');
+  passed('DOCX-E255');
+  await undo();
+
+  const firstSelector = marker('611');
+  const lastSelector = marker('613');
+  await evaluate(`(() => {
+    const first = ${ui(firstSelector)};
+    const last = ${ui(lastSelector)};
+    const selection = window.getSelection();
+    selection.setBaseAndExtent(last.firstChild, 8, first.firstChild, 0);
+    const bounds = first.getBoundingClientRect();
+    first.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0, clientX: bounds.x + 1, clientY: bounds.y + 1 }));
+  })()`);
+  const beforeSelection = (await status()).revision;
+  const selectionRemainder = ['610', '614', '621', '623', '632', '637'];
+  await hit('show the changes intersecting a reversed two-paragraph selection', rejectSelected + ':not(:disabled)');
+  await hit('reject the three intersecting revisions', menu('拒绝 3 条修订'));
+  await ready(selectionRemainder, '!' + ui(marker('611')) + ' && !' + ui(marker('613')) + ' && Boolean(' + ui(marker('610')) + ')',
+    'touching the previous mark leaves it pending and partially selected text is restored as whole changes');
+  assert.equal((await status()).revision, beforeSelection + 1);
+  assert.ok((await evaluate(ui(surface) + '.textContent')).includes('Use the west access door.'));
+  const afterSelection = await saveReview('docx-26-selection-rejected.docx', selectionRemainder);
+  assert.ok(afterSelection.blocks.some(item => item.type === 'paragraph' && item.text.includes('Use the west access door.')));
+  await shot('checklist-docx-26-selection-revisions-rejected');
+  passed('DOCX-E256', 'DOCX-U011');
+  await undo();
+
+  const chooseMove = (revision, label) => until(() => evaluate(`(() => {
+    const open = ${ui(action('成组处理移动'))};
+    if (!open) return false;
+    open.click();
+    const item = ${ui(group(revision) + ' ' + action(label))};
+    if (!item) return false;
+    item.click();
+    return true;
+  })()`), 'the tracked move action ' + label + ' is available for ' + revision);
+  async function navigate(side, page, revision) {
+    await chooseMove('632', side === 'source' ? '定位移动来源' : '定位移动目标');
+    const match = marker(revision) + '[data-word-revision-located]';
+    await until(() => evaluate(`${ui(match)}?.closest('[data-document-page]')?.dataset.documentPage === ${JSON.stringify(page)}`),
+      'the tracked move location is highlighted on page ' + page);
+  }
+  await navigate('source', '1', '632');
+  await navigate('destination', '2', '637');
+  await chooseMove('621', '接受整组移动');
+  await ready(['610','611','612','613','614','632','637'], '!' + ui(marker('621')) + ' && !' + ui(marker('623')),
+    'accepting the inline move removes source and destination marks together');
+  await chooseMove('632', '拒绝整组移动');
+  await ready(['610','611','612','613','614'], '!' + ui(marker('632')) + ' && !' + ui(marker('637')),
+    'rejecting the paragraph move restores only its source wording');
+  const paragraph = text => (stateValue => stateValue.blocks.filter(item => item.type === 'paragraph' && item.text.includes(text)));
+  assert.equal(paragraph('the counterweight transfer')(await state()).length, 1);
+  assert.equal(paragraph('Photograph the handwheel')(await state()).length, 1);
+  const loaded = await saveReview('docx-26-desktop-moves.docx', ['610', '611', '612', '613', '614']);
+  const data = readFileSync(join(project, name));
+  const xml = Buffer.from(unzipSync(data)['word/document.xml']).toString();
+  assert.doesNotMatch(xml, /<w:move(?:From|To)/u);
+  assert.equal(loaded.revisions.filter(item => item.pairedRevisionId).length, 0);
+  assert.equal(paragraph('the counterweight transfer')(loaded).length, 1);
+  assert.equal(paragraph('Photograph the handwheel')(loaded).length, 1);
+  await shot('checklist-docx-26-revision-batches');
+  passed('DOCX-E257');
+  await toggleMax(false);
+  await resize(1280, 900);
+}
+
+// DOCX-28 compare independent snapshots and merge only the chosen differences.
+export async function checkDocxComparison({ openOffice, activeDocument, saveDocument, evaluate, until, shot, passed,
+  hit, toggleMax, resize, project, savedChecklistSamples, host, ui, valueOf, workspace, waitForFolder, pickerRow,
+  pickerButton }) {
+  const source = comparisonSource;
+  const revised = comparisonRevision;
+  const sourceBytes = readFileSync(join(project, source));
+  const revisedBytes = readFileSync(join(project, revised));
+  const dialog = '.word-compare-dialog[open]';
+  const change = id => dialog + ' [data-word-compare-change="word-change-' + id + '"]';
+  const action = title => 'button[aria-label="' + title + '"]';
+  const expected = ['text', 'text', 'insert-paragraph', 'delete-paragraph', 'run-format', 'paragraph-format', 'text'];
+  const changes = () => evaluate(`Array.from(document.querySelectorAll('${dialog} [data-word-compare-change]'), item => item.dataset.kind)`);
+  const choose = async toolbar => {
+    await hit('open the Word comparison source picker', toolbar + ' ' + action('比对 DOCX'));
+    await waitForFolder(project);
+    const candidate = pickerRow(join(project, revised));
+    await until(() => evaluate(`Boolean(${candidate})`), 'the revised DOCX is available in the workspace');
+    await evaluate(`${candidate}.click(); ${pickerButton('确认')}.click()`);
+    await until(async () => JSON.stringify(await changes()) === JSON.stringify(expected), 'the Word comparison shows seven independent changes');
+  };
+  await resize(1536, 960);
+  await openOffice(source, '.office-page[data-document-page="2"]');
+  await choose('.document-reading-controls');
+  const id = await activeDocument();
+  const located = () => evaluate(`Array.from(document.querySelectorAll('${dialog} mark[data-active="true"]'), mark => mark.textContent)`);
+  await hit('locate the second difference in the same paragraph', change(2) + ' [data-word-compare-locate]');
+  assert.deepEqual(await located(), ['blue', 'green']);
+  await hit('locate the changed value in the two-page Word table', change(7) + ' [data-word-compare-locate]');
+  assert.deepEqual(await located(), ['SR-18', 'SR-27']);
+  const unit = dialog + ' select[aria-label="比对粒度"]';
+  await valueOf(unit, 'character');
+  await until(async () => (await changes()).length > expected.length, 'character comparison splits the word-level differences');
+  await valueOf(unit, 'word');
+  await until(async () => (await changes()).length === expected.length, 'word grouping restores exact terminology changes');
+  assert.equal(await evaluate(`${ui(dialog + ' ' + action('合并所选差异'))}.disabled`), true);
+  assert.deepEqual(readFileSync(join(project, source)), sourceBytes);
+  assert.deepEqual(readFileSync(join(project, revised)), revisedBytes);
+  await shot('checklist-docx-28-compare');
+  await hit('close the read-only Word comparison', dialog + ' ' + action('关闭比对'));
+  passed('DOCX-E258');
+
+  await hit('edit the original DOCX to select changes for merge', '.document-mode[aria-label="编辑"]');
+  await hit('switch to the review ribbon', '[role="tab"][aria-label="审阅"]');
+  await choose('.office-ribbon-body');
+  await hit('select only the new time', change(1) + ' input[type="checkbox"]');
+  await hit('select only the changed character format', change(5) + ' input[type="checkbox"]');
+  assert.equal(await evaluate(`document.querySelectorAll('${dialog} [data-word-compare-change] input:checked').length`), 2);
+  await hit('merge only the two selected DOCX differences', dialog + ' ' + action('合并所选差异') + ':not(:disabled)');
+  const word = async () => (await host.runtime.dispatch('document.preview', { id })).content.word;
+  const schedule = word => word.blocks.find(block => block.id === 'word:para:28A00005');
+  await until(async () => !(await evaluate(`Boolean(${ui(dialog)})`)) && schedule(await word()).text.includes('08:15, then file the blue'),
+    'merged time refreshes the original Word preview and the unselected color stays blue');
+  const content = await word();
+  const emphasis = content.blocks.find(block => block.id === 'word:para:28A0000C').runs.find(run => run.text === 'Incoming operator initials');
+  assert.ok(emphasis.bold && emphasis.italic);
+  assert.deepEqual(content.revisions.map(revision => [revision.id, revision.author]), [['278', 'Dara Voss']]);
+  assert.equal(content.blocks.find(block => block.type === 'table').rows[1].cells[1].blocks[0].text, 'SR-18');
+  await hit('undo the selected merge', '.office-quick-actions ' + action('撤销') + ':not(:disabled)');
+  await until(async () => schedule(await word()).text.includes('07:30, then file the blue'), 'one undo restores the original time and format');
+  await hit('redo the exact native merge', '.office-quick-actions ' + action('重做') + ':not(:disabled)');
+  await until(async () => schedule(await word()).text.includes('08:15, then file the blue'), 'native redo reapplies the same chosen differences');
+  await saveDocument();
+  const saved = await reopenReviewCopy({ host, workspace, project, savedChecklistSamples }, id, source, 'docx-28-desktop-saved.docx');
+  assert.match(schedule(saved).text, /08:15, then file the blue/u);
+  assert.ok(saved.blocks.find(block => block.id === 'word:para:28A0000C').runs.some(run =>
+    run.text === 'Incoming operator initials' && run.bold && run.italic));
+  assert.deepEqual(saved.revisions.map(revision => [revision.id, revision.author]), [['278', 'Dara Voss']]);
+  assert.deepEqual(readFileSync(join(project, revised)), revisedBytes);
+  await shot('checklist-docx-28-merge');
+  passed('DOCX-E259');
+  await toggleMax(false);
+  await resize(1280, 900);
+}
+
+export async function checkDocxTrackedMove({ openOffice, activeDocument, saveDocument, reopenSavedOffice, evaluate,
+  until, shot, passed, hit, toggleMax, resize, project, savedChecklistSamples, host, ui }) {
+  const surface = '.document-body .office-page[data-document-page="2"]';
+  const source = 'word:para:00000136';
+  const destination = 'word:para:0000013C';
+  const text = 'inspection instructions';
+  const author = 'Jules March';
+  const offset = 'The next two '.length;
+  const targetOffset = 'The remaining '.length;
+  const textAt = paragraph => evaluate(ui('[data-paragraph=' + JSON.stringify(paragraph) + ']') + '?.textContent');
+  await resize(1536, 960);
+  await openOffice(batchSource, surface);
+  const id = await activeDocument();
+  await hit('edit the original Word source', 'button.document-mode[aria-label="编辑"]');
+  await hit('open the Review ribbon', '[role=tab][aria-label="审阅"]');
+  await hit('enable native revision tracking', 'button[aria-label="修订"][aria-pressed="false"]');
+  const state = id => host.runtime.dispatch('document.preview', { id }).then(result => result.content.word);
+  await until(async () => (await state(id)).trackChanges, 'the AST enables native revision tracking');
+  assert.equal((await textAt(source)).slice(offset, offset + text.length), text);
+  await host.runtime.dispatch('document.command', { id, command: {
+    kind: 'word.moveText', startParagraphId: source, startOffset: offset, endParagraphId: source,
+    endOffset: offset + text.length, targetParagraphId: destination, targetOffset, revisionAuthor: author,
+  } });
+  const pair = async id => {
+    const revisions = (await state(id)).revisions.filter(item => item.author === author);
+    assert.equal(revisions.length, 2);
+    const from = revisions.find(item => item.type === 'move-from');
+    const to = revisions.find(item => item.type === 'move-to');
+    assert.equal(from.paragraphId, source);
+    assert.equal(to.paragraphId, destination);
+    assert.equal(from.text, text);
+    assert.equal(to.text, text);
+    assert.equal(from.pairedRevisionId, to.id);
+    assert.equal(to.pairedRevisionId, from.id);
+    assert.equal(from.moveName, to.moveName);
+    assert.ok(from.moveName);
+    return { from, to };
+  };
+  const { from, to } = await pair(id);
+  const marker = revisionId => '.document-body [data-word-revision=' + JSON.stringify(revisionId) + ']:not([data-word-revision-badge])';
+  const painted = () => evaluate(`${ui(marker(from.id))}?.textContent === ${JSON.stringify(text)}
+    && ${ui(marker(to.id))}?.textContent === ${JSON.stringify(text)}`);
+  await until(painted, 'both newly authored tracked ranges appear on the Word canvases');
+  await saveDocument();
+  const path = join(project, batchSource);
+  const xml = Buffer.from(unzipSync(readFileSync(path))['word/document.xml']).toString();
+  for (const side of ['From', 'To']) {
+    const marker = new RegExp('<w:move' + side + 'RangeStart\\b[^>]*w:id="([0-9]+)"[^>]*w:name="' + from.moveName + '"[^>]*/>', 'u');
+    const range = marker.exec(xml);
+    assert.ok(range, 'the compiled package contains the named ' + side + ' range');
+    assert.match(xml, new RegExp('<w:move' + side + 'RangeEnd\\b[^>]*w:id="' + range[1] + '"', 'u'));
+  }
+  await reopenSavedOffice(batchSource, surface);
+  assert.deepEqual(await pair(await activeDocument()), { from, to });
+  await until(painted, 'the original and destination revisions render after opening the compiled package');
+  if (savedChecklistSamples) copyFileSync(path, join(savedChecklistSamples, 'docx-26-new-paired-move-reopened.docx'));
+  await shot('docx-26-new-paired-move-reopened');
+  passed('DOCX-C026');
+  await toggleMax(false);
+  await resize(1280, 900);
+}

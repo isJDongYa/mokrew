@@ -45,7 +45,7 @@ async function withDocument(name, testCase) {
       const state = await call('document.status', { id });
       return call('document.save', { id, path:target, copy:kind, version, revision:state.revision });
     };
-    await testCase({ call, preview, copy, restart, id:opened.id, path, project, scope });
+    await testCase({ call, preview, copy, restart, id:opened.id, path, project, scope, runtime });
   } finally {
     await runtime.close();
     rmSync(root, { force:true, recursive:true });
@@ -222,4 +222,69 @@ test('DOCX-V101 competing native saves preserve the losing editor and permit mor
     assert.ok(blocks.some(block => block.text === text));
     assert.ok(blocks.some(block => block.text === extra));
     writeFileSync(join(output, 'parallel-word-reviewed.docx'), readFileSync(copy));
+  }));
+
+test('DOCX-C008–C012 retain the native AST and bind saved bytes to the compiled revision', () => withDocument(register,
+  async ({ call, preview, id, path, project, runtime }) => {
+    const original = readFileSync(path);
+    const compiled = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    const first = 'The operator confirmed the first native AST revision.';
+    const second = 'The next edit arrived during compilation.';
+    const insert = text => call('document.command', { id, command: { kind: 'word.insertParagraph', text } });
+    const contents = async document => (await preview(document)).word.blocks.map(block => block.text);
+    await call('document.mode', { id, edit: true });
+    await insert(first);
+    const liveDocument = runtime.tree.startById('mokrew.document.docx').get(id);
+    const native = liveDocument.native;
+
+    let staleSave;
+    try {
+      liveDocument.native = {
+        ...native,
+        async serialize() {
+          const bytes = native.serialize();
+          compiled.resolve();
+          await release.promise;
+          return bytes;
+        },
+      };
+      staleSave = call('document.save', { id });
+      await Promise.race([
+        compiled.promise,
+        staleSave.then(() => { throw new Error('Expected the save to wait for the compiled revision'); }),
+      ]);
+      await insert(second);
+      release.resolve();
+      await assert.rejects(staleSave, /当前文档已变更，请重新保存/u);
+
+      liveDocument.native = {
+        ...native,
+        serialize() { throw new Error('Controlled DOCX compilation failure'); },
+      };
+      await assert.rejects(call('document.save', { id }), /Controlled DOCX compilation failure/u);
+      assert.deepEqual(readFileSync(path), original);
+      assert.equal((await call('document.status', { id })).dirty, true);
+      const blocks = await contents(id);
+      assert.ok(blocks.includes(first) && blocks.includes(second));
+    } finally {
+      release.resolve();
+      await staleSave?.catch(() => {});
+      liveDocument.native = native;
+    }
+
+    const external = readFileSync(fixture(diskFile));
+    writeFileSync(path, external);
+    await assert.rejects(call('document.save', { id }), { code: 'word-save-conflict' });
+    assert.deepEqual(readFileSync(path), external);
+    const destination = join(project, 'compiled-revision.docx');
+    const latest = await call('document.save', { id, path: destination });
+    assert.equal(latest.path, destination);
+    assert.equal(latest.dirty, false);
+    assert.deepEqual(readFileSync(path), external);
+    await call('document.discard', { id });
+    const reopened = (await call('document.open', { path: destination })).id;
+    const reread = await contents(reopened);
+    assert.ok(reread.includes(first) && reread.includes(second));
+    writeFileSync(join(output, 'compiled-revision.docx'), readFileSync(destination));
   }));

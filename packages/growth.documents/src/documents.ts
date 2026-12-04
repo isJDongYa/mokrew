@@ -837,7 +837,17 @@ export class Documents {
     const extension = entry.format === 'pdf' ? '.pdf' : extname(entry.name).toLowerCase();
     if (path !== entry.path && extname(path).toLowerCase() !== extension)
       throw new Error('另存路径须使用相同格式');
-    const bytes = await this.serialized(id);
+    const engine = await this.engine(entry);
+    const assertSaveRevision = () => {
+      const latest = this.get(id);
+      if (latest.revision !== entry.revision || latest.path !== entry.path || latest.version !== entry.version
+        || this.engines.get(id)?.provider !== engine || this.formatEngine(entry.format) !== engine) {
+        throw new Error('当前文档已变更，请重新保存');
+      }
+    };
+    assertSaveRevision();
+    const bytes = Buffer.from(await engine.serialize(id, this.historyLength(entry) === 0));
+    assertSaveRevision();
     for (const companion of entry.pdfXrefCompanions ?? []) {
       if (dirname(path) !== dirname(companion.path)) {
         throw new Error('此 PDF 需要配套交叉引用文件，请保存到所选文件所在的目录。');
@@ -859,12 +869,7 @@ export class Documents {
         : found && versionOf(this.files.readFileSync(path)) === entry.version;
       if (!matches) throw externalChange();
     }
-    if (current && entry.cleanCursor === entry.cursor) {
-      const latest = this.get(id);
-      if (latest.revision !== entry.revision || latest.path !== entry.path || latest.version !== entry.version)
-        throw new Error('当前文档已变更，请重新保存');
-      return this.view(latest);
-    }
+    if (current && entry.cleanCursor === entry.cursor) return this.view(entry);
     if (path !== entry.path && found) throw new Error('另存目标已存在');
     const hash = versionOf(bytes);
     const wordBackup = current?.state === 'available' && current.file.version !== hash
@@ -891,7 +896,7 @@ export class Documents {
       throw error;
     }
     const result = this.get(id);
-    (await this.engine(result)).saved(id);
+    engine.saved(id);
     return this.view(result);
   }
   async saveProtectedOfficeCopy(id: string, target: string, password: string, revision: unknown, signal: AbortSignal) {

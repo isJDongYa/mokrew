@@ -182,7 +182,8 @@ export async function checkDocxVersions(context) {
   const at = new Date().toISOString();
   host.runtime.store.write(state => {
     state.sessions.find(item => item.id === session.id).turns.push({
-      id:randomUUID(), input:{ requestId:randomUUID(), text:'Read the shared canal register.', attachments:[attachment.id],
+      id:randomUUID(), input:{ requestId:randomUUID(), text:'Read the shared canal register.',
+        references:[{ kind:'resource', id:attachment.id, name:external }],
         source:{ kind:'user' }, at }, status:'complete', stage:'model', steps:[], supplements:[], cancelledSupplements:[], children:[],
       startedAt:at, endedAt:at,
     });

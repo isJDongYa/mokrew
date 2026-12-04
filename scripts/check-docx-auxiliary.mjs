@@ -10,7 +10,7 @@ const output = resolve(process.argv[3] ?? 'dist/test-results/docx-auxiliary');
 const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const importTree = relative => import(pathToFileURL(join(tree, 'node_modules', '@mokrew', relative)).href);
 const { createDocxDocumentSession: open } = await importTree('growth.document.docx/dist/engine/docxRuntime/session.js');
-const { prepareWordSchemaXml } = await importTree('growth.document.docx/dist/engine/docxRuntime/wordSchemaXml.js');
+const { prepareOoxmlSchemaXml: prepareWordSchemaXml } = await importTree('document/dist/opc/ooxml/schemaXml.js');
 const { parseOoxmlXml } = await importTree('document/dist/opc/ooxml/xmlAst.js');
 const { OOXML_NAMESPACE } = await importTree('document/dist/opc/ooxml/namespaces.js');
 

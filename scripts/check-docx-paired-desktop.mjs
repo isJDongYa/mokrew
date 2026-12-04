@@ -26,7 +26,7 @@ export async function checkDocxPaired({ activeDocument, saveDocument, evaluate, 
   toggleMax, project, savedChecklistSamples, host, call }) {
   const exists = selector => evaluate('Boolean(' + q(selector) + ')');
   const wait = (selector,label = selector) => until(() => exists(selector),label);
-  const textAt = selector => evaluate(q(selector)+'.textContent');
+  const textAt = selector => evaluate(q(selector)+'?.textContent');
   const afterFrames = () => evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
   const checkValue = (selector,value) => until(() => evaluate(q(selector)+'?.value === '+JSON.stringify(value)),selector+' shows '+value);
   const viewportPosition = viewport => evaluate(q(viewport)+'.scrollTop');
@@ -217,10 +217,12 @@ export async function checkDocxPaired({ activeDocument, saveDocument, evaluate, 
   if (savedChecklistSamples) copyFileSync(pathFor('Southern basin'),join(savedChecklistSamples,'docx-paired-south-saved.docx'));
   await toggleMax(false);
   await hit('close the exact South file tab',tabTitle(southKey)+' ~ .tab-close');
+  await until(() => evaluate('!' + q(tabTitle(southKey))), 'the saved South tab has closed');
   await host.runtime.dispatch('document.discard',{id:southId});
   await openFile('Southern basin','South revised gate draft witness');
   assert.notEqual(await activeDocument(),southId);
-  assert.equal(await textAt(testParagraph),'South revised gate draft witness');
+  await until(async () => await textAt(testParagraph) === 'South revised gate draft witness',
+    'the saved South text renders from the reopened native source');
   await openFile('Northern basin','North revised gate draft witness');
   await click(readMode);
   await until(() => exists(primaryReading),'close the scenario in the ordinary reader');

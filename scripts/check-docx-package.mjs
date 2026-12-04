@@ -237,6 +237,8 @@ test('DOCX-V005 verifies the MCE source extension bytes across native editing', 
 });
 test('DOCX-V009 saves untouched files byte-for-byte', () => {
   for (const name of [base, pieces, aliases, signed, ...templates]) assert.deepEqual(load(name).save(), fixture(name), name);
+  assert.throws(() => compileDocxArchive(load(signed).ast(), readOoxmlArchive(fixture(signed)), 'full'),
+    /Remove digital signatures/u);
 });
 test('DOCX-V010 edits a single paragraph and preserves every other part byte-for-byte', () => {
   const original = load(base), session = load(base);

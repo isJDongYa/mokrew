@@ -68,6 +68,90 @@ export async function checkDocxReader({ openOffice, reopenSavedOffice, saveDocum
     await hit('return to the Word reading view', mode('只读'));
     await wait(reading, 'Word reading tools available');
   }
+  async function saveReadingSample(name, surface) {
+    await enterEdit();
+    const id = await activeDocument();
+    const view = await host.runtime.dispatch('document.preview', { id });
+    const first = view.content.word.blocks.find(block => block.type === 'paragraph' && /^[\p{L}\p{N}]/u.test(block.text));
+    assert.ok(first, name + ' has a visible source paragraph on its first page');
+    await host.runtime.dispatch('document.command', {
+      id,
+      command: { kind: 'word.setRunFormat', paragraphId: first.id, startOffset: 0, endOffset: 1, format: { color: '#2468ac' } },
+    });
+    await saveDocument();
+    await reopenSavedOffice(name, surface);
+    const firstParagraph = paper(1) + ' [data-paragraph=' + JSON.stringify(first.id) + ']';
+    await until(() => evaluate(`[...${query(firstParagraph)}?.querySelectorAll('span') ?? []]
+      .some(span => span.textContent === ${JSON.stringify(first.text[0])} && getComputedStyle(span).color === 'rgb(36, 104, 172)')`),
+    'reopened Word paper paints the saved AST color on only the selected character');
+    if (savedChecklistSamples) copyFileSync(join(project, name), join(savedChecklistSamples, name));
+  }
+  async function checkReaderControls() {
+    const visiblePapers = () => evaluate(`Array.from(document.querySelectorAll('[data-word-pages] > .office-page:not([hidden]), [data-word-pages] > .document-spread:not([hidden]) > .office-page:not([hidden])'), node => Number(node.dataset.documentPage))`);
+    await click(button('连续查看', reading));
+    assert.deepEqual(await visiblePapers(), [1, 2, 3, 4]);
+    await jump(readPage, 4);
+    assert.equal(await pageValue(), '4');
+    await click(button('单页查看', reading));
+    assert.deepEqual(await visiblePapers(), [4]);
+    await click(button('上一页', reading));
+    assert.deepEqual(await visiblePapers(), [3]);
+    await click(button('下一页', reading));
+    assert.deepEqual(await visiblePapers(), [4]);
+    passed('DOCX-R001', 'DOCX-R002', 'DOCX-R006');
+
+    await click(button('对页', reading));
+    await jump(readPage, 1);
+    if (await evaluate(query(button('独立封面', reading)) + '?.getAttribute("aria-pressed") === "true"')) {
+      await click(button('独立封面', reading));
+    }
+    assert.deepEqual(await visiblePapers(), [1, 2]);
+    assert.ok(await evaluate(query(paper(1)) + '.getBoundingClientRect().left < ' + query(paper(2)) + '.getBoundingClientRect().left'));
+    await click(button('独立封面', reading));
+    assert.deepEqual(await visiblePapers(), [1]);
+    await click(button('下一页', reading));
+    assert.deepEqual(await visiblePapers(), [2, 3]);
+    await shot('docx-42-reopened-facing-pages');
+    await jump(readPage, 1);
+    await click(button('独立封面', reading));
+    await click(button('连续查看', reading));
+    passed('DOCX-R003', 'DOCX-R004');
+
+    const viewport = query('.document-body');
+    const page = query(paper(1));
+    const zoom = reading + ' input[data-zoom]';
+    const scale = () => evaluate(page + '.getBoundingClientRect().width / ' + page + '.offsetWidth');
+    await click(button('适应宽度', reading));
+    const dimensions = await evaluate(`(() => {
+      const root = ${viewport}, rect = ${page}.getBoundingClientRect(), css = getComputedStyle(root);
+      return [rect.width, root.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight)];
+    })()`);
+    assert.ok(Math.abs(dimensions[0] - dimensions[1]) < 2, JSON.stringify(dimensions));
+    await click(button('适应整页', reading));
+    assert.ok(await evaluate(`(() => {
+      const root = ${viewport}, rect = ${page}.getBoundingClientRect(), css = getComputedStyle(root);
+      return rect.height <= root.clientHeight - parseFloat(css.paddingTop) - parseFloat(css.paddingBottom) + 2;
+    })()`));
+    await click(button('原始大小', reading));
+    assert.ok(Math.abs(await scale() - 1) < .01);
+    await valueOf(zoom, '137');
+    assert.equal(await evaluate(query(zoom) + '.value'), '137%');
+    assert.ok(Math.abs(await scale() - 1.37) < .01);
+    await click(button('原始大小', reading));
+    passed('DOCX-R008', 'DOCX-R009', 'DOCX-R010', 'DOCX-R011');
+
+    await click(button('文档导航', reading));
+    await hit('show Word heading navigation', '.word-navigation-tabs button[aria-label=标题]');
+    await hit('jump to the native third-page heading', '[data-word-heading="word:para:00004215"]');
+    await until(() => evaluate(query(readPage) + '?.value === "3"'), 'the Word heading navigator selects the exact physical page');
+    assert.ok(await evaluate(`(() => {
+      const heading = ${query(paragraph(15))}.getBoundingClientRect(), root = ${viewport}.getBoundingClientRect();
+      return heading.top >= root.top && heading.bottom <= root.bottom;
+    })()`));
+    await click(button('文档导航', reading));
+    await jump(readPage, 1);
+    passed('DOCX-R014');
+  }
   const xy = selector => evaluate(`(() => {
     const node = ${query(selector)}, bounds = node.getBoundingClientRect();
     return {x: (bounds.left + bounds.right) / 2, y: (bounds.top + bounds.bottom) / 2};
@@ -150,7 +234,7 @@ export async function checkDocxReader({ openOffice, reopenSavedOffice, saveDocum
   await frame();
   assert.equal(await pageValue(), anchored);
   assert.equal(await evaluate('getSelection().toString()'), 'Valve readback');
-  passed('DOCX-V113');
+  passed('DOCX-R012', 'DOCX-V113');
 
   const nativeCopy = (first, last) => evaluate(`(() => {
     const from=${query(first)}, to=${query(last)};
@@ -319,8 +403,17 @@ export async function checkDocxReader({ openOffice, reopenSavedOffice, saveDocum
   assert.match(xml, /<w:background[^>]*w:color="F7F9F3"/u);
   assert.match(xml, /<w:lang[^>]*w:val="fr-CA"/u);
   assert.equal(await evaluate(query(paragraph(7) + ' span[lang=fr-CA]') + '.textContent'), 'This');
+  assert.equal(await evaluate('getComputedStyle(' + query(paper(1)) + ').backgroundColor'), 'rgb(247, 249, 243)');
+  assert.doesNotMatch(await evaluate(query(paragraph(8)) + '.innerText'), /Unsealed draft note/u);
+  await click(button('大纲视图', reading));
+  await wait(parent + ' ' + child, 'reopened Word retains its authored outline levels');
+  assert.equal(await evaluate(query(child) + '.open'), false);
+  await shot('docx-42-reopened-outline');
+  await click(button('大纲视图', reading));
+  await wait(paper(1), 'reopened Word returns to paginated reading');
   if (savedChecklistSamples) copyFileSync(join(project, reader), join(savedChecklistSamples, 'docx-reader-layout-saved.docx'));
   passed('DOCX-E033', 'DOCX-E011', 'DOCX-E039', 'DOCX-V093');
+  await checkReaderControls();
 
   await enterEdit();
   await jump(editPage, 1);
@@ -344,6 +437,8 @@ export async function checkDocxReader({ openOffice, reopenSavedOffice, saveDocum
   passed('DOCX-E041', 'DOCX-E042');
 
   await toggleMax(false);
+  await openOffice(long, paper(123));
+  await saveReadingSample(long, paper(123));
   await evaluate(`(() => {
     const delegate = window.fetch.bind(window);
     window.__echoDocxReaderRestore = () => { window.fetch = delegate };
@@ -362,7 +457,6 @@ export async function checkDocxReader({ openOffice, reopenSavedOffice, saveDocum
       return delegate(url,init);
     };
   })()`);
-  await openOffice(long, paper(123));
   await until(() => evaluate(`Math.abs(${query(paper(62))}.getBoundingClientRect().width - ${query(paper(62))}.offsetWidth) < 1`),
     'full-width Word document has finished fitting its physical paper');
   await frame();
@@ -376,25 +470,31 @@ export async function checkDocxReader({ openOffice, reopenSavedOffice, saveDocum
     && ${query(paper(123) + ' img[src]')}?.naturalWidth > 0`), 'obsolete Word resource is canceled and only the selected late page paints');
   assert.equal(await evaluate(query('.document-body') + '.scrollHeight'), firstExtent[0]);
   assert.equal(await evaluate(query(paper(123)) + '.dataset.pageLabel'), '1241');
+  assert.equal(await evaluate(query(reading + ' .word-page-label:not([hidden])') + '.textContent'), '1241');
   await jump(readPage, 1);
   assert.equal(await evaluate('Boolean(' + query(paper(123) + ' p[data-paragraph]') + ')'), false);
   await pressEnter(search, 'End of register record RG-123');
   await until(() => evaluate(query(readPage) + '?.value === "123" && getSelection().toString() === "End of register record RG-123"'),
     'full-text search reveals an unmounted paper without losing its live range');
   await evaluate('window.__echoDocxReaderRestore(); delete window.__echoDocxReaderRestore;');
-  passed('DOCX-R019', 'DOCX-R027', 'DOCX-R028', 'DOCX-V104');
+  await shot('docx-32-reopened-terminal-page');
+  passed('DOCX-R007', 'DOCX-R019', 'DOCX-R027', 'DOCX-R028', 'DOCX-R075', 'DOCX-V104');
   await toggleMax(false);
 
   await openOffice('docx-02-mixed-sections.docx', paper(3));
+  await saveReadingSample('docx-02-mixed-sections.docx', paper(3));
   const geometry = await evaluate(`[...document.querySelectorAll('.document-body .office-page[data-document-page]')].map(p=>([parseFloat(p.style.inlineSize),parseFloat(p.style.minBlockSize)]))`);
   assert.ok(geometry[0][0] < geometry[0][1]);
   const landscape = geometry.findIndex(([width,height]) => width > height);
   assert.ok(landscape > 0 && geometry[landscape][0] > geometry[landscape - 1][0]);
   assert.ok(geometry.slice(landscape + 1).some(([width,height]) => height > width));
-  passed('DOCX-V105');
+  await jump(readPage, landscape + 1);
+  await shot('docx-02-reopened-mixed-sections');
+  passed('DOCX-R005', 'DOCX-V105');
   await toggleMax(false);
 
   await openOffice(tables, paper(2));
+  await saveReadingSample(tables, paper(2));
   const repeated = await evaluate(`[...document.querySelectorAll('.document-body [data-word-repeated-header]')].map(row=>[row.closest('[data-document-page]').dataset.documentPage,row.textContent])`);
   const initialHeaders = await evaluate(`[...document.querySelectorAll('.document-body [data-word-repeat-header]:not([data-word-repeated-header])')].map(row=>row.textContent)`);
   assert.ok(repeated.some(([page,text]) => Number(page) > 1 && initialHeaders.includes(text)), JSON.stringify(repeated));
@@ -412,11 +512,14 @@ export async function checkDocxReader({ openOffice, reopenSavedOffice, saveDocum
   assert.equal(await evaluate('document.activeElement.closest("[data-word-cell]")?.dataset.wordCell'), cells[1]);
   await key('Tab',8);
   assert.equal(await evaluate('document.activeElement.closest("[data-word-cell]")?.dataset.wordCell'), cells[0]);
-  passed('DOCX-V108', 'DOCX-E045');
+  await jump(editPage, 2);
+  await shot('docx-21-reopened-table-header');
+  passed('DOCX-R050', 'DOCX-R412', 'DOCX-V108', 'DOCX-E045');
   await returnToReader();
   await toggleMax(false);
 
   await openOffice(picture, paper(1) + ' [data-word-picture]');
+  await saveReadingSample(picture, paper(1) + ' [data-word-picture]');
   await enterEdit();
   const pictureFrame = paper(1) + ' [data-word-picture][tabindex="0"]';
   await wait(pictureFrame, 'editable Word picture is exposed as a keyboard focus target');
@@ -430,6 +533,7 @@ export async function checkDocxReader({ openOffice, reopenSavedOffice, saveDocum
   await key('Tab');
   await until(() => evaluate(`document.activeElement.matches('[data-word-picture][data-selected]') && ${query(tab('图片格式'))}?.getAttribute('aria-selected') === 'true'`),
     'tab focuses the figure and activates the contextual Word Picture tab');
+  await shot('docx-23-reopened-keyboard-picture');
   passed('DOCX-E046', 'DOCX-E006');
   await returnToReader();
   await toggleMax(false);

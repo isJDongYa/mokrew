@@ -5,7 +5,7 @@ import { ooxmlContentTypeForPart, parseOoxmlPackageModel } from '@mokrew/documen
 import { OOXML_NAMESPACE, SUPPORTED_DOCX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
 import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
 import { childOoxmlElements, getOoxmlAttribute, parseOoxmlXml, visitOoxmlElements } from '@mokrew/document/opc/ooxml/xmlAst';
-import { docxXmlPartLocations, type DocxArchiveReader, type DocxXmlPart } from './ast/xmlPart.js';
+import { docxXmlPartLocations, type DocxArchiveReader, type DocxXmlPart } from '../ast/xmlPart.js';
 
 const { wordprocessingml, strictWordprocessingml, relationshipAttributes, strictRelationshipAttributes } = OOXML_NAMESPACE;
 const wordNamespaces = new Set<string>([wordprocessingml, strictWordprocessingml]);

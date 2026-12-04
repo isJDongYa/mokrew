@@ -65,7 +65,7 @@ function parsedBody(record, editable) {
 function refreshMergeBody(record, filePath, document) {
   const main = record.ast.mainPart;
   const xmlParts = record.ast.xmlParts.map(part => part.path === main.path ? changedDocxXmlPart(main.path, document) : part);
-  return parseDocxDocumentAst(record.entries, filePath, xmlParts);
+  return parseDocxDocumentAst(record.entries, filePath, xmlParts, record.ast.sourceMissingTargets);
 }
 
 function joinWordMergeRecipients(records, filePath, clock) {

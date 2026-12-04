@@ -437,7 +437,7 @@ export function prepareDocxCommand(ast, command, fieldContext = {}) {
     return reparseWordChange(ast, command, found.paragraph.meta.nodeId, 'insert');
   }
   if (command.kind === 'word.refreshFields') {
-    const { writes, unresolved } = evaluateWordFieldResults(ast, { ...command, sourceByteLength: fieldContext.sourceByteLength });
+    const { writes, unresolved } = evaluateWordFieldResults(ast, { ...command, filePath: fieldContext.filePath, sourceByteLength: fieldContext.sourceByteLength });
     if (!writes.length) return Object.freeze({ ...noChange(ast), skipWrite: true });
     const edits = nativeWordFieldEdits(writes);
     return Object.freeze({ ...reparseWordChange(ast, command, ast.meta.nodeId, 'replace'),

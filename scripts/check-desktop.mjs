@@ -76,6 +76,7 @@ try {
       fields: ['./check-docx-fields-desktop.mjs', 'fieldsFixtures', 'checkDocxFields'],
       package: ['./check-docx-package-desktop.mjs', 'packageFixtures', 'checkDocxPackage'],
       reader: ['./check-docx-reader-desktop.mjs', 'readerFixtures', 'checkDocxReader'],
+      math: ['./check-docx-math-desktop.mjs', 'mathFixtures', 'checkDocxMath'],
     } : docxBatch === '38' ? {
       chart: ['./check-docx-chart-desktop.mjs', 'chartFixtures', 'checkDocxChart'],
       input: ['./check-docx-input-desktop.mjs', 'inputFixtures', 'checkDocxInput'],
@@ -124,6 +125,7 @@ try {
       reviewCount: ['./check-docx-review-count-desktop.mjs', 'reviewCountFixtures', 'checkDocxReviewCount'],
       selection: ['./check-docx-selection-desktop.mjs', 'selectionFixtures', 'checkDocxSelection'],
       draftRecovery: ['./check-docx-draft-recovery-desktop.mjs', 'draftRecoveryFixtures', 'checkDocxDraftRecovery'],
+      sessionDraft: ['./check-docx-draft-recovery-desktop.mjs', 'draftRecoveryFixtures', 'checkDocxSessionDraft'],
       compatibility: ['./check-docx-legacy-layout-desktop.mjs', 'wordLegacyLayoutFixtures', 'checkDocxLegacyLayout'],
       vmlanchors: ['./check-docx-vml-anchors-desktop.mjs', 'wordVmlAnchorFixtures', 'checkDocxVmlAnchors'],
       pagination: ['./check-docx-field-pagination-desktop.mjs', 'fieldPaginationFixtures', 'checkDocxFieldPagination'],
@@ -135,6 +137,8 @@ try {
       protectedCommands: ['./check-docx-protected-commands-desktop.mjs', 'protectedCommandFixtures', 'checkDocxProtectedCommands'],
       inspection: ['./check-docx-inspection-desktop.mjs', 'wordInspectionFixtures', 'checkDocxInspection'],
       assistance: ['./check-docx-review-assistance-desktop.mjs', 'reviewAssistanceFixtures', 'checkDocxReviewAssistance'],
+      reviewEdits: ['./check-docx-review-edits-desktop.mjs', 'reviewEditFixtures', 'checkDocxReviewEdits'],
+      trackedMove: ['./check-docx-review-edits-desktop.mjs', 'reviewEditFixtures', 'checkDocxTrackedMove'],
     } : docxBatch === '43' ? {
       attachments: ['./check-docx-attachments-desktop.mjs', 'attachmentFixtures', 'checkDocxAttachments'],
       reviewers: ['./check-docx-reviewers-desktop.mjs', 'reviewerFixtures', 'checkDocxReviewers'],
@@ -833,7 +837,17 @@ try {
     await evaluate(file + '.click()');
     const active = ui('.tab[data-active=true] button[aria-label="' + name + '"]');
     const ready = 'Boolean(' + active + ' && ' + ui('.document-pane ' + surface) + ')';
-    await until(() => evaluate(ready), 'checklist surface ' + name);
+    try {
+      await until(() => evaluate(ready), 'checklist surface ' + name);
+    } catch (error) {
+      const diagnostic = await evaluate(`({
+        tab: document.querySelector('.tab[data-active=true] button')?.getAttribute('aria-label'),
+        notice: document.querySelector('#notice')?.innerText,
+        document: document.querySelector('.document-pane')?.innerText.slice(0, 500),
+      })`).catch(() => undefined);
+      if (!diagnostic) throw error;
+      throw new Error(`${error.message} (${JSON.stringify(diagnostic)})`, { cause: error });
+    }
     await toggleMax(true);
     await until(() => evaluate('document.querySelectorAll(".dock").length === 1 && ' + ready), 'expanded checklist surface ' + name);
   };
@@ -1559,11 +1573,10 @@ try {
   await until(async () => (await referenceDraft()).length === 0, 'each reference can be removed from the draft');
   console.log('Desktop verified native references for DOCX, XLSX, PPTX and PDF, slash skills, and folder drag-and-drop');
 
-  for (const checkDocx of docxScenarios) {
-    await checkDocx({ openOffice, activeDocument, reopenSavedOffice, saveDocument, evaluate, until, shot, passed,
-      hit, click, valueOf, toggleMax, resize, project, savedChecklistSamples, host, call, pressEnter, mouseClick, mousePoint, ui, mediaFixture,
-      waitForForm, readable, desktopPid });
-  }
+  const docxContext = { openOffice, activeDocument, reopenSavedOffice, saveDocument, evaluate, until, shot, passed,
+    hit, click, valueOf, toggleMax, resize, project, savedChecklistSamples, host, call, pressEnter, mouseClick, mousePoint, ui, mediaFixture,
+    waitForForm, readable, desktopPid, workspace, waitForFolder, pickerRow, pickerButton, tree };
+  for (const checkDocx of docxScenarios) await checkDocx(docxContext);
 
   for (const checkXlsx of xlsxScenarios) {
     await checkXlsx({ openOffice, activeDocument, reopenSavedOffice, saveDocument, evaluate, until, shot, passed,
@@ -1710,7 +1723,8 @@ try {
       })()`);
       await waitForForm();
     };
-    await openOffice(permitName, paper);
+    const webSurface = '.document-body article[data-word-layout="web"]';
+    await openOffice(permitName, webSurface);
     const readPermit = async decision => {
       await expectVisible('Permit:', "p.querySelector('[data-word-content-control=plain-text]').innerText === 'R-620'", 'plain text control paints its field value');
       await expectVisible('Reviewed:', "p.querySelector('[data-word-content-control=date]').innerText === '22 Jan 2025'", 'the authored date cache renders');
@@ -1747,7 +1761,7 @@ try {
     await insertControl('日期控件', 'Restock date', '日期', '2026-03-12');
     await insertControl('下拉控件', 'Inspection outcome', '选项（逗号分隔）', 'Proceed, Hold');
     await saveDocument();
-    await reopenSavedOffice(permitName, paper);
+    await reopenSavedOffice(permitName, webSurface);
     await readPermit('Hold');
     for (const phrase of ['Check relief line', '2026-03-12', 'Proceed']) await expectVisible(phrase, 'true', 'the inserted native control reopens with ' + phrase);
     const permitXml = Buffer.from(unzipSync(readFileSync(join(project, permitName)))['word/document.xml']).toString();
@@ -1756,17 +1770,17 @@ try {
     await shot('docx-39-controls-reopened');
     await toggleMax(false);
 
-    await openOffice(docxInfrastructureName, paper);
+    await openOffice(docxInfrastructureName, webSurface);
     await expectVisible('Demonstration of DOCX support', 'true', 'the existing infrastructure fixture renders its first page');
     await editBold('Demonstration of DOCX support', 0, 5, async () => {
       await hit('open Word View ribbon', '.document-ribbon [role=tab][aria-label="视图"]');
       await hit('show the mail merge source paths and document variable properties', '.document-ribbon button[aria-label="属性窗格"]');
       await until(() => evaluate(`['contacts.xml','header.txt','word/webSettings.xml','APAC'].every(value => [...document.querySelectorAll('.office-property')].some(row => row.innerText.includes(value)))`), 'the old test1 source paths and variables are readable as document properties');
     });
-    await reopenSavedOffice(docxInfrastructureName, paper);
+    await reopenSavedOffice(docxInfrastructureName, webSurface);
     await expectVisible('Demonstration of DOCX support', 'true', 'the original infrastructure fixture reopens after native editing');
     await toggleMax(false);
-    await openOffice(docxBoundControlsName, paper);
+    await openOffice(docxBoundControlsName, webSurface);
     const boundParagraphs = expected => until(() => evaluate(`(() => {
       const paragraphs = [...document.querySelectorAll('.document-body .office-page p[data-paragraph]')];
       return ${JSON.stringify([expected, 'Book', 'Pen'])}.every(value => paragraphs.some(p => p.innerText === value && p.getBoundingClientRect().height > 0));
@@ -1775,7 +1789,7 @@ try {
     await enterWordEdit();
     await setControl('客户名称', 'Lin');
     await saveDocument();
-    await reopenSavedOffice(docxBoundControlsName, paper);
+    await reopenSavedOffice(docxBoundControlsName, webSurface);
     await boundParagraphs('Lin');
     assert.match(Buffer.from(unzipSync(readFileSync(join(project, docxBoundControlsName)))['customXml/item1.xml']).toString(), /<c:name>Lin<\/c:name>/u);
     await toggleMax(false);
@@ -2267,7 +2281,7 @@ try {
   if (checklist) {
     const { checkDocxRelayPageStories } = await import('./check-docx-page-stories-desktop.mjs');
     await checkDocxRelayPageStories({ openOffice, reopenSavedOffice, saveDocument, resize, evaluate, until, hit,
-      click, mousePoint, valueOf, ui, call, passed, shot, project, savedChecklistSamples, toggleMax, host, activeDocument });
+      click, mousePoint, valueOf, ui, call, passed, shot, project, savedChecklistSamples, toggleMax, host, activeDocument, tree });
 
     {
       const name = 'docx-23-valve-marker-pictures.docx';
@@ -2573,243 +2587,10 @@ try {
       await toggleMax(false);
     }
 
-    // DOCX-25 revision review and individual native resolutions.
     {
-      const name = 'docx-25-relief-valve-review.docx';
-      const surface = '.document-body';
-      const contents = () => evaluate(`${ui(surface)}.textContent`);
-      const marker = id => `[data-word-revision="${id}"]`;
-      const menu = label => `[role=menuitem][aria-label="${label}"]`;
-      const displayMode = '[aria-label="修订显示"]';
-      const reviewTab = '[role=tab][aria-label="审阅"]';
-      const projected = mode => until(() => evaluate(`
-        ${ui(surface)}?.dataset.wordReviewMode === ${JSON.stringify(mode)}
-        && Boolean(${ui(surface + ' .office-page[data-document-page="2"]')})`), 'the two-page ' + mode + ' DOCX projection has mounted');
-      const chooseMode = async (label, mode) => {
-        await hit('open review display modes', displayMode + ':not(:disabled)');
-        await hit('display ' + mode, menu(label));
-        await projected(mode);
-      };
-      const paragraphText = value => evaluate(`Array.from(${ui(surface)}.querySelectorAll('[data-paragraph]')).some(node =>
-        node.textContent === ${JSON.stringify(value)})`);
-      const exportSaved = async id => {
-        const path = join(project, 'review-reopened.docx');
-        copyFileSync(join(project, name), path);
-        const opened = await host.runtime.dispatch('document.open', { workspace: workspace.id, path });
-        assert.notEqual(opened.id, id);
-        const state = (await host.runtime.dispatch('document.preview', { id: opened.id })).content.word;
-        assert.equal(state.revisions.some(item => ['410', '411'].includes(item.id)), false);
-        assert.equal(state.comments[0].text, 'Keep the signed card with the inspection photographs.');
-        assert.ok(state.revisions.some(item => item.type === 'insert' && item.text === ' daily'));
-      };
-      await resize(1536, 960);
-      await openOffice(name, '.office-page');
-      await projected('markup');
-      await chooseMode('最终稿', 'final');
-      assert.equal(await paragraphText('Joined instruction begins and ends at the isolation seal.'), true);
-      assert.ok((await contents()).includes('Midday window 11:45') && !(await contents()).includes('Dawn window'));
-      assert.ok((await contents()).includes('Added downstream inspection') && !(await contents()).includes('Retired bypass entry'));
-      assert.equal(await evaluate(`${ui('p[data-paragraph]')}?.closest('.office-page')?.dataset.documentPage`), '1');
-      passed('DOCX-R061');
-
-      await chooseMode('原稿', 'original');
-      assert.equal(await paragraphText('Route instruction begins and ends beside the status lamp.'), true);
-      assert.ok((await contents()).includes('Dawn window 06:10') && !(await contents()).includes('Midday window'));
-      assert.ok((await contents()).includes('Retired bypass entry') && !(await contents()).includes('Added downstream inspection'));
-      passed('DOCX-R062');
-
-      await chooseMode('标记视图', 'markup');
-      const stableText = await contents();
-      const css = selector => evaluate(`(() => {
-        const mark = ${ui(selector)};
-        const css = getComputedStyle(mark);
-        return { visible: mark.dataset.wordRevisionVisible, color: css.color, decoration: css.textDecorationLine, caption: mark.title };
-      })()`);
-      const deletion = await css(marker('410'));
-      const insertion = await css(marker('411'));
-      assert.match(deletion.decoration, /line-through/u);
-      assert.match(insertion.decoration, /underline/u);
-      assert.match(deletion.caption, /Marta Chen/u);
-      assert.match(insertion.caption, /Luis Reed/u);
-      assert.equal(await evaluate(`${ui(marker('412'))}?.parentElement.textContent.trim()`), 'Joined instruction begins');
-      assert.equal(await evaluate(`${ui(marker('413'))}?.closest('tr').textContent.includes('Added downstream inspection')`), true);
-      assert.equal(await evaluate(`${ui(marker('417'))}?.textContent`), 'signal plate');
-      passed('DOCX-R063');
-      assert.notEqual(deletion.color, insertion.color);
-      await hit('switch DOCX to edit mode', 'button.document-mode[aria-label="编辑"]');
-      await hit('show Word review ribbon', reviewTab);
-      await hit('open per-author marking controls', 'button[aria-label="修订作者"]:not(:disabled)');
-      const authors = '.office-word-review-authors';
-      await until(() => evaluate(`Boolean(${ui(authors + ' input[type="checkbox"]')})`), 'author checklist is ready');
-      const marta = `${ui(authors)}.querySelectorAll('label')`;
-      await evaluate(`Array.from(${marta}).find(label => label.textContent === 'Marta Chen').querySelector('input').click()`);
-      assert.equal((await css(marker('410'))).visible, 'false');
-      assert.equal((await css(marker('412'))).visible, 'false');
-      assert.equal((await css(marker('411'))).visible, 'true');
-      assert.equal(await contents(), stableText);
-      passed('DOCX-E250');
-      await evaluate(`Array.from(${marta}).find(label => label.textContent === 'Marta Chen').querySelector('input').click()`);
-      const color = authors + ' input[aria-label="Marta Chen · 标记颜色"]';
-      await evaluate(`(() => {
-        const input = ${ui(color)};
-        input.value = '#7032a1';
-        input.dispatchEvent(new Event('input', { bubbles: true }));
-      })()`);
-      assert.equal((await css(marker('410'))).color, 'rgb(112, 50, 161)');
-      assert.equal((await css(marker('412'))).color, 'rgb(112, 50, 161)');
-      assert.equal((await css(marker('411'))).color, insertion.color);
-      await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
-      await chooseMode('最终稿', 'final');
-      await chooseMode('标记视图', 'markup');
-      assert.equal((await css(marker('410'))).color, 'rgb(112, 50, 161)');
-      assert.equal((await css(marker('411'))).color, insertion.color);
-      passed('DOCX-E251');
-
-      const tracking = 'button[aria-label="修订"][aria-pressed]';
-      await hit('enable Word tracking for a later edit', tracking + '[aria-pressed="false"]');
-      const id = await activeDocument();
-      const state = async () => (await host.runtime.dispatch('document.preview', { id })).content.word;
-      await until(async () => (await state()).trackChanges && await evaluate(`Boolean(${ui(tracking + '[aria-pressed="true"]')})`),
-        'file settings and ribbon both confirm change tracking');
-      await evaluate(`Array.from(${ui(surface)}.querySelectorAll('p[data-inline-editable]')).find(node =>
-        node.textContent === 'Log each verified reading.').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))`);
-      const inline = surface + ' textarea';
-      await until(() => evaluate(`Boolean(${ui(inline)})`), 'tracked text editor opens on the untouched paragraph');
-      await evaluate(`(() => {
-        const editor = ${ui(inline)};
-        editor.value = 'Log each verified reading daily.';
-        editor.dispatchEvent(new Event('input', { bubbles: true }));
-        editor.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
-      })()`);
-      await until(async () => (await state()).revisions.some(item => item.type === 'insert' && item.text === ' daily')
-        && await evaluate(`Array.from(${ui(surface)}.querySelectorAll('[data-word-revision]')).some(mark => mark.textContent === ' daily')`),
-        'subsequent text writes a native insertion and the page reflects the saved revision');
-      passed('DOCX-E252');
-
-      async function resolve(label, revisionId, targetId) {
-        await until(() => evaluate(`Boolean(${ui(marker(targetId))})`), 'the exact revision is selectable');
-        await evaluate(`${ui(marker(targetId))}.scrollIntoView({ block: 'center' })`);
-        await mouseClick(marker(targetId));
-        await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
-        await hit('open ' + label, `button[aria-label="${label}"]:not(:disabled)`);
-        const form = '.form-popover';
-        const select = form + ' select[aria-label="修订"]';
-        await until(() => evaluate(`Boolean(${ui(select)})`), 'individual revision form');
-        assert.equal(await evaluate(`${ui(select)}.value`), revisionId);
-        await hit('apply ' + label, form + ' button[type="submit"]');
-        await waitForForm();
-        await until(async () => !(await state()).revisions.some(item => item.id === revisionId)
-          && await evaluate(`!${ui(marker(revisionId))}`), 'the exact revision disappears from the native document and the page');
-      }
-      await resolve('接受修订', '411', '411');
-      assert.ok((await state()).revisions.some(item => item.id === '410'));
-      assert.ok((await contents()).includes('Midday window 11:45'));
-      passed('DOCX-E253');
-      await resolve('拒绝修订', '410', '410');
-      assert.ok((await contents()).includes('Dawn window 06:10') && (await contents()).includes('Midday window 11:45'));
-      passed('DOCX-E254');
-      await saveDocument();
-      await exportSaved(id);
-      if (savedChecklistSamples) copyFileSync(join(project, name), join(savedChecklistSamples, 'docx-25-desktop-review.docx'));
-      await shot('checklist-docx-review-modes');
-      await toggleMax(false);
-      await resize(1280, 900);
-    }
-
-
-    // DOCX-26 author batches, source selections and paired moves.
-    {
-      const name = 'docx-26-tide-gate-revision-batches.docx';
-      const surface = '.document-body';
-      const marker = id => `[data-word-revision="${id}"]:not([data-word-revision-badge])`;
-      const menu = label => `[role=menuitem][aria-label="${label}"]`;
-      const action = label => `button[aria-label="${label}"]:not(:disabled)`;
-      const reviewTab = '[role=tab][aria-label="审阅"]';
-      const group = id => `[data-word-move-group="${id}"]`;
-      await resize(1536, 960);
-      await openOffice(name, '.office-page[data-document-page="2"]');
-      await hit('edit the tracked DOCX', 'button.document-mode[aria-label="编辑"]');
-      await hit('open the review ribbon', reviewTab);
-      const id = await activeDocument();
-      const state = async () => (await host.runtime.dispatch('document.preview', { id })).content.word;
-      const pending = async () => (await state()).revisions.map(item => item.id).sort();
-      const initial = ['610','611','612','613','614','621','623','632','637'];
-      assert.deepEqual(await pending(), initial);
-      const status = () => host.runtime.dispatch('document.status', { id });
-      const ready = (ids, evidence, description) => until(async () => JSON.stringify(await pending()) === JSON.stringify(ids)
-        && await evaluate(evidence), description);
-      const undo = async () => {
-        await hit('undo one native revision action', '.office-quick-actions ' + action('撤销'));
-        await ready(initial, 'Boolean(' + ui(marker('610')) + ') && Boolean(' + ui(marker('613')) + ')'
-          + ' && Boolean(' + ui(marker('623')) + ')', 'one undo restores all source marks and the second page');
-      };
-
-      const beforeAuthor = (await status()).revision;
-      await hit('list the exact revision authors and logical counts', action('按作者接受修订'));
-      await until(() => evaluate('Boolean(' + ui(menu('marta chen · 1')) + ')'), 'case-distinct authors are independent');
-      await hit('accept the three changes by Marta Chen', menu('Marta Chen · 3'));
-      await ready(['611','613','614','632','637'], '!' + ui(marker('610')) + ' && !' + ui(marker('621')),
-        'author accept removes only the exact author and both sides of her move');
-      assert.equal((await status()).revision, beforeAuthor + 1);
-      assert.equal((await state()).comments[0].text, 'Match this card to the calibration record before filing.');
-      passed('DOCX-E255');
-      await undo();
-
-      const firstSelector = marker('611');
-      const lastSelector = marker('613');
-      await evaluate(`(() => {
-        const first = ${ui(firstSelector)};
-        const last = ${ui(lastSelector)};
-        const selection = window.getSelection();
-        selection.setBaseAndExtent(last.firstChild, 8, first.firstChild, 0);
-        const bounds = first.getBoundingClientRect();
-        first.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0, clientX: bounds.x + 1, clientY: bounds.y + 1 }));
-      })()`);
-      const beforeSelection = (await status()).revision;
-      await hit('show the changes intersecting a reversed two-paragraph selection', action('拒绝选区修订'));
-      await hit('reject the three intersecting revisions', menu('拒绝 3 条修订'));
-      await ready(['610','614','621','623','632','637'], '!' + ui(marker('611')) + ' && !' + ui(marker('613')) + ' && Boolean(' + ui(marker('610')) + ')',
-        'touching the previous mark leaves it pending and partially selected text is restored as whole changes');
-      assert.equal((await status()).revision, beforeSelection + 1);
-      assert.ok((await evaluate(ui(surface) + '.textContent')).includes('Use the west access door.'));
-      passed('DOCX-E256');
-      await undo();
-
-      async function navigate(side, page, revision) {
-        await hit('show both locations in the paired move list', action('成组处理移动'));
-        await hit('locate the ' + side, group('632') + ' ' + action(side === 'source' ? '定位移动来源' : '定位移动目标'));
-        const match = marker(revision) + '[data-word-revision-located]';
-        await until(() => evaluate(`${ui(match)}?.closest('[data-document-page]')?.dataset.documentPage === ${JSON.stringify(page)}`),
-          'the tracked move location is highlighted on page ' + page);
-      }
-      await navigate('source', '1', '632');
-      await navigate('destination', '2', '637');
-      await hit('open both native move groups', action('成组处理移动'));
-      await hit('accept the complete inline move', group('621') + ' ' + action('接受整组移动'));
-      await ready(['610','611','612','613','614','632','637'], '!' + ui(marker('621')) + ' && !' + ui(marker('623')),
-        'accepting the inline move removes source and destination marks together');
-      await hit('open the remaining move group', action('成组处理移动'));
-      await hit('reject the complete paragraph move', group('632') + ' ' + action('拒绝整组移动'));
-      await ready(['610','611','612','613','614'], '!' + ui(marker('632')) + ' && !' + ui(marker('637')),
-        'rejecting the paragraph move restores only its source wording');
-      const paragraph = text => (stateValue => stateValue.blocks.filter(item => item.type === 'paragraph' && item.text.includes(text)));
-      assert.equal(paragraph('the counterweight transfer')(await state()).length, 1);
-      assert.equal(paragraph('Photograph the handwheel')(await state()).length, 1);
-      await saveDocument();
-      const data = readFileSync(join(project, name));
-      const xml = Buffer.from(unzipSync(data)['word/document.xml']).toString();
-      assert.doesNotMatch(xml, /<w:move(?:From|To)/u);
-      const reopened = join(project, 'review-batches-reopened.docx');
-      copyFileSync(join(project, name), reopened);
-      const newDoc = await host.runtime.dispatch('document.open', { workspace: workspace.id, path: reopened });
-      const loaded = (await host.runtime.dispatch('document.preview', { id: newDoc.id })).content.word;
-      assert.equal(loaded.revisions.filter(item => item.pairedRevisionId).length, 0);
-      assert.equal(loaded.comments[0].text, 'Match this card to the calibration record before filing.');
-      if (savedChecklistSamples) copyFileSync(join(project, name), join(savedChecklistSamples, 'docx-26-desktop-moves.docx'));
-      await shot('checklist-docx-26-revision-batches');
-      passed('DOCX-E257');
-      await toggleMax(false);
-      await resize(1280, 900);
+      const { checkDocxRevisionColors, checkDocxRevisionBatches } = await import('./check-docx-review-edits-desktop.mjs');
+      await checkDocxRevisionColors(docxContext);
+      await checkDocxRevisionBatches(docxContext);
     }
 
     {
@@ -2818,78 +2599,9 @@ try {
         until, shot, passed, hit, toggleMax, resize, project, savedChecklistSamples, ui, waitForForm });
     }
 
-    // DOCX-28 compare independent snapshots and merge only the chosen differences.
     {
-      const source = 'docx-28-auxiliary-relay-original.docx';
-      const revised = 'docx-28-auxiliary-relay-revised.docx';
-      const sourceBytes = readFileSync(join(project, source));
-      const revisedBytes = readFileSync(join(project, revised));
-      const dialog = '.word-compare-dialog[open]';
-      const change = id => dialog + ' [data-word-compare-change="word-change-' + id + '"]';
-      const action = title => 'button[aria-label="' + title + '"]';
-      const expected = ['text', 'text', 'insert-paragraph', 'delete-paragraph', 'run-format', 'paragraph-format', 'text'];
-      const changes = () => evaluate(`Array.from(document.querySelectorAll('${dialog} [data-word-compare-change]'), item => item.dataset.kind)`);
-      const choose = async toolbar => {
-        await hit('open the Word comparison source picker', toolbar + ' ' + action('比对 DOCX'));
-        await waitForFolder(project);
-        const candidate = pickerRow(join(project, revised));
-        await until(() => evaluate(`Boolean(${candidate})`), 'the revised DOCX is available in the workspace');
-        await evaluate(`${candidate}.click(); ${pickerButton('确认')}.click()`);
-        await until(async () => JSON.stringify(await changes()) === JSON.stringify(expected), 'the Word comparison shows seven independent changes');
-      };
-      await resize(1536, 960);
-      await openOffice(source, '.office-page[data-document-page="2"]');
-      await choose('.document-reading-controls');
-      const id = await activeDocument();
-      const located = () => evaluate(`Array.from(document.querySelectorAll('${dialog} mark[data-active="true"]'), mark => mark.textContent)`);
-      await hit('locate the second difference in the same paragraph', change(2) + ' [data-word-compare-locate]');
-      assert.deepEqual(await located(), ['blue', 'green']);
-      await hit('locate the changed value in the two-page Word table', change(7) + ' [data-word-compare-locate]');
-      assert.deepEqual(await located(), ['SR-18', 'SR-27']);
-      const unit = dialog + ' select[aria-label="比对粒度"]';
-      await valueOf(unit, 'character');
-      await until(async () => (await changes()).length > expected.length, 'character comparison splits the word-level differences');
-      await valueOf(unit, 'word');
-      await until(async () => (await changes()).length === expected.length, 'word grouping restores exact terminology changes');
-      assert.equal(await evaluate(`${ui(dialog + ' ' + action('合并所选差异'))}.disabled`), true);
-      assert.deepEqual(readFileSync(join(project, source)), sourceBytes);
-      assert.deepEqual(readFileSync(join(project, revised)), revisedBytes);
-      await shot('checklist-docx-28-compare');
-      await hit('close the read-only Word comparison', dialog + ' ' + action('关闭比对'));
-      passed('DOCX-E258');
-
-      await hit('edit the original DOCX to select changes for merge', '.document-mode[aria-label="编辑"]');
-      await hit('switch to the review ribbon', '[role="tab"][aria-label="审阅"]');
-      await choose('.office-ribbon-body');
-      await hit('select only the new time', change(1) + ' input[type="checkbox"]');
-      await hit('select only the changed character format', change(5) + ' input[type="checkbox"]');
-      assert.equal(await evaluate(`document.querySelectorAll('${dialog} [data-word-compare-change] input:checked').length`), 2);
-      await hit('merge only the two selected DOCX differences', dialog + ' ' + action('合并所选差异') + ':not(:disabled)');
-      const word = async () => (await host.runtime.dispatch('document.preview', { id })).content.word;
-      const schedule = word => word.blocks.find(block => block.id === 'word:para:28A00005');
-      await until(async () => !(await evaluate(`Boolean(${ui(dialog)})`)) && schedule(await word()).text.includes('08:15, then file the blue'),
-        'merged time refreshes the original Word preview and the unselected color stays blue');
-      const content = await word();
-      const emphasis = content.blocks.find(block => block.id === 'word:para:28A0000C').runs.find(run => run.text === 'Incoming operator initials');
-      assert.ok(emphasis.bold && emphasis.italic);
-      assert.deepEqual(content.revisions.map(revision => [revision.id, revision.author]), [['278', 'Dara Voss']]);
-      assert.equal(content.blocks.find(block => block.type === 'table').rows[1].cells[1].blocks[0].text, 'SR-18');
-      await hit('undo the selected merge', '.office-quick-actions ' + action('撤销') + ':not(:disabled)');
-      await until(async () => schedule(await word()).text.includes('07:30, then file the blue'), 'one undo restores the original time and format');
-      await hit('redo the exact native merge', '.office-quick-actions ' + action('重做') + ':not(:disabled)');
-      await until(async () => schedule(await word()).text.includes('08:15, then file the blue'), 'native redo reapplies the same chosen differences');
-      await saveDocument();
-      const fresh = join(project, 'word-comparison-reopened.docx');
-      copyFileSync(join(project, source), fresh);
-      const copy = await host.runtime.dispatch('document.open', { workspace: workspace.id, path: fresh });
-      const saved = (await host.runtime.dispatch('document.preview', { id: copy.id })).content.word;
-      assert.match(schedule(saved).text, /08:15, then file the blue/u);
-      assert.deepEqual(readFileSync(join(project, revised)), revisedBytes);
-      if (savedChecklistSamples) copyFileSync(fresh, join(savedChecklistSamples, 'docx-28-desktop-saved.docx'));
-      await shot('checklist-docx-28-merge');
-      passed('DOCX-E259');
-      await toggleMax(false);
-      await resize(1280, 900);
+      const { checkDocxComparison } = await import('./check-docx-review-edits-desktop.mjs');
+      await checkDocxComparison(docxContext);
     }
 
     // DOCX-29 reading sequence across body headings, fragmented table headers and native footnotes.
@@ -3523,203 +3235,8 @@ try {
       await resize(1280, 900);
     }
 
-    // DOCX-33-NATIVE-MATH-BEGIN
-    {
-      const name = 'docx-33-reservoir-flow-equations.docx';
-      const paragraph = number => '[data-paragraph="word:para:' + (33000000 + number) + '"]';
-      const formula = (number, child = '') => paragraph(number) + ' math' + (child ? ' ' + child : '');
-      const term = number => paragraph(number) + ' mfrac [data-word-math-slot]';
-      const page = '.page-controls input[type="number"]';
-      await resize(1536,960);
-      await openOffice(name, formula(1,'msqrt'));
-      await until(() => evaluate(`Boolean(${ui(formula(3,'mmultiscripts mprescripts'))} && ${ui(formula(4,'mtable mtr:nth-child(2) mtd:nth-child(2)'))})`),
-        'native pre-scripts and the Word matrix render on the physical first page');
-      const layout = await evaluate(`(() => {
-        const get = (source,path) => document.querySelector('[data-paragraph="word:para:'+source+'"] math '+path);
-        const rows = [...get(33000006,'mtable').querySelectorAll('mtr')];
-        const equals = rows.map(row => [...row.querySelectorAll('mo')].filter(mo => mo.textContent==='=').map(mo=>mo.getBoundingClientRect().left));
-        return {
-          radical: get(33000003,'mroot').textContent,
-          radicalWidths: [
-            get(33000003,'mroot').getBoundingClientRect().width,
-            get(33000003,'mroot').firstElementChild.getBoundingClientRect().width,
-          ],
-          mathFont: getComputedStyle(get(33000003,'mroot')).fontFamily,
-          hiddenRadical: get(33000001,'msqrt').textContent,
-          prescripts:[...get(33000003,'mmultiscripts').children].map(node=>[node.tagName,node.textContent]),
-          matrix: [...get(33000004,'mtable').querySelectorAll('mtr')].map(row=>[...row.children].map(cell=>cell.textContent)),
-          delimiters: [...document.querySelectorAll('[data-paragraph="word:para:33000004"] mo[fence]')].map(mo=>mo.textContent),
-          accent: get(33000004,'mover[accent="true"]').textContent,
-          underline: get(33000004,'munder[accentunder="true"]').textContent,
-          integral: get(33000005,'msub').textContent,
-          sum: get(33000005,'munderover').textContent,
-          alignment: rows.map(row=>[...row.children].map(cell=>cell.textContent)),
-          equals,
-          scriptSizes:[...document.querySelectorAll('[data-paragraph="word:para:33000007"] msup')].map(msup=>({
-            depth: msup.children[1].style.getPropertyValue('math-depth'),
-            explicitSize: msup.children[1].querySelector('[style*="font-size"]')?.style.fontSize || '',
-          })),
-        };
-      })()`);
-      assert.deepEqual(layout.radical,'flow3');
-      assert.ok(layout.mathFont.includes('STIX Two Math') && layout.radicalWidths[0] > layout.radicalWidths[1]);
-      assert.deepEqual(layout.scriptSizes,[{depth:'add(1)',explicitSize:''},{depth:'add(-1)',explicitSize:'18pt'}]);
-      assert.equal(layout.hiddenRadical,'h+2');
-      assert.deepEqual(layout.prescripts,[['mrow','C'],['mprescripts',''],['mrow','6'],['mrow','14']]);
-      assert.deepEqual(layout.matrix,[['a','2'],['3','d']]);
-      assert.deepEqual(layout.delimiters,['[',',',']']);
-      assert.equal(layout.accent,'q̂');
-      assert.equal(layout.underline,'t_');
-      assert.equal(layout.integral,'∫0');
-      assert.equal(layout.sum,'∑i=1N');
-      assert.deepEqual(layout.alignment,[['Q','=R','','+L','=T'],['Total','=AB+CD','','+Loss','=T']]);
-      assert.ok(layout.equals[0].every((left,index) => Math.abs(left - layout.equals[1][index]) < 1),
-        JSON.stringify(layout.equals));
-      await shot('checklist-docx-33-first-page');
-      await valueOf(page,'2');
-      await shot('checklist-docx-33-aligned-arrays');
-      await valueOf(page,'1');
-      await click('button.document-mode[aria-label="编辑"]');
-      await until(() => evaluate(`Boolean(${ui(term(1))})`),'the DOCX editor exposes native term controls');
-      const denominator = formula(1,'mfrac [data-word-math-slot="0.1.0.0"]');
-      const reopenEdit = (source, value) => evaluate(`(() => {
-        const term = ${ui(source)};
-        term.focus();
-        term.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));
-        const field = document.querySelector('.form-popover input[aria-label="公式项内容"]');
-        if (!field) throw new Error('equation term field did not open');
-        field.value = ${JSON.stringify(value)};
-        field.form.requestSubmit();
-      })()`);
-      await reopenEdit(denominator,'coefficient+5');
-      await until(() => evaluate(`${ui(denominator)}?.textContent === 'coefficient+5' && !${ui('.form-popover')}`),
-        'the selected denominator updates without replacing its native ancestor');
-      assert.equal(await evaluate(`${ui(formula(2,'mfrac'))}.textContent.includes('coefficient+3')`),true);
-      await evaluate(`(() => {
-        const p = ${ui(paragraph(8))};
-        p.scrollIntoView({block:'center'});
-        p.focus({preventScroll:true});
-        const range = document.createRange(); range.selectNodeContents(p); range.collapse(false);
-        const selection=window.getSelection(); selection.removeAllRanges(); selection.addRange(range);
-        p.dispatchEvent(new PointerEvent('pointerup',{bubbles:true}));
-      })()`);
-      await hit('show Word equation insert tools','[role=tab][aria-label="插入"]');
-      await hit('insert a real OMML fraction template at the source caret', 'button[aria-label="分式"]:not(:disabled)');
-      await until(() => evaluate(`document.querySelectorAll(${JSON.stringify(formula(8,'[data-word-math-placeholder]'))}).length === 2`),
-        'empty native fraction survives AST reprojection with two placeholders');
-      await until(() => evaluate(`(() => {
-        const target = ${ui(formula(8,'mfrac'))}.getBoundingClientRect();
-        const viewport = document.querySelector('.document-body').getBoundingClientRect();
-        return target.top >= viewport.top && target.bottom <= viewport.bottom;
-      })()`), 'native equation insertion preserves the visible editable source anchor');
-      await shot('checklist-docx-33-fraction-placeholders');
-      const numerator = formula(8,'mfrac [data-word-math-slot="0.0.0.0"]');
-      await reopenEdit(numerator,'sourceLevel');
-      await until(() => evaluate(`${ui(numerator)}?.textContent === 'sourceLevel' && !${ui('.form-popover')}`),
-        'typing into the first placeholder retains the other source placeholder');
-      assert.equal(await evaluate(`document.querySelectorAll(${JSON.stringify(formula(8,'[data-word-math-placeholder]'))}).length`),1);
-      await saveDocument();
-      const bytes=readFileSync(join(project,name));
-      assert.equal(unzipSync(bytes)['word/document.xml'] instanceof Uint8Array,true);
-      if (process.env.MOKREW_DOCX_MATH_SAVED) writeFileSync(process.env.MOKREW_DOCX_MATH_SAVED,bytes);
-      await readable('switch from native equation editing back to professional MathML reading');
-      await valueOf(page,'2');
-      await until(() => evaluate(`${ui(formula(8,'mfrac'))}?.textContent === 'sourceLevel□'`),'saved math and the other placeholder both persist in Word preview');
-      await shot('checklist-docx-33-native-math-saved');
-      passed('DOCX-P264','DOCX-P265','DOCX-P266','DOCX-P267','DOCX-P268','DOCX-P269','DOCX-P270','DOCX-P271','DOCX-E195','DOCX-E196','DOCX-E199');
-      await toggleMax(false);
-      await resize(1280,900);
-    }
-    // DOCX-33-NATIVE-MATH-END
-
-    // DOCX-34-LINEAR-MATH-BEGIN
-    {
-      const name = 'docx-34-intake-calibration-worksheet.docx';
-      const equation = row => '[data-paragraph="word:para:' + (34000000 + row) + '"] [data-word-equation-ordinal="0"]';
-      const linear = row => equation(row) + ' .word-equation-linear';
-      const professional = row => equation(row) + ' math';
-      const inputMode = 'button[aria-label="线性输入"]';
-      const layoutMode = 'button[aria-label="专业排版"]';
-      const source = '(v_(in)^2+a)/(√(3&H+1))';
-      const corrected = '(v_(in)^2+b)/(√(3&H+4))';
-      const amended = corrected + '+z^3';
-      const originalBytes = readFileSync(join(project,name));
-      await resize(1536,960);
-      await openOffice(name,'.office-page mfrac');
-      await click('button.document-mode[aria-label="编辑"]');
-      const selectEquation = async row => {
-        await until(() => evaluate(`Boolean(${ui(equation(row))})`),'editor equation anchor');
-        await evaluate(`(() => {
-          const target=${ui(equation(row))};
-          target.scrollIntoView({block:'nearest'});
-          target.focus({preventScroll:true});
-        })()`);
-        await call('Input.dispatchKeyEvent',{type:'keyDown',key:'Enter',code:'Enter',windowsVirtualKeyCode:13});
-        await call('Input.dispatchKeyEvent',{type:'keyUp',key:'Enter',code:'Enter',windowsVirtualKeyCode:13});
-        await until(() => evaluate(`Boolean(${ui('[role=tab][aria-label="公式工具"][aria-selected=true]')} && ${ui(inputMode)})`),'actual equation context tools');
-      };
-      const openLinear = async (row, value) => {
-        await selectEquation(row);
-        await mouseClick(inputMode);
-        await until(() => evaluate(`${ui(linear(row))}?.value === ${JSON.stringify(value)}
-          && document.activeElement === ${ui(linear(row))}
-          && ${ui(inputMode)}?.getAttribute('aria-pressed') === 'true'`), 'editable canonical UnicodeMath is shown inline and focused');
-      };
-      const typeLinear = async (row, value) => {
-        await evaluate(`${ui(linear(row))}.focus(); ${ui(linear(row))}.select()`);
-        await call('Input.insertText', { text:value });
-        await until(() => evaluate(`${ui(linear(row))}?.value === ${JSON.stringify(value)}`),'actual input event replaces selected UnicodeMath');
-      };
-      const state = async () => host.runtime.dispatch('document.status',{id:await activeDocument()});
-      await openLinear(1,source);
-      assert.equal((await state()).dirty,false);
-      await shot('checklist-docx-34-linear');
-      await mouseClick(layoutMode);
-      await until(() => evaluate(`Boolean(${ui(professional(1) + ' mfrac mroot')} && !${ui(linear(1))}
-        && ${ui(layoutMode)}?.getAttribute('aria-pressed') === 'true')`), 'professional mode restores the exact native nested structure without a write');
-      assert.equal((await state()).dirty,false);
-      assert.deepEqual(readFileSync(join(project,name)),originalBytes);
-      await openLinear(3,'[\\matrix(a&2@3&d)]');
-      await mouseClick(layoutMode);
-      await until(() => evaluate(`Boolean(${ui(professional(3) + ' mtable mtr:nth-child(2) mtd:nth-child(2)')})`), 'reversible matrix and enclosing native brackets');
-      await selectEquation(4);
-      await mouseClick(inputMode);
-      await until(() => evaluate(`document.body.innerText.includes('无法在线性显示中保留')
-        && !${ui(linear(4))} && ${ui(professional(4) + ' mfrac')}?.getAttribute('linethickness') === '0'`),
-        'unsupported unbarred fraction remains the original professional structure with a visible reason');
-      assert.equal((await state()).dirty,false);
-      await openLinear(1,source);
-      await typeLinear(1,'x/(');
-      await mouseClick(layoutMode);
-      await until(() => evaluate(`${ui(linear(1))}?.getAttribute('aria-invalid') === 'true'
-        && ${ui(linear(1))}.value === 'x/('`), 'a malformed formula retains the editable draft and makes no write');
-      assert.equal((await state()).dirty,false);
-      await typeLinear(1,corrected);
-      await mouseClick(layoutMode);
-      await until(() => evaluate(`Boolean(${ui(professional(1) + ' mfrac mroot')} &&
-        ${ui(professional(1))}?.textContent.includes('H+4') &&
-        !${ui(professional(1))}?.textContent.includes('+z3') &&
-        ${ui(professional(2))}?.textContent.includes('H+1'))`),
-        'valid linear edits build up native nested terms with the witness intact');
-      assert.equal((await state()).dirty,true);
-      await shot('checklist-docx-34-professional');
-      await openLinear(1,corrected);
-      await typeLinear(1,amended);
-      await mouseClick('.office-quick-actions button[aria-label="保存"]');
-      await until(async () => !(await state()).dirty && await evaluate(`Boolean(
-        ${ui(professional(1))}?.textContent.endsWith('+z3') && !${ui(linear(1))})`),
-        'Save commits the inline draft as a new native exponent and saves the original file');
-      if (process.env.MOKREW_DOCX_LINEAR_SAVED) writeFileSync(process.env.MOKREW_DOCX_LINEAR_SAVED,readFileSync(join(project,name)));
-      await openLinear(1,amended);
-      await mouseClick(layoutMode);
-      await readable('return to the native professional reading surface after saving');
-      await until(() => evaluate(`Boolean(${ui('.office-page mfrac mroot')} && !${ui('.word-equation-linear')})`),
-        'read-only mode paints the committed native equation');
-      passed('DOCX-E197', 'DOCX-E198');
-      await toggleMax(false);
-      await resize(1280,900);
-    }
-    // DOCX-34-LINEAR-MATH-END
+    const { checkDocxMath } = await import('./check-docx-math-desktop.mjs');
+    await checkDocxMath(docxContext);
 
 
     {
