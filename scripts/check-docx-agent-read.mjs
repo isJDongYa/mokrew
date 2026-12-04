@@ -45,6 +45,14 @@ test('DOCX agent reads scoped live AST selections and writes the same selections
     assert.equal(second.footers[0].inherited, true);
     assert.match(second.footers[0].preview, /Service records/);
 
+    const sourcePage = await read({ scope: 'package', limit: 1 });
+    assert.equal(sourcePage.document.revision, overview.document.revision);
+    assert.equal(sourcePage.content.word.standard.profile, 'transitional');
+    assert.equal(sourcePage.content.word.nextOffset, 1);
+    const sourcePart = (await read({ scope: 'package', id: 'word/document.xml' })).content.word;
+    assert.equal(sourcePart.part.representation, 'xml-ast');
+    assert.deepEqual(sourcePart.items, []);
+
     const outline = (await read({ scope: 'outline', limit: 1 })).content.word;
     assert.equal(outline.items[0].preview, 'Inspection Overview');
     assert.equal(outline.items[0].sectionId, 'word:section:0');

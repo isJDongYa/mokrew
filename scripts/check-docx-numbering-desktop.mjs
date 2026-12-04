@@ -7,11 +7,24 @@ export const numberingFixtures = ['docx-19-operating-procedures-numbering.docx']
 
 export async function checkDocxNumbering(context) {
   const { openOffice, reopenSavedOffice, saveDocument, evaluate, until, hit, click, ui,
-    shot, passed, toggleMax, project, savedChecklistSamples, waitForForm } = context;
+    shot, passed, toggleMax, project, savedChecklistSamples, waitForForm, host, activeDocument } = context;
   const [name] = numberingFixtures;
   await openOffice(name, '.office-page[data-document-page="2"]');
   const p = prefix => `(Array.from(document.querySelectorAll('.office-page p[data-paragraph]')).find(node => node.textContent.startsWith(${JSON.stringify(prefix)})))`;
   const label = prefix => `${p(prefix)}?.querySelector('.word-list-marker')?.dataset.listMarker`;
+  const numberSheet = async () => (await host.runtime.dispatch('document.preview', {
+    id: await activeDocument(), view: 'workbench',
+  })).content.word.numbering;
+  const source = await numberSheet();
+  const instance = id => source.instances.find(item => item.id===id);
+  assert.deepEqual(['201','202','203','204'].map(id => instance(id).abstractId),['91','91','91','92']);
+  assert.equal(source.abstracts.find(item => item.id==='91').multiLevelType,'multilevel');
+  assert.deepEqual(instance('201').levels.map(({index,format,start}) => [index,format,start]),
+    [[0,'decimal',1],[1,'upperLetter',1],[2,'lowerRoman',1]]);
+  assert.equal(instance('201').levels[2].restartAfterLevel,null);
+  assert.deepEqual(instance('202').overrides,[{index:0,startOverride:7}]);
+  assert.deepEqual(instance('203').overrides.map(({index,level}) => [index,level.format,level.levelText,level.start]),
+    [[1,'chineseCounting','%2、',3]]);
   await until(() => evaluate(`(() => {
     const paragraph = ${p('The overnight')};
     const bullet = paragraph?.querySelector('.word-list-marker img');
@@ -19,6 +32,10 @@ export async function checkDocxNumbering(context) {
       && getComputedStyle(bullet).width === '12px';
   })()`), 'authored PNG picture bullet is visible in read-only mode at its native size');
   assert.ok(await evaluate(`${label('一号泵')} === '三、' && ${label('二号泵')} === '四、' && ${label('Third inspection')} === 'iii.'`));
+  const markers = prefixes => evaluate('[' + prefixes.map(label).join(', ') + ']');
+  assert.deepEqual(await markers(['Verify the isolation','Run the monitored','Continue the readiness','Begin the external','Record the standby']),
+    ['1.','2.','3.','7.','8.']);
+  assert.deepEqual(await markers(['Confirm the suction','Check the discharge','Record the field']),['1.A)','1.B)','2.A)']);
   passed('DOCX-P135', 'DOCX-P136');
 
   await click('button.document-mode[aria-label="编辑"]');
@@ -97,6 +114,8 @@ export async function checkDocxNumbering(context) {
   assert.ok(saved['word/media/commissioning-alert.png'].length > 80);
   passed('DOCX-E111');
   await reopenSavedOffice(name, '.office-page[data-document-page="2"]');
+  const reopened = await numberSheet();
+  for (const id of ['201','202','203']) assert.deepEqual(reopened.instances.find(item => item.id===id),instance(id));
   for (const [prefix, expected] of [
     ['Draft note Alpha', '•'], ['Draft note Bravo', '1.'], ['Draft note Charlie', '2.'],
     ['Confirm the suction', 'i.'], ['Begin the external', '4.'], ['Record the standby', '12.'],
@@ -106,5 +125,6 @@ export async function checkDocxNumbering(context) {
   if (savedChecklistSamples) copyFileSync(join(project, name), join(savedChecklistSamples, 'docx-19-numbering-reopened.docx'));
   await evaluate(`${p('Confirm the suction')}?.scrollIntoView({ block: 'start' })`);
   await shot('docx-19-native-numbering-reopened');
+  passed('DOCX-P132','DOCX-P133','DOCX-P134');
   await toggleMax(false);
 }

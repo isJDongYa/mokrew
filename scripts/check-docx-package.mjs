@@ -160,6 +160,24 @@ test('DOCX-P049 distinguishes a covered relationship from an unrelated relations
   assert.equal(signature(open(signed, changed)).coverage[1].status, 'mismatch');
   assert.equal(signature(open(signed, unrelated)).status, 'integrity-valid');
 });
+test('DOCX-C021 checks the emitted package against original signature coverage before writing', () => {
+  const source = load(signed);
+  const ast = source.ast();
+  const inputs = revise => readOoxmlArchive(variant(signed, revise));
+  const covered = inputs(parts => replace(parts, body, 'measured depth 42', 'measured depth 43'));
+  const changedRelationship = inputs(parts => replace(parts, relations, 'Target="styles.xml"', 'Target="stylesWithEffects.xml"'));
+  for (const resources of [covered, changedRelationship]) {
+    assert.throws(() => compileDocxArchive(ast, resources), /digital signature coverage or integrity would change/u);
+  }
+  const uncovered = inputs(parts => replace(parts, relations, '</Relationships>',
+    '<Relationship Id="rIdA41" Type="urn:echoink:fixture:provenance" Target="settings.xml"/></Relationships>'));
+  const saved = compileDocxArchive(ast, uncovered);
+  const reopened = open(signed, saved);
+  assert.deepEqual(pkg(reopened).signatures, pkg(source).signatures);
+  assert.equal(signature(reopened).status, 'integrity-valid');
+  assert.match(reopened.readPart(relations).toString(), /rIdA41/u);
+  writeFileSync(join(output, 'docx-41-uncovered-relationship.docx'), saved);
+});
 test('DOCX-P050 keeps unresolved certificate information and external X.509 bytes', () => {
   const session = load(signed);
   const [known, unknown] = signature(session).certificates;

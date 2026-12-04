@@ -1,7 +1,7 @@
 // @ts-nocheck
 import { childOoxmlElements } from '@mokrew/document/opc/ooxml/index';
 import { splitWordChildrenAtOffset } from './wordDocumentEditor.part02.js';
-import { cloneOoxmlNode, validatedTextOffset, wordVisibleTextLength } from './wordDocumentEditor.part03.js';
+import { cloneOoxmlNode, cloneWordElement, validatedTextOffset, wordVisibleTextLength } from './wordDocumentEditor.part03.js';
 import { requireParagraph } from './wordDocumentEditor.part04.js';
 import { createEditableRunNode, createParagraph, deletedWordRun, nextNumericId, revisionRuns, usedWordRevisionIds, validatedRevisionMetadata,
   wordRevisionElement, wordVisibleTextValue } from './wordDocumentEditor.part05.js';
@@ -11,26 +11,55 @@ import { directWordChild, findParent, insertAfter, isWord, removeNode, wordAttri
 const kinds = new Set(['word.editTextSelection', 'word.splitAtSelection', 'word.joinParagraphs', 'word.replaceFoundRanges',
   'word.setPhoneticGuide', 'word.addDropCap', 'word.replaceTextAsRevision']);
 const editableRunChildren = ['rPr', 't', 'tab', 'br', 'cr', 'noBreakHyphen', 'softHyphen'];
-const permissionMarker = node => isWord(node, 'permStart') || isWord(node, 'permEnd');
+const annotationBoundaries = ['bookmarkStart', 'bookmarkEnd', 'commentRangeStart', 'commentRangeEnd'];
+const permissionMarker = node => node.kind === 'element' && (isWord(node, 'permStart') || isWord(node, 'permEnd'));
+const annotationMarker = node => node.kind === 'element'
+  && (annotationBoundaries.some(name => isWord(node, name)) || isWord(node, 'r') && directWordChild(node, 'commentReference'));
 export const isWordTextSelectionEdit = command => kinds.has(command.kind);
 
-function textChildren(paragraph) {
+function textChildren(paragraph, allowAnnotations = false) {
   const props = directWordChild(paragraph, 'pPr');
   if (directWordChild(props ?? { children: [] }, 'pPrChange') || childOoxmlElements(paragraph)
-      .some(node => node !== props && !permissionMarker(node) && (!isWord(node, 'r') || childOoxmlElements(node).some(
-        part => !editableRunChildren.some(name => isWord(part, name))
+      .some(node => node !== props && !permissionMarker(node)
+        && !(allowAnnotations && annotationBoundaries.some(name => isWord(node, name)))
+        && (!isWord(node, 'r') || childOoxmlElements(node).some(
+          part => !(allowAnnotations && isWord(part, 'commentReference')) && !editableRunChildren.some(name => isWord(part, name))
           || isWord(part, 'rPr') && directWordChild(part, 'rPrChange'))))) {
     throw new Error('This selection contains Word objects or revisions that require their own editor');
   }
   return paragraph.children.filter(node => node !== props);
 }
 
-function split(context, paragraph, start, end) {
+function splitCommentReferenceRuns(node) {
+  if (node.kind !== 'element' || !isWord(node, 'r') || !directWordChild(node, 'commentReference')) return [node];
+  const props = directWordChild(node, 'rPr');
+  const result = [];
+  let text = [];
+  const copyWith = children => cloneWordElement(node, [...(props ? [cloneOoxmlNode(props)] : []), ...children]);
+  for (const child of node.children) {
+    if (child === props) continue;
+    if (child.kind === 'element' && isWord(child, 'commentReference')) {
+      if (text.length) result.push(copyWith(text));
+      result.push(copyWith([child]));
+      text = [];
+    } else text.push(child);
+  }
+  if (text.length) result.push(copyWith(text));
+  return result;
+}
+
+function split(context, paragraph, start, end, allowAnnotations = false) {
   const markers = [];
+  const annotations = [];
   let originalOffset = 0;
-  const source = textChildren(paragraph).filter(node => {
+  const children = textChildren(paragraph, allowAnnotations);
+  const source = (allowAnnotations ? children.flatMap(splitCommentReferenceRuns) : children).filter(node => {
     if (permissionMarker(node)) {
       markers.push({ node, offset: originalOffset });
+      return false;
+    }
+    if (allowAnnotations && annotationMarker(node)) {
+      annotations.push({ node, offset: originalOffset });
       return false;
     }
     originalOffset += wordVisibleTextLength(node);
@@ -42,9 +71,29 @@ function split(context, paragraph, start, end) {
   if (end < start) throw new RangeError('Word text selection ends before it begins');
   const left = splitWordChildrenAtOffset(context, source, start);
   const right = splitWordChildrenAtOffset(context, left.after, end - start);
-  return { before: left.before, selection: right.before, after: right.after, markers, start, end };
+  return { before: left.before, selection: right.before, after: right.after, markers, annotations, start, end };
 }
 
+function keepSplitAnnotations(context, range) {
+  const before = [];
+  const after = [];
+  for (const { node, offset } of range.annotations) {
+    if (offset <= range.end) before.push({ node, offset: Math.min(offset, range.start) });
+    else after.push({ node, offset: offset - range.end });
+  }
+  function restore(content, markers) {
+    const output = [];
+    let previous = 0;
+    for (const { node, offset } of markers) {
+      const parts = splitWordChildrenAtOffset(context, content, offset - previous);
+      output.push(...parts.before, node);
+      content = parts.after;
+      previous = offset;
+    }
+    return [...output, ...content];
+  }
+  return { before: restore(range.before, before), after: restore(range.after, after) };
+}
 function replacePayload(context, command, range) {
 
   const pasted = command.runs;
@@ -201,18 +250,20 @@ export function writeWordTextSelectionEdit(context, command) {
     removeNode(context.root, next);
     return;
   }
-  const range = split(context, source, command.startOffset, command.endOffset);
+  const splitting = command.kind === 'word.splitAtSelection';
+  const range = split(context, source, command.startOffset, command.endOffset, splitting);
   if (command.kind === 'word.replaceTextAsRevision') return replaceTextAsRevision(context, source, props, range, command);
-  if (command.kind === 'word.splitAtSelection') {
+  if (splitting) {
     if (range.markers.length) throw new Error('请先移除编辑区间，再拆分带权限标记的段落。');
+    const { before, after } = keepSplitAnnotations(context, range);
     const next = createParagraph(context, [], undefined, command.newParagraphId);
     if (props) {
       const copy = cloneOoxmlNode(props);
       if (sectPr) removeNode(props, sectPr);
       next.children.push(copy);
     }
-    source.children = [...(props ? [props] : []), ...range.before];
-    next.children.push(...range.after);
+    source.children = [...(props ? [props] : []), ...before];
+    next.children.push(...after);
     insertAfter(context.root, source, next);
     return;
   }

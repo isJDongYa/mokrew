@@ -53,17 +53,6 @@ try {
     ['pptx', 'pptx-07-tables-and-charts.pptx', '.slide-surface .office-chart', '动画'],
     ['pdf', 'pdf-03-multipage-acroform.pdf', 'canvas.pdf-page', '填写并签名'],
   ];
-  const wrappedRowName = 'word-table-wrapped-row.docx';
-  const wrappedReference = 'Reading 01: Upstream valve position verified.';
-  const wrappedText = wrappedReference + ' Review the hydraulic reading with the receiving operator.'.repeat(26);
-  const makeWrappedRowSample = () => {
-    const sample = unzipSync(readFileSync(join(project, 'docx-21-valve-handover-table-layout.docx')));
-    const xml = Buffer.from(sample['word/document.xml']).toString();
-    const anchor = '<w:t>' + wrappedReference + '</w:t>';
-    assert.ok(xml.includes(anchor));
-    sample['word/document.xml'] = Buffer.from(xml.replace(anchor, '<w:t>' + wrappedText + '</w:t>'));
-    writeFileSync(join(project, wrappedRowName), zipSync(sample));
-  };
   for (const [format, name] of documents) copyFileSync(join(mediaFixture, '__echoink_document_fixtures__', format, name), join(project, name));
   const checklist = process.env.MOKREW_DOCUMENT_CHECKLIST === '1';
   const checkpoint35 = process.env.MOKREW_DOCUMENT_CHECKLIST === '35';
@@ -74,9 +63,20 @@ try {
     const modules = docxBatch === '37' ? {
       editing: ['./check-docx-editing-desktop.mjs', 'editingFixtures', 'checkDocxEditing'],
       fields: ['./check-docx-fields-desktop.mjs', 'fieldsFixtures', 'checkDocxFields'],
+      repeatedHeaders: ['./check-docx-table-roundtrip-desktop.mjs', 'repeatedHeaderFixtures', 'checkDocxRepeatedHeaders'],
+      sparseTable: ['./check-docx-table-roundtrip-desktop.mjs', 'sparseTableFixtures', 'checkDocxSparseTable'],
+      tableLayout: ['./check-docx-table-roundtrip-desktop.mjs', 'tableLayoutFixtures', 'checkDocxTableLayout'],
+      floatingPictures: ['./check-docx-drawing-roundtrip-desktop.mjs', 'floatingPictureFixtures', 'checkDocxFloatingPictures'],
+      pictures: ['./check-docx-drawing-roundtrip-desktop.mjs', 'nativePictureFixtures', 'checkDocxNativePictures'],
       package: ['./check-docx-package-desktop.mjs', 'packageFixtures', 'checkDocxPackage'],
       reader: ['./check-docx-reader-desktop.mjs', 'readerFixtures', 'checkDocxReader'],
+      imposition: ['./check-docx-paper-assets-desktop.mjs', 'impositionFixtures', 'checkDocxImposition'],
+      pageAssets: ['./check-docx-paper-assets-desktop.mjs', 'pageAssetFixtures', 'checkDocxPageAssets'],
+      paperNavigation: ['./check-docx-paper-assets-desktop.mjs', 'paperNavFixtures', 'checkDocxPaperNavigation'],
+      astSelection: ['./check-docx-projection-desktop.mjs', 'astSelectionFixtures', 'checkDocxAstSelection'],
+      astProjection: ['./check-docx-projection-desktop.mjs', 'astProjectionFixtures', 'checkDocxAstProjection'],
       math: ['./check-docx-math-desktop.mjs', 'mathFixtures', 'checkDocxMath'],
+      layout: ['./check-docx-layout-desktop.mjs', 'layoutFixtures', 'checkDocxLayout'],
     } : docxBatch === '38' ? {
       chart: ['./check-docx-chart-desktop.mjs', 'chartFixtures', 'checkDocxChart'],
       input: ['./check-docx-input-desktop.mjs', 'inputFixtures', 'checkDocxInput'],
@@ -159,6 +159,7 @@ try {
       printFields: ['./check-docx-print-field-desktop.mjs', 'printFieldFixtures', 'checkDocxPrintFields'],
     } : {
       sourceAttributes: ['./check-docx-source-attributes-desktop.mjs', 'wordSourceAttributeFixtures', 'checkDocxSourceAttributes'],
+      astFidelity: ['./check-docx-ast-fidelity-desktop.mjs', 'astFidelityFixtures', 'checkDocxAstFidelity'],
       ...(process.env.MOKREW_VOICEOVER_SIGNAL_DIR ? { voiceOver: ['./check-docx-voiceover-desktop.mjs', 'wordVoiceOverFixtures', 'checkDocxVoiceOver'] } : {}),
     };
     const scenario = process.env.MOKREW_DOCX_SCENARIO;
@@ -171,12 +172,20 @@ try {
       docxScenarios.push(module[checkExport]);
     }
   }
+  if (docxBatch === '37' && (!process.env.MOKREW_DOCX_SCENARIO || process.env.MOKREW_DOCX_SCENARIO === 'tableLayout')) {
+    const { makeWrappedRowSample } = await import('./check-docx-table-roundtrip-desktop.mjs');
+    makeWrappedRowSample(project);
+  }
   const docxSourceNames = ['docx-36-north-weir-package-ledger.docx', 'docx-37-canal-service-notice-strict.docx',
     'docx-38-intake-typography-log.docx', 'docx-39-west-reach-calibration-release.docx'];
   const docxInfrastructureName = 'sample1-infrastructure-e2e.docx';
   const docxBoundControlsName = 'sample1-content-controls-e2e.docx';
   if (docxBatch === '41' && (!process.env.MOKREW_DOCX_SCENARIO || process.env.MOKREW_DOCX_SCENARIO === 'controls')) {
     copyFileSync(join(mediaFixture, '__echoink_docx_e2e__', docxBoundControlsName), join(project, docxBoundControlsName));
+  }
+  if (docxBatch === '37' && (!process.env.MOKREW_DOCX_SCENARIO || process.env.MOKREW_DOCX_SCENARIO === 'paperNavigation')) {
+    const { navContentsFixture } = await import('./check-docx-paper-assets-desktop.mjs');
+    copyFileSync(join(mediaFixture, '__echoink_docx_e2e__', navContentsFixture), join(project, navContentsFixture));
   }
   if (docxSource) {
     for (const name of docxSourceNames) copyFileSync(join(mediaFixture, '__echoink_document_fixtures__', 'docx', name), join(project, name));
@@ -714,7 +723,8 @@ try {
     copyFileSync(join(mediaFixture, '__echoink_document_fixtures__', 'pptx', vectorGraphic), join(project, vectorGraphic));
     const sourcePictureSlide = unzipSync(readFileSync(join(project, 'pptx-23-picture-editing-and-shared-assets.pptx')));
     writeFileSync(join(project, 'replacement-pressure-diagram.png'), sourcePictureSlide['ppt/media/image5.png']);
-    makeWrappedRowSample();
+    const { makeWrappedRowSample } = await import('./check-docx-table-roundtrip-desktop.mjs');
+    makeWrappedRowSample(project);
     copyFileSync(join(mediaFixture, '__echoink_document_fixtures__', 'pdf', 'pdf-17-field-import.xfdf'), join(project, 'pdf-17-field-import.xfdf'));
     copyFileSync(join(mediaFixture, '__echoink_document_fixtures__', 'pdf', 'pdf-19-review-exchange.xfdf'), join(project, 'pdf-19-review-exchange.xfdf'));
     writeFileSync(join(project, 'clearance.txt'), 'Gate 4 / Clearance verified\n');
@@ -922,11 +932,12 @@ try {
     assert.notEqual(await activeDocument(), id);
   };
 
+  const nativeDocxVoiceOver = nativeVoiceOver && process.env.MOKREW_DOCX_SCENARIO === 'voiceOver';
   const nativePptxVoiceOver = nativeVoiceOver && process.env.MOKREW_PPTX_SCENARIO === 'voiceOver';
   const strictStyleParts = docxBatch === '41' && process.env.MOKREW_DOCX_SCENARIO === 'strictStyleParts';
-  if (strictStyleParts || nativeIme || nativePptxVoiceOver || nativeVoiceOver && process.env.MOKREW_PDF_SCENARIO === 'pdfVoiceOver') {
+  if (strictStyleParts || nativeIme || nativeDocxVoiceOver || nativePptxVoiceOver || nativeVoiceOver && process.env.MOKREW_PDF_SCENARIO === 'pdfVoiceOver') {
     await hit('open the isolated fixture file tree', '#activity [data-rail-view="files"]');
-    const focused = strictStyleParts ? docxScenarios : nativePptxVoiceOver ? pptxScenarios : pdfScenarios;
+    const focused = strictStyleParts || nativeDocxVoiceOver ? docxScenarios : nativePptxVoiceOver ? pptxScenarios : pdfScenarios;
     for (const checkNative of focused) await checkNative({openOffice, activeDocument, reopenSavedOffice, saveDocument,
       evaluate, until, shot, passed, hit, click, valueOf, toggleMax, resize, project, savedChecklistSamples, host, call,
       pressEnter, mouseClick, ui, mediaFixture, waitForForm, readable, gridValue, tree, desktopPid });
@@ -1575,7 +1586,7 @@ try {
 
   const docxContext = { openOffice, activeDocument, reopenSavedOffice, saveDocument, evaluate, until, shot, passed,
     hit, click, valueOf, toggleMax, resize, project, savedChecklistSamples, host, call, pressEnter, mouseClick, mousePoint, ui, mediaFixture,
-    waitForForm, readable, desktopPid, workspace, waitForFolder, pickerRow, pickerButton, tree };
+    waitForForm, readable, desktopPid, workspace, waitForFolder, pickerRow, pickerButton, pathPicker, pickerAddress, tree };
   for (const checkDocx of docxScenarios) await checkDocx(docxContext);
 
   for (const checkXlsx of xlsxScenarios) {
@@ -2283,309 +2294,10 @@ try {
     await checkDocxRelayPageStories({ openOffice, reopenSavedOffice, saveDocument, resize, evaluate, until, hit,
       click, mousePoint, valueOf, ui, call, passed, shot, project, savedChecklistSamples, toggleMax, host, activeDocument, tree });
 
-    {
-      const name = 'docx-23-valve-marker-pictures.docx';
-      const picture = id => '[data-word-picture="' + id + '"]';
-      const image = id => picture(id) + ' > .word-picture-surface > img';
-      const inline = picture('1');
-      const anchored = picture('2');
-      const show = selector => evaluate(`${ui(selector)}.scrollIntoView({ block: 'center', inline: 'center' })`);
-      const rasterPixel = async (selector, x, y) => {
-        await show(selector);
-        await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
-        const point = await evaluate(`(() => {
-          const rect = ${ui(selector)}.getBoundingClientRect();
-          return { x: Math.round(rect.left + rect.width * ${x}), y: Math.round(rect.top + rect.height * ${y}), width: window.innerWidth, height: window.innerHeight };
-        })()`);
-        const capture = await call('Page.captureScreenshot', { format: 'png' });
-        const image = await loadImage(Buffer.from(capture.data, 'base64'));
-        const canvas = createCanvas(1, 1);
-        const context = canvas.getContext('2d');
-        context.drawImage(image, Math.round(point.x * image.width / point.width), Math.round(point.y * image.height / point.height), 1, 1, 0, 0, 1, 1);
-        return [...context.getImageData(0, 0, 1, 1).data].slice(0, 3);
-      };
-      const colorMatches = (actual, expected) => actual.every((channel, index) => Math.abs(channel - expected[index]) <= 5);
-      const contentReady = id => until(() => evaluate(`${ui(image(id))}?.naturalWidth > 0`), 'Word picture has loaded its media');
-      const select = async selector => {
-        await show(selector);
-        await mouseClick(selector);
-        await until(() => evaluate(`Boolean(${ui(selector + '[data-selected]')}) && Boolean(${ui('[role=tab][aria-label="图片格式"][aria-selected="true"]')})`),
-          'picture format tab follows the selected native drawing');
-      };
-      const form = async (label, values) => {
-        await hit('open ' + label, 'button[aria-label="' + label + '"]:not(:disabled)');
-        await evaluate(`(() => {
-          const form = ${ui('.form-popover form')};
-          for (const [name, value] of Object.entries(${JSON.stringify(values)})) form.querySelector('[aria-label="' + name + '"]').value = value;
-          form.requestSubmit();
-        })()`);
-        await waitForForm();
-      };
-      const loadFile = async filename => {
-        const directory = join(project, 'files');
-        await until(() => evaluate('Boolean(' + pickerAddress + ')'), 'Word picture picker opens');
-        await evaluate(`(() => { const address = ${pickerAddress}; address.value = ${JSON.stringify(directory)}; address.form.requestSubmit() })()`);
-        await waitForFolder(directory);
-        await evaluate(`${pickerRow(join(directory, filename))}.click(); ${pathPicker}.querySelector('.path-picker-accept').click()`);
-        await until(() => evaluate('!' + pathPicker), 'Word image file chosen and imported');
-      };
-      await resize(1536, 960);
-      await openOffice(name, inline);
-      await contentReady('1');
-      await contentReady('2');
-      assert.equal(await evaluate(`${ui(image('1'))}.alt`), 'North inlet color reference');
-      assert.equal(await evaluate(`${ui(image('2'))}.alt`), 'South bypass anchored reference');
-      passed('DOCX-P251');
-      assert.ok(await evaluate(`(() => {
-        const frame = ${ui(inline)};
-        return frame.parentElement.tagName === 'P'
-          && frame.previousElementSibling.textContent === 'Check the reference '
-          && frame.nextElementSibling.textContent === ' before closing the access panel.'
-          && Math.abs(parseFloat(frame.style.width) - 169.92) < .01
-          && Math.abs(parseFloat(frame.style.height) - 106.2) < .02
-          && frame.style.verticalAlign === '5pt';
-      })()`));
-      passed('DOCX-P242');
-      const green = await rasterPixel(inline, .1, .2);
-      assert.ok(colorMatches(green, [33, 146, 103]), JSON.stringify(green));
-      passed('DOCX-P250');
-      await click('button.document-mode[aria-label="编辑"]');
-      await until(() => evaluate('Boolean(' + ui(inline + ' .word-picture-resize') + ')'), 'picture edits and handles are available');
-      await select(inline);
-      await form('裁剪图片', { '左侧（%）': '50' });
-      await contentReady('1');
-      const amber = await rasterPixel(inline, .1, .2);
-      assert.ok(colorMatches(amber, [230, 165, 44]), JSON.stringify(amber));
-      passed('DOCX-E172', 'DOCX-R056');
-      const startWidth = await evaluate(`parseFloat(${ui(inline)}.style.width)`);
-      const handle = await mousePoint(inline + ' .word-picture-resize');
-      await call('Input.dispatchMouseEvent', { type: 'mousePressed', ...handle, button: 'left', buttons: 1, clickCount: 1 });
-      const destination = { x: handle.x + 44, y: handle.y + 27 };
-      await call('Input.dispatchMouseEvent', { type: 'mouseMoved', ...destination, button: 'left', buttons: 1 });
-      assert.ok(await evaluate(`parseFloat(${ui(inline)}.style.width) > ${startWidth + 12}`));
-      await call('Input.dispatchMouseEvent', { type: 'mouseReleased', ...destination, button: 'left', clickCount: 1 });
-      await until(() => evaluate(`parseFloat(${ui(inline)}.style.width) > ${startWidth + 12} && Boolean(${ui(inline + '[data-selected]')})`),
-        'picture width stays larger after the drag is saved to the model');
-      await click('.office-quick-actions button[aria-label="撤销"]');
-      await until(() => evaluate(`parseFloat(${ui(inline)}.style.width) === ${startWidth}`), 'picture resize undo restores the actual extent');
-      await click('.office-quick-actions button[aria-label="重做"]');
-      await until(() => evaluate(`parseFloat(${ui(inline)}.style.width) > ${startWidth + 12}`), 'picture resize redo restores the actual extent');
-      passed('DOCX-E171');
-      await form('旋转图片', { '角度（°）': '12.5' });
-      await until(() => evaluate(`${ui(inline + ' .word-picture-surface')}?.style.transform === 'rotate(12.5deg)'`), 'rotated drawing is rendered');
-      passed('DOCX-E173');
-      await form('替代文本', { '图片说明': 'North inlet green & amber reference' });
-      await until(() => evaluate(`${ui(image('1'))}?.alt === 'North inlet green & amber reference'`), 'updated alternative text comes from native AST');
-      passed('DOCX-E177');
-      await shot('checklist-docx-picture-properties');
+    const { checkDocxNativePictures, checkDocxFloatingPictures } = await import('./check-docx-drawing-roundtrip-desktop.mjs');
+    await checkDocxNativePictures(docxContext);
 
-      const originalData = await evaluate(`${ui(image('1'))}.src`);
-      await select(anchored);
-      await hit('replace a floating picture from the fixture media', 'button[aria-label="替换图片"]');
-      await loadFile('monalisa-500x500.jpg');
-      const replacementReady = () => evaluate(`(() => {
-        const image = ${ui(image('2'))};
-        return image?.naturalWidth === 500 && image.naturalHeight === 500
-          && (image.currentSrc.startsWith('blob:') || image.currentSrc.startsWith('data:image/jpeg'));
-      })()`);
-      await until(replacementReady, 'only the selected drawing loads the replacement JPEG');
-      assert.equal(await evaluate(`${ui(image('1'))}.src`), originalData);
-
-      const gate = '(Array.from(document.querySelectorAll("p[data-paragraph]")).find(node => node.textContent === "Gate mark: north inlet approved"))';
-      const at = await evaluate(`(() => {
-        const paragraph = ${gate};
-        paragraph.scrollIntoView({ block: 'center' });
-        const walker = document.createTreeWalker(paragraph, NodeFilter.SHOW_TEXT);
-        while (walker.nextNode()) if (walker.currentNode.data === 'north inlet approved') {
-          const range = document.createRange();
-          range.setStart(walker.currentNode, 6);
-          range.collapse(true);
-          const bounds = range.getBoundingClientRect();
-          return { x: bounds.left, y: bounds.top + bounds.height / 2 };
-        }
-      })()`);
-      await call('Input.dispatchMouseEvent', { type: 'mousePressed', ...at, button: 'left', buttons: 1, clickCount: 1 });
-      await call('Input.dispatchMouseEvent', { type: 'mouseReleased', ...at, button: 'left', clickCount: 1 });
-      assert.deepEqual(await evaluate(`(() => {
-        const selection = window.getSelection();
-        return [selection.anchorNode?.data, selection.anchorOffset, ${gate}.classList.contains('office-active-object')];
-      })()`), ['north inlet approved', 6, true]);
-      await hit('open the Word Insert ribbon', '[role=tab][aria-label="插入"]');
-      await hit('insert a picture at the selected caret', 'button[aria-label="图片"]');
-      await loadFile('monalisa-500x500.png');
-      await until(() => evaluate(`(() => {
-        const picture = ${gate}.querySelector('[data-word-picture]');
-        return picture?.previousElementSibling?.textContent === 'north ' && picture?.nextElementSibling?.textContent === 'inlet approved';
-      })()`), 'picture appears in the same paragraph between the exact text fragments');
-      passed('DOCX-E169');
-      await saveDocument();
-      const output = unzipSync(readFileSync(join(project, name)));
-      const xml = Buffer.from(output['word/document.xml']).toString();
-      assert.match(xml, /<a:srcRect l="50000" t="5000" r="12500" b="10000"/u);
-      assert.match(xml, /<a:xfrm rot="750000">/u);
-      assert.match(xml, /descr="North inlet green &amp; amber reference"/u);
-      const original = unzipSync(readFileSync(join(mediaFixture, '__echoink_document_fixtures__', 'docx', name)));
-      const anchor = xml => xml.match(/<wp:anchor\b[^>]*>[\s\S]*?<\/wp:anchor>/u)[0].replace(/<a:blip\b[^>]*>/u, '<a:blip>').replace(/\s+\/>/gu, '/>');
-      assert.equal(anchor(xml), anchor(Buffer.from(original['word/document.xml']).toString()));
-      assert.deepEqual(output['word/media/image1.png'], original['word/media/image1.png']);
-      assert.deepEqual(Buffer.from(output['word/media/monalisa-500x500.jpg']), readFileSync(join(project, 'files', 'monalisa-500x500.jpg')));
-      passed('DOCX-E170');
-      if (savedChecklistSamples) copyFileSync(join(project, name), join(savedChecklistSamples, 'docx-23-desktop-saved.docx'));
-      await readable('the changed Word pictures reload in the normal reader');
-      await contentReady('1');
-      assert.equal(await evaluate(`${ui(image('1'))}.alt`), 'North inlet green & amber reference');
-      await until(replacementReady, 'the saved JPEG decodes again in the normal reader');
-      await toggleMax(false);
-    }
-
-    {
-      const name = 'docx-24-gantry-clearance-anchors.docx';
-      const fixture = (id, plane) => '[data-word-picture="' + id + '"]' + (plane ? '[data-word-wrap="' + plane + '"]' : '');
-      const outline = fixture('1');
-      const blue = fixture('2');
-      const red = fixture('3');
-      const green = fixture('4');
-      const gray = fixture('5');
-      const paragraph = prefix => `(Array.from(document.querySelectorAll('p[data-paragraph]')).find(p => p.textContent.startsWith(${JSON.stringify(prefix)})))`;
-      const wrapText = paragraph('Observe the opening');
-      const destination = paragraph('Transfer the survey marker');
-      const reveal = selector => evaluate(`${ui(selector)}.scrollIntoView({ block: 'center', inline: 'center' })`);
-      const nextFrame = () => evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
-      const coordinate = async (selector, x, y) => {
-        await reveal(selector);
-        await nextFrame();
-        return evaluate(`(() => {
-          const b = ${ui(selector)}.getBoundingClientRect();
-          return { x: Math.round(b.left + b.width * ${x}), y: Math.round(b.top + b.height * ${y}) };
-        })()`);
-      };
-      const rgb = async (selector, x, y) => {
-        const point = await coordinate(selector, x, y);
-        const viewport = await evaluate('[innerWidth, innerHeight]');
-        const capture = await call('Page.captureScreenshot', { format: 'png' });
-        const image = await loadImage(Buffer.from(capture.data, 'base64'));
-        const ctx = createCanvas(1, 1).getContext('2d');
-        ctx.drawImage(image, Math.round(point.x * image.width / viewport[0]), Math.round(point.y * image.height / viewport[1]), 1, 1, 0, 0, 1, 1);
-        return [...ctx.getImageData(0, 0, 1, 1).data].slice(0, 3);
-      };
-      const color = (actual, expected) => assert.ok(expected.every((channel, i) => Math.abs(channel - actual[i]) < 7), JSON.stringify(actual));
-      const clickAt = async (selector, x = .5, y = .5) => {
-        const point = await coordinate(selector, x, y);
-        await call('Input.dispatchMouseEvent', { type: 'mousePressed', ...point, button: 'left', buttons: 1, clickCount: 1 });
-        await call('Input.dispatchMouseEvent', { type: 'mouseReleased', ...point, button: 'left', clickCount: 1 });
-      };
-      const choose = async (selector, x = .5, y = .5) => {
-        await clickAt(selector, x, y);
-        await until(() => evaluate(`Boolean(${ui(selector + '[data-selected]')})`), 'select the visible floating image');
-      };
-      const hasMiddleWords = () => evaluate(`(() => {
-        const rect = ${ui(outline)}.getBoundingClientRect();
-        return [...${wrapText}.querySelectorAll('.word-wrap-line')].some(line => {
-          const region = line.getBoundingClientRect();
-          if (region.top < rect.top + 5 || region.bottom > rect.top + rect.height * .65) return false;
-          return [...line.querySelectorAll('.word-wrap-interval')].some(part => {
-            if (!part.textContent.trim()) return false;
-            const range = document.createRange();
-            range.selectNodeContents(part);
-            return [...range.getClientRects()].some(box => box.width > 5
-              && box.left > rect.left + rect.width * .29 && box.right < rect.left + rect.width * .71);
-          });
-        });
-      })()`);
-      const wrap = async (label, type, plane) => {
-        await hit('Word picture wrap menu', 'button[aria-label="文字环绕"]');
-        await hit(label, '[role="menuitem"][aria-label="' + label + '"]');
-        const frame = ui(type === 'inline' ? outline + ':not([data-word-floating-anchor])' : fixture('1', type));
-        await until(() => evaluate(plane ? `${frame}?.parentElement.dataset.wordFloatPlane === ${JSON.stringify(plane)}` : `Boolean(${frame})`),
-          'native picture wraps as ' + type);
-      };
-      await resize(1536, 960);
-      await openOffice(name, fixture('1', 'tight'));
-      await until(() => evaluate(`${ui(outline + ' img')}?.naturalWidth > 0 && ${ui(blue + ' img')}?.naturalWidth > 0`), 'the Word anchor pictures have loaded');
-      assert.ok(await evaluate(`(() => {
-        const frame = ${ui(outline)}.getBoundingClientRect();
-        const paper = ${ui(outline)}.closest('.office-page').getBoundingClientRect();
-        const text = ${wrapText}.getBoundingClientRect();
-        return Math.abs(frame.left + frame.width/2 - paper.left - paper.width/2) < 2 && Math.abs(frame.top - text.top) < 2;
-      })()`));
-      passed('DOCX-P243');
-      const originalText = await evaluate(`${wrapText}.textContent`);
-      assert.ok(originalText.startsWith('Observe the opening before moving') && originalText.endsWith('before reopening the route.'));
-      assert.equal(await hasMiddleWords(), false);
-      assert.ok(await evaluate(`[...${wrapText}.querySelectorAll('.word-wrap-line')].some(row => row.querySelectorAll('.word-wrap-interval').length === 2)`));
-      passed('DOCX-P244');
-      assert.equal(await evaluate(`${ui(gray)}.parentElement.dataset.wordFloatPlane`), 'behind');
-      assert.equal(await evaluate(`${ui(blue)}.parentElement.dataset.wordFloatPlane`), 'front');
-      color(await rgb(blue, .34, .5), [197, 57, 71]);
-      color(await rgb(blue, .7, .5), [57, 137, 77]);
-      passed('DOCX-P245');
-
-      await click('button.document-mode[aria-label="编辑"]');
-      await until(() => evaluate('Boolean(' + ui(outline + ' .word-picture-resize') + ')'), 'native floating picture editing is visible');
-      await choose(outline, .15, .5);
-      await wrap('穿越型', 'through');
-      assert.equal(await hasMiddleWords(), true);
-      assert.equal(await evaluate(`${wrapText}.textContent`), originalText);
-      await shot('checklist-docx-concave-wrap');
-      await wrap('上下型', 'top-bottom');
-      assert.ok(await evaluate(`(() => {
-        const box = ${ui(outline)}.getBoundingClientRect();
-        const first = ${wrapText}.querySelector('.word-wrap-interval');
-        return first && first.getBoundingClientRect().top >= box.bottom - 1;
-      })()`));
-      await wrap('四周型', 'square');
-      assert.equal(await hasMiddleWords(), false);
-      await wrap('衬于文字下方', 'none', 'behind');
-      assert.equal(await evaluate(`${ui(outline)}.parentElement.dataset.wordFloatPlane`), 'behind');
-      await wrap('浮于文字上方', 'none', 'front');
-      assert.equal(await evaluate(`${ui(outline)}.parentElement.dataset.wordFloatPlane`), 'front');
-      await wrap('嵌入型', 'inline');
-      assert.equal(await evaluate(`${ui(outline)}.closest('p') === ${wrapText}`), true);
-      for (let step = 0; step < 5; step++) {
-        const undo = '.office-quick-actions button[aria-label="撤销"]';
-        const sequence = ['none', 'none', 'square', 'top-bottom', 'through'];
-        await hit('undo wrap removal', undo + ':not(:disabled)');
-        const frame = ui(fixture('1', sequence[step]));
-        await until(() => evaluate(step < 2
-          ? `${frame}?.parentElement.dataset.wordFloatPlane === ${JSON.stringify(step ? 'behind' : 'front')}` : `Boolean(${frame})`),
-        'restore previous wrapping from native history');
-        await nextFrame();
-      }
-      assert.equal(await hasMiddleWords(), true);
-      passed('DOCX-E174', 'DOCX-R053');
-
-      await choose(blue, .12, .5);
-      await hit('raise selected blue picture by exactly one layer', 'button[aria-label="上移一层"]:not(:disabled)');
-      await until(() => evaluate(`Number(${ui(blue)}.style.zIndex) > Number(${ui(red)}.style.zIndex)
-        && Number(${ui(blue)}.style.zIndex) < Number(${ui(green)}.style.zIndex)`), 'only neighboring foreground pictures exchange layers');
-      color(await rgb(blue, .34, .5), [36, 117, 196]);
-      color(await rgb(blue, .7, .5), [57, 137, 77]);
-      passed('DOCX-E176');
-      const oldAnchor = await evaluate(`${ui(blue)}.dataset.wordFloatingAnchor`);
-      const newAnchor = await evaluate(`${destination}.dataset.paragraph`);
-      const start = await coordinate(blue + ' .word-picture-anchor-handle', .5, .5);
-      const end = await evaluate(`(() => { const b = ${destination}.getBoundingClientRect(); return {x: b.left + 22, y: b.top + b.height / 2}; })()`);
-      await call('Input.dispatchMouseEvent', { type: 'mousePressed', ...start, button: 'left', buttons: 1, clickCount: 1 });
-      await call('Input.dispatchMouseEvent', { type: 'mouseMoved', ...end, button: 'left', buttons: 1 });
-      assert.ok(await evaluate(`${destination}.hasAttribute('data-word-anchor-target')`));
-      await call('Input.dispatchMouseEvent', { type: 'mouseReleased', ...end, button: 'left', clickCount: 1 });
-      await until(() => evaluate(`${ui(blue)}.dataset.wordFloatingAnchor === ${JSON.stringify(newAnchor)}`), 'drag changes the original owning paragraph');
-      assert.equal(await evaluate(`${ui(red)}.dataset.wordFloatingAnchor`), oldAnchor);
-      await saveDocument();
-      const saved = unzipSync(readFileSync(join(project, name)));
-      const original = unzipSync(readFileSync(join(mediaFixture, '__echoink_document_fixtures__', 'docx', name)));
-      assert.deepEqual(saved['word/_rels/document.xml.rels'], original['word/_rels/document.xml.rels']);
-      const xml = Buffer.from(saved['word/document.xml']).toString();
-      assert.match(xml, /<wp:wrapThrough wrapText="bothSides">/u);
-      const anchors = [...xml.matchAll(/<wp:anchor\b[^>]*>[\s\S]*?<\/wp:anchor>/gu)].map(match => match[0]);
-      const moved = anchors.find(anchor => /<wp:docPr id="2"(?:\s|\/)/u.test(anchor));
-      assert.match(moved, /^<wp:anchor\b[^>]*relativeHeight="200"(?:\s|>)/u);
-      if (savedChecklistSamples) copyFileSync(join(project, name), join(savedChecklistSamples, 'docx-24-desktop-saved.docx'));
-      passed('DOCX-E175');
-      await readable('native wrapping reopens in the normal reader');
-      assert.equal(await hasMiddleWords(), true);
-      await toggleMax(false);
-    }
+    await checkDocxFloatingPictures(docxContext);
 
     {
       const { checkDocxRevisionColors, checkDocxRevisionBatches } = await import('./check-docx-review-edits-desktop.mjs');
@@ -2833,790 +2545,27 @@ try {
       await resize(1280, 900);
     }
 
-    // Embedded Word fonts and authored paragraph flow.
+    const { checkDocxEmbeddedFlow } = await import('./check-docx-layout-desktop.mjs');
+    await checkDocxEmbeddedFlow(docxContext);
+
+
     {
-      const name = 'docx-14-embedded-font-and-paragraph-flow.docx';
-      await openOffice(name, '.office-page[data-document-page="3"]');
-      await hit('measure the original Word paper', '.word-zoom-controls button[aria-label="原始大小"]');
-      await until(() => evaluate(ui('.office-page') + '?.style.zoom === "1"'), 'Word uses the physical paper width');
-      const font = await evaluate(`(() => {
-        const paper = ${ui('.office-page')};
-        const runs = Array.from(paper.querySelectorAll('.word-run')).filter(run => run.textContent.startsWith('iiiiiiii'));
-        const canvas = document.createElement('canvas').getContext('2d');
-        return { size: [paper.offsetWidth, paper.offsetHeight],
-          faces: Array.from(document.fonts).filter(face => face.loaded && face.status === 'loaded' && face.family.includes('mokrew Word Font')).length,
-          runs: runs.map(run => {
-            const range = document.createRange();
-            range.selectNodeContents(run);
-            const style = getComputedStyle(run);
-            canvas.font = style.fontSize + ' ' + style.fontFamily;
-            return { family: style.fontFamily, size: parseFloat(style.fontSize), length: run.textContent.length,
-              advance: canvas.measureText(run.textContent).width,
-              lines: new Set(Array.from(range.getClientRects(), rect => Math.round(rect.top))).size };
-          }) };
-      })()`);
-      assert.deepEqual(font.size, [504, 600]);
-      assert.equal(font.faces, 4);
-      assert.ok(Math.abs(font.runs[0].size - 18) < .01, JSON.stringify(font));
-      passed('DOCX-R029');
-      assert.match(font.runs[0].family, /mokrew Word Font/u);
-      assert.ok(Math.abs(font.runs[0].advance - (font.runs[0].size * .6 * font.runs[0].length)) < 2);
-      assert.deepEqual(font.runs.map(run => run.lines), [2, 1]);
-      passed('DOCX-R030');
-      const paragraph = label => `(Array.from(document.querySelectorAll('.office-page p')).find(node => node.textContent.startsWith(${JSON.stringify(label)})))`;
-      const onPage = label => evaluate(paragraph(label) + '?.closest(".office-page")?.dataset.documentPage');
-      const select = async label => {
-        await until(() => evaluate(`(() => {
-          const p = ${paragraph(label)};
-          if (!p?.hasAttribute('data-inline-editable')) return false;
-          p.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
-          return p.classList.contains('office-active-object');
-        })()`), 'select the editable Word paragraph ' + label);
-        await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
-      };
-      assert.equal(await onPage('BAY CHECK 16'), '2');
-      for (const suffix of ['A', 'B', 'C']) assert.equal(await onPage('HANDOFF CHAIN ' + suffix), '3');
-      await click('button.document-mode[aria-label="编辑"]');
-      await hit('native Word layout ribbon', '[role=tab][aria-label="布局"]');
-      await select('HANDOFF CHAIN A');
-      await hit('disable the first paragraph’s keep-with-next flag', 'button[aria-label="与下段同页"][aria-pressed=true]:not(:disabled)');
-      await until(async () => await onPage('HANDOFF CHAIN A') === '2' && await onPage('HANDOFF CHAIN B') === '3', 'turning off the native flag reflows the paragraph independently');
-      passed('DOCX-R037');
-      await hit('native paragraph controls', '[role=tab][aria-label="开始"]');
-      await select('HANDOFF CHAIN B');
-      await hit('Word allows editing spacing on the selected paragraph', 'button[aria-label="缩进与段距"]:not(:disabled)');
-      await evaluate(`(() => {
-        const before = ${ui('.form-popover input[aria-label="段前（pt）"]')};
-        const after = ${ui('.form-popover input[aria-label="段后（pt）"]')};
-        before.value = '7.5'; after.value = '16.25'; before.form.requestSubmit();
-      })()`);
-      await waitForForm();
-      await until(() => evaluate(`(() => { const p = ${paragraph('HANDOFF CHAIN B')};
-        return p?.style.marginTop === '7.5pt' && p.style.marginBottom === '16.25pt' })()`), 'authored before and after spacing appears in the paper view');
-      await saveDocument();
-      const edited = unzipSync(readFileSync(join(project, name)));
-      assert.match(Buffer.from(edited['word/document.xml']).toString(), /w:before="150"[^>]*w:after="325"|w:after="325"[^>]*w:before="150"/u);
-      passed('DOCX-E085', 'DOCX-E086');
-      await shot('checklist-docx-embedded-font-and-paragraph-flow');
-      await toggleMax(false);
-    }
-    // End of embedded Word font checks.
-
-    // DOCX-31-IMPOSITION-BEGIN
-    // DOCX-31 catalogue and paper imposition using source pages with visible native folios.
-    {
-      const name = 'docx-31-yard-switchgear-booklet.docx';
-      const reverse = 'comparison-31-native-book-fold-reverse.docx';
-      const preview = '.word-print-preview[open]';
-      const sheet = preview + ' .word-print-sheet > .word-print-paper';
-      const thumb = preview + ' .word-print-thumbnail';
-      const paperMode = preview + ' [data-word-print-layout]';
-      const bookBinding = preview + ' [data-word-print-binding]';
-      const thumbSize = preview + ' [data-word-print-thumb-size]';
-      const finish = preview + ' [data-word-print-export-pdf]';
-      const ready = () => evaluate(`Boolean(${ui(finish)}) && !${ui(finish)}.disabled`);
-      const markers = ['CEDAR', 'SPRUCE', 'POPLAR', 'WILLOW', 'BIRCH', 'MAPLE'];
-      const folios = ['vii', 'viii', 'ix', '31', '32', '33'];
-      const plan = () => evaluate(`[...document.querySelectorAll(${JSON.stringify(sheet)})].map(side => ({
-        label: side.dataset.wordPrintLabel,
-        dimensions: [parseFloat(side.style.inlineSize) * .75, parseFloat(side.style.blockSize) * .75].map(Math.round),
-        face: side.dataset.wordPrintFace || '',
-        sources: side.dataset.wordPrintOutputSide
-          ? [...side.querySelectorAll(':scope > [data-word-print-source]')].map(slot => Number(slot.dataset.wordPrintSource) || null)
-          : [Number(side.dataset.wordPrintPage)],
-        slots: [...side.querySelectorAll('.office-page')].map(page => [
-          [...page.querySelectorAll('p')].find(paragraph => paragraph.textContent.startsWith('PANEL '))?.textContent.slice(6),
-          page.querySelector('[data-word-page-field="PAGE"]')?.textContent,
-        ]),
-      }))`);
-      const expectSides = async (sources, labels, dimensions, face = false) => {
-        await until(async () => await ready() && JSON.stringify((await plan()).map(side => side.sources)) === JSON.stringify(sources),
-          'Word print plan arranges the selected logical pages on the expected physical surfaces');
-        assert.deepEqual(await plan(), sources.map((pages, index) => ({
-          label: labels[index], dimensions, face: face ? index % 2 ? 'back' : 'front' : '',
-          sources: pages, slots: pages.filter(Boolean).map(page => [markers[page - 1], folios[page - 1]]),
-        })));
-      };
-      const thumbWidth = () => evaluate(`${ui(thumb + ' .word-print-thumbnail-frame')}.getBoundingClientRect().width`);
-      const clickPrintPreview = () => hit('open Word print preview from the reading toolbar',
-        '.document-reading-controls [aria-label="打印预览"]');
-      const setRange = async value => {
-        await valueOf(preview + ' [data-word-print-scope]', 'range');
-        await evaluate(`(() => {
-          const range = ${ui(preview + ' [data-word-print-range]')};
-          range.value = ${JSON.stringify(value)};
-          range.dispatchEvent(new Event('input'));
-        })()`);
-      };
-      const capture = async (mode, labels, dimension) => {
-        await evaluate(`(() => {
-          window.__wordImpositionPdf = undefined;
-          const original = URL.createObjectURL;
-          const click = HTMLAnchorElement.prototype.click;
-          const files = new Map();
-          URL.createObjectURL = function(blob) {
-            const url = original.call(this, blob);
-            if (blob.type === 'application/pdf') files.set(url, blob);
-            return url;
-          };
-          HTMLAnchorElement.prototype.click = function() {
-            const blob = files.get(this.href);
-            if (!blob || !this.download.endsWith('.pdf')) return click.call(this);
-            URL.createObjectURL = original;
-            HTMLAnchorElement.prototype.click = click;
-            const data = new FileReader();
-            data.addEventListener('load', () => { window.__wordImpositionPdf = data.result.split(',')[1] });
-            data.readAsDataURL(blob);
-          };
-        })()`);
-        await click(finish);
-        await until(() => evaluate('Boolean(window.__wordImpositionPdf)'), 'Word paper export generates native PDF bytes');
-        const bytes = Buffer.from(await evaluate('window.__wordImpositionPdf'), 'base64');
-        assert.ok(bytes.subarray(0, 5).equals(Buffer.from('%PDF-')));
-        const { parsePdfDocumentModel } = await import(pathToFileURL(join(tree,
-          'node_modules/@mokrew/growth.document.pdf/dist/engine/pdfRuntime/document/pdfDocumentModel.js')).href);
-        const { extractPdfPageLabels } = await import(pathToFileURL(join(tree,
-          'node_modules/@mokrew/growth.document.pdf/dist/engine/pdfRuntime/document/pdfPageLabelStructure.js')).href);
-        const pdf = parsePdfDocumentModel(bytes);
-        const pages = pdf.getPages();
-        assert.equal(pages.length, labels.length);
-        assert.deepEqual((extractPdfPageLabels(pdf).pageLabels.length ? extractPdfPageLabels(pdf).pageLabels.map(page => page.label)
-          : pages.map((_, index) => String(index + 1))), labels);
-        assert.deepEqual(pages.map(({ mediaBox }) => {
-          const [left, bottom, right, top] = mediaBox;
-          return [right - left, top - bottom].map(Math.round);
-        }), labels.map(() => dimension));
-        const directory = process.env.MOKREW_WORD_IMPOSITION_PDFS;
-        if (directory) {
-          mkdirSync(directory, { recursive: true });
-          writeFileSync(join(directory, mode + '.pdf'), bytes);
-        }
-      };
-      const portrait = [612, 792];
-      const landscape = [792, 612];
-      const left = [[null,1], [2,null], [6,3], [4,5]];
-      const right = [[1,null], [null,2], [3,6], [5,4]];
-      const one = [[1], [2], [3], [4], [5], [6]];
-      const bookletLabels = ['1F', '1B', '2F', '2B'];
-      await resize(1536, 960);
-      await openOffice(name, '.office-page[data-document-page="6"]');
-      await clickPrintPreview();
-      await expectSides(one, folios, portrait);
-      await until(() => evaluate(`Boolean(${ui(thumb + ' .word-print-thumbnail-paper .office-page')})`),
-        'visible thumbnail contains the actual Word page');
-      const raw = await plan();
-      assert.equal(await thumbWidth(), 100);
-      await valueOf(thumbSize, '64');
-      await until(async () => await thumbWidth() === 64, 'small thumbnail width applied');
-      await valueOf(thumbSize, '144');
-      await until(async () => await thumbWidth() === 144, 'large thumbnail width applied');
-      assert.deepEqual(await plan(), raw, 'thumbnail scale changes do not replace the print paper plan');
-      await evaluate(`${ui(thumb + '[data-word-print-thumbnail="0"]')}.focus()`);
-      await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'ArrowDown', code: 'ArrowDown', windowsVirtualKeyCode: 40 });
-      await call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'ArrowDown', code: 'ArrowDown', windowsVirtualKeyCode: 40 });
-      assert.equal(await evaluate('document.activeElement.dataset.wordPrintThumbnail'), '1');
-      await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
-      await call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
-      await until(() => evaluate(`${ui(thumb + '[data-word-print-thumbnail="1"]')}.getAttribute('aria-current') === 'page'
-        && ${ui(preview + ' .word-print-sheets')}.scrollTop > 0`), 'keyboard activation scrolls to the chosen paper side');
-      await valueOf(paperMode, 'booklet');
-      await expectSides(left, bookletLabels, landscape, true);
-      assert.ok(await evaluate(`${ui(preview + ' .word-print-duplex')}.textContent.includes('短边')`));
-      await valueOf(thumbSize, '100');
-      await click(thumb + '[data-word-print-thumbnail="0"]');
-      await shot('checklist-docx-31-left-booklet');
-      await capture('booklet-left', bookletLabels, landscape);
-      await valueOf(bookBinding, 'right');
-      await expectSides(right, bookletLabels, landscape, true);
-      await capture('booklet-right', bookletLabels, landscape);
-      await valueOf(bookBinding, 'left');
-      await setRange('2,4-6');
-      await expectSides([[6,2],[4,5]], ['1F','1B'], landscape, true);
-      await capture('booklet-subset', ['1F','1B'], landscape);
-      await valueOf(preview + ' [data-word-print-scope]', 'all');
-      await valueOf(paperMode, 'two');
-      await expectSides([[1,2],[3,4],[5,6]], ['1','2','3'], landscape);
-      await capture('two-per-side', ['1','2','3'], landscape);
-      await valueOf(paperMode, 'four');
-      await expectSides([[1,2,3,4],[5,6,null,null]], ['1','2'], portrait);
-      await capture('four-per-side', ['1','2'], portrait);
-      await resize(640, 720);
-      await until(() => evaluate(`getComputedStyle(${ui(preview + ' .word-print-preview-body')}).flexDirection === 'column'`),
-        'the thumbnail rail stays usable in the narrow layout');
-      await valueOf(thumbSize, '64');
-      await until(async () => await thumbWidth() === 64, 'small thumbnails remain usable in the narrow layout');
-      await click(thumb + '[data-word-print-thumbnail="1"]');
-      await until(() => evaluate(`${ui(thumb + '[data-word-print-thumbnail="1"]')}.getAttribute('aria-current') === 'page'`),
-        'narrow thumbnail selection highlights the active print side');
-      await shot('checklist-docx-31-four-up-thumbnails');
-      await resize(1536, 960);
-      await valueOf(paperMode, 'single');
-      await expectSides(one, folios, portrait);
-      assert.deepEqual(await plan(), raw, 'returning to one-page print reuses the original logical pagination');
-      await click(preview + ' [aria-label="关闭"]');
-      await toggleMax(false);
-      await openOffice(reverse, '.office-page[data-document-page="6"]');
-      await clickPrintPreview();
-      await expectSides(right, bookletLabels, landscape, true);
-      assert.equal(await evaluate(`${ui(paperMode)}.value`), 'booklet');
-      assert.equal(await evaluate(`${ui(bookBinding)}.value`), 'right');
-      await click(preview + ' [aria-label="关闭"]');
-      passed('DOCX-R069', 'DOCX-R072');
-      await toggleMax(false);
-      await resize(1280, 900);
-    }
-    // DOCX-31-IMPOSITION-END
-    {
-      const name = 'docx-32-river-gate-asset-register.docx';
-      await evaluate(`(() => {
-        const delegate = window.__docx32Fetch = window.fetch.bind(window);
-        window.__docx32Assets = [];
-        window.fetch = (url,init) => {
-          const request = typeof init?.body === 'string' && init.body.startsWith('{') ? JSON.parse(init.body) : undefined;
-          if (request?.action === 'document.resource') {
-            const name = request.args.resource;
-            window.__docx32Assets.push(name);
-            const hits = window.__docx32Assets.filter(item=>item===name).length;
-            if ((name === 'word/media/image62.png' && hits === 1) || (name === 'word/fonts/facet-101.odttf' && hits === 2)) {
-              return Promise.resolve(new Response(JSON.stringify({error:'Synthetic one-page image failure'}),{
-                status:503,headers:{'Content-Type':'application/json'},
-              }));
-            }
-          }
-          return delegate(url,init);
-        };
-      })()`);
-      await resize(1536, 960);
-      const paper = page => '.office-page[data-document-page="' + page + '"]';
-      const pageNumber = '.page-controls input[type="number"]';
-      const body = '.document-body[role="document"]';
-      const inspect = () => evaluate(`(() => {
-        const body = document.querySelector(${JSON.stringify(body)});
-        const papers = [...body.querySelectorAll('.office-page[data-document-page]')];
-        const assets = window.__docx32Assets;
-        const live = papers.filter(page => page.querySelector('p[data-paragraph]'));
-        return {
-          physical: papers.length,
-          attached: live.map(page => Number(page.dataset.documentPage)),
-          labels: [0,41,61,82,122].map(index => papers[index].dataset.pageLabel),
-          sizes: [0,41,61,82,122].map(index => [papers[index].style.inlineSize,papers[index].style.minBlockSize]),
-          visible: papers.filter(page => page.querySelector('img[src]')?.naturalWidth).map(page=>Number(page.dataset.documentPage)),
-          state: papers.map(page => page.dataset.wordPageAssets ?? ''),
-          images: assets.filter(path => path.includes('/media/')).map(path => Number(path.match(/image([0-9]+)\.png/u)[1])),
-          fonts: assets.filter(path => path.includes('facet-')).length,
-          paintFonts: assets.filter(path => path.includes('facet-')).slice(123).map(path => Number(path.match(/facet-([0-9]+)/u)[1])),
-          actualFaces: [...document.fonts].filter(face => face.family.includes('mokrew Word Font')).length,
-          text: Array.from(live, paper => paper.innerText.match(/End of register record RG-([0-9]+)/u)?.[1]),
-          extent: body.scrollHeight,
-        };
-      })()`);
-      const ready = page => until(() => evaluate(`Boolean(${ui(paper(page) + '[data-word-page-assets=ready] img[src]')}?.naturalWidth)`), 'Word image painted ' + page);
-      await openOffice(name,paper(123));
-      await valueOf('.word-zoom-controls input[data-zoom]','100%');
-      await until(() => evaluate(`${ui(paper(1))}?.style.zoom === '1'`), 'Word long-document zoom has settled');
-      await ready(1);
-      await ready(2);
-      const first = await inspect();
-      assert.equal(first.physical,123);
-      assert.equal(first.fonts,123 + first.paintFonts.length);
-      assert.ok(first.paintFonts.includes(1) && first.paintFonts.includes(2) && first.paintFonts.every(page => page <= 4));
-      assert.equal(first.actualFaces, first.attached.length);
-      assert.ok(first.attached.length <= 4 && first.visible.includes(1) && first.visible.includes(2));
-
-      assert.ok(first.images.includes(1) && first.images.includes(2) && first.images.every(page => page <= 4));
-      assert.deepEqual(first.labels,['356','701','721','1201','1241']);
-      await valueOf(pageNumber,'62');
-      await until(() => evaluate(`Boolean(${ui(paper(62) + '[data-word-page-assets=failed] .word-page-retry')})`), 'one failed Word page offers retry');
-      await ready(61);
-      await ready(63);
-      const failed = await inspect();
-
-      assert.equal(failed.state[61], 'failed');
-      assert.equal(failed.state.filter(state => state === 'failed').length, 1);
-      assert.ok(!failed.attached.includes(1) && !failed.visible.includes(62));
-      assert.equal(failed.actualFaces, failed.attached.length);
-      assert.deepEqual(failed.images.filter(page => page >= 61 && page <= 63).sort(),[61,62,63]);
-      assert.equal(failed.images.includes(123),false);
-      assert.ok([61,62,63].every(page => failed.paintFonts.includes(page)) && !failed.paintFonts.includes(123));
-      await shot('docx-32-retry');
-      await click(paper(62) + ' .word-page-retry');
-      await ready(62);
-      const recovered = await inspect();
-      assert.deepEqual(recovered.images.filter(page => page >= 61 && page <= 63).sort(),[61,62,62,63]);
-      assert.ok(recovered.text.includes('062'));
-      await valueOf(pageNumber,'101');
-      await until(() => evaluate(`Boolean(${ui(paper(101) + '[data-word-page-assets=failed] .word-page-retry')} && ${ui(paper(101) + ' img[src]')}?.naturalWidth)`), 'failed embedded paint font leaves its page picture available');
-      await ready(100);
-      await ready(102);
-      const fontFailure = await inspect();
-      assert.equal(fontFailure.state.filter(state => state === 'failed').length,1);
-      assert.equal(fontFailure.actualFaces,fontFailure.attached.length - 1);
-      await click(paper(101) + ' .word-page-retry');
-      await ready(101);
-      const fontRecovery = await inspect();
-      assert.deepEqual(fontRecovery.paintFonts.filter(page => page === 101),[101,101]);
-      assert.deepEqual(fontRecovery.images.filter(page => page === 101),[101]);
-      assert.equal(fontRecovery.actualFaces,fontRecovery.attached.length);
-      await evaluate(`(() => { const body=${ui(body)}; body.scrollTop = body.scrollHeight })()`);
-      await until(() => evaluate(`${ui(pageNumber)}.value === '123'`), 'Word continuous viewport ends on page 123');
-      await ready(123);
-      await ready(122);
-      const end = await inspect();
-
-      assert.equal(end.physical,123);
-      assert.equal(end.extent,first.extent);
-      assert.equal(end.actualFaces,end.attached.length);
-      assert.ok(end.attached.length <= 4 && !end.attached.includes(1) && !end.attached.includes(62));
-      assert.ok(end.visible.includes(123) && end.visible.includes(122));
-      assert.ok(await evaluate(`!${ui(paper(62) + ' img')} && !${ui(paper(62) + ' [data-paragraph]')}`));
-      await shot('docx-32-windowed-end');
-      await click('.document-reading-controls button[aria-label="文档导航"]');
-      await click('[data-word-bookmark="register_042"]');
-      await ready(42);
-      assert.equal(await evaluate(`${ui(pageNumber)}.value`),'42');
-      const book = await inspect();
-      assert.ok(book.attached.includes(42) && !book.attached.includes(123));
-      const search = '.document-reading-controls input[type="search"]';
-      await pressEnter(search,'End of register record RG-123');
-      await until(() => evaluate(`${ui(pageNumber)}.value === '123' && window.getSelection().toString() === 'End of register record RG-123'`), 'Word full-document search jumps into reclaimed page and selects original text');
-      await ready(123);
-      await pressEnter(search,'End of register record');
-      await until(() => evaluate(`${ui(pageNumber)}.value === '1' && window.getSelection().toString() === 'End of register record'`), 'Word find starts from the native first page');
-      await valueOf(pageNumber,'83');
-      await ready(83);
-      await pressEnter(search,'End of register record');
-      await until(() => evaluate(`${ui(pageNumber)}.value === '2' && window.getSelection().toString() === 'End of register record'`), 'Word find cursor survives evicting the previous match');
-      await valueOf(pageNumber,'123');
-      await ready(123);
-      const preview = 'dialog.word-print-preview[open]';
-      await hit('Word print range remains available after parking reader pages', '.document-reading-controls [aria-label="打印预览"]');
-      await valueOf(preview + ' [data-word-print-scope]','range');
-      await evaluate(`(() => {
-        const range = ${ui(preview + ' [data-word-print-range]')};
-        range.value = '42,123';
-        range.dispatchEvent(new Event('input'));
-      })()`);
-      await until(() => evaluate(`!${ui(preview + ' [data-word-print-export-pdf]')}?.disabled
-        && ${ui(preview + ' .word-print-status')}?.textContent === '2 / 123'`),'selected physical pages are prepared for native PDF output');
-      assert.deepEqual(await evaluate(`[...${ui(preview + ' .word-print-sheets')}.querySelectorAll('[data-word-print-page]')].map(page =>
-        [page.dataset.wordPrintPage,page.dataset.wordPrintLabel,Boolean(page.querySelector('img')?.naturalWidth)])`), [['42','701',true],['123','1241',true]]);
-      await evaluate(`(() => {
-        const original = URL.createObjectURL;
-        const click = HTMLAnchorElement.prototype.click;
-        const files = new Map();
-        URL.createObjectURL = function(blob) {
-          const url = original.call(this,blob);
-          if (blob.type === 'application/pdf') files.set(url,blob);
-          return url;
-        };
-        HTMLAnchorElement.prototype.click = function() {
-          const blob = files.get(this.href);
-          if (!blob || !this.download.endsWith('.pdf')) return click.call(this);
-          URL.createObjectURL = original;
-          HTMLAnchorElement.prototype.click = click;
-          const reader = new FileReader();
-          reader.onload = () => { window.__docx32Output = reader.result.split(',')[1] };
-          reader.readAsDataURL(blob);
-        };
-      })()`);
-      await click(preview + ' [data-word-print-export-pdf]');
-      await until(() => evaluate('Boolean(window.__docx32Output)'),'native DOCX range PDF bytes');
-      const pdf = Buffer.from(await evaluate('window.__docx32Output'),'base64');
-      assert.ok(pdf.subarray(0,5).equals(Buffer.from('%PDF-')));
-      const output = process.env.MOKREW_DOCX_LONG_PDF;
-      if (output) writeFileSync(output,pdf);
-      await evaluate(`${ui(preview)}.close()`);
-      await until(async () => { const afterPrint=await inspect(); return afterPrint.actualFaces === afterPrint.attached.length },'closing print reclaims non-reader fonts');
-      await evaluate('window.fetch=window.__docx32Fetch; delete window.__docx32Fetch');
-      const compact = ({state, ...value}) => value;
-      console.log(JSON.stringify({first:compact(first), failed:compact(failed), recovered:compact(recovered), failedFont:compact(fontFailure), recoveredFont:compact(fontRecovery), end:compact(end), bookmarked:compact(book)}));
-      passed('DOCX-R073', 'DOCX-R074', 'DOCX-R075');
-      await toggleMax(false);
-      await resize(1280, 900);
+      const { checkDocxImposition, checkDocxPageAssets } = await import('./check-docx-paper-assets-desktop.mjs');
+      await checkDocxImposition(docxContext);
+      await checkDocxPageAssets(docxContext);
     }
 
     const { checkDocxMath } = await import('./check-docx-math-desktop.mjs');
     await checkDocxMath(docxContext);
 
 
-    {
-      const name = 'docx-16-character-formatting.docx';
-      await openOffice(name, '.office-page[data-document-page="1"]');
-      await click('button.document-mode[aria-label="编辑"]');
-      await hit('Word character formatting controls', '[role=tab][aria-label="开始"]');
-      const paragraph = `(Array.from(document.querySelectorAll('.office-page p[data-paragraph]')).find(node => node.textContent === 'START  alpha gauge omega  END'))`;
-      await until(() => evaluate(`(() => {
-        const p = ${paragraph};
-        if (!p) return false;
-        const runs = Array.from(p.querySelectorAll('.word-run'));
-        const range = document.createRange();
-        range.setStart(runs[0].firstChild, 7);
-        range.setEnd(runs[2].firstChild, 5);
-        const selection = window.getSelection();
-        selection.removeAllRanges();
-        selection.addRange(range);
-        p.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
-        return selection.toString() === 'alpha gauge omega' && p.classList.contains('office-active-object');
-      })()`), 'select a real partial range across the styled and linked runs');
-      const fontFamily = 'select[aria-label="字体"]';
-      const fontSize = 'select[aria-label="字号"]';
-      await until(() => evaluate(`${ui(fontFamily)}?.value === '混合' && ${ui(fontSize)}?.value === '混合'`), 'font controls report mixed native values');
+    const { checkDocxCharacterFormat } = await import('./check-docx-layout-desktop.mjs');
+    await checkDocxCharacterFormat(docxContext);
 
-      const expectRunStyle = (property, check) => until(() => evaluate(`(() => {
-        const p = ${paragraph};
-        const runs = Array.from(p?.querySelectorAll('.word-run') ?? []);
-        if (runs.map(run => run.textContent).join('|') !== 'START  |alpha| gauge |omega|  END') return false;
-        const appearances = runs.map(run => getComputedStyle(run)[${JSON.stringify(property)}]);
-        return appearances.slice(1,4).every(value => ${check}) && appearances.filter((_, index) => index === 0 || index === 4).every(value => !(${check}));
-      })()`), 'selected Word characters render changed ' + property + ' while both adjacent labels retain their values');
-      const menu = async (selector, label) => {
-        await hit('open ' + selector, 'button[aria-label="' + selector + '"]:not(:disabled)');
-        await hit('choose ' + label, '[role=menuitem][aria-label="' + label + '"]:not([aria-disabled=true])');
-      };
-      const form = async (label, values) => {
-        await hit('open ' + label, 'button[aria-label="' + label + '"]:not(:disabled)');
-        await evaluate(`(() => {
-          const form = ${ui('.form-popover form')};
-          for (const [name, value] of Object.entries(${JSON.stringify(values)})) {
-            form.querySelector('[aria-label="' + name + '"]').value = value;
-          }
-          form.requestSubmit();
-        })()`);
-        await waitForForm();
-      };
+    const { checkDocxTableLayout, checkDocxSparseTable, checkDocxRepeatedHeaders } = await import('./check-docx-table-roundtrip-desktop.mjs');
+    await checkDocxTableLayout(docxContext);
 
-      await valueOf(fontFamily, 'Georgia');
-      await expectRunStyle('fontFamily', 'value.includes("Georgia")');
-      passed('DOCX-E067');
-      await valueOf(fontSize, '24');
-      await expectRunStyle('fontSize', 'value === "32px"');
-      passed('DOCX-E068');
-      const toggle = async (label, property, value) => {
-        await hit('toggle ' + label, 'button[aria-label="' + label + '"]:not(:disabled)');
-        await until(() => evaluate(`(() => {
-          const runs = Array.from(${paragraph}?.querySelectorAll('.word-run') ?? []);
-          return runs.length === 5 && runs.slice(1,4).every(run => getComputedStyle(run)[${JSON.stringify(property)}].includes(${JSON.stringify(value)}));
-        })()`), 'all three chosen segments render ' + label);
-      };
-      await toggle('加粗', 'fontWeight', '700');
-      passed('DOCX-E069');
-      await toggle('斜体', 'fontStyle', 'italic');
-      passed('DOCX-E070');
-      await menu('下划线样式', '双线');
-      await expectRunStyle('textDecorationStyle', 'value === "double"');
-      passed('DOCX-E071');
-      await toggle('删除线', 'textDecorationLine', 'line-through');
-      assert.ok(await evaluate(`(() => {
-        const runs = Array.from(${paragraph}.querySelectorAll('.word-run'));
-        return runs.slice(1, 4).every(run => getComputedStyle(run).textDecorationStyle === 'solid'
-          && getComputedStyle(run.firstElementChild).textDecorationStyle === 'double');
-      })()`), 'a solid strikethrough preserves the independent double underline');
-      passed('DOCX-E072');
-      await menu('文字效果', '上标');
-      await expectRunStyle('verticalAlign', 'value === "super"');
-      passed('DOCX-E073');
-      await menu('文字效果', '下标');
-      await expectRunStyle('verticalAlign', 'value === "sub"');
-      passed('DOCX-E074');
-      await form('字符间距', { '字距（pt）': '-1.25' });
-      await expectRunStyle('letterSpacing', 'Math.abs(parseFloat(value) + 5/3) < .02');
-      passed('DOCX-E075');
-      await valueOf('input[aria-label="字体颜色"]', '#136ba3');
-      await expectRunStyle('color', 'value === "rgb(19, 107, 163)"');
-      passed('DOCX-E076');
-      await menu('文字高亮', '黄色');
-      await expectRunStyle('backgroundColor', 'value === "rgb(255, 255, 0)"');
-      passed('DOCX-E077');
-      await form('字形填充', { '填充颜色': '#7246ba' });
-      await expectRunStyle('webkitTextFillColor', 'value === "rgb(114, 70, 186)"');
-      passed('DOCX-E078');
-      await form('字形描边', { '描边颜色': '#172351', '描边宽度（pt）': '.75' });
-      await expectRunStyle('webkitTextStrokeWidth', 'value === "1px"');
-      passed('DOCX-E079');
-      await hit('align the original paragraph in its paper area', 'button[aria-label="居中"]:not(:disabled)');
-      await until(() => evaluate(`${paragraph}?.style.textAlign === 'center'`), 'center paragraph alignment renders after native edit');
-      passed('DOCX-E080');
-      await form('缩进与段距', { '特殊缩进': 'first', '特殊缩进（pt）': '19.5', '左缩进（pt）': '30', '右缩进（pt）': '15' });
-      await until(() => evaluate(`(() => {
-        const p = ${paragraph};
-        return p?.style.textIndent === '19.5pt' && p.style.marginLeft === '30pt' && p.style.marginRight === '15pt';
-      })()`), 'paper shows the native first-line, left and right indentation');
-      passed('DOCX-E081', 'DOCX-E083', 'DOCX-E084');
-      await form('缩进与段距', { '特殊缩进': 'hanging', '特殊缩进（pt）': '22' });
-      await until(() => evaluate(`${paragraph}?.style.textIndent === '-22pt'`), 'hanging indentation replaces the first-line value');
-      await saveDocument();
-      const doc = Buffer.from(unzipSync(readFileSync(join(project, name)))['word/document.xml']).toString();
-      assert.match(doc, /<w:ind\b[^>]+w:hanging="440"/u);
-      assert.doesNotMatch(doc, /<w:ind\b[^>]+w:firstLine="390"/u);
-      assert.match(doc, /<w:hyperlink w:anchor="CalibrationProcedure">[\s\S]*<w14:textOutline\b[\s\S]*<w14:textFill>/u);
-      passed('DOCX-E082');
-      await shot('checklist-docx-character-formatting');
-      await toggleMax(false);
-    }
-
-    {
-      const name = 'docx-21-valve-handover-table-layout.docx';
-      await openOffice(name, '.office-page[data-document-page="3"]');
-      const p = prefix => `(Array.from(document.querySelectorAll('.office-page p[data-paragraph]')).find(node => node.textContent.startsWith(${JSON.stringify(prefix)})))`;
-      const row = prefix => `${p(prefix)}?.closest('[data-word-row]')`;
-      const table = prefix => `${p(prefix)}?.closest('[data-word-table]')`;
-      const pageOf = prefix => `Number(${p(prefix)}?.closest('.office-page')?.dataset.documentPage)`;
-      const work = table('Task name');
-      await until(() => evaluate(`(() => {
-        const first = ${row('Reading 01')};
-        const last = ${row('Reading 12')};
-        const begin = ${pageOf('Reading 01')};
-        const end = ${pageOf('Reading 12')};
-        return first?.dataset.wordRow === last?.dataset.wordRow && first !== last && begin < end
-          && first.dataset.wordRowFragment === 'start' && last.dataset.wordRowFragment === 'continuation'
-          && last.closest('table').rows[0].textContent.includes('Recorded observations')
-          && [...document.querySelectorAll('.office-page p[data-paragraph]')].filter(node => /^Reading [0-9]{2}:/u.test(node.textContent)).length === 12;
-      })()`), 'a breakable native row continues across papers without losing paragraphs or its repeated table header');
-      assert.ok(await evaluate(`${p('Primary seal check')}.closest('td').style.borderRightWidth === '0px'
-        && ${p('Inspect the longest')}.closest('td').style.borderLeftColor === 'rgb(200, 83, 86)'`));
-      const beforePage = await evaluate(pageOf('Reading 01'));
-      await click('button.document-mode[aria-label="编辑"]');
-      const select = async prefix => {
-        await until(() => evaluate(`(() => {
-          window.getSelection().removeAllRanges();
-          const point = ${p(prefix)};
-          if (!point) return false;
-          point.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
-          return point.classList.contains('office-active-object');
-        })()`), 'select ' + prefix);
-        await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
-      };
-      const rectangle = async (first, last) => {
-        await evaluate(`(() => {
-          window.getSelection().removeAllRanges();
-          ${p(first)}.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }));
-          ${p(last)}.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0 }));
-        })()`);
-        await until(() => evaluate(`${work}.querySelectorAll('[data-word-cell-selected]').length === 2`), 'the actual two-cell selection is painted');
-      };
-      const tool = name => hit(name, 'button[aria-label="' + name + '"]:not(:disabled)');
-      const tableTab = () => hit('open the Word table options', '[role=tab][aria-label="表格工具"]');
-      await select('Reading 01');
-      await tableTab();
-      await tool('允许行跨页');
-      await until(() => evaluate(`${pageOf('Reading 01')} > ${beforePage} && ${pageOf('Reading 01')} === ${pageOf('Reading 12')}
-        && ${row('Reading 01')}.dataset.wordCanSplit === 'false' && !${row('Reading 01')}.hasAttribute('data-word-row-fragment')`),
-        'turning off split moves the entire row onto the following paper');
-      passed('DOCX-E162');
-
-      await rectangle('Primary seal check', 'Deferred valve check');
-      await tableTab();
-      await tool('平均分布行');
-      await until(() => evaluate(`${row('Primary seal check')}.style.height === '52pt'
-        && ${row('Deferred valve check')}.style.height === '52pt'
-        && ${row('Task name')}.style.height === '26pt'
-        && Math.abs(${row('Primary seal check')}.getBoundingClientRect().height - ${row('Deferred valve check')}.getBoundingClientRect().height) < 1`),
-        'selected native rows have equal visible height with their outer neighbors left alone');
-      passed('DOCX-E158');
-
-      await rectangle('Task name', 'Observation');
-      await tool('平均分布列');
-      await until(() => evaluate(`(() => {
-        const sizes = [...${work}.querySelectorAll(':scope > colgroup > col')].map(col => col.style.width);
-        return sizes.join(',') === '120pt,120pt,80pt,95pt';
-      })()`), 'only the two selected logical columns become equal widths');
-      passed('DOCX-E159');
-
-      const fit = async option => {
-        await tool('自动调整');
-        await hit(option, '[role=menuitem][aria-label="' + option + '"]');
-      };
-      await select('Task name');
-      await fit('根据内容调整');
-      await until(() => evaluate(`! ${work}.style.width && ${work}.style.tableLayout === 'auto'
-        && [...${work}.querySelectorAll(':scope > colgroup > col')].every(col => !col.style.width)`),
-        'AutoFit contents releases fixed width preferences');
-      const fitted = await evaluate(`${work}.getBoundingClientRect().width`);
-      await fit('根据窗口调整');
-      await until(() => evaluate(`${work}.style.width === '100%' && ${work}.getBoundingClientRect().width > ${fitted} + 2`),
-        'AutoFit window fills the page content area');
-      passed('DOCX-E161');
-
-      await tool('表格外边框');
-      await evaluate(`(() => {
-        const form = ${ui('.form-popover form')};
-        form.querySelector('[aria-label="线型"]').value = 'double';
-        form.querySelector('[aria-label="线宽（pt）"]').value = '1.5';
-        form.querySelector('[aria-label="边框颜色"]').value = '#445588';
-        form.requestSubmit();
-      })()`);
-      await waitForForm();
-      await until(() => evaluate(`${work}.style.borderTopStyle === 'double' && ${work}.style.borderLeftWidth === '1.5pt'
-        && ${work}.style.borderRightColor === 'rgb(68, 85, 136)'`), 'all perimeter sides render the authored border edit');
-      passed('DOCX-E163');
-
-      await select('Deferred valve check');
-      await tool('拆分表格');
-      const lower = table('Deferred valve check');
-      await until(() => evaluate(`${work}.rows.length === 2 && ${lower}.rows.length === 2 && ${work} !== ${lower}
-        && ${work}.nextElementSibling?.tagName === 'P' && ${work}.nextElementSibling?.nextElementSibling === ${lower}`),
-        'the selected row starts a new independently editable table below a separate paragraph');
-      await saveDocument();
-      const xml = Buffer.from(unzipSync(readFileSync(join(project, name)))['word/document.xml']).toString();
-      assert.match(xml, /<w:cantSplit\s*\/>[\s\S]*?<w:t>Qualified reading row</u);
-      assert.match(xml, /<w:insideH\b[^>]*w:val="dotted"/u);
-      assert.match(xml, /<w:tblW w:w="5000" w:type="pct"\s*\/>|<w:tblW w:type="pct" w:w="5000"\s*\/>/u);
-      passed('DOCX-E156');
-      await evaluate(`${p('Task name')}?.scrollIntoView({ block: 'center' })`);
-      await shot('checklist-docx-table-layout');
-      await toggleMax(false);
-      await openOffice(wrappedRowName, '.office-page[data-document-page="2"]');
-      await until(() => evaluate(`(() => {
-        const original = ${p('Reading 01')};
-        if (!original) return false;
-        const paragraphs = [...document.querySelectorAll('.office-page p[data-paragraph]')]
-          .filter(node => node.dataset.paragraph === original.dataset.paragraph);
-        const [prefix, continuation] = paragraphs;
-        return paragraphs.length > 1 && prefix.closest('.office-page') !== continuation.closest('.office-page')
-          && paragraphs.map(node => node.textContent).join('') === ${JSON.stringify(wrappedText)}
-          && Number(continuation.dataset.wordFragmentStart) === prefix.textContent.length;
-      })()`), 'one wrapped paragraph is divided at a line with its original text and source offset intact');
-      await toggleMax(false);
-    }
-
-    {
-      const name = 'docx-20-reservoir-table-register.docx';
-      await openOffice(name, '.office-page[data-document-page="2"]');
-      const p = prefix => `(Array.from(document.querySelectorAll('.office-page p[data-paragraph]')).find(node => node.textContent.startsWith(${JSON.stringify(prefix)})))`;
-      const cell = prefix => `${p(prefix)}?.closest('[data-word-cell]')`;
-      const row = prefix => `${p(prefix)}?.closest('[data-word-row]')`;
-      const table = prefix => `${p(prefix)}?.closest('[data-word-table]')`;
-      const workTable = table('Work order');
-      const fixedTable = table('Equipment');
-      const countRows = (source, count) => until(() => evaluate(`${source}?.rows.length === ${count}`), 'table shows ' + count + ' rows');
-      const countTracks = (source, count) => until(() => evaluate(`${source}?.querySelectorAll(':scope > colgroup > col').length === ${count}`), 'table shows ' + count + ' grid columns');
-      await until(() => evaluate(`(() => {
-        const sparse = ${row('Inlet result')};
-        const current = ${cell('Inlet result')};
-        return sparse?.cells.length === 4 && sparse.firstElementChild.hasAttribute('data-word-grid-gap')
-          && sparse.lastElementChild.hasAttribute('data-word-grid-gap') && current.dataset.wordColumn === '1'
-          && Math.abs(current.getBoundingClientRect().left - ${row('Equipment')}.cells[1].getBoundingClientRect().left) < 1;
-      })()`), 'sparse rows preserve the geometry of both missing outer grid positions');
-      passed('DOCX-P143');
-      assert.ok(await evaluate(`${p('3 mm')}?.closest('table')?.parentElement === ${cell('Drain component')}`));
-      passed('DOCX-P146');
-      assert.ok(await evaluate(`${cell('Inlet result')}.style.paddingLeft === '16pt'
-        && ${cell('Inlet result')}.style.paddingBottom === '13pt' && ${cell('Inlet clearance')}.style.paddingLeft === '11pt'`));
-      passed('DOCX-P147');
-      assert.ok(await evaluate(`${fixedTable}.style.tableLayout === 'fixed' && ${workTable}.style.tableLayout === 'auto'`));
-      passed('DOCX-P148');
-      assert.ok(await evaluate(`${row('Equipment')}.dataset.wordCanSplit === 'false' && ${row('Inlet result')}.dataset.wordCanSplit === 'true'`));
-      passed('DOCX-P149');
-      assert.ok(await evaluate(`${row('Equipment')}.hasAttribute('data-word-repeat-header') && !${row('Inlet result')}.hasAttribute('data-word-repeat-header')`));
-      passed('DOCX-P150');
-      assert.ok(await evaluate(`${cell('Intake')}.querySelector('.word-vertical-cell').style.writingMode === 'vertical-rl'`));
-      passed('DOCX-P153');
-
-      await click('button.document-mode[aria-label="编辑"]');
-      const select = async (source, label) => {
-        await until(() => evaluate(`(() => {
-          window.getSelection().removeAllRanges();
-          const node = ${source};
-          if (!node) return false;
-          node.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
-          return node.classList.contains('office-active-object');
-        })()`), 'select ' + label);
-        await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
-      };
-      const target = prefix => select(p(prefix), prefix);
-      const hitButton = caption => hit(caption, 'button[aria-label="' + caption + '"]:not(:disabled)');
-      const tableTab = () => hit('open the contextual table tab', '[role=tab][aria-label="表格工具"]');
-      const submit = async (caption, values) => {
-        await hitButton(caption);
-        await evaluate(`(() => {
-          const form = ${ui('.form-popover form')};
-          for (const [label, value] of Object.entries(${JSON.stringify(values)})) form.querySelector('[aria-label="' + label + '"]').value = value;
-          form.requestSubmit();
-        })()`);
-        await waitForForm();
-      };
-      await target('Insert a follow-up');
-      await hit('open Insert', '[role=tab][aria-label="插入"]');
-      await submit('表格', { '行数': '2', '列数': '4' });
-      const newTable = `${p('Insert a follow-up')}?.nextElementSibling`;
-      await countTracks(newTable, 4);
-      await countRows(newTable, 2);
-      passed('DOCX-E149');
-
-      await target('Work order');
-      await tableTab();
-      await hitButton('下方插入行');
-      await countRows(workTable, 5);
-      assert.ok(await evaluate(`${workTable}.rows[1].cells.length === 3 && !${workTable}.rows[1].textContent.trim()`));
-      passed('DOCX-E150');
-      await select(`${workTable}.rows[1]?.cells[0]?.querySelector('p')`, 'the inserted empty table row');
-      await hitButton('删除行');
-      await countRows(workTable, 4);
-      passed('DOCX-E152');
-
-      await target('Equipment');
-      await tableTab();
-      await hitButton('左侧插入列');
-      await countTracks(fixedTable, 5);
-      assert.ok(await evaluate(`${row('Inlet result')}.cells[0].colSpan === 2 && ${cell('Inlet result')}.dataset.wordColumn === '2'`));
-      passed('DOCX-E151');
-      await select(`${row('Equipment')}.cells[0]?.querySelector('p')`, 'the inserted empty grid column');
-      await hitButton('删除列');
-      await countTracks(fixedTable, 4);
-      assert.ok(await evaluate(`${cell('Inlet result')}.dataset.wordColumn === '1'`));
-      passed('DOCX-E153');
-
-      await target('Work order');
-      await tableTab();
-      await hitButton('重复标题行');
-      await until(() => evaluate(`${row('Work order')}.hasAttribute('data-word-repeat-header')`), 'the selected leading row becomes a repeating header');
-      passed('DOCX-E157');
-      await target('Inlet result');
-      await submit('单元格边距', { '左边距（pt）': '20', '右边距（pt）': '14', '上边距（pt）': '8', '下边距（pt）': '13' });
-      await until(() => evaluate(`${cell('Inlet result')}.style.paddingLeft === '20pt' && ${cell('Inlet clearance')}.style.paddingLeft === '11pt'`),
-        'cell margins update the selected physical grid cell only');
-      passed('DOCX-E160');
-      await target('Work order');
-      await submit('单元格底纹', { '底纹颜色': '#d6e4c7' });
-      await until(() => evaluate(`${cell('Work order')}.style.backgroundColor === 'rgb(214, 228, 199)'`), 'cell shading is repainted from its authored fill');
-      passed('DOCX-E164');
-      await target('Intake');
-      await valueOf('select[aria-label="单元格文字方向"]', 'tbRlV');
-      await until(() => evaluate(`${cell('Intake')}.querySelector('.word-vertical-cell').style.textOrientation === 'upright'`), 'native cell writing mode lays out upright glyphs');
-      passed('DOCX-E165');
-
-      await evaluate(`(() => {
-        window.getSelection().removeAllRanges();
-        ${p('North inlet task')}.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }));
-        ${p('Seal clearance')}.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0 }));
-      })()`);
-      await until(() => evaluate(`${workTable}.querySelectorAll('[data-word-cell-selected]').length === 4`), 'dragging between two cells paints the selected rectangle');
-      await hitButton('合并单元格');
-      await until(() => evaluate(`(() => {
-        const anchor = ${cell('North inlet task')};
-        return anchor?.colSpan === 2 && anchor.rowSpan === 2 && anchor.textContent.includes('Gauge reading') && anchor.textContent.includes('Seal clearance');
-      })()`), 'rectangular merge preserves all original paragraphs and both spans');
-      passed('DOCX-E154');
-      await target('North inlet task');
-      await hitButton('拆分单元格');
-      await until(() => evaluate(`${cell('North inlet task')}.rowSpan === 1 && ${cell('North inlet task')}.colSpan === 1`), 'unmerging restores the original native grid');
-      await target('Field team');
-      await submit('拆分单元格', { '拆分为几行': '2', '拆分为几列': '2' });
-      await countTracks(workTable, 4);
-      await countRows(workTable, 5);
-      assert.ok(await evaluate(`${workTable}.rows[1].cells[0].rowSpan === 2 && ${cell('Field team')}.rowSpan === 1`));
-      await saveDocument();
-      const bytes = unzipSync(readFileSync(join(project, name)));
-      const xml = Buffer.from(bytes['word/document.xml']).toString();
-      assert.match(xml, /<w:textDirection w:val="tbRlV"/u);
-      assert.match(xml, /<w:shd\b[^>]*w:fill="D6E4C7"/u);
-      assert.match(xml, /<w:vMerge(?:\s[^>]*)?\s*\/>/u);
-      assert.match(xml, /<w:tcMar>[\s\S]*?<w:left w:w="400"/u);
-      passed('DOCX-E155');
-      await evaluate(`${p('Work order')}?.scrollIntoView({ block: 'center' })`);
-      await shot('checklist-docx-native-table-grid');
-      await toggleMax(false);
-    }
+    await checkDocxSparseTable(docxContext);
 
     {
       const { checkDocxNumbering } = await import('./check-docx-numbering-desktop.mjs');
@@ -3630,210 +2579,12 @@ try {
         shot, passed, valueOf, toggleMax, resize, project, savedChecklistSamples, host, activeDocument, waitForForm });
     }
 
-    {
-      const name = 'docx-17-paragraph-surfaces-and-tabs.docx';
-      await openOffice(name, '.office-page[data-document-page="2"]');
-      await hit('use the physical ruler scale', '.word-zoom-controls button[aria-label="原始大小"]');
-      await until(() => evaluate(ui('.office-page') + '?.style.zoom === "1"'), 'the original paper is unscaled');
-      const p = prefix => `(Array.from(document.querySelectorAll('.office-page p[data-paragraph]')).find(node => node.textContent.startsWith(${JSON.stringify(prefix)})))`;
-      const decimal = (prefix, position) => evaluate(`(() => {
-        const paragraph = ${p(prefix)};
-        const walker = document.createTreeWalker(paragraph, NodeFilter.SHOW_TEXT);
-        for (let part = walker.nextNode(); part; part = walker.nextNode()) {
-          const sign = part.data.indexOf(',');
-          if (sign < 0) continue;
-          const range = document.createRange();
-          range.setStart(part, sign); range.setEnd(part, sign + 1);
-          return Math.abs(range.getBoundingClientRect().left - paragraph.getBoundingClientRect().left - ${position * 4 / 3}) < 2;
-        }
-        return false;
-      })()`);
-      await until(async () => await decimal('Intake A', 156.25) && await decimal('Reference B', 156.25), 'different-width numbers align at the native comma radix');
-      assert.ok(await evaluate(`(() => {
-        const paragraph = ${p('Intake A')};
-        const bar = paragraph.querySelector('[data-word-tab-bar]');
-        const marker = paragraph.querySelector('[data-word-tab]');
-        return marker.dataset.wordTabLeader === 'dot' && marker.getBoundingClientRect().width > 60
-          && Math.abs(bar.getBoundingClientRect().left - paragraph.getBoundingClientRect().left - 308*4/3) < 2;
-      })()`), 'the native leading and bar rule have a visible rendered extent');
-      passed('DOCX-R035');
-      const between = '[data-word-border-edge="between"]';
-      const top = '[data-word-border-edge="top"]';
-      assert.ok(await evaluate(`Boolean(${p('Observed pressure')}.querySelector(${JSON.stringify(between)}))
-        && !${p('Repeat the reading')}.querySelector(${JSON.stringify(top)})`), 'equal adjacent native borders share their authored between stroke');
-      passed('DOCX-P124');
-      const select = async prefix => {
-        await until(() => evaluate(`(() => {
-          const paragraph = ${p(prefix)};
-          if (!paragraph) return false;
-          paragraph.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
-          return paragraph.classList.contains('office-active-object');
-        })()`), 'select Word paragraph ' + prefix);
-        await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
-      };
-      const surface = async (label, values) => {
-        await hit(label, 'button[aria-label="' + label + '"]:not(:disabled)');
-        await evaluate(`(() => {
-          const form = ${ui('.form-popover form')};
-          for (const [name, value] of Object.entries(${JSON.stringify(values)})) {
-            form.querySelector('[aria-label="' + name + '"]').value = value;
-          }
-          form.requestSubmit();
-        })()`);
-        await waitForForm();
-      };
-      await click('button.document-mode[aria-label="编辑"]');
-      await hit('open paragraph formatting ribbon', '[role=tab][aria-label="开始"]');
-      await select('Editable row');
-      await surface('制表位', { '制表位位置（pt）': '144', '制表位对齐': 'decimal', '前导符': 'middleDot' });
-      await until(() => decimal('Editable row', 144), 'changing the native tab stop changes the actual type position');
-      assert.ok(await evaluate(`${p('Editable row')}.querySelector('[data-word-tab]').dataset.wordTabLeader === 'middleDot'`));
-      passed('DOCX-E089');
-      await select('Observed pressure');
-      await surface('段落边框', { '边框位置': 'top', '边框样式': 'double', '边框宽度（pt）': '2.25', '距正文（pt）': '1', '边框颜色': '#197351' });
-      await until(() => evaluate(`(() => {
-        const first = ${p('Observed pressure')};
-        const second = ${p('Repeat the reading')};
-        return first.querySelector(${JSON.stringify(top)})?.style.borderTopStyle === 'double'
-          && Boolean(second.querySelector(${JSON.stringify(top)})) && !first.querySelector(${JSON.stringify(between)});
-      })()`), 'editing one neighboring border breaks the group and paints both outer sides');
-      passed('DOCX-E090');
-      await surface('段落底纹', { '底纹图案': 'pct25', '底纹背景色': '#fcf2d5', '底纹图案色': '#226e5e' });
-      await until(() => evaluate(`${p('Observed pressure')}?.style.backgroundColor === 'rgb(252, 242, 213)'
-        && ${p('Observed pressure')}.style.backgroundImage.startsWith('radial-gradient(')`), 'the paper shows both authored shading colors and the chosen pattern');
-      passed('DOCX-E091');
-      await select('درجة الحرارة');
-      const directions = () => evaluate(`(() => {
-        const paragraph = ${p('درجة الحرارة')};
-        const runs = Array.from(paragraph.querySelectorAll('.word-run'));
-        return { dir: paragraph.dir, mark: runs.map(run => run.dir), x: runs.map(run => run.getBoundingClientRect().x), text: paragraph.textContent };
-      })()`);
-      const ltr = await directions();
-      assert.equal(ltr.dir, 'ltr');
-      assert.deepEqual(ltr.mark, ['rtl', '', 'rtl']);
-      assert.ok(ltr.x[0] < ltr.x[2]);
-      await hit('change paragraph to right to left', 'button[aria-label="从右向左"]:not(:disabled)');
-      await until(async () => (await directions()).dir === 'rtl', 'right to left paragraph direction takes effect');
-      const rtl = await directions();
-      assert.equal(rtl.text, ltr.text);
-      assert.ok(rtl.x[0] > rtl.x[2]);
-      passed('DOCX-E093', 'DOCX-R033');
-      await shot('checklist-docx-paragraph-surfaces-and-tabs');
+    const { checkDocxParagraphSurfaces } = await import('./check-docx-layout-desktop.mjs');
+    await checkDocxParagraphSurfaces(docxContext);
 
-      await evaluate(`${p('Pressure gate')}.scrollIntoView({ block: 'center' })`);
-      await select('Pressure gate');
-      await hit('open column boundary controls', '[role=tab][aria-label="布局"]');
-      const columnOf = prefix => evaluate(`(() => {
-        const col = ${p(prefix)}?.closest('.word-column');
-        return col ? Array.from(col.parentElement.children).indexOf(col) : -1;
-      })()`);
-      assert.equal(await columnOf('Pressure gate'), 0);
-      await hit('set column break before selected paragraph', 'button[aria-label="段前分栏"]:not(:disabled)');
-      await until(async () => await columnOf('Pressure gate') === 1 && await columnOf('Column tail record') === 1, 'the break moves the selected native paragraph to the next column');
-      await select('Pressure gate');
-      await hit('set column break after selected paragraph', 'button[aria-label="段后分栏"]:not(:disabled)');
-      await until(async () => await columnOf('Pressure gate') === 1 && await columnOf('Column tail record') === 2, 'the next paragraph moves across the trailing boundary');
-      await select('Pressure gate');
-      await hit('remove the first native boundary', 'button[aria-label="段前分栏"][aria-pressed=true]');
-      await until(async () => await columnOf('Pressure gate') === 0 && await columnOf('Column tail record') === 1, 'the trailing edge stays after clearing the leading edge');
-      await select('Pressure gate');
-      await hit('restore the leading boundary', 'button[aria-label="段前分栏"][aria-pressed=false]');
-      await until(async () => await columnOf('Column tail record') === 2, 'both authored column breaks take effect in the original paper');
-      await saveDocument();
-      const source = Buffer.from(unzipSync(readFileSync(join(project, name)))['word/document.xml']).toString();
-      assert.equal([...source.matchAll(/<w:br w:type="column"/gu)].length, 2);
-      assert.match(source, /<w:tab w:val="decimal" w:pos="2880" w:leader="middleDot"/u);
-      assert.match(source, /<w:shd w:val="pct25" w:color="226E5E" w:fill="FCF2D5"/u);
-      passed('DOCX-E092');
-      await evaluate(`${p('Pressure gate')}.scrollIntoView({ block: 'center' })`);
-      await shot('checklist-docx-column-boundaries');
-      await toggleMax(false);
-    }
+    const { checkDocxParagraphPagination } = await import('./check-docx-layout-desktop.mjs');
+    await checkDocxParagraphPagination(docxContext);
 
-    // Verify actual line placement and edit the source behind a page fragment.
-    {
-      const name = 'docx-15-paragraph-pagination.docx';
-      await openOffice(name, '.office-page[data-document-page="9"]');
-      await hit('show original Word paper dimensions', '.word-zoom-controls button[aria-label="原始大小"]');
-      await until(() => evaluate(ui('.office-page') + '?.style.zoom === "1"'), 'paragraph pagination uses original paper dimensions');
-      const paragraphs = label => `Array.from(document.querySelectorAll('.office-page p')).filter(p => p.textContent.includes(${JSON.stringify(label)}))`;
-      const groups = label => evaluate(`${paragraphs(label)}.map(p => [Number(p.closest('.office-page').dataset.documentPage),
-        Array.from(p.textContent.matchAll(new RegExp(${JSON.stringify(label + ' (?:LINE )?([0-9]+)')}, 'gu')), match => Number(match[1]))])`);
-      await until(async () => JSON.stringify(await groups('ORPHAN DEFAULT')) === '[[3,[1,2,3,4]]]', 'default Word widow control keeps a line off the previous page');
-      assert.deepEqual(await groups('ORPHAN DISABLED'), [[4, [1]], [5, [2, 3, 4]]]);
-      assert.deepEqual(await groups('WIDOW TAIL'), [[6, [1, 2]], [7, [3, 4]]]);
-      passed('DOCX-R036');
-      assert.deepEqual(await groups('STAY TOGETHER'), [[9, [1, 2, 3, 4]]]);
-      const oversized = await groups('OVERSIZE PARAGRAPH');
-      assert.ok(oversized.length > 1);
-      assert.deepEqual(oversized.flatMap(([, lines]) => lines), Array.from({ length: 30 }, (_, index) => index + 1));
-      await click('button.document-mode[aria-label="编辑"]');
-      await hit('open paragraph pagination controls', '[role=tab][aria-label="布局"]');
-      const select = async label => {
-        await until(() => evaluate(`(() => {
-          const paragraph = ${paragraphs(label)}[0];
-          if (!paragraph?.hasAttribute('data-paragraph')) return false;
-          paragraph.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
-          return paragraph.classList.contains('office-active-object');
-        })()`), 'select Word paragraph ' + label);
-        await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
-      };
-      await select('STAY TOGETHER');
-      await hit('disable Keep lines together on the selected paragraph', 'button[aria-label="段中不分页"][aria-pressed=true]');
-      await until(async () => (await groups('STAY TOGETHER')).length === 2, 'native keep-lines changes are visible on two physical pages');
-      assert.deepEqual((await groups('STAY TOGETHER')).map(([, lines]) => lines), [[1, 2], [3, 4]]);
-      passed('DOCX-R038');
-      await select('PAGE FLOW END');
-      const setHeight = async (rule, points) => {
-        await hit('open the authored paragraph line-height form', 'button[aria-label="设置行高"]:not(:disabled)');
-        await evaluate(`(() => {
-          const form = ${ui('.form-popover form')};
-          form.querySelector('select[aria-label="规则"]').value = ${JSON.stringify(rule)};
-          form.querySelector('input[aria-label="行高（pt）"]').value = ${JSON.stringify(points)};
-          form.requestSubmit();
-        })()`);
-        await waitForForm();
-      };
-      const height = () => evaluate(`${paragraphs('PAGE FLOW END')}[0]?.getBoundingClientRect().height`);
-      await setHeight('exact', '22.5');
-      await until(() => evaluate(`(() => {
-        const paragraph = ${paragraphs('PAGE FLOW END')}[0];
-        return getComputedStyle(paragraph).lineHeight === '30px' && Math.abs(paragraph.getBoundingClientRect().height - 60) < 1;
-      })()`), 'both lines of 22.5-point fixed spacing stay 30 CSS pixels even with taller characters');
-      const fixedHeight = await height();
-      await saveDocument();
-      const savedXml = () => Buffer.from(unzipSync(readFileSync(join(project, name)))['word/document.xml']).toString();
-      assert.match(savedXml(), /<w:spacing[^>]*w:line="450"[^>]*w:lineRule="exact"/u);
-      passed('DOCX-E087');
-      await select('PAGE FLOW END');
-      await setHeight('atLeast', '14.25');
-      await until(async () => await height() > fixedHeight, 'minimum spacing grows to fit the original 30-point text');
-      const sourceOffset = await evaluate(`(() => {
-        const fragment = ${paragraphs('Measurement-')}.find(p => Number(p.dataset.wordFragmentStart) > 0);
-        if (!fragment) return;
-        fragment.dispatchEvent(new KeyboardEvent('keydown', { key: 'F2', bubbles: true }));
-        return Number(fragment.dataset.wordFragmentStart);
-      })()`);
-      assert.ok(sourceOffset > 0, 'automatic line wrapping creates a continuation in a later page');
-      const input = '.document-inline-input';
-      await until(() => evaluate(`Boolean(${ui(input)})`), 'the continuation opens its native paragraph editor');
-      const [source, caret] = await evaluate(`[${ui(input)}.value, ${ui(input)}.selectionStart]`);
-      assert.equal(caret, sourceOffset);
-      assert.match(source, /Measurement-001[\s\S]+Measurement-060/u);
-      await evaluate(`(() => {
-        const field = ${ui(input)};
-        field.value = ${JSON.stringify(source.slice(0, caret) + 'Verified ' + source.slice(caret))};
-        field.blur();
-      })()`);
-      await until(() => evaluate(`${paragraphs('Measurement-')}.some(p => p.textContent.includes('Verified'))`), 'changing a continuation reflows the same source paragraph');
-      await saveDocument();
-      assert.match(savedXml(), /<w:spacing[^>]*w:line="285"[^>]*w:lineRule="atLeast"/u);
-      assert.match(savedXml(), /Measurement-001[\s\S]+Verified [\s\S]+Measurement-060/u);
-      passed('DOCX-E088');
-      await shot('checklist-docx-paragraph-pagination');
-      await toggleMax(false);
-    }
-    // End of paragraph pagination checks.
 
     await openOffice('docx-02-mixed-sections.docx', '.office-page');
     const wordPage = await evaluate(ui('.office-page[data-section="word:section:0"]') + '.dataset.documentPage');
@@ -3852,27 +2603,8 @@ try {
     passed('DOCX-R044', 'DOCX-E142');
     await toggleMax(false);
 
-    const wordPaper = 'docx-09-section-paper-settings.docx';
-    await openOffice(wordPaper, '.office-page[data-section="word:section:1"]');
-    const firstPaper = '.office-page[data-section="word:section:0"][data-document-page="1"]';
-    await until(() => evaluate(ui(firstPaper) + '?.dataset.gutterSide === "left"'), 'odd Word page places the gutter on the binding edge');
-    assert.ok(Math.abs(await evaluate('parseFloat(' + ui(firstPaper) + '.style.getPropertyValue("--page-left"))') - (47 + 18) * 4 / 3) < .001);
-    const secondPaper = '.office-page[data-section="word:section:1"][data-document-page="2"]';
-    assert.equal(await evaluate(ui(secondPaper) + '?.dataset.gutterSide'), 'left');
-    assert.ok(Math.abs(await evaluate('parseFloat(' + ui(secondPaper) + '.style.getPropertyValue("--page-left"))') - (46 + 24) * 4 / 3) < .001);
-    await valueOf('.document-reading-controls input[type=number]', '2');
-    await click('button.document-mode[aria-label="编辑"]');
-    await hit('Word paper layout tab', '[role=tab][aria-label="布局"]');
-    await hit('native Word binding gutter', 'button[aria-label="装订线"]');
-    const wordGutter = '.form-popover input[aria-label="装订线宽度（pt）"]';
-    assert.equal(await evaluate(ui(wordGutter) + '.value'), '24');
-    await evaluate(`(() => { const input = ${ui(wordGutter)}; input.value = '36'; input.form.requestSubmit(); })()`);
-    await until(() => evaluate(`Math.abs(parseFloat(${ui(secondPaper)}?.style.getPropertyValue('--page-left')) - (46+36)*4/3) < .001`), 'gutter updates the current section on paper');
-    await saveDocument();
-    assert.match(Buffer.from(unzipSync(readFileSync(join(project, wordPaper)))['word/document.xml']).toString(), /w:gutter="720"/u);
-    await readable('saved Word gutter returns to the reader');
-    passed('DOCX-E127');
-    await toggleMax(false);
+    const { checkDocxSectionPaper } = await import('./check-docx-layout-desktop.mjs');
+    await checkDocxSectionPaper(docxContext);
 
     const wordSections = 'docx-10-section-columns-and-breaks.docx';
     await openOffice(wordSections, '.word-section-flow[data-columns="2"]');
@@ -3985,70 +2717,10 @@ try {
     await readable('layout edits round-trip into the Word reader');
     await toggleMax(false);
 
-    const splitWord = 'docx-11-section-caret.docx';
-    await openOffice(splitWord, '.office-page');
-    assert.deepEqual(await evaluate(`(() => {
-      const nodes = [...document.querySelectorAll('.office-page > p, .office-page .word-column > p')];
-      const page = text => nodes.find(p => p.textContent.includes(text)).closest('.office-page').dataset.documentPage;
-      return ['Earlier soft boundary stays', 'Text before the author break.', 'Explicit author break begins'].map(page);
-    })()`), ['2', '2', '3']);
-    passed('DOCX-R047');
-    await click('button.document-mode[aria-label="编辑"]');
-    await hit('Word layout for a break inside a formatted run', '[role=tab][aria-label="布局"]');
-    const caretText = 'Start check. Crossing gate crew logged evidence. Handoff checklist';
-    await caretIn(caretText, caretText.indexOf('gate'));
-    await hit('open the section break menu', 'button[aria-label="分节符"]:not(:disabled)');
-    await hit('add a continuous break at the live caret', '[role=menuitem][aria-label="连续"]');
-    await until(() => evaluate(`(() => {
-      const paragraphs = [...document.querySelectorAll('.office-page p[data-paragraph]')];
-      const prefix = paragraphs.find(p => p.textContent === 'Start check. Crossing ');
-      const suffix = paragraphs.find(p => p.textContent.startsWith('gate crew logged evidence.'));
-      return Boolean(prefix && suffix && prefix.closest('.office-page') === suffix.closest('.office-page') && suffix.querySelector('a[href="https://example.org/handoff"]'));
-    })()`), 'the caret splits the bold run without moving continuous text off the page');
-    await saveDocument();
-    const splitPart = Buffer.from(unzipSync(readFileSync(join(project, splitWord)))['word/document.xml']).toString();
-    assert.match(splitPart, /<w:t xml:space="preserve">Crossing <\/w:t>/u);
-    assert.match(splitPart, /<w:bookmarkStart\b[^>]+HandoffGate[\s\S]+<w:t>gate crew<\/w:t>[\s\S]+<w:bookmarkEnd\b/u);
-    await shot('checklist-word-section-caret');
-    await readable('the saved caret split reopens in read mode');
-    await toggleMax(false);
+    const { checkDocxExplicitBreaks } = await import('./check-docx-layout-desktop.mjs');
+    await checkDocxExplicitBreaks(docxContext);
 
-    await openOffice('docx-03-repeated-table-headers.docx', '.office-page table');
-    const tables = await evaluate(`Array.from(document.querySelectorAll('.office-page > table'), table => ({
-      rows: table.rows.length, header: table.rows[0].textContent, widths: table.querySelectorAll('col').length,
-      horizontal: Boolean(table.querySelector('td[colspan="2"]')), vertical: Boolean(table.querySelector('td[rowspan="2"]')),
-    }))`);
-    assert.ok(tables.length > 1);
-    assert.equal(tables.reduce((rows, table) => rows + table.rows - 1, 1), 119);
-    assert.ok(tables.every(table => table.header === tables[0].header && table.widths === 4));
-    assert.ok(tables.some(table => table.horizontal));
-    assert.ok(tables.some(table => table.vertical));
-    assert.match(await evaluate(ui('.document-body') + '.textContent'), /NB-118/u);
-    passed('DOCX-R048', 'DOCX-R049', 'DOCX-R050');
-    await shot('checklist-docx-table');
-    await click('button.document-mode[aria-label="编辑"]');
-    const postedTableHeader = JSON.stringify(tables[0].header);
-    const headerCopies = () => evaluate(`Array.from(document.querySelectorAll('.office-page > table')).filter(table =>
-      table.rows[0]?.textContent === ${postedTableHeader}).length`);
-    const toggleTableHeader = async () => {
-      await until(() => evaluate(`(() => {
-        const table = document.querySelector('.office-page > table');
-        const paragraph = table?.rows[0]?.querySelector('p[data-paragraph]');
-        if (!paragraph) return false;
-        paragraph.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
-        return paragraph.classList.contains('office-active-object');
-      })()`), 'select the first row of the long native table');
-      await hit('activate the contextual table ribbon', '[role=tab][aria-label="表格工具"]');
-      await hit('toggle whether the selected first row repeats', 'button[aria-label="重复标题行"]:not(:disabled)');
-    };
-    await toggleTableHeader();
-    await until(async () => await headerCopies() === 1, 'the repetition flag removes duplicate headers on following pages');
-    await toggleTableHeader();
-    await until(async () => await headerCopies() > 1, 'the restored header flag duplicates the first row on following pages');
-    await saveDocument();
-    await readable('repeat-header state reopens in read mode');
-    assert.ok(await headerCopies() > 1);
-    await toggleMax(false);
+    await checkDocxRepeatedHeaders(docxContext);
     await openOffice('docx-07-fields-drawing-math.docx', '.word-note-marker');
     assert.ok(await evaluate(`(() => {
       const marker = ${ui('.word-note-marker')};

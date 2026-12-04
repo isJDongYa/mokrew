@@ -11,7 +11,11 @@ type Block = { id?: string; runs?: readonly { image?: DocxAgentDrawing }[]; rows
 type Control = Fields & { contentControlId: string; text: string; dataBinding?: Fields; listItems?: readonly Fields[] };
 type Style = Fields & { id: string; paragraphFormat?: Fields; runFormat?: Fields };
 type Comment = Fields & { id: string; replyToCommentId?: string };
-type WordField = Fields & { id: string; nestedFieldIds?: readonly string[] };
+type WordField = Fields & {
+  id: string; instruction?: string; nestedFieldIds?: readonly string[];
+  instructionSegments?: readonly (string | { fieldId: string })[];
+  boundaries?: readonly Fields[];
+};
 export type DocxAgentObjectWord = {
   blocks: readonly Block[];
   contentControls?: readonly Control[];
@@ -124,7 +128,13 @@ function readFields(word: DocxAgentObjectWord, id: string | undefined, offset: n
   if (id !== undefined) {
     const field = requireObject(fields, id, item => item.id, 'fields');
     const nested = page(field.nestedFieldIds ?? [], offset, limit);
-    return { field: summarizeField(field), ...nested };
+    const segments = page(field.instructionSegments ?? [field.instruction ?? ''], offset, limit);
+    return { field: summarizeField(field), ...nested, syntax: {
+      ...segments,
+      items: segments.items.map(segment => typeof segment === 'string'
+        ? { kind: 'text', text: excerpt(segment) } : { kind: 'field', id: segment.fieldId }),
+      boundaries: (field.boundaries ?? []).map(boundary => compact(boundary, ['kind', 'ordinal'])),
+    } };
   }
   const list = page(fields, offset, limit);
   const data = word.mailMergeSource;

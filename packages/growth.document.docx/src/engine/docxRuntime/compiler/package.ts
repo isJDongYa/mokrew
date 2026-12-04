@@ -1,5 +1,7 @@
 import { writeOoxmlArchive } from '@mokrew/document/opc/opc/package';
 import { parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
+import { inspectOoxmlDigitalSignatures } from '@mokrew/document/opc/ooxml/digitalSignatures';
+import { isDeepStrictEqual } from 'node:util';
 import type { DocxXmlPart } from '../ast/xmlPart.js';
 import { findMissingDocxTargets, type MissingDocxTarget } from '../opc/missingTargets.js';
 import { docxXmlPartBytes, serializeDocxXmlTree } from '../opc/xmlPartBytes.js';
@@ -19,7 +21,7 @@ export function compileDocxPackageEntries(parts: readonly DocxXmlPart[], resourc
 type DocxPackageSnapshot = {
   xmlParts: readonly DocxXmlPart[];
   sourceMissingTargets: readonly MissingDocxTarget[];
-  container: { parts: readonly { path: string }[]; signatureInspection: { signatures: readonly unknown[] } };
+  container: { parts: readonly { path: string }[]; signatureInspection: ReturnType<typeof inspectOoxmlDigitalSignatures> };
 };
 
 export function compileDocxArchive(ast: DocxPackageSnapshot, resources: ReadonlyMap<string, Uint8Array>,
@@ -33,12 +35,21 @@ export function compileDocxArchive(ast: DocxPackageSnapshot, resources: Readonly
   for (const path of index) {
     if (!entries.has(path)) throw new Error(`DOCX resource for compilation is missing: ${path}`);
   }
-  validateCompiledTargets(entries, ast.sourceMissingTargets);
+  const model = parseOoxmlPackageModel(entries, { allowEquivalentDefaults: true });
+  validateCompiledTargets(entries, model, ast.sourceMissingTargets);
+  const expectedSignatures = ast.container.signatureInspection;
+  const hasSignatureOrigin = model.relationshipSets.some(({ sourcePart, relationships }) => sourcePart === ''
+    && relationships.some(({ type }: { type: string }) =>
+      type === 'http://schemas.openxmlformats.org/package/2006/relationships/digital-signature/origin'));
+  if ((expectedSignatures.signatures.length || model.specialParts.signatures.length || hasSignatureOrigin)
+    && !isDeepStrictEqual(inspectOoxmlDigitalSignatures(entries, model), expectedSignatures)) {
+    throw new Error('DOCX digital signature coverage or integrity would change on save');
+  }
   return writeOoxmlArchive(entries);
 }
 
-function validateCompiledTargets(entries: ReadonlyMap<string, Uint8Array>, sourceMissingTargets: readonly MissingDocxTarget[]) {
-  const model = parseOoxmlPackageModel(entries, { allowEquivalentDefaults: true });
+function validateCompiledTargets(entries: ReadonlyMap<string, Uint8Array>, model: ReturnType<typeof parseOoxmlPackageModel>,
+  sourceMissingTargets: readonly MissingDocxTarget[]) {
   const key = ({ part, id, target }: MissingDocxTarget) => JSON.stringify([part, id, target]);
   // A save can preserve an unresolved source relationship, but must never create one.
   const sourceKeys = new Set(sourceMissingTargets.map(key));

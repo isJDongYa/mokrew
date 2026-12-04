@@ -132,6 +132,30 @@ test('DOCX-P145 reads a vertical merge start and its continuation', () => {
   const table = word(3).blocks.find(block => block.type === 'table');
   assert.deepEqual(table.rows.slice(2, 4).map(row => row.cells[1].verticalMerge), ['restart', 'continue']);
 });
+test('DOCX-V518 toggles and recompiles native repeating row properties while preserving the 119 logical rows', () => {
+  const firstTable = session => session.ast().word.blocks.find(block => block.type === 'table');
+  const command = (session, repeatHeader) => {
+    const table = firstTable(session);
+    return { kind: 'word.setTableRowProperties', tableId: table.id, rowId: table.rows[0].id, properties: { repeatHeader } };
+  };
+  const within = (session, repeatHeader) => {
+    const table = firstTable(session);
+    assert.equal(table.rows.length, 119);
+    assert.equal(table.rows[0].repeatHeader, repeatHeader);
+    assert.equal(table.rows[2].cells[1].verticalMerge, 'restart');
+    assert.equal(table.rows[3].cells[1].verticalMerge, 'continue');
+    assert.deepEqual(table.columnWidths, [122.4, 122.4, 122.4, 122.4]);
+  };
+  const off = nativeChange('docx', 3, session => command(session, false), session => within(session, false));
+  const session = engine.docx(basename(fixture('docx', 3)), off);
+  assert.equal(session.apply(command(session, true)).changed, true);
+  assert.equal(session.state().legacyFallbackCount, 0);
+  const on = session.save();
+  assert.match(packagePart(on, 'word/document.xml'), /<w:tblHeader(?:\s[^>]*)?\/>/u);
+  within(engine.docx(basename(fixture('docx', 3)), on), true);
+  writeResult('docx-03-native-headers-off.docx', off);
+  writeResult('docx-03-native-headers-on.docx', on);
+});
 test('DOCX-P155 retains next-page and odd-page section boundaries', () => {
   const { sections, blocks } = word(2);
   assert.deepEqual(sections.map(section => section.pageLayout.sectionStart), ['nextPage', 'nextPage', 'oddPage']);
@@ -836,7 +860,7 @@ test('DOCX-E174 preserves positioning, stacking and the authored polygon when ch
   assert.equal(session.state().legacyFallbackCount, 0);
 });
 
-test('DOCX-E175 moves the original drawing run to another paragraph with both native placement axes and surrounding text intact', () => {
+test('DOCX-E175 DOCX-E521 move the original drawing run to another paragraph with both native placement axes and surrounding text intact', () => {
   const source = open('docx', gantryFixture);
   const blue = gantryBlue(source);
   const originalParagraph = pictureParagraph(source, 'Original overlay anchor');

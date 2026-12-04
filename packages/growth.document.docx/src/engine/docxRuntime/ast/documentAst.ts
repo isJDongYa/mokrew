@@ -5,7 +5,12 @@ export const DOCX_DOCUMENT_AST_KIND = 'docx.document-ast';
 
 export function createDocxDocumentAst(container, mainPart, parts, content, sourceMissingTargets = container.missingTargets) {
   const { documentPart } = container;
-  const { word, ...view } = content;
+  const { word, standard, ...view } = content;
+  const resourcePaths = Object.keys(view.resources).sort();
+  const resources = new Set(resourcePaths);
+  const sourceParts = container.parts.map(({ path, contentType }) => ({
+    path, contentType, representation: parts.has(path) ? 'xml-ast' : resources.has(path) ? 'deferred-resource' : 'opaque-part',
+  }));
   freezeDocxTree(word);
   const blocks = annotateBlocks(word.blocks, documentPart);
   const sections = Object.freeze(word.sections.map((section) => Object.freeze({
@@ -16,12 +21,13 @@ export function createDocxDocumentAst(container, mainPart, parts, content, sourc
     kind: DOCX_DOCUMENT_AST_KIND,
     meta: nodeMeta('docx:document', documentPart),
     container,
+    source: freezeDocxTree({ standard, parts: sourceParts }),
     sourceMissingTargets: freezeDocxTree(sourceMissingTargets),
     mainPart,
     xmlParts: Object.freeze([...parts.values()]),
     word: Object.freeze({ ...word, blocks, sections }),
     preview: freezeDocxTree(view),
-    resourcePaths: Object.freeze(Object.keys(view.resources).sort()),
+    resourcePaths: Object.freeze(resourcePaths),
   });
 }
 

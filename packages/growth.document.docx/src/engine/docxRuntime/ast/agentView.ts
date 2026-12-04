@@ -1,5 +1,6 @@
 import { docxObjectScopes, readDocxAgentObjects } from './agentObjects.js';
 import type { DocxAgentDrawing, DocxAgentObjectWord } from './agentObjects.js';
+import { readDocxPackageView, type DocxPackageView } from './packageView.js';
 
 type Fields = Record<string, unknown>;
 
@@ -21,7 +22,7 @@ type Section = {
   id: string; startBlockIndex: number; endBlockIndex: number; pageLayout: Fields;
   differentFirstPage?: boolean; headers?: readonly Story[]; footers?: readonly Story[];
 };
-export type DocxReadAst = {
+export type DocxReadAst = DocxPackageView & {
   word: Omit<DocxAgentObjectWord, 'blocks'> & {
     blocks: readonly Block[]; sections: readonly Section[]; trackChanges?: boolean; revisions?: readonly unknown[];
   };
@@ -31,7 +32,7 @@ type LocatedNode = { kind: 'paragraph'; node: Paragraph; location: Location }
   | { kind: 'table'; node: Table; location: Location }
   | { kind: 'cell'; node: Cell; location: Location };
 
-const scopes = ['overview', 'outline', 'body', 'section', 'paragraph', 'table', 'cell', 'search', ...docxObjectScopes] as const;
+const scopes = ['overview', 'outline', 'body', 'section', 'paragraph', 'table', 'cell', 'search', 'package', ...docxObjectScopes] as const;
 const identifiers = new Set(['section', 'paragraph', 'table', 'cell']);
 const paragraphProperties = ['alignment', 'leftIndent', 'rightIndent', 'startIndent', 'endIndent', 'firstLineIndent',
   'hangingIndent', 'spaceBefore', 'spaceAfter', 'lineSpacing', 'lineRule', 'keepNext', 'keepLines', 'pageBreakBefore',
@@ -198,10 +199,11 @@ function readTable(table: Table, offset: number, limit: number, column?: number)
   };
 }
 
-function readSelection(word: DocxReadAst['word'], request: Fields, scope: typeof scopes[number]): Fields {
+function readSelection(ast: DocxReadAst, request: Fields, scope: typeof scopes[number]): Fields {
+  const { word } = ast;
   const { id, query } = request;
   const objectScope = docxObjectScopes.find(value => value === scope);
-  if (id !== undefined && (typeof id !== 'string' || !id || !objectScope && !identifiers.has(scope))
+  if (id !== undefined && (typeof id !== 'string' || !id || !objectScope && !identifiers.has(scope) && scope !== 'package')
     || id === undefined && identifiers.has(scope)) {
     throw new TypeError(`Word ${scope} 读取${identifiers.has(scope) ? '需要' : '无需'}节点 id`);
   }
@@ -212,6 +214,7 @@ function readSelection(word: DocxReadAst['word'], request: Fields, scope: typeof
   const offset = boundedInteger(request.offset, 'offset', 0, Number.MAX_SAFE_INTEGER, 0);
   const limit = boundedInteger(request.limit, 'limit', 1, scope === 'paragraph' ? 8000 : 100,
     scope === 'paragraph' ? 1600 : scope === 'table' ? 6 : 24);
+  if (scope === 'package') return readDocxPackageView(ast, id as string | undefined, offset, limit);
   if (objectScope) return readDocxAgentObjects(word, objectScope, id as string | undefined, offset, limit);
   if (scope === 'overview') return {
     blockCount: word.blocks.length, trackChanges: word.trackChanges === true, revisionCount: word.revisions?.length ?? 0,
@@ -244,5 +247,5 @@ export function readDocxAgentView(ast: DocxReadAst, selector: unknown) {
   const request = selector as Fields;
   const scope = scopes.find(value => value === request.scope);
   if (!scope) throw new TypeError('Word 读取范围必须指定有效的 scope');
-  return { kind: 'docx.ast-selection', word: { scope, ...readSelection(ast.word, request, scope) } };
+  return { kind: 'docx.ast-selection', word: { scope, ...readSelection(ast, request, scope) } };
 }

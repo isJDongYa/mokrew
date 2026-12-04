@@ -111,10 +111,15 @@ export function wordRibbon(view: OfficeView, word: Fields, target: WordSelection
   const authoredColumns = records(columns.items);
   const columnSpacing = authoredColumns.length > 1 ? authoredColumns[0]?.spacing : columns.spacing;
   const initialColumns = numeric(columns.count) || 1;
+  const paragraphIndex = records(word.blocks).findIndex(block => block.id === paragraphId);
+  const paragraphSection = sections.find(section =>
+    paragraphIndex >= numeric(section.startBlockIndex) && paragraphIndex < numeric(section.endBlockIndex));
+  const paragraphColumns = paragraphSection
+    ? numeric(object(object(paragraphSection.pageLayout).columns).count) || 1 : initialColumns;
   const columnBreak = (edge: 'before' | 'after') => {
     const end = edge === 'before' ? runs.find(run => stringValue(run.text)) : runs.findLast(run => stringValue(run.text));
     const present = object(end?.break).kind === 'column';
-    return { present, command: paragraphId && initialColumns > 1 && !target.table && /\S/u.test(original) && word.trackChanges !== true
+    return { present, command: paragraphId && paragraphColumns > 1 && !target.table && /\S/u.test(original) && word.trackChanges !== true
       ? { kind: 'word.setParagraphColumnBreak', paragraphId, edge, enabled: !present } : undefined };
   };
   const breakBefore = columnBreak('before');

@@ -12,6 +12,7 @@ const paper = (index = 1) => '.document-body .office-page[data-document-page="' 
 const paragraph = index => '.document-body [data-paragraph="word:para:' + String(4200 + index).padStart(8, '0') + '"]';
 const reading = '.document-reading-controls:not([hidden])';
 const ribbon = '.document-ribbon:not([hidden])';
+const statusBar = '.document-toolbar:not([hidden])';
 const readPage = reading + ' .page-controls input[type=number]';
 const editPage = ribbon + ' .page-controls input[type=number]';
 const search = reading + ' input[type=search]';
@@ -98,7 +99,14 @@ export async function checkDocxReader({ openOffice, reopenSavedOffice, saveDocum
     assert.deepEqual(await visiblePapers(), [3]);
     await click(button('下一页', reading));
     assert.deepEqual(await visiblePapers(), [4]);
-    passed('DOCX-R001', 'DOCX-R002', 'DOCX-R006');
+    await jump(readPage, 1);
+    await jump(readPage, 4);
+    assert.deepEqual(await visiblePapers(), [4]);
+    await until(() => evaluate(query(paper(4)) + '?.innerText.includes("Reserved for an inspector")'),
+      'the direct page entry displays the final source paragraph');
+    assert.equal(await evaluate(query(wordPage) + '.innerText'), '第 4 / 4');
+    await shot('docx-42-reopened-reader-final-page');
+    passed('DOCX-R001', 'DOCX-R002', 'DOCX-R006', 'DOCX-U002', 'DOCX-U003', 'DOCX-U005', 'DOCX-U006', 'DOCX-V103');
 
     await click(button('对页', reading));
     await jump(readPage, 1);
@@ -138,7 +146,7 @@ export async function checkDocxReader({ openOffice, reopenSavedOffice, saveDocum
     assert.equal(await evaluate(query(zoom) + '.value'), '137%');
     assert.ok(Math.abs(await scale() - 1.37) < .01);
     await click(button('原始大小', reading));
-    passed('DOCX-R008', 'DOCX-R009', 'DOCX-R010', 'DOCX-R011');
+    passed('DOCX-R008', 'DOCX-R009', 'DOCX-R010', 'DOCX-R011', 'DOCX-U004');
 
     await click(button('文档导航', reading));
     await hit('show Word heading navigation', '.word-navigation-tabs button[aria-label=标题]');
@@ -159,6 +167,16 @@ export async function checkDocxReader({ openOffice, reopenSavedOffice, saveDocum
 
   await resize(1536, 960);
   await openOffice(reader, paper(4));
+  const baseBytes = readFileSync(join(project, reader));
+  const sourceId = await activeDocument();
+  const sourceStatus = await host.runtime.dispatch('document.status', { id: sourceId });
+  const activeTab = '.tab[data-active=true] button.title[aria-label=' + JSON.stringify(reader) + ']';
+  assert.equal(await evaluate(query(statusBar + ' .editor-status .document-format') + '?.textContent'), 'DOCX');
+  assert.ok(await evaluate(`(() => {
+    const footer = ${query(statusBar)}, format = footer.querySelector('.document-format');
+    const edit = footer.querySelector('.editor-tools ' + ${JSON.stringify(mode('编辑'))});
+    return Boolean(edit?.querySelector('.icon')) && format.getBoundingClientRect().right < edit.getBoundingClientRect().left;
+  })()`), 'the file format sits to the left of the edit icon in the document footer');
   await until(() => evaluate(query(wordPage) + '?.innerText === "第 1 / 4"'), 'physical Word page appears in the status bar');
   assert.match(await evaluate(query(wordCount) + '.innerText'), /^正文词数 [1-9][0-9]+$/u);
   assert.equal(await evaluate(query(paper(1)) + '.style.backgroundColor'), 'rgb(247, 249, 243)');
@@ -222,13 +240,16 @@ export async function checkDocxReader({ openOffice, reopenSavedOffice, saveDocum
 
   await click(button('单页查看', reading));
   await jump(readPage, 1);
+  await wait(search, 'the read-only toolbar exposes its search field');
+  await evaluate(query(search) + '.focus()');
+  assert.equal(await evaluate('document.activeElement === ' + query(search)), true);
   await pressEnter(search, 'Valve readback');
   await until(() => evaluate(`(() => {
     const range = [...(CSS.highlights.get('echo-word-find') ?? [])][0];
     return ${query(readPage)}?.value === '2' && range?.toString() === 'Valve readback' &&
       range.startContainer !== range.endContainer && range.getClientRects().length >= 3;
   })()`), 'document search highlights one complete range across three distinct formatted runs');
-  passed('DOCX-R020');
+  passed('DOCX-R020', 'DOCX-U001');
   const anchored = await pageValue();
   await click(button('连续查看', reading));
   await frame();
@@ -277,10 +298,45 @@ export async function checkDocxReader({ openOffice, reopenSavedOffice, saveDocum
   passed('DOCX-R032');
 
   await jump(readPage, 2);
-  await enterEdit();
+  await hit('edit from the right end of the document footer', statusBar + ' .editor-tools ' + mode('编辑'));
+  await wait(ribbon, 'the native edit workbench replaces the reading toolbar');
+  assert.equal(await activeDocument(), sourceId);
+  await wait(activeTab, 'the original file tab remains active in edit mode');
+  await hit('open the native Insert ribbon', tab('插入'));
+  await wait(button('插入段落'), 'Insert activates its own controls');
+  assert.equal(await evaluate(query(tab('插入')) + '?.getAttribute("aria-selected")'), 'true');
   await jump(editPage, 3);
   await returnToReader();
+  assert.equal(await activeDocument(), sourceId);
+  await wait(activeTab, 'the original file tab remains active in read mode');
   await until(() => evaluate(query(readPage) + '?.value === "2"'), 'reading returns to the pre-edit paper anchor');
+  assert.equal(await evaluate(`Object.keys(localStorage).some(key => key.endsWith(${JSON.stringify(':document-word-page:' + sourceId)})
+    && localStorage.getItem(key) === '2')`), true);
+  assert.deepEqual(readFileSync(join(project, reader)), baseBytes);
+  const afterViewport = await host.runtime.dispatch('document.status', { id: sourceId });
+  assert.equal(afterViewport.cursor, sourceStatus.cursor);
+  assert.equal(afterViewport.version, sourceStatus.version);
+  assert.equal(afterViewport.dirty, false);
+  await shot('docx-42-reader-viewport-restored');
+  passed('DOCX-A011', 'DOCX-U007', 'DOCX-U008', 'DOCX-U009', 'DOCX-U012', 'DOCX-E001', 'DOCX-E005');
+
+  await jump(readPage, 1);
+  await select(paragraph(6), 0, 8);
+  await evaluate(query(paragraph(6)) + '.focus({preventScroll:true})');
+  await key('F2');
+  await evaluate(`(() => {
+    const data = new DataTransfer();
+    data.setData('text/plain', 'This text must never be written into the reader.');
+    ${query(paragraph(6))}.dispatchEvent(new ClipboardEvent('paste', { bubbles:true, cancelable:true, clipboardData:data }));
+  })()`);
+  await frame();
+  assert.equal(await evaluate('Boolean(' + query(ribbon + ', .document-body .document-inline-input') + ')'), false);
+  assert.doesNotMatch(await evaluate(query(paper(1)) + '.innerText'), /This text must never be written/u);
+  assert.equal((await host.runtime.dispatch('document.status', { id: sourceId })).revision, afterViewport.revision);
+  await assert.rejects(host.runtime.dispatch('document.command', { id: sourceId, command: {
+    kind:'word.setRunFormat', paragraphId:'word:para:00004206', startOffset:0, endOffset:8, format:{ italic:true },
+  } }), /文档处于只读模式/u);
+  passed('DOCX-E019');
   await jump(readPage, 1);
   await enterEdit();
   await select(paragraph(6), 0, 8);
