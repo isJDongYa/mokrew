@@ -5,6 +5,10 @@ import { test } from 'node:test';
 import { unzipSync, zipSync } from 'fflate';
 import { recipientRuleFixtures } from './docx-recipient-rules-cases.mjs';
 import { createDocxDocumentSession as open } from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/session.js';
+import { compileDocxArchive } from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/compiler/package.js';
+import { parseDocxDocumentAst } from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/parser/document.js';
+import { readDocxXmlPart } from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/parser/xmlPart.js';
+import { readOoxmlArchive } from '../dist/tree/node_modules/@mokrew/document/dist/opc/opc/package.js';
 
 const fixtures = join(resolve(process.argv[2] ?? '../../test_echo_code/test1'), '__echoink_document_fixtures__', 'docx');
 const [standard, legacy, csv] = recipientRuleFixtures;
@@ -27,6 +31,7 @@ const copy = (name, bytes) => {
 
 test('DOCX-P225 honors existing native keyed inclusion rules and persists a selection across file reopening and recipient reorder', async () => {
   const session = reads(standard);
+  const initial = session.ast();
   const origin = session.ast().word.mailMergeSource;
   assert.deepEqual(origin.recipientRules, [
     { active: false, column: 0, tag: 'RC0yQg==' }, { active: true, column: 0, tag: 'RC00RA==' },
@@ -37,7 +42,13 @@ test('DOCX-P225 honors existing native keyed inclusion rules and persists a sele
   assert.ok(!names(merged(session).preview()).includes('Recipient: Bo Chen'));
   select(session, 1, true);
   select(session, 2, false);
+  const changed = session.ast();
+  assert.equal(changed.mainPart, initial.mainPart);
+  assert.deepEqual(changed.word.mailMergeSource.excludedRecords, [2]);
+  assert.equal(changed.xmlParts.find(part => part.path === 'word/recipientData.xml').modified, true);
+  assert.equal(changed.xmlParts.find(part => part.path === 'word/_rels/settings.xml.rels').modified, true);
   const saved = session.save();
+  assert.deepEqual(unzipSync(compileDocxArchive(changed, readOoxmlArchive(input(standard)))), unzipSync(saved));
   const reopened = open(standard, saved);
   assert.equal(session.state().legacyFallbackCount, 0);
   assert.deepEqual(reopened.ast().word.mailMergeSource.excludedRecords, [2]);
@@ -76,4 +87,17 @@ test('DOCX-P225 consumes Microsoft Word hashed recipient rules and stores padded
   const restored = open(legacy, reopened.save());
   assert.equal(restored.ast().word.mailMergeSource.excludedRecords, undefined);
   assert.ok(!Object.hasOwn(unzipSync(restored.serialize()), 'word/recipientData.xml'));
+});
+
+test('DOCX recipient rules preserve the empty and oversized source safeguards after indexing XML parts', () => {
+  const rulesPath = 'word/recipientData.xml';
+  const archive = unzipSync(input(standard));
+  const source = archive[rulesPath];
+  archive[rulesPath] = new Uint8Array();
+  assert.equal(open(standard, zipSync(archive)).ast().word.mailMergeSource.recipientRules, undefined);
+
+  const entries = readOoxmlArchive(input(standard));
+  entries.set(rulesPath, Buffer.concat([source, Buffer.alloc(5 * 1024 * 1024, ' ')]));
+  const indexed = readDocxXmlPart(rulesPath, entries);
+  assert.equal(parseDocxDocumentAst(entries, standard, [indexed]).word.mailMergeSource.recipientRules, undefined);
 });

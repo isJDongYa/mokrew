@@ -3,8 +3,7 @@
 import { nextDocumentGuid, nextDocumentIdentifierBytes } from '@mokrew/document/opc/opc/documentIdentifier';
 import * as path from 'node:path';
 import { resolveOfficeDocumentPart } from '@mokrew/document/opc/projection/xml';
-import { OOXML_NAMESPACE, childOoxmlElements, findOoxmlElements, getOoxmlAttribute, ooxmlElement, ooxmlName, parseOoxmlXml, serializeOoxmlXml, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/index';
-import { officePackageFromArchive, readArchiveText, writeArchiveText, } from '@mokrew/document/opc/opc/package';
+import { OOXML_NAMESPACE, childOoxmlElements, findOoxmlElements, getOoxmlAttribute, ooxmlElement, ooxmlName, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/index';
 import { syntheticWordParagraphId } from '../../wordIdentifiers.js';
 import { findWordCustomXmlParent, parseWordCustomXmlStores, resolveWordCustomXmlBinding, setWordCustomXmlSelectionValue, } from '../../parser/customXmlBinding.js';
 import { parseWordAltChunkSource, } from '../../parser/wordAltChunk.js';
@@ -96,6 +95,7 @@ function pasteWordParagraphs(context, entries, partPath, command) {
 }
 
 function addWordComment(entries, documentPartPath, context, command, clock) {
+    const parts = context.partChanges;
     let startParagraph = requireParagraph(context, command.startParagraphId);
     let endParagraph = requireParagraph(context, command.endParagraphId);
     const paragraphs = wordParagraphs(context);
@@ -111,10 +111,11 @@ function addWordComment(entries, documentPartPath, context, command, clock) {
     const commentText = command.text.trim();
     const author = command.author.trim();
     validateWordCommentTextAndAuthor(commentText, author, command.initials, command.date);
-    const commentsPartPath = findRelatedWordPart(entries, documentPartPath, /\/comments$/u) ?? path.posix.join(path.posix.dirname(documentPartPath), 'comments.xml');
-    const commentsDocument = entries.has(commentsPartPath)
-        ? parseOoxmlXml(readArchiveText(entries, commentsPartPath), commentsPartPath)
-        : parseOoxmlXml(`<w:comments xmlns:w="${context.wordNamespace}" xmlns:w14="${OOXML_NAMESPACE.word2010}"/>`, commentsPartPath);
+    const relatedPartPath = findRelatedWordPart(entries, documentPartPath, /\/comments$/u, parts);
+    const commentsPartPath = relatedPartPath ?? path.posix.join(path.posix.dirname(documentPartPath), 'comments.xml');
+    const commentsDocument = parts.has(commentsPartPath)
+        ? parts.read(commentsPartPath)
+        : createReviewPart('w', 'comments', context.wordNamespace);
     const commentsRoot = commentsDocument.children.find((node) => node.kind === 'element' && wordNamespaces.has(node.name.namespaceUri) && node.name.localName === 'comments');
     if (!commentsRoot)
         throw new Error(`DOCX comments root is missing: ${commentsPartPath}`);
@@ -123,12 +124,7 @@ function addWordComment(entries, documentPartPath, context, command, clock) {
         .map((element) => Number(getOoxmlAttribute(element, context.wordNamespace, 'id')))
         .filter((value) => Number.isSafeInteger(value) && value >= 0);
     const id = String(existingIds.length > 0 ? Math.max(...existingIds) + 1 : 0);
-    const commentContext = {
-        ...context,
-        document: commentsDocument,
-        root: commentsRoot,
-        body: commentsRoot,
-    };
+    const commentContext = wordCommentContext(context, commentsDocument, commentsRoot);
     const commentParagraph = createWordCommentParagraph(commentContext, commentText);
     const comment = wordElement(commentContext, 'comment', [
         wordAttribute(commentContext, 'id', id),
@@ -137,7 +133,7 @@ function addWordComment(entries, documentPartPath, context, command, clock) {
         wordAttribute(commentContext, 'date', command.date ?? requireDocumentClock(clock).now().toISOString()),
     ], [commentParagraph]);
     commentsRoot.children.push(comment);
-    writeArchiveText(entries, commentsPartPath, serializeOoxmlXml(commentsDocument));
+    parts.write(commentsPartPath, commentsDocument);
     insertCommentBoundary(context, startParagraph, start, wordElement(context, 'commentRangeStart', [
         wordAttribute(context, 'id', id),
     ]));
@@ -147,13 +143,26 @@ function addWordComment(entries, documentPartPath, context, command, clock) {
     endParagraph.children.splice(rangeEndIndex + 1, 0, wordElement(context, 'r', [], [
         wordElement(context, 'commentReference', [wordAttribute(context, 'id', id)]),
     ]));
-    ensurePartRelationship(entries, documentPartPath, context.wordNamespace === OOXML_NAMESPACE.strictWordprocessingml
+    if (!relatedPartPath) ensurePartRelationship(entries, documentPartPath, context.wordNamespace === OOXML_NAMESPACE.strictWordprocessingml
         ? 'http://purl.oclc.org/ooxml/officeDocument/relationships/comments'
-        : 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments', path.posix.relative(path.posix.dirname(documentPartPath), commentsPartPath));
-    ensureContentTypeOverride(entries, `/${commentsPartPath}`, 'application/vnd.openxmlformats-officedocument.wordprocessingml.comments+xml');
-    if (openCommentsIdsPart(entries, documentPartPath)) {
+        : 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments',
+        path.posix.relative(path.posix.dirname(documentPartPath), commentsPartPath), undefined, parts);
+    ensureContentTypeOverride(entries, `/${commentsPartPath}`, 'application/vnd.openxmlformats-officedocument.wordprocessingml.comments+xml', parts);
+    if (openCommentsIdsPart(entries, documentPartPath, parts)) {
         ensureWordCommentDurableId(entries, documentPartPath, context, id);
     }
+}
+
+function wordCommentContext(context, document, root) {
+    const wordPrefix = root.name.prefix || 'w';
+    if (!root.name.prefix) ensureNamespace(root, wordPrefix, root.name.namespaceUri);
+    return { ...context, document, root, body: root, wordNamespace: root.name.namespaceUri, wordPrefix };
+}
+
+function createReviewPart(prefix, localName, namespace) {
+    const root = ooxmlElement(ooxmlName(prefix, localName, namespace));
+    ensureNamespace(root, prefix, namespace);
+    return { kind: 'document', children: [root] };
 }
 
 function insertWordBookmark(context, command) {
@@ -222,6 +231,7 @@ function validatedWordBookmarkName(value) {
 }
 
 function updateWordComment(entries, documentPartPath, context, command) {
+    const parts = context.partChanges;
     const id = command.commentId.trim();
     if (!id)
         throw new TypeError('DOCX comment id must not be empty');
@@ -229,13 +239,13 @@ function updateWordComment(entries, documentPartPath, context, command) {
         .filter((field) => command[field] !== undefined);
     if (changedFields.length === 0)
         throw new TypeError('DOCX comment update must contain at least one change');
-    const commentsPartPath = findRelatedWordPart(entries, documentPartPath, /\/comments$/u)
-        ?? (entries.has(path.posix.join(path.posix.dirname(documentPartPath), 'comments.xml'))
+    const commentsPartPath = findRelatedWordPart(entries, documentPartPath, /\/comments$/u, parts)
+        ?? (parts.has(path.posix.join(path.posix.dirname(documentPartPath), 'comments.xml'))
             ? path.posix.join(path.posix.dirname(documentPartPath), 'comments.xml')
             : undefined);
     if (!commentsPartPath)
         throw new Error(`DOCX comment was not found: ${id}`);
-    const commentsDocument = parseOoxmlXml(readArchiveText(entries, commentsPartPath), commentsPartPath);
+    const commentsDocument = parts.read(commentsPartPath);
     const commentsRoot = commentsDocument.children.find((node) => node.kind === 'element'
         && wordNamespaces.has(node.name.namespaceUri) && node.name.localName === 'comments');
     const comment = commentsRoot && childOoxmlElements(commentsRoot).find((node) => wordNamespaces.has(node.name.namespaceUri)
@@ -243,9 +253,10 @@ function updateWordComment(entries, documentPartPath, context, command) {
         && getOoxmlAttribute(node, context.wordNamespace, 'id') === id);
     if (!commentsRoot || !comment)
         throw new Error(`DOCX comment was not found: ${id}`);
-    const currentAuthor = getOoxmlAttribute(comment, context.wordNamespace, 'author') ?? '';
-    const currentInitials = getOoxmlAttribute(comment, context.wordNamespace, 'initials');
-    const currentDate = getOoxmlAttribute(comment, context.wordNamespace, 'date');
+    const commentContext = wordCommentContext(context, commentsDocument, commentsRoot);
+    const currentAuthor = getOoxmlAttribute(comment, commentContext.wordNamespace, 'author') ?? '';
+    const currentInitials = getOoxmlAttribute(comment, commentContext.wordNamespace, 'initials');
+    const currentDate = getOoxmlAttribute(comment, commentContext.wordNamespace, 'date');
     const nextText = command.text === undefined ? undefined : command.text.trim();
     const nextAuthor = command.author === undefined ? currentAuthor : command.author.trim();
     const nextInitials = command.initials === undefined ? currentInitials : command.initials ?? undefined;
@@ -253,37 +264,32 @@ function updateWordComment(entries, documentPartPath, context, command) {
     validateWordCommentTextAndAuthor(nextText ?? 'preserved', nextAuthor, nextInitials, nextDate);
     if (nextText !== undefined) {
         const paragraphId = ensureCommentParagraphIdentifier(commentsRoot, comment);
-        const commentContext = {
-            ...context,
-            document: commentsDocument,
-            root: commentsRoot,
-            body: commentsRoot,
-        };
         const replacement = createWordCommentParagraph(commentContext, nextText);
         ensureNamespace(commentsRoot, 'w14', OOXML_NAMESPACE.word2010);
         setOoxmlAttribute(replacement, ooxmlName('w14', 'paraId', OOXML_NAMESPACE.word2010), paragraphId);
         comment.children = [replacement];
     }
     if (command.author !== undefined)
-        setOoxmlAttribute(comment, wordName(context, 'author'), nextAuthor);
+        setOoxmlAttribute(comment, wordName(commentContext, 'author'), nextAuthor);
     if (command.initials !== undefined)
-        setOoxmlAttribute(comment, wordName(context, 'initials'), nextInitials);
+        setOoxmlAttribute(comment, wordName(commentContext, 'initials'), nextInitials);
     if (command.date !== undefined)
-        setOoxmlAttribute(comment, wordName(context, 'date'), nextDate);
-    writeArchiveText(entries, commentsPartPath, serializeOoxmlXml(commentsDocument));
+        setOoxmlAttribute(comment, wordName(commentContext, 'date'), nextDate);
+    parts.write(commentsPartPath, commentsDocument);
 }
 
 function deleteWordComment(entries, documentPartPath, context, commentId) {
+    const parts = context.partChanges;
     const id = commentId.trim();
     if (!id)
         throw new TypeError('DOCX comment id must not be empty');
-    const commentsPartPath = findRelatedWordPart(entries, documentPartPath, /\/comments$/u)
-        ?? (entries.has(path.posix.join(path.posix.dirname(documentPartPath), 'comments.xml'))
+    const commentsPartPath = findRelatedWordPart(entries, documentPartPath, /\/comments$/u, parts)
+        ?? (parts.has(path.posix.join(path.posix.dirname(documentPartPath), 'comments.xml'))
             ? path.posix.join(path.posix.dirname(documentPartPath), 'comments.xml')
             : undefined);
     if (!commentsPartPath)
         throw new Error(`DOCX comment was not found: ${id}`);
-    const commentsDocument = parseOoxmlXml(readArchiveText(entries, commentsPartPath), commentsPartPath);
+    const commentsDocument = parts.read(commentsPartPath);
     const commentsRoot = commentsDocument.children.find((node) => node.kind === 'element' && wordNamespaces.has(node.name.namespaceUri) && node.name.localName === 'comments');
     if (!commentsRoot)
         throw new Error(`DOCX comments root is missing: ${commentsPartPath}`);
@@ -298,30 +304,22 @@ function deleteWordComment(entries, documentPartPath, context, commentId) {
     if (!comments.some((comment) => getOoxmlAttribute(comment, context.wordNamespace, 'id') === id)) {
         throw new Error(`DOCX comment was not found: ${id}`);
     }
-    const extended = openCommentsExtended(entries, documentPartPath);
-    const parentByParagraphId = new Map();
+    const extended = openCommentsExtended(entries, documentPartPath, parts);
+    const commentIdByParagraphId = new Map([...paragraphIdByCommentId].map(([commentIdentifier, paragraphIdentifier]) => [paragraphIdentifier, commentIdentifier]));
+    const repliesByCommentId = new Map();
     if (extended) {
-        for (const extension of childOoxmlElements(extended.root)) {
-            const paragraphId = getOoxmlAttribute(extension, undefined, 'paraId');
-            const parentParagraphId = getOoxmlAttribute(extension, undefined, 'paraIdParent');
-            if (paragraphId && parentParagraphId)
-                parentByParagraphId.set(paragraphId.toUpperCase(), parentParagraphId.toUpperCase());
+        for (const extension of childOoxmlElements(extended.root, OOXML_NAMESPACE.word2012, 'commentEx')) {
+            const reply = commentIdByParagraphId.get(getOoxmlAttribute(extension, undefined, 'paraId')?.toUpperCase());
+            const parent = commentIdByParagraphId.get(getOoxmlAttribute(extension, undefined, 'paraIdParent')?.toUpperCase());
+            if (!reply || !parent) continue;
+            const replies = repliesByCommentId.get(parent) ?? [];
+            replies.push(reply);
+            repliesByCommentId.set(parent, replies);
         }
     }
     const deletedIds = new Set([id]);
-    let expanded = true;
-    while (expanded) {
-        expanded = false;
-        for (const [candidateId, paragraphId] of paragraphIdByCommentId) {
-            const parentParagraphId = parentByParagraphId.get(paragraphId);
-            const parentCommentId = parentParagraphId
-                ? [...paragraphIdByCommentId].find(([, value]) => value === parentParagraphId)?.[0]
-                : undefined;
-            if (parentCommentId && deletedIds.has(parentCommentId) && !deletedIds.has(candidateId)) {
-                deletedIds.add(candidateId);
-                expanded = true;
-            }
-        }
+    for (const deletedId of deletedIds) {
+        for (const reply of repliesByCommentId.get(deletedId) ?? []) deletedIds.add(reply);
     }
     commentsRoot.children = commentsRoot.children.filter((node) => !(node.kind === 'element'
         && wordNamespaces.has(node.name.namespaceUri)
@@ -336,25 +334,27 @@ function deleteWordComment(entries, documentPartPath, context, commentId) {
     }));
     if (extended) {
         extended.root.children = extended.root.children.filter((node) => !(node.kind === 'element'
+            && node.name.namespaceUri === OOXML_NAMESPACE.word2012 && node.name.localName === 'commentEx'
             && deletedParagraphIds.has((getOoxmlAttribute(node, undefined, 'paraId') ?? '').toUpperCase())));
-        writeArchiveText(entries, extended.partPath, serializeOoxmlXml(extended.document));
+        parts.write(extended.partPath, extended.document);
     }
-    deleteWordCommentTaskMetadata(entries, documentPartPath, deletedParagraphIds);
-    writeArchiveText(entries, commentsPartPath, serializeOoxmlXml(commentsDocument));
+    deleteWordCommentTaskMetadata(entries, documentPartPath, parts, deletedParagraphIds);
+    parts.write(commentsPartPath, commentsDocument);
 }
 
 function replyWordComment(entries, documentPartPath, context, command, clock) {
+    const parts = context.partChanges;
     const parentId = command.commentId.trim();
     const text = command.text.trim();
     const author = command.author.trim();
     if (!parentId)
         throw new TypeError('DOCX parent comment id must not be empty');
     validateWordCommentTextAndAuthor(text, author, command.initials, command.date);
-    const commentsPartPath = findRelatedWordPart(entries, documentPartPath, /\/comments$/u)
+    const commentsPartPath = findRelatedWordPart(entries, documentPartPath, /\/comments$/u, parts)
         ?? path.posix.join(path.posix.dirname(documentPartPath), 'comments.xml');
-    if (!entries.has(commentsPartPath))
+    if (!parts.has(commentsPartPath))
         throw new Error(`DOCX comment was not found: ${parentId}`);
-    const commentsDocument = parseOoxmlXml(readArchiveText(entries, commentsPartPath), commentsPartPath);
+    const commentsDocument = parts.read(commentsPartPath);
     const commentsRoot = commentsDocument.children.find((node) => node.kind === 'element' && wordNamespaces.has(node.name.namespaceUri) && node.name.localName === 'comments');
     if (!commentsRoot)
         throw new Error(`DOCX comments root is missing: ${commentsPartPath}`);
@@ -366,12 +366,7 @@ function replyWordComment(entries, documentPartPath, context, command, clock) {
     const usedIds = comments.map((comment) => Number(getOoxmlAttribute(comment, context.wordNamespace, 'id')))
         .filter((value) => Number.isSafeInteger(value) && value >= 0);
     const id = String(usedIds.length > 0 ? Math.max(...usedIds) + 1 : 0);
-    const commentContext = {
-        ...context,
-        document: commentsDocument,
-        root: commentsRoot,
-        body: commentsRoot,
-    };
+    const commentContext = wordCommentContext(context, commentsDocument, commentsRoot);
     const replyParagraph = createWordCommentParagraph(commentContext, text);
     const replyParagraphId = commentParagraphIdentifier(replyParagraph);
     if (!replyParagraphId)
@@ -382,14 +377,14 @@ function replyWordComment(entries, documentPartPath, context, command, clock) {
         ...(command.initials ? [wordAttribute(commentContext, 'initials', command.initials)] : []),
         wordAttribute(commentContext, 'date', command.date ?? requireDocumentClock(clock).now().toISOString()),
     ], [replyParagraph]));
-    writeArchiveText(entries, commentsPartPath, serializeOoxmlXml(commentsDocument));
-    const extended = ensureCommentsExtended(entries, documentPartPath);
+    parts.write(commentsPartPath, commentsDocument);
+    const extended = ensureCommentsExtended(entries, documentPartPath, parts);
     ensureCommentExtension(extended.root, parentParagraphId);
     const replyExtension = ensureCommentExtension(extended.root, replyParagraphId);
     setOoxmlAttribute(replyExtension, ooxmlName('w15', 'paraIdParent', OOXML_NAMESPACE.word2012), parentParagraphId);
-    writeArchiveText(entries, extended.partPath, serializeOoxmlXml(extended.document));
+    parts.write(extended.partPath, extended.document);
     mirrorWordCommentAnchors(context, parentId, id);
-    if (openCommentsIdsPart(entries, documentPartPath)) {
+    if (openCommentsIdsPart(entries, documentPartPath, parts)) {
         ensureWordCommentDurableId(entries, documentPartPath, context, id);
     }
 }
@@ -422,14 +417,15 @@ function mirrorWordCommentAnchors(context, parentId, replyId) {
 }
 
 function setWordCommentResolved(entries, documentPartPath, context, commentId, resolved) {
+    const parts = context.partChanges;
     const id = commentId.trim();
     if (!id)
         throw new TypeError('DOCX comment id must not be empty');
-    const commentsPartPath = findRelatedWordPart(entries, documentPartPath, /\/comments$/u)
+    const commentsPartPath = findRelatedWordPart(entries, documentPartPath, /\/comments$/u, parts)
         ?? path.posix.join(path.posix.dirname(documentPartPath), 'comments.xml');
-    if (!entries.has(commentsPartPath))
+    if (!parts.has(commentsPartPath))
         throw new Error(`DOCX comment was not found: ${id}`);
-    const commentsDocument = parseOoxmlXml(readArchiveText(entries, commentsPartPath), commentsPartPath);
+    const commentsDocument = parts.read(commentsPartPath);
     const commentsRoot = commentsDocument.children.find((node) => node.kind === 'element' && wordNamespaces.has(node.name.namespaceUri) && node.name.localName === 'comments');
     const comment = commentsRoot && childOoxmlElements(commentsRoot).find((node) => wordNamespaces.has(node.name.namespaceUri)
         && node.name.localName === 'comment'
@@ -437,11 +433,11 @@ function setWordCommentResolved(entries, documentPartPath, context, commentId, r
     if (!commentsRoot || !comment)
         throw new Error(`DOCX comment was not found: ${id}`);
     const paragraphId = ensureCommentParagraphIdentifier(commentsRoot, comment);
-    writeArchiveText(entries, commentsPartPath, serializeOoxmlXml(commentsDocument));
-    const extended = ensureCommentsExtended(entries, documentPartPath);
+    parts.write(commentsPartPath, commentsDocument);
+    const extended = ensureCommentsExtended(entries, documentPartPath, parts);
     const extension = ensureCommentExtension(extended.root, paragraphId);
     setOoxmlAttribute(extension, ooxmlName('w15', 'done', OOXML_NAMESPACE.word2012), resolved ? '1' : '0');
-    writeArchiveText(entries, extended.partPath, serializeOoxmlXml(extended.document));
+    parts.write(extended.partPath, extended.document);
 }
 
 function validateWordCommentTextAndAuthor(text, author, initials, date) {
@@ -484,43 +480,61 @@ function ensureCommentParagraphIdentifier(commentsRoot, comment) {
     if (existing)
         return existing;
     const id = randomWordId();
-    ensureNamespace(commentsRoot, 'w14', OOXML_NAMESPACE.word2010);
+    ensureIgnorableNamespace(commentsRoot, 'w14', OOXML_NAMESPACE.word2010);
     setOoxmlAttribute(paragraph, ooxmlName('w14', 'paraId', OOXML_NAMESPACE.word2010), id);
     return id;
 }
 
-function openCommentsExtended(entries, documentPartPath) {
-    const partPath = findRelatedWordPart(entries, documentPartPath, /\/commentsExtended$/u)
-        ?? (entries.has(path.posix.join(path.posix.dirname(documentPartPath), 'commentsExtended.xml'))
-            ? path.posix.join(path.posix.dirname(documentPartPath), 'commentsExtended.xml')
-            : undefined);
-    if (!partPath)
-        return undefined;
-    const document = parseOoxmlXml(readArchiveText(entries, partPath), partPath);
-    const root = document.children.find((node) => node.kind === 'element' && node.name.localName === 'commentsEx');
-    if (!root)
-        throw new Error(`DOCX commentsExtended root is missing: ${partPath}`);
+const commentsExtendedPart = {
+    match: /\/commentsExtended$/u, fileName: 'commentsExtended.xml', localName: 'commentsEx', prefix: 'w15',
+    namespace: OOXML_NAMESPACE.word2012,
+    relationship: 'http://schemas.microsoft.com/office/2011/relationships/commentsExtended',
+    contentType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.commentsExtended+xml',
+};
+const commentsIdsPart = {
+    match: /\/commentsIds$/u, fileName: 'commentsIds.xml', localName: 'commentsIds', prefix: 'w16cid',
+    namespace: OOXML_NAMESPACE.word2016Cid,
+    relationship: 'http://schemas.microsoft.com/office/2016/09/relationships/commentsIds',
+    contentType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.commentsIds+xml',
+};
+const documentTasksPart = {
+    match: /\/documenttasks$/u, fileName: 'tasks.xml', localName: 'Tasks', prefix: 't',
+    namespace: OOXML_NAMESPACE.documentTasks,
+    relationship: 'http://schemas.microsoft.com/office/2019/05/relationships/documenttasks',
+    contentType: 'application/vnd.ms-office.documenttasks+xml',
+};
+
+function openWordReviewPart(entries, documentPartPath, parts, spec, ensure = false) {
+    const directory = path.posix.dirname(documentPartPath);
+    const relatedPart = findRelatedWordPart(entries, documentPartPath, spec.match, parts);
+    const partPath = relatedPart ?? path.posix.join(directory, spec.fileName);
+    const exists = parts.has(partPath);
+    if (!exists && !ensure) return undefined;
+    const document = exists ? parts.read(partPath) : createReviewPart(spec.prefix, spec.localName, spec.namespace);
+    const root = document.children.find(node => node.kind === 'element' && node.name.localName === spec.localName);
+    if (!root) throw new Error(`DOCX ${spec.localName} root is missing: ${partPath}`);
+    if (ensure) {
+        if (!relatedPart) ensurePartRelationship(entries, documentPartPath, spec.relationship,
+            path.posix.relative(directory, partPath), undefined, parts);
+        ensureContentTypeOverride(entries, `/${partPath}`, spec.contentType, parts);
+    }
     return { partPath, document, root };
 }
 
-function ensureCommentsExtended(entries, documentPartPath) {
-    const existing = openCommentsExtended(entries, documentPartPath);
-    const partPath = existing?.partPath ?? path.posix.join(path.posix.dirname(documentPartPath), 'commentsExtended.xml');
-    const document = existing?.document ?? parseOoxmlXml(`<w15:commentsEx xmlns:w15="${OOXML_NAMESPACE.word2012}"/>`, partPath);
-    const root = existing?.root ?? document.children.find((node) => node.kind === 'element' && node.name.localName === 'commentsEx');
-    if (!root)
-        throw new Error('DOCX commentsExtended root could not be created');
-    ensurePartRelationship(entries, documentPartPath, 'http://schemas.microsoft.com/office/2011/relationships/commentsExtended', path.posix.relative(path.posix.dirname(documentPartPath), partPath));
-    ensureContentTypeOverride(entries, `/${partPath}`, 'application/vnd.openxmlformats-officedocument.wordprocessingml.commentsExtended+xml');
-    return { partPath, document, root };
+function openCommentsExtended(entries, documentPartPath, parts) {
+    return openWordReviewPart(entries, documentPartPath, parts, commentsExtendedPart);
+}
+
+function ensureCommentsExtended(entries, documentPartPath, parts) {
+    return openWordReviewPart(entries, documentPartPath, parts, commentsExtendedPart, true);
 }
 
 function ensureCommentExtension(root, paragraphId) {
     const existing = childOoxmlElements(root).find((element) => element.name.localName === 'commentEx'
         && getOoxmlAttribute(element, undefined, 'paraId')?.toUpperCase() === paragraphId.toUpperCase());
+    ensureNamespace(root, 'w15', OOXML_NAMESPACE.word2012);
     if (existing)
         return existing;
-    ensureNamespace(root, 'w15', OOXML_NAMESPACE.word2012);
     const extension = ooxmlElement(ooxmlName('w15', 'commentEx', OOXML_NAMESPACE.word2012), [
         attribute(ooxmlName('w15', 'paraId', OOXML_NAMESPACE.word2012), paragraphId),
     ]);
@@ -529,6 +543,7 @@ function ensureCommentExtension(root, paragraphId) {
 }
 
 function createWordCommentTask(entries, documentPartPath, context, command, clock) {
+    const parts = context.partChanges;
     validateCommentTaskUser(command.actor, 'actor');
     validateCommentTaskTitle(command.title);
     validateCommentTaskSchedule(command.startDate, command.dueDate);
@@ -537,7 +552,7 @@ function createWordCommentTask(entries, documentPartPath, context, command, cloc
     const timestamp = commentTaskTimestamp(command.time, clock);
     const durableId = ensureWordCommentDurableId(entries, documentPartPath, context, command.commentId);
     const signedCommentId = durableIdToSignedDecimal(durableId);
-    const part = ensureDocumentTasksPart(entries, documentPartPath);
+    const part = ensureDocumentTasksPart(entries, documentPartPath, parts);
     const taskId = randomTaskGuid();
     const task = taskElement('Task', [taskAttribute('id', taskId)]);
     task.children.push(commentTaskAnchor(signedCommentId));
@@ -564,10 +579,11 @@ function createWordCommentTask(entries, documentPartPath, context, command, cloc
         ]));
     }
     part.root.children.push(task);
-    writeArchiveText(entries, part.partPath, serializeOoxmlXml(part.document));
+    parts.write(part.partPath, part.document);
 }
 
-function updateWordCommentTask(entries, documentPartPath, command, clock) {
+function updateWordCommentTask(entries, documentPartPath, context, command, clock) {
+    const parts = context.partChanges;
     validateCommentTaskUser(command.actor, 'actor');
     validateCommentTaskTitle(command.title);
     validateCommentTaskPriority(command.priority);
@@ -575,7 +591,7 @@ function updateWordCommentTask(entries, documentPartPath, command, clock) {
     const assignees = command.assignees === undefined
         ? undefined
         : validateCommentTaskUsers(command.assignees);
-    const part = openDocumentTasksPart(entries, documentPartPath);
+    const part = openDocumentTasksPart(entries, documentPartPath, parts);
     if (!part)
         throw new Error(`DOCX comment task was not found: ${command.taskId}`);
     const task = findDocumentTask(part.root, command.taskId);
@@ -623,12 +639,13 @@ function updateWordCommentTask(entries, documentPartPath, command, clock) {
     }
     if (!changed)
         throw new TypeError('DOCX comment task update must contain at least one change');
-    writeArchiveText(entries, part.partPath, serializeOoxmlXml(part.document));
+    parts.write(part.partPath, part.document);
 }
 
-function undoWordCommentTaskEvent(entries, documentPartPath, command, clock) {
+function undoWordCommentTaskEvent(entries, documentPartPath, context, command, clock) {
+    const parts = context.partChanges;
     validateCommentTaskUser(command.actor, 'actor');
-    const part = openDocumentTasksPart(entries, documentPartPath);
+    const part = openDocumentTasksPart(entries, documentPartPath, parts);
     const task = part && findDocumentTask(part.root, command.taskId);
     if (!part || !task)
         throw new Error(`DOCX comment task was not found: ${command.taskId}`);
@@ -647,18 +664,19 @@ function undoWordCommentTaskEvent(entries, documentPartPath, command, clock) {
         history.children.pop();
         throw new Error('DOCX comment task undo would leave an invalid task history');
     }
-    writeArchiveText(entries, part.partPath, serializeOoxmlXml(part.document));
+    parts.write(part.partPath, part.document);
 }
 
 function ensureWordCommentDurableId(entries, documentPartPath, context, commentId) {
+    const parts = context.partChanges;
     const id = commentId.trim();
     if (!id)
         throw new TypeError('DOCX comment id must not be empty');
-    const commentsPartPath = findRelatedWordPart(entries, documentPartPath, /\/comments$/u)
+    const commentsPartPath = findRelatedWordPart(entries, documentPartPath, /\/comments$/u, parts)
         ?? path.posix.join(path.posix.dirname(documentPartPath), 'comments.xml');
-    if (!entries.has(commentsPartPath))
+    if (!parts.has(commentsPartPath))
         throw new Error(`DOCX comment was not found: ${id}`);
-    const commentsDocument = parseOoxmlXml(readArchiveText(entries, commentsPartPath), commentsPartPath);
+    const commentsDocument = parts.read(commentsPartPath);
     const commentsRoot = commentsDocument.children.find((node) => node.kind === 'element' && wordNamespaces.has(node.name.namespaceUri) && node.name.localName === 'comments');
     const comment = commentsRoot && childOoxmlElements(commentsRoot).find((node) => wordNamespaces.has(node.name.namespaceUri)
         && node.name.localName === 'comment'
@@ -666,8 +684,8 @@ function ensureWordCommentDurableId(entries, documentPartPath, context, commentI
     if (!commentsRoot || !comment)
         throw new Error(`DOCX comment was not found: ${id}`);
     const paragraphId = ensureCommentParagraphIdentifier(commentsRoot, comment).toUpperCase();
-    writeArchiveText(entries, commentsPartPath, serializeOoxmlXml(commentsDocument));
-    const ids = ensureCommentsIdsPart(entries, documentPartPath);
+    parts.write(commentsPartPath, commentsDocument);
+    const ids = ensureCommentsIdsPart(entries, documentPartPath, parts);
     const existing = childOoxmlElements(ids.root).find((element) => element.name.localName === 'commentId'
         && getOoxmlAttribute(element, undefined, 'paraId')?.toUpperCase() === paragraphId);
     const existingDurableId = normalizeDurableId(getOoxmlAttribute(existing, undefined, 'durableId'));
@@ -687,73 +705,33 @@ function ensureWordCommentDurableId(entries, documentPartPath, context, commentI
             attribute(ooxmlName('w16cid', 'durableId', OOXML_NAMESPACE.word2016Cid), durableId),
         ]));
     }
-    writeArchiveText(entries, ids.partPath, serializeOoxmlXml(ids.document));
+    parts.write(ids.partPath, ids.document);
     return durableId;
 }
 
-function openCommentsIdsPart(entries, documentPartPath) {
-    const partPath = findRelatedWordPart(entries, documentPartPath, /\/commentsIds$/u)
-        ?? (entries.has(path.posix.join(path.posix.dirname(documentPartPath), 'commentsIds.xml'))
-            ? path.posix.join(path.posix.dirname(documentPartPath), 'commentsIds.xml')
-            : undefined);
-    if (!partPath)
-        return undefined;
-    const document = parseOoxmlXml(readArchiveText(entries, partPath), partPath);
-    const root = document.children.find((node) => node.kind === 'element' && node.name.localName === 'commentsIds');
-    if (!root)
-        throw new Error(`DOCX commentsIds root is missing: ${partPath}`);
-    return { partPath, document, root };
+function openCommentsIdsPart(entries, documentPartPath, parts) {
+    return openWordReviewPart(entries, documentPartPath, parts, commentsIdsPart);
 }
 
-function ensureCommentsIdsPart(entries, documentPartPath) {
-    const existing = openCommentsIdsPart(entries, documentPartPath);
-    if (existing)
-        return existing;
-    const partPath = path.posix.join(path.posix.dirname(documentPartPath), 'commentsIds.xml');
-    const document = parseOoxmlXml(`<w16cid:commentsIds xmlns:w16cid="${OOXML_NAMESPACE.word2016Cid}"/>`, partPath);
-    const root = document.children.find((node) => node.kind === 'element' && node.name.localName === 'commentsIds');
-    if (!root)
-        throw new Error('DOCX commentsIds root could not be created');
-    ensurePartRelationship(entries, documentPartPath, 'http://schemas.microsoft.com/office/2016/09/relationships/commentsIds', path.posix.relative(path.posix.dirname(documentPartPath), partPath));
-    ensureContentTypeOverride(entries, `/${partPath}`, 'application/vnd.openxmlformats-officedocument.wordprocessingml.commentsIds+xml');
-    return { partPath, document, root };
+function ensureCommentsIdsPart(entries, documentPartPath, parts) {
+    return openWordReviewPart(entries, documentPartPath, parts, commentsIdsPart, true);
 }
 
-function openDocumentTasksPart(entries, documentPartPath) {
-    const partPath = findRelatedWordPart(entries, documentPartPath, /\/documenttasks$/u)
-        ?? (entries.has(path.posix.join(path.posix.dirname(documentPartPath), 'tasks.xml'))
-            ? path.posix.join(path.posix.dirname(documentPartPath), 'tasks.xml')
-            : undefined);
-    if (!partPath)
-        return undefined;
-    const document = parseOoxmlXml(readArchiveText(entries, partPath), partPath);
-    const root = document.children.find((node) => node.kind === 'element' && node.name.localName === 'Tasks');
-    if (!root)
-        throw new Error(`DOCX document tasks root is missing: ${partPath}`);
-    return { partPath, document, root };
+function openDocumentTasksPart(entries, documentPartPath, parts) {
+    return openWordReviewPart(entries, documentPartPath, parts, documentTasksPart);
 }
 
-function ensureDocumentTasksPart(entries, documentPartPath) {
-    const existing = openDocumentTasksPart(entries, documentPartPath);
-    if (existing)
-        return existing;
-    const partPath = path.posix.join(path.posix.dirname(documentPartPath), 'tasks.xml');
-    const document = parseOoxmlXml(`<t:Tasks xmlns:t="${OOXML_NAMESPACE.documentTasks}"/>`, partPath);
-    const root = document.children.find((node) => node.kind === 'element' && node.name.localName === 'Tasks');
-    if (!root)
-        throw new Error('DOCX document tasks root could not be created');
-    ensurePartRelationship(entries, documentPartPath, 'http://schemas.microsoft.com/office/2019/05/relationships/documenttasks', path.posix.relative(path.posix.dirname(documentPartPath), partPath));
-    ensureContentTypeOverride(entries, `/${partPath}`, 'application/vnd.ms-office.documenttasks+xml');
-    return { partPath, document, root };
+function ensureDocumentTasksPart(entries, documentPartPath, parts) {
+    return openWordReviewPart(entries, documentPartPath, parts, documentTasksPart, true);
 }
 
-function deleteWordCommentTaskMetadata(entries, documentPartPath, paragraphIds) {
-    const commentsIds = openCommentsIdsPart(entries, documentPartPath);
+function deleteWordCommentTaskMetadata(entries, documentPartPath, parts, paragraphIds) {
+    const commentsIds = openCommentsIdsPart(entries, documentPartPath, parts);
     if (!commentsIds)
         return;
     const durableIds = new Set();
     commentsIds.root.children = commentsIds.root.children.filter((node) => {
-        if (node.kind !== 'element' || node.name.localName !== 'commentId')
+        if (node.kind !== 'element' || node.name.namespaceUri !== OOXML_NAMESPACE.word2016Cid || node.name.localName !== 'commentId')
             return true;
         const paragraphId = getOoxmlAttribute(node, undefined, 'paraId')?.toUpperCase();
         if (!paragraphId || !paragraphIds.has(paragraphId))
@@ -763,19 +741,19 @@ function deleteWordCommentTaskMetadata(entries, documentPartPath, paragraphIds) 
             durableIds.add(durableId);
         return false;
     });
-    writeArchiveText(entries, commentsIds.partPath, serializeOoxmlXml(commentsIds.document));
+    parts.write(commentsIds.partPath, commentsIds.document);
     if (durableIds.size === 0)
         return;
-    const tasks = openDocumentTasksPart(entries, documentPartPath);
+    const tasks = openDocumentTasksPart(entries, documentPartPath, parts);
     if (!tasks)
         return;
     tasks.root.children = tasks.root.children.filter((node) => {
-        if (node.kind !== 'element' || node.name.localName !== 'Task')
+        if (node.kind !== 'element' || node.name.namespaceUri !== OOXML_NAMESPACE.documentTasks || node.name.localName !== 'Task')
             return true;
         const anchor = currentDocumentTaskAnchor(node);
         return !anchor || !durableIds.has(signedDecimalToDurableId(anchor));
     });
-    writeArchiveText(entries, tasks.partPath, serializeOoxmlXml(tasks.document));
+    parts.write(tasks.partPath, tasks.document);
 }
 
 function findDocumentTask(root, taskId) {

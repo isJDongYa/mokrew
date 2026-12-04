@@ -1,17 +1,27 @@
 type Fields = Record<string, unknown>;
 type ChartSeries = Fields & { name?: string; categories?: readonly string[]; values?: readonly number[] };
 type Chart = { format: string; title?: string; workbook?: Fields; plots: readonly { type: string; series: readonly ChartSeries[] }[] };
-export type DocxAgentDrawing = { id: string; drawingId?: string; partPath?: string; chart?: Chart };
+type Diagram = Fields & {
+  parts?: Fields;
+  nodes: readonly (Fields & { id: string; type: string })[];
+  connections: readonly { type: string; sourceId: string; destinationId: string; sourceOrder?: number }[];
+};
+export type DocxAgentDrawing = { id: string; drawingId?: string; partPath?: string; chart?: Chart; diagram?: Diagram };
 type Block = { id?: string; runs?: readonly { image?: DocxAgentDrawing }[]; rows?: readonly { cells: readonly { blocks: readonly Block[] }[] }[] };
 type Control = Fields & { contentControlId: string; text: string; dataBinding?: Fields; listItems?: readonly Fields[] };
 type Style = Fields & { id: string; paragraphFormat?: Fields; runFormat?: Fields };
+type Comment = Fields & { id: string; replyToCommentId?: string };
+type WordField = Fields & { id: string; nestedFieldIds?: readonly string[] };
 export type DocxAgentObjectWord = {
   blocks: readonly Block[];
   contentControls?: readonly Control[];
   styleSheet?: { styles: readonly Style[] };
+  comments?: readonly Comment[];
+  fields?: readonly WordField[];
+  mailMergeSource?: Fields & { columns?: readonly string[]; records?: readonly unknown[] };
 };
 
-export const docxObjectScopes = ['charts', 'controls', 'styles'] as const;
+export const docxObjectScopes = ['charts', 'controls', 'styles', 'diagrams', 'comments', 'fields'] as const;
 export type DocxObjectScope = typeof docxObjectScopes[number];
 
 function compact(record: Fields | undefined, keys: readonly string[]) {
@@ -40,12 +50,14 @@ function requireObject<T>(items: readonly T[], id: string, key: (item: T) => str
   return result;
 }
 
-function *wordCharts(blocks: readonly Block[]): Generator<DocxAgentDrawing & { chart: Chart; paragraphId?: string }> {
+type LocatedDrawing = DocxAgentDrawing & { paragraphId?: string };
+
+function *wordDrawings(blocks: readonly Block[]): Generator<LocatedDrawing> {
   for (const block of blocks) {
     for (const { image } of block.runs ?? []) {
-      if (image?.chart) yield { ...image, chart: image.chart, paragraphId: block.id };
+      if (image) yield { ...image, paragraphId: block.id };
     }
-    for (const row of block.rows ?? []) for (const cell of row.cells) yield* wordCharts(cell.blocks);
+    for (const row of block.rows ?? []) for (const cell of row.cells) yield* wordDrawings(cell.blocks);
   }
 }
 
@@ -70,9 +82,63 @@ function summarizeStyle(style: Style) {
   return { id: style.id, ...compact(style, ['name', 'type', 'basedOn', 'nextStyle', 'link', 'inheritanceCycle']) };
 }
 
+function readDiagrams(word: DocxAgentObjectWord, id: string | undefined, offset: number, limit: number) {
+  const diagrams = [...wordDrawings(word.blocks)].filter((item): item is LocatedDrawing & { diagram: Diagram } => Boolean(item.diagram));
+  const summary = ({ drawingId, id, paragraphId, diagram }: typeof diagrams[number]) => ({
+    id: drawingId ?? id, drawingId, paragraphId,
+    ...compact(diagram, ['layoutType', 'canAppendNode']),
+    parts: compact(diagram.parts, ['data', 'drawing', 'layout', 'quickStyle', 'colors']),
+  });
+  if (id === undefined) {
+    const list = page(diagrams, offset, limit);
+    return { ...list, items: list.items.map(summary) };
+  }
+  const drawing = requireObject(diagrams, id, item => item.drawingId ?? item.id, 'diagrams');
+  const edges = new Map(drawing.diagram.connections.filter(edge => edge.type === 'parent-of').map(edge => [edge.destinationId, edge]));
+  const nodes = page(drawing.diagram.nodes.filter(node => node.type === 'node' || node.type === 'document'), offset, limit);
+  return { diagram: summary(drawing), ...nodes, items: nodes.items.map(node => ({
+    id: node.id, ...compact(node, ['type', 'text']), parentId: edges.get(node.id)?.sourceId, order: edges.get(node.id)?.sourceOrder,
+  })) };
+}
+
+const summarizeComment = (comment: Comment) => ({
+  id: comment.id, ...compact(comment, ['author', 'date', 'text', 'resolved', 'replyToCommentId', 'startParagraphId', 'endParagraphId',
+    'startOffset', 'endOffset', 'referenceParagraphId', 'referenceOffset']),
+});
+
+function readComments(comments: readonly Comment[], id: string | undefined, offset: number, limit: number) {
+  const entries = id === undefined ? comments.filter(comment => !comment.replyToCommentId) : comments.filter(comment => comment.replyToCommentId === id);
+  const list = page(entries, offset, limit);
+  return {
+    ...(id === undefined ? {} : { comment: summarizeComment(requireObject(comments, id, item => item.id, 'comments')) }),
+    ...list, items: list.items.map(summarizeComment),
+  };
+}
+
+const summarizeField = (field: WordField) => ({
+  id: field.id, ...compact(field, ['type', 'representation', 'instruction', 'code', 'result', 'locked', 'paragraphId', 'ordinal', 'sourcePartPath']),
+});
+
+function readFields(word: DocxAgentObjectWord, id: string | undefined, offset: number, limit: number) {
+  const fields = word.fields ?? [];
+  if (id !== undefined) {
+    const field = requireObject(fields, id, item => item.id, 'fields');
+    const nested = page(field.nestedFieldIds ?? [], offset, limit);
+    return { field: summarizeField(field), ...nested };
+  }
+  const list = page(fields, offset, limit);
+  const data = word.mailMergeSource;
+  return { ...list, items: list.items.map(summarizeField), ...(data ? { mailMergeSource: {
+    ...compact(data, ['kind', 'sourceName']), columnCount: data.columns?.length, recordCount: data.records?.length,
+  } } : {}) };
+}
+
 export function readDocxAgentObjects(word: DocxAgentObjectWord, scope: DocxObjectScope, id: string | undefined, offset: number, limit: number): Fields {
+  if (scope === 'diagrams') return readDiagrams(word, id, offset, limit);
+  if (scope === 'comments') return readComments(word.comments ?? [], id, offset, limit);
+  if (scope === 'fields') return readFields(word, id, offset, limit);
   if (scope === 'charts') {
-    const charts = [...wordCharts(word.blocks)];
+    const charts = [...wordDrawings(word.blocks)].filter((item): item is LocatedDrawing & { chart: Chart } => Boolean(item.chart));
     if (id === undefined) {
       const list = page(charts, offset, limit);
       return { ...list, items: list.items.map(summarizeChart) };

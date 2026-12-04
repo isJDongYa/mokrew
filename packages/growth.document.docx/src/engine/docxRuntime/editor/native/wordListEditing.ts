@@ -35,13 +35,13 @@ export function writeWordListEdits(context, command) {
 }
 
 function appendNumberingInstance(context, create) {
-  const { entries, partPath, wordNamespace } = context;
-  const relation = findRelatedWordPart(entries, partPath, /\/numbering$/u);
+  const { entries, partPath, wordNamespace, partChanges } = context;
+  const relation = findRelatedWordPart(entries, partPath, /\/numbering$/u, partChanges);
   const folder = path.posix.dirname(partPath);
   const target = relation ?? path.posix.join(folder, 'numbering.xml');
   const existing = entries.has(target);
-  const xml = existing ? readArchiveText(entries, target) : `<w:numbering xmlns:w="${wordNamespace}"/>`;
-  const document = parseOoxmlXml(xml, target);
+  const document = existing && partChanges ? partChanges.read(target)
+    : parseOoxmlXml(existing ? readArchiveText(entries, target) : `<w:numbering xmlns:w="${wordNamespace}"/>`, target);
   const root = childOoxmlElements(document).find(node => isWord(node, 'numbering'));
   if (!root) throw new Error('Invalid DOCX numbering definitions part');
   const part = { ...context, root, wordPrefix: root.name.prefix || 'w' };
@@ -76,9 +76,10 @@ function appendNumberingInstance(context, create) {
   if (!relation) {
     const base = wordNamespace === OOXML_NAMESPACE.strictWordprocessingml ? 'http://purl.oclc.org/ooxml/officeDocument/relationships'
       : 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
-    ensurePartRelationship(entries, partPath, base + '/numbering', path.posix.relative(folder, target));
+    ensurePartRelationship(entries, partPath, base + '/numbering', path.posix.relative(folder, target), undefined, partChanges);
   }
-  if (!relation || !existing) ensureContentTypeOverride(entries, '/' + target, 'application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml');
-  writeArchiveText(entries, target, serializeOoxmlXml(document));
+  if (!relation || !existing) ensureContentTypeOverride(entries, '/' + target, 'application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml', partChanges);
+  if (partChanges) partChanges.write(target, document);
+  else writeArchiveText(entries, target, serializeOoxmlXml(document));
   return id;
 }

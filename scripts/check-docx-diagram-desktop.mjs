@@ -6,7 +6,7 @@ import { unzipSync } from 'fflate';
 export const diagramFixtures = ['docx-55-canal-operation-smartart.docx'];
 
 export async function checkDocxDiagram({ openOffice, reopenSavedOffice, saveDocument, evaluate, until, shot, passed,
-  hit, click, mouseClick, valueOf, waitForForm, toggleMax, resize, project, savedChecklistSamples, ui }) {
+  hit, click, mouseClick, valueOf, waitForForm, toggleMax, resize, project, savedChecklistSamples, ui, activeDocument, host }) {
   const [name] = diagramFixtures;
   const paper = '.document-body .office-page';
   const graphic = paper + ' .word-diagram';
@@ -82,6 +82,39 @@ export async function checkDocxDiagram({ openOffice, reopenSavedOffice, saveDocu
   await shot('docx-39-smartart-added-native-step');
   if (savedChecklistSamples) copyFileSync(source, join(savedChecklistSamples, 'docx-55-smartart-node-added.docx'));
   passed('DOCX-E190');
+
+  await edit();
+  const id = await activeDocument();
+  const word = (await host.runtime.dispatch('document.preview', { id })).content.word;
+  const drawing = word.blocks.find(block => block.drawingKind === 'diagram');
+  const gate = drawing.diagram.nodes.find(node => node.text === corrected[1]);
+  const edited = ['Intake check', 'Valve review', 'Dispatch', 'Archive reading'];
+  const editedInsideFrame = () => evaluate(`(() => {
+    const label = Array.from(${ui(graphic)}?.querySelectorAll('.word-diagram-label') ?? [])
+      .find(node => node.textContent === ${JSON.stringify(edited[1])});
+    if (!label) return false;
+    const frame = label.getBoundingClientRect();
+    const range = document.createRange();
+    range.selectNodeContents(label);
+    const lines = Array.from(range.getClientRects());
+    return lines.length > 0 && lines.every(line => line.top >= frame.top && line.bottom <= frame.bottom
+      && line.left >= frame.left && line.right <= frame.right);
+  })()`);
+  await host.runtime.dispatch('document.command', { id, command: { kind: 'word.updateDiagram', drawingId: drawing.drawingId,
+    nodes: [{ id: gate.id, text: edited[1] }] } });
+  await rendered(edited);
+  assert.equal(await editedInsideFrame(), true);
+  await shot('docx-55-smartart-edited-before-save');
+  await saveDocument();
+  await reopenSavedOffice(name, paper);
+  await rendered(edited);
+  assert.equal(await editedInsideFrame(), true);
+  const renamed = unzipSync(readFileSync(source));
+  for (const part of ['word/diagrams/data1.xml', cachePart]) {
+    assert.match(Buffer.from(renamed[part]).toString(), /<a:t>Valve review<\/a:t>/u);
+  }
+  await shot('docx-55-smartart-edited-and-reopened');
+  if (savedChecklistSamples) copyFileSync(source, join(savedChecklistSamples, 'docx-55-smartart-edited-and-reopened.docx'));
   await toggleMax(false);
   await resize(1280, 900);
 }

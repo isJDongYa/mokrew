@@ -1,4 +1,5 @@
 import { OOXML_NAMESPACE, getOoxmlAttribute, ooxmlElement, ooxmlName, parseOoxmlXml, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
+import type { OoxmlPartDrafts } from '@mokrew/document/opc/ooxml/xmlAst';
 import { addWordImage, patchWordImageProperties } from './wordDocumentEditor.part07.js';
 import { escapeXml } from './wordDocumentEditor.part09.js';
 import { removeRelationshipAndUnusedPart } from './wordDocumentEditor.part08.js';
@@ -113,7 +114,7 @@ export function updateWordHeaderWatermark(entries: Map<string,Uint8Array>,path: 
 }
 
 export function cleanUnusedWatermarkParts(entries: Map<string,Uint8Array>,path: string,
-  root: WordWatermarkXmlElement,relationships: readonly string[]): void {
+  root: WordWatermarkXmlElement, relationships: readonly string[], partChanges: OoxmlPartDrafts & { delete(path: string): boolean }): void {
   if (!relationships.length) return;
   const used=new Set<string>();
   const scan=(node: WordWatermarkXmlElement) => {
@@ -123,5 +124,5 @@ export function cleanUnusedWatermarkParts(entries: Map<string,Uint8Array>,path: 
     childElements(node).forEach(scan);
   };
   scan(root);
-  for (const id of relationships) if (!used.has(id)) removeRelationshipAndUnusedPart(entries,path,id);
+  for (const id of relationships) if (!used.has(id)) removeRelationshipAndUnusedPart(entries, path, id, partChanges);
 }

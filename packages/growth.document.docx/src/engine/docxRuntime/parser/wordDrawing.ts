@@ -3,7 +3,7 @@
 import { getOoxmlAttribute, parseOoxmlXml, } from '@mokrew/document/opc/ooxml/index';
 import { parseRelationships } from '@mokrew/document/opc/projection/xml';
 import { chartWorkbook } from '@mokrew/document/drawing/chart-workbook';
-import { readWordDiagramCache } from './wordDiagramDrawing.js';
+import { readWordDiagramCache, readWordDrawingPartRoot } from './wordDiagramDrawing.js';
 const CHART_PLOTS = new Map([
     ['areaChart', 'area'],
     ['area3DChart', 'area'],
@@ -271,15 +271,15 @@ function parseChartExAxis(element) {
 export function parseWordDiagramContent(pkg, input) {
     if (!input.data || !pkg.hasPart(input.data))
         return undefined;
-    const dataRoot = parsePartRoot(pkg, input.data);
+    const dataRoot = readWordDrawingPartRoot(pkg, input.data);
     if (!dataRoot)
         return undefined;
     const cache = readWordDiagramCache(pkg, input.data, dataRoot, input.relationships ?? new Map(), input.size);
     const nodes = descendants(dataRoot, 'pt').map(parseDiagramNode);
     const connections = descendants(dataRoot, 'cxn').map(parseDiagramConnection);
-    const layoutRoot = input.layout ? parsePartRoot(pkg, input.layout) : undefined;
-    const styleRoot = input.quickStyle ? parsePartRoot(pkg, input.quickStyle) : undefined;
-    const colorsRoot = input.colors ? parsePartRoot(pkg, input.colors) : undefined;
+    const layoutRoot = input.layout ? readWordDrawingPartRoot(pkg, input.layout) : undefined;
+    const styleRoot = input.quickStyle ? readWordDrawingPartRoot(pkg, input.quickStyle) : undefined;
+    const colorsRoot = input.colors ? readWordDrawingPartRoot(pkg, input.colors) : undefined;
     const algorithm = firstDescendant(layoutRoot, 'alg');
     const layoutType = diagramLayoutType(valueOf(algorithm, 'type'));
     const layoutDirection = diagramLayoutDirection(valueOf(descendants(algorithm, 'param').find((param) => valueOf(param, 'type') === 'linDir')));
@@ -589,10 +589,6 @@ function booleanAttribute(element, name) {
 }
 function booleanLexical(value) {
     return value !== '0' && value !== 'false' && value !== 'off';
-}
-function parsePartRoot(pkg, partPath) {
-    const xml = pkg.readText(partPath);
-    return xml ? firstElement(parseOoxmlXml(xml)) : undefined;
 }
 function stringProperty(key, value) {
     return value ? { [key]: value } : {};

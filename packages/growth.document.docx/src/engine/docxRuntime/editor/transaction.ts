@@ -6,6 +6,8 @@ import { applyWordDocumentCommand } from './native/wordDocumentEditor.js';
 import { isWordTableContentEdit } from './native/wordTableContentEditing.js';
 import { isWordTableLayoutEdit } from './native/wordTableLayoutEditing.js';
 import { isWordTextSelectionEdit } from './native/wordTextSelection.js';
+import { isWordTextBoxCommand } from './native/wordTextBoxEditing.js';
+import { isWordShapeGroupCommand } from './native/wordShapeGrouping.js';
 import { changedDocxXmlPart, createDocxXmlPartDraft, forkDocxXmlPart, type DocxXmlPart } from '../ast/xmlPart.js';
 import { readDocxXmlPart } from '../parser/xmlPart.js';
 import { docxXmlPartBytes } from '../opc/xmlPartBytes.js';
@@ -13,6 +15,7 @@ import { docxXmlPartBytes } from '../opc/xmlPartBytes.js';
 const nativeCommands = new Set([
   'word.setParagraph',
   'word.setParagraphs',
+  'word.pasteParagraphs',
   'word.setParagraphFormat',
   'word.setRunFormat',
   'word.setParagraphColumnBreak',
@@ -44,6 +47,8 @@ const nativeCommands = new Set([
   'word.setSectionLineNumbers',
   'word.setPageBackground',
   'word.editPageStory',
+  'word.setHeaderFooter',
+  'word.deleteHeaderFooter',
   'word.setSectionWatermark',
   'word.setTrackChanges',
   'word.setDocumentProtection',
@@ -65,10 +70,12 @@ const nativeCommands = new Set([
   'word.updateField',
   'word.deleteField',
   'word.applyFieldEdits',
+  'word.applyBibliographyStyle',
   'word.writeCaption',
   'word.writeCaptionReference',
   'word.writeHeadingContents',
   'word.writeDatabaseCache',
+  'word.writeLinkedFieldCache',
   'word.insertMath',
   'word.updateMath',
   'word.editMathSlot',
@@ -80,6 +87,19 @@ const nativeCommands = new Set([
   'word.replaceImage',
   'word.insertChart',
   'word.updateChart',
+  'word.updateDiagram',
+  'word.refreshDiagramDrawing',
+  'word.changeDiagramLevel',
+  'word.insertDiagramNode',
+  'word.setImageProperties',
+  'word.insertInk',
+  'word.updateInk',
+  'word.insertFileAttachment',
+  'word.setEmbeddedObjectPreview',
+  'word.updateDrawing',
+  'word.deleteDrawing',
+  'word.materializeAltChunk',
+  'word.deleteAltChunk',
   'word.createStyle',
   'word.updateStyle',
   'word.deleteStyle',
@@ -92,6 +112,18 @@ const nativeCommands = new Set([
   'word.deleteRepeatingSectionItem',
   'word.insertCoverPage',
   'word.setCustomProperty',
+  'word.addComment',
+  'word.updateComment',
+  'word.deleteComment',
+  'word.replyComment',
+  'word.setCommentResolved',
+  'word.createCommentTask',
+  'word.updateCommentTask',
+  'word.undoCommentTaskEvent',
+  'word.setMailMergeSource',
+  'word.setMailMergeMappings',
+  'word.writeMailMergeRecipientRules',
+  'word.flattenMailMergeFields',
   'document.removeDigitalSignatures',
 ]);
 
@@ -99,7 +131,9 @@ export function supportsDocxPartEdit(command: { kind: string }) {
   return nativeCommands.has(command.kind)
     || isWordTextSelectionEdit(command)
     || isWordTableContentEdit(command)
-    || isWordTableLayoutEdit(command);
+    || isWordTableLayoutEdit(command)
+    || isWordTextBoxCommand(command)
+    || isWordShapeGroupCommand(command);
 }
 
 export function editDocxParts(
@@ -108,6 +142,7 @@ export function editDocxParts(
   command: { kind: string },
   clock?: { now: () => Date },
 ) {
+  if (!supportsDocxPartEdit(command)) throw new Error(`DOCX does not support edit command ${command.kind}`);
   const resources = new Map(sourceEntries);
   const parts = new Map(ast.xmlParts.map(part => [part.path, part]));
   const changedParts = new Set<string>();

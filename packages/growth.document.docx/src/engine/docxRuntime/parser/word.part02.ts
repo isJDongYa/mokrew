@@ -720,7 +720,7 @@ function parseRunImages(run, relationships, context) {
 }
 
 function parseWordInkContent(pkg, partPath) {
-    return parseInkMl(pkg.readText(partPath), partPath);
+    return parseInkMl(pkg.readXmlPart?.(partPath)?.tree ?? pkg.readText(partPath), partPath);
 }
 
 function parseTable(table, relationships, context, sourcePartPath = context.documentPart, location = {}) {

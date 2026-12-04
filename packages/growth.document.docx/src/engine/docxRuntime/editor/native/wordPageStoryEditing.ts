@@ -1,9 +1,8 @@
 // @ts-nocheck
 import { posix } from 'node:path';
 import {
-  OOXML_NAMESPACE, childOoxmlElements, getOoxmlAttribute, ooxmlName, parseOoxmlXml, serializeOoxmlXml, setOoxmlAttribute,
+  OOXML_NAMESPACE, childOoxmlElements, getOoxmlAttribute, ooxmlName, parseOoxmlXml, setOoxmlAttribute,
 } from '@mokrew/document/opc/ooxml/index';
-import { readArchiveText, writeArchiveText } from '@mokrew/document/opc/opc/package';
 import { pageStoryParagraphs, pageStoryText } from '../../wordPageStories.js';
 import { wordWatermarkNodes } from '../../wordWatermarks.js';
 import { cleanUnusedWatermarkParts, updateWordHeaderWatermark, wordWatermarkRequest } from './wordWatermarkEditing.js';
@@ -53,7 +52,7 @@ export function writeWordPageStory(entries, documentPartPath, context, command) 
     .map(candidate => storyReference(candidate, context, command.story, command.type)).find(Boolean);
   const relatedPart = candidate => {
     const id = candidate && relationshipId(candidate, context);
-    return id && relationshipTargetById(entries, documentPartPath, id);
+    return id && relationshipTargetById(entries, documentPartPath, id, parts);
   };
   const source = relatedPart(effective);
   if (effective && (!source || !parts.has(source))) throw new Error('DOCX page story part is missing');
@@ -73,17 +72,17 @@ export function writeWordPageStory(entries, documentPartPath, context, command) 
   let target = source;
   if (!reference || shared) {
     target = nextWordStoryPartPath(parts, documentPartPath, command.story);
-    cloneStoryRelationships(entries, source, target);
+    cloneStoryRelationships(parts, source, target);
     setStoryReference(entries, documentPartPath, context, section, reference, target, command.story, command.type);
     attachFinalSection();
-    ensureContentTypeOverride(entries, '/' + target, `application/vnd.openxmlformats-officedocument.wordprocessingml.${command.story}+xml`);
+    ensureContentTypeOverride(entries, '/' + target, `application/vnd.openxmlformats-officedocument.wordprocessingml.${command.story}+xml`, parts);
   }
   if (command.action === 'independent' && source) parts.fork(source, target);
   else {
     const unused = command.action === 'watermark' ? updateWordHeaderWatermark(entries, target, storyContext, command.options) : [];
     if (!childOoxmlElements(root).length) root.children.push(wordElement(storyContext, 'p'));
     parts.write(target, doc);
-    if (unused.length) cleanUnusedWatermarkParts(entries, target, root, unused);
+    if (unused.length) cleanUnusedWatermarkParts(entries, target, root, unused, parts);
   }
   return target;
 }
@@ -112,7 +111,7 @@ export function writeWordSectionWatermarks(entries, documentPartPath, context, c
   const resolve = (index, type) => {
     const reference = sections.slice(0,index+1).reverse().map(section => getReference(section,type)).find(Boolean);
     const id = reference && relationshipId(reference,context);
-    return id && relationshipTargetById(entries,documentPartPath,id);
+    return id && relationshipTargetById(entries,documentPartPath,id,context.partChanges);
   };
   const updated = new Set();
   for (const [index,section] of sections.entries()) {
@@ -151,7 +150,7 @@ function relationshipId(reference, context) {
 function setStoryReference(entries, documentPartPath, context, section, reference, target, story, type) {
   const namespace = wordRelationshipNamespace(context);
   const id = ensurePartRelationship(entries, documentPartPath, namespace + '/' + story,
-    posix.relative(posix.dirname(documentPartPath), target));
+    posix.relative(posix.dirname(documentPartPath), target), undefined, context.partChanges);
   if (reference) {
     const name = reference.attributes.find(item => item.name.namespaceUri === namespace && item.name.localName === 'id')?.name;
     if (!name) throw new Error('Invalid DOCX page story reference');
@@ -165,17 +164,17 @@ function setStoryReference(entries, documentPartPath, context, section, referenc
   ]));
 }
 
-function cloneStoryRelationships(entries, source, target) {
+function cloneStoryRelationships(parts, source, target) {
   if (!source) return;
   const sourceRels = relationshipPartPath(source);
-  if (!entries.has(sourceRels)) return;
+  if (!parts.has(sourceRels)) return;
   const targetRels = relationshipPartPath(target);
   if (posix.dirname(source) === posix.dirname(target)) {
-    entries.set(targetRels, entries.get(sourceRels).slice());
+    parts.fork(sourceRels, targetRels);
     return;
   }
   // The destination is normally word/. Preserve external links and resolve any source-directory-relative package links.
-  const relations = parseOoxmlXml(readArchiveText(entries, sourceRels), sourceRels);
+  const relations = parts.read(sourceRels);
   const root = relations.children.find(node => node.kind === 'element');
   for (const rel of childOoxmlElements(root)) {
     if (rel.name.localName !== 'Relationship' || getOoxmlAttribute(rel, undefined, 'TargetMode') === 'External') continue;
@@ -184,7 +183,7 @@ function cloneStoryRelationships(entries, source, target) {
     const absolute = posix.normalize(posix.join(posix.dirname(source), current));
     setOoxmlAttribute(rel, ooxmlName('', 'Target', ''), posix.relative(posix.dirname(target), absolute));
   }
-  writeArchiveText(entries, targetRels, serializeOoxmlXml(relations));
+  parts.write(targetRels, relations);
 }
 
 function setFirstPage(context, section, enabled) {

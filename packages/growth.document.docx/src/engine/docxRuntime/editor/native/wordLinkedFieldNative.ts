@@ -67,7 +67,7 @@ function pruneOldPictureCaches(entries, path, context, removed) {
     for (const attr of node.attributes) if (attr.name.namespaceUri === ns) ids.delete(attr.value);
   });
   for (const id of ids) {
-    const rel = partRelationshipById(entries, path, id, true);
-    if (rel?.type.endsWith('/image')) removeRelationshipAndUnusedPart(entries, path, id);
+    const rel = partRelationshipById(entries, path, id, true, context.partChanges);
+    if (rel?.type.endsWith('/image')) removeRelationshipAndUnusedPart(entries, path, id, context.partChanges);
   }
 }

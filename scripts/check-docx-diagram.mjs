@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
+import { unzipSync, zipSync } from 'fflate';
+import { compileDocxArchive } from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/compiler/package.js';
 import { createDocxDocumentSession as open } from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/session.js';
 
 const root = resolve(process.argv[2] ?? '../../test_echo_code/test1');
@@ -15,6 +17,26 @@ const diagram = session => object(session).diagram;
 const labels = value => value.cachedDrawing.map(item => item.label?.text).filter(Boolean);
 const dataPath = 'word/diagrams/data1.xml';
 const cachePath = 'word/diagrams/drawing1.xml';
+const storyRels = 'word/_rels/document.xml.rels';
+if (output) mkdirSync(output, { recursive: true });
+
+function checkDraft(session, before, original, changedParts) {
+  const ast = session.ast();
+  assert.equal(ast.mainPart, before.mainPart);
+  assert.deepEqual(ast.xmlParts.filter(part => part.modified).map(part => part.path).sort(), [...changedParts].sort());
+  for (const part of ast.xmlParts) if (!part.modified) assert.equal(part, before.xmlParts.find(prior => prior.path === part.path));
+  const saved = session.serialize();
+  const existing = unzipSync(original);
+  const resulting = unzipSync(saved);
+  assert.deepEqual(Object.keys(resulting).filter(path => !Buffer.from(resulting[path]).equals(existing[path])).sort(), [...changedParts].sort());
+  session.close();
+  assert.deepEqual(unzipSync(compileDocxArchive(ast, new Map(Object.entries(existing)))), resulting);
+  return saved;
+}
+
+function witness(filename, bytes) {
+  if (output) writeFileSync(join(output, filename), bytes);
+}
 
 test('DOCX-P257 separates SmartArt semantic parent edges, ordering, and presentation associations', () => {
   const session = source();
@@ -35,6 +57,9 @@ test('DOCX-P258 resolves the diagram layout, colors, quick style and explicit st
   assert.deepEqual(value.parts, { data: dataPath, drawing: cachePath,
     layout: 'word/diagrams/layout1.xml', quickStyle: 'word/diagrams/quickStyle1.xml', colors: 'word/diagrams/colors1.xml' });
   const shapes = value.cachedDrawing;
+  for (const path of Object.values(value.parts)) {
+    assert.ok(session.ast().xmlParts.some(part => part.path === path && !part.modified));
+  }
   assert.deepEqual(shapes.map(shape => shape.geometry), ['rightArrow', 'roundRect', 'roundRect', 'roundRect']);
   assert.deepEqual(labels(value), ['Intake check', 'Prior review', 'Dispatch']);
   assert.ok(shapes[2].x > shapes[1].x && shapes[3].x > shapes[2].x);
@@ -43,18 +68,23 @@ test('DOCX-P258 resolves the diagram layout, colors, quick style and explicit st
   assert.equal(shapes[2].label.color, '#FFFFFF');
 });
 
-test('DOCX-E192 refreshes stale native SmartArt label paint by association and preserves geometry', () => {
+test('DOCX-E192 refreshes stale native SmartArt label paint by association and preserves geometry', async () => {
   const session = source();
+  const before = session.ast();
   const old = diagram(session);
-  const result = session.apply({ kind: 'word.refreshDiagramDrawing', drawingId: object(session).drawingId });
+  const command = { kind: 'word.refreshDiagramDrawing', drawingId: object(session).drawingId };
+  const result = session.apply(command);
   assert.equal(result.changed, true);
-  assert.ok(result.changedParts.includes(cachePath));
+  assert.deepEqual(result.changedParts, [cachePath]);
   assert.equal(session.state().legacyFallbackCount, 0);
   assert.deepEqual(labels(diagram(session)), ['Intake check', 'Gate review', 'Dispatch']);
-  const saved = session.serialize();
   assert.ok(session.undo());
   assert.deepEqual(session.serialize(), contents);
   assert.ok(session.redo());
+  const refreshed = session.ast();
+  assert.equal(session.apply(command).changed, false);
+  assert.equal(session.ast(), refreshed);
+  const saved = checkDraft(session, before, contents, [cachePath]);
   const reopened = open(name, saved);
   assert.deepEqual(labels(diagram(reopened)), ['Intake check', 'Gate review', 'Dispatch']);
   const positions = value => value.cachedDrawing.map(({ label, ...shape }) => [shape, label?.frame]);
@@ -62,23 +92,23 @@ test('DOCX-E192 refreshes stale native SmartArt label paint by association and p
   for (const part of [dataPath, 'word/_rels/document.xml.rels', 'word/diagrams/layout1.xml', 'word/diagrams/quickStyle1.xml']) {
     assert.deepEqual(reopened.readPart(part), source().readPart(part));
   }
-  if (output) {
-    mkdirSync(output, { recursive: true });
-    writeFileSync(join(output, 'docx-55-smartart-refreshed.docx'), saved);
-  }
+  assert.deepEqual((await reopened.validateSchema()).issues, (await source().validateSchema()).issues);
+  witness('docx-55-smartart-refreshed.docx', saved);
 });
 
-test('DOCX-E190 appends semantic, transition, presentation and drawing nodes in one native write', () => {
+test('DOCX-E190 appends semantic, transition, presentation and drawing nodes in one native write', async () => {
   const session = source();
+  const before = session.ast();
   assert.equal(diagram(session).canAppendNode, true);
   const result = session.apply({ kind: 'word.insertDiagramNode', drawingId: object(session).drawingId, text: 'Archive reading' });
   assert.equal(result.changed, true);
   assert.equal(session.state().legacyFallbackCount, 0);
-  for (const part of [dataPath, cachePath]) assert.ok(result.changedParts.includes(part));
-  const saved = session.serialize();
+  assert.deepEqual(result.changedParts, [dataPath, cachePath]);
+  assert.equal(diagram(session).nodes.find(node => node.text === 'Archive reading').type, 'node');
   assert.ok(session.undo());
   assert.deepEqual(session.serialize(), contents);
   assert.ok(session.redo());
+  const saved = checkDraft(session, before, contents, [dataPath, cachePath]);
   const reopened = open(name, saved);
   const native = diagram(reopened);
   const added = native.nodes.find(node => node.text === 'Archive reading');
@@ -92,5 +122,47 @@ test('DOCX-E190 appends semantic, transition, presentation and drawing nodes in 
   assert.ok(paint.x > native.cachedDrawing.at(-2).x);
   assert.deepEqual(reopened.readPart('word/diagrams/layout1.xml'), source().readPart('word/diagrams/layout1.xml'));
   assert.equal(native.canAppendNode, true);
-  if (output) writeFileSync(join(output, 'docx-55-smartart-node-added.docx'), saved);
+  assert.deepEqual((await reopened.validateSchema()).issues, (await source().validateSchema()).issues);
+  witness('docx-55-smartart-node-added.docx', saved);
+});
+
+test('SmartArt edits use the latest node and cache drafts and roll back a failed group', () => {
+  const session = source();
+  const before = session.ast();
+  const drawingId = object(session).drawingId;
+  const nodeId = diagram(session).nodes.find(node => node.text === 'Gate review').id;
+  const update = { kind: 'word.updateDiagram', drawingId, nodes: [{ id: nodeId, text: 'Valve review confirmed' }] };
+  const batch = { kind: 'document.batch', commands: [update,
+    { kind: 'word.insertDiagramNode', drawingId, text: 'Archive reading' }] };
+  assert.throws(() => session.apply({ ...batch, commands: [...batch.commands,
+    { ...update, nodes: [{ id: 'unknown node', text: 'late mismatch' }] }] }), /diagram node does not exist/u);
+  assert.equal(session.ast(), before);
+  assert.deepEqual(session.serialize(), contents);
+  assert.deepEqual(session.apply(batch).changedParts, [dataPath, cachePath]);
+  assert.equal(diagram(session).nodes.find(node => node.id === nodeId).text, 'Valve review confirmed');
+  const wanted = ['Intake check', 'Valve review confirmed', 'Dispatch', 'Archive reading'];
+  assert.deepEqual(labels(diagram(session)), wanted);
+  const saved = checkDraft(session, before, contents, [dataPath, cachePath]);
+  const reopened = open(name, saved);
+  assert.deepEqual(labels(diagram(reopened)), wanted);
+  witness('docx-55-smartart-edited-and-added.docx', saved);
+});
+
+test('SmartArt resolves a data-part-scoped fallback drawing with an OPC-equivalent target name', () => {
+  const entries = unzipSync(contents);
+  const story = Buffer.from(entries[storyRels]).toString();
+  const relation = story.match(/<Relationship\b[^>]*\bType="[^"]+\/diagramDrawing"[^>]*\/>/u)?.[0];
+  assert.ok(relation);
+  entries[storyRels] = Buffer.from(story.replace(relation, ''));
+  const dataRels = 'word/diagrams/_rels/data1.xml.rels';
+  entries[dataRels] = Buffer.from('<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+    + relation.replace('Target="diagrams/drawing1.xml"', 'Target="DRAWING1.XML"') + '</Relationships>');
+  const variant = zipSync(entries);
+  const session = open(name, variant);
+  const before = session.ast();
+  assert.equal(diagram(session).parts.drawing, cachePath);
+  const result = session.apply({ kind: 'word.refreshDiagramDrawing', drawingId: object(session).drawingId });
+  assert.deepEqual(result.changedParts, [cachePath]);
+  const saved = checkDraft(session, before, variant, [cachePath]);
+  assert.deepEqual(labels(diagram(open(name, saved))), ['Intake check', 'Gate review', 'Dispatch']);
 });

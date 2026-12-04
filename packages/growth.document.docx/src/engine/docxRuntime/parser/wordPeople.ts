@@ -1,9 +1,14 @@
 import { childOoxmlElements, getOoxmlAttribute, OOXML_NAMESPACE, parseOoxmlXml } from '@mokrew/document/opc/ooxml/index';
 import type { parseRelationships } from '@mokrew/document/opc/projection/xml';
+import type { DocxXmlPart } from '../ast/xmlPart.js';
 
 const namespace = OOXML_NAMESPACE.word2012;
 const relationshipType = 'http://schemas.microsoft.com/office/2011/relationships/people';
-type Package = { hasPart(path: string): boolean; readText(path: string): string | undefined };
+type Package = {
+  hasPart(path: string): boolean;
+  readText(path: string): string | undefined;
+  readXmlPart?(path: string): DocxXmlPart;
+};
 type Person = { author: string; presence?: { providerId: string; userId: string } };
 
 export function readWordPeople(pkg: Package, relationships: ReturnType<typeof parseRelationships>):
@@ -11,9 +16,9 @@ export function readWordPeople(pkg: Package, relationships: ReturnType<typeof pa
   const relation = [...relationships.values()].find(entry => entry.type === relationshipType && entry.targetMode !== 'External');
   if (!relation || !pkg.hasPart(relation.target)) return undefined;
   const partPath = relation.target as string;
-  const source = pkg.readText(partPath);
-  if (!source) return undefined;
-  const document = parseOoxmlXml(source, partPath);
+  const part = pkg.readXmlPart?.(partPath);
+  const document = part?.tree ?? readSource();
+  if (!document) return undefined;
   const root = childOoxmlElements(document, namespace, 'people')[0];
   if (!root) return undefined;
   const records: Person[] = [];
@@ -27,4 +32,9 @@ export function readWordPeople(pkg: Package, relationships: ReturnType<typeof pa
       ? { author, presence: { providerId, userId } } : { author });
   }
   return { partPath, records };
+
+  function readSource() {
+    const source = pkg.readText(partPath);
+    return source ? parseOoxmlXml(source, partPath) : undefined;
+  }
 }

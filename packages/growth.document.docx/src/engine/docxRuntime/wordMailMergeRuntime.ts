@@ -1,7 +1,7 @@
 // @ts-nocheck
 import { basename, extname } from 'node:path';
-import { cloneArchiveEntries, writeOoxmlArchive } from '@mokrew/document/opc/opc/package';
-import { applyWordDocumentCommand } from './editor/native/wordDocumentEditor.js';
+import { compileDocxArchive } from './compiler/package.js';
+import { editDocxParts } from './editor/transaction.js';
 import { parseDocxDocumentAst } from './parser/document.js';
 import { projectDocxDocumentAst } from './render/projection.js';
 import { evaluateWordFieldResults } from './wordFieldEvaluation.js';
@@ -35,17 +35,15 @@ export function materializeWordMailMergeRecord(ast, entries, filePath, request, 
     mailMerge: { rows, index, sequence: request.sequence },
     locale: request.locale,
   });
-  const changed = cloneArchiveEntries(entries);
-  if (result.writes.length) {
-    const edits = result.writes.map(({ paragraphId, ordinal, instruction, result, dirty }) => ({
-      paragraphId, ordinal, instruction, changes: { result, dirty },
-    }));
-    applyWordDocumentCommand(changed, { kind: 'word.applyFieldEdits', edits }, clock);
-  }
-  const projectedAst = result.writes.length ? parseDocxDocumentAst(changed, filePath) : ast;
+  const edits = result.writes.map(({ paragraphId, ordinal, instruction, result, dirty }) => ({
+    paragraphId, ordinal, instruction, changes: { result, dirty },
+  }));
+  const materialized = edits.length
+    ? editMergeSnapshot(ast, entries, filePath, { kind: 'word.applyFieldEdits', edits }, clock)
+    : { ast, entries };
   const unresolved = new Set(result.unresolved);
   return {
-    entries: changed, ast: projectedAst, fields, unresolved,
+    ...materialized, fields, unresolved,
     merge: { index, record: rows[index], count: rows.length, skipped: result.skipped === true,
       values: Object.fromEntries(source.columns.map((name, indexInRow) => [name, source.records[rows[index]][indexInRow]])),
       ...(result.unresolved.length ? { unresolvedFields: result.unresolved } : {}),
@@ -82,16 +80,21 @@ export function* individualWordMergeFiles(ast, entries, filePath, request, clock
   if (!produced) throw new Error('No selected DOCX recipients produced mail merge output');
 }
 
-export function flattenWordMailMergeRecord(record, clock) {
-  const entries = record.entries;
+export function flattenWordMailMergeRecord(record, filePath, clock) {
   const fieldSet = new Set(record.fields.map(field => field.id));
   const edits = record.ast.word.fields.filter(field => fieldSet.has(field.id) && !field.hiddenByParent)
     .map(field => ({ paragraphId: field.paragraphId, ordinal: field.ordinal, instruction: field.instruction, result: field.result }));
-  applyWordDocumentCommand(entries, { kind: 'word.flattenMailMergeFields', edits }, clock);
-  return entries;
+  return editMergeSnapshot(record.ast, record.entries, filePath, { kind: 'word.flattenMailMergeFields', edits }, clock);
 }
 
 export function documentBytesAfterMerge(record, filePath, clock) {
-  const entries = flattenWordMailMergeRecord(record, clock);
-  return { name: wordMergeFileName(filePath, 'recipient-' + (record.merge.record + 1)), bytes: writeOoxmlArchive(entries) };
+  const flattened = flattenWordMailMergeRecord(record, filePath, clock);
+  return { name: wordMergeFileName(filePath, 'recipient-' + (record.merge.record + 1)),
+    bytes: compileDocxArchive(flattened.ast, flattened.entries) };
+}
+
+function editMergeSnapshot(ast, entries, filePath, command, clock) {
+  const next = editDocxParts(ast, entries, command, clock);
+  return next.changedParts.length ? { entries: next.entries, ast: parseDocxDocumentAst(next.entries, filePath, next.xmlParts) }
+    : { entries, ast };
 }

@@ -6,7 +6,8 @@ import { changeWordDiagramHierarchy } from './wordDiagramHierarchy.js';
 import * as path from 'node:path';
 import { resolveOfficeDocumentPart } from '@mokrew/document/opc/projection/xml';
 import { OOXML_NAMESPACE, childOoxmlElements, findOoxmlElements, getOoxmlAttribute, ooxmlElement, ooxmlName, parseOoxmlXml, serializeOoxmlXml, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/index';
-import { officePackageFromArchive, readArchiveText, writeArchiveText, } from '@mokrew/document/opc/opc/package';
+import { createOoxmlPartLookup, officePackageFromArchive, readArchiveText, writeArchiveText, } from '@mokrew/document/opc/opc/package';
+import { resolveOoxmlInternalRelationshipTarget } from '@mokrew/document/opc/ooxml/packageModel';
 import { syntheticWordParagraphId } from '../../wordIdentifiers.js';
 import { findWordCustomXmlParent, parseWordCustomXmlStores, resolveWordCustomXmlBinding, setWordCustomXmlSelectionValue, } from '../../parser/customXmlBinding.js';
 import { parseWordAltChunkSource, } from '../../parser/wordAltChunk.js';
@@ -108,14 +109,22 @@ function insertBeforeDrawingChildren(parent, child, beforeNames) {
     parent.children.splice(index < 0 ? parent.children.length : index, 0, child);
 }
 
-function openWordDiagram(entries, documentPartPath, context, drawingId) {
+function resolveWordDiagramPart(entries, partChanges, source, id, kind) {
+    if (!id) return undefined;
+    const relation = partRelationshipById(entries, source, id, false, partChanges);
+    if (!relation?.type.endsWith('/' + kind)) return undefined;
+    const target = resolveOoxmlInternalRelationshipTarget(source, relation.target);
+    return createOoxmlPartLookup(partChanges)(target);
+}
+
+function openWordDiagram(entries, documentPartPath, context, drawingId, readOnly = false) {
+    const { partChanges } = context;
     const drawing = requireWordDrawing(context, drawingId, 'relIds');
     const reference = descendantElementsByLocalName(drawing, 'relIds')[0];
     const dataId = getOoxmlAttribute(reference, undefined, 'dm');
-    const relation = dataId && partRelationshipById(entries, documentPartPath, dataId);
-    const dataPartPath = relation?.type.endsWith('/diagramData') ? relationshipTargetById(entries, documentPartPath, dataId) : undefined;
-    if (!dataPartPath || !entries.has(dataPartPath)) throw new Error(`DOCX diagram data part does not exist: ${drawingId}`);
-    const document = parseOoxmlXml(readArchiveText(entries, dataPartPath), dataPartPath);
+    const dataPartPath = resolveWordDiagramPart(entries, partChanges, documentPartPath, dataId, 'diagramData');
+    if (!dataPartPath) throw new Error(`DOCX diagram data part does not exist: ${drawingId}`);
+    const document = readOnly ? partChanges.inspect(dataPartPath) : partChanges.read(dataPartPath);
     const root = document.children.find(node => node.kind === 'element');
     if (!root || root.name.localName !== 'dataModel') throw new Error(`DOCX diagram data XML is invalid: ${dataPartPath}`);
     const extent = directDrawingChild(drawing, 'extent');
@@ -165,52 +174,50 @@ function updateWordDiagram(entries, documentPartPath, context, command) {
                 ]),
             ])];
     }
-    writeArchiveText(entries, dataPartPath, serializeOoxmlXml(document));
-    writeWordDiagramCache(entries, documentPartPath, dataPartPath, root);
+    context.partChanges.write(dataPartPath, document);
+    writeWordDiagramCache(entries, context.partChanges, documentPartPath, dataPartPath, root);
 }
 
 export function refreshWordDiagramDrawing(entries, documentPartPath, context, command) {
-    const { root, dataPartPath } = openWordDiagram(entries, documentPartPath, context, command.drawingId);
-    if (!writeWordDiagramCache(entries, documentPartPath, dataPartPath, root)) {
+    const { root, dataPartPath } = openWordDiagram(entries, documentPartPath, context, command.drawingId, true);
+    if (!writeWordDiagramCache(entries, context.partChanges, documentPartPath, dataPartPath, root)) {
         throw new Error('A compatible native SmartArt drawing was not found');
     }
 }
 
 export function insertWordDiagramNode(entries, documentPartPath, context, command) {
     const { document, root, dataPartPath } = openWordDiagram(entries, documentPartPath, context, command.drawingId);
-    const cache = openWordDiagramCache(entries, documentPartPath, dataPartPath, root);
+    const cache = openWordDiagramCache(entries, context.partChanges, documentPartPath, dataPartPath, root);
     if (!cache) throw new Error('A compatible native SmartArt drawing was not found');
     appendWordProcessNode(root, cache.drawing, command.text);
-    writeArchiveText(entries, dataPartPath, serializeOoxmlXml(document));
-    writeArchiveText(entries, cache.drawingPart, serializeOoxmlXml(cache.document));
+    context.partChanges.write(dataPartPath, document);
+    context.partChanges.write(cache.drawingPart, cache.document);
 }
 
 export function changeWordDiagramLevel(entries, documentPartPath, context, command) {
     const { document, root, dataPartPath, size } = openWordDiagram(entries, documentPartPath, context, command.drawingId);
-    const cache = openWordDiagramCache(entries, documentPartPath, dataPartPath, root);
+    const cache = openWordDiagramCache(entries, context.partChanges, documentPartPath, dataPartPath, root);
     if (!cache) throw new Error('A compatible native SmartArt drawing was not found');
     changeWordDiagramHierarchy(root, cache.drawing, size, command);
-    writeArchiveText(entries, dataPartPath, serializeOoxmlXml(document));
-    writeArchiveText(entries, cache.drawingPart, serializeOoxmlXml(cache.document));
+    context.partChanges.write(dataPartPath, document);
+    context.partChanges.write(cache.drawingPart, cache.document);
 }
 
-function openWordDiagramCache(entries, documentPartPath, dataPartPath, root) {
+function openWordDiagramCache(entries, partChanges, documentPartPath, dataPartPath, root) {
     const diagramNamespace = 'http://schemas.microsoft.com/office/drawing/2008/diagram';
     const extension = descendantElementsByLocalName(root, 'dataModelExt').find(node => node.name.namespaceUri === diagramNamespace);
     const id = getOoxmlAttribute(extension, undefined, 'relId');
     if (!id) return undefined;
-    const drawingPart = [documentPartPath, dataPartPath].map(source => {
-        const relation = partRelationshipById(entries, source, id);
-        return relation?.type.endsWith('/diagramDrawing') ? relationshipTargetById(entries, source, id) : undefined;
-    }).find(path => path && entries.has(path));
+    const drawingPart = resolveWordDiagramPart(entries, partChanges, documentPartPath, id, 'diagramDrawing')
+        ?? resolveWordDiagramPart(entries, partChanges, dataPartPath, id, 'diagramDrawing');
     if (!drawingPart) return undefined;
-    const document = parseOoxmlXml(readArchiveText(entries, drawingPart), drawingPart);
+    const document = partChanges.read(drawingPart);
     const drawing = document.children.find(node => node.kind === 'element' && node.name.namespaceUri === diagramNamespace && node.name.localName === 'drawing');
     return drawing ? { drawing, document, drawingPart } : undefined;
 }
 
-function writeWordDiagramCache(entries, documentPartPath, dataPartPath, root) {
-    const cache = openWordDiagramCache(entries, documentPartPath, dataPartPath, root);
+function writeWordDiagramCache(entries, partChanges, documentPartPath, dataPartPath, root) {
+    const cache = openWordDiagramCache(entries, partChanges, documentPartPath, dataPartPath, root);
     if (!cache) return false;
     const { drawing, document, drawingPart } = cache;
     const visible = new Map(childOoxmlElements(directDrawingChild(root, 'ptLst')).flatMap(point => {
@@ -246,7 +253,7 @@ function writeWordDiagramCache(entries, documentPartPath, dataPartPath, root) {
         });
         refreshed = true;
     }
-    if (refreshed) writeArchiveText(entries, drawingPart, serializeOoxmlXml(document));
+    if (refreshed) partChanges.write(drawingPart, document);
     return refreshed;
 }
 
@@ -259,13 +266,17 @@ function insertWordInk(entries, documentPartPath, context, command) {
     const width = positiveDimension(command.width, 180);
     const height = positiveDimension(command.height, 72);
     const partPath = uniquePartPath(entries, 'customXml', 'itemInk1.xml');
+    const partChanges = context.partChanges;
     const channels = inkChannelsForTraces(command.traces);
-    writeArchiveText(entries, partPath, createInkMlPart(command.brush, command.traces, channels));
-    ensureContentTypeOverride(entries, `/${partPath}`, 'application/inkml+xml');
+    const ink = createInkMlPart(command.brush, command.traces, channels);
+    if (partChanges) partChanges.write(partPath, ink);
+    else writeArchiveText(entries, partPath, serializeOoxmlXml(ink));
+    ensureContentTypeOverride(entries, `/${partPath}`, 'application/inkml+xml', partChanges);
     const relationshipType = context.wordNamespace === OOXML_NAMESPACE.strictWordprocessingml
         ? 'http://purl.oclc.org/ooxml/officeDocument/relationships/customXml'
         : 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/customXml';
-    const relationshipId = ensurePartRelationship(entries, documentPartPath, relationshipType, path.posix.relative(path.posix.dirname(documentPartPath), partPath));
+    const relationshipId = ensurePartRelationship(entries, documentPartPath, relationshipType,
+        path.posix.relative(path.posix.dirname(documentPartPath), partPath), undefined, partChanges);
     const relationshipNamespace = context.wordNamespace === OOXML_NAMESPACE.strictWordprocessingml
         ? OOXML_NAMESPACE.strictRelationshipAttributes
         : OOXML_NAMESPACE.relationshipAttributes;
@@ -336,14 +347,16 @@ function insertWordInk(entries, documentPartPath, context, command) {
 function updateWordInk(entries, documentPartPath, context, command) {
     validateWordInkEdit(command.brush, command.traces);
     const target = requireWordInkTarget(entries, documentPartPath, context, command.drawingId);
-    const document = parseOoxmlXml(readArchiveText(entries, target.partPath), target.partPath);
+    const partChanges = context.partChanges;
+    const document = partChanges?.read(target.partPath) ?? parseOoxmlXml(readArchiveText(entries, target.partPath), target.partPath);
     const root = document.children.find((node) => node.kind === 'element' && node.name.namespaceUri === INKML_NAMESPACE && node.name.localName === 'ink');
     if (!root)
         throw new Error(`DOCX InkML root is invalid: ${target.partPath}`);
     const channels = inkTraceFormatChannels(root);
     patchInkMlBrush(root, command.brush);
     patchInkMlTraces(root, command.traces, channels.length > 0 ? channels : inkChannelsForTraces(command.traces));
-    writeArchiveText(entries, target.partPath, serializeOoxmlXml(document));
+    if (partChanges) partChanges.write(target.partPath, document);
+    else writeArchiveText(entries, target.partPath, serializeOoxmlXml(document));
 }
 
 function deleteWordInkDrawing(entries, documentPartPath, context, drawingId) {
@@ -364,7 +377,7 @@ function deleteWordInkDrawing(entries, documentPartPath, context, drawingId) {
         if (runParent)
             removeNode(runParent, parent);
     }
-    removeRelationshipAndUnusedPart(entries, documentPartPath, target.relationshipId);
+    removeUnusedWordDrawingRelationships(entries, documentPartPath, context, new Set([target.relationshipId]));
     return true;
 }
 
@@ -380,11 +393,12 @@ function requireWordInkTarget(entries, documentPartPath, context, drawingId) {
 }
 
 function findWordInkTargets(entries, documentPartPath, context, drawingId) {
+    const partChanges = context.partChanges;
     return descendantElementsByLocalName(context.root, 'contentPart').flatMap((contentPart) => {
         const relationshipId = getRelationshipId(contentPart);
         if (!relationshipId)
             return [];
-        const partPath = relationshipTargetById(entries, documentPartPath, relationshipId);
+        const partPath = relationshipTargetById(entries, documentPartPath, relationshipId, partChanges);
         if (!partPath || !entries.has(partPath))
             return [];
         const placement = closestAncestorByLocalName(context.root, contentPart, 'inline')
@@ -397,7 +411,7 @@ function findWordInkTargets(entries, documentPartPath, context, drawingId) {
             ?? getOoxmlAttribute(contentProperties, undefined, 'id')
             ?? relationshipId) !== drawingId)
             return [];
-        const inkDocument = parseOoxmlXml(readArchiveText(entries, partPath), partPath);
+        const inkDocument = partChanges?.inspect(partPath) ?? parseOoxmlXml(readArchiveText(entries, partPath), partPath);
         const inkRoot = inkDocument.children.find((node) => node.kind === 'element');
         if (inkRoot?.name.namespaceUri !== INKML_NAMESPACE || inkRoot.name.localName !== 'ink')
             return [];
@@ -440,13 +454,27 @@ function validateWordInkEdit(brush, traces) {
 }
 
 function createInkMlPart(brush, traces, channels) {
-    const properties = inkBrushProperties(brush).map(({ name, value, units }) => `<brushProperty name="${escapeXml(name)}" value="${escapeXml(value)}"${units ? ` units="${escapeXml(units)}"` : ''}/>`).join('');
-    const channelXml = channels.map((name) => `<channel name="${name}" type="decimal"${name === 'F' ? ' min="0" max="1"' : ''}/>`).join('');
-    const traceXml = traces.map((trace, index) => {
-        const id = trace.id ?? `trace${index + 1}`;
-        return `<trace xml:id="${escapeXml(id)}" contextRef="#ctx1">${escapeXml(inkTraceText(trace, channels))}</trace>`;
-    }).join('');
-    return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><ink xmlns="${INKML_NAMESPACE}"><definitions><traceFormat xml:id="format1">${channelXml}</traceFormat><brush xml:id="brush1">${properties}</brush></definitions><context xml:id="ctx1" traceFormatRef="#format1" brushRef="#brush1"/>${traceXml}</ink>`;
+    const ink = (name, attributes = [], children = []) => ooxmlElement(ooxmlName('', name, INKML_NAMESPACE), attributes, children);
+    const id = value => attribute(ooxmlName('xml', 'id', OOXML_NAMESPACE.xml), value);
+    const properties = inkBrushProperties(brush).map(({ name, value, units }) => ink('brushProperty', [
+        unqualifiedAttribute('name', name), unqualifiedAttribute('value', value),
+        ...(units ? [unqualifiedAttribute('units', units)] : []),
+    ]));
+    const channelNodes = channels.map(name => ink('channel', [
+        unqualifiedAttribute('name', name), unqualifiedAttribute('type', 'decimal'),
+        ...(name === 'F' ? [unqualifiedAttribute('min', '0'), unqualifiedAttribute('max', '1')] : []),
+    ]));
+    const traceNodes = traces.map((trace, index) => ink('trace', [
+        id(trace.id ?? `trace${index + 1}`), unqualifiedAttribute('contextRef', '#ctx1'),
+    ], [textNode(inkTraceText(trace, channels))]));
+    return {
+        kind: 'document', declaration: { version: '1.0', encoding: 'UTF-8', standalone: 'yes' },
+        children: [ink('ink', [attribute(ooxmlName('', 'xmlns', OOXML_NAMESPACE.xmlns), INKML_NAMESPACE)], [
+            ink('definitions', [], [ink('traceFormat', [id('format1')], channelNodes), ink('brush', [id('brush1')], properties)]),
+            ink('context', [id('ctx1'), unqualifiedAttribute('traceFormatRef', '#format1'), unqualifiedAttribute('brushRef', '#brush1')]),
+            ...traceNodes,
+        ])],
+    };
 }
 
 function patchInkMlBrush(root, brush) {
@@ -600,7 +628,7 @@ function updateWordLegacyDrawing(entries, documentPartPath, context, command) {
             if (command.linkTarget === undefined) {
                 throw new TypeError('DOCX OLE objectType link requires linkTarget');
             }
-            replaceWordOleLinkTarget(entries, documentPartPath, target.object, command.linkTarget);
+            replaceWordOleLinkTarget(entries, documentPartPath, target.object, command.linkTarget, context.partChanges);
             setOoxmlAttribute(target.object, ooxmlName('', 'Type', ''), 'Link');
         }
         else if (command.objectType === 'embed' || command.objectFile) {
@@ -608,7 +636,7 @@ function updateWordLegacyDrawing(entries, documentPartPath, context, command) {
                 throw new TypeError('DOCX OLE objectType embed requires objectFile when converting a link');
             }
             if (command.objectFile)
-                replaceWordOlePart(entries, documentPartPath, target.object, command.objectFile);
+                replaceWordOlePart(entries, documentPartPath, target.object, command.objectFile, context.partChanges);
             setOoxmlAttribute(target.object, ooxmlName('', 'Type', ''), 'Embed');
         }
         if (command.previewImage) {
@@ -641,9 +669,19 @@ function deleteWordLegacyDrawing(entries, documentPartPath, context, drawingId) 
         throw new Error(`DOCX drawing parent does not exist: ${drawingId}`);
     removeNode(parent, container);
     pruneEmptyLegacyContainers(context.root, parent);
-    for (const relationshipId of relationshipIds) {
-        removeRelationshipAndUnusedPart(entries, documentPartPath, relationshipId);
-    }
+    removeUnusedWordDrawingRelationships(entries, documentPartPath, context, relationshipIds);
+}
+
+function removeUnusedWordDrawingRelationships(entries, documentPartPath, context, candidates) {
+    if (!candidates.size) return;
+    visit(context.root, node => {
+        for (const { name, value } of node.attributes) {
+            if (name.namespaceUri === OOXML_NAMESPACE.relationshipAttributes || name.namespaceUri === OOXML_NAMESPACE.strictRelationshipAttributes) {
+                candidates.delete(value);
+            }
+        }
+    });
+    for (const id of candidates) removeRelationshipAndUnusedPart(entries, documentPartPath, id, context.partChanges);
 }
 
 function requireWordLegacyDrawing(context, drawingId) {
@@ -834,7 +872,7 @@ function patchVmlStyleAttribute(element, patch) {
     setOoxmlAttribute(element, ooxmlName('', 'style', ''), entries.map(([name, value]) => `${name}:${value}`).join(';'));
 }
 
-function replaceWordOlePart(entries, documentPartPath, object, file) {
+function replaceWordOlePart(entries, documentPartPath, object, file, partChanges?) {
     const relationshipId = getRelationshipId(object);
     if (!relationshipId)
         throw new Error('DOCX OLE relationship is missing');
@@ -842,12 +880,13 @@ function replaceWordOlePart(entries, documentPartPath, object, file) {
     const fileName = sanitizePartFileName(file.fileName, `object-${nextDocumentIdentifierBytes(4).toString('hex')}.${extension}`);
     const partPath = uniquePartPath(entries, path.posix.join(path.posix.dirname(documentPartPath), 'embeddings'), fileName);
     entries.set(partPath, decodeBinaryPart(file.base64, 'OLE object'));
-    const oldPartPath = replacePartRelationshipTarget(entries, documentPartPath, relationshipId, partPath);
-    ensureContentTypeOverride(entries, `/${partPath}`, validatedMimeType(file.mimeType));
-    removePartIfUnreferenced(entries, oldPartPath);
+    const oldPartPath = replacePartRelationshipTarget(entries, documentPartPath, relationshipId,
+        path.posix.relative(path.posix.dirname(documentPartPath), partPath), false, partChanges);
+    ensureContentTypeOverride(entries, `/${partPath}`, validatedMimeType(file.mimeType), partChanges);
+    removePartIfUnreferenced(entries, oldPartPath, partChanges);
 }
 
-function replaceWordOleLinkTarget(entries, documentPartPath, object, value) {
+function replaceWordOleLinkTarget(entries, documentPartPath, object, value, partChanges?) {
     const linkTarget = value.trim();
     if (!linkTarget || linkTarget.length > 8_192 || /[\u0000-\u001F\u007F]/u.test(linkTarget)) {
         throw new TypeError('DOCX OLE linkTarget is invalid');
@@ -855,16 +894,8 @@ function replaceWordOleLinkTarget(entries, documentPartPath, object, value) {
     const relationshipId = getRelationshipId(object);
     if (!relationshipId)
         throw new Error('DOCX OLE relationship is missing');
-    const oldPartPath = relationshipTargetById(entries, documentPartPath, relationshipId);
-    const relationshipsPath = relationshipPartPath(documentPartPath);
-    const document = parseOoxmlXml(readArchiveText(entries, relationshipsPath), relationshipsPath);
-    const relationship = descendantElementsByLocalName(document.children.find((node) => node.kind === 'element'), 'Relationship').find((element) => getOoxmlAttribute(element, undefined, 'Id') === relationshipId);
-    if (!relationship)
-        throw new Error(`DOCX relationship does not exist: ${relationshipId}`);
-    setOoxmlAttribute(relationship, ooxmlName('', 'Target', ''), linkTarget);
-    setOoxmlAttribute(relationship, ooxmlName('', 'TargetMode', ''), 'External');
-    writeArchiveText(entries, relationshipsPath, serializeOoxmlXml(document));
-    removePartIfUnreferenced(entries, oldPartPath);
+    const oldPartPath = replacePartRelationshipTarget(entries, documentPartPath, relationshipId, linkTarget, true, partChanges);
+    removePartIfUnreferenced(entries, oldPartPath, partChanges);
 }
 
 function replaceWordOlePreview(entries, documentPartPath, context, shape, picture) {
@@ -890,28 +921,25 @@ function replaceWordOlePreview(entries, documentPartPath, context, shape, pictur
     const directory = path.posix.dirname(documentPartPath);
     const partPath = uniquePartPath(entries, path.posix.join(directory, 'media'), fileName);
     entries.set(partPath, bytes);
-    ensureImageContentType(entries, extension, type);
-    const newId = addImageRelationship(entries, documentPartPath, path.posix.relative(directory, partPath), context.wordNamespace);
+    const partChanges = context.partChanges;
+    ensureImageContentType(entries, extension, type, partChanges);
+    const newId = addImageRelationship(entries, documentPartPath, path.posix.relative(directory, partPath), context.wordNamespace, partChanges);
     setOoxmlAttribute(image, ooxmlName(prefix, 'id', relationshipNamespace), newId);
 
-    if (!oldId) return;
-    let used = false;
-    visit(context.root, node => {
-        if (node.attributes.some(attr => attr.name.namespaceUri === relationshipNamespace && attr.value === oldId)) used = true;
-    });
-    if (!used) removeRelationshipAndUnusedPart(entries, documentPartPath, oldId);
+    if (oldId) removeUnusedWordDrawingRelationships(entries, documentPartPath, context, new Set([oldId]));
 }
 
-function replacePartRelationshipTarget(entries, sourcePartPath, relationshipId, targetPartPath) {
-    const oldPartPath = relationshipTargetById(entries, sourcePartPath, relationshipId);
+function replacePartRelationshipTarget(entries, sourcePartPath, relationshipId, target, external = false, partChanges?) {
+    const oldPartPath = relationshipTargetById(entries, sourcePartPath, relationshipId, partChanges);
     const relationshipsPath = relationshipPartPath(sourcePartPath);
-    const document = parseOoxmlXml(readArchiveText(entries, relationshipsPath), relationshipsPath);
+    const document = partChanges?.read(relationshipsPath) ?? parseOoxmlXml(readArchiveText(entries, relationshipsPath), relationshipsPath);
     const relationship = descendantElementsByLocalName(document.children.find((node) => node.kind === 'element'), 'Relationship').find((element) => getOoxmlAttribute(element, undefined, 'Id') === relationshipId);
     if (!relationship)
         throw new Error(`DOCX relationship does not exist: ${relationshipId}`);
-    setOoxmlAttribute(relationship, ooxmlName('', 'Target', ''), path.posix.relative(path.posix.dirname(sourcePartPath), targetPartPath));
-    setOoxmlAttribute(relationship, ooxmlName('', 'TargetMode', ''), undefined);
-    writeArchiveText(entries, relationshipsPath, serializeOoxmlXml(document));
+    setOoxmlAttribute(relationship, ooxmlName('', 'Target', ''), target);
+    setOoxmlAttribute(relationship, ooxmlName('', 'TargetMode', ''), external ? 'External' : undefined);
+    if (partChanges) partChanges.write(relationshipsPath, document);
+    else writeArchiveText(entries, relationshipsPath, serializeOoxmlXml(document));
     return oldPartPath;
 }
 
@@ -923,16 +951,21 @@ function removeRelationshipAndUnusedPart(entries, sourcePartPath, relationshipId
 
 function removePartIfUnreferenced(entries, partPath, partChanges?) {
     const parts = partChanges ?? entries;
-    if (!partPath || !parts.has(partPath) || archivePartIsReferenced(entries, partPath, partChanges))
+    const lookup = createOoxmlPartLookup(parts);
+    const target = partPath && lookup(partPath);
+    if (!target || archivePartIsReferenced(entries, target, partChanges))
         return;
-    parts.delete(partPath);
-    parts.delete(relationshipPartPath(partPath));
-    removeContentTypeOverride(entries, `/${partPath}`, partChanges);
+    const relationships = lookup(relationshipPartPath(target));
+    parts.delete(target);
+    if (relationships) parts.delete(relationships);
+    removeContentTypeOverride(entries, `/${target}`, partChanges);
 }
 
 function archivePartIsReferenced(entries, partPath, partChanges?) {
-    for (const relationshipsPath of (partChanges ?? entries).keys()) {
-        if (!relationshipsPath.endsWith('.rels'))
+    const parts = partChanges ?? entries;
+    const lookup = createOoxmlPartLookup(parts);
+    for (const relationshipsPath of parts.keys()) {
+        if (!/\.rels$/iu.test(relationshipsPath))
             continue;
         const sourcePartPath = sourcePartPathFromRelationships(relationshipsPath);
         const document = partChanges?.inspect(relationshipsPath) ?? parseOoxmlXml(readArchiveText(entries, relationshipsPath), relationshipsPath);
@@ -945,8 +978,8 @@ function archivePartIsReferenced(entries, partPath, partChanges?) {
             const target = getOoxmlAttribute(relationship, undefined, 'Target');
             if (!target)
                 continue;
-            const resolved = target.startsWith('/') ? target.slice(1) : path.posix.normalize(path.posix.join(path.posix.dirname(sourcePartPath), target));
-            if (resolved === partPath)
+            const resolved = resolveOoxmlInternalRelationshipTarget(sourcePartPath, target).split(/[?#]/u, 1)[0];
+            if (lookup(resolved) === partPath)
                 return true;
         }
     }
@@ -954,9 +987,9 @@ function archivePartIsReferenced(entries, partPath, partChanges?) {
 }
 
 function sourcePartPathFromRelationships(relationshipsPath) {
-    if (relationshipsPath === '_rels/.rels')
+    if (relationshipsPath.toLowerCase() === '_rels/.rels')
         return '';
-    return path.posix.join(path.posix.dirname(path.posix.dirname(relationshipsPath)), path.posix.basename(relationshipsPath, '.rels'));
+    return path.posix.join(path.posix.dirname(path.posix.dirname(relationshipsPath)), path.posix.basename(relationshipsPath).replace(/\.rels$/iu, ''));
 }
 
 function getRelationshipId(element) {

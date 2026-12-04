@@ -398,7 +398,7 @@ function writeWordSettingsPart(entries, context, { partPath, document }) {
 
 function wordSettingsPartPath(entries, documentPartPath, parts) {
     const standardPath = path.posix.join(path.posix.dirname(documentPartPath), 'settings.xml');
-    return findRelatedWordPart(entries, documentPartPath, /\/settings$/u)
+    return findRelatedWordPart(entries, documentPartPath, /\/settings$/u, parts)
         ?? ((parts ?? entries).has(standardPath) ? standardPath : undefined);
 }
 
@@ -427,8 +427,8 @@ function ensureWordSettingsPart(entries, documentPartPath, context) {
         throw new Error(`DOCX settings root could not be created: ${partPath}`);
     ensurePartRelationship(entries, documentPartPath, context.wordNamespace === OOXML_NAMESPACE.strictWordprocessingml
         ? 'http://purl.oclc.org/ooxml/officeDocument/relationships/settings'
-        : 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings', path.posix.relative(path.posix.dirname(documentPartPath), partPath));
-    ensureContentTypeOverride(entries, `/${partPath}`, 'application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml');
+        : 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings', path.posix.relative(path.posix.dirname(documentPartPath), partPath), undefined, context.partChanges);
+    ensureContentTypeOverride(entries, `/${partPath}`, 'application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml', context.partChanges);
     return { partPath, document, root };
 }
 

@@ -9,6 +9,7 @@ import { resolveRelationshipTarget } from '@mokrew/document/opc/projection/xml';
 import * as path from 'node:path';
 import { resolveOfficeDocumentPart } from '@mokrew/document/opc/projection/xml';
 import { OOXML_NAMESPACE, childOoxmlElements, findOoxmlElements, getOoxmlAttribute, ooxmlElement, ooxmlName, parseOoxmlXml, serializeOoxmlXml, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/index';
+import { resolveOoxmlInternalRelationshipTarget } from '@mokrew/document/opc/ooxml/packageModel';
 import { createOoxmlPartLookup, readArchiveText, writeArchiveText, } from '@mokrew/document/opc/opc/package';
 import { syntheticWordParagraphId } from '../../wordIdentifiers.js';
 import { wordPicturePart, writeWordPictureCrop } from '../../wordPictures.js';
@@ -475,8 +476,9 @@ function deleteWordSectionBreak(context, sectionId) {
 }
 
 function setWordHeaderFooter(entries, documentPartPath, context, command) {
-    if (command.text.length > 100_000)
+    if (typeof command.text !== 'string' || command.text.length > 100_000)
         throw new TypeError('DOCX header or footer text must not exceed 100,000 characters');
+    const { partChanges } = context;
     let sections = bodySectionProperties(context);
     if (sections.length === 0) {
         ensureWordChild(context, context.body, 'sectPr');
@@ -485,35 +487,26 @@ function setWordHeaderFooter(entries, documentPartPath, context, command) {
     const section = sections[validatedWordSectionIndex(command.sectionId, sections.length)];
     if (!section)
         throw new Error(`DOCX section does not exist: ${command.sectionId}`);
-    const referenceName = `${command.story}Reference`;
-    let reference = childOoxmlElements(section).find((element) => (isWord(element, referenceName)
-        && (getOoxmlAttribute(element, context.wordNamespace, 'type') ?? 'default') === command.type));
-    let partPath;
-    if (reference) {
-        const relationshipId = getRelationshipId(reference);
-        partPath = relationshipId
-            ? relationshipTargetById(entries, documentPartPath, relationshipId)
-            : undefined;
-    }
+    const reference = wordHeaderFooterReference(section, context, command);
+    let partPath = wordHeaderFooterTarget(entries, documentPartPath, partChanges, reference, command.story);
     if (!partPath) {
-        partPath = nextWordStoryPartPath(entries, documentPartPath, command.story);
-        const relationshipType = context.wordNamespace === OOXML_NAMESPACE.strictWordprocessingml
-            ? `http://purl.oclc.org/ooxml/officeDocument/relationships/${command.story}`
-            : `http://schemas.openxmlformats.org/officeDocument/2006/relationships/${command.story}`;
-        const relationshipId = ensurePartRelationship(entries, documentPartPath, relationshipType, path.posix.relative(path.posix.dirname(documentPartPath), partPath));
+        partPath = nextWordStoryPartPath(partChanges, documentPartPath, command.story);
         const relationshipNamespace = wordRelationshipNamespace(context);
-        ensureNamespace(context.root, 'r', relationshipNamespace);
-        reference = wordElement(context, referenceName, [
-            wordAttribute(context, 'type', command.type),
-            attribute(ooxmlName('r', 'id', relationshipNamespace), relationshipId),
-        ]);
-        section.children.splice(wordStoryReferenceInsertionIndex(section, command.story), 0, reference);
+        const relationshipId = ensurePartRelationship(entries, documentPartPath, relationshipNamespace + '/' + command.story,
+            path.posix.relative(path.posix.dirname(documentPartPath), partPath), undefined, partChanges);
+        const prefix = existingNamespacePrefix(context.root, relationshipNamespace)
+            ?? (getOoxmlAttribute(context.root, OOXML_NAMESPACE.xmlns, 'r') ? stableNamespacePrefix(relationshipNamespace) : 'r');
+        ensureNamespace(context.root, prefix, relationshipNamespace);
+        const name = ooxmlName(prefix, 'id', relationshipNamespace);
+        if (reference) {
+            setOoxmlAttribute(reference, name, relationshipId);
+        } else {
+            const node = wordElement(context, command.story + 'Reference', [wordAttribute(context, 'type', command.type), attribute(name, relationshipId)]);
+            section.children.splice(wordStoryReferenceInsertionIndex(section, command.story), 0, node);
+        }
     }
-    const storyRootName = command.story === 'header' ? 'hdr' : 'ftr';
-    const storyDocument = parseOoxmlXml(`<${context.wordPrefix}:${storyRootName} xmlns:${context.wordPrefix}="${context.wordNamespace}"/>`, partPath);
-    const storyRoot = storyDocument.children.find((node) => node.kind === 'element');
-    if (!storyRoot)
-        throw new Error(`DOCX ${command.story} root could not be created`);
+    const storyRoot = wordElement(context, command.story === 'header' ? 'hdr' : 'ftr');
+    ensureNamespace(storyRoot, context.wordPrefix, context.wordNamespace);
     const paragraphChildren = [];
     if (command.alignment) {
         paragraphChildren.push(wordElement(context, 'pPr', [], [
@@ -530,10 +523,11 @@ function setWordHeaderFooter(entries, documentPartPath, context, command) {
         }
     }
     storyRoot.children.push(wordElement(context, 'p', [], paragraphChildren));
-    writeArchiveText(entries, partPath, serializeOoxmlXml(storyDocument));
-    ensureContentTypeOverride(entries, `/${partPath}`, `application/vnd.openxmlformats-officedocument.wordprocessingml.${command.story}+xml`);
-    if (command.type === 'first')
-        ensureWordChild(context, section, 'titlePg');
+    partChanges.write(partPath, { kind: 'document', children: [storyRoot] });
+    ensureContentTypeOverride(entries, `/${partPath}`, `application/vnd.openxmlformats-officedocument.wordprocessingml.${command.story}+xml`, partChanges);
+    if (command.type === 'first' && !directWordChild(section, 'titlePg')) {
+        insertWordPropertyChild(context, section, wordElement(context, 'titlePg'));
+    }
     if (command.type === 'even')
         ensureWordDocumentSetting(entries, documentPartPath, context, 'evenAndOddHeaders');
 }
@@ -549,27 +543,19 @@ function deleteWordHeaderFooter(entries, documentPartPath, context, command) {
     const section = sections[validatedWordSectionIndex(command.sectionId, sections.length)];
     if (!section)
         throw new Error(`DOCX section does not exist: ${command.sectionId}`);
-    const referenceName = `${command.story}Reference`;
-    const reference = childOoxmlElements(section).find((element) => (isWord(element, referenceName)
-        && (getOoxmlAttribute(element, context.wordNamespace, 'type') ?? 'default') === command.type));
+    const reference = wordHeaderFooterReference(section, context, command);
     if (!reference)
         throw new Error(`DOCX ${command.story} ${command.type} story does not exist in ${command.sectionId}`);
     const relationshipId = getRelationshipId(reference);
-    const partPath = relationshipId
-        ? relationshipTargetById(entries, documentPartPath, relationshipId)
-        : undefined;
+    const partPath = wordHeaderFooterTarget(entries, documentPartPath, context.partChanges, reference, command.story);
     removeNode(section, reference);
     const relationshipStillReferenced = relationshipId !== undefined
         && findOoxmlElements(context.document, context.wordNamespace, 'headerReference')
             .concat(findOoxmlElements(context.document, context.wordNamespace, 'footerReference'))
             .some((element) => getRelationshipId(element) === relationshipId);
-    if (relationshipId && !relationshipStillReferenced) {
-        removePartRelationship(entries, documentPartPath, relationshipId);
-    }
     if (partPath && !relationshipStillReferenced) {
-        entries.delete(partPath);
-        entries.delete(relationshipPartPath(partPath));
-        removeContentTypeOverride(entries, `/${partPath}`);
+        removePartRelationship(entries, documentPartPath, relationshipId, context.partChanges);
+        removePartIfUnreferenced(entries, partPath, context.partChanges);
     }
     if (command.type === 'first' && !childOoxmlElements(section).some((element) => ((isWord(element, 'headerReference') || isWord(element, 'footerReference'))
         && getOoxmlAttribute(element, context.wordNamespace, 'type') === 'first')))
@@ -579,6 +565,22 @@ function deleteWordHeaderFooter(entries, documentPartPath, context, command) {
         .some((element) => getOoxmlAttribute(element, context.wordNamespace, 'type') === 'even')) {
         removeWordDocumentSetting(entries, documentPartPath, context, 'evenAndOddHeaders');
     }
+}
+
+function wordHeaderFooterReference(section, context, { story, type }) {
+    if (!['header', 'footer'].includes(story) || !['default', 'first', 'even'].includes(type)) {
+        throw new TypeError('Invalid DOCX header or footer variant');
+    }
+    return childOoxmlElements(section).find(element => isWord(element, story + 'Reference')
+        && (getOoxmlAttribute(element, context.wordNamespace, 'type') ?? 'default') === type);
+}
+
+function wordHeaderFooterTarget(entries, documentPartPath, partChanges, reference, story) {
+    const id = reference && getRelationshipId(reference);
+    const relation = id && partRelationshipById(entries, documentPartPath, id, false, partChanges);
+    if (!relation?.type.endsWith('/' + story)) return undefined;
+    const target = resolveOoxmlInternalRelationshipTarget(documentPartPath, relation.target);
+    return createOoxmlPartLookup(partChanges)(target) ?? target;
 }
 
 function wordStoryReferenceInsertionIndex(section, story) {

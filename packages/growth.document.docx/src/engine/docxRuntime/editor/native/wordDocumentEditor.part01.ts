@@ -13,7 +13,7 @@ import { removeWordMailMergeSettings, writeWordMailMergeSettings } from './wordM
 import { writeWordCaption, writeWordCaptionReference } from './wordCaptions.js';
 import { convertWordFootnoteToEndnote } from './wordNoteConversion.js';
 import { writeWordHeadingContents } from './wordContentsNative.js';
-import { writeWordBibliographyStyle } from '../../wordBibliography.js';
+import { editWordBibliographyStyle } from './wordBibliographyEditing.js';
 import { applyWordFieldEdits, flattenWordMailMergeFields } from './wordDocumentEditor.part03.js';
 import { formatWordRunRange } from './runFormatting.js';
 import { setWordParagraphColumnBreak } from './paragraphSurface.js';
@@ -67,14 +67,11 @@ export function applyWordDocumentCommand(entries, command, clock, mainPartDraft,
     const pkg = officePackageFromArchive(entries);
     const partPath = resolveOfficeDocumentPart(pkg, 'word/document.xml');
     if (command.kind === 'word.applyBibliographyStyle') {
-        writeWordBibliographyStyle(entries, pkg, partPath, command.style);
+        editWordBibliographyStyle(partChanges, command.stores, command.style);
         if (!command.edits.length) return;
     }
-    const context = parseWordAst(mainPartDraft ?? readArchiveText(entries, partPath), partPath, entries);
+    const context = parseWordAst(mainPartDraft, partPath, entries);
     context.partChanges = partChanges;
-    const publishMainPart = () => {
-        if (!mainPartDraft) writeArchiveText(entries, partPath, serializeOoxmlXml(context.document));
-    };
     if (command.kind === 'word.setMailMergeSource' || command.kind === 'word.setMailMergeMappings' || command.kind === 'word.writeMailMergeRecipientRules') {
         return writeWordMailMergeSettings(entries, partPath, context, command);
     }
@@ -82,7 +79,6 @@ export function applyWordDocumentCommand(entries, command, clock, mainPartDraft,
         ensureStableContextStructuralIdentifiers(context, ensureStableParagraphIdentifiers(context));
         flattenWordMailMergeFields(context, command.edits);
         removeWordMailMergeSettings(entries, partPath, context);
-        publishMainPart();
         return;
     }
     if (command.kind === 'word.setDocumentTheme') {
@@ -90,10 +86,22 @@ export function applyWordDocumentCommand(entries, command, clock, mainPartDraft,
     }
     if (isWordStyleEdit(command)) return editWordStyles(entries, context, command);
     if (command.kind === 'word.editPageStory') return writeWordPageStory(entries, partPath, context, command);
+    if (command.kind === 'word.setHeaderFooter') return setWordHeaderFooter(entries, partPath, context, command);
+    if (command.kind === 'word.deleteHeaderFooter') return deleteWordHeaderFooter(entries, partPath, context, command);
     if (command.kind === 'word.setSectionWatermark') return writeWordSectionWatermarks(entries, partPath, context, command);
     if (command.kind === 'word.setTrackChanges') return setWordTrackChanges(entries, partPath, context, command.enabled);
     if (command.kind === 'word.setDocumentProtection') return setWordDocumentProtection(entries, partPath, context, command.protection);
+    if (command.kind === 'word.updateComment') return updateWordComment(entries, partPath, context, command);
+    if (command.kind === 'word.setCommentResolved') return setWordCommentResolved(entries, partPath, context, command.commentId, command.resolved);
+    if (command.kind === 'word.createCommentTask') return createWordCommentTask(entries, partPath, context, command, clock);
+    if (command.kind === 'word.updateCommentTask') return updateWordCommentTask(entries, partPath, context, command, clock);
+    if (command.kind === 'word.undoCommentTaskEvent') return undoWordCommentTaskEvent(entries, partPath, context, command, clock);
     if (command.kind === 'word.updateChart') return updateWordChart(entries, partPath, context, command);
+    if (command.kind === 'word.updateInk') return updateWordInk(entries, partPath, context, command);
+    if (command.kind === 'word.updateDiagram') return updateWordDiagram(entries, partPath, context, command);
+    if (command.kind === 'word.refreshDiagramDrawing') return refreshWordDiagramDrawing(entries, partPath, context, command);
+    if (command.kind === 'word.changeDiagramLevel') return changeWordDiagramLevel(entries, partPath, context, command);
+    if (command.kind === 'word.insertDiagramNode') return insertWordDiagramNode(entries, partPath, context, command);
     ensureStableContextStructuralIdentifiers(context, ensureStableParagraphIdentifiers(context));
     const trackChanges = command.materializeDirect === true
         ? false
@@ -101,7 +109,6 @@ export function applyWordDocumentCommand(entries, command, clock, mainPartDraft,
     if (isWordShapeGroupCommand(command)) {
         if (trackChanges) throw new Error('请先关闭修订再组合图形');
         writeWordShapeGrouping(context, command);
-        publishMainPart();
         return;
     }
     const requestedListTypes = command.kind === 'word.setParagraphs'
@@ -125,18 +132,15 @@ export function applyWordDocumentCommand(entries, command, clock, mainPartDraft,
     if (isWordTextSelectionEdit(command)) {
         if (trackChanges && command.kind !== 'word.replaceTextAsRevision') throw new Error('Turn off change tracking before changing Word paragraph boundaries');
         writeWordTextSelectionEdit(context, command);
-        publishMainPart();
         return;
     }
     if (command.kind === 'word.applyComparisonEdits') {
         writeWordComparisonEdits(context, command.edits, trackChanges, command);
-        publishMainPart();
         return;
     }
     if (command.kind === 'word.applyListEdits') {
         if (trackChanges) throw new Error('Turn off change tracking before editing a DOCX list');
         writeWordListEdits(context, command);
-        publishMainPart();
         return;
     }
     if (command.kind === 'word.setRunFormat') {
@@ -330,12 +334,6 @@ export function applyWordDocumentCommand(entries, command, clock, mainPartDraft,
     else if (command.kind === 'word.deleteSectionBreak') {
         deleteWordSectionBreak(context, command.sectionId);
     }
-    else if (command.kind === 'word.setHeaderFooter') {
-        setWordHeaderFooter(entries, partPath, context, command);
-    }
-    else if (command.kind === 'word.deleteHeaderFooter') {
-        deleteWordHeaderFooter(entries, partPath, context, command);
-    }
     else if (command.kind === 'word.insertNote') {
         insertWordNote(entries, partPath, context, command);
     }
@@ -425,23 +423,8 @@ export function applyWordDocumentCommand(entries, command, clock, mainPartDraft,
     else if (command.kind === 'word.insertInk') {
         insertWordInk(entries, partPath, context, command);
     }
-    else if (command.kind === 'word.updateInk') {
-        updateWordInk(entries, partPath, context, command);
-    }
     else if (command.kind === 'word.insertChart') {
         insertWordChart(entries, partPath, context, command);
-    }
-    else if (command.kind === 'word.updateDiagram') {
-        updateWordDiagram(entries, partPath, context, command);
-    }
-    else if (command.kind === 'word.refreshDiagramDrawing') {
-        refreshWordDiagramDrawing(entries, partPath, context, command);
-    }
-    else if (command.kind === 'word.changeDiagramLevel') {
-        changeWordDiagramLevel(entries, partPath, context, command);
-    }
-    else if (command.kind === 'word.insertDiagramNode') {
-        insertWordDiagramNode(entries, partPath, context, command);
     }
     else if (isWordTextBoxCommand(command)) {
         writeWordTextBoxCommand(context, command);
@@ -568,26 +551,11 @@ export function applyWordDocumentCommand(entries, command, clock, mainPartDraft,
     else if (command.kind === 'word.deleteBookmark') {
         deleteWordBookmark(context, command.bookmarkId);
     }
-    else if (command.kind === 'word.updateComment') {
-        updateWordComment(entries, partPath, context, command);
-    }
     else if (command.kind === 'word.deleteComment') {
         deleteWordComment(entries, partPath, context, command.commentId);
     }
     else if (command.kind === 'word.replyComment') {
         replyWordComment(entries, partPath, context, command, clock);
-    }
-    else if (command.kind === 'word.setCommentResolved') {
-        setWordCommentResolved(entries, partPath, context, command.commentId, command.resolved);
-    }
-    else if (command.kind === 'word.createCommentTask') {
-        createWordCommentTask(entries, partPath, context, command, clock);
-    }
-    else if (command.kind === 'word.updateCommentTask') {
-        updateWordCommentTask(entries, partPath, command, clock);
-    }
-    else if (command.kind === 'word.undoCommentTaskEvent') {
-        undoWordCommentTaskEvent(entries, partPath, command, clock);
     }
     else if (command.kind === 'word.replaceText') {
         replaceWordText(context, command);
@@ -604,7 +572,6 @@ export function applyWordDocumentCommand(entries, command, clock, mainPartDraft,
     }
     pruneGeneratedWordListDefinitions(context);
     ensureStableContextStructuralIdentifiers(context);
-    publishMainPart();
 }
 
 function materializeWordAltChunk(entries, documentPartPath, context, altChunkId) {
@@ -626,7 +593,7 @@ function materializeWordAltChunk(entries, documentPartPath, context, altChunkId)
     if (index < 0)
         throw new Error(`DOCX altChunk parent is disconnected: ${altChunkId}`);
     target.parent.children.splice(index, 1, ...replacement);
-    removeRelationshipAndUnusedPart(entries, documentPartPath, target.relationshipId);
+    removeRelationshipAndUnusedPart(entries, documentPartPath, target.relationshipId, context.partChanges);
 }
 
 function deleteWordAltChunk(entries, documentPartPath, context, altChunkId) {
@@ -635,7 +602,7 @@ function deleteWordAltChunk(entries, documentPartPath, context, altChunkId) {
     if (index < 0)
         throw new Error(`DOCX altChunk parent is disconnected: ${altChunkId}`);
     target.parent.children.splice(index, 1);
-    removeRelationshipAndUnusedPart(entries, documentPartPath, target.relationshipId);
+    removeRelationshipAndUnusedPart(entries, documentPartPath, target.relationshipId, context.partChanges);
 }
 
 function createAltChunkMaterializedBlock(context, block) {
@@ -679,14 +646,14 @@ function requireWordAltChunkTarget(entries, documentPartPath, context, altChunkI
     const matches = findOoxmlElements(context.root, context.wordNamespace, 'altChunk').filter((element) => getRelationshipId(element) === relationshipId);
     if (matches.length !== 1)
         throw new Error(`DOCX altChunk does not exist or is not unique: ${altChunkId}`);
-    const relationship = partRelationshipById(entries, documentPartPath, relationshipId);
+    const relationship = partRelationshipById(entries, documentPartPath, relationshipId, false, context.partChanges);
     if (!relationship || !relationship.type.endsWith('/aFChunk') || relationship.targetMode === 'External') {
         throw new Error(`DOCX altChunk relationship is invalid: ${relationshipId}`);
     }
     const parent = findParent(context.root, matches[0]);
     if (!parent)
         throw new Error(`DOCX altChunk parent does not exist: ${altChunkId}`);
-    const partPath = relationshipTargetById(entries, documentPartPath, relationshipId);
+    const partPath = relationshipTargetById(entries, documentPartPath, relationshipId, context.partChanges);
     if (!partPath || !entries.has(partPath))
         throw new Error(`DOCX altChunk part does not exist: ${relationshipId}`);
     return { element: matches[0], parent, relationshipId, partPath };

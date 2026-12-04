@@ -70,6 +70,13 @@ test('DOCX direct AST combines text formatting, table insertion and sectional la
   assert.equal(session.state().revision, 0);
   assert.deepEqual(session.serialize(), input);
 
+  assert.throws(() => session.apply({
+    kind: 'document.batch', commands: [format, { kind: 'word.unsupportedEdit' }],
+  }), /DOCX does not support edit command word\.unsupportedEdit/u);
+  assert.equal(session.ast(), before);
+  assert.equal(session.state().revision, 0);
+  assert.deepEqual(session.serialize(), input);
+
   const receipt = session.apply({ kind: 'document.batch', commands: validEdits });
   const after = session.ast();
   assert.equal(receipt.revision, 1);

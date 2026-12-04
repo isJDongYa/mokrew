@@ -3,16 +3,18 @@ import { createDocxDocumentAst } from '../ast/documentAst.js';
 import { docxArchiveView } from '../opc/archiveView.js';
 import { readWordPackage } from '../wordPackage.js';
 import { parseDocxWordContent } from './wordContent.js';
-import { readDocxXmlPart } from './xmlPart.js';
+import { docxXmlSourceCharacters, readDocxXmlPart } from './xmlPart.js';
 
 export function parseDocxDocumentAst(entries, filePath, parsedParts = []) {
   const parts = new Map(parsedParts.map(part => [part.path, part]));
   const archive = docxArchiveView(entries, parts);
-  const readXmlPart = path => {
+  const readXmlPart = (path, maxSourceCharacters) => {
     let part = parts.get(path);
     if (!part) {
-      part = readDocxXmlPart(path, archive);
-      parts.set(path, part);
+      part = readDocxXmlPart(path, archive, maxSourceCharacters);
+      if (part) parts.set(path, part);
+    } else if (maxSourceCharacters !== undefined && (docxXmlSourceCharacters(part) ?? 0) > maxSourceCharacters) {
+      return undefined;
     }
     return part;
   };

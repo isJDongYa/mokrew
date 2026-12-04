@@ -5,6 +5,9 @@ import { test } from 'node:test';
 import { unzipSync } from 'fflate';
 import { aLetter, mailMergeFixtures } from './docx-mail-merge-cases.mjs';
 import { createDocxDocumentSession as open } from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/session.js';
+import { compileDocxArchive } from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/compiler/package.js';
+import { flattenWordMailMergeRecord, materializeWordMailMergeRecord } from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/wordMailMergeRuntime.js';
+import { readOoxmlArchive } from '../dist/tree/node_modules/@mokrew/document/dist/opc/opc/package.js';
 
 const samples = resolve(process.argv[2] ?? '../../test_echo_code/test1');
 const output = process.argv[3] && resolve(process.argv[3]);
@@ -26,6 +29,16 @@ const configured = () => {
 };
 const results = snapshot => snapshot.word.blocks.filter(block => block.type === 'paragraph').map(block => block.text);
 const decoded = file => Buffer.from(file.base64, 'base64');
+const part = (ast, path) => ast.xmlParts.find(part => part.path === path);
+const docPart = 'word/document.xml';
+const settingsPart = 'word/settings.xml';
+const settingsRelationships = 'word/_rels/settings.xml.rels';
+
+function copy(name, bytes) {
+  if (!output) return;
+  mkdirSync(output, { recursive: true });
+  writeFileSync(join(output, name), bytes);
+}
 
 test('DOCX-E232 imports explicit UTF-8 CSV from an unresolved linked source and persists unmodified input in native settings', () => {
   const session = open(file, input);
@@ -34,7 +47,14 @@ test('DOCX-E232 imports explicit UTF-8 CSV from an unresolved linked source and 
   const protection = open(protectedSample, readFileSync(join(root, protectedSample)));
   assert.throws(() => protection.apply(importSource), /protected|只读保护/u);
   assert.throws(() => session.apply({ ...importSource, sourceName: 'unsupported.pdf' }), /requires a CSV/u);
-  session.apply(importSource);
+  const initial = session.ast();
+  const mutation = session.apply(importSource);
+  const pending = session.ast();
+  assert.equal(pending.mainPart, initial.mainPart);
+  assert.deepEqual(mutation.changedParts, ['[Content_Types].xml', settingsRelationships, pending.word.mailMergeSource.partPath, settingsPart]);
+  for (const path of ['[Content_Types].xml', settingsRelationships, settingsPart]) assert.equal(part(pending, path).modified, true);
+  assert.equal(pending.container.relationshipSets.find(item => item.sourcePart === settingsPart).relationships.some(item =>
+    item.resolvedTarget === pending.word.mailMergeSource.partPath && item.type.endsWith('/mailMergeSource')), true);
   const saved = session.save();
   const reopened = open(file, saved);
   const data = reopened.ast().word.mailMergeSource;
@@ -48,13 +68,19 @@ test('DOCX-E232 imports explicit UTF-8 CSV from an unresolved linked source and 
   const relationships = reopened.readPart('word/_rels/settings.xml.rels').toString();
   assert.match(relationships, /Target="mailMerge\/docx-65-recipients\.csv" TargetMode="Internal"/u);
   assert.doesNotMatch(relationships, /Operational-Recipients/u);
+  const resources = readOoxmlArchive(input);
+  resources.set(data.partPath, table);
+  session.close();
+  assert.deepEqual(unzipSync(compileDocxArchive(pending, resources)), unzipSync(saved));
+  copy('mail-merge-template-native.docx', saved);
 });
 
-test('DOCX-E235 stores and reopens source column names and semantic mappings in native ODSO field structures', () => {
+test('DOCX-P224/E235 stores and reopens source column names and semantic mappings in native ODSO field structures', () => {
   const session = configured();
   const reopened = open(file, session.save());
   assert.equal(reopened.ast().word.mailMergeSource.mappings['First Name'], 'Given');
   assert.equal(reopened.ast().word.mailMergeSource.mappings['Last Name'], 'Family');
+  assert.ok(reopened.ast().word.settings.mailMerge.odso.fieldMappings.some(item => item.mappedName === 'First Name' && item.name === 'Given' && item.column === 1));
   assert.match(reopened.readPart('word/settings.xml').toString(),
     /<w:name w:val="Given"\/><w:mappedName w:val="First Name"\/><w:column w:val="1"\/>/u);
   assert.equal(session.state().legacyFallbackCount, 0);
@@ -104,10 +130,59 @@ test('DOCX-E239 generates a single native DOCX for multiple recipients with nati
   assert.ok(!Object.keys(unzipSync(bytes)).some(path => path.includes('/mailMerge/')));
   assert.doesNotMatch(merged.readPart('word/document.xml').toString(), /MERGEFIELD|MERGEREC|MERGESEQ|NEXTIF|SKIPIF/u);
   assert.deepEqual(session.serialize(), template);
-  if (output) {
-    mkdirSync(output, { recursive: true });
-    writeFileSync(join(output, 'mail-merge-combined-native.docx'), bytes);
-  }
+  copy('mail-merge-combined-native.docx', bytes);
+});
+
+test('DOCX derived recipient snapshot changes native fields and settings before compiler, sharing unchanged template resources', () => {
+  const session = configured();
+  const snapshot = session.ast();
+  const original = readOoxmlArchive(input);
+  const sourcePart = snapshot.word.mailMergeSource.partPath;
+  original.set(sourcePart, table);
+  const record = materializeWordMailMergeRecord(snapshot, original, file, { rows: [0, 3], index: 0, sequence: 1 });
+  assert.equal(record.ast.mainPart.modified, true);
+  assert.notEqual(record.ast.mainPart, snapshot.mainPart);
+  assert.equal(part(record.ast, settingsPart), part(snapshot, settingsPart));
+  assert.deepEqual(record.entries.get(docPart), original.get(docPart));
+  assert.ok(results(record.ast).includes('Recipient: Asha Lane'));
+  assert.ok(results(snapshot).includes('Recipient: Previous recipient'));
+  const flattened = flattenWordMailMergeRecord(record, file);
+  assert.equal(flattened.ast.word.mailMergeSource, undefined);
+  assert.equal(flattened.entries.has(sourcePart), false);
+  assert.equal(part(flattened.ast, settingsPart).modified, true);
+  assert.deepEqual(flattened.entries.get(docPart), original.get(docPart));
+  const archive = unzipSync(decoded(session.exportMailMerge({ destination: 'separate', rows: [0, 3] })));
+  const recipientBytes = Object.values(archive)[0];
+  session.close();
+  const compiled = compileDocxArchive(flattened.ast, original);
+  assert.deepEqual(unzipSync(compiled), unzipSync(recipientBytes));
+  const reopened = open(file, compiled);
+  assert.ok(results(reopened.ast()).includes('Recipient: Asha Lane'));
+  assert.equal(reopened.ast().word.mailMergeSource, undefined);
+  copy('mail-merge-detached-recipient-native.docx', compiled);
+});
+
+test('DOCX Strict configuration creates settings and recipient parts as one native transaction', async () => {
+  const strict = 'docx-37-canal-service-notice-strict.docx';
+  const bytes = readFileSync(join(root, strict));
+  const session = open(strict, bytes);
+  const initial = session.ast();
+  assert.throws(() => session.apply({ kind: 'document.batch', commands: [importSource,
+    { kind: 'word.setMailMergeRecipientIncluded', ordinal: 4, include: false }] }), /Select a recipient/u);
+  assert.equal(session.ast(), initial);
+  assert.deepEqual(session.serialize(), bytes);
+  session.apply({ kind: 'document.batch', commands: [importSource,
+    { kind: 'word.setMailMergeRecipientIncluded', ordinal: 1, include: false }] });
+  const pending = session.ast();
+  assert.equal(pending.mainPart, initial.mainPart);
+  assert.deepEqual(pending.word.mailMergeSource.excludedRecords, [1]);
+  assert.equal(pending.xmlParts.find(part => part.path.endsWith('/recipientData.xml') || part.path === 'recipientData.xml').modified, true);
+  const save = session.save();
+  const reopened = open(strict, save);
+  assert.equal(reopened.ast().word.documentFamily, 'strict');
+  assert.deepEqual(reopened.ast().word.mailMergeSource.excludedRecords, [1]);
+  assert.equal((await reopened.validateSchema()).issueCount, 0);
+  copy('docx-37-strict-mail-merge-native.docx', save);
 });
 
 test('DOCX-E240 emits each selected recipient in a separate openable native DOCX file', () => {

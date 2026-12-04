@@ -5,6 +5,8 @@ import { test } from 'node:test';
 import { unzipSync } from 'fflate';
 import { bibliographyFixtures, bibliographyResults } from './docx-bibliography-cases.mjs';
 import { createDocxDocumentSession as open } from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/session.js';
+import { compileDocxArchive } from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/compiler/package.js';
+import { readOoxmlArchive } from '../dist/tree/node_modules/@mokrew/document/dist/opc/opc/package.js';
 
 const source = resolve(process.argv[2] ?? '../../test_echo_code/test1');
 const output = process.argv[3] && resolve(process.argv[3]);
@@ -13,6 +15,13 @@ const input = join(source, '__echoink_document_fixtures__', 'docx', file);
 const bytes = readFileSync(input);
 const original = unzipSync(bytes);
 const fields = session => session.ast().word.fields;
+const bibliographyPart = 'customXml/item1.xml';
+
+function copy(name, buffer) {
+  if (!output) return;
+  mkdirSync(output, { recursive: true });
+  writeFileSync(join(output, name), buffer);
+}
 
 function findByLabel(session, label) {
   const blocks = session.ast().word.blocks;
@@ -78,11 +87,31 @@ test('DOCX-V027 and DOCX-V028 calculate bibliography and per-source citation swi
 
 test('DOCX-E213 selects the native bibliography style and updates unlocked field caches atomically', () => {
   const session = open(file, bytes);
+  const initial = session.ast();
+  const paragraph = initial.word.blocks.find(block => block.text.startsWith('Method follow-up:'));
+  assert.throws(() => session.apply({ kind: 'document.batch', commands: [
+    { kind: 'word.setBibliographyStyle', style: 'MLA' },
+    { kind: 'word.insertCitation', paragraphId: paragraph.id, offset: paragraph.text.length, sourceTag: 'Missing01' },
+  ] }), /could not be resolved/u);
+  assert.equal(session.ast(), initial);
+  assert.deepEqual(session.serialize(), bytes);
   const operation = session.apply({ kind: 'word.setBibliographyStyle', style: 'MLA' });
-  assert.deepEqual([...operation.changedParts].sort(), ['customXml/item1.xml', 'word/document.xml']);
+  assert.deepEqual([...operation.changedParts].sort(), [bibliographyPart, 'word/document.xml']);
+  const pending = session.ast();
+  assert.equal(pending.mainPart.modified, true);
+  assert.equal(initial.xmlParts.find(part => part.path === bibliographyPart).modified, false);
+  assert.equal(pending.xmlParts.find(part => part.path === bibliographyPart).modified, true);
+  assert.deepEqual(pending.word.bibliography.sources, initial.word.bibliography.sources);
+  assert.equal(pending.word.bibliography.style, 'MLA');
+  assert.equal(findByLabel(session, 'Two-source comparison').visible, bibliographyResults.MLA['Two-source comparison']);
+  const untouched = session.apply({ kind: 'word.setBibliographyStyle', style: 'MLA' });
+  assert.equal(untouched.changed, false);
+  assert.equal(session.ast(), pending);
   assert.ok(session.undo());
+  assert.equal(session.ast(), initial);
   assert.deepEqual(session.serialize(), bytes);
   assert.ok(session.redo());
+  assert.equal(session.ast(), pending);
   const saved = session.save();
   const reopened = open(file, saved);
   assert.equal(reopened.ast().word.bibliography.style, 'MLA');
@@ -96,6 +125,9 @@ test('DOCX-E213 selects the native bibliography style and updates unlocked field
   }
   assertUnchangedParts(saved, ['customXml/item1.xml', 'word/document.xml']);
   assert.equal(session.state().legacyFallbackCount, 0);
+  session.close();
+  assert.deepEqual(unzipSync(compileDocxArchive(pending, readOoxmlArchive(bytes))), unzipSync(saved));
+  copy('bibliography-styles-detached-ast.docx', saved);
 });
 
 test('DOCX-E214 inserts a source-backed Word citation at the caret and reopens the selected native tag', () => {
@@ -128,8 +160,5 @@ test('DOCX-E215 generates a multiline native bibliography field and reopens ever
     /<w:instrText[^>]*>BIBLIOGRAPHY<\/w:instrText>[\s\S]{0,390}<w:br\/>/u);
   assertUnchangedParts(saved, ['word/document.xml']);
   assert.equal(session.state().legacyFallbackCount, 0);
-  if (output) {
-    mkdirSync(output, { recursive: true });
-    writeFileSync(join(output, 'bibliography-register-native-saved.docx'), saved);
-  }
+  copy('bibliography-register-native-saved.docx', saved);
 });

@@ -315,7 +315,8 @@ export function prepareDocxCommand(ast, command, fieldContext = {}) {
     }, { fieldIds: requested }) : { writes: [], unresolved: [] };
     return Object.freeze({ ...reparseWordChange(ast, command, ast.meta.nodeId, 'replace'),
       diagnostics: Object.freeze(updates.unresolved.map(id => ({ id, reason: 'field-value-unavailable' }))),
-      writeCommand: { kind: 'word.applyBibliographyStyle', style: command.style, edits: nativeWordFieldEdits(updates.writes) },
+      writeCommand: { kind: 'word.applyBibliographyStyle', style: command.style,
+        stores: bibliography.stores.map(({ partPath }) => partPath), edits: nativeWordFieldEdits(updates.writes) },
     });
   }
   if (command.kind === 'word.insertCitation' || command.kind === 'word.insertBibliography') {

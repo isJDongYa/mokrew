@@ -8,6 +8,7 @@ import { unzipSync, zipSync } from 'fflate';
 import { createCanvas, loadImage } from '@napi-rs/canvas';
 import { RunningTree } from '../dist/tree/node_modules/@mokrew/tree/dist/startup.js';
 import { createDocxDocumentSession } from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/session.js';
+import { compileDocxArchive } from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/compiler/package.js';
 import { readUnicodeMath } from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/wordUnicodeMath.js';
 import { createXlsxDocumentSession } from '../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/session.js';
 import { inspectXlsxFormula, serializeXlsxFormula } from '../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/spreadsheet/formulaLanguage.js';
@@ -1955,6 +1956,34 @@ test('DOCX-E111 restarts at the specified value using a cloned native instance a
     assert.throws(() => session.apply(pumpCommand(session, 'Record the standby', 'restart', { start: -1 })), /integer between/u);
   });
   writeResult('operating-restart-saved.docx', bytes);
+});
+
+test('DOCX-C024 DOCX-E516 compiles numbering drafts and validates each visible list instance', () => {
+  const path = fixture('docx', pumpFixture);
+  const input = readFileSync(path);
+  const session = createDocxDocumentSession(basename(path), input);
+  const before = session.ast();
+  const commands = [pumpCommand(session, 'Draft note Alpha', 'set', { listType: 'bullet' }),
+    pumpCommand(session, 'Record the standby', 'restart', { start: 12 })];
+  assert.deepEqual(session.apply({ kind: 'document.batch', commands }).changedParts, ['word/document.xml', 'word/numbering.xml']);
+  const snapshot = session.ast();
+  const numbering = 'word/numbering.xml';
+  assert.equal(before.xmlParts.find(part => part.path === numbering)?.modified, false);
+  assert.equal(snapshot.xmlParts.find(part => part.path === numbering)?.modified, true);
+  const verify = document => {
+    const instances = new Set(document.word.numbering.instances.map(instance => instance.id));
+    for (const block of document.word.blocks) {
+      if (block.numberingId !== undefined && block.numberingId !== '0') assert.ok(instances.has(block.numberingId), block.id);
+    }
+    for (const id of ['201', '202', '203']) {
+      assert.deepEqual(document.word.numbering.instances.find(instance => instance.id === id),
+        before.word.numbering.instances.find(instance => instance.id === id));
+    }
+  };
+  verify(snapshot);
+  const compiled = compileDocxArchive(snapshot, new Map(Object.entries(unzipSync(input))));
+  assert.deepEqual(unzipSync(compiled), unzipSync(session.serialize()));
+  verify(createDocxDocumentSession(basename(path), compiled).ast());
 });
 
 const airflowParagraph = (session, prefix) => session.preview().word.blocks.find(block => block.text?.trimStart().startsWith(prefix));

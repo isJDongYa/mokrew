@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
-import { unzipSync } from 'fflate';
+import { unzipSync, zipSync } from 'fflate';
 import { parseOoxmlPackageModel } from '../dist/tree/node_modules/@mokrew/document/dist/opc/ooxml/packageModel.js';
 import { compileDocxArchive } from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/compiler/package.js';
 import { createDocxDocumentSession } from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/session.js';
@@ -103,6 +103,8 @@ test('DOCX relay cabinet page Stories share one native AST transaction and reope
   const forkedFooter = variant(forked.word.sections[1], 'footer');
   assert.equal(forkedFooter.inherited, false);
   assert.strictEqual(part(forked, forkedFooter.partPath).tree, part(before, 'word/footer1.xml').tree);
+  const forkedRelationships = forkedFooter.partPath.replace(/([^/]+)$/u, '_rels/$1.rels');
+  assert.strictEqual(part(forked, forkedRelationships).tree, part(before, 'word/_rels/footer1.xml.rels').tree);
   const footerStories = session.preview().word.stories.filter(story => story.kind === 'footer');
   assert.equal(footerStories.find(story => story.partPath === 'word/footer1.xml').id, 'word:story:footer:word/footer1.xml');
   assert.notEqual(footerStories.find(story => story.partPath === forkedFooter.partPath).id, 'word:story:footer:word/footer1.xml');
@@ -166,6 +168,38 @@ test('DOCX relay cabinet page Stories share one native AST transaction and reope
   assertRelay(reopened.ast().word);
   assert.deepEqual((await reopened.validateSchema()).issues, baselineSchema.issues);
   save('docx-22-page-stories-ast.docx', saved);
+});
+
+test('DOCX forks a nested footer relationship AST and rebases its internal target', () => {
+  const original = unzipSync(read(relayPageStoryFixture));
+  const originalFooter = 'word/footer1.xml';
+  const originalRelationships = 'word/_rels/footer1.xml.rels';
+  const nestedFooter = 'word/stories/footer1.xml';
+  const nestedRelationships = 'word/stories/_rels/footer1.xml.rels';
+  original[nestedFooter] = original[originalFooter];
+  delete original[originalFooter];
+  original[nestedRelationships] = Buffer.from(xml(original, originalRelationships).replace('</Relationships>',
+    '<Relationship Id="rId2" Type="urn:mokrew:fixture:style" Target="../styles.xml#fixture"/></Relationships>'));
+  delete original[originalRelationships];
+  original['[Content_Types].xml'] = Buffer.from(xml(original, '[Content_Types].xml').replace('/' + originalFooter, '/' + nestedFooter));
+  original['word/_rels/document.xml.rels'] = Buffer.from(xml(original, 'word/_rels/document.xml.rels').replace('Target="footer1.xml"', 'Target="stories/footer1.xml"'));
+  const input = zipSync(original);
+  const session = createDocxDocumentSession(relayPageStoryFixture, input);
+  const section = session.ast().word.sections[1];
+  assert.equal(variant(section, 'footer').partPath, nestedFooter);
+  session.apply(storyEdit(section.id, 'independent', { story: 'footer', type: 'default' }));
+  const snapshot = session.ast();
+  const target = variant(snapshot.word.sections[1], 'footer').partPath;
+  const relationships = target.replace(/([^/]+)$/u, '_rels/$1.rels');
+  assert.equal(part(snapshot, relationships).modified, true);
+  const saved = compileSnapshot(snapshot, input, session.serialize());
+  const reopened = createDocxDocumentSession(relayPageStoryFixture, saved);
+  const relations = reopened.ast().container.relationshipSets.find(set => set.sourcePart === target).relationships;
+  assert.deepEqual(relations.map(({ target, resolvedTarget }) => [target, resolvedTarget]), [
+    ['https://example.com/relay-inspection-log', 'https://example.com/relay-inspection-log'],
+    ['styles.xml#fixture', 'word/styles.xml#fixture'],
+  ]);
+  assert.deepEqual(reopened.readPart(nestedRelationships), partBytes(original, nestedRelationships));
 });
 
 test('DOCX compiler writes a detached edited header snapshot with every other source part byte-identical', async () => {
@@ -255,4 +289,118 @@ test('DOCX Strict section and header changes retain namespaces, settings, live r
   const schema = await reopened.validateSchema();
   assert.deepEqual([schema.family, schema.invalidParts, schema.issueCount], ['strict', 0, 0], JSON.stringify(schema));
   save('docx-37-strict-page-stories-ast.docx', saved);
+});
+
+test('DOCX header/footer compatibility edits retain a shared story and its relationships until the last reference is deleted', async () => {
+  const main = 'word/document.xml';
+  const mainRels = 'word/_rels/document.xml.rels';
+  const partPath = 'word/footer1.xml';
+  const storyRels = 'word/_rels/footer1.xml.rels';
+  const original = unzipSync(read(relayPageStoryFixture));
+  const anchor = '<w:headerReference w:type="default" r:id="rId11"/>';
+  assert.ok(xml(original, main).includes(anchor));
+  original[main] = Buffer.from(xml(original, main).replace(anchor, `${anchor}<w:footerReference w:type="default" r:id="rShared"/>`));
+  original[mainRels] = Buffer.from(xml(original, mainRels).replace('</Relationships>',
+    '<Relationship Id="rShared" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="FOOTER1.XML"/></Relationships>'));
+  const input = zipSync(original);
+  const session = createDocxDocumentSession(relayPageStoryFixture, input);
+  const before = session.ast();
+  const baselineSchema = await session.validateSchema();
+  const [first, second] = before.word.sections;
+  assert.equal(variant(first, 'footer').partPath, partPath);
+  assert.equal(variant(second, 'footer').partPath, partPath);
+  assert.equal(variant(second, 'footer').inherited, false);
+
+  const text = 'Relay dispatch footer';
+  const change = { kind: 'word.setHeaderFooter', sectionId: second.id, story: 'footer', type: 'default', text, alignment: 'center', pageNumber: 'page' };
+  assert.deepEqual(session.apply(change).changedParts, [partPath]);
+  const replaced = session.ast();
+  assert.strictEqual(replaced.mainPart, before.mainPart);
+  assert.strictEqual(part(replaced, storyRels), part(before, storyRels));
+  assert.equal(part(replaced, partPath).modified, true);
+  for (const section of replaced.word.sections) {
+    assert.equal(variant(section, 'footer').textParagraphs[0][0], text);
+    assert.equal(variant(section, 'footer').pageNumber, 'page');
+  }
+  const replacement = session.save();
+  compileSnapshot(replaced, input, replacement);
+  const remove = section => ({ kind: 'word.deleteHeaderFooter', sectionId: section.id, story: 'footer', type: 'default' });
+  // Remove the canonical relationship first, leaving the living case-equivalent relationship.
+  assert.deepEqual(session.apply(remove(first)).changedParts, [mainRels, main]);
+  const retained = session.ast();
+  const [without, withAlias] = retained.word.sections;
+  assert.ok(!without.footers?.some(footer => footer.type === 'default'));
+  assert.equal(variant(withAlias, 'footer').partPath, partPath);
+  assert.strictEqual(part(retained, partPath), part(replaced, partPath));
+  assert.strictEqual(part(retained, storyRels), part(before, storyRels));
+  const retainedBytes = session.save();
+  compileSnapshot(retained, input, retainedBytes);
+  const reopened = createDocxDocumentSession(relayPageStoryFixture, retainedBytes);
+  assert.equal(variant(reopened.ast().word.sections[1], 'footer').textParagraphs[0][0], text);
+  assert.deepEqual((await reopened.validateSchema()).issues, baselineSchema.issues);
+  const retainedArchive = unzipSync(retainedBytes);
+  assert.deepEqual(retainedArchive[storyRels], original[storyRels]);
+  assert.match(xml(retainedArchive, mainRels), /Id="rShared"[^>]+Target="FOOTER1\.XML"/u);
+  save('docx-22-compatibility-footer-retained.docx', retainedBytes);
+
+  assert.deepEqual(session.apply(remove(second)).changedParts, ['[Content_Types].xml', mainRels, storyRels, main, partPath].sort());
+  const deleted = session.ast();
+  assert.ok(!deleted.container.parts.some(entry => entry.path === partPath || entry.path === storyRels));
+  assert.equal(part(deleted, partPath), undefined);
+  assert.equal(part(deleted, storyRels), undefined);
+  assert.ok(session.undo());
+  assert.strictEqual(session.ast(), retained);
+  assert.ok(session.redo());
+  assert.strictEqual(session.ast(), deleted);
+  const deletedBytes = session.save();
+  session.close();
+  const deletedArchive = unzipSync(compileSnapshot(deleted, input, deletedBytes));
+  assert.ok(!deletedArchive[partPath] && !deletedArchive[storyRels]);
+  assert.doesNotMatch(xml(deletedArchive, '[Content_Types].xml'), /PartName="\/word\/footer1\.xml"/u);
+  assert.deepEqual(deletedArchive['word/header1.xml'], original['word/header1.xml']);
+  const final = createDocxDocumentSession(relayPageStoryFixture, deletedBytes);
+  assert.ok(final.ast().word.sections.every(section => !section.footers?.some(footer => footer.type === 'default')));
+  save('docx-22-compatibility-footer-deleted.docx', deletedBytes);
+});
+
+test('DOCX Strict header/footer compatibility creates and deletes native first and even stories and updates their settings', async () => {
+  const input = read(strictPageStoryFixture);
+  const session = createDocxDocumentSession(strictPageStoryFixture, input);
+  const sectionId = session.ast().word.sections[0].id;
+  const header = { story: 'header', type: 'first' };
+  const footer = { story: 'footer', type: 'even' };
+  const result = session.apply(batch([
+    { kind: 'word.setHeaderFooter', sectionId, ...header, text: 'First canal report' },
+    { kind: 'word.setHeaderFooter', sectionId, ...footer, text: 'Even shift log · ', pageNumber: 'pageOfPages' },
+  ]));
+  const after = session.ast();
+  assert.deepEqual([...result.changedParts].sort(), ['[Content_Types].xml', '_rels/brief.xml.rels', 'brief.xml', 'footer1.xml', 'header1.xml', 'settings.xml']);
+  assert.equal(after.word.evenAndOddHeaders, true);
+  const section = after.word.sections[0];
+  assert.equal(section.differentFirstPage, true);
+  assert.equal(variant(section, 'header', 'first').textParagraphs[0][0], 'First canal report');
+  assert.equal(variant(section, 'footer', 'even').textParagraphs[0][0], 'Even shift log · ');
+  assert.equal(variant(section, 'footer', 'even').pageNumber, 'pageOfPages');
+  for (const path of ['header1.xml', 'footer1.xml', 'settings.xml']) {
+    assert.equal(part(after, path).modified, true);
+    assert.equal(root(part(after, path)).name.namespaceUri, strictWord);
+  }
+  const saved = session.save();
+  assertArchive(compileSnapshot(after, input, saved), 'brief.xml', [['header1.xml', 'header'], ['footer1.xml', 'footer'], ['settings.xml', 'settings']], 'strict');
+  const reopened = createDocxDocumentSession(strictPageStoryFixture, saved);
+  assert.equal((await reopened.validateSchema()).invalidParts, 0);
+  save('docx-37-compatibility-first-and-even-stories.docx', saved);
+
+  const deleter = roles => roles.map(role => ({ kind: 'word.deleteHeaderFooter', sectionId, ...role }));
+  assert.equal(reopened.apply(batch(deleter([header, footer]))).changed, true);
+  const deleted = reopened.ast();
+  assert.equal(deleted.word.evenAndOddHeaders, false);
+  assert.equal(deleted.word.sections[0].differentFirstPage, false);
+  const free = reopened.save();
+  const archive = unzipSync(compileSnapshot(deleted, saved, free));
+  assert.ok(!archive['header1.xml'] && !archive['footer1.xml']);
+  assert.doesNotMatch(xml(archive, 'settings.xml'), /evenAndOddHeaders/u);
+  assert.doesNotMatch(xml(archive, 'brief.xml'), /titlePg/u);
+  assert.equal((await createDocxDocumentSession(strictPageStoryFixture, free).validateSchema()).invalidParts, 0);
+  save('docx-37-compatibility-stories-deleted.docx', free);
 });

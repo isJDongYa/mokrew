@@ -110,6 +110,7 @@ try {
       tableBorders: ['./check-docx-table-borders-desktop.mjs', 'tableBorderFixtures', 'checkDocxTableBorders'],
       themes: ['./check-docx-theme-desktop.mjs', 'themeFixtures', 'checkDocxTheme'],
       namedStyles: ['./check-docx-named-styles-desktop.mjs', 'namedStyleFixtures', 'checkDocxNamedStyles'],
+      numbering: ['./check-docx-numbering-desktop.mjs', 'numberingFixtures', 'checkDocxNumbering'],
       strictStyleParts: ['./check-docx-named-styles-desktop.mjs', 'strictNewStyleFixtures', 'checkDocxStrictNewStyleParts'],
       linkedFields: ['./check-docx-linked-fields-desktop.mjs', 'linkedFieldFixtures', 'checkDocxLinkedFields'],
       database: ['./check-docx-database-desktop.mjs', 'databaseFixtures', 'checkDocxDatabase'],
@@ -137,6 +138,7 @@ try {
     } : docxBatch === '43' ? {
       attachments: ['./check-docx-attachments-desktop.mjs', 'attachmentFixtures', 'checkDocxAttachments'],
       reviewers: ['./check-docx-reviewers-desktop.mjs', 'reviewerFixtures', 'checkDocxReviewers'],
+      commentThreads: ['./check-docx-comment-threads-desktop.mjs', 'commentThreadFixtures', 'checkDocxCommentThreads'],
       stories: ['./check-docx-stories-desktop.mjs', 'wordStoryFixtures', 'checkDocxStories'],
       shapeGuides: ['./check-docx-shape-guides-desktop.mjs', 'wordShapeGuideFixtures', 'checkDocxShapeGuides'],
       diagramHierarchy: ['./check-docx-diagram-hierarchy-desktop.mjs', 'diagramHierarchyFixtures', 'checkDocxDiagramHierarchy'],
@@ -2810,152 +2812,10 @@ try {
       await resize(1280, 900);
     }
 
-    // DOCX-27 comment threads and source anchors.
     {
-      const name = 'docx-27-spillway-relay-comment-threads.docx';
-      const pane = '.word-comments';
-      const paper = page => `.office-page[data-document-page="${page}"]`;
-      const action = label => `button[aria-label="${label}"]:not(:disabled)`;
-      const card = id => `[data-word-comment-thread="${id}"]`;
-      const marker = id => `[data-word-comment-marker="${id}"]:not([hidden])`;
-      const select = id => hit('locate comment ' + id, `[data-word-comment-locate="${id}"]`);
-      const active = id => card(id) + '[data-word-comment-active="true"]';
-      const assertActive = id => until(() => evaluate(`Boolean(${ui(active(id))})`), 'active Word comment ' + id);
-      const next = () => hit('locate next source comment', pane + ' ' + action('下一条批注'));
-      const previous = () => hit('locate previous source comment', pane + ' ' + action('上一条批注'));
-      const filter = label => hit('show comments filter ' + label, pane + ' ' + action(label));
-      const highlightText = () => evaluate(`Array.from(CSS.highlights.get('word-comment-selected') || [], mark => {
-        const range = document.createRange();
-        range.setStart(mark.startContainer, mark.startOffset);
-        range.setEnd(mark.endContainer, mark.endOffset);
-        return range.toString();
-      })`);
-      await resize(1536, 960);
-      await openOffice(name, paper(2));
-      await hit('show one Word page at a time', '.page-mode-controls button:nth-child(2)');
-      await hit('open read-only comments', '.document-reading-controls ' + action('批注窗格'));
-      const cardIds = () => evaluate(`Array.from(document.querySelectorAll('[data-word-comment-thread]'), card => card.dataset.wordCommentThread)`);
-      assert.deepEqual(await cardIds(), ['42', '90']);
-      await filter('全部');
-      assert.deepEqual(await cardIds(), ['42', '14', '90', '7']);
-      await next();
-      await assertActive('42');
-      assert.deepEqual(await highlightText(), ['blue relay card and read back the signed waybill']);
-      await next();
-      await assertActive('14');
-      assert.deepEqual(await highlightText(), ['the signed waybill at the service desk']);
-      await next();
-      await assertActive('90');
-      await until(() => evaluate(`!${ui(paper(2))}.hidden && ${ui(paper(1))}.hidden`), 'navigation jumps from page one to page two');
-      await next();
-      await assertActive('7');
-      assert.deepEqual(await highlightText(), ['confirm the guard lock', 'before applying power']);
-      await previous();
-      await assertActive('90');
-      passed('DOCX-E249');
-      await select('42');
-      await until(() => evaluate(`!${ui(paper(1))}.hidden && ${ui(paper(2))}.hidden && ${ui(marker('42'))}.getAttribute('aria-pressed') === 'true'`),
-        'comment card scrolls to its visible range on page one');
-      await hit('show continuous Word pages', '.page-mode-controls button:first-child');
-      await select('90');
-      await until(() => evaluate(`!${ui(paper(1))}.hidden && !${ui(paper(2))}.hidden && ${ui(marker('90'))}.getAttribute('aria-pressed') === 'true'`),
-        'comment card keeps the correct anchor in continuous preview');
-      assert.deepEqual(await highlightText(), ['the sealed bypass switch']);
-      await hit('use the original margin marker', marker('42'));
-      await assertActive('42');
-      passed('DOCX-R064');
-      await shot('checklist-docx-27-read-comments');
-
-      await hit('edit the DOCX while the thread pane is open', '.document-mode[aria-label="编辑"]');
-      await hit('open the Word review ribbon', '[role=tab][aria-label="审阅"]');
-      const id = await activeDocument();
-      const comments = async () => (await host.runtime.dispatch('document.preview', { id })).content.word.comments;
-      const selected = '[data-paragraph="word:para:27000105"]';
-      await evaluate(`(() => {
-        const paragraph = ${ui(selected)};
-        const walker = document.createTreeWalker(paragraph, NodeFilter.SHOW_TEXT);
-        const at = target => {
-          walker.currentNode = paragraph;
-          while (walker.nextNode()) {
-            const node = walker.currentNode;
-            if (target <= node.length) return [node, target];
-            target -= node.length;
-          }
-          throw new Error('Word comment selection is outside its source paragraph');
-        };
-        const range = window.getSelection();
-        range.setBaseAndExtent(...at(65), ...at(30));
-        const bounds = paragraph.getBoundingClientRect();
-        paragraph.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0, clientX: bounds.x + 1, clientY: bounds.y + 1 }));
-      })()`);
-      await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
-      await hit('annotate the selected text across Word runs', action('新建批注'));
-      const note = 'Check the spoken relay and waybill wording.';
-      await evaluate(`(() => {
-        const form = ${ui('.form-popover form')};
-        const field = form.querySelector('textarea');
-        field.value = ${JSON.stringify(note)};
-        field.dispatchEvent(new Event('input', { bubbles: true }));
-        form.requestSubmit();
-      })()`);
-      await waitForForm();
-      await assertActive('91');
-      const root = (await comments()).find(comment => comment.id === '91');
-      assert.deepEqual([root.startOffset, root.endOffset, root.text], [30, 65, note]);
-      assert.deepEqual(await highlightText(), ['relay card and read back the signed']);
-      passed('DOCX-E244');
-
-      await select('42');
-      const input = card('42') + ' textarea';
-      const reply = 'I checked the release sheet identifier against the register.';
-      await evaluate(`${ui(input)}.value = ${JSON.stringify(reply)}; ${ui(input)}.dispatchEvent(new Event('input', { bubbles: true }));`);
-      await hit('send a reply inside the selected thread', card('42') + ' ' + action('发送回复'));
-      await until(async () => (await comments()).some(comment => comment.replyToCommentId === '42' && comment.text === reply)
-        && await evaluate(`Boolean(${ui('[data-word-comment-reply="92"]')})`), 'native reply appears under its parent');
-      passed('DOCX-E245');
-      await hit('resolve just the selected thread', '[data-word-comment-resolve="42"]');
-      await until(async () => (await comments()).find(comment => comment.id === '42').resolved
-        && await evaluate(`${ui(card('42'))}.textContent.includes('已解决')`), 'the selected thread becomes resolved');
-      await filter('未解决');
-      assert.deepEqual(await cardIds(), ['91', '90']);
-      passed('DOCX-E246');
-      await filter('全部');
-      await select('14');
-      await hit('reopen the other resolved thread', '[data-word-comment-resolve="14"]');
-      await until(async () => !(await comments()).find(comment => comment.id === '14').resolved
-        && await evaluate(`Boolean(${ui(card('14') + ' textarea')})`), 'the reopened thread accepts replies again');
-      passed('DOCX-E247');
-
-      await select('42');
-      await hit('open the individual reply deletion action', '[data-word-comment-reply="43"] ' + action('删除回复'));
-      await hit('confirm deleting that reply', '[role=menuitem][aria-label="删除回复"]');
-      await until(async () => {
-        const current = await comments();
-        return !current.some(comment => comment.id === '43') && current.find(comment => comment.id === '44')?.replyToCommentId === '42';
-      }, 'deleting one reply keeps the root and its sibling');
-      await hit('undo deleting the individual reply', '.office-quick-actions ' + action('撤销'));
-      await until(async () => (await comments()).some(comment => comment.id === '43'), 'native undo restores the single reply');
-      await hit('open the thread deletion action', card('42') + ' ' + action('删除批注线程'));
-      await hit('confirm deleting that thread', '[role=menuitem][aria-label="删除批注线程"]');
-      const remaining = c => !['42', '43', '44', '92'].some(removed => c.some(comment => comment.id === removed))
-        && c.find(comment => comment.id === '18')?.replyToCommentId === '14'
-        && c.find(comment => comment.id === '90')?.durableId === '7D27005A';
-      await until(async () => remaining(await comments()) && !(await evaluate(`Boolean(${ui(card('42'))})`)), 'only the selected thread and its replies are removed');
-      await hit('undo deleting the thread in a single native step', '.office-quick-actions ' + action('撤销'));
-      await until(async () => (await comments()).some(comment => comment.id === '92'), 'native undo restores the reply and the whole thread');
-      await hit('redo deleting the thread in a single native step', '.office-quick-actions ' + action('重做'));
-      await until(async () => remaining(await comments()), 'native redo removes the same thread');
-      await saveDocument();
-      const reopened = join(project, 'word-comments-reopened.docx');
-      copyFileSync(join(project, name), reopened);
-      const reopenedDoc = await host.runtime.dispatch('document.open', { workspace: workspace.id, path: reopened });
-      assert.ok(remaining((await host.runtime.dispatch('document.preview', { id: reopenedDoc.id })).content.word.comments));
-      if (savedChecklistSamples) copyFileSync(reopened, join(savedChecklistSamples, 'docx-27-desktop-saved.docx'));
-      await select('14');
-      await shot('checklist-docx-27-edit-comments');
-      passed('DOCX-E248');
-      await toggleMax(false);
-      await resize(1280, 900);
+      const { checkDocxCommentThreads } = await import('./check-docx-comment-threads-desktop.mjs');
+      await checkDocxCommentThreads({ openOffice, reopenSavedOffice, saveDocument, activeDocument, host, evaluate,
+        until, shot, passed, hit, toggleMax, resize, project, savedChecklistSamples, ui, waitForForm });
     }
 
     // DOCX-28 compare independent snapshots and merge only the chosen differences.
@@ -4242,97 +4102,9 @@ try {
     }
 
     {
-      const name = 'docx-19-operating-procedures-numbering.docx';
-      await openOffice(name, '.office-page[data-document-page="2"]');
-      const p = prefix => `(Array.from(document.querySelectorAll('.office-page p[data-paragraph]')).find(node => node.textContent.startsWith(${JSON.stringify(prefix)})))`;
-      const label = prefix => `${p(prefix)}?.querySelector('.word-list-marker')?.dataset.listMarker`;
-      await until(() => evaluate(`(() => {
-        const paragraph = ${p('The overnight')};
-        const bullet = paragraph?.querySelector('.word-list-marker img');
-        return bullet?.complete && bullet.naturalWidth === 24 && bullet.style.width === '9pt'
-          && getComputedStyle(bullet).width === '12px';
-      })()`), 'authored PNG picture bullet is visible in read-only mode at its native size');
-      assert.ok(await evaluate(`${label('一号泵')} === '三、' && ${label('二号泵')} === '四、' && ${label('Third inspection')} === 'iii.'`));
-      passed('DOCX-P135', 'DOCX-P136');
-
-      await click('button.document-mode[aria-label="编辑"]');
-      await hit('open Word list tools', '[role=tab][aria-label="开始"]');
-      const selectParagraph = async (firstPrefix, endPrefix = firstPrefix) => {
-        await until(() => evaluate(`(() => {
-          const first = ${p(firstPrefix)};
-          const last = ${p(endPrefix)};
-          if (!first || !last) return false;
-          const selection = window.getSelection();
-          selection.removeAllRanges();
-          if (first !== last) {
-            const range = document.createRange();
-            range.setStart(first.querySelector('.word-run').firstChild, 5);
-            range.setEnd(last.querySelector('.word-run').firstChild, 8);
-            selection.addRange(range);
-            if (!selection.toString().includes(${JSON.stringify(endPrefix.slice(0, 8))})) return false;
-          }
-          last.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
-          return last.classList.contains('office-active-object');
-        })()`), 'select DOCX paragraph range ' + firstPrefix + ' through ' + endPrefix);
-        await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
-      };
-      const listButton = async caption => hit(caption, 'button[aria-label="' + caption + '"]:not(:disabled)');
-      const numberIs = (prefix, expected) => until(() => evaluate(`${label(prefix)} === ${JSON.stringify(expected)}`), prefix + ' appears with marker ' + expected);
-      await selectParagraph('Draft note Alpha', 'Draft note Charlie');
-      await listButton('项目符号');
-      await numberIs('Draft note Alpha', '•');
-      await numberIs('Draft note Bravo', '•');
-      await numberIs('Draft note Charlie', '•');
-      assert.ok(await evaluate(`!${label('The signed checklist')} && ${p('Draft note Alpha')}.style.marginLeft === '7pt'`));
-      passed('DOCX-E106');
-
-      await selectParagraph('Draft note Bravo', 'Draft note Charlie');
-      await listButton('编号');
-      await numberIs('Draft note Bravo', '1.');
-      await numberIs('Draft note Charlie', '2.');
-      assert.ok(await evaluate(`${label('Draft note Alpha')} === '•'`));
-      passed('DOCX-E107');
-
-      await selectParagraph('Confirm the suction');
-      await listButton('提升列表级别');
-      await numberIs('Confirm the suction', '2.');
-      assert.ok(await evaluate(`${p('Confirm the suction')}.style.marginLeft === '24pt'`));
-      passed('DOCX-E108');
-      await selectParagraph('Confirm the suction');
-      await listButton('降低列表级别');
-      await numberIs('Confirm the suction', '1.A)');
-      await selectParagraph('Confirm the suction');
-      await listButton('降低列表级别');
-      await numberIs('Confirm the suction', 'i.');
-      assert.ok(await evaluate(`${p('Confirm the suction')}.style.marginLeft === '72pt'`));
-      passed('DOCX-E109');
-
-      await selectParagraph('Begin the external');
-      await listButton('继续编号');
-      await numberIs('Begin the external', '4.');
-      await numberIs('Record the standby', '5.');
-      passed('DOCX-E110');
-
-      await selectParagraph('Record the standby');
-      await listButton('重新编号');
-      await evaluate(`(() => {
-        const form = ${ui('.form-popover form')};
-        form.querySelector('[aria-label="起始编号"]').value = '12';
-        form.requestSubmit();
-      })()`);
-      await waitForForm();
-      await numberIs('Record the standby', '12.');
-      assert.ok(await evaluate(`${label('Begin the external')} === '4.'`));
-      await saveDocument();
-      const saved = unzipSync(readFileSync(join(project, name)));
-      const savedNumbering = Buffer.from(saved['word/numbering.xml']).toString();
-      assert.match(savedNumbering, /<w:abstractNumId w:val="91"\s*\/>\s*<w:lvlOverride w:ilvl="0">\s*<w:startOverride w:val="12"/u);
-      assert.match(savedNumbering, /<w:numFmt w:val="chineseCounting"/u);
-      assert.ok(saved['word/media/commissioning-alert.png'].length > 80);
-      passed('DOCX-E111');
-      await evaluate(`${p('Confirm the suction')}?.scrollIntoView({ block: 'start' })`);
-      await shot('checklist-docx-native-numbering');
-      await toggleMax(false);
+      const { checkDocxNumbering } = await import('./check-docx-numbering-desktop.mjs');
+      await checkDocxNumbering({ openOffice, reopenSavedOffice, saveDocument, evaluate, until, hit, click, ui,
+        shot, passed, toggleMax, project, savedChecklistSamples, waitForForm });
     }
 
     {

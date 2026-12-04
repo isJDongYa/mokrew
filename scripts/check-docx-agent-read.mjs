@@ -143,7 +143,7 @@ test('DOCX agent reads scoped live AST selections and writes the same selections
   }
 });
 
-test('DOCX agent locates live chart, content control and named style AST objects and edits them by revision', async () => {
+test('DOCX agent locates six sets of AST objects and edits and reopens them by revision', async () => {
   const temporary = realpathSync(mkdtempSync(join(tmpdir(), 'mokrew-docx-agent-objects-')));
   const project = join(temporary, 'Project');
   mkdirSync(project);
@@ -175,6 +175,27 @@ test('DOCX agent locates live chart, content control and named style AST objects
           assert.equal(view.style.basedOn, 'ReleaseBase');
           assert.equal(view.style.runFormat.color, '#23536A');
         } },
+      { name: 'docx-55-canal-operation-smartart.docx', scope: 'diagrams', limit: 8, select: item => item.drawingId === '1',
+        edit(item, view) { return { kind: 'word.updateDiagram', drawingId: item.id,
+          nodes: [{ id: view.items.find(node => node.text === 'Gate review').id, text: 'Gate checked' }] }; },
+        checkBefore(view) {
+          const gate = view.items.find(node => node.text === 'Gate review');
+          assert.equal(gate.parentId, view.items.find(node => node.type === 'document').id);
+          assert.equal(gate.order, 1);
+        },
+        checkAfter: view => assert.ok(view.items.some(node => node.text === 'Gate checked' && node.order === 1)) },
+      { name: 'docx-27-spillway-relay-comment-threads.docx', scope: 'comments', limit: 8, select: item => item.id === '42',
+        edit(item) { return { kind: 'word.replyComment', commentId: item.id, author: 'Agent Reviewer', text: 'Reviewed via AST.' }; },
+        checkBefore: view => assert.ok(view.items.some(reply => reply.id === '43' && reply.replyToCommentId === '42')),
+        checkAfter: view => assert.ok(view.items.some(reply => reply.text === 'Reviewed via AST.' && reply.replyToCommentId === '42')) },
+      { name: 'docx-65-mail-merge-letters.docx', scope: 'fields', select: item => item.instruction === 'MERGEFIELD Recipient',
+        edit(item) { return { kind: 'word.updateField', fieldId: item.id, instruction: 'MERGEFIELD Family' }; },
+        checkBefore(view) {
+          assert.equal(view.field.representation, 'simple');
+          assert.equal(view.field.result, 'Previous recipient');
+          assert.ok(view.field.paragraphId);
+        },
+        checkAfter: view => assert.equal(view.field.instruction, 'MERGEFIELD Family') },
     ];
     for (const entry of cases) {
       const path = join(project, entry.name);
@@ -198,17 +219,17 @@ test('DOCX agent locates live chart, content control and named style AST objects
         offset = content.word.nextOffset;
       }
       assert.ok(summary?.id, entry.name);
-      const before = await read({ id: summary.id, limit: 1 });
+      const before = await read({ id: summary.id, limit: entry.limit ?? 1 });
       entry.checkBefore(before.content.word);
-      await invoke('document_edit', { revision: before.document.revision, command: entry.edit(summary) });
-      const after = await read({ id: summary.id, limit: 1 });
+      await invoke('document_edit', { revision: before.document.revision, command: entry.edit(summary, before.content.word) });
+      const after = await read({ id: summary.id, limit: entry.limit ?? 1 });
       assert.equal(after.document.revision, before.document.revision + 1);
       entry.checkAfter(after.content.word);
       assert.deepEqual(readFileSync(path), original);
       await tree.dispatch('document.save', { id });
       await tree.dispatch('document.discard', { id });
       ({ id } = await open());
-      entry.checkAfter((await read({ id: summary.id, limit: 1 })).content.word);
+      entry.checkAfter((await read({ id: summary.id, limit: entry.limit ?? 1 })).content.word);
       if (output) {
         mkdirSync(output, { recursive: true });
         copyFileSync(path, join(output, 'agent-' + entry.name));

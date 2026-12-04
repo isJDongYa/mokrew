@@ -15,13 +15,16 @@ const numberAttr = (node: XmlElement | undefined, name: string) => {
   const value = attr(node, name);
   return value && /^[+-]?\d+(\.\d+)?$/u.test(value) && Number.isFinite(Number(value)) ? Number(value) : undefined;
 };
-const rootOf = (xml: string | undefined): XmlElement | undefined => xml
-  ? parseOoxmlXml(xml, undefined).children.find((node: XmlNode) => node.kind === 'element') : undefined;
 const bounded = (value: number | undefined) => value !== undefined && Math.abs(value) <= 2_147_483_647 ? value : 0;
 const directText = (item?: XmlElement) => item?.children.flatMap(node => node.kind === 'text' ? [node.value] : []).join('') ?? '';
 
-type Relation = { id: string; type: string; target: string; targetMode?: string };
-type Package = { readText(path: string): string | undefined; hasPart(path: string): boolean };
+type Relation = { id: string; type: string; target: string; targetMode?: string; resolvedTarget?: string };
+type Package = {
+  readText(path: string): string | undefined;
+  hasPart(path: string): boolean;
+  readXmlPart?(path: string): { tree: { children: XmlNode[] } };
+  relationshipsBySource?: ReadonlyMap<string, readonly Relation[]>;
+};
 type Rect = { x: number; y: number; width: number; height: number };
 type Transform = Rect & { rotation: number; flipH: boolean; flipV: boolean };
 type DiagramText = { text: string; color?: string; bold?: boolean; fontSize?: number; alignment: string; frame?: Rect };
@@ -29,9 +32,19 @@ type DiagramGroup = Transform & { kind: 'group'; padding?: Rect; items: DiagramN
 type DiagramShape = Transform & { kind: 'shape'; modelId?: string; geometry: string; fill?: string; stroke?: string; strokeWidth: number; label?: DiagramText; vectorPaths?: string[] };
 type DiagramNode = DiagramGroup | DiagramShape;
 
-function lookup(relations: Map<string, Relation>, id: string | undefined, kind: string, pkg: Package) {
-  const item = id && relations.get(id);
-  return item && item.type.endsWith('/' + kind) && item.targetMode !== 'External' && pkg.hasPart(item.target) ? item.target : undefined;
+export function readWordDrawingPartRoot(pkg: Package, partPath: string): XmlElement | undefined {
+  if (!pkg.hasPart(partPath)) return undefined;
+  if (pkg.readXmlPart) {
+    return pkg.readXmlPart(partPath).tree.children.find((node): node is XmlElement => node.kind === 'element');
+  }
+  const xml = pkg.readText(partPath);
+  return xml ? parseOoxmlXml(xml, partPath).children.find((node: XmlNode) => node.kind === 'element') : undefined;
+}
+
+function internalPart(item: Relation | undefined, kind: string, pkg: Package) {
+  if (!item?.type.endsWith('/' + kind) || item.targetMode === 'External') return undefined;
+  const target = item.resolvedTarget ?? item.target;
+  return pkg.hasPart(target) ? target : undefined;
 }
 
 export function readWordDiagramCache(pkg: Package, dataPart: string, dataModel: XmlElement, storyRelationships: Map<string, Relation>,
@@ -41,15 +54,17 @@ export function readWordDiagramCache(pkg: Package, dataPart: string, dataModel: 
   const cacheId = attr(ext, 'relId');
   if (!cacheId) return undefined;
   // The Office extension normally attaches the relationship to the parent story.
-  const partPath = lookup(storyRelationships, cacheId, 'diagramDrawing', pkg)
-    ?? lookup(parseRelationships(pkg, dataPart), cacheId, 'diagramDrawing', pkg);
+  const storyCache = internalPart(storyRelationships.get(cacheId), 'diagramDrawing', pkg);
+  const partPath = storyCache ?? internalPart(pkg.relationshipsBySource
+    ? pkg.relationshipsBySource.get(dataPart)?.find(item => item.id === cacheId)
+    : parseRelationships(pkg, dataPart).get(cacheId), 'diagramDrawing', pkg);
   if (!partPath) return undefined;
   try {
-    const root = rootOf(pkg.readText(partPath));
+    const root = readWordDrawingPartRoot(pkg, partPath);
     const tree = child(root, 'spTree', diagramDrawing);
     if (!tree) return { partPath };
     const themePath = [...storyRelationships.values()].find(item => item.type.endsWith('/theme') && item.targetMode !== 'External')?.target;
-    const theme = themePath && pkg.hasPart(themePath) ? themeColors(rootOf(pkg.readText(themePath))) : {};
+    const theme = themePath ? themeColors(readWordDrawingPartRoot(pkg, themePath)) : {};
     const drawing = shapeList(tree, theme, 0, { remaining: 2_000 });
     return { partPath, drawing, canAppendNode: canAppendWordProcessNode(dataModel, root), hierarchy: readWordDiagramHierarchy(dataModel, root, size) };
   } catch {

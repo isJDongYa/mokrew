@@ -432,10 +432,10 @@ function requireParagraphListNumberingId(context, format) {
 
 function ensureWordListDefinitions(entries, documentPartPath, context) {
     const wordDirectory = path.posix.dirname(documentPartPath);
-    const numberingPath = path.posix.join(wordDirectory, 'numbering.xml');
-    const numberingDocument = entries.has(numberingPath)
-        ? parseOoxmlXml(readArchiveText(entries, numberingPath), numberingPath)
-        : parseOoxmlXml(`<w:numbering xmlns:w="${context.wordNamespace}"/>`, numberingPath);
+    const partChanges = context.partChanges;
+    const related = findRelatedWordPart(entries, documentPartPath, /\/numbering$/u, partChanges);
+    const numberingPath = related ?? path.posix.join(wordDirectory, 'numbering.xml');
+    const numberingDocument = openWordNumberingDraft(entries, numberingPath, context);
     const root = numberingDocument.children.find((node) => node.kind === 'element' && node.name.localName === 'numbering');
     if (!root)
         throw new Error(`DOCX numbering root is missing: ${numberingPath}`);
@@ -455,31 +455,31 @@ function ensureWordListDefinitions(entries, documentPartPath, context) {
         usedAbstractIds.add(abstractId);
         const numId = nextNumericId(usedNumberingIds, preferred);
         usedNumberingIds.add(numId);
-        root.children.push(createListAbstract(context, abstractId, format));
-        root.children.push(wordElement(context, 'num', [wordAttribute(context, 'numId', numId)], [
+        insertWordNumberingChild(root, createListAbstract(context, abstractId, format), 'num', 'numIdMac');
+        insertWordNumberingChild(root, wordElement(context, 'num', [wordAttribute(context, 'numId', numId)], [
             wordValElement(context, 'abstractNumId', abstractId),
-        ]));
+        ]), 'numIdMac');
         return numId;
     };
     const ids = Object.freeze({
         bullet: ensure('bullet', 9001),
         number: ensure('number', 9002),
     });
-    writeArchiveText(entries, numberingPath, serializeOoxmlXml(numberingDocument));
-    ensurePartRelationship(entries, documentPartPath, context.wordNamespace === OOXML_NAMESPACE.strictWordprocessingml
+    writeWordNumberingDraft(entries, numberingPath, numberingDocument, partChanges);
+    if (!related) ensurePartRelationship(entries, documentPartPath, context.wordNamespace === OOXML_NAMESPACE.strictWordprocessingml
         ? 'http://purl.oclc.org/ooxml/officeDocument/relationships/numbering'
-        : 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering', path.posix.relative(wordDirectory, numberingPath));
-    ensureContentTypeOverride(entries, `/${numberingPath}`, 'application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml');
+        : 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering', path.posix.relative(wordDirectory, numberingPath), undefined, partChanges);
+    ensureContentTypeOverride(entries, `/${numberingPath}`, 'application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml', partChanges);
     return ids;
 }
 
 function ensureWordCustomListDefinition(context, definition, levelIndex) {
     validateWordListDefinition(definition);
     const wordDirectory = path.posix.dirname(context.partPath);
-    const numberingPath = path.posix.join(wordDirectory, 'numbering.xml');
-    const numberingDocument = context.entries.has(numberingPath)
-        ? parseOoxmlXml(readArchiveText(context.entries, numberingPath), numberingPath)
-        : parseOoxmlXml(`<w:numbering xmlns:w="${context.wordNamespace}"/>`, numberingPath);
+    const partChanges = context.partChanges;
+    const related = findRelatedWordPart(context.entries, context.partPath, /\/numbering$/u, partChanges);
+    const numberingPath = related ?? path.posix.join(wordDirectory, 'numbering.xml');
+    const numberingDocument = openWordNumberingDraft(context.entries, numberingPath, context);
     const root = numberingDocument.children.find((node) => node.kind === 'element' && node.name.localName === 'numbering');
     if (!root)
         throw new Error(`DOCX numbering root is missing: ${numberingPath}`);
@@ -520,9 +520,11 @@ function ensureWordCustomListDefinition(context, definition, levelIndex) {
     const defaultText = definition.kind === 'picture'
         ? 'X'
         : definition.kind === 'bullet' ? '•' : `%${levelIndex + 1}.`;
-    level.children.push(wordValElement(context, 'start', String(definition.kind === 'picture' ? 1 : definition.start ?? 1)), formatElement, wordValElement(context, 'lvlText', definition.levelText ?? defaultText), ...(pictureId ? [wordValElement(context, 'lvlPicBulletId', pictureId)] : []), ...(definition.kind !== 'picture' && definition.restartAfterLevel !== undefined
+    level.children.push(wordValElement(context, 'start', String(definition.kind === 'picture' ? 1 : definition.start ?? 1)), formatElement,
+        ...(definition.kind !== 'picture' && definition.restartAfterLevel !== undefined
         ? [wordValElement(context, 'lvlRestart', definition.restartAfterLevel === null ? '0' : String(definition.restartAfterLevel + 1))]
-        : []), wordValElement(context, 'lvlJc', 'left'), wordElement(context, 'pPr', [], [
+        : []), wordValElement(context, 'lvlText', definition.levelText ?? defaultText), ...(pictureId ? [wordValElement(context, 'lvlPicBulletId', pictureId)] : []),
+        wordValElement(context, 'lvlJc', 'left'), wordElement(context, 'pPr', [], [
         wordElement(context, 'tabs', [], [wordElement(context, 'tab', [
                 wordAttribute(context, 'val', 'num'),
                 wordAttribute(context, 'pos', String(720 * (levelIndex + 1))),
@@ -533,15 +535,33 @@ function ensureWordCustomListDefinition(context, definition, levelIndex) {
         ]),
     ]));
     abstract.children.push(level);
-    root.children.push(abstract, wordElement(context, 'num', [wordAttribute(context, 'numId', numId)], [
+    insertWordNumberingChild(root, abstract, 'num', 'numIdMac');
+    insertWordNumberingChild(root, wordElement(context, 'num', [wordAttribute(context, 'numId', numId)], [
         wordValElement(context, 'abstractNumId', abstractId),
-    ]));
-    writeArchiveText(context.entries, numberingPath, serializeOoxmlXml(numberingDocument));
-    ensurePartRelationship(context.entries, context.partPath, context.wordNamespace === OOXML_NAMESPACE.strictWordprocessingml
+    ]), 'numIdMac');
+    writeWordNumberingDraft(context.entries, numberingPath, numberingDocument, partChanges);
+    if (!related) ensurePartRelationship(context.entries, context.partPath, context.wordNamespace === OOXML_NAMESPACE.strictWordprocessingml
         ? 'http://purl.oclc.org/ooxml/officeDocument/relationships/numbering'
-        : 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering', path.posix.relative(wordDirectory, numberingPath));
-    ensureContentTypeOverride(context.entries, `/${numberingPath}`, 'application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml');
+        : 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering', path.posix.relative(wordDirectory, numberingPath), undefined, partChanges);
+    ensureContentTypeOverride(context.entries, `/${numberingPath}`, 'application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml', partChanges);
     return numId;
+}
+
+function openWordNumberingDraft(entries, numberingPath, context) {
+    if ((context.partChanges ?? entries).has(numberingPath)) {
+        return context.partChanges?.read(numberingPath) ?? parseOoxmlXml(readArchiveText(entries, numberingPath), numberingPath);
+    }
+    return parseOoxmlXml(`<w:numbering xmlns:w="${context.wordNamespace}"/>`, numberingPath);
+}
+
+function writeWordNumberingDraft(entries, numberingPath, document, partChanges) {
+    if (partChanges) partChanges.write(numberingPath, document);
+    else writeArchiveText(entries, numberingPath, serializeOoxmlXml(document));
+}
+
+function insertWordNumberingChild(root, child, ...following) {
+    const index = root.children.findIndex(node => node.kind === 'element' && following.includes(node.name.localName));
+    root.children.splice(index < 0 ? root.children.length : index, 0, child);
 }
 
 function validateWordListDefinition(definition) {
@@ -609,10 +629,10 @@ function addNumberingPictureBullet(context, root, numberingPath, picture) {
     const mediaDirectory = path.posix.join(path.posix.dirname(numberingPath), 'media');
     const partPath = uniquePartPath(context.entries, mediaDirectory, requestedName);
     context.entries.set(partPath, bytes);
-    ensureImageContentType(context.entries, extension, picture.mimeType);
+    ensureImageContentType(context.entries, extension, picture.mimeType, context.partChanges);
     const relationshipId = ensurePartRelationship(context.entries, numberingPath, context.wordNamespace === OOXML_NAMESPACE.strictWordprocessingml
         ? 'http://purl.oclc.org/ooxml/officeDocument/relationships/image'
-        : 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/image', path.posix.relative(path.posix.dirname(numberingPath), partPath));
+        : 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/image', path.posix.relative(path.posix.dirname(numberingPath), partPath), undefined, context.partChanges);
     const strict = context.wordNamespace === OOXML_NAMESPACE.strictWordprocessingml;
     const relationshipNamespace = strict
         ? OOXML_NAMESPACE.strictRelationshipAttributes
@@ -651,10 +671,12 @@ function addNumberingPictureBullet(context, root, numberingPath, picture) {
 }
 
 function pruneGeneratedWordListDefinitions(context) {
-    const numberingPath = path.posix.join(path.posix.dirname(context.partPath), 'numbering.xml');
-    if (!context.entries.has(numberingPath))
+    const { entries, partChanges } = context;
+    const numberingPath = findRelatedWordPart(entries, context.partPath, /\/numbering$/u, partChanges)
+        ?? path.posix.join(path.posix.dirname(context.partPath), 'numbering.xml');
+    if (!(partChanges ?? entries).has(numberingPath))
         return;
-    const document = parseOoxmlXml(readArchiveText(context.entries, numberingPath), numberingPath);
+    const document = openWordNumberingDraft(entries, numberingPath, context);
     const root = document.children.find((node) => node.kind === 'element' && node.name.localName === 'numbering');
     if (!root)
         throw new Error(`DOCX numbering root is missing: ${numberingPath}`);
@@ -719,14 +741,14 @@ function pruneGeneratedWordListDefinitions(context) {
     for (const picture of childOoxmlElements(root).filter(({ name }) => name.localName === 'numPicBullet')) {
         collectPictureRelationshipIds(picture, retainedRelationshipIds);
     }
-    writeArchiveText(context.entries, numberingPath, serializeOoxmlXml(document));
+    writeWordNumberingDraft(entries, numberingPath, document, partChanges);
     for (const relationshipId of removedRelationshipIds) {
         if (retainedRelationshipIds.has(relationshipId))
             continue;
-        const target = relationshipTargetById(context.entries, numberingPath, relationshipId);
-        removePartRelationship(context.entries, numberingPath, relationshipId);
-        if (target && !hasInternalRelationshipTarget(context.entries, target)) {
-            context.entries.delete(target);
+        const target = relationshipTargetById(entries, numberingPath, relationshipId, partChanges);
+        removePartRelationship(entries, numberingPath, relationshipId, partChanges);
+        if (target && !hasInternalRelationshipTarget(entries, target, partChanges)) {
+            (partChanges ?? entries).delete(target);
         }
     }
 }
@@ -747,14 +769,14 @@ function referencedWordNumberingIds(context, numberingPath) {
         }
     };
     collect(context.document);
-    for (const [partPath, bytes] of context.entries) {
+    for (const partPath of (context.partChanges ?? context.entries).keys()) {
         if (partPath === context.partPath
             || partPath === numberingPath
             || !partPath.startsWith(`${path.posix.dirname(context.partPath)}/`)
             || !partPath.endsWith('.xml'))
             continue;
         try {
-            collect(parseOoxmlXml(new TextDecoder().decode(bytes), partPath));
+            collect(context.partChanges?.peek(partPath) ?? parseOoxmlXml(readArchiveText(context.entries, partPath), partPath));
         } catch {
             // A retained malformed part makes the reference scan incomplete.
             return undefined;
@@ -781,11 +803,11 @@ function collectPictureRelationshipIds(picture, output) {
     });
 }
 
-function hasInternalRelationshipTarget(entries, targetPartPath) {
-    for (const [relationshipsPath] of entries) {
+function hasInternalRelationshipTarget(entries, targetPartPath, partChanges?) {
+    for (const relationshipsPath of (partChanges ?? entries).keys()) {
         if (!relationshipsPath.endsWith('.rels'))
             continue;
-        const document = parseOoxmlXml(readArchiveText(entries, relationshipsPath), relationshipsPath);
+        const document = partChanges?.inspect(relationshipsPath) ?? parseOoxmlXml(readArchiveText(entries, relationshipsPath), relationshipsPath);
         const root = document.children.find((node) => node.kind === 'element' && node.name.localName === 'Relationships');
         if (!root)
             continue;
@@ -908,7 +930,7 @@ function createEditableRunNode(context, edit) {
     const relationshipType = context.wordNamespace === OOXML_NAMESPACE.strictWordprocessingml
         ? 'http://purl.oclc.org/ooxml/officeDocument/relationships/hyperlink'
         : 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink';
-    const relationshipId = ensurePartRelationship(context.entries, context.partPath, relationshipType, href, 'External');
+    const relationshipId = ensurePartRelationship(context.entries, context.partPath, relationshipType, href, 'External', context.partChanges);
     const relationshipNamespace = wordRelationshipNamespace(context);
     ensureNamespace(context.root, 'r', relationshipNamespace);
     return wordElement(context, 'hyperlink', [

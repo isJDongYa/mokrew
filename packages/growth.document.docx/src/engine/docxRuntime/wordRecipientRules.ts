@@ -1,26 +1,46 @@
 import { childOoxmlElements, getOoxmlAttribute, OOXML_NAMESPACE, parseOoxmlXml } from '@mokrew/document/opc/ooxml/index';
 import { parseRelationships } from '@mokrew/document/opc/projection/xml';
+import type { DocxXmlPart } from './ast/xmlPart.js';
 
 type Key = { column: number; tag: string };
 type Digest = { hash: number };
 export type WordRecipientRule = { active: boolean } & (Key | Digest);
 type WordChild = Parameters<typeof getOoxmlAttribute>[0];
-type Part = Parameters<typeof parseRelationships>[0];
+type Relationship = { id: string; type: string; target: string; resolvedTarget?: string; targetMode?: string };
+export type WordMergePartReader = {
+  readText(path: string): string | undefined | null;
+  hasPart?(path: string): boolean;
+  readXmlPart?(path: string, maxSourceCharacters: number): DocxXmlPart | undefined;
+  relationshipsBySource?: ReadonlyMap<string, readonly Relationship[]>;
+};
+export const maxWordRecipientRuleCharacters = 5 * 1024 * 1024;
 
 const microsoftWordNamespace = 'http://schemas.microsoft.com/office/word/2006/wordml';
 const wordNamespaces = new Set([OOXML_NAMESPACE.wordprocessingml, OOXML_NAMESPACE.strictWordprocessingml, microsoftWordNamespace]);
 const links = [OOXML_NAMESPACE.relationshipAttributes, OOXML_NAMESPACE.strictRelationshipAttributes];
 
-export function parseWordRecipientRules(pkg: Part, settingsPart: string, odso: WordChild) {
+export function readWordMergeRelationship(pkg: WordMergePartReader, settingsPart: string, id: string) {
+  if (!pkg.relationshipsBySource) return parseRelationships(pkg, settingsPart).get(id) as Relationship | undefined;
+  const relation = pkg.relationshipsBySource.get(settingsPart)?.find(item => item.id === id);
+  return relation && { ...relation, target: relation.resolvedTarget ?? relation.target };
+}
+
+export function parseWordRecipientRules(pkg: WordMergePartReader, settingsPart: string, odso: WordChild) {
   if (!odso) return [];
   const link = childOoxmlElements(odso, odso.name.namespaceUri, 'recipientData')[0];
   if (!link) return [];
   const id = links.map(namespace => getOoxmlAttribute(link, namespace, 'id')).find(Boolean);
-  const relation = id ? parseRelationships(pkg, settingsPart).get(id) : undefined;
+  const relation = id ? readWordMergeRelationship(pkg, settingsPart, id) : undefined;
   if (!relation || relation.targetMode === 'External' || !/\/(?:recipientData|mailMergeRecipientData)$/u.test(relation.type)) return [];
-  const source = pkg.readText(relation.target);
-  if (!source || source.length > 5 * 1024 * 1024) return [];
-  const document = parseOoxmlXml(source, relation.target);
+  let document;
+  if (pkg.readXmlPart && pkg.hasPart) {
+    if (!pkg.hasPart(relation.target)) return [];
+    document = pkg.readXmlPart(relation.target, maxWordRecipientRuleCharacters)?.tree;
+  } else {
+    const source = pkg.readText(relation.target);
+    if (source && source.length <= maxWordRecipientRuleCharacters) document = parseOoxmlXml(source, relation.target);
+  }
+  if (!document) return [];
   const root = [...wordNamespaces].map(namespace => childOoxmlElements(document, namespace, 'recipients')[0]).find(Boolean);
   if (!root) return [];
   const ns = root.name.namespaceUri;

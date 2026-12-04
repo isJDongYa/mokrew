@@ -33,6 +33,11 @@ test('DOCX-E193 inserts a real OLE file attachment with original Unicode name an
   const apply = session.apply(command);
   assert.ok(apply.changed);
   assert.equal(session.state().legacyFallbackCount, 0);
+  const snapshot = session.ast();
+  assert.equal(snapshot.mainPart.modified, true);
+  for (const path of ['[Content_Types].xml', 'word/_rels/document.xml.rels']) {
+    assert.equal(snapshot.xmlParts.find(part => part.path === path)?.modified, true, path);
+  }
   assert.equal(objects(session).find(object => object.programId === 'Package').attachmentName, attachmentName);
   assert.throws(() => session.apply({ ...command, fileName: '../unchecked.csv' }), /filename/iu);
   assert.throws(() => session.apply({ ...command, base64: '???' }), /bytes/iu);
@@ -70,6 +75,7 @@ test('DOCX-E194 replaces just the selected object picture even if another shape 
   const { changed } = session.apply({ kind: 'word.setEmbeddedObjectPreview', drawingId: originalObject, previewImage: picture });
   assert.ok(changed);
   assert.equal(session.state().legacyFallbackCount, 0);
+  assert.equal(session.ast().xmlParts.find(part => part.path === 'word/_rels/document.xml.rels')?.modified, true);
   const [again, bytes] = reopen(session, 'updated-fallback');
   const updated = objects(again).find(block => block.drawingId === originalObject);
   assert.notEqual(updated.previewResourceId, before.previewResourceId);

@@ -11,10 +11,12 @@ const output = resolve(process.argv[3] ?? 'dist/test-results/docx-diagram-hierar
 const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const { createDocxDocumentSession: open } = await import(pathToFileURL(
   join(tree, 'node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/session.js')).href);
+const { compileDocxArchive } = await import(pathToFileURL(
+  join(tree, 'node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/compiler/package.js')).href);
 const bytes = readFileSync(join(fixtures, name));
 const dataPart = 'word/diagrams/data1.xml';
 const drawingPart = 'word/diagrams/drawing1.xml';
-const block = session => session.preview().word.blocks.find(item => item.drawingKind === 'diagram');
+const block = session => session.ast().word.blocks.find(item => item.drawingKind === 'diagram');
 const y = (diagram, label) => diagram.cachedDrawing.find(shape => shape.label?.text === label).y;
 const find = (diagram, title) => diagram.hierarchy.find(node => node.title === title);
 const original = unzipSync(bytes);
@@ -22,6 +24,7 @@ const original = unzipSync(bytes);
 test('DOCX-E191 moves a SmartArt branch up and down and keeps both native connection graphs, node identity and cached shape geometry', async () => {
   mkdirSync(output, { recursive: true });
   const session = open(name, bytes);
+  const before = session.ast();
   const initial = block(session);
   const moving = find(initial.diagram, 'Gauge log'), child = find(initial.diagram, 'Gauge audit');
   const inlet = find(initial.diagram, 'Intake'), lead = find(initial.diagram, 'Shift lead');
@@ -29,12 +32,19 @@ test('DOCX-E191 moves a SmartArt branch up and down and keeps both native connec
   assert.equal(initial.diagram.cachedDrawing.filter(shape => shape.vectorPaths?.length).length, 7);
   const command = { kind: 'word.changeDiagramLevel', drawingId: initial.drawingId, nodeId: moving.id, direction: 'promote' };
   assert.throws(() => session.apply({ ...command, nodeId: lead.id }), /cannot move/u);
-  assert.ok(session.apply(command).changed);
+  assert.equal(session.ast(), before);
+  assert.deepEqual(session.apply(command).changedParts, [dataPart, drawingPart]);
+  const after = session.ast();
+  assert.equal(after.mainPart, before.mainPart);
+  assert.deepEqual(after.xmlParts.filter(part => part.modified).map(part => part.path).sort(), [dataPart, drawingPart]);
+  assert.equal(find(block(session).diagram, 'Gauge log').parentId, lead.id);
   assert.equal(session.state().legacyFallbackCount, 0);
   assert.ok(session.undo());
   assert.equal(find(block(session).diagram, 'Gauge log').parentId, inlet.id);
   assert.ok(session.redo());
   const saved = session.save();
+  session.close();
+  assert.deepEqual(unzipSync(compileDocxArchive(after, new Map(Object.entries(original)))), unzipSync(saved));
   const promotedPath = join(output, 'promoted-' + name);
   writeFileSync(promotedPath, saved);
   const promoted = open(promotedPath, readFileSync(promotedPath));

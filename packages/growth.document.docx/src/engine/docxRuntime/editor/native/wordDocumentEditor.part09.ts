@@ -2,10 +2,12 @@
 // Ported from Echo Ink Studio echoink.growth.document.docx/src/docxRuntime/engine/wordDocumentEditor.part09.mjs
 import { sha256Hex } from '@mokrew/document/metadata/sha256';
 import { nextDocumentIdentifierBytes } from '@mokrew/document/opc/opc/documentIdentifier';
+import { insertWordSetting } from './wordSettingsOrder.js';
+import { wordSettingsContext, writeWordSettingsPart } from './wordDocumentEditor.part04.js';
 import * as path from 'node:path';
 import { resolveOfficeDocumentPart } from '@mokrew/document/opc/projection/xml';
 import { OOXML_NAMESPACE, childOoxmlElements, findOoxmlElements, getOoxmlAttribute, ooxmlElement, ooxmlName, parseOoxmlXml, serializeOoxmlXml, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/index';
-import { officePackageFromArchive, readArchiveText, writeArchiveText, } from '@mokrew/document/opc/opc/package';
+import { createOoxmlPartLookup, officePackageFromArchive, readArchiveText, writeArchiveText, } from '@mokrew/document/opc/opc/package';
 import { syntheticWordParagraphId } from '../../wordIdentifiers.js';
 import { findWordCustomXmlParent, parseWordCustomXmlStores, resolveWordCustomXmlBinding, setWordCustomXmlSelectionValue, } from '../../parser/customXmlBinding.js';
 import { parseWordAltChunkSource, } from '../../parser/wordAltChunk.js';
@@ -363,28 +365,30 @@ function removePartRelationship(entries, sourcePartPath, relationshipId, partCha
 
 function nextWordStoryPartPath(entries, documentPartPath, story) {
     const directory = path.posix.dirname(documentPartPath);
+    const lookup = createOoxmlPartLookup(entries);
     let suffix = 1;
-    while (entries.has(path.posix.join(directory, `${story}${suffix}.xml`)))
+    while (lookup(path.posix.join(directory, `${story}${suffix}.xml`)))
         suffix += 1;
     return path.posix.join(directory, `${story}${suffix}.xml`);
 }
 
 function ensureWordDocumentSetting(entries, documentPartPath, context, localName) {
-    const { partPath: settingsPath, document, root } = ensureWordSettingsPart(entries, documentPartPath, context);
-    if (!directWordChild(root, localName))
-        root.children.push(wordElement(context, localName));
-    writeArchiveText(entries, settingsPath, serializeOoxmlXml(document));
+    const settings = ensureWordSettingsPart(entries, documentPartPath, context);
+    if (!directWordChild(settings.root, localName)) {
+        insertWordSetting(settings.root, wordElement(wordSettingsContext(context, settings.root), localName));
+    }
+    writeWordSettingsPart(entries, context, settings);
 }
 
 function removeWordDocumentSetting(entries, documentPartPath, context, localName) {
     const settings = openWordSettingsPart(entries, documentPartPath, context);
     if (!settings)
         return;
-    const { partPath: settingsPath, document, root } = settings;
-    const setting = directWordChild(root, localName);
-    if (setting)
-        removeNode(root, setting);
-    writeArchiveText(entries, settingsPath, serializeOoxmlXml(document));
+    const setting = directWordChild(settings.root, localName);
+    if (!setting)
+        return;
+    removeNode(settings.root, setting);
+    writeWordSettingsPart(entries, context, settings);
 }
 
 function ensureContentTypeOverride(entries, partName, contentType, partChanges?) {
