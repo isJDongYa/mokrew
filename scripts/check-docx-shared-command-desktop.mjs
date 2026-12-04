@@ -66,10 +66,64 @@ export async function checkDocxSharedCommand(context) {
   assert.equal(await activeDocument(), id);
   await shot('docx-83-shared-agent-and-editor-run');
 
+  const paper = '.document-body .office-page[data-document-page="1"]';
+  const paperWidth = () => evaluate(`document.querySelector(${q(paper)}).getBoundingClientRect().width`);
+  const visibleTable = (count = 2) => evaluate(`(() => {
+    const table = document.querySelector(${q(paper + ' table')});
+    return Boolean(table && table.getBoundingClientRect().height > 0
+      && table.rows.length === ${count} && [...table.rows].every(row => row.cells.length === 2));
+  })()`);
   const updated = await toolRead();
   const run = updated.content.word.blocks.find(block => block.id === model.id).runs.find(run => run.text === selectedText);
   assert.ok(run.bold && run.italic);
   await assert.rejects(invoke('document_edit', expected), /读取当前文档版本/u);
+  const oldPaperWidth = await paperWidth();
+  const section = updated.content.word.sections[0];
+  const newWidth = section.pageLayout.width + 24;
+  const beforeFile = readFileSync(join(project, name));
+  const combined = await invoke('document_edit', {
+    id,
+    revision: updated.document.revision,
+    command: {
+      kind: 'document.batch',
+      commands: [
+        { kind: 'word.insertTable', afterParagraphId: model.id, rows: 2, columns: 2 },
+        { kind: 'word.setSectionLayout', sectionId: section.id, pageWidth: newWidth },
+      ],
+    },
+  });
+  assert.equal(combined.ok, true);
+  await until(() => visibleTable(), 'The current Word page renders the table directly from the committed AST');
+  await until(async () => (await paperWidth()) > oldPaperWidth, 'The same Word page reflects the new section dimensions');
+  assert.deepEqual(readFileSync(join(project, name)), beforeFile);
+  const afterBatch = await toolRead();
+  assert.equal(afterBatch.document.revision, updated.document.revision + 1);
+  assert.equal(afterBatch.content.word.sections[0].pageLayout.width, newWidth);
+  const table = afterBatch.content.word.blocks.find(block => block.type === 'table');
+  const addedRow = await invoke('document_edit', {
+    id,
+    revision: afterBatch.document.revision,
+    command: { kind: 'word.insertTableRow', tableId: table.id, referenceRowId: table.rows[0].id, position: 'after' },
+  });
+  assert.equal(addedRow.ok, true);
+  await until(() => visibleTable(3), 'The existing native row is joined by a new rendered row');
+  await shot('docx-83-ast-table-and-section-before-save');
+  const beforeMode = await toolRead();
+
+  const activeMode = 'button.document-mode:not([aria-label="编辑"]):not(:disabled)';
+  const editMode = 'button.document-mode[aria-label="编辑"]:not(:disabled)';
+  await hit('View the unsaved document in read mode', activeMode);
+  await until(async () => (await evaluate(`Boolean(document.querySelector(${q(editMode)}))`)) && (await visibleTable(3)),
+    'The unsaved document retains all three rows in its reader');
+  await visibleFormat(true, 'Read mode uses the same unsaved native text formatting');
+  const afterMode = await toolRead();
+  assert.equal(afterMode.document.id, id);
+  assert.deepEqual(afterMode.content.word.blocks, beforeMode.content.word.blocks);
+  assert.deepEqual(afterMode.content.word.sections, beforeMode.content.word.sections);
+  assert.deepEqual(readFileSync(join(project, name)), beforeFile);
+  await shot('docx-83-unsaved-ast-reader');
+  await hit('Return to the existing edit session', editMode);
+
   await saveDocument();
   const bytes = readFileSync(join(project, name));
   const xml = Buffer.from(unzipSync(bytes)['word/document.xml']).toString();
@@ -80,7 +134,9 @@ export async function checkDocxSharedCommand(context) {
   }
   await reopenSavedOffice(name, '.office-page');
   await visibleFormat(true, 'Reopening the saved DOCX paints both styles on the original native text range');
+  await until(() => visibleTable(3), 'The compiler output reopens with the same rendered three-row table');
+  await until(async () => (await paperWidth()) > oldPaperWidth, 'Reopened page retains the edited dimensions');
   await shot('docx-83-reopened-shared-native-run');
   await toggleMax(false);
-  passed('DOCX-E025');
+  passed('DOCX-E025', 'DOCX-E028', 'DOCX-E150', 'DOCX-E503', 'DOCX-E504', 'DOCX-E512', 'DOCX-R402', 'DOCX-R403');
 }

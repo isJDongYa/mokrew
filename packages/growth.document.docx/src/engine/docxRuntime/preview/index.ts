@@ -20,7 +20,7 @@ export function parseDocxPreviewArchive(filePath, entries, options = {}) {
     resourceUrlBuilder: options.resourceUrlBuilder,
     parseContent: ({ package: pkg, addResource }) => {
       const { documentPart, identity, contentType, contentTypes, parts, missingTargets, invalidExternalUris, properties, specialParts, signatureInspection, auxiliary } = container;
-      const word = parseWordPreview(pkg, addResource, documentPart);
+      const word = parseWordPreview(pkg, addResource, documentPart, options.mainPart);
       const expectedExtension = { document: '.docx', macroDocument: '.docm', template: '.dotx', macroTemplate: '.dotm' }[identity];
       return { word, wordPackage: { documentPart, identity, contentType, partCount: parts.length,
         expectedExtension, extensionMismatch: extname(filePath).toLowerCase() !== expectedExtension,

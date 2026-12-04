@@ -19,6 +19,9 @@ import { tableCellsForExactGridRange, tableCellAtGridColumn, setTableCellVertica
 import { patchChartExSeriesName, ensureChartExSeriesData, patchChartExDimension, replaceChartExLevelPoints, insertBeforeDrawingChildren, updateWordDiagram, WORDPROCESSING_INK_URI, INKML_NAMESPACE, insertWordInk, updateWordInk, deleteWordInkDrawing, requireWordInkTarget, findWordInkTargets, validateWordInkEdit, createInkMlPart, patchInkMlBrush, patchInkMlTraces, inkBrushProperties, inkTraceFormatChannels, inkChannelsForTraces, inkTraceText, formatInkNumber, validatedOptionalDrawingText, updateWordLegacyDrawing, deleteWordLegacyDrawing, requireWordLegacyDrawing, patchVmlShapeStyle, vmlParentGroupCoordinateSpace, vmlGroupCoordinateSpace, parseVmlStyleDeclarations, engineVmlLayoutLength, roundVmlCoordinate, patchVmlTextBoxProperties, patchVmlTextBoxText, patchVmlWrap, patchVmlStyleAttribute, replaceWordOlePart, replaceWordOleLinkTarget, replaceWordOlePreview, replacePartRelationshipTarget, removeRelationshipAndUnusedPart, removePartIfUnreferenced, archivePartIsReferenced, sourcePartPathFromRelationships, getRelationshipId, closestAncestor, closestAncestorByLocalName, pruneEmptyLegacyContainers, validatedDrawingLength, validatedDrawingOffset, validatedDrawingRotation, validatedDrawingColor, validatedMimeType, decodeBinaryPart } from './wordDocumentEditor.part08.js';
 import { safePartExtension, sanitizePartFileName, CHART_PLOT_LOCAL_NAMES, requireWordDrawing, patchChartSeriesName, patchChartSeriesValues, replaceChartCachePoints, resizeChartFormula, validateDrawingText, directDrawingChild, ensureDrawingChild, chartElement, setElementText, textNode, textContentInEngine, chartLegendPositionValue, patchDrawingPlacementAttributes, patchDrawingExtent, reorderDrawingPlacementChildren, drawingWrapElement, drawingWrapFromPlacement, drawingOffsetFromPlacement, addImageRelationship, ensurePartRelationship, relationshipTargetById, partRelationshipById, removePartRelationship, nextWordStoryPartPath, ensureWordDocumentSetting, removeWordDocumentSetting, ensureContentTypeOverride, removeContentTypeOverride, ensureImageContentType, patchValChild, patchToggleChild, patchNumericProperty, ensureWordChild, directWordChild, removeDirectWordChild, wordElement, wordValElement, wordAttribute, wordName, attribute, unqualifiedAttribute, wordRelationshipNamespace, ensureIgnorableNamespace, ensureNamespace, isWord, insertAfter, removeNode, findParent, findAncestor, visit, descendantElementsByLocalName, decodeImage, sanitizeImageName, uniquePartPath, relationshipPartPath, assertGridSize, randomWordId, deterministicWordIdentifier, pointUpdate, pointsToTwips, pointsToEmu, pointsToSignedEmu, numberValue, normalizeColor, positiveDimension, escapeXml } from './wordDocumentEditor.part09.js';
 
+import { wordMeasure } from '../preview/wordSchemaValues.js';
+import { wordTableSide, wordTableWidthLexical } from './wordTableValues.js';
+
 function importWordMathAstNode(context, node, budget, depth) {
     budget.nodes += 1;
     if (budget.nodes > 50_000 || depth > 128) {
@@ -421,10 +424,10 @@ function createTable(context, rows, columns) {
     const table = wordElement(context, 'tbl');
     assignNewStructuralIdentity(table);
     const properties = wordElement(context, 'tblPr');
-    properties.children.push(wordElement(context, 'tblW', [wordAttribute(context, 'w', '0'), wordAttribute(context, 'type', 'auto')]));
+    properties.children.push(wordElement(context, 'tblW', [wordAttribute(context, 'w', wordTableWidthLexical(context.wordNamespace, 'auto', 0)), wordAttribute(context, 'type', 'auto')]));
     const borders = wordElement(context, 'tblBorders');
     for (const side of ['top', 'left', 'bottom', 'right', 'insideH', 'insideV']) {
-        borders.children.push(wordElement(context, side, [
+        borders.children.push(wordElement(context, wordTableSide(context.wordNamespace, side), [
             wordAttribute(context, 'val', 'single'), wordAttribute(context, 'sz', '4'), wordAttribute(context, 'color', 'B7B7B7'),
         ]));
     }
@@ -587,7 +590,7 @@ function patchWordTableWidth(context, properties, localName, width) {
     const target = existing ?? wordElement(context, localName);
     if (width.type === 'auto') {
         setOoxmlAttribute(target, wordName(context, 'type'), 'auto');
-        setOoxmlAttribute(target, wordName(context, 'w'), '0');
+        setOoxmlAttribute(target, wordName(context, 'w'), wordTableWidthLexical(context.wordNamespace, 'auto', 0));
     }
     else {
         if (width.value === undefined)
@@ -596,8 +599,11 @@ function patchWordTableWidth(context, properties, localName, width) {
         if (width.type === 'percent' && value > 600) {
             throw new TypeError('DOCX table width percent must not exceed 600');
         }
-        setOoxmlAttribute(target, wordName(context, 'type'), width.type === 'percent' ? 'pct' : 'dxa');
-        setOoxmlAttribute(target, wordName(context, 'w'), String(Math.round(value * (width.type === 'percent' ? 50 : 20))));
+        const type = width.type === 'percent' ? 'pct' : 'dxa';
+        setOoxmlAttribute(target, wordName(context, 'type'), type);
+        setOoxmlAttribute(target, wordName(context, 'w'), wordTableWidthLexical(
+            context.wordNamespace, type, Math.round(value * (type === 'pct' ? 50 : 20)),
+        ));
     }
     if (!existing)
         insertWordPropertyChild(context, properties, target);
@@ -614,7 +620,7 @@ function patchWordPointMeasure(context, properties, localName, value) {
     }
     const target = existing ?? wordElement(context, localName);
     setOoxmlAttribute(target, wordName(context, 'type'), 'dxa');
-    setOoxmlAttribute(target, wordName(context, 'w'), String(Math.round(validatedPointValue(value, localName) * 20)));
+    setOoxmlAttribute(target, wordName(context, 'w'), wordTableWidthLexical(context.wordNamespace, 'dxa', Math.round(validatedPointValue(value, localName) * 20)));
     if (!existing)
         insertWordPropertyChild(context, properties, target);
 }
@@ -655,7 +661,7 @@ function patchWordBorders(context, properties, localName, borders) {
     target.attributes = [];
     target.children = [];
     const entries = [
-        ['top', 'top'], ['right', 'right'], ['bottom', 'bottom'], ['left', 'left'],
+        ['top', 'top'], ['left', 'left'], ['bottom', 'bottom'], ['right', 'right'],
         ['insideHorizontal', 'insideH'], ['insideVertical', 'insideV'],
     ];
     for (const [propertyName, xmlName] of entries) {
@@ -669,7 +675,7 @@ function patchWordBorders(context, properties, localName, borders) {
             attributes.push(wordAttribute(context, 'sz', String(Math.round(validatedPointValue(border.size, 'border size') * 8))));
         if (border.space !== undefined)
             attributes.push(wordAttribute(context, 'space', String(Math.round(validatedPointValue(border.space, 'border space')))));
-        target.children.push(wordElement(context, xmlName, attributes));
+        target.children.push(wordElement(context, wordTableSide(context.wordNamespace, xmlName), attributes));
     }
     if (!existing)
         insertWordPropertyChild(context, properties, target);
@@ -687,12 +693,12 @@ function patchWordCellMargins(context, properties, margins) {
     const target = existing ?? wordElement(context, 'tcMar');
     target.attributes = [];
     target.children = [];
-    for (const side of ['top', 'right', 'bottom', 'left']) {
+    for (const side of ['top', 'left', 'bottom', 'right']) {
         const value = margins[side];
         if (value === undefined)
             continue;
-        target.children.push(wordElement(context, side, [
-            wordAttribute(context, 'w', String(Math.round(validatedPointValue(value, `cell margin ${side}`) * 20))),
+        target.children.push(wordElement(context, wordTableSide(context.wordNamespace, side), [
+            wordAttribute(context, 'w', wordTableWidthLexical(context.wordNamespace, 'dxa', Math.round(validatedPointValue(value, `cell margin ${side}`) * 20))),
             wordAttribute(context, 'type', 'dxa'),
         ]));
     }
@@ -874,9 +880,10 @@ function deleteWordTableColumn(context, table, columnIndex) {
 function offsetWordTableWidth(context, table, delta) {
     const properties = directWordChild(table, 'tblPr');
     const width = properties && directWordChild(properties, 'tblW');
-    const value = Number(getOoxmlAttribute(width, context.wordNamespace, 'w'));
-    if (Number.isFinite(value) && Number.isFinite(delta) && getOoxmlAttribute(width, context.wordNamespace, 'type') === 'dxa') {
-        setOoxmlAttribute(width, wordName(context, 'w'), String(Math.max(0, value + delta)));
+    const points = wordMeasure(getOoxmlAttribute(width, context.wordNamespace, 'w'), 20, { signed: false });
+    if (points !== undefined && Number.isFinite(delta) && getOoxmlAttribute(width, context.wordNamespace, 'type') === 'dxa') {
+        setOoxmlAttribute(width, wordName(context, 'w'), wordTableWidthLexical(context.wordNamespace, 'dxa',
+            Math.max(0, Math.round(points * 20 + delta))));
     }
 }
 
@@ -1100,7 +1107,7 @@ function setCellGridWidth(context, cell, twips) {
     const previous = directWordChild(properties, 'tcW');
     if (previous) removeNode(properties, previous);
     insertWordPropertyChild(context, properties, wordElement(context, 'tcW', [
-        wordAttribute(context, 'w', String(twips)), wordAttribute(context, 'type', 'dxa'),
+        wordAttribute(context, 'w', wordTableWidthLexical(context.wordNamespace, 'dxa', twips)), wordAttribute(context, 'type', 'dxa'),
     ]));
 }
 export { importWordMathAstNode, importedMathQualifiedName, existingNamespacePrefix, stableNamespacePrefix, validXmlLocalName, validatedWordHyperlink, createRun, validateWordLastRenderedPageBreakEdit, validateWordDynamicBlockEdit, wordDynamicBlockElementName, validateWordHyphenEdit, validateWordPositionalTabEdit, validateWordRubyEdit, createWordRuby, validateWordBreakEdit, createTable, setWordTableProperties, setWordTableRowProperties, setWordTableCellProperties, patchTrackedWordProperties, patchWordTableProperties, patchWordTableRowProperties, patchWordTableCellProperties, patchWordPropertyValue, patchWordPropertyToggle, patchWordTableWidth, patchWordPointMeasure, patchWordShading, patchWordBorders, patchWordCellMargins, validatedPointValue, validatedShortToken, validatedOoxmlColor, validateWordTableTextDirection, insertWordPropertyChild, insertWordTableRow, deleteWordTableRow, insertWordTableColumn, deleteWordTableColumn, nextWordStructuralRevision, markWordTableRowRevision, markWordTableCellRevision, markWordTableColumnDeletion, mergeWordTableCells, splitWordTableCell };

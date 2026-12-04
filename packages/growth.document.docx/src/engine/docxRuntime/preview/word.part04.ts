@@ -15,6 +15,8 @@ import { DEFAULT_PAGE_LAYOUT, wordNamespaces, INKML_NAMESPACE, parseWordPreview,
 import { parseInlineNodes, parseOfficeMathElement, parseRun, wordDynamicBlockKind, parseWordPositionalTab, parseWordRuby, parseRunImages, parseWordInkContent, parseInkElement, parseInkTraceSamples, inkTracePoints, xmlId, finiteNumber, parseTable, parseTableSurface, parseTableRowSurface, parseTableCellSurface, parseTableLook, tableConditionalStyles } from './word.part02.js';
 import { parseTableWidth, tableMeasurePoints, parseTableBorders, parseShading, parseCellMargins, twipPoints, ooxmlColor, onOffElement, parseWordBody, mergeInheritedStoryReferences, parseStoryReferences, editableWordStoryPrefix, editableWordStoryText, parseComments, parseCommentTasks, parseCommentTaskEvent, TASK_EVENT_TYPE_BY_ELEMENT, resolveUndoneTaskEventIds, parseTaskUser, taskUserKey, taskCommentDurableId, normalizeCommentDurableId, signedDecimalCommentIdToHex, boundedInteger, parseNotes, parseNoteSpecialStories, registerNoteReferences, noteBodyText, registerContentControl, contentControlType, directChildByLocalName, onOffAnyAttribute, registerBookmarks, registerCommentRanges, registerFields, walkComplexFieldNodes, classifyFieldInstruction, onOffAttribute, parseParagraphProperties, parseTabStops, mergeParagraphFormats, mergeTabStops } from './word.part03.js';
 
+import { docxMainPartLocations } from '../ast/mainPart.js';
+
 function parseRunProperties(node, themeFonts) {
     if (!node)
         return {};
@@ -446,12 +448,14 @@ function romanNumeral(value) {
 }
 
 function parsePart(pkg, partPath, families, compatibility = {}) {
-    const source = pkg.readText(partPath);
-    if (!source)
-        throw new Error(`DOCX XML part is missing: ${partPath}`);
-    const { sourceNodes, ...callbacks } = compatibility;
-    const locations = sourceNodes && new WeakMap();
-    const document = parseOoxmlXml(source, partPath, { locations });
+    const { sourceNodes, mainPart, ...callbacks } = compatibility;
+    const locations = mainPart ? docxMainPartLocations(mainPart) : sourceNodes && new WeakMap();
+    const document = mainPart ? mainPart.tree : readPartXml();
+    function readPartXml() {
+        const source = pkg.readText(partPath);
+        if (!source) throw new Error(`DOCX XML part is missing: ${partPath}`);
+        return parseOoxmlXml(source, partPath, { locations });
+    }
     const ordinals = sourceNodes && new WeakMap();
     const indices = { p: 0, tbl: 0, tr: 0, tc: 0 };
     for (const element of allElements(document)) {
@@ -463,7 +467,7 @@ function parsePart(pkg, partPath, families, compatibility = {}) {
     try {
         return processMarkupCompatibility(document, SUPPORTED_DOCX_NAMESPACES, { ...callbacks, validateOrder: true,
             onElement: sourceNodes && ((source, projected) => {
-                sourceNodes.set(projected, { span: locations.get(source), index: ordinals.get(source) });
+                sourceNodes.set(projected, { span: locations?.get(source), index: ordinals.get(source) });
             }),
         });
     } catch (error) {

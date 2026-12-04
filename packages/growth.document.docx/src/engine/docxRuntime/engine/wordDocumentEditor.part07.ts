@@ -26,6 +26,9 @@ import { importWordMathAstNode, importedMathQualifiedName, existingNamespacePref
 import { patchChartExSeriesName, ensureChartExSeriesData, patchChartExDimension, replaceChartExLevelPoints, insertBeforeDrawingChildren, updateWordDiagram, WORDPROCESSING_INK_URI, INKML_NAMESPACE, insertWordInk, updateWordInk, deleteWordInkDrawing, requireWordInkTarget, findWordInkTargets, validateWordInkEdit, createInkMlPart, patchInkMlBrush, patchInkMlTraces, inkBrushProperties, inkTraceFormatChannels, inkChannelsForTraces, inkTraceText, formatInkNumber, validatedOptionalDrawingText, updateWordLegacyDrawing, deleteWordLegacyDrawing, requireWordLegacyDrawing, patchVmlShapeStyle, vmlParentGroupCoordinateSpace, vmlGroupCoordinateSpace, parseVmlStyleDeclarations, engineVmlLayoutLength, roundVmlCoordinate, patchVmlTextBoxProperties, patchVmlTextBoxText, patchVmlWrap, patchVmlStyleAttribute, replaceWordOlePart, replaceWordOleLinkTarget, replaceWordOlePreview, replacePartRelationshipTarget, removeRelationshipAndUnusedPart, removePartIfUnreferenced, archivePartIsReferenced, sourcePartPathFromRelationships, getRelationshipId, closestAncestor, closestAncestorByLocalName, pruneEmptyLegacyContainers, validatedDrawingLength, validatedDrawingOffset, validatedDrawingRotation, validatedDrawingColor, validatedMimeType, decodeBinaryPart } from './wordDocumentEditor.part08.js';
 import { safePartExtension, sanitizePartFileName, CHART_PLOT_LOCAL_NAMES, requireWordDrawing, patchChartSeriesName, patchChartSeriesValues, replaceChartCachePoints, resizeChartFormula, validateDrawingText, directDrawingChild, ensureDrawingChild, chartElement, setElementText, textNode, textContentInEngine, chartLegendPositionValue, patchDrawingPlacementAttributes, patchDrawingExtent, reorderDrawingPlacementChildren, drawingWrapElement, drawingWrapFromPlacement, drawingOffsetFromPlacement, addImageRelationship, ensurePartRelationship, relationshipTargetById, partRelationshipById, removePartRelationship, nextWordStoryPartPath, ensureWordDocumentSetting, removeWordDocumentSetting, ensureContentTypeOverride, removeContentTypeOverride, ensureImageContentType, patchValChild, patchToggleChild, patchNumericProperty, ensureWordChild, directWordChild, removeDirectWordChild, wordElement, wordValElement, wordAttribute, wordName, attribute, unqualifiedAttribute, wordRelationshipNamespace, ensureIgnorableNamespace, ensureNamespace, isWord, insertAfter, removeNode, findParent, findAncestor, visit, descendantElementsByLocalName, decodeImage, sanitizeImageName, uniquePartPath, relationshipPartPath, assertGridSize, randomWordId, deterministicWordIdentifier, pointUpdate, pointsToTwips, pointsToEmu, pointsToSignedEmu, numberValue, normalizeColor, positiveDimension, escapeXml } from './wordDocumentEditor.part09.js';
 
+import { wordMeasure } from '../preview/wordSchemaValues.js';
+import { wordTableWidthLexical } from './wordTableValues.js';
+
 function tableCellsForExactGridRange(row, startColumn, endColumn, columns) {
     const shape = wordTableRowGrid(row, columns);
     const selected = [];
@@ -184,15 +187,17 @@ function offsetWordCellWidth(context, cell, delta) {
 
 function offsetWordGridWidth(context, element, delta) {
     if (!element || !Number.isFinite(delta) || getOoxmlAttribute(element, context.wordNamespace, 'type') !== 'dxa') return;
-    const value = Number(getOoxmlAttribute(element, context.wordNamespace, 'w'));
-    if (Number.isFinite(value)) setOoxmlAttribute(element, wordName(context, 'w'), String(Math.max(0, value + delta)));
+    const points = wordMeasure(getOoxmlAttribute(element, context.wordNamespace, 'w'), 20, { signed: false });
+    if (points !== undefined) setOoxmlAttribute(element, wordName(context, 'w'), wordTableWidthLexical(
+        context.wordNamespace, 'dxa', Math.max(0, Math.round(points * 20 + delta)),
+    ));
 }
 
 function createTableCell(context, width) {
     const cell = wordElement(context, 'tc', [], [
         wordElement(context, 'tcPr', [], [
             wordElement(context, 'tcW', [
-                wordAttribute(context, 'w', width),
+                wordAttribute(context, 'w', wordTableWidthLexical(context.wordNamespace, 'dxa', width)),
                 wordAttribute(context, 'type', 'dxa'),
             ]),
         ]),

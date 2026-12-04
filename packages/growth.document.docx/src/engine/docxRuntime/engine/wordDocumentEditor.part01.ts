@@ -64,7 +64,7 @@ export function projectWordReviewArchive(entries, revisions, resolution) {
     return projected;
 }
 
-export function applyWordDocumentCommand(entries, command, clock) {
+export function applyWordDocumentCommand(entries, command, clock, mainPartDraft) {
     if (command.revisionDate === undefined && typeof clock?.now === 'function') {
         command = { ...command, revisionDate: clock.now().toISOString() };
     }
@@ -74,7 +74,10 @@ export function applyWordDocumentCommand(entries, command, clock) {
         writeWordBibliographyStyle(entries, pkg, partPath, command.style);
         if (!command.edits.length) return;
     }
-    const context = parseWordAst(readArchiveText(entries, partPath), partPath, entries);
+    const context = parseWordAst(mainPartDraft ?? readArchiveText(entries, partPath), partPath, entries);
+    const publishMainPart = () => {
+        if (!mainPartDraft) writeArchiveText(entries, partPath, serializeOoxmlXml(context.document));
+    };
     if (command.kind === 'word.setMailMergeSource' || command.kind === 'word.setMailMergeMappings' || command.kind === 'word.writeMailMergeRecipientRules') {
         return writeWordMailMergeSettings(entries, partPath, context, command);
     }
@@ -82,7 +85,7 @@ export function applyWordDocumentCommand(entries, command, clock) {
         ensureStableContextStructuralIdentifiers(context, ensureStableParagraphIdentifiers(context));
         flattenWordMailMergeFields(context, command.edits);
         removeWordMailMergeSettings(entries, partPath, context);
-        writeArchiveText(entries, partPath, serializeOoxmlXml(context.document));
+        publishMainPart();
         return;
     }
     if (command.kind === 'word.setDocumentTheme') {
@@ -98,7 +101,7 @@ export function applyWordDocumentCommand(entries, command, clock) {
     if (isWordShapeGroupCommand(command)) {
         if (trackChanges) throw new Error('请先关闭修订再组合图形');
         writeWordShapeGrouping(context, command);
-        writeArchiveText(entries, partPath, serializeOoxmlXml(context.document));
+        publishMainPart();
         return;
     }
     const requestedListTypes = command.kind === 'word.setParagraphs'
@@ -122,18 +125,18 @@ export function applyWordDocumentCommand(entries, command, clock) {
     if (isWordTextSelectionEdit(command)) {
         if (trackChanges && command.kind !== 'word.replaceTextAsRevision') throw new Error('Turn off change tracking before changing Word paragraph boundaries');
         writeWordTextSelectionEdit(context, command);
-        writeArchiveText(entries, partPath, serializeOoxmlXml(context.document));
+        publishMainPart();
         return;
     }
     if (command.kind === 'word.applyComparisonEdits') {
         writeWordComparisonEdits(context, command.edits, trackChanges, command);
-        writeArchiveText(entries, partPath, serializeOoxmlXml(context.document));
+        publishMainPart();
         return;
     }
     if (command.kind === 'word.applyListEdits') {
         if (trackChanges) throw new Error('Turn off change tracking before editing a DOCX list');
         writeWordListEdits(context, command);
-        writeArchiveText(entries, partPath, serializeOoxmlXml(context.document));
+        publishMainPart();
         return;
     }
     if (command.kind === 'word.setRunFormat') {
@@ -610,7 +613,7 @@ export function applyWordDocumentCommand(entries, command, clock) {
     }
     pruneGeneratedWordListDefinitions(context);
     ensureStableContextStructuralIdentifiers(context);
-    writeArchiveText(entries, partPath, serializeOoxmlXml(context.document));
+    publishMainPart();
 }
 
 function materializeWordAltChunk(entries, documentPartPath, context, altChunkId) {

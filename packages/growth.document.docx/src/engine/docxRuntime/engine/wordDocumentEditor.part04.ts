@@ -448,7 +448,7 @@ function restoreRejectedDeletionText(context, node, revisionKind, preserveNested
 }
 
 function parseWordAst(xml, partPath, entries) {
-    const document = parseOoxmlXml(xml, partPath);
+    const document = typeof xml === 'string' ? parseOoxmlXml(xml, partPath) : xml;
     const root = document.children.find((node) => node.kind === 'element' && wordNamespaces.has(node.name.namespaceUri) && node.name.localName === 'document');
     if (!root)
         throw new Error(`DOCX document root is missing: ${partPath}`);

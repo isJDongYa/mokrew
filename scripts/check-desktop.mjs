@@ -37,7 +37,9 @@ try {
   const texts = ['brief.txt', 'notes.md'];
   mkdirSync(nested, { recursive: true });
   for (const name of texts) writeFileSync(join(project, name), 'Fixture for ' + name);
-  const mediaFixture = fileURLToPath(new URL('../../../test_echo_code/test1/', import.meta.url));
+  const mediaFixture = process.env.MOKREW_TEST1_DIR
+    ? resolve(process.env.MOKREW_TEST1_DIR)
+    : fileURLToPath(new URL('../../../test_echo_code/test1/', import.meta.url));
   const markdownFixture = join(project, 'code', 'all_features.md');
   mkdirSync(join(project, 'code'));
   mkdirSync(join(project, 'files'));

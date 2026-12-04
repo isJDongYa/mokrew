@@ -16,6 +16,7 @@ import {
   projectDocxDocumentAst,
 } from './ast/documentAst.js';
 import { applyWordDocumentCommand, projectWordReviewArchive } from './engine/wordDocumentEditor.js';
+import { editDocxMainPart, supportsDocxMainPartEdit } from './ast/editor.js';
 import { exportWordMailMerge } from './wordMailMergeOutput.js';
 import { projectWordMailMergeRecord } from './wordMailMergeRuntime.js';
 import { readWordFontPart } from './preview/wordFontPart.js';
@@ -90,6 +91,15 @@ export function createDocxDocumentSession(filePath, input, options = {}) {
     if (change) {
       const { writeCommand, skipWrite, ...native } = change;
       if (skipWrite) return { ...working, result: Object.freeze({ changed: false, changedParts: Object.freeze([]) }) };
+      if (supportsDocxMainPartEdit(command) && !working.ast.dirtyNodeIds.length) {
+        const edit = editDocxMainPart(working.ast.mainPart, working.sourceEntries, writeCommand ?? command, options.clock);
+        if (!edit.changedParts.length) return { ...working, result: Object.freeze({ changed: false, changedParts: Object.freeze([]) }) };
+        const ast = parseDocxDocumentAst(edit.entries, filePath, edit.mainPart);
+        return {
+          ...working, ast, sourceEntries: edit.entries,
+          result: Object.freeze({ ...native, ast, changedParts: edit.changedParts }),
+        };
+      }
       const before = materializeDocxDocumentAst(working.ast, working.sourceEntries, options.clock);
       const validationEntries = cloneEntries(before);
       applyWordDocumentCommand(validationEntries, writeCommand ?? native.ast.sectionBreakEdits.at(-1) ?? native.ast.bookmarkEdits.at(-1) ?? native.ast.noteEdits.at(-1) ?? command, options.clock);

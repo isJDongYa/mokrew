@@ -38,12 +38,17 @@ import { wordStories } from './wordStories.js';
 import { prepareWordLinkedFieldCache, readWordReferencedDocument, wordReferencedHeadingRows } from './wordLinkedEdits.js';
 import { readWordDatabaseInstruction, refreshWordDatabaseValues } from '../wordDatabaseFields.js';
 
+import { compileDocxPackageEntries } from './compiler.js';
+import { readDocxMainPart } from './mainPart.js';
+
 export const DOCX_DOCUMENT_AST_KIND = 'docx.document-ast';
 
-export function parseDocxDocumentAst(entries, filePath) {
+export function parseDocxDocumentAst(entries, filePath, parsedMainPart) {
   const container = readWordPackage(entries);
   const { documentPart } = container;
-  const preview = parseDocxPreviewArchive(filePath, entries, { container, resourceUrlBuilder: () => '' });
+  const mainPart = parsedMainPart ?? readDocxMainPart(documentPart, entries);
+  if (mainPart.path !== documentPart) throw new Error('DOCX AST main part does not match its package relationship');
+  const preview = parseDocxPreviewArchive(filePath, entries, { container, mainPart, resourceUrlBuilder: () => '' });
   const blocks = annotateBlocks(preview.word.blocks, documentPart);
   const sections = Object.freeze(preview.word.sections.map((section) => Object.freeze({
     ...section,
@@ -53,6 +58,7 @@ export function parseDocxDocumentAst(entries, filePath) {
     kind: DOCX_DOCUMENT_AST_KIND,
     meta: nodeMeta('docx:document', documentPart),
     container,
+    mainPart,
     word: Object.freeze({ ...preview.word, blocks, sections }),
     projectionWord: freeze({
       ...preview.word,
@@ -1271,7 +1277,7 @@ function preserveRevisionRuns(existingRuns, editableRuns) {
 
 export function materializeDocxDocumentAst(ast, sourceEntries, clock) {
   assertDocxDocumentAst(ast);
-  const entries = cloneEntries(sourceEntries);
+  const entries = compileDocxPackageEntries(ast.mainPart, sourceEntries);
   const dirtySettings = new Set(ast.dirtySettingsFields);
   if (dirtySettings.has('trackChanges')) {
     applyWordDocumentCommand(entries, {
@@ -1477,10 +1483,6 @@ function dirtyMeta(meta) {
 
 function noChange(ast) {
   return Object.freeze({ ast, changed: false, changedNodeIds: Object.freeze([]), structuralChanges: Object.freeze([]) });
-}
-
-function cloneEntries(entries) {
-  return new Map([...entries].map(([partPath, bytes]) => [partPath, Buffer.from(bytes)]));
 }
 
 function freeze(value) {

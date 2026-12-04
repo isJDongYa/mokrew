@@ -386,13 +386,13 @@ for (const [id, property] of [['P120', 'widowControl'], ['P121', 'keepWithNext']
   });
 }
 test('DOCX-P138 resolves all four embedded font relationships to package parts', () => {
-  const item = word(14).fonts.find(font => font.name === 'mokrew Fixture Metric');
+  const item = word(14).fonts.find(font => font.name === 'Echo Ink Fixture Metric');
   assert.deepEqual(item.embeddings.map(font => [font.style, font.partPath, font.subsetted]),
     ['regular', 'bold', 'italic', 'boldItalic'].map((style, index) => [style, `word/fonts/gauge-${index + 1}.odttf`, false]));
 });
 test('DOCX-P139 decodes each font against an independently hashed OpenType original and leaves archive bytes intact', () => {
   const session = open('docx', 14);
-  const font = session.preview().word.fonts.find(font => font.name === 'mokrew Fixture Metric');
+  const font = session.preview().word.fonts.find(font => font.name === 'Echo Ink Fixture Metric');
   const hashes = ['f144137f557805c7327fc4b14d1d730f6e1822e0124170251ff1bcd723a693f1',
     'a937c8118b2271d090765fdb3575f659020cab8b2f40ffe630c49574d2733f44',
     '8529f2df1c810b80905a64ad3a1b6e48068bbd302a323a826e8fa65bb6743289',
@@ -2100,7 +2100,7 @@ test('DOCX-P171 parses the explicit continuation separator as its own footnote s
   const { noteSpecialStories } = word(specialWord('sample1-note-special-stories-e2e.docx'));
   const marker = noteSpecialStories.find(story => story.noteType === 'footnote' && story.kind === 'continuation-separator');
   assert.equal(marker.id, '1');
-  assert.equal(marker.text, 'mokrew footnote continuation separator E2E');
+  assert.equal(marker.text, 'Echo Ink footnote continuation separator E2E');
   assert.equal(marker.blocks[0].runs[0].noteSeparatorMark.kind, 'continuation-separator');
 });
 test('DOCX-P172 parses document and section note-numbering rules independently', () => {

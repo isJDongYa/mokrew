@@ -44,12 +44,13 @@ const INKML_NAMESPACE = 'http://www.w3.org/2003/InkML';
 
 import { readWordDatabaseInstruction, scanWordDatabaseFields } from '../wordDatabaseFields.js';
 
-export function parseWordPreview(pkg, addResource, documentPart = resolveOfficeDocumentPart(pkg, 'word/document.xml')) {
+export function parseWordPreview(pkg, addResource, documentPart = resolveOfficeDocumentPart(pkg, 'word/document.xml'), mainPart) {
     const schemaFamilies = {};
     const alternateContent = [];
     const unrecognizedMarkup = new Map();
     const sourceNodes = new WeakMap();
     const document = parsePart(pkg, documentPart, schemaFamilies, {
+        mainPart,
         sourceNodes,
         onAlternate: choice => alternateContent.push(choice),
         onUnknown: (kind, name) => unrecognizedMarkup.set(`${kind}:${name.namespaceUri}:${name.localName}`,
