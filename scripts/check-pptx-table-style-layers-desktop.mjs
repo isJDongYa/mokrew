@@ -9,7 +9,7 @@ const name = basename(fixture);
 const edited = 'ENTRY audited';
 const paper = page => `.office-center > .document-body .slide-surface[data-document-page="${page}"]:not([hidden])`;
 const frame = page => paper(page) + ' [data-slide-text-object="slide:6"]';
-const cell = (page, row, column) => frame(page) + ` .office-slide-table tr:nth-child(${row + 1}) td:nth-child(${column + 1})`;
+const cell = (page, row, column) => frame(page) + ` .office-slide-table tr:nth-of-type(${row + 1}) td:nth-child(${column + 1})`;
 const edge = (page, key) => frame(page) + ` [data-slide-table-border="${key}"]`;
 
 export const pptxTableStyleLayersFixtures = [fixture];
@@ -149,11 +149,14 @@ export async function checkPptxTableStyleLayersDesktop(context) {
   await checkLtrAndGroup('source');
   await openPage(1);
   await hit('open native presentation editing for the table witness', 'button.document-mode[aria-label="编辑"]');
-  const target = cell(1, 1, 1);
-  await hit('select the current native table cell', target);
-  await evaluate(`${ui(target)}.dispatchEvent(new KeyboardEvent('keydown', { key: 'F2', bubbles: true }))`);
+  const target = frame(1) + ' td[data-slide-cell="6:cell:1:1"][tabindex="-1"]';
   const editor = target + ' textarea.document-inline-input';
-  await until(() => evaluate(`Boolean(${ui(editor)})`), 'open the native cell text editor');
+  await until(() => evaluate(`(() => {
+    const td = ${ui(target)};
+    if (!td) return false;
+    if (!td.querySelector('textarea')) td.dispatchEvent(new KeyboardEvent('keydown', { key: 'F2', bubbles: true }));
+    return Boolean(td.querySelector('textarea'));
+  })()`), 'open the current AST cell after the edit surface is mounted');
   await pressEnter(editor, edited);
   await until(async () => tableModel(await state(), 1).rows[1].cells[1].text === edited, 'the current AST contains the cell text change');
   assert.deepEqual(readFileSync(input), diskBefore);
