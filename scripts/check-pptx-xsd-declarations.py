@@ -19,6 +19,7 @@ from pathlib import Path
 import re
 from subprocess import PIPE, Popen
 from urllib.parse import unquote, urlsplit
+from xml.parsers import expat
 from zipfile import BadZipFile, ZipFile
 
 from lxml import etree
@@ -47,6 +48,21 @@ def read_xml(data):
     if node.getroottree().docinfo.doctype:
         raise ValueError("Document type declarations are outside this audit")
     return node
+
+
+def opening_tags(raw):
+    # A multiline start tag's last line from lxml does not identify the opening
+    # declaration line used by the normative position catalog.
+    parser = expat.ParserCreate(namespace_separator="}")
+    parser.SetParamEntityParsing(expat.XML_PARAM_ENTITY_PARSING_NEVER)
+    markers = []
+
+    def start(name, _attributes):
+        markers.append(("{" + name if "}" in name else name, parser.CurrentLineNumber))
+
+    parser.StartElementHandler = start
+    parser.Parse(raw, True)
+    return markers
 
 
 def namespace(qname):
@@ -119,7 +135,7 @@ class SchemaProfile:
                     continue
                 raw = zipped.read(filename)
                 document = read_xml(raw)
-                self.original[filename] = (document, digest(raw))
+                self.original[filename] = (document, digest(raw), opening_tags(raw))
                 self.parts[document.get("targetNamespace")] = filename
                 (self.directory / filename).write_bytes(prepared_schema(raw, family, filename))
         for filename, raw in dependencies.items():
@@ -136,16 +152,16 @@ class SchemaProfile:
         if filename not in self.original:
             return None
         if component.schema not in self.declaration_nodes:
-            published, published_hash = self.original[filename]
+            published, published_hash, starts = self.original[filename]
             authoritative = [node for node in published.iter() if isinstance(node.tag, str)]
             effective = [node for node in component.schema.root.iter() if isinstance(node.tag, str)]
-            assert len(authoritative) == len(effective), filename
             paths = xml_paths(published)
             mapped = {}
-            for original, parsed in zip(authoritative, effective):
-                assert original.tag == parsed.tag and original.get("ref") == parsed.get("ref") and original.get("name") == parsed.get("name"), filename
+            for original, parsed, (start_tag, start_line) in zip(authoritative, effective, starts, strict=True):
+                assert original.tag == parsed.tag == start_tag, filename
+                assert original.get("ref") == parsed.get("ref") and original.get("name") == parsed.get("name"), filename
                 mapped[id(parsed)] = {
-                    "xsd": filename, "xsdSha256": published_hash, "line": original.sourceline,
+                    "xsd": filename, "xsdSha256": published_hash, "line": start_line,
                     "position": paths[original],
                     "context": next((n.get("name") for n in original.iterancestors() if n.get("name")), None),
                     "xsdTag": original.tag,
