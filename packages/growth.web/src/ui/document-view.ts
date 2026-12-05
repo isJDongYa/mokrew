@@ -3133,16 +3133,23 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     syncRibbon();
   }
   function editSlideNotesPage(): void {
-    const item = currentSlide();
-    const base = obj(snapshot.presentation);
-    const size = obj(base.notesSize);
-    if (!item.id || !(number(size.width) > 0 && number(size.height) > 0)) return;
-    const master = list(base.notesMasters).find(part => part.partPath === obj(obj(item.notes).master).partPath) ?? list(base.notesMasters)[0];
-    const dialog = openSlideNotesPage(app, item, master, { width: number(size.width), height: number(size.height) },
-      value => slideSurface(base, value, 'print'), value =>
-        applyCommand({ command: { kind: 'presentation.setNotesText', slideId: item.id,
-          paragraphs: value.split('\n').map(text => ({ runs: [{ text }] })) } }));
-    viewEvents.signal.addEventListener('abort', () => dialog.close(), { once: true });
+    const slideId = currentSlide().id;
+    if (!slideId) return;
+    app.act(async () => {
+      await notesPane.flush();
+      await pendingMutation;
+      const item = currentSlide();
+      const base = obj(snapshot.presentation);
+      const size = obj(base.notesSize);
+      if (viewEvents.signal.aborted || item.id !== slideId || !(number(size.width) > 0 && number(size.height) > 0)) return;
+      const master = list(base.notesMasters).find(part => part.partPath === obj(obj(item.notes).master).partPath) ?? list(base.notesMasters)[0];
+      const dialog = openSlideNotesPage(app, item, master, { width: number(size.width), height: number(size.height) },
+        value => slideSurface(base, value, 'print'), (paragraphTexts, expectedParagraphTexts) =>
+          applyCommand({ command: { kind: 'presentation.setNotesText', slideId, paragraphTexts, expectedParagraphTexts } }));
+      const close = () => dialog.close();
+      viewEvents.signal.addEventListener('abort', close, { once: true });
+      dialog.addEventListener('close', () => viewEvents.signal.removeEventListener('abort', close), { once: true });
+    });
   }
 
   async function rasterSlide(deck: Fields, page: Fields): Promise<Blob> {
@@ -3425,7 +3432,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   function previewSlideTransition(): void {
     const current = list(obj(snapshot.presentation).slides)[slide];
     const surface = documentRoot.querySelector<HTMLElement>(`.slide-surface[data-document-page="${slide + 1}"]:not([hidden])`);
-    if (current && surface) playSlideTransition(surface, obj(current.transition));
+    if (current && surface) playSlideTransition(surface, obj(current.transition), obj(current.transitionFallback));
   }
 
   function slidesInShowOrder(base: Fields, show: 'beginning' | 'current' | string[]): Fields[] {
@@ -3697,7 +3704,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       immediate.forEach(play => play());
       forward.disabled = !canAdvance() && !cues.length;
       const transition = obj(page.transition);
-      playSlideTransition(surface, transition);
+      playSlideTransition(surface, transition, obj(page.transitionFallback));
       playCue(transition);
       scheduleAdvance();
     };
@@ -6686,7 +6693,15 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
 
   function enableShapeDrag(node: HTMLElement, surface: HTMLElement, shape: Fields, slide: Fields, width: number, height: number): void {
     const bounds = obj(shape.bounds ?? shape.transform);
-    if (obj(shape.locks).noMove || !number(bounds.width) || !number(bounds.height)) return;
+    const shapeWidth = number(bounds.width), shapeHeight = number(bounds.height);
+    if (obj(shape.locks).noMove || !shapeWidth || !shapeHeight) return;
+    const angle = number(shape.rotation) * Math.PI / 180;
+    const sine = Math.abs(Math.sin(angle)), cosine = Math.abs(Math.cos(angle));
+    const centerX = shapeWidth / 2, centerY = shapeHeight / 2;
+    const projectedHalfWidth = centerX * cosine + centerY * sine;
+    const projectedHalfHeight = centerX * sine + centerY * cosine;
+    const horizontalAnchors = [centerX - projectedHalfWidth, centerX, centerX + projectedHalfWidth];
+    const verticalAnchors = [centerY - projectedHalfHeight, centerY, centerY + projectedHalfHeight];
     function destination(pointer: { x: number; y: number; rectangle: DOMRect }, event: PointerEvent) {
       const scaleX = width / pointer.rectangle.width;
       const scaleY = height / pointer.rectangle.height;
@@ -6695,11 +6710,11 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       const settings = obj(obj(snapshot.presentation).viewProperties);
       if (event.altKey || settings.showGuides !== true) return { x: Math.round(left), y: Math.round(top) };
       const guides = list(settings.guides);
-      const snap = (start: number, extent: number, orientation: string, limit: number) => {
+      const snap = (start: number, anchors: readonly number[], orientation: string, limit: number) => {
         let nearest = limit;
         let target = start;
         for (const guide of guides) if (guide.orientation === orientation) {
-          for (const offset of [0, extent / 2, extent]) {
+          for (const offset of anchors) {
             const pinned = number(guide.position) - offset;
             const distance = Math.abs(start - pinned);
             if (distance <= nearest) { nearest = distance; target = pinned }
@@ -6707,7 +6722,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         }
         return Math.round(target);
       };
-      return { x: snap(left, number(bounds.width), 'vertical', 7 * scaleX), y: snap(top, number(bounds.height), 'horizontal', 7 * scaleY) };
+      return { x: snap(left, horizontalAnchors, 'vertical', 7 * scaleX), y: snap(top, verticalAnchors, 'horizontal', 7 * scaleY) };
     }
     node.addEventListener('pointerdown', event => {
       if (slideBrush || event.button !== 0 || event.shiftKey || event.metaKey || event.ctrlKey || event.altKey || node.querySelector('textarea')

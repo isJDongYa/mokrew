@@ -7,6 +7,7 @@ type ProjectableSlide = {
   timing?: unknown;
   timingPrefix?: string;
   timingAttributes?: readonly unknown[];
+  transitionMarkup?: unknown;
   elements?: readonly ProjectableShape[];
   directElements?: readonly ProjectableShape[];
 };
@@ -45,8 +46,9 @@ function renderShapes(shapes: readonly ProjectableShape[] | undefined): readonly
 function renderSlide(slide: ProjectableSlide) {
   const elements = renderShapes(slide.elements);
   const directElements = renderShapes(slide.directElements);
-  if (!('timing' in slide) && elements === slide.elements && directElements === slide.directElements) return slide;
-  const { timing: _timing, timingPrefix: _timingPrefix, timingAttributes: _timingAttributes, ...renderable } = slide;
+  if (!('timing' in slide) && !('transitionMarkup' in slide) && elements === slide.elements && directElements === slide.directElements) return slide;
+  const { timing: _timing, timingPrefix: _timingPrefix, timingAttributes: _timingAttributes,
+    transitionMarkup: _transitionMarkup, ...renderable } = slide;
   return { ...renderable, ...(elements ? { elements } : {}), ...(directElements ? { directElements } : {}) };
 }
 

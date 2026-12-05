@@ -1,5 +1,6 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pptx/src/pptxRuntime/ast/presentationMaterializer.mjs
+import { updateOoxmlContentTypes } from '@mokrew/document/opc/ooxml/contentTypes';
 import {
   applyPptxAddCommentEdit,
   applyPptxChartDataEdit,
@@ -23,7 +24,6 @@ import {
   applyPptxSlideBackgroundEdit,
   applyPptxSlideSizeEdit,
   applyPptxSlideStructureEdit,
-  applyPptxSlideTransitionEdit,
   applyPptxTableCellStyleEdit,
   applyPptxTableCellTextEdit,
   applyPptxTableRangeEdit,
@@ -34,6 +34,7 @@ import { applyPptxShapeTextCharacters } from '../presentation/editorTextTransiti
 import { writePptxDrawingObjectEffect } from '../presentation/pictureShapeEffects.js';
 import { retainPptxCompatibilityBranches } from '../presentation/compatibilityWriteback.js';
 import { writePptxTiming } from './timing.js';
+import { writePptxSlideTransition } from './slideTransition.js';
 import { writePptxTextBody } from './textBody.js';
 import { materializePptxRetiredIdentities } from './identityMarkup.js';
 import { writePptxCustomProperties } from './customProperties.js';
@@ -43,6 +44,7 @@ import { writePptxGroupCopy } from './duplicateShape.js';
 import { reconcilePptxDeletedShapeResources, writePptxDeletedShape } from './deletedShape.js';
 import { writePptxModernComments } from './modernComments.js';
 import { writePptxPrintProperties } from './printProperties.js';
+import { writePptxAuxiliaryPaper } from './auxiliaryPaper.js';
 import { writePptxDrawingInsertion } from './drawingInsertion.js';
 import { writePptxPictureSources } from './pictureSources.js';
 import { writePptxPictureEffects } from './pictureEffects.js';
@@ -55,7 +57,8 @@ export function materializePptxPresentationAst(ast, sourceEntries) {
   assertAst(ast);
   const entries = cloneEntries(sourceEntries);
   const dirtyNodeIds = new Set(ast.dirtyNodeIds);
-  const copiedAssets = new Set();
+  const copiedAssets = new Set(Object.keys(ast.transitionSoundAssets ?? {}));
+  const retiredTransitionParts = new Set();
   for (const edit of ast.structuralEdits) {
     if (edit.kind.startsWith('presentation.')
       && (edit.kind.endsWith('CustomShow') || edit.kind.endsWith('Section'))) {
@@ -64,9 +67,9 @@ export function materializePptxPresentationAst(ast, sourceEntries) {
       applyPptxSlideStructureEdit(entries, edit);
       if (edit.kind === 'presentation.duplicateSlide' && edit.snapshot) {
         const { snapshot } = edit;
-        materializeSlideChanges(entries, snapshot, new Set(snapshot.dirtyNodeIds));
-        for (const assets of [snapshot.mediaAssets, snapshot.textPictureAssets, snapshot.pictureFillAssets]) {
-          for (const part of Object.keys(assets)) if (!sourceEntries.has(part)) copiedAssets.add(part);
+        materializeSlideChanges(entries, snapshot, new Set(snapshot.dirtyNodeIds), retiredTransitionParts);
+        for (const assets of [snapshot.mediaAssets, snapshot.textPictureAssets, snapshot.pictureFillAssets, snapshot.transitionSoundAssets]) {
+          for (const part of Object.keys(assets ?? {})) if (!sourceEntries.has(part)) copiedAssets.add(part);
         }
         for (const shapeEdit of snapshot.shapeStructureEdits) {
           const sources = shapeEdit.kind === 'insertAttachment' ? [shapeEdit.source, shapeEdit.thumbnail]
@@ -86,16 +89,25 @@ export function materializePptxPresentationAst(ast, sourceEntries) {
   if (dirtyNodeIds.has('pptx:presentation:sections')) applyPptxShowOrganizationEdit(entries, {
     kind: 'presentation.writeSectionRoster', sections: ast.presentation.sections,
   });
-  materializeSlideChanges(entries, ast, dirtyNodeIds);
+  materializeSlideChanges(entries, ast, dirtyNodeIds, retiredTransitionParts);
   materializePresentationProperties(entries, ast, dirtyNodeIds);
+  writePptxAuxiliaryPaper(entries, ast.auxiliaryPaperEdits ?? []);
   writePptxCustomProperties(entries, ast);
   materializePptxRetiredIdentities(entries, ast.retiredIdentities);
   discardUnreferencedPptxAssets(entries, copiedAssets);
+  discardUnreferencedPptxAssets(entries, retiredTransitionParts, { cleanupUnusedDefaults: true });
   retainPptxCompatibilityBranches(sourceEntries, entries);
   return entries;
 }
 
-function materializeSlideChanges(entries, ast, dirtyNodeIds) {
+function materializeSlideChanges(entries, ast, dirtyNodeIds, retiredTransitionParts) {
+  const overrides = {};
+  for (const asset of Object.values(ast.transitionSoundAssets ?? {})) {
+    if (entries.has(asset.partPath)) continue;
+    entries.set(asset.partPath, Buffer.from(asset.dataBase64, 'base64'));
+    overrides[asset.partPath] = asset.mimeType;
+  }
+  if (Object.keys(overrides).length) updateOoxmlContentTypes(entries, { overrides });
   const removedMedia = new Map(ast.shapeStructureEdits.flatMap(({ slideId, transientMedia }) =>
     transientMedia ? [[slideId + ':' + transientMedia.shape.id, transientMedia]] : []));
   const deletionResources = new Map();
@@ -119,7 +131,7 @@ function materializeSlideChanges(entries, ast, dirtyNodeIds) {
   writePptxMediaResources(entries, ast);
   for (const edit of ast.tableEdits) materializeTableEdit(entries, edit);
   for (const edit of ast.commentEdits) materializeCommentEdit(entries, edit);
-  for (const slide of ast.presentation.slides) materializeSlide(entries, ast, slide, dirtyNodeIds);
+  for (const slide of ast.presentation.slides) materializeSlide(entries, ast, slide, dirtyNodeIds, retiredTransitionParts);
   writePptxModernComments(entries, ast);
   for (const edit of ast.chartDataEdits) applyPptxChartDataEdit(entries, edit);
   for (const edit of ast.drawingEffectEdits ?? []) writePptxDrawingObjectEffect(entries, edit);
@@ -153,7 +165,7 @@ function materializeGroupCopy(entries, edit) {
   for (const change of snapshot.drawingEffectEdits) writePptxDrawingObjectEffect(entries, { ...change, slideId });
 }
 
-function materializeSlide(entries, ast, slide, dirtyNodeIds) {
+function materializeSlide(entries, ast, slide, dirtyNodeIds, retiredTransitionParts) {
   const slideNodeId = `pptx:slide:${slide.id}`;
   const fields = new Set(ast.dirtyFields?.[slideNodeId] ?? []);
   if (dirtyNodeIds.has(slideNodeId) && fields.has('hidden')) applyPptxSlideStructureEdit(entries, {
@@ -169,10 +181,7 @@ function materializeSlide(entries, ast, slide, dirtyNodeIds) {
     kind: 'presentation.setSlideBackground', slideId: slide.id,
     background: slide.directBackground?.fill ?? null,
   });
-  if (dirtyNodeIds.has(slideNodeId) && fields.has('transition')) applyPptxSlideTransitionEdit(entries, {
-    kind: 'presentation.setSlideTransition', slideId: slide.id,
-    transition: slide.transition ? structuredClone(slide.transition) : null,
-  });
+  if (dirtyNodeIds.has(slideNodeId) && fields.has('transition')) writePptxSlideTransition(entries, slide, retiredTransitionParts);
   if (fields.has('animations')) writePptxTiming(entries, slide);
   const direct = new Map(flattenElements(slide.directElements ?? []).map(element => [element.id, element]));
   for (const element of flattenElements(slide.elements)) {

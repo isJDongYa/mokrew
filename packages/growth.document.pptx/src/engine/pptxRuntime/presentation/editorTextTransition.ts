@@ -787,7 +787,7 @@ function pptxTransitionSoundAction(context, transition) {
   return [];
 }
 
-function pptxStartTransitionSoundElement(profile, relationshipId, loop, name) {
+export function pptxStartTransitionSoundElement(profile, relationshipId, loop, name) {
   return ooxmlElement(ooxmlName('p', 'sndAc', profile.presentationml), [], [
     ooxmlElement(ooxmlName('p', 'stSnd', profile.presentationml), [
       { name: ooxmlName('', 'loop', ''), value: loop ? '1' : '0' },
@@ -801,7 +801,7 @@ function pptxStartTransitionSoundElement(profile, relationshipId, loop, name) {
   ]);
 }
 
-function pptxStopTransitionSoundElement(profile) {
+export function pptxStopTransitionSoundElement(profile) {
   return ooxmlElement(ooxmlName('p', 'sndAc', profile.presentationml), [], [
     ooxmlElement(ooxmlName('p', 'endSnd', profile.presentationml)),
   ]);

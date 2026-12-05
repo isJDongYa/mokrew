@@ -1,5 +1,6 @@
 import { assertPptxPresentationAst } from './model.js';
 import type { PptxPresentationSnapshot } from './model.js';
+import type { PptxPaperSize } from './auxiliaryPaper.js';
 
 type Fields = Readonly<Record<string, unknown>>;
 type TextBody = {
@@ -50,11 +51,22 @@ type Slide = {
   readonly theme?: { readonly partPath: string; readonly name?: string };
   readonly tableStyleThemeKey?: string;
   readonly transition?: Fields;
+  readonly transitionFallback?: Fields;
+};
+type AuxiliaryMaster = {
+  readonly partPath: string;
+  readonly name?: string;
+  readonly elements: readonly Shape[];
+  readonly headerFooter?: Fields;
+  readonly printLayout?: Fields;
 };
 type Presentation = {
   readonly conformance: 'strict' | 'transitional';
   readonly partPath: string;
   readonly slideSize: { readonly width: number; readonly height: number };
+  readonly notesSize: PptxPaperSize;
+  readonly notesMasters: readonly AuxiliaryMaster[];
+  readonly handoutMasters: readonly AuxiliaryMaster[];
   readonly printProperties?: Fields;
   readonly slides: readonly Slide[];
   readonly masters: readonly unknown[];
@@ -180,6 +192,37 @@ function commentSelection(slide: Slide, options: Fields, offset: number, limit: 
   };
 }
 
+function auxiliaryMasterSelection(presentation: Presentation, options: Fields, offset: number, limit: number) {
+  const roster = [...presentation.notesMasters.map(master => ({ kind: 'notes', master })),
+    ...presentation.handoutMasters.map(master => ({ kind: 'handout', master }))];
+  const size = presentation.notesSize;
+  const describeMaster = ({ kind, master }: typeof roster[number]) => ({
+    kind, name: master.name, sourcePart: master.partPath, masterPartPath: master.partPath,
+    nodeId: `pptx:auxiliary-master:${master.partPath}`, headerFooter: master.headerFooter, printLayout: master.printLayout,
+  });
+  if (options.masterPartPath === undefined) {
+    if (options.shapeId !== undefined) throw new TypeError('读取辅助母版形状需要 masterPartPath。');
+    return { paperSize: size, masters: window(roster, offset, limit, describeMaster) };
+  }
+  const partPath = identifier(options.masterPartPath, '需要有效的 PPTX 备注或讲义母版部件路径。');
+  const entry = roster.find(item => item.master.partPath === partPath);
+  if (!entry) throw new Error('PPTX 备注或讲义母版不存在，请重新读取母版列表。');
+  const contents = [...shapes(entry.master.elements)];
+  const describeDrawing = ({ shape, parentShapeId, position }: LocatedShape) => ({
+    nodeId: `pptx:auxiliary-master:${partPath}:shape:${shape.id}`,
+    sourceAnchor: { containerId: 'pptx-package', locator: `${partPath}#shape=${shape.id}` },
+    shapeId: shape.id, parentShapeId, position, type: shape.type, name: shape.name,
+    bounds: shape.bounds, placeholder: shape.placeholder,
+    ...(shape.text === undefined ? {} : excerpt(shape.text)),
+  });
+  const master = describeMaster(entry);
+  if (options.shapeId === undefined) return { paperSize: size, master, shapes: window(contents, offset, limit, describeDrawing) };
+  const shapeId = identifier(options.shapeId, '需要有效的 PPTX 辅助母版形状 ID。');
+  const matches = contents.filter(item => item.shape.id === shapeId);
+  if (matches.length !== 1) throw new Error('PPTX 辅助母版形状已失效、不存在或 ID 重复。');
+  return { paperSize: size, master, shape: describeDrawing(matches[0]!) };
+}
+
 export function readPptxAgentView(input: unknown, selector?: unknown, fallbackPage?: unknown) {
   assertPptxPresentationAst(input);
   const ast = input as PptxPresentationSnapshot<Presentation>;
@@ -205,6 +248,7 @@ export function readPptxAgentView(input: unknown, selector?: unknown, fallbackPa
     return result({ resources: window(ast.resourcePaths, offset, limit,
       partPath => ({ partPath, mimeType: ast.resourceMimeTypes?.[partPath] })) });
   }
+  if (scope === 'auxiliary-master') return result(auxiliaryMasterSelection(presentation, options, offset, limit));
   if (!['slide', 'shape', 'text', 'table', 'chart', 'notes', 'timing', 'comments'].includes(String(scope))) {
     throw new TypeError('不支持的 PPTX AST 查询范围。');
   }
@@ -222,6 +266,7 @@ export function readPptxAgentView(input: unknown, selector?: unknown, fallbackPa
   }
   if (scope === 'timing') {
     return result({ slide: info, transition: slide.transition,
+      ...(slide.transitionFallback ? { transitionFallback: slide.transitionFallback } : {}),
       timing: window(slide.timingNodeIds ?? [], offset, limit, id => ({ id })),
       animations: window(slide.animations ?? [], offset, limit, item => item) });
   }

@@ -1,6 +1,7 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pptx/src/pptxRuntime/ast/slideTransition.mjs
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
+import { copyPptxTransitionMarkup, emptyPptxTransitionMarkup, projectPptxTransitionMarkup } from './transitionMarkup.js';
 
 export function applyPptxAstSlideTransition(ast, command) {
   const sourceSlideId = requiredId(command.sourceSlideId, 'sourceSlideId');
@@ -12,28 +13,26 @@ export function applyPptxAstSlideTransition(ast, command) {
     if (!slidesById.has(slideId)) throw new Error(`PPTX slide was not found: ${slideId}`);
   }
 
-  // Sound copying owns relationship allocation and orphan cleanup, so it remains
-  // on the resource-aware package path until relationships are first-class AST nodes.
-  if (sourceSlide.transition?.sound
-    || targetSlideIds.some((slideId) => slidesById.get(slideId).transition?.sound)) return undefined;
-
-  const sourceTransition = sourceSlide.transition
-    ? Object.freeze(structuredClone(sourceSlide.transition))
-    : undefined;
+  const sourceMarkup = sourceSlide.transitionMarkup ?? emptyPptxTransitionMarkup(ast, sourceSlide);
   const targetSet = new Set(targetSlideIds);
   const changes = [];
   const inverseCommands = [];
   const dirtyNodeIds = new Set(ast.dirtyNodeIds);
   let dirtyFields = ast.dirtyFields;
   const slides = ast.presentation.slides.map((slide) => {
-    if (!targetSet.has(slide.id)
-      || JSON.stringify(slide.transition) === JSON.stringify(sourceTransition)) return slide;
+    if (!targetSet.has(slide.id)) return slide;
+    const currentMarkup = slide.transitionMarkup ?? emptyPptxTransitionMarkup(ast, slide);
+    const transitionMarkup = copyPptxTransitionMarkup(sourceMarkup, currentMarkup);
+    if (JSON.stringify(currentMarkup.containers) === JSON.stringify(transitionMarkup.containers)
+      && JSON.stringify(currentMarkup.relationships) === JSON.stringify(transitionMarkup.relationships)
+      && JSON.stringify(currentMarkup.scope) === JSON.stringify(transitionMarkup.scope)) return slide;
+    const { transition, transitionFallback } = projectPptxTransitionMarkup(transitionMarkup);
     const nodeId = `pptx:slide:${slide.id}`;
     const previous = slide.transition;
     dirtyNodeIds.add(nodeId);
     dirtyFields = addDirtyFields(dirtyFields, nodeId, ['transition']);
     changes.push(Object.freeze({
-      kind: 'property', nodeId, property: 'transition', before: previous, after: sourceTransition,
+      kind: 'property', nodeId, property: 'transition', before: previous, after: transition,
     }));
     inverseCommands.push(Object.freeze({
       kind: 'presentation.setSlideTransition',
@@ -42,7 +41,9 @@ export function applyPptxAstSlideTransition(ast, command) {
     }));
     return Object.freeze({
       ...slide,
-      transition: sourceTransition ? Object.freeze(structuredClone(sourceTransition)) : undefined,
+      transitionMarkup,
+      transition,
+      transitionFallback,
       meta: dirtyNodeMeta(slide.meta),
     });
   });
@@ -62,6 +63,7 @@ export function applyPptxAstSlideTransition(ast, command) {
       dirtyFields,
     }),
     changed: true,
+    reportChangedParts: true,
     changedNodeIds: Object.freeze(changes.map(({ nodeId }) => nodeId)),
     structuralChanges: Object.freeze(changes),
     inverse: Object.freeze({

@@ -5,6 +5,7 @@ import type { Caption, Fields } from './office-ribbon.js';
 import { exportSlidePrintPdf, printOfficePages, printableClone } from './office-print.js';
 import type { PrintablePage } from './office-print.js';
 import { slideTitle } from './slide-navigation.js';
+import { createNoteDraftText, noteDraftParagraphs, sameNoteParagraphs, slideNoteParagraphs, updateBreaks } from './slide-notes-pane.js';
 import type { Workbench } from './web.js';
 
 const layouts: readonly [string, Caption][] = [
@@ -75,11 +76,19 @@ function notesCanvas(slide: Fields, master: Fields | undefined, size: { width: n
   const elements = records(notes.elements).filter(element => active[placeholderRole(element)] !== false);
   const missing = new Set(fields.filter(role => active[role] !== false && !elements.some(element => placeholderRole(element) === role)));
   const inherited = records(master?.elements).filter(element => missing.has(placeholderRole(element)));
+  const updatedParagraphs = records(notes.paragraphs);
+  const editedBody = allowTextFallback && updatedParagraphs.length
+    ? elements.find(shape => placeholderRole(shape) === 'body' && shape.textBody) ?? elements.find(shape => shape.textBody)
+    : undefined;
   const needsBodyBounds = (shape: Fields) => placeholderRole(shape) === 'body'
     && shape.hidden !== true && !positioned(object(shape.bounds));
   const unplacedCount = elements.filter(needsBodyBounds).length;
   let fallbackSlot = 0;
-  const projected = elements.map(shape => {
+  const projected = elements.map(element => {
+    const shape = element === editedBody ? {
+      ...element, text: notes.text,
+      textBody: { ...object(element.textBody), text: notes.text, paragraphs: updatedParagraphs },
+    } : element;
     if (!needsBodyBounds(shape)) return shape;
     const height = size.height * .40 / unplacedCount;
     return { ...shape, bounds: { x: size.width * .12, y: size.height * .54 + fallbackSlot++ * height, width: size.width * .76, height } };
@@ -94,7 +103,7 @@ function notesCanvas(slide: Fields, master: Fields | undefined, size: { width: n
   thumb.style.cssText += `; position:absolute; margin:0; left:${width ? left : 12}%; top:${width ? top : 10}%; inline-size:${width || 76}%;`;
   paper.prepend(thumb);
   const noteText = stringValue(notes.text);
-  if (allowTextFallback && noteText && !elements.some(element => stringValue(element.text))) {
+  if (allowTextFallback && noteText && !projected.some(element => stringValue(element.text))) {
     const fallback = element('p', 'office-slide-print-note-text', noteText);
     fallback.style.cssText = 'position:absolute; inset:54% 12% 6%; white-space:pre-wrap; margin:0;';
     paper.append(fallback);
@@ -104,12 +113,13 @@ function notesCanvas(slide: Fields, master: Fields | undefined, size: { width: n
 
 export function openSlideNotesPage(app: Workbench, slide: Fields, master: Fields | undefined,
   size: { width: number; height: number }, render: PrintOptions['renderSlide'],
-  saveText: (value: string) => Promise<void>): HTMLDialogElement {
+  saveText: (paragraphs: readonly string[], expectedParagraphs: readonly string[]) => Promise<void>): HTMLDialogElement {
   const local = (caption: Caption) => officeLabel(app, caption);
   const notes = object(slide.notes);
-  const original = stringValue(notes.text);
+  const original = slideNoteParagraphs(slide);
+  const draft = createNoteDraftText(original);
   const elements = records(notes.elements);
-  const body = elements.find(shape => placeholderRole(shape) === 'body');
+  const body = elements.find(shape => placeholderRole(shape) === 'body' && shape.textBody) ?? elements.find(shape => shape.textBody);
   const bounds = object(body?.bounds);
   const dialog = element('dialog', 'office-print-preview office-slide-notes-page');
   dialog.setAttribute('aria-label', local(['备注页', 'Notes page']));
@@ -119,14 +129,27 @@ export function openSlideNotesPage(app: Workbench, slide: Fields, master: Fields
   paintPage(paper, 0, 'clr', size);
   const editor = element('textarea', 'office-slide-notes-page-text');
   editor.setAttribute('aria-label', local(['讲者备注', 'Speaker notes']));
-  editor.value = original;
+  editor.value = draft.text;
+  editor.addEventListener('input', () => updateBreaks(draft, editor.value));
   const hasBodyBounds = positioned(bounds);
   const percent = (key: string, extent: number, fallback: number) => (hasBodyBounds ? numeric(bounds[key]) / extent * 100 : fallback) + '%';
   editor.style.cssText = 'left:' + percent('x', size.width, 12) + ';top:' + percent('y', size.height, 54)
     + ';width:' + percent('width', size.width, 76) + ';height:' + percent('height', size.height, 38);
   const commit = button(local(['应用备注', 'Apply notes']), () => app.act(async () => {
-    if (editor.value !== original) await saveText(editor.value);
-    dialog.close();
+    updateBreaks(draft, editor.value);
+    const paragraphs = noteDraftParagraphs(draft);
+    if (sameNoteParagraphs(original, paragraphs)) { dialog.close(); return }
+    editor.readOnly = true;
+    commit.disabled = true;
+    close.disabled = true;
+    try {
+      await saveText(paragraphs, original);
+      dialog.close();
+    } finally {
+      editor.readOnly = false;
+      commit.disabled = false;
+      close.disabled = false;
+    }
   }), 'check');
   const close = button(local(['关闭', 'Close']), () => dialog.close(), 'x');
   toolbar.append(element('span', '', local(['备注页', 'Notes page'])), commit, close);

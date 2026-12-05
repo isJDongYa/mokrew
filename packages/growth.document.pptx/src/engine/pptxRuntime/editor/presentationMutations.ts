@@ -8,6 +8,7 @@ import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 import { pptxTableThemeColors } from '../presentation/drawingModel.js';
 import { normalizePptxTablePaint, pptxTablePaintRegion } from '../presentation/tablePaint.js';
 import { setPptxAstSlideLayout } from './slideLayout.js';
+import { editPptxAuxiliaryPaper } from './auxiliaryPaper.js';
 import { addPptxAstSlide, deletePptxAstSlide, duplicatePptxAstSlide } from '../ast/slideLifecycle.js';
 import { setPptxAstViewProperties } from '../ast/viewProperties.js';
 import {
@@ -17,6 +18,9 @@ import {
 import { editPptxAstShowOrganization } from '../ast/showOrganization.js';
 import { pastePptxAstTableRange } from '../ast/tableRange.js';
 import { applyPptxAstSlideTransition } from '../ast/slideTransition.js';
+import { editPptxTransitionMarkup, emptyPptxTransitionMarkup, projectPptxTransitionMarkup,
+  validatePptxMorphOption } from '../ast/transitionMarkup.js';
+import { PPTX_STANDARD_TRANSITION_TYPES, validatePptxTransitionEffect } from '../presentation/transitionValidation.js';
 import { editPptxAstImageProperties } from './imageProperties.js';
 import { editPptxAstIconPaint } from './iconPaint.js';
 import { editPptxAstPictureSources } from './pictureSources.js';
@@ -53,6 +57,20 @@ export function applyPptxAstCommand(ast, command, options = {}) {
   if (command.kind === 'presentation.setViewProperties') return setPptxAstViewProperties(ast, command);
   if (command.kind === 'presentation.setPrintProperties' || command.kind === 'presentation.setHandoutLayout') {
     return setPrintProperties(ast, command);
+  }
+  if (command.kind === 'presentation.setAuxiliaryMasterPlaceholder' || command.kind === 'presentation.setHandoutPaper') {
+    const update = editPptxAuxiliaryPaper(ast.presentation, command);
+    if (!update) return noChange(ast);
+    const { edit, nodeId, field, before, after, presentation } = update;
+    const result = rootChange(ast, {
+      nodeId, dirtyFields: [field], presentation,
+      structuralChange: { kind: 'property', nodeId, property: field, before, after },
+      inverse: { kind: 'pptx.internal.restore', commandKind: command.kind },
+    });
+    return Object.freeze({
+      ...result, reportChangedParts: true,
+      ast: Object.freeze({ ...result.ast, auxiliaryPaperEdits: Object.freeze([...(ast.auxiliaryPaperEdits ?? []), edit]) }),
+    });
   }
   if (command.kind === 'presentation.pasteTableRange') return pastePptxAstTableRange(ast, command);
   if (command.kind === 'presentation.addTable') return addPptxAstTable(ast, command);
@@ -1017,26 +1035,52 @@ function setSlideTransition(ast, command) {
     throw new TypeError('PPTX slide transition must be an object or null');
   }
   const slide = ast.presentation.slides[slideIndex];
-  if (command.transition === null && slide.transition?.sound) return undefined;
   const previous = slide.transition;
   const options = command.patch && command.transition
     ? Object.fromEntries(Object.entries({ type: 'none', ...previous, ...command.transition }).filter(([, value]) => value !== null))
     : command.transition;
-  const transition = command.transition === null
+  const desired = command.transition === null
     ? undefined
     : Object.freeze({
       ...structuredClone(options),
       ...(previous?.sound ? { sound: previous.sound } : {}),
       ...(previous?.stopSound ? { stopSound: true } : {}),
     });
-  if (JSON.stringify(previous) === JSON.stringify(transition)) return noChange(ast);
+  validatePptxMorphOption(desired);
+  if (desired) {
+    const native = slide.transitionMarkup?.containers.length && previous?.type === desired.type;
+    if (PPTX_STANDARD_TRANSITION_TYPES.includes(desired.type) || desired.type !== 'morph' && !native) {
+      validatePptxTransitionEffect(desired);
+    }
+    if (desired.speed !== undefined && !['slow', 'med', 'fast'].includes(desired.speed)) {
+      throw new TypeError(`PPTX transition speed is invalid: ${desired.speed}`);
+    }
+    if (desired.advanceOnClick !== undefined && typeof desired.advanceOnClick !== 'boolean') {
+      throw new TypeError('PPTX transition.advanceOnClick must be a boolean');
+    }
+    if (desired.advanceAfterMs !== undefined && (!Number.isSafeInteger(desired.advanceAfterMs) || desired.advanceAfterMs < 0)) {
+      throw new TypeError('PPTX transition.advanceAfterMs must be a non-negative integer');
+    }
+    if (desired.durationMs !== undefined && (!Number.isFinite(desired.durationMs)
+      || desired.durationMs < 0 || desired.durationMs > Number.MAX_SAFE_INTEGER)) {
+      throw new TypeError('PPTX transition.durationMs must be non-negative');
+    }
+  }
+  const fields = new Set([...Object.keys(previous ?? {}), ...Object.keys(desired ?? {})]
+    .filter(field => previous?.[field] !== desired?.[field]));
+  if (!fields.size) return noChange(ast);
+  const transitionMarkup = editPptxTransitionMarkup(slide.transitionMarkup ?? emptyPptxTransitionMarkup(ast, slide), desired, fields);
+  const projection = projectPptxTransitionMarkup(transitionMarkup);
+  const transition = projection.transition;
   const nodeId = `pptx:slide:${slide.id}`;
   const slides = replaceSlide(ast.presentation.slides, slideIndex, {
     ...slide,
+    transitionMarkup,
     transition,
+    transitionFallback: projection.transitionFallback,
     meta: dirtyNodeMeta(slide.meta),
   });
-  return rootChange(ast, {
+  const update = rootChange(ast, {
     nodeId,
     dirtyFields: ['transition'],
     structuralChange: { kind: 'property', nodeId, property: 'transition', before: previous, after: transition },
@@ -1047,6 +1091,7 @@ function setSlideTransition(ast, command) {
     },
     presentation: { ...ast.presentation, slides },
   });
+  return Object.freeze({ ...update, reportChangedParts: true });
 }
 
 function setShowProperties(ast, command) {

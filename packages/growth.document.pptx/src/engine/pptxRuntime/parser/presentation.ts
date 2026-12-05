@@ -96,6 +96,7 @@ export function parsePptxPresentationAst(entries: ReadonlyMap<string, Uint8Array
     modernCommentEdits: Object.freeze([]),
     chartDataEdits: Object.freeze([]),
     shapeStructureEdits: Object.freeze([]),
+    auxiliaryPaperEdits: Object.freeze([]),
     structuralEdits: Object.freeze([]),
   });
 }

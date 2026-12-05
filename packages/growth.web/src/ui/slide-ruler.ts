@@ -79,7 +79,7 @@ function draw(track: HTMLElement, origin: number, length: number, nativeLength: 
       if (isMajor) tick.dataset.rulerInches = String(inches);
       fragment.append(tick);
     }
-    for (const coordinate of new Set(markers.flat().filter(value => value >= 0 && value <= visible).map(Math.round))) {
+    for (const coordinate of new Set(markers.flat().filter(value => value >= 0 && value <= visible))) {
       const marker = element('span', 'office-slide-ruler-object');
       marker.style[position] = coordinate + 'px';
       marker.dataset.rulerObjectInches = String(Number(((coordinate - origin) / scale).toFixed(3)));

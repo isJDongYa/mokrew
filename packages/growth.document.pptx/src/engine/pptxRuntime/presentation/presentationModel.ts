@@ -4,6 +4,7 @@ import { freezePptxTiming, pptxTimingNodeIds, projectPptxAnimations } from '../a
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { readPptxMarkupPart, sourcePptxPictureMarkup, sourcePptxSlideMarkup, sourcePptxTextMarkup, sourcePptxTimingMarkup } from '../parser/markup.js';
+import { parsePptxSlideTransition } from '../parser/transition.js';
 import { freezePptxTextMarkup } from '../ast/textBody.js';
 import {
   inspectPptxPackage,
@@ -317,7 +318,7 @@ function parseSlide({ readMarkup, slideSize, addResource, commentAuthors, modern
     ...(chartExtensions.length ? { chartExtensions } : {}),
     ...(models3d.length ? { models3d } : {}),
     ...(attachedMetadata ? { attachedMetadata } : {}),
-    transition: parseTransition(firstChild(slideRoot, 'transition'), record.relationships, addResource),
+    ...parsePptxSlideTransition(slideRoot, record.partPath, record.relationships, addResource),
     ...(timing ? {
       timing: freezePptxTiming(sourcePptxTimingMarkup(timing)),
       timingPrefix: slideRoot.name.prefix,
@@ -475,6 +476,15 @@ export function resolvePptxSlidePlaceholders(elements, layoutElements, masterEle
   return resolveSlidePlaceholders(elements, layoutElements, masterElements, source);
 }
 
+export function projectPptxNotesDrawing(directElements, master, partPath, showMasterShapes) {
+  return {
+    elements: resolveSlidePlaceholders(directElements, [], master?.elements ?? [], {
+      directPartPath: partPath, masterPartPath: master?.partPath,
+    }),
+    inheritedElements: inheritedSlideElements(undefined, master, showMasterShapes),
+  };
+}
+
 export function pptxSlideTextInheritance(placeholder, layout, master, inheritance) {
   if (!placeholder || placeholder.index === 0xffffffff || !inheritance) return { styles: Object.freeze([]) };
   const sources = findPlaceholderSources(placeholder, layout?.elements ?? [], master?.elements ?? []);
@@ -602,11 +612,9 @@ function parseNotes(entries, readMarkup, packageModel, slideRecord, profile, add
     addResource,
     theme,
   });
-  const elements = resolveSlidePlaceholders(rawElements, [], master?.elements ?? [], {
-    directPartPath: relation.resolvedTarget, masterPartPath: master?.partPath,
-  });
   const showMasterShapes = boolean(attribute(notesRoot, 'showMasterSp'), true);
-  const inheritedElements = inheritedSlideElements(undefined, master, showMasterShapes);
+  const drawing = projectPptxNotesDrawing(rawElements, master, relation.resolvedTarget, showMasterShapes);
+  const { elements } = drawing;
   const bodyElements = elements.filter(({ placeholder }) => placeholder?.type === 'body');
   const text = (bodyElements.length > 0 ? bodyElements : elements)
     .map((element) => element.text ?? '')
@@ -615,8 +623,8 @@ function parseNotes(entries, readMarkup, packageModel, slideRecord, profile, add
   return Object.freeze({
     partPath: relation.resolvedTarget,
     text,
-    elements,
-    inheritedElements,
+    ...drawing,
+    directElements: rawElements,
     showMasterShapes,
     showMasterPlaceholderAnimations: boolean(attribute(notesRoot, 'showMasterPhAnim'), true),
     background: parsePptxBackground(commonSlide, theme, {
@@ -688,42 +696,6 @@ function parseLegacyCommentAuthorPresence(author) {
   const providerId = attribute(elements[0], 'providerId');
   if (!userId || !providerId) throw new Error('PPTX legacy comment author presenceInfo requires userId and providerId');
   return { userId, providerId };
-}
-
-function parseTransition(node, relationships = [], addResource = () => '') {
-  if (!node) return undefined;
-  const transition = elementChildren(node).find(({ name }) => name.localName !== 'sndAc' && name.localName !== 'extLst');
-  const soundAction = firstChild(node, 'sndAc');
-  const startSound = firstDescendant(soundAction, 'stSnd');
-  const embeddedSound = firstDescendant(startSound, 'snd');
-  const soundRelationshipId = relationshipAttribute(embeddedSound, 'embed');
-  const soundName = attribute(embeddedSound, 'name');
-  const soundRelationship = relationships.find(({ id }) => id === soundRelationshipId);
-  const soundResourceId = soundRelationship?.targetMode === 'Internal'
-    && soundRelationship.type.endsWith('/audio')
-    && soundRelationship.resolvedTarget
-    ? addResource(soundRelationship.resolvedTarget)
-    : undefined;
-  return Object.freeze(compact({
-    type: transition?.name.localName ?? 'none',
-    morphOption: transition?.name.namespaceUri === OOXML_NAMESPACE.powerpoint2015Morph
-      ? attribute(transition, 'option') : undefined,
-    direction: transition ? attribute(transition, 'dir') : undefined,
-    orientation: transition ? attribute(transition, 'orient') : undefined,
-    throughBlack: transition ? optionalBoolean(attribute(transition, 'thruBlk')) : undefined,
-    spokes: transition ? optionalInteger(attribute(transition, 'spokes')) : undefined,
-    advanceAfterMs: optionalInteger(attribute(node, 'advTm')),
-    advanceOnClick: boolean(attribute(node, 'advClick'), true),
-    durationMs: optionalInteger(getOoxmlAttribute(node, OOXML_NAMESPACE.powerpoint2010, 'dur')),
-    speed: attribute(node, 'spd') ?? 'fast',
-    sound: startSound ? Object.freeze({
-      relationshipId: soundRelationshipId,
-      ...(soundResourceId ? { resourceId: soundResourceId } : {}),
-      ...(soundName ? { name: soundName } : {}),
-      loop: boolean(attribute(startSound, 'loop'), false),
-    }) : undefined,
-    stopSound: firstDescendant(soundAction, 'endSnd') ? true : undefined,
-  }));
 }
 
 function parseSections(rootElement) {

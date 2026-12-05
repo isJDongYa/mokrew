@@ -35,11 +35,11 @@ export const pptxSlideDesignCommands = new Set([
   'presentation.addSlideLayout', 'presentation.moveSlideLayout', 'presentation.renameSlideLayout',
   'presentation.deleteSlideLayout', 'presentation.addLayoutPlaceholder', 'presentation.setLayoutPlaceholder',
   'presentation.setSlideMasterFonts', 'presentation.resetSlidePlaceholders',
-  'presentation.setAuxiliaryMasterPlaceholder', 'presentation.setSlideBackgroundImage', 'presentation.setDiagramNodeText',
+  'presentation.setSlideBackgroundImage', 'presentation.setDiagramNodeText',
   'presentation.insertDiagramNode', 'presentation.changeDiagramNodeLevel', 'presentation.splitDiagramShapes',
   'presentation.setDiagramLayout', 'presentation.setDiagramPalette', 'presentation.resetDiagramStyle',
   'presentation.convertListToDiagram', 'presentation.convertPicturesToDiagram',
-  'presentation.setHandoutPaper', 'presentation.setSlideFooter',
+  'presentation.setSlideFooter',
   'presentation.setPresentationTheme', 'presentation.setSlideMasterPalette', 'presentation.replacePresentationFonts',
 ]);
 
@@ -418,10 +418,7 @@ export function editPptxSlideDesign(previous, ast, command) {
     return child(child(metadata, 'nvPr'), 'ph');
   }
   function editPlaceholder() {
-    const auxiliary = command.kind === 'presentation.setAuxiliaryMasterPlaceholder';
-    const { partPath } = auxiliary
-      ? required([...inspection.parts.notesMasters, ...inspection.parts.handoutMasters], command.masterPartPath, 'notes or handout master')
-      : required(inspection.parts.slideLayouts, command.layoutPartPath, 'slide layout');
+    const { partPath } = required(inspection.parts.slideLayouts, command.layoutPartPath, 'slide layout');
     const document = load(partPath);
     const slideRoot = root(document);
     const adding = command.kind === 'presentation.addLayoutPlaceholder';
@@ -470,48 +467,6 @@ export function editPptxSlideDesign(previous, ast, command) {
       changed = true;
     }
     if (changed) { save(partPath, document); record('property', partPath, kind === undefined ? 'placeholderBounds' : 'placeholderType') }
-  }
-
-  function setHandoutPaper() {
-    const master = required(inspection.parts.handoutMasters, command.masterPartPath, 'handout master');
-    const { width, height } = command;
-    if (![width, height].every(value => Number.isSafeInteger(value) && value >= 914_400 && value <= 51_206_400)) {
-      throw new RangeError('PPTX paper dimensions must be between 1 and 56 inches');
-    }
-    const oldSize = ast.presentation.notesSize;
-    if (width === oldSize.width && height === oldSize.height) return;
-    const current = child(mainRoot, 'notesSz');
-    const paper = current ?? p('notesSz');
-    if (!current) insertBeforeNamedChildren(mainRoot, paper, ['smartTags', 'embeddedFontLst', 'custShowLst', 'photoAlbum',
-      'custDataLst', 'kinsoku', 'defaultTextStyle', 'modifyVerifier', 'extLst']);
-    set(paper, 'cx', String(width));
-    set(paper, 'cy', String(height));
-    mainChanged = true;
-    const scaleX = width / oldSize.width;
-    const scaleY = height / oldSize.height;
-    const paperParts = new Set([...inspection.parts.notesMasters, ...inspection.parts.handoutMasters]
-      .map(part => part.partPath).concat(ast.presentation.slides.map(slide => slide.notes?.partPath).filter(Boolean)));
-    for (const part of paperParts) {
-      const document = load(part);
-      const tree = child(child(root(document), 'cSld'), 'spTree');
-      let changed = false;
-      for (const shape of elements(tree)) {
-        const transform = shape.name.localName === 'graphicFrame' ? child(shape, 'xfrm')
-          : child(child(shape, shape.name.localName === 'grpSp' ? 'grpSpPr' : 'spPr'), 'xfrm', dml);
-        for (const [kind, x, y] of [['off', 'x', 'y'], ['ext', 'cx', 'cy']]) {
-          const target = child(transform, kind, dml);
-          if (!target) continue;
-          for (const [key, factor] of [[x, scaleX], [y, scaleY]]) {
-            const value = attributes(target, key);
-            if (value !== undefined && Number.isFinite(Number(value))) {
-              changed = set(target, key, String(Math.round(Number(value) * factor))) || changed;
-            }
-          }
-        }
-      }
-      if (changed) save(part, document);
-    }
-    record('property', master.partPath, 'paperSize');
   }
 
   function setSlideFooter() {
@@ -622,9 +577,7 @@ export function editPptxSlideDesign(previous, ast, command) {
     case 'presentation.renameSlideLayout':
     case 'presentation.deleteSlideLayout': editLayout(); break;
     case 'presentation.addLayoutPlaceholder':
-    case 'presentation.setLayoutPlaceholder':
-    case 'presentation.setAuxiliaryMasterPlaceholder': editPlaceholder(); break;
-    case 'presentation.setHandoutPaper': setHandoutPaper(); break;
+    case 'presentation.setLayoutPlaceholder': editPlaceholder(); break;
     case 'presentation.setSlideFooter': setSlideFooter(); break;
     case 'presentation.convertListToDiagram':
     case 'presentation.convertPicturesToDiagram': {

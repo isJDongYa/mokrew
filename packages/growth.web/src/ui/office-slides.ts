@@ -18,6 +18,10 @@ import { slideTextWarps } from './slide-word-art.js';
 const transitions: readonly OfficeOption[] = [
   ['none', ['无', 'None']], ['fade', ['淡化', 'Fade']], ['push', ['推进', 'Push']], ['wipe', ['擦除', 'Wipe']],
   ['cut', ['切出', 'Cut']], ['split', ['分割', 'Split']], ['cover', ['覆盖', 'Cover']], ['pull', ['揭开', 'Uncover']],
+  ['morph', ['平滑切换', 'Morph']],
+];
+const morphMatching: readonly OfficeOption[] = [
+  ['byObject', ['对象', 'Objects']], ['byWord', ['单词', 'Words']], ['byChar', ['字符', 'Characters']],
 ];
 const transitionSides: readonly OfficeOption[] = [
   ['l', ['向左', 'Left']], ['r', ['向右', 'Right']], ['u', ['向上', 'Up']], ['d', ['向下', 'Down']],
@@ -476,7 +480,7 @@ export function slidesRibbon(view: OfficeView, presentation: Fields, target: Sli
   const currentTransition = object(slide?.transition);
   const transitionType = stringValue(currentTransition.type) || 'none';
   const optionsForTransition = transitions.some(([type]) => type === transitionType) ? transitions
-    : [...transitions, [transitionType, [transitionType === 'morph' ? '平滑切换' : transitionType, transitionType]] as const];
+    : [...transitions, [transitionType, [transitionType, transitionType]] as const];
   const transitionDirections = ['cover', 'pull'].includes(transitionType) ? [...transitionSides, ...transitionCorners]
     : ['push', 'wipe'].includes(transitionType) ? transitionSides
       : ['split', 'zoom'].includes(transitionType) ? [['in', ['向内', 'In']], ['out', ['向外', 'Out']]] as const
@@ -777,6 +781,9 @@ export function slidesRibbon(view: OfficeView, presentation: Fields, target: Sli
         transitionDirections.length ? tools.select(['切换方向', 'Transition direction'], stringValue(currentTransition.direction),
           [['', ['默认方向', 'Default direction']], ...transitionDirections],
           slideId ? direction => runCommand(transitionCommand({ direction: direction || null })) : undefined) : undefined,
+        transitionType === 'morph' ? tools.select(['平滑匹配方式', 'Morph matching'],
+          stringValue(currentTransition.morphOption) || 'byObject', morphMatching,
+          slideId ? morphOption => runCommand(transitionCommand({ morphOption })) : undefined) : undefined,
         tools.action(['预览切换', 'Preview transition'], 'play', canvas.previewTransition,
           { disabled: !slideId || transitionType === 'none' }),
         transitionSoundMenu),

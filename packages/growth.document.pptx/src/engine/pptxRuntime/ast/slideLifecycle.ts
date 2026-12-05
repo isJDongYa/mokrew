@@ -296,6 +296,8 @@ function captureCopiedSlideChanges(ast, source, copy) {
     pictureFillAssets: pick(ast.pictureFillAssets, picturePaths),
     mediaResourceChanges: Object.freeze({ [copy.id]: mediaChanges }),
     mediaAssets: pick(ast.mediaAssets, mediaPaths),
+    transitionSoundAssets: pick(ast.transitionSoundAssets,
+      new Set(copy.transitionMarkup?.relationships.map(({ resolvedTarget }) => resolvedTarget))),
   });
 }
 

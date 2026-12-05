@@ -3,11 +3,11 @@ import { object, officeLabel, records, stringValue } from './office-ribbon.js';
 import type { Fields } from './office-ribbon.js';
 import type { Workbench } from './web.js';
 
-type NoteDraft = {
+type NoteDraftText = { text: string; breaks: number[] };
+
+type NoteDraft = NoteDraftText & {
   id: string;
   expected: readonly string[];
-  text: string;
-  breaks: number[];
   selected: number;
   pending?: Promise<void>;
   editable: boolean;
@@ -26,14 +26,10 @@ export function mountSlideNotesPane(app: Workbench, pane: HTMLElement,
   const drafts = new Map<string, NoteDraft>();
   let active: NoteDraft | undefined;
 
-  function draftText(draft: NoteDraft) {
-    return ranges(draft).map(({ start, end }) => draft.text.slice(start, end));
-  }
-
   function redraw(): void {
     if (!active) return;
     list.hidden = active.breaks.length === 0;
-    list.replaceChildren(...draftText(active).map((text, index) => {
+    list.replaceChildren(...noteDraftParagraphs(active).map((text, index) => {
       const caption = text.replace(/\s+/gu, ' ').trim() || officeLabel(app, ['空白段落', 'Blank paragraph']);
       const row = button(`${index + 1}. ${caption}`, () => locate(index), undefined, 'office-notes-navigator-item');
       row.dataset.noteParagraph = String(index + 1);
@@ -69,11 +65,11 @@ export function mountSlideNotesPane(app: Workbench, pane: HTMLElement,
     if (!draft?.editable) return undefined;
     if (draft === active) capture();
     if (draft.pending) return draft.pending.then(() => flush(draft));
-    const paragraphs = draftText(draft);
-    if (sameParagraphs(paragraphs, draft.expected)) { drafts.delete(draft.id); return undefined }
+    const paragraphs = noteDraftParagraphs(draft);
+    if (sameNoteParagraphs(paragraphs, draft.expected)) { drafts.delete(draft.id); return undefined }
     draft.pending = apply(draft.id, paragraphs, draft.expected).then(() => {
       draft.expected = paragraphs;
-      if (sameParagraphs(draftText(draft), paragraphs)) drafts.delete(draft.id);
+      if (sameNoteParagraphs(noteDraftParagraphs(draft), paragraphs)) drafts.delete(draft.id);
     }).finally(() => { draft.pending = undefined });
     return draft.pending;
   }
@@ -92,14 +88,14 @@ export function mountSlideNotesPane(app: Workbench, pane: HTMLElement,
     show(slide: Fields, editable: boolean) {
       const id = stringValue(slide.id);
       if (!id) return;
-      const paragraphs = noteParagraphs(slide);
+      const paragraphs = slideNoteParagraphs(slide);
       if (active?.id !== id) {
         leave();
         active = drafts.get(id) ?? newDraft(id, paragraphs, editable);
         editor.value = active.text;
         pane.dataset.slide = id;
         redraw();
-      } else if (!drafts.has(id) && !sameParagraphs(active.expected, paragraphs)) {
+      } else if (!drafts.has(id) && !sameNoteParagraphs(active.expected, paragraphs)) {
         active = newDraft(id, paragraphs, editable);
         editor.value = active.text;
         redraw();
@@ -111,7 +107,7 @@ export function mountSlideNotesPane(app: Workbench, pane: HTMLElement,
   };
 }
 
-function noteParagraphs(slide: Fields): string[] {
+export function slideNoteParagraphs(slide: Fields): string[] {
   const notes = object(slide.notes);
   const direct = records(notes.paragraphs);
   const shapes = records(notes.elements);
@@ -123,19 +119,27 @@ function noteParagraphs(slide: Fields): string[] {
 }
 
 function newDraft(id: string, paragraphs: readonly string[], editable: boolean): NoteDraft {
+  return { id, expected: paragraphs, ...createNoteDraftText(paragraphs), selected: 0, editable };
+}
+
+export function createNoteDraftText(paragraphs: readonly string[]): NoteDraftText {
   let offset = 0;
   const breaks = paragraphs.slice(0, -1).map(part => {
     offset += part.length + 1;
     return offset - 1;
   });
-  return { id, expected: paragraphs, text: paragraphs.join('\n'), breaks, selected: 0, editable };
+  return { text: paragraphs.join('\n'), breaks };
 }
 
-function sameParagraphs(left: readonly string[], right: readonly string[]): boolean {
+export function sameNoteParagraphs(left: readonly string[], right: readonly string[]): boolean {
   return left.length === right.length && left.every((part, index) => part === right[index]);
 }
 
-function ranges(draft: NoteDraft) {
+export function noteDraftParagraphs(draft: NoteDraftText) {
+  return ranges(draft).map(({ start, end }) => draft.text.slice(start, end));
+}
+
+function ranges(draft: NoteDraftText) {
   let start = 0;
   return [...draft.breaks, draft.text.length].map(end => {
     const range = { start, end };
@@ -144,7 +148,8 @@ function ranges(draft: NoteDraft) {
   });
 }
 
-function updateBreaks(draft: NoteDraft, value: string): void {
+export function updateBreaks(draft: NoteDraftText, value: string): void {
+  if (draft.text === value) return;
   const previous = draft.text;
   let start = 0;
   let oldEnd = previous.length;

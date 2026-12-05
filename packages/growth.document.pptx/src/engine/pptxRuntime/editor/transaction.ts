@@ -23,7 +23,7 @@ import { editPptxConnectorAnchors, isPptxConnectorAnchorEdit } from './connector
 import { editPptxShapeGeometry } from './shapeAdjustment.js';
 import { editPptxMath, pptxMathCommands } from './math.js';
 import { editPptxPictureResource, isPptxPictureResourceEdit } from './imageProperties.js';
-import { applyPptxTransitionSoundEdit } from '../presentation/editorTextTransition.js';
+import { editPptxTransitionSound } from './transitionSound.js';
 import { applyPptxCommand } from '../presentation/commandProtocol.js';
 import { validatePptxPackageForSave } from '../presentation/validation.js';
 import { applyPptxEraseInkEdit } from '../presentation/slideInk.js';
@@ -124,15 +124,6 @@ function applyOne(working, command, options) {
       result: { ...edited, changedParts: changedArchiveParts(before, entries) },
     };
   }
-  if (command.kind === 'presentation.setSlideTransitionSound') {
-    const entries = materializePptxPresentationAst(working.ast, working.sourceEntries);
-    const before = new Map(entries);
-    applyPptxTransitionSoundEdit(entries, command);
-    const result = legacyChangeResult(command, changedArchiveParts(before, entries));
-    if (!result.changed) return { ...working, result };
-    validatePptxPackageForSave(entries);
-    return { ast: parsePptxPresentationAst(entries), sourceEntries: entries, fallbackCount: working.fallbackCount, result };
-  }
   if (command.kind === 'document.removeDigitalSignatures') {
     const entries = materializePptxPresentationAst(working.ast, working.sourceEntries);
     const before = cloneEntries(entries);
@@ -146,7 +137,10 @@ function applyOne(working, command, options) {
     };
   }
   const localEntries = working.sourceEntries;
-  const native = applyPptxAstCommand(working.ast, command, { ...options, sourceEntries: localEntries });
+  const soundEdit = command.kind === 'presentation.setSlideTransitionSound';
+  const native = soundEdit ? editPptxTransitionSound(working.ast, command)
+    : applyPptxAstCommand(working.ast, command, { ...options, sourceEntries: localEntries });
+  if (!native && soundEdit) return { ...working, result: legacyChangeResult(command, []) };
   if (native) {
     const validationEntries = materializePptxPresentationAst(native.ast, localEntries);
     validatePptxPackageForSave(validationEntries);
@@ -158,8 +152,9 @@ function applyOne(working, command, options) {
       )),
     }) : native;
     return {
-      ast: removedSlide || ['presentation.deleteShape', 'presentation.replaceImage', 'presentation.setSvgPaint'].includes(command.kind)
-        ? removeDeletedResources(native.ast, validationEntries, result.changedParts) : native.ast,
+      ast: removedSlide || soundEdit || ['presentation.deleteShape', 'presentation.replaceImage', 'presentation.setSvgPaint',
+        'presentation.setSlideTransition', 'presentation.applySlideTransition'].includes(command.kind)
+        ? removeDeletedResources(native.ast, validationEntries, result.changedParts ?? []) : native.ast,
       sourceEntries: localEntries,
       fallbackCount: working.fallbackCount,
       result,
@@ -232,6 +227,8 @@ function removeDeletedResources(ast, entries, changedParts) {
     ...ast,
     resourcePaths:Object.freeze(ast.resourcePaths.filter(path => !removed.has(path))),
     resourceMimeTypes:Object.freeze(Object.fromEntries(Object.entries(ast.resourceMimeTypes).filter(([path]) => !removed.has(path)))),
+    ...(ast.transitionSoundAssets ? { transitionSoundAssets: Object.freeze(Object.fromEntries(
+      Object.entries(ast.transitionSoundAssets).filter(([path]) => !removed.has(path)))) } : {}),
   });
 }
 
