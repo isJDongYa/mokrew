@@ -973,11 +973,12 @@ try {
   };
 
   const nativePptxVoiceOver = nativeVoiceOver && process.env.MOKREW_PPTX_SCENARIO === 'voiceOver';
-  if (nativeIme || nativePptxIme || nativePptxVoiceOver || nativeVoiceOver && process.env.MOKREW_PDF_SCENARIO === 'pdfVoiceOver') {
+  const nativePptxScenario = nativePptxIme || nativePptxVoiceOver || nativeAudience;
+  if (nativeIme || nativePptxScenario || nativeVoiceOver && process.env.MOKREW_PDF_SCENARIO === 'pdfVoiceOver') {
     await hit('open the isolated fixture file tree', '#activity [data-rail-view="files"]');
-    for (const checkNative of nativePptxVoiceOver || nativePptxIme ? pptxScenarios : pdfScenarios) await checkNative({openOffice, activeDocument, reopenSavedOffice, saveDocument,
+    for (const checkNative of nativePptxScenario ? pptxScenarios : pdfScenarios) await checkNative({openOffice, activeDocument, reopenSavedOffice, saveDocument,
       evaluate, until, shot, passed, hit, click, valueOf, toggleMax, resize, project, savedChecklistSamples, host, call,
-      pressEnter, mouseClick, ui, mediaFixture, waitForForm, readable, gridValue, tree, desktopPid });
+      pressEnter, mouseClick, ui, mediaFixture, waitForForm, readable, gridValue, tree, desktopPid, debugHttp: http });
   } else {
   const centerDock = await evaluate('document.querySelector("[data-view=session]").dataset.dock');
   assert.equal(await evaluate('document.querySelector("#connection").hidden'), true);
