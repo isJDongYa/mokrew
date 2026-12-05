@@ -337,7 +337,8 @@ try {
   await evaluate('document.querySelector(".composer button[aria-label=配置模型]").click()');
   assert.equal(await dockId('session'), centerDock);
   assert.equal(await evaluate('document.querySelector("#workbench").inert'), true);
-  assert.ok(await evaluate('document.querySelector("button[aria-label=添加模型连接]").getClientRects().length > 0'));
+  assert.ok(await evaluate('document.querySelector("button[aria-label=添加内置提供商]").getClientRects().length > 0'
+    + ' && document.querySelector("button[aria-label=新增自定义提供商]").getClientRects().length > 0'));
   await backManagement();
   await shot('management-dark');
   await management('.management-home button[aria-label="MCP 服务"]');
@@ -1644,7 +1645,7 @@ try {
   await management('.management-list-link[aria-label=surface-fixture]');
   assert.ok(await evaluate('document.querySelector(".management-provider .management-list").textContent.includes("Workspace Review")'));
   await management('.management-provider button[aria-label="Test connection"]');
-  await until(() => evaluate('document.querySelector(".provider-feedback")?.textContent === "Connection succeeded"'
+  await until(() => evaluate('document.querySelector(".provider-feedback")?.textContent === "Connection succeeded · surface-model"'
     + ' && !document.querySelector(".management-provider button[aria-label=\\"Test connection\\"]").disabled'), 'provider detail performs a connection test');
   await shot('management-provider');
   await backManagement();

@@ -77,6 +77,10 @@
       "types": "./src/mime.ts",
       "default": "./dist/mime.js"
     },
+    "./model-providers": {
+      "types": "./src/model-providers.ts",
+      "default": "./dist/model-providers.js"
+    },
     "./model-reasoning": {
       "types": "./src/model-reasoning.ts",
       "default": "./dist/model-reasoning.js"

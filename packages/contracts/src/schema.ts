@@ -43,6 +43,7 @@ export interface Provider {
   name: string;
   url: string;
   protocol: Protocol;
+  presetId?: string;
   secret?: string;
   models: Model[];
   manualModels: Model[];

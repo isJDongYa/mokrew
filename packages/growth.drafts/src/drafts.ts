@@ -107,12 +107,16 @@ export class Drafts {
         draft.body = data.body;
       } else {
         const values = record(operation === 'edit' ? JSON.parse(String(data.body ?? '{}')) : data.values, '配置');
+        const previous = operation === 'set' ? record(JSON.parse(draft.body)) : {};
         if (kind === 'provider' && 'key' in values) {
-          draft.secret = this.credentials.put(string(values.key, 'API Key'));
-          delete values.key;
+          if (typeof values.key !== 'string') throw new Error('API Key 必须是文本');
+          const key = values.key.trim();
+          draft.secret = key ? this.credentials.put(key) : undefined;
+          delete previous.key;
+          if (key) delete values.key;
+          else values.key = '';
         }
         if (kind === 'settings') this.settings.protect(values);
-        const previous = operation === 'set' ? record(JSON.parse(draft.body)) : {};
         draft.body = JSON.stringify({ ...previous, ...values }, null, 2);
       }
       draft.version = next.revision + 1;
@@ -145,7 +149,7 @@ export class Drafts {
     } else {
       const values = record(JSON.parse(draft.body));
       if (kind === 'provider') result = await this.models.setProvider({
-        ...values, id: target, key: draft.secret ? this.credentials.get(draft.secret) : undefined,
+        ...values, id: target, key: draft.secret ? this.credentials.get(draft.secret) : values.key === '' ? '' : undefined,
       }, draft.submission!.requestId);
       else result = this.settings.apply(values, target, draft.submission!.requestId);
     }

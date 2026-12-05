@@ -1,0 +1,27 @@
+{
+  "id": "mokrew.models.providers",
+  "version": "0.5.0",
+  "entry": "./dist/index.js",
+  "provides": [
+    {
+      "id": "mokrew.model.providers",
+      "version": 1,
+      "interaction": "mixed",
+      "operations": ["catalog", "normalizeUrl", "resolveModel", "discover", "request"]
+    }
+  ],
+  "needs": [],
+  "environment": [
+    {
+      "trait": {
+        "id": "sand.network",
+        "version": 1,
+        "interaction": "stream",
+        "operations": ["request"]
+      }
+    }
+  ],
+  "dependencies": [],
+  "optionalDependencies": [],
+  "actions": []
+}

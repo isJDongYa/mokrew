@@ -1,4 +1,5 @@
-import { protocols, providerModels } from '@mokrew/contracts/schema';
+import { errorText, providerModels } from '@mokrew/contracts/schema';
+import type { ProviderCatalog } from '@mokrew/contracts/model-providers';
 import { browserSearchEngines } from '@mokrew/contracts/browser-search';
 import { languages } from '@mokrew/workbench/workbench-ui';
 import type { Label } from '@mokrew/workbench/workbench-ui';
@@ -261,46 +262,138 @@ export function createManagement(app: Workbench, dismiss: () => void) {
     }
     sync();
   }
-  function editProvider(anchor: Anchor, initial?: Provider): void {
+  function providerFeedback(node: HTMLElement, text = '', failed = false): void {
+    node.textContent = text;
+    node.hidden = !text;
+    node.classList.toggle('danger', failed);
+    node.setAttribute('role', failed ? 'alert' : 'status');
+  }
+  async function testProvider(values: Record<string, unknown>, feedback: HTMLElement): Promise<void> {
+    try {
+      const reply = await app.api<{ modelId: string }>('provider.check', values);
+      providerFeedback(feedback, app.tr('connectionTested') + ' · ' + reply.modelId);
+    } catch (error) { providerFeedback(feedback, errorText(error), true) }
+  }
+  function providerForm(anchor: Anchor, title: string, fields: HTMLElement[], values: () => Record<string, unknown>): void {
+    const formId = crypto.randomUUID();
     const form = element('form');
-    const id = input('', initial?.id);
-    id.readOnly = Boolean(initial); id.required = true;
-    const name = input('', initial?.name);
-    const url = input('', initial?.url, 'url');
-    url.required = true;
-    const key = input('', '', 'password');
-    key.autocomplete = 'new-password';
-    const protocol = element('select');
-    protocol.setAttribute('aria-label', app.tr('protocol'));
-    for (const option of protocols) protocol.add(new Option(option, option));
-    protocol.value = initial?.protocol ?? 'openai-chat';
+    const connected = element('fieldset', 'provider-form-fields');
+    connected.append(...fields);
+    const feedback = element('p', 'provider-feedback');
+    providerFeedback(feedback);
+    const test = button(app.tr('testConnection'), () => { void submit(true) }, undefined, 'flat-button');
     const go = element('button', 'primary-button', app.tr('save'));
     go.type = 'submit';
-    form.append(field(app.tr('providerId'), id), field(app.tr('name'), name), field(app.tr('apiUrl'), url),
-      field(app.tr('apiKey'), key), field(app.tr('protocol'), protocol), go);
-    const panel = element('div', 'menu form-popover');
+    const actions = element('div', 'provider-form-actions');
+    actions.append(button(app.tr('cancel'), () => app.popups.close(true), undefined, 'flat-button'), test, go);
+    form.append(connected, feedback, actions);
+    const panel = element('div', 'menu form-popover provider-form');
+    panel.setAttribute('role', 'dialog');
+    panel.setAttribute('aria-label', title);
     panel.append(form);
     app.popups.open(anchor, panel);
+    connected.querySelector<HTMLElement>('label:not([hidden]) > :is(input, select)')?.focus({ preventScroll: true });
+    form.addEventListener('input', () => providerFeedback(feedback));
     form.addEventListener('submit', event => {
       event.preventDefault();
-      if (go.disabled) return;
-      go.disabled = true;
-      app.act(async () => {
-        try {
-          const result = await app.api<Provider>('provider.set', {
-            id: id.value, name: name.value || undefined, url: url.value, key: key.value || undefined, protocol: protocol.value,
-          });
+      void submit(false);
+    });
+    async function submit(testing: boolean): Promise<void> {
+      if (go.disabled || !form.reportValidity()) return;
+      const fields = values();
+      const draft = { ...fields, id: fields.id ?? formId };
+      connected.disabled = go.disabled = test.disabled = true;
+      providerFeedback(feedback);
+      try {
+        if (testing) await testProvider(draft, feedback);
+        else {
+          const result = await app.api<Provider>('provider.set', { ...draft, refreshModels: false });
           await app.refresh();
           if (panel.isConnected) { providerId = result.id; show('provider') }
-        } finally { go.disabled = false }
-      });
+        }
+      } catch (error) { providerFeedback(feedback, errorText(error), true) }
+      finally { connected.disabled = go.disabled = test.disabled = false }
+    }
+  }
+  function keyField() {
+    const key = input(app.tr('keyOptional'), '', 'password');
+    key.autocomplete = 'new-password';
+    key.removeAttribute('aria-label');
+    return key;
+  }
+  function editProvider(anchor: Anchor, catalog: ProviderCatalog, initial?: Provider): void {
+    const name = input('', initial?.name);
+    name.required = true;
+    const url = input('', initial?.url, 'url');
+    url.required = true;
+    const protocol = element('select');
+    protocol.required = true;
+    protocol.add(new Option(app.tr('chooseProtocol'), ''));
+    for (const option of catalog.protocols) protocol.add(new Option(option.name, option.id));
+    protocol.value = initial?.protocol ?? '';
+    const key = keyField();
+    const modelId = input('');
+    modelId.required = true;
+    const credentials = field(app.tr('apiKey'), key);
+    const layout = [field(app.tr('name'), name), field(app.tr('protocol'), protocol), field(app.tr('apiUrl'), url), credentials];
+    if (!initial) layout.push(field(app.tr('modelId'), modelId));
+    function showKey() {
+      credentials.hidden = Boolean(initial && url.value.trim() === initial.url && protocol.value === initial.protocol);
+    }
+    url.addEventListener('input', showKey);
+    protocol.addEventListener('input', showKey);
+    showKey();
+    providerForm(anchor, app.tr(initial ? 'edit' : 'addCustomProvider'), layout, () => ({
+      id: initial?.id, name: name.value, url: url.value, protocol: protocol.value,
+      key: credentials.hidden ? undefined : key.value, modelId: initial ? undefined : modelId.value,
+    }));
+  }
+  function addBuiltinProvider(anchor: Anchor, catalog: ProviderCatalog): void {
+    const provider = element('select');
+    provider.required = true;
+    provider.add(new Option(app.tr('chooseProvider'), ''));
+    for (const [group, label] of [['domestic', 'domesticProviders'], ['international', 'internationalProviders'], ['local', 'localProviders']] as const) {
+      const choices = element('optgroup');
+      choices.label = app.tr(label);
+      for (const item of catalog.presets.filter(item => item.group === group)) choices.append(new Option(item.name, item.id));
+      if (choices.children.length) provider.append(choices);
+    }
+    const url = input('', '', 'url');
+    const key = keyField();
+    const modelId = input('');
+    const address = field(app.tr('apiUrl'), url);
+    const credentials = field(app.tr('apiKey'), key);
+    const model = field(app.tr('modelId'), modelId);
+    function sync() {
+      const preset = catalog.presets.find(item => item.id === provider.value);
+      url.disabled = address.hidden = !preset || Boolean(preset.url);
+      url.required = !url.disabled;
+      url.placeholder = preset?.urlExample ?? '';
+      url.value = key.value = modelId.value = '';
+      credentials.hidden = !preset;
+      modelId.disabled = model.hidden = !preset || Boolean(preset.modelIds.length);
+      modelId.required = !modelId.disabled;
+    }
+    provider.addEventListener('input', sync);
+    sync();
+    providerForm(anchor, app.tr('addBuiltinProvider'), [field(app.tr('chooseProvider'), provider), address, credentials, model], () => ({
+      presetId: provider.value, url: url.disabled ? undefined : url.value, key: key.value,
+      modelId: modelId.disabled ? undefined : modelId.value,
+    }));
+  }
+  function withProviderCatalog(anchor: HTMLElement, open: (anchor: Anchor, catalog: ProviderCatalog) => void): void {
+    app.act(async () => {
+      const catalog = await app.api<ProviderCatalog>('provider.catalog', {});
+      if (anchor.isConnected) open(anchor, catalog);
     });
   }
   function providers(pane: HTMLElement): void {
     const search = input(app.tr('filterProviders'), providerFilter, 'search');
     search.autocomplete = 'off';
     const controls = element('div', 'management-controls');
-    controls.append(search, textButton(app.tr('addProvider'), event => editProvider(event.currentTarget as HTMLElement), 'plus', 'flat-button'));
+    controls.append(search,
+      textButton(app.tr('addBuiltinProvider'), event => withProviderCatalog(event.currentTarget as HTMLElement, addBuiltinProvider), 'plus', 'flat-button'),
+      textButton(app.tr('addCustomProvider'), event => withProviderCatalog(event.currentTarget as HTMLElement, editProvider), 'plus', 'flat-button'));
     const rows = element('div', 'management-list');
     pane.append(controls, rows);
     let stamp = '';
@@ -327,43 +420,43 @@ export function createManagement(app: Workbench, dismiss: () => void) {
   function providerDetail(): void {
     const info = element('dl', 'provider-facts');
     const feedback = element('p', 'provider-feedback');
-    feedback.setAttribute('role', 'status');
+    providerFeedback(feedback);
     const header = element('div', 'provider-key-row');
     const credential = element('div', 'provider-key-field');
     const masked = element('span', 'provider-credential');
     credential.append(element('small', '', app.tr('apiKey')), masked);
     const test = button(app.tr('testConnection'), () => app.act(async () => {
       test.disabled = true;
-      try {
-        const result = await app.api<Provider>('provider.test', { id: providerId });
-        await app.refresh();
-        showDiscovery(result);
-      } finally { test.disabled = false }
+      providerFeedback(feedback);
+      try { await testProvider({ id: providerId }, feedback) } finally { test.disabled = false }
     }), undefined, 'flat-button');
-    const edit = button(app.tr('edit'), event => editProvider(event.currentTarget as HTMLElement, app.state?.providers.find(item => item.id === providerId)),
-      'pencil-line', 'flat-button');
-    header.append(credential, edit, test);
+    const edit = button(app.tr('edit'), event => withProviderCatalog(event.currentTarget as HTMLElement, (anchor, catalog) => {
+      const initial = app.state?.providers.find(item => item.id === providerId);
+      if (initial) editProvider(anchor, catalog, initial);
+    }), 'pencil-line', 'flat-button');
+    const replaceKey = button(app.tr('replaceKey'), event => {
+      const id = providerId;
+      const key = keyField();
+      providerForm(event.currentTarget as HTMLElement, app.tr('replaceKey'), [field(app.tr('apiKey'), key)], () => ({ id, key: key.value }));
+    }, undefined, 'flat-button');
+    header.append(credential, edit, replaceKey, test);
     const models = element('div', 'management-list provider-models');
     const controls = element('div', 'management-controls');
     controls.append(element('h3', 'management-section-title spacer', app.tr('providerModels')),
       textButton(app.tr('manualModel'), event => app.form(event.currentTarget as HTMLElement, [{ id: 'modelId', label: app.tr('modelId') }],
-        async values => { await app.api('model.use', { provider: providerId, modelId: values.modelId }); await app.refresh() }),
+        async values => { await app.api('model.add', { provider: providerId, modelId: values.modelId }); await app.refresh() }),
       'plus', 'flat-button'));
     body.append(header, feedback, info, controls, models);
     let stamp = '';
-    function showDiscovery(provider: Provider): void {
-      feedback.textContent = provider.discovery?.error ?? (provider.discovery?.time ? app.tr('connectionTested') : '');
-      feedback.hidden = !feedback.textContent;
-      feedback.classList.toggle('danger', Boolean(provider.discovery?.error));
-    }
     update = () => {
       const value = app.state?.providers.find(item => item.id === providerId);
-      if (!value || JSON.stringify(value) === stamp) return;
-      stamp = JSON.stringify(value);
+      const selected = app.state?.defaultModel;
+      const next = JSON.stringify([value, selected]);
+      if (!value || next === stamp) return;
+      stamp = next;
       title.textContent = value.name;
-      masked.textContent = value.hasKey ? '••••••••' : app.tr('none');
+      masked.textContent = value.hasKey ? '••••••••' : app.tr('unauthenticated');
       masked.title = value.hasKey ? app.tr('configured') : '';
-      showDiscovery(value);
       info.replaceChildren();
       for (const [label, text] of [[app.tr('protocol'), value.protocol], [app.tr('apiUrl'), value.url]] as const) {
         const row = element('div', 'setting-row');
@@ -373,7 +466,15 @@ export function createManagement(app: Workbench, dismiss: () => void) {
       const items = providerModels(value);
       models.replaceChildren(...items.map(model => {
         const row = element('div', 'setting-row setting-entry');
-        row.append(element('span', '', model.label), element('span', 'setting-detail', model.id));
+        const label = element('span', '', model.label);
+        if (model.label !== model.id) label.append(element('small', 'provider-model-id', model.id));
+        const action = selected?.providerId === value.id && selected.modelId === model.id
+          ? element('span', 'setting-detail', app.tr('globalDefaultModel'))
+          : button(app.tr('setDefaultModel'), () => app.act(async () => {
+            await app.api('model.use', { provider: value.id, modelId: model.id });
+            await app.refresh();
+          }), undefined, 'flat-button');
+        row.append(label, action);
         return row;
       }));
       if (!items.length) models.append(element('p', 'setting-empty', app.tr('none')));

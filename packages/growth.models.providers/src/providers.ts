@@ -1,4 +1,5 @@
-import type { Model, ModelSelection, Protocol, Provider, Thinking, ThinkingCapability } from '@mokrew/contracts/schema';
+import type { ProviderEndpoint, ProviderModels } from '@mokrew/contracts/model-providers';
+import type { Model, ModelSelection, Protocol, ThinkingCapability } from '@mokrew/contracts/schema';
 
 import { array, integer, obj, str } from '@mokrew/contracts/json-values';
 import type { Obj } from '@mokrew/contracts/json-values';
@@ -16,11 +17,12 @@ export function apiUrl(input: string): URL {
   return url;
 }
 
-export function endpoint(provider: Provider, suffix: string): URL {
+export function endpoint(provider: ProviderEndpoint, suffix: string): URL {
   const url = apiUrl(provider.url);
   let path = url.pathname.replace(/\/+$/, '');
-  path = path.replace(/\/(?:chat\/completions|responses|messages|models(?:\/[^/]+)?)$/, '');
-  if (!path) path = provider.protocol === 'gemini-generate' ? '/v1beta' : '/v1';
+  if (path) path = path.replace(/\/(?:chat\/completions|responses|messages|models(?:\/[^/]+)?)$/, '');
+  else if (serviceOf(url) !== 'deepseek') path = provider.protocol === 'gemini-generate' ? '/v1beta' : '/v1';
+  if (provider.protocol === 'anthropic-messages' && path === '/anthropic' && serviceOf(url) === 'minimax') path += '/v1';
   url.pathname = path + suffix;
   return url;
 }
@@ -31,11 +33,11 @@ const hosts = {
   gemini: /^generativelanguage\.googleapis\.com$/,
   deepseek: /^api\.deepseek\.com$/,
   ark: /^ark(?:\.[\w-]+)?\.(?:volces|volcengine)\.com$/,
-  qwen: /^(?:[\w-]+\.)?dashscope(?:-intl)?\.aliyuncs\.com$/,
+  qwen: /^(?:(?:[\w-]+\.)?dashscope(?:-intl)?\.aliyuncs\.com|[\w.-]+\.maas\.aliyuncs\.com)$/,
   kimi: /^api\.moonshot\.(?:ai|cn)$/,
-  minimax: /^api\.(?:minimax|minimaxi)\.(?:io|com|chat)$/,
+  minimax: /^api\.(?:minimax|minimaxi)\.(?:cn|io|com|chat)$/,
   glm: /^open\.bigmodel\.cn$/,
-  tencent: /^(?:[\w-]+\.)?(?:tokenhub\.tencentcloudapi\.com|tokenhub\.tencentcloud\.com|lkeap\.cloud\.tencent\.com|hunyuan\.tencentcloudapi\.com)$/,
+  tencent: /^(?:[\w-]+\.)?(?:tokenhub\.tencentcloudapi\.com|tokenhub\.tencentcloud\.com|tokenhub(?:-intl)?\.tencentmaas\.(?:com|cn)|lkeap\.cloud\.tencent\.com|hunyuan\.tencentcloudapi\.com)$/,
   baidu: /^qianfan\.baidubce\.com$/,
   siliconflow: /^api\.siliconflow\.(?:cn|com)$/,
   mimo: /^api\.xiaomimimo\.com$/,
@@ -51,13 +53,16 @@ const hosts = {
   together: /^api\.together\.(?:xyz|ai)$/,
   fireworks: /^api\.fireworks\.ai$/,
   cerebras: /^api\.cerebras\.ai$/,
+  huaweicloud: /^api\.modelarts-maas\.com$/,
+  huggingface: /^router\.huggingface\.co$/,
+  vercel: /^ai-gateway\.vercel\.sh$/,
 } as const;
 export type Service = keyof typeof hosts | 'compatible';
 export function serviceOf(url: URL): Service {
   return (Object.entries(hosts).find(([, pattern]) => pattern.test(url.hostname))?.[0] as Service | undefined) ?? 'compatible';
 }
 
-export function catalogUrl(provider: Provider): URL {
+export function catalogUrl(provider: ProviderEndpoint): URL {
   const url = apiUrl(provider.url);
   const service = serviceOf(url);
   switch (service) {
@@ -101,13 +106,18 @@ export function catalogUrl(provider: Provider): URL {
       }
       url.pathname = '/v1/models';
       break;
-    case 'compatible': return endpoint(provider, '/models');
+    case 'compatible':
+    case 'cohere':
+    case 'huggingface':
+    case 'huaweicloud':
+    case 'mistral':
+    case 'vercel': return endpoint(provider, '/models');
     default: url.pathname = '/v1/models';
   }
   return url;
 }
 
-export function headersFor(provider: Provider, key?: string, url = apiUrl(provider.url)): Headers {
+export function headersFor(provider: ProviderEndpoint, key?: string, url = apiUrl(provider.url)): Headers {
   const headers = new Headers({ 'content-type': 'application/json' });
   if (provider.protocol === 'anthropic-messages') headers.set('anthropic-version', '2023-06-01');
   if (!key) return headers;
@@ -119,7 +129,7 @@ export function headersFor(provider: Provider, key?: string, url = apiUrl(provid
   return headers;
 }
 
-function catalogThinking(row: Obj, provider: Provider, id: string): ThinkingCapability {
+function catalogThinking(row: Obj, provider: ProviderEndpoint, id: string): ThinkingCapability {
   const service = serviceOf(apiUrl(provider.url));
   const capabilities = obj(row.capabilities);
   const nested = obj(capabilities.thinking);
@@ -199,8 +209,9 @@ function acceptsProtocol(row: Obj, protocol: Protocol): boolean {
   return normalized.some(value => identifiers[protocol].test(value));
 }
 
-export function normalizeModel(row: Obj, provider: Provider): Model | undefined {
-  const id = str(row.id ?? row.model_id ?? row.name ?? row.modelId)?.replace(/^models\//, '');
+export function normalizeModel(row: Obj, provider: ProviderEndpoint): Model | undefined {
+  const reportedId = str(row.id ?? row.model_id ?? row.name ?? row.modelId);
+  const id = provider.protocol === 'gemini-generate' ? reportedId?.replace(/^models\//u, '') : reportedId;
   if (!id || !acceptsProtocol(row, provider.protocol)) return undefined;
   if (provider.protocol === 'openai-chat' && obj(row.capabilities).completion_chat === false) return undefined;
   const generation = list(row.supportedGenerationMethods);
@@ -233,11 +244,17 @@ async function failure(response: Response, description: string, key?: string): P
 export { failure as requestFailure };
 
 type NetworkRequest = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
-async function bedrockDirectory(provider: Provider, modelUrl: URL, key: string | undefined, request: NetworkRequest): Promise<Model[]> {
+function requestSignal(signal: AbortSignal | undefined, milliseconds: number): AbortSignal {
+  const timeout = AbortSignal.timeout(milliseconds);
+  return signal ? AbortSignal.any([signal, timeout]) : timeout;
+}
+
+async function bedrockDirectory(provider: ProviderEndpoint, modelUrl: URL, key: string | undefined,
+  request: NetworkRequest, signal?: AbortSignal): Promise<Model[]> {
   const headers = new Headers();
   if (key) headers.set('authorization', 'Bearer ' + key);
   const fetchPage = async (url: URL) => {
-    const response = await request(url, { headers, redirect: 'error', signal: AbortSignal.timeout(12_000) });
+    const response = await request(url, { headers, redirect: 'error', signal: requestSignal(signal, 12_000) });
     if (!response.ok) throw await failure(response, 'AWS 区域目录查询失败', key);
     return obj(await response.json());
   };
@@ -256,6 +273,7 @@ async function bedrockDirectory(provider: Provider, modelUrl: URL, key: string |
     }
   })();
   const [models, routes] = await Promise.allSettled([foundation, profiles]);
+  signal?.throwIfAborted();
   if (models.status === 'rejected' && routes.status === 'rejected') throw new Error(
     '基础模型和推理配置均无法探查。' + String(models.reason) + '。' + String(routes.reason));
   const supported = models.status === 'fulfilled' ? models.value : [];
@@ -272,18 +290,18 @@ async function bedrockDirectory(provider: Provider, modelUrl: URL, key: string |
     return model ? [model] : [];
   });
 }
-export async function discover(provider: Provider, key?: string,
-  request: NetworkRequest = fetch): Promise<Model[]> {
+export async function discover(provider: ProviderEndpoint, key: string | undefined,
+  request: NetworkRequest, signal?: AbortSignal): Promise<Model[]> {
   const catalog = catalogUrl(provider);
   if (catalog.pathname === '/foundation-models' && serviceOf(apiUrl(provider.url)) === 'bedrock') {
-    return bedrockDirectory(provider, catalog, key, request);
+    return bedrockDirectory(provider, catalog, key, request, signal);
   }
   const url = catalog;
   const models = new Map<string, Model>();
   let next: URL | undefined = url;
   for (let page = 0; next && page < 30; page += 1) {
     const response = await request(next, {
-      headers: headersFor(provider, key, next), redirect: 'error', signal: AbortSignal.timeout(15_000),
+      headers: headersFor(provider, key, next), redirect: 'error', signal: requestSignal(signal, 15_000),
     });
     if (!response.ok) throw await failure(response, '模型目录查询失败', key);
     const raw: unknown = await response.json();
@@ -303,12 +321,15 @@ export async function discover(provider: Provider, key?: string,
   return [...models.values()];
 }
 
-export function modelFor(provider: Provider, id: string): Model {
-  return provider.models.find(model => model.id === id) ?? provider.manualModels.find(model => model.id === id)
-    ?? normalizeModel({ id }, provider)!;
+function modelFor(provider: ProviderModels, id: string): Model {
+  const model = provider.models.find(model => model.id === id) ?? provider.manualModels.find(model => model.id === id);
+  if (model) return model;
+  const manual = normalizeModel({ id }, provider);
+  if (!manual) throw new Error('模型 ID 无效');
+  return { ...manual, id };
 }
 
-export function validateSelection(provider: Provider, selection: ModelSelection): Model {
+export function validateSelection(provider: ProviderModels, selection: ModelSelection): Model {
   const model = modelFor(provider, selection.modelId);
   const thinking = selection.thinking;
   if (!thinking) return model;
@@ -325,18 +346,4 @@ export function validateSelection(provider: Provider, selection: ModelSelection)
     || thinking.budget > (capability.budget?.max ?? Number.MAX_SAFE_INTEGER)
   )) throw new Error('思考预算超出范围');
   return model;
-}
-
-export function thinkingFrom(value: unknown): Thinking | undefined {
-  if (value === undefined || value === null) return undefined;
-  const raw = obj(value);
-  const mode = raw.mode;
-  if (mode !== undefined && !(mode === 'on' || mode === 'off' || mode === 'auto')) throw new Error('未知思考模式');
-  if (raw.level !== undefined && typeof raw.level !== 'string') throw new Error('思考档位必须是文本');
-  if (raw.budget !== undefined && integer(raw.budget) === undefined) throw new Error('思考预算必须是非负整数');
-  const result: Thinking = {};
-  if (raw.level && raw.level !== 'default') result.level = raw.level as string;
-  if (mode) result.mode = mode;
-  if (raw.budget !== undefined) result.budget = raw.budget as number;
-  return Object.keys(result).length ? result : undefined;
 }

@@ -436,8 +436,8 @@
 .management-provider { display: grid; align-content: start; gap: 14px }
 .management-mcp > .text-button { margin-block-end: 8px }
 .provider-key-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto;
+  display: flex;
+  flex-wrap: wrap;
   align-items: end;
   gap: 10px;
   padding: 9px 10px 9px 12px;
@@ -446,7 +446,7 @@
 }
 .provider-key-row button { min-block-size: 38px }
 .provider-key-row .icon-button { inline-size: 38px }
-.provider-key-field { display: grid; gap: 4px; min-inline-size: 0 }
+.provider-key-field { display: grid; gap: 4px; min-inline-size: 0; flex: 1 1 125px }
 .provider-key-field small { color: var(--muted); font-size: 12px }
 .provider-credential {
   display: flex;
@@ -460,6 +460,10 @@
 }
 .provider-feedback { color: var(--success) }
 .provider-feedback.danger { color: var(--danger) }
+.provider-form-fields { display: grid; gap: 8px; min-inline-size: 0; margin: 0; padding: 0; border: 0 }
+.provider-form-actions { display: flex; flex-wrap: wrap; justify-content: end; gap: 6px }
+.provider-form .provider-feedback { margin: 0; overflow-wrap: anywhere }
+.provider-model-id { display: block; color: var(--muted); font-weight: 400 }
 .provider-facts { display: grid; gap: 8px; margin: 0 }
 .provider-facts dt { color: var(--muted); font-size: 12px }
 .provider-facts dd { margin: 0; overflow-wrap: anywhere }

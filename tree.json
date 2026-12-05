@@ -25,6 +25,7 @@
     "@mokrew/growth.skills",
     "@mokrew/growth.resources",
     "@mokrew/growth.tools",
+    "@mokrew/growth.models.providers",
     "@mokrew/growth.models",
     "@mokrew/growth.agent",
     "@mokrew/growth.sessions",

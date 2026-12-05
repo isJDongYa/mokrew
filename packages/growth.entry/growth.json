@@ -88,10 +88,13 @@
         "interaction": "mixed",
         "operations": [
           "provider.list",
+          "provider.catalog",
           "provider.show",
           "provider.set",
           "provider.test",
+          "provider.check",
           "model.list",
+          "model.add",
           "model.show",
           "model.use",
           "model.reviewText"

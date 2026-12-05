@@ -63,6 +63,66 @@ async function choose(runtime, url) {
   await runtime.dispatch('model.use', { modelId: 'fixture' });
 }
 
+test('provider settings use shared adapters, test drafts without saving, and allow explicitly keyless requests', async t => {
+  const { runtime } = runtimeFixture(t);
+  const requests = [];
+  const url = await fakeProvider(t, (body, request) => {
+    requests.push({ path: request.url, model: body.model, auth: request.headers.authorization });
+    if (request.headers.authorization === 'Bearer rejected-fixture') throw new Error('rejected-fixture was refused');
+    return text('OK');
+  });
+
+  const catalog = await runtime.dispatch('provider.catalog');
+  assert.deepEqual(new Set(catalog.protocols.map(item => item.id)),
+    new Set(['openai-chat', 'openai-responses', 'anthropic-messages', 'gemini-generate']));
+  assert.ok(catalog.presets.some(item => item.group === 'domestic' && item.id === 'tencent'));
+  assert.ok(catalog.presets.some(item => item.group === 'international' && item.id === 'openrouter'));
+
+  const builtin = await runtime.dispatch('provider.set', { presetId: 'deepseek', url, refreshModels: false });
+  assert.equal(builtin.name, 'DeepSeek');
+  assert.equal(builtin.protocol, 'openai-chat');
+  assert.equal(builtin.presetId, 'deepseek');
+  assert.equal(builtin.discovery, undefined);
+  await runtime.dispatch('model.use', { provider: builtin.id, modelId: 'deepseek-flash' });
+  const initialDefault = runtime.snapshot().defaultModel;
+  await runtime.dispatch('provider.check', { id: builtin.id });
+  assert.deepEqual(requests.at(-1), { path: '/v1/chat/completions', model: 'deepseek-flash', auth: undefined });
+
+  const draft = { name: '团队模型', protocol: 'openai-chat', url: url + '/chat/completions', modelId: 'fixture', key: '' };
+  assert.deepEqual(await runtime.dispatch('provider.check', draft), { modelId: 'fixture' });
+  assert.deepEqual(requests.at(-1), { path: '/v1/chat/completions', model: 'fixture', auth: undefined });
+  assert.equal((await runtime.dispatch('provider.list')).length, 1);
+  const custom = await runtime.dispatch('provider.set', { ...draft, key: 'active-fixture', refreshModels: false });
+  assert.equal(custom.hasKey, true);
+  assert.equal('secret' in custom, false);
+  assert.deepEqual(custom.manualModels.map(model => model.id), ['fixture']);
+  await runtime.dispatch('model.add', { provider: custom.id, modelId: 'another-model' });
+  assert.deepEqual(runtime.snapshot().defaultModel, initialDefault);
+
+  await assert.rejects(runtime.dispatch('provider.check', { id: custom.id, key: 'rejected-fixture' }),
+    error => error.message.includes('was refused') && !error.message.includes('rejected-fixture'));
+  await runtime.dispatch('provider.check', { id: custom.id });
+  assert.equal(requests.at(-1).auth, 'Bearer active-fixture');
+  await runtime.dispatch('provider.check', { id: custom.id, key: '' });
+  assert.equal(requests.at(-1).auth, undefined);
+  assert.equal((await runtime.dispatch('provider.show', { id: custom.id })).hasKey, true);
+  assert.equal((await runtime.dispatch('provider.test', { id: custom.id })).models[0].id, 'fixture');
+  await runtime.dispatch('provider.set', { id: custom.id, key: '  ', refreshModels: false });
+  const cleared = await runtime.dispatch('provider.show', { id: custom.id });
+  assert.equal(cleared.hasKey, false);
+  assert.equal(cleared.models[0].id, 'fixture');
+  assert.deepEqual(cleared.manualModels.map(model => model.id), ['fixture', 'another-model']);
+  await runtime.dispatch('provider.check', { id: custom.id, modelId: 'another-model' });
+  assert.deepEqual(requests.at(-1), { path: '/v1/chat/completions', model: 'another-model', auth: undefined });
+  assert.deepEqual(runtime.snapshot().defaultModel, initialDefault);
+
+  const openai = catalog.presets.find(item => item.id === 'openai');
+  const switched = await runtime.dispatch('provider.set', { id: builtin.id, presetId: openai.id, refreshModels: false });
+  assert.equal(switched.url, openai.url);
+  assert.equal(switched.protocol, openai.protocol);
+  assert.ok(openai.modelIds.every(id => switched.manualModels.some(model => model.id === id)));
+});
+
 test('the first message saves a provisional title and summarizes independently without overriding manual names', { timeout: 25000 }, async t => {
   const { runtime } = runtimeFixture(t);
   const firstTitle = Promise.withResolvers();
@@ -1099,6 +1159,7 @@ test('CLI connects to one owner and completes the workspace, session, archive an
   assert.equal((await command('provider', 'list'))[0].hasKey, true);
   assert.equal((await command('provider', 'show', 'remote-fixture')).url, url);
   assert.equal((await command('provider', 'test', 'remote-fixture')).models[0].id, 'fixture');
+  assert.deepEqual(await command('provider', 'check', 'remote-fixture', '--model', 'fixture'), { modelId: 'fixture' });
   assert.equal((await command('model', 'list'))[0].id, 'fixture');
   assert.equal((await command('model', 'show', 'fixture')).label, 'fixture');
   await command('model', 'use', 'fixture');

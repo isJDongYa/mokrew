@@ -16,8 +16,9 @@ import { newerThan } from '@mokrew/contracts/entries';
 import type { EventCursor } from '@mokrew/contracts/entries';
 import { atomicWrite } from '@mokrew/storage';
 import { palettes, terminalColor } from '@mokrew/workbench/theme/theme';
-import { canAssociateWorkspace, errorText, providerModels, protocols, sessionPermissionMode } from '@mokrew/contracts/schema';
+import { canAssociateWorkspace, errorText, providerModels, sessionPermissionMode } from '@mokrew/contracts/schema';
 import type { ApprovalTarget, Model, PermissionMode, Resource, ResultView, Session, Thinking, ToolResult, WorkbenchRecord } from '@mokrew/contracts/schema';
+import type { ProviderCatalog, ProviderPreset } from '@mokrew/contracts/model-providers';
 
 import type { ConversationReference } from '@mokrew/contracts/references';
 import { referenceLabel } from '@mokrew/contracts/references';
@@ -297,6 +298,29 @@ class Tui implements WorkbenchActions {
       value => apply(JSON.parse(value) as Thinking), JSON.stringify(current ?? {})) });
     if (fields.length > 1) this.menu(fields);
   }
+  private async builtinProviderMenu(): Promise<void> {
+    const { presets } = await this.call<ProviderCatalog>('provider.catalog', {});
+    this.menu(presets.map(preset => ({ label: preset.name, use: () => this.configureBuiltin(preset) })),
+      { caption: this.tr('chooseProvider') });
+  }
+  private configureBuiltin(preset: ProviderPreset): void {
+    const configure = (url?: string) => {
+      const save = (modelId?: string) => this.ask(this.tr('apiKey') + ' · ' + this.tr('keyOptional'),
+        key => this.call('provider.set', { presetId: preset.id, url, modelId, key, refreshModels: false }), '', true);
+      if (preset.modelIds.length) save();
+      else this.ask(this.tr('modelId'), save);
+    };
+    if (preset.url) configure();
+    else this.ask(this.tr('apiUrl'), configure);
+  }
+  private async configureCustomProvider(): Promise<void> {
+    const { protocols } = await this.call<ProviderCatalog>('provider.catalog', {});
+    this.ask(this.tr('name'), name => this.menu(protocols.map(({ id, name: protocolName }) => ({
+      label: protocolName, use: () => this.ask(this.tr('apiUrl'), url => this.ask(this.tr('modelId'), modelId =>
+        this.ask(this.tr('apiKey') + ' · ' + this.tr('keyOptional'), key =>
+          this.call('provider.set', { name, protocol: id, url, modelId, key, refreshModels: false }), '', true))),
+    })), { caption: this.tr('chooseProtocol') }));
+  }
   private draftKey(tab = this.tab()): string { return tab?.resource ?? sessionDraftKey(this.home(), this.data.defaultWorkspaceId) }
   private draft(): Draft { return this.drafts[this.draftKey()] ??= { text: '', references: [] } }
   private saveDraft(): Promise<WorkbenchRecord> {
@@ -444,9 +468,8 @@ class Tui implements WorkbenchActions {
       { label: this.tr('language'), use: () => this.menu(languages().map(item => ({
         label: item.name, use: () => { this.preference.lang = item.code; this.save() },
       }))) },
-      { label: this.tr('provider'), use: () => this.ask(this.tr('providerId'), id => this.ask(this.tr('apiUrl'), url =>
-        this.menu(protocols.map(protocol => ({ label: protocol, use: () => this.ask(this.tr('apiKey'),
-          key => this.call('provider.set', { id, url, protocol, key: key || undefined }), '', true) }))))) },
+      { label: this.tr('addBuiltinProvider'), use: () => this.builtinProviderMenu() },
+      { label: this.tr('addCustomProvider'), use: () => this.configureCustomProvider() },
       { label: this.tr('chooseModel'), use: () => this.modelMenu() },
       { label: this.tr('template'), use: () => this.open(viewTab('templates', this.language())) },
       { label: this.tr('skills'), use: () => this.open(viewTab('skills', this.language())) },

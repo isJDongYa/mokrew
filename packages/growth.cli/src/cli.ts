@@ -36,7 +36,7 @@ const provider = option('provider', 'Provider ID', 'id');
 const replace = option('replace-last', '替换最后一条开轮用户消息');
 const attach = option('attach', '上传本地文件作为附件，可重复', 'path', true);
 const reference = option('resource', '引用已保存的资源，可重复', 'id', true);
-const keyStdin = option('key-stdin', '从标准输入读取 API Key');
+const keyStdin = option('key-stdin', '从标准输入读取 API Key，空输入表示无认证');
 const providerOptions = [name, option('url', 'API 地址', 'url'), option('protocol', '请求协议', 'protocol'), keyStdin];
 const aliases: Record<string, string> = { msg: 'message', ss: 'session', ws: 'workspace', df: 'draft' };
 
@@ -279,10 +279,19 @@ const commands: Command[] = [
     input => ({ path: required(input, 0, '目录'), name: value(input, 'name') })),
   rpc('workspace delete', '<id>', '移除工作区登记', [], byId('工作区')),
   rpc('provider list', '', '列出已配置 Provider', []),
-  rpc('provider show', '<id>', '查看 Provider 和探查状态', [], byId('Provider')),
+  rpc('provider catalog', '', '列出内置提供商和可选协议', []),
+  rpc('provider show', '<id>', '查看 Provider 和模型目录状态', [], byId('Provider')),
   rpc('provider test', '<id>', '重新探查模型目录以检查连接', [], byId('Provider')),
-  rpc('provider set', '<id>', '保存连接配置', providerOptions, input => ({ id: required(input), ...config(input) })),
+  rpc('provider check', '<id>', '发送一条测试消息', [option('model', '用于测试的模型 ID', 'id')],
+    input => ({ id: required(input, 0, 'Provider'), modelId: value(input, 'model') })),
+  rpc('provider set', '<id>', '保存连接配置', [...providerOptions, option('preset', '内置提供商 ID', 'id'),
+    option('model', '手填模型 ID', 'id')], input => ({
+    id: required(input), ...config(input), presetId: value(input, 'preset'), modelId: value(input, 'model'),
+    refreshModels: !(enabled(input, 'preset') || enabled(input, 'model')),
+  })),
   rpc('model list', '', '列出模型', [provider], input => ({ provider: value(input, 'provider') })),
+  rpc('model add', '<model>', '在指定提供商下添加模型', [provider],
+    input => ({ modelId: required(input), provider: value(input, 'provider') })),
   rpc('model show', '<model>', '查看模型和能力', [provider], input => ({ id: required(input), provider: value(input, 'provider') })),
   rpc('model use', '<model>', '选择模型及可选思考项', modelOpts, input => ({
     modelId: required(input), provider: value(input, 'provider'), session: value(input, 'session'),

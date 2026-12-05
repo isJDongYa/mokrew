@@ -3,8 +3,8 @@ import { test } from 'node:test';
 import iconv from 'iconv-lite';
 import { fileKind } from '../dist/tree/node_modules/@mokrew/contracts/dist/file-format.js';
 import { decoded, encoded } from '../dist/tree/node_modules/@mokrew/contracts/dist/file-text.js';
-import { complete, requestFor } from '../dist/tree/node_modules/@mokrew/growth.models/dist/model-wire.js';
-import { catalogUrl, discover, normalizeModel, validateSelection } from '../dist/tree/node_modules/@mokrew/growth.models/dist/providers.js';
+import { complete, requestFor } from '../dist/tree/node_modules/@mokrew/growth.models.providers/dist/model-wire.js';
+import { catalogUrl, discover, normalizeModel, validateSelection } from '../dist/tree/node_modules/@mokrew/growth.models.providers/dist/providers.js';
 import { changeLayout, extent, initialLayout, menuRect, sessionTreeRows, showSession, syncSessionTabs, tabKey, validLayout, visibleDocks, withDefaultDocks } from '../dist/tree/node_modules/@mokrew/workbench/dist/workbench.js';
 import { changeWindowLayout, displayedDocks, dockNumbers, importWindowLayout, initialWindowLayout,
   occupiedDocks, upgradeWindowLayout, validWindowLayout } from '../dist/tree/node_modules/@mokrew/workbench/dist/window-layout.js';
@@ -260,12 +260,13 @@ for (const spec of protocols) {
     assert.equal(selected.reasoning, undefined);
     const deltas = [];
     const thoughts = [];
-    const answer = await complete(config, 'fixture-token', model, { ...base, onDelta: delta => deltas.push(delta),
+    const answer = await complete(config, undefined, model, { ...base, onDelta: delta => deltas.push(delta),
       onReasoning: text => thoughts.push(text),
       messages: [...base.messages,
         { role: 'assistant', text: '', calls: selected.calls, continuation: selected.continuation },
         { role: 'tool', callId: 'fixture-call', name: 'fixture_tool', result: { ok: true, text: 'checked' } }],
     }, async (_url, init) => {
+      assert.equal(init.headers.has(spec.key), false);
       assert.equal(spec.paired(JSON.parse(init.body)), 'fixture-call');
       return events(...spec.reply);
     });
@@ -276,6 +277,13 @@ for (const spec of protocols) {
     assert.equal(answer.reasoning, spec.thoughts.at(-1));
   });
 }
+
+test('provider adapters accept the documented DeepSeek and MiniMax API roots', () => {
+  const deepseek = provider('openai-chat', 'https://api.deepseek.com');
+  const minimax = provider('anthropic-messages', 'https://api.minimaxi.com/anthropic');
+  assert.equal(requestFor(deepseek, model, base).url.pathname, '/chat/completions');
+  assert.equal(requestFor(minimax, model, base).url.pathname, '/anthropic/v1/messages');
+});
 
 test('one-shot reasoning stays separate from the reply and opaque continuation data', async () => {
   const response = await complete(provider('openai-responses'), undefined, model, base, async () => Response.json({ output: [

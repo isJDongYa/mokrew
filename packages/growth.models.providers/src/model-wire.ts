@@ -1,6 +1,7 @@
 import { jsonFrames } from '@mokrew/contracts/streams';
 import { randomUUID } from 'node:crypto';
-import type { ContextOptions, Model, ModelCall, ModelMessage, ModelReply, Provider, Thinking, ToolResult, Usage } from '@mokrew/contracts/schema';
+import type { ProviderEndpoint } from '@mokrew/contracts/model-providers';
+import type { ContextOptions, Model, ModelCall, ModelMessage, ModelReply, Thinking, ToolResult, Usage } from '@mokrew/contracts/schema';
 import { joinReasoning, reasoningFromContinuation, reasoningParts } from '@mokrew/contracts/model-reasoning';
 import { endpoint, headersFor, requestFailure, serviceOf } from './providers.js';
 import { array, integer, obj, str } from '@mokrew/contracts/json-values';
@@ -18,7 +19,7 @@ function at(record: Obj, path: string, value: unknown): void {
   target[last] = value;
 }
 
-function applyThinking(body: Obj, provider: Provider, model: Model, thinking?: Thinking): void {
+function applyThinking(body: Obj, provider: ProviderEndpoint, model: Model, thinking?: Thinking): void {
   if (!thinking) return;
   const { level, mode, budget } = thinking;
   const fields = model.thinking.fields ?? {};
@@ -153,7 +154,7 @@ function geminiContents(messages: ModelMessage[]): Obj[] {
   return rows.map(({ role, content }) => ({ role, parts: content }));
 }
 
-export function requestFor(provider: Provider, model: Model, options: ContextOptions): { url: URL; body: Obj } {
+export function requestFor(provider: ProviderEndpoint, model: Model, options: ContextOptions): { url: URL; body: Obj } {
   const max = options.budget;
   const { system, messages, tools } = options;
   let body: Obj;
@@ -161,7 +162,7 @@ export function requestFor(provider: Provider, model: Model, options: ContextOpt
   switch (provider.protocol) {
     case 'openai-chat':
       suffix = '/chat/completions';
-      body = { model: model.id, stream: true, max_completion_tokens: max,
+      body = { model: model.id, stream: true,
         messages: [{ role: 'system', content: system }, ...messages.map(chatMessage)],
         tools: tools.length ? tools.map(tool => ({ type: 'function', function: tool })) : undefined };
       break;
@@ -179,7 +180,7 @@ export function requestFor(provider: Provider, model: Model, options: ContextOpt
         })) : undefined };
       break;
     case 'gemini-generate':
-      suffix = '/models/' + encodeURIComponent(model.id) + ':streamGenerateContent';
+      suffix = '/models/' + encodeURIComponent(model.id.replace(/^models\//u, '')) + ':streamGenerateContent';
       body = { systemInstruction: { parts: [{ text: system }] }, contents: geminiContents(messages),
         generationConfig: max ? { maxOutputTokens: max } : undefined,
         tools: tools.length ? [{ functionDeclarations: tools.map(tool => ({
@@ -189,9 +190,12 @@ export function requestFor(provider: Provider, model: Model, options: ContextOpt
   }
   applyThinking(body, provider, model, options.select.thinking);
   const url = endpoint(provider, suffix);
+  const service = serviceOf(url);
+  if (provider.protocol === 'openai-chat' && max !== undefined) {
+    body[['openai', 'azure', 'compatible'].includes(service) ? 'max_completion_tokens' : 'max_tokens'] = max;
+  }
   const thinking = options.select.thinking;
   if (options.onReasoning && thinking?.mode !== 'off' && thinking?.level !== 'none' && thinking?.budget !== 0) {
-    const service = serviceOf(url);
     const capable = model.thinking.reasoning === true || model.thinking.reasoning !== false && Boolean(thinking);
     if (provider.protocol === 'openai-responses' && service === 'openai' && capable) at(body, 'reasoning.summary', 'auto');
     if (provider.protocol === 'gemini-generate' && service === 'gemini' && capable) at(body, 'generationConfig.thinkingConfig.includeThoughts', true);
@@ -226,8 +230,8 @@ function orderedValues<T>(map: ReadonlyMap<number, T>): T[] {
   return [...map].sort(([left], [right]) => left - right).map(([, value]) => value);
 }
 
-export async function complete(provider: Provider, key: string | undefined, model: Model, options: ContextOptions,
-  request: (input: string | URL | Request, init?: RequestInit) => Promise<Response> = fetch): Promise<ModelReply> {
+export async function complete(provider: ProviderEndpoint, key: string | undefined, model: Model, options: ContextOptions,
+  request: (input: string | URL | Request, init?: RequestInit) => Promise<Response>): Promise<ModelReply> {
   const { url, body } = requestFor(provider, model, options);
   const send = (body: string) => request(url, {
     method: 'POST', headers: headersFor(provider, key, url), redirect: 'error',
