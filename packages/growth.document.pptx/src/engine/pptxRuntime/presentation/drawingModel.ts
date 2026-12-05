@@ -25,6 +25,7 @@ import { readPptxTableTrackId } from './tableTracks.js';
 import { PPTX_TABLE_CELL_LINES } from './tablePaint.js';
 import { PPTX_MEDIA_TRACK_RELATIONSHIP } from './editorConstants.js';
 import { PPTX_PHOTO_EXTENSION_URI, PPTX_SVG_EXTENSION_URI, PPTX_SVG_MIME, isPptxSvg, pptxNaturalPictureSize } from './pictureResources.js';
+import { readPptxPictureEffectMarkup, projectPptxPictureEffectMarkup } from '../ast/pictureEffectMarkup.js';
 
 const DEFAULT_BOUNDS = Object.freeze({ x: 0, y: 0, width: 0, height: 0 });
 const THEME_FONT_KEYS = Object.freeze({
@@ -233,10 +234,11 @@ export function parsePptxShapeTree({
   inheritedTextStyles,
   placeholderListStyles,
   captureTextBody,
+  pictureMarkupSource,
 }) {
   if (!shapeTree) return Object.freeze([]);
   const relationshipMap = new Map(relationships.map((relationship) => [relationship.id, relationship]));
-  const context = { entries, relationshipMap, packageModel, addResource, theme, inheritedTextStyles, placeholderListStyles, captureTextBody };
+  const context = { entries, relationshipMap, packageModel, addResource, theme, inheritedTextStyles, placeholderListStyles, captureTextBody, pictureMarkupSource };
   return Object.freeze(elementChildren(shapeTree).flatMap((node) => parseShapeTreeNode(node, context)));
 }
 
@@ -530,6 +532,9 @@ function parsePicture(node, context) {
     const size = pptxNaturalPictureSize(context.entries.get(source.resourceId), source.mimeType);
     return size ? [size] : [];
   })[0];
+  const effects = parsePictureEffects(blip, context.theme);
+  const pictureEffectMarkup = blip && context.pictureMarkupSource
+    ? readPptxPictureEffectMarkup(blip, effects, context.pictureMarkupSource) : undefined;
   return Object.freeze(compact({
     type: 'image',
     ...identity,
@@ -550,8 +555,8 @@ function parsePicture(node, context) {
       bottom: percentage(attribute(crop, 'b'), 0),
     }),
     fillMode: firstChild(blipFill, 'tile') ? 'tile' : 'stretch',
-    transparency: pictureTransparency(blip),
-    pictureEffects: parsePictureEffects(blip, context.theme),
+    ...projectPptxPictureEffectMarkup(effects.map(({ value }) => value)),
+    pictureEffectMarkup,
     appearance3d: parseDrawing3d(properties,context.theme,node),
     canEditPictureEffects: Boolean(properties && !firstChild(properties,'effectDag')),
     placeholder: parsePlaceholder(node),
@@ -614,7 +619,7 @@ function parsePictureEffects(blip, theme) {
     const parsed = parseColorNode(elementChildren(parent).find(isColorNode), theme);
     return Object.freeze(parsed);
   };
-  const effects = elementChildren(blip).flatMap(node => {
+  return elementChildren(blip).flatMap(node => {
     if (node.name.namespaceUri !== blip.name.namespaceUri) return [];
     const percent = (key, fallback = 0) => percentage(attribute(node, key), fallback);
     const kind = node.name.localName;
@@ -634,15 +639,8 @@ function parsePictureEffects(blip, theme) {
       case 'fillOverlay': parsed = { blend: attribute(node, 'blend'), fill: parseFill(node, theme) }; break;
       default: return [];
     }
-    return [Object.freeze(compact({ kind, ...parsed }))];
+    return [{ node, value: Object.freeze(compact({ kind, ...parsed })) }];
   });
-  return effects.length ? Object.freeze(effects) : undefined;
-}
-
-function pictureTransparency(blip) {
-  const alpha = elementChildren(blip, 'alphaModFix');
-  if (!alpha.length) return undefined;
-  return round(100 - 100 * alpha.reduce((opacity, effect) => opacity * Math.min(100, Math.max(0, percentage(attribute(effect, 'amt'), 100))) / 100, 1));
 }
 
 function parseMediaTrim(media) {

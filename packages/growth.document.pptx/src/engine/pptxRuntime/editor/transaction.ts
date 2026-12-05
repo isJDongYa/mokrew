@@ -158,7 +158,7 @@ function applyOne(working, command, options) {
       )),
     }) : native;
     return {
-      ast: removedSlide || ['presentation.deleteShape', 'presentation.replaceImage'].includes(command.kind)
+      ast: removedSlide || ['presentation.deleteShape', 'presentation.replaceImage', 'presentation.setSvgPaint'].includes(command.kind)
         ? removeDeletedResources(native.ast, validationEntries, result.changedParts) : native.ast,
       sourceEntries: localEntries,
       fallbackCount: working.fallbackCount,

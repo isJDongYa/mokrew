@@ -12,6 +12,12 @@ const understoodNamespaces: ReadonlySet<string> = SUPPORTED_PPTX_NAMESPACES;
 const nativeTimelines = new WeakMap<MarkupNode, MarkupNode>();
 const nativeTextBodies = new WeakMap<MarkupNode, MarkupNode>();
 const nativeSlideRoots = new WeakMap<MarkupNode, MarkupNode>();
+const nativePictureElements = new WeakMap<MarkupNode, MarkupNode>();
+const pictureElements = new Set(['blip', 'alphaModFix', 'lum', 'clrChange', 'clrRepl', 'duotone', 'grayscl', 'biLevel', 'hsl', 'tint', 'fillOverlay']);
+
+export function sourcePptxPictureMarkup(projected: MarkupNode): MarkupNode {
+  return nativePictureElements.get(projected) ?? projected;
+}
 
 export function sourcePptxSlideMarkup(projected: MarkupNode): MarkupNode {
   return nativeSlideRoots.get(projected) ?? projected;
@@ -60,6 +66,11 @@ export function readPptxMarkupPart(entries: ReadonlyMap<string, Uint8Array>, par
         if (kind === 'attribute') preserveAt('unsupported-attribute', node, name);
       },
       onElement(original: MarkupNode, projected: MarkupNode) {
+        if (pictureElements.has(original.name.localName)
+          && (original.name.namespaceUri === OOXML_NAMESPACE.drawingml
+            || original.name.namespaceUri === OOXML_NAMESPACE.strictDrawingml)) {
+          nativePictureElements.set(projected, original);
+        }
         if (original.name.localName === 'sld'
           && (original.name.namespaceUri === OOXML_NAMESPACE.presentationml
             || original.name.namespaceUri === OOXML_NAMESPACE.strictPresentationml)) {

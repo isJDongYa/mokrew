@@ -18,7 +18,9 @@ import { editPptxAstShowOrganization } from '../ast/showOrganization.js';
 import { pastePptxAstTableRange } from '../ast/tableRange.js';
 import { applyPptxAstSlideTransition } from '../ast/slideTransition.js';
 import { editPptxAstImageProperties } from './imageProperties.js';
+import { editPptxAstIconPaint } from './iconPaint.js';
 import { editPptxAstPictureSources } from './pictureSources.js';
+import { importPptxPictureSlides } from './pictureSlideImport.js';
 import { editPptxAstMediaProperties } from '../ast/mediaProperties.js';
 import { editPptxAstAnimation } from './interactiveAnimations.js';
 import { copyPptxTextBodies, editPptxAstTextRange } from './textRange.js';
@@ -42,6 +44,7 @@ export function applyPptxAstCommand(ast, command, options = {}) {
   assertPptxPresentationAst(ast);
   if (command.kind === 'presentation.moveSlide') return moveSlide(ast, command);
   if (command.kind === 'presentation.addSlide') return addPptxAstSlide(ast, command);
+  if (command.kind === 'presentation.importPictureSlides') return importPptxPictureSlides(ast, command, options.sourceEntries);
   if (command.kind === 'presentation.duplicateSlide') return duplicatePptxAstSlide(ast, command, copyPptxTextBodies);
   if (command.kind === 'presentation.duplicateShape') return duplicatePptxAstGroup(ast, command);
   if (command.kind === 'presentation.deleteShape') return deletePptxAstShape(ast, command);
@@ -54,6 +57,7 @@ export function applyPptxAstCommand(ast, command, options = {}) {
   if (command.kind === 'presentation.pasteTableRange') return pastePptxAstTableRange(ast, command);
   if (command.kind === 'presentation.addTable') return addPptxAstTable(ast, command);
   if (command.kind === 'presentation.addAttachment') return addPptxAstAttachment(ast, command, options.sourceEntries);
+  if (command.kind === 'presentation.setSvgPaint') return editPptxAstIconPaint(ast, command, options.sourceEntries);
   const added = addPptxAstDrawing(ast, command, options.sourceEntries);
   if (added) return added;
   const tableStructure = editPptxAstTableStructure(ast, command);

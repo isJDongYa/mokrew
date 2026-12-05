@@ -16,6 +16,7 @@ type Shape = Fields & {
   readonly textBody?: TextBody;
   readonly mediaCaptions?: readonly Fields[];
   readonly mediaBookmarks?: readonly Fields[];
+  readonly pictureEffects?: readonly Fields[];
   readonly children?: readonly Shape[];
   readonly rows?: readonly { readonly cells: readonly Cell[] }[];
   readonly columns?: readonly unknown[];
@@ -272,6 +273,8 @@ export function readPptxAgentView(input: unknown, selector?: unknown, fallbackPa
     locks: shape.locks, placeholder: shape.placeholder, placeholderSources: shape.placeholderSources, fill: shape.fill,
     resourceId: shape.resourceId, relationshipId: shape.relationshipId, partPath: shape.partPath,
     ...(shape.type === 'image' ? { pictureSources: shape.pictureSources, crop: shape.crop,
+      transparency: shape.transparency,
+      pictureEffects: shape.pictureEffects && window(shape.pictureEffects, offset, limit, effect => effect),
       naturalSize: shape.naturalSize, title: shape.title, description: shape.description, clickAction: shape.clickAction } : {}),
     media: mediaSummary(shape, offset, limit), embeddedObject: attachmentSummary(shape),
     startConnection: shape.startConnection, endConnection: shape.endConnection,

@@ -15,7 +15,7 @@ import { inspectPptxTimingAst } from './ast/timingStructure.js';
 import { retainPptxNodeIdentities } from './ast/nodeIdentity.js';
 import { readPptxAgentView } from './ast/agentView.js';
 import { capturePptxShapes } from './editor/shapeClipboard.js';
-import { previewPptxSvgPaint } from './presentation/editorShapesMedia.js';
+import { previewPptxSvgPaint } from './editor/iconPaint.js';
 import { isPptxPreviewFontMime, readPptxEmbeddedFont } from './presentation/embeddedFonts.js';
 import { previewPptxDependencies } from './presentation/dependencyBundle.js';
 import { inspectPptxSourceEntries, validatePptxSchema } from './presentation/packageInspection.js';
@@ -116,7 +116,7 @@ export function createPptxDocumentSession(filePath, input, options = {}) {
       return inspectPptxTimingAst(materializedEntries(), slide.partPath, previewOptions);
     }
     if (previewOptions.view === 'shape-clipboard') return capturePptxShapes(materializedEntries(), documentAst, previewOptions);
-    if (previewOptions.view === 'svg-paint') return previewPptxSvgPaint(materializedEntries(), previewOptions);
+    if (previewOptions.view === 'svg-paint') return previewPptxSvgPaint(documentAst, sourceEntries, previewOptions);
     if (previewOptions.view === 'presentation-dependencies' || previewOptions.view === 'presentation-dependency-bundle') {
       return previewPptxDependencies(materializedEntries(),filePath,previewOptions);
     }

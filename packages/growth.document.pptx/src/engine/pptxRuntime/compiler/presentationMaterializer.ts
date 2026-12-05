@@ -45,6 +45,7 @@ import { writePptxModernComments } from './modernComments.js';
 import { writePptxPrintProperties } from './printProperties.js';
 import { writePptxDrawingInsertion } from './drawingInsertion.js';
 import { writePptxPictureSources } from './pictureSources.js';
+import { writePptxPictureEffects } from './pictureEffects.js';
 import { writePptxAttachmentInsertion } from './attachmentInsertion.js';
 import { writePptxTableGrid } from './tableGrid.js';
 import { writePptxTableCellPaint } from '../presentation/editorImagesTables.js';
@@ -69,7 +70,7 @@ export function materializePptxPresentationAst(ast, sourceEntries) {
         }
         for (const shapeEdit of snapshot.shapeStructureEdits) {
           const sources = shapeEdit.kind === 'insertAttachment' ? [shapeEdit.source, shapeEdit.thumbnail]
-            : shapeEdit.kind === 'insertPicture' || shapeEdit.kind === 'replacePicture' ? shapeEdit.sources : [];
+            : ['insertPicture', 'replacePicture', 'paintPicture'].includes(shapeEdit.kind) ? shapeEdit.sources : [];
           for (const { partPath } of sources) if (!sourceEntries.has(partPath)) copiedAssets.add(partPath);
         }
       }
@@ -100,7 +101,7 @@ function materializeSlideChanges(entries, ast, dirtyNodeIds) {
   const deletionResources = new Map();
   for (const edit of ast.shapeStructureEdits) {
     if (edit.kind === 'insertTable' || edit.kind === 'insertDrawing') writePptxDrawingInsertion(entries, edit);
-    else if (edit.kind === 'insertPicture' || edit.kind === 'replacePicture') {
+    else if (['insertPicture', 'replacePicture', 'paintPicture'].includes(edit.kind)) {
       const ids = deletionResources.get(edit.slideId) ?? new Set();
       for (const id of writePptxPictureSources(entries, edit)) ids.add(id);
       if (ids.size) deletionResources.set(edit.slideId, ids);
@@ -235,6 +236,7 @@ function materializeElement(entries, ast, slide, element, dirtyNodeIds, direct) 
   if (fields.has('fillMode')) applyPptxImageFillModeEdit(entries, {
     kind: 'presentation.setImageFillMode', slideId: slide.id, shapeId: element.id, fillMode: element.fillMode,
   });
+  if (fields.has('pictureEffectMarkup')) writePptxPictureEffects(entries, slide.id, element.id, element.pictureEffectMarkup);
   if (fields.has('mediaTrim')) applyPptxMediaTrimEdit(entries, {
     kind: 'presentation.setMediaTrim', slideId: slide.id, shapeId: element.id, trim: element.mediaTrim ?? null,
   });

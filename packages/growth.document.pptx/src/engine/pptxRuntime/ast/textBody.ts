@@ -1,8 +1,8 @@
 type MarkupNode = {
   kind: string;
   name?: object;
-  attributes?: { name: object }[];
-  children?: MarkupNode[];
+  attributes?: readonly { name: object }[];
+  children?: readonly MarkupNode[];
 };
 
 /** Text syntax belongs to the snapshot. Editors clone the selected body before changing it. */

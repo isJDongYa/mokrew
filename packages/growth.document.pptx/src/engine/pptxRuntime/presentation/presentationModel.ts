@@ -3,7 +3,7 @@
 import { freezePptxTiming, pptxTimingNodeIds, projectPptxAnimations } from '../ast/timingModel.js';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
-import { readPptxMarkupPart, sourcePptxSlideMarkup, sourcePptxTextMarkup, sourcePptxTimingMarkup } from '../parser/markup.js';
+import { readPptxMarkupPart, sourcePptxPictureMarkup, sourcePptxSlideMarkup, sourcePptxTextMarkup, sourcePptxTimingMarkup } from '../parser/markup.js';
 import { freezePptxTextMarkup } from '../ast/textBody.js';
 import {
   inspectPptxPackage,
@@ -227,6 +227,7 @@ function parseSlide({ readMarkup, slideSize, addResource, commentAuthors, modern
     packageModel,
     addResource,
     theme,
+    pictureMarkupSource: sourcePptxPictureMarkup,
     inheritedTextStyles: placeholder => inheritedPlaceholderTextStyles(placeholder, layout, master, textStylesByPart, defaultTextStyle),
     ...(textBoxes ? { captureTextBody(id, body, placeholder, inheritedListStyles) {
       if (!id) return;

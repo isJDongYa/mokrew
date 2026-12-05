@@ -3,7 +3,6 @@
 import * as path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { sha256Hex } from '@mokrew/document/metadata/sha256';
-import { paintPptxSvg } from './svgPaint.js';
 import { readArchiveText, writeArchiveText } from '@mokrew/document/opc/opc/package';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { updateOoxmlContentTypes } from '@mokrew/document/opc/ooxml/contentTypes';
@@ -46,7 +45,7 @@ import {
 } from './editorSlideLifecycle.js';
 import { referencedPptxRelationshipIds } from './editorXmlSupport.js';
 import { powerpoint2010Media } from './editorXmlSupport.js';
-import { PPTX_SVG_EXTENSION_URI, PPTX_SVG_MIME, fitPptxPicture, pptxPictureMeasurements } from './pictureResources.js';
+import { PPTX_SVG_MIME, fitPptxPicture } from './pictureResources.js';
 import { retainPptxCompatibilityBranches } from './compatibilityWriteback.js';
 import { detachedPptxChartWorkbooks, isPptxChartRelationship } from './ownedChartParts.js';
 export function applyPptxDeleteShapeEdit(entries, command) {
@@ -343,7 +342,7 @@ export function applyPptxAddImageEdit(entries, command) {
   return shapeId;
 }
 
-function writePictureSources(entries, context, blip, image, existingSvg) {
+function writePictureSources(entries, context, blip, image) {
   const profile = context.inspection.profile;
   const directory = path.posix.join(path.posix.dirname(context.inspection.parts.presentation), 'media');
   const relationships = [...context.slide.relationships];
@@ -363,7 +362,7 @@ function writePictureSources(entries, context, blip, image, existingSvg) {
   };
   const fallbackId = store(image.bytes, image.mimeType, IMAGE_FORMATS[image.mimeType]);
   const vectorId = image.svg ? store(image.svg, PPTX_SVG_MIME, 'svg') : undefined;
-  writePptxPictureSourceMarkup(blip, profile, fallbackId, vectorId, existingSvg);
+  writePptxPictureSourceMarkup(blip, profile, fallbackId, vectorId);
   updateOoxmlRelationships(entries, context.slide.partPath, { upsert: additions });
 }
 
@@ -430,50 +429,6 @@ export function applyPptxReplaceImageEdit(entries, command) {
   return shapeIdentity(picture);
 }
 
-function prepareSvgPaint(entries, command) {
-  const context = slideEditContext(entries, command.slideId);
-  const picture = requiredShape(context.slideRoot, command.shapeId);
-  const blip = pictureBlip(context, picture);
-  assertShapeUnlocked(picture, 'noSelect', 'graphic paint');
-  const drawing = context.inspection.profile.drawingml;
-  const extensions = firstChildInNamespace(blip, 'extLst', drawing);
-  const extension = elementChildrenInNamespace(extensions, 'ext', drawing)
-    .find(item => attribute(item, 'uri')?.replace(/[{}]/gu, '').toUpperCase() === PPTX_SVG_EXTENSION_URI.slice(1, -1));
-  const svg = firstChildInNamespace(extension, 'svgBlip', OOXML_NAMESPACE.drawingSvg);
-  const svgId = relationshipAttributeValue(svg, 'embed');
-  const relation = context.slide.relationships.find(item => item.id === svgId && item.targetMode === 'Internal' && item.type.endsWith('/image'));
-  if (!relation || relation.resolvedTarget !== command.resourceId) throw new Error('PPTX graphic must reference the current embedded SVG');
-  const original = entries.get(relation.resolvedTarget);
-  if (!original) throw new Error('PPTX graphic SVG bytes are missing');
-  const bytes = paintPptxSvg(original, command);
-  return { context, picture, blip, svg, svgId, original, bytes, hash: sha256Hex(bytes) };
-}
-
-export function previewPptxSvgPaint(entries, command) {
-  const { bytes, hash } = prepareSvgPaint(entries, command);
-  return { svgBase64: bytes.toString('base64'), hash };
-}
-
-export function applyPptxSvgPaintEdit(entries, command) {
-  const { context, picture, blip, svg, svgId, original, bytes, hash } = prepareSvgPaint(entries, command);
-  if (hash !== command.paintedHash) throw new Error('PPTX fallback does not match the prepared SVG paint');
-  if (Buffer.from(original).equals(bytes)) return shapeIdentity(picture);
-  if (command.mimeType !== 'image/png') throw new TypeError('PPTX SVG paint requires a PNG fallback');
-  const image = preparePptxPictureInput({ mimeType: command.mimeType, dataBase64: command.dataBase64, svgBase64: bytes.toString('base64') });
-  const raster = pptxPictureMeasurements(image.bytes, 'image/png');
-  if (raster.width > 2048 || raster.height > 2048) throw new RangeError('PPTX SVG compatibility image exceeds the supported size');
-  const { width, height } = image.dimensions;
-  const scale = Math.min(raster.width / width, raster.height / height);
-  if (Math.abs(raster.width - width * scale) > 2 || Math.abs(raster.height - height * scale) > 2) {
-    throw new RangeError('PPTX SVG compatibility image does not match the vector aspect ratio');
-  }
-  const fallbackId = relationshipAttributeValue(blip, 'embed');
-  writePictureSources(entries, context, blip, image, svg);
-  writeArchiveText(entries, context.slide.partPath, serializeOoxmlXml(context.slideDocument));
-  retirePictureResources(context, [fallbackId, svgId]);
-  return shapeIdentity(picture);
-}
-
 function pictureBlip(context, picture) {
   const namespace = context.inspection.profile;
   const blipFill = firstChildInNamespace(picture, 'blipFill', namespace.presentationml);
@@ -502,78 +457,6 @@ function retirePictureResources(context, ids) {
   if (unused.size) updateOoxmlContentTypes(context.entries, {
     overrides: Object.fromEntries([...unused].map(part => [part, null])), cleanupOrphans: true, cleanupUnusedDefaults: true,
   });
-}
-
-export function applyPptxImageTransparencyEdit(entries, command) {
-  const context = slideEditContext(entries, command.slideId);
-  const picture = requiredShape(context.slideRoot, command.shapeId);
-  const blip = pictureBlip(context, picture);
-  const opacity = Math.round((100 - percentageNumber(command.transparency, 'image transparency')) * 1000);
-  const drawing = context.inspection.profile.drawingml;
-  const existing = elementChildrenInNamespace(blip, 'alphaModFix', drawing);
-  if (existing.length === 1 && attribute(existing[0], 'amt') === String(opacity)
-    || existing.length === 0 && opacity === 100_000) return shapeIdentity(picture);
-  const index = existing.length ? blip.children.indexOf(existing[0]) : -1;
-  for (const node of existing) removeNode(blip, node);
-  if (opacity !== 100_000) {
-    const effect = ooxmlElement(ooxmlName('a', 'alphaModFix', drawing), [
-      { name: ooxmlName('xmlns', 'a', OOXML_NAMESPACE.xmlns), value: drawing },
-      { name: ooxmlName('', 'amt', ''), value: String(opacity) },
-    ]);
-    if (index >= 0) blip.children.splice(index, 0, effect);
-    else insertBeforeNamedChildren(blip, effect, ['extLst']);
-  }
-  writeArchiveText(entries, context.slide.partPath, serializeOoxmlXml(context.slideDocument));
-  return shapeIdentity(picture);
-}
-
-export function applyPptxImageAppearanceEdit(entries, command) {
-  const context = slideEditContext(entries, command.slideId);
-  const picture = requiredShape(context.slideRoot, command.shapeId);
-  const blip = pictureBlip(context, picture);
-  const drawing = context.inspection.profile.drawingml;
-  const effect = (name, attrs = {}, children = []) => ooxmlElement(ooxmlName('a', name, drawing),
-    Object.entries(attrs).map(([key, value]) => ({ name: ooxmlName('', key, ''), value: String(value) })), children);
-  const namespace = node => setOoxmlAttribute(node, ooxmlName('xmlns', 'a', OOXML_NAMESPACE.xmlns), drawing);
-  const percent = (value, label) => {
-    if (!Number.isFinite(value) || value < -100 || value > 100) throw new RangeError(`PPTX ${label} must be between -100 and 100`);
-    return Math.round(value * 1000);
-  };
-  if (command.kind === 'presentation.setImageLuminance') {
-    const changes = Object.entries({ bright: command.brightness, contrast: command.contrast })
-      .filter(([, value]) => value !== undefined).map(([key, value]) => [key, percent(value, key)]);
-    if (!changes.length) throw new TypeError('PPTX picture brightness or contrast is required');
-    let luminance = elementChildrenInNamespace(blip, 'lum', drawing).at(-1);
-    if (!luminance && changes.some(([, value]) => value !== 0)) {
-      luminance = effect('lum');
-      namespace(luminance);
-      insertBeforeNamedChildren(blip, luminance, ['extLst']);
-    }
-    if (!luminance) return shapeIdentity(picture);
-    for (const [key, value] of changes) setOoxmlAttribute(luminance, ooxmlName('', key, ''), value ? String(value) : undefined);
-    if (luminance.attributes.every(({ name }) => name.namespaceUri === OOXML_NAMESPACE.xmlns) && !elementChildren(luminance).length) {
-      removeNode(blip, luminance);
-    }
-  } else {
-    const transparent = elementChildrenInNamespace(blip, 'clrChange', drawing).findLast(node =>
-      !['0', 'false', 'off'].includes(attribute(node, 'useA'))
-      && /^0+(?:\.0+)?%?$/u.test(attribute(firstDescendant(firstChild(node, 'clrTo'), 'alpha'), 'val') ?? ''));
-    if (command.color === null) {
-      if (!transparent) return shapeIdentity(picture);
-      removeNode(blip, transparent);
-    } else {
-      const color = validateColor(command.color).slice(1);
-      const opacity = Math.round(percentageNumber(command.sourceOpacity ?? 100, 'source color opacity') * 1000);
-      const sourceColor = effect('srgbClr', { val: color }, opacity === 100_000 ? [] : [effect('alpha', { val: opacity })]);
-      const transparentColor = effect('srgbClr', { val: color }, [effect('alpha', { val: 0 })]);
-      const next = effect('clrChange', { useA: 1 }, [effect('clrFrom', {}, [sourceColor]), effect('clrTo', {}, [transparentColor])]);
-      namespace(next);
-      if (transparent) blip.children.splice(blip.children.indexOf(transparent), 1, next);
-      else blip.children.unshift(next);
-    }
-  }
-  writeArchiveText(entries, context.slide.partPath, serializeOoxmlXml(context.slideDocument));
-  return shapeIdentity(picture);
 }
 
 export function applyPptxReplaceVideoEdit(entries, command) {

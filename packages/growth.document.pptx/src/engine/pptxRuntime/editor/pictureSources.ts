@@ -13,15 +13,23 @@ import { parsePptxShapeTree } from '../presentation/drawingModel.js';
 import { fitPptxPicture, PPTX_SVG_MIME, pptxNaturalPictureSize } from '../presentation/pictureResources.js';
 
 export function editPptxAstPictureSources(ast, command, sourceEntries) {
+  if (!['presentation.addImage', 'presentation.replaceImage'].includes(command.kind)) return undefined;
+  return stagePictureSources(ast, command, sourceEntries);
+}
+
+export function stagePptxAstPaintedPicture(ast, command, sourceEntries, painted) {
+  return stagePictureSources(ast, command, sourceEntries, painted);
+}
+
+function stagePictureSources(ast, command, sourceEntries, painted) {
   const insertion = command.kind === 'presentation.addImage';
-  if (!insertion && command.kind !== 'presentation.replaceImage') return undefined;
   const slideIndex = ast.presentation.slides.findIndex(slide => slide.id === command.slideId);
   if (slideIndex < 0) throw new Error(`PPTX slide was not found: ${command.slideId}`);
   const slide = ast.presentation.slides[slideIndex];
   const current = insertion ? undefined : findDrawing(slide.elements, command.shapeId);
-  if (!insertion) validateReplacement(current, command, ast.pictureAssets, sourceEntries);
+  if (!insertion && !painted) validateReplacement(current, command, ast.pictureAssets, sourceEntries);
   const id = insertion ? allocatePptxSlideShapeId(ast, slide, command.shapeId) : current.id;
-  const asset = preparePptxPictureInput(command);
+  const asset = painted ?? preparePptxPictureInput(command);
   const sources = prepareSources(ast, id, asset, command);
   const profile = pptxDrawingMarkupProfile(ast.source.conformance);
   let syntax;
@@ -37,11 +45,17 @@ export function editPptxAstPictureSources(ast, command, sourceEntries) {
     picture = projectInsertedPicture(syntax, slide, sources, profile);
   } else {
     const [embedded, vector] = sources.map(source => pictureReference(slide, source));
+    const original = painted && current.pictureSources.original;
+    const originalBytes = original?.resourceId ? sourceEntries?.get(original.resourceId) : undefined;
+    const originalSize = originalBytes ? pptxNaturalPictureSize(originalBytes, original.mimeType) : undefined;
+    const naturalSize = (asset.svg && pptxNaturalPictureSize(asset.svg, PPTX_SVG_MIME))
+      ?? originalSize ?? pptxNaturalPictureSize(asset.bytes, embedded.mimeType);
     picture = { ...current, resourceId: embedded.resourceId, mimeType: embedded.mimeType, relationshipId: embedded.relationshipId,
-      pictureSources: Object.freeze({ embedded, ...(vector ? { vector, fallbackResourceId: embedded.resourceId } : {}) }),
-      naturalSize: (asset.svg && pptxNaturalPictureSize(asset.svg, PPTX_SVG_MIME)) ?? pptxNaturalPictureSize(asset.bytes, embedded.mimeType),
+      pictureSources: Object.freeze({ ...(painted ? current.pictureSources : {}), embedded,
+        ...(vector ? { vector, fallbackResourceId: embedded.resourceId } : {}) }),
+      naturalSize,
     };
-    delete picture.externalSource;
+    if (!painted) delete picture.externalSource;
   }
 
   const nodeId = `pptx:shape:${slide.id}:${id}`;
@@ -54,7 +68,8 @@ export function editPptxAstPictureSources(ast, command, sourceEntries) {
   slides[slideIndex] = Object.freeze({ ...slide, elements: put(slide.elements), directElements: put(slide.directElements ?? slide.elements),
     meta: createNodeMeta({ ...slide.meta, dirtyState: 'modified' }) });
   const changedNodeIds = Object.freeze(insertion ? [parentNodeId, nodeId] : [nodeId]);
-  const event = Object.freeze({ kind: insertion ? 'insertPicture' : 'replacePicture', slideId: slide.id, shapeId: id, syntax, sources });
+  const event = Object.freeze({ kind: insertion ? 'insertPicture' : painted ? 'paintPicture' : 'replacePicture',
+    slideId: slide.id, shapeId: id, syntax, sources });
   return Object.freeze({
     ast: Object.freeze({ ...ast, meta, presentation: Object.freeze({ ...ast.presentation, meta, slides: Object.freeze(slides) }),
       pictureAssets: Object.freeze({ ...ast.pictureAssets, ...Object.fromEntries(sources.map(source => [source.partPath, source])) }),
@@ -69,7 +84,8 @@ export function editPptxAstPictureSources(ast, command, sourceEntries) {
     changed: true, changedNodeIds, reportChangedParts: true,
     structuralChanges: Object.freeze([Object.freeze(insertion
       ? { kind: 'insert', nodeId, parentNodeId, position: slide.elements.length }
-      : { kind: 'property', nodeId, property: 'resourceId', before: current.resourceId, after: picture.resourceId })]),
+      : painted ? { kind: 'property', nodeId, property: command.paint.channel, before: current.pictureSources, after: picture.pictureSources }
+        : { kind: 'property', nodeId, property: 'resourceId', before: current.resourceId, after: picture.resourceId })]),
     inverse: Object.freeze(insertion ? { kind: 'presentation.deleteShape', slideId: slide.id, shapeId: id }
       : { kind: 'pptx.internal.restore', commandKind: command.kind }),
   });
@@ -117,7 +133,7 @@ function pictureReference(slide, source) {
 
 function projectInsertedPicture(syntax, slide, sources, profile) {
   const [picture] = parsePptxShapeTree({
-    shapeTree: { children: [syntax] }, theme: slide.theme, addResource: part => part,
+    shapeTree: { children: [syntax] }, theme: slide.theme, addResource: part => part, pictureMarkupSource: node => node,
     entries: new Map(sources.map(source => [source.partPath, Buffer.from(source.dataBase64, 'base64')])),
     relationships: sources.map(source => ({ ...pictureReference(slide, source), id: source.relationshipId,
       type: `${profile.relationshipAttributes}/image`, resolvedTarget: source.partPath })),

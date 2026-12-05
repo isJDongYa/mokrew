@@ -1,9 +1,6 @@
-import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 import { addPptxAstSlide } from '../ast/slideLifecycle.js';
-import { materializePptxPresentationAst } from '../compiler/presentationMaterializer.js';
-import { parsePptxPresentationAst } from '../parser/presentation.js';
-import { applyPptxAddImageEdit } from '../presentation/editorShapesMedia.js';
-import { validatePptxPackageForSave } from '../presentation/validation.js';
+import type { parsePptxPresentationAst } from '../parser/presentation.js';
+import { editPptxAstPictureSources } from './pictureSources.js';
 
 type Asset = { name:string; mimeType:string; dataBase64:string };
 type Command = { kind:string; slideId:string; images:Asset[] };
@@ -20,7 +17,7 @@ function validateAsset(image: Asset): void {
   }
 }
 
-export function importPptxPictureSlides(previous: Map<string,Uint8Array>, ast: Ast, command: Command) {
+export function importPptxPictureSlides(ast: Ast, command: Command, sourceEntries: ReadonlyMap<string, Uint8Array>) {
   const { images } = command;
   if (!Array.isArray(images) || !images.length || images.length > maxImages) throw new RangeError('Select 1 to 16 pictures');
   images.forEach(validateAsset);
@@ -32,30 +29,17 @@ export function importPptxPictureSlides(previous: Map<string,Uint8Array>, ast: A
   const { width,height } = ast.presentation.slideSize;
   const layout = ast.presentation.layouts.find((candidate: { type?:string }) => candidate.type === 'blank');
   const bounds = { x:0,y:0,width,height };
-  let created = ast;
-  const idAndPosition = images.map((image,index) => {
-    const position = at+1+index;
-    const added = addPptxAstSlide(created,{ position,name:image.name,layoutPartPath:layout?.partPath });
-    created = added.ast;
-    return { slideId:added.inverse.slideId as string,position,image };
+  let current = ast;
+  const steps = images.flatMap(({ name, mimeType, dataBase64 }, index) => {
+    const slide = addPptxAstSlide(current, { position: at + 1 + index, name, layoutPartPath: layout?.partPath });
+    const picture = editPptxAstPictureSources(slide.ast, { kind: 'presentation.addImage', slideId: slide.inverse.slideId,
+      name, mimeType, dataBase64, bounds, fitImage: true }, sourceEntries)!;
+    current = picture.ast;
+    return [slide, picture];
   });
-  const entries = materializePptxPresentationAst(created,previous);
-  const changes = idAndPosition.flatMap(({ slideId,position,image }) => {
-    const shapeId = applyPptxAddImageEdit(entries,{ slideId,bounds,fitImage:true,...image });
-    const slideNode = 'pptx:slide:' + slideId;
-    return [
-      Object.freeze({ kind:'insert',nodeId:slideNode,parentNodeId:'pptx:presentation:slides',position }),
-      Object.freeze({ kind:'insert',nodeId:'pptx:shape:' + slideId + ':' + shapeId,parentNodeId:slideNode }),
-    ];
+  return Object.freeze({ ast: current, changed: true, reportChangedParts: true,
+    changedNodeIds: Object.freeze([...new Set(steps.flatMap(step => step.changedNodeIds))]),
+    structuralChanges: Object.freeze(steps.flatMap(step => step.structuralChanges)),
+    inverse: Object.freeze({ kind: 'pptx.internal.restore', commandKind: command.kind }),
   });
-  validatePptxPackageForSave(entries);
-  const updated = parsePptxPresentationAst(entries);
-  const meta = createNodeMeta({ ...updated.meta,dirtyState:'modified' });
-  const changedNodeIds = Object.freeze(['pptx:presentation:slides',...changes.map(change => change.nodeId)]);
-  const changedParts = Object.freeze([...entries].filter(([part,data]) => previous.get(part) !== data).map(([part]) => part));
-  return { entries,ast:Object.freeze({ ...updated,meta,dirtyNodeIds:changedNodeIds,presentation:Object.freeze({ ...updated.presentation,meta }) }),
-    result:Object.freeze({ changed:true,changedNodeIds,changedParts,structuralChanges:Object.freeze(changes),
-      inverse:Object.freeze({ kind:'pptx.internal.restore',commandKind:command.kind }),
-    }),
-  };
 }
