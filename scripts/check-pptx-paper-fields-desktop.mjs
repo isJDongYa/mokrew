@@ -65,10 +65,12 @@ export async function checkPptxPaperFieldsDesktop(context) {
   await until(() => evaluate('Boolean(' + ui(noteInput) + ') && Boolean(' + ui(readyDialog + ' .slide-surface .slide-surface') + ')'),
     'notes page renders slide thumbnail alongside editable native note body');
   assert.ok((await evaluate(`${ui(noteInput)}.value`)).trim());
-  await evaluate(`${ui(noteInput)}.value = ${JSON.stringify(revision)}`);
+  await evaluate(`${ui(noteInput)}.focus(); ${ui(noteInput)}.select()`);
+  await call('Input.insertText', { text: revision });
   await shot('checklist-pptx-57-native-notes-paper');
   await hit('apply notes in the paper editor', readyDialog + ' button[aria-label="应用备注"]');
   await until(async () => (await deck()).slides[1].notes.text === revision, 'notes body updates the native source');
+  await until(() => evaluate('!' + ui(readyDialog)), 'the notes apply has refreshed the editor and closed the modal');
   await tab('插入');
   await hit('insert a dynamic per-slide page number', action('幻灯片页码'));
   await until(async () => footerType((await deck()).slides[1], 'sldNum')?.text === '8', 'native number includes the deck start number');
@@ -115,6 +117,14 @@ export async function checkPptxPaperFieldsDesktop(context) {
   assert.equal(footerType(reopened.slides[0], 'sldNum'), undefined);
   await editor();
   await select(2);
+  await tab('视图');
+  await hit('reopen actual handout master', action('讲义母版'));
+  await until(async () => {
+    const bounds = await size(master);
+    return bounds && Math.abs(bounds[0] / bounds[1] - 4 / 3) < .015 && await evaluate(`${ui(orientation)}?.value === 'landscape'`);
+  }, 'saved slide file reopens the rendered landscape handout canvas');
+  await shot('checklist-pptx-57-landscape-handout-reopened');
+  await hit('close reopened handout master', action('关闭母版视图'));
   await until(() => size(shape), 'the selected slide canvas is available for export');
   await tab('工具');
   await call('Page.setDownloadBehavior', { behavior: 'allow', downloadPath: output });

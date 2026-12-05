@@ -164,3 +164,51 @@ test('PPTX-A006 A007 E026 reads and edits one live document revision through the
     rmSync(area, { recursive: true, force: true });
   }
 });
+
+test('Agent document_read observes staged PPTX auxiliary-paper size and placeholder bounds at the current revision', async () => {
+  const name = 'pptx-57-handout-paper-slide-fields-and-notes.pptx';
+  const source = read(name);
+  const area = mkdtempSync(join(tmpdir(), 'mokrew-pptx-auxiliary-agent-'));
+  const file = join(area, name);
+  writeFileSync(file, source);
+  const previousHome = process.env.MOKREW_DEFAULT_WORKSPACE_DIR;
+  process.env.MOKREW_DEFAULT_WORKSPACE_DIR = join(area, 'home');
+  const engine = new RunningTree(join(area, 'state'));
+  try {
+    const { id: workspace } = await engine.dispatch('workspace.add', { path: area });
+    const { id } = await engine.dispatch('document.open', { workspace, path: file });
+    const invoke = async (name, input) => {
+      let reply = await engine.dispatch('tool.invoke', { workspace, name, input: { id, ...input } });
+      if (reply.detailResource) reply = JSON.parse(engine.resources.bytes(reply.detailResource).toString());
+      assert.equal(reply.ok, true, reply.text);
+      return reply;
+    };
+    const query = async options => {
+      const data = JSON.parse((await invoke('document_read', { pptx: { scope: 'auxiliary-master', ...options } })).text);
+      assert.equal(data.content.revision, data.document.revision);
+      return data;
+    };
+    const first = await query({ limit: 1 });
+    const handout = await query({ offset: first.content.pptx.masters.nextOffset, limit: 1 });
+    assert.equal(first.content.pptx.masters.items[0].kind, 'notes');
+    const { kind, masterPartPath } = handout.content.pptx.masters.items[0];
+    assert.equal(kind, 'handout');
+    const target = await query({ masterPartPath, limit: 1 });
+    const drawing = target.content.pptx.shapes.items[0];
+    const size = { width: 9_144_000, height: 6_858_000 };
+    await invoke('document_edit', { revision: target.document.revision,
+      command: { kind: 'presentation.setHandoutPaper', masterPartPath, ...size } });
+    const revision = await query({ masterPartPath, shapeId: drawing.shapeId });
+    assert.ok(revision.document.revision > target.document.revision);
+    assert.deepEqual(revision.content.pptx.paperSize, size);
+    assert.equal(revision.content.pptx.shape.nodeId, drawing.nodeId);
+    assert.equal(revision.content.pptx.shape.bounds.x, Math.round(drawing.bounds.x * 4 / 3));
+    assert.equal(revision.content.pptx.shape.bounds.height, Math.round(drawing.bounds.height * 3 / 4));
+    assert.deepEqual(readFileSync(file), source);
+  } finally {
+    await engine.close();
+    if (previousHome === undefined) delete process.env.MOKREW_DEFAULT_WORKSPACE_DIR;
+    else process.env.MOKREW_DEFAULT_WORKSPACE_DIR = previousHome;
+    rmSync(area, { recursive: true, force: true });
+  }
+});

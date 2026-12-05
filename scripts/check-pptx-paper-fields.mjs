@@ -8,8 +8,10 @@ import { unzipSync } from 'fflate';
 const fixtures = resolve(process.argv[2] ?? '../../test_echo_code/test1/__echoink_document_fixtures__/pptx');
 const output = resolve(process.argv[3] ?? 'dist/test-results/pptx-paper-fields');
 const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
-const { createPptxDocumentSession } = await import(pathToFileURL(join(tree,
-  'node_modules/@mokrew/growth.document.pptx/dist/engine/pptxRuntime/session.js')).href);
+const runtime = join(tree, 'node_modules/@mokrew/growth.document.pptx/dist/engine/pptxRuntime');
+const { createPptxDocumentSession } = await import(pathToFileURL(join(runtime, 'session.js')).href);
+const { parsePptxDocument } = await import(pathToFileURL(join(runtime, 'parser/document.js')).href);
+const { applyPptxTransaction } = await import(pathToFileURL(join(runtime, 'editor/transaction.js')).href);
 const fixture = join(fixtures, 'pptx-57-handout-paper-slide-fields-and-notes.pptx');
 const raw = readFileSync(fixture);
 const text = (archive, name) => Buffer.from(archive[name]).toString('utf8');
@@ -17,6 +19,116 @@ const footer = 'Field office A & B';
 const notes = ['Intake notes revised for the afternoon shift.', 'Log the final sample count.'];
 const numbered = slide => slide.elements.find(value => value.placeholder?.type === 'sldNum');
 const footed = slide => slide.elements.find(value => value.placeholder?.type === 'ftr');
+
+test('PPTX-E075/E076/E341 keeps ordered notes and handout edits in the native AST until compilation', async () => {
+  const { ast, entries } = parsePptxDocument(raw);
+  const initial = ast.presentation;
+  const notesMaster = initial.notesMasters[0];
+  const handout = initial.handoutMasters[0];
+  const role = (part, kind) => part.elements.find(shape => shape.placeholder?.type === kind);
+  const header = role(notesMaster, 'hdr');
+  const handoutHeader = role(handout, 'hdr');
+  const source = unzipSync(raw);
+  const allowed = new Set([initial.partPath, notesMaster.partPath, handout.partPath,
+    ...initial.slides.map(slide => slide.notes.partPath)]);
+  const resized = { width: 9_144_000, height: 6_858_000 };
+  const bounds = { ...header.bounds, x: header.bounds.x + 381_000 };
+  const move = { kind: 'presentation.setAuxiliaryMasterPlaceholder', masterPartPath: notesMaster.partPath, shapeId: header.id, bounds };
+  const resize = { kind: 'presentation.setHandoutPaper', masterPartPath: handout.partPath, ...resized };
+  const box = (rect, factorX, factorY) => ({
+    x: Math.round(rect.x * factorX), y: Math.round(rect.y * factorY),
+    width: Math.round(rect.width * factorX), height: Math.round(rect.height * factorY),
+  });
+  const originalBodies = initial.slides.map(slide => slide.notes.text);
+  const snapshot = { ast, sourceEntries: entries, revision: 0, legacyFallbackCount: 0 };
+  const moveOnly = applyPptxTransaction(snapshot, move);
+  assert.strictEqual(moveOnly.sourceEntries, entries);
+  assert.strictEqual(moveOnly.ast.source, ast.source);
+  assert.deepEqual(moveOnly.result.changedParts, [notesMaster.partPath]);
+  assert.deepEqual(moveOnly.ast.presentation.notesSize, initial.notesSize);
+  const localSlide = initial.slides[1];
+  const authored = role({ elements: localSlide.notes.directElements }, 'body');
+  assert.ok(authored);
+  for (const [index, commands] of [[move, resize], [resize, move]].entries()) {
+    const noteBounds = index === 0 ? box(bounds, 4 / 3, 3 / 4) : bounds;
+    const handoutBounds = box(handoutHeader.bounds, 4 / 3, 3 / 4);
+    const batch = { kind: 'document.batch', commands };
+    const result = applyPptxTransaction(snapshot, batch);
+    assert.strictEqual(result.sourceEntries, entries);
+    assert.strictEqual(result.ast.source, ast.source);
+    assert.deepEqual(result.ast.auxiliaryPaperEdits.map(edit => edit.kind),
+      index === 0 ? ['placeholder', 'resize'] : ['resize', 'placeholder']);
+    assert.deepEqual(role(result.ast.presentation.notesMasters[0], 'hdr').bounds, noteBounds);
+    assert.deepEqual(role(result.ast.presentation.handoutMasters[0], 'hdr').bounds, handoutBounds);
+    for (const [slideIndex, slide] of initial.slides.entries()) {
+      const updated = result.ast.presentation.slides[slideIndex];
+      const byId = new Map(updated.notes.directElements.map(shape => [shape.id, shape]));
+      for (const shape of slide.notes.directElements) {
+        const current = byId.get(shape.id);
+        assert.deepEqual(current.bounds, shape.transformExplicit ? box(shape.bounds, 4 / 3, 3 / 4) : shape.bounds);
+      }
+    }
+    const current = createPptxDocumentSession(fixture, raw);
+    try {
+      const before = current.ast();
+      assert.throws(() => current.apply({ kind: 'document.batch', commands: [...commands, { ...resize, width: 0 }] }),
+        /paper dimensions/u);
+      assert.strictEqual(current.ast(), before);
+      current.apply(batch);
+      const ready = current.ast();
+      assert.deepEqual(ready.presentation.notesSize, resized);
+      const live = current.preview().presentation;
+      assert.deepEqual(live.notesSize, resized);
+      assert.deepEqual(role(live.notesMasters[0], 'hdr').bounds, noteBounds);
+      assert.deepEqual(role(live.handoutMasters[0], 'hdr').bounds, handoutBounds);
+      const read = selector => current.preview({ view: 'pptx-agent-ast', selector: { scope: 'auxiliary-master', ...selector } });
+      const roster = read({ limit: 1 });
+      assert.equal(roster.revision, current.state().revision);
+      assert.deepEqual(roster.pptx.paperSize, resized);
+      assert.deepEqual([roster.pptx.masters.total, roster.pptx.masters.nextOffset], [2, 1]);
+      assert.equal(roster.pptx.masters.items[0].kind, 'notes');
+      assert.equal(read({ offset: 1, limit: 1 }).pptx.masters.items[0].kind, 'handout');
+      const notes = read({ masterPartPath: notesMaster.partPath, shapeId: header.id }).pptx;
+      assert.equal(notes.shape.nodeId, `pptx:auxiliary-master:${notesMaster.partPath}:shape:${header.id}`);
+      assert.deepEqual(notes.shape.bounds, noteBounds);
+      const agentHandout = read({ masterPartPath: handout.partPath, limit: 1 }).pptx;
+      assert.equal(agentHandout.shapes.items.length, 1);
+      assert.ok(agentHandout.shapes.nextOffset);
+      assert.deepEqual(read({ masterPartPath: handout.partPath, shapeId: handoutHeader.id }).pptx.shape.bounds, handoutBounds);
+      assert.throws(() => read({ masterPartPath: initial.partPath }), /母版不存在/u);
+      assert.strictEqual(current.ast(), ready);
+      assert.strictEqual(current.ast().source, before.source);
+      assert.equal(current.undo(), true);
+      assert.strictEqual(current.ast(), before);
+      assert.equal(current.redo(), true);
+      assert.strictEqual(current.ast(), ready);
+      assert.equal(current.state().legacyFallbackCount, 0);
+      const saved = current.save();
+      const zip = unzipSync(saved);
+      assert.deepEqual(Object.keys(zip).sort(), Object.keys(source).sort());
+      const touched = Object.keys(zip).filter(part => Buffer.compare(zip[part], source[part]) !== 0);
+      assert.ok(touched.includes(initial.partPath) && touched.includes(notesMaster.partPath) && touched.includes(handout.partPath));
+      assert.ok(touched.every(part => allowed.has(part)), JSON.stringify(touched));
+      const cold = createPptxDocumentSession(fixture, saved);
+      try {
+        const deck = cold.ast().presentation;
+        assert.deepEqual(deck.notesSize, resized);
+        assert.deepEqual(role(deck.notesMasters[0], 'hdr').bounds, noteBounds);
+        assert.deepEqual(role(deck.handoutMasters[0], 'hdr').bounds, handoutBounds);
+        assert.deepEqual(deck.slides.map(slide => slide.notes.text), originalBodies);
+        for (const [slideIndex, slide] of deck.slides.entries()) {
+          const working = live.slides[slideIndex];
+          assert.deepEqual(slide.notes.elements.map(shape => shape.bounds), working.notes.elements.map(shape => shape.bounds));
+        }
+        const schema = await cold.validateSchema({});
+        assert.deepEqual([schema.checkedParts, schema.invalidParts], [38, 0], JSON.stringify(schema.issues));
+      } finally { cold.close() }
+      mkdirSync(output, { recursive: true });
+      writeFileSync(join(output, `pptx-57-${index === 0 ? 'move-then-resize' : 'resize-then-move'}-native-reopened.pptx`), saved);
+    } finally { current.close() }
+  }
+  assert.deepEqual(readFileSync(fixture), raw);
+});
 
 test('PPTX-E340–E343 round trip notes, native handout paper and per-slide footer fields', () => {
   const native = createPptxDocumentSession(fixture, raw);
