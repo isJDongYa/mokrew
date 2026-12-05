@@ -5,7 +5,7 @@ import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
 import { SUPPORTED_PPTX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
 
 type Syntax = Parameters<typeof parseOfficeMathElement>[0];
-export type PptxOfficeMathNode = ReturnType<typeof parseOfficeMathElement>;
+type PptxOfficeMathNode = ReturnType<typeof parseOfficeMathElement>;
 type Profile = Readonly<{ presentationml: string; drawingml: string }>;
 const mc = OOXML_NAMESPACE.markupCompatibility;
 

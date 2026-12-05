@@ -1,5 +1,6 @@
-import type { PptxOfficeMathNode } from '../parser/mathMarkup.js';
+import type { parseOfficeMathElement } from '@mokrew/document/opc/ooxml/office-math';
 
+type PptxOfficeMathNode = ReturnType<typeof parseOfficeMathElement>;
 export type PptxMathProjection = Readonly<{
   id: string;
   ordinal: number;
