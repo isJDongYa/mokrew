@@ -2,6 +2,7 @@ import { documentFormat } from '@mokrew/contracts/file-format';
 import type { DocumentAsset, DocumentEngine, DocumentFields, Format, OpenDocument } from '@mokrew/contracts/document-engine';
 
 export type NativeSession = {
+  assertEditable?(modifyPassword?: string): boolean | void;
   apply(command: DocumentFields): unknown;
   undo(): boolean;
   redo(): boolean;
@@ -30,10 +31,15 @@ export class NativeFormat implements DocumentEngine {
 
   constructor(readonly format: Format, private readonly driver: FormatDriver) {}
   probe(name: string, signature?: Uint8Array): boolean { return documentFormat(name, signature) === this.format }
-  private async load(source: OpenDocument): Promise<LiveDocument> {
+  private async load({ modifyPassword, ...source }: OpenDocument): Promise<LiveDocument> {
     const native = await this.driver.open(source);
     if (native) {
       try {
+        if (this.format === 'pptx' && modifyPassword !== undefined) {
+          if (!native.assertEditable) throw new Error('此演示文稿引擎不支持修改密码');
+          native.assertEditable(modifyPassword);
+        }
+        if (source.history.length) native.assertEditable?.();
         for (let i = 0; i < source.history.length; i++) {
           if (i === source.cleanCursor) native.acceptSaved();
           native.apply(source.history[i]!);
@@ -67,10 +73,28 @@ export class NativeFormat implements DocumentEngine {
     if (!native) throw new Error('当前文档仅可预览，原生编辑不可用');
     return native;
   }
-  editable(id: string): void { this.requireNative(id) }
-  apply(id: string, command: DocumentFields): unknown { return this.requireNative(id).apply(command) }
-  undo(id: string): boolean { return this.requireNative(id).undo() }
-  redo(id: string): boolean { return this.requireNative(id).redo() }
+  editable(id: string, modifyPassword?: string): boolean | void {
+    const native = this.requireNative(id);
+    if (modifyPassword !== undefined && this.format === 'pptx' && !native.assertEditable) {
+      throw new Error('此演示文稿引擎不支持修改密码');
+    }
+    return native.assertEditable?.(modifyPassword);
+  }
+  apply(id: string, command: DocumentFields): unknown {
+    const native = this.requireNative(id);
+    native.assertEditable?.();
+    return native.apply(command);
+  }
+  undo(id: string): boolean {
+    const native = this.requireNative(id);
+    native.assertEditable?.();
+    return native.undo();
+  }
+  redo(id: string): boolean {
+    const native = this.requireNative(id);
+    native.assertEditable?.();
+    return native.redo();
+  }
   async project(id: string, request: DocumentFields, signal?: AbortSignal): Promise<unknown> {
     signal?.throwIfAborted();
     const value = this.get(id);

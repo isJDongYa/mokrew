@@ -12,6 +12,7 @@ import { compilePptxArchive } from './compiler/package.js';
 import { pptxPreviewResource, projectPptxPresentationAst } from './render/presentationProjection.js';
 import { searchPptxPresentation } from './render/searchProjection.js';
 import { applyPptxTransaction } from './editor/transaction.js';
+import { createPptxModificationGate } from './editor/modifyVerifier.js';
 import { inspectPptxTimingAst } from './ast/timingStructure.js';
 import { retainPptxNodeIdentities } from './ast/nodeIdentity.js';
 import { readPptxResourceBytes } from './ast/resourceBytes.js';
@@ -29,6 +30,7 @@ const officeEntropy = { bytes: randomBytes };
 export function createPptxDocumentSession(filePath, input, options = {}) {
   if (!/\.(?:pptx|pptm|potx|potm|ppsx|ppsm)$/iu.test(filePath)) throw new Error('PPTX document session requires a PowerPoint OOXML file');
   const { ast: initialAst, entries: initialEntries, physicalEntries: sourcePhysicalEntries } = parsePptxDocument(input);
+  const assertEditable = createPptxModificationGate(initialAst.modifyVerifier);
   let sourceEntries = initialEntries;
   let documentAst = initialAst;
   let branchIdentityAst;
@@ -74,6 +76,7 @@ export function createPptxDocumentSession(filePath, input, options = {}) {
       archiveMode === 'incremental' ? { incrementalFrom: input } : {}).bytes;
   };
   const mutate = (command, { derived = false, baseRevision } = {}) => {
+    assertEditable();
     const before = snapshot();
     const historyBefore = derived ? [...history] : undefined;
     // A discarded undo branch reserves its IDs for the next real edit without dirtying a clean snapshot.
@@ -144,11 +147,13 @@ export function createPptxDocumentSession(filePath, input, options = {}) {
 
   const session = {
     state,
+    assertEditable,
     ast: () => documentAst,
     apply: (command, { baseRevision } = {}) => mutate(command, { baseRevision }),
     applyDerived: (command) => mutate(command, { derived: true }),
     undo() {
       if (cursor === 0) return false;
+      assertEditable();
       restore(history[cursor - 1].before);
       cursor -= 1;
       revision += 1;
@@ -156,6 +161,7 @@ export function createPptxDocumentSession(filePath, input, options = {}) {
     },
     redo() {
       if (cursor >= history.length) return false;
+      assertEditable();
       restore(history[cursor].after);
       cursor += 1;
       revision += 1;

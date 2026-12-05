@@ -293,6 +293,8 @@ try {
       transitionSound: ['./check-pptx-transition-sound-desktop.mjs', 'pptxTransitionSoundFixtures', 'checkPptxTransitionSoundDesktop'],
       timing: ['./check-pptx-timing-desktop.mjs', 'pptxTimingFixtures', 'checkPptxTimingDesktop'],
       strictTiming: ['./check-pptx-strict-timing-desktop.mjs', 'pptxStrictTimingFixtures', 'checkPptxStrictTimingDesktop'],
+      modifyVerifierLifecycle: ['./check-pptx-modify-verifier-lifecycle-desktop.mjs',
+        'pptxModifyVerifierLifecycleFixtures', 'checkPptxModifyVerifierLifecycleDesktop'],
       auxiliaryMasters: ['./check-pptx-auxiliary-masters-desktop.mjs', 'pptxAuxiliaryMastersFixtures', 'checkPptxAuxiliaryMastersDesktop'],
       packageEditing: ['./check-pptx-package-editing-desktop.mjs', 'pptxPackageEditingFixtures', 'checkPptxPackageEditingDesktop'],
       textFlow: ['./check-pptx-text-flow-desktop.mjs', 'pptxTextFlowFixtures', 'checkPptxTextFlowDesktop'],

@@ -1,6 +1,7 @@
 import { officePasswordRequiredCode, pdfCertificateRequiredCode, pdfExternalXrefRequiredCode, pdfPasswordRequiredCode } from '@mokrew/contracts/pdf-protection';
 import { isOfficeSaveConflictCode } from '@mokrew/contracts/document-version';
 import { requestDocumentPassword, requestPdfCertificate } from './pdf-protection.js';
+import { pptxModifyPasswordRequiredCode } from '@mokrew/contracts/presentation-protection';
 import { extent, sessionDraftKey, shrinkingDocks, tabKey, toolOwnerArgs, toolOwnerKey } from '@mokrew/workbench/workbench';
 import type { Direction, Rect, SessionHome, Tab, ToolOwner } from '@mokrew/workbench/workbench';
 import { changeWindowLayout, displayedDocks, dockNumbers, editorTab, initialWindowLayout,
@@ -316,7 +317,8 @@ export class Workbench {
     if (!response.ok) {
       const error = new Error(body.error ?? String(response.status));
       if (body.code === pdfExternalXrefRequiredCode) throw Object.assign(error, { code: body.code, fileName: body.fileName });
-      throw body.code === pdfPasswordRequiredCode || body.code === pdfCertificateRequiredCode || body.code === officePasswordRequiredCode || isOfficeSaveConflictCode(body.code)
+      throw body.code === pdfPasswordRequiredCode || body.code === pdfCertificateRequiredCode || body.code === officePasswordRequiredCode
+        || body.code === pptxModifyPasswordRequiredCode || isOfficeSaveConflictCode(body.code)
         ? Object.assign(error, { code: body.code }) : error;
     }
     return body.result;

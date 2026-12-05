@@ -119,6 +119,7 @@ export interface DocumentEntry {
   mode: 'read' | 'edit';
   peerDiskVersion?: string;
   password?: string;
+  modifyPasswordCredential?: string;
   pdfXrefCompanions?: PdfXrefCompanion[];
   pending?: { hash: string; path: string; cursor: number; wordBackup?: string };
 }
@@ -172,6 +173,8 @@ export class Documents {
         || entry.pdfXrefCompanions.length > xrefCompanionLimit || entry.pdfXrefCompanions.some(item =>
           !xrefStorageId.test(item.id) || !pdfExternalXrefName.test(item.name) || !isAbsolute(item.path)
           || basename(item.path) !== item.name || !/^[a-f0-9]{64}$/u.test(item.hash)))
+      || entry.modifyPasswordCredential !== undefined && (entry.format !== 'pptx'
+        || typeof entry.modifyPasswordCredential !== 'string' || !/^[a-f0-9-]{36}$/u.test(entry.modifyPasswordCredential))
       || !Number.isInteger(entry.revision) || entry.revision < 0
       || !Number.isInteger(entry.cursor) || entry.cursor < 0 || entry.cursor > length
       || !Number.isInteger(entry.cleanCursor) || entry.cleanCursor < -1 || entry.cleanCursor > length
@@ -194,6 +197,9 @@ export class Documents {
     this.checkState(entry);
     return { id: entry.id, name: entry.name, path: entry.path, bytes: this.bytes(entry),
       password: entry.password ? this.credentials.get(entry.password) : undefined,
+      ...(entry.modifyPasswordCredential ? {
+        modifyPassword: documentPassword(JSON.parse(this.credentials.get(entry.modifyPasswordCredential))),
+      } : {}),
       ...(entry.pdfXrefCompanions ? { pdfExternalXrefFiles: new Map(entry.pdfXrefCompanions.map(item => {
         const bytes = this.readPdfXrefCompanion(join(this.folder, item.id));
         if (versionOf(bytes) !== item.hash) throw new Error('已保存的 PDF 交叉引用文件校验失败，请重新打开 PDF 并选择文件。');
@@ -317,7 +323,7 @@ export class Documents {
 
   private view(entry: DocumentEntry) {
     const { history: _history, protectedHistory: _protectedHistory, password: _password, pending: _pending,
-      pdfXrefCompanions: _pdfXrefCompanions, peerDiskVersion, ...display } = entry;
+      modifyPasswordCredential: _modifyPasswordCredential, pdfXrefCompanions: _pdfXrefCompanions, peerDiskVersion, ...display } = entry;
     const peerChanges = entry.format === 'xlsx' && entry.path ? {
       drafts: (this.store.read().documents ?? []).filter(peer => peer.id !== entry.id && peer.path === entry.path
         && peer.format === 'xlsx' && peer.cursor !== peer.cleanCursor).length,
@@ -686,10 +692,34 @@ export class Documents {
     return this.resources.create(entry.name + '-page-' + page + '.png', asset.bytes, this.tools.scope(context), asset.mimeType);
   }
 
-  async mode(id: string, editing: boolean): Promise<ReturnType<Documents['view']>> {
+  async mode(id: string, editing: boolean, suppliedPassword?: unknown, revision?: unknown, signal?: AbortSignal): Promise<ReturnType<Documents['view']>> {
     const entry = this.get(id);
-    if (editing) (await this.engine(entry)).editable(id);
-    return this.update(id, entry.revision, item => { item.mode = editing ? 'edit' : 'read' });
+    if (revision !== undefined && revision !== entry.revision) throw new Error('请先读取当前文档版本');
+    if (!editing) return this.update(id, entry.revision, item => { item.mode = 'read' });
+    const modifyPassword = entry.format === 'pptx' && suppliedPassword !== undefined
+      ? documentPassword(suppliedPassword) : undefined;
+    const provider = await this.engine(entry);
+    signal?.throwIfAborted();
+    if (this.get(id).revision !== entry.revision) throw new Error('文档版本已更改');
+    const unlocked = provider.editable(id, modifyPassword);
+    let credential: string | undefined;
+    let updated: ReturnType<Documents['view']>;
+    try {
+      if (unlocked === true && modifyPassword !== undefined) credential = this.credentials.put(JSON.stringify(modifyPassword));
+      updated = this.update(id, entry.revision, item => {
+        item.mode = 'edit';
+        if (credential) item.modifyPasswordCredential = credential;
+      });
+    } catch (error) {
+      if (unlocked === true) {
+        provider.close(id);
+        this.engines.delete(id);
+      }
+      if (credential) this.credentials.remove(credential);
+      throw error;
+    }
+    if (credential && entry.modifyPasswordCredential) this.credentials.remove(entry.modifyPasswordCredential);
+    return updated;
   }
   private update(id: string, revision: number, change: (entry: DocumentEntry) => void): ReturnType<Documents['view']> {
     return this.store.write(next => {
@@ -875,6 +905,7 @@ export class Documents {
     if (path !== entry.path && extname(path).toLowerCase() !== extension)
       throw new Error('另存路径须使用相同格式');
     const compiledBy = await this.engine(entry);
+    if (entry.format === 'pptx' && path === entry.path) compiledBy.editable(id);
     const bytes = Buffer.from(await compiledBy.serialize(id, this.historyLength(entry) === 0));
     for (const companion of entry.pdfXrefCompanions ?? []) {
       if (dirname(path) !== dirname(companion.path)) {
@@ -1112,10 +1143,15 @@ export class Documents {
     const entry = this.get(id);
     await this.closeLive(id);
     this.engines.delete(id);
-    this.store.write(next => { next.documents = (next.documents ?? []).filter(item => item.id !== id) });
+    const modifyPasswordCredential = this.store.write(next => {
+      const credential = next.documents?.find(item => item.id === id)?.modifyPasswordCredential;
+      next.documents = (next.documents ?? []).filter(item => item.id !== id);
+      return credential;
+    });
     this.files.unlinkSync(join(this.folder, entry.id));
     for (const companion of entry.pdfXrefCompanions ?? []) this.files.unlinkSync(join(this.folder, companion.id));
     if (entry.password) this.credentials.remove(entry.password);
+    if (modifyPasswordCredential) this.credentials.remove(modifyPasswordCredential);
     if (entry.protectedHistory) this.credentials.remove(entry.protectedHistory.credential);
     return { closed: true };
   }
@@ -1286,7 +1322,8 @@ export const documentOperations = {
   'document.pdfSign': (owner, args, signal) => owner.signPdf(documentId(owner, args, signal), args, owner.context(args, signal)),
   'document.pdfTimestamp': (owner, args, signal) => owner.timestampPdf(documentId(owner, args, signal), args, owner.context(args, signal)),
   'document.resource': (owner, args, signal) => owner.previewResource(documentId(owner, args, signal), string(args.resource, '文档资源'), args.revision),
-  'document.mode': (owner, args, signal) => owner.mode(documentId(owner, args, signal), args.edit === true),
+  'document.mode': (owner, args, signal) => owner.mode(documentId(owner, args, signal), args.edit === true,
+    args.modifyPassword, args.revision, signal),
   'document.command': (owner, args, signal) => owner.command(documentId(owner, args, signal), args),
   'document.save': (owner, args, signal) => {
     const id = documentId(owner, args, signal);

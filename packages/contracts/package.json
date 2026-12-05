@@ -30,6 +30,10 @@
       "types": "./src/document-version.ts",
       "default": "./dist/document-version.js"
     },
+    "./presentation-protection": {
+      "types": "./src/presentation-protection.ts",
+      "default": "./dist/presentation-protection.js"
+    },
     "./pdf-protection": {
       "types": "./src/pdf-protection.ts",
       "default": "./dist/pdf-protection.js"

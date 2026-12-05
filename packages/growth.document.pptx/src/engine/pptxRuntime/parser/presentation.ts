@@ -10,6 +10,7 @@ import { inspectPptxPackage } from '../presentation/package.js';
 import { parsePptxPresentationModel } from '../presentation/presentationModel.js';
 import { readPptxMarkupPart, sourcePptxSlideMarkup, type PptxOpaqueMarkup } from './markup.js';
 import { capturePptxTypefaces } from './typefaces.js';
+import { parsePptxModificationVerifier } from './modifyVerifier.js';
 
 export function parsePptxPresentationAst(entries: ReadonlyMap<string, Uint8Array>, inspection = inspectPptxPackage(entries),
   selectedSlideIds?: ReadonlySet<string>) {
@@ -19,6 +20,7 @@ export function parsePptxPresentationAst(entries: ReadonlyMap<string, Uint8Array
   const textBodiesBySlide = Object.create(null);
   const mediaSourcesBySlide = Object.create(null);
   let textInheritance;
+  let modifyVerifier;
   const authoredShapeIdsBySlide = Object.create(null);
   const authoredGroupShapeIdsBySlide = Object.create(null);
   const masterDesignIdentities = Object.create(null);
@@ -26,6 +28,11 @@ export function parsePptxPresentationAst(entries: ReadonlyMap<string, Uint8Array
   const slideIdsByPart = new Map(inspection.parts.slides.map(({ id, partPath }) => [partPath, id]));
   const readMarkup = partPath => {
     const document = readPptxMarkupPart(entries, partPath, item => opaqueMarkup.push(item));
+    if (partPath === inspection.parts.presentation) {
+      const namespace = inspection.profile.presentationml;
+      const root = firstOoxmlElement(document, namespace, 'presentation');
+      if (root) modifyVerifier = parsePptxModificationVerifier(root, namespace, inspection.profile.conformance === 'transitional');
+    }
     const slideId = slideIdsByPart.get(partPath);
     if (slideId !== undefined || layoutParts.has(partPath)) {
       const root = document.children.find(node => node.kind === 'element');
@@ -94,6 +101,7 @@ export function parsePptxPresentationAst(entries: ReadonlyMap<string, Uint8Array
         .filter(slide => slide.retiredShapeIds.length).map(slide => [slide.id, slide.retiredShapeIds]))),
     }),
     source,
+    ...(modifyVerifier ? { modifyVerifier } : {}),
     authoredTypefaces: capturePptxTypefaces(entries, source.parts),
     resourcePaths: Object.freeze([...resourcePaths].sort()),
     resourceMimeTypes: Object.freeze(resourceMimeTypes),

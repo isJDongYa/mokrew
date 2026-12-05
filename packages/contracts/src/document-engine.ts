@@ -3,6 +3,8 @@ import type { PdfAccessPermission } from './pdf-protection.js';
 export { officePasswordRequiredCode, pdfCertificateRequiredCode, pdfPasswordRequiredCode, pdfAccessPermissions } from './pdf-protection.js';
 export type { PdfAccessPermission } from './pdf-protection.js';
 
+export { pptxModifyPasswordRequiredCode } from './presentation-protection.js';
+
 export type Format = 'docx' | 'xlsx' | 'pptx' | 'pdf';
 export type DocumentFields = Record<string, unknown>;
 export interface OpenDocument {
@@ -11,6 +13,7 @@ export interface OpenDocument {
   path?: string;
   bytes: Uint8Array;
   password?: string;
+  modifyPassword?: string;
   pdfRecipient?: { bundle: Uint8Array; password: string };
   pdfExternalXrefFiles?: ReadonlyMap<string, Uint8Array>;
   history: readonly DocumentFields[];
@@ -22,7 +25,7 @@ export interface DocumentEngine {
   probe(name: string, signature?: Uint8Array): boolean;
   open(source: OpenDocument): Promise<void>;
   project(id: string, request: DocumentFields, signal?: AbortSignal): Promise<unknown>;
-  editable(id: string): void;
+  editable(id: string, modifyPassword?: string): boolean | void;
   apply(id: string, command: DocumentFields): unknown;
   undo(id: string): boolean;
   redo(id: string): boolean;

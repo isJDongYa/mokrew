@@ -116,7 +116,8 @@ import { showPdfXlsxConversion } from './pdf-xlsx-conversion.js';
 import { mountPdfPrintLayout, type PdfPrintSource } from './pdf-print-layout.js';
 import { showPdfSignatures } from './pdf-signatures.js';
 import { openPdfSigning } from './pdf-signing.js';
-import { openPdfProtection, openOfficePackageProtection } from './pdf-protection.js';
+import { openPdfProtection, openOfficePackageProtection, requestDocumentPassword } from './pdf-protection.js';
+import { pptxModifyPasswordRequiredCode } from '@mokrew/contracts/presentation-protection';
 import type { PdfReadAccess } from '@mokrew/contracts/document-engine';
 import { mountPdfFormFields, orderPdfFormFields } from './pdf-form-controls.js';
 import { renderOfficeChart } from './office-chart.js';
@@ -205,7 +206,7 @@ import { exportSlideBackgroundImage, paintSlideBackground, slidePaintCss, waitFo
 import { slideNotesDocument } from './slide-notes-document.js';
 import { mountSlideNotesPane } from './slide-notes-pane.js';
 
-type View = Omit<DocumentEntry, 'history' | 'password' | 'pending' | 'peerDiskVersion'> & { dirty: boolean; canUndo: boolean; canRedo: boolean;
+type View = Omit<DocumentEntry, 'history' | 'password' | 'modifyPasswordCredential' | 'pending' | 'peerDiskVersion'> & { dirty: boolean; canUndo: boolean; canRedo: boolean;
   astRevision?: number;
   peerChanges?: { drafts: number; saved: boolean } };
 type Fields = Record<string, unknown>;
@@ -1074,7 +1075,19 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         slideViewport?.remember();
         if (!edit) slideEditorSelection = slideNativeSelection();
       }
-      document = await app.api<View>('document.mode', { ...scope, edit });
+      let updated: View | undefined;
+      try {
+        updated = await app.api<View>('document.mode', { ...scope, edit });
+      } catch (error) {
+        if (!edit || document.format !== 'pptx' || !(error instanceof Error)
+          || !('code' in error) || error.code !== pptxModifyPasswordRequiredCode) throw error;
+        const revision = document.revision;
+        updated = await requestDocumentPassword(app, document.name, pptxModifyPasswordRequiredCode,
+          (modifyPassword, signal) => app.api<View>('document.mode', { ...scope, edit, revision, modifyPassword }, signal),
+          viewEvents.signal);
+      }
+      if (!updated || disposed) return;
+      document = updated;
       if (previousPdfTarget) {
         if (!edit) pdfEditSelection = { revision: document.revision, target: previousPdfTarget };
         if (pdfRestoreLocation) pdf = pdfRestoreLocation.page;

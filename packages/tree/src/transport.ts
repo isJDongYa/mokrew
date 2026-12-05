@@ -12,7 +12,7 @@ import { entryName, eventReader } from '@mokrew/contracts/entries';
 import type { EntryName, EventCursor } from '@mokrew/contracts/entries';
 import { themeCss } from '@mokrew/workbench/theme/theme';
 import { errorText, record, string } from '@mokrew/contracts/schema';
-import { officePasswordRequiredCode, pdfCertificateRequiredCode, pdfPasswordRequiredCode } from '@mokrew/contracts/document-engine';
+import { officePasswordRequiredCode, pdfCertificateRequiredCode, pdfPasswordRequiredCode, pptxModifyPasswordRequiredCode } from '@mokrew/contracts/document-engine';
 import { pdfExternalXrefName, pdfExternalXrefRequiredCode } from '@mokrew/contracts/pdf-protection';
 import { isOfficeSaveConflictCode } from '@mokrew/contracts/document-version';
 import { RunningTree } from './startup.js';
@@ -204,7 +204,7 @@ function handle(runtime: RunningTree, token: string, httpEnabled: boolean) {
         && 'fileName' in error && typeof error.fileName === 'string' && pdfExternalXrefName.test(error.fileName))
         json(res, 400, { error: errorText(error), code: error.code, fileName: error.fileName });
       else if (error instanceof Error && 'code' in error && (error.code === pdfPasswordRequiredCode || error.code === pdfCertificateRequiredCode
-        || error.code === officePasswordRequiredCode))
+        || error.code === officePasswordRequiredCode || error.code === pptxModifyPasswordRequiredCode))
         json(res, 400, { error: errorText(error), code: error.code });
       else json(res, 400, { error: errorText(error) });
     }
