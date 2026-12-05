@@ -4981,9 +4981,11 @@ test('PPTX-E092 edits the existing shape text body and preserves its native name
   });
 });
 test('PPTX-E093 nudges an existing drawing one point in the native transform', () => {
-  const original = canvasObject(slides(canvasSample).slides[0]).bounds;
-  nativeChange('pptx', canvasSample, canvasTransform({ x: original.x + 12700 }),
-    canvasAssertBounds({ ...original, x: original.x + 12700 }));
+  const page = slides(canvasSample).slides[0];
+  const object = canvasObject(page);
+  nativeChange('pptx', canvasSample, { kind: 'presentation.nudgeShapes', slideId: page.id,
+    shapeIds: [object.id], dx: 12700, dy: 0 },
+  canvasAssertBounds({ ...object.bounds, x: object.bounds.x + 12700 }));
 });
 test('PPTX-E094 stores the precise position independently of dimensions', () => {
   const placement = { x: 12700 * 92.5, y: 12700 * 139.25 };
@@ -7117,7 +7119,8 @@ test('PPTX-E228/E229/E230/E231/E232 reject unsafe ranges, keep equal tracks clea
     });
     edit('e244-point',2,'setChartPointLabel',{ seriesIndex:0,pointIndex:2,text:'Witness check' },({ series,labels }) => {
       assert.deepEqual(series[0].points.map(({ index,text,position }) => [index,text,position]),[[2,'Witness check','outEnd']]);
-      assert.deepEqual(series[0].labels,labels);
+      assert.deepEqual(series[0].labels,{});
+      assert.equal(labels.position,'ctr');
     });
   });
   test('PPTX-E240/E241/E244 reject invalid chart edits and allow resetting automatic layout', () => {
