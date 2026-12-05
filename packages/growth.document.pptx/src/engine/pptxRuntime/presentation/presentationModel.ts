@@ -17,6 +17,7 @@ import {
   parsePptxTextBody,
   parsePptxTheme,
   pptxThemeWithColorMap,
+  projectPptxThemeMarkup,
   PPTX_STANDARD_COLOR_MAP,
 } from './drawingModel.js';
 import { parsePptxViewProperties } from './viewProperties.js';
@@ -38,7 +39,7 @@ const SECTION_EXTENSION_URI = '{521415D9-36F7-43E2-AB2F-B90AF26B5E84}';
 const LEGACY_COMMENT_PRESENCE_EXTENSION_URI = '{19B8F6BF-5375-455C-9EA6-DF929625EA0E}';
 
 export function parsePptxPresentationModel(entries, addResource = () => '', inspection = inspectPptxPackage(entries),
-  readMarkup = partPath => readPptxMarkupPart(entries, partPath), captureSlideText, captureSlideMedia) {
+  readMarkup = partPath => readPptxMarkupPart(entries, partPath), captureSlideText, captureSlideMedia, captureTextInheritance) {
   const { packageModel, parts, profile } = inspection;
   const presentationRoot = root(readMarkup(parts.presentation));
   const defaultTextStyle = firstChild(presentationRoot, 'defaultTextStyle');
@@ -119,6 +120,16 @@ export function parsePptxPresentationModel(entries, addResource = () => '', insp
       } : {}),
     });
   });
+  if (captureTextInheritance) {
+    const freeze = node => node && freezePptxTextMarkup(sourcePptxTextMarkup(node));
+    captureTextInheritance(Object.freeze({
+      defaults: freeze(defaultTextStyle),
+      parts: Object.freeze(Object.fromEntries([...textStylesByPart].map(([part, { defaults, placeholders }]) => [part,
+        Object.freeze({ defaults: freeze(defaults), placeholders: Object.freeze(Object.fromEntries(
+          [...placeholders].map(([id, node]) => [id, freeze(node)]),
+        )) })]))),
+    }));
+  }
   const layoutsByPart = new Map(layouts.map((layout) => [layout.partPath, layout]));
   const slideSize = Object.freeze({
     width: positiveNumber(attribute(slideSizeNode, 'cx'), DEFAULT_SLIDE_SIZE.width),
@@ -202,9 +213,8 @@ function parseSlide({ readMarkup, slideSize, addResource, commentAuthors, modern
   const shapeTree = firstChild(commonSlide, 'spTree');
   const layout = record.layout ? layoutsByPart.get(record.layout.partPath) : undefined;
   const master = record.master ? mastersByPart.get(record.master.partPath) : undefined;
-  const theme = effectivePartTheme(entries, record.relationships, slideRoot,
-    layout?.theme ?? master?.theme ?? (record.theme ? themes.get(record.theme.partPath) : undefined),
-    master?.theme?.colorMap);
+  const themeSource = slideThemeSource(record.relationships, slideRoot, readMarkup, record.theme?.partPath);
+  const theme = projectPptxSlideTheme(themeSource, layout, master, record.theme && themes.get(record.theme.partPath));
   const textBoxes = captureSlideText ? Object.create(null) : undefined;
   const rawElements = parsePptxShapeTree({
     entries,
@@ -295,6 +305,7 @@ function parseSlide({ readMarkup, slideSize, addResource, commentAuthors, modern
     ...(layout ? { layout: partReference(layout) } : {}),
     ...(master ? { master: partReference(master) } : {}),
     ...(theme ? { theme } : {}),
+    themeSource,
     notes,
     comments,
     modernComments,
@@ -455,8 +466,25 @@ function mergePlaceholder(base, direct) {
   };
 }
 
-export function resolvePptxSlidePlaceholders(elements, layoutElements, masterElements) {
-  return resolveSlidePlaceholders(elements, layoutElements, masterElements);
+export function resolvePptxSlidePlaceholders(elements, layoutElements, masterElements, source) {
+  return resolveSlidePlaceholders(elements, layoutElements, masterElements, source);
+}
+
+export function pptxSlideTextInheritance(placeholder, layout, master, inheritance) {
+  if (!placeholder || placeholder.index === 0xffffffff || !inheritance) return { styles: Object.freeze([]) };
+  const sources = findPlaceholderSources(placeholder, layout?.elements ?? [], master?.elements ?? []);
+  const layoutStyles = inheritance.parts[layout?.partPath];
+  const masterStyles = inheritance.parts[master?.partPath];
+  const type = masterPlaceholderType(sources.type);
+  const role = type === 'title' ? 'titleStyle' : type === 'body' || type === 'subTitle' ? 'bodyStyle' : 'otherStyle';
+  return {
+    styles: Object.freeze([layoutStyles?.placeholders[sources.layout?.id], masterStyles?.placeholders[sources.master?.id],
+      firstChild(masterStyles?.defaults, role), inheritance.defaults].filter(Boolean)),
+    properties: Object.freeze({
+      ...sources.master?.textBody?.properties,
+      ...sources.layout?.textBody?.properties,
+    }),
+  };
 }
 
 export function inheritedPptxSlideElements(layout, master, showMasterShapes) {
@@ -506,6 +534,33 @@ function parseInheritedPart({ readMarkup, addResource, entries, packageModel, re
         inheritedPlaceholderTextStyles(placeholder, undefined, master, textStylesByPart, defaultTextStyle, defaults) : undefined,
     }),
   });
+}
+
+function slideThemeSource(relationships, slideRoot, readMarkup, fallbackPart) {
+  const override = firstChild(slideRoot, 'clrMapOvr');
+  const mapping = firstChild(slideRoot, 'clrMap') ?? firstChild(override, 'overrideClrMapping');
+  const themeOverride = relationships.find(({ type, targetMode }) =>
+    type.endsWith('/themeOverride') && targetMode === 'Internal');
+  const background = firstChild(firstChild(slideRoot, 'cSld'), 'bg');
+  const ownThemeRoot = themeOverride && root(readMarkup(themeOverride.resolvedTarget));
+  return Object.freeze({
+    ...(mapping ? { mapping: freezePptxTextMarkup(sourcePptxTextMarkup(mapping)) } : {}),
+    useMasterMapping: Boolean(firstChild(override, 'masterClrMapping')),
+    ...(fallbackPart ? { fallbackPart } : {}),
+    ...(background ? { background: freezePptxTextMarkup(background) } : {}),
+    ...(ownThemeRoot ? {
+      override: freezePptxTextMarkup(sourcePptxTextMarkup(ownThemeRoot)), overridePart: themeOverride.resolvedTarget,
+    } : {}),
+  });
+}
+
+export function projectPptxSlideTheme(source = {}, layout, master, fallback) {
+  const theme = layout?.theme ?? master?.theme ?? fallback;
+  const masterColorMap = master?.theme?.colorMap ?? PPTX_STANDARD_COLOR_MAP;
+  const colorMap = source.mapping ? parsePptxColorMap(source.mapping, masterColorMap)
+    : source.useMasterMapping ? masterColorMap : theme?.colorMap ?? masterColorMap;
+  const variant = source.override ? projectPptxThemeMarkup(source.override, source.overridePart, theme) : theme;
+  return pptxThemeWithColorMap(variant, colorMap);
 }
 
 function effectivePartTheme(entries, relationships, root, theme, masterColorMap = PPTX_STANDARD_COLOR_MAP) {

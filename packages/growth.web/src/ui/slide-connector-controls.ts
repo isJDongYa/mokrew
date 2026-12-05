@@ -17,8 +17,7 @@ export function mountSlideConnectorHandles(app: Workbench, node: HTMLElement, ca
   const handles = element('div','office-slide-connector-handles');
   const own = stringValue(shape.id);
   const target = slideTargets(records(slide.elements));
-  const group = target.find(entry => entry.shape.id === own)?.parent?.id;
-  const siblings = target.filter(entry => entry.parent?.id === group && entry.shape.id !== own && entry.shape.hidden !== true);
+  const eligible = target.filter(entry => entry.shape.id !== own && entry.shape.hidden !== true);
   const connection = (data: unknown): Reference | null => {
     const link = object(data);
     return typeof link.shapeId === 'string' && typeof link.index === 'number' ? { shapeId:link.shapeId,index:link.index } : null;
@@ -41,10 +40,10 @@ export function mountSlideConnectorHandles(app: Workbench, node: HTMLElement, ca
       if (!matrix || !node.parentElement) return;
       const opposite = (edge === 'start' ? new DOMPoint(width,height) : new DOMPoint(0,0)).matrixTransform(matrix);
       const frame = canvas.getBoundingClientRect();
-      const candidates: Candidate[] = siblings.flatMap(({ shape:peer }) => {
+      const candidates: Candidate[] = eligible.flatMap(({ shape:peer }) => {
         const id = stringValue(peer.id);
-        const targetSvg = node.parentElement?.querySelector<SVGSVGElement>(
-          ':scope > [data-slide-shape="' + CSS.escape(id) + '"] > .office-slide-geometry');
+        const targetSvg = canvas.querySelector<SVGSVGElement>(
+          '[data-slide-shape="' + CSS.escape(id) + '"] > .office-slide-geometry');
         const transform = targetSvg?.getScreenCTM();
         if (!transform) return [];
         return records(object(peer.geometry).connections).map((point,index) => {

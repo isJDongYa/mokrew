@@ -9,23 +9,43 @@ import { MEDIA_RELATIONSHIP_TYPE, PPTX_MEDIA_TRACK_RELATIONSHIP } from '../prese
 import { relationshipAttributeValue, relationshipReferences } from '../presentation/editorSlideLifecycle.js';
 import { removeUnusedPptxResourceRelationship } from '../presentation/editorShapesMedia.js';
 import {
-  deletePart, firstChild, firstDescendant, powerpoint2010Media, referencedPptxRelationshipIds, relativeTarget,
+  deletePart, firstChild, firstDescendant, insertBeforeNamedChildren, powerpoint2010Media, referencedPptxRelationshipIds, relativeTarget,
   requiredShape, slideEditContext,
 } from '../presentation/editorXmlSupport.js';
 import { appendPptxCaptionMarkup, createPptxMediaExtension, createPptxMediaPicture } from '../presentation/mediaMarkup.js';
 
-export function writePptxMediaResources(entries, ast, phase) {
+export function writePptxMediaInsertion(entries, ast, { slideId, shapeId }, transient) {
+  const changes = ast.mediaResourceChanges?.[slideId]?.[shapeId];
+  const slide = ast.presentation.slides.find(candidate => candidate.id === slideId);
+  const shape = slide && findMediaShape(slide.elements, shapeId);
+  if (shape && changes?.inserted !== undefined) {
+    writeMediaShape(entries, slideId, shape, changes, ast.mediaAssets);
+  } else if (transient) {
+    writeMediaShape(entries, slideId, transient.shape, transient.changes, transient.assets);
+  } else {
+    throw new Error(`PPTX inserted media no longer has an AST shape or deletion snapshot: ${shapeId}`);
+  }
+}
+
+export function writePptxMediaResources(entries, ast) {
   for (const slide of ast.presentation.slides) {
     const changes = ast.mediaResourceChanges?.[slide.id];
     if (!changes) continue;
     const media = new Map();
     collectMedia(slide.elements, media);
-    const edits = Object.entries(changes).sort(([, a], [, b]) => (a.inserted ?? Infinity) - (b.inserted ?? Infinity));
-    for (const [shapeId, edit] of edits) {
-      if (phase && (phase === 'inserted') !== (edit.inserted !== undefined)) continue;
+    for (const [shapeId, edit] of Object.entries(changes)) {
+      if (edit.inserted !== undefined) continue;
       const element = media.get(shapeId);
       if (element) writeMediaShape(entries, slide.id, element, edit, ast.mediaAssets);
     }
+  }
+}
+
+function findMediaShape(elements, id) {
+  for (const element of elements) {
+    if (element.id === id && (element.type === 'audio' || element.type === 'video')) return element;
+    const nested = element.children && findMediaShape(element.children, id);
+    if (nested) return nested;
   }
 }
 
@@ -47,7 +67,7 @@ function writeMediaShape(entries, slideId, element, edit, assets) {
     const shapeTree = firstDescendant(context.slideRoot, 'spTree');
     if (!shapeTree) throw new Error('PPTX slide has no native shape tree');
     picture = createPptxMediaPicture(profile, element);
-    shapeTree.children.push(picture);
+    insertBeforeNamedChildren(shapeTree, picture, ['extLst']);
     upsert.push(relationship(context, element.relationshipId, profile.documentRelationships + '/' + element.type, element.resourceId));
   } else {
     picture = requiredShape(context.slideRoot, element.id);

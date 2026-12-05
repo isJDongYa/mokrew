@@ -143,7 +143,10 @@ export function parsePptxTheme(entries, partPath, baseTheme) {
     parseOoxmlXml(readArchiveText(entries, partPath), partPath),
     SUPPORTED_PPTX_NAMESPACES,
   );
-  const root = rootElement(document);
+  return projectPptxThemeMarkup(rootElement(document), partPath, baseTheme);
+}
+
+export function projectPptxThemeMarkup(root, partPath, baseTheme) {
   if (!root || !['theme', 'themeOverride'].includes(root.name.localName)) return baseTheme ?? emptyTheme();
   const styles = root.name.localName === 'theme' ? firstChild(root, 'themeElements') : root;
   const colorScheme = firstChild(styles, 'clrScheme');
@@ -873,7 +876,7 @@ function parseRelativeRectangle(node) {
   return Object.freeze(Object.fromEntries(['l', 't', 'r', 'b'].map(field => [field, percentage(attribute(node, field), 0)])));
 }
 
-function parseLine(shapeProperties, theme, localName = 'ln') {
+function parseLine(shapeProperties, theme, localName = 'ln', context = undefined) {
   const line = firstChild(shapeProperties, localName);
   if (!line) return undefined;
   const dash = firstChild(line, 'prstDash');
@@ -891,7 +894,7 @@ function parseLine(shapeProperties, theme, localName = 'ln') {
     }))) : undefined,
     join: join?.name.localName,
     miterLimit: join?.name.localName === 'miter' ? percentage(attribute(join, 'lim'), 800) : undefined,
-    ...parseFill(line, theme),
+    ...parseFill(line, theme, context),
     headEnd: parseLineEnd(firstChild(line, 'headEnd')),
     tailEnd: parseLineEnd(firstChild(line, 'tailEnd')),
   }));
@@ -995,31 +998,61 @@ function parseColorNode(node, theme) {
   const parentTransparency = attribute(node, 'val') === 'phClr' ? theme?.placeholderColor?.transparency : undefined;
   const alpha = parentTransparency === undefined ? parseAlpha(node)
     : (parseAlpha(node) ?? 100) * (100 - parentTransparency) / 100;
+  const transforms = elementChildren(node).flatMap(transform => {
+    const type = transform.name.localName;
+    return ['tint', 'shade', 'lumMod', 'lumOff'].includes(type)
+      ? [Object.freeze({ type, amount: percentage(attribute(transform, 'val'), 0) / 100 })] : [];
+  });
+  const scheme = node.name.localName === 'schemeClr' ? attribute(node, 'val') : undefined;
   return compact({
-    color: applyColorTransforms(raw, node),
-    scheme: node.name.localName === 'schemeClr' ? attribute(node, 'val') : undefined,
+    color: applyColorTransforms(raw, transforms),
+    scheme,
+    ...(scheme && transforms.length ? { schemeTransforms: Object.freeze(transforms) } : {}),
     transparency: alpha === undefined ? undefined : round(100 - alpha),
   });
 }
+
+/** Theme changes resolve authored scheme references again without altering their native values. */
+export function projectPptxSchemeColors(value, theme) {
+  if (!value || typeof value !== 'object') return value;
+  if (Array.isArray(value)) {
+    const next = value.map(item => projectPptxSchemeColors(item, theme));
+    return next.some((item, index) => item !== value[index]) ? Object.freeze(next) : value;
+  }
+  if (Object.getPrototypeOf(value) !== Object.prototype) return value;
+  const next = {};
+  let changed = false;
+  for (const [key, child] of Object.entries(value)) {
+    next[key] = projectPptxSchemeColors(child, theme);
+    changed ||= next[key] !== child;
+  }
+  const scheme = value.scheme;
+  if (typeof scheme === 'string' && scheme !== 'phClr') {
+    const base = theme?.colors?.[(theme?.colorMap ?? PPTX_STANDARD_COLOR_MAP)[scheme] ?? scheme];
+    if (base) {
+      next.color = applyColorTransforms(base, value.schemeTransforms ?? []);
+      changed ||= next.color !== value.color;
+    }
+  }
+  return changed ? Object.freeze(next) : value;
+}
+
 
 function parseAlpha(node) {
   const alpha = firstDescendant(node, 'alpha');
   return alpha ? percentage(attribute(alpha, 'val'), 100) : undefined;
 }
 
-function applyColorTransforms(color, node) {
+function applyColorTransforms(color, transforms) {
   if (!color) return undefined;
   let [red, green, blue] = hexChannels(color);
-  for (const transform of elementChildren(node)) {
-    const value = percentage(attribute(transform, 'val'), 0) / 100;
-    if (transform.name.localName === 'tint') {
-      red += (255 - red) * value; green += (255 - green) * value; blue += (255 - blue) * value;
-    } else if (transform.name.localName === 'shade') {
-      red *= value; green *= value; blue *= value;
-    } else if (transform.name.localName === 'lumMod') {
-      red *= value; green *= value; blue *= value;
-    } else if (transform.name.localName === 'lumOff') {
-      red += 255 * value; green += 255 * value; blue += 255 * value;
+  for (const { type, amount } of transforms) {
+    if (type === 'tint') {
+      red += (255 - red) * amount; green += (255 - green) * amount; blue += (255 - blue) * amount;
+    } else if (type === 'shade' || type === 'lumMod') {
+      red *= amount; green *= amount; blue *= amount;
+    } else if (type === 'lumOff') {
+      red += 255 * amount; green += 255 * amount; blue += 255 * amount;
     }
   }
   return `#${[red, green, blue].map((channel) => Math.round(Math.max(0, Math.min(255, channel))).toString(16).padStart(2, '0')).join('').toUpperCase()}`;
@@ -1073,7 +1106,7 @@ function parseParagraph(paragraph, theme, index, relationshipMap, addResource, i
     latinLineBreak: optionalBoolean(value('latinLnBrk')),
     hangingPunctuation: optionalBoolean(value('hangingPunct')),
     tabStops: parseTabStops(childProperty('tabLst')),
-    defaultRunProperties: runDefaults.length ? Object.freeze(Object.assign({}, ...runDefaults)) : undefined,
+    defaultRunProperties: mergeTextCharacterDefaults(runDefaults, theme),
     endParagraphRunProperties: firstChild(paragraph, 'endParaRPr')
       ? parseTextCharacterProperties(firstChild(paragraph, 'endParaRPr'), theme, relationshipMap, sourceContext)
       : undefined,
@@ -1082,6 +1115,20 @@ function parseParagraph(paragraph, theme, index, relationshipMap, addResource, i
     spaceBefore: parseTextSpacing(childProperty('spcBef')),
     spaceAfter: parseTextSpacing(childProperty('spcAft')),
   }));
+}
+
+function mergeTextCharacterDefaults(defaults, theme) {
+  if (!defaults.length) return undefined;
+  const merged = Object.assign({}, ...defaults);
+  const roles = Object.assign({}, ...defaults.map(style => style.fontRoles));
+  if (Object.keys(roles).length) {
+    merged.fontRoles = Object.freeze(roles);
+    merged.fontFamily = roles.latin ?? roles.eastAsian ?? roles.complexScript;
+    const resolved = theme?.fonts?.[THEME_FONT_KEYS[merged.fontFamily]];
+    if (resolved) merged.resolvedFontFamily = resolved;
+    else delete merged.resolvedFontFamily;
+  }
+  return Object.freeze(merged);
 }
 
 function parseTabStops(tabList) {
@@ -1206,7 +1253,7 @@ function parseTable(table, theme, shapeId, relationshipMap, addResource, sourceC
       const textBody = parsePptxTextBody(firstChild(cell, 'txBody'), theme, relationshipMap, addResource, sourceContext);
       const cellProperties = firstChild(cell, 'tcPr');
       const borders = Object.fromEntries(Object.entries(PPTX_TABLE_CELL_LINES).flatMap(([side, localName]) => {
-        const line = parseLine(cellProperties, tableTheme, localName);
+        const line = parseLine(cellProperties, tableTheme, localName, sourceContext);
         return line ? [[side, line]] : [];
       }));
       return Object.freeze(compact({
@@ -1230,7 +1277,7 @@ function parseTable(table, theme, shapeId, relationshipMap, addResource, sourceC
           horz: 'horizontal', vert: 'vertical', vert270: 'vertical270', eaVert: 'eastAsianVertical',
           mongolianVert: 'mongolianVertical', wordArtVert: 'wordArtVertical', wordArtVertRtl: 'wordArtVerticalRtl',
         }),
-        fill: parseFill(cellProperties, tableTheme),
+        fill: parseFill(cellProperties, tableTheme, sourceContext),
         borders: Object.keys(borders).length ? Object.freeze(borders) : undefined,
       }));
     })),

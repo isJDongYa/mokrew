@@ -1,9 +1,11 @@
 // @ts-nocheck
 import { duplicatePptxAstGroup } from './duplicateShape.js';
+import { addPptxAstTable } from './addTable.js';
+import { deletePptxAstShape } from './deleteShape.js';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 import { pptxTableThemeColors } from '../presentation/drawingModel.js';
 import { normalizePptxTablePaint, pptxTablePaintRegion } from '../presentation/tablePaint.js';
-import { setPptxAstSlideLayout } from '../ast/slideLayout.js';
+import { setPptxAstSlideLayout } from './slideLayout.js';
 import { addPptxAstSlide, deletePptxAstSlide, duplicatePptxAstSlide } from '../ast/slideLifecycle.js';
 import { setPptxAstViewProperties } from '../ast/viewProperties.js';
 import {
@@ -19,7 +21,7 @@ import { editPptxAstAnimation } from './interactiveAnimations.js';
 import { copyPptxTextBodies, editPptxAstTextRange } from './textRange.js';
 import { editPptxAstShapeTreeStructure } from '../ast/shapeTreeStructure.js';
 import { arrangePptxAstShapes } from '../ast/shapeArrangement.js';
-import { editPptxAstTableStructure } from '../ast/tableStructure.js';
+import { editPptxAstTableStructure, pptxTableGridDelta, withPptxSlideTable } from '../ast/tableStructure.js';
 import { pptxTableMarginInEmu } from '../presentation/tableTracks.js';
 import { editPptxAstLegacyComment } from '../ast/legacyComments.js';
 import { PPTX_RELATIVE_SHAPE_ACTIONS } from '../presentation/editorConstants.js';
@@ -39,13 +41,15 @@ export function applyPptxAstCommand(ast, command, options = {}) {
   if (command.kind === 'presentation.addSlide') return addPptxAstSlide(ast, command);
   if (command.kind === 'presentation.duplicateSlide') return duplicatePptxAstSlide(ast, command, copyPptxTextBodies);
   if (command.kind === 'presentation.duplicateShape') return duplicatePptxAstGroup(ast, command);
+  if (command.kind === 'presentation.deleteShape') return deletePptxAstShape(ast, command);
   if (command.kind === 'presentation.deleteSlide') return deletePptxAstSlide(ast, command);
-  if (command.kind === 'presentation.setSlideLayout') return setPptxAstSlideLayout(ast, command);
+  if (command.kind === 'presentation.setSlideLayout') return setPptxAstSlideLayout(ast, command, options.sourceEntries);
   if (command.kind === 'presentation.setViewProperties') return setPptxAstViewProperties(ast, command);
   if (command.kind === 'presentation.setPrintProperties' || command.kind === 'presentation.setHandoutLayout') {
     return setPrintProperties(ast, command);
   }
   if (command.kind === 'presentation.pasteTableRange') return pastePptxAstTableRange(ast, command);
+  if (command.kind === 'presentation.addTable') return addPptxAstTable(ast, command);
   const tableStructure = editPptxAstTableStructure(ast, command);
   if (tableStructure) return tableStructure;
   const legacyComment = editPptxAstLegacyComment(ast, command, options);
@@ -478,10 +482,8 @@ function updateTableCellText(ast, target, previous, paragraphs, kind) {
       })
       : cell)),
   })));
-  const elements = updateElement(target.slide.elements, target.element.id, (element) => Object.freeze({
-    ...element, rows, meta: dirtyNodeMeta(element.meta),
-  }));
-  const slides = replaceSlide(ast.presentation.slides, target.slideIndex, { ...target.slide, elements });
+  const table = Object.freeze({ ...target.element, rows, meta: dirtyNodeMeta(target.element.meta) });
+  const slides = replaceSlide(ast.presentation.slides, target.slideIndex, withPptxSlideTable(target.slide, table));
   const cellNodeId = `pptx:table-cell:${target.slide.id}:${target.element.id}:${cellId}`;
   const result = rootChange(ast, {
     nodeId: target.nodeId,
@@ -526,10 +528,8 @@ function setTableCellStyle(ast, command) {
       ? Object.freeze(replacement)
       : cell)),
   })));
-  const elements = updateElement(target.slide.elements, target.element.id, (element) => Object.freeze({
-    ...element, rows, meta: dirtyNodeMeta(element.meta),
-  }));
-  const slides = replaceSlide(ast.presentation.slides, target.slideIndex, { ...target.slide, elements });
+  const table = Object.freeze({ ...target.element, rows, meta: dirtyNodeMeta(target.element.meta) });
+  const slides = replaceSlide(ast.presentation.slides, target.slideIndex, withPptxSlideTable(target.slide, table));
   const cellNodeId = `pptx:table-cell:${target.slide.id}:${target.element.id}:${command.cellId}`;
   const result = rootChange(ast, {
     nodeId: target.nodeId,
@@ -542,7 +542,9 @@ function setTableCellStyle(ast, command) {
     },
     presentation: { ...ast.presentation, slides },
   });
-  return appendTableEdit(result, command);
+  return appendTableEdit(result, { kind: 'writeTableCellStyle', slideId: target.slide.id, shapeId: target.element.id,
+    cellId: command.cellId, ...Object.fromEntries(changedFields.map(field => [field, replacement[field] ?? null])),
+  });
 }
 
 const TABLE_STYLE_FIELDS = Object.freeze([
@@ -567,20 +569,27 @@ function setTablePaint(ast, command) {
   const same = (prior, next) => prior === next || prior && next && Object.keys(prior).length === Object.keys(next).length
     && Object.entries(prior).every(([key, value]) => next[key] === value);
   const dirtyCells = [];
+  const cellPatches = [];
   const rows = element.rows.map(row => {
     const originalCount = dirtyCells.length;
     const cells = row.cells.map(cell => {
       const slot = slots?.get(cell.id);
       const fill = clear ? null : slot ? paint.fill : undefined;
       const lines = { ...cell.borders };
+      const borders = {};
       for (const side of clear ? Object.keys(lines) : slot?.sides ?? []) {
         const line = clear ? null : paint.border.line;
+        if (same(line ?? undefined, lines[side])) continue;
+        borders[side] = line;
         if (line === null) delete lines[side];
-        else if (!same(line, lines[side])) lines[side] = line;
+        else lines[side] = line;
       }
       const fillChanged = fill !== undefined && !same(fill ?? undefined, cell.fill);
       if (!fillChanged && same(lines, cell.borders ?? {})) return cell;
       dirtyCells.push(cell.id);
+      cellPatches.push(Object.freeze({ row: cell.row, column: cell.column, borders: Object.freeze(borders),
+        ...(fillChanged ? { fill } : {}),
+      }));
       const updated = { ...cell };
       if (fillChanged) {
         if (fill) updated.fill = fill;
@@ -594,8 +603,7 @@ function setTablePaint(ast, command) {
   });
   if (!dirtyCells.length) return noChange(ast);
   const next = Object.freeze({ ...element, rows: Object.freeze(rows), meta: dirtyNodeMeta(element.meta) });
-  const elements = updateElement(target.slide.elements, element.id, () => next);
-  const slides = replaceSlide(ast.presentation.slides, target.slideIndex, { ...target.slide, elements });
+  const slides = replaceSlide(ast.presentation.slides, target.slideIndex, withPptxSlideTable(target.slide, next));
   const result = rootChange(ast, {
     nodeId: target.nodeId,
     dirtyFields: ['tablePaint'],
@@ -603,9 +611,9 @@ function setTablePaint(ast, command) {
     inverse: { kind: 'pptx.internal.restore', commandKind: command.kind },
     presentation: { ...ast.presentation, slides },
   });
-  const persisted = clear ? { kind: command.kind, slideId: command.slideId, shapeId: command.shapeId }
-    : { kind: command.kind, slideId: command.slideId, shapeId: command.shapeId, cellId: command.cellId, ...normalizePptxTablePaint(command) };
-  return appendTableEdit(result, persisted);
+  return appendTableEdit(result, { kind: 'writeTableCellPaint', slideId: target.slide.id, shapeId: element.id,
+    cellPatches: Object.freeze(cellPatches),
+  });
 }
 
 function setTableStyle(ast, command) {
@@ -626,8 +634,7 @@ function setTableStyle(ast, command) {
   }
   if (changedFields.length === 0) return noChange(ast);
   replacement.meta = dirtyNodeMeta(target.element.meta);
-  const elements = updateElement(target.slide.elements, target.element.id, () => Object.freeze(replacement));
-  const slides = replaceSlide(ast.presentation.slides, target.slideIndex, { ...target.slide, elements });
+  const slides = replaceSlide(ast.presentation.slides, target.slideIndex, withPptxSlideTable(target.slide, Object.freeze(replacement)));
   const result = rootChange(ast, {
     nodeId: target.nodeId,
     dirtyFields: ['tableStyle'],
@@ -639,7 +646,9 @@ function setTableStyle(ast, command) {
     },
     presentation: { ...ast.presentation, slides },
   });
-  return appendTableEdit(result, command);
+  return appendTableEdit(result, { kind: 'writeTableStyle', slideId: target.slide.id, shapeId: target.element.id,
+    ...Object.fromEntries(changedFields.map(field => [field, replacement[field] ?? null])),
+  });
 }
 
 function setTableDimension(ast, command) {
@@ -657,12 +666,12 @@ function setTableDimension(ast, command) {
   if (previous[property] === value) return noChange(ast);
   const replacements = [...members];
   replacements[memberIndex] = Object.freeze({ ...previous, [property]: value });
-  const elements = updateElement(target.slide.elements, target.element.id, (element) => Object.freeze({
-    ...element,
+  const table = Object.freeze({
+    ...target.element,
     [rowEdit ? 'rows' : 'columns']: Object.freeze(replacements),
-    meta: dirtyNodeMeta(element.meta),
-  }));
-  const slides = replaceSlide(ast.presentation.slides, target.slideIndex, { ...target.slide, elements });
+    meta: dirtyNodeMeta(target.element.meta),
+  });
+  const slides = replaceSlide(ast.presentation.slides, target.slideIndex, withPptxSlideTable(target.slide, table));
   const memberNodeId = `pptx:table-${rowEdit ? 'row' : 'column'}:${target.slide.id}:${target.element.id}:${memberId}`;
   const result = rootChange(ast, {
     nodeId: target.nodeId,
@@ -673,7 +682,7 @@ function setTableDimension(ast, command) {
     inverse: Object.freeze({ ...command, [property]: previous[property] }),
     presentation: { ...ast.presentation, slides },
   });
-  return appendTableEdit(result, command);
+  return appendTableEdit(result, pptxTableGridDelta(target.slide.id, table));
 }
 
 function setChartData(ast, command) {
@@ -874,12 +883,13 @@ function setShapeStyle(ast, command) {
   const previous = {};
   const fields = [];
   if (command.fill !== undefined) {
-    changes.fill = freezeStyleValue(command.fill);
+    changes.fill = command.fill === null ? Object.freeze({ kind: 'none' }) : freezeStyleValue(command.fill);
     previous.fill = target.element.fill;
     fields.push('fill');
   }
   if (command.line !== undefined) {
-    changes.line = command.line === null ? null : freezeStyleValue({ ...target.element.line, ...command.line });
+    changes.line = command.line === null || command.line.kind === 'none'
+      ? null : freezeStyleValue({ ...target.element.line, ...command.line });
     previous.line = target.element.line;
     fields.push('line');
   }
@@ -887,7 +897,9 @@ function setShapeStyle(ast, command) {
   const elements = updateElement(target.slide.elements, target.element.id, (element) => Object.freeze({
     ...element, ...changes, meta: dirtyNodeMeta(element.meta),
   }));
-  const slides = replaceSlide(ast.presentation.slides, target.slideIndex, { ...target.slide, elements });
+  const directElements = target.slide.directElements && updateElement(target.slide.directElements, target.element.id,
+    element => Object.freeze({ ...element, ...changes }));
+  const slides = replaceSlide(ast.presentation.slides, target.slideIndex, { ...target.slide, elements, directElements });
   return rootChange(ast, {
     nodeId: target.nodeId,
     dirtyFields: fields,

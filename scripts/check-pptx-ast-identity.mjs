@@ -14,7 +14,10 @@ const { readPptxAgentView } = await import(moduleUrl('ast/agentView.js'));
 const { allocatePptxNativeId } = await import(moduleUrl('ast/nodeIdentity.js'));
 const opcUrl = path => pathToFileURL(join(tree, 'node_modules/@mokrew/document/dist/opc', path));
 const { parseOoxmlPackageModel } = await import(opcUrl('ooxml/packageModel.js'));
-const { readOoxmlArchive } = await import(opcUrl('opc/package.js'));
+const { readOoxmlArchive, readArchiveText, writeOoxmlArchive, writeArchiveText } = await import(opcUrl('opc/package.js'));
+const { parseOoxmlXml, visitOoxmlElements } = await import(opcUrl('ooxml/xmlAst.js'));
+const { processMarkupCompatibility } = await import(opcUrl('ooxml/mce.js'));
+const { OOXML_NAMESPACE, SUPPORTED_PPTX_NAMESPACES } = await import(opcUrl('ooxml/namespaces.js'));
 const sample = 'pptx-02-shapes-groups-and-layering.pptx';
 const open = (name = sample, bytes = readFileSync(join(fixtures, name))) => createPptxDocumentSession(name, bytes);
 const save = (name, bytes) => {
@@ -220,4 +223,130 @@ test('PPTX-A008 preserves exact MCE alternatives when recording a retirement in 
   assert.equal(readShape(reopened, sourceSlideId, '2').text, 'Dock transfer inspection');
   reopened.close();
   save('comparison-36-retired-shape-mce-preserved.pptx', written);
+});
+
+test('PPTX E223 reserves IDs in inactive drawing branches for original and copied pages only', async () => {
+  const file = 'pptx-36-dispatch-package.pptx';
+  const part = 'ppt/slides/slide2.xml';
+  const archive = readOoxmlArchive(readFileSync(join(fixtures, file)));
+  const authored = readArchiveText(archive, part);
+  const source = authored.replace(/(<mc:Choice\b[\s\S]*?<p:cNvPr id=")2/u, (_whole, prefix) => prefix + '8');
+  assert.notEqual(source, authored);
+  const choiceNamespace = source.match(/xmlns:q="([^"]+)"/u)?.[1];
+  assert.ok(choiceNamespace && !SUPPORTED_PPTX_NAMESPACES.has(choiceNamespace));
+  writeArchiveText(archive, part, source);
+  const nativeIds = xml => nativeDrawingIds(xml, part, choiceNamespace);
+  assert.ok(nativeIds(source).includes('8'), 'the alternate profile sees the preserved native drawing');
+
+  const session = open(file, writeOoxmlArchive(archive));
+  const slide = session.ast().presentation.slides[1];
+  const bounds = { x: 250000, y: 250000, width: 900000, height: 500000 };
+  const add = (slideId, shapeId) => ({ kind: 'presentation.addTable', slideId, bounds, rows: 1, columns: 1, shapeId });
+  try {
+    assert.equal(slide.elements.some(drawing => drawing.id === '8'), false, 'the active projection excludes the authored choice');
+    assert.ok(session.ast().authoredShapeIdsBySlide[slide.id].includes('8'));
+    assert.equal(session.apply({ kind: 'presentation.duplicateSlide', slideId: slide.id, name: 'Retains alternate drawing IDs' }).changed, true);
+    const copy = session.ast().presentation.slides.at(-1);
+    for (const target of [slide.id, copy.id]) {
+      const before = session.ast();
+      assert.throws(() => session.apply(add(target, '8')), /ID already exists or was retired/u);
+      assert.strictEqual(session.ast(), before);
+      assert.equal(session.apply(add(target)).changed, true);
+      assert.equal(session.ast().presentation.slides.find(item => item.id === target).elements.at(-1).id, '9');
+    }
+
+    assert.equal(session.apply({ kind: 'presentation.addSlide', name: 'Unrelated page with independent identities' }).changed, true);
+    const unrelated = session.ast().presentation.slides.at(-1);
+    assert.equal(session.apply(add(unrelated.id, '8')).changed, true);
+    const bytes = session.save();
+    const reopened = open(file, bytes);
+    try {
+      for (const target of [slide.id, copy.id]) {
+        const found = reopened.ast().presentation.slides.find(item => item.id === target);
+        const xml = reopened.readPart(found.partPath).toString();
+        const ids = nativeIds(xml);
+        assert.equal(ids.length, new Set(ids).size, JSON.stringify(ids));
+        assert.ok(ids.includes('8') && ids.includes('9'));
+        assert.ok(!reopened.ast().retiredIdentities.shapes[target]?.includes('8'));
+      }
+      const own = reopened.ast().presentation.slides.find(item => item.id === unrelated.id);
+      assert.equal(own.elements.find(item => item.id === '8').type, 'table');
+      assert.equal((await reopened.validateSchema({})).invalidParts, 0);
+    } finally { reopened.close(); }
+    save('pptx-36-table-inactive-branch-ids-preserved.pptx', bytes);
+  } finally { session.close(); }
+});
+
+function nativeDrawingIds(xml, part, choiceNamespace) {
+  const ids = [];
+  const namespaces = new Set([...SUPPORTED_PPTX_NAMESPACES, choiceNamespace]);
+  visitOoxmlElements(processMarkupCompatibility(parseOoxmlXml(xml, part), namespaces), node => {
+    if (node.name.localName === 'cNvPr' && node.name.namespaceUri === OOXML_NAMESPACE.presentationml) {
+      ids.push(node.attributes.find(({ name }) => name.namespaceUri === '' && name.localName === 'id')?.value);
+    }
+  });
+  return ids;
+}
+
+test('PPTX E516/E223 reserve copied inactive group identities before another drawing is inserted', async () => {
+  const file = 'pptx-18-canvas-geometry-and-groups.pptx';
+  const part = 'ppt/slides/slide2.xml';
+  const choiceNamespace = 'urn:mokrew:fixture:inactive-group-drawing';
+  const archive = readOoxmlArchive(readFileSync(join(fixtures, file)));
+  const authored = readArchiveText(archive, part);
+  const source = authored.replace(/<p:sp><p:nvSpPr><p:cNvPr id="4"[\s\S]*?<\/p:sp>/u, shape =>
+    '<mc:AlternateContent xmlns:mc="' + OOXML_NAMESPACE.markupCompatibility + '" xmlns:q="' + choiceNamespace
+    + '"><mc:Choice Requires="q">' + shape.replace('cNvPr id="4"', 'cNvPr id="55"')
+    + '</mc:Choice><mc:Fallback>' + shape + '</mc:Fallback></mc:AlternateContent>');
+  assert.notEqual(source, authored);
+  writeArchiveText(archive, part, source);
+
+  const session = open(file, writeOoxmlArchive(archive));
+  try {
+    const initial = session.ast();
+    const slide = initial.presentation.slides[1];
+    const page = id => session.ast().presentation.slides.find(item => item.id === id);
+    const duplicate = (shapeId, name) => {
+      const result = session.apply({ kind: 'presentation.duplicateShape', slideId: slide.id, shapeId, name });
+      assert.equal(result.changed, true);
+      return page(slide.id).elements.find(item => item.name === name);
+    };
+    assert.ok(initial.authoredGroupShapeIdsBySlide[slide.id]['7'].includes('55'));
+    const first = duplicate('7', 'First native group copy');
+    const second = duplicate(first.id, 'Second native group copy');
+    const chosen = nativeDrawingIds(session.readPart(part).toString(), part, choiceNamespace);
+    assert.equal(chosen.length, new Set(chosen).size);
+    const selected = new Set(page(slide.id).elements.flatMap(shape => [shape.id, ...(shape.children ?? []).map(child => child.id)]));
+    const copiedHidden = chosen.filter(id => !selected.has(id) && id !== '1' && id !== '55');
+    assert.equal(copiedHidden.length, 2);
+    assert.ok(copiedHidden.every(id => session.ast().authoredShapeIdsBySlide[slide.id].includes(id)));
+    assert.equal(first.children.length, second.children.length);
+
+    const table = (slideId, shapeId) => ({ kind: 'presentation.addTable', slideId, shapeId, rows: 1, columns: 1,
+      bounds: { x: 250000, y: 250000, width: 900000, height: 500000 } });
+    const before = session.ast();
+    assert.throws(() => session.apply(table(slide.id, copiedHidden.at(-1))), /ID already exists or was retired/u);
+    assert.strictEqual(session.ast(), before);
+    assert.equal(session.apply(table(slide.id)).changed, true);
+    assert.equal(session.apply({ kind: 'presentation.duplicateSlide', slideId: slide.id, name: 'Page containing two copied groups' }).changed, true);
+    const copy = session.ast().presentation.slides.at(-1);
+    assert.throws(() => session.apply(table(copy.id, copiedHidden[0])), /ID already exists or was retired/u);
+    assert.equal(session.apply(table(copy.id)).changed, true);
+    assert.strictEqual(session.ast().source, initial.source);
+    assert.equal(session.state().legacyFallbackCount, 0);
+
+    const bytes = session.save();
+    const reopened = open(file, bytes);
+    try {
+      for (const id of [slide.id, copy.id]) {
+        const current = reopened.ast().presentation.slides.find(item => item.id === id);
+        const ids = nativeDrawingIds(reopened.readPart(current.partPath).toString(), current.partPath, choiceNamespace);
+        assert.equal(ids.length, new Set(ids).size, JSON.stringify(ids));
+        assert.ok(copiedHidden.every(hidden => ids.includes(hidden)));
+        assert.ok(copiedHidden.every(hidden => !reopened.ast().retiredIdentities.shapes[id]?.includes(hidden)));
+      }
+      assert.equal((await reopened.validateSchema({})).invalidParts, 0);
+    } finally { reopened.close(); }
+    save('pptx-18-groups-and-table-inactive-ids-preserved.pptx', bytes);
+  } finally { session.close(); }
 });

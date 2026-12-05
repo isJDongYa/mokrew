@@ -16,7 +16,6 @@ import { inspectPptxPackage, pptxRelationshipsFor } from '../presentation/packag
 import { createPptxDiagramFromSelection } from '../presentation/diagramCreation.js';
 import { editPptxDiagram } from '../presentation/diagramModel.js';
 import { applyPptxSlideBackgroundEdit } from '../presentation/editorTextTransition.js';
-import { setSlideLayout } from '../presentation/editorSlideLifecycle.js';
 import { resolvePptxSlidePlaceholders } from '../presentation/presentationModel.js';
 import { validatePptxPackageForSave } from '../presentation/validation.js';
 import { parsePptxPresentationAst } from '../parser/presentation.js';
@@ -35,7 +34,7 @@ export const pptxSlideDesignCommands = new Set([
   'presentation.deleteSlideMaster', 'presentation.setSlideMasterPreserve',
   'presentation.addSlideLayout', 'presentation.moveSlideLayout', 'presentation.renameSlideLayout',
   'presentation.deleteSlideLayout', 'presentation.addLayoutPlaceholder', 'presentation.setLayoutPlaceholder',
-  'presentation.setSlideMasterFonts', 'presentation.setSlideLayout', 'presentation.resetSlidePlaceholders',
+  'presentation.setSlideMasterFonts', 'presentation.resetSlidePlaceholders',
   'presentation.setAuxiliaryMasterPlaceholder', 'presentation.setSlideBackgroundImage', 'presentation.setDiagramNodeText',
   'presentation.insertDiagramNode', 'presentation.changeDiagramNodeLevel', 'presentation.splitDiagramShapes',
   'presentation.setDiagramLayout', 'presentation.setDiagramPalette', 'presentation.resetDiagramStyle',
@@ -653,12 +652,6 @@ export function editPptxSlideDesign(previous, ast, command) {
     case 'presentation.setPresentationTheme': setPresentationTheme(); break;
     case 'presentation.setSlideMasterPalette': editMasterPalette(); break;
     case 'presentation.replacePresentationFonts': replacePresentationFonts(); break;
-    case 'presentation.setSlideLayout': {
-      const slide = ast.presentation.slides.find(slide => slide.id === command.slideId);
-      setSlideLayout(entries, command);
-      if (slide?.layout?.partPath !== command.layoutPartPath) record('property', 'pptx:slide:' + slide.id, 'layout');
-      break;
-    }
     case 'presentation.resetSlidePlaceholders': resetSlide(); break;
   }
   if (!changes.length) return { entries: previous, ast, result: { changed: false, changedNodeIds: [] } };

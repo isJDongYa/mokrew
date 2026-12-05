@@ -25,10 +25,8 @@ import {
   applyPptxSlideStructureEdit,
   applyPptxSlideTransitionEdit,
   applyPptxTableCellStyleEdit,
-  applyPptxTablePaintEdit,
   applyPptxTableCellTextEdit,
   applyPptxTableRangeEdit,
-  applyPptxTableStructureEdit,
   applyPptxTableStyleEdit,
 } from './partWriters.js';
 import { applyPptxViewPropertiesEdit } from '../presentation/viewProperties.js';
@@ -40,10 +38,14 @@ import { writePptxTextBody } from './textBody.js';
 import { materializePptxRetiredIdentities } from './identityMarkup.js';
 import { writePptxCustomProperties } from './customProperties.js';
 import { writePptxShapePictureFill } from './shapePictureFill.js';
-import { discardUnreferencedPptxAssets, writePptxMediaResources } from './mediaResources.js';
+import { discardUnreferencedPptxAssets, writePptxMediaInsertion, writePptxMediaResources } from './mediaResources.js';
 import { writePptxGroupCopy } from './duplicateShape.js';
+import { reconcilePptxDeletedShapeResources, writePptxDeletedShape } from './deletedShape.js';
 import { writePptxModernComments } from './modernComments.js';
 import { writePptxPrintProperties } from './printProperties.js';
+import { writePptxTableInsertion } from './tableInsertion.js';
+import { writePptxTableGrid } from './tableGrid.js';
+import { writePptxTableCellPaint } from '../presentation/editorImagesTables.js';
 import { PPTX_PRINT_PROPERTIES_NODE } from '../ast/printProperties.js';
 
 export function materializePptxPresentationAst(ast, sourceEntries) {
@@ -86,19 +88,28 @@ export function materializePptxPresentationAst(ast, sourceEntries) {
 }
 
 function materializeSlideChanges(entries, ast, dirtyNodeIds) {
-  writePptxMediaResources(entries, ast, 'inserted');
+  const removedMedia = new Map(ast.shapeStructureEdits.flatMap(({ slideId, transientMedia }) =>
+    transientMedia ? [[slideId + ':' + transientMedia.shape.id, transientMedia]] : []));
+  const deletionResources = new Map();
   for (const edit of ast.shapeStructureEdits) {
-    if (edit.kind === 'presentation.setConnectorConnections') applyPptxConnectorConnectionsEdit(entries, edit);
+    if (edit.kind === 'insertTable') writePptxTableInsertion(entries, edit);
+    else if (edit.kind === 'insertMedia') writePptxMediaInsertion(entries, ast, edit, removedMedia.get(edit.slideId + ':' + edit.shapeId));
+    else if (edit.kind === 'presentation.setConnectorConnections') applyPptxConnectorConnectionsEdit(entries, edit);
     else if (edit.kind === 'presentation.duplicateShape' && edit.snapshot) materializeGroupCopy(entries, edit);
-    else applyPptxShapeStructureEdit(entries, edit);
+    else if (edit.kind === 'presentation.deleteShape') {
+      const ids = deletionResources.get(edit.slideId) ?? new Set();
+      for (const id of writePptxDeletedShape(entries, edit)) ids.add(id);
+      deletionResources.set(edit.slideId, ids);
+    } else applyPptxShapeStructureEdit(entries, edit);
   }
-  writePptxMediaResources(entries, ast, 'existing');
+  writePptxMediaResources(entries, ast);
   for (const edit of ast.tableEdits) materializeTableEdit(entries, edit);
   for (const edit of ast.commentEdits) materializeCommentEdit(entries, edit);
   for (const slide of ast.presentation.slides) materializeSlide(entries, ast, slide, dirtyNodeIds);
   writePptxModernComments(entries, ast);
   for (const edit of ast.chartDataEdits) applyPptxChartDataEdit(entries, edit);
   for (const edit of ast.drawingEffectEdits ?? []) writePptxDrawingObjectEffect(entries, edit);
+  for (const [slideId, ids] of deletionResources) reconcilePptxDeletedShapeResources(entries, slideId, ids);
 }
 
 function materializeGroupCopy(entries, edit) {
@@ -120,7 +131,10 @@ function materializeGroupCopy(entries, edit) {
     mediaAssets: snapshot.mediaAssets,
   });
   for (const change of snapshot.tableEdits) materializeTableEdit(entries, { ...change, slideId });
-  for (const element of flattenElements([snapshot.copy])) materializeElement(entries, properties, { id: slideId }, element, dirtyIds);
+  const direct = new Map(flattenElements([snapshot.directCopy]).map(element => [element.id, element]));
+  for (const element of flattenElements([snapshot.copy])) {
+    materializeElement(entries, properties, { id: slideId }, element, dirtyIds, direct.get(element.id) ?? element);
+  }
   for (const change of snapshot.chartDataEdits) applyPptxChartDataEdit(entries, { ...change, slideId });
   for (const change of snapshot.drawingEffectEdits) writePptxDrawingObjectEffect(entries, { ...change, slideId });
 }
@@ -146,10 +160,13 @@ function materializeSlide(entries, ast, slide, dirtyNodeIds) {
     transition: slide.transition ? structuredClone(slide.transition) : null,
   });
   if (fields.has('animations')) writePptxTiming(entries, slide);
-  for (const element of flattenElements(slide.elements)) materializeElement(entries, ast, slide, element, dirtyNodeIds);
+  const direct = new Map(flattenElements(slide.directElements ?? []).map(element => [element.id, element]));
+  for (const element of flattenElements(slide.elements)) {
+    materializeElement(entries, ast, slide, element, dirtyNodeIds, direct.get(element.id) ?? element);
+  }
 }
 
-function materializeElement(entries, ast, slide, element, dirtyNodeIds) {
+function materializeElement(entries, ast, slide, element, dirtyNodeIds, direct) {
   const nodeId = `pptx:shape:${slide.id}:${element.id}`;
   if (!dirtyNodeIds.has(nodeId)) return;
   const fields = new Set(ast.dirtyFields?.[nodeId] ?? []);
@@ -191,10 +208,10 @@ function materializeElement(entries, ast, slide, element, dirtyNodeIds) {
   if (fields.has('pictureFill') && element.fill?.kind === 'image') {
     writePptxShapePictureFill(entries, slide.id, element.id, element.fill, ast.pictureFillAssets?.[element.fill.partPath]);
   } else if (fields.has('fill')) applyPptxShapeStyleEdit(entries, {
-    kind: 'presentation.setShapeStyle', slideId: slide.id, shapeId: element.id, fill: element.fill,
+    kind: 'presentation.setShapeStyle', slideId: slide.id, shapeId: element.id, fill: direct.fill,
   });
   if (fields.has('line')) applyPptxShapeStyleEdit(entries, {
-    kind: 'presentation.setShapeStyle', slideId: slide.id, shapeId: element.id, line: element.line,
+    kind: 'presentation.setShapeStyle', slideId: slide.id, shapeId: element.id, line: direct.line,
   });
   if (fields.has('locks')) applyPptxShapeMetadataEdit(entries, {
     kind: 'presentation.setShapeLocks', slideId: slide.id, shapeId: element.id, locks: element.locks,
@@ -219,12 +236,13 @@ function materializeElement(entries, ast, slide, element, dirtyNodeIds) {
 }
 
 function materializeTableEdit(entries, edit) {
-  if (edit.kind === 'presentation.setTableCellText' || edit.kind === 'presentation.setTableCellCharacters') applyPptxTableCellTextEdit(entries, edit);
-  else if (edit.kind === 'presentation.setTableCellStyle') applyPptxTableCellStyleEdit(entries, edit);
-  else if (edit.kind === 'presentation.setTableCellPaint' || edit.kind === 'presentation.clearTableDirectStyle') applyPptxTablePaintEdit(entries, edit);
+  if (edit.kind === 'writeTableGrid') writePptxTableGrid(entries, edit);
+  else if (edit.kind === 'writeTableCellPaint') writePptxTableCellPaint(entries, edit);
+  else if (edit.kind === 'presentation.setTableCellText' || edit.kind === 'presentation.setTableCellCharacters') applyPptxTableCellTextEdit(entries, edit);
+  else if (edit.kind === 'writeTableCellStyle') applyPptxTableCellStyleEdit(entries, edit);
   else if (edit.kind === 'presentation.pasteTableRange') applyPptxTableRangeEdit(entries, edit);
-  else if (edit.kind === 'presentation.setTableStyle') applyPptxTableStyleEdit(entries, edit);
-  else applyPptxTableStructureEdit(entries, edit);
+  else if (edit.kind === 'writeTableStyle') applyPptxTableStyleEdit(entries, edit);
+  else throw new Error(`Unknown PPTX table writeback: ${edit.kind}`);
 }
 
 function materializeCommentEdit(entries, edit) {

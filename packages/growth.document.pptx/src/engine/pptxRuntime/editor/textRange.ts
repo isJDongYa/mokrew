@@ -5,7 +5,7 @@ import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 import { OOXML_NAMESPACE, SUPPORTED_PPTX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
 import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
 import { freezePptxTextMarkup } from '../ast/textBody.js';
-import { parsePptxTextBody } from '../presentation/drawingModel.js';
+import { parsePptxBackground, parsePptxTextBody } from '../presentation/drawingModel.js';
 import { cloneOoxmlNode, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import {
   attribute, bulletElement, createTextBody, elementChildren, elementText, firstChild, insertBeforeNamedChildren,
@@ -478,6 +478,20 @@ export function editPptxAstTextRange(ast, command, resourceEntries) {
     structuralChanges: Object.freeze([Object.freeze({ kind: 'property', nodeId, property, before, after })]),
     inverse: Object.freeze({ kind: 'pptx.internal.restore', commandKind: command.kind }),
   });
+}
+
+export function projectPptxLayoutMarkup(ast, slide, nativeSlide, theme, resourceEntries, addResource) {
+  const { entries, relationshipMap, contentTypes } = preparePptxTextPictures(ast, slide,
+    nativeSlide?.sourcePart ?? slide.partPath, resourceEntries, undefined, textMarkupProfile(ast));
+  const context = { entries, relationshipMap, packageModel: { contentTypes }, addResource };
+  return {
+    text(syntax, styles) {
+      return parsePptxTextBody(projectTextBodyMarkup(syntax, nativeSlide), theme, relationshipMap, addResource, context, styles);
+    },
+    background(markup) {
+      return parsePptxBackground({ children: [markup] }, theme, context);
+    },
+  };
 }
 
 function projectTextBodyMarkup(body, nativeSlide) {

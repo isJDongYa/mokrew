@@ -6475,6 +6475,27 @@ function pptx28MergeSummary(table) {
 }
 test('PPTX-E223 inserts a native standalone table with the interoperable table graphic URI', () => {
   const original = readFileSync(fixture('pptx', 28));
+  const staging = open('pptx', 28);
+  const authored = staging.ast();
+  const slideId = accessSlides(staging)[1].id;
+  const change = { kind: 'presentation.addTable', slideId, rows: 2, columns: 2,
+    bounds: { x: 1828800, y: 1234440, width: 4000001, height: 2606041 },
+    cells: [[' Valve ', 'Flow'], [' P17 ', '']] };
+  assert.throws(() => staging.apply({ ...change, cells: [['incomplete']] }), /exactly 2 rows/u);
+  staging.apply(change);
+  assert.equal(staging.ast().source, authored.source, 'Table insertion must preserve the authored AST source');
+  assert.equal(accessSlides(staging)[0], authored.presentation.slides[0]);
+  const staged = pptx28Table(staging, 1);
+  assert.equal(staged.meta.dirtyState, 'created');
+  assert.deepEqual(staged.columns.map(column => column.width), [2000001, 2000000]);
+  assert.deepEqual(staged.rows.map(row => row.height), [1303021, 1303020]);
+  staging.apply({ kind: 'presentation.setTableCellText', slideId, shapeId: staged.id,
+    cellId: staged.rows[1].cells[1].id, paragraphs: [{ runs: [{ text: 'Verified' }] }] });
+  assert.equal(accessSlides(staging)[1].directElements.find(shape => shape.id === staged.id), pptx28Table(staging, 1));
+  const stagedArchive = staging.serialize();
+  assert.match(packagePart(stagedArchive, accessPart(2)), /<a:t xml:space="preserve"> Valve <\/a:t>/u);
+  assert.deepEqual(pptx28Table(engine.pptx('staged-table.pptx', stagedArchive), 1).rows.map(row => row.cells.map(cell => cell.text)),
+    [[' Valve ', 'Flow'], [' P17 ', 'Verified']]);
   const inserted = nativeChange('pptx', 28, session => ({
     kind: 'presentation.addTable', slideId: accessSlides(session)[1].id, rows: 3, columns: 4,
     bounds: { x: 1828800, y: 1234440, width: 7559040, height: 2606040 },
@@ -6494,6 +6515,45 @@ test('PPTX-E223 inserts a native standalone table with the interoperable table g
   reopened.apply({ kind: 'presentation.setTableCellText', slideId: accessSlides(reopened)[1].id, shapeId: table.id,
     cellId: table.rows[0].cells[0].id, paragraphs: [{ runs: [{ text: 'Witness recorded' }] }] });
   assert.equal(pptx28Table(engine.pptx('native-table.pptx', reopened.serialize()), 1).rows[0].cells[0].text, 'Witness recorded');
+});
+test('PPTX-E223 inserts into a slide whose existing drawings declare their namespaces locally', () => {
+  const source = open('pptx', 36);
+  const slideId = accessSlides(source)[1].id;
+  const authored = source.ast();
+  source.apply({ kind: 'presentation.addTable', slideId, rows: 1, columns: 2,
+    bounds: { x: 1200000, y: 1700000, width: 3400000, height: 1200000 },
+    cells: [['North', 'Station']] });
+  assert.equal(source.ast().source, authored.source);
+  const bytes = source.serialize();
+  assert.match(packagePart(bytes, accessPart(2)), /<p:graphicFrame[^>]+xmlns:a=/u);
+  assert.deepEqual(pptx28Table(engine.pptx('local-namespaces.pptx', bytes), 1).rows[0].cells.map(cell => cell.text),
+    ['North', 'Station']);
+});
+test('PPTX-E224/E225 edit a copied group table using the copied track identities', () => {
+  const source = open('pptx', 28);
+  const slide = () => accessSlides(source)[0];
+  const { id: slideId } = slide();
+  const apply = (kind, fields) => source.apply({ kind: `presentation.${kind}`, slideId, ...fields });
+  const second = slide().elements.find(shape => shape.type === 'shape' && !shape.locks?.noGrp);
+  apply('addTable', { shapeId: '90', rows: 3, columns: 3,
+    bounds: { x: 1200000, y: 1700000, width: 3400000, height: 1200000 } });
+  const originalTable = slide().elements.find(shape => shape.id === '90');
+  apply('groupShapes', { shapeIds: [originalTable.id, second.id], name: 'Valve handover group' });
+  const group = slide().elements.find(shape => shape.name === 'Valve handover group');
+  apply('duplicateShape', { shapeId: group.id, name: 'Copied valve handover group' });
+  const copy = slide().elements.find(shape => shape.name === 'Copied valve handover group');
+  const copiedTable = copy.children.find(shape => shape.type === 'table');
+  assert.equal(copiedTable.rows[1].id, `${copiedTable.id}:row:1`);
+  assert.equal(copiedTable.columns[1].id, `${copiedTable.id}:column:1`);
+  apply('insertTableRow', { shapeId: copiedTable.id, referenceRowId: copiedTable.rows[1].id, position: 'after' });
+  apply('insertTableColumn', { shapeId: copiedTable.id, referenceColumnId: copiedTable.columns[1].id, position: 'after' });
+  const updated = slide().elements.find(shape => shape.id === copy.id).children.find(shape => shape.id === copiedTable.id);
+  assert.equal(slide().directElements.find(shape => shape.id === copy.id).children.find(shape => shape.id === copiedTable.id), updated);
+  const cold = accessSlides(engine.pptx('copied-table-tracks.pptx', source.serialize()))[0];
+  const reopened = cold.elements.find(shape => shape.id === copy.id).children.find(shape => shape.id === copiedTable.id);
+  const unchanged = cold.elements.find(shape => shape.id === group.id).children.find(shape => shape.id === originalTable.id);
+  assert.deepEqual([reopened.rows.length, reopened.columns.length, unchanged.rows.length, unchanged.columns.length], [4, 4, 3, 3]);
+  assert.deepEqual(pptx28MergeSummary(reopened), pptx28MergeSummary(updated));
 });
 test('PPTX-E224 inserts a blank row through a merged region and persists one fresh native row identity', () => {
   const original = readFileSync(fixture('pptx', 28));

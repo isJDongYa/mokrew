@@ -169,14 +169,48 @@ export function applyPptxTableRangeEdit(entries, command) {
 }
 
 export function applyPptxTablePaintEdit(entries, command) {
-  const context = slideEditContext(entries, command.slideId);
-  const frame = requiredShape(context.slideRoot, command.shapeId);
+  const { context, matrix } = tablePaintContext(entries, command.slideId, command.shapeId);
+  if (command.kind === 'presentation.clearTableDirectStyle') {
+    const cells = matrix.flatMap((row, rowIndex) => row.map((_, column) => ({
+      row: rowIndex, column, fill: null,
+      borders: Object.fromEntries(Object.keys(PPTX_TABLE_CELL_LINES).map(side => [side, null])),
+    })));
+    return writeTablePaintCells(context, matrix, cells);
+  }
+  const paint = normalizePptxTablePaint(command);
+  const { row, column } = tableCellPosition(command.cellId, command.shapeId, matrix);
+  const structure = matrix.map(row => row.map(cell => ({
+    rowSpan: Number(attribute(cell, 'rowSpan') ?? 1),
+    columnSpan: Number(attribute(cell, 'gridSpan') ?? 1),
+    horizontalMerge: ['1', 'true'].includes(attribute(cell, 'hMerge')),
+    verticalMerge: ['1', 'true'].includes(attribute(cell, 'vMerge')),
+  })));
+  const cells = pptxTablePaintRegion(structure, row, column, paint.border?.target).map(slot => ({
+    row: slot.row, column: slot.column, fill: paint.fill,
+    borders: Object.fromEntries(slot.sides.map(side => [side, paint.border.line])),
+  }));
+  return writeTablePaintCells(context, matrix, cells);
+}
+
+export function writePptxTableCellPaint(entries, edit) {
+  const { context, matrix } = tablePaintContext(entries, edit.slideId, edit.shapeId);
+  writeTablePaintCells(context, matrix, edit.cellPatches);
+}
+
+function tablePaintContext(entries, slideId, shapeId) {
+  const context = slideEditContext(entries, slideId);
+  const frame = requiredShape(context.slideRoot, shapeId);
   const drawing = context.inspection.profile.drawingml;
   const graphics = firstChildInNamespace(frame, 'graphic', drawing);
   const data = firstChildInNamespace(graphics, 'graphicData', drawing);
   const table = firstChildInNamespace(data, 'tbl', drawing);
-  if (frame.name.localName !== 'graphicFrame' || !table) throw new TypeError(`PPTX shape is not a table: ${command.shapeId}`);
-  const matrix = tableCellMatrix(table);
+  if (frame.name.localName !== 'graphicFrame' || !table) throw new TypeError(`PPTX shape is not a table: ${shapeId}`);
+  return { context, matrix: tableCellMatrix(table) };
+}
+
+function writeTablePaintCells(context, matrix, cells) {
+  const { profile } = context.inspection;
+  const drawing = profile.drawingml;
   const borderNames = Object.values(PPTX_TABLE_CELL_LINES);
   const name = local => ooxmlName('a', local, drawing);
   const prop = (key, value) => ({ name: ooxmlName('', key, ''), value });
@@ -189,57 +223,42 @@ export function applyPptxTablePaintEdit(entries, command) {
       if (child.name.namespaceUri === drawing && localNames.includes(child.name.localName)) removeNode(node, child);
     }
   };
-  if (command.kind === 'presentation.clearTableDirectStyle') {
-    for (const row of matrix) for (const cell of row) {
-      const properties = firstChildInNamespace(cell, 'tcPr', drawing);
-      if (properties) remove(properties, [...borderNames, ...PPTX_TABLE_FILLS]);
+  const fillElement = fill => {
+    if (fill.kind === 'none') return ooxmlElement(name('noFill'));
+    if (!fill.scheme) return solidFillElement(fill.color, fill.transparency, profile);
+    const transforms = fill.transparency === undefined ? [] : [
+      ooxmlElement(name('alpha'), [prop('val', String(Math.round((100 - fill.transparency) * 1000)))]),
+    ];
+    return ooxmlElement(name('solidFill'), [], [ooxmlElement(name('schemeClr'), [prop('val', fill.scheme)], transforms)]);
+  };
+  for (const { row, column, fill, borders } of cells) {
+    const cell = matrix[row][column];
+    const lines = Object.entries(borders);
+    let properties = firstChildInNamespace(cell, 'tcPr', drawing);
+    if (!properties) {
+      if (!fill && !lines.some(([, line]) => line)) continue;
+      properties = declareDrawing(ooxmlElement(name('tcPr')));
+      insertBeforeNamedChildren(cell, properties, ['extLst']);
     }
-  } else {
-    const paint = normalizePptxTablePaint(command);
-    const { row, column } = tableCellPosition(command.cellId, command.shapeId, matrix);
-    const structure = matrix.map(row => row.map(cell => ({
-      rowSpan: Number(attribute(cell, 'rowSpan') ?? 1),
-      columnSpan: Number(attribute(cell, 'gridSpan') ?? 1),
-      horizontalMerge: ['1', 'true'].includes(attribute(cell, 'hMerge')),
-      verticalMerge: ['1', 'true'].includes(attribute(cell, 'vMerge')),
-    })));
-    const fillElement = fill => {
-      if (fill.kind === 'none') return ooxmlElement(name('noFill'));
-      if (!fill.scheme) return solidFillElement(fill.color, fill.transparency, context.inspection.profile);
-      const transforms = fill.transparency === undefined ? [] : [
-        ooxmlElement(name('alpha'), [prop('val', String(Math.round((100 - fill.transparency) * 1000)))]),
-      ];
-      return ooxmlElement(name('solidFill'), [], [ooxmlElement(name('schemeClr'), [prop('val', fill.scheme)], transforms)]);
-    };
-    for (const slot of pptxTablePaintRegion(structure, row, column, paint.border?.target)) {
-      if (paint.fill === undefined && !slot.sides.length) continue;
-      const cell = matrix[slot.row][slot.column];
-      let properties = firstChildInNamespace(cell, 'tcPr', drawing);
-      if (!properties) {
-        properties = declareDrawing(ooxmlElement(name('tcPr')));
-        insertBeforeNamedChildren(cell, properties, ['extLst']);
+    if (fill !== undefined) {
+      remove(properties, PPTX_TABLE_FILLS);
+      if (fill) insertBeforeNamedChildren(properties, declareDrawing(fillElement(fill)), ['extLst']);
+    }
+    for (const [side, line] of lines) {
+      const local = PPTX_TABLE_CELL_LINES[side];
+      remove(properties, [local]);
+      if (!line) continue;
+      const children = [fillElement(line)];
+      const attributes = [];
+      if (line.kind === 'solid') {
+        attributes.push(prop('w', String(Math.round(line.width * 12700))));
+        children.push(ooxmlElement(name('prstDash'), [prop('val', line.dash)]));
       }
-      if (paint.fill !== undefined) {
-        remove(properties, PPTX_TABLE_FILLS);
-        if (paint.fill) insertBeforeNamedChildren(properties, declareDrawing(fillElement(paint.fill)), ['extLst']);
-      }
-      for (const side of slot.sides) {
-        const local = PPTX_TABLE_CELL_LINES[side];
-        remove(properties, [local]);
-        const line = paint.border.line;
-        if (!line) continue;
-        const children = [fillElement(line)];
-        const attributes = [];
-        if (line.kind === 'solid') {
-          attributes.push(prop('w', String(Math.round(line.width * 12700))));
-          children.push(ooxmlElement(name('prstDash'), [prop('val', line.dash)]));
-        }
-        insertBeforeNamedChildren(properties, declareDrawing(ooxmlElement(name(local), attributes, children)),
-          [...borderNames.slice(borderNames.indexOf(local) + 1), 'cell3D', ...PPTX_TABLE_FILLS, 'extLst']);
-      }
+      insertBeforeNamedChildren(properties, declareDrawing(ooxmlElement(name(local), attributes, children)),
+        [...borderNames.slice(borderNames.indexOf(local) + 1), 'cell3D', ...PPTX_TABLE_FILLS, 'extLst']);
     }
   }
-  writeArchiveText(entries, context.slide.partPath, serializeOoxmlXml(context.slideDocument));
+  writeArchiveText(context.entries, context.slide.partPath, serializeOoxmlXml(context.slideDocument));
 }
 
 export function applyPptxTableStyleEdit(entries, command) {
@@ -451,39 +470,14 @@ function mergeTableCells(table, command, profile) {
     const cell = matrix[row][column];
     if (tableCellIsMerged(cell)) throw new Error('PPTX table merge range overlaps an existing merged cell');
   }
-  const tableRows = elementChildren(table, 'tr');
-  const paragraphs = [];
+  const donors = [];
   for (let row = top; row <= bottom; row += 1) for (let column = left; column <= right; column += 1) {
-    const cell = matrix[row][column];
-    const body = firstChild(cell, 'txBody');
-    const original = elementChildren(body, 'p');
-    if (!original.some(paragraph => elementText(paragraph) || elementChildren(paragraph).some(node => ['fld', 'br'].includes(node.name.localName)))) continue;
-    for (const paragraph of original) {
-      const copy = cloneOoxmlNode(paragraph);
-      const namespaces = new Set(copy.attributes.filter(item => item.name.namespaceUri === OOXML_NAMESPACE.xmlns).map(item => item.name.qualifiedName));
-      for (const node of [body, cell, tableRows[row]]) for (const item of node.attributes) {
-        if (item.name.namespaceUri !== OOXML_NAMESPACE.xmlns || namespaces.has(item.name.qualifiedName)) continue;
-        namespaces.add(item.name.qualifiedName);
-        setOoxmlAttribute(copy, item.name, item.value);
-      }
-      paragraphs.push(copy);
+    const original = elementChildren(firstChild(matrix[row][column], 'txBody'), 'p');
+    if (original.some(paragraph => elementText(paragraph) || elementChildren(paragraph).some(node => ['fld', 'br'].includes(node.name.localName)))) {
+      donors.push({ row, column });
     }
   }
-  if (paragraphs.length) {
-    const origin = matrix[top][left];
-    let body = firstChild(origin, 'txBody');
-    if (!body) {
-      const a = profile.drawingml;
-      body = ooxmlElement(ooxmlName(origin.name.prefix, 'txBody', a), [], [
-        ooxmlElement(ooxmlName(origin.name.prefix, 'bodyPr', a)), ooxmlElement(ooxmlName(origin.name.prefix, 'lstStyle', a)),
-      ]);
-      insertBeforeNamedChildren(origin, body, ['tcPr', 'extLst']);
-    }
-    const firstParagraph = elementChildren(body, 'p')[0];
-    const insertion = firstParagraph ? body.children.indexOf(firstParagraph) : body.children.length;
-    body.children = body.children.filter(node => !originalParagraph(node));
-    body.children.splice(insertion, 0, ...paragraphs);
-  }
+  if (donors.length) writePptxMergedCellParagraphs(table, matrix, { row: top, column: left, donors }, profile);
   for (let row = top; row <= bottom; row += 1) for (let column = left; column <= right; column += 1) {
     const cell = matrix[row][column];
     setOoxmlAttribute(cell, ooxmlName('', 'rowSpan', ''), row === top && height > 1 ? String(height) : undefined);
@@ -492,6 +486,37 @@ function mergeTableCells(table, command, profile) {
     setOoxmlAttribute(cell, ooxmlName('', 'vMerge', ''), row > top ? '1' : undefined);
     if ((row !== top || column !== left) && firstChild(cell, 'txBody')) clearTableCell(cell, profile);
   }
+}
+
+export function writePptxMergedCellParagraphs(table, matrix, change, profile) {
+  const tableRows = elementChildren(table, 'tr');
+  const paragraphs = change.donors.flatMap(({ row, column }) => {
+    const cell = matrix[row][column];
+    const body = firstChild(cell, 'txBody');
+    return elementChildren(body, 'p').map(paragraph => {
+      const copy = cloneOoxmlNode(paragraph);
+      const namespaces = new Set(copy.attributes.filter(item => item.name.namespaceUri === OOXML_NAMESPACE.xmlns).map(item => item.name.qualifiedName));
+      for (const node of [body, cell, tableRows[row]]) for (const item of node.attributes) {
+        if (item.name.namespaceUri !== OOXML_NAMESPACE.xmlns || namespaces.has(item.name.qualifiedName)) continue;
+        namespaces.add(item.name.qualifiedName);
+        setOoxmlAttribute(copy, item.name, item.value);
+      }
+      return copy;
+    });
+  });
+  const origin = matrix[change.row][change.column];
+  let body = firstChild(origin, 'txBody');
+  if (!body) {
+    const a = profile.drawingml;
+    body = ooxmlElement(ooxmlName(origin.name.prefix, 'txBody', a), [], [
+      ooxmlElement(ooxmlName(origin.name.prefix, 'bodyPr', a)), ooxmlElement(ooxmlName(origin.name.prefix, 'lstStyle', a)),
+    ]);
+    insertBeforeNamedChildren(origin, body, ['tcPr', 'extLst']);
+  }
+  const firstParagraph = elementChildren(body, 'p')[0];
+  const insertion = firstParagraph ? body.children.indexOf(firstParagraph) : body.children.length;
+  body.children = body.children.filter(node => !originalParagraph(node));
+  body.children.splice(insertion, 0, ...paragraphs);
 }
 
 function originalParagraph(node) {
@@ -515,7 +540,7 @@ function splitTableCell(table, command) {
   }
 }
 
-function tableCellMatrix(table) {
+export function tableCellMatrix(table) {
   const rows = elementChildren(table, 'tr').map((row) => elementChildren(row, 'tc'));
   const width = elementChildren(firstChild(table, 'tblGrid'), 'gridCol').length;
   if (rows.length === 0 || width === 0 || rows.some((row) => row.length !== width)) throw new Error('PPTX table grid and row cell counts are inconsistent');
@@ -646,7 +671,7 @@ function trueOoxmlAttribute(node, name) {
   return ['1', 'true'].includes(attribute(node, name));
 }
 
-function clearTableCell(cell, profile) {
+export function clearTableCell(cell, profile) {
   const textBody = firstChild(cell, 'txBody');
   if (!textBody) throw new Error('PPTX table cell has no text body');
   replaceTextBodyParagraphs(textBody, [{ runs: [{ text: '' }] }], profile);

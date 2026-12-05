@@ -154,3 +154,50 @@ test('PPTX-P223 PPTX-E293 PPTX-E294 PPTX-E295 PPTX-E296 PPTX-E297 PPTX-E298 PPTX
     assert.deepEqual(readFileSync(file), original);
   } finally { session.close() }
 });
+
+test('PPTX writes table, media and z-order edits in their original sequence across a slide copy', async () => {
+  const tableDeck = 'pptx-28-native-table-valve-handover.pptx';
+  const input = read(tableDeck);
+  const session = createPptxDocumentSession(tableDeck, input);
+  const initial = session.ast();
+  const source = slides(session)[0];
+  const bounds = { x: 550000, y: 650000, width: 1800000, height: 1100000 };
+  const authored = source.elements.map(item => item.id);
+  const apply = (kind, slideId, fields) =>
+    assert.equal(session.apply({ kind: 'presentation.' + kind, slideId, ...fields }).changed, true);
+  try {
+    apply('addTable', source.id, { shapeId: '90', name: 'Table first', bounds, rows: 2, columns: 2 });
+    apply('reorderShape', source.id, { shapeId: '90', position: 0 });
+    apply('addAudio', source.id, { shapeId: '91', bounds, ...wav });
+    apply('addVideo', source.id, { shapeId: '92', bounds, ...clip });
+    apply('reorderShape', source.id, { shapeId: '92', relativeToShapeId: '91', placement: 'before' });
+    const beforeCopy = ['90', ...authored, '92', '91'];
+    assert.deepEqual(slides(session)[0].elements.map(item => item.id), beforeCopy);
+    apply('duplicateSlide', source.id, { name: 'Media and table at the copy point', position: 1 });
+    const copyId = slides(session)[1].id;
+    apply('deleteShape', source.id, { shapeId: '91' });
+    apply('addAudio', copyId, { shapeId: '93', bounds, ...wav });
+    apply('moveSlide', copyId, { position: slides(session).length - 1 });
+    assert.strictEqual(session.ast().source, initial.source);
+    assert.equal(session.state().legacyFallbackCount, 0);
+
+    const saved = session.save();
+    const reopened = createPptxDocumentSession(tableDeck, saved);
+    try {
+      const original = slides(reopened).find(slide => slide.id === source.id);
+      const duplicate = slides(reopened).at(-1);
+      assert.equal(duplicate.id, copyId);
+      assert.deepEqual(original.elements.map(item => item.id), beforeCopy.filter(id => id !== '91'));
+      assert.deepEqual(duplicate.elements.map(item => item.id), [...beforeCopy, '93']);
+      const table = duplicate.elements[0];
+      assert.deepEqual([table.type, table.rows.length, table.columns.length], ['table', 2, 2]);
+      for (const [id, witness] of [['92', mediaFilm], ['91', mediaAudio], ['93', mediaAudio]]) {
+        const media = duplicate.elements.find(item => item.id === id);
+        assert.deepEqual(reopened.readPreviewResource(media.resourceId).bytes, read(witness));
+      }
+      assert.equal((await reopened.validateSchema({})).invalidParts, 0);
+    } finally { reopened.close() }
+    mkdirSync(output, { recursive: true });
+    writeFileSync(join(output, 'pptx-28-table-media-ordered-copy-reopened.pptx'), saved);
+  } finally { session.close() }
+});

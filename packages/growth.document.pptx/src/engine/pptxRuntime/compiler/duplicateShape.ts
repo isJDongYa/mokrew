@@ -1,7 +1,6 @@
 // @ts-nocheck
 import { writeArchiveText } from '@mokrew/document/opc/opc/package';
 import { cloneOoxmlNode, ooxmlName, serializeOoxmlXml, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
-import { allocatePptxNativeId, PPTX_MAX_SHAPE_ID } from '../ast/nodeIdentity.js';
 import {
   allDescendants, allShapeNodes, attribute, directShapeIdentity, findParent, firstChild, removeNode,
   requiredShape, slideEditContext,
@@ -17,20 +16,18 @@ export function writePptxGroupCopy(entries, edit) {
   const duplicate = cloneOoxmlNode(source);
   const shapeIds = new Map(Object.entries(edit.identities));
   const liveIds = new Set(edit.availableShapeIds);
-  const reserved = new Set([...edit.reservedShapeIds, ...allShapeNodes(context.slideRoot).map(node => attribute(directShapeIdentity(node), 'id'))]);
   const present = new Set();
   for (const element of [duplicate, ...allShapeNodes(duplicate)]) {
     const identity = directShapeIdentity(element);
     if (!identity) continue;
     const sourceId = attribute(identity, 'id');
     if (!sourceId) continue;
-    const copyId = shapeIds.get(sourceId) ?? allocatePptxNativeId(reserved, 1, PPTX_MAX_SHAPE_ID);
-    reserved.add(copyId);
+    const copyId = shapeIds.get(sourceId);
+    if (!copyId) throw new Error(`PPTX copied group has no assigned AST identity for drawing: ${sourceId}`);
     present.add(sourceId);
-    shapeIds.set(sourceId, copyId);
     setOoxmlAttribute(identity, plain('id'), copyId);
   }
-  if (Object.keys(edit.identities).some(id => !present.has(id))) {
+  if (edit.activeShapeIds.some(id => !present.has(id))) {
     throw new Error(`PPTX copied group no longer matches its native drawing subtree: ${edit.shapeId}`);
   }
   for (const endpoint of allDescendants(duplicate).filter(node =>

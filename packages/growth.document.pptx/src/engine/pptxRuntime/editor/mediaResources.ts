@@ -64,6 +64,9 @@ export function editPptxMediaResource(ast, command) {
         ...ast.dirtyFields, [nodeId]: Object.freeze([...new Set([...(ast.dirtyFields[nodeId] ?? []), 'mediaResources'])]),
       }),
       mediaResourceChanges,
+      ...(inserted ? { shapeStructureEdits: Object.freeze([...ast.shapeStructureEdits, Object.freeze({
+        kind: 'insertMedia', slideId: slide.id, shapeId: current.id,
+      })]) } : {}),
       ...(asset ? {
         mediaAssets: Object.freeze({ ...ast.mediaAssets, [asset.path]: asset.content }),
         resourcePaths: Object.freeze([...new Set([...ast.resourcePaths, asset.path])].sort()),

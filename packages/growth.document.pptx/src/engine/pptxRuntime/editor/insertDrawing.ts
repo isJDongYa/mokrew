@@ -2,7 +2,7 @@
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 import {
   applyPptxAddChartEdit, applyPptxAddConnectorEdit, applyPptxAddShapeEdit,
-  applyPptxAddTableEdit, applyPptxAddTextShapeEdit,
+  applyPptxAddTextShapeEdit,
 } from '../presentation/editorShapesMedia.js';
 import { applyPptxAddAttachmentEdit } from '../presentation/editorEmbeddedObject.js';
 import { applyPptxAddInkEdit } from '../presentation/slideInk.js';
@@ -14,7 +14,6 @@ const writers = new Map([
   ['presentation.addTextShape', applyPptxAddTextShapeEdit],
   ['presentation.addShape', applyPptxAddShapeEdit],
   ['presentation.addConnector', applyPptxAddConnectorEdit],
-  ['presentation.addTable', applyPptxAddTableEdit],
   ['presentation.addChart', applyPptxAddChartEdit],
   ['presentation.addAttachment', applyPptxAddAttachmentEdit],
   ['presentation.addInk', applyPptxAddInkEdit],

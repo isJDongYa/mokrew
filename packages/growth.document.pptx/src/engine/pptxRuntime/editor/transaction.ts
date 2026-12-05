@@ -62,12 +62,7 @@ function applyOne(working, command, options) {
     const entries = materializePptxPresentationAst(next, working.sourceEntries);
     validatePptxPackageForSave(entries);
     const changedParts = changedArchiveParts(before, entries);
-    const removed = new Set(changedParts.filter(part => !entries.has(part)));
-    const ast = removed.size ? Object.freeze({
-      ...next,
-      resourcePaths: Object.freeze(next.resourcePaths.filter(path => !removed.has(path))),
-      resourceMimeTypes: Object.freeze(Object.fromEntries(Object.entries(next.resourceMimeTypes).filter(([path]) => !removed.has(path)))),
-    }) : next;
+    const ast = removeDeletedResources(next, entries, changedParts);
     return { ...working, ast, result: { ...edited, changedParts } };
   }
   if (command.kind === 'presentation.setShapePictureFill') {
@@ -161,7 +156,8 @@ function applyOne(working, command, options) {
       )),
     }) : native;
     return {
-      ast: native.ast,
+      ast: command.kind === 'presentation.deleteShape'
+        ? removeDeletedResources(native.ast, validationEntries, result.changedParts) : native.ast,
       sourceEntries: localEntries,
       fallbackCount: working.fallbackCount,
       result,
@@ -224,6 +220,16 @@ function mergeChangeResults(command, results) {
     inverse: command.kind === 'document.batch' || changed.length > 1
       ? Object.freeze({ kind: 'document.batch', commands: Object.freeze(changed.map(({ inverse }) => inverse).reverse()) })
       : changed[0].inverse,
+  });
+}
+
+function removeDeletedResources(ast, entries, changedParts) {
+  const removed = new Set(changedParts.filter(part => !entries.has(part)));
+  if (!removed.size) return ast;
+  return Object.freeze({
+    ...ast,
+    resourcePaths:Object.freeze(ast.resourcePaths.filter(path => !removed.has(path))),
+    resourceMimeTypes:Object.freeze(Object.fromEntries(Object.entries(ast.resourceMimeTypes).filter(([path]) => !removed.has(path)))),
   });
 }
 

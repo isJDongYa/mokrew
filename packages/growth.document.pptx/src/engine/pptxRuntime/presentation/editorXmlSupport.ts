@@ -21,7 +21,6 @@ import { allocatePptxNativeId, PPTX_MAX_SHAPE_ID, PPTX_MAX_SLIDE_ID } from '../a
 import { readPptxRetiredIds } from './identityMarkup.js';
 import { pptxAspectRatioMatches } from './aspectRatio.js';
 import { groupTopLevelPptxShapes, ungroupTopLevelPptxShape } from './shapeGrouping.js';
-import { createPptxTableGraphicFrame } from './tableCreation.js';
 import { createPptxChart } from './chartCreation.js';
 import { arrangeTopLevelPptxShapes } from './shapeArrangement.js';
 import { validatePptxTransitionEffect } from './transitionValidation.js';

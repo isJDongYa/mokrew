@@ -186,6 +186,8 @@ export function duplicatePptxAstSlide(ast, command, copyTextBodies) {
   const mediaSources = copyPptxMediaSources(ast, source);
   const textBodies = copyTextBodies(ast, source);
   const textPictures = snapshot?.textPictureAssets;
+  const authoredShapeIds = ast.authoredShapeIdsBySlide?.[source.id];
+  const authoredGroupShapeIds = ast.authoredGroupShapeIdsBySlide?.[source.id];
   return Object.freeze({
     ast: Object.freeze({
       ...ast,
@@ -194,6 +196,12 @@ export function duplicatePptxAstSlide(ast, command, copyTextBodies) {
       } : {}),
       ...(textBodies ? {
         textBodiesBySlide: Object.freeze({ ...ast.textBodiesBySlide, [slideId]: textBodies }),
+      } : {}),
+      ...(authoredShapeIds ? {
+        authoredShapeIdsBySlide: Object.freeze({ ...ast.authoredShapeIdsBySlide, [slideId]: authoredShapeIds }),
+      } : {}),
+      ...(authoredGroupShapeIds ? {
+        authoredGroupShapeIdsBySlide: Object.freeze({ ...ast.authoredGroupShapeIdsBySlide, [slideId]: authoredGroupShapeIds }),
       } : {}),
       ...(ast.retiredIdentities.shapes[source.id]?.length ? {
         retiredIdentities: Object.freeze({
@@ -323,6 +331,12 @@ export function deletePptxAstSlide(ast, command) {
       )),
       mediaSourcesBySlide: Object.freeze(Object.fromEntries(
         Object.entries(ast.mediaSourcesBySlide ?? {}).filter(([id]) => id !== slide.id),
+      )),
+      authoredShapeIdsBySlide: Object.freeze(Object.fromEntries(
+        Object.entries(ast.authoredShapeIdsBySlide ?? {}).filter(([id]) => id !== slide.id),
+      )),
+      authoredGroupShapeIdsBySlide: Object.freeze(Object.fromEntries(
+        Object.entries(ast.authoredGroupShapeIdsBySlide ?? {}).filter(([id]) => id !== slide.id),
       )),
       meta: rootMeta,
       presentation: Object.freeze({

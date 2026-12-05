@@ -21,6 +21,7 @@ import {
 import { inspectPptxPackage, pptxRelationshipsFor } from './package.js';
 import { groupTopLevelPptxShapes, ungroupTopLevelPptxShape } from './shapeGrouping.js';
 import { createPptxTableGraphicFrame } from './tableCreation.js';
+import { createPptxTableShape } from '../ast/tableCreation.js';
 import { createPptxChart } from './chartCreation.js';
 import { CHART_WORKBOOK_TYPE } from '@mokrew/document/drawing/chart-creation';
 import { arrangeTopLevelPptxShapes } from './shapeArrangement.js';
@@ -56,11 +57,19 @@ export function applyPptxDeleteShapeEdit(entries, command) {
   removeNode(parent, target);
   detachConnectorEndpoints(context.slideRoot, shapeId);
   removeAnimationsForShape(context.slideRoot, shapeId);
+  removeUnusedPptxDeletedShapeRelationships(context, relationshipIds);
+  writeArchiveText(entries, context.slide.partPath, serializeOoxmlXml(context.slideDocument));
+  retainPptxCompatibilityBranches(source, entries);
+}
+
+export function removeUnusedPptxDeletedShapeRelationships(context, relationshipIds) {
+  const { entries } = context;
   const remainingReferences = new Set(relationshipReferences(context.slideRoot));
   const removableRelationships = relationshipIds
     .filter((id) => !remainingReferences.has(id))
     .map((id) => context.slide.relationships.find((relationship) => relationship.id === id))
-    .filter((relationship) => relationship && ownedShapeRelationship(relationship));
+    .filter((relationship) => relationship
+      && (ownedShapeRelationship(relationship) || relationship.type === PPTX_MEDIA_TRACK_RELATIONSHIP));
   if (removableRelationships.length > 0) {
     const removeIds = new Set(removableRelationships.map(({ id }) => id));
     const model = context.inspection.packageModel;
@@ -77,8 +86,6 @@ export function applyPptxDeleteShapeEdit(entries, command) {
       overrides: Object.fromEntries([...targets].map(part => [part, null])), cleanupOrphans: true, cleanupUnusedDefaults: true,
     });
   }
-  writeArchiveText(entries, context.slide.partPath, serializeOoxmlXml(context.slideDocument));
-  retainPptxCompatibilityBranches(source, entries);
 }
 
 export function applyPptxConnectorConnectionsEdit(entries, command) {
@@ -364,15 +371,10 @@ export function applyPptxAddTableEdit(entries, command) {
   const shapeTree = firstDescendant(context.slideRoot, 'spTree');
   if (!shapeTree) throw new Error(`PPTX slide shape tree is missing: ${context.slide.partPath}`);
   const shapeId = allocateShapeId(context.slideRoot, command.shapeId);
-  const table = createPptxTableGraphicFrame({
-    profile: context.inspection.profile,
-    shapeId,
-    name: command.name === undefined ? `Table ${shapeId}` : nonemptyString(command.name, 'name'),
-    bounds,
-    rows: command.rows,
-    columns: command.columns,
-    cells: command.cells,
-  });
+  const { profile } = context.inspection;
+  const name = command.name === undefined ? `Table ${shapeId}` : nonemptyString(command.name, 'name');
+  const table = createPptxTableGraphicFrame(profile, createPptxTableShape(shapeId, name, bounds,
+    command.rows, command.columns, command.cells, profile.conformance === 'strict'));
   const extensionIndex = shapeTree.children.findIndex((child) => child.kind === 'element' && child.name.localName === 'extLst');
   if (extensionIndex < 0) shapeTree.children.push(table);
   else shapeTree.children.splice(extensionIndex, 0, table);
