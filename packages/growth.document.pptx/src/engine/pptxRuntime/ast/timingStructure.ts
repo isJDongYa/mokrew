@@ -1,7 +1,5 @@
-import { readArchiveText } from '@mokrew/document/opc/opc/package';
-import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
-import { OOXML_NAMESPACE, SUPPORTED_PPTX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
-import { parseOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
+import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
+import { effectivePptxSlideTransition } from './transitionMarkup.js';
 import { pptxTimingChildTypes } from './timingSchema.js';
 
 type XmlName = { qualifiedName: string; namespaceUri: string; localName: string };
@@ -32,37 +30,51 @@ const drawingChildren: Readonly<Record<string, Readonly<Record<string, string>>>
   },
 };
 
-/** Parse the effective, namespace-qualified timeline and transition structure. */
-export function readPptxTimingAst(entries: Map<string, Uint8Array>, partPath: string): readonly TimingNode[] {
-  const xml = parseOoxmlXml(readArchiveText(entries, partPath), partPath);
-  const view = processMarkupCompatibility(xml, SUPPORTED_PPTX_NAMESPACES);
-  const slide = (view.children as XmlNode[]).find(isElement);
-  if (!slide || slide.name.localName !== 'sld'
-      || !presentationNamespaces.has(slide.name.namespaceUri)) {
+export type TimingSlide = {
+  readonly partPath: string;
+  readonly timingPrefix?: string;
+  readonly activeTiming?: XmlElement;
+  readonly transitionMarkup?: { readonly rootName: XmlName };
+};
+
+export function describePptxTimingRoots(rootName: XmlName, source: readonly XmlNode[], partPath: string): readonly TimingNode[] {
+  if (rootName.localName !== 'sld' || !presentationNamespaces.has(rootName.namespaceUri)) {
     throw new Error('The PPTX timing part is not a PresentationML slide: ' + partPath);
   }
-  const namespace = slide.name.namespaceUri;
-  const children = perNamePath(slide.children, '/' + slide.name.qualifiedName);
-  return children.flatMap(({ node, path }) =>
+  const namespace = rootName.namespaceUri;
+  return perNamePath(source, '/' + rootName.qualifiedName).flatMap(({ node, path }) =>
     node.name.namespaceUri === namespace && Object.hasOwn(roots, node.name.localName)
       ? [parseTimingNode(node, roots[node.name.localName]!, undefined, namespace, partPath, path)] : [],
   );
 }
 
-export function inspectPptxTimingAst(entries: Map<string, Uint8Array>, partPath: string, request: TimingRequest) {
-  const matches: Omit<TimingNode, 'children'>[] = [];
-  const term = typeof request.query === 'string' ? request.query.trim().slice(0, 512).toLowerCase() : '';
+export function pptxTimingRecords(slide: TimingSlide, query?: unknown): readonly Omit<TimingNode, 'children'>[] {
+  const transition: XmlElement | undefined = effectivePptxSlideTransition(slide.transitionMarkup);
+  const timing = slide.activeTiming;
+  const namespace = (transition ?? timing)?.name.namespaceUri;
+  if (!namespace) return [];
+  const prefix = slide.timingPrefix ?? 'p';
+  const rootName = slide.transitionMarkup?.rootName
+    ?? { qualifiedName: prefix ? prefix + ':sld' : 'sld', localName: 'sld', namespaceUri: namespace };
+  const roots = describePptxTimingRoots(rootName, [transition, timing].filter(isPresent), slide.partPath);
+  const rows: Omit<TimingNode, 'children'>[] = [];
+  const term = typeof query === 'string' ? query.trim().slice(0, 512).toLowerCase() : '';
   const visit = ({ children, ...node }: TimingNode) => {
     if (!term || node.name.qualifiedName.toLowerCase().includes(term) || node.kind.toLowerCase().includes(term)
-      || node.path.toLowerCase().includes(term) || node.parentType?.toLowerCase().includes(term)) matches.push(node);
+      || node.path.toLowerCase().includes(term) || node.parentType?.toLowerCase().includes(term)) rows.push(node);
     for (const child of children) visit(child);
   };
-  for (const root of readPptxTimingAst(entries, partPath)) visit(root);
+  for (const root of roots) visit(root);
+  return rows;
+}
+
+export function inspectPptxTimingAst(slide: TimingSlide, request: TimingRequest) {
+  const matches = pptxTimingRecords(slide, request.query);
   const pageSize = 50;
   const requested = Number.isSafeInteger(request.offset) ? request.offset as number : 0;
   const lastPage = Math.max(0, Math.floor((matches.length - 1) / pageSize) * pageSize);
   const offset = Math.min(lastPage, Math.max(0, Math.floor(requested / pageSize) * pageSize));
-  return { partPath, offset, pageSize, total: matches.length, rows: matches.slice(offset, offset + pageSize) };
+  return { partPath: slide.partPath, offset, pageSize, total: matches.length, rows: matches.slice(offset, offset + pageSize) };
 }
 
 function parseTimingNode(node: XmlElement, nativeType: string, parentType: string | undefined,
@@ -95,6 +107,10 @@ function perNamePath(elements: readonly XmlNode[], parentPath: string) {
     counts.set(key, occurrence);
     return { node, path: parentPath + '/' + node.name.qualifiedName + '[' + occurrence + ']' };
   });
+}
+
+function isPresent(node: XmlElement | undefined): node is XmlElement {
+  return node !== undefined;
 }
 
 function isElement(node: XmlNode): node is XmlElement {

@@ -5,8 +5,7 @@ import { isPptxChartAppearanceEdit } from '../presentation/chartAppearance.js';
 import { validatePptxPackageForSave } from '../presentation/validation.js';
 import { parsePptxPresentationAst } from '../parser/presentation.js';
 
-export const isPptxChartSourceEdit = kind => kind === 'presentation.setChartType' || kind === 'presentation.setChartSeriesSource'
-  || kind === 'presentation.addChartSeries' || isPptxChartAppearanceEdit(kind);
+export const isPptxChartSourceEdit = kind => kind === 'presentation.setChartType' || isPptxChartAppearanceEdit(kind);
 
 export function editPptxChartSource(previousEntries, previousAst, command) {
   const entries = new Map(previousEntries);
@@ -28,7 +27,7 @@ export function editPptxChartSource(previousEntries, previousAst, command) {
       changedParts: Object.freeze(affected),
       structuralChanges: Object.freeze([Object.freeze({
         kind: 'property', nodeId, property: isPptxChartAppearanceEdit(command.kind) ? 'chartAppearance'
-          : command.kind === 'presentation.setChartType' ? 'chartType' : command.kind === 'presentation.addChartSeries' ? 'chartSeries' : 'chartSeriesSource',
+          : 'chartType',
       })]),
       inverse: Object.freeze({ kind: 'pptx.internal.restore', commandKind: command.kind }),
     }),

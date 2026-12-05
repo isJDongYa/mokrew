@@ -2,7 +2,7 @@
 import { OOXML_NAMESPACE, SUPPORTED_PPTX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
 import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
 import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName } from '@mokrew/document/opc/ooxml/xmlAst';
-import { freezePptxTiming, pptxTimingNodeIds, projectPptxAnimations } from '../ast/timingModel.js';
+import { capturePptxTiming, pptxTimingNodeIds } from '../ast/timingModel.js';
 import { pptxLocalReferenceId, pptxTimingNodeReference, pptxTimingTargetReference } from '../ast/timingReferences.js';
 
 const timeLists = new Set(['tnLst', 'childTnLst', 'subTnLst']);
@@ -30,8 +30,7 @@ export function removePptxShapeTiming(slide, deleted) {
     slide.timingAttributes ?? [], timing ? [timing] : []);
   const [effective] = processMarkupCompatibility({ kind:'document', children:[root] }, SUPPORTED_PPTX_NAMESPACES).children;
   const presentationTiming = firstOoxmlElement(effective, namespace, 'timing');
-  return { timing:freezePptxTiming(timing), timingNodeIds:pptxTimingNodeIds(presentationTiming),
-    animations:projectPptxAnimations(presentationTiming) };
+  return capturePptxTiming(timing, presentationTiming);
 
   function prune(node) {
     if (node.kind !== 'element') return node;

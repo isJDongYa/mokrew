@@ -7,6 +7,7 @@ export function deletePptxAstShape(ast, command) {
   if (!slide) throw new Error(`PPTX slide was not found: ${command.slideId}`);
   const located = locate(slide.elements, command.shapeId);
   if (!located) throw new Error(`PPTX shape was not found: ${command.shapeId}`);
+  if (command.kind === 'presentation.eraseInk' && located.shape.type !== 'ink') throw new TypeError('PPTX eraser target is not ink');
   const removed = new Set();
   function collect(element) {
     if (element.id) removed.add(element.id);
@@ -63,7 +64,7 @@ export function deletePptxAstShape(ast, command) {
       tableEdits:filterEdits(ast.tableEdits), chartDataEdits:filterEdits(ast.chartDataEdits),
       drawingEffectEdits:filterEdits(ast.drawingEffectEdits ?? []),
       shapeStructureEdits: Object.freeze([...ast.shapeStructureEdits, Object.freeze({
-        kind:command.kind, slideId:slide.id, shapeId:located.shape.id,
+        kind:'presentation.deleteShape', slideId:slide.id, shapeId:located.shape.id, ink:located.shape.type === 'ink',
         removedShapeIds:Object.freeze([...removed]), ...(transientMedia ? { transientMedia } : {}),
       })]),
     }),

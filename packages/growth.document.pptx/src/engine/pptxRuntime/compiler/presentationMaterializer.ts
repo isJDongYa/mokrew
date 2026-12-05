@@ -1,6 +1,7 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pptx/src/pptxRuntime/ast/presentationMaterializer.mjs
 import { updateOoxmlContentTypes } from '@mokrew/document/opc/ooxml/contentTypes';
+import { writePptxChartSeries } from './chartSeries.js';
 import {
   applyPptxAddCommentEdit,
   applyPptxChartDataEdit,
@@ -49,7 +50,9 @@ import { writePptxDrawingInsertion } from './drawingInsertion.js';
 import { writePptxPictureSources } from './pictureSources.js';
 import { writePptxPictureEffects } from './pictureEffects.js';
 import { writePptxAttachmentInsertion } from './attachmentInsertion.js';
+import { writePptxInkInsertion } from './ink.js';
 import { writePptxTableGrid } from './tableGrid.js';
+import { writePptxImportedSlides } from './importSlides.js';
 import { writePptxTableCellPaint } from '../presentation/editorImagesTables.js';
 import { PPTX_PRINT_PROPERTIES_NODE } from '../ast/printProperties.js';
 
@@ -60,7 +63,9 @@ export function materializePptxPresentationAst(ast, sourceEntries) {
   const copiedAssets = new Set(Object.keys(ast.transitionSoundAssets ?? {}));
   const retiredTransitionParts = new Set();
   for (const edit of ast.structuralEdits) {
-    if (edit.kind.startsWith('presentation.')
+    if (edit.kind === 'presentation.importSlides') {
+      writePptxImportedSlides(entries, edit);
+    } else if (edit.kind.startsWith('presentation.')
       && (edit.kind.endsWith('CustomShow') || edit.kind.endsWith('Section'))) {
       applyPptxShowOrganizationEdit(entries, edit);
     } else {
@@ -72,7 +77,7 @@ export function materializePptxPresentationAst(ast, sourceEntries) {
           for (const part of Object.keys(assets ?? {})) if (!sourceEntries.has(part)) copiedAssets.add(part);
         }
         for (const shapeEdit of snapshot.shapeStructureEdits) {
-          const sources = shapeEdit.kind === 'insertAttachment' ? [shapeEdit.source, shapeEdit.thumbnail]
+          const sources = ['insertAttachment', 'insertInk'].includes(shapeEdit.kind) ? [shapeEdit.source, shapeEdit.thumbnail]
             : ['insertPicture', 'replacePicture', 'paintPicture'].includes(shapeEdit.kind) ? shapeEdit.sources : [];
           for (const { partPath } of sources) if (!sourceEntries.has(partPath)) copiedAssets.add(partPath);
         }
@@ -119,6 +124,7 @@ function materializeSlideChanges(entries, ast, dirtyNodeIds, retiredTransitionPa
       if (ids.size) deletionResources.set(edit.slideId, ids);
     }
     else if (edit.kind === 'insertAttachment') writePptxAttachmentInsertion(entries, edit);
+    else if (edit.kind === 'insertInk') writePptxInkInsertion(entries, edit);
     else if (edit.kind === 'insertMedia') writePptxMediaInsertion(entries, ast, edit, removedMedia.get(edit.slideId + ':' + edit.shapeId));
     else if (edit.kind === 'presentation.setConnectorConnections') applyPptxConnectorConnectionsEdit(entries, edit);
     else if (edit.kind === 'presentation.duplicateShape' && edit.snapshot) materializeGroupCopy(entries, edit);
@@ -133,7 +139,7 @@ function materializeSlideChanges(entries, ast, dirtyNodeIds, retiredTransitionPa
   for (const edit of ast.commentEdits) materializeCommentEdit(entries, edit);
   for (const slide of ast.presentation.slides) materializeSlide(entries, ast, slide, dirtyNodeIds, retiredTransitionParts);
   writePptxModernComments(entries, ast);
-  for (const edit of ast.chartDataEdits) applyPptxChartDataEdit(entries, edit);
+  for (const edit of ast.chartDataEdits) materializeChartEdit(entries, edit);
   for (const edit of ast.drawingEffectEdits ?? []) writePptxDrawingObjectEffect(entries, edit);
   for (const [slideId, ids] of deletionResources) reconcilePptxDeletedShapeResources(entries, slideId, ids);
 }
@@ -161,8 +167,13 @@ function materializeGroupCopy(entries, edit) {
   for (const element of flattenElements([snapshot.copy])) {
     materializeElement(entries, properties, { id: slideId }, element, dirtyIds, direct.get(element.id) ?? element);
   }
-  for (const change of snapshot.chartDataEdits) applyPptxChartDataEdit(entries, { ...change, slideId });
+  for (const change of snapshot.chartDataEdits) materializeChartEdit(entries, { ...change, slideId });
   for (const change of snapshot.drawingEffectEdits) writePptxDrawingObjectEffect(entries, { ...change, slideId });
+}
+
+function materializeChartEdit(entries, edit) {
+  if (edit.kind === 'presentation.setChartData') applyPptxChartDataEdit(entries, edit);
+  else writePptxChartSeries(entries, edit);
 }
 
 function materializeSlide(entries, ast, slide, dirtyNodeIds, retiredTransitionParts) {

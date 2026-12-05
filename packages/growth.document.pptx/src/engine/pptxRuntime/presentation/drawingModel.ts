@@ -12,6 +12,7 @@ import { chartWorkbook } from '@mokrew/document/drawing/chart-workbook';
 import { readDrawingShapeGeometry, readDrawingTextWarpProperties } from '@mokrew/document/drawing/shape-geometry';
 import { editablePptxPlotType } from './chartTypes.js';
 import { readPptxChartAppearance } from './chartAppearance.js';
+import { readPptxChartSeriesSources } from '../parser/chartSources.js';
 import {
   chartExtensionNamespace, readPptxChartAxes, readPptxChartExtension, readPptxChartStyleParts, readPptxTransitionalChartProperties,
 } from './chartSourceProperties.js';
@@ -1442,24 +1443,29 @@ function parseChart(entries, partPath, packageModel) {
   const chartNode = plotsSource[0];
   const chartType = chartTypeName(chartNode?.name.localName);
   const workbook = chartWorkbook(root, packageModel ? pptxRelationshipsFor(packageModel, partPath) : []);
-  const formula = (source) => elementText(firstDescendant(firstChild(source, 'strRef') ?? firstChild(source, 'numRef'), 'f')).trim() || undefined;
-  const seriesFor = (plot) => Object.freeze(elementChildren(plot, 'ser').map((seriesNode, index) => Object.freeze({
+  const seriesFor = (plot) => Object.freeze(elementChildren(plot, 'ser').map((seriesNode, index) => {
+    const sources = readPptxChartSeriesSources(seriesNode);
+    return Object.freeze({
     index: integer(attribute(firstChild(seriesNode, 'idx'), 'val'), index),
     order: integer(attribute(firstChild(seriesNode, 'order'), 'val'), index),
     name: chartText(firstChild(seriesNode, 'tx')),
     categories: Object.freeze(chartValues(firstChild(seriesNode, 'cat')).map(String)),
     values: Object.freeze(chartValues(firstChild(seriesNode, 'val')).map((value) => numericOrText(value))),
     bubbleSizes: Object.freeze(chartValues(firstChild(seriesNode, 'bubbleSize')).map((value) => numericOrText(value))),
-    nameFormula: formula(firstChild(seriesNode, 'tx')),
-    categoryFormula: formula(firstChild(seriesNode, 'cat')),
-    valueFormula: formula(firstChild(seriesNode, 'val')),
-  })));
+    nameFormula: sources.name?.formula?.trim() || undefined,
+    categoryFormula: sources.categories?.formula?.trim() || undefined,
+    valueFormula: sources.values?.formula?.trim() || undefined,
+    sources,
+    });
+  }));
   const series = seriesFor(chartNode);
   const plots = plotsSource.map((plot, index) => Object.freeze({
     type: chartTypeName(plot.name.localName), axisIds: Object.freeze(elementChildren(plot, 'axId').map(node => attribute(node, 'val')).filter(Boolean)),
     series: index === 0 ? series : seriesFor(plot),
   }));
   const axes = readPptxChartAxes(plotArea);
+  const titleNode = firstDescendant(firstDescendant(root, 'chart'), 'title');
+  const titleFormula = elementText(firstDescendant(firstChild(firstChild(titleNode, 'tx'), 'strRef'), 'f')).trim() || undefined;
   const compatibility = packageModel && readPptxTransitionalChartProperties(entries, packageModel, partPath, root);
   const editableWorkbook = workbook?.kind === 'embedded' && /\.xlsx$/iu.test(workbook.partPath) && entries.has(workbook.partPath)
     && series.every(item => item.categoryFormula && item.valueFormula && [item.nameFormula, item.categoryFormula, item.valueFormula]
@@ -1475,7 +1481,8 @@ function parseChart(entries, partPath, packageModel) {
     ...(axes.length ? { axes } : {}),
     ...(plots.length > 1 ? { plots: Object.freeze(plots) } : {}),
     canChangeChartType: Boolean(editablePptxPlotType(plotArea)),
-    title: chartText(firstDescendant(firstDescendant(root, 'chart'), 'title')),
+    title: chartText(titleNode),
+    ...(titleFormula ? { titleFormula } : {}),
     ...(workbook ? { sourceWorkbook: workbook } : {}),
     editableData: (!workbook || editableWorkbook)
       && ['bar', 'bar-3d', 'line', 'line-3d', 'pie', 'pie-3d', 'doughnut', 'area', 'area-3d', 'radar', 'stock', 'surface', 'surface-3d', 'of-pie'].includes(chartType),

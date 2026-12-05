@@ -58,7 +58,10 @@ const pptxReadSelectorSchema = {
     page: { type: 'integer', minimum: 1 },
     offset: { type: 'integer', minimum: 0, description: '使用上一页结果的 nextOffset 继续读取。' },
     limit: { type: 'integer', minimum: 1, maximum: 100 },
+    detail: { type: 'boolean', description: 'timing 范围传入 true 时，分页读取带结构路径和原生属性的时间轴节点。' },
+    query: { type: 'string', maxLength: 512, description: 'timing 范围按节点名、原生类型或结构路径搜索，并返回匹配节点。' },
     seriesIndex: { type: 'integer', minimum: 0, description: '要读取的数据系列序号，从 0 开始。' },
+    cacheLevel: { type: 'integer', minimum: 0, description: 'chart 范围可选。多级分类缓存的层级序号，从 0 开始。' },
   },
   additionalProperties: false,
 };

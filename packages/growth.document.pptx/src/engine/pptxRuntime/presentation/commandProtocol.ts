@@ -96,8 +96,6 @@ for (const kind of [
 ]) register(kind, 'table-structure', applyPptxTableStructureEdit);
 register('presentation.setChartData', 'chart', applyPptxChartDataEdit);
 register('presentation.setChartType', 'chart', applyPptxChartSourceEdit);
-register('presentation.setChartSeriesSource', 'chart', applyPptxChartSourceEdit);
-register('presentation.addChartSeries', 'chart', applyPptxChartSourceEdit);
 for (const kind of pptxChartAppearanceCommands) register(kind, 'chart', applyPptxChartSourceEdit);
 register('presentation.setConnectorConnections', 'shape', applyPptxConnectorConnectionsEdit);
 register('presentation.setSlideSize', 'presentation', applyPptxSlideSizeEdit);

@@ -7,7 +7,6 @@ import { updateOoxmlContentTypes } from '@mokrew/document/opc/ooxml/contentTypes
 import { ooxmlContentTypeForPart } from '@mokrew/document/opc/ooxml/packageModel';
 import { updateOoxmlRelationships } from '@mokrew/document/opc/ooxml/relationships';
 import {
-  cloneOoxmlNode,
   ooxmlElement,
   ooxmlName,
   parseOoxmlXml,
@@ -16,8 +15,8 @@ import {
 } from '@mokrew/document/opc/ooxml/xmlAst';
 import { inspectPptxPackage, pptxRelationshipsFor } from './package.js';
 import { clonePptxOwnedChartPart, isolatePptxChartWorkbook } from './ownedChartParts.js';
-import { chartWorkbook, readChartWorkbookSeries, readChartWorkbookValues, writeChartWorkbook } from '@mokrew/document/drawing/chart-workbook';
-import { editablePptxPlotType, pptxSeriesCategories, PPTX_SHARED_PLOT_ELEMENTS } from './chartTypes.js';
+import { chartWorkbook, writeChartWorkbook } from '@mokrew/document/drawing/chart-workbook';
+import { editablePptxPlotType, PPTX_SHARED_PLOT_ELEMENTS } from './chartTypes.js';
 import { isPptxChartAppearanceEdit, updatePptxChartAppearance } from './chartAppearance.js';
 import { sheetColumn, sheetRange } from '@mokrew/document/sheet-layout';
 import { groupTopLevelPptxShapes, ungroupTopLevelPptxShape } from './shapeGrouping.js';
@@ -121,7 +120,7 @@ function isolateChartDataTarget(context, chartReference, reference, relationship
   return { chartPart: owned.partPath, workbookPart: workbook?.partPath && owned.workbooks.get(workbook.partPath) };
 }
 
-function isolatedChart(entries, command) {
+export function isolatedChart(entries, command) {
   const context = slideEditContext(entries, command.slideId);
   const frame = requiredShape(context.slideRoot, command.shapeId);
   const relationship = frame.name.localName === 'graphicFrame'
@@ -163,64 +162,9 @@ export function applyPptxChartSourceEdit(entries, command) {
       ...elementChildren(plot).filter(child => PPTX_SHARED_PLOT_ELEMENTS.includes(child.name.localName)),
     ]);
     plotArea.children.splice(plotArea.children.indexOf(plot), 1, converted);
-  } else {
-    const workbook = chartWorkbook(chartSpace, pptxRelationshipsFor(context.inspection.packageModel, part));
-    if (workbook?.kind !== 'embedded' || !/\.xlsx$/iu.test(workbook.partPath) || !entries.has(workbook.partPath)) {
-      throw new Error('PPTX chart source edit requires an embedded workbook');
-    }
-    const plots = elementChildren(plotArea).filter(({ name }) => /Chart$/u.test(name.localName));
-    const [plot] = plots;
-    if (plots.length !== 1 || !CATEGORY_VALUE_CHARTS.has(plot.name.localName)) throw new Error('PPTX chart source edit requires one category/value plot');
-    if (command.kind === 'presentation.addChartSeries') {
-      addWorkbookChartSeries(plot, entries.get(workbook.partPath), command);
-      writeArchiveText(entries, part, serializeOoxmlXml(document));
-      return [part];
-    }
-    const index = nonnegativeInteger(command.seriesIndex, 'seriesIndex');
-    const series = elementChildren(plot, 'ser').find((node, position) => Number(attribute(firstChild(node, 'idx'), 'val') ?? position) === index);
-    if (!series) throw new Error(`PPTX chart series was not found: ${index}`);
-    const source = firstChild(firstChild(series, 'val'), 'numRef');
-    const formula = firstChild(source, 'f');
-    const categories = firstChild(series, 'cat');
-    const originalCache = firstChild(source, 'numCache');
-    if (!source || !formula || !originalCache || !categories) throw new Error('PPTX chart series requires a native numeric reference and category cache');
-    const categoryCount = Number(attribute(firstDescendant(categories, 'ptCount'), 'val'));
-    const nextFormula = nonemptyString(command.sourceRange, 'series source range');
-    const values = readChartWorkbookValues(entries.get(workbook.partPath), nextFormula, categoryCount);
-    const old = elementChildren(originalCache, 'pt').map(point => Number(elementText(firstChild(point, 'v'))));
-    if (elementText(formula) === nextFormula && old.length === values.length && old.every((value, position) => value === values[position])) return [];
-    setElementText(formula, nextFormula);
-    replaceChartCache(source, values, 'number', source.name.prefix, source.name.namespaceUri);
-  }
+  } else throw new TypeError('Unsupported PPTX chart presentation edit: ' + command.kind);
   writeArchiveText(entries, part, serializeOoxmlXml(document));
   return [part];
-}
-
-function addWorkbookChartSeries(plot, workbookBytes, command) {
-  const geometry = pptxSeriesCategories(plot);
-  if (!geometry) throw new Error('PPTX chart series insertion requires an unstacked plot with a shared local category range');
-  const { source,categories,categoryCount } = geometry;
-  const nextIdentity = field => {
-    const values = source.map(series => Number(attribute(firstChild(series,field),'val') ?? NaN));
-    const next = Math.max(...values) + 1;
-    if (new Set(values).size !== values.length || !values.every(value => Number.isInteger(value) && value >= 0)
-      || next > 0xffffffff) throw new Error('PPTX chart series has invalid or exhausted identities');
-    return next;
-  };
-  const nameFormula = nonemptyString(command.nameRange,'series name cell');
-  const valuesFormula = nonemptyString(command.sourceRange,'series source range');
-  const { name:cellName, values } = readChartWorkbookSeries(workbookBytes,nameFormula,valuesFormula,categoryCount);
-  const { prefix, namespaceUri } = plot.name;
-  const node = (local, children = [], attrs = []) => ooxmlElement(ooxmlName(prefix,local,namespaceUri),attrs,children);
-  const identity = field => node(field,[],[{ name:ooxmlName('','val',''),value:String(nextIdentity(field)) }]);
-  const link = (owner, ref, formula, cache, data, type) => node(owner,[node(ref,[
-    node('f',[{ kind:'text',value:formula }]),chartCacheElement(cache,data,type,prefix,namespaceUri),
-  ])]);
-  const series = node('ser',[
-    identity('idx'),identity('order'),link('tx','strRef',nameFormula,'strCache',[cellName],'string'),
-    cloneOoxmlNode(categories),link('val','numRef',valuesFormula,'numCache',values,'number'),
-  ]);
-  plot.children.splice(plot.children.indexOf(source.at(-1))+1,0,series);
 }
 
 function assignWorkbookCells(assignments, source, values) {
@@ -308,7 +252,7 @@ function setChartSeriesValues(seriesNode, localName, values, dataKind, chartSpac
   else container.children.splice(insertion < 0 ? container.children.length : insertion, 0, replacement);
 }
 
-function replaceChartCache(reference, values, dataKind, prefix, namespace) {
+export function replaceChartCache(reference, values, dataKind, prefix, namespace) {
   const expected = dataKind === 'number' ? 'numCache' : 'strCache';
   const current = firstChild(reference, expected);
   if (current) {
@@ -324,7 +268,7 @@ function replaceChartCache(reference, values, dataKind, prefix, namespace) {
   reference.children.splice(extensionIndex < 0 ? reference.children.length : extensionIndex, 0, chartCacheElement(expected, values, dataKind, prefix, namespace));
 }
 
-function chartCacheElement(localName, values, dataKind, prefix, namespace) {
+export function chartCacheElement(localName, values, dataKind, prefix, namespace) {
   const children = [];
   if (dataKind === 'number') children.push(ooxmlElement(ooxmlName(prefix, 'formatCode', namespace), [], [{ kind: 'text', value: 'General' }]));
   children.push(ooxmlElement(ooxmlName(prefix, 'ptCount', namespace), [{ name: ooxmlName('', 'val', ''), value: String(values.length) }]));

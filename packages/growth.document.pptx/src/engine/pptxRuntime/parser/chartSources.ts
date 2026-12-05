@@ -1,0 +1,65 @@
+import { childOoxmlElements, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
+import type { PptxChartCache, PptxChartPoint, PptxChartSeriesSources, PptxChartSource } from '../ast/chartSources.js';
+
+type ChartNode = {
+  kind: string;
+  name: { namespaceUri: string; localName: string };
+  children: readonly (ChartNode | { kind: 'text'; value: string })[];
+};
+const cacheNames = {
+  strRef: 'strCache', numRef: 'numCache', multiLvlStrRef: 'multiLvlStrCache', strLit: 'strLit', numLit: 'numLit',
+} as const;
+
+function nodes(node: ChartNode | undefined, name?: string): ChartNode[] {
+  return node ? childOoxmlElements(node, node.name.namespaceUri, name) : [];
+}
+
+function child(node: ChartNode | undefined, name: string): ChartNode | undefined {
+  return nodes(node, name)[0];
+}
+
+function text(node: ChartNode | undefined): string {
+  return node?.children.map(item => 'value' in item ? item.value : '').join('') ?? '';
+}
+
+function unsigned(value: string | undefined): number | undefined {
+  const token = value?.trim();
+  if (!token || !/^\+?\d+$/u.test(token)) return undefined;
+  const number = Number(token);
+  return number <= 0xffffffff ? number : undefined;
+}
+
+function points(level: ChartNode): readonly PptxChartPoint[] {
+  return Object.freeze(nodes(level, 'pt').flatMap(point => {
+    const index = unsigned(getOoxmlAttribute(point, '', 'idx'));
+    return index === undefined ? [] : [Object.freeze({ index, value: text(child(point, 'v')) })];
+  }).sort((left, right) => left.index - right.index));
+}
+
+function readSource(owner: ChartNode | undefined): PptxChartSource | undefined {
+  if (!owner) return undefined;
+  const source = nodes(owner).find(node => Object.hasOwn(cacheNames, node.name.localName));
+  if (!source) {
+    const literal = child(owner, 'v');
+    return literal ? Object.freeze({ kind: 'literal', literal: text(literal) }) : undefined;
+  }
+  const kind = source.name.localName as keyof typeof cacheNames;
+  const formula = child(source, 'f');
+  const cacheKind = cacheNames[kind];
+  const cache = kind === cacheKind ? source : child(source, cacheKind);
+  const formatCode = child(cache, 'formatCode');
+  const parsed: PptxChartCache | undefined = cache && Object.freeze({
+    kind: cacheKind, count: unsigned(getOoxmlAttribute(child(cache, 'ptCount'), '', 'val')),
+    ...(formatCode ? { formatCode: text(formatCode) } : {}),
+    levels: Object.freeze((cacheKind === 'multiLvlStrCache' ? nodes(cache, 'lvl') : [cache]).map(points)),
+  });
+  return Object.freeze({ kind, ...(formula ? { formula: text(formula) } : {}), ...(parsed ? { cache: parsed } : {}) });
+}
+
+export function readPptxChartSeriesSources(series: ChartNode): PptxChartSeriesSources {
+  const keys = { name: 'tx', categories: 'cat', values: 'val', xValues: 'xVal', yValues: 'yVal', bubbleSizes: 'bubbleSize' } as const;
+  return Object.freeze(Object.fromEntries(Object.entries(keys).flatMap(([key, node]) => {
+    const source = readSource(child(series, node));
+    return source ? [[key, source]] : [];
+  })));
+}

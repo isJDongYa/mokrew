@@ -26,7 +26,6 @@ import { editPptxPictureResource, isPptxPictureResourceEdit } from './imagePrope
 import { editPptxTransitionSound } from './transitionSound.js';
 import { applyPptxCommand } from '../presentation/commandProtocol.js';
 import { validatePptxPackageForSave } from '../presentation/validation.js';
-import { applyPptxEraseInkEdit } from '../presentation/slideInk.js';
 
 /** Prepares a candidate from a committed snapshot. The caller publishes it only after the entire batch succeeds. */
 export function applyPptxTransaction(snapshot, command, options = {}, baseRevision) {
@@ -74,14 +73,6 @@ function applyOne(working, command, options) {
     validatePptxPackageForSave(entries);
     return { ...working, ast: edited.ast, result: { ...edited, changedParts: changedArchiveParts(before, entries) } };
   }
-  if (command.kind === 'presentation.eraseInk') {
-    const entries = materializePptxPresentationAst(working.ast, working.sourceEntries);
-    const before = new Map(entries);
-    applyPptxEraseInkEdit(entries, command);
-    validatePptxPackageForSave(entries);
-    const result = legacyChangeResult(command, changedArchiveParts(before, entries));
-    return { ast: parsePptxPresentationAst(entries), sourceEntries: entries, fallbackCount: working.fallbackCount, result };
-  }
   if (isPptxChartSourceEdit(command.kind)) {
     const edited = editPptxChartSource(materializePptxPresentationAst(working.ast, working.sourceEntries), working.ast, command);
     return edited.result.changed ? {
@@ -93,12 +84,18 @@ function applyOne(working, command, options) {
     if (changes.length) validatePptxPackageForSave(materializePptxPresentationAst(ast, working.sourceEntries));
     return { ...working, ast, result: mergeChangeResults(command, changes) };
   }
-  if (command.kind === 'presentation.importSlides' || pptxShapeClipboardCommands.has(command.kind)
+  if (command.kind === 'presentation.importSlides') {
+    const before = materializePptxPresentationAst(working.ast, working.sourceEntries);
+    const imported = importPptxAstSlides(before, working.ast, command);
+    const entries = materializePptxPresentationAst(imported.ast, working.sourceEntries);
+    validatePptxPackageForSave(entries);
+    return { ...working, ast: imported.ast, result: { ...imported.result, changedParts: changedArchiveParts(before, entries) } };
+  }
+  if (pptxShapeClipboardCommands.has(command.kind)
       || pptxSlideDesignCommands.has(command.kind) || pptxGroupCommands.has(command.kind)
       || isPptxDrawingInsertion(command.kind) || isPptxPictureResourceEdit(command.kind)
       || pptxMathCommands.has(command.kind) || command.kind === 'presentation.setShapeAdjustment' || command.kind === 'presentation.setShapePathPoint' || command.kind === 'presentation.mergeShapes') {
-    const edit = command.kind === 'presentation.importSlides' ? importPptxAstSlides
-      : pptxShapeClipboardCommands.has(command.kind) ? pastePptxShapes
+    const edit = pptxShapeClipboardCommands.has(command.kind) ? pastePptxShapes
         : pptxGroupCommands.has(command.kind) ? editPptxShapeGroups
           : isPptxDrawingInsertion(command.kind) ? insertPptxDrawing
             : isPptxPictureResourceEdit(command.kind) ? editPptxPictureResource
@@ -152,7 +149,7 @@ function applyOne(working, command, options) {
       )),
     }) : native;
     return {
-      ast: removedSlide || soundEdit || ['presentation.deleteShape', 'presentation.replaceImage', 'presentation.setSvgPaint',
+      ast: removedSlide || soundEdit || ['presentation.deleteShape', 'presentation.eraseInk', 'presentation.replaceImage', 'presentation.setSvgPaint',
         'presentation.setSlideTransition', 'presentation.applySlideTransition'].includes(command.kind)
         ? removeDeletedResources(native.ast, validationEntries, result.changedParts ?? []) : native.ast,
       sourceEntries: localEntries,

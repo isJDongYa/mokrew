@@ -174,9 +174,13 @@ function activeTransition(markup, supported = SUPPORTED_PPTX_NAMESPACES) {
   return { node, original: node && originals.get(node) };
 }
 
+export function effectivePptxSlideTransition(markup) {
+  return markup?.containers.length ? activeTransition(markup).node : undefined;
+}
+
 export function projectPptxTransitionMarkup(markup, addResource = id => id) {
   if (!markup) return {};
-  const active = activeTransition(markup).node;
+  const active = effectivePptxSlideTransition(markup);
   const fallback = pptxTransitionSlots({ children: markup.containers }, markup.rootName.namespaceUri).find(slot => slot.fallback)?.node;
   return {
     transition: projectedTransition(active, markup, addResource),

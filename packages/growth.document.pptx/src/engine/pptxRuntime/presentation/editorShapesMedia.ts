@@ -48,6 +48,7 @@ import { powerpoint2010Media } from './editorXmlSupport.js';
 import { PPTX_SVG_MIME, fitPptxPicture } from './pictureResources.js';
 import { retainPptxCompatibilityBranches } from './compatibilityWriteback.js';
 import { detachedPptxChartWorkbooks, isPptxChartRelationship } from './ownedChartParts.js';
+import { PPTX_INK_MIME } from '../ast/ink.js';
 export function applyPptxDeleteShapeEdit(entries, command) {
   const context = slideEditContext(entries, command.slideId);
   const source = new Map([[context.slide.partPath, entries.get(context.slide.partPath)]]);
@@ -66,15 +67,17 @@ export function applyPptxDeleteShapeEdit(entries, command) {
 
 export function removeUnusedPptxDeletedShapeRelationships(context, relationshipIds) {
   const { entries } = context;
+  const model = context.inspection.packageModel;
   const remainingReferences = new Set(relationshipReferences(context.slideRoot));
   const removableRelationships = relationshipIds
     .filter((id) => !remainingReferences.has(id))
     .map((id) => context.slide.relationships.find((relationship) => relationship.id === id))
     .filter((relationship) => relationship
-      && (ownedShapeRelationship(relationship) || relationship.type === PPTX_MEDIA_TRACK_RELATIONSHIP));
+      && (ownedShapeRelationship(relationship) || relationship.type === PPTX_MEDIA_TRACK_RELATIONSHIP
+        || relationship.type.endsWith('/customXml') && relationship.targetMode === 'Internal'
+          && ooxmlContentTypeForPart(model.contentTypes, relationship.resolvedTarget) === PPTX_INK_MIME));
   if (removableRelationships.length > 0) {
     const removeIds = new Set(removableRelationships.map(({ id }) => id));
-    const model = context.inspection.packageModel;
     const owned = removableRelationships.filter(relation => relation.targetMode === 'Internal'
       && !model.relationshipSets.some(({ sourcePart, relationships }) => relationships.some(other =>
         other.targetMode === 'Internal' && other.resolvedTarget === relation.resolvedTarget

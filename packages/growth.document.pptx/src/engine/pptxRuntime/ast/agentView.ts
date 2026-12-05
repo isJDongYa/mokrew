@@ -1,6 +1,9 @@
+import { pptxTimingRecords } from './timingStructure.js';
+import type { TimingSlide } from './timingStructure.js';
 import { assertPptxPresentationAst } from './model.js';
 import type { PptxPresentationSnapshot } from './model.js';
 import type { PptxPaperSize } from './auxiliaryPaper.js';
+import type { PptxChartSeriesSources } from './chartSources.js';
 
 type Fields = Readonly<Record<string, unknown>>;
 type TextBody = {
@@ -25,6 +28,7 @@ type Shape = Fields & {
     readonly categories?: readonly unknown[];
     readonly values?: readonly unknown[];
     readonly bubbleSizes?: readonly unknown[];
+    readonly sources?: PptxChartSeriesSources;
   })[];
 };
 type Comment = Fields & {
@@ -34,7 +38,7 @@ type Comment = Fields & {
   readonly replies?: readonly Comment[];
   readonly reactions?: readonly Fields[];
 };
-type Slide = {
+type Slide = TimingSlide & {
   readonly id: string;
   readonly name?: string;
   readonly partPath: string;
@@ -153,7 +157,23 @@ function attachmentSummary(shape: Shape) {
   };
 }
 
-function chartSeries(series: NonNullable<Shape['series']>[number], offset: number, limit: number) {
+function inkSummary(shape: Shape, offset: number, limit: number) {
+  const ink = shape.ink as {
+    partPath: string;
+    brushes: readonly { id?: string; color?: string; width?: number; height?: number }[];
+    traces: readonly { id?: string; type?: string; brushRef?: string; points: readonly { x: number; y: number }[] }[];
+    bounds?: Fields;
+  };
+  return {
+    sourcePart: ink.partPath, bounds: ink.bounds,
+    brushes: window(ink.brushes, 0, 24, ({ id, color, width, height }) => ({ id, color, width, height })),
+    traces: window(ink.traces, offset, limit, ({ id, type, brushRef, points }) => ({
+      id, type, brushRef, pointCount: points.length, points: points.slice(0, 24),
+    })),
+  };
+}
+
+function chartSeries(series: NonNullable<Shape['series']>[number], offset: number, limit: number, cacheLevel: number) {
   const pointCount = Math.max(series.categories?.length ?? 0, series.values?.length ?? 0, series.bubbleSizes?.length ?? 0);
   const points = Array.from({ length: Math.max(0, Math.min(limit, pointCount - offset)) }, (_, index) => {
     const position = index + offset;
@@ -162,6 +182,13 @@ function chartSeries(series: NonNullable<Shape['series']>[number], offset: numbe
   return {
     index: series.index, order: series.order, name: series.name, nameFormula: series.nameFormula,
     categoryFormula: series.categoryFormula, valueFormula: series.valueFormula,
+    ...(series.sources ? { sources: Object.fromEntries(Object.entries(series.sources).map(([role, source]) => [role, {
+      kind: source.kind, formula: source.formula, literal: source.literal,
+      ...(source.cache ? { cache: { kind: source.cache.kind, count: source.cache.count, formatCode: source.cache.formatCode,
+        levelCount: source.cache.levels.length, level: cacheLevel,
+        points: window(source.cache.levels[cacheLevel] ?? [], offset, limit, point => ({ index: point.index, ...excerpt(point.value, 480) })),
+      } } : {}),
+    }])) } : {}),
     points: { total: pointCount, offset, ...(offset + points.length < pointCount ? { nextOffset: offset + points.length } : {}), items: points },
   };
 }
@@ -265,8 +292,11 @@ export function readPptxAgentView(input: unknown, selector?: unknown, fallbackPa
     return result({ slide: info, notes: { sourcePart: slide.notes?.partPath, lines: window(lines, offset, limit, line => excerpt(line, 2000)) } });
   }
   if (scope === 'timing') {
+    const nodes = options.detail === true || typeof options.query === 'string'
+      ? window(pptxTimingRecords(slide, options.query), offset, limit, node => node) : undefined;
     return result({ slide: info, transition: slide.transition,
       ...(slide.transitionFallback ? { transitionFallback: slide.transitionFallback } : {}),
+      ...(nodes ? { nodes } : {}),
       timing: window(slide.timingNodeIds ?? [], offset, limit, id => ({ id })),
       animations: window(slide.animations ?? [], offset, limit, item => item) });
   }
@@ -308,20 +338,24 @@ export function readPptxAgentView(input: unknown, selector?: unknown, fallbackPa
   if (scope === 'chart') {
     if (shape.type !== 'chart') throw new Error('请选择 PPTX 图表形状。');
     const index = integer(options.seriesIndex, 0, '图表系列序号必须为非负整数。');
+    const cacheLevel = integer(options.cacheLevel, 0, '图表缓存层级必须为非负整数。');
     const series = shape.series?.[index];
     if (!series) throw new Error('PPTX 图表系列已失效或不存在。');
     return result({ slide: info, shape: target, chart: { type: shape.chartType, title: shape.title, source: shape.sourceWorkbook,
-      seriesCount: shape.series?.length ?? 0, series: chartSeries(series, offset, limit) } });
+      seriesCount: shape.series?.length ?? 0, series: chartSeries(series, offset, limit, cacheLevel) } });
   }
   return result({ slide: info, shape: { ...target,
     rotation: shape.rotation, flipHorizontal: shape.flipHorizontal, flipVertical: shape.flipVertical,
     locks: shape.locks, placeholder: shape.placeholder, placeholderSources: shape.placeholderSources, fill: shape.fill,
     resourceId: shape.resourceId, relationshipId: shape.relationshipId, partPath: shape.partPath,
+    ...(shape.clickAction ? { clickAction: shape.clickAction } : {}),
+    ...(shape.hoverAction ? { hoverAction: shape.hoverAction } : {}),
     ...(shape.type === 'image' ? { pictureSources: shape.pictureSources, crop: shape.crop,
       transparency: shape.transparency,
       pictureEffects: shape.pictureEffects && window(shape.pictureEffects, offset, limit, effect => effect),
-      naturalSize: shape.naturalSize, title: shape.title, description: shape.description, clickAction: shape.clickAction } : {}),
+      naturalSize: shape.naturalSize, title: shape.title, description: shape.description } : {}),
     media: mediaSummary(shape, offset, limit), embeddedObject: attachmentSummary(shape),
+    ...(shape.type === 'ink' && shape.ink ? { ink: inkSummary(shape, offset, limit) } : {}),
     startConnection: shape.startConnection, endConnection: shape.endConnection,
     childCount: shape.children?.length ?? 0, paragraphCount: shape.textBody?.paragraphs.length ?? 0,
   } });

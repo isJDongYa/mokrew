@@ -4,11 +4,13 @@ import { addPptxAstTable } from './addTable.js';
 import { addPptxAstDrawing } from './addDrawing.js';
 import { addPptxAstAttachment } from './addAttachment.js';
 import { deletePptxAstShape } from './deleteShape.js';
+import { addPptxAstInk } from './ink.js';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 import { pptxTableThemeColors } from '../presentation/drawingModel.js';
 import { normalizePptxTablePaint, pptxTablePaintRegion } from '../presentation/tablePaint.js';
 import { setPptxAstSlideLayout } from './slideLayout.js';
 import { editPptxAuxiliaryPaper } from './auxiliaryPaper.js';
+import { capturePptxChartWorkbookCells, editPptxAstChartSeries, updatePptxNativeChartCache } from './chartSeries.js';
 import { addPptxAstSlide, deletePptxAstSlide, duplicatePptxAstSlide } from '../ast/slideLifecycle.js';
 import { setPptxAstViewProperties } from '../ast/viewProperties.js';
 import {
@@ -51,7 +53,8 @@ export function applyPptxAstCommand(ast, command, options = {}) {
   if (command.kind === 'presentation.importPictureSlides') return importPptxPictureSlides(ast, command, options.sourceEntries);
   if (command.kind === 'presentation.duplicateSlide') return duplicatePptxAstSlide(ast, command, copyPptxTextBodies);
   if (command.kind === 'presentation.duplicateShape') return duplicatePptxAstGroup(ast, command);
-  if (command.kind === 'presentation.deleteShape') return deletePptxAstShape(ast, command);
+  if (command.kind === 'presentation.addInk') return addPptxAstInk(ast, command);
+  if (command.kind === 'presentation.deleteShape' || command.kind === 'presentation.eraseInk') return deletePptxAstShape(ast, command);
   if (command.kind === 'presentation.deleteSlide') return deletePptxAstSlide(ast, command);
   if (command.kind === 'presentation.setSlideLayout') return setPptxAstSlideLayout(ast, command, options.sourceEntries);
   if (command.kind === 'presentation.setViewProperties') return setPptxAstViewProperties(ast, command);
@@ -128,6 +131,16 @@ export function applyPptxAstCommand(ast, command, options = {}) {
     return setTableDimension(ast, command);
   }
   if (command.kind === 'presentation.setChartData') return setChartData(ast, command);
+  if (command.kind === 'presentation.setChartSeriesSource' || command.kind === 'presentation.addChartSeries') {
+    const target = shapeContext(ast, command.slideId, command.shapeId);
+    const update = editPptxAstChartSeries(target.element, command, options.sourceEntries);
+    if (!update) return noChange(ast);
+    const property = command.kind === 'presentation.setChartSeriesSource' ? 'chartSeriesSource' : 'chartSeries';
+    const result = updateChartDrawing(ast, target, update.drawing, update.edit, property, {
+      kind: 'pptx.internal.restore', commandKind: command.kind,
+    });
+    return Object.freeze({ ...result, reportChangedParts: true });
+  }
   if (command.kind === 'presentation.setNotesText') return setNotesText(ast, command);
   if (['presentation.setShapeHidden', 'presentation.setShapeName', 'presentation.setShapeLocks', 'presentation.setShapeDecorative'].includes(command.kind)) {
     return setShapeMetadata(ast, command);
@@ -757,18 +770,20 @@ function setChartData(ast, command) {
       ...(item.name === undefined ? {} : { name: item.name }),
       ...(item.categories === undefined ? {} : { categories: Object.freeze([...item.categories]) }),
       ...(item.values === undefined ? {} : { values: Object.freeze([...item.values]) }),
+      ...(previous.sources ? { sources: updatePptxNativeChartCache(previous, item) } : {}),
     });
   }
   const title = command.title === undefined ? target.element.title : command.title;
   if (title === target.element.title && JSON.stringify(series) === JSON.stringify(target.element.series)) return noChange(ast);
   const nextSeries = Object.freeze(series);
-  const elements = updateElement(target.slide.elements, target.element.id, (element) => Object.freeze({
-    ...element, title, series: nextSeries, meta: dirtyNodeMeta(element.meta),
-    ...(element.plots?.length ? {
-      plots: Object.freeze([Object.freeze({ ...element.plots[0], series: nextSeries }), ...element.plots.slice(1)]),
+  const sourceCellValues = capturePptxChartWorkbookCells(target.element, command.series, target.element.titleFormula,
+    title === target.element.title ? undefined : title);
+  const drawing = {
+    ...target.element, title, series: nextSeries, ...(sourceCellValues ? { sourceCellValues } : {}),
+    ...(target.element.plots?.length ? {
+      plots: Object.freeze([Object.freeze({ ...target.element.plots[0], series: nextSeries }), ...target.element.plots.slice(1)]),
     } : {}),
-  }));
-  const slides = replaceSlide(ast.presentation.slides, target.slideIndex, { ...target.slide, elements });
+  };
   const edit = Object.freeze({
     ...command,
     series: Object.freeze(command.series.map((item) => Object.freeze({
@@ -786,15 +801,25 @@ function setChartData(ast, command) {
       ...(item.values === undefined ? {} : { values: previous.values }),
     });
   }));
+  return updateChartDrawing(ast, target, drawing, edit, 'chartData', {
+    kind: 'presentation.setChartData', slideId: target.slide.id, shapeId: target.element.id,
+    ...(command.title === undefined ? {} : { title: target.element.title }),
+    series: inverseSeries,
+  });
+}
+
+function updateChartDrawing(ast, target, drawing, edit, field, inverse) {
+  const authored = element => Object.freeze({ ...element, ...drawing, meta: dirtyNodeMeta(target.element.meta) });
+  const updated = {
+    ...target.slide, elements: updateElement(target.slide.elements, target.element.id, authored),
+    ...(target.slide.directElements ? { directElements: updateElement(target.slide.directElements, target.element.id, authored) } : {}),
+  };
+  const slides = replaceSlide(ast.presentation.slides, target.slideIndex, updated);
   const result = rootChange(ast, {
     nodeId: target.nodeId,
-    dirtyFields: ['chartData'],
-    structuralChange: { kind: 'replace', nodeId: target.nodeId, field: 'chartData' },
-    inverse: {
-      kind: 'presentation.setChartData', slideId: target.slide.id, shapeId: target.element.id,
-      ...(command.title === undefined ? {} : { title: target.element.title }),
-      series: inverseSeries,
-    },
+    dirtyFields: [field],
+    structuralChange: { kind: 'replace', nodeId: target.nodeId, field },
+    inverse,
     presentation: { ...ast.presentation, slides },
   });
   return Object.freeze({

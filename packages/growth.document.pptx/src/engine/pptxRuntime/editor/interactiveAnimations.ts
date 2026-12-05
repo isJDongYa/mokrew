@@ -4,7 +4,7 @@ import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 import { OOXML_NAMESPACE, SUPPORTED_PPTX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
 import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
 import { cloneOoxmlNode, ooxmlElement, ooxmlName } from '@mokrew/document/opc/ooxml/xmlAst';
-import { freezePptxTiming, pptxTimingNodeIds, projectPptxAnimations } from '../ast/timingModel.js';
+import { capturePptxTiming } from '../ast/timingModel.js';
 import { optionalAnimationFields } from '../presentation/animationSettings.js';
 import { PPTX_EDITABLE_ANIMATIONS } from '../presentation/editorConstants.js';
 import { firstChildInNamespace } from '../presentation/editorXmlSupport.js';
@@ -56,7 +56,8 @@ export function editPptxAstAnimation(ast, command) {
   if (isDeepStrictEqual(slide.timing, timing)) return noChange(ast);
   const [projected] = processMarkupCompatibility({ kind: 'document', children: [slideRoot] }, SUPPORTED_PPTX_NAMESPACES).children;
   const effectiveTiming = firstChildInNamespace(projected, 'timing', profile.presentationml);
-  const animations = projectPptxAnimations(effectiveTiming);
+  const updatedTiming = capturePptxTiming(timing, effectiveTiming);
+  const { animations } = updatedTiming;
   const known = new Set(before.map(item => item.id));
   const animation = action === 'insert' ? animations.find(item => !known.has(item.id))
     : animations.find(item => item.id === command.animationId);
@@ -71,8 +72,7 @@ export function editPptxAstAnimation(ast, command) {
   const structuralChange = changeDetails(action, nodeId, slideNodeId, beforeIndex, afterIndex, previous, animation);
   const slides = [...ast.presentation.slides];
   slides[slideIndex] = Object.freeze({
-    ...slide, timing: freezePptxTiming(timing), animations,
-    timingNodeIds: pptxTimingNodeIds(effectiveTiming),
+    ...slide, ...updatedTiming,
     meta: dirtyNodeMeta(slide.meta),
   });
   const meta = dirtyNodeMeta(ast.meta);

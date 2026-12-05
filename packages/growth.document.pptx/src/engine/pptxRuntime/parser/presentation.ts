@@ -10,7 +10,8 @@ import { inspectPptxPackage } from '../presentation/package.js';
 import { parsePptxPresentationModel } from '../presentation/presentationModel.js';
 import { readPptxMarkupPart, sourcePptxSlideMarkup, type PptxOpaqueMarkup } from './markup.js';
 
-export function parsePptxPresentationAst(entries: ReadonlyMap<string, Uint8Array>, inspection = inspectPptxPackage(entries)) {
+export function parsePptxPresentationAst(entries: ReadonlyMap<string, Uint8Array>, inspection = inspectPptxPackage(entries),
+  selectedSlideIds?: ReadonlySet<string>) {
   const resourcePaths = new Set<string>();
   const resourceMimeTypes: Record<string, string> = {};
   const opaqueMarkup: PptxOpaqueMarkup[] = [];
@@ -40,7 +41,7 @@ export function parsePptxPresentationAst(entries: ReadonlyMap<string, Uint8Array
   }, inspection, readMarkup,
   (slideId, text) => { textBodiesBySlide[slideId] = text; },
   (slideId, media) => { mediaSourcesBySlide[slideId] = media; },
-  inherited => { textInheritance = inherited; });
+  inherited => { textInheritance = inherited; }, selectedSlideIds);
   const slides = Object.freeze(presentationModel.slides.map((slide) => Object.freeze({
     ...slide,
     elements: decorateElements(slide.elements, slide),

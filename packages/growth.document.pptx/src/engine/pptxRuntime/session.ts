@@ -113,7 +113,7 @@ export function createPptxDocumentSession(filePath, input, options = {}) {
     if (previewOptions.view === 'presentation-timing-structure') {
       const slide = documentAst.presentation.slides.find(({ id }) => id === previewOptions.slideId);
       if (!slide) throw new Error('PPTX slide was not found: ' + previewOptions.slideId);
-      return inspectPptxTimingAst(materializedEntries(), slide.partPath, previewOptions);
+      return { ...inspectPptxTimingAst(slide, previewOptions), revision };
     }
     if (previewOptions.view === 'shape-clipboard') return capturePptxShapes(materializedEntries(), documentAst, previewOptions);
     if (previewOptions.view === 'svg-paint') return previewPptxSvgPaint(documentAst, sourceEntries, previewOptions);
@@ -199,7 +199,8 @@ export function createPptxDocumentSession(filePath, input, options = {}) {
       if (!resource) throw new Error(`OOXML preview resource was not found: ${resourceId}`);
       const asset = documentAst.pictureFillAssets?.[normalized] ?? documentAst.mediaAssets?.[normalized]
         ?? documentAst.textPictureAssets?.[normalized] ?? documentAst.pictureAssets?.[normalized]
-        ?? documentAst.attachmentAssets?.[normalized] ?? documentAst.transitionSoundAssets?.[normalized];
+        ?? documentAst.attachmentAssets?.[normalized] ?? documentAst.transitionSoundAssets?.[normalized]
+        ?? documentAst.importedSlideAssets?.[normalized];
       const source = asset ? Buffer.from(asset.dataBase64, 'base64') : sourceEntries.get(normalized);
       if (!source) throw new Error(`OOXML preview resource was not found: ${resourceId}`);
       const font = isPptxPreviewFontMime(resource.mimeType) ? readPptxEmbeddedFont(source) : undefined;

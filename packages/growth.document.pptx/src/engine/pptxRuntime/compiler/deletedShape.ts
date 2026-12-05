@@ -6,16 +6,19 @@ import { serializeOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
 import { pptxLocalReferenceId } from '../ast/timingReferences.js';
 import { relationshipReferences } from '../presentation/editorSlideLifecycle.js';
 import { removeUnusedPptxDeletedShapeRelationships } from '../presentation/editorShapesMedia.js';
+import { removePptxInkDrawing } from '../presentation/slideInk.js';
 import { attribute, findParent, removeNode, requiredShape, slideEditContext } from '../presentation/editorXmlSupport.js';
 
 /** Write a previously planned AST deletion and return its candidate resource relations. */
 export function writePptxDeletedShape(entries, deletion) {
   const context = slideEditContext(entries, deletion.slideId);
   const target = requiredShape(context.slideRoot, deletion.shapeId);
-  const relationships = relationshipReferences(target);
-  const container = findParent(context.slideRoot, target);
-  if (!container) throw new Error('PPTX shape container disappeared: ' + deletion.shapeId);
-  removeNode(container, target);
+  const relationships = deletion.ink ? removePptxInkDrawing(context.slideRoot, target) : relationshipReferences(target);
+  if (!deletion.ink) {
+    const container = findParent(context.slideRoot, target);
+    if (!container) throw new Error('PPTX shape container disappeared: ' + deletion.shapeId);
+    removeNode(container, target);
+  }
 
   const removed = new Set(deletion.removedShapeIds.map(pptxLocalReferenceId));
   const detachedEndpoints = [];

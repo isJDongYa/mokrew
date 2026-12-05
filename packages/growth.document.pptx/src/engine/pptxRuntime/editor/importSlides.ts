@@ -1,24 +1,23 @@
 // @ts-nocheck
 import { posix as path } from 'node:path';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
-import { readArchiveText, readOoxmlArchive, writeArchiveText } from '@mokrew/document/opc/opc/package';
-import { updateOoxmlContentTypes } from '@mokrew/document/opc/ooxml/contentTypes';
+import { readArchiveText, readOoxmlArchive } from '@mokrew/document/opc/opc/package';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { ooxmlContentTypeForPart } from '@mokrew/document/opc/ooxml/packageModel';
-import { updateOoxmlRelationships } from '@mokrew/document/opc/ooxml/relationships';
 import {
   cloneOoxmlNode, getOoxmlAttribute, ooxmlElement, ooxmlName, parseOoxmlXml,
-  serializeOoxmlXml, setOoxmlAttribute, visitOoxmlElements,
+  setOoxmlAttribute, visitOoxmlElements,
 } from '@mokrew/document/opc/ooxml/xmlAst';
 import {
-  allocateRelationshipId, attribute, elementChildrenInNamespace, findParent, firstChildInNamespace, insertBeforeNamedChildren,
-  insertElementAt, insertionPosition, relativeTarget, relationshipPart, removeNode, root,
+  allocateRelationshipId, attribute, elementChildrenInNamespace, findParent, firstChildInNamespace,
+  insertionPosition, relativeTarget, relationshipPart, removeNode, root,
 } from '../presentation/editorXmlSupport.js';
-import { applyPptxShowOrganizationEdit } from '../presentation/editorPresentationSettings.js';
 import { inspectPptxPackage, pptxRelationshipsFor } from '../presentation/package.js';
 import { validatePptxPackageForSave } from '../presentation/validation.js';
 import { parsePptxPresentationAst } from '../parser/presentation.js';
 import { allocatePptxNativeId, PPTX_MAX_SLIDE_ID } from '../ast/nodeIdentity.js';
+import { freezePptxTiming } from '../ast/timingModel.js';
+import { writePptxImportedSlides } from '../compiler/importSlides.js';
 
 const MAX_SOURCE_BYTES = 20 * 1024 * 1024;
 const MASTER_ID_START = 2_147_483_648;
@@ -48,7 +47,6 @@ export function importPptxAstSlides(entries, previousAst, command) {
   const preferred = destinationLayouts.filter(layout => layout.master?.partPath === anchorSlide?.master?.partPath);
   if (useDestination && !destinationLayouts.length) throw new Error('PPTX destination has no slide layout');
 
-  const newEntries = new Map(entries);
   const currentPart = into.parts.presentation;
   const { presentationml, documentRelationships, relationshipAttributes } = into.profile;
   const document = load(entries, currentPart);
@@ -56,9 +54,9 @@ export function importPptxAstSlides(entries, previousAst, command) {
   const mainRelationships = [...pptxRelationshipsFor(into.packageModel, currentPart)];
   const upsert = [];
   const imported = new Map();
+  const importParts = new Map();
   const copyQueue = [];
   const offsets = new Map();
-  const contentTypes = {};
   const usedPaths = new Set([...entries.keys()].map(partKey));
   const unselected = new Set(from.parts.slides.map(slide => slide.partPath));
   const notesMaster = into.parts.notesMasters[0]?.partPath;
@@ -75,6 +73,7 @@ export function importPptxAstSlides(entries, previousAst, command) {
   let nextMasterId = MASTER_ID_START;
   let importedNotesMaster;
   let legacyAuthorIds;
+  let legacyAuthorImport;
 
   function reserve(part) {
     const existing = imported.get(part);
@@ -90,8 +89,10 @@ export function importPptxAstSlides(entries, previousAst, command) {
     usedPaths.add(partKey(relationshipPart(copied)));
     imported.set(part, copied);
     copyQueue.push(part);
-    contentTypes[copied] = ooxmlContentTypeForPart(from.packageModel.contentTypes, part);
-    newEntries.set(copied, new Uint8Array(source.get(part)));
+    importParts.set(copied, {
+      partPath: copied, sourcePart: part, contentType: ooxmlContentTypeForPart(from.packageModel.contentTypes, part),
+      relationships: [],
+    });
     return copied;
   }
 
@@ -101,24 +102,6 @@ export function importPptxAstSlides(entries, previousAst, command) {
     mainRelationships.push(relationship);
     upsert.push(relationship);
     return id;
-  }
-
-  function addDeclaration(list, name, relationshipId, id) {
-    const prefix = list.name.prefix === 'r' ? 'rel' : 'r';
-    return ooxmlElement(ooxmlName(list.name.prefix, name, presentationml), [
-      { name: ooxmlName('xmlns', prefix, OOXML_NAMESPACE.xmlns), value: relationshipAttributes },
-      ...(id === undefined ? [] : [{ name: ooxmlName('', 'id', ''), value: String(id) }]),
-      { name: ooxmlName(prefix, 'id', relationshipAttributes), value: relationshipId },
-    ]);
-  }
-
-  function presentationList(name, before) {
-    let list = firstChildInNamespace(presentation, name, presentationml);
-    if (!list) {
-      list = ooxmlElement(ooxmlName(presentation.name.prefix, name, presentationml));
-      insertBeforeNamedChildren(presentation, list, before);
-    }
-    return list;
   }
 
   function layoutFor(part) {
@@ -135,16 +118,15 @@ export function importPptxAstSlides(entries, previousAst, command) {
     return match.partPath;
   }
 
-  const slideList = presentationList('sldIdLst', ['sldSz', 'notesSz', 'smartTags', 'embeddedFontLst', 'custShowLst', 'photoAlbum', 'custDataLst', 'kinsoku', 'defaultTextStyle', 'modifyVerifier', 'extLst']);
-  const insertedSlides = slides.map((slide, index) => {
+  const declarations = slides.map(slide => {
     const id = allocatePptxNativeId(slideIds, 256, PPTX_MAX_SLIDE_ID);
     slideIds.add(id);
     const copied = reserve(slide.partPath);
     unselected.delete(slide.partPath);
     const relationshipId = addPresentationRelationship('slide', copied);
-    insertElementAt(slideList, 'sldId', position + index, addDeclaration(slideList, 'sldId', relationshipId, id));
-    return id;
+    return { id, relationshipId };
   });
+  const insertedSlides = declarations.map(({ id }) => id);
 
   for (let index = 0; index < copyQueue.length; index++) {
     const part = copyQueue[index];
@@ -175,12 +157,13 @@ export function importPptxAstSlides(entries, previousAst, command) {
       if (kind === 'slideMaster' && !useDestination) copiedMasters.add(destination);
       relationships.push({ ...relationship, target: relativeTarget(copied, destination) + suffix });
     }
-    if (relationships.length) updateOoxmlRelationships(newEntries, copied, { upsert: relationships });
-    const type = contentTypes[copied];
+    const record = importParts.get(copied);
+    record.relationships = relationships;
+    const type = record.contentType;
     const isSlide = type?.endsWith('.slide+xml');
     const isLegacyComments = type?.endsWith('.comments+xml');
     if (omittedLinks.size || isLegacyComments || (useDestination && isSlide)) {
-      const copiedDocument = load(newEntries, copied);
+      const copiedDocument = load(source, part);
       if (omittedLinks.size) removeImportedLinks(copiedDocument, omittedLinks, relationshipAttributes);
       if (useDestination && isSlide) useDestinationColorMapping(copiedDocument, into.profile);
       if (isLegacyComments) {
@@ -190,7 +173,7 @@ export function importPptxAstSlides(entries, previousAst, command) {
           if (legacyAuthorIds.has(previous)) setOoxmlAttribute(comment, ooxmlName('', 'authorId', ''), legacyAuthorIds.get(previous));
         }
       }
-      writeArchiveText(newEntries, copied, serializeOoxmlXml(copiedDocument));
+      record.syntax = copiedDocument;
     }
   }
 
@@ -205,10 +188,11 @@ export function importPptxAstSlides(entries, previousAst, command) {
       addPresentationRelationship('commentAuthors', authorsPart);
       return ids;
     }
-    const target = load(newEntries, authorsPart);
+    const target = load(entries, authorsPart);
     const targetRoot = root(target);
     const authored = elementChildrenInNamespace(targetRoot, 'cmAuthor', presentationml);
     let next = Math.max(-1, ...authored.map(author => Number(attribute(author, 'id'))).filter(Number.isSafeInteger)) + 1;
+    const additions = [];
     for (const author of elementChildrenInNamespace(root(authors), 'cmAuthor', presentationml)) {
       const id = String(next++);
       const copy = cloneOoxmlNode(author);
@@ -217,61 +201,117 @@ export function importPptxAstSlides(entries, previousAst, command) {
       }
       setOoxmlAttribute(copy, ooxmlName('', 'id', ''), id);
       ids.set(attribute(author, 'id'), id);
-      insertBeforeNamedChildren(targetRoot, copy, ['extLst']);
+      additions.push(freezePptxTiming(copy));
     }
-    writeArchiveText(newEntries, authorsPart, serializeOoxmlXml(target));
+    legacyAuthorImport = Object.freeze({ partPath: authorsPart, authors: Object.freeze(additions) });
     return ids;
   }
 
-  if (copiedMasters.size) {
-    const masters = presentationList('sldMasterIdLst', ['notesMasterIdLst', 'handoutMasterIdLst', 'sldIdLst', 'sldSz', 'notesSz']);
-    for (const master of copiedMasters) {
-      while (masterIds.has(nextMasterId)) nextMasterId++;
-      if (nextMasterId > 4_294_967_295) throw new Error('PPTX has exhausted its available master IDs');
-      const layoutCount = renumberLayoutDeclarations(newEntries, master, nextMasterId, masterIds, presentationml);
-      masters.children.push(addDeclaration(masters, 'sldMasterId', addPresentationRelationship('slideMaster', master), nextMasterId));
-      nextMasterId += layoutCount + 1;
-    }
+  const masters = [];
+  for (const master of copiedMasters) {
+    while (masterIds.has(nextMasterId)) nextMasterId++;
+    if (nextMasterId > 4_294_967_295) throw new Error('PPTX has exhausted its available master IDs');
+    const record = importParts.get(master);
+    record.syntax ??= load(source, record.sourcePart);
+    const layoutCount = renumberLayoutDeclarations(record.syntax, nextMasterId, masterIds, presentationml);
+    masters.push({ id: nextMasterId, relationshipId: addPresentationRelationship('slideMaster', master) });
+    nextMasterId += layoutCount + 1;
   }
-  if (importedNotesMaster) {
-    const notesMasters = presentationList('notesMasterIdLst', ['handoutMasterIdLst', 'sldIdLst', 'sldSz', 'notesSz']);
-    notesMasters.children.push(addDeclaration(notesMasters, 'notesMasterId', addPresentationRelationship('notesMaster', importedNotesMaster)));
-  }
-  updateOoxmlContentTypes(newEntries, { overrides: contentTypes });
-  updateOoxmlRelationships(newEntries, currentPart, { upsert });
-  writeArchiveText(newEntries, currentPart, serializeOoxmlXml(document));
+  const notesMasterDeclaration = importedNotesMaster
+    ? Object.freeze({ relationshipId: addPresentationRelationship('notesMaster', importedNotesMaster) }) : undefined;
+  const edit = Object.freeze({
+    kind: 'presentation.importSlides', position, presentationPart: currentPart, relationshipAttributes,
+    slides: Object.freeze(declarations.map(Object.freeze)), masters: Object.freeze(masters.map(Object.freeze)),
+    notesMaster: notesMasterDeclaration,
+    relationships: Object.freeze(upsert.map(Object.freeze)),
+    commentAuthors: legacyAuthorImport,
+    parts: Object.freeze([...importParts.values()].map(({ partPath, sourcePart, contentType, syntax, relationships }) => Object.freeze({
+      partPath, contentType, relationships: Object.freeze(relationships.map(Object.freeze)),
+      ...(syntax ? { syntax: freezeDocument(syntax) } : { bytes: Buffer.from(source.get(sourcePart)).toString('base64') }),
+    }))),
+  });
   const owner = previousAst.presentation.sections.find(section => section.slideIds.includes(anchorSlide?.id));
-  if (owner) {
-    const members = new Set([...owner.slideIds, ...insertedSlides]);
-    const order = previousAst.presentation.slides.map(slide => slide.id);
-    order.splice(position, 0, ...insertedSlides);
-    applyPptxShowOrganizationEdit(newEntries, { kind: 'presentation.writeSectionRoster',
-      sections: previousAst.presentation.sections.map(section => section === owner
-        ? { ...owner, slideIds: order.filter(id => members.has(id)) } : section),
-    });
-  }
-  validatePptxPackageForSave(newEntries);
-  const next = parsePptxPresentationAst(newEntries);
-  const meta = createNodeMeta({ ...next.meta, dirtyState: 'modified' });
   const newSlideIds = new Set(insertedSlides);
-  const slidesWithMeta = next.presentation.slides.map(slide => newSlideIds.has(slide.id)
-    ? Object.freeze({ ...slide, meta: createNodeMeta({ ...slide.meta, dirtyState: 'created' }) }) : slide);
+  // Resolve the imported batch against its chosen native masters and relationships. The
+  // current target AST and its source package remain the snapshot used by the transaction.
+  const staged = new Map(entries);
+  writePptxImportedSlides(staged, edit);
+  const imports = parsePptxPresentationAst(staged, undefined, newSlideIds);
+  const slidesWithMeta = [...previousAst.presentation.slides];
+  slidesWithMeta.splice(position, 0, ...imports.presentation.slides.map(slide =>
+    Object.freeze({ ...slide, meta: createNodeMeta({ ...slide.meta, dirtyState: 'created' }) })));
+  const sections = owner ? importSectionMembership(previousAst.presentation.sections, owner, slidesWithMeta, insertedSlides)
+    : previousAst.presentation.sections;
   const structuralChanges = insertedSlides.map((id, index) => Object.freeze({
     kind: 'insert', nodeId: 'pptx:slide:' + id, parentNodeId: 'pptx:presentation:slides', position: position + index,
   }));
   const changedNodeIds = Object.freeze(['pptx:presentation:slides', ...structuralChanges.map(change => change.nodeId)]);
+  const meta = createNodeMeta({ ...previousAst.meta, dirtyState: 'modified' });
   return {
-    entries: newEntries,
     ast: Object.freeze({
-      ...next, meta, dirtyNodeIds: changedNodeIds,
-      presentation: Object.freeze({ ...next.presentation, meta, slides: Object.freeze(slidesWithMeta) }),
+      ...previousAst, meta,
+      dirtyNodeIds: Object.freeze([...new Set([...previousAst.dirtyNodeIds, ...changedNodeIds, ...(owner ? ['pptx:presentation:sections'] : [])])]),
+      slideOrderDirty: true,
+      structuralEdits: Object.freeze([...previousAst.structuralEdits, edit]),
+      ...importResources(previousAst, imports, edit.parts),
+      presentation: Object.freeze({
+        ...appendPresentationParts(previousAst.presentation, imports.presentation),
+        meta, sections, slides: Object.freeze(slidesWithMeta), slideCount: slidesWithMeta.length,
+      }),
     }),
     result: Object.freeze({
       changed: true, changedNodeIds,
-      changedParts: Object.freeze([...newEntries].flatMap(([part, bytes]) => entries.get(part) === bytes ? [] : [part])),
       structuralChanges: Object.freeze(structuralChanges),
       inverse: Object.freeze({ kind: 'document.batch', commands: Object.freeze(insertedSlides.map(slideId => ({ kind: 'presentation.deleteSlide', slideId }))) }),
     }),
+  };
+}
+
+function freezeDocument(document) {
+  return Object.freeze({ ...document, ...(document.declaration ? { declaration: Object.freeze(document.declaration) } : {}),
+    children: Object.freeze(document.children.map(freezePptxTiming)) });
+}
+
+function importSectionMembership(sections, owner, slides, inserted) {
+  const membership = new Set([...owner.slideIds, ...inserted]);
+  return Object.freeze(sections.map(section => section === owner
+    ? Object.freeze({ ...section, slideIds: Object.freeze(slides.map(slide => slide.id).filter(id => membership.has(id))) }) : section));
+}
+
+function appendUnique(existing, imported, key) {
+  const known = new Set(existing.map(item => item[key]));
+  const additions = imported.filter(item => !known.has(item[key]));
+  return additions.length ? Object.freeze([...existing, ...additions]) : existing;
+}
+
+function appendPresentationParts(current, imported) {
+  return {
+    ...current,
+    masters: appendUnique(current.masters, imported.masters, 'partPath'),
+    layouts: appendUnique(current.layouts, imported.layouts, 'partPath'),
+    notesMasters: appendUnique(current.notesMasters, imported.notesMasters, 'partPath'),
+    themes: appendUnique(current.themes, imported.themes, 'partPath'),
+    commentAuthors: appendUnique(current.commentAuthors, imported.commentAuthors, 'id'),
+    modernCommentAuthors: appendUnique(current.modernCommentAuthors, imported.modernCommentAuthors, 'id'),
+    tableStyles: imported.tableStyles && current.tableStyles ? Object.freeze({ ...current.tableStyles,
+      themes: Object.freeze({ ...imported.tableStyles.themes, ...current.tableStyles.themes }) }) : current.tableStyles ?? imported.tableStyles,
+  };
+}
+
+function importResources(current, imported, parts) {
+  const previewPaths = new Set(imported.resourcePaths);
+  const assets = parts.filter(part => part.bytes !== undefined && previewPaths.has(part.partPath));
+  return {
+    resourcePaths: Object.freeze([...new Set([...current.resourcePaths, ...imported.resourcePaths])].sort()),
+    resourceMimeTypes: Object.freeze({ ...imported.resourceMimeTypes, ...current.resourceMimeTypes }),
+    importedSlideAssets: Object.freeze({ ...current.importedSlideAssets,
+      ...Object.fromEntries(assets.map(part => [part.partPath, Object.freeze({ dataBase64: part.bytes })])) }),
+    authoredShapeIdsBySlide: Object.freeze({ ...current.authoredShapeIdsBySlide, ...imported.authoredShapeIdsBySlide }),
+    authoredGroupShapeIdsBySlide: Object.freeze({ ...current.authoredGroupShapeIdsBySlide, ...imported.authoredGroupShapeIdsBySlide }),
+    textBodiesBySlide: Object.freeze({ ...current.textBodiesBySlide, ...imported.textBodiesBySlide }),
+    textInheritance: Object.freeze({ ...current.textInheritance,
+      parts: Object.freeze({ ...imported.textInheritance?.parts, ...current.textInheritance?.parts }) }),
+    mediaSourcesBySlide: Object.freeze({ ...current.mediaSourcesBySlide, ...imported.mediaSourcesBySlide }),
   };
 }
 
@@ -318,8 +358,7 @@ function useDestinationColorMapping(document, profile) {
   }
 }
 
-function renumberLayoutDeclarations(entries, master, start, usedIds, namespace) {
-  const document = load(entries, master);
+function renumberLayoutDeclarations(document, start, usedIds, namespace) {
   const layoutList = firstChildInNamespace(root(document), 'sldLayoutIdLst', namespace);
   const layouts = elementChildrenInNamespace(layoutList, 'sldLayoutId', namespace);
   let id = start;
@@ -330,6 +369,5 @@ function renumberLayoutDeclarations(entries, master, start, usedIds, namespace) 
     usedIds.add(id);
     setOoxmlAttribute(layout, ooxmlName('', 'id', ''), String(id));
   }
-  if (layouts.length) writeArchiveText(entries, master, serializeOoxmlXml(document));
   return id - start;
 }

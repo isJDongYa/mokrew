@@ -5,6 +5,7 @@ import { assertPptxPresentationAst, type PptxPresentationSnapshot } from '../ast
 type ProjectableShape = { pictureEffectMarkup?: unknown; children?: readonly ProjectableShape[] };
 type ProjectableSlide = {
   timing?: unknown;
+  activeTiming?: unknown;
   timingPrefix?: string;
   timingAttributes?: readonly unknown[];
   transitionMarkup?: unknown;
@@ -46,8 +47,8 @@ function renderShapes(shapes: readonly ProjectableShape[] | undefined): readonly
 function renderSlide(slide: ProjectableSlide) {
   const elements = renderShapes(slide.elements);
   const directElements = renderShapes(slide.directElements);
-  if (!('timing' in slide) && !('transitionMarkup' in slide) && elements === slide.elements && directElements === slide.directElements) return slide;
-  const { timing: _timing, timingPrefix: _timingPrefix, timingAttributes: _timingAttributes,
+  if (!('timing' in slide) && !('activeTiming' in slide) && !('transitionMarkup' in slide) && elements === slide.elements && directElements === slide.directElements) return slide;
+  const { timing: _timing, activeTiming: _effectiveTiming, timingPrefix: _timingPrefix, timingAttributes: _timingAttributes,
     transitionMarkup: _transitionMarkup, ...renderable } = slide;
   return { ...renderable, ...(elements ? { elements } : {}), ...(directElements ? { directElements } : {}) };
 }

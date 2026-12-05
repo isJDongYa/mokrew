@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { isDeepStrictEqual } from 'node:util';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { childOoxmlElements, getOoxmlAttribute, visitOoxmlElements } from '@mokrew/document/opc/ooxml/xmlAst';
 
@@ -16,6 +17,13 @@ export function freezePptxTiming(node) {
     Object.freeze(node.children);
   }
   return Object.freeze(node);
+}
+
+/** Keep source timing for the compiler and its effective compatibility branch for readers. */
+export function capturePptxTiming(source, effective) {
+  const timing = freezePptxTiming(source);
+  const activeTiming = isDeepStrictEqual(source, effective) ? timing : freezePptxTiming(effective);
+  return { timing, activeTiming, animations: projectPptxAnimations(activeTiming), timingNodeIds: pptxTimingNodeIds(activeTiming) };
 }
 
 export function pptxTimingNodeIds(timing) {

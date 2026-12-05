@@ -1,6 +1,6 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pptx/src/pptxRuntime/presentation/presentationModel.mjs
-import { freezePptxTiming, pptxTimingNodeIds, projectPptxAnimations } from '../ast/timingModel.js';
+import { capturePptxTiming } from '../ast/timingModel.js';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { readPptxMarkupPart, sourcePptxPictureMarkup, sourcePptxSlideMarkup, sourcePptxTextMarkup, sourcePptxTimingMarkup } from '../parser/markup.js';
@@ -40,7 +40,8 @@ const SECTION_EXTENSION_URI = '{521415D9-36F7-43E2-AB2F-B90AF26B5E84}';
 const LEGACY_COMMENT_PRESENCE_EXTENSION_URI = '{19B8F6BF-5375-455C-9EA6-DF929625EA0E}';
 
 export function parsePptxPresentationModel(entries, addResource = () => '', inspection = inspectPptxPackage(entries),
-  readMarkup = partPath => readPptxMarkupPart(entries, partPath), captureSlideText, captureSlideMedia, captureTextInheritance) {
+  readMarkup = partPath => readPptxMarkupPart(entries, partPath), captureSlideText, captureSlideMedia, captureTextInheritance,
+  selectedSlideIds) {
   const { packageModel, parts, profile } = inspection;
   const presentationRoot = root(readMarkup(parts.presentation));
   const defaultTextStyle = firstChild(presentationRoot, 'defaultTextStyle');
@@ -135,7 +136,7 @@ export function parsePptxPresentationModel(entries, addResource = () => '', insp
     width: positiveNumber(attribute(slideSizeNode, 'cx'), DEFAULT_SLIDE_SIZE.width),
     height: positiveNumber(attribute(slideSizeNode, 'cy'), DEFAULT_SLIDE_SIZE.height),
   });
-  const slides = parts.slides.map((record, index) => parseSlide({
+  const slides = parts.slides.flatMap((record, index) => selectedSlideIds && !selectedSlideIds.has(record.id) ? [] : [parseSlide({
     readMarkup,
     slideSize,
     addResource,
@@ -154,7 +155,7 @@ export function parsePptxPresentationModel(entries, addResource = () => '', insp
     defaultTextStyle,
     captureSlideText,
     captureSlideMedia,
-  }));
+  })]);
   const tableThemes = new Map(themes);
   for (const drawing of [...masters, ...layouts, ...slides]) if (drawing.theme) {
     tableThemes.set(pptxTableStyleThemeKey(drawing.theme), drawing.theme);
@@ -320,7 +321,6 @@ function parseSlide({ readMarkup, slideSize, addResource, commentAuthors, modern
     ...(attachedMetadata ? { attachedMetadata } : {}),
     ...parsePptxSlideTransition(slideRoot, record.partPath, record.relationships, addResource),
     ...(timing ? {
-      timing: freezePptxTiming(sourcePptxTimingMarkup(timing)),
       timingPrefix: slideRoot.name.prefix,
       timingAttributes: Object.freeze(slideRoot.attributes.filter(({ name }) =>
         name.namespaceUri === OOXML_NAMESPACE.xmlns || name.namespaceUri === OOXML_NAMESPACE.markupCompatibility).map(attribute => {
@@ -328,8 +328,7 @@ function parseSlide({ readMarkup, slideSize, addResource, commentAuthors, modern
         return Object.freeze(attribute);
       })),
     } : {}),
-    animations: projectPptxAnimations(timing),
-    timingNodeIds: pptxTimingNodeIds(timing),
+    ...capturePptxTiming(timing && sourcePptxTimingMarkup(timing), timing),
     customerData: parseRelationshipReferences(firstChild(slideRoot, 'custDataLst')),
     tags: parseRelationshipReferences(firstChild(commonSlide, 'tags')),
   });

@@ -1,14 +1,12 @@
 // @ts-nocheck
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 import { applyPptxAddChartEdit } from '../presentation/editorShapesMedia.js';
-import { applyPptxAddInkEdit } from '../presentation/slideInk.js';
 import { validatePptxPackageForSave } from '../presentation/validation.js';
 import { retainPptxCompatibilityBranches } from '../presentation/compatibilityWriteback.js';
 import { parsePptxPresentationAst } from '../parser/presentation.js';
 
 const writers = new Map([
   ['presentation.addChart', applyPptxAddChartEdit],
-  ['presentation.addInk', applyPptxAddInkEdit],
 ]);
 export const isPptxDrawingInsertion = kind => writers.has(kind);
 
@@ -34,7 +32,7 @@ export function insertPptxDrawing(previous, ast, command) {
     result: Object.freeze({
       changed: true, changedNodeIds, changedParts: Object.freeze(changedParts),
       structuralChanges: Object.freeze([Object.freeze({ kind: 'insert', nodeId, parentNodeId })]),
-      inverse: Object.freeze({ kind: shape.type === 'ink' ? 'presentation.eraseInk' : 'presentation.deleteShape', slideId: slide.id, shapeId: shape.id }),
+      inverse: Object.freeze({ kind: 'presentation.deleteShape', slideId: slide.id, shapeId: shape.id }),
     }),
   };
 }
