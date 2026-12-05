@@ -6452,6 +6452,36 @@ test('PPTX-R016 searches the native slide tree for individual matches across run
   assert.deepEqual((await read({ view: 'search', query, page: 1 })).matches, []);
 });
 
+test('PPTX-P235/P236 retains native object order and writes a decorative marker from the live AST', async () => {
+  const sample = 52;
+  const session = open('pptx', sample);
+  try {
+    const before = session.ast();
+    const slide = before.presentation.slides[0];
+    const ids = ['7', '2', '3', '4', '5', '6'];
+    assert.deepEqual(slide.elements.map(shape => shape.id), ids);
+    const target = slide.elements.find(shape => shape.id === '2');
+    const result = session.apply({ kind: 'presentation.setShapeDecorative', slideId: slide.id, shapeId: target.id, decorative: true });
+    assert.ok(result.changed);
+    assert.strictEqual(session.ast().source, before.source);
+    assert.strictEqual(session.ast().presentation.slides[1], before.presentation.slides[1]);
+    assert.equal(session.ast().presentation.slides[0].elements[1].decorative, true);
+    const bytes = session.save();
+    const reopened = createPptxDocumentSession('review-order-and-decoration.pptx', bytes);
+    try {
+      const page = reopened.ast().presentation.slides[0];
+      assert.deepEqual(page.elements.map(shape => shape.id), ids);
+      assert.equal(page.elements[1].decorative, true);
+      assert.match(packagePart(bytes, slide.partPath), /<adec:decorative\b[^>]+val="1"/u);
+      const original = unzipSync(readFileSync(fixture('pptx', sample)));
+      const written = unzipSync(bytes);
+      assert.deepEqual(Object.keys(written).filter(part => !Buffer.from(written[part]).equals(original[part])), [slide.partPath]);
+      assert.equal((await reopened.validateSchema({})).invalidParts, 0);
+      writeResult('pptx-52-native-reading-order-and-decoration-reopened.pptx', bytes);
+    } finally { reopened.close(); }
+  } finally { session.close(); }
+});
+
 test('PPTX-E133 PPTX-E134 replaces every authored occurrence while preserving original run attributes and relationships', () => {
   const source = open('pptx', 13);
   const part = 'ppt/slides/slide1.xml';

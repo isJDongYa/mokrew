@@ -36,6 +36,8 @@ export async function checkPptxSlideViewingDesktop(context) {
   };
   const visible = scope => evaluate(`Array.from(document.querySelectorAll(${JSON.stringify(scope)}), page =>
     page.getClientRects().length ? Number(page.dataset.documentPage) : 0).filter(Boolean)`);
+  const mounted = () => evaluate(`Array.from(document.querySelectorAll(${JSON.stringify(viewport + ' .document-pages > .slide-surface')}),
+    surface => Number(surface.dataset.documentPage))`);
   const current = scope => evaluate(ui(pageField(scope)) + '?.value');
   const rendered = async (scope, number) => {
     await until(() => evaluate(`(() => {
@@ -82,9 +84,14 @@ export async function checkPptxSlideViewingDesktop(context) {
   await shot('checklist-pptx-viewing-continuous-last-slide');
   await activate(button(reader, '单页查看'), 'choose single-page presentation reading');
   await rendered(reader, 6);
-  assert.deepEqual(await visible(viewport + ' .slide-surface[data-document-page]'), [6]);
+  assert.deepEqual(await mounted(), [6]);
+  await evaluate(`window.previousPptxSurface = ${ui(page(6))}`);
   const selectedAfterMode = await current(reader);
   await jump(reader, 3);
+  assert.deepEqual(await mounted(), [3]);
+  assert.equal(await evaluate('window.previousPptxSurface.isConnected'), false);
+  assert.equal(await evaluate('window.previousPptxSurface.childElementCount'), 0);
+  await evaluate('delete window.previousPptxSurface');
   await evaluate(ui(viewport) + '.focus()');
   await press('PageDown', 'PageDown', 34);
   await rendered(reader, 4);
@@ -131,7 +138,15 @@ export async function checkPptxSlideViewingDesktop(context) {
   assert.deepEqual(await visible(viewport + ' .slide-surface[data-document-page]'), continuous);
   await activate(button(footer, '单页查看'), 'choose single mode from the bottom status bar');
   await rendered(footer, 5);
-  assert.deepEqual(await visible(viewport + ' .slide-surface[data-document-page]'), [5]);
+  assert.deepEqual(await mounted(), [5]);
+  const titleObject = page(5) + ' [data-slide-shape=' + JSON.stringify(source.slides[4].elements.find(item => item.text === titles[4]).id) + ']';
+  await activate(titleObject, 'select the authored object before leaving the active page');
+  await wait(titleObject + '.office-active-object', 'focus the object on the mounted slide');
+  await jump(footer, 4);
+  assert.deepEqual(await mounted(), [4]);
+  await jump(footer, 5);
+  assert.deepEqual(await mounted(), [5]);
+  assert.equal(await evaluate('Boolean(' + ui(titleObject + '.office-active-object') + ')'), false);
 
   const fit = async (name, axis) => {
     await activate(button(footer, name), 'measure the native slide using ' + name);
@@ -250,6 +265,10 @@ export async function checkPptxSlideViewingDesktop(context) {
   await reopenSavedOffice(fixture, page(1));
   assert.deepEqual((await presentation()).slides.map(slide => slide.hidden), expectedHidden);
   await edit();
+  await rendered(footer, 1);
+  assert.deepEqual(await mounted(), [1]);
+  await shot('checklist-pptx-single-canvas-cold-reopen');
+  passed('PPTX-R002');
   await openSorter();
   const reopenedHidden = await evaluate(`Array.from(document.querySelectorAll(${JSON.stringify(grid + '[data-hidden-slide=true]')}),
     card => card.dataset.sorterSlide)`);

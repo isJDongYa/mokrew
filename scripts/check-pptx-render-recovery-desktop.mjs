@@ -25,7 +25,7 @@ export async function checkPptxRenderRecoveryDesktop(context) {
     if ((await evaluate(ui(selector) + '?.getAttribute("aria-pressed")')) !== 'true') {
       await hit('use the single page native view',selector);
     }
-    await exact(ui(page(2)) + '?.hidden === true','display no main render on page two');
+    await exact('!' + ui(page(2)), 'leave the second canvas unmounted in single-page mode');
   };
   const navigation = async open => {
     const value = await evaluate(ui(nav) + '?.getAttribute("aria-pressed")');
@@ -106,7 +106,7 @@ export async function checkPptxRenderRecoveryDesktop(context) {
     await exact('window.mokrewPptxRecovery.aborted','abort only the out-of-date page render request when rapidly navigating');
     await evaluate('window.mokrewPptxRecovery.release()');
     await image(active(1)+' img','keep page one painted after an old response arrives');
-    assert.equal(await evaluate(ui(page(2))+'?.querySelector("img[src]") ?? null'),null);
+    assert.equal(await evaluate('Boolean(' + ui(page(2)) + ')'), false);
     await pick(2);
     await image(active(2)+' img','start a fresh resource request while revisiting page two');
     assert.equal(await evaluate('window.mokrewPptxRecovery.count'),2);

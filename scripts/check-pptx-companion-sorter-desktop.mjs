@@ -47,6 +47,8 @@ export async function checkPptxCompanionSorterDesktop(context) {
   const next = companion + ' button[aria-label="下一页"]:not(:disabled)';
   await hit('navigate the independent presentation viewer', next);
   await seen(companionPage(2), secondTitle);
+  assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll(${JSON.stringify(companion + ' .document-pages > .slide-surface')}),
+    surface => Number(surface.dataset.documentPage))`), [2]);
   await until(() => evaluate(`Array.from(${ui(companionPage(2))}.querySelectorAll("img")).some(image => image.naturalWidth > 0)`),
     'paint the source embedded image in its independent viewer');
   assert.equal(await evaluate(ui(sourcePage) + '.value'), '1');

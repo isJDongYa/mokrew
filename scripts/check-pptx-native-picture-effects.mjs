@@ -119,3 +119,49 @@ test('PPTX-E193/E194 compiles an edited compatibility-wrapped effect and retains
 
 test('PPTX-E193/E194 writes effects within the active compatibility-wrapped blip and preserves the alternate image', () =>
   verifyAlternatePictureEffects('regressions/pptx-91-picture-blip-compatibility.pptx', 91));
+
+test('PPTX-P176 authored HSL, signed tint and overlay preserve order and native source on cold reopen', async () => {
+  const name = 'regressions/pptx-93-picture-colour-effects.pptx';
+  const input = readFileSync(join(fixtures, name));
+  const before = readOoxmlArchive(input);
+  const document = open(name, input);
+  const authored = '257';
+  const effects = session => slide(session, authored).elements.filter(item => item.type === 'image').map(item => item.pictureEffects);
+  try {
+    const baseline = await document.validateSchema({});
+    assert.equal(baseline.invalidParts, 0, JSON.stringify(baseline.issues));
+    const initial = effects(document);
+    assert.equal(initial.length, 16);
+    assert.deepEqual(initial[1], [{ kind: 'hsl', hue: 120, saturation: -25, luminance: 25 }]);
+    assert.deepEqual(initial[2], [{ kind: 'tint', hue: 0, amount: 50 }]);
+    assert.deepEqual(initial[3], [{ kind: 'tint', hue: 0, amount: -50 }]);
+    assert.deepEqual(initial.slice(4,9).map(([effect]) => effect.blend), ['over','mult','screen','darken','lighten']);
+    assert.deepEqual(initial.slice(9,12).map(([effect]) => effect.fill.kind), ['none','gradient','pattern']);
+    assert.deepEqual(initial[12].map(effect => effect.kind), ['alphaModFix','fillOverlay']);
+    assert.deepEqual(initial[13].map(effect => effect.kind), ['fillOverlay','alphaModFix']);
+    assert.deepEqual(initial[14].map(effect => effect.kind), ['hsl','tint']);
+    assert.deepEqual(initial[15].map(effect => effect.kind), ['tint','hsl']);
+    const agent = document.preview({ view: 'pptx-agent-ast', selector: { scope: 'shape', slideId: authored, shapeId: '129' } }).pptx.shape;
+    assert.deepEqual(agent.pictureEffects.items, initial[14]);
+    const original = document.ast();
+    const from = 'Authored color effect witnesses', to = 'Reviewed authored color effect witnesses';
+    assert.equal(document.apply({ kind: 'presentation.replaceText', slideId: authored, search: from, replacement: to }).changed, true);
+    assert.strictEqual(document.ast().source, original.source);
+    assert.equal(document.state().legacyFallbackCount, 0);
+    assert.deepEqual(effects(document), initial);
+    const bytes = document.save();
+    assert.deepEqual(compilePptxArchive(document.ast(), before).bytes, bytes);
+    const after = readOoxmlArchive(bytes);
+    assert.deepEqual([...after.keys()], [...before.keys()]);
+    const changes = [...after.keys()].filter(part => !Buffer.from(after.get(part)).equals(before.get(part)));
+    assert.deepEqual(changes, [slide(document, authored).partPath]);
+    const cold = open(name, bytes);
+    try {
+      assert.equal(slide(cold, authored).elements.find(item => item.id === '13').text, to);
+      assert.deepEqual(effects(cold), initial);
+      const schema = await cold.validateSchema({});
+      assert.equal(schema.invalidParts, 0, JSON.stringify(schema.issues));
+    } finally { cold.close(); }
+    saveWitness('pptx-93-native-picture-colour-effects-cold.pptx', bytes);
+  } finally { document.close(); }
+});

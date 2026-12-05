@@ -294,6 +294,7 @@ try {
       textFlow: ['./check-pptx-text-flow-desktop.mjs', 'pptxTextFlowFixtures', 'checkPptxTextFlowDesktop'],
       slideTabs: ['./check-pptx-slide-tabs-desktop.mjs', 'pptxSlideTabFixtures', 'checkPptxSlideTabsDesktop'],
       textRanges: ['./check-pptx-text-ranges-desktop.mjs', 'pptxTextRangeFixtures', 'checkPptxTextRanges'],
+      textSearch: ['./check-pptx-text-search-desktop.mjs', 'pptxTextSearchFixtures', 'checkPptxTextSearchDesktop'],
       media: ['./check-pptx-media-desktop.mjs', 'pptxMediaFixtures', 'checkPptxMediaDesktop'],
       mediaTrim: ['./check-pptx-media-trim-desktop.mjs', 'pptxMediaTrimFixtures', 'checkPptxMediaTrimDesktop'],
       metadata: ['./check-pptx-metadata-desktop.mjs', 'pptxMetadataFixtures', 'checkPptxMetadataDesktop'],
@@ -320,6 +321,7 @@ try {
       oleFallback: ['./check-pptx-ole-fallback-desktop.mjs', 'pptxOleFallbackFixtures', 'checkPptxOleFallbackDesktop'],
       oleAttachments: ['./check-pptx-attachments-desktop.mjs', 'pptxAttachmentsFixtures', 'checkPptxAttachmentsDesktop'],
       svgPaint: ['./check-pptx-svg-paint-desktop.mjs', 'pptxSvgPaintFixtures', 'checkPptxSvgPaintDesktop'],
+      slideNotes: ['./check-pptx-slide-notes-desktop.mjs', 'pptxSlideNotesFixtures', 'checkPptxSlideNotesDesktop'],
       diagrams: ['./check-pptx-diagrams-desktop.mjs', 'pptxDiagramFixtures', 'checkPptxDiagramsDesktop'],
       animationEdit: ['./check-pptx-animation-edit-desktop.mjs', 'pptxAnimationEditFixtures', 'checkPptxAnimationEditDesktop'],
       deleteShapeTiming: ['./check-pptx-delete-shape-timing-desktop.mjs', 'pptxDeleteShapeTimingFixtures', 'checkPptxDeleteShapeTimingDesktop'],
@@ -335,6 +337,7 @@ try {
       diagramSplit: ['./check-pptx-diagram-split-desktop.mjs', 'pptxDiagramSplitFixtures', 'checkPptxDiagramSplitDesktop'],
       diagramStyle: ['./check-pptx-diagram-style-desktop.mjs', 'pptxDiagramStyleFixtures', 'checkPptxDiagramStyleDesktop'],
       companionSorter: ['./check-pptx-companion-sorter-desktop.mjs', 'pptxCompanionSorterFixtures', 'checkPptxCompanionSorterDesktop'],
+      sorterSections: ['./check-pptx-sorter-sections-desktop.mjs', 'pptxSorterSectionFixtures', 'checkPptxSorterSectionsDesktop'],
       slideViewing: ['./check-pptx-slide-viewing-desktop.mjs', 'pptxSlideViewingFixtures', 'checkPptxSlideViewingDesktop'],
       slideRelationships: ['./check-pptx-slide-relationships-desktop.mjs', 'pptxSlideRelationshipFixtures', 'checkPptxSlideRelationshipsDesktop'],
       slideJumps: ['./check-pptx-slide-jumps-desktop.mjs', 'pptxSlideJumpFixtures', 'checkPptxSlideJumpsDesktop'],
@@ -357,6 +360,7 @@ try {
       pictureResources: ['./check-pptx-picture-ast-desktop.mjs', 'pptxPictureResourcesFixtures', 'checkPptxPictureResourcesDesktop'],
       pictureAppearance: ['./check-pptx-picture-ast-desktop.mjs', 'pptxPictureAppearanceFixtures', 'checkPptxPictureAppearanceDesktop'],
       pictureAuthorProperties: ['./check-pptx-picture-author-properties-desktop.mjs', 'pptxPictureAuthorPropertiesFixtures', 'checkPptxPictureAuthorPropertiesDesktop'],
+      pictureColourEffects: ['./check-pptx-picture-colour-effects-desktop.mjs', 'pptxPictureColourEffectsFixtures', 'checkPptxPictureColourEffectsDesktop'],
       scene3d: ['./check-pptx-scene3d-desktop.mjs', 'pptxScene3dFixtures', 'checkPptxScene3dDesktop'],
       visualReference: ['./check-pptx-visual-reference-desktop.mjs', 'pptxVisualReferenceFixtures', 'checkPptxVisualReferenceDesktop'],
       slideLayoutAst: ['./check-pptx-layout-ast-desktop.mjs', 'pptxLayoutAstFixtures', 'checkPptxLayoutAstDesktop'],
@@ -7461,6 +7465,12 @@ try {
       await click('button[aria-label="显示讲者备注"]');
       const editor = '.office-notes:not([hidden]) textarea[aria-label="讲者备注"]';
       await until(() => evaluate(`${ui(editor)}?.readOnly && ${ui(editor)}.value.startsWith('Speaker note 4 / Report the observation.')`), 'notes pane follows selected native notes part');
+      await hit('select the second native note paragraph', '.office-notes:not([hidden]) [data-note-paragraph="2"]');
+      await until(() => evaluate(`(() => {
+        const note = ${ui(editor)};
+        return document.activeElement === note && note.value.slice(note.selectionStart, note.selectionEnd) ===
+          'Use the station identifier to confirm the handoff.';
+      })()`), 'notes pane focuses the selected native paragraph');
       passed('PPTX-R007');
       await evaluate(`${ui('.document-body')}.focus(); ${ui('.document-body')}.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageUp', bubbles: true }));`);
       await until(() => active(3), 'Page Up selects the previous slide');
@@ -7483,7 +7493,9 @@ try {
       assert.ok(await evaluate(`${ui(row(4))}.textContent.includes('Report the observation') && !${ui(row(4) + ' .slide-surface')}`));
       passed('PPTX-E033');
       const updated = 'Handoff verified from the editor.\nNext visit at 14:00.';
-      await valueOf(editor, updated);
+      await evaluate(`${ui(editor)}.focus(); ${ui(editor)}.select()`);
+      await call('Input.insertText', { text: updated });
+      await evaluate(`${ui(editor)}.blur()`);
       await saveDocument();
       const saved = Buffer.from(unzipSync(readFileSync(join(project, name)))['ppt/notesSlides/notesSlide4.xml']).toString();
       assert.match(saved, /Handoff verified from the editor\.[\s\S]*Next visit at 14:00\./u);
@@ -7649,92 +7661,10 @@ try {
     await readable('the zoomed slide goes back to the reader');
     await toggleMax(false);
 
-    await openOffice('pptx-12-native-text-search.pptx', '[data-document-page="1"] [data-slide-text-object]');
-    const slideFindText = '.document-reading-controls input[type=search]';
-    const slideFindButton = 'button[aria-label="全稿查找"]';
-    const groupResult = '[role=menuitem][aria-label="Grouped calibration note"]';
-    const tableResult = '[role=menuitem][aria-label="Hidden appendix results"]';
-    const slideSearchQuery = 'calibration Ω-17';
-    await valueOf(slideFindText, slideSearchQuery);
-    assert.equal(await evaluate(`document.querySelectorAll('.document-pages :is([data-document-page="16"],[data-document-page="18"]) [data-slide-text-object]').length`), 0);
-    await click(slideFindButton);
-    await until(() => evaluate(`document.querySelectorAll(${JSON.stringify(groupResult)}).length === 2 && Boolean(${ui(tableResult)})`),
-      'results include both occurrences on unloaded slide 16 and the unloaded hidden appendix');
-    assert.equal(await evaluate(`document.querySelectorAll('.document-pages [data-document-page="16"] [data-slide-text-object]').length`), 0);
-    passed('PPTX-R016');
-    const focusedSlideMatch = () => evaluate(`(() => {
-      const selection = getSelection();
-      const node = document.activeElement;
-      return { page: node.closest('[data-document-page]')?.dataset.documentPage, cell: node.dataset.slideCell,
-        text: selection.toString(), start: selection.anchorNode?.textContent, end: selection.focusNode?.textContent };
-    })()`);
-    await hit('click the first match across two differently formatted runs', groupResult);
-    const located = await focusedSlideMatch();
-    assert.deepEqual(located, { page: '16', text: 'Calibration Ω-17', start: 'Cali', end: 'bration Ω-17' });
-    await click(slideFindButton);
-    await until(() => evaluate(`document.querySelectorAll(${JSON.stringify(groupResult)}).length === 2`), 'show the presentation results again');
-    await evaluate(`document.querySelectorAll(${JSON.stringify(groupResult)})[1].click()`);
-    assert.deepEqual(await focusedSlideMatch(), { page: '16', text: 'Calibration Ω-17', start: ' / Calibration Ω-17', end: ' / Calibration Ω-17' });
-    await click(slideFindButton);
-    await hit('click the hidden slide table result', tableResult);
-    const locatedCell = await focusedSlideMatch();
-    assert.equal(locatedCell.page, '18');
-    assert.match(locatedCell.cell, /:cell:1:1$/u);
-    assert.equal(locatedCell.text, 'CALIBRATION Ω-17');
-    assert.ok(await evaluate('document.activeElement.closest(".slide-surface").hasAttribute("data-hidden-slide")'));
-    passed('PPTX-R017', 'PPTX-R020');
-    await shot('checklist-pptx-native-search');
-    await click('button.document-mode[aria-label="编辑"]');
-    await hit('show editing find controls', '[role=tab][aria-label="开始"]');
-    await hit('search from the selected slide in edit mode', 'button[aria-label="查找"]');
-    await evaluate(`(() => {
-      const form = ${ui('.form-popover form')};
-      form.querySelector('input').value = ${JSON.stringify(slideSearchQuery)};
-      form.requestSubmit();
-    })()`);
-    await until(() => evaluate(`Boolean(${ui(tableResult)}) && !${ui(groupResult)}`), 'current slide scope excludes other slides');
-    await click(tableResult);
-    assert.equal((await focusedSlideMatch()).page, '18');
-    assert.ok(await evaluate('document.activeElement.getAttribute("aria-selected") === "true"'));
-    passed('PPTX-E132');
-    await readable('return from native slide search editing');
-    await toggleMax(false);
-
-    const replacementDeck = 'pptx-13-native-text-replacement.pptx';
-    await openOffice(replacementDeck, '[data-document-page="1"] [data-slide-text-object]');
-    const untouchedReplacements = unzipSync(readFileSync(join(project, replacementDeck)));
-    await click('button.document-mode[aria-label="编辑"]');
-    await hit('show slide text editing', '[role=tab][aria-label="开始"]');
-    await hit('open the replace command', 'button[aria-label="替换文字"]');
-    await evaluate(`(() => {
-      const form = ${ui('.form-popover form')};
-      const [search, replacement] = form.querySelectorAll('input');
-      search.value = 'calibration';
-      replacement.value = 'Verification';
-      form.requestSubmit();
-    })()`);
-    await waitForForm();
-    const replaceDoc = await activeDocument();
-    const replacedContent = async () => (await host.runtime.dispatch('document.preview', { id: replaceDoc })).content.presentation.slides;
-    await until(async () => (await replacedContent())[2].elements.find(shape => shape.type === 'table').rows[1].cells[1].text === 'Verification accepted',
-      'the edit covers both slides and table content');
-    const editedSlides = await replacedContent();
-    assert.equal(editedSlides[1].elements.find(shape => shape.type === 'group').children[0].text, 'Verification worksheet');
-    assert.equal(editedSlides[0].elements.find(shape => shape.name === 'Reference label with text lock').text, 'Calibration controlled label');
-    await saveDocument();
-    const replacedPackage = unzipSync(readFileSync(join(project, replacementDeck)));
-    const slide1Part = 'ppt/slides/slide1.xml';
-    const slide1Rels = 'ppt/slides/_rels/slide1.xml.rels';
-    const properties = bytes => Buffer.from(bytes).toString().match(/<a:rPr\b[^>]*(?:\/>|>[\s\S]*?<\/a:rPr>)/gu);
-    assert.deepEqual(properties(replacedPackage[slide1Part]), properties(untouchedReplacements[slide1Part]));
-    assert.equal(Buffer.from(replacedPackage[slide1Rels]).toString(), Buffer.from(untouchedReplacements[slide1Rels]).toString());
-    passed('PPTX-E133', 'PPTX-E134');
-    await shot('checklist-pptx-replace-text');
-    await readable('open the new package revision in preview');
-    await valueOf('.slide-picker', '3');
-    await until(() => evaluate(ui('.slide-surface[data-document-page="3"] .office-slide-table') + '?.textContent.includes("Verification accepted")'),
-      'the written table replacement renders');
-    await toggleMax(false);
+    const { checkPptxTextSearchDesktop } = await import('./check-pptx-text-search-desktop.mjs');
+    if (!pptxScenarios.includes(checkPptxTextSearchDesktop)) {
+      await checkPptxTextSearchDesktop(pptxDesktopContext);
+    }
 
     await openOffice('pptx-07-tables-and-charts.pptx', '.slide-picker');
     await valueOf('.slide-picker', '2');
