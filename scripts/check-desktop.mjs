@@ -318,6 +318,7 @@ try {
       slideRoster: ['./check-pptx-slide-roster-desktop.mjs', 'pptxSlideRosterFixtures', 'checkPptxSlideRosterDesktop'],
       astRender: ['./check-pptx-ast-render-desktop.mjs', 'pptxAstRenderFixtures', 'checkPptxAstRenderDesktop'],
       astIO: ['./check-pptx-ast-io-desktop.mjs', 'pptxAstIoFixtures', 'checkPptxAstIoDesktop'],
+      compilerModes: ['./check-pptx-compiler-modes-desktop.mjs', 'pptxCompilerModeFixtures', 'checkPptxCompilerModesDesktop'],
       presentationGraph: ['./check-pptx-presentation-graph-desktop.mjs', 'pptxPresentationGraphFixtures', 'checkPptxPresentationGraphDesktop'],
       drawingTree: ['./check-pptx-drawing-tree-desktop.mjs', 'pptxDrawingTreeFixtures', 'checkPptxDrawingTreeDesktop'],
       nativeTables: ['./check-pptx-native-tables-desktop.mjs', 'pptxNativeTableFixtures', 'checkPptxNativeTablesDesktop'],

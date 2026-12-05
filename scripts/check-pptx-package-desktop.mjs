@@ -269,7 +269,7 @@ export async function checkPptxPackageDesktop(context) {
     saved(name, name.replace('.pptx', '-desktop-reopened.pptx'));
     await toggleMax(false);
   }
-  passed('PPTX-P029');
+  passed('PPTX-P029', 'PPTX-V020');
 
   await openOffice(plain, surface);
   await edit();

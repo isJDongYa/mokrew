@@ -50,6 +50,13 @@ export async function checkPptxBackgroundsDesktop(context) {
   const action = label => '.document-ribbon:not([hidden]) button[aria-label=' + JSON.stringify(label) + ']:not(:disabled)';
   const deck = async () => (await host.runtime.dispatch('document.preview', { id: await activeDocument() })).content.presentation;
   const fill = async page => (await deck()).slides[page - 1].background.fill;
+  const agent = async page => (await host.runtime.dispatch('document.preview', { id: await activeDocument(),
+    view: 'pptx-agent-ast', selector: { scope: 'slide', page } })).content.pptx.slide;
+  const tileReflected = () => until(() => evaluate(`(() => {
+    const tile = ${ui(paper(2))};
+    return tile?.dataset.slideBackground === 'tile'
+      && decodeURIComponent(tile.style.backgroundImage).includes('scale(-1 1)');
+  })()`), 'native texture is reflected in its painted repetition');
   const editDesign = async () => {
     await hit('edit presentation backgrounds', 'button.document-mode[aria-label="编辑"]');
     await hit('open design tab', '[role=tab][aria-label="设计"]');
@@ -91,6 +98,7 @@ export async function checkPptxBackgroundsDesktop(context) {
   await editDesign();
   await pick('图片填充');
   await until(async () => (await fill(1)).partPath !== 'ppt/media/background-quadrants.png', 'import becomes a slide image relationship');
+  assert.equal((await agent(1)).authoredBackground.fill.mode, 'stretch');
   await colors(1, [[218,79,54], [15,124,106], [199,149,27], [18,60,113]]);
   await shot('checklist-pptx-56-native-background-picture');
 
@@ -114,13 +122,16 @@ export async function checkPptxBackgroundsDesktop(context) {
     '对齐方式': 'ctr', '交替翻转': 'x',
   });
   assert.deepEqual((await fill(2)).tile, { scaleX: 200, scaleY: 175, offsetX: 25400, offsetY: -12700, alignment: 'ctr', flip: 'x' });
+  assert.equal((await agent(2)).authoredBackground.fill.tile.scaleX, 200);
   await colors(2, [[170,40,80], [18,139,118], [56,66,173], [228,173,46]]);
+  await tileReflected();
   await shot('checklist-pptx-56-native-background-texture');
 
   await select(3);
   await colors(3, [[66,35,91], [233,242,221]]);
   await form('图案填充', { '图案': 'ltDnDiag', '前景色': '#7a1943', '背景色': '#e0f3ea' });
   assert.equal((await fill(3)).preset, 'ltDnDiag');
+  assert.equal((await agent(3)).authoredBackground.fill.foreground.color, '#7A1943');
   await colors(3, [[122,25,67], [224,243,234]]);
   await shot('checklist-pptx-56-native-background-pattern');
   await saveDocument();
@@ -135,6 +146,7 @@ export async function checkPptxBackgroundsDesktop(context) {
   await editDesign();
   await hit('remove the selected image background', action('移除背景图片'));
   await until(async () => (await deck()).slides[0].backgroundOrigin === 'layout', 'removing picture restores native layout background');
+  assert.equal((await agent(1)).authoredBackground, undefined);
   const color = (await fill(1)).color;
   await colors(1, [Array.from(Buffer.from(color.slice(1), 'hex'))]);
   await saveDocument();
@@ -143,10 +155,12 @@ export async function checkPptxBackgroundsDesktop(context) {
   assert.ok(bytes['ppt/media/background-quadrants.png']);
   await reopenSavedOffice(name, paper(1));
   await colors(1, [Array.from(Buffer.from(color.slice(1), 'hex'))]);
+  await shot('checklist-pptx-56-native-background-removed-reopened');
   await editDesign();
   await select(2);
   await colors(2, [[170,40,80], [18,139,118], [56,66,173], [228,173,46]]);
   assert.equal((await fill(2)).tile.flip, 'x');
+  await tileReflected();
   await select(3);
   await colors(3, [[122,25,67], [224,243,234]]);
   await select(4);

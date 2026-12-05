@@ -23,6 +23,7 @@ test('PPTX-E217 transposes native SmartArt layout rules, geometry and arrows whi
   const native = open(original);
   let bytes;
   const previous = source(native);
+  const originalSource = native.ast().source;
   try {
     assert.equal(previous.appearance.layout, 'horizontal');
     assert.equal(new Set(cards(previous).map(shape => shape.bounds.y)).size, 1);
@@ -32,6 +33,9 @@ test('PPTX-E217 transposes native SmartArt layout rules, geometry and arrows whi
     assert.deepEqual(vertical.labels, previous.labels);
     assert.deepEqual(vertical.connections, previous.connections);
     assert.equal(vertical.appearance.layout, 'vertical');
+    assert.strictEqual(native.ast().source,originalSource);
+    assert.deepEqual(native.preview({ view:'pptx-agent-ast',selector:{scope:'diagram',page:1,shapeId:'31',limit:1} })
+      .pptx.appearance,vertical.appearance);
     assert.ok(vertical.drawing.some(shape => shape.geometry?.preset === 'downArrow'));
     assert.equal(new Set(cards(vertical).map(shape => shape.bounds.x)).size, 1);
     assert.equal(new Set(cards(vertical).map(shape => shape.bounds.y)).size, 3);
@@ -60,6 +64,7 @@ test('PPTX-E217 transposes native SmartArt layout rules, geometry and arrows whi
 
 test('PPTX-E218 PPTX-E219 save the native theme color and reset the authored quick style, shading and outline', () => {
   const native = open(original);
+  const originalSource = native.ast().source;
   let tinted;
   try {
     const before = source(native);
@@ -69,6 +74,7 @@ test('PPTX-E218 PPTX-E219 save the native theme color and reset the authored qui
     assert.equal(command(native, 'setDiagramPalette', { palette: 'accent3' }).changed, true);
     assert.equal(cards(source(native))[0].fill.color, '#9BBB59');
     assert.equal(source(native).appearance.palette, 'accent3');
+    assert.strictEqual(native.ast().source,originalSource);
     tinted = native.serialize();
   } finally { native.close(); }
   const tint = unzipSync(tinted);

@@ -54,7 +54,7 @@ export async function checkPptxDiagramSplitDesktop(context) {
   await saveDocument();
   const file = join(project, name);
   const split = unzipSync(readFileSync(file));
-  assert.match(Buffer.from(split['ppt/slides/slide1.xml']).toString(), /<p:grpSp><p:nvGrpSpPr><p:cNvPr id="31"/u);
+  assert.match(Buffer.from(split['ppt/slides/slide1.xml']).toString(), /<p:grpSp\b[^>]*><p:nvGrpSpPr><p:cNvPr id="31"/u);
   assert.match(Buffer.from(split['ppt/slides/_rels/slide1.xml.rels']).toString(), /Target="..\/media\/diagramIntakeCard.png"/u);
   if (savedChecklistSamples) {
     mkdirSync(savedChecklistSamples, { recursive: true });
@@ -63,6 +63,7 @@ export async function checkPptxDiagramSplitDesktop(context) {
 
   await reopenSavedOffice(name, slide);
   await paintedImage();
+  await shot('checklist-pptx-66-native-diagram-group-cold');
   await hit('edit decomposed group after reopening', 'button.document-mode[aria-label="编辑"]');
   await hit('select ordinary drawing group', current());
   await tab('对象格式');
