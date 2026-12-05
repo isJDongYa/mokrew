@@ -1,0 +1,121 @@
+import assert from 'node:assert/strict';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { test } from 'node:test';
+import { pathToFileURL } from 'node:url';
+import { unzipSync } from 'fflate';
+
+const fixtures = resolve(process.argv[2] ?? '../../test_echo_code/test1/__echoink_document_fixtures__/pptx');
+const output = resolve(process.argv[3] ?? 'dist/test-results/pptx-native-picture-effects');
+const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
+const engine = join(tree, 'node_modules/@mokrew/growth.document.pptx/dist/engine/pptxRuntime');
+const { createPptxDocumentSession } = await import(pathToFileURL(join(engine, 'session.js')));
+const { compilePptxArchive } = await import(pathToFileURL(join(engine, 'compiler/package.js')));
+const { readOoxmlArchive } = await import(pathToFileURL(join(tree, 'node_modules/@mokrew/document/dist/opc/opc/package.js')));
+const primary = 'pptx-24-picture-colour-and-luminance.pptx';
+const slide = (document, slideId) => document.ast().presentation.slides.find(item => item.id === slideId);
+const picture = (document, slideId, name) => slide(document, slideId).elements.find(item => item.name === name);
+
+function open(name, bytes = readFileSync(join(fixtures, name))) {
+  return createPptxDocumentSession(name, bytes);
+}
+
+function saveWitness(name, bytes) {
+  mkdirSync(output, { recursive: true });
+  writeFileSync(join(output, name), bytes);
+}
+
+test('PPTX-E192/E193/E194/E198 share one live picture effect AST and compile only the affected slide', async () => {
+  const input = readFileSync(join(fixtures, primary));
+  const before = readOoxmlArchive(input);
+  const document = open(primary, input);
+  try {
+    const initial = document.ast();
+    const [target, untouchedSlide] = initial.presentation.slides;
+    const name = 'Working plate';
+    const original = picture(document, target.id, name);
+    const untouched = picture(document, target.id, 'Local control');
+    const command = (kind, values) => ({ kind: 'presentation.' + kind, slideId: target.id, shapeId: original.id, ...values });
+    const key = command('setImageTransparentColor', { color: '#ff00ff', sourceOpacity: 50.196 });
+    const opacity = command('setImageTransparency', { transparency: 37.125 });
+    const brightness = command('setImageLuminance', { brightness: 20 });
+    const contrast = command('setImageLuminance', { contrast: 30 });
+    const invalid = command('setImageTransparency', { transparency: 101 });
+    assert.throws(() => document.apply({ kind: 'document.batch', commands: [brightness, invalid] }), /between 0 and 100/u);
+    assert.strictEqual(document.ast(), initial);
+    assert.equal(document.apply({ kind: 'document.batch', commands: [key, opacity, brightness, contrast] }).changed, true);
+    const edited = picture(document, target.id, name);
+    assert.strictEqual(document.ast().source, initial.source);
+    assert.strictEqual(document.ast().presentation.slides[1], untouchedSlide);
+    assert.strictEqual(picture(document, target.id, untouched.name), untouched);
+    assert.deepEqual(edited.pictureEffects.map(node => node.kind), ['clrChange', 'alphaModFix', 'lum']);
+    assert.equal(edited.transparency, 37.125);
+    assert.equal(edited.pictureEffects[0].from.transparency, 49.804);
+    assert.deepEqual(edited.pictureEffects[2], { kind: 'lum', brightness: 20, contrast: 30 });
+    assert.equal(edited.resourceId, untouched.resourceId);
+    const read = document.preview({ view: 'pptx-agent-ast', selector: { scope: 'shape', slideId: target.id, shapeId: original.id } }).pptx.shape;
+    assert.deepEqual(read.pictureEffects.items, edited.pictureEffects);
+    const rendered = document.preview().presentation.slides[0].elements.find(item => item.id === original.id);
+    assert.deepEqual(rendered.pictureEffects, edited.pictureEffects);
+    assert.equal(Object.hasOwn(rendered, 'pictureEffectMarkup'), false);
+    assert.equal(document.apply(opacity).changed, false);
+    assert.equal(document.undo(), true);
+    assert.strictEqual(document.ast(), initial);
+    assert.equal(document.redo(), true);
+    assert.equal(document.state().legacyFallbackCount, 0);
+    const bytes = document.save();
+    assert.deepEqual(compilePptxArchive(document.ast(), before).bytes, bytes);
+    const after = readOoxmlArchive(bytes);
+    assert.deepEqual([...after.keys()], [...before.keys()]);
+    assert.deepEqual([...after.keys()].filter(part => !Buffer.from(after.get(part)).equals(Buffer.from(before.get(part)))), [target.partPath]);
+    const cold = open(primary, bytes);
+    try {
+      assert.deepEqual(picture(cold, target.id, name).pictureEffects, edited.pictureEffects);
+      assert.equal(picture(cold, target.id, name).transparency, 37.125);
+      assert.equal((await cold.validateSchema({})).invalidParts, 0);
+    } finally { cold.close(); }
+    saveWitness('pptx-24-native-picture-effects-cold.pptx', bytes);
+  } finally { document.close(); }
+});
+
+async function verifyAlternatePictureEffects(alternate, number) {
+  const document = open(alternate);
+  try {
+    const baseline = await document.validateSchema({});
+    assert.equal(baseline.invalidParts, 0, JSON.stringify(baseline.issues));
+    const name = 'Imported luminance plate';
+    const initial = document.ast();
+    const authoredId = initial.presentation.slides[1].id;
+    const change = (id, values) => document.apply({ kind: 'presentation.setImageLuminance',
+      slideId: id, shapeId: picture(document, id, name).id, ...values });
+    const luminance = (id, source = document) => picture(source, id, name).pictureEffects.find(node => node.kind === 'lum');
+    assert.deepEqual(luminance(authoredId), { kind: 'lum', brightness: 14, contrast: -20 });
+    assert.ok(change(authoredId, { brightness: 27.5 }).changed);
+    assert.ok(document.apply({ kind: 'presentation.duplicateSlide', slideId: authoredId, name: 'Copied alternate picture' }).changed);
+    const copiedId = document.ast().presentation.slides.at(-1).id;
+    assert.ok(change(copiedId, { contrast: -31 }).changed);
+    assert.deepEqual(luminance(authoredId), { kind: 'lum', brightness: 27.5, contrast: -20 });
+    assert.deepEqual(luminance(copiedId), { kind: 'lum', brightness: 27.5, contrast: -31 });
+    assert.strictEqual(document.ast().source, initial.source);
+    const bytes = document.save();
+    const cold = open(alternate, bytes);
+    try {
+      const archive = unzipSync(bytes);
+      for (const [id, contrast] of [[authoredId, -20], [copiedId, -31]]) {
+        assert.deepEqual(luminance(id, cold), { kind: 'lum', brightness: 27.5, contrast });
+        const markup = Buffer.from(archive[slide(cold, id).partPath]).toString();
+        const fallback = /<mc:Fallback>(.*?)<\/mc:Fallback>/su.exec(markup)?.[1];
+        assert.match(fallback, /<a:lum bright="43000" contrast="11000"\s*\/>/u);
+      }
+      const schema = await cold.validateSchema({});
+      assert.equal(schema.invalidParts, 0, JSON.stringify(schema.issues));
+    } finally { cold.close(); }
+    saveWitness(`pptx-${number}-native-alternate-picture-effects-cold.pptx`, bytes);
+  } finally { document.close(); }
+}
+
+test('PPTX-E193/E194 compiles an edited compatibility-wrapped effect and retains its fallback through a copied slide', () =>
+  verifyAlternatePictureEffects('regressions/pptx-89-picture-effect-compatibility.pptx', 89));
+
+test('PPTX-E193/E194 writes effects within the active compatibility-wrapped blip and preserves the alternate image', () =>
+  verifyAlternatePictureEffects('regressions/pptx-91-picture-blip-compatibility.pptx', 91));

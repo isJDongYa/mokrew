@@ -25,18 +25,30 @@ const out = (name,bytes) => {
 test('PPTX-E188 imports pictures in selection order onto individual native slides without a partial commit',()=>{
   const session = open();
   try {
+    const baseline = session.ast();
     const base = deck(session);
     const slideId = base.slides[2].id;
     const images = [asset('pptx-80-background-inspection.png','image/png'),asset('pptx-80-aerial-photo.jpg','image/jpeg')];
     const run = images => session.apply({kind:'presentation.importPictureSlides',slideId,images});
     assert.throws(() => run([images[0],{ ...images[1],dataBase64:'AA==' }]),/does not match a supported image/u);
+    assert.strictEqual(session.ast(), baseline);
     assert.ok(session.serialize().equals(original));
     const result = run(images);
     assert.equal(result.changed,true);
     assert.equal(result.structuralChanges.length,4);
     const current = deck(session);
+    assert.strictEqual(session.ast().source, baseline.source);
+    assert.strictEqual(current.slides[0], base.slides[0]);
     assert.deepEqual(current.slides.slice(0,3).map(item=>item.id),base.slides.slice(0,3).map(item=>item.id));
     assert.equal(current.slides[5].id,base.slides[3].id);
+    for (const [index, image] of images.entries()) {
+      const slide = current.slides[index + 3];
+      const [picture] = slide.elements;
+      assert.ok(Object.isFrozen(picture.pictureEffectMarkup));
+      assert.deepEqual(session.readPreviewResource(picture.resourceId).bytes, Buffer.from(image.dataBase64, 'base64'));
+      const agent = session.preview({ view: 'pptx-agent-ast', selector: { scope: 'shape', slideId: slide.id, shapeId: picture.id } }).pptx.shape;
+      assert.equal(agent.resourceId, picture.resourceId);
+    }
     const saved = session.serialize();
     const entries = readOoxmlArchive(saved);
     const reopened = open(saved);

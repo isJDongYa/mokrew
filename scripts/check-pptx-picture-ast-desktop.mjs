@@ -128,6 +128,7 @@ export async function checkPptxPicturesDesktop({ activeDocument, call, evaluate,
   await reopenSavedOffice(name, paper(1));
   await until(async () => await fullImage(1, installed.id, 540) && await fullImage(1, spare.id, 576), 'cold reader preserves both distinct image resources');
   assert.equal(await evaluate(`getComputedStyle(${ui(outline)}).borderTopColor`), 'rgb(138, 50, 96)');
+  assert.equal(await evaluate(`getComputedStyle(${ui(image(1, installed.id))}).opacity`), '0.625');
   await valueOf('.slide-picker', '2');
   await until(() => fullImage(2, inserted.id, 540), 'the inserted image paints after cold open');
   passed('PPTX-P171');
@@ -313,6 +314,112 @@ export async function checkPptxPictureResourcesDesktop({ activeDocument, call, e
   await raster(2, peer.id, 'image/svg+xml');
   await raster(2, photo.id, 'image/png');
   await shot('checklist-pptx-picture-resources-cold');
+  await toggleMax(false);
+  await resize(1280, 900);
+}
+
+export const pptxPictureAppearanceFixtures = ['pptx-24-picture-colour-and-luminance.pptx'];
+
+export async function checkPptxPictureAppearanceDesktop({ activeDocument, evaluate, hit, host, mouseClick,
+  openOffice, passed, project, reopenSavedOffice, resize, saveDocument, shot, toggleMax, ui, until, valueOf, waitForForm }) {
+  const [name] = pptxPictureAppearanceFixtures;
+  await resize(1660, 1000);
+  const paper = page => '.document-body .slide-surface[data-document-page="' + page + '"]:not([hidden])';
+  const node = (page, id) => paper(page) + ' [data-slide-text-object="slide:' + id + '"]';
+  const image = (page, id) => node(page, id) + ' .slide-picture-frame > img';
+  const action = label => hit(label, 'button[aria-label=' + JSON.stringify(label) + ']:not(:disabled)');
+  const tab = label => hit(label, '[role=tab][aria-label=' + JSON.stringify(label) + ']');
+  await until(() => evaluate(`Boolean(${ui('.file-row[aria-label="' + name + '"]')})`), 'PPTX colour sample is listed');
+  await openOffice(name, paper(1));
+  const documentId = await activeDocument();
+  const deck = async () => (await host.runtime.dispatch('document.preview', { id: documentId, view: 'workbench' })).content.presentation;
+  const picture = async (page, name) => (await deck()).slides[page - 1].elements.find(item => item.name === name);
+  const working = await picture(1, 'Working plate');
+  const reference = await picture(1, 'Local control');
+  assert.equal(working.resourceId, reference.resourceId);
+  const original = readFileSync(join(project, name));
+  const pixels = (page, id, locations) => evaluate(`(() => {
+    const bitmap = ${ui(image(page, id))};
+    if (!bitmap?.complete || bitmap.naturalWidth !== 480) return [];
+    const canvas = document.createElement('canvas');
+    canvas.width = bitmap.naturalWidth; canvas.height = bitmap.naturalHeight;
+    const context = canvas.getContext('2d');
+    context.drawImage(bitmap, 0, 0);
+    return ${JSON.stringify(locations)}.map(([x,y]) => Array.from(context.getImageData(x,y,1,1).data));
+  })()`);
+  const baseline = await until(async () => {
+    const samples = await pixels(1, working.id, [[20, 20], [140, 20], [260, 20], [20, 180]]);
+    return samples.length === 4 && samples;
+  }, 'the source effect swatches are visible');
+  assert.deepEqual(baseline[0], [255, 0, 255, 255]);
+  assert.ok(baseline[1][3] > 120 && baseline[1][3] < 135);
+  const submit = async (caption, values) => {
+    await action(caption);
+    await evaluate(`(() => {
+      const form = ${ui('.form-popover form')};
+      for (const [label, value] of Object.entries(${JSON.stringify(values)})) {
+        const control = [...form.elements].find(item => item.getAttribute('aria-label') === label);
+        if (!control) throw new Error('Missing image appearance control: ' + label);
+        control.value = value;
+      }
+      form.requestSubmit();
+    })()`);
+    await waitForForm();
+  };
+  await action('编辑');
+  const selectable = node(1, working.id) + '[data-slide-shape]';
+  await until(() => evaluate(`Boolean(${ui(selectable)})`), 'the picture is selectable in edit mode');
+  await mouseClick(selectable);
+  await tab('图片格式');
+  await submit('设置透明色', { '目标颜色': '#ff00ff', '匹配不透明度 (%)': '100' });
+  await until(async () => {
+    const sample = await pixels(1, working.id, [[20, 20], [140, 20], [260, 20]]);
+    const peer = await pixels(1, reference.id, [[20, 20]]);
+    return sample[0]?.[3] === 0 && sample[1]?.join() === baseline[1].join()
+      && sample[2]?.join() === baseline[2].join() && peer[0]?.join() === baseline[0].join();
+  }, 'the opaque key is transparent while the same RGB at a different alpha and the shared peer stay visible');
+  await submit('设置透明色', { '目标颜色': '#ff00ff', '匹配不透明度 (%)': String(baseline[1][3] * 100 / 255) });
+  await until(async () => {
+    const sample = await pixels(1, working.id, [[20, 20], [140, 20]]);
+    return sample[0]?.[3] === 255 && sample[1]?.[3] === 0;
+  }, 'an explicit translucent key matches only that alpha and replaces the previous key');
+  await submit('设置透明色', { '目标颜色': '#ff00ff', '匹配不透明度 (%)': '100' });
+  passed('PPTX-E192');
+  await submit('图片亮度', { '亮度 (%)': '20' });
+  const neutral = [[20, 180], [140, 180], [260, 180], [380, 180]];
+  const measured = async () => (await pixels(1, working.id, neutral)).map(value => value[0]);
+  await until(async () => (await measured()).join() === '83,147,211,255', 'brightness visibly shifts the original grayscale pixels');
+  passed('PPTX-E193');
+  await submit('图片对比度', { '对比度 (%)': '30' });
+  await until(async () => (await measured()).join() === '53,144,235,255', 'combined contrast and brightness regenerate the visible pixels in the Office order');
+  const rendered = await picture(1, 'Working plate');
+  assert.deepEqual(rendered.pictureEffects.find(effect => effect.kind === 'lum'), { kind: 'lum', brightness: 20, contrast: 30 });
+  passed('PPTX-E194');
+  await saveDocument();
+  const saved = readFileSync(join(project, name));
+  const zip = unzipSync(saved);
+  const xml = Buffer.from(zip['ppt/slides/slide1.xml']).toString();
+  assert.match(xml, /<a:clrChange\b[^>]*useA="1"/u);
+  assert.match(xml, /<a:lum\b(?=[^>]*\bbright="20000")(?=[^>]*\bcontrast="30000")/u);
+  assert.deepEqual(zip['ppt/media/image.png'], unzipSync(original)['ppt/media/image.png']);
+  if (process.env.MOKREW_TEST_SCREENSHOTS) writeFileSync(join(process.env.MOKREW_TEST_SCREENSHOTS, 'checklist-pptx-24-desktop-saved.pptx'), saved);
+  await shot('checklist-pptx-picture-colour');
+  const imported = await picture(2, 'Imported luminance plate');
+  await reopenSavedOffice(name, paper(1));
+  await until(async () => {
+    const [keyed] = await pixels(1, working.id, [[20, 20]]);
+    return keyed?.[3] === 0 && (await measured()).join() === '53,144,235,255';
+  }, 'the cold reader paints the saved color key, brightness and contrast');
+  await shot('checklist-pptx-picture-colour-cold');
+  await valueOf('.slide-picker', '2');
+  await until(async () => {
+    const sample = await pixels(2, imported.id, [[20, 20], [140, 20]]);
+    const crop = await evaluate(`parseFloat(${ui(image(2, imported.id))}?.style.left) > 8`);
+    return crop && sample[0]?.[3] === 153 && Math.abs(sample[1]?.[3] - 77) <= 1
+      && [85, 207, 194].every((channel, index) => Math.abs(sample[0][index] - channel) <= 1);
+  }, 'an independently authored image shows signed source crop and both native opacity steps');
+  passed('PPTX-P174', 'PPTX-P175');
+  await shot('checklist-pptx-imported-picture-effects');
   await toggleMax(false);
   await resize(1280, 900);
 }

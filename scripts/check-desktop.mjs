@@ -10,7 +10,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { unzipSync, zipSync } from 'fflate';
 import { createCanvas, loadImage } from '@napi-rs/canvas';
-import { checkPptxPicturesDesktop, checkPptxPictureResourcesDesktop, pptxPictureAstFixtures } from './check-pptx-picture-ast-desktop.mjs';
+import { checkPptxPictureAppearanceDesktop, checkPptxPicturesDesktop, checkPptxPictureResourcesDesktop,
+  pptxPictureAstFixtures } from './check-pptx-picture-ast-desktop.mjs';
 
 const app = resolve(process.argv[2] ?? '.');
 const bundled = process.platform === 'darwin' && app.endsWith('.app');
@@ -318,6 +319,7 @@ try {
       drawingOrder: ['./check-pptx-drawing-order-desktop.mjs', 'pptxDrawingOrderFixtures', 'checkPptxDrawingOrderDesktop'],
       oleFallback: ['./check-pptx-ole-fallback-desktop.mjs', 'pptxOleFallbackFixtures', 'checkPptxOleFallbackDesktop'],
       oleAttachments: ['./check-pptx-attachments-desktop.mjs', 'pptxAttachmentsFixtures', 'checkPptxAttachmentsDesktop'],
+      svgPaint: ['./check-pptx-svg-paint-desktop.mjs', 'pptxSvgPaintFixtures', 'checkPptxSvgPaintDesktop'],
       diagrams: ['./check-pptx-diagrams-desktop.mjs', 'pptxDiagramFixtures', 'checkPptxDiagramsDesktop'],
       animationEdit: ['./check-pptx-animation-edit-desktop.mjs', 'pptxAnimationEditFixtures', 'checkPptxAnimationEditDesktop'],
       deleteShapeTiming: ['./check-pptx-delete-shape-timing-desktop.mjs', 'pptxDeleteShapeTimingFixtures', 'checkPptxDeleteShapeTimingDesktop'],
@@ -333,6 +335,7 @@ try {
       diagramSplit: ['./check-pptx-diagram-split-desktop.mjs', 'pptxDiagramSplitFixtures', 'checkPptxDiagramSplitDesktop'],
       diagramStyle: ['./check-pptx-diagram-style-desktop.mjs', 'pptxDiagramStyleFixtures', 'checkPptxDiagramStyleDesktop'],
       companionSorter: ['./check-pptx-companion-sorter-desktop.mjs', 'pptxCompanionSorterFixtures', 'checkPptxCompanionSorterDesktop'],
+      slideViewing: ['./check-pptx-slide-viewing-desktop.mjs', 'pptxSlideViewingFixtures', 'checkPptxSlideViewingDesktop'],
       slideRelationships: ['./check-pptx-slide-relationships-desktop.mjs', 'pptxSlideRelationshipFixtures', 'checkPptxSlideRelationshipsDesktop'],
       slideJumps: ['./check-pptx-slide-jumps-desktop.mjs', 'pptxSlideJumpFixtures', 'checkPptxSlideJumpsDesktop'],
       shapeLink: ['./check-pptx-shape-link-desktop.mjs', 'pptxShapeLinkFixtures', 'checkPptxShapeLinkDesktop'],
@@ -352,6 +355,8 @@ try {
       pictureCrop: ['./check-pptx-picture-crop-desktop.mjs', 'pptxPictureCropFixtures', 'checkPptxPictureCropDesktop'],
       pictureAst: ['./check-pptx-picture-ast-desktop.mjs', 'pptxPictureAstFixtures', 'checkPptxPicturesDesktop'],
       pictureResources: ['./check-pptx-picture-ast-desktop.mjs', 'pptxPictureResourcesFixtures', 'checkPptxPictureResourcesDesktop'],
+      pictureAppearance: ['./check-pptx-picture-ast-desktop.mjs', 'pptxPictureAppearanceFixtures', 'checkPptxPictureAppearanceDesktop'],
+      pictureAuthorProperties: ['./check-pptx-picture-author-properties-desktop.mjs', 'pptxPictureAuthorPropertiesFixtures', 'checkPptxPictureAuthorPropertiesDesktop'],
       scene3d: ['./check-pptx-scene3d-desktop.mjs', 'pptxScene3dFixtures', 'checkPptxScene3dDesktop'],
       visualReference: ['./check-pptx-visual-reference-desktop.mjs', 'pptxVisualReferenceFixtures', 'checkPptxVisualReferenceDesktop'],
       slideLayoutAst: ['./check-pptx-layout-ast-desktop.mjs', 'pptxLayoutAstFixtures', 'checkPptxLayoutAstDesktop'],
@@ -602,7 +607,7 @@ try {
     ...pptxPictureAstFixtures.map(name => ['pptx', name]),
     ['pptx', 'pptx-24-picture-colour-and-luminance.pptx'],
     ['pptx', 'pptx-25-picture-sources-and-vector-graphics.pptx'],
-    ['pptx', 'pptx-26-icon-paint-and-shared-vector-resources.pptx'],
+    ['pptx', 'regressions/pptx-90-icon-paint-and-shared-vector-resources.pptx'],
     ['pptx', 'pptx-27-decorative-reading-order-and-group-layers.pptx'],
     ['pptx', 'pptx-28-native-table-valve-handover.pptx'],
     ['pptx', 'pptx-29-native-table-selection-and-margins.pptx'],
@@ -8471,237 +8476,16 @@ try {
     if (!pptxScenarios.includes(checkPptxPicturesDesktop)) {
       await checkPptxPicturesDesktop(pptxDesktopContext);
     }
-    // PPTX-PICTURE-APPEARANCE-BEGIN
-    {
-      const name = 'pptx-24-picture-colour-and-luminance.pptx';
-      const paper = page => '.document-body .slide-surface[data-document-page="' + page + '"]:not([hidden])';
-      const node = (page, id) => paper(page) + ' [data-slide-text-object="slide:' + id + '"]';
-      const image = (page, id) => node(page, id) + ' .slide-picture-frame > img';
-      const action = label => hit(label, 'button[aria-label=' + JSON.stringify(label) + ']:not(:disabled)');
-      const tab = label => hit(label, '[role=tab][aria-label=' + JSON.stringify(label) + ']');
-      await until(() => evaluate(`Boolean(${ui('.file-row[aria-label="' + name + '"]')})`), 'PPTX colour sample is listed');
-      await openOffice(name, paper(1));
-      const documentId = await activeDocument();
-      const deck = async () => (await host.runtime.dispatch('document.preview', { id: documentId, view: 'workbench' })).content.presentation;
-      const picture = async (page, name) => (await deck()).slides[page - 1].elements.find(item => item.name === name);
-      const working = await picture(1, 'Working plate');
-      const reference = await picture(1, 'Local control');
-      assert.equal(working.resourceId, reference.resourceId);
-      const original = readFileSync(join(project, name));
-      const pixels = (page, id, locations) => evaluate(`(() => {
-        const bitmap = ${ui(image(page, id))};
-        if (!bitmap?.complete || bitmap.naturalWidth !== 480) return [];
-        const canvas = document.createElement('canvas');
-        canvas.width = bitmap.naturalWidth; canvas.height = bitmap.naturalHeight;
-        const context = canvas.getContext('2d');
-        context.drawImage(bitmap, 0, 0);
-        return ${JSON.stringify(locations)}.map(([x,y]) => Array.from(context.getImageData(x,y,1,1).data));
-      })()`);
-      const baseline = await until(async () => {
-        const samples = await pixels(1, working.id, [[20, 20], [140, 20], [260, 20], [20, 180]]);
-        return samples.length === 4 && samples;
-      }, 'the source effect swatches are visible');
-      assert.deepEqual(baseline[0], [255, 0, 255, 255]);
-      assert.ok(baseline[1][3] > 120 && baseline[1][3] < 135);
-      const submit = async (caption, values) => {
-        await action(caption);
-        await evaluate(`(() => {
-          const form = ${ui('.form-popover form')};
-          for (const [label, value] of Object.entries(${JSON.stringify(values)})) {
-            const control = [...form.elements].find(item => item.getAttribute('aria-label') === label);
-            if (!control) throw new Error('Missing image appearance control: ' + label);
-            control.value = value;
-          }
-          form.requestSubmit();
-        })()`);
-        await waitForForm();
-      };
-      await action('编辑');
-      const selectable = node(1, working.id) + '[data-slide-shape]';
-      await until(() => evaluate(`Boolean(${ui(selectable)})`), 'the picture is selectable in edit mode');
-      await mouseClick(selectable);
-      await tab('图片格式');
-      await submit('设置透明色', { '目标颜色': '#ff00ff', '匹配不透明度 (%)': '100' });
-      await until(async () => {
-        const sample = await pixels(1, working.id, [[20, 20], [140, 20], [260, 20]]);
-        const peer = await pixels(1, reference.id, [[20, 20]]);
-        return sample[0]?.[3] === 0 && sample[1]?.join() === baseline[1].join()
-          && sample[2]?.join() === baseline[2].join() && peer[0]?.join() === baseline[0].join();
-      }, 'the opaque key is transparent while the same RGB at a different alpha and the shared peer stay visible');
-      await submit('设置透明色', { '目标颜色': '#ff00ff', '匹配不透明度 (%)': String(baseline[1][3] * 100 / 255) });
-      await until(async () => {
-        const sample = await pixels(1, working.id, [[20, 20], [140, 20]]);
-        return sample[0]?.[3] === 255 && sample[1]?.[3] === 0;
-      }, 'an explicit translucent key matches only that alpha and replaces the previous key');
-      await submit('设置透明色', { '目标颜色': '#ff00ff', '匹配不透明度 (%)': '100' });
-      passed('PPTX-E192');
-      await submit('图片亮度', { '亮度 (%)': '20' });
-      const neutral = [[20, 180], [140, 180], [260, 180], [380, 180]];
-      const measured = async () => (await pixels(1, working.id, neutral)).map(value => value[0]);
-      await until(async () => (await measured()).join() === '83,147,211,255', 'brightness visibly shifts the original grayscale pixels');
-      passed('PPTX-E193');
-      await submit('图片对比度', { '对比度 (%)': '30' });
-      await until(async () => (await measured()).join() === '53,144,235,255', 'combined contrast and brightness regenerate the visible pixels in the Office order');
-      const rendered = await picture(1, 'Working plate');
-      assert.deepEqual(rendered.pictureEffects.find(effect => effect.kind === 'lum'), { kind: 'lum', brightness: 20, contrast: 30 });
-      passed('PPTX-E194');
-      await saveDocument();
-      const saved = readFileSync(join(project, name));
-      const zip = unzipSync(saved);
-      const xml = Buffer.from(zip['ppt/slides/slide1.xml']).toString();
-      assert.match(xml, /<a:clrChange\b[^>]*useA="1"/u);
-      assert.match(xml, /<a:lum\b[^>]*bright="20000" contrast="30000"/u);
-      assert.deepEqual(zip['ppt/media/image.png'], unzipSync(original)['ppt/media/image.png']);
-      if (process.env.MOKREW_TEST_SCREENSHOTS) writeFileSync(join(process.env.MOKREW_TEST_SCREENSHOTS, 'checklist-pptx-24-desktop-saved.pptx'), saved);
-      await shot('checklist-pptx-picture-colour');
-      await readable('read the saved picture appearance');
-      await until(async () => (await measured()).join() === '53,144,235,255', 'the reader uses the same saved adjusted pixels');
-      await valueOf('.slide-picker', '2');
-      const imported = await picture(2, 'Imported luminance plate');
-      await until(async () => {
-        const sample = await pixels(2, imported.id, [[20, 20], [140, 20]]);
-        const crop = await evaluate(`parseFloat(${ui(image(2, imported.id))}?.style.left) > 8`);
-        return crop && sample[0]?.[3] === 153 && Math.abs(sample[1]?.[3] - 77) <= 1
-          && [85, 207, 194].every((channel, index) => Math.abs(sample[0][index] - channel) <= 1);
-      }, 'an independently authored image shows signed source crop and both native opacity steps');
-      passed('PPTX-P174', 'PPTX-P175');
-      await shot('checklist-pptx-imported-picture-effects');
-      await toggleMax(false);
+    if (!pptxScenarios.includes(checkPptxPictureAppearanceDesktop)) {
+      await checkPptxPictureAppearanceDesktop(pptxDesktopContext);
     }
-    // PPTX-PICTURE-APPEARANCE-END
     if (!pptxScenarios.includes(checkPptxPictureResourcesDesktop)) {
       await checkPptxPictureResourcesDesktop(pptxDesktopContext);
     }
-    // PPTX-VECTOR-PAINT-BEGIN
-    {
-      const name = 'pptx-26-icon-paint-and-shared-vector-resources.pptx';
-      const paper = page => '.document-body .slide-surface[data-document-page="' + page + '"]:not([hidden])';
-      const node = (page, id) => paper(page) + ' [data-slide-text-object="slide:' + id + '"]';
-      const image = (page, id) => node(page, id) + ' .slide-picture-frame > img';
-      const button = caption => 'button[aria-label=' + JSON.stringify(caption) + ']:not(:disabled)';
-      await resize(1780, 1000);
-      await openOffice(name, paper(1));
-      const documentId = await activeDocument();
-      const deck = async () => (await host.runtime.dispatch('document.preview', { id: documentId, view: 'workbench' })).content.presentation;
-      const picture = async (page, name) => (await deck()).slides[page - 1].elements.find(item => item.name === name);
-      const working = await picture(1, 'Working gate icon');
-      const same = await picture(1, 'Same slide peer');
-      const theme = await picture(1, 'Theme outline peer');
-      const peer = await picture(2, 'Cross slide peer');
-      const initial = readFileSync(join(project, name));
-      const originalArchive = unzipSync(initial);
-      const readPixel = (selector, x, y) => evaluate(`(() => {
-        const source = ${ui(selector)};
-        if (!source?.complete || !source.naturalWidth) return [];
-        const canvas = document.createElement('canvas');
-        canvas.width = 288;
-        canvas.height = 176;
-        const context = canvas.getContext('2d', { willReadFrequently: true });
-        context.drawImage(source, 0, 0, canvas.width, canvas.height);
-        return Array.from(context.getImageData(${x}, ${y}, 1, 1).data);
-      })()`);
-      const expectedPixel = async (shape, xy, rgba, label) => until(async () => {
-        const result = await readPixel(image(1, shape.id), ...xy);
-        return result.length === 4 && rgba.every((channel, index) => Math.abs(result[index] - channel) <= 2);
-      }, label);
-
-      const fillBefore = [233, 221, 200, 255];
-      const fillAfter = [224, 92, 79, 255];
-      const strokeBefore = [55, 103, 124, 255];
-      const strokeAfter = [100, 62, 137, 255];
-      const body = [65, 94], route = [58, 127];
-      await expectedPixel(working, body, fillBefore, 'authored CSS provides the input shape fill');
-      await expectedPixel(working, route, strokeBefore, 'currentColor supplies the authored dashed stroke');
-      await hit('open SVG paint editing', 'button.document-mode[aria-label="编辑"]');
-      const tab = '[role=tab][aria-label="图片格式"]';
-      const selectGraphic = async () => {
-        const selector = node(1, working.id) + '[data-slide-shape]';
-        await until(() => evaluate(`Boolean(${ui(selector)})`), 'the SVG picture enters edit mode before selection');
-        const point = await until(() => mousePoint(selector), 'native graphic can be hit after its page mounts');
-        await call('Input.dispatchMouseEvent', { type: 'mousePressed', ...point, button: 'left', buttons: 1, clickCount: 1 });
-        await call('Input.dispatchMouseEvent', { type: 'mouseReleased', ...point, button: 'left', clickCount: 1 });
-        await hit('open the picture format ribbon', tab);
-      };
-      const change = async (title, values) => {
-        await hit(title, button(title));
-        await until(() => evaluate('Boolean(' + ui('.form-popover form') + ')'), 'open the SVG paint form');
-        await evaluate(`(() => {
-          const form = document.querySelector('.form-popover form');
-          for (const [name, value] of Object.entries(${JSON.stringify(values)})) form.querySelector('[aria-label="' + name + '"]').value = value;
-          form.requestSubmit();
-        })()`);
-      };
-      await selectGraphic();
-      await change('图标填充', { '填充颜色': '#e05c4f' });
-      await expectedPixel(working, body, fillAfter, 'native SVG fill takes precedence over authored class color');
-      await expectedPixel(working, [101, 67], fillAfter, 'the graphic fill recolors a painted gradient without losing its definition');
-      await expectedPixel(working, [228, 55], fillAfter, 'inherited currentColor uses the edited fill');
-      await expectedPixel(working, route, strokeBefore, 'filling the graphic leaves its stroke unchanged');
-      await expectedPixel(same, body, fillBefore, 'same-slide picture with shared source retains its original fill');
-      const filled = await picture(1, working.name);
-      assert.notDeepEqual(filled.pictureSources, working.pictureSources);
-      assert.deepEqual(filled.crop, working.crop);
-      assert.deepEqual(filled.bounds, working.bounds);
-      assert.deepEqual(filled.clickAction, working.clickAction);
-      await hit('undo SVG fill', button('撤销'));
-      await expectedPixel(working, body, fillBefore, 'undo restores the authored graphic');
-      await hit('redo SVG fill', button('重做'));
-      await expectedPixel(working, body, fillAfter, 'redo restores the same saved SVG appearance');
-      await saveDocument();
-      const filledFile = readFileSync(join(project, name));
-      passed('PPTX-E203');
-
-      await selectGraphic();
-      await change('图标描边', { '描边颜色': '#643e89', '描边宽度（SVG 单位）': '8' });
-      await expectedPixel(working, route, strokeAfter, 'SVG outline recolors the existing open dashed path');
-      await expectedPixel(working, [101, 67], fillAfter, 'stroke width mutation keeps the previously edited fill');
-      await expectedPixel(same, route, strokeBefore, 'other pictures retain their original outline');
-      const stroked = await picture(1, working.name);
-      for (const [page, previous] of [[1, same], [1, theme], [2, peer]]) {
-        assert.deepEqual(await picture(page, previous.name), previous, previous.name);
-      }
-      assert.deepEqual(stroked.crop, working.crop);
-      assert.deepEqual(stroked.bounds, working.bounds);
-      assert.deepEqual(stroked.clickAction, working.clickAction);
-      await saveDocument();
-      const final = readFileSync(join(project, name));
-      const packed = unzipSync(final);
-      const originalVector = working.pictureSources.vector.resourceId;
-      const originalFallback = working.pictureSources.fallbackResourceId;
-      for (const part of [originalVector, originalFallback, 'ppt/slides/slide2.xml', 'ppt/slides/slide3.xml',
-        'ppt/slides/_rels/slide2.xml.rels', 'ppt/slides/_rels/slide3.xml.rels']) {
-        assert.deepEqual(packed[part], originalArchive[part], part);
-      }
-      const afterVector = Buffer.from(packed[stroked.pictureSources.vector.resourceId]).toString();
-      assert.match(afterVector, /id="upper-bolt"[^>]*fill:#e05c4f !important/u);
-      assert.match(afterVector, /id="route"[^>]*stroke:#643e89 !important;stroke-width:8 !important/u);
-      assert.doesNotMatch(afterVector, /id="(?:clip-geometry|latch-mask-hole)"[^>]* !important/u);
-      assert.match(afterVector, /id="meter"[^>]*fill="url\(#display\) #438f80"/u);
-      assert.match(afterVector, /stroke-dasharray="11 6"/u);
-      const png = await loadImage(Buffer.from(packed[stroked.pictureSources.fallbackResourceId]));
-      const canvas = createCanvas(288, 176);
-      const context = canvas.getContext('2d');
-      context.drawImage(png, 0, 0, 288, 176);
-      const rgba = ([x, y]) => [...context.getImageData(x, y, 1, 1).data];
-      assert.deepEqual(rgba([101, 67]), fillAfter, 'the synchronized compatibility raster has the selected fill');
-      assert.deepEqual(rgba(route), strokeAfter, 'the compatibility raster has the selected stroke');
-      const reopenedPath = join(project, 'pptx-26-saved-check.pptx');
-      writeFileSync(reopenedPath, final);
-      const reopened = await host.runtime.dispatch('document.open', { workspace: workspace.id, path: reopenedPath });
-      const savedDeck = (await host.runtime.dispatch('document.preview', { id: reopened.id, view: 'workbench' })).content.presentation;
-      const reopenedGraphic = savedDeck.slides[0].elements.find(item => item.name === working.name);
-      assert.deepEqual(reopenedGraphic.pictureSources, stroked.pictureSources);
-      assert.deepEqual(reopenedGraphic.bounds, working.bounds);
-      if (process.env.MOKREW_TEST_SCREENSHOTS) {
-        writeFileSync(join(process.env.MOKREW_TEST_SCREENSHOTS, 'checklist-pptx-26-desktop-fill.pptx'), filledFile);
-        writeFileSync(join(process.env.MOKREW_TEST_SCREENSHOTS, 'checklist-pptx-26-desktop-styled.pptx'), final);
-      }
-      await shot('checklist-pptx-26-graphic-paint');
-      passed('PPTX-E204');
-      await toggleMax(false);
-      await resize(1280, 900);
+    const { checkPptxSvgPaintDesktop } = await import('./check-pptx-svg-paint-desktop.mjs');
+    if (!pptxScenarios.includes(checkPptxSvgPaintDesktop)) {
+      await checkPptxSvgPaintDesktop(pptxDesktopContext);
     }
-    // PPTX-VECTOR-PAINT-END
     // PPTX-READING-ORDER-BEGIN
     {
       const name = 'pptx-27-decorative-reading-order-and-group-layers.pptx';
