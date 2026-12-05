@@ -8,8 +8,63 @@ import { cloneOoxmlNode, ooxmlName, serializeOoxmlXml, setOoxmlAttribute } from 
 import { diagramSource, drawingNamespace, isDiagram, partDefinition, relationshipAttribute } from '../presentation/diagramParts.js';
 import { pptxRelationshipsFor } from '../presentation/package.js';
 import { rebasePptxDiagramSplitRelationships } from '../presentation/diagramSplit.js';
+import { pptxDiagramCreationSlots } from '../ast/diagramCreation.js';
+import { writePptxDeletedShape } from './deletedShape.js';
 import { allocatePart, allocateRelationshipId, allDescendants, firstChild, firstDescendant, relativeTarget,
-  findParent, requiredShape, root, slideEditContext } from '../presentation/editorXmlSupport.js';
+  findParent, referencedPptxRelationshipIds, requiredShape, root, slideEditContext } from '../presentation/editorXmlSupport.js';
+
+export function writePptxDiagramCreation(entries, edit) {
+  const context = slideEditContext(entries,edit.slideId);
+  const { profile } = context.inspection;
+  const source = requiredShape(context.slideRoot,edit.shapeId);
+  const parent = findParent(context.slideRoot,source);
+  if (parent?.name.localName !== 'spTree') throw new Error('SmartArt conversion requires native top-level shape syntax');
+  const graphic = cloneOoxmlNode(edit.syntax);
+  const identity = cloneOoxmlNode(firstDescendant(source,'cNvPr'));
+  const slot = firstDescendant(graphic,'cNvPr');
+  if (!identity || !slot) throw new Error('PPTX SmartArt source drawing has no identity');
+  for (const name of ['id','name','title','descr']) setOoxmlAttribute(identity,ooxmlName('',name,''),edit.identity[name]);
+  Object.assign(slot,identity);
+  const existingParts = new Set([...entries.keys()].map(path=>path.toLowerCase()));
+  const overrides = {};
+  const relations = [];
+  const ids = new Set(context.slide.relationships.map(link=>link.id));
+  const anchor = firstDescendant(graphic,'relIds');
+  const markers = {data:'dm',layout:'lo',quickStyle:'qs',colors:'cs'};
+  for (const [key,part] of Object.entries(edit.markup)) {
+    const format = pptxDiagramCreationSlots[key];
+    if (existingParts.has(part.partPath.toLowerCase())) throw new Error('PPTX diagram part already exists: ' + part.partPath);
+    existingParts.add(part.partPath.toLowerCase());
+    overrides[part.partPath] = format.contentType;
+    writeArchiveText(entries,part.partPath,serializeOoxmlXml(part.syntax));
+    if (!markers[key]) continue;
+    const base = edit.relationshipIds[key];
+    let id = base;
+    for (let index=1; ids.has(id); index++) id = base + '_' + index;
+    ids.add(id);
+    setOoxmlAttribute(anchor,ooxmlName('r',markers[key],profile.relationshipAttributes),id);
+    relations.push({id,type:profile.documentRelationships+'/'+format.type,
+      target:relativeTarget(context.slide.partPath,part.partPath),targetMode:'Internal'});
+  }
+  for (const part of Object.values(edit.markup)) {
+    if (!part.relationships.length) continue;
+    const upsert=part.relationships.map(relation=>{
+      if (relation.targetMode === 'External') return relation;
+      if (!entries.has(relation.resolvedTarget)) throw new Error('PPTX diagram picture dependency was not materialized: ' + relation.resolvedTarget);
+      return {...relation,target:relativeTarget(part.partPath,relation.resolvedTarget)};
+    });
+    updateOoxmlRelationships(entries,part.partPath,{upsert});
+  }
+  updateOoxmlContentTypes(entries,{overrides});
+  updateOoxmlRelationships(entries,context.slide.partPath,{upsert:relations});
+  const retired = new Set(referencedPptxRelationshipIds(source));
+  parent.children.splice(parent.children.indexOf(source),1,graphic);
+  writeArchiveText(entries,context.slide.partPath,serializeOoxmlXml(context.slideDocument));
+  for (const shapeId of edit.sourceIds.slice(1)) {
+    for (const id of writePptxDeletedShape(entries,{slideId:edit.slideId,shapeId,removedShapeIds:[shapeId]})) retired.add(id);
+  }
+  return retired;
+}
 
 export function writePptxDiagram(entries, slideId, shapeId, markup, slots) {
   const context = slideEditContext(entries, slideId);

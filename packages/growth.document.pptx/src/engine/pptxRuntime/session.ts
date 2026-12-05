@@ -14,6 +14,8 @@ import { searchPptxPresentation } from './render/searchProjection.js';
 import { applyPptxTransaction } from './editor/transaction.js';
 import { inspectPptxTimingAst } from './ast/timingStructure.js';
 import { retainPptxNodeIdentities } from './ast/nodeIdentity.js';
+import { readPptxResourceBytes } from './ast/resourceBytes.js';
+import { exportPptxPictureSelection } from './render/pictureExport.js';
 import { readPptxAgentView } from './ast/agentView.js';
 import { capturePptxShapes } from './editor/shapeClipboard.js';
 import { previewPptxSvgPaint } from './editor/iconPaint.js';
@@ -127,6 +129,9 @@ export function createPptxDocumentSession(filePath, input, options = {}) {
     }
     if (previewOptions.view === 'shape-clipboard') return capturePptxShapes(materializedEntries(), documentAst, previewOptions);
     if (previewOptions.view === 'svg-paint') return previewPptxSvgPaint(documentAst, sourceEntries, previewOptions);
+    if (previewOptions.view === 'presentation-export-pictures') {
+      return { ...exportPptxPictureSelection(documentAst, sourceEntries, previewOptions), revision };
+    }
     if (previewOptions.view === 'presentation-dependencies' || previewOptions.view === 'presentation-dependency-bundle') {
       return previewPptxDependencies(materializedEntries(),filePath,previewOptions);
     }
@@ -207,11 +212,7 @@ export function createPptxDocumentSession(filePath, input, options = {}) {
       if (!normalized || normalized !== resourceId) throw new Error(`Invalid OOXML preview resource path: ${resourceId}`);
       const resource = pptxPreviewResource(documentAst, normalized);
       if (!resource) throw new Error(`OOXML preview resource was not found: ${resourceId}`);
-      const asset = documentAst.pictureFillAssets?.[normalized] ?? documentAst.mediaAssets?.[normalized]
-        ?? documentAst.textPictureAssets?.[normalized] ?? documentAst.pictureAssets?.[normalized]
-        ?? documentAst.attachmentAssets?.[normalized] ?? documentAst.transitionSoundAssets?.[normalized]
-        ?? documentAst.importedSlideAssets?.[normalized] ?? documentAst.clipboardAssets?.[normalized];
-      const source = asset ? Buffer.from(asset.dataBase64, 'base64') : sourceEntries.get(normalized);
+      const source = readPptxResourceBytes(documentAst, sourceEntries, normalized);
       if (!source) throw new Error(`OOXML preview resource was not found: ${resourceId}`);
       const font = isPptxPreviewFontMime(resource.mimeType) ? readPptxEmbeddedFont(source) : undefined;
       return Object.freeze({ bytes: Buffer.from(font?.bytes ?? source), mimeType: resource.mimeType });

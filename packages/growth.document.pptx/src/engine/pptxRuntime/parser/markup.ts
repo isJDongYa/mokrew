@@ -15,6 +15,7 @@ const nativeSlideRoots = new WeakMap<MarkupNode, MarkupNode>();
 const nativePictureElements = new WeakMap<MarkupNode, MarkupNode>();
 const nativeDrawing3d = new WeakMap<MarkupNode, MarkupNode>();
 const pictureElements = new Set(['blip', 'alphaModFix', 'lum', 'clrChange', 'clrRepl', 'duotone', 'grayscl', 'biLevel', 'hsl', 'tint', 'fillOverlay']);
+const pictureFillNamespaces = new Set<string>([OOXML_NAMESPACE.presentationml, OOXML_NAMESPACE.strictPresentationml]);
 
 export function sourcePptxPictureMarkup(projected: MarkupNode): MarkupNode {
   return nativePictureElements.get(projected) ?? projected;
@@ -75,9 +76,9 @@ export function readPptxMarkupPart(entries: ReadonlyMap<string, Uint8Array>, par
           && (original.name.namespaceUri === OOXML_NAMESPACE.drawingml || original.name.namespaceUri === OOXML_NAMESPACE.strictDrawingml)) {
           nativeDrawing3d.set(projected, original);
         }
-        if (pictureElements.has(original.name.localName)
-          && (original.name.namespaceUri === OOXML_NAMESPACE.drawingml
-            || original.name.namespaceUri === OOXML_NAMESPACE.strictDrawingml)) {
+        if ((pictureElements.has(original.name.localName) && (original.name.namespaceUri === OOXML_NAMESPACE.drawingml
+          || original.name.namespaceUri === OOXML_NAMESPACE.strictDrawingml))
+          || (original.name.localName === 'blipFill' && pictureFillNamespaces.has(original.name.namespaceUri))) {
           nativePictureElements.set(projected, original);
         }
         if (original.name.localName === 'sld'

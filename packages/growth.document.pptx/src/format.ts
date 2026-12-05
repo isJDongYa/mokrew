@@ -35,6 +35,7 @@ export function create(files?: Pick<FileEnvironment, 'existsSync'>, processes?: 
     projection({ native }, request, signal) {
       const presentation = native as PresentationSession | undefined;
       if (request.view === 'pptx-agent-ast') return native?.preview?.(request);
+      if (request.view === 'presentation-export-pictures') return native?.preview?.(request);
       if (request.view === 'presentation-package') return presentation?.inspectPackage(request, signal);
       if (request.view === 'presentation-schema-validation') return presentation?.validateSchema(request, signal);
       if (request.view === 'presentation-timing-structure') return native?.preview?.(request);

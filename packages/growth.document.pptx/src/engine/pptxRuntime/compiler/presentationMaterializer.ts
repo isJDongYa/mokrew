@@ -54,8 +54,9 @@ import { isPptxMasterDesignDeletion, writePptxMasterDesign, writePptxPlaceholder
 import { writePptxDrawingInsertion } from './drawingInsertion.js';
 import { writePptxShapeGeometry } from './shapeGeometry.js';
 import { writePptxClipboardDrawings } from './clipboardPaste.js';
+import { writePptxClipboardFormat } from './shapeFormatBrush.js';
 import { writePptxDrawing3d } from './drawing3d.js';
-import { writePptxDiagram, writePptxDiagramSplit } from './diagram.js';
+import { writePptxDiagram, writePptxDiagramCreation, writePptxDiagramSplit } from './diagram.js';
 import { writePptxDrawingGroup } from './groupShapes.js';
 import { writePptxPictureSources } from './pictureSources.js';
 import { writePptxPictureEffects } from './pictureEffects.js';
@@ -137,6 +138,14 @@ function materializeSlideChanges(entries, ast, dirtyNodeIds, retiredTransitionPa
   for (const edit of ast.shapeStructureEdits) {
     if (edit.kind === 'insertTable' || edit.kind === 'insertDrawing') writePptxDrawingInsertion(entries, edit);
     else if (edit.kind === 'insertClipboardShapes') writePptxClipboardDrawings(entries, edit);
+    else if (edit.kind === 'paintClipboardFormat') {
+      const removed = writePptxClipboardFormat(entries, edit);
+      if (removed.length) {
+        const ids = deletionResources.get(edit.slideId) ?? new Set();
+        for (const id of removed) ids.add(id);
+        deletionResources.set(edit.slideId, ids);
+      }
+    }
     else if (edit.kind === 'insertChart') writePptxChartInsertion(entries, edit);
     else if (['insertPicture', 'replacePicture', 'paintPicture'].includes(edit.kind)) {
       const ids = deletionResources.get(edit.slideId) ?? new Set();
@@ -147,6 +156,11 @@ function materializeSlideChanges(entries, ast, dirtyNodeIds, retiredTransitionPa
     else if (edit.kind === 'insertInk') writePptxInkInsertion(entries, edit);
     else if (edit.kind === 'mergeShapeGeometry') writePptxMergedShapeGeometry(entries, edit);
     else if (edit.kind === 'splitDiagram') writePptxDiagramSplit(entries, edit);
+    else if (edit.kind === 'insertDiagram') {
+      const ids = deletionResources.get(edit.slideId) ?? new Set();
+      for (const id of writePptxDiagramCreation(entries, edit)) ids.add(id);
+      if (ids.size) deletionResources.set(edit.slideId, ids);
+    }
     else if (edit.kind === 'insertMedia') writePptxMediaInsertion(entries, ast, edit, removedMedia.get(edit.slideId + ':' + edit.shapeId));
     else if (edit.kind === 'presentation.setConnectorConnections') applyPptxConnectorConnectionsEdit(entries, edit);
     else if (edit.kind === 'groupDrawing' || edit.kind === 'ungroupDrawing') {

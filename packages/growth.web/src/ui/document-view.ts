@@ -86,8 +86,8 @@ import { sha256Hex } from '@mokrew/document/metadata/sha256';
 import { exportSlideObjectImage, slidePictureResources, slideSvgFile } from './slide-picture-resources.js';
 import { openPptxDependencyBundle } from './pptx-dependency-bundle.js';
 import { openPptxPictureBackgroundPreview } from './pptx-picture-background.js';
-import { decodePictureData, exportPictureSelection, preparePictureBatch } from './pptx-picture-batch.js';
-import type { PictureBatchSettings, PictureExportSettings } from './pptx-picture-batch.js';
+import { decodePictureData } from './pptx-picture-batch.js';
+import type { PictureExportSettings } from './pptx-picture-batch.js';
 import { slideSvgPaintTargets } from './slide-svg-paint.js';
 import type { SlideSvgPaint } from './slide-svg-paint.js';
 import { mountSlideNavigation, slideTitle } from './slide-navigation.js';
@@ -710,7 +710,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         ? slideTargets(list(currentSlide().elements)).find(({ shape }) => shape.id === mutation.shapeId)?.shape
         : undefined;
       const addsDrawing = ['presentation.pasteShapes', 'presentation.addTextShape', 'presentation.addShape', 'presentation.addConnector',
-        'presentation.addImage', 'presentation.addTable', 'presentation.addAttachment'].includes(text(mutation.kind));
+        'presentation.addImage', 'presentation.addTable', 'presentation.addAttachment'].includes(text(mutation.kind))
+        || mutation.kind === 'presentation.processPictures' && mutation.mode === 'stitch';
       const beforePaste = document.format === 'pptx' && addsDrawing && mutation.slideId === currentSlide().id
         ? new Set(list(currentSlide().elements).map(shape => shape.id)) : undefined;
       const previousTableCell = slideCell;
@@ -2509,7 +2510,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
             copyReadingOrder: copySlideReadingOrder, spellPage: checkCurrentSlideSpelling, translateSelection: translateSlideSelection,
             editNotesPage: editSlideNotesPage, exportSlide: exportCurrentSlideRaster, exportNotes: exportSlideNotesDocument,
             exportVideo: planSlideVideo,
-            preparePictureBatch: prepareSlidePictureBatch, removePictureBackground: removeSlidePictureBackground, exportPictureSelection: exportSlidePictureSelection })
+            removePictureBackground: removeSlidePictureBackground, exportPictureSelection: exportSlidePictureSelection })
       : pdfRibbon(view, snapshot, pdfTarget, exportPdf, pdfReader?.annotations(pdf), pdfReader?.openView, {
         draw: pdfReader?.drawAnnotation,
         translateSelection: pdfTarget.selectedText ? translatePdfSelection : undefined,
@@ -3355,18 +3356,6 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     const suffix = part.match(/\.[A-Za-z0-9]+$/u)?.[0] ?? '';
     await downloadDocumentResource(source, safeFilename(text(shape.name), 'slide-picture') + suffix);
   }
-  async function prepareSlidePictureBatch(slideId: string, shapes: Fields[], settings: PictureBatchSettings, bounds: Fields): Promise<Fields> {
-    await pendingMutation;
-    const revision = document?.revision;
-    const signal = request?.signal;
-    const command = await preparePictureBatch(slideId,shapes,settings,resource =>
-      app.api<{ mime: string; base64: string }>('document.resource',{ ...scope,resource },signal),bounds);
-    const state = await app.api<View>('document.status',scope,signal);
-    if (state.revision !== revision || revision !== document?.revision || state.mode !== 'edit' || currentSlide().id !== slideId) {
-      throw new Error(local(['图片已变化，请重新打开批处理工具', 'The pictures changed. Open the batch tool again.']));
-    }
-    return command;
-  }
   async function removeSlidePictureBackground(slideId: string, shape: Fields): Promise<void> {
     await pendingMutation;
     const revision = document?.revision, signal = request?.signal;
@@ -3383,13 +3372,18 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         sourceResource,sourceHash,...picture } });
     });
   }
-  async function exportSlidePictureSelection(shapes: Fields[], settings: PictureExportSettings): Promise<void> {
+  async function exportSlidePictureSelection(slideId: string, shapes: Fields[], settings: PictureExportSettings): Promise<void> {
     await pendingMutation;
+    const revision = document?.revision;
     const signal = request?.signal;
-    const asset = await exportPictureSelection(shapes,settings,resource =>
-      app.api<{ mime: string; base64: string }>('document.resource',{ ...scope,resource },signal),safeFilename);
+    const result = await get({ view: 'presentation-export-pictures', slideId,
+      shapeIds: shapes.map(shape => text(shape.id)), ...settings }, signal);
     signal?.throwIfAborted();
-    downloadOfficeAsset(new Blob([asset.bytes],{ type:asset.mime }),asset.filename);
+    if (revision !== document?.revision || result.document.revision !== revision) {
+      throw new Error(local(['图片已变化，请重新选择要导出的图片', 'The pictures changed. Select the pictures again.']));
+    }
+    const { base64, mime, filename } = result.content;
+    downloadOfficeAsset(new Blob([decodePictureData(text(base64))], { type: text(mime) }), text(filename));
   }
   function safeFilename(value: string, fallback: string): string {
     return value.replace(/[\x00-\x1f\x7f\/:*?"<>|]/gu, '_').trim().replace(/^[.]+|[.]+$/gu, '').slice(0, 120) || fallback;

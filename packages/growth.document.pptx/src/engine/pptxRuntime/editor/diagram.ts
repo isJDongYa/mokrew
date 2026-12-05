@@ -7,6 +7,7 @@ import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
 import { OOXML_NAMESPACE, SUPPORTED_PPTX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
 import { allocatePptxNativeId, PPTX_MAX_SHAPE_ID } from '../ast/nodeIdentity.js';
 import { freezePptxTextMarkup } from '../ast/textBody.js';
+import { readPptxResourceBytes } from '../ast/resourceBytes.js';
 import { drawingNamespaces, pptxDrawingMarkupProfile } from '../ast/drawingCreation.js';
 import { editDiagramAppearance } from '../presentation/diagramAppearance.js';
 import { diagramText, modelRecords, textShapes } from '../presentation/diagramModel.js';
@@ -48,7 +49,7 @@ export function editPptxDiagramAst(ast, slide, shape, command, sourceEntries) {
   const markup = Object.freeze(Object.fromEntries(Object.entries(original).map(([slot, part]) => [
     slot, edited.includes(slot) ? Object.freeze({ ...part, syntax: freezePptxTextMarkup(docs[slot]) }) : part,
   ])));
-  const diagram = projectPptxDiagramDrawingMarkup(markup, projectionContext(ast, slide, sourceEntries));
+  const diagram = projectCurrentPptxDiagram(ast, slide, markup, sourceEntries);
   return Object.freeze({ diagram, diagramMarkup: markup,
     diagramChangedSlots: Object.freeze([...new Set([...(shape.diagramChangedSlots ?? []), ...edited])]),
   });
@@ -85,7 +86,7 @@ export function splitPptxDiagramAst(ast, slide, shape, sourceEntries) {
   const syntax = freezePptxTextMarkup(group);
   const textBoxes = {};
   const [projection] = parsePptxShapeTree({
-    ...projectionContext(ast, slide, sourceEntries), shapeTree: { children: [syntax] }, relationships: dependencies,
+    ...projectionContext(ast, slide, sourceEntries, dependencies), shapeTree: { children: [syntax] }, relationships: dependencies,
     captureTextBody(id, body) {
       if (!id || !body) return;
       textBoxes[id] = Object.freeze({ syntax: freezePptxTextMarkup(body),
@@ -105,10 +106,23 @@ export function splitPptxDiagramAst(ast, slide, shape, sourceEntries) {
     edit: Object.freeze({ kind:'splitDiagram', slideId:slide.id, shapeId:shape.id, syntax, relationships:Object.freeze(dependencies) }) };
 }
 
-function projectionContext(ast, slide, sourceEntries) {
+export function projectCurrentPptxDiagram(ast, slide, markup, sourceEntries) {
+  return projectPptxDiagramDrawingMarkup(markup, projectionContext(ast, slide, sourceEntries, markup.drawing?.relationships));
+}
+
+function projectionContext(ast, slide, sourceEntries, relationships = []) {
+  const entries = new Map(sourceEntries);
+  const overrides = { ...ast.source.contentTypes.overrides };
+  for (const { resolvedTarget } of relationships) {
+    if (!resolvedTarget) continue;
+    const bytes = readPptxResourceBytes(ast, sourceEntries, resolvedTarget);
+    if (bytes) entries.set(resolvedTarget, bytes);
+    const mime = ast.resourceMimeTypes[resolvedTarget];
+    if (mime) overrides['/' + resolvedTarget] = mime;
+  }
   return {
-    entries: sourceEntries, packageModel: { relationshipSets: ast.source.relationshipSets,
-      contentTypes: { ...ast.source.contentTypes, overrideKeys: new Map() } },
+    entries, packageModel: { relationshipSets: ast.source.relationshipSets,
+      contentTypes: { ...ast.source.contentTypes, overrides, overrideKeys: new Map() } },
     addResource: part => part, theme: slide.theme,
   };
 }

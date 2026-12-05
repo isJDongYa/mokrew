@@ -10,6 +10,7 @@ import { allocatePptxNativeId, PPTX_MAX_SLIDE_ID } from './nodeIdentity.js';
 import { copyPptxMediaSources } from './mediaResources.js';
 import { copyPptxModernCommentAnchor, copyPptxModernCommentChanges } from './modernCommentChanges.js';
 import { allocatePptxChartParts } from './chartInsertion.js';
+import { allocatePptxDiagramParts, rebasePptxCreatedDiagramMarkup } from './diagramCreation.js';
 
 const DEFAULT_BACKGROUND = Object.freeze({
   kind: 'properties',
@@ -140,11 +141,16 @@ export function duplicatePptxAstSlide(ast, command, copyTextBodies) {
   const partPath = `ppt/slides/__created-${slideId}.xml`;
   const chartParts = new Map(ast.shapeStructureEdits.filter(edit => edit.kind === 'insertChart' && edit.slideId === source.id)
     .map(edit => [edit.shapeId, allocatePptxChartParts(ast.source, slideId, edit.shapeId)]));
-  const copyChartParts = drawings => drawings.map(drawing => {
+  const diagramParts = new Map(ast.shapeStructureEdits.filter(edit => edit.kind === 'insertDiagram' && edit.slideId === source.id)
+    .map(edit => [edit.shapeId, allocatePptxDiagramParts(ast.source, slideId, edit.shapeId)]));
+  const rebaseDrawings = drawings => drawings.map(drawing => {
     const parts = chartParts.get(drawing.id);
-    const children = drawing.children ? copyChartParts(drawing.children) : undefined;
+    const diagram = diagramParts.get(drawing.id);
+    const children = drawing.children ? rebaseDrawings(drawing.children) : undefined;
     return parts ? { ...drawing, partPath: parts.chartPart,
       sourceWorkbook: { ...drawing.sourceWorkbook, partPath: parts.workbookPart } }
+      : diagram && drawing.diagramMarkup ? { ...drawing, diagram: { ...drawing.diagram, parts: diagram },
+        diagramMarkup: rebasePptxCreatedDiagramMarkup(drawing.diagramMarkup,diagram) }
       : children ? { ...drawing, children } : drawing;
   });
   const copy = Object.freeze({
@@ -153,8 +159,8 @@ export function duplicatePptxAstSlide(ast, command, copyTextBodies) {
     relationshipId: undefined,
     partPath,
     name,
-    directElements: deepFreeze(structuredClone(copyChartParts(source.directElements ?? []))),
-    elements: decorateElements(deepFreeze(structuredClone(copyChartParts(source.elements))), slideId),
+    directElements: deepFreeze(structuredClone(rebaseDrawings(source.directElements ?? []))),
+    elements: decorateElements(deepFreeze(structuredClone(rebaseDrawings(source.elements))), slideId),
     comments: Object.freeze(source.comments.map((comment) => Object.freeze({
       ...deepFreeze(structuredClone(comment)),
       partPath: undefined,
@@ -195,7 +201,7 @@ export function duplicatePptxAstSlide(ast, command, copyTextBodies) {
   const sections = duplicateSectionMembership(ast.presentation.sections, source.id, slideId);
   const nodeId = `pptx:slide:${slideId}`;
   const rootMeta = dirtyNodeMeta(ast.meta);
-  const snapshot = captureCopiedSlideChanges(ast, source, copy, chartParts);
+  const snapshot = captureCopiedSlideChanges(ast, source, copy, chartParts, diagramParts);
   const mediaSources = copyPptxMediaSources(ast, source);
   const textBodies = copyTextBodies(ast, source);
   const textPictures = snapshot?.textPictureAssets;
@@ -262,7 +268,7 @@ export function duplicatePptxAstSlide(ast, command, copyTextBodies) {
 
 // Capture only the source's changes relative to its structural base. The compiler
 // applies these to the new slide before compiling any subsequent edits.
-function captureCopiedSlideChanges(ast, source, copy, chartParts) {
+function captureCopiedSlideChanges(ast, source, copy, chartParts, diagramParts) {
   const shapePrefix = `pptx:shape:${source.id}:`;
   const slideNodeId = `pptx:slide:${source.id}`;
   const dirtyFields = Object.freeze(Object.fromEntries(Object.entries(ast.dirtyFields).flatMap(([nodeId, fields]) => {
@@ -274,6 +280,8 @@ function captureCopiedSlideChanges(ast, source, copy, chartParts) {
     .map(edit => Object.freeze({ ...edit, slideId: copy.id })));
   const shapeStructureEdits = Object.freeze(editsOnCopy(ast.shapeStructureEdits).map(edit => edit.kind === 'insertChart'
     ? Object.freeze({ ...edit, ...(chartParts.get(edit.shapeId) ?? allocatePptxChartParts(ast.source, copy.id, edit.shapeId)) })
+    : edit.kind === 'insertDiagram' ? Object.freeze({ ...edit,
+      markup: rebasePptxCreatedDiagramMarkup(edit.markup,diagramParts.get(edit.shapeId)) })
     : edit));
   const tableEdits = editsOnCopy(ast.tableEdits);
   const commentEdits = editsOnCopy(ast.commentEdits);

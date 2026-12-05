@@ -471,11 +471,7 @@ function parseShape(node, context) {
     locks: parseDrawingLocks(node),
     ...transform,
     geometry: readDrawingShapeGeometry(shapeProperties, transform.bounds.width, transform.bounds.height, 'rect'),
-    fill: parseFill(shapeProperties, context.theme, context),
-    line: parseLine(shapeProperties, context.theme),
-    effects: parseEffects(shapeProperties, context.theme),
-    ...readObject3d(shapeProperties, context.theme, node),
-    canEditShapeEffects: Boolean(shapeProperties && !firstChild(shapeProperties,'effectDag')),
+    ...projectPptxDrawingFormat(shapeProperties, firstChild(node, 'style'), context),
     text: textBody.text,
     textBody,
     placeholder,
@@ -483,13 +479,31 @@ function parseShape(node, context) {
   });
 }
 
+export function projectPptxDrawingFormat(properties, style, context, { group = false, picture = false } = {}) {
+  const { theme } = context;
+  const fill = group || !picture ? parseFill(properties, theme, context) ?? parseTableStyleFill(style, theme, context).fill : undefined;
+  const directLine = !group && parseLine(properties, theme, 'ln', context);
+  const lineReference = !group && !directLine && readTableStyleReference(style, 'lnRef', theme);
+  const format = themeFormatNodes.get(theme);
+  const themeLine = lineReference?.index > 0 && elementChildren(firstChild(format?.node, 'lnStyleLst'))[lineReference.index - 1];
+  const line = !group ? directLine || (themeLine ? parseLine({ children: [themeLine] },
+    { ...theme, placeholderColor: lineReference }, 'ln', withPptxPartRelationships(context, format.partPath)) : undefined) : undefined;
+  const directEffect = firstChild(properties, 'effectLst') ?? firstChild(properties, 'effectDag');
+  const effectReference = !directEffect && readTableStyleReference(style, 'effectRef', theme);
+  const themeEffect = effectReference?.index > 0 && elementChildren(firstChild(format?.node, 'effectStyleLst'))[effectReference.index - 1];
+  const effects = themeEffect ? parseEffects(themeEffect, { ...theme, placeholderColor: effectReference }) : parseEffects(properties, theme);
+  const threeDimensional = readObject3d(properties, theme, { children: style ? [style] : [] });
+  return { fill, line, effects, appearance3d: threeDimensional.appearance3d,
+    drawing3dMarkup: threeDimensional.drawing3dMarkup,
+    canEditShapeEffects: Boolean(properties && !firstChild(themeEffect || properties, 'effectDag')) };
+}
+
 function parsePicture(node, context) {
   const identity = parseIdentity(node, context);
   const properties = firstChild(node, 'spPr');
   const transform = parseTransform(node);
   const appearance = {
-    line: parseLine(properties, context.theme),
-    effects: parseEffects(properties, context.theme),
+    ...projectPptxDrawingFormat(properties, firstChild(node, 'style'), context, { picture: true }),
   };
   const blipFill = firstChild(node, 'blipFill');
   const blip = firstDescendant(blipFill, 'blip');
@@ -523,6 +537,7 @@ function parsePicture(node, context) {
   const effects = parsePictureEffects(blip, context.theme);
   const pictureEffectMarkup = blip && context.pictureMarkupSource
     ? readPptxPictureEffectMarkup(blip, effects, context.pictureMarkupSource) : undefined;
+  const pictureFillSyntax = blipFill && (context.pictureMarkupSource?.(blipFill) ?? blipFill);
   return Object.freeze(compact({
     type: 'image',
     ...identity,
@@ -535,6 +550,10 @@ function parsePicture(node, context) {
     externalSource: sources.link?.targetMode === 'External' ? sources.link.target : undefined,
     mimeType: display?.mimeType,
     pictureSources: sources,
+    pictureFillMarkup: pictureFillSyntax && Object.freeze({
+      syntax: freezePptxTextMarkup(pictureFillSyntax),
+      relationships: Object.freeze(allRelationshipAttributes(pictureFillSyntax).flatMap(id => context.relationshipMap.get(id) ?? [])),
+    }),
     naturalSize,
     crop: Object.freeze({
       left: percentage(attribute(crop, 'l'), 0),
@@ -712,8 +731,7 @@ function parseGroup(node, context) {
     ...identity,
     locks: parseDrawingLocks(node),
     ...parseTransform(node),
-    fill: parseFill(groupProperties, context.theme, context),
-    effects: parseEffects(groupProperties, context.theme),
+    ...projectPptxDrawingFormat(groupProperties, undefined, context, { group: true }),
     childBounds: Object.freeze({
       x: parsePptxCoordinate(attribute(childOffset, 'x')) ?? 0,
       y: parsePptxCoordinate(attribute(childOffset, 'y')) ?? 0,
@@ -737,8 +755,7 @@ function parseConnector(node, context) {
     locks: parseDrawingLocks(node),
     ...transform,
     geometry: readDrawingShapeGeometry(shapeProperties, transform.bounds.width, transform.bounds.height, 'line'),
-    line: parseLine(shapeProperties, context.theme),
-    effects: parseEffects(shapeProperties, context.theme),
+    ...projectPptxDrawingFormat(shapeProperties, firstChild(node, 'style'), context, { picture: true }),
     startConnection: start ? Object.freeze({ shapeId: attribute(start, 'id') ?? '', index: integer(attribute(start, 'idx'), 0) }) : undefined,
     endConnection: end ? Object.freeze({ shapeId: attribute(end, 'id') ?? '', index: integer(attribute(end, 'idx'), 0) }) : undefined,
   });
@@ -1457,8 +1474,7 @@ function allRelationshipAttributes(node) {
   const ids = [];
   for (const element of [node, ...allDescendants(node)]) {
     for (const item of element?.attributes ?? []) {
-      if ((item.name.localName === 'id' || item.name.localName === 'embed' || item.name.localName === 'link')
-        && item.name.namespaceUri.includes('/relationships')) ids.push(item.value);
+      if (item.value && item.name.namespaceUri.includes('/relationships')) ids.push(item.value);
     }
   }
   return [...new Set(ids)];

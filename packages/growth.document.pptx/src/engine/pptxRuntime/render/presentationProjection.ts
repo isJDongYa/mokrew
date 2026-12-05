@@ -2,7 +2,8 @@ import { basename } from 'node:path';
 import { getMimeTypeByPartPath, normalizePartPath } from '@mokrew/document/opc/projection/pathUtils';
 import { assertPptxPresentationAst, type PptxPresentationSnapshot } from '../ast/model.js';
 
-type ProjectableShape = { pictureEffectMarkup?: unknown; diagramMarkup?: unknown; diagramChangedSlots?: unknown; children?: readonly ProjectableShape[] };
+type ProjectableShape = { pictureEffectMarkup?: unknown; pictureFillMarkup?: unknown; diagramMarkup?: unknown;
+  diagramChangedSlots?: unknown; children?: readonly ProjectableShape[] };
 type ProjectableSlide = {
   timing?: unknown;
   activeTiming?: unknown;
@@ -46,8 +47,10 @@ function renderShapes(shapes: readonly ProjectableShape[] | undefined): readonly
   if (!shapes) return undefined;
   const next = shapes.map(shape => {
     const children = renderShapes(shape.children);
-    if (!('pictureEffectMarkup' in shape) && !('diagramMarkup' in shape) && children === shape.children) return shape;
-    const { pictureEffectMarkup: _syntax, diagramMarkup: _diagram, diagramChangedSlots: _diagramSlots, ...renderable } = shape;
+    if (!('pictureEffectMarkup' in shape) && !('pictureFillMarkup' in shape)
+      && !('diagramMarkup' in shape) && children === shape.children) return shape;
+    const { pictureEffectMarkup: _effects, pictureFillMarkup: _picture,
+      diagramMarkup: _diagram, diagramChangedSlots: _diagramSlots, ...renderable } = shape;
     return { ...renderable, ...(children ? { children } : {}) };
   });
   return next.every((shape, index) => shape === shapes[index]) ? shapes : next;

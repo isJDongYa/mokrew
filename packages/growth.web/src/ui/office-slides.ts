@@ -106,9 +106,8 @@ export function slidesRibbon(view: OfficeView, presentation: Fields, target: Sli
     editNotesPage: () => void; exportSlide: () => Promise<void>; exportNotes: () => void;
     exportVideo: (anchor: HTMLElement) => void;
     prepareSvgPaint: (slideId: string, shape: Fields, paint: SlideSvgPaint) => Promise<Fields>;
-    preparePictureBatch: (slideId: string, shapes: Fields[], settings: PictureBatchSettings, slot: Fields) => Promise<Fields>;
     removePictureBackground: (slideId: string, shape: Fields) => Promise<void>;
-    exportPictureSelection: (shapes: Fields[], settings: PictureExportSettings) => Promise<void> }): OfficeTab[] {
+    exportPictureSelection: (slideId: string, shapes: Fields[], settings: PictureExportSettings) => Promise<void> }): OfficeTab[] {
   const tools = view.tools;
   const slides = records(presentation.slides);
   const slide = target.slide;
@@ -1003,16 +1002,16 @@ export function slidesRibbon(view: OfficeView, presentation: Fields, target: Sli
         return !sources.original && !sources.link && !sources.vectorLink;
       });
       const canBatchRotate = !single && target.shapes.every(item => object(item.locks).noRot !== true);
-      const batch = (settings: PictureBatchSettings) => canvas.preparePictureBatch(slideId,target.shapes,settings,
-        settings.mode === 'stitch' ? availableObjectBounds() : bounds);
+      const batch = (settings: PictureBatchSettings) => slideCommand('processPictures', {
+        ...settings, shapeIds: keys,
+        ...(settings.mode === 'stitch' ? { bounds: availableObjectBounds() } : {}),
+      })!;
       const rotateSelected = tools.form(['批量旋转','Rotate selected pictures'],'rotate-cw',[
         field('degrees',['每张旋转角度（°）','Rotation per picture (°)'],'90','number'),
       ], canBatchRotate ? values => {
         const delta = Number(values.degrees);
         if (!Number.isFinite(delta) || delta % 360 === 0) throw new Error(tools.label(['请输入有效的旋转角度','Enter a valid rotation angle']));
-        return { kind:'document.batch',commands:target.shapes.map(item => slideCommand('setShapeTransform',{
-          shapeId:item.id,bounds:item.bounds,rotation:((numeric(item.rotation)+delta)%360+360)%360,
-        })) };
+        return batch({ mode: 'rotate', degrees: delta });
       } : undefined,'position');
       const deskew = tools.form(['批量校正倾斜','Deskew selected pictures'],'scan',[
         field('degrees',['校正角度（°，−20 到 20）','Correction angle (° from −20 to 20)'],'','number'),
@@ -1039,7 +1038,7 @@ export function slidesRibbon(view: OfficeView, presentation: Fields, target: Sli
             { value:'numbered',label:tools.label(['前缀加序号','Prefix and sequence']) },
           ] },
           { id:'prefix',label:tools.label(['序号前缀','Sequence prefix']),value:'picture' },
-        ], ({ format,names,prefix }) => canvas.exportPictureSelection(target.shapes,{ format:format ?? 'source',
+        ], ({ format,names,prefix }) => canvas.exportPictureSelection(slideId,target.shapes,{ format:format ?? 'source',
           names:names ?? 'original',prefix:prefix ?? '' }));
       },{ disabled:!canExportPictures(target.shapes) });
       const border = object(shape?.line);

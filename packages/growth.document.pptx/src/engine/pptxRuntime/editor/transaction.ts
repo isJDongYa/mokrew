@@ -12,12 +12,11 @@ import { editPptxShapePictureFill } from './shapePictureFill.js';
 import { parsePptxPresentationAst } from '../parser/presentation.js';
 import { materializePptxPresentationAst } from '../compiler/presentationMaterializer.js';
 import { importPptxAstSlides } from './importSlides.js';
-import { editPptxSlideDesign, pptxSlideDesignCommands } from './slideDesign.js';
 import { editPptxShapeGroups, pptxGroupCommands } from './groupShapes.js';
-import { paintPptxShapeFormat } from './shapeClipboard.js';
 import { editPptxConnectorAnchors, isPptxConnectorAnchorEdit } from './connectorAnchors.js';
 import { isPptxShapeGeometryEdit } from './shapeAdjustment.js';
 import { pptxShapeNudges } from './nudgeShapes.js';
+import { planPptxPictureBatch } from './pictureBatch.js';
 import { editPptxTransitionSound } from './transitionSound.js';
 import { applyPptxCommand } from '../presentation/commandProtocol.js';
 import { validatePptxPackageForSave } from '../presentation/validation.js';
@@ -49,6 +48,16 @@ export function applyPptxTransaction(snapshot, command, options = {}, baseRevisi
 }
 
 function applyOne(working, command, options) {
+  if (command.kind === 'presentation.processPictures') {
+    const planned = planPptxPictureBatch(working.ast, working.sourceEntries, command);
+    let current = working;
+    const changes = [];
+    for (const edit of planned) {
+      current = applyOne(current, edit, options);
+      changes.push(current.result);
+    }
+    return { ...current, result: mergeChangeResults(command, changes) };
+  }
   if (command.kind === 'presentation.nudgeShapes') {
     let current = working;
     const changes = [];
@@ -88,16 +97,6 @@ function applyOne(working, command, options) {
     const entries = materializePptxPresentationAst(imported.ast, working.sourceEntries);
     validatePptxPackageForSave(entries);
     return { ...working, ast: imported.ast, result: { ...imported.result, changedParts: changedArchiveParts(before, entries) } };
-  }
-  if (command.kind === 'presentation.paintShapeFormat' || pptxSlideDesignCommands.has(command.kind)) {
-    const edit = command.kind === 'presentation.paintShapeFormat' ? paintPptxShapeFormat : editPptxSlideDesign;
-    const result = edit(materializePptxPresentationAst(working.ast, working.sourceEntries), working.ast, command);
-    return {
-      ast: result.ast,
-      sourceEntries: result.entries,
-      fallbackCount: working.fallbackCount,
-      result: result.result,
-    };
   }
   if (command.kind === 'presentation.setCustomProperty') {
     const edited = editPptxCustomProperty(working.ast, command);
@@ -149,7 +148,7 @@ function applyOne(working, command, options) {
     }) : native;
     return {
       ast: removedSlide || soundEdit || ['presentation.deleteShape', 'presentation.eraseInk', 'presentation.mergeShapes',
-        'presentation.setSlideFooter', 'presentation.replaceImage', 'presentation.setSvgPaint',
+        'presentation.setSlideFooter', 'presentation.replaceImage', 'presentation.setSvgPaint', 'presentation.paintShapeFormat',
         'presentation.setSlideTransition', 'presentation.applySlideTransition',
         'presentation.setSlideBackground', 'presentation.setSlideBackgroundImage'].includes(command.kind)
         ? removeDeletedResources(native.ast, validationEntries, result.changedParts ?? []) : native.ast,

@@ -28,6 +28,7 @@ import {
 import { editPptxAstShowOrganization } from '../ast/showOrganization.js';
 import { pastePptxAstTableRange } from '../ast/tableRange.js';
 import { paintPptxAstShapeAnimation, pastePptxAstShapes } from './clipboardPaste.js';
+import { paintPptxAstShapeFormat } from './shapeFormatBrush.js';
 import { applyPptxAstSlideTransition } from '../ast/slideTransition.js';
 import { editPptxTransitionMarkup, emptyPptxTransitionMarkup, projectPptxTransitionMarkup,
   validatePptxMorphOption } from '../ast/transitionMarkup.js';
@@ -35,6 +36,7 @@ import { PPTX_STANDARD_TRANSITION_TYPES, validatePptxTransitionEffect } from '..
 import { editPptxAstImageProperties } from './imageProperties.js';
 import { editPptxDrawing3d } from './drawing3d.js';
 import { diagramEditCommands, editPptxDiagramAst, splitPptxDiagramAst } from './diagram.js';
+import { createPptxAstDiagram } from './diagramCreation.js';
 import { pptxDrawingMarkupProfile } from '../ast/drawingCreation.js';
 import { editPptxAstIconPaint } from './iconPaint.js';
 import { editPptxAstPictureSources } from './pictureSources.js';
@@ -97,6 +99,7 @@ export function applyPptxAstCommand(ast, command, options = {}) {
   if (command.kind === 'presentation.pasteTableRange') return pastePptxAstTableRange(ast, command);
   if (command.kind === 'presentation.pasteShapes') return pastePptxAstShapes(ast, command, options.sourceEntries);
   if (command.kind === 'presentation.paintShapeAnimation') return paintPptxAstShapeAnimation(ast, command, options.sourceEntries);
+  if (command.kind === 'presentation.paintShapeFormat') return paintPptxAstShapeFormat(ast, command, options.sourceEntries);
   if (command.kind === 'presentation.addTable') return addPptxAstTable(ast, command);
   if (command.kind === 'presentation.addAttachment') return addPptxAstAttachment(ast, command, options.sourceEntries);
   if (command.kind === 'presentation.setSvgPaint') return editPptxAstIconPaint(ast, command, options.sourceEntries);
@@ -138,6 +141,9 @@ export function applyPptxAstCommand(ast, command, options = {}) {
   if (command.kind === 'presentation.setShapeTransform') return setShapeTransform(ast, command);
   if (command.kind === 'presentation.setObject3d') return setObject3d(ast, command);
   if (diagramEditCommands.has(command.kind)) return setDiagram(ast, command, options.sourceEntries);
+  if (command.kind === 'presentation.convertListToDiagram' || command.kind === 'presentation.convertPicturesToDiagram') {
+    return createPptxAstDiagram(ast, command, options.sourceEntries);
+  }
   if (command.kind === 'presentation.splitDiagramShapes') return splitDiagram(ast, command, options.sourceEntries);
   if (isPptxShapeGeometryEdit(command.kind)) return setShapeGeometry(ast, command);
   if (command.kind === 'presentation.restoreImageSize') {

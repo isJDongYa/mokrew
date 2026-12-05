@@ -15,7 +15,6 @@ import {
   transformElement, validateBounds, validateColor,
 } from '../presentation/editorXmlSupport.js';
 import { inspectPptxPackage, pptxRelationshipsFor } from '../presentation/package.js';
-import { createPptxDiagramFromSelection } from '../presentation/diagramCreation.js';
 
 const PART_TYPE = 'application/vnd.openxmlformats-officedocument.presentationml.';
 const THEME_FONT_SCRIPTS = [['Latin', 'latin'], ['EastAsian', 'ea'], ['ComplexScript', 'cs']];
@@ -476,12 +475,6 @@ export function writePptxSlideDesign(previous, ast, command, plan) {
     case 'presentation.deleteSlideLayout': editLayout(); break;
     case 'presentation.addLayoutPlaceholder':
     case 'presentation.setLayoutPlaceholder': editPlaceholder(); break;
-    case 'presentation.convertListToDiagram':
-    case 'presentation.convertPicturesToDiagram': {
-      const id = createPptxDiagramFromSelection(entries, ast, command);
-      record('replace', 'pptx:slide:' + command.slideId + ':shape:' + id, 'diagram');
-      break;
-    }
     case 'presentation.setPresentationTheme': setPresentationTheme(); break;
     case 'presentation.setSlideMasterPalette': editMasterPalette(); break;
     case 'presentation.replacePresentationFonts': replacePresentationFonts(); break;

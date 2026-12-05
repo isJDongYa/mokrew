@@ -293,6 +293,7 @@ export function applyPptxShapeStyleEdit(entries, command) {
   const context = slideEditContext(entries, command.slideId);
   const shape = requiredShape(context.slideRoot, command.shapeId);
   const shapeProperties = ensureShapeProperties(shape, context.inspection.profile);
+  setOoxmlAttribute(shapeProperties, ooxmlName('xmlns', 'a', OOXML_NAMESPACE.xmlns), context.inspection.profile.drawingml);
   const previous = command.fill !== undefined && firstChildInNamespace(shapeProperties, 'blipFill', context.inspection.profile.drawingml);
   if (command.fill !== undefined) setShapePaint(shapeProperties, command.fill, context.inspection.profile);
   if (command.line !== undefined) setLine(shapeProperties, command.line, context.inspection.profile);

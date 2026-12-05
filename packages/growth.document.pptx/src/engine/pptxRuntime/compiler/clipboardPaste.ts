@@ -11,6 +11,12 @@ export function writePptxClipboardDrawings(entries, edit) {
   const common = firstChildInNamespace(context.slideRoot, 'cSld', presentationml);
   const tree = firstChildInNamespace(common, 'spTree', presentationml);
   if (!tree) throw new Error('PPTX clipboard destination has no drawing tree');
+  writePptxClipboardDependencies(entries, context, edit);
+  for (const shape of edit.drawings) insertBeforeNamedChildren(tree, cloneOoxmlNode(shape), ['extLst']);
+  writeArchiveText(entries, context.slide.partPath, serializeOoxmlXml(context.slideDocument));
+}
+
+export function writePptxClipboardDependencies(entries, context, edit) {
   const overrides = {};
   for (const part of edit.parts) {
     const decoded = Buffer.from(part.dataBase64, 'base64');
@@ -28,6 +34,4 @@ export function writePptxClipboardDrawings(entries, edit) {
     if (edit.relationships.some(relation => existing.has(relation.id))) throw new Error('PPTX clipboard relationship ID is already in use');
     updateOoxmlRelationships(entries, context.slide.partPath, { upsert: edit.relationships });
   }
-  for (const shape of edit.drawings) insertBeforeNamedChildren(tree, cloneOoxmlNode(shape), ['extLst']);
-  writeArchiveText(entries, context.slide.partPath, serializeOoxmlXml(context.slideDocument));
 }

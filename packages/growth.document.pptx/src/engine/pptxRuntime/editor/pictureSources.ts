@@ -7,6 +7,7 @@ import { allocatePptxSlideShapeId } from '../ast/nodeIdentity.js';
 import { pptxDrawingMarkupProfile } from '../ast/drawingCreation.js';
 import { createPptxPictureMarkup, preparePptxPictureInput, writePptxPictureSourceMarkup } from '../ast/pictureCreation.js';
 import { freezePptxTextMarkup } from '../ast/textBody.js';
+import { readPptxResourceBytes } from '../ast/resourceBytes.js';
 import { IMAGE_FORMATS } from '../presentation/editorConstants.js';
 import { allocatePart, nonemptyString, relativeTarget, string, validateBounds } from '../presentation/editorXmlSupport.js';
 import { parsePptxShapeTree } from '../presentation/drawingModel.js';
@@ -27,7 +28,7 @@ function stagePictureSources(ast, command, sourceEntries, painted) {
   if (slideIndex < 0) throw new Error(`PPTX slide was not found: ${command.slideId}`);
   const slide = ast.presentation.slides[slideIndex];
   const current = insertion ? undefined : findDrawing(slide.elements, command.shapeId);
-  if (!insertion && !painted) validateReplacement(current, command, ast.pictureAssets, sourceEntries);
+  if (!insertion && !painted) validateReplacement(current, command, ast, sourceEntries);
   const id = insertion ? allocatePptxSlideShapeId(ast, slide, command.shapeId) : current.id;
   const asset = painted ?? preparePptxPictureInput(command);
   const sources = prepareSources(ast, id, asset, command);
@@ -46,7 +47,7 @@ function stagePictureSources(ast, command, sourceEntries, painted) {
   } else {
     const [embedded, vector] = sources.map(source => pictureReference(slide, source));
     const original = painted && current.pictureSources.original;
-    const originalBytes = original?.resourceId ? sourceEntries?.get(original.resourceId) : undefined;
+    const originalBytes = readPptxResourceBytes(ast, sourceEntries, original?.resourceId);
     const originalSize = originalBytes ? pptxNaturalPictureSize(originalBytes, original.mimeType) : undefined;
     const naturalSize = (asset.svg && pptxNaturalPictureSize(asset.svg, PPTX_SVG_MIME))
       ?? originalSize ?? pptxNaturalPictureSize(asset.bytes, embedded.mimeType);
@@ -91,15 +92,14 @@ function stagePictureSources(ast, command, sourceEntries, painted) {
   });
 }
 
-function validateReplacement(picture, command, assets, entries) {
+function validateReplacement(picture, command, ast, entries) {
   if (!picture) throw new Error(`PPTX shape was not found: ${command.shapeId}`);
   if (picture.type !== 'image' || !picture.pictureSources) throw new TypeError(`PPTX shape is not a still image: ${command.shapeId}`);
   if (command.sourceResource === undefined && command.sourceHash === undefined) return;
   if (picture.locks?.noSelect || picture.locks?.noCrop) throw new Error(`PPTX picture processing is locked for shape ${picture.id}`);
   const { embedded, link, vector, vectorLink, original } = picture.pictureSources;
   const source = embedded?.resourceId;
-  const staged = assets?.[source];
-  const bytes = staged ? Buffer.from(staged.dataBase64, 'base64') : entries?.get(source);
+  const bytes = readPptxResourceBytes(ast, entries, source);
   if (!bytes || source !== command.sourceResource || sha256Hex(bytes) !== command.sourceHash || link || vector || vectorLink || original) {
     throw new Error('PPTX picture source changed or has unsupported alternate data');
   }

@@ -160,7 +160,7 @@ function stageClipboardInsertion(ast, slideId, graph, drawings) {
     shapeStructureEdits: Object.freeze([...ast.shapeStructureEdits, insertion]) };
 }
 
-function prepareClipboardGraph(ast, slide, command, sourceEntries, data, nodes, profile, rootId) {
+export function prepareClipboardGraph(ast, slide, command, sourceEntries, data, nodes, profile, rootId) {
   const { fragment, manifest, sourceModel } = data;
   const usedParts = new Set([...sourceEntries.keys(), ...Object.keys(ast.clipboardAssets ?? {}),
     ...ast.presentation.slides.map(item => item.partPath)].map(partsComparisonKey));
@@ -205,7 +205,7 @@ function prepareClipboardGraph(ast, slide, command, sourceEntries, data, nodes, 
   const packageModel = parseOoxmlPackageModel(sourceEntries);
   const usedIds = new Set(pptxRelationshipsFor(packageModel, slide.partPath).map(item => item.id));
   for (const edit of ast.shapeStructureEdits) {
-    if (edit.kind === 'insertClipboardShapes' && edit.slideId === slide.id) {
+    if (['insertClipboardShapes', 'paintClipboardFormat'].includes(edit.kind) && edit.slideId === slide.id) {
       for (const relation of edit.relationships) usedIds.add(relation.id);
     }
   }
@@ -241,7 +241,7 @@ function prepareClipboardGraph(ast, slide, command, sourceEntries, data, nodes, 
       graphEntries.set(relation.resolvedTarget, sourceEntries.get(relation.resolvedTarget) ?? new Uint8Array());
     }
   }
-  return { parts, relationships, relationIds, entries: graphEntries, model };
+  return { parts, relationships, relationIds, entries: graphEntries, model, destinationModel: packageModel };
 }
 
 function pasteTiming(slide, timing, source, ids, relationships, profile, brushTarget) {

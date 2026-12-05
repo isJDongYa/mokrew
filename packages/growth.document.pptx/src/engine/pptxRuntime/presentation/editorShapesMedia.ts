@@ -67,12 +67,15 @@ export function removeUnusedPptxDeletedShapeRelationships(context, relationshipI
   const { entries } = context;
   const model = context.inspection.packageModel;
   const linkTypes = new Set(['hyperlink', 'slide'].map(kind => context.inspection.profile.documentRelationships + '/' + kind));
+  const diagramTypes = new Set(['diagramData','diagramLayout','diagramQuickStyle','diagramColors']
+    .map(kind => context.inspection.profile.documentRelationships + '/' + kind));
   const remainingReferences = new Set(relationshipReferences(context.slideRoot));
   const removableRelationships = relationshipIds
     .filter((id) => !remainingReferences.has(id))
     .map((id) => context.slide.relationships.find((relationship) => relationship.id === id))
     .filter((relationship) => relationship
-      && (linkTypes.has(relationship.type) || ownedShapeRelationship(relationship) || relationship.type === PPTX_MEDIA_TRACK_RELATIONSHIP
+      && (linkTypes.has(relationship.type) || diagramTypes.has(relationship.type)
+        || ownedShapeRelationship(relationship) || relationship.type === PPTX_MEDIA_TRACK_RELATIONSHIP
         || relationship.type.endsWith('/customXml') && relationship.targetMode === 'Internal'
           && ooxmlContentTypeForPart(model.contentTypes, relationship.resolvedTarget) === PPTX_INK_MIME));
   if (removableRelationships.length > 0) {
@@ -84,12 +87,42 @@ export function removeUnusedPptxDeletedShapeRelationships(context, relationshipI
     const charts = owned.filter(relation => isPptxChartRelationship(relation.type)).map(relation => relation.resolvedTarget);
     const targets = new Set(owned.map(relation => relation.resolvedTarget));
     for (const part of detachedPptxChartWorkbooks(model, charts, targets)) targets.add(part);
+    const diagramRoots = owned.filter(relation => diagramTypes.has(relation.type) || relation.type.endsWith('/diagramDrawing'));
+    addDetachedDiagramParts(model, diagramRoots.map(relation => relation.resolvedTarget), targets, context.slide.partPath, removeIds);
     updateOoxmlRelationships(entries, context.slide.partPath, { removeIds: [...removeIds] });
     for (const target of targets) deletePart(entries, target);
     if (targets.size) updateOoxmlContentTypes(entries, {
       overrides: Object.fromEntries([...targets].map(part => [part, null])), cleanupOrphans: true, cleanupUnusedDefaults: true,
     });
   }
+}
+
+function addDetachedDiagramParts(model, roots, removed, slidePart, removeIds) {
+  // A diagram data part may own the drawing cache. Images in either part may
+  // also be shared by other diagrams and ordinary slide drawings.
+  if (!roots.length) return;
+  const pending = new Set(roots);
+  const dependencies = new Set();
+  for (const owner of pending) {
+    for (const relationship of pptxRelationshipsFor(model, owner)) {
+      const { resolvedTarget, targetMode, type } = relationship;
+      if (targetMode !== 'Internal' || !resolvedTarget) continue;
+      if (type.endsWith('/diagramDrawing')) {
+        pending.add(resolvedTarget);
+        dependencies.add(resolvedTarget);
+      } else if (type.endsWith('/image')) dependencies.add(resolvedTarget);
+    }
+  }
+  let previous;
+  do {
+    previous = removed.size;
+    for (const target of dependencies) {
+      const retained = model.relationshipSets.some(({ sourcePart, relationships }) =>
+        !removed.has(sourcePart) && relationships.some(relation => relation.targetMode === 'Internal'
+          && relation.resolvedTarget === target && (sourcePart !== slidePart || !removeIds.has(relation.id))));
+      if (!retained) removed.add(target);
+    }
+  } while (removed.size !== previous);
 }
 
 export function applyPptxConnectorConnectionsEdit(entries, command) {

@@ -93,7 +93,7 @@ function locate(elements, id, parentId) {
   }
 }
 
-function removeDrawings(elements, removed, connectorChanges) {
+export function removeDrawings(elements, removed, connectorChanges) {
   const next = elements.flatMap(element => {
     if (removed.has(element.id)) return [];
     const children = element.children && removeDrawings(element.children, removed, connectorChanges);

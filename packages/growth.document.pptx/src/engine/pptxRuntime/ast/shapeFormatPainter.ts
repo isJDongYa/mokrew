@@ -1,29 +1,36 @@
 // @ts-nocheck
+import { cloneOoxmlNode } from '@mokrew/document/opc/ooxml/xmlAst';
 import { elementChildren, firstChild, insertBeforeNamedChildren, removeNode } from '../presentation/editorXmlSupport.js';
 
-const drawingStyles = new Set(['noFill', 'solidFill', 'gradFill', 'blipFill', 'pattFill', 'grpFill', 'ln',
+const styleSlots = new Set(['noFill', 'solidFill', 'gradFill', 'blipFill', 'pattFill', 'grpFill', 'ln',
   'effectLst', 'effectDag', 'scene3d', 'sp3d']);
 
-export function prepareShapeFormat(source, target, profile, inheritNamespaces) {
-  const properties = shape => firstChild(shape, 'spPr') ?? firstChild(shape, 'grpSpPr');
-  const sourceProperties = properties(source);
-  const targetProperties = properties(target);
-  if (!sourceProperties || !targetProperties) throw new Error('PPTX format painting requires drawing objects with native shape properties');
-  const group = targetProperties.name.localName === 'grpSpPr';
-  const isStyle = ({ name }) => name.namespaceUri === profile.drawingml && drawingStyles.has(name.localName);
-  const painted = elementChildren(sourceProperties).filter(node => isStyle(node)
-    && (!group || !['ln', 'sp3d'].includes(node.name.localName)));
-  const style = group ? undefined : firstChild(source, 'style');
-  for (const item of painted) inheritNamespaces(item, [sourceProperties, source]);
+export function pptxDrawingFormatProperties(shape) {
+  return firstChild(shape, 'spPr') ?? firstChild(shape, 'grpSpPr');
+}
+
+export function capturePptxShapeFormat(source, profile, group, inheritNamespaces) {
+  const sourceProperties = pptxDrawingFormatProperties(source);
+  if (!sourceProperties) throw new Error('PPTX format painting requires drawing objects with native shape properties');
+  const properties = elementChildren(sourceProperties).filter(node => isStyle(node, profile)
+    && (!group || !['ln', 'sp3d'].includes(node.name.localName))).map(cloneOoxmlNode);
+  const reference = group ? undefined : firstChild(source, 'style');
+  const style = reference && cloneOoxmlNode(reference);
+  for (const item of properties) inheritNamespaces(item, [sourceProperties, source]);
   if (style) inheritNamespaces(style, [source]);
-  return {
-    nodes: style ? [...painted, style] : painted,
-    apply() {
-      targetProperties.children = targetProperties.children.filter(node => node.kind !== 'element' || !isStyle(node));
-      for (const node of painted) insertBeforeNamedChildren(targetProperties, node, ['extLst']);
-      const former = firstChild(target, 'style');
-      if (former) removeNode(target, former);
-      if (style) insertBeforeNamedChildren(target, style, ['txBody', 'extLst']);
-    },
-  };
+  return { properties, style };
+}
+
+export function applyPptxShapeFormat(target, format, profile) {
+  const properties = pptxDrawingFormatProperties(target);
+  if (!properties) throw new Error('PPTX format painting requires drawing objects with native shape properties');
+  properties.children = properties.children.filter(node => node.kind !== 'element' || !isStyle(node, profile));
+  for (const node of format.properties) insertBeforeNamedChildren(properties, cloneOoxmlNode(node), ['extLst']);
+  const previous = firstChild(target, 'style');
+  if (previous) removeNode(target, previous);
+  if (format.style) insertBeforeNamedChildren(target, cloneOoxmlNode(format.style), ['txBody', 'extLst']);
+}
+
+function isStyle({ name }, profile) {
+  return name.namespaceUri === profile.drawingml && styleSlots.has(name.localName);
 }
