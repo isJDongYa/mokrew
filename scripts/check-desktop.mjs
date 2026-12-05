@@ -62,6 +62,7 @@ try {
   if (['37', '38', '39', '40', '41', '42', '43', '44', '45', '46'].includes(docxBatch)) {
     const modules = docxBatch === '37' ? {
       editing: ['./check-docx-editing-desktop.mjs', 'editingFixtures', 'checkDocxEditing'],
+      quickEditing: ['./check-docx-editing-desktop.mjs', 'quickEditingFixtures', 'checkDocxQuickEditing'],
       fields: ['./check-docx-fields-desktop.mjs', 'fieldsFixtures', 'checkDocxFields'],
       repeatedHeaders: ['./check-docx-table-roundtrip-desktop.mjs', 'repeatedHeaderFixtures', 'checkDocxRepeatedHeaders'],
       sparseTable: ['./check-docx-table-roundtrip-desktop.mjs', 'sparseTableFixtures', 'checkDocxSparseTable'],
@@ -937,7 +938,8 @@ try {
   const nativeDocxVoiceOver = nativeVoiceOver && process.env.MOKREW_DOCX_SCENARIO === 'voiceOver';
   const nativePptxVoiceOver = nativeVoiceOver && process.env.MOKREW_PPTX_SCENARIO === 'voiceOver';
   const focusedDocx = nativeDocxVoiceOver || docxBatch === '41' && process.env.MOKREW_DOCX_SCENARIO === 'strictStyleParts'
-    || docxBatch === '46' && process.env.MOKREW_DOCX_SCENARIO === 'vendorExtension';
+    || docxBatch === '46' && process.env.MOKREW_DOCX_SCENARIO === 'vendorExtension'
+    || docxBatch === '37' && process.env.MOKREW_DOCX_SCENARIO === 'quickEditing';
   if (focusedDocx || nativeIme || nativePptxVoiceOver || nativeVoiceOver && process.env.MOKREW_PDF_SCENARIO === 'pdfVoiceOver') {
     await hit('open the isolated fixture file tree', '#activity [data-rail-view="files"]');
     const focused = focusedDocx ? docxScenarios : nativePptxVoiceOver ? pptxScenarios : pdfScenarios;

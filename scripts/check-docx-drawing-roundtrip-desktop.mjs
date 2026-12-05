@@ -78,7 +78,7 @@ export async function checkDocxNativePictures({
   await click('button.document-mode[aria-label="编辑"]');
   await until(() => evaluate('Boolean(' + ui(inline + ' .word-picture-resize') + ')'), 'picture edits and handles are available');
   await select(inline);
-  await form('裁剪图片', { '左侧（%）': '50' });
+  await form('裁剪数值', { '左侧（%）': '50' });
   await contentReady('1');
   const amber = await rasterPixel(inline, .1, .2);
   assert.ok(colorMatches(amber, [230, 165, 44]), JSON.stringify(amber));
@@ -104,6 +104,36 @@ export async function checkDocxNativePictures({
   await until(() => evaluate(`${ui(image('1'))}?.alt === 'North inlet green & amber reference'`), 'updated alternative text comes from native AST');
   passed('DOCX-E177');
   await shot('checklist-docx-picture-properties');
+
+  await select(inline);
+  const inlineWidth = () => evaluate('parseFloat(' + ui(inline) + '.style.width)');
+  const beforeCrop = await inlineWidth();
+  const dragCrop = async () => {
+    await hit('open the picture crop frame', 'button[aria-label="裁剪图片"]');
+    const grip = inline + ' [data-word-crop-handle="left"]';
+    await until(() => evaluate('Boolean(' + ui(grip) + ')'), 'the page displays the crop frame around the source picture');
+    const handle = await mousePoint(grip);
+    const target = { x: handle.x - 26, y: handle.y - 6 };
+    await call('Input.dispatchMouseEvent', { type: 'mousePressed', ...handle, button: 'left', buttons: 1, clickCount: 1 });
+    await call('Input.dispatchMouseEvent', { type: 'mouseMoved', ...target, button: 'left', buttons: 1 });
+    await call('Input.dispatchMouseEvent', { type: 'mouseReleased', ...target, button: 'left', clickCount: 1 });
+    assert.ok(await evaluate('parseFloat(' + ui(inline + ' .word-picture-crop-box') + '.style.left) < 50'));
+  };
+  await dragCrop();
+  await hit('cancel an unapplied crop', 'button[aria-label="取消裁剪"]');
+  assert.equal(await inlineWidth(), beforeCrop);
+  await dragCrop();
+  await shot('docx-picture-crop-frame');
+  await hit('apply the visual crop', 'button[aria-label="应用裁剪"]');
+  await until(async () => await inlineWidth() > beforeCrop + 5, 'visual crop updates the native picture extent');
+  const leftCrop = () => evaluate('(() => { const image = ' + ui(image('1')) + ';'
+    + 'return Math.round(-100_000 * parseFloat(image.style.left) / parseFloat(image.style.width)); })()');
+  const croppedLeft = await leftCrop();
+  assert.ok(croppedLeft >= 0 && croppedLeft < 50_000);
+  await hit('undo the visual crop', '.office-quick-actions button[aria-label="撤销"]');
+  await until(async () => await leftCrop() === 50_000 && Math.abs(await inlineWidth() - beforeCrop) < .01, 'one undo restores the crop and extent');
+  await hit('redo the visual crop', '.office-quick-actions button[aria-label="重做"]');
+  await until(async () => await leftCrop() === croppedLeft, 'one redo restores the visual crop');
 
   const originalData = await evaluate(`${ui(image('1'))}.src`);
   await select(anchored);
@@ -147,7 +177,7 @@ export async function checkDocxNativePictures({
   await saveDocument();
   const output = unzipSync(readFileSync(join(project, name)));
   const xml = Buffer.from(output['word/document.xml']).toString();
-  assert.match(xml, /<a:srcRect l="50000" t="5000" r="12500" b="10000"/u);
+  assert.equal(Number(/<a:srcRect l="(\d+)" t="5000" r="12500" b="10000"/u.exec(xml)?.[1]), croppedLeft);
   assert.match(xml, /<a:xfrm rot="750000">/u);
   assert.match(xml, /descr="North inlet green &amp; amber reference"/u);
   const original = unzipSync(readFileSync(join(mediaFixture, '__echoink_document_fixtures__', 'docx', name)));
@@ -159,6 +189,7 @@ export async function checkDocxNativePictures({
   if (savedChecklistSamples) copyFileSync(join(project, name), join(savedChecklistSamples, 'docx-23-desktop-saved.docx'));
   await reopenSavedOffice(name, inline);
   await contentReady('1');
+  assert.equal(await leftCrop(), croppedLeft);
   assert.equal(await evaluate(`${ui(image('1'))}.alt`), 'North inlet green & amber reference');
   await until(replacementReady, 'the saved JPEG decodes again in the normal reader');
   assert.ok(await evaluate(`parseFloat(${ui(inline)}.style.width) > ${startWidth + 12}

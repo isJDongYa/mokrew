@@ -5,7 +5,8 @@ import type { WordPasteMode } from './word-clipboard.js';
 import { replaceRunText } from './document-inline.js';
 import { numeric, object, records, solidColor, stringValue } from './office-ribbon.js';
 import type { Caption, Fields, OfficeOption, OfficeTab } from './office-ribbon.js';
-import { alignments, fontSizes, officeViewTools, typefaces } from './office-workbench.js';
+import { alignments, officeViewTools } from './office-workbench.js';
+import { isWordTextEditable, wordFontControls, wordParagraphStyles, wordRunFormatting } from './word-format-controls.js';
 import type { OfficeView, WordSelection } from './office-workbench.js';
 import { readWordFieldProfile, saveWordFieldProfile } from './word-field-profile.js';
 import { wordStyleControls } from './word-style-controls.js';
@@ -14,6 +15,7 @@ import { wordWatermarkTools } from './word-watermark-tools.js';
 import { wordDrawTool } from './word-draw-tools.js';
 import { wordSortFields, wordTableRibbon, wordTableSeparators } from './word-table-tools.js';
 import { chooseWordPicture, wordPictureRibbon } from './word-picture.js';
+import type { WordPictureCropActions } from './word-picture.js';
 import { wordVectorIconTool } from './word-vector-icon.js';
 import { insertWordChartTool, wordChartRibbon } from './word-chart.js';
 import { wordDiagramRibbon } from './word-diagram.js';
@@ -26,20 +28,6 @@ import type { WordReview } from './word-review.js';
 import type { WordProofing } from './word-proofing.js';
 import type { createWordComments } from './word-comments.js';
 
-export const isWordTextEditable = (runs: Fields[]) => runs.every(run => !run.resourceId && !run.image && !run.field && !run.revision && !run.contentControl
-  && !run.reviewMarkers && !run.href && !run.lastRenderedPageBreak && (!run.break || object(run.break).kind === 'line') && !run.ruby && !run.noteReference && !run.drawing && !run.dynamicBlock && !run.math);
-
-const underlineOptions: OfficeOption[] = [
-  ['none', ['无下划线', 'None']], ['single', ['单线', 'Single']], ['double', ['双线', 'Double']],
-  ['dotted', ['点线', 'Dotted']], ['dash', ['虚线', 'Dashed']], ['wave', ['波浪线', 'Wavy']],
-];
-const highlightOptions: OfficeOption[] = [
-  ['none', ['无高亮', 'None']], ['yellow', ['黄色', 'Yellow']], ['green', ['绿色', 'Green']],
-  ['cyan', ['青色', 'Cyan']], ['magenta', ['品红', 'Magenta']], ['blue', ['蓝色', 'Blue']], ['red', ['红色', 'Red']],
-  ['darkYellow', ['深黄', 'Dark yellow']], ['darkGreen', ['深绿', 'Dark green']], ['darkCyan', ['深青', 'Dark cyan']],
-  ['darkMagenta', ['深品红', 'Dark magenta']], ['darkBlue', ['深蓝', 'Dark blue']], ['darkRed', ['深红', 'Dark red']],
-  ['black', ['黑色', 'Black']], ['white', ['白色', 'White']], ['darkGray', ['深灰', 'Dark gray']], ['lightGray', ['浅灰', 'Light gray']],
-];
 const paragraphBorderSides: OfficeOption[] = [
   ['box', ['四周', 'Outside']], ['top', ['上边框', 'Top']], ['left', ['左边框', 'Left']], ['bottom', ['下边框', 'Bottom']],
   ['right', ['右边框', 'Right']], ['between', ['段间边框', 'Between']], ['bar', ['侧边线', 'Bar']],
@@ -68,7 +56,8 @@ export function wordRibbon(view: OfficeView, word: Fields, target: WordSelection
   formatBrush?: { available: boolean; armed: boolean; toggle: () => void },
   proofing?: WordProofing, pairedView?: { open: (anchor: HTMLElement) => void; enabled: boolean }, mailMerge?: WordMailMerge,
   controlDesign?: { active: boolean; toggle: () => void },
-  selectionTools?: { count: (anchor: HTMLElement) => void; copy: (anchor: HTMLElement) => void; review: () => void; presentation: (anchor: HTMLElement) => void }): OfficeTab[] {
+  selectionTools?: { count: (anchor: HTMLElement) => void; copy: (anchor: HTMLElement) => void; review: () => void; presentation: (anchor: HTMLElement) => void },
+  pictureCrop?: WordPictureCropActions): OfficeTab[] {
   const tools = view.tools;
   const paragraph = target.paragraph;
   const paragraphId = stringValue(paragraph?.id);
@@ -78,18 +67,8 @@ export function wordRibbon(view: OfficeView, word: Fields, target: WordSelection
   const properties = object(paragraph?.paragraphFormat);
   const start = target.start ?? 0;
   const end = target.end ?? original.length;
-  let offset = 0;
-  const selectedRuns = runs.filter(run => {
-    const from = offset;
-    offset += stringValue(run.text).length;
-    return from < end && start < offset;
-  });
-  const formats = (selectedRuns.length ? selectedRuns : runs.slice(0, 1)).map(run => ({ ...run, ...object(run.style) }));
-  const format = formats[0] ?? {};
-  const canFormat = Boolean(paragraphId) && start < end && isWordTextEditable(runs.map(({ href: _, ...run }) => run));
-  const patch = (changes: Fields) => canFormat ? { kind: 'word.setRunFormat', paragraphId, startOffset: start, endOffset: end, format: changes } : undefined;
-  const uniform = (name: string) => formats.every(item => item[name] === format[name]);
-  const valueFor = (name: string) => uniform(name) ? stringValue(format[name]) : tools.label(['混合', 'Mixed']);
+  const formatting = wordRunFormatting([{ paragraph, start, end }]);
+  const { canFormat, format, patch } = formatting;
   const paragraphCommand = (changes: Fields) => paragraphId ? { kind: 'word.setParagraphFormat', paragraphId, paragraphFormat: changes } : undefined;
   const listRange = target.listRange ?? { startParagraphId: paragraphId, endParagraphId: paragraphId };
   const listed = paragraph?.listType;
@@ -157,9 +136,7 @@ export function wordRibbon(view: OfficeView, word: Fields, target: WordSelection
       ...(index < count - 1 ? { spacing } : {}) })) : undefined;
     return section({ columns: { count, spacing, separator: value.separator === 'on', ...(items ? { items } : {}) } });
   };
-  const styles: OfficeOption[] = [['', ['默认段落样式', 'Default paragraph style']], ...records(word.styles)
-    .filter(style => style.type === 'paragraph' && typeof style.id === 'string')
-    .map(style => [stringValue(style.id), [stringValue(style.name ?? style.id), stringValue(style.name ?? style.id)]] as const)];
+  const styles = wordParagraphStyles(word);
   const applyNamedStyle = paragraphId ? (value: string) => dispatch(paragraphCommand({ styleId: value || null })) : undefined;
   const setLink = (value: string) => {
     let offset = 0;
@@ -185,11 +162,6 @@ export function wordRibbon(view: OfficeView, word: Fields, target: WordSelection
     if (simple && value) await tools.dispatch({ kind: 'word.setParagraph', paragraphId,
       runs: replaceRunText(runs, original.slice(0, start) + value + original.slice(end)) });
   });
-  const fontColor = tools.color(['字体颜色', 'Font color'], solidColor(format.color), canFormat ? value => dispatch(patch({ color: value })) : undefined, 'type');
-  if (!uniform('color')) {
-    fontColor.dataset.wordMixedColor = '';
-    fontColor.querySelector('input')?.setAttribute('aria-description', tools.label(['混合', 'Mixed']));
-  }
   const typography = [
     tools.command(['竖排文字', 'Vertical characters'], 'text-cursor',
       patch({ eastAsianLayout: { vertical: true, combine: false, verticalCompress: false } })),
@@ -219,27 +191,8 @@ export function wordRibbon(view: OfficeView, word: Fields, target: WordSelection
   ], simple && !target.table && word.trackChanges !== true ? values => ({
     kind: 'word.addDropCap', paragraphId, variant: values.variant, lines: Number(values.lines), spacing: Number(values.spacing),
   }) : undefined);
-  const font = tools.font(
-    tools.select(['字体', 'Font family'], valueFor('fontFamily'), typefaces, canFormat ? value => {
-      if (typefaces.some(([name]) => name === value)) dispatch(patch({ fontFamily: value }));
-    } : undefined),
-    tools.select(['字号', 'Font size'], valueFor('fontSize'), fontSizes, canFormat ? value => {
-      if (Number(value) > 0) dispatch(patch({ fontSize: Number(value) }));
-    } : undefined),
-    ...([
-      ['bold', ['加粗', 'Bold'], 'bold'], ['italic', ['斜体', 'Italic'], 'italic'],
-      ['strike', ['删除线', 'Strikethrough'], 'strikethrough'],
-    ] as const).map(([key, caption, glyph]) => {
-      const pressed = formats.length > 0 && formats.every(item => item[key] === true);
-      const control = tools.command(caption, glyph, patch({ [key]: !pressed }), { pressed, compact: true });
-      if (!uniform(key) && formats.some(item => item[key] === true)) control.setAttribute('aria-pressed', 'mixed');
-      return control;
-    }),
-    tools.menu(['下划线样式', 'Underline style'], 'underline', canFormat
-      ? underlineOptions.map(([value, label]) => tools.item(label, patch({ underlineStyle: value }))) : [], true),
-    tools.menu(['文字高亮', 'Highlight color'], 'highlighter', canFormat
-      ? highlightOptions.map(([value, label]) => tools.item(label, patch({ highlightName: value }))) : [], true),
-    fontColor,
+  const { family, size, switches, underline, highlight, color } = wordFontControls(tools, formatting);
+  const font = tools.font(family, size, ...switches, underline, highlight, color,
     tools.menu(['文字效果', 'Text effects'], 'a-large-small', [
       tools.item(['上标', 'Superscript'], patch({ verticalAlign: 'superscript' })),
       tools.item(['下标', 'Subscript'], patch({ verticalAlign: 'subscript' })),
@@ -901,7 +854,8 @@ export function wordRibbon(view: OfficeView, word: Fields, target: WordSelection
   ];
   const tableRibbon = wordTableRibbon(tools, target, word.trackChanges === true);
   if (tableRibbon) tabs.push(tableRibbon);
-  if (target.picture) tabs.push(wordPictureRibbon(view, target.picture, word.trackChanges === true, target.floatingPeers));
+  if (target.picture) tabs.push(wordPictureRibbon(view, target.picture, word.trackChanges === true || protection.enforcement === true,
+    target.floatingPeers, pictureCrop));
   if (target.chart) tabs.push(wordChartRibbon(view, target.chart, word.trackChanges === true));
   if (target.diagram) tabs.push(wordDiagramRibbon(view, target.diagram, word.trackChanges === true));
   if (target.textBox) tabs.push(wordTextBoxRibbon(view, target.textBox, target.textBoxes ?? [], word.trackChanges === true));

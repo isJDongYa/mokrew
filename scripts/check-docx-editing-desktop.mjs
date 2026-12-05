@@ -8,6 +8,136 @@ const historyFixture = 'docx-44-gate-station-change-register.docx';
 const movesFixture = 'docx-26-tide-gate-revision-batches.docx';
 const commentsFixture = 'docx-27-spillway-relay-comment-threads.docx';
 export const editingFixtures = [fixture, historyFixture, movesFixture, commentsFixture];
+export const quickEditingFixtures = [fixture];
+
+export async function checkDocxQuickEditing({ openOffice, evaluate, call, until, shot, mouseClick, hit,
+  saveDocument, reopenSavedOffice, resize, toggleMax, project }) {
+  const paper = '.document-body .office-page';
+  const toolbar = '.word-selection-toolbar';
+  const edit = 'button.document-mode[aria-label="编辑"]';
+  const paragraph = prefix => '[...document.querySelectorAll(".document-body p[data-paragraph]")].find(p => p.textContent.startsWith('
+    + JSON.stringify(prefix) + '))';
+  const point = (prefix, offset) => evaluate('(() => { const p = ' + paragraph(prefix) + ';'
+    + 'const walker = document.createTreeWalker(p, NodeFilter.SHOW_TEXT); let offset = ' + offset + ';'
+    + 'for (let node = walker.nextNode(); node; node = walker.nextNode()) {'
+    + ' if (offset > node.length) { offset -= node.length; continue; }'
+    + ' const range = document.createRange(); range.setStart(node, offset); range.collapse(true);'
+    + ' const box = range.getBoundingClientRect(); return { x: box.left + .2, y: (box.top + box.bottom) / 2 }; } })()');
+  const mouse = (type, location, button = 'left') => call('Input.dispatchMouseEvent', {
+    type, ...location, button, buttons: type === 'mouseReleased' ? 0 : button === 'right' ? 2 : 1, clickCount: 1,
+  });
+  const drag = async (from, to) => {
+    await mouse('mousePressed', from);
+    await mouse('mouseMoved', to);
+    await mouse('mouseReleased', to);
+  };
+  const key = async (key, windowsVirtualKeyCode, options = {}) => {
+    await call('Input.dispatchKeyEvent', { type: 'keyDown', key, windowsVirtualKeyCode, ...options });
+    await call('Input.dispatchKeyEvent', { type: 'keyUp', key, windowsVirtualKeyCode, modifiers: options.modifiers ?? 0 });
+  };
+  const selectionIs = expected => evaluate('getSelection()?.toString() === ' + JSON.stringify(expected));
+  const formatOf = (prefix, value, property) => evaluate('(() => { const p = ' + paragraph(prefix) + ';'
+    + 'const span = [...p.querySelectorAll("span")].find(node => node.textContent === ' + JSON.stringify(value) + ');'
+    + 'return span && getComputedStyle(span)[' + JSON.stringify(property) + ']; })()');
+  const table = '.document-body table[aria-label="Pressure readings"]';
+  const widths = () => evaluate('[...document.querySelector(' + JSON.stringify(table) + ').querySelectorAll("col")].map(col => col.getBoundingClientRect().width)');
+  const gridOnDisk = () => {
+    const archive = unzipSync(readFileSync(join(project, fixture)));
+    const xml = Buffer.from(archive['word/document.xml']).toString();
+    const grid = /<w:tblGrid>([\s\S]*?)<\/w:tblGrid>/u.exec(xml)?.[1] ?? '';
+    return [...grid.matchAll(/<w:gridCol\b[^>]*w:w="(\d+)"/gu)].map(([, width]) => Number(width));
+  };
+
+  await resize(1536, 960);
+  await openOffice(fixture, paper);
+  assert.equal(await evaluate('document.querySelector(".document-ribbon").hidden'), true);
+  await mouseClick(edit);
+  await until(() => evaluate('!document.querySelector(".document-ribbon").hidden'), 'DOCX edit mode');
+
+  const prefix = 'Maintenance packet';
+  await drag(await point(prefix, 0), await point(prefix, 11));
+  await until(() => selectionIs('Maintenance'), 'real mouse selection of the first word');
+  await until(() => evaluate('Boolean(document.querySelector(' + JSON.stringify(toolbar) + '))'), 'shared selection toolbar');
+  assert.equal(await evaluate('document.activeElement.tagName'), 'P');
+  await shot('docx-quick-formatting');
+  await mouseClick(toolbar + ' button[aria-label="加粗"]');
+  await until(async () => Number(await formatOf(prefix, 'Maintenance', 'fontWeight')) >= 600, 'bold applies to the selected word');
+  await until(() => selectionIs('Maintenance'), 'bold keeps the original selection');
+
+  const right = await point(prefix, 4);
+  await mouse('mousePressed', right, 'right');
+  await mouse('mouseReleased', right, 'right');
+  const menu = '[role=menu][class~="menu"]';
+  await until(() => evaluate('Boolean(document.querySelector(' + JSON.stringify(menu + ' [aria-label="文字格式"]') + '))'), 'Word selection context menu');
+  for (const label of ['剪切', '复制', '粘贴', '新建批注', '添加到会话']) {
+    assert.equal(await evaluate('Boolean(document.querySelector(' + JSON.stringify(menu + ' [aria-label="' + label + '"]') + '))'), true, label);
+  }
+  await shot('docx-context-actions');
+  await mouseClick(menu + ' [aria-label="文字格式"]');
+  await mouseClick(menu + ' [aria-label="斜体"]');
+  await until(async () => await formatOf(prefix, 'Maintenance', 'fontStyle') === 'italic', 'right-click formatting uses the captured range');
+
+  const typing = await point('Continue', 8);
+  await mouse('mousePressed', typing);
+  await mouse('mouseReleased', typing);
+  await key('z', 90, { text: 'z' });
+  await until(() => evaluate('document.querySelector(".document-inline-input")?.value === "Continuez"'), 'new text is still in the inline editor');
+  await key('ArrowLeft', 37, { modifiers: 8 });
+  await until(() => evaluate('Boolean(document.querySelector(".word-selection-toolbar"))'), 'inline input selection displays the same toolbar');
+  assert.deepEqual(await evaluate('(() => { const el = document.querySelector(".document-inline-input"); return [el.selectionStart, el.selectionEnd]; })()'), [8, 9]);
+  await mouseClick(toolbar + ' button[aria-label="加粗"]');
+  try {
+    await until(async () => Number(await formatOf('Continuez', 'z', 'fontWeight')) >= 600, 'toolbar commits input and formats the newly typed glyph');
+  } catch (error) {
+    const actual = await evaluate('({ paragraph: (' + paragraph('Continue') + ')?.outerHTML,'
+      + ' selection: getSelection()?.toString(), notice: document.querySelector("#notice")?.innerText })');
+    throw new Error(error.message + ': ' + JSON.stringify(actual), { cause: error });
+  }
+
+  const originalGrid = gridOnDisk();
+  const before = await widths();
+  const originalText = 'Depot C receives the spare meter';
+  const changedText = originalText + 'x';
+  const beforeDragTyping = await point(originalText, originalText.length);
+  await mouse('mousePressed', beforeDragTyping);
+  await mouse('mouseReleased', beforeDragTyping);
+  await key('x', 88, { text: 'x' });
+  await until(() => evaluate('document.querySelector(".document-inline-input")?.value === ' + JSON.stringify(changedText)),
+    'typing starts an edit before touching the table border');
+  const edge = await evaluate('(() => { const cell = document.querySelector(' + JSON.stringify(table) + ').rows[1].cells[0];'
+    + ' const box = cell.getBoundingClientRect(); return { x: box.right - 1, y: (box.top + box.bottom) / 2 }; })()');
+  await mouse('mousePressed', edge);
+  await mouse('mouseMoved', { x: edge.x + 42, y: edge.y });
+  await until(() => evaluate('Boolean(document.querySelector(".word-column-guide"))'), 'table border grab displays a resize guide');
+  await shot('docx-column-drag');
+  await mouse('mouseReleased', { x: edge.x + 42, y: edge.y });
+  await until(async () => (await widths())[0] > before[0] + 35, 'table drag widens the column');
+  const resized = await widths();
+  assert.ok(resized[1] < before[1] - 35);
+  assert.ok(Math.abs(resized[0] + resized[1] - before[0] - before[1]) < 2);
+  const quick = '.office-quick-actions button';
+  await hit('undo the width drag', quick + '[aria-label="撤销"]');
+  await until(async () => Math.abs((await widths())[0] - before[0]) < 2, 'one undo restores the grid');
+  assert.equal(await evaluate(paragraph(changedText) + '?.textContent'), changedText);
+  await hit('redo the width drag', quick + '[aria-label="重做"]');
+  await until(async () => Math.abs((await widths())[0] - resized[0]) < 2, 'one redo restores the resized grid');
+  await saveDocument();
+  const writtenGrid = gridOnDisk();
+  assert.equal(writtenGrid.length, originalGrid.length);
+  assert.ok(writtenGrid[0] > originalGrid[0] && writtenGrid[1] < originalGrid[1]);
+  assert.equal(writtenGrid[0] + writtenGrid[1], originalGrid[0] + originalGrid[1]);
+  await reopenSavedOffice(fixture, paper);
+  assert.equal(await evaluate('document.querySelector(".document-ribbon").hidden'), true);
+  assert.equal(await formatOf(prefix, 'Maintenance', 'fontStyle'), 'italic');
+  const declared = await evaluate('[...document.querySelector(' + JSON.stringify(table) + ').querySelectorAll("col")]'
+    + '.map(col => Math.round(parseFloat(col.style.width) * 20))');
+  assert.deepEqual(declared, writtenGrid, 'the reader renders the same saved Word grid');
+  await mouseClick(edit);
+  await until(async () => Math.abs((await widths())[0] - resized[0]) < 2, 'the reopened edit view restores the dragged width');
+  await toggleMax(false);
+  await resize(1280, 900);
+  console.log('Desktop verified the DOCX selection toolbar, context editing, and native table resize');
+}
 
 export async function checkDocxEditing(context) {
   const { openOffice, activeDocument, reopenSavedOffice, saveDocument, evaluate, until, shot, passed, hit, click, toggleMax,

@@ -1,11 +1,15 @@
 export type WordCellRange = { startCellId: string; endCellId: string };
 export type WordTableMetrics = { rows: { rowId: string; height: number }[]; columns: number[] };
 
-export function wordTableMetrics(table: HTMLTableElement | null): WordTableMetrics | undefined {
-  if (!table) return;
+export function wordTablePointFactor(table: HTMLTableElement): number {
   const page = table.closest<HTMLElement>('.office-page');
   const scale = page?.offsetWidth ? page.getBoundingClientRect().width / page.offsetWidth : 1;
-  const pointFactor = .75 / (scale || 1);
+  return .75 / (scale || 1);
+}
+
+export function wordTableMetrics(table: HTMLTableElement | null): WordTableMetrics | undefined {
+  if (!table) return;
+  const pointFactor = wordTablePointFactor(table);
   return {
     rows: [...table.rows].flatMap(row => row.dataset.wordRow && !row.hasAttribute('data-word-row-fragment')
       ? [{ rowId: row.dataset.wordRow, height: row.getBoundingClientRect().height * pointFactor }] : []),

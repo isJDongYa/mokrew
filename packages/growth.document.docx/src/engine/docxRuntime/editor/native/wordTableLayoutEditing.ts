@@ -9,7 +9,8 @@ import { ensureWordTableGrid, setTableCellVerticalMerge, tableCellVerticalMerge 
 import { directWordChild, ensureWordChild, findParent, insertAfter, isWord,
   removeDirectWordChild, removeNode, wordAttribute, wordElement, wordName } from './wordDocumentEditor.part09.js';
 
-const commands = new Set(['word.splitTable', 'word.distributeTableRows', 'word.distributeTableColumns', 'word.autoFitTable', 'word.setTableOuterBorders']);
+const commands = new Set(['word.splitTable', 'word.distributeTableRows', 'word.distributeTableColumns',
+  'word.resizeTableColumn', 'word.autoFitTable', 'word.setTableOuterBorders']);
 export const isWordTableLayoutEdit = command => commands.has(command.kind);
 
 export function writeWordTableLayoutEdit(context, table, command) {
@@ -17,6 +18,7 @@ export function writeWordTableLayoutEdit(context, table, command) {
     case 'word.splitTable': return splitTable(context, table, command.rowId);
     case 'word.distributeTableRows': return distributeRows(context, table, command);
     case 'word.distributeTableColumns': return distributeColumns(context, table, command);
+    case 'word.resizeTableColumn': return resizeColumn(context, table, command);
     case 'word.autoFitTable': return autoFit(context, table, command.mode);
     case 'word.setTableOuterBorders': return outerBorders(context, table, command.border);
   }
@@ -85,6 +87,31 @@ function distributeColumns(context, table, command) {
   const total = widths.slice(left, right).reduce((sum, width) => sum + width, 0);
   const mean = Math.floor(total / span);
   for (let index = left; index < right; index += 1) widths[index] = mean + Number(index - left < total % span);
+  writeColumnWidths(context, table, columns, widths, left, right);
+}
+
+function resizeColumn(context, table, { column, delta, measuredColumns }) {
+  const grid = ensureWordTableGrid(context, table);
+  const columns = childOoxmlElements(grid).filter(node => isWord(node, 'gridCol'));
+  if (!Number.isSafeInteger(column) || column < 0 || column >= columns.length
+    || !Number.isFinite(delta) || !Array.isArray(measuredColumns) || measuredColumns.length !== columns.length) {
+    throw new TypeError('Invalid DOCX column resize');
+  }
+  const widths = measuredColumns.map(measurementTwips);
+  const shift = Math.round(delta * 20);
+  if (widths.some(width => width === undefined) || !Number.isSafeInteger(shift)) {
+    throw new TypeError('Invalid DOCX column widths');
+  }
+  if (!shift) return;
+  widths[column] += shift;
+  const outer = column === columns.length - 1;
+  if (!outer) widths[column + 1] -= shift;
+  if (!widths.every(positiveTwips)) throw new RangeError('The DOCX columns must retain a positive width');
+  writeColumnWidths(context, table, columns, widths, 0, columns.length, outer
+    ? { type: 'points', value: widths.reduce((sum, width) => sum + width, 0) / 20 } : undefined);
+}
+
+function writeColumnWidths(context, table, columns, widths, left, right, width) {
   columns.forEach((column, index) => {
     if (widths[index] !== undefined) setOoxmlAttribute(column, wordName(context, 'w'), String(widths[index]));
   });
@@ -107,7 +134,7 @@ function distributeColumns(context, table, command) {
     }
     if (shape.after && right > cursor && properties) changeWidth(properties, 'wAfter', cursor, cursor + shape.after);
   }
-  setWordTableProperties(context, table, { layout: 'fixed' }, false);
+  setWordTableProperties(context, table, { layout: 'fixed', ...(width ? { width } : {}) }, false);
 }
 
 function autoFit(context, table, mode) {

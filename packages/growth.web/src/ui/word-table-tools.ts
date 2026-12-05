@@ -27,6 +27,29 @@ export const wordSortFields = [
   ] as readonly OfficeOption[] },
 ];
 
+function cellStructureActions(target: WordSelection) {
+  const tableId = target.table?.id;
+  const rowId = target.row?.id;
+  const cellId = target.cell?.id;
+  return [
+    [['上方插入行', 'Insert row above'], 'rows-2', tableId && rowId
+      ? { kind: 'word.insertTableRow', tableId, referenceRowId: rowId, position: 'before' } : undefined],
+    [['下方插入行', 'Insert row below'], 'rows-3', tableId && rowId
+      ? { kind: 'word.insertTableRow', tableId, referenceRowId: rowId, position: 'after' } : undefined],
+    [['删除行', 'Delete row'], 'trash-2', tableId && rowId ? { kind: 'word.deleteTableRow', tableId, rowId } : undefined],
+    [['左侧插入列', 'Insert column left'], 'columns-2', tableId && cellId
+      ? { kind: 'word.insertTableColumn', tableId, referenceCellId: cellId, gridOffset: 0 } : undefined],
+    [['右侧插入列', 'Insert column right'], 'columns-3', tableId && cellId
+      ? { kind: 'word.insertTableColumn', tableId, referenceCellId: cellId, gridOffset: Math.max(1, numeric(target.cell?.colSpan)) } : undefined],
+    [['删除列', 'Delete column'], 'trash-2', tableId && cellId ? { kind: 'word.deleteTableColumn', tableId, cellId } : undefined],
+  ] as const;
+}
+
+export function wordTableContextActions(tools: OfficeTools, target: WordSelection) {
+  return cellStructureActions(target).filter(([, , command]) => command)
+    .map(([caption, glyph, command]) => tools.item(caption, command, glyph));
+}
+
 export function wordTableRibbon(tools: OfficeTools, target: WordSelection, trackChanges: boolean) {
   const table = target.table;
   if (!table) return;
@@ -56,18 +79,9 @@ export function wordTableRibbon(tools: OfficeTools, target: WordSelection, track
   const authoredOuter = String(currentOuter.style ?? '');
   const borderStyle = outerStyles.some(([id]) => id === authoredOuter) ? authoredOuter : 'single';
   const borderColor = /^#[0-9a-f]{6}$/iu.test(String(currentOuter.color)) ? String(currentOuter.color) : '#405A73';
+  const structures = cellStructureActions(target).map(([caption, glyph, command]) => tools.command(caption, glyph, command));
   return { ...tools.tab('table', ['表格工具', 'Table tools'],
-    tools.group(['行和列', 'Rows and columns'],
-      tools.rows([
-        tools.command(['上方插入行', 'Insert row above'], 'rows-2', rowId ? { kind: 'word.insertTableRow', tableId, referenceRowId: rowId, position: 'before' } : undefined),
-        tools.command(['下方插入行', 'Insert row below'], 'rows-3', rowId ? { kind: 'word.insertTableRow', tableId, referenceRowId: rowId, position: 'after' } : undefined),
-        tools.command(['删除行', 'Delete row'], 'trash-2', rowId ? { kind: 'word.deleteTableRow', tableId, rowId } : undefined),
-      ], [
-        tools.command(['左侧插入列', 'Insert column left'], 'columns-2', cellId ? { kind: 'word.insertTableColumn', tableId, referenceCellId: cellId, gridOffset: 0 } : undefined),
-        tools.command(['右侧插入列', 'Insert column right'], 'columns-3', cellId ? { kind: 'word.insertTableColumn', tableId, referenceCellId: cellId,
-          gridOffset: Math.max(1, numeric(target.cell?.colSpan)) } : undefined),
-        tools.command(['删除列', 'Delete column'], 'trash-2', cellId ? { kind: 'word.deleteTableColumn', tableId, cellId } : undefined),
-      ])),
+    tools.group(['行和列', 'Rows and columns'], tools.rows(structures.slice(0, 3), structures.slice(3))),
     tools.group(['表格布局', 'Table layout'], tools.command(['重复标题行', 'Repeat header row'], 'heading',
       rowId ? { kind: 'word.setTableRowProperties', tableId, rowId, properties: { repeatHeader: !target.row?.repeatHeader } } : undefined,
       { pressed: Boolean(target.row?.repeatHeader) }),
