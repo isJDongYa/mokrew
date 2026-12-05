@@ -156,5 +156,5 @@ export async function checkPptxAnimationEditDesktop(context) {
     copyFileSync(join(project, name), join(savedChecklistSamples, 'pptx-58-animation-desktop-reopened.pptx'));
   }
   await toggleMax(false);
-  passed('PPTX-E037', 'PPTX-E278–E292', 'PPTX-R053', 'PPTX-R055', 'PPTX-R056', 'PPTX-R057', 'PPTX-V135');
+  passed('PPTX-E037', 'PPTX-E278–E292', 'PPTX-R053', 'PPTX-R055', 'PPTX-R056', 'PPTX-R057', 'PPTX-R415', 'PPTX-V135');
 }

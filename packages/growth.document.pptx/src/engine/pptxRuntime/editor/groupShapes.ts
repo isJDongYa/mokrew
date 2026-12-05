@@ -3,7 +3,7 @@ import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 import { applyPptxShapeStructureEdit } from '../presentation/editorShapesMedia.js';
 import { applyPptxShapeTransformEdit } from '../presentation/editorTextTransition.js';
 import { validatePptxPackageForSave } from '../presentation/validation.js';
-import { parsePptxPresentationAst } from './presentationAst.js';
+import { parsePptxPresentationAst } from '../parser/presentation.js';
 
 export const pptxGroupCommands = new Set(['presentation.groupShapes', 'presentation.ungroupShape']);
 

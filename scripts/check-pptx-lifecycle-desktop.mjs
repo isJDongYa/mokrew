@@ -249,19 +249,24 @@ export async function checkPptxLifecycleDesktop(context) {
   await seen(first, revisedDraft);
   await edit();
   const savedId = await activeDocument();
-  const read = data => host.runtime.dispatch('tool.invoke', {
-    session: originalSession, workspace: workspace.id, name: 'document_read', input: { id: savedId }, ...data,
-  });
-  let result = await read();
-  if (result.detailResource) result = JSON.parse(host.runtime.resources.bytes(result.detailResource).toString());
-  assert.equal(result.ok, true);
-  const model = JSON.parse(result.text);
+  const read = async pptx => {
+    let result = await host.runtime.dispatch('tool.invoke', {
+      session: originalSession, workspace: workspace.id, name: 'document_read', input: { id: savedId, pptx },
+    });
+    if (result.detailResource) result = JSON.parse(host.runtime.resources.bytes(result.detailResource).toString());
+    assert.equal(result.ok, true);
+    const reply = JSON.parse(result.text);
+    assert.equal(reply.content.kind, 'pptx.ast-selection');
+    return reply;
+  };
+  const [model, page] = await Promise.all([read({ scope: 'slides' }), read({ scope: 'slide', page: 1 })]);
   assert.equal(model.document.id, savedId);
-  assert.ok(model.content.presentation.slides[0].elements.some(element => element.text === revisedDraft));
-  const slides = model.content.presentation.slides;
-  const newSlide = String(Math.max(...slides.map(slide => Number(slide.id))) + 1);
+  assert.equal(page.document.revision, model.document.revision);
+  assert.ok(page.content.pptx.shapes.items.some(element => element.text === revisedDraft));
+  const { items: slides, total } = model.content.pptx.slides;
+  const newSlide = String(Math.max(...slides.map(slide => Number(slide.slideId))) + 1);
   const input = { id: savedId, revision: model.document.revision, command: { kind: 'document.batch', commands: [
-    { kind: 'presentation.addSlide', position: slides.length, name: 'Dispatch native sign-off' },
+    { kind: 'presentation.addSlide', position: total, name: 'Dispatch native sign-off' },
     { kind: 'presentation.setSlideBackground', slideId: newSlide, background: { color: '#B9D4E3' } },
   ] } };
   const written = await host.runtime.dispatch('tool.invoke', {
@@ -269,7 +274,7 @@ export async function checkPptxLifecycleDesktop(context) {
   });
   assert.equal(written.ok, true, JSON.stringify(written));
   assert.equal(written.value.revision, model.document.revision + 1);
-  const last = slides.length + 1;
+  const last = total + 1;
   await hit('select the new native page from the Agent’s typed transaction', '.office-nav [data-slide-number=' + JSON.stringify(String(last)) + ']');
   const verifyColor = () => until(() =>
     evaluate(`Boolean(${ui(surface(last))} && getComputedStyle(${ui(surface(last))}).backgroundColor === "rgb(185, 212, 227)")`),

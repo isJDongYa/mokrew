@@ -37,7 +37,9 @@ try {
   const texts = ['brief.txt', 'notes.md'];
   mkdirSync(nested, { recursive: true });
   for (const name of texts) writeFileSync(join(project, name), 'Fixture for ' + name);
-  const mediaFixture = fileURLToPath(new URL('../../../test_echo_code/test1/', import.meta.url));
+  const mediaFixture = process.env.MOKREW_TEST1_DIR
+    ? resolve(process.env.MOKREW_TEST1_DIR)
+    : fileURLToPath(new URL('../../../test_echo_code/test1/', import.meta.url));
   const markdownFixture = join(project, 'code', 'all_features.md');
   mkdirSync(join(project, 'code'));
   mkdirSync(join(project, 'files'));
@@ -300,6 +302,8 @@ try {
       backgrounds: ['./check-pptx-backgrounds-desktop.mjs', 'pptxBackgroundFixtures', 'checkPptxBackgroundsDesktop'],
       paper: ['./check-pptx-paper-fields-desktop.mjs', 'pptxPaperFixtures', 'checkPptxPaperFieldsDesktop'],
       lifecycle: ['./check-pptx-lifecycle-desktop.mjs', 'pptxLifecycleFixtures', 'checkPptxLifecycleDesktop'],
+      astRender: ['./check-pptx-ast-render-desktop.mjs', 'pptxAstRenderFixtures', 'checkPptxAstRenderDesktop'],
+      astIO: ['./check-pptx-ast-io-desktop.mjs', 'pptxAstIoFixtures', 'checkPptxAstIoDesktop'],
       oleFallback: ['./check-pptx-ole-fallback-desktop.mjs', 'pptxOleFallbackFixtures', 'checkPptxOleFallbackDesktop'],
       oleAttachments: ['./check-pptx-attachments-desktop.mjs', 'pptxAttachmentsFixtures', 'checkPptxAttachmentsDesktop'],
       diagrams: ['./check-pptx-diagrams-desktop.mjs', 'pptxDiagramFixtures', 'checkPptxDiagramsDesktop'],
@@ -1563,7 +1567,7 @@ try {
   for (const checkPptx of pptxScenarios) {
     await checkPptx({ openOffice, activeDocument, reopenSavedOffice, saveDocument, evaluate, until, shot, passed,
       hit, click, valueOf, toggleMax, resize, project, savedChecklistSamples, host, call, pressEnter, mouseClick, ui, mediaFixture,
-      waitForForm, readable, tree, desktopPid });
+      waitForForm, readable, tree, desktopPid, referenceDraft });
     if (await evaluate(`document.querySelectorAll('.dock').length === 1 && Boolean(${ui('[data-window=editor] .dock-nav-menu')})`)) {
       await toggleMax(false);
     }

@@ -1,7 +1,7 @@
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
-import { addPptxAstSlide } from './slideLifecycle.js';
-import { materializePptxPresentationAst } from './presentationMaterializer.js';
-import { parsePptxPresentationAst } from './presentationAst.js';
+import { addPptxAstSlide } from '../ast/slideLifecycle.js';
+import { materializePptxPresentationAst } from '../compiler/presentationMaterializer.js';
+import { parsePptxPresentationAst } from '../parser/presentation.js';
 import { applyPptxAddImageEdit } from '../presentation/editorShapesMedia.js';
 import { validatePptxPackageForSave } from '../presentation/validation.js';
 

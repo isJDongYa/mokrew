@@ -3,7 +3,7 @@ import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 import { applyPptxChartSourceEdit } from '../presentation/editorChart.js';
 import { isPptxChartAppearanceEdit } from '../presentation/chartAppearance.js';
 import { validatePptxPackageForSave } from '../presentation/validation.js';
-import { parsePptxPresentationAst } from './presentationAst.js';
+import { parsePptxPresentationAst } from '../parser/presentation.js';
 
 export const isPptxChartSourceEdit = kind => kind === 'presentation.setChartType' || kind === 'presentation.setChartSeriesSource'
   || kind === 'presentation.addChartSeries' || isPptxChartAppearanceEdit(kind);

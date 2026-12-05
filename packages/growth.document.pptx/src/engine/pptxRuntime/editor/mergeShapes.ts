@@ -6,7 +6,7 @@ import { getOoxmlAttribute, ooxmlName, serializeOoxmlXml, setOoxmlAttribute } fr
 import { writeArchiveText } from '@mokrew/document/opc/opc/package';
 import { allDescendants, assertShapeUnlocked, ensureShapeProperties, findParent, requiredShape, slideEditContext, transformElement } from '../presentation/editorXmlSupport.js';
 import { validatePptxPackageForSave } from '../presentation/validation.js';
-import { parsePptxPresentationAst } from './presentationAst.js';
+import { parsePptxPresentationAst } from '../parser/presentation.js';
 
 type Canvas = typeof import('@napi-rs/canvas');
 type Box = { x:number; y:number; width:number; height:number };

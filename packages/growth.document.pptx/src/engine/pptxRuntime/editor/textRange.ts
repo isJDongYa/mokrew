@@ -13,7 +13,7 @@ import { validatePptxPackageForSave } from '../presentation/validation.js';
 import { setPptxTextWarp } from '../presentation/textWarp.js';
 import { patchPptxTextEffect, patchPptxTextScene } from '../presentation/textAppearance.js';
 import { preparePptxTextRelationships, reconcilePptxTextRelationships } from '../presentation/editorTextTransition.js';
-import { parsePptxPresentationAst } from './presentationAst.js';
+import { parsePptxPresentationAst } from '../parser/presentation.js';
 
 export const pptxTextRangeCommands = new Set(['presentation.formatTextRange', 'presentation.insertTextToken',
   'presentation.clearTextFormatting', 'presentation.setTextBoxProperties', 'presentation.setParagraphProperties']);

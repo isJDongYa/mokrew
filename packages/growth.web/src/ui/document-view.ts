@@ -2069,6 +2069,25 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     const range = slideTextRange?.slideId === slideId && ids.includes(slideTextRange.shapeId) ? { ...slideTextRange } : undefined;
     return { slideId, ids, cell: ids.length === 1 ? slideCell : undefined, range };
   }
+  function slideCanvasTextSelection(shape: HTMLElement, slideId: string): SlideTextRange | undefined {
+    const selection = window.getSelection();
+    if (!selection?.rangeCount || selection.isCollapsed || !shape.dataset.slideShape) return;
+    const selected = selection.getRangeAt(0);
+    const position = (node: Node, offset: number) => {
+      const run = (node instanceof Element ? node : node.parentElement)?.closest<HTMLElement>('[data-slide-text-offset]');
+      if (!run || run.closest('[data-slide-shape]') !== shape) return;
+      const length = Number(run.dataset.slideTextLength);
+      if (!Number.isSafeInteger(length) || length !== run.textContent?.length) return;
+      const prefix = window.document.createRange();
+      prefix.setStart(run, 0);
+      prefix.setEnd(node, offset);
+      return Number(run.dataset.slideTextOffset) + prefix.toString().length;
+    };
+    const start = position(selected.startContainer, selected.startOffset);
+    const end = position(selected.endContainer, selected.endOffset);
+    if (start === undefined || end === undefined || end <= start) return;
+    return { slideId, shapeId: shape.dataset.slideShape, start, end };
+  }
   function jumpToNativeSlide(slideId: string): HTMLElement | undefined {
     const index = list(obj(snapshot.presentation).slides).findIndex(item => item.id === slideId);
     if (index < 0) return;
@@ -4332,21 +4351,32 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   function pictureUrl(resource: string): Promise<string> {
     let pending = pictures.get(resource);
     if (!pending) {
-      pending = app.api<{ mime: string; base64: string }>('document.resource', { ...scope, resource: resource.replace(/^echo-resource:/, '') })
-        .then(value => 'data:' + value.mime + ';base64,' + value.base64);
+      const revision = document?.format === 'pptx' ? document.revision : undefined;
+      pending = app.api<{ mime: string; base64: string }>('document.resource', { ...scope,
+        resource: resource.replace(/^echo-resource:/, ''), ...(revision === undefined ? {} : { revision }),
+      }).then(value => {
+        if (revision !== undefined && document?.revision !== revision) {
+          throw new DOMException('The slide resource is from an older revision.', 'AbortError');
+        }
+        return 'data:' + value.mime + ';base64,' + value.base64;
+      });
       pictures.set(resource, pending);
     }
     return pending;
   }
-  function slideAssetScope(signal: AbortSignal) {
+  function slideAssetScope(signal: AbortSignal, revision: number) {
     const requests: Promise<unknown>[] = [];
-    const load = async (source: string): Promise<string> => {
+    const verify = () => {
       signal.throwIfAborted();
+      if (document?.revision !== revision) throw new DOMException('The slide revision changed while rendering.', 'AbortError');
+    };
+    const load = async (source: string): Promise<string> => {
+      verify();
       const resource = source.replace(/^echo-resource:/u, '');
       const cached = slidePictureSources.get(resource);
       if (cached) return cached;
-      const asset = await app.api<{ mime: string; base64: string }>('document.resource', { ...scope, resource }, signal);
-      signal.throwIfAborted();
+      const asset = await app.api<{ mime: string; base64: string }>('document.resource', { ...scope, resource, revision }, signal);
+      verify();
       const url = 'data:' + asset.mime + ';base64,' + asset.base64;
       slidePictureSources.set(resource, url);
       if (slidePictureSources.size > 48) slidePictureSources.delete(slidePictureSources.keys().next().value!);
@@ -4356,7 +4386,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     return {
       signal, load, track,
       url(source: string) { const request = load(source); track(request); return request },
-      async ready() { await Promise.all(requests); signal.throwIfAborted() },
+      async ready() { await Promise.all(requests); verify() },
     };
   }
   function slideMediaUrl(resource: string): Promise<string> {
@@ -4364,7 +4394,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     const existing = slideMediaSources.get(key);
     if (existing) return existing.ready;
     const { signal } = slideMediaRequests;
-    const ready = app.api<{ mime: string; base64: string }>('document.resource', { ...scope, resource: key }, signal)
+    const ready = app.api<{ mime: string; base64: string }>('document.resource', { ...scope, resource: key, revision: document?.revision }, signal)
       .then(({ mime, base64 }) => {
         signal.throwIfAborted();
         if (!/^(?:audio|video)\//iu.test(mime) && mime !== 'text/vtt') {
@@ -5455,11 +5485,23 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       anchor = { format: 'xlsx', sheet: sheetTarget.sheet, ranges: [...(sheetTarget.ranges?.length ? sheetTarget.ranges : [sheetTarget.range])] };
       excerpt = sheetTarget.value;
     } else if (document.format === 'pptx') {
-      const picked = slideNativeSelection();
-      if (!picked || !target.closest('.slide-surface')) return;
-      anchor = { format: 'pptx', slideId: picked.slideId, shapes: picked.ids, cell: picked.cell, range: picked.range };
-      const shapes = slideTargets(list(currentSlide().elements)).map(shape => shape.shape).filter(shape => picked.ids.includes(text(shape.id)));
-      excerpt = picked.range ? text(shapes.find(shape => shape.id === picked.range?.shapeId)?.text).slice(picked.range.start, picked.range.end)
+      const surface = target.closest<HTMLElement>('.slide-surface[data-document-page]');
+      const slideId = surface?.dataset.slideId;
+      if (!slideId) return;
+      const clicked = target.closest<HTMLElement>('[data-slide-shape]');
+      const clickedId = clicked?.dataset.slideShape;
+      const selection = slideNativeSelection();
+      const selected = selection?.slideId === slideId && (!clickedId || selection.ids.includes(clickedId)) ? selection : undefined;
+      const canvasRange = clicked && slideCanvasTextSelection(clicked, slideId);
+      const range = canvasRange || selected?.range;
+      const ids = canvasRange ? [canvasRange.shapeId] : selected?.ids.length ? selected.ids : clickedId ? [clickedId] : [];
+      if (!ids.length) return;
+      const cell = target.closest<HTMLElement>('[data-slide-cell]')?.dataset.slideCell ?? selected?.cell;
+      anchor = { format: 'pptx', slideId, shapes: ids, cell,
+        ...(range ? { range: { shapeId: range.shapeId, start: range.start, end: range.end } } : {}) };
+      const selectedSlide = list(obj(snapshot.presentation).slides).find(item => item.id === slideId);
+      const shapes = slideTargets(list(selectedSlide?.elements)).map(shape => shape.shape).filter(shape => ids.includes(text(shape.id)));
+      excerpt = range ? text(shapes.find(shape => shape.id === range.shapeId)?.text).slice(range.start, range.end)
         : shapes.map(shape => text(shape.text) || text(shape.name)).filter(Boolean).join('\n');
     } else {
       const selected = pdfNativeTextSelection();
@@ -5863,6 +5905,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   }
   function slideCanvas(base: Fields, item: Fields, deferBackground = false): HTMLDivElement {
     const surface = element('div', 'slide-surface');
+    if (typeof item.id === 'string') surface.dataset.slideId = item.id;
     if (item.hidden) { surface.dataset.hiddenSlide = ''; surface.setAttribute('aria-label', app.tr('slideHidden')) }
     const { width, height } = slideDimensions(base, item);
     surface.style.aspectRatio = String(width / height);
@@ -5874,10 +5917,13 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     if (fill.kind) paintSlideBackground(surface, fill, size, resource);
     else surface.style.background = color(item.background);
   }
-  async function renderSlidePage(base: Fields, item: Fields, thumbnail: boolean, paper: HTMLElement, signal: AbortSignal): Promise<void> {
-    const work = slideAssetScope(signal);
+  async function renderSlidePage(base: Fields, item: Fields, thumbnail: boolean, paper: HTMLElement,
+    signal: AbortSignal, revision: number): Promise<void> {
+    delete paper.dataset.documentRevision;
+    const work = slideAssetScope(signal, revision);
     slideSurface(base, item, thumbnail, undefined, paper, undefined, work);
     await work.ready();
+    paper.dataset.documentRevision = String(revision);
   }
   function nextSlideSelection(key: string, additive: boolean): string[] {
     if (!additive) return [key];
@@ -6157,10 +6203,19 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         } else {
           node.append(image);
         }
-      } else if (picture?.linked) {
+      } else if (picture) {
         const missing = element('div', 'office-slide-thumbnail-media');
-        missing.append(icon('image-off'), element('span', '', local(['链接图片', 'Linked picture'])));
-        missing.title = picture.linked;
+        const linked = !!shape.externalSource || ['vectorLink', 'link'].some(source =>
+          obj(obj(shape.pictureSources)[source]).targetMode === 'External');
+        const label = linked
+          ? local(['链接图片', 'Linked picture']) : local(['图片资源不可用', 'Picture resource unavailable']);
+        node.dataset.slideResourceState = linked ? 'external' : 'missing';
+        missing.append(icon('image-off'), element('span', '', label));
+        if (linked && picture.linked) missing.title = picture.linked;
+        if (accessible) {
+          missing.setAttribute('role', 'img');
+          missing.setAttribute('aria-label', [alternative(shape) || text(shape.name), label].filter(Boolean).join(' · '));
+        }
         node.append(missing);
       }
       if (shape.appearance3d && threeDimensionalFront) mountPptxDrawing3d(node,threeDimensionalFront,shape,pointSize);
@@ -6348,7 +6403,10 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         for (const run of runs) {
           const address = typeof shape.id === 'string' && !obj(shape.locks).noTextEdit ? { shapeId: shape.id, paragraph: index } : undefined;
           const segment = slideRun(run, editable, accessible, address, textFlow.fontSize);
-          if (editable) segment.dataset.slideTextOffset = String(textOffset);
+          if (editable && !run.math) {
+            segment.dataset.slideTextOffset = String(textOffset);
+            segment.dataset.slideTextLength = String(text(run.text).length);
+          }
           textOffset += text(run.text).length;
           if (run.fieldType) segment.dataset.slideField = text(run.fieldType);
           if (run.fieldType === 'slidenum') {
@@ -6358,7 +6416,16 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           applySlideRunStyle(segment, run, defaults, textFlow.fontSize, slideTypography, pictureUrl);
           line.append(segment);
         }
-        if (!runs.length) { const value = text(paragraph.text); line.append(value || '\u00a0'); textOffset += value.length }
+        if (!runs.length) {
+          const value = text(paragraph.text);
+          const segment = element('span', '', value || '\u00a0');
+          if (editable && value) {
+            segment.dataset.slideTextOffset = String(textOffset);
+            segment.dataset.slideTextLength = String(value.length);
+          }
+          line.append(segment);
+          textOffset += value.length;
+        }
         textBox.append(line);
         textOffset++;
       }
@@ -7070,6 +7137,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         if (editable) documentRoot.removeAttribute('role');
         else documentRoot.setAttribute('role', 'document');
         documentRoot.setAttribute('aria-label', document.name);
+        const revision = document.revision;
         const base = obj(snapshot.presentation);
         if (editable && slideMasterSelection) {
           mountSlideMasterView(app, base, navContent, documentRoot, slideMasterSelection,
@@ -7091,7 +7159,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           () => shapeIds, controller.signal);
         const pagesView = mountDocumentPages(app, documentRoot, pageTools, pages, {
           initial: slide + 1, signal: controller.signal, modeKey: savedSlide + (editable ? ':edit-mode' : ':mode'), defaultMode: editable ? 'single' : 'continuous',
-          populate: (index, signal) => renderSlidePage(base, slides[index - 1]!, false, pages[index - 1]!, signal),
+          populate: (index, signal) => renderSlidePage(base, slides[index - 1]!, false, pages[index - 1]!, signal, revision),
           cancelObsoletePages: !editable,
           slideSize: { width: (number(size.width) || 12_192_000) / 9525, height: (number(size.height) || 6_858_000) / 9525 },
           select: index => {
@@ -7138,7 +7206,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           ...(editable ? { move: (slideId: string, position: number) => command({ command: { kind: 'presentation.moveSlide', slideId, position } }) } : {}),
           thumbnail: item => {
             const paper = slideCanvas(base, item, true);
-            return { paper, render: signal => renderSlidePage(base, item, true, paper, signal) };
+            return { paper, render: signal => renderSlidePage(base, item, true, paper, signal, revision) };
           },
         });
         renderSlideNotes();
@@ -7290,6 +7358,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       const fetched = await get(merge ? { view: 'word-mail-merge-preview', ...merge } : undefined, controller.signal);
       const value = document ? fetched : await validateOfficeDraft(fetched, controller.signal);
       if (!value || disposed || controller.signal.aborted || generation !== sequence) return;
+      if (document?.format === 'pptx' && value.document.revision < document.revision) return;
       const changed = document?.revision !== value.document.revision;
       if (value.document.format === 'docx' && (changed || !wordTypography)) {
         const typography = await readWordTypography(list(obj(value.content.word).fonts), resource =>
@@ -7301,7 +7370,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       }
       if (value.document.format === 'pptx' && (changed || !slideTypography)) {
         const typography = await readSlideTypography(list(obj(value.content.presentation).embeddedFonts), resource =>
-          app.api<{ base64: string }>('document.resource', { ...scope, resource },controller.signal));
+          app.api<{ base64: string }>('document.resource', { ...scope, resource, revision: value.document.revision },controller.signal));
         if (disposed || controller.signal.aborted || generation !== sequence) return;
         for (const face of slideTypography?.faces ?? []) window.document.fonts.delete(face);
         for (const face of typography.faces) window.document.fonts.add(face);

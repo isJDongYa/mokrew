@@ -19,7 +19,7 @@ import { applyPptxSlideBackgroundEdit } from '../presentation/editorTextTransiti
 import { setSlideLayout } from '../presentation/editorSlideLifecycle.js';
 import { PPTX_HANDOUT_COUNTS, resolvePptxSlidePlaceholders } from '../presentation/presentationModel.js';
 import { validatePptxPackageForSave } from '../presentation/validation.js';
-import { parsePptxPresentationAst } from './presentationAst.js';
+import { parsePptxPresentationAst } from '../parser/presentation.js';
 
 const PLACEHOLDERS = new Set(['title', 'body', 'ctrTitle', 'subTitle', 'dt', 'sldNum', 'ftr', 'hdr', 'obj', 'chart', 'tbl',
   'clipArt', 'dgm', 'media', 'sldImg', 'pic']);

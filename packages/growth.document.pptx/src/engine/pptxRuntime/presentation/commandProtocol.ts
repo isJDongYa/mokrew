@@ -53,7 +53,7 @@ import {
   applyPptxShowOrganizationEdit,
   applyPptxAnimationEdit,
   applyPptxMediaPlaybackEdit,
-} from './editor.js';
+} from '../compiler/partWriters.js';
 import { applyPptxViewPropertiesEdit } from './viewProperties.js';
 import { applyPptxModernCommentEdit } from './modernComments.js';
 

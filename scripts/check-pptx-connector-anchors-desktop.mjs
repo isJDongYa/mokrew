@@ -43,6 +43,7 @@ export async function checkPptxConnectorAnchorsDesktop(context) {
   await resize(1536,950);
   await openOffice(name,surface);
   await hit('enter editing mode for connector',caption('编辑') + '.document-mode');
+  const initialBounds = (await shapes()).find(item => item.id === '8').bounds;
   await hit('select the native connector',shape(8) + '[data-slide-shape]');
   const handle = shape(8) + '.office-active-object [data-connector-end=start]';
   await exists(handle,'the active connector exposes its start handle');
@@ -66,6 +67,7 @@ export async function checkPptxConnectorAnchorsDesktop(context) {
   const first = await endpoints();
   assert.deepEqual(first.startConnection,{ shapeId:'6',index:1 });
   assert.deepEqual(first.endConnection,{ shapeId:'5',index:1 });
+  assert.notDeepEqual(first.bounds, initialBounds, 'dragging an endpoint also commits the connector transform');
 
   await hit('select the hexagon at the connected endpoint',shape(6) + '[data-slide-shape]');
   await hit('show View ribbon',ribbon + '[role=tab][data-office-tab=view]');
@@ -96,6 +98,6 @@ export async function checkPptxConnectorAnchorsDesktop(context) {
     mkdirSync(savedChecklistSamples,{recursive:true});
     copyFileSync(file,join(savedChecklistSamples,'pptx-43-connector-anchors-desktop-reopened.pptx'));
   }
-  passed('PPTX-E175');
+  passed('PPTX-E175', 'PPTX-E514');
   await toggleMax(false);
 }

@@ -10,9 +10,9 @@ import {
   visitOoxmlElements,
 } from '@mokrew/document/opc/ooxml/xmlAst';
 import { inspectPptxPackage } from './package.js';
+import { PptxParseError } from '../parser/diagnostics.js';
 
-export function validatePptxPackageForSave(entries) {
-  const inspection = inspectPptxPackage(entries);
+export function validatePptxPackageForSave(entries, inspection = inspectPptxPackage(entries)) {
   validateRelationshipTargets(entries, inspection);
   validateSlideDeclarations(inspection);
   for (const slide of inspection.parts.slides) validateShapeIds(entries, slide.partPath, inspection.profile.presentationml);
@@ -29,7 +29,11 @@ function validateRelationshipTargets(entries, inspection) {
       if (relationship.targetMode !== 'Internal') continue;
       const target = relationship.resolvedTarget.replace(/[?#].*$/u, '');
       if (!entries.has(target)) {
-        throw new Error(`PPTX relationship target is missing from ${set.sourcePart || '<package>'}: ${target}`);
+        throw new PptxParseError({
+          code: 'broken-relationship',
+          message: `PPTX relationship target is missing from ${set.sourcePart || '<package>'}: ${target}`,
+          location: { partPath: set.relationshipPart, relationshipId: relationship.id, target: relationship.target },
+        });
       }
       if (!ooxmlContentTypeForPart(inspection.packageModel.contentTypes, target)) {
         throw new Error(`PPTX relationship target has no content type: ${target}`);

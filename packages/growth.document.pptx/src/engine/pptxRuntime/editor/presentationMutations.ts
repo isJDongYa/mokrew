@@ -1,87 +1,30 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.pptx/src/pptxRuntime/ast/presentationAst.mjs
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
-import { createOpcDocumentPreview } from '@mokrew/document/opc/projection/documentPreview';
-import { normalizePartPath } from '@mokrew/document/opc/projection/pathUtils';
-import { parsePptxPresentationModel } from '../presentation/presentationModel.js';
 import { pptxTableThemeColors } from '../presentation/drawingModel.js';
 import { normalizePptxTablePaint, pptxTablePaintRegion } from '../presentation/tablePaint.js';
-import { setPptxAstSlideLayout } from './slideLayout.js';
-import { addPptxAstSlide, deletePptxAstSlide, duplicatePptxAstSlide } from './slideLifecycle.js';
-import { setPptxAstViewProperties } from './viewProperties.js';
-import { editPptxAstShowOrganization } from './showOrganization.js';
-import { pastePptxAstTableRange } from './tableRange.js';
-import { applyPptxAstSlideTransition } from './slideTransition.js';
+import { setPptxAstSlideLayout } from '../ast/slideLayout.js';
+import { addPptxAstSlide, deletePptxAstSlide, duplicatePptxAstSlide } from '../ast/slideLifecycle.js';
+import { setPptxAstViewProperties } from '../ast/viewProperties.js';
+import { editPptxAstShowOrganization } from '../ast/showOrganization.js';
+import { pastePptxAstTableRange } from '../ast/tableRange.js';
+import { applyPptxAstSlideTransition } from '../ast/slideTransition.js';
 import { editPptxAstImageProperties } from './imageProperties.js';
-import { editPptxAstMediaProperties } from './mediaProperties.js';
-import { editPptxAstAnimation } from './animations.js';
-import { editPptxAstShapeTreeStructure } from './shapeTreeStructure.js';
-import { arrangePptxAstShapes } from './shapeArrangement.js';
-import { editPptxAstTableStructure } from './tableStructure.js';
+import { editPptxAstMediaProperties } from '../ast/mediaProperties.js';
+import { editPptxAstAnimation } from '../ast/animations.js';
+import { editPptxAstShapeTreeStructure } from '../ast/shapeTreeStructure.js';
+import { arrangePptxAstShapes } from '../ast/shapeArrangement.js';
+import { editPptxAstTableStructure } from '../ast/tableStructure.js';
 import { pptxTableMarginInEmu } from '../presentation/tableTracks.js';
-import { editPptxAstLegacyComment } from './legacyComments.js';
+import { editPptxAstLegacyComment } from '../ast/legacyComments.js';
 import { PPTX_RELATIVE_SHAPE_ACTIONS } from '../presentation/editorConstants.js';
 import { validateSafePptxHyperlinkTarget } from '../presentation/editorTextTransition.js';
-import { replacePptxParagraphText } from './replaceTextRuns.js';
+import { replacePptxParagraphText } from '../ast/replaceTextRuns.js';
 import { pptxAspectRatioMatches } from '../presentation/aspectRatio.js';
 import { resolveDrawingShapeGeometry } from '@mokrew/document/drawing/shape-geometry';
 import { normalizeSlideBackground } from '../presentation/slideBackground.js';
-
-export const PPTX_PRESENTATION_AST_KIND = 'pptx.presentation-ast';
-
-export function parsePptxPresentationAst(entries) {
-  const resourcePaths = new Set();
-  const resourceMimeTypes = {};
-  const presentationModel = parsePptxPresentationModel(entries, (partPath, mimeType) => {
-    const normalized = normalizePartPath(partPath);
-    if (!normalized) return '';
-    resourcePaths.add(normalized);
-    if (mimeType) resourceMimeTypes[normalized] = mimeType;
-    return normalized;
-  });
-  const slides = Object.freeze(presentationModel.slides.map((slide) => Object.freeze({
-    ...slide,
-    elements: decorateElements(slide.elements, slide),
-    comments: Object.freeze(slide.comments.map((comment) => Object.freeze({
-      ...comment,
-      meta: cleanNodeMeta(`pptx:comment:${slide.id}:${comment.authorId}:${comment.id}`, `${comment.partPath}#author=${comment.authorId}&comment=${comment.id}`),
-    }))),
-    modernComments: Object.freeze(slide.modernComments.map((thread) => Object.freeze({
-      ...thread,
-      meta: cleanNodeMeta(`pptx:modern-comment:${slide.id}:${thread.id}`, `${thread.partPath}#comment=${thread.id}`),
-      replies: Object.freeze(thread.replies.map((reply) => Object.freeze({
-        ...reply,
-        meta: cleanNodeMeta(`pptx:modern-reply:${slide.id}:${reply.id}`, `${thread.partPath}#comment=${thread.id}&reply=${reply.id}`),
-      }))),
-    }))),
-    meta: cleanNodeMeta(`pptx:slide:${slide.id}`, slide.partPath),
-  })));
-  const presentation = Object.freeze({
-    ...presentationModel,
-    slides,
-    commentAuthors: Object.freeze(presentationModel.commentAuthors.map((author) => Object.freeze({
-      ...author,
-      meta: cleanNodeMeta(`pptx:comment-author:${author.id}`, `${author.partPath}#author=${author.id}`),
-    }))),
-    meta: cleanNodeMeta('pptx:presentation', presentationModel.partPath),
-  });
-  return Object.freeze({
-    kind: PPTX_PRESENTATION_AST_KIND,
-    meta: presentation.meta,
-    presentation,
-    resourcePaths: Object.freeze([...resourcePaths].sort()),
-    resourceMimeTypes: Object.freeze(resourceMimeTypes),
-    dirtyNodeIds: Object.freeze([]),
-    dirtyFields: Object.freeze({}),
-    slideOrderDirty: false,
-    tableEdits: Object.freeze([]),
-    commentEdits: Object.freeze([]),
-    chartDataEdits: Object.freeze([]),
-    animationEdits: Object.freeze([]),
-    shapeStructureEdits: Object.freeze([]),
-    structuralEdits: Object.freeze([]),
-  });
-}
+import { assertPptxPresentationAst } from '../ast/model.js';
+import { isPptxDrawingEffect, normalizePptxDrawingEffect, pptxDrawingEffectAppearance,
+  pptxDrawingEffectOrder } from '../presentation/drawingEffectValues.js';
 
 export function applyPptxAstCommand(ast, command, options = {}) {
   assertPptxPresentationAst(ast);
@@ -125,6 +68,9 @@ export function applyPptxAstCommand(ast, command, options = {}) {
       bounds: { ...element.bounds, ...element.naturalSize } });
   }
   if (command.kind === 'presentation.setShapeStyle') return setShapeStyle(ast, command);
+  if (command.kind === 'presentation.setPictureEffect' || command.kind === 'presentation.setShapeEffect') {
+    return setDrawingEffect(ast, command);
+  }
   if (command.kind === 'presentation.setTableCellText') return setTableCellText(ast, command);
   if (command.kind === 'presentation.setTableCellStyle') return setTableCellStyle(ast, command);
   if (command.kind === 'presentation.setTableCellPaint' || command.kind === 'presentation.clearTableDirectStyle') return setTablePaint(ast, command);
@@ -283,40 +229,6 @@ function moveSlide(ast, command) {
     inverse: Object.freeze({
       kind: 'presentation.moveSlide', slideId: command.slideId, position: previousPosition,
     }),
-  });
-}
-
-export function projectPptxPresentationAst({ ast, entries, filePath, resourceUrlBuilder }) {
-  assertPptxPresentationAst(ast);
-  const preview = createOpcDocumentPreview({
-    entries,
-    filePath,
-    format: 'pptx',
-    officeKind: 'presentation',
-    resourceUrlBuilder,
-    parseContent: ({ addResource }) => {
-      for (const partPath of ast.resourcePaths) addResource(partPath);
-      return { presentation: ast.presentation };
-    },
-  });
-  for (const [id, mimeType] of Object.entries(ast.resourceMimeTypes ?? {})) {
-    if (preview.resources[id]) preview.resources[id].mimeType = mimeType;
-  }
-  return preview;
-}
-
-export function assertPptxPresentationAst(ast) {
-  if (!ast || ast.kind !== PPTX_PRESENTATION_AST_KIND || !ast.presentation) {
-    throw new TypeError('PPTX presentation AST is invalid');
-  }
-}
-
-function cleanNodeMeta(nodeId, locator) {
-  return createNodeMeta({
-    nodeId,
-    sourceAnchor: { containerId: 'pptx-package', locator },
-    dirtyState: 'clean',
-    extensionSlots: [],
   });
 }
 
@@ -885,6 +797,57 @@ function assertShapeTransformUnlocked(shape, previous, next) {
   }
 }
 
+function setDrawingEffect(ast, command) {
+  const target = shapeContext(ast, command.slideId, command.shapeId);
+  const picture = command.kind === 'presentation.setPictureEffect';
+  if (picture ? target.element.type !== 'image' : target.element.type !== 'shape') {
+    throw new TypeError(picture ? 'PPTX picture effects require a still picture' : 'PPTX shape effects require a drawing shape');
+  }
+  if (target.element.locks?.noSelect === true) throw new Error('PPTX drawing effects are locked (noSelect)');
+  if (!(picture ? target.element.canEditPictureEffects : target.element.canEditShapeEffects)) {
+    throw new Error('PPTX drawing object has a complex effect container');
+  }
+  const { effect } = command;
+  if (!isPptxDrawingEffect(effect)) throw new TypeError('Unsupported PPTX drawing effect');
+  const previous = target.element.effects ?? [];
+  if (previous.filter(item => item.type === effect).length > 1) throw new Error('PPTX drawing object contains duplicate effects');
+  const source = command.settings === null ? null : normalizePptxDrawingEffect(effect, command.settings);
+  const value = source && pptxDrawingEffectAppearance(effect, source);
+  const originalIndex = previous.findIndex(item => item.type === effect);
+  if (value === null && originalIndex < 0) return noChange(ast);
+  if (value && originalIndex >= 0 && JSON.stringify(value) === JSON.stringify(previous[originalIndex])) return noChange(ast);
+
+  const effects = [...previous];
+  if (originalIndex >= 0) {
+    effects.splice(originalIndex, 1, ...(value ? [value] : []));
+  } else {
+    const later = pptxDrawingEffectOrder.slice(pptxDrawingEffectOrder.indexOf(effect) + 1);
+    const following = effects.findIndex(item => later.includes(item.type));
+    effects.splice(following < 0 ? effects.length : following, 0, value);
+  }
+  const next = Object.freeze(effects);
+  const elements = updateElement(target.slide.elements, target.element.id, element => Object.freeze({
+    ...element, effects: next, meta: dirtyNodeMeta(element.meta),
+  }));
+  const slides = replaceSlide(ast.presentation.slides, target.slideIndex, { ...target.slide, elements });
+  const result = rootChange(ast, {
+    nodeId: target.nodeId,
+    dirtyFields: ['effects'],
+    structuralChange: { kind: 'property', nodeId: target.nodeId, property: 'effects', before: previous, after: next },
+    inverse: { kind: 'pptx.internal.restore', commandKind: command.kind },
+    presentation: { ...ast.presentation, slides },
+  });
+  const writeback = Object.freeze({ kind: command.kind, slideId: target.slide.id, shapeId: target.element.id,
+    effect, source: source && Object.freeze({ attrs: Object.freeze(source.attrs),
+      ...(source.color ? { color: Object.freeze(source.color) } : {}) }),
+  });
+  return Object.freeze({
+    ...result,
+    changedParts: Object.freeze([target.slide.partPath]),
+    ast: Object.freeze({ ...result.ast, drawingEffectEdits: Object.freeze([...(ast.drawingEffectEdits ?? []), writeback]) }),
+  });
+}
+
 function setShapeStyle(ast, command) {
   if (command.fill === undefined && command.line === undefined) throw new TypeError('fill or line is required');
   const target = shapeContext(ast, command.slideId, command.shapeId);
@@ -1122,14 +1085,6 @@ function appendTableEdit(result, command) {
 
 function noChange(ast) {
   return Object.freeze({ ast, changed: false, changedNodeIds: Object.freeze([]) });
-}
-
-function decorateElements(elements, slide) {
-  return Object.freeze(elements.map((element) => Object.freeze({
-    ...element,
-    ...(element.children ? { children: decorateElements(element.children, slide) } : {}),
-    meta: cleanNodeMeta(`pptx:shape:${slide.id}:${element.id}`, `${slide.partPath}#shape=${element.id}`),
-  })));
 }
 
 function flattenElements(elements) {

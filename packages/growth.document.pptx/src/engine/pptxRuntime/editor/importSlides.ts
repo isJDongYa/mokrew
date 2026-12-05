@@ -17,7 +17,7 @@ import {
 import { applyPptxShowOrganizationEdit } from '../presentation/editorPresentationSettings.js';
 import { inspectPptxPackage, pptxRelationshipsFor } from '../presentation/package.js';
 import { validatePptxPackageForSave } from '../presentation/validation.js';
-import { parsePptxPresentationAst } from './presentationAst.js';
+import { parsePptxPresentationAst } from '../parser/presentation.js';
 
 const MAX_SOURCE_BYTES = 20 * 1024 * 1024;
 const MASTER_ID_START = 2_147_483_648;

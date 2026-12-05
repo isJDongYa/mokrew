@@ -1,8 +1,5 @@
-import { createNodeMeta } from '@mokrew/document/metadata/metadata';
-import { applyPptxShapeTransformEdit } from '../presentation/editorTextTransition.js';
-import { validatePptxPackageForSave } from '../presentation/validation.js';
-import { applyPptxAstCommand, parsePptxPresentationAst } from './presentationAst.js';
-import { materializePptxPresentationAst } from './presentationMaterializer.js';
+import type { PptxPresentationSnapshot } from '../ast/model.js';
+import { applyPptxAstCommand } from './presentationMutations.js';
 
 type Point = { x:number; y:number };
 type Box = Point & { width:number; height:number };
@@ -10,7 +7,7 @@ type Connection = { shapeId:string; index:number };
 type Model = { id:string; type:string; bounds:Box; rotation?:number; flipHorizontal?:boolean; flipVertical?:boolean;
   locks?: Record<string,boolean>; geometry?: { connections?: Point[] }; startConnection?:Connection; endConnection?:Connection; children?:Model[] };
 type Command = { slideId:string; shapeId:string; kind: string; startConnection?: Connection | null; endConnection?: Connection | null };
-type Ast = ReturnType<typeof parsePptxPresentationAst>;
+type Ast = PptxPresentationSnapshot<{ slides: readonly Slide[] }>;
 type Slide = { id:string; partPath:string; elements:Model[] };
 type Location = { shape:Model; siblings:Model[] };
 
@@ -56,49 +53,48 @@ function fitConnector(connector: Model, siblings: Model[], start?: Connection | 
     rotation:0, flipHorizontal:first.x>last.x, flipVertical:first.y>last.y };
 }
 
-export function editPptxConnectorAnchors(previous: Map<string, Uint8Array>, ast: Ast, command: Command) {
-  let entries = new Map(previous);
-  const slide = findSlide(ast,command.slideId);
-  const picked = slide && findLocation(slide.elements,command.shapeId);
-  if (!slide || !picked) throw new Error('PPTX connection object was not found');
-  const { shape,siblings } = picked;
-  const shapeIds = [shape.id];
+
+export function editPptxConnectorAnchors(ast: Ast, command: Command) {
+  const slide = findSlide(ast, command.slideId);
+  const location = slide && findLocation(slide.elements, command.shapeId);
+  if (!slide || !location) throw new Error('PPTX connection object was not found');
+  const { shape, siblings } = location;
+  const changes: NonNullable<ReturnType<typeof applyPptxAstCommand>>[] = [];
+  let current = ast;
+  const apply = (edit: Record<string, unknown>) => {
+    const change = applyPptxAstCommand(current, edit);
+    if (change?.changed) {
+      current = change.ast;
+      changes.push(Object.freeze({ ...change, changedParts: Object.freeze([slide.partPath]) }));
+    }
+  };
+  const refit = (connector: Model, frame: Model[], start?: Connection | null, end?: Connection | null) => {
+    const next = fitConnector(connector, frame, start, end);
+    const identical = Object.keys(next.bounds).every(key => next.bounds[key as keyof Box] === connector.bounds[key as keyof Box])
+      && (connector.rotation ?? 0) === next.rotation
+      && !!connector.flipHorizontal === next.flipHorizontal && !!connector.flipVertical === next.flipVertical;
+    if (!identical) apply({ kind: 'presentation.setShapeTransform', slideId: slide.id, shapeId: connector.id, ...next });
+  };
+
   if (command.kind === 'presentation.setConnectorConnections') {
     if (shape.type !== 'connector') throw new TypeError('Select a connector to attach its endpoints');
     if (!movable(shape)) throw new Error('The connector endpoints are locked');
     const { startConnection, endConnection } = command;
-    for (const connection of [startConnection,endConnection]) {
-      if (connection !== null && !attachment(siblings,shape,connection)) {
+    for (const reference of [startConnection, endConnection]) {
+      if (reference !== null && !attachment(siblings, shape, reference)) {
         throw new RangeError('Choose a valid connection site on a shape in the connector’s group');
       }
     }
-    const updated = applyPptxAstCommand(ast,command);
-    const transform = fitConnector(shape,siblings,startConnection,endConnection);
-    const same = Object.entries(transform.bounds).every(([key,value]) => shape.bounds[key as keyof Box] === value)
-      && !(shape.rotation ?? 0) && !!shape.flipHorizontal === transform.flipHorizontal && !!shape.flipVertical === transform.flipVertical;
-    if (!updated?.changed && same) return { entries:previous,ast,result:Object.freeze({ changed:false,changedNodeIds:[] }) };
-    if (updated?.changed) entries = materializePptxPresentationAst(updated.ast,previous);
-    if (!same) applyPptxShapeTransformEdit(entries,{ ...command, ...transform });
+    apply(command);
+    refit(shape, siblings, startConnection, endConnection);
   } else {
-    const edit = applyPptxAstCommand(ast,command);
-    if (!edit?.changed) return { entries: previous,ast,result:Object.freeze({ changed:false,changedNodeIds:[] }) };
-    entries = materializePptxPresentationAst(edit.ast,previous);
-    const moved = findLocation(findSlide(edit.ast,slide.id)!.elements,shape.id)!;
-    for (const connector of moved.siblings.filter(item => follows(item,shape.id))) {
-      applyPptxShapeTransformEdit(entries,{ ...command,shapeId:connector.id,
-        ...fitConnector(connector,moved.siblings,connector.startConnection,connector.endConnection) });
-      shapeIds.push(connector.id);
+    apply(command);
+    if (changes.length) {
+      const moved = findLocation(findSlide(current, slide.id)!.elements, shape.id)!;
+      for (const connector of moved.siblings.filter(item => follows(item, shape.id))) {
+        refit(connector, moved.siblings, connector.startConnection, connector.endConnection);
+      }
     }
   }
-  validatePptxPackageForSave(entries);
-  const next = parsePptxPresentationAst(entries);
-  const meta = createNodeMeta({ ...next.meta,dirtyState:'modified' });
-  const ids = Object.freeze(shapeIds.map(id => 'pptx:shape:' + slide.id + ':' + id));
-  return { entries,ast:Object.freeze({ ...next,meta,dirtyNodeIds:ids,presentation:Object.freeze({ ...next.presentation,meta }) }),
-    result:Object.freeze({ changed:true,changedNodeIds:ids,changedParts:Object.freeze([slide.partPath]),
-      structuralChanges:Object.freeze(ids.map(nodeId => Object.freeze({ kind:'property',nodeId,
-        property:command.kind === 'presentation.setConnectorConnections' ? 'connections' : 'transform' }))),
-      inverse:Object.freeze({ kind:'pptx.internal.restore',commandKind:command.kind }),
-    }),
-  };
+  return { ast: current, changes };
 }

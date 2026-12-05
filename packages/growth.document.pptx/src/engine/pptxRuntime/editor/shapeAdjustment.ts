@@ -6,7 +6,7 @@ import { getOoxmlAttribute, ooxmlName, serializeOoxmlXml, setOoxmlAttribute } fr
 import { assertShapeUnlocked, elementChildrenInNamespace, firstChildInNamespace, insertBeforeNamedChildren,
   requiredShape, slideEditContext } from '../presentation/editorXmlSupport.js';
 import { validatePptxPackageForSave } from '../presentation/validation.js';
-import { parsePptxPresentationAst } from './presentationAst.js';
+import { parsePptxPresentationAst } from '../parser/presentation.js';
 
 type Element = { id: string; bounds: { width: number; height: number }; children?: Element[] };
 type Adjustment = { kind: 'presentation.setShapeAdjustment'; slideId: string; shapeId: string; handle: number; values: Record<string,number> };

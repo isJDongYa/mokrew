@@ -34,9 +34,19 @@ export async function checkPptxRenderRecoveryDesktop(context) {
   };
   const capture = async mode => evaluate(`(() => {
     const original=window.fetch;
+    const previousKeySuffix = ':document-slide:' + ${JSON.stringify(await activeDocument())};
+    const previousKey = Object.keys(localStorage).find(key => key.endsWith(previousKeySuffix));
+    if (!previousKey) throw new Error('Source reader has no saved slide state');
+    const treeKey = previousKey.slice(0, -previousKeySuffix.length);
     const state=window.mokrewPptxRecovery={count:0,held:false,aborted:false,released:false,signals:[],restore(){window.fetch=original}};
     window.fetch=async (url,init) => {
       const args=url==='/api/action' && typeof init?.body==='string' && JSON.parse(init.body);
+      if (args?.action==='document.open' && args.args.path?.endsWith('/' + ${JSON.stringify(file)})) {
+        const response = await original(url,init);
+        const id = (await response.clone().json()).result?.id;
+        if (id) localStorage.setItem(treeKey + ':document-slide:' + id + ':mode', 'single');
+        return response;
+      }
       if (args?.action!=='document.resource' || args.args.resource!==${JSON.stringify(image2)}) return original(url,init);
       ++state.count;
       const justOnce=state.count===1;

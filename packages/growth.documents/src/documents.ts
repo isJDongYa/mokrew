@@ -46,6 +46,20 @@ const nativeDocumentCommandSchema = {
   },
   additionalProperties: true,
 };
+const pptxReadSelectorSchema = {
+  type: 'object',
+  description: '按需读取 PPTX 的当前 AST。形状和单页使用幻灯片 ID 或页码。表格、文本和图表数据可翻页读取。',
+  properties: {
+    scope: { type: 'string', enum: ['overview', 'slides', 'slide', 'shape', 'text', 'table', 'chart', 'notes', 'timing', 'resources'] },
+    slideId: { type: 'string', description: '演示 AST 返回的幻灯片 ID。' },
+    shapeId: { type: 'string', description: '当前幻灯片中 AST 返回的形状 ID。' },
+    page: { type: 'integer', minimum: 1 },
+    offset: { type: 'integer', minimum: 0, description: '使用上一页结果的 nextOffset 继续读取。' },
+    limit: { type: 'integer', minimum: 1, maximum: 100 },
+    seriesIndex: { type: 'integer', minimum: 0, description: '要读取的数据系列序号，从 0 开始。' },
+  },
+  additionalProperties: false,
+};
 
 function nativeDocumentCommand(value: unknown): NativeDocumentCommand {
   const command = record(value, '编辑命令');
@@ -414,6 +428,7 @@ export class Documents {
   }
   async preview(id: string, request: Fields = {}, signal?: AbortSignal): Promise<unknown> {
     const entry = this.get(id);
+    if (request.view === 'pptx-agent-ast' && entry.format !== 'pptx') throw new Error('请选择要读取 AST 的 PPTX 演示文稿。');
     const officeConversion = request.view === 'pdf-pptx-conversion' ? 'pptx'
       : request.view === 'pdf-xlsx-conversion' ? 'xlsx' : request.view === 'pdf-docx-conversion' ? 'docx' : undefined;
     if (officeConversion) {
@@ -449,7 +464,11 @@ export class Documents {
       }
       return { document: this.view(entry), content };
     }
-    return { document: this.view(entry), content: await provider.project(id, request, signal) };
+    const content = await provider.project(id, request, signal);
+    if (request.view === 'pptx-agent-ast' && this.get(id).revision !== entry.revision) {
+      throw new Error('演示文稿版本已更改，请重新读取。');
+    }
+    return { document: this.view(entry), content };
   }
 
   private async previewPdfOffice(entry:DocumentEntry,format:'pptx'|'xlsx'|'docx',pages:unknown,context:ToolContext) {
@@ -539,9 +558,16 @@ export class Documents {
     return { document: this.view(entry), reference: this.view(reference), content };
   }
 
-  async previewResource(id: string, resource: string): Promise<{ mime: string; base64: string }> {
-    const provider = await this.engine(this.get(id));
+  async previewResource(id: string, resource: string, revision?: unknown): Promise<{ mime: string; base64: string }> {
+    const entry = this.get(id);
+    if (entry.format === 'pptx' && revision !== undefined && revision !== entry.revision) {
+      throw new Error('演示文稿版本已更改，请重新读取资源。');
+    }
+    const provider = await this.engine(entry);
     const asset = await provider.asset(id, resource);
+    if (entry.format === 'pptx' && revision !== undefined && this.get(id).revision !== revision) {
+      throw new Error('演示文稿版本已更改，请重新读取资源。');
+    }
     if (!asset) throw new Error('找不到文档资源');
     return { mime: asset.mimeType, base64: Buffer.from(asset.bytes).toString('base64') };
   }
@@ -1135,14 +1161,17 @@ export class Documents {
         return { ok: true, text: JSON.stringify(value), value, views: [{ type: 'document', resource: value.id, name: value.name }] };
       });
     }, true));
-    this.tools.register(tool('document_read', '读取共享文档引擎的结构、当前文档 revision 和预览数据。', {
-      id: text, page: { type: 'integer' },
+    this.tools.register(tool('document_read', '读取共享文档引擎的结构和当前文档 revision。PPTX 可按需读取演示和形状的 AST。', {
+      id: text, page: { type: 'integer' }, pptx: pptxReadSelectorSchema,
     }, ['id'], (args, context) => {
       const value = document(args, context);
       return { canRetry: true,
         execute: async () => {
           const request = context.callId === undefined ? args : {};
-          const content = await this.preview(value.id, { ...request, page: args.page ?? 1 }, context.signal);
+          const pptx = args.pptx !== undefined || value.format === 'pptx' && request.view === undefined;
+          const content = await this.preview(value.id, pptx
+            ? { view: 'pptx-agent-ast', selector: args.pptx, page: args.page }
+            : { ...request, page: args.page ?? 1 }, context.signal);
           return { ok: true, text: JSON.stringify(content) };
         },
       };
@@ -1220,7 +1249,7 @@ export const documentOperations = {
   'document.pdfProtect': (owner, args, signal) => owner.protectPdf(documentId(owner, args, signal), args, owner.context(args, signal)),
   'document.pdfSign': (owner, args, signal) => owner.signPdf(documentId(owner, args, signal), args, owner.context(args, signal)),
   'document.pdfTimestamp': (owner, args, signal) => owner.timestampPdf(documentId(owner, args, signal), args, owner.context(args, signal)),
-  'document.resource': (owner, args, signal) => owner.previewResource(documentId(owner, args, signal), string(args.resource, '文档资源')),
+  'document.resource': (owner, args, signal) => owner.previewResource(documentId(owner, args, signal), string(args.resource, '文档资源'), args.revision),
   'document.mode': (owner, args, signal) => owner.mode(documentId(owner, args, signal), args.edit === true),
   'document.command': (owner, args, signal) => owner.command(documentId(owner, args, signal), args),
   'document.save': (owner, args, signal) => {

@@ -8,7 +8,7 @@ import { applyPptxAddTextShapeEdit } from '../presentation/editorShapesMedia.js'
 import { allocateShapeId, assertShapeUnlocked, elementChildrenInNamespace, elementText, findParent, firstChildInNamespace,
   requiredShape, setElementText, slideEditContext } from '../presentation/editorXmlSupport.js';
 import { validatePptxPackageForSave } from '../presentation/validation.js';
-import { parsePptxPresentationAst } from './presentationAst.js';
+import { parsePptxPresentationAst } from '../parser/presentation.js';
 
 export const pptxMathCommands = new Set(['presentation.insertMath', 'presentation.setMathSlot']);
 const compatibility = OOXML_NAMESPACE.markupCompatibility;

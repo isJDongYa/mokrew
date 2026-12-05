@@ -31,9 +31,10 @@ import {
   applyPptxTableRangeEdit,
   applyPptxTableStructureEdit,
   applyPptxTableStyleEdit,
-} from '../presentation/editor.js';
+} from './partWriters.js';
 import { applyPptxViewPropertiesEdit } from '../presentation/viewProperties.js';
 import { applyPptxShapeTextCharacters } from '../presentation/editorTextTransition.js';
+import { writePptxDrawingObjectEffect } from '../presentation/pictureShapeEffects.js';
 import { retainPptxCompatibilityBranches } from '../presentation/compatibilityWriteback.js';
 
 export function materializePptxPresentationAst(ast, sourceEntries) {
@@ -67,6 +68,7 @@ export function materializePptxPresentationAst(ast, sourceEntries) {
   for (const edit of ast.animationEdits) applyPptxAnimationEdit(entries, edit);
   for (const slide of ast.presentation.slides) materializeSlide(entries, ast, slide, dirtyNodeIds);
   for (const edit of ast.chartDataEdits) applyPptxChartDataEdit(entries, edit);
+  for (const edit of ast.drawingEffectEdits ?? []) writePptxDrawingObjectEffect(entries, edit);
   materializePresentationProperties(entries, ast, dirtyNodeIds);
   retainPptxCompatibilityBranches(sourceEntries, entries);
   return entries;

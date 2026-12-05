@@ -1,7 +1,8 @@
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 import { applyPptxAnimationEdit } from '../presentation/editorAnimationComments.js';
 import { validatePptxPackageForSave } from '../presentation/validation.js';
-import { applyPptxAstCommand, parsePptxPresentationAst } from './presentationAst.js';
+import { applyPptxAstCommand } from './presentationMutations.js';
+import { parsePptxPresentationAst } from '../parser/presentation.js';
 
 type Ast = ReturnType<typeof parsePptxPresentationAst>;
 type Command = { kind: string; slideId: string; animationId?: string; trigger?: string };

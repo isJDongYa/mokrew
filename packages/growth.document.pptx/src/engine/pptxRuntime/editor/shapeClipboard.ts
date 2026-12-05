@@ -15,9 +15,9 @@ import { applyPptxShapeTransformEdit } from '../presentation/editorTextTransitio
 import { applyGroupTransformToChild } from '../presentation/shapeGrouping.js';
 import { pptxRelationshipsFor } from '../presentation/package.js';
 import { validatePptxPackageForSave } from '../presentation/validation.js';
-import { parsePptxPresentationAst } from './presentationAst.js';
-import { captureSelectedTiming, mergeSelectedTiming, replacePaintedTiming } from './shapeClipboardTiming.js';
-import { prepareShapeFormat } from './shapeFormatPainter.js';
+import { parsePptxPresentationAst } from '../parser/presentation.js';
+import { captureSelectedTiming, mergeSelectedTiming, replacePaintedTiming } from '../ast/shapeClipboardTiming.js';
+import { prepareShapeFormat } from '../ast/shapeFormatPainter.js';
 
 const maxArchiveBytes = 20 * 1024 * 1024;
 const maxContentBytes = 60 * 1024 * 1024;
