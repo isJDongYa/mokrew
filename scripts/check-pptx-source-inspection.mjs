@@ -14,6 +14,7 @@ const { OOXML_NAMESPACE: ns } = await load('document', 'opc/ooxml/namespaces.js'
 const { decodeOoxmlXmlSource } = await load('document', 'opc/ooxml/xmlAst.js');
 const source = 'comparison-36-opaque-mce-lexicals.pptx';
 const strict = 'pptx-37-strict-channel-survey.pptx';
+const embedded = 'pptx-06-embedded-pictures-and-links.pptx';
 const slidePart = 'package/hall/inspection.xml';
 const strictSlide = 'ppt/slides/slide1.xml';
 const p = 'http://schemas.openxmlformats.org/presentationml/2006/main';
@@ -39,6 +40,30 @@ function report(name, bytes) {
   mkdirSync(artifacts, { recursive: true });
   writeFileSync(join(artifacts, name), bytes);
 }
+
+test('native table text preserves surrounding spaces in a schema-valid DrawingML run', async () => {
+  const current = fresh(embedded);
+  const text = ' Valve ';
+  try {
+    const before = await current.validateSchema({});
+    assert.equal(before.invalidParts, 0, JSON.stringify(before.issues));
+    const page = current.ast().presentation.slides[0];
+    assert.equal(current.apply({ kind: 'presentation.addTable', slideId: page.id,
+      bounds: { x: 1828800, y: 1234440, width: 4000001, height: 2606041 }, rows: 1, columns: 1,
+      cells: [[text]] }).changed, true);
+    assert.equal(current.state().legacyFallbackCount, 0);
+    const saved = current.save();
+    const reopened = fresh(embedded, saved);
+    try {
+      const schema = await reopened.validateSchema({});
+      assert.equal(schema.invalidParts, 0, JSON.stringify(schema.issues));
+      const table = reopened.ast().presentation.slides[0].elements.find(shape => shape.type === 'table');
+      assert.equal(table.rows[0].cells[0].text, text);
+      assert.match(decodeOoxmlXmlSource(reopened.readPart(page.partPath)), /<a:t> Valve <\/a:t>/u);
+      report('pptx-06-native-table-space-reopened.pptx', saved);
+    } finally { reopened.close() }
+  } finally { current.close() }
+});
 
 test('PPTX-V003 indexes each reachable normative source declaration by clause, component, and QName', () => {
   const [header, ...table] = readFileSync(join(design, 'pptx-xsd-coverage.tsv'), 'utf8').trimEnd().split('\n');

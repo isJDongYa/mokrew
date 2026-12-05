@@ -6681,7 +6681,7 @@ test('PPTX-E223 inserts a native standalone table with the interoperable table g
     cellId: staged.rows[1].cells[1].id, paragraphs: [{ runs: [{ text: 'Verified' }] }] });
   assert.equal(accessSlides(staging)[1].directElements.find(shape => shape.id === staged.id), pptx28Table(staging, 1));
   const stagedArchive = staging.serialize();
-  assert.match(packagePart(stagedArchive, accessPart(2)), /<a:t xml:space="preserve"> Valve <\/a:t>/u);
+  assert.match(packagePart(stagedArchive, accessPart(2)), /<a:t> Valve <\/a:t>/u);
   assert.deepEqual(pptx28Table(engine.pptx('staged-table.pptx', stagedArchive), 1).rows.map(row => row.cells.map(cell => cell.text)),
     [[' Valve ', 'Flow'], [' P17 ', 'Verified']]);
   const inserted = nativeChange('pptx', 28, session => ({

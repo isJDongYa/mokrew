@@ -68,7 +68,5 @@ function tableCell(value, profile) {
 }
 
 function textElement(value, profile) {
-  return ooxmlElement(ooxmlName('a', 't', profile.drawingml), value.startsWith(' ') || value.endsWith(' ')
-    ? [{ name: ooxmlName('xml', 'space', 'http://www.w3.org/XML/1998/namespace'), value: 'preserve' }]
-    : [], [{ kind: 'text', value }]);
+  return ooxmlElement(ooxmlName('a', 't', profile.drawingml), [], [{ kind: 'text', value }]);
 }
