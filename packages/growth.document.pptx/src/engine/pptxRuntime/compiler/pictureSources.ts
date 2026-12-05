@@ -8,8 +8,9 @@ import { cloneOoxmlNode, serializeOoxmlXml } from '@mokrew/document/opc/ooxml/xm
 import { removePptxPictureSources, writePptxPictureSourceMarkup } from '../ast/pictureCreation.js';
 import { relationshipAttributeValue } from '../presentation/editorSlideLifecycle.js';
 import { PPTX_SVG_EXTENSION_URI } from '../presentation/pictureResources.js';
-import { attribute, elementChildrenInNamespace, firstChild, firstChildInNamespace, firstDescendant, insertBeforeNamedChildren,
+import { attribute, elementChildrenInNamespace, firstChildInNamespace, firstDescendant, insertBeforeNamedChildren,
   relativeTarget, requiredShape, slideEditContext } from '../presentation/editorXmlSupport.js';
+import { activePptxPictureBlip } from './pictureMarkup.js';
 
 export function writePptxPictureSources(entries, edit) {
   const context = slideEditContext(entries, edit.slideId);
@@ -22,7 +23,7 @@ export function writePptxPictureSources(entries, edit) {
     insertBeforeNamedChildren(tree, cloneOoxmlNode(edit.syntax), ['extLst']);
   } else {
     const picture = requiredShape(context.slideRoot, edit.shapeId);
-    const blip = firstChild(firstChild(picture, 'blipFill'), 'blip');
+    const blip = activePptxPictureBlip(context.slideRoot, picture, profile.presentationml, profile.drawingml);
     if (picture.name.localName !== 'pic' || !blip) throw new Error(`PPTX shape is not a still image: ${edit.shapeId}`);
     if (edit.kind === 'paintPicture') {
       const drawing = profile.drawingml;
