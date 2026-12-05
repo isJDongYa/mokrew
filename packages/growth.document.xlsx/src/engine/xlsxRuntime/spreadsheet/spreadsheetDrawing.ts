@@ -1,9 +1,10 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/spreadsheetDrawing.mjs
-import { officePackageFromArchive, readArchiveText } from '@mokrew/document/opc/opc/package';
+import { inspectXlsxPartTree, readXlsxPackageGraph } from '../opc/partTrees.js';
+import { officePackageFromArchive } from '@mokrew/document/opc/opc/package';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
-import { childOoxmlElements, findOoxmlElements, firstOoxmlElement, getOoxmlAttribute, parseOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
+import { childOoxmlElements, findOoxmlElements, firstOoxmlElement, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { parseWordChartContent } from '../preview/wordDrawing.js';
 import { slicerDrawingNamespace,timelineDrawingNamespace } from './pivotLinkedParts.js';
 import { drawingObjectProperties, readWorksheetAnchorSource, readWorksheetCrop, readWorksheetShapeTree, worksheetDrawingObject } from './worksheetDrawingSource.js';
@@ -22,7 +23,7 @@ export function parseXlsxWorksheetDrawings(entries, worksheetRoot, context) {
     const relationshipId = getOoxmlAttribute(references[0], context.relationshipAttributeNamespace, 'id');
     if (!relationshipId)
         throw new Error('XLSX worksheet drawing relationship id is required');
-    const packageModel = parseOoxmlPackageModel(entries);
+    const packageModel = readXlsxPackageGraph(entries);
     const relationship = relationshipById(packageModel, context.worksheetPart, relationshipId);
     // A number of producers leave an unresolved drawing reference in otherwise
     // readable worksheet XML. It remains package-owned opaque content until a
@@ -33,7 +34,7 @@ export function parseXlsxWorksheetDrawings(entries, worksheetRoot, context) {
         || relationship.type !== `${context.documentRelationshipNamespace}/drawing`)
         throw new Error(`XLSX worksheet drawing relationship is invalid: ${relationshipId}`);
     const partPath = relationship.resolvedTarget;
-    const document = parseOoxmlXml(readArchiveText(entries, partPath), partPath);
+    const document = inspectXlsxPartTree(entries, partPath);
     const root = document.children.find((node) => node.kind === 'element');
     if (!root || !isSpreadsheetDrawing(root.name.namespaceUri) || root.name.localName !== 'wsDr')
         throw new Error(`XLSX spreadsheet drawing root is invalid: ${partPath}`);

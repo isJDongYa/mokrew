@@ -1,7 +1,7 @@
-import { readArchiveText } from '@mokrew/document/opc/opc/package';
+import { inspectXlsxPartTree } from '../opc/partTrees.js';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import type { parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
-import { childOoxmlElements, findOoxmlElements, firstOoxmlElement, getOoxmlAttribute, parseOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
+import { childOoxmlElements, findOoxmlElements, firstOoxmlElement, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { XLSX_WORKSHEET_EXTENSION_X14_NAMESPACE as x14, XLSX_WORKSHEET_EXTENSION_X15_NAMESPACE as x15 } from './worksheetExtension.js';
 
 const chartTypes = new Set<string>([OOXML_NAMESPACE.chart, OOXML_NAMESPACE.strictChart]);
@@ -59,7 +59,7 @@ function text(element?: Element): string | undefined {
 function root(entries: PartMap, path: string): Element | undefined {
   if (!entries.has(path)) return;
   try {
-    return parseOoxmlXml(readArchiveText(entries, path), path).children.find((node: { kind: string }) => node.kind === 'element') as Element | undefined;
+    return inspectXlsxPartTree(entries, path).children.find((node: { kind: string }) => node.kind === 'element') as Element | undefined;
   } catch { return undefined }
 }
 function target(relations: References, part: string, id: string | undefined, kind: string): string | undefined {

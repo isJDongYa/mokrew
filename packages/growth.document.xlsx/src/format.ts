@@ -7,6 +7,7 @@ import type { NativeSession } from '@mokrew/document/native';
 import { officePasswordRequiredCode } from '@mokrew/contracts/document-engine';
 import type { CanvasEnvironment } from '@mokrew/contracts/environment';
 import { sheetTextFont } from '@mokrew/document/xlsx/text-layout';
+import { readXlsxAgentView } from './engine/xlsxRuntime/ast/agentView.js';
 
 const release = (JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string }).version;
 
@@ -55,6 +56,7 @@ export function create(drawing?: CanvasEnvironment) {
       } } as unknown as NativeSession;
     },
     projection(value, request, signal) {
+      if (request.view === 'xlsx-agent-ast') return readXlsxAgentView(value.native?.ast?.(), request.selector);
       if (request.view === 'rtd-feed') return value.native?.readWorkbookView?.(request);
       if (request.view === 'sheet-copy-package') return value.native?.readWorkbookView?.(request);
       if (request.view === 'workbook-schema-validation') {

@@ -1,7 +1,7 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/filterEditor.mjs
-import { readArchiveText, writeArchiveText } from '@mokrew/document/opc/opc/package';
-import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName, parseOoxmlXml, serializeOoxmlXml, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
+import { readXlsxPartTree, writeXlsxPartTree } from '../opc/partTrees.js';
+import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
 import { inspectXlsxPackage } from './package.js';
 import { parseXlsxWorkbookModel } from './workbookModel.js';
 import { parseXlsxWorksheetModel } from './worksheetModel.js';
@@ -200,19 +200,16 @@ function openWorksheet(entries, sheetId) {
     if (sheet.kind !== 'worksheet')
         throw new Error(`XLSX ${sheet.kind} does not expose filters: ${sheet.name}`);
     parseXlsxWorksheetModel(entries, sheetId);
-    const source = readArchiveText(entries, sheet.partPath);
-    const document = parseOoxmlXml(source, sheet.partPath);
+    const document = readXlsxPartTree(entries, sheet.partPath);
     const root = document.children.find((node) => node.kind === 'element');
     if (!root || root.name.namespaceUri !== inspection.profile.spreadsheetml || root.name.localName !== 'worksheet') {
         throw new Error(`XLSX worksheet root is invalid: ${sheet.partPath}`);
     }
-    return { source, document, root, partPath: sheet.partPath, namespaceUri: inspection.profile.spreadsheetml };
+    return { document, root, partPath: sheet.partPath, namespaceUri: inspection.profile.spreadsheetml };
 }
 function finishWorksheet(entries, context) {
-    const serialized = serializeOoxmlXml(context.document);
-    if (serialized === context.source)
+    if (!writeXlsxPartTree(entries, context.partPath, context.document))
         return Object.freeze([]);
-    writeArchiveText(entries, context.partPath, serialized);
     return Object.freeze([context.partPath]);
 }
 function insertWorksheetElement(root, namespaceUri, element) {

@@ -1,6 +1,6 @@
-import { readArchiveText } from '@mokrew/document/opc/opc/package';
+import { inspectXlsxPartTree, readXlsxPackageGraph } from '../opc/partTrees.js';
 import { ooxmlContentTypeForPart, parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
-import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, parseOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
+import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { parseXlsxRichString } from './richText.js';
 
 type SchemaProfile = { spreadsheetml: string; relationshipAttributes: string; documentRelationships: string };
@@ -112,7 +112,7 @@ function logs(root: XmlElement, namespace: string, batch: string): XlsxRevisionR
 export function parseXlsxWorkbookRevisionHistory(entries: Map<string, Uint8Array>, inspection: Inspection): XlsxWorkbookRevisionHistory | undefined {
   const { profile, parts: { workbook } } = inspection;
   const { spreadsheetml: namespace } = profile;
-  const model = parseOoxmlPackageModel(entries);
+  const model = readXlsxPackageGraph(entries);
   const relationshipBase = profile.documentRelationships;
   const issues: RevisionPart[] = [];
   function relationships(from: string, kind: keyof typeof revisionPartType): Relationship[] {
@@ -125,7 +125,7 @@ export function parseXlsxWorkbookRevisionHistory(entries: Map<string, Uint8Array
       const definition = revisionPartType[kind];
       if (!path || relation.targetMode !== 'Internal' || !entries.has(path)) throw new Error('unavailableInternalPart');
       if (ooxmlContentTypeForPart(model.contentTypes, path) !== contentType + definition.content) throw new Error('wrongContentType');
-      const root = parseOoxmlXml(readArchiveText(entries, path), path).children.find((node: XmlNode) => node.kind === 'element') as XmlElement | undefined;
+      const root = inspectXlsxPartTree(entries, path).children.find((node: XmlNode) => node.kind === 'element') as XmlElement | undefined;
       if (root?.name.namespaceUri !== namespace || root?.name.localName !== definition.root) throw new Error('wrongRoot');
       return { path, root };
     } catch (error) {

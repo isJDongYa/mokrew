@@ -1,7 +1,8 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/metadataEditor.mjs
-import { readArchiveText, writeArchiveText } from '@mokrew/document/opc/opc/package';
-import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName, parseOoxmlXml, serializeOoxmlXml, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
+import { diffXlsxPartState, readXlsxPartTree, snapshotXlsxPartState, writeXlsxPartTree, xlsxXmlPartReader } from '../opc/partTrees.js';
+import { readArchiveText } from '@mokrew/document/opc/opc/package';
+import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
 import { parseXlsxMetadataModel, xlsxMetadataBlock, xlsxWorksheetMetadataIndexBase, } from './metadata.js';
 import { inspectXlsxPackage } from './package.js';
 import { compactXlsxValueMetadata } from './richValueEditor.js';
@@ -31,9 +32,8 @@ export function preserveXlsxMetadataIndexDialect(entries, originalBase) {
     // Once the last index zero is removed, a Transitional file is read as one-based.
     for (const sheet of parts.sheets) {
         if (sheet.kind !== 'worksheet') continue;
-        const source = readArchiveText(entries, sheet.partPath);
-        if (!/\b[cv]m\s*=/u.test(source)) continue;
-        const document = parseOoxmlXml(source, sheet.partPath);
+        if (!entries[xlsxXmlPartReader]?.(sheet.partPath) && !/\b[cv]m\s*=/u.test(readArchiveText(entries, sheet.partPath))) continue;
+        const document = readXlsxPartTree(entries, sheet.partPath);
         const root = requiredRoot(document, profile.spreadsheetml, 'worksheet', sheet.partPath);
         const data = firstOoxmlElement(root, profile.spreadsheetml, 'sheetData');
         if (!data) continue;
@@ -48,7 +48,7 @@ export function preserveXlsxMetadataIndexDialect(entries, originalBase) {
                 }
             }
         }
-        if (changed) writeArchiveText(entries, sheet.partPath, serializeOoxmlXml(document));
+        if (changed) writeXlsxPartTree(entries, sheet.partPath, document);
     }
 }
 
@@ -59,7 +59,7 @@ export function applyXlsxFormulaMetadataAssignment(entries, edit) {
     const reference = parseXlsxDirectFormulaReference(edit.formula.text);
     if (!reference)
         return Object.freeze([]);
-    const before = new Map(entries);
+    const before = snapshotXlsxPartState(entries);
     const metadata = parseXlsxMetadataModel(entries);
     if (!metadata)
         return Object.freeze([]);
@@ -88,11 +88,9 @@ export function applyXlsxFormulaMetadataAssignment(entries, edit) {
     const coerced = contentCategory(sourceCell.content) !== editContentCategory(edit.content);
     const records = assigned.filter(({ type }) => !coerced || type.behaviors.coerce);
     const coercionError = coerced && assigned.some(({ type }) => !type.behaviors.coerce);
-    const metadataSource = readArchiveText(entries, metadata.partPath);
-    const metadataDocument = parseOoxmlXml(metadataSource, metadata.partPath);
+    const metadataDocument = readXlsxPartTree(entries, metadata.partPath);
     const metadataRoot = requiredRoot(metadataDocument, inspection.profile.spreadsheetml, 'metadata', metadata.partPath);
-    const worksheetSource = readArchiveText(entries, destinationSheet.partPath);
-    const worksheetDocument = parseOoxmlXml(worksheetSource, destinationSheet.partPath);
+    const worksheetDocument = readXlsxPartTree(entries, destinationSheet.partPath);
     const worksheetRoot = requiredRoot(worksheetDocument, inspection.profile.spreadsheetml, 'worksheet', destinationSheet.partPath);
     const sheetData = firstOoxmlElement(worksheetRoot, inspection.profile.spreadsheetml, 'sheetData');
     if (!sheetData)
@@ -116,17 +114,13 @@ export function applyXlsxFormulaMetadataAssignment(entries, edit) {
     if (coercionError)
         writeXlsxTypedCellContent(cell, inspection.profile.spreadsheetml, { kind: 'error', code: '#VALUE!' }, edit.formula, workbook.properties.dateSystem, edit.cell);
     updateXlsxWorksheetDimension(worksheetRoot, sheetData, inspection.profile.spreadsheetml);
-    const metadataSerialized = serializeOoxmlXml(metadataDocument);
-    if (metadataSerialized !== metadataSource)
-        writeArchiveText(entries, metadata.partPath, metadataSerialized);
-    const worksheetSerialized = serializeOoxmlXml(worksheetDocument);
-    if (worksheetSerialized !== worksheetSource)
-        writeArchiveText(entries, destinationSheet.partPath, worksheetSerialized);
+    writeXlsxPartTree(entries, metadata.partPath, metadataDocument);
+    writeXlsxPartTree(entries, destinationSheet.partPath, worksheetDocument);
     compactXlsxCellMetadata(entries);
     const updated = parseXlsxMetadataModel(entries);
     if (updated)
         compactXlsxValueMetadata(entries, updated);
-    return Object.freeze(changedArchiveParts(before, entries));
+    return Object.freeze(diffXlsxPartState(before, entries));
 }
 function contentCategory(content) {
     if (!content)
@@ -155,21 +149,19 @@ function editContentCategory(content) {
 export function applyXlsxMetadataCellOperation(entries, worksheetPart, cells, operation, attributes = ['cm', 'vm']) {
     if (cells.length === 0)
         return Object.freeze([]);
-    const before = new Map(entries);
+    const before = snapshotXlsxPartState(entries);
     const metadata = parseXlsxMetadataModel(entries);
     if (!metadata)
         return Object.freeze([]);
     const inspection = inspectXlsxPackage(entries);
-    const worksheetSource = readArchiveText(entries, worksheetPart);
-    const worksheetDocument = parseOoxmlXml(worksheetSource, worksheetPart);
+    const worksheetDocument = readXlsxPartTree(entries, worksheetPart);
     const worksheetRoot = requiredRoot(worksheetDocument, inspection.profile.spreadsheetml, 'worksheet', worksheetPart);
     const sheetData = firstOoxmlElement(worksheetRoot, inspection.profile.spreadsheetml, 'sheetData');
     if (!sheetData)
         return Object.freeze([]);
     const targetCells = new Set(cells);
     const filteredAttributes = new Set(attributes);
-    const metadataSource = readArchiveText(entries, metadata.partPath);
-    const metadataDocument = parseOoxmlXml(metadataSource, metadata.partPath);
+    const metadataDocument = readXlsxPartTree(entries, metadata.partPath);
     const metadataRoot = requiredRoot(metadataDocument, inspection.profile.spreadsheetml, 'metadata', metadata.partPath);
     let metadataChanged = false;
     for (const { element: row, index: rowIndex } of resolveXlsxRows(sheetData, inspection.profile.spreadsheetml)) {
@@ -189,13 +181,9 @@ export function applyXlsxMetadataCellOperation(entries, worksheetPart, cells, op
             sheetData.children.splice(sheetData.children.indexOf(row), 1);
     }
     updateXlsxWorksheetDimension(worksheetRoot, sheetData, inspection.profile.spreadsheetml);
-    const worksheetSerialized = serializeOoxmlXml(worksheetDocument);
-    if (worksheetSerialized !== worksheetSource)
-        writeArchiveText(entries, worksheetPart, worksheetSerialized);
+    writeXlsxPartTree(entries, worksheetPart, worksheetDocument);
     if (metadataChanged) {
-        const metadataSerialized = serializeOoxmlXml(metadataDocument);
-        if (metadataSerialized !== metadataSource)
-            writeArchiveText(entries, metadata.partPath, metadataSerialized);
+        writeXlsxPartTree(entries, metadata.partPath, metadataDocument);
     }
     if (metadataChanged) {
         compactXlsxCellMetadata(entries);
@@ -203,7 +191,7 @@ export function applyXlsxMetadataCellOperation(entries, worksheetPart, cells, op
         if (updated)
             compactXlsxValueMetadata(entries, updated);
     }
-    return Object.freeze(changedArchiveParts(before, entries));
+    return Object.freeze(diffXlsxPartState(before, entries));
 }
 function filterCellMetadataAttribute(cell, attributeName, blocks, metadataRoot, containerName, operation) {
     const raw = getOoxmlAttribute(cell, undefined, attributeName);
@@ -298,13 +286,13 @@ export function internXlsxMetadataBlock(root, containerName, originalBlocks, rec
 /** Writes the block numbers and cell bindings already chosen by the workbook AST. */
 export function writeXlsxPlannedMetadata(entries, sheetData, namespaceUri, plan) {
     if (plan.additions.length) {
-        const document = parseOoxmlXml(readArchiveText(entries, plan.partPath), plan.partPath);
+        const document = readXlsxPartTree(entries, plan.partPath);
         const root = requiredRoot(document, namespaceUri, 'metadata', plan.partPath);
         for (const { kind, blockIndex, records } of plan.additions) {
             const written = internXlsxMetadataBlock(root, kind, [], records, plan.indexBase);
             if (written !== blockIndex) throw new Error('XLSX metadata write sequence is out of sync with the native workbook');
         }
-        writeArchiveText(entries, plan.partPath, serializeOoxmlXml(document));
+        writeXlsxPartTree(entries, plan.partPath, document);
     }
     const rows = new Map(resolveXlsxRows(sheetData, namespaceUri).map(({ element, index }) => [index, element]));
     for (const { ref, cm, vm } of plan.patches) {
@@ -332,7 +320,7 @@ export function compactXlsxCellMetadata(entries) {
         return;
     const inspection = inspectXlsxPackage(entries);
     const usage = metadataIndexUsage(entries, 'cm', inspection.profile.spreadsheetml);
-    const document = parseOoxmlXml(readArchiveText(entries, metadata.partPath), metadata.partPath);
+    const document = readXlsxPartTree(entries, metadata.partPath);
     const root = requiredRoot(document, inspection.profile.spreadsheetml, 'metadata', metadata.partPath);
     const container = firstOoxmlElement(root, root.name.namespaceUri, 'cellMetadata');
     if (!container)
@@ -348,7 +336,7 @@ export function compactXlsxCellMetadata(entries) {
             mapping.set(previous, next++);
     }
     setOoxmlAttribute(container, ooxmlName('', 'count', ''), String(mapping.size));
-    writeArchiveText(entries, metadata.partPath, serializeOoxmlXml(document));
+    writeXlsxPartTree(entries, metadata.partPath, document);
     rewriteWorksheetMetadataIndexes(entries, 'cm', mapping, inspection.profile.spreadsheetml);
 }
 function metadataIndexUsage(entries, attributeName, namespaceUri) {
@@ -356,7 +344,7 @@ function metadataIndexUsage(entries, attributeName, namespaceUri) {
     for (const sheet of inspectXlsxPackage(entries).parts.sheets) {
         if (sheet.kind !== 'worksheet')
             continue;
-        const document = parseOoxmlXml(readArchiveText(entries, sheet.partPath), sheet.partPath);
+        const document = readXlsxPartTree(entries, sheet.partPath);
         const root = requiredRoot(document, namespaceUri, 'worksheet', sheet.partPath);
         const sheetData = firstOoxmlElement(root, namespaceUri, 'sheetData');
         if (!sheetData)
@@ -375,8 +363,7 @@ function rewriteWorksheetMetadataIndexes(entries, attributeName, mapping, namesp
     for (const sheet of inspectXlsxPackage(entries).parts.sheets) {
         if (sheet.kind !== 'worksheet')
             continue;
-        const source = readArchiveText(entries, sheet.partPath);
-        const document = parseOoxmlXml(source, sheet.partPath);
+        const document = readXlsxPartTree(entries, sheet.partPath);
         const root = requiredRoot(document, namespaceUri, 'worksheet', sheet.partPath);
         const sheetData = firstOoxmlElement(root, namespaceUri, 'sheetData');
         if (!sheetData)
@@ -397,7 +384,7 @@ function rewriteWorksheetMetadataIndexes(entries, attributeName, mapping, namesp
             }
         }
         if (changed)
-            writeArchiveText(entries, sheet.partPath, serializeOoxmlXml(document));
+            writeXlsxPartTree(entries, sheet.partPath, document);
     }
 }
 function requiredRoot(document, namespaceUri, localName, partPath) {
@@ -406,18 +393,4 @@ function requiredRoot(document, namespaceUri, localName, partPath) {
         throw new Error(`XLSX ${localName} root is invalid: ${partPath}`);
     }
     return roots[0];
-}
-function changedArchiveParts(before, after) {
-    const paths = new Set([...before.keys(), ...after.keys()]);
-    return [...paths].filter((partPath) => !sameBytes(before.get(partPath), after.get(partPath))).sort();
-}
-function sameBytes(left, right) {
-    if (left === right)
-        return true;
-    if (!left || !right || left.byteLength !== right.byteLength)
-        return false;
-    for (let index = 0; index < left.byteLength; index += 1)
-        if (left[index] !== right[index])
-            return false;
-    return true;
 }

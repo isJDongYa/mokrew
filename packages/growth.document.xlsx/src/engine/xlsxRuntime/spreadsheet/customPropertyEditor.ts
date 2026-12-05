@@ -1,12 +1,12 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/customPropertyEditor.mjs
+import { diffXlsxPartState, readXlsxPackageGraph, readXlsxPartTree, snapshotXlsxPartState, writeXlsxPartTree, xlsxPartDrafts } from '../opc/partTrees.js';
 import * as path from 'node:path';
-import { readArchiveText, writeArchiveText } from '@mokrew/document/opc/opc/package';
 import { updateOoxmlContentTypes } from '@mokrew/document/opc/ooxml/contentTypes';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
 import { updateOoxmlRelationships } from '@mokrew/document/opc/ooxml/relationships';
-import { firstOoxmlElement, ooxmlElement, ooxmlName, parseOoxmlXml, serializeOoxmlXml, } from '@mokrew/document/opc/ooxml/xmlAst';
+import { firstOoxmlElement, ooxmlElement, ooxmlName, } from '@mokrew/document/opc/ooxml/xmlAst';
 import { decodeXlsxCustomPropertyBase64, } from './customProperty.js';
 import { inspectXlsxPackage } from './package.js';
 import { deleteOwnedPartGraph } from './workbookEditor.js';
@@ -14,7 +14,7 @@ import { parseXlsxWorkbookModel } from './workbookModel.js';
 import { parseXlsxWorksheetModel } from './worksheetModel.js';
 import { xlsxWorksheetChildOrder } from './worksheetSchema.js';
 export function applyXlsxSetWorksheetCustomPropertiesEdit(entries, edit) {
-    const before = new Map(entries);
+    const before = snapshotXlsxPartState(entries);
     const normalized = normalizeEdit(edit);
     const inspection = inspectXlsxPackage(entries);
     const sheet = parseXlsxWorkbookModel(entries).sheets.find(({ id }) => id === edit.sheetId);
@@ -24,11 +24,10 @@ export function applyXlsxSetWorksheetCustomPropertiesEdit(entries, edit) {
         throw new Error(`XLSX ${sheet.kind} does not expose worksheet custom properties: ${sheet.name}`);
     }
     const worksheet = parseXlsxWorksheetModel(entries, edit.sheetId);
-    const packageModel = parseOoxmlPackageModel(entries);
+    const packageModel = readXlsxPackageGraph(entries);
     const worksheetRelationships = packageModel.relationshipSets.find(({ sourcePart }) => sourcePart === sheet.partPath)?.relationships ?? [];
     const planned = planProperties(entries, normalized, worksheet.customProperties, worksheetRelationships, sheet.partPath);
-    const source = readArchiveText(entries, sheet.partPath);
-    const document = parseOoxmlXml(source, sheet.partPath);
+    const document = readXlsxPartTree(entries, sheet.partPath);
     const root = requiredWorksheetRoot(document, inspection.profile.spreadsheetml, sheet.partPath);
     const existingContainer = firstOoxmlElement(root, inspection.profile.spreadsheetml, 'customProperties');
     if (existingContainer)
@@ -45,14 +44,14 @@ export function applyXlsxSetWorksheetCustomPropertiesEdit(entries, edit) {
         ]));
         insertWorksheetChild(root, container);
     }
-    writeArchiveText(entries, sheet.partPath, serializeOoxmlXml(document));
+    writeXlsxPartTree(entries, sheet.partPath, document);
     const contentTypeOverrides = {};
     for (const property of planned) {
         entries.set(property.partPath, new Uint8Array(property.bytes));
         contentTypeOverrides[property.partPath] = property.contentType;
     }
     if (Object.keys(contentTypeOverrides).length > 0) {
-        updateOoxmlContentTypes(entries, { overrides: contentTypeOverrides });
+        updateOoxmlContentTypes(entries, { overrides: contentTypeOverrides }, xlsxPartDrafts(entries));
     }
     const usedIds = new Set(planned.map(({ relationshipId }) => relationshipId));
     const removeIds = worksheet.customProperties
@@ -71,20 +70,20 @@ export function applyXlsxSetWorksheetCustomPropertiesEdit(entries, edit) {
                 || existing.resolvedTarget !== planned.find(({ relationshipId }) => relationshipId === mutation.id).partPath;
         }),
         removeIds,
-    });
+    }, xlsxPartDrafts(entries));
     const retainedTargets = new Set(planned.map(({ partPath }) => partPath));
     for (const partPath of new Set(worksheet.customProperties.map((property) => property.partPath))) {
         if (retainedTargets.has(partPath))
             continue;
-        const currentModel = parseOoxmlPackageModel(entries);
+        const currentModel = readXlsxPackageGraph(entries);
         const incoming = currentModel.relationshipSets.some((set) => set.relationships.some((relationship) => relationship.targetMode === 'Internal' && splitTargetSuffix(relationship.resolvedTarget) === partPath));
         if (!incoming && entries.has(partPath))
             deleteOwnedPartGraph(entries, currentModel, partPath);
     }
-    updateOoxmlContentTypes(entries, { cleanupOrphans: true, cleanupUnusedDefaults: true });
+    updateOoxmlContentTypes(entries, { cleanupOrphans: true, cleanupUnusedDefaults: true }, xlsxPartDrafts(entries));
     removeEmptyRelationshipPart(entries, sheet.partPath);
     parseXlsxWorksheetModel(entries, edit.sheetId);
-    return Object.freeze(changedArchiveParts(before, entries));
+    return Object.freeze(diffXlsxPartState(before, entries));
 }
 function normalizeEdit(edit) {
     if (typeof edit.sheetId !== 'string' || !edit.sheetId.trim()) {
@@ -204,13 +203,9 @@ function removeEmptyRelationshipPart(entries, sourcePart) {
     const relationshipPart = path.posix.join(path.posix.dirname(sourcePart), '_rels', `${path.posix.basename(sourcePart)}.rels`);
     if (!entries.has(relationshipPart))
         return;
-    const relationships = parseOoxmlPackageModel(entries).relationshipSets.find(({ relationshipPart: candidate }) => candidate === relationshipPart)?.relationships ?? [];
+    const relationships = readXlsxPackageGraph(entries).relationshipSets.find(({ relationshipPart: candidate }) => candidate === relationshipPart)?.relationships ?? [];
     if (relationships.length === 0)
         entries.delete(relationshipPart);
-}
-function changedArchiveParts(before, after) {
-    const paths = new Set([...before.keys(), ...after.keys()]);
-    return [...paths].filter((partPath) => !sameBytes(before.get(partPath), after.get(partPath))).sort();
 }
 function sameBytes(left, right) {
     if (left === right)

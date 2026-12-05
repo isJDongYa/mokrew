@@ -1,8 +1,8 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/threadedComments.mjs
-import { readArchiveText } from '@mokrew/document/opc/opc/package';
+import { inspectXlsxPartTree, readXlsxPackageGraph } from '../opc/partTrees.js';
 import { parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
-import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, parseOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
+import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { formatXlsxCellReference, parseXlsxCellReference } from './cellReference.js';
 import { xlsxThreadPlaceholderId } from './comments.js';
 
@@ -13,7 +13,7 @@ export const XLSX_THREADED_COMMENTS_CONTENT_TYPE = 'application/vnd.ms-excel.thr
 export const XLSX_PERSON_CONTENT_TYPE = 'application/vnd.ms-excel.person+xml';
 
 export function parseXlsxThreadedReview(entries, context) {
-    const model = parseOoxmlPackageModel(entries);
+    const model = readXlsxPackageGraph(entries);
     const personRelationships = model.relationshipSets.find(({ sourcePart }) => sourcePart === context.workbookPart)?.relationships
         .filter(({ type }) => type === XLSX_PERSON_RELATIONSHIP) ?? [];
     if (personRelationships.length > 1)
@@ -27,7 +27,7 @@ export function parseXlsxThreadedReview(entries, context) {
     if (!commentRelationships[0])
         return Object.freeze({ persons: Object.freeze(persons), comments: Object.freeze([]), conversations: Object.freeze([]) });
     const partPath = commentRelationships[0].resolvedTarget;
-    const document = parseOoxmlXml(readArchiveText(entries, partPath), partPath);
+    const document = inspectXlsxPartTree(entries, partPath);
     const root = document.children.find((node) => node.kind === 'element');
     if (!root || root.name.namespaceUri !== XLSX_THREADED_COMMENTS_NAMESPACE || root.name.localName !== 'ThreadedComments')
         throw new Error(`XLSX threaded-comments root is invalid: ${partPath}`);
@@ -90,7 +90,7 @@ export function parseXlsxThreadedReview(entries, context) {
 }
 
 function parsePersons(entries, partPath) {
-    const document = parseOoxmlXml(readArchiveText(entries, partPath), partPath);
+    const document = inspectXlsxPartTree(entries, partPath);
     const root = document.children.find((node) => node.kind === 'element');
     if (!root || root.name.namespaceUri !== XLSX_THREADED_COMMENTS_NAMESPACE || root.name.localName !== 'personList')
         throw new Error(`XLSX persons root is invalid: ${partPath}`);

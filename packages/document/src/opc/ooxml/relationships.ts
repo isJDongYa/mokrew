@@ -7,6 +7,7 @@ import { updateOoxmlContentTypes } from './contentTypes.js';
 import { OOXML_NAMESPACE } from './namespaces.js';
 import { parseOoxmlPackageModel, resolveOoxmlInternalRelationshipTarget, } from './packageModel.js';
 import { childOoxmlElements, getOoxmlAttribute, ooxmlElement, ooxmlName, parseOoxmlXml, serializeOoxmlXml, setOoxmlAttribute, } from './xmlAst.js';
+import type { OoxmlPartDrafts } from './xmlAst.js';
 export function inspectOoxmlRelationshipGraph(entries) {
     const model = parseOoxmlPackageModel(entries);
     const issues = [];
@@ -49,17 +50,19 @@ export function assertOoxmlRelationshipGraph(entries) {
         .join('; ');
     throw new Error(`OPC relationship graph validation failed: ${summary}`);
 }
-export function updateOoxmlRelationships(entries, sourcePart, update) {
-    const normalizedSourcePart = normalizedRelationshipSource(entries, sourcePart);
+export function updateOoxmlRelationships(entries, sourcePart, update, xmlParts?: OoxmlPartDrafts) {
+    const current = xmlParts ?? entries;
+    const normalizedSourcePart = normalizedRelationshipSource(current, sourcePart);
     const mutations = (update.upsert ?? []).map((mutation) => normalizeMutation(normalizedSourcePart, mutation));
     const removeIds = (update.removeIds ?? []).map(validatedRelationshipId);
     assertUniqueMutationIds(mutations, removeIds);
     const relationshipPart = relationshipPartForSource(normalizedSourcePart);
-    const hadRelationshipPart = entries.has(relationshipPart);
-    const source = hadRelationshipPart
-        ? readArchiveText(entries, relationshipPart)
-        : '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"/>';
-    const document = parseOoxmlXml(source, relationshipPart);
+    const hadRelationshipPart = current.has(relationshipPart);
+    const document = hadRelationshipPart && xmlParts
+        ? xmlParts.read(relationshipPart)
+        : parseOoxmlXml(hadRelationshipPart
+            ? readArchiveText(entries, relationshipPart)
+            : '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"/>', relationshipPart);
     const root = relationshipRoot(document, relationshipPart);
     const relationships = indexRelationshipElements(root, relationshipPart);
     const added = new Set();
@@ -91,7 +94,7 @@ export function updateOoxmlRelationships(entries, sourcePart, update) {
                 continue;
             const target = getOoxmlAttribute(element, undefined, 'Target') ?? '';
             const resolvedTarget = resolveOoxmlInternalRelationshipTarget(normalizedSourcePart, target);
-            if (entries.has(relationshipPartPath(resolvedTarget)))
+            if (current.has(relationshipPartPath(resolvedTarget)))
                 continue;
             removeElement(root, element);
             relationships.delete(id);
@@ -103,11 +106,12 @@ export function updateOoxmlRelationships(entries, sourcePart, update) {
     const changed = added.size > 0 || updated.size > 0 || removed.size > 0;
     const changedParts = new Set();
     if (changed || (!hadRelationshipPart && relationships.size > 0)) {
-        writeArchiveText(entries, relationshipPart, serializeOoxmlXml(document));
+        if (xmlParts) xmlParts.write(relationshipPart, document);
+        else writeArchiveText(entries, relationshipPart, serializeOoxmlXml(document));
         changedParts.add(relationshipPart);
         const contentTypeReceipt = updateOoxmlContentTypes(entries, {
             defaults: { rels: 'application/vnd.openxmlformats-package.relationships+xml' },
-        });
+        }, xmlParts);
         if (contentTypeReceipt.changed)
             changedParts.add('[Content_Types].xml');
     }

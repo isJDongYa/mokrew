@@ -1,7 +1,7 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/smartTagEditor.mjs
-import { readArchiveText, writeArchiveText } from '@mokrew/document/opc/opc/package';
-import { firstOoxmlElement, ooxmlElement, ooxmlName, parseOoxmlXml, serializeOoxmlXml, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
+import { readXlsxPartTree, writeXlsxPartTree } from '../opc/partTrees.js';
+import { firstOoxmlElement, ooxmlElement, ooxmlName, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
 import { formatXlsxCellReference, parseXlsxCellReference } from './cellReference.js';
 import { inspectXlsxPackage } from './package.js';
 import { parseXlsxWorkbookModel } from './workbookModel.js';
@@ -21,8 +21,7 @@ export function applyXlsxSetSmartTagRegistryEdit(entries, edit) {
     if (dangling) {
         throw new Error(`XLSX smart tag type index ${dangling.typeIndex} is still referenced by worksheet ${dangling.sheet}`);
     }
-    const source = readArchiveText(entries, inspection.parts.workbook);
-    const document = parseOoxmlXml(source, inspection.parts.workbook);
+    const document = readXlsxPartTree(entries, inspection.parts.workbook);
     const root = requiredRoot(document, inspection.profile.spreadsheetml, 'workbook', inspection.parts.workbook);
     for (const localName of ['smartTagPr', 'smartTagTypes']) {
         const existing = firstOoxmlElement(root, inspection.profile.spreadsheetml, localName);
@@ -49,10 +48,8 @@ export function applyXlsxSetSmartTagRegistryEdit(entries, edit) {
         });
         insertWorkbookChild(root, container, 14);
     }
-    const serialized = serializeOoxmlXml(document);
-    if (serialized === source)
+    if (!writeXlsxPartTree(entries, inspection.parts.workbook, document))
         return Object.freeze([]);
-    writeArchiveText(entries, inspection.parts.workbook, serialized);
     parseXlsxWorkbookModel(entries);
     return Object.freeze([inspection.parts.workbook]);
 }
@@ -66,8 +63,7 @@ export function applyXlsxSetWorksheetSmartTagsEdit(entries, edit) {
         throw new Error(`XLSX ${sheet.kind} does not expose smart tags: ${sheet.name}`);
     parseXlsxWorksheetModel(entries, edit.sheetId);
     const cells = normalizeCellTags(edit.cells, workbook.smartTagTypes.length);
-    const source = readArchiveText(entries, sheet.partPath);
-    const document = parseOoxmlXml(source, sheet.partPath);
+    const document = readXlsxPartTree(entries, sheet.partPath);
     const root = requiredRoot(document, inspection.profile.spreadsheetml, 'worksheet', sheet.partPath);
     const existing = firstOoxmlElement(root, inspection.profile.spreadsheetml, 'smartTags');
     if (existing)
@@ -94,10 +90,8 @@ export function applyXlsxSetWorksheetSmartTagsEdit(entries, edit) {
         });
         insertWorksheetChild(root, container);
     }
-    const serialized = serializeOoxmlXml(document);
-    if (serialized === source)
+    if (!writeXlsxPartTree(entries, sheet.partPath, document))
         return Object.freeze([]);
-    writeArchiveText(entries, sheet.partPath, serialized);
     parseXlsxWorksheetModel(entries, edit.sheetId);
     return Object.freeze([sheet.partPath]);
 }

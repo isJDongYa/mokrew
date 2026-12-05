@@ -1,10 +1,10 @@
 // @ts-nocheck
+import { readXlsxPackageGraph, readXlsxPartTree, writeXlsxPartTree, writeXlsxTemplatePart, xlsxPartDrafts } from '../opc/partTrees.js';
 import { posix as path } from 'node:path';
-import { readArchiveText, writeArchiveText } from '@mokrew/document/opc/opc/package';
 import { updateOoxmlContentTypes } from '@mokrew/document/opc/ooxml/contentTypes';
 import { parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
 import { updateOoxmlRelationships } from '@mokrew/document/opc/ooxml/relationships';
-import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName, parseOoxmlXml, serializeOoxmlXml, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
+import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName, parseOoxmlXml, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { applyXlsxNativeReportCellWrites } from './analysisReportEditor.js';
 import { invalidateXlsxCalculationChain } from './calculationChain.js';
 import { inspectXlsxPackage } from './package.js';
@@ -32,7 +32,7 @@ export function applyXlsxPivotDefinition(entries,edit) {
   const {tablePart,cachePart,recordsPart}=xlsxPivotPartPaths(workbookPart,edit.cacheId);
   if([tablePart,cachePart,recordsPart].some(part=>entries.has(part))) throw new Error('A pivot package part already uses this identifier');
   const {spreadsheetml:ns, relationshipAttributes:relations,documentRelationships:relationTypes}=profile;
-  const model=parseOoxmlPackageModel(entries);
+  const model=readXlsxPackageGraph(entries);
   const idFor=part=>{
     const taken=new Set(model.relationshipSets.find(set=>set.sourcePart===part)?.relationships.map(item=>item.id));
     let index=1;
@@ -41,19 +41,19 @@ export function applyXlsxPivotDefinition(entries,edit) {
   };
   const addRelation=(from,to,type,id)=>updateOoxmlRelationships(entries,from,{
     upsert:[{id,type:relationTypes+'/'+type,target:path.relative(path.dirname(from),to),targetMode:'Internal'}],
-  });
+  }, xlsxPartDrafts(entries));
   const workbookLink=idFor(workbookPart);
-  writeArchiveText(entries,cachePart,cacheDefinition(edit,ns,relations));
-  writeArchiveText(entries,recordsPart,cacheRecords(edit,ns));
-  writeArchiveText(entries,tablePart,pivotDefinition(edit,ns));
+  writeXlsxTemplatePart(entries,cachePart,cacheDefinition(edit,ns,relations));
+  writeXlsxTemplatePart(entries,recordsPart,cacheRecords(edit,ns));
+  writeXlsxTemplatePart(entries,tablePart,pivotDefinition(edit,ns));
   addRelation(workbookPart,cachePart,'pivotCacheDefinition',workbookLink);
   addRelation(edit.destinationPart,tablePart,'pivotTable',idFor(edit.destinationPart));
   addRelation(cachePart,recordsPart,'pivotCacheRecords','rId1');
   addRelation(tablePart,cachePart,'pivotCacheDefinition','rId1');
   updateOoxmlContentTypes(entries,{overrides:{
     [cachePart]:content+'pivotCacheDefinition+xml',[recordsPart]:content+'pivotCacheRecords+xml',[tablePart]:content+'pivotTable+xml',
-  }});
-  const document=parseOoxmlXml(readArchiveText(entries,workbookPart),workbookPart);
+  }}, xlsxPartDrafts(entries));
+  const document=readXlsxPartTree(entries, workbookPart);
   const root=document.children.find(node=>node.kind==='element');
   let container=firstOoxmlElement(root,ns,'pivotCaches');
   if(!container) {
@@ -68,7 +68,7 @@ export function applyXlsxPivotDefinition(entries,edit) {
     {name:ooxmlName('echoPivotRel','id',relations),value:workbookLink},
   ]);
   container.children.push(declaration);
-  writeArchiveText(entries,workbookPart,serializeOoxmlXml(document));
+  writeXlsxPartTree(entries, workbookPart, document);
 }
 
 function pivotValue(value) {
@@ -138,7 +138,7 @@ function pivotDefinition(edit,ns) {
 }
 
 function sourceTree(entries,part) {
-  const document=parseOoxmlXml(readArchiveText(entries,part),part);
+  const document=readXlsxPartTree(entries, part);
   const root=document.children.find(node=>node.kind==='element');
   if(!root) throw new Error('Missing XLSX pivot part '+part);
   return {document,root};
@@ -174,8 +174,8 @@ export function applyXlsxPivotRevisionParts(entries,revision) {
         node.kind!=='element'||node.name.namespaceUri!==ns||!keys.has(node.name.localName))];
     }
     setOoxmlAttribute(cacheRoot,attr('recordCount'),String(first.records.length));
-    writeArchiveText(entries,cache.partPath,serializeOoxmlXml(cacheFile));
-    writeArchiveText(entries,cache.records.partPath,cacheRecords(first,ns));
+    writeXlsxPartTree(entries, cache.partPath, cacheFile);
+    writeXlsxTemplatePart(entries,cache.records.partPath,cacheRecords(first,ns));
 
   }
 
@@ -209,7 +209,7 @@ export function applyXlsxPivotRevisionParts(entries,revision) {
     if(firstIndex<0) throw new Error('Pivot report layout is missing');
     root.children=[...root.children.slice(0,firstIndex),...nativeChildren(root,newChildren),
       ...root.children.slice(firstIndex).filter(node=>!editable(node))];
-    writeArchiveText(entries,plan.table.partPath,serializeOoxmlXml(document));
+    writeXlsxPartTree(entries, plan.table.partPath, document);
     applyXlsxNativeReportCellWrites(entries,{sheetId:plan.sheetId,writes:plan.writes});
   }
   invalidateXlsxCalculationChain(entries);

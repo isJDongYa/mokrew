@@ -37,7 +37,9 @@ try {
   const texts = ['brief.txt', 'notes.md'];
   mkdirSync(nested, { recursive: true });
   for (const name of texts) writeFileSync(join(project, name), 'Fixture for ' + name);
-  const mediaFixture = fileURLToPath(new URL('../../../test_echo_code/test1/', import.meta.url));
+  const mediaFixture = process.env.MOKREW_TEST1_DIR
+    ? resolve(process.env.MOKREW_TEST1_DIR)
+    : fileURLToPath(new URL('../../../test_echo_code/test1/', import.meta.url));
   const markdownFixture = join(project, 'code', 'all_features.md');
   mkdirSync(join(project, 'code'));
   mkdirSync(join(project, 'files'));
@@ -204,6 +206,7 @@ try {
       paginationParity: ['./check-xlsx-pagination-parity-desktop.mjs', 'xlsxPaginationParityFixtures', 'checkXlsxPaginationParity'],
       pageBoundaries: ['./check-xlsx-page-boundaries-desktop.mjs', 'xlsxPageBoundaryFixtures', 'checkXlsxPageBoundaries'],
       nativeWriteback: ['./check-xlsx-native-writeback-desktop.mjs', 'xlsxNativeWritebackFixtures', 'checkXlsxNativeWriteback'],
+      astPipeline: ['./check-xlsx-ast-pipeline-desktop.mjs', 'xlsxAstPipelineFixtures', 'checkXlsxAstPipeline'],
       historyCleanup: ['./check-xlsx-history-cleanup-desktop.mjs', 'xlsxHistoryCleanupFixtures', 'checkXlsxHistoryCleanup'],
       foreignClipboard: ['./check-xlsx-foreign-clipboard-desktop.mjs', 'xlsxForeignClipboardFixtures', 'checkXlsxForeignClipboard'],
       authoredExtensions: ['./check-xlsx-authored-extensions-desktop.mjs', 'xlsxAuthoredExtensionFixtures', 'checkXlsxAuthoredExtensions'],

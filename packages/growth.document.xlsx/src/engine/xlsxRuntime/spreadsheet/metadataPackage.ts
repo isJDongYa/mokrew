@@ -1,7 +1,7 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/metadataPackage.mjs
+import { readXlsxPackageGraph, writeXlsxTemplatePart, xlsxPartDrafts } from '../opc/partTrees.js';
 import * as path from 'node:path';
-import { writeArchiveText } from '@mokrew/document/opc/opc/package';
 import { updateOoxmlContentTypes } from '@mokrew/document/opc/ooxml/contentTypes';
 import { parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
 import { updateOoxmlRelationships } from '@mokrew/document/opc/ooxml/relationships';
@@ -16,9 +16,9 @@ export function ensureXlsxMetadataPart(entries, inspection, baseName, relationsh
             throw new Error('Unable to allocate an XLSX metadata part path');
         partPath = path.posix.join(directory, 'metadata', `${baseName}${suffix}.xml`);
     }
-    writeArchiveText(entries, partPath, `<metadata xmlns="${inspection.profile.spreadsheetml}"/>`);
-    updateOoxmlContentTypes(entries, { overrides: { [partPath]: XLSX_SHEET_METADATA_CONTENT_TYPE } });
-    const packageModel = parseOoxmlPackageModel(entries);
+    writeXlsxTemplatePart(entries, partPath, `<metadata xmlns="${inspection.profile.spreadsheetml}"/>`);
+    updateOoxmlContentTypes(entries, { overrides: { [partPath]: XLSX_SHEET_METADATA_CONTENT_TYPE } }, xlsxPartDrafts(entries));
+    const packageModel = readXlsxPackageGraph(entries);
     const relationships = packageModel.relationshipSets
         .find(({ sourcePart }) => sourcePart === inspection.parts.workbook)?.relationships ?? [];
     updateOoxmlRelationships(entries, inspection.parts.workbook, {
@@ -28,7 +28,7 @@ export function ensureXlsxMetadataPart(entries, inspection, baseName, relationsh
                 target: path.posix.relative(path.posix.dirname(inspection.parts.workbook), partPath),
                 targetMode: 'Internal',
             }],
-    });
+    }, xlsxPartDrafts(entries));
     return partPath;
 }
 export function allocateXlsxPartPath(entries, directory, baseName) {

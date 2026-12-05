@@ -1,3 +1,4 @@
+import { readXlsxPackageGraph } from '../opc/partTrees.js';
 import { decodeOoxmlXmlSource, parseOoxmlXml, serializeOoxmlXml, getOoxmlAttribute, childOoxmlElements,
   ooxmlElement, ooxmlName, setOoxmlAttribute, cloneOoxmlNode } from '@mokrew/document/opc/ooxml/xmlAst';
 import { parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
@@ -107,7 +108,7 @@ function repeatStep(map: XmlMap, path: PathPart[]) {
 }
 
 function discover(entries: Entries, workbook: Workbook): XmlMap[] {
-  const model = parseOoxmlPackageModel(entries);
+  const model = readXlsxPackageGraph(entries);
   const {parts,profile} = inspectXlsxPackage(entries,model);
   const ns = profile.spreadsheetml as string;
   const links = (owner: string, role: string): string[] =>

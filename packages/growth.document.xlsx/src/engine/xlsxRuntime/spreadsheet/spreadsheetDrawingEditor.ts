@@ -1,12 +1,12 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/spreadsheetDrawingEditor.mjs
+import { diffXlsxPartState, readXlsxPackageGraph, readXlsxPartTree, snapshotXlsxPartState, writeXlsxPartTree, xlsxPartDrafts } from '../opc/partTrees.js';
 import * as path from 'node:path';
-import { readArchiveText, writeArchiveText } from '@mokrew/document/opc/opc/package';
 import { updateOoxmlContentTypes } from '@mokrew/document/opc/ooxml/contentTypes';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
 import { updateOoxmlRelationships } from '@mokrew/document/opc/ooxml/relationships';
-import { childOoxmlElements, cloneOoxmlNode, findOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName, parseOoxmlXml, serializeOoxmlXml, setOoxmlAttribute, visitOoxmlElements } from '@mokrew/document/opc/ooxml/xmlAst';
+import { childOoxmlElements, cloneOoxmlNode, findOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName, setOoxmlAttribute, visitOoxmlElements } from '@mokrew/document/opc/ooxml/xmlAst';
 import { inspectXlsxPackage } from './package.js';
 import { parseXlsxWorkbookModel } from './workbookModel.js';
 import { appendXlsxStandaloneChartSheet } from './workbookEditor.js';
@@ -34,14 +34,14 @@ const CHART_TYPES = new Map([['bar', 'barChart'], ['horizontalBar', 'barChart'],
 export function applyXlsxAddImageEdit(entries, edit) {
     validateText(edit.name, 'image name');
     validateText(edit.alt ?? '', 'image alternative text');
-    const before = new Map(entries);
+    const before = snapshotXlsxPartState(entries);
     const context = drawingContext(entries, edit.sheetId);
     const drawing = ensureDrawing(entries, context);
     const mediaPart = storeWorksheetImage(entries, context.inspection.parts.workbook, edit);
     const relationshipId = linkWorksheetImage(entries, drawing.partPath, mediaPart, context.inspection.profile);
     appendDrawing(entries, drawing, edit.anchor, createPicture(drawing, nextDrawingId(drawing.root), edit, relationshipId));
     parseXlsxWorksheetModel(entries, edit.sheetId);
-    return Object.freeze(changedParts(before, entries));
+    return Object.freeze(diffXlsxPartState(before, entries));
 }
 
 export function applyXlsxAddCameraEdit(entries, edit) {
@@ -86,7 +86,7 @@ export function applyXlsxAddAttachmentEdit(entries, edit) {
 
     const drawing=ensureDrawing(entries,context);
     const sheetPart=context.sheet.partPath;
-    const worksheet=parseOoxmlXml(readArchiveText(entries,sheetPart),sheetPart);
+    const worksheet=readXlsxPartTree(entries, sheetPart);
     const root=requiredWorksheetRoot(worksheet,context);
     let attachments=firstOoxmlElement(root,ns,'oleObjects');
     if(!attachments) {
@@ -97,12 +97,12 @@ export function applyXlsxAddAttachmentEdit(entries, edit) {
     const directory=path.posix.join(path.posix.dirname(source),'embeddings');
     const part=uniquePart(entries,directory,'oleObject','.bin');
     entries.set(part,createOfficeFileAttachment(name,bytes));
-    updateOoxmlContentTypes(entries,{overrides:{[part]:'application/vnd.openxmlformats-officedocument.oleObject'}});
+    updateOoxmlContentTypes(entries,{overrides:{[part]:'application/vnd.openxmlformats-officedocument.oleObject'}}, xlsxPartDrafts(entries));
     const image=storeWorksheetImage(entries,source,{mimeType:'image/png',dataBase64:edit.previewBase64});
     const fallback=linkWorksheetImage(entries,sheetPart,image,context.inspection.profile);
     const shapeImage=linkWorksheetImage(entries,drawing.partPath,image,context.inspection.profile);
     const relationship=allocateRelationshipId(relationshipsFor(entries,sheetPart),'rIdAttachment');
-    updateOoxmlRelationships(entries,sheetPart,{upsert:[{id:relationship,type:owner+'/oleObject',target:relative(sheetPart,part),targetMode:'Internal'}]});
+    updateOoxmlRelationships(entries,sheetPart,{upsert:[{id:relationship,type:owner+'/oleObject',target:relative(sheetPart,part),targetMode:'Internal'}]}, xlsxPartDrafts(entries));
     const xdr=drawing.root.name.namespaceUri, prefix=ensureNamespace(root,'xdr',xdr), rPrefix=ensureNamespace(root,'r',r);
     const id=nextDrawingId(drawing.root);
     const to={row:from.row+1,column:from.column+3};
@@ -118,7 +118,7 @@ export function applyXlsxAddAttachmentEdit(entries, edit) {
         unqualified('progId','Package'),unqualified('dvAspect','DVASPECT_ICON'),unqualified('autoLoad',0),
         unqualified('shapeId',id),{name:ooxmlName(rPrefix,'id',r),value:relationship},
     ],[settings]));
-    writeArchiveText(entries,sheetPart,serializeOoxmlXml(worksheet));
+    writeXlsxPartTree(entries, sheetPart, worksheet);
     parseXlsxWorksheetModel(entries,edit.sheetId);
 }
 
@@ -183,7 +183,7 @@ export function applyXlsxReplaceDrawingImageEdit(entries, edit) {
     const prefix = ensureNamespace(drawing.root, 'r', ns);
     setOoxmlAttribute(blip, ooxmlName(prefix, 'embed', ns), relationship);
     setOoxmlAttribute(blip, ooxmlName(prefix, 'link', ns), undefined);
-    writeArchiveText(entries, drawing.partPath, serializeOoxmlXml(drawing.document));
+    writeXlsxPartTree(entries, drawing.partPath, drawing.document);
     parseXlsxWorksheetModel(entries, edit.sheetId);
 }
 
@@ -193,7 +193,7 @@ export function applyXlsxSetDrawingAlternativeTextEdit(entries, edit) {
     const properties = drawingObjectProperties(object);
     if (!properties) throw new Error('XLSX drawing alternative text is not editable for this object');
     setOoxmlAttribute(properties, ooxmlName('', 'descr', ''), edit.alt || undefined);
-    writeArchiveText(entries, drawing.partPath, serializeOoxmlXml(drawing.document));
+    writeXlsxPartTree(entries, drawing.partPath, drawing.document);
 }
 
 function objectEditingContext(entries, edit) {
@@ -224,22 +224,22 @@ function addChart(entries, edit, pivot, titleReference) {
         if (typeof value !== 'string' || !value.trim() || /\[[^\]]+\]/u.test(value))
             throw new TypeError('XLSX chart series formulas must be non-external formulas');
     }
-    const before = new Map(entries);
+    const before = snapshotXlsxPartState(entries);
     const context = drawingContext(entries, edit.sheetId);
     const drawing = ensureDrawing(entries, context);
     const chartPart = uniquePart(entries, path.posix.join(path.posix.dirname(context.inspection.parts.workbook), 'charts'), 'chart', '.xml');
     const data = specs.map((spec, index) => ({ ...spec, index,
         data: pivot?.data ?? chartData(entries, context, edit.categoriesFormula, spec.valuesFormula) }));
     const linkedTitle = titleReference && { formula: titleReference, values: chartReferenceReader(entries, context)(titleReference) };
-    writeArchiveText(entries, chartPart, chartXml(context, edit, data, pivot, linkedTitle));
-    updateOoxmlContentTypes(entries, { overrides: { [chartPart]: CHART_CONTENT_TYPE } });
+    writeXlsxPartTree(entries, chartPart, chartDocument(context, edit, data, pivot, linkedTitle));
+    updateOoxmlContentTypes(entries, { overrides: { [chartPart]: CHART_CONTENT_TYPE } }, xlsxPartDrafts(entries));
     const relationships = relationshipsFor(entries, drawing.partPath);
     const relationshipId = allocateRelationshipId(relationships, 'rIdChart');
     updateOoxmlRelationships(entries, drawing.partPath, { upsert: [{ id: relationshipId,
-        type: `${context.inspection.profile.documentRelationships}/chart`, target: relative(drawing.partPath, chartPart), targetMode: 'Internal' }] });
+        type: `${context.inspection.profile.documentRelationships}/chart`, target: relative(drawing.partPath, chartPart), targetMode: 'Internal' }] }, xlsxPartDrafts(entries));
     appendDrawing(entries, drawing, edit.anchor, createGraphicFrame(drawing, nextDrawingId(drawing.root), edit, relationshipId));
     parseXlsxWorksheetModel(entries, edit.sheetId);
-    return Object.freeze(changedParts(before, entries));
+    return Object.freeze(diffXlsxPartState(before, entries));
 }
 
 export function applyXlsxCreatePivotChartEdit(entries, edit, workbookName) {
@@ -278,12 +278,12 @@ export function applyXlsxCreatePivotChartEdit(entries, edit, workbookName) {
     if (!values.length) throw new Error('XLSX PivotChart numeric report values are unavailable');
     const format = Math.max(-1, ...report.chartFormats.map(item => item.chart ?? -1)) + 1;
     if (format > 0xffffffff) throw new RangeError('XLSX PivotChart format identifiers are full');
-    const before = new Map(entries);
+    const before = snapshotXlsxPartState(entries);
     addChart(entries, { ...edit, categoriesFormula, valuesFormula, seriesName: report.dataFields[0].name }, {
         source: `[${workbookName}]${context.sheet.name}!${report.name}`, format, data: { categories, values },
     });
     appendPivotChartFormat(entries, context, report.partPath, format);
-    return Object.freeze(changedParts(before, entries));
+    return Object.freeze(diffXlsxPartState(before, entries));
 }
 
 function chartEditingContext(entries, edit, context = drawingContext(entries, edit.sheetId),
@@ -291,7 +291,7 @@ function chartEditingContext(entries, edit, context = drawingContext(entries, ed
     const drawing = drawings.find(item => item.id === edit.drawingId && item.kind === 'chart');
     if (!drawing?.chartPartPath) throw new Error('XLSX chart was not found in the worksheet');
     const part = drawing.chartPartPath;
-    const document = parseOoxmlXml(readArchiveText(entries, part), part);
+    const document = readXlsxPartTree(entries, part);
     const root = document.children.find(element => element.kind === 'element');
     const ns = root?.name.namespaceUri;
     if (ns !== OOXML_NAMESPACE.chart && ns !== OOXML_NAMESPACE.strictChart)
@@ -304,7 +304,7 @@ function chartEditingContext(entries, edit, context = drawingContext(entries, ed
 export function applyXlsxChartPresentationEdit(entries, edit) {
     const chart = chartEditingContext(entries, edit);
     editChartPresentation(chart, edit);
-    writeArchiveText(entries, chart.part, serializeOoxmlXml(chart.document));
+    writeXlsxPartTree(entries, chart.part, chart.document);
 }
 
 export function applyXlsxRefreshChartCachesEdit(entries, edit) {
@@ -330,7 +330,6 @@ export function applyXlsxRefreshWorksheetChartsEdit(entries, edit) {
 }
 
 function refreshChartCaches(entries, { part, document, root, ns, prefix }, valuesOf) {
-    const original = readArchiveText(entries, part);
     const referenceType = new Map([['numRef','numCache'],['strRef','strCache']]);
     let refreshed = 0;
     for (const [type, cacheType] of referenceType) {
@@ -366,8 +365,7 @@ function refreshChartCaches(entries, { part, document, root, ns, prefix }, value
         }
     }
     if (refreshed) {
-        const serialized = serializeOoxmlXml(document);
-        if (serialized !== original) writeArchiveText(entries, part, serialized);
+        writeXlsxPartTree(entries, part, document);
     }
     return refreshed;
 }
@@ -415,7 +413,7 @@ export function applyXlsxUpdateChartSeriesEdit(entries, edit) {
             series.children.splice(series.children.indexOf(order) + 1, 0, name);
         }
     }
-    writeArchiveText(entries, part, serializeOoxmlXml(document));
+    writeXlsxPartTree(entries, part, document);
 }
 
 const convertiblePlots = new Set(['barChart', 'lineChart', 'areaChart', 'pieChart', 'radarChart']);
@@ -456,7 +454,7 @@ export function applyXlsxSetChartTypeEdit(entries, edit) {
         const position = firstOoxmlElement(item, ns, 'axPos');
         if (position) setOoxmlAttribute(position, ooxmlName('', 'val', ''), (item.name.localName === 'valAx') === horizontal ? 'b' : 'l');
     }
-    writeArchiveText(entries, part, serializeOoxmlXml(document));
+    writeXlsxPartTree(entries, part, document);
 }
 
 export function applyXlsxSetChartCategoryAxisEdit(entries, edit) {
@@ -478,7 +476,7 @@ export function applyXlsxSetChartCategoryAxisEdit(entries, edit) {
         category.children = referenceElement(ns, 'cat', useDate ? 'numRef' : 'strRef', formula, numeric, prefix).children;
     }
     configureChartCategoryAxis(axis, ns, prefix, useDate);
-    writeArchiveText(entries, part, serializeOoxmlXml(document));
+    writeXlsxPartTree(entries, part, document);
 }
 
 export function applyXlsxSetChartTrendlineEdit(entries, edit) {
@@ -507,7 +505,7 @@ export function applyXlsxSetChartTrendlineEdit(entries, edit) {
             line.children.splice(index < 0 ? line.children.length : index, 0, equation);
         }
     }
-    writeArchiveText(entries, part, serializeOoxmlXml(document));
+    writeXlsxPartTree(entries, part, document);
 }
 
 function configureChartCategoryAxis(axis, ns, prefix, useDate) {
@@ -537,7 +535,7 @@ function configureChartCategoryAxis(axis, ns, prefix, useDate) {
 
 function appendPivotChartFormat(entries, context, part, format) {
     const ns = context.inspection.profile.spreadsheetml;
-    const document = parseOoxmlXml(readArchiveText(entries, part), part);
+    const document = readXlsxPartTree(entries, part);
     const root = document.children.find(element => element.kind === 'element');
     const node = (local, attributes = [], children = []) => ooxmlElement(ooxmlName(root.name.prefix, local, ns), attributes, children);
     let formats = firstOoxmlElement(root, ns, 'chartFormats');
@@ -550,11 +548,11 @@ function appendPivotChartFormat(entries, context, part, format) {
     formats.children.push(node('chartFormat', [unqualified('chart', format), unqualified('format', 0), unqualified('series', 1)],
         [node('pivotArea', [unqualified('dataOnly', 1)])]));
     setOoxmlAttribute(formats, ooxmlName('', 'count', ''), String(childOoxmlElements(formats, ns, 'chartFormat').length));
-    writeArchiveText(entries, part, serializeOoxmlXml(document));
+    writeXlsxPartTree(entries, part, document);
 }
 
 export function applyXlsxSetDrawingAnchorEdit(entries, edit) {
-    const before = new Map(entries);
+    const before = snapshotXlsxPartState(entries);
     const context = drawingContext(entries, edit.sheetId);
     const model = parseXlsxWorksheetModel(entries, edit.sheetId);
     const target = model.drawings.find(({ id }) => id === edit.drawingId);
@@ -568,13 +566,13 @@ export function applyXlsxSetDrawingAnchorEdit(entries, edit) {
     const client = firstOoxmlElement(anchor, anchor.name.namespaceUri, 'clientData');
     if (client) replacement.children[replacement.children.length - 1] = client;
     drawing.root.children.splice(drawing.root.children.indexOf(anchor), 1, replacement);
-    writeArchiveText(entries, drawing.partPath, serializeOoxmlXml(drawing.document));
+    writeXlsxPartTree(entries, drawing.partPath, drawing.document);
     parseXlsxWorksheetModel(entries, edit.sheetId);
-    return Object.freeze(changedParts(before, entries));
+    return Object.freeze(diffXlsxPartState(before, entries));
 }
 
 export function applyXlsxDeleteDrawingEdit(entries, edit) {
-    const before = new Map(entries);
+    const before = snapshotXlsxPartState(entries);
     const context = drawingContext(entries, edit.sheetId);
     const model = parseXlsxWorksheetModel(entries, edit.sheetId);
     const target = model.drawings.find(({ id }) => id === edit.drawingId);
@@ -586,30 +584,30 @@ export function applyXlsxDeleteDrawingEdit(entries, edit) {
     const relationshipId = target.relationshipId;
     if (relationshipId) {
         const relationship = relationshipsFor(entries, drawing.partPath).find(({ id }) => id === relationshipId);
-        updateOoxmlRelationships(entries, drawing.partPath, { removeIds: [relationshipId] });
+        updateOoxmlRelationships(entries, drawing.partPath, { removeIds: [relationshipId] }, xlsxPartDrafts(entries));
         if (relationship?.targetMode === 'Internal'
             && !relationshipsFor(entries, drawing.partPath).some(({ resolvedTarget }) => resolvedTarget === relationship.resolvedTarget)) {
             entries.delete(relationship.resolvedTarget);
-            updateOoxmlContentTypes(entries, { overrides: { [relationship.resolvedTarget]: null }, cleanupOrphans: true });
+            updateOoxmlContentTypes(entries, { overrides: { [relationship.resolvedTarget]: null }, cleanupOrphans: true }, xlsxPartDrafts(entries));
         }
     }
     if (childOoxmlElements(drawing.root).length > 0)
-        writeArchiveText(entries, drawing.partPath, serializeOoxmlXml(drawing.document));
+        writeXlsxPartTree(entries, drawing.partPath, drawing.document);
     else
         removeEmptyDrawing(entries, context, drawing);
     parseXlsxWorksheetModel(entries, edit.sheetId);
-    return Object.freeze(changedParts(before, entries));
+    return Object.freeze(diffXlsxPartState(before, entries));
 }
 
 /** Rebinds the original native chart object and its chart-part graph to a separate chart sheet. */
 export function applyXlsxMoveChartToSheetEdit(entries,edit) {
-    const before=new Map(entries);
+    const before = snapshotXlsxPartState(entries);
     const context=drawingContext(entries,edit.sheetId);
     const target=parseXlsxWorksheetModel(entries,edit.sheetId).drawings.find(item=>item.id===edit.drawingId);
     if (!target?.chartPartPath) throw new Error('请选择工作表里的图表。');
     const profile=context.inspection.profile;
     const source=openDrawing(entries,context,target.drawingPartPath);
-    const owningSheets=parseOoxmlPackageModel(entries).relationshipSets.filter(set=>set.relationships.some(rel=>
+    const owningSheets=readXlsxPackageGraph(entries).relationshipSets.filter(set=>set.relationships.some(rel=>
         rel.targetMode==='Internal' && rel.resolvedTarget===source.partPath));
     if (owningSheets.some(set=>set.sourcePart!==context.sheet.partPath)) throw new Error('此绘图部件同时供其他工作表使用，不能单独移动图表。');
     const oldAnchor=drawingAnchorById(source.root,target.numericId);
@@ -631,24 +629,23 @@ export function applyXlsxMoveChartToSheetEdit(entries,edit) {
     const requested=relationIds(anchor);
     const associations=relationshipsFor(entries,source.partPath).filter(item=>requested.has(item.id));
     if (!associations.some(item=>item.resolvedTarget===target.chartPartPath)) throw new Error('图表的原生部件关系不存在。');
-    writeArchiveText(entries,destination,serializeOoxmlXml({...source.document,children:[destinationRoot]}));
-    updateOoxmlContentTypes(entries,{overrides:{[destination]:DRAWING_CONTENT_TYPE}});
-    updateOoxmlRelationships(entries,destination,{upsert:associations.map(({id,type,target,targetMode})=>({id,type,target,targetMode}))});
+    writeXlsxPartTree(entries, destination, {...source.document,children:[destinationRoot]});
+    updateOoxmlContentTypes(entries,{overrides:{[destination]:DRAWING_CONTENT_TYPE}}, xlsxPartDrafts(entries));
+    updateOoxmlRelationships(entries,destination,{upsert:associations.map(({id,type,target,targetMode})=>({id,type,target,targetMode}))}, xlsxPartDrafts(entries));
     appendXlsxStandaloneChartSheet(entries,edit.name,destination);
     qualifyStandaloneChartReferences(entries,target.chartPartPath,context);
     source.root.children.splice(source.root.children.indexOf(oldAnchor),1);
     if (childOoxmlElements(source.root).length) {
         const retained=relationIds(source.root);
-        updateOoxmlRelationships(entries,source.partPath,{removeIds:[...requested].filter(id=>!retained.has(id))});
-        writeArchiveText(entries,source.partPath,serializeOoxmlXml(source.document));
+        updateOoxmlRelationships(entries,source.partPath,{removeIds:[...requested].filter(id=>!retained.has(id))}, xlsxPartDrafts(entries));
+        writeXlsxPartTree(entries, source.partPath, source.document);
     } else removeEmptyDrawing(entries,context,source);
     parseXlsxWorksheetModel(entries,edit.sheetId);
-    return Object.freeze(changedParts(before,entries));
+    return Object.freeze(diffXlsxPartState(before,entries));
 }
 
 function qualifyStandaloneChartReferences(entries,part,context) {
-    const original=readArchiveText(entries,part);
-    const document=parseOoxmlXml(original,part);
+    const document=readXlsxPartTree(entries, part);
     const names=new Set(context.workbook.definedNames.filter(item=>item.scope.sheetId===context.sheet.id)
         .map(item=>item.name.toLowerCase()));
     const scope="'"+context.sheet.name.replaceAll("'","''")+"'!";
@@ -661,7 +658,7 @@ function qualifyStandaloneChartReferences(entries,part,context) {
             changed=true;
         }
     }
-    if (changed) writeArchiveText(entries,part,serializeOoxmlXml(document));
+    if (changed) writeXlsxPartTree(entries, part, document);
 }
 
 function drawingContext(entries, sheetId) {
@@ -673,8 +670,7 @@ function drawingContext(entries, sheetId) {
     return { inspection, workbook, sheet };
 }
 function ensureDrawing(entries, context) {
-    const source = readArchiveText(entries, context.sheet.partPath);
-    const document = parseOoxmlXml(source, context.sheet.partPath);
+    const document = readXlsxPartTree(entries, context.sheet.partPath);
     const root = requiredWorksheetRoot(document, context);
     let reference = firstOoxmlElement(root, context.inspection.profile.spreadsheetml, 'drawing');
     if (reference) {
@@ -692,27 +688,27 @@ function ensureDrawing(entries, context) {
         { name: ooxmlName('xmlns', 'c', OOXML_NAMESPACE.xmlns), value: strict ? OOXML_NAMESPACE.strictChart : OOXML_NAMESPACE.chart },
         { name: ooxmlName('xmlns', 'r', OOXML_NAMESPACE.xmlns), value: context.inspection.profile.relationshipAttributes },
     ]);
-    writeArchiveText(entries, partPath, serializeOoxmlXml({ kind: 'document', declarations: [], children: [drawingRoot] }));
-    updateOoxmlContentTypes(entries, { overrides: { [partPath]: DRAWING_CONTENT_TYPE } });
+    writeXlsxPartTree(entries, partPath, { kind: 'document', declarations: [], children: [drawingRoot] });
+    updateOoxmlContentTypes(entries, { overrides: { [partPath]: DRAWING_CONTENT_TYPE } }, xlsxPartDrafts(entries));
     const relationshipId = allocateRelationshipId(relationshipsFor(entries, context.sheet.partPath), 'rIdDrawing');
     updateOoxmlRelationships(entries, context.sheet.partPath, { upsert: [{ id: relationshipId,
-        type: `${context.inspection.profile.documentRelationships}/drawing`, target: relative(context.sheet.partPath, partPath), targetMode: 'Internal' }] });
+        type: `${context.inspection.profile.documentRelationships}/drawing`, target: relative(context.sheet.partPath, partPath), targetMode: 'Internal' }] }, xlsxPartDrafts(entries));
     reference = ooxmlElement(ooxmlName(root.name.prefix, 'drawing', context.inspection.profile.spreadsheetml));
     const prefix = ensureNamespace(root, 'r', context.inspection.profile.relationshipAttributes);
     setOoxmlAttribute(reference, ooxmlName(prefix, 'id', context.inspection.profile.relationshipAttributes), relationshipId);
     insertWorksheetChild(root, context.inspection.profile.spreadsheetml, reference);
-    writeArchiveText(entries, context.sheet.partPath, serializeOoxmlXml(document));
+    writeXlsxPartTree(entries, context.sheet.partPath, document);
     return openDrawing(entries, context, partPath);
 }
 function openDrawing(entries, context, partPath) {
-    const document = parseOoxmlXml(readArchiveText(entries, partPath), partPath);
+    const document = readXlsxPartTree(entries, partPath);
     const root = document.children.find((node) => node.kind === 'element');
     if (!root || root.name.localName !== 'wsDr') throw new Error(`XLSX drawing root is invalid: ${partPath}`);
     return { document, root, partPath, context };
 }
 function appendDrawing(entries, drawing, anchor, object) {
     drawing.root.children.push(createAnchor(drawing, anchor, object));
-    writeArchiveText(entries, drawing.partPath, serializeOoxmlXml(drawing.document));
+    writeXlsxPartTree(entries, drawing.partPath, drawing.document);
 }
 function createAnchor(drawing, edit, object) {
     validateAnchor(edit);
@@ -783,7 +779,7 @@ function createGraphicFrame(drawing, id, edit, relationshipId) {
         ]),
     ]);
 }
-function chartXml(context, edit, data, pivot, linkedTitle) {
+function chartDocument(context, edit, data, pivot, linkedTitle) {
     const c = context.inspection.profile.conformance === 'strict' ? OOXML_NAMESPACE.strictChart : OOXML_NAMESPACE.chart;
     const a = context.inspection.profile.drawingml;
     const root = ooxmlElement(ooxmlName('c', 'chartSpace', c), [
@@ -813,7 +809,7 @@ function chartXml(context, edit, data, pivot, linkedTitle) {
     if (edit.legend === true) chart.children.push(ooxmlElement(ooxmlName('c', 'legend', c), [], [valueElement(c, 'legendPos', 'b')]));
     chart.children.push(valueElement(c, 'plotVisOnly', '1'), valueElement(c, 'dispBlanksAs', 'gap'));
     root.children.push(chart);
-    return serializeOoxmlXml({ kind: 'document', declarations: [], children: [root] });
+    return { kind: 'document', children: [root] };
 }
 
 function chartSeries(c, spec, categoryFormula, scatter, dates) {
@@ -912,17 +908,16 @@ function axis(c, kind, id, cross, position, prefix = 'c') {
     return result;
 }
 function removeEmptyDrawing(entries, context, drawing) {
-    const worksheetSource = readArchiveText(entries, context.sheet.partPath);
-    const worksheetDocument = parseOoxmlXml(worksheetSource, context.sheet.partPath);
+    const worksheetDocument = readXlsxPartTree(entries, context.sheet.partPath);
     const worksheetRoot = requiredWorksheetRoot(worksheetDocument, context);
     const reference = firstOoxmlElement(worksheetRoot, context.inspection.profile.spreadsheetml, 'drawing');
     const relationshipId = getOoxmlAttribute(reference, context.inspection.profile.relationshipAttributes, 'id');
     worksheetRoot.children.splice(worksheetRoot.children.indexOf(reference), 1);
-    writeArchiveText(entries, context.sheet.partPath, serializeOoxmlXml(worksheetDocument));
-    updateOoxmlRelationships(entries, context.sheet.partPath, { removeIds: [relationshipId] });
+    writeXlsxPartTree(entries, context.sheet.partPath, worksheetDocument);
+    updateOoxmlRelationships(entries, context.sheet.partPath, { removeIds: [relationshipId] }, xlsxPartDrafts(entries));
     entries.delete(drawing.partPath);
     entries.delete(relationshipPartPath(drawing.partPath));
-    updateOoxmlContentTypes(entries, { overrides: { [drawing.partPath]: null }, cleanupOrphans: true });
+    updateOoxmlContentTypes(entries, { overrides: { [drawing.partPath]: null }, cleanupOrphans: true }, xlsxPartDrafts(entries));
 }
 function drawingAnchorById(root, id) {
     const anchor = childOoxmlElements(root).find((candidate) => findOoxmlElements(candidate, candidate.name.namespaceUri, 'cNvPr')
@@ -947,7 +942,7 @@ function validatePoint(point) {
 function positive(value, name) { if (!Number.isFinite(value) || value <= 0) throw new RangeError(`XLSX drawing ${name} must be positive`); }
 function nonNegative(value, name) { if (!Number.isFinite(value) || value < 0) throw new RangeError(`XLSX drawing ${name} must be non-negative`); }
 function validateText(value, name) { if (typeof value !== 'string' || value.length > 255 || /[\u0000-\u001F\u007F]/u.test(value)) throw new TypeError(`XLSX ${name} is invalid`); }
-function relationshipsFor(entries, sourcePart) { return parseOoxmlPackageModel(entries).relationshipSets.find((set) => set.sourcePart === sourcePart)?.relationships ?? []; }
+function relationshipsFor(entries, sourcePart) { return readXlsxPackageGraph(entries).relationshipSets.find((set) => set.sourcePart === sourcePart)?.relationships ?? []; }
 function allocateRelationshipId(relationships, prefix) { const used = new Set(relationships.map(({ id }) => id)); let i = 1; while (used.has(`${prefix}${i}`)) i += 1; return `${prefix}${i}`; }
 function uniquePart(entries, directory, prefix, extension) { let i = 1; while (entries.has(path.posix.join(directory, `${prefix}${i}${extension}`))) i += 1; return path.posix.join(directory, `${prefix}${i}${extension}`); }
 function relative(source, target) { return path.posix.relative(path.posix.dirname(source), target); }
@@ -959,5 +954,3 @@ function pixelsEmu(value) { return String(Math.round(value * EMU_PER_PIXEL)); }
 function unqualified(name, value) { return { name: ooxmlName('', name, ''), value: String(value) }; }
 function textElement(prefix, name, ns, value) { return ooxmlElement(ooxmlName(prefix, name, ns), [], [{ kind: 'text', value: String(value) }]); }
 function valueElement(c, name, value) { return ooxmlElement(ooxmlName('c', name, c), [unqualified('val', value)]); }
-function changedParts(before, after) { const paths = new Set([...before.keys(), ...after.keys()]); return [...paths].filter((part) => !same(before.get(part), after.get(part))).sort(); }
-function same(left, right) { if (left === right) return true; if (!left || !right || left.length !== right.length) return false; return left.every((value, index) => value === right[index]); }

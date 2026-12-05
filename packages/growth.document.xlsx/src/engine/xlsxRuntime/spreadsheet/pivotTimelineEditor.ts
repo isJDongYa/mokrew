@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { readXlsxPartTree, writeXlsxPartTree } from '../opc/partTrees.js';
 import { readArchiveText,writeArchiveText } from '@mokrew/document/opc/opc/package';
 import { childOoxmlElements,firstOoxmlElement,getOoxmlAttribute,ooxmlElement,ooxmlName,parseOoxmlXml,
   serializeOoxmlXml,setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
@@ -15,7 +16,7 @@ const set=(node,local,value)=>setOoxmlAttribute(node,key(local),String(value));
 const same=(left,right)=>left.toLocaleLowerCase('und')===right.toLocaleLowerCase('und');
 
 function readPart(entries,part){
-  const document=parseOoxmlXml(readArchiveText(entries,part),part);
+  const document=readXlsxPartTree(entries, part);
   const root=document.children.find(node=>node.kind==='element');
   if(!root)throw new Error('Missing native timeline XML part '+part);
   return {document,root};
@@ -78,7 +79,7 @@ export function applyXlsxPivotTimeline(entries,ast,command){
   set(state,'filterType','dateBetween');
   set(selection,'startDate',start===control.bounds.start.slice(0,10)?control.bounds.start:start+'T00:00:00');
   set(selection,'endDate',end===control.bounds.end.slice(0,10)?control.bounds.end:end+'T23:59:59.999');
-  writeArchiveText(entries,control.partPath,serializeOoxmlXml(document));
+  writeXlsxPartTree(entries, control.partPath, document);
 }
 
 function writeDateFilter(entries,part,field,min,max){
@@ -100,5 +101,5 @@ function writeDateFilter(entries,part,field,min,max){
     const at=root.children.findIndex(node=>node.kind==='element'&&node.name.namespaceUri===ns&&after.has(node.name.localName));
     root.children.splice(at<0?root.children.length:at,0,updated);
   }
-  writeArchiveText(entries,part,serializeOoxmlXml(document));
+  writeXlsxPartTree(entries, part, document);
 }

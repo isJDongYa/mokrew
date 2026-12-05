@@ -1,6 +1,6 @@
-import { readArchiveText, writeArchiveText } from '@mokrew/document/opc/opc/package';
+import { diffXlsxPartState, readXlsxPartTree, snapshotXlsxPartState, writeXlsxPartTree } from '../opc/partTrees.js';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
-import { childOoxmlElements, firstOoxmlElement, ooxmlName, parseOoxmlXml, serializeOoxmlXml,
+import { childOoxmlElements, firstOoxmlElement, ooxmlName, serializeOoxmlXml,
   setOoxmlAttribute, getOoxmlAttribute, visitOoxmlElements } from '@mokrew/document/opc/ooxml/xmlAst';
 import { MAX_XLSX_COLUMN, MAX_XLSX_ROW, formatXlsxCellReference, parseXlsxCellRangeReference,
   parseXlsxCellReference } from './cellReference.js';
@@ -60,7 +60,7 @@ function addressAfter(shift: Shift, point:Point): Point | undefined {
 
 /** Changes an orthogonal band of sparse cells, relocating typed payloads and references in the same native edit. */
 export function applyXlsxCellAxisEdit(entries: Map<string,Uint8Array>, command: Record<string,unknown>): readonly string[] {
-  const before = new Map(entries);
+  const before = snapshotXlsxPartState(entries);
   const shift = planShift(command);
   const workbook = parseXlsxWorkbookModel(entries);
   const sheet = workbook.sheets.find((entry:{id:string})=>entry.id===command.sheetId);
@@ -91,8 +91,7 @@ export function applyXlsxCellAxisEdit(entries: Map<string,Uint8Array>, command: 
     modelChanged = true;
   }
   const remaining = modelChanged ? parseXlsxWorksheetModel(entries,sheet.id,undefined) : model;
-  const source = readArchiveText(entries,rootPart);
-  const xml = parseOoxmlXml(source,rootPart);
+  const xml = readXlsxPartTree(entries, rootPart);
   const root = firstOoxmlElement(xml,ns,'worksheet');
   const grid = root && firstOoxmlElement(root,ns,'sheetData');
   if (!grid) throw new Error('工作表缺少单元格网格。');
@@ -129,7 +128,7 @@ export function applyXlsxCellAxisEdit(entries: Map<string,Uint8Array>, command: 
     if (shifted.length!==1) throw new Error('移位将单个超链接拆成多个区域。');
     setOoxmlAttribute(link,key('ref'),address(shifted[0]!));
   }
-  writeArchiveText(entries,rootPart,serializeOoxmlXml(xml));
+  writeXlsxPartTree(entries, rootPart, xml);
   rewriteNotesAndThreads(entries,remaining,shift,ns);
   rewriteFormulas(entries,workbook,sheet,shift,ns);
   compactXlsxSharedStrings(entries);
@@ -139,7 +138,7 @@ export function applyXlsxCellAxisEdit(entries: Map<string,Uint8Array>, command: 
     if (metadata) compactXlsxValueMetadata(entries,metadata);
   }
   parseXlsxWorksheetModel(entries,sheet.id,undefined);
-  return [...new Set([...before.keys(),...entries.keys()])].filter(part=>before.get(part)!==entries.get(part));
+  return diffXlsxPartState(before, entries);
 }
 
 function rewriteNotesAndThreads(entries: Map<string,Uint8Array>, model: ReturnType<typeof parseXlsxWorksheetModel>, shift: Shift, ns: string) {
@@ -147,8 +146,7 @@ function rewriteNotesAndThreads(entries: Map<string,Uint8Array>, model: ReturnTy
   if (model.commentsPartPath) parts.set(model.commentsPartPath,'comment');
   for (const thread of model.reviewConversations) for (const msg of thread.messages) if (msg.partPath) parts.set(msg.partPath,'threadedComment');
   for (const [part,kind] of parts) {
-    const original = readArchiveText(entries,part);
-    const xml = parseOoxmlXml(original,part);
+    const xml = readXlsxPartTree(entries, part);
     visitOoxmlElements(xml,(node: ReturnType<typeof firstOoxmlElement>)=>{
       if (node.name.localName !== kind || kind === 'comment' && node.name.namespaceUri !== ns) return;
       const ref = getOoxmlAttribute(node,undefined,'ref');
@@ -156,12 +154,10 @@ function rewriteNotesAndThreads(entries: Map<string,Uint8Array>, model: ReturnTy
       const moved = addressAfter(shift,parseXlsxCellReference(ref));
       if (moved) setOoxmlAttribute(node,key('ref'),formatXlsxCellReference(moved));
     });
-    const next=serializeOoxmlXml(xml);
-    if (next!==original) writeArchiveText(entries,part,next);
+    writeXlsxPartTree(entries, part, xml);
   }
   if (!model.legacyDrawingPartPath) return;
-  const original=readArchiveText(entries,model.legacyDrawingPartPath);
-  const xml=parseOoxmlXml(original,model.legacyDrawingPartPath);
+  const xml=readXlsxPartTree(entries, model.legacyDrawingPartPath);
   for (const client of findXlsxVmlNoteClients(xml)) {
     const field=(local:string)=>firstOoxmlElement(client,client.name.namespaceUri,local);
     const value=(node: ReturnType<typeof firstOoxmlElement>)=>node?.children.find((child:{kind:string})=>child.kind==='text')?.value;
@@ -181,8 +177,7 @@ function rewriteNotesAndThreads(entries: Map<string,Uint8Array>, model: ReturnTy
       anchor.children=[{kind:'text',value:values.join(', ')}];
     }
   }
-  const updated=serializeOoxmlXml(xml);
-  if (updated!==original) writeArchiveText(entries,model.legacyDrawingPartPath,updated);
+  writeXlsxPartTree(entries, model.legacyDrawingPartPath, xml);
 }
 
 function rewriteFormulas(entries: Map<string,Uint8Array>, workbook: ReturnType<typeof parseXlsxWorkbookModel>,
@@ -190,8 +185,7 @@ function rewriteFormulas(entries: Map<string,Uint8Array>, workbook: ReturnType<t
   const targetIndex=workbook.sheets.findIndex((sheet:{partPath:string})=>sheet.partPath===target.partPath);
   const formulaNamespaces = new Set([ns,OOXML_NAMESPACE.chart,OOXML_NAMESPACE.strictChart,XLSX_DATA_VALIDATION_XM_NAMESPACE]);
   for (const part of [...entries.keys()].filter(part=>part.endsWith('.xml') && part!=='[Content_Types].xml')) {
-    const original=readArchiveText(entries,part);
-    const xml=parseOoxmlXml(original,part);
+    const xml=readXlsxPartTree(entries, part);
     if (firstOoxmlElement(xml,ns,'externalLink')) continue;
     let changed=false;
     const rewrite=(formula:string,local:boolean)=>rewriteXlsxFormulaGridReferences(formula,shift,{
@@ -212,6 +206,6 @@ function rewriteFormulas(entries: Map<string,Uint8Array>, workbook: ReturnType<t
         if (next!==raw) { changed=true; setOoxmlAttribute(node,key('val'),next); }
       }
     });
-    if (changed) writeArchiveText(entries,part,serializeOoxmlXml(xml));
+    if (changed) writeXlsxPartTree(entries, part, xml);
   }
 }

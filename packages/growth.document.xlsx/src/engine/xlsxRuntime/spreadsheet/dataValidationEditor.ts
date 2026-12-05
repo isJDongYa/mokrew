@@ -1,9 +1,9 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/dataValidationEditor.mjs
+import { diffXlsxPartState, readXlsxPartTree, snapshotXlsxPartState, writeXlsxPartTree } from '../opc/partTrees.js';
 import { nextDocumentGuid } from '@mokrew/document/opc/opc/documentIdentifier';
-import { readArchiveText, writeArchiveText } from '@mokrew/document/opc/opc/package';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
-import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName, parseOoxmlXml, serializeOoxmlXml, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
+import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
 import { XLSX_DATA_VALIDATION_EXTENSION_URI, XLSX_DATA_VALIDATION_LIST_NAMESPACE, XLSX_DATA_VALIDATION_REVISION_NAMESPACE, XLSX_DATA_VALIDATION_X14_NAMESPACE, XLSX_DATA_VALIDATION_XM_NAMESPACE, parseXlsxWorksheetDataValidations, validateXlsxDataValidationRule, } from './dataValidation.js';
 import { inspectXlsxPackage } from './package.js';
 import { parseXlsxWorkbookModel } from './workbookModel.js';
@@ -11,7 +11,7 @@ import { parseXlsxWorksheetModel } from './worksheetModel.js';
 import { xlsxWorksheetChildOrder } from './worksheetSchema.js';
 import { parseXlsxFormula } from './formulaLanguage.js';
 export function applyXlsxSetDataValidationEdit(entries, edit, plannedUid) {
-    const before = new Map(entries);
+    const before = snapshotXlsxPartState(entries);
     const context = resolveContext(entries, edit.sheetId);
     validateXlsxDataValidationRule(edit);
     validateCollectionEdit(edit.collection);
@@ -37,12 +37,12 @@ export function applyXlsxSetDataValidationEdit(entries, edit, plannedUid) {
         container.children[container.children.indexOf(target)] = element;
     } else container.children.push(element);
     setOoxmlAttribute(container, ooxmlName('', 'count', ''), String(childOoxmlElements(container, container.name.namespaceUri, 'dataValidation').length));
-    writeArchiveText(entries, context.sheet.partPath, serializeOoxmlXml(worksheet.document));
+    writeXlsxPartTree(entries, context.sheet.partPath, worksheet.document);
     parseXlsxWorksheetModel(entries, edit.sheetId);
-    return Object.freeze(changedArchiveParts(before, entries));
+    return Object.freeze(diffXlsxPartState(before, entries));
 }
 export function applyXlsxDeleteDataValidationEdit(entries, edit) {
-    const before = new Map(entries);
+    const before = snapshotXlsxPartState(entries);
     const context = resolveContext(entries, edit.sheetId);
     const existing = context.model.dataValidations.find(({ id }) => id === edit.validationId);
     if (!existing)
@@ -50,9 +50,9 @@ export function applyXlsxDeleteDataValidationEdit(entries, edit) {
     const worksheet = openWorksheet(entries, context.sheet.partPath, context.spreadsheetNamespace);
     removeValidationElement(worksheet.root, context.spreadsheetNamespace, existing.source, existing.index, existing.uid);
     cleanupEmptyValidationContainers(worksheet.root, context.spreadsheetNamespace);
-    writeArchiveText(entries, context.sheet.partPath, serializeOoxmlXml(worksheet.document));
+    writeXlsxPartTree(entries, context.sheet.partPath, worksheet.document);
     parseXlsxWorksheetModel(entries, edit.sheetId);
-    return Object.freeze(changedArchiveParts(before, entries));
+    return Object.freeze(diffXlsxPartState(before, entries));
 }
 export function planXlsxDataValidationEdit(sheet, edit) {
     const existing = sheet.dataValidations.find(({ id }) => id === edit.validationId);
@@ -124,7 +124,7 @@ function resolveContext(entries, sheetId) {
     };
 }
 function openWorksheet(entries, partPath, namespaceUri) {
-    const document = parseOoxmlXml(readArchiveText(entries, partPath), partPath);
+    const document = readXlsxPartTree(entries, partPath);
     const roots = document.children.filter((node) => node.kind === 'element');
     if (roots.length !== 1 || roots[0].name.namespaceUri !== namespaceUri || roots[0].name.localName !== 'worksheet') {
         throw new Error(`XLSX worksheet root is invalid: ${partPath}`);
@@ -325,18 +325,4 @@ function ensureIgnorablePrefix(root, prefix) {
     const prefixes = new Set(raw.trim().split(/\s+/u).filter(Boolean));
     prefixes.add(prefix);
     setOoxmlAttribute(root, ooxmlName(mcPrefix, 'Ignorable', OOXML_NAMESPACE.markupCompatibility), [...prefixes].join(' '));
-}
-function changedArchiveParts(before, after) {
-    const paths = new Set([...before.keys(), ...after.keys()]);
-    return [...paths].filter((partPath) => !sameBytes(before.get(partPath), after.get(partPath))).sort();
-}
-function sameBytes(left, right) {
-    if (left === right)
-        return true;
-    if (!left || !right || left.byteLength !== right.byteLength)
-        return false;
-    for (let index = 0; index < left.byteLength; index += 1)
-        if (left[index] !== right[index])
-            return false;
-    return true;
 }

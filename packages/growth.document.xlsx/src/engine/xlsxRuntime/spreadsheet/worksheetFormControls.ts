@@ -1,13 +1,13 @@
 // @ts-nocheck
+import { readXlsxPackageGraph, readXlsxPartTree, writeXlsxPartTree, writeXlsxTemplatePart, xlsxPartDrafts } from '../opc/partTrees.js';
 import { posix } from 'node:path';
 import { sheetAddress, sheetColumn, sheetRange, sheetCellWritable } from '@mokrew/document/sheet-layout';
-import { readArchiveText, writeArchiveText } from '@mokrew/document/opc/opc/package';
 import { updateOoxmlContentTypes } from '@mokrew/document/opc/ooxml/contentTypes';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
 import { updateOoxmlRelationships } from '@mokrew/document/opc/ooxml/relationships';
 import { childOoxmlElements, findOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement,
-    ooxmlName, parseOoxmlXml, serializeOoxmlXml, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
+    ooxmlName, parseOoxmlXml, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { EXCEL_VML_NAMESPACE as excel, OFFICE_VML_NAMESPACE as office, VML_NAMESPACE as vml, getXlsxVmlShapeId } from './comments.js';
 import { inspectXlsxPackage } from './package.js';
 import { allocateXlsxPartPath, allocateXlsxRelationshipId } from './metadataPackage.js';
@@ -27,7 +27,7 @@ const text = value => [{kind:'text',value:String(value)}];
 const attr = (node,name,ns='') => getOoxmlAttribute(node,ns,name);
 const valueOf = node => childOoxmlElements(node).length ? '' : node?.children.map(child=>child.kind==='text' ? child.value : '').join('') ?? '';
 const rootOf = document => document.children.find(node=>node.kind==='element');
-const read = (entries,path) => parseOoxmlXml(readArchiveText(entries,path),path);
+const read = (entries,path) => readXlsxPartTree(entries, path);
 const outgoing = (model,part) => model.relationshipSets.find(set=>set.sourcePart===part)?.relationships ?? [];
 
 export function readXlsxWorksheetControls(entries, root, context, model) {
@@ -52,7 +52,7 @@ function contextOf(entries, id) {
     if (sheet?.kind!=='worksheet') throw Error('Choose a worksheet for the form control');
     const ns=pack.profile.spreadsheetml, r=pack.profile.relationshipAttributes, owner=pack.profile.documentRelationships;
     const sheetPart=sheet.partPath, document=read(entries,sheetPart), root=rootOf(document);
-    const model=parseOoxmlPackageModel(entries);
+    const model=readXlsxPackageGraph(entries);
     return {pack,workbook,sheet,ns,r,owner,sheetPart,document,root,rels:outgoing(model,sheetPart)};
 }
 function scopedPrefix(root, namespace, wanted) {
@@ -88,10 +88,10 @@ function openVml(entries,ctx, create) {
         suffix++;
     } while(entries.has(part));
     const doc=parseOoxmlXml(`<xml xmlns:v="${vml}" xmlns:o="${office}" xmlns:x="${excel}"/>`,part);
-    writeArchiveText(entries,part,serializeOoxmlXml(doc));
-    updateOoxmlContentTypes(entries,{overrides:{[part]:'application/vnd.openxmlformats-officedocument.vmlDrawing'}});
+    writeXlsxPartTree(entries, part, doc);
+    updateOoxmlContentTypes(entries,{overrides:{[part]:'application/vnd.openxmlformats-officedocument.vmlDrawing'}}, xlsxPartDrafts(entries));
     const id=allocateXlsxRelationshipId(ctx.rels.map(rel=>rel.id),'rIdFormVml');
-    updateOoxmlRelationships(entries,ctx.sheetPart,{upsert:[{id,type:ctx.owner+'/vmlDrawing',target:posix.relative(posix.dirname(ctx.sheetPart),part),targetMode:'Internal'}]});
+    updateOoxmlRelationships(entries,ctx.sheetPart,{upsert:[{id,type:ctx.owner+'/vmlDrawing',target:posix.relative(posix.dirname(ctx.sheetPart),part),targetMode:'Internal'}]}, xlsxPartDrafts(entries));
     setOoxmlAttribute(worksheetElement(ctx,'legacyDrawing'),ooxmlName(scopedPrefix(ctx.root,ctx.r,'r'),'id',ctx.r),id);
     return {part,doc,root:rootOf(doc)};
 }
@@ -124,13 +124,13 @@ export function insertXlsxCheckbox(entries,edit, addDrawing) {
         ]),
     ]);
     legacy.root.children.push(checkbox);
-    writeArchiveText(entries,legacy.part,serializeOoxmlXml(legacy.doc));
+    writeXlsxPartTree(entries, legacy.part, legacy.doc);
 
     const ctrlPart=allocateXlsxPartPath(entries,posix.join(posix.dirname(ctx.pack.parts.workbook),'ctrlProps'),'ctrlProp');
-    writeArchiveText(entries,ctrlPart,`<formControlPr xmlns="${controlsNamespace}" objectType="CheckBox" checked="Unchecked" noThreeD="1"/>`);
-    updateOoxmlContentTypes(entries,{overrides:{[ctrlPart]:controlsContentType}});
-    const rel=allocateXlsxRelationshipId(outgoing(parseOoxmlPackageModel(entries),ctx.sheetPart).map(item=>item.id),'rIdFormControl');
-    updateOoxmlRelationships(entries,ctx.sheetPart,{upsert:[{id:rel,type:ctx.owner+'/ctrlProp',target:posix.relative(posix.dirname(ctx.sheetPart),ctrlPart),targetMode:'Internal'}]});
+    writeXlsxTemplatePart(entries,ctrlPart,`<formControlPr xmlns="${controlsNamespace}" objectType="CheckBox" checked="Unchecked" noThreeD="1"/>`);
+    updateOoxmlContentTypes(entries,{overrides:{[ctrlPart]:controlsContentType}}, xlsxPartDrafts(entries));
+    const rel=allocateXlsxRelationshipId(outgoing(readXlsxPackageGraph(entries),ctx.sheetPart).map(item=>item.id),'rIdFormControl');
+    updateOoxmlRelationships(entries,ctx.sheetPart,{upsert:[{id:rel,type:ctx.owner+'/ctrlProp',target:posix.relative(posix.dirname(ctx.sheetPart),ctrlPart),targetMode:'Internal'}]}, xlsxPartDrafts(entries));
     const xdr=OOXML_NAMESPACE.spreadsheetDrawing, prefix=scopedPrefix(ctx.root,xdr,'xdr');
     const marker=(local,point)=>element(prefix,xdr,local,{},[
         element(prefix,xdr,'col',{},text(point.column-1)),element(prefix,xdr,'colOff',{},text(0)),
@@ -153,7 +153,7 @@ export function insertXlsxCheckbox(entries,edit, addDrawing) {
         if(drawingRef) setOoxmlAttribute(ref,ooxmlName(scopedPrefix(ctx.root,ctx.r,'r'),'id',ctx.r),drawingRef.value);
     }
     controls.children.push(control);
-    writeArchiveText(entries,ctx.sheetPart,serializeOoxmlXml(ctx.document));
+    writeXlsxPartTree(entries, ctx.sheetPart, ctx.document);
     parseXlsxWorksheetModel(entries,edit.sheetId);
 }
 
@@ -206,9 +206,9 @@ export function editXlsxCheckbox(entries,edit) {
     if(bind) {
         setOoxmlAttribute(props,ooxmlName('','fmlaLink',''),target.absolute);
         if(presentation) setOoxmlAttribute(presentation,ooxmlName('','linkedCell',''),target.absolute);
-        writeArchiveText(entries,ctx.sheetPart,serializeOoxmlXml(ctx.document));
+        writeXlsxPartTree(entries, ctx.sheetPart, ctx.document);
     }
-    writeArchiveText(entries,part,serializeOoxmlXml(document));
+    writeXlsxPartTree(entries, part, document);
     const legacy=openVml(entries,ctx,false);
     const shape=legacy && findOoxmlElements(legacy.root,vml,'shape').find(item=>getXlsxVmlShapeId(item)==='_x0000_s'+id);
     const client=firstOoxmlElement(shape,excel,'ClientData');
@@ -223,7 +223,7 @@ export function editXlsxCheckbox(entries,edit) {
         };
         assign('Checked',checked ? 1 : 0);
         if(bind) assign('FmlaLink',target.absolute);
-        writeArchiveText(entries,legacy.part,serializeOoxmlXml(legacy.doc));
+        writeXlsxPartTree(entries, legacy.part, legacy.doc);
     }
     if(target) {
         applyXlsxWorksheetTypedCellEdit(entries,{sheetId:target.sheet.id,cell:target.cell, content:{kind:'boolean',value:checked}});

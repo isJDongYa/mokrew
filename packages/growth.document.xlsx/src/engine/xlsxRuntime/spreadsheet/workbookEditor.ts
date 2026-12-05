@@ -1,12 +1,12 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/workbookEditor.mjs
+import { copyXlsxPackagePart, diffXlsxPartState, readXlsxPackageGraph, readXlsxPartTree, snapshotXlsxPartState, writeXlsxPartTree, writeXlsxTemplatePart, xlsxPartDrafts } from '../opc/partTrees.js';
 import * as path from 'node:path';
-import { readArchiveText, writeArchiveText } from '@mokrew/document/opc/opc/package';
 import { updateOoxmlContentTypes } from '@mokrew/document/opc/ooxml/contentTypes';
-import { ooxmlContentTypeForPart, parseOoxmlPackageModel, } from '@mokrew/document/opc/ooxml/packageModel';
+import { ooxmlContentTypeForPart, } from '@mokrew/document/opc/ooxml/packageModel';
 import { updateOoxmlRelationships } from '@mokrew/document/opc/ooxml/relationships';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
-import { childOoxmlElements, cloneOoxmlNode, findOoxmlElements, getOoxmlAttribute, ooxmlElement, ooxmlName, parseOoxmlXml, serializeOoxmlXml, setOoxmlAttribute, visitOoxmlElements, } from '@mokrew/document/opc/ooxml/xmlAst';
+import { childOoxmlElements, cloneOoxmlNode, findOoxmlElements, getOoxmlAttribute, ooxmlElement, ooxmlName, setOoxmlAttribute, visitOoxmlElements, } from '@mokrew/document/opc/ooxml/xmlAst';
 import { rewriteFormulaTextNodes, rewriteXlsxSheetReferences, rewriteXlsxFormulaSheetReference } from './formulaReferences.js';
 import { inspectXlsxPackage } from './package.js';
 import { tokenizeXlsxFormula } from './formulaLanguage.js';
@@ -16,7 +16,7 @@ const TABLE_CONTENT_TYPE = 'application/vnd.openxmlformats-officedocument.spread
 const WORKSHEET_CONTENT_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml';
 const CHARTSHEET_CONTENT_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.chartsheet+xml';
 export function applyXlsxWorkbookStructureEdit(entries, edit) {
-    const before = new Map(entries);
+    const before = snapshotXlsxPartState(entries);
     const context = workbookEditContext(entries);
     if (edit.kind === 'addSheet')
         addSheet(entries, context, edit);
@@ -30,7 +30,7 @@ export function applyXlsxWorkbookStructureEdit(entries, edit) {
         setSheetState(entries, context, edit);
     else
         deleteSheet(entries, context, edit);
-    return Object.freeze(changedParts(before, entries));
+    return Object.freeze(diffXlsxPartState(before, entries));
 }
 export function applyXlsxWorksheetTransferParts(entries, source, preferred) {
     const before = workbookEditContext(entries);
@@ -68,9 +68,9 @@ export function applyXlsxWorksheetTransferParts(entries, source, preferred) {
             if (!related) throw new Error('复制内容缺少来源关联部件。');
             return {...rel,target:relativeRelationshipTarget(target,related)+suffix};
         });
-        if (upsert.length) updateOoxmlRelationships(entries,target,{upsert});
+        if (upsert.length) updateOoxmlRelationships(entries,target,{upsert}, xlsxPartDrafts(entries));
     }
-    updateOoxmlContentTypes(entries,{overrides});
+    updateOoxmlContentTypes(entries,{overrides}, xlsxPartDrafts(entries));
     const tableNames=assignCopyTableIdentities(entries,cloned,source.namespace);
     rewriteXlsxSheetReferences(entries,source.name,name,cloned);
     for (const local of source.localNames) {
@@ -93,12 +93,12 @@ function addSheet(entries, context, edit) {
     const partPath = chart ? allocateUniquePartPath(entries,path.posix.join(path.posix.dirname(context.partPath),
         'chartsheets',`mokrew-chart-sheet-${sheetId}.xml`)) : allocateSheetPartPath(entries, context.partPath, sheetId);
     if (chart) {
-        writeArchiveText(entries,partPath,`<chartsheet xmlns="${profile.spreadsheetml}" xmlns:r="${profile.relationshipAttributes}">`
+        writeXlsxTemplatePart(entries,partPath,`<chartsheet xmlns="${profile.spreadsheetml}" xmlns:r="${profile.relationshipAttributes}">`
             + '<sheetViews><sheetView workbookViewId="0"/></sheetViews><drawing r:id="rIdDrawing1"/></chartsheet>');
         updateOoxmlRelationships(entries,partPath,{upsert:[{id:'rIdDrawing1',type:profile.documentRelationships+'/drawing',
-            target:relativeRelationshipTarget(partPath,edit.drawingPart),targetMode:'Internal'}]});
-    } else writeArchiveText(entries, partPath, `<worksheet xmlns="${profile.spreadsheetml}"><sheetData/></worksheet>`);
-    updateOoxmlContentTypes(entries, { overrides: { [partPath]: chart ? CHARTSHEET_CONTENT_TYPE : WORKSHEET_CONTENT_TYPE } });
+            target:relativeRelationshipTarget(partPath,edit.drawingPart),targetMode:'Internal'}]}, xlsxPartDrafts(entries));
+    } else writeXlsxTemplatePart(entries, partPath, `<worksheet xmlns="${profile.spreadsheetml}"><sheetData/></worksheet>`);
+    updateOoxmlContentTypes(entries, { overrides: { [partPath]: chart ? CHARTSHEET_CONTENT_TYPE : WORKSHEET_CONTENT_TYPE } }, xlsxPartDrafts(entries));
     updateOoxmlRelationships(entries, context.partPath, {
         upsert: [{
                 id: relationshipId,
@@ -106,7 +106,7 @@ function addSheet(entries, context, edit) {
                 target: relativeRelationshipTarget(context.partPath, partPath),
                 targetMode: 'Internal',
             }],
-    });
+    }, xlsxPartDrafts(entries));
     for (const container of context.sheetsContainers) {
         insertSheetElement(container, position, newSheetElement(container, context, edit.name, sheetId, relationshipId));
     }
@@ -148,7 +148,7 @@ function copySheet(entries, context, edit) {
                 target: relativeRelationshipTarget(context.partPath, partPath),
                 targetMode: 'Internal',
             }],
-    });
+    }, xlsxPartDrafts(entries));
     for (const container of context.sheetsContainers) {
         const sourceElement = requiredSheetElement(container, context, source.relationshipId);
         const copiedElement = cloneOoxmlNode(sourceElement);
@@ -163,13 +163,13 @@ function copySheet(entries, context, edit) {
     rewriteXlsxSheetReferences(entries, source.name, edit.name, clonedParts);
 }
 function assignCopyTableIdentities(entries, clonedParts, namespace) {
-    const packageModel = parseOoxmlPackageModel(entries);
+    const packageModel = readXlsxPackageGraph(entries);
     const names = new Set();
     const copied = [];
     let nextId = 0;
     for (const part of entries.keys()) {
         if (ooxmlContentTypeForPart(packageModel.contentTypes, part) !== TABLE_CONTENT_TYPE) continue;
-        const xml = parseOoxmlXml(readArchiveText(entries, part), part);
+        const xml = readXlsxPartTree(entries, part);
         const root = xml.children.find(node => node.kind === 'element' && node.name.namespaceUri === namespace && node.name.localName === 'table');
         if (!root) continue;
         const value = { part, xml, root, name: getOoxmlAttribute(root, undefined, 'name'),
@@ -192,18 +192,16 @@ function assignCopyTableIdentities(entries, clonedParts, namespace) {
         setOoxmlAttribute(root,ooxmlName('','id',''),String(++nextId));
         setOoxmlAttribute(root,ooxmlName('','name',''),name ? renamed : undefined);
         setOoxmlAttribute(root,ooxmlName('','displayName',''),renamed);
-        writeArchiveText(entries,part,serializeOoxmlXml(xml));
+        writeXlsxPartTree(entries, part, xml);
     }
     if (tableNames.size) for (const part of clonedParts) {
         if (!part.endsWith('.xml')) continue;
-        const original = readArchiveText(entries,part);
-        const xml = parseOoxmlXml(original,part);
+        const xml = readXlsxPartTree(entries, part);
         visitOoxmlElements(xml,element => {
             if (!['f','formula','formula1','formula2','calculatedColumnFormula','totalsRowFormula'].includes(element.name.localName)) return;
             rewriteCopiedTableFormula(element.children,tableNames);
         });
-        const revised = serializeOoxmlXml(xml);
-        if (revised!==original) writeArchiveText(entries,part,revised);
+        writeXlsxPartTree(entries, part, xml);
     }
     return tableNames;
 }
@@ -266,17 +264,17 @@ function deleteSheet(entries, context, edit) {
     removeAndRemapDefinedNameScopes(context, sheet.position);
     adjustWorkbookViewsForDelete(context, sheet.position);
     writeWorkbook(entries, context);
-    updateOoxmlRelationships(entries, context.partPath, { removeIds: [sheet.relationshipId] });
+    updateOoxmlRelationships(entries, context.partPath, { removeIds: [sheet.relationshipId] }, xlsxPartDrafts(entries));
     deleteOwnedPartGraph(entries, context.packageModel, sheet.partPath);
-    updateOoxmlContentTypes(entries, { cleanupOrphans: true, cleanupUnusedDefaults: true });
+    updateOoxmlContentTypes(entries, { cleanupOrphans: true, cleanupUnusedDefaults: true }, xlsxPartDrafts(entries));
     rewriteXlsxSheetReferences(entries, sheet.name, null);
 }
 function workbookEditContext(entries) {
     const inspection = inspectXlsxPackage(entries);
     const model = parseXlsxWorkbookModel(entries);
-    const packageModel = parseOoxmlPackageModel(entries);
+    const packageModel = readXlsxPackageGraph(entries);
     const partPath = inspection.parts.workbook;
-    const document = parseOoxmlXml(readArchiveText(entries, partPath), partPath);
+    const document = readXlsxPartTree(entries, partPath);
     const root = document.children.find((node) => node.kind === 'element');
     if (!root || root.name.namespaceUri !== inspection.profile.spreadsheetml || root.name.localName !== 'workbook') {
         throw new Error(`XLSX workbook root is invalid: ${partPath}`);
@@ -520,7 +518,7 @@ function movedIndex(value, from, to) {
     return value;
 }
 function writeWorkbook(entries, context) {
-    writeArchiveText(entries, context.partPath, serializeOoxmlXml(context.document));
+    writeXlsxPartTree(entries, context.partPath, context.document);
 }
 function relativeRelationshipTarget(sourcePart, targetPart) {
     const relative = path.posix.relative(path.posix.dirname(sourcePart), targetPart);
@@ -539,10 +537,7 @@ function clonePartGraph(entries, packageModel, sourceRoot, targetRoot, suffix) {
         const targetPart = mapping.get(sourcePart) ?? allocateCloneTarget(sourcePart);
         if (changed.has(targetPart))
             return targetPart;
-        const bytes = entries.get(sourcePart);
-        if (!bytes)
-            throw new Error(`XLSX copied part is missing: ${sourcePart}`);
-        entries.set(targetPart, new Uint8Array(bytes));
+        copyXlsxPackagePart(entries, sourcePart, targetPart);
         changed.add(targetPart);
         const contentType = ooxmlContentTypeForPart(packageModel.contentTypes, sourcePart);
         if (!contentType)
@@ -564,7 +559,7 @@ function clonePartGraph(entries, packageModel, sourceRoot, targetRoot, suffix) {
                 };
             });
             if (upsert.length > 0)
-                updateOoxmlRelationships(entries, targetPart, { upsert });
+                updateOoxmlRelationships(entries, targetPart, { upsert }, xlsxPartDrafts(entries));
         }
         return targetPart;
     };
@@ -576,7 +571,7 @@ function clonePartGraph(entries, packageModel, sourceRoot, targetRoot, suffix) {
         return target;
     };
     clone(sourceRoot);
-    updateOoxmlContentTypes(entries, { overrides });
+    updateOoxmlContentTypes(entries, { overrides }, xlsxPartDrafts(entries));
     return Object.freeze(changed);
 }
 export function deleteOwnedPartGraph(entries, packageModel, rootPart) {
@@ -620,14 +615,4 @@ export function deleteOwnedPartGraph(entries, packageModel, rootPart) {
 function splitTargetSuffix(target) {
     const index = target.search(/[?#]/u);
     return index < 0 ? { partPath: target, suffix: '' } : { partPath: target.slice(0, index), suffix: target.slice(index) };
-}
-function changedParts(before, after) {
-    const paths = new Set([...before.keys(), ...after.keys()]);
-    return [...paths].filter((partPath) => {
-        const left = before.get(partPath);
-        const right = after.get(partPath);
-        if (!left || !right || left.byteLength !== right.byteLength)
-            return left !== right;
-        return left.some((value, index) => value !== right[index]);
-    }).sort();
 }

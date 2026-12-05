@@ -1,3 +1,4 @@
+import { diffXlsxPartState, snapshotXlsxPartState } from '../opc/partTrees.js';
 import { formatXlsxCellReference, parseXlsxCellRangeReference } from './cellReference.js';
 import { applyXlsxCopyCellEdit, conditionalFormattingTransfer } from './cellTransferEditor.js';
 import { applyXlsxSetConditionalFormattingRuleEdit } from './conditionalFormattingEditor.js';
@@ -32,7 +33,7 @@ export function applyXlsxRangeCopy(entries: Map<string,Uint8Array>, command: Rec
   }
   const origin = parseXlsxWorksheetModel(entries,sourceSheetId,{});
   const target = same ? origin : parseXlsxWorksheetModel(entries,destinationSheetId,{});
-  const before = new Map(entries);
+  const before = snapshotXlsxPartState(entries);
   const shift = (address: Address) => formatXlsxCellReference({row:address.row+rowDelta,column:address.column+columnDelta});
   const shiftRange = ({start,end}: Rectangle) => {
     const from = shift(start), to = shift(end);
@@ -74,5 +75,5 @@ export function applyXlsxRangeCopy(entries: Map<string,Uint8Array>, command: Rec
     applyXlsxSetConditionalFormattingRuleEdit(entries,conditionalFormattingTransfer(rule,destinationSheetId,
       shifted,null,start.row+rowDelta-anchor.row,start.column+columnDelta-anchor.column,++priority),undefined);
   }
-  return [...new Set([...before.keys(), ...entries.keys()])].filter(part=>before.get(part)!==entries.get(part));
+  return diffXlsxPartState(before, entries);
 }

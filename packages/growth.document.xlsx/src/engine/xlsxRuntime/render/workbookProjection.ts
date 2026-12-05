@@ -1,9 +1,10 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/ast/workbookProjection.mjs
+import { assertXlsxWorkbookAst, freezeXlsxTree } from '../ast/workbookAst.js';
 import { normalizePartPath } from '@mokrew/document/opc/projection/pathUtils';
-import { projectXlsxNumberFormatRows } from './numberFormatView.js';
-import { projectXlsxConditionalRows } from './conditionalView.js';
-import { projectXlsxMerges } from './mergedRanges.js';
+import { projectXlsxNumberFormatRows } from '../ast/numberFormatView.js';
+import { projectXlsxConditionalRows } from '../ast/conditionalView.js';
+import { projectXlsxMerges } from '../ast/mergedRanges.js';
 
 export function projectXlsxWorkbookAst(ast, filePath, resourceUrlBuilder = defaultResourceUrl) {
   assertXlsxWorkbookAst(ast);
@@ -14,7 +15,7 @@ export function projectXlsxWorkbookAst(ast, filePath, resourceUrlBuilder = defau
       const previewSheet = ast.preview.workbook.sheets.find(({ id }) => id === sheet.id);
       if (!previewSheet) return sheet;
       const worksheet = ast.worksheets.get(sheet.id);
-      if (!worksheet) return deepFreeze({
+      if (!worksheet) return freezeXlsxTree({
         ...previewSheet, name: sheet.name, position: sheet.position, state: sheet.state,
       });
       const rowLayouts = new Map((worksheet.opaqueSource ? previewSheet.layout?.rows ?? [] : []).map((row) => [row.row, row]));
@@ -22,7 +23,7 @@ export function projectXlsxWorkbookAst(ast, filePath, resourceUrlBuilder = defau
       const showDataTypeIcons = worksheet.views?.[0]?.showDataTypeIcons ?? previewSheet.showDataTypeIcons ?? true;
       const merges = worksheet.mergedRanges ? projectXlsxMerges(worksheet.mergedRanges) : previewSheet.merges ?? [];
       const mergeByStart = new Map(merges.map(merge => [merge.startRow + ':' + merge.startColumn, merge]));
-      return deepFreeze({
+      return freezeXlsxTree({
         ...previewSheet,
         name: sheet.name,
         position: sheet.position,
@@ -153,18 +154,6 @@ function boundedPositiveInteger(value, field, maximum) {
     throw new RangeError(`XLSX page ${field} must be between 1 and ${maximum}`);
   }
   return value;
-}
-
-function assertXlsxWorkbookAst(ast) {
-  if (!ast || ast.kind !== 'xlsx.workbook-ast' || !ast.workbook || !(ast.worksheets instanceof Map)) {
-    throw new TypeError('XLSX workbook AST is invalid');
-  }
-}
-
-function deepFreeze(value) {
-  if (!value || typeof value !== 'object' || Object.isFrozen(value)) return value;
-  for (const nested of Object.values(value)) deepFreeze(nested);
-  return Object.freeze(value);
 }
 
 function defaultResourceUrl(sourceFilePath, partPath) {

@@ -16,7 +16,7 @@ export function parseXlsxPreviewArchive(filePath, entries, options = {}) {
     officeKind: 'spreadsheet',
     resourceUrlBuilder: options.resourceUrlBuilder,
     parseContent: ({ addResource }) => ({
-      workbook: parseWorkbookPreview(entries, addResource),
+      workbook: parseWorkbookPreview(entries, addResource, options.parsed),
     }),
   });
 }

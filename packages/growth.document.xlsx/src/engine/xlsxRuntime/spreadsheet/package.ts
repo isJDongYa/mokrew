@@ -1,11 +1,11 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/package.mjs
-import { readArchiveText } from '@mokrew/document/opc/opc/package';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { SUPPORTED_XLSX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
 import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
 import { ooxmlContentTypeForPart, parseOoxmlPackageModel, resolveOoxmlOfficeDocumentPart, } from '@mokrew/document/opc/ooxml/packageModel';
-import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, parseOoxmlXml, } from '@mokrew/document/opc/ooxml/xmlAst';
+import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
+import { inspectXlsxPartTree } from '../opc/partTrees.js';
 const TRANSITIONAL_DOCUMENT_RELATIONSHIPS = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
 const STRICT_DOCUMENT_RELATIONSHIPS = 'http://purl.oclc.org/ooxml/officeDocument/relationships';
 const MICROSOFT_OFFICE_RELATIONSHIPS = 'http://schemas.microsoft.com/office/2006/relationships';
@@ -36,7 +36,7 @@ const STRICT_PROFILE = Object.freeze({
     drawingml: OOXML_NAMESPACE.strictDrawingml,
 });
 export function resolveXlsxWorkbookPart(entries, packageModel) {
-    const model = packageModel ?? parseOoxmlPackageModel(entries);
+    const model = packageModel ?? parseOoxmlPackageModel(entries, { readXmlPart: path => inspectXlsxPartTree(entries, path) });
     const part = resolveOoxmlOfficeDocumentPart(entries, {
         label: 'XLSX',
         relationshipTypes: [
@@ -50,11 +50,12 @@ export function resolveXlsxWorkbookPart(entries, packageModel) {
     }
     return part;
 }
-export function inspectXlsxPackage(entries, packageModel = parseOoxmlPackageModel(entries)) {
+export function inspectXlsxPackage(entries, packageModel?: ReturnType<typeof parseOoxmlPackageModel>, readPart = path => inspectXlsxPartTree(entries, path)) {
+    packageModel ??= parseOoxmlPackageModel(entries, { readXmlPart: readPart });
     const workbookPart = resolveXlsxWorkbookPart(entries, packageModel);
     const contentType = ooxmlContentTypeForPart(packageModel.contentTypes, workbookPart);
     const identity = workbookIdentities[contentType];
-    const workbookDocument = parsePart(entries, workbookPart);
+    const workbookDocument = readPart(workbookPart);
     const rawWorkbookRoot = documentRoot(workbookDocument, 'workbook', workbookPart);
     const profile = profileForWorkbook(rawWorkbookRoot, workbookPart);
     const workbookRoot = documentRoot(processMarkupCompatibility(workbookDocument, SUPPORTED_XLSX_NAMESPACES), 'workbook', workbookPart);
@@ -73,7 +74,7 @@ export function inspectXlsxPackage(entries, packageModel = parseOoxmlPackageMode
         const relationship = matches[0];
         const kind = sheetKindForRelationship(relationship.type, profile, name);
         const partPath = requiredInternalPart(entries, relationship, `${kind} ${name}`);
-        assertSheetPartRoot(entries, partPath, kind, profile);
+        assertSheetPartRoot(readPart, partPath, kind, profile);
         if (kind !== 'macroSheet') return Object.freeze({ relationshipId, name, kind, partPath });
         const macroLocale = relationship.type.endsWith('/xlIntlMacrosheet') ? 'international' : 'local';
         if (ooxmlContentTypeForPart(packageModel.contentTypes, partPath) !== XLSX_MACROSHEET_CONTENT_TYPES[macroLocale]) {
@@ -81,11 +82,11 @@ export function inspectXlsxPackage(entries, packageModel = parseOoxmlPackageMode
         }
         return Object.freeze({ relationshipId, name, kind, partPath, macroLocale });
     });
-    const sharedStrings = optionalRelatedPart(entries, relationships, profile, 'sharedStrings', 'sst', profile.spreadsheetml);
-    const styles = optionalRelatedPart(entries, relationships, profile, 'styles', 'styleSheet', profile.spreadsheetml);
-    const theme = optionalRelatedPart(entries, relationships, profile, 'theme', 'theme', profile.drawingml);
-    const calcChain = optionalRelatedPart(entries, relationships, profile, 'calcChain', 'calcChain', profile.spreadsheetml);
-    const metadata = optionalRelatedPart(entries, relationships, profile, 'sheetMetadata', 'metadata', profile.spreadsheetml);
+    const sharedStrings = optionalRelatedPart(entries, readPart, relationships, profile, 'sharedStrings', 'sst', profile.spreadsheetml);
+    const styles = optionalRelatedPart(entries, readPart, relationships, profile, 'styles', 'styleSheet', profile.spreadsheetml);
+    const theme = optionalRelatedPart(entries, readPart, relationships, profile, 'theme', 'theme', profile.drawingml);
+    const calcChain = optionalRelatedPart(entries, readPart, relationships, profile, 'calcChain', 'calcChain', profile.spreadsheetml);
+    const metadata = optionalRelatedPart(entries, readPart, relationships, profile, 'sheetMetadata', 'metadata', profile.spreadsheetml);
     return Object.freeze({
         profile, identity, contentType, documentProperties: packageModel.properties,
         parts: Object.freeze({
@@ -130,19 +131,19 @@ function sheetKindForRelationship(relationshipType, profile, sheetName) {
         return 'macroSheet';
     throw new Error(`Unsupported XLSX sheet relationship type for ${sheetName}: ${relationshipType}`);
 }
-function assertSheetPartRoot(entries, partPath, kind, profile) {
+function assertSheetPartRoot(readPart, partPath, kind, profile) {
     if (kind === 'worksheet')
-        return assertPartRootNamespace(entries, partPath, 'worksheet', profile.spreadsheetml);
+        return assertPartRootNamespace(readPart, partPath, 'worksheet', profile.spreadsheetml);
     if (kind === 'chartSheet')
-        return assertPartRootNamespace(entries, partPath, 'chartsheet', profile.spreadsheetml);
+        return assertPartRootNamespace(readPart, partPath, 'chartsheet', profile.spreadsheetml);
     if (kind === 'macroSheet')
-        return assertPartRootNamespace(entries, partPath, 'macrosheet', MICROSOFT_EXCEL_NAMESPACE);
-    const root = documentRoot(parsePart(entries, partPath), 'dialogsheet', partPath);
+        return assertPartRootNamespace(readPart, partPath, 'macrosheet', MICROSOFT_EXCEL_NAMESPACE);
+    const root = documentRoot(readPart(partPath), 'dialogsheet', partPath);
     if (root.name.namespaceUri !== profile.spreadsheetml || (root.name.localName !== 'dialogsheet' && root.name.localName !== 'dialogSheet')) {
         throw new Error(`XLSX dialogsheet namespace or root does not match the workbook in ${partPath}`);
     }
 }
-function optionalRelatedPart(entries, relationships, profile, kind, rootLocalName, rootNamespace) {
+function optionalRelatedPart(entries, readPart, relationships, profile, kind, rootLocalName, rootNamespace) {
     const matches = relationships.filter(({ type }) => type === `${profile.documentRelationships}/${kind}`);
     if (matches.length > 1)
         throw new Error(`XLSX workbook has multiple ${kind} relationships`);
@@ -150,7 +151,7 @@ function optionalRelatedPart(entries, relationships, profile, kind, rootLocalNam
     if (!relationship)
         return undefined;
     const partPath = requiredInternalPart(entries, relationship, kind);
-    assertPartRootNamespace(entries, partPath, rootLocalName, rootNamespace);
+    assertPartRootNamespace(readPart, partPath, rootLocalName, rootNamespace);
     return partPath;
 }
 function requiredInternalPart(entries, relationship, label) {
@@ -161,15 +162,13 @@ function requiredInternalPart(entries, relationship, label) {
     }
     return relationship.resolvedTarget;
 }
-function assertPartRootNamespace(entries, partPath, localName, namespaceUri) {
-    const root = documentRoot(parsePart(entries, partPath), localName, partPath);
-    const semanticRoot = documentRoot(processMarkupCompatibility(parsePart(entries, partPath), SUPPORTED_XLSX_NAMESPACES), localName, partPath);
+function assertPartRootNamespace(readPart, partPath, localName, namespaceUri) {
+    const document = readPart(partPath);
+    const root = documentRoot(document, localName, partPath);
+    const semanticRoot = documentRoot(processMarkupCompatibility(document, SUPPORTED_XLSX_NAMESPACES), localName, partPath);
     if (root.name.namespaceUri !== namespaceUri || semanticRoot.name.namespaceUri !== namespaceUri) {
         throw new Error(`XLSX ${localName} namespace does not match the workbook in ${partPath}`);
     }
-}
-function parsePart(entries, partPath) {
-    return parseOoxmlXml(readArchiveText(entries, partPath), partPath);
 }
 function documentRoot(document, localName, partPath) {
     const root = document.children.find((node) => node.kind === 'element');

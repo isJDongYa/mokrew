@@ -1,6 +1,6 @@
 // @ts-nocheck
-import { readArchiveText, writeArchiveText } from '@mokrew/document/opc/opc/package';
-import { firstOoxmlElement, ooxmlName, parseOoxmlXml, serializeOoxmlXml, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
+import { readXlsxPartTree, writeXlsxPartTree } from '../opc/partTrees.js';
+import { firstOoxmlElement, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { formatXlsxCellReference, parseXlsxCellRangeReference } from './cellReference.js';
 import { translateXlsxFormulaA1References } from './formulaReferences.js';
 import { inspectXlsxPackage } from './package.js';
@@ -13,7 +13,7 @@ export function compactXlsxNativeRows(entries, edit) {
   const ns = inspection.profile.spreadsheetml;
   const sheet = parseXlsxWorkbookModel(entries).sheets.find(sheet => sheet.id === edit.sheetId);
   if (!sheet) throw new Error('XLSX compaction worksheet is unavailable');
-  const worksheet = parseOoxmlXml(readArchiveText(entries, sheet.partPath), sheet.partPath);
+  const worksheet = readXlsxPartTree(entries, sheet.partPath);
   const root = worksheet.children.find(node => node.kind === 'element');
   const sheetData = firstOoxmlElement(root, ns, 'sheetData');
   const range = parseXlsxCellRangeReference(edit.range);
@@ -55,5 +55,5 @@ export function compactXlsxNativeRows(entries, edit) {
     if (xlsxRowHasNoSemanticContent(dest)) sheetData.children.splice(sheetData.children.indexOf(dest),1);
   }
   updateXlsxWorksheetDimension(root,sheetData,ns);
-  writeArchiveText(entries,sheet.partPath,serializeOoxmlXml(worksheet));
+  writeXlsxPartTree(entries, sheet.partPath, worksheet);
 }

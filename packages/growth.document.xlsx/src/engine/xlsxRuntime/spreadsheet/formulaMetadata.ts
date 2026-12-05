@@ -1,11 +1,11 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/formulaMetadata.mjs
-import { readArchiveText, writeArchiveText } from '@mokrew/document/opc/opc/package';
+import { readXlsxPackageGraph, readXlsxPartTree, writeXlsxPartTree, xlsxPartDrafts } from '../opc/partTrees.js';
 import { updateOoxmlContentTypes } from '@mokrew/document/opc/ooxml/contentTypes';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
 import { updateOoxmlRelationships } from '@mokrew/document/opc/ooxml/relationships';
-import { childOoxmlElements, findOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName, parseOoxmlXml, serializeOoxmlXml, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
+import { childOoxmlElements, findOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
 import { parseXlsxMetadataModel } from './metadata.js';
 import { ensureXlsxMetadataPart } from './metadataPackage.js';
 export const XLSX_DYNAMIC_ARRAY_NAMESPACE = 'http://schemas.microsoft.com/office/spreadsheetml/2017/dynamicarray';
@@ -15,7 +15,7 @@ export const XLSX_DYNAMIC_ARRAY_EXTENSION_URI = '{BDBB8CDC-FA1E-496E-A857-3C3F30
 export function parseXlsxDynamicArrayMetadata(entries, partPath, spreadsheetNamespace, indexBase = 1) {
     if (!partPath)
         return new Map();
-    const document = parseOoxmlXml(readArchiveText(entries, partPath), partPath);
+    const document = readXlsxPartTree(entries, partPath);
     const root = document.children.find((node) => node.kind === 'element');
     if (!root || root.name.namespaceUri !== spreadsheetNamespace || root.name.localName !== 'metadata') {
         throw new Error(`XLSX metadata root is invalid: ${partPath}`);
@@ -74,8 +74,7 @@ export function ensureXlsxDynamicArrayMetadata(entries, inspection) {
     if (reusable)
         return reusable;
     const partPath = ensureXlsxMetadataPart(entries, inspection, 'formulas', 'rFormulaMetadata');
-    const source = readArchiveText(entries, partPath);
-    const document = parseOoxmlXml(source, partPath);
+    const document = readXlsxPartTree(entries, partPath);
     const root = document.children.find((node) => node.kind === 'element');
     if (!root || root.name.namespaceUri !== inspection.profile.spreadsheetml || root.name.localName !== 'metadata') {
         throw new Error(`XLSX metadata root is invalid: ${partPath}`);
@@ -130,7 +129,7 @@ export function ensureXlsxDynamicArrayMetadata(entries, inspection) {
     cellMetadata.children.push(ooxmlElement(ooxmlName(root.name.prefix, 'bk', inspection.profile.spreadsheetml), [], [record]));
     const cellMetadataIndex = blocks.length + indexBase;
     setOoxmlAttribute(cellMetadata, ooxmlName('', 'count', ''), String(blocks.length + 1));
-    writeArchiveText(entries, partPath, serializeOoxmlXml(document));
+    writeXlsxPartTree(entries, partPath, document);
     return Object.freeze({
         partPath,
         cellMetadataIndex,
@@ -150,18 +149,18 @@ export function cleanupUnusedXlsxDynamicArrayMetadata(entries, inspection) {
     for (const sheet of inspection.parts.sheets) {
         if (sheet.kind !== 'worksheet')
             continue;
-        const document = parseOoxmlXml(readArchiveText(entries, sheet.partPath), sheet.partPath);
+        const document = readXlsxPartTree(entries, sheet.partPath);
         for (const cell of findOoxmlElements(document, inspection.profile.spreadsheetml, 'c')) {
             const raw = getOoxmlAttribute(cell, undefined, 'cm');
             if (raw !== undefined && /^\d+$/u.test(raw) && dynamicRecords.has(Number(raw)))
                 return false;
         }
     }
-    const document = parseOoxmlXml(readArchiveText(entries, partPath), partPath);
+    const document = readXlsxPartTree(entries, partPath);
     const root = document.children.find((node) => node.kind === 'element');
     if (!root || !isDynamicOnlyMetadata(root, inspection.profile.spreadsheetml))
         return false;
-    const packageModel = parseOoxmlPackageModel(entries);
+    const packageModel = readXlsxPackageGraph(entries);
     const relationshipSet = packageModel.relationshipSets.find(({ sourcePart }) => sourcePart === inspection.parts.workbook);
     const relationships = relationshipSet?.relationships.filter(({ type, resolvedTarget, targetMode }) => type === `${inspection.profile.documentRelationships}/sheetMetadata`
         && resolvedTarget === partPath && targetMode === 'Internal') ?? [];
@@ -170,13 +169,13 @@ export function cleanupUnusedXlsxDynamicArrayMetadata(entries, inspection) {
     const outgoing = packageModel.relationshipSets.find(({ sourcePart }) => sourcePart === partPath);
     if (outgoing && outgoing.relationships.length > 0)
         return false;
-    updateOoxmlRelationships(entries, inspection.parts.workbook, { removeIds: [relationships[0].id] });
+    updateOoxmlRelationships(entries, inspection.parts.workbook, { removeIds: [relationships[0].id] }, xlsxPartDrafts(entries));
     entries.delete(partPath);
     updateOoxmlContentTypes(entries, {
         overrides: { [partPath]: null },
         cleanupOrphans: true,
         cleanupUnusedDefaults: true,
-    });
+    }, xlsxPartDrafts(entries));
     return true;
 }
 function parseDynamicArrayRecord(block, index, spreadsheetNamespace) {

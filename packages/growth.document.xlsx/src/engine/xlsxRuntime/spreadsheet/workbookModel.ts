@@ -1,18 +1,18 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/workbookModel.mjs
-import { readArchiveText, writeArchiveText } from '@mokrew/document/opc/opc/package';
 import { SUPPORTED_XLSX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
 import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
-import { childOoxmlElements, findOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName, parseOoxmlXml, serializeOoxmlXml, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
+import { childOoxmlElements, findOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
 import { inspectXlsxPackage } from './package.js';
 import { parseXlsxWorkbookResourceCatalog, } from './workbookResources.js';
 import { inspectXlsxExtensions } from './extensions.js';
 import { parseXlsxAdvancedDataCatalog } from './advancedData.js';
 import { parseXlsxWorkbookRevisionHistory } from './revisionHistory.js';
 import { parseXlsxSmartTagProperties, parseXlsxSmartTagTypes, } from './smartTag.js';
-export function parseXlsxWorkbookModel(entries) {
-    const inspection = inspectXlsxPackage(entries);
-    const document = processMarkupCompatibility(parseOoxmlXml(readArchiveText(entries, inspection.parts.workbook), inspection.parts.workbook), SUPPORTED_XLSX_NAMESPACES);
+import { inspectXlsxPartTree, readXlsxPartTree, writeXlsxPartTree } from '../opc/partTrees.js';
+export function parseXlsxWorkbookModel(entries, { readXmlPart = path => inspectXlsxPartTree(entries, path) } = {}) {
+    const inspection = inspectXlsxPackage(entries, undefined, readXmlPart);
+    const document = processMarkupCompatibility(readXmlPart(inspection.parts.workbook), SUPPORTED_XLSX_NAMESPACES);
     const root = workbookRoot(document.children, inspection.profile.spreadsheetml, inspection.parts.workbook);
     const fileVersionElement = firstOoxmlElement(root, inspection.profile.spreadsheetml, 'fileVersion');
     const workbookProperties = firstOoxmlElement(root, inspection.profile.spreadsheetml, 'workbookPr');
@@ -30,7 +30,7 @@ export function parseXlsxWorkbookModel(entries) {
     const sheets = parseWorkbookSheets(childOoxmlElements(sheetsElement, inspection.profile.spreadsheetml, 'sheet'), inspection);
     const definedNames = parseWorkbookDefinedNames(root, inspection.profile.spreadsheetml, sheets);
     const calculation = parseCalculationProperties(firstOoxmlElement(root, inspection.profile.spreadsheetml, 'calcPr'));
-    const calculationChain = parseCalculationChain(entries, inspection, sheets);
+    const calculationChain = parseCalculationChain(readXmlPart, inspection, sheets);
     const security = parseWorkbookSecurity(root, inspection.profile.spreadsheetml);
     const resources = parseXlsxWorkbookResourceCatalog(entries, inspection, root);
     const smartTagProperties = parseXlsxSmartTagProperties(firstOoxmlElement(root, inspection.profile.spreadsheetml, 'smartTagPr'));
@@ -131,8 +131,7 @@ export function applyXlsxWorkbookSecurityEdit(entries, edit) {
     validateWorkbookSecurityEdit(edit);
     const inspection = inspectXlsxPackage(entries);
     const partPath = inspection.parts.workbook;
-    const source = readArchiveText(entries, partPath);
-    const document = parseOoxmlXml(source, partPath);
+    const document = readXlsxPartTree(entries, partPath);
     const root = workbookRoot(document.children, inspection.profile.spreadsheetml, partPath);
     if (edit.readOnlyRecommended !== undefined || edit.userName !== undefined || edit.sharingVerifier !== undefined) {
         const sharing = ensureWorkbookChild(root, inspection.profile.spreadsheetml, 'fileSharing');
@@ -161,10 +160,8 @@ export function applyXlsxWorkbookSecurityEdit(entries, edit) {
             setPasswordVerifier(protection, 'revisions', 'revisionsPassword', edit.revisionsVerifier);
         }
     }
-    const serialized = serializeOoxmlXml(document);
-    if (serialized === source)
+    if (!writeXlsxPartTree(entries, partPath, document))
         return Object.freeze([]);
-    writeArchiveText(entries, partPath, serialized);
     parseXlsxWorkbookModel(entries);
     return Object.freeze([partPath]);
 }
@@ -227,16 +224,16 @@ function setPasswordVerifier(element, prefix, legacyAttribute, verifier) {
     setOoxmlAttribute(element, ooxmlName('', attributeName('saltValue'), ''), verifier.salt);
     setOoxmlAttribute(element, ooxmlName('', attributeName('spinCount'), ''), String(verifier.spinCount));
 }
-function parseCalculationChain(entries, inspection, sheets) {
+function parseCalculationChain(readXmlPart, inspection, sheets) {
     const partPath = inspection.parts.calcChain;
     if (!partPath)
         return undefined;
-    const document = processMarkupCompatibility(parseOoxmlXml(readArchiveText(entries, partPath), partPath), SUPPORTED_XLSX_NAMESPACES);
+    const document = processMarkupCompatibility(readXmlPart(partPath), SUPPORTED_XLSX_NAMESPACES);
     const root = document.children.find((node) => node.kind === 'element');
     if (!root || root.name.namespaceUri !== inspection.profile.spreadsheetml || root.name.localName !== 'calcChain') {
         throw new Error(`XLSX calculation chain root is invalid: ${partPath}`);
     }
-    const formulaCells = calculationFormulaCells(entries, inspection, sheets);
+    const formulaCells = calculationFormulaCells(readXmlPart, inspection, sheets);
     let currentSheetId;
     const identities = new Set();
     const cells = childOoxmlElements(root, inspection.profile.spreadsheetml, 'c').map((element, index) => {
@@ -283,12 +280,12 @@ function parseCalculationChain(entries, inspection, sheets) {
     });
     return Object.freeze({ partPath, cells: Object.freeze(cells) });
 }
-function calculationFormulaCells(entries, inspection, sheets) {
+function calculationFormulaCells(readXmlPart, inspection, sheets) {
     const output = new Map();
     for (const sheet of sheets) {
         if (sheet.kind !== 'worksheet')
             continue;
-        const document = processMarkupCompatibility(parseOoxmlXml(readArchiveText(entries, sheet.partPath), sheet.partPath), SUPPORTED_XLSX_NAMESPACES);
+        const document = processMarkupCompatibility(readXmlPart(sheet.partPath), SUPPORTED_XLSX_NAMESPACES);
         const formulas = new Set();
         for (const cell of findOoxmlElements(document, inspection.profile.spreadsheetml, 'c')) {
             if (!firstOoxmlElement(cell, inspection.profile.spreadsheetml, 'f'))
@@ -344,8 +341,7 @@ export function applyXlsxCalculationPropertiesEdit(entries, edit) {
     validateCalculationPropertiesEdit(edit);
     const inspection = inspectXlsxPackage(entries);
     const partPath = inspection.parts.workbook;
-    const source = readArchiveText(entries, partPath);
-    const document = parseOoxmlXml(source, partPath);
+    const document = readXlsxPartTree(entries, partPath);
     const root = workbookRoot(document.children, inspection.profile.spreadsheetml, partPath);
     const element = ensureWorkbookChild(root, inspection.profile.spreadsheetml, 'calcPr');
     setOptionalAttribute(element, 'calcId', edit.calculationId);
@@ -361,10 +357,8 @@ export function applyXlsxCalculationPropertiesEdit(entries, edit) {
     setBooleanAttribute(element, 'concurrentCalc', edit.concurrentCalculation);
     setOptionalAttribute(element, 'concurrentManualCount', edit.concurrentManualCount);
     setBooleanAttribute(element, 'forceFullCalc', edit.forceFullCalculation);
-    const serialized = serializeOoxmlXml(document);
-    if (serialized === source)
+    if (!writeXlsxPartTree(entries, partPath, document))
         return Object.freeze([]);
-    writeArchiveText(entries, partPath, serialized);
     return Object.freeze([partPath]);
 }
 function validateCalculationPropertiesEdit(edit) {
@@ -527,8 +521,7 @@ export function applyXlsxWorkbookPropertiesEdit(entries, edit) {
     validateWorkbookPropertiesEdit(edit);
     const inspection = inspectXlsxPackage(entries);
     const partPath = inspection.parts.workbook;
-    const source = readArchiveText(entries, partPath);
-    const document = parseOoxmlXml(source, partPath);
+    const document = readXlsxPartTree(entries, partPath);
     const root = workbookRoot(document.children, inspection.profile.spreadsheetml, partPath);
     if (edit.fileVersion) {
         const fileVersion = ensureWorkbookChild(root, inspection.profile.spreadsheetml, 'fileVersion');
@@ -545,18 +538,15 @@ export function applyXlsxWorkbookPropertiesEdit(entries, edit) {
         setOptionalAttribute(properties, 'codeName', edit.codeName);
         setOptionalAttribute(properties, 'defaultThemeVersion', edit.defaultThemeVersion);
     }
-    const serialized = serializeOoxmlXml(document);
-    if (serialized === source)
+    if (!writeXlsxPartTree(entries, partPath, document))
         return Object.freeze([]);
-    writeArchiveText(entries, partPath, serialized);
     return Object.freeze([partPath]);
 }
 export function applyXlsxWorkbookViewEdit(entries, edit) {
     validateWorkbookViewEdit(edit);
     const inspection = inspectXlsxPackage(entries);
     const partPath = inspection.parts.workbook;
-    const source = readArchiveText(entries, partPath);
-    const document = parseOoxmlXml(source, partPath);
+    const document = readXlsxPartTree(entries, partPath);
     const root = workbookRoot(document.children, inspection.profile.spreadsheetml, partPath);
     let bookViews = firstOoxmlElement(root, inspection.profile.spreadsheetml, 'bookViews');
     if (!bookViews) {
@@ -582,10 +572,8 @@ export function applyXlsxWorkbookViewEdit(entries, edit) {
     setOptionalAttribute(view, 'firstSheet', edit.firstSheet);
     setOptionalAttribute(view, 'activeTab', edit.activeSheet);
     setBooleanAttribute(view, 'autoFilterDateGrouping', edit.autoFilterDateGrouping);
-    const serialized = serializeOoxmlXml(document);
-    if (serialized === source)
+    if (!writeXlsxPartTree(entries, partPath, document))
         return Object.freeze([]);
-    writeArchiveText(entries, partPath, serialized);
     return Object.freeze([partPath]);
 }
 function parseWorkbookView(element, index) {

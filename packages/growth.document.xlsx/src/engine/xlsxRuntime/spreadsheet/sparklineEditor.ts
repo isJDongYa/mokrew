@@ -1,10 +1,10 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/sparklineEditor.mjs
+import { diffXlsxPartState, readXlsxPartTree, snapshotXlsxPartState, writeXlsxPartTree } from '../opc/partTrees.js';
 import { sheetColumn, sheetRange } from '@mokrew/document/sheet-layout';
 import { nextDocumentGuid } from '@mokrew/document/opc/opc/documentIdentifier';
-import { readArchiveText, writeArchiveText } from '@mokrew/document/opc/opc/package';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
-import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName, parseOoxmlXml, serializeOoxmlXml, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
+import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
 import { parseXlsxCellRangeReference } from './cellReference.js';
 import { inspectXlsxPackage } from './package.js';
 import { XLSX_SPARKLINE_EXTENSION_URI, XLSX_SPARKLINE_FORMULA_NAMESPACE, XLSX_SPARKLINE_NAMESPACE, XLSX_SPARKLINE_REVISION_NAMESPACE, validateXlsxSparklineGroup, } from './sparkline.js';
@@ -60,12 +60,12 @@ export function applyXlsxSetSparklineTypeEdit(entries, edit) {
     const target = childOoxmlElements(container, XLSX_SPARKLINE_NAMESPACE, 'sparklineGroup')[selected.index];
     if (!target) throw new Error('XLSX sparkline group XML identity is stale');
     setDefaultedAttribute(target, 'type', edit.type, 'line');
-    writeArchiveText(entries, sheet.partPath, serializeOoxmlXml(worksheet.document));
+    writeXlsxPartTree(entries, sheet.partPath, worksheet.document);
     parseXlsxWorksheetModel(entries, edit.sheetId);
 }
 
 export function applyXlsxSetSparklineGroupEdit(entries, edit) {
-    const before = new Map(entries);
+    const before = snapshotXlsxPartState(entries);
     const context = resolveContext(entries, edit.sheetId);
     validateXlsxSparklineGroup(edit);
     const existing = edit.groupId === undefined
@@ -99,12 +99,12 @@ export function applyXlsxSetSparklineGroupEdit(entries, edit) {
         container.children.push(replacement);
     ensureIgnorablePrefix(worksheet.root, ensureNamespace(worksheet.root, 'x14', XLSX_SPARKLINE_NAMESPACE));
     ensureIgnorablePrefix(worksheet.root, revisionPrefix);
-    writeArchiveText(entries, context.sheet.partPath, serializeOoxmlXml(worksheet.document));
+    writeXlsxPartTree(entries, context.sheet.partPath, worksheet.document);
     parseXlsxWorksheetModel(entries, edit.sheetId);
-    return Object.freeze(changedArchiveParts(before, entries));
+    return Object.freeze(diffXlsxPartState(before, entries));
 }
 export function applyXlsxDeleteSparklineGroupEdit(entries, edit) {
-    const before = new Map(entries);
+    const before = snapshotXlsxPartState(entries);
     const context = resolveContext(entries, edit.sheetId);
     const existing = context.model.sparklineGroups.find(({ id }) => id === edit.groupId);
     if (!existing)
@@ -125,9 +125,9 @@ export function applyXlsxDeleteSparklineGroupEdit(entries, edit) {
         if (childOoxmlElements(extensionList).length === 0)
             worksheet.root.children.splice(worksheet.root.children.indexOf(extensionList), 1);
     }
-    writeArchiveText(entries, context.sheet.partPath, serializeOoxmlXml(worksheet.document));
+    writeXlsxPartTree(entries, context.sheet.partPath, worksheet.document);
     parseXlsxWorksheetModel(entries, edit.sheetId);
-    return Object.freeze(changedArchiveParts(before, entries));
+    return Object.freeze(diffXlsxPartState(before, entries));
 }
 function resolveContext(entries, sheetId) {
     if (!sheetId)
@@ -141,7 +141,7 @@ function resolveContext(entries, sheetId) {
     return { sheet, model: parseXlsxWorksheetModel(entries, sheetId), spreadsheetNamespace: inspection.profile.spreadsheetml };
 }
 function openWorksheet(entries, partPath, namespaceUri) {
-    const document = parseOoxmlXml(readArchiveText(entries, partPath), partPath);
+    const document = readXlsxPartTree(entries, partPath);
     const roots = document.children.filter((node) => node.kind === 'element');
     if (roots.length !== 1 || roots[0].name.namespaceUri !== namespaceUri || roots[0].name.localName !== 'worksheet') {
         throw new Error(`XLSX worksheet root is invalid: ${partPath}`);
@@ -268,18 +268,4 @@ function ensureIgnorablePrefix(root, prefix) {
     const prefixes = new Set(raw.trim().split(/\s+/u).filter(Boolean));
     prefixes.add(prefix);
     setOoxmlAttribute(root, ooxmlName(mcPrefix, 'Ignorable', OOXML_NAMESPACE.markupCompatibility), [...prefixes].join(' '));
-}
-function changedArchiveParts(before, after) {
-    const paths = new Set([...before.keys(), ...after.keys()]);
-    return [...paths].filter((partPath) => !sameBytes(before.get(partPath), after.get(partPath))).sort();
-}
-function sameBytes(left, right) {
-    if (left === right)
-        return true;
-    if (!left || !right || left.byteLength !== right.byteLength)
-        return false;
-    for (let index = 0; index < left.byteLength; index += 1)
-        if (left[index] !== right[index])
-            return false;
-    return true;
 }

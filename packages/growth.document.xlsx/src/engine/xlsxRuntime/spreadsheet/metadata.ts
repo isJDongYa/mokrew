@@ -1,7 +1,8 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/metadata.mjs
+import { inspectXlsxPartTree, readXlsxPackageGraph, xlsxXmlPartReader } from '../opc/partTrees.js';
 import { readArchiveText } from '@mokrew/document/opc/opc/package';
-import { ooxmlContentTypeForPart, parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
+import { ooxmlContentTypeForPart } from '@mokrew/document/opc/ooxml/packageModel';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { childOoxmlElements, findOoxmlElements, getOoxmlAttribute, parseOoxmlXml, } from '@mokrew/document/opc/ooxml/xmlAst';
 import { inspectXlsxPackage } from './package.js';
@@ -61,7 +62,7 @@ export function parseXlsxMetadataModel(entries) {
     const valueMetadata = parseMetadataBlocks(directSingle(root, inspection.profile.spreadsheetml, 'valueMetadata'), inspection.profile.spreadsheetml, types, 'valueMetadata', indexBase);
     validateMetadataBlockKinds(cellMetadata, true, 'cellMetadata');
     validateMetadataBlockKinds(valueMetadata, false, 'valueMetadata');
-    const packageModel = parseOoxmlPackageModel(entries);
+    const packageModel = readXlsxPackageGraph(entries);
     const richValues = parseRichValueCatalog(entries, packageModel, partPath, inspection.parts.workbook);
     const model = Object.freeze({
         partPath,
@@ -113,9 +114,10 @@ export function xlsxWorksheetMetadataIndexBase(entries, inspection) {
     const { spreadsheetml, conformance } = inspection.profile;
     for (const sheet of inspection.parts.sheets) {
         if (sheet.kind !== 'worksheet') continue;
-        const xml = readArchiveText(entries, sheet.partPath);
-        if (!/\b(?:cm|vm)\s*=\s*(['"])0+\1/u.test(xml)) continue;
-        const cells = findOoxmlElements(parseOoxmlXml(xml, sheet.partPath), spreadsheetml, 'c');
+        const authored = entries[xlsxXmlPartReader]?.(sheet.partPath);
+        const xml = authored ? undefined : readArchiveText(entries, sheet.partPath);
+        if (xml !== undefined && !/\b(?:cm|vm)\s*=\s*(['"])0+\1/u.test(xml)) continue;
+        const cells = findOoxmlElements(authored ?? parseOoxmlXml(xml, sheet.partPath), spreadsheetml, 'c');
         if (cells.some(cell => ['cm', 'vm'].some(attribute => /^0+$/u.test(getOoxmlAttribute(cell, undefined, attribute) ?? '')))) return 0;
     }
     // ISO uses a zero-based ordinal. Excel writes one-based indexes in Transitional workbooks.
@@ -673,7 +675,7 @@ function contentTypeForPart(packageModel, partPath) {
     return dot < 0 ? undefined : packageModel.contentTypes.defaults[partPath.slice(dot + 1).toLowerCase()];
 }
 function parseRoot(entries, partPath, namespaceUri, localName) {
-    const document = parseOoxmlXml(readArchiveText(entries, partPath), partPath);
+    const document = inspectXlsxPartTree(entries, partPath);
     const roots = document.children.filter((node) => node.kind === 'element');
     if (roots.length !== 1 || roots[0].name.namespaceUri !== namespaceUri || roots[0].name.localName !== localName) {
         throw new Error(`XLSX ${localName} root is invalid: ${partPath}`);

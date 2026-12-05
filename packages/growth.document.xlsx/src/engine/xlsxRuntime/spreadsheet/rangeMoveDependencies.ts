@@ -1,3 +1,4 @@
+import { readXlsxPackageGraph, readXlsxPartTree, writeXlsxPartTree } from '../opc/partTrees.js';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
 import { readArchiveText,writeArchiveText } from '@mokrew/document/opc/opc/package';
@@ -11,7 +12,7 @@ const tableFormulas = new Set(['calculatedColumnFormula','totalsRowFormula']);
 
 /** Retargets chart data sources and external-to-the-sheet table formula owners in their native parts. */
 export function rewriteMovedXlsxPackageFormulas(entries:Map<string,Uint8Array>,sheets:ReadonlyMap<string,string>,ns:string,move:XlsxRangeMovement) {
-  const pack=parseOoxmlPackageModel(entries);
+  const pack=readXlsxPackageGraph(entries);
   const sets=new Map<string,Relationship[]>(pack.relationshipSets.map((set:{sourcePart:string;relationships:Relationship[]})=>
     [set.sourcePart,set.relationships.filter(entry=>entry.targetMode==='Internal')]));
   const owners=new Map<string,string|undefined>();
@@ -29,7 +30,7 @@ export function rewriteMovedXlsxPackageFormulas(entries:Map<string,Uint8Array>,s
     }
   }
   for (const [part,owner] of owners) {
-    const xml=parseOoxmlXml(readArchiveText(entries,part),part);
+    const xml=readXlsxPartTree(entries, part);
     let changed=false;
     visitOoxmlElements(xml,(node:Parameters<typeof getOoxmlAttribute>[0])=>{
       const {namespaceUri,localName}=node.name;
@@ -39,6 +40,6 @@ export function rewriteMovedXlsxPackageFormulas(entries:Map<string,Uint8Array>,s
         if (text!==child.value) { child.value=text; changed=true; }
       }
     });
-    if (changed) writeArchiveText(entries,part,serializeOoxmlXml(xml));
+    if (changed) writeXlsxPartTree(entries, part, xml);
   }
 }

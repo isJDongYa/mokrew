@@ -1,6 +1,6 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/calculationEditor.mjs
-import { readArchiveText, writeArchiveText } from '@mokrew/document/opc/opc/package';
+import { readXlsxPartTree, writeXlsxPartTree } from '../opc/partTrees.js';
 import {
     childOoxmlElements,
     firstOoxmlElement,
@@ -35,8 +35,7 @@ export function recalculateXlsxWorkbook(entries, options = {}) {
     for (const sheet of workbook.sheets) {
         if (sheet.kind !== 'worksheet')
             continue;
-        const source = readArchiveText(entries, sheet.partPath);
-        const document = parseOoxmlXml(source, sheet.partPath);
+        const document = readXlsxPartTree(entries, sheet.partPath);
         const root = document.children.find((node) => node.kind === 'element');
         if (!root || root.name.namespaceUri !== inspection.profile.spreadsheetml || root.name.localName !== 'worksheet')
             throw new Error(`XLSX worksheet root is invalid: ${sheet.partPath}`);
@@ -54,9 +53,7 @@ export function recalculateXlsxWorkbook(entries, options = {}) {
                 writeFormulaCache(cell, inspection.profile.spreadsheetml, result);
             }
         }
-        const serialized = serializeOoxmlXml(document);
-        if (serialized !== source) {
-            writeArchiveText(entries, sheet.partPath, serialized);
+        if (writeXlsxPartTree(entries, sheet.partPath, document)) {
             changed.add(sheet.partPath);
         }
     }
@@ -100,7 +97,7 @@ export function writeXlsxFormulaCaches(entries, workbook, edits) {
     for (const [sheetId, updates] of Map.groupBy(edits, edit => edit.sheetId)) {
         const sheet = workbook.sheets.find(sheet => sheet.id === sheetId);
         if (!sheet) continue;
-        const document = parseOoxmlXml(readArchiveText(entries, sheet.partPath), sheet.partPath);
+        const document = readXlsxPartTree(entries, sheet.partPath);
         const root = document.children.find(node => node.kind === 'element');
         const sheetData = firstOoxmlElement(root, namespace, 'sheetData');
         const results = new Map(updates.map(edit => [edit.reference, edit]));
@@ -126,7 +123,7 @@ export function writeXlsxFormulaCaches(entries, workbook, edits) {
             writeFormulaCache(ensureXlsxCell(row, namespace, address), namespace, update.result, true);
         }
         if (missing.length) updateXlsxWorksheetDimension(root, sheetData, namespace);
-        writeArchiveText(entries, sheet.partPath, serializeOoxmlXml(document));
+        writeXlsxPartTree(entries, sheet.partPath, document);
     }
     if (omittedSpill) applyXlsxCalculationPropertiesEdit(entries, {
         fullCalculationOnLoad: true, calculationCompleted: false, calculateOnSave: true, forceFullCalculation: true,

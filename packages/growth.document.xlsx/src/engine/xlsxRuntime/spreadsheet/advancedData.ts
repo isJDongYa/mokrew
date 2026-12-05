@@ -1,14 +1,14 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/advancedData.mjs
-import { readArchiveText } from '@mokrew/document/opc/opc/package';
-import { ooxmlContentTypeForPart, parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
-import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, parseOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
+import { inspectXlsxPartTree, readXlsxPackageGraph } from '../opc/partTrees.js';
+import { ooxmlContentTypeForPart } from '@mokrew/document/opc/ooxml/packageModel';
+import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { parseXlsxPivotLinkedParts, readXlsxPivotCacheExtensions, xlsxTimelineCacheDeclarations } from './pivotLinkedParts.js';
 
 const DATA_MODEL_CONTENT_TYPE = 'application/vnd.openxmlformats-officedocument.model+data';
 
 export function parseXlsxAdvancedDataCatalog(entries, inspection) {
-    const packageModel = parseOoxmlPackageModel(entries);
+    const packageModel = readXlsxPackageGraph(entries);
     const workbookRoot = spreadsheetRoot(entries, inspection.parts.workbook, inspection, 'workbook');
     const workbookRelationships = relationshipsFrom(packageModel, inspection.parts.workbook);
     const ns = inspection.profile.spreadsheetml;
@@ -350,7 +350,7 @@ function internalRelationships(packageModel, kind) {
 }
 function relationshipKind(relationship) { return relationship.type.split('/').pop(); }
 function relationshipsFrom(model, sourcePart) { return model.relationshipSets.find((set) => set.sourcePart === sourcePart)?.relationships ?? []; }
-function spreadsheetRoot(entries, partPath, inspection, localName) { const document = parseOoxmlXml(readArchiveText(entries, partPath), partPath); const root = document.children.find((node) => node.kind === 'element'); if (!root || root.name.namespaceUri !== inspection.profile.spreadsheetml || root.name.localName !== localName) throw new Error(`XLSX ${localName} root is invalid: ${partPath}`); return root; }
+function spreadsheetRoot(entries, partPath, inspection, localName) { const document = inspectXlsxPartTree(entries, partPath); const root = document.children.find((node) => node.kind === 'element'); if (!root || root.name.namespaceUri !== inspection.profile.spreadsheetml || root.name.localName !== localName) throw new Error(`XLSX ${localName} root is invalid: ${partPath}`); return root; }
 function assertInternal(entries, relationship, label) { if (relationship.targetMode !== 'Internal' || !entries.has(relationship.resolvedTarget)) throw new Error(`XLSX ${label} target must be an existing internal part`); }
 function requiredText(element, name) { const value = getOoxmlAttribute(element, undefined, name); if (!value) throw new Error(`XLSX ${name} is required`); return value; }
 function requiredUnsigned(element, name) { const value = optionalUnsigned(element, name); if (value === undefined) throw new Error(`XLSX ${name} is required`); return value; }

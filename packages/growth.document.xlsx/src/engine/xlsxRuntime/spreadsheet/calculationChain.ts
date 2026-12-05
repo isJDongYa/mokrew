@@ -1,11 +1,11 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/calculationChain.mjs
+import { readXlsxPackageGraph, readXlsxPartTree, writeXlsxTemplatePart, xlsxPartDrafts } from '../opc/partTrees.js';
 import * as path from 'node:path';
-import { readArchiveText, writeArchiveText } from '@mokrew/document/opc/opc/package';
 import { updateOoxmlContentTypes } from '@mokrew/document/opc/ooxml/contentTypes';
 import { parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
 import { updateOoxmlRelationships } from '@mokrew/document/opc/ooxml/relationships';
-import { findOoxmlElements, firstOoxmlElement, getOoxmlAttribute, parseOoxmlXml, } from '@mokrew/document/opc/ooxml/xmlAst';
+import { findOoxmlElements, firstOoxmlElement, getOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
 import { SUPPORTED_XLSX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
 import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
 import { inspectXlsxPackage } from './package.js';
@@ -28,14 +28,14 @@ export function deleteXlsxCalculationChain(entries) {
 export function rebuildXlsxCalculationChain(entries) {
     const inspection = inspectXlsxPackage(entries);
     const model = parseXlsxWorkbookModel(entries);
-    const packageModel = parseOoxmlPackageModel(entries);
+    const packageModel = readXlsxPackageGraph(entries);
     const formulas = model.sheets.flatMap((sheet) => {
         if (sheet.kind !== 'worksheet')
             return [];
         if (sheet.sheetId > 65_534) {
             throw new Error(`XLSX calculation chain cannot represent sheet id ${sheet.sheetId} for ${sheet.name}`);
         }
-        const document = processMarkupCompatibility(parseOoxmlXml(readArchiveText(entries, sheet.partPath), sheet.partPath), SUPPORTED_XLSX_NAMESPACES);
+        const document = processMarkupCompatibility(readXlsxPartTree(entries, sheet.partPath), SUPPORTED_XLSX_NAMESPACES);
         return findOoxmlElements(document, inspection.profile.spreadsheetml, 'c')
             .filter((cell) => firstOoxmlElement(cell, inspection.profile.spreadsheetml, 'f') !== undefined)
             .map((cell) => ({
@@ -62,8 +62,8 @@ export function rebuildXlsxCalculationChain(entries) {
         .find(({ type }) => type === `${inspection.profile.documentRelationships}/calcChain`);
     const relationshipId = previousRelationship?.id ?? allocateRelationshipId(packageModel, inspection.parts.workbook);
     const body = formulas.map(({ sheetId, cell }, index) => `<c r="${cell}"${index === 0 || formulas[index - 1].sheetId !== sheetId ? ` i="${sheetId}"` : ''}/>`).join('');
-    writeArchiveText(entries, partPath, `<calcChain xmlns="${inspection.profile.spreadsheetml}">${body}</calcChain>`);
-    updateOoxmlContentTypes(entries, { overrides: { [partPath]: CALC_CHAIN_CONTENT_TYPE } });
+    writeXlsxTemplatePart(entries, partPath, `<calcChain xmlns="${inspection.profile.spreadsheetml}">${body}</calcChain>`);
+    updateOoxmlContentTypes(entries, { overrides: { [partPath]: CALC_CHAIN_CONTENT_TYPE } }, xlsxPartDrafts(entries));
     updateOoxmlRelationships(entries, inspection.parts.workbook, {
         upsert: [{
                 id: relationshipId,
@@ -71,7 +71,7 @@ export function rebuildXlsxCalculationChain(entries) {
                 target: path.posix.relative(path.posix.dirname(inspection.parts.workbook), partPath),
                 targetMode: 'Internal',
             }],
-    });
+    }, xlsxPartDrafts(entries));
     changed.add(partPath);
     for (const part of applyXlsxCalculationPropertiesEdit(entries, {
         fullCalculationOnLoad: true,
@@ -84,7 +84,7 @@ export function rebuildXlsxCalculationChain(entries) {
 }
 function deleteCalculationChainPart(entries) {
     const inspection = inspectXlsxPackage(entries);
-    const packageModel = parseOoxmlPackageModel(entries);
+    const packageModel = readXlsxPackageGraph(entries);
     const relationships = packageModel.relationshipSets
         .find(({ sourcePart }) => sourcePart === inspection.parts.workbook)?.relationships
         .filter(({ type }) => type === `${inspection.profile.documentRelationships}/calcChain`) ?? [];
@@ -93,14 +93,14 @@ function deleteCalculationChainPart(entries) {
     const changed = new Set();
     const relationship = relationships[0];
     if (relationship) {
-        const receipt = updateOoxmlRelationships(entries, inspection.parts.workbook, { removeIds: [relationship.id] });
+        const receipt = updateOoxmlRelationships(entries, inspection.parts.workbook, { removeIds: [relationship.id] }, xlsxPartDrafts(entries));
         receipt.changedParts.forEach((part) => changed.add(part));
     }
     if (inspection.parts.calcChain) {
         entries.delete(inspection.parts.calcChain);
         changed.add(inspection.parts.calcChain);
     }
-    const receipt = updateOoxmlContentTypes(entries, { cleanupOrphans: true, cleanupUnusedDefaults: true });
+    const receipt = updateOoxmlContentTypes(entries, { cleanupOrphans: true, cleanupUnusedDefaults: true }, xlsxPartDrafts(entries));
     if (receipt.changed)
         changed.add('[Content_Types].xml');
     return Object.freeze([...changed].sort());

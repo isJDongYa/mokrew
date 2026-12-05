@@ -1,10 +1,10 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/workbookResourceEditor.mjs
-import { readArchiveText, writeArchiveText } from '@mokrew/document/opc/opc/package';
+import { readXlsxPackageGraph, readXlsxPartTree, writeXlsxPartTree, xlsxPartDrafts } from '../opc/partTrees.js';
 import { updateOoxmlContentTypes } from '@mokrew/document/opc/ooxml/contentTypes';
 import { parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
 import { updateOoxmlRelationships } from '@mokrew/document/opc/ooxml/relationships';
-import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName, parseOoxmlXml, serializeOoxmlXml, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
+import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
 import { inspectXlsxPackage } from './package.js';
 import { rewriteXlsxExternalReferenceIndexes } from './formulaReferences.js';
 import { deleteOwnedPartGraph } from './workbookEditor.js';
@@ -23,14 +23,13 @@ export function applyXlsxWorkbookResourceEdit(entries, edit) {
 function editConnection(entries, edit) {
     validatePositiveId(edit.connectionId, 'connection id');
     const inspection = inspectXlsxPackage(entries);
-    const packageModel = parseOoxmlPackageModel(entries);
+    const packageModel = readXlsxPackageGraph(entries);
     const relationship = singleWorkbookRelationship(packageModel, inspection.parts.workbook, `${inspection.profile.documentRelationships}/connections`, 'connections');
     if (!relationship || relationship.targetMode !== 'Internal' || !entries.has(relationship.resolvedTarget)) {
         throw new Error(`XLSX connection was not found: ${edit.connectionId}`);
     }
     const partPath = relationship.resolvedTarget;
-    const source = readArchiveText(entries, partPath);
-    const document = parseOoxmlXml(source, partPath);
+    const document = readXlsxPartTree(entries, partPath);
     const root = requiredRoot(document, inspection.profile.spreadsheetml, 'connections', partPath);
     const connection = childOoxmlElements(root, inspection.profile.spreadsheetml, 'connection').find((element) => Number(getOoxmlAttribute(element, undefined, 'id')) === edit.connectionId);
     if (!connection)
@@ -38,9 +37,9 @@ function editConnection(entries, edit) {
     if (edit.kind === 'removeConnection') {
         root.children.splice(root.children.indexOf(connection), 1);
         if (childOoxmlElements(root, inspection.profile.spreadsheetml, 'connection').length === 0) {
-            updateOoxmlRelationships(entries, inspection.parts.workbook, { removeIds: [relationship.id] });
+            updateOoxmlRelationships(entries, inspection.parts.workbook, { removeIds: [relationship.id] }, xlsxPartDrafts(entries));
             deleteOwnedPartGraph(entries, packageModel, partPath);
-            updateOoxmlContentTypes(entries, { cleanupOrphans: true, cleanupUnusedDefaults: true });
+            updateOoxmlContentTypes(entries, { cleanupOrphans: true, cleanupUnusedDefaults: true }, xlsxPartDrafts(entries));
             return Object.freeze([inspection.parts.workbook, partPath, '[Content_Types].xml']);
         }
     }
@@ -50,10 +49,8 @@ function editConnection(entries, edit) {
         setBoolean(connection, 'saveData', edit.saveData);
         setBoolean(connection, 'keepAlive', edit.keepAlive);
     }
-    const serialized = serializeOoxmlXml(document);
-    if (serialized === source)
+    if (!writeXlsxPartTree(entries, partPath, document))
         return Object.freeze([]);
-    writeArchiveText(entries, partPath, serialized);
     return Object.freeze([partPath]);
 }
 function editPivotCache(entries, edit) {
@@ -63,15 +60,12 @@ function editPivotCache(entries, edit) {
     if (!cache)
         throw new Error(`XLSX pivot cache was not found: ${edit.cacheId}`);
     if (edit.kind === 'setPivotCache') {
-        const source = readArchiveText(entries, cache.partPath);
-        const document = parseOoxmlXml(source, cache.partPath);
+        const document = readXlsxPartTree(entries, cache.partPath);
         const root = requiredRoot(document, context.inspection.profile.spreadsheetml, 'pivotCacheDefinition', cache.partPath);
         setBoolean(root, 'saveData', edit.saveData);
         setBoolean(root, 'refreshOnLoad', edit.refreshOnLoad);
-        const serialized = serializeOoxmlXml(document);
-        if (serialized === source)
+        if (!writeXlsxPartTree(entries, cache.partPath, document))
             return Object.freeze([]);
-        writeArchiveText(entries, cache.partPath, serialized);
         return Object.freeze([cache.partPath]);
     }
     assertNoExternalInbound(context.packageModel, cache.partPath, context.inspection.parts.workbook, cache.relationshipId, 'pivot cache');
@@ -83,10 +77,10 @@ function editPivotCache(entries, edit) {
     if (childOoxmlElements(container, context.inspection.profile.spreadsheetml, 'pivotCache').length === 0) {
         context.root.children.splice(context.root.children.indexOf(container), 1);
     }
-    writeArchiveText(entries, context.partPath, serializeOoxmlXml(context.document));
-    updateOoxmlRelationships(entries, context.partPath, { removeIds: [cache.relationshipId] });
+    writeXlsxPartTree(entries, context.partPath, context.document);
+    updateOoxmlRelationships(entries, context.partPath, { removeIds: [cache.relationshipId] }, xlsxPartDrafts(entries));
     deleteOwnedPartGraph(entries, context.packageModel, cache.partPath);
-    updateOoxmlContentTypes(entries, { cleanupOrphans: true, cleanupUnusedDefaults: true });
+    updateOoxmlContentTypes(entries, { cleanupOrphans: true, cleanupUnusedDefaults: true }, xlsxPartDrafts(entries));
     return Object.freeze([context.partPath, cache.partPath, '[Content_Types].xml']);
 }
 function removeExternalReference(entries, externalReferenceId) {
@@ -103,10 +97,10 @@ function removeExternalReference(entries, externalReferenceId) {
     if (childOoxmlElements(container, context.inspection.profile.spreadsheetml, 'externalReference').length === 0) {
         context.root.children.splice(context.root.children.indexOf(container), 1);
     }
-    writeArchiveText(entries, context.partPath, serializeOoxmlXml(context.document));
-    updateOoxmlRelationships(entries, context.partPath, { removeIds: [reference.relationshipId] });
+    writeXlsxPartTree(entries, context.partPath, context.document);
+    updateOoxmlRelationships(entries, context.partPath, { removeIds: [reference.relationshipId] }, xlsxPartDrafts(entries));
     deleteOwnedPartGraph(entries, context.packageModel, reference.partPath);
-    updateOoxmlContentTypes(entries, { cleanupOrphans: true, cleanupUnusedDefaults: true });
+    updateOoxmlContentTypes(entries, { cleanupOrphans: true, cleanupUnusedDefaults: true }, xlsxPartDrafts(entries));
     rewriteXlsxExternalReferenceIndexes(entries, externalReferenceIndex);
     return Object.freeze([context.partPath, reference.partPath, '[Content_Types].xml']);
 }
@@ -127,11 +121,8 @@ function setWebPublishing(entries, edit) {
     setOptional(element, 'dpi', edit.dpi);
     setOptional(element, 'codePage', edit.codePage);
     setOptional(element, 'characterSet', edit.characterSet);
-    const serialized = serializeOoxmlXml(context.document);
-    const source = readArchiveText(entries, context.partPath);
-    if (serialized === source)
+    if (!writeXlsxPartTree(entries, context.partPath, context.document))
         return Object.freeze([]);
-    writeArchiveText(entries, context.partPath, serialized);
     return Object.freeze([context.partPath]);
 }
 function editCustomView(entries, edit) {
@@ -165,11 +156,8 @@ function editCustomView(entries, edit) {
         setOptional(element, 'activeSheetId', edit.activeSheet);
         setBoolean(element, 'includePrintSettings', edit.includePrintSettings ?? false);
     }
-    const serialized = serializeOoxmlXml(context.document);
-    const source = readArchiveText(entries, context.partPath);
     const changed = [];
-    if (serialized !== source) {
-        writeArchiveText(entries, context.partPath, serialized);
+    if (writeXlsxPartTree(entries, context.partPath, context.document)) {
         changed.push(context.partPath);
     }
     if (edit.kind === 'deleteCustomView') {
@@ -182,8 +170,7 @@ function removeCustomSheetViewReferences(entries, context, guid) {
     for (const sheet of context.model.sheets) {
         if (sheet.kind !== 'worksheet')
             continue;
-        const source = readArchiveText(entries, sheet.partPath);
-        const document = parseOoxmlXml(source, sheet.partPath);
+        const document = readXlsxPartTree(entries, sheet.partPath);
         const root = requiredRoot(document, context.inspection.profile.spreadsheetml, 'worksheet', sheet.partPath);
         const container = firstOoxmlElement(root, context.inspection.profile.spreadsheetml, 'customSheetViews');
         if (!container)
@@ -196,9 +183,7 @@ function removeCustomSheetViewReferences(entries, context, guid) {
         if (childOoxmlElements(container, context.inspection.profile.spreadsheetml, 'customSheetView').length === 0) {
             root.children.splice(root.children.indexOf(container), 1);
         }
-        const serialized = serializeOoxmlXml(document);
-        if (serialized !== source) {
-            writeArchiveText(entries, sheet.partPath, serialized);
+        if (writeXlsxPartTree(entries, sheet.partPath, document)) {
             changed.push(sheet.partPath);
         }
     }
@@ -207,9 +192,9 @@ function removeCustomSheetViewReferences(entries, context, guid) {
 function workbookContext(entries) {
     const inspection = inspectXlsxPackage(entries);
     const model = parseXlsxWorkbookModel(entries);
-    const packageModel = parseOoxmlPackageModel(entries);
+    const packageModel = readXlsxPackageGraph(entries);
     const partPath = inspection.parts.workbook;
-    const document = parseOoxmlXml(readArchiveText(entries, partPath), partPath);
+    const document = readXlsxPartTree(entries, partPath);
     const root = requiredRoot(document, inspection.profile.spreadsheetml, 'workbook', partPath);
     return { inspection, model, packageModel, partPath, document, root };
 }

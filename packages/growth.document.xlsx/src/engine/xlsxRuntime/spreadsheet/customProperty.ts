@@ -1,7 +1,8 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/customProperty.mjs
+import { readXlsxPackageGraph } from '../opc/partTrees.js';
 import { sha256Hex } from '@mokrew/document/metadata/sha256';
-import { ooxmlContentTypeForPart, parseOoxmlPackageModel, } from '@mokrew/document/opc/ooxml/packageModel';
+import { ooxmlContentTypeForPart, } from '@mokrew/document/opc/ooxml/packageModel';
 import { childOoxmlElements, getOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
 const MAX_WORKSHEET_CUSTOM_PROPERTIES = 10_000;
 const MAX_WORKSHEET_CUSTOM_PROPERTY_BYTES = 64 * 1024 * 1024;
@@ -23,7 +24,7 @@ export function parseXlsxWorksheetCustomProperties(entries, container, context) 
         || element.name.localName !== 'customPr')) {
         throw new Error('XLSX customProperties contains an unsupported child; only customPr is allowed');
     }
-    const packageModel = parseOoxmlPackageModel(entries);
+    const packageModel = readXlsxPackageGraph(entries);
     const relationships = packageModel.relationshipSets.find(({ sourcePart }) => sourcePart === context.worksheetPart)?.relationships ?? [];
     const names = new Set();
     const relationshipIds = new Set();

@@ -1,11 +1,11 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/styleEditor.mjs
+import { diffXlsxPartState, readXlsxPackageGraph, readXlsxPartTree, snapshotXlsxPartState, writeXlsxPartTree, writeXlsxTemplatePart, xlsxPartDrafts } from '../opc/partTrees.js';
 import * as path from 'node:path';
-import { readArchiveText, writeArchiveText } from '@mokrew/document/opc/opc/package';
 import { updateOoxmlContentTypes } from '@mokrew/document/opc/ooxml/contentTypes';
 import { parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
 import { updateOoxmlRelationships } from '@mokrew/document/opc/ooxml/relationships';
-import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName, parseOoxmlXml, serializeOoxmlXml, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
+import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName, parseOoxmlXml, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { formatXlsxCellReference, parseXlsxCellRangeReference, parseXlsxCellReference } from './cellReference.js';
 import { inspectXlsxPackage } from './package.js';
 import { XLSX_BUILTIN_NUMBER_FORMATS, parseXlsxNumberFormat } from './numberFormat.js';
@@ -39,7 +39,7 @@ export function appendXlsxConditionalStyle(entries, index, style) {
     const namespaceUri = inspection.profile.spreadsheetml;
     const partPath = inspection.parts.styles ?? createStylesPart(entries, inspection);
     if (!inspection.parts.styles) ensureBaseline(entries, partPath, namespaceUri);
-    const document = parseOoxmlXml(readArchiveText(entries, partPath), partPath);
+    const document = readXlsxPartTree(entries, partPath);
     const root = document.children.find(node => node.kind === 'element');
     if (!root || root.name.namespaceUri !== namespaceUri || root.name.localName !== 'styleSheet') {
         throw new Error(`XLSX style sheet root is invalid: ${partPath}`);
@@ -72,7 +72,7 @@ export function appendXlsxConditionalStyle(entries, index, style) {
         ['font','numFmt','fill','alignment','border','protection','extLst']);
     collection.children.push(dxf);
     synchronizeCount(collection, namespaceUri, 'dxf');
-    writeArchiveText(entries, partPath, serializeOoxmlXml(document));
+    writeXlsxPartTree(entries, partPath, document);
     parseXlsxStylesModel(entries);
 }
 
@@ -81,7 +81,7 @@ export function insertXlsxDifferentialStyleXml(entries, xml) {
     const ns = inspection.profile.spreadsheetml;
     const partPath = inspection.parts.styles ?? createStylesPart(entries, inspection);
     if (!inspection.parts.styles) ensureBaseline(entries, partPath, ns);
-    const document = parseOoxmlXml(readArchiveText(entries, partPath), partPath);
+    const document = readXlsxPartTree(entries, partPath);
     const root = firstOoxmlElement(document, ns, 'styleSheet');
     const copied = firstOoxmlElement(parseOoxmlXml(xml, 'differential style'), ns, 'dxf');
     if (!root || !copied) throw new Error('无法读取复制的差异样式。');
@@ -89,7 +89,7 @@ export function insertXlsxDifferentialStyleXml(entries, xml) {
     const index = childOoxmlElements(collection, ns, 'dxf').length;
     collection.children.push(copied);
     synchronizeCount(collection, ns, 'dxf');
-    writeArchiveText(entries, partPath, serializeOoxmlXml(document));
+    writeXlsxPartTree(entries, partPath, document);
     return index;
 }
 
@@ -108,7 +108,7 @@ function setOrderedChild(parent, namespaceUri, replacement, order) {
 
 export function applyXlsxRangeStyleEdit(entries, edit) {
     validateEdit(edit);
-    const before = new Map(entries);
+    const before = snapshotXlsxPartState(entries);
     const workbook = parseXlsxWorkbookModel(entries);
     const sheet = workbook.sheets.find(({ id }) => id === edit.sheetId);
     if (!sheet)
@@ -120,8 +120,7 @@ export function applyXlsxRangeStyleEdit(entries, edit) {
     const size = (range.end.row - range.start.row + 1) * (range.end.column - range.start.column + 1);
     if (size > MAX_RANGE_STYLE_CELLS)
         throw new RangeError(`XLSX range style edit exceeds ${MAX_RANGE_STYLE_CELLS} cells: ${edit.range}`);
-    const source = readArchiveText(entries, sheet.partPath);
-    const document = parseOoxmlXml(source, sheet.partPath);
+    const document = readXlsxPartTree(entries, sheet.partPath);
     const root = document.children.find((node) => node.kind === 'element');
     if (!root || root.name.namespaceUri !== inspection.profile.spreadsheetml || root.name.localName !== 'worksheet')
         throw new Error(`XLSX worksheet root is invalid: ${sheet.partPath}`);
@@ -173,10 +172,8 @@ export function applyXlsxRangeStyleEdit(entries, edit) {
         }
     }
     updateXlsxWorksheetDimension(root, sheetData, inspection.profile.spreadsheetml);
-    const serialized = serializeOoxmlXml(document);
-    if (serialized !== source)
-        writeArchiveText(entries, sheet.partPath, serialized);
-    return Object.freeze(changedArchiveParts(before, entries));
+    writeXlsxPartTree(entries, sheet.partPath, document);
+    return Object.freeze(diffXlsxPartState(before, entries));
 }
 
 export function ensureXlsxCellStyle(entries, input, baseStyleIndex = 0) {
@@ -185,8 +182,7 @@ export function ensureXlsxCellStyle(entries, input, baseStyleIndex = 0) {
     inspection = inspectXlsxPackage(entries);
     ensureBaseline(entries, partPath, inspection.profile.spreadsheetml);
     let styles = parseXlsxStylesModel(entries);
-    const source = readArchiveText(entries, partPath);
-    const document = parseOoxmlXml(source, partPath);
+    const document = readXlsxPartTree(entries, partPath);
     const root = document.children.find((node) => node.kind === 'element');
     const namespaceUri = inspection.profile.spreadsheetml;
     const prefix = root.name.prefix;
@@ -195,7 +191,7 @@ export function ensureXlsxCellStyle(entries, input, baseStyleIndex = 0) {
         ? undefined
         : resolveNamedStyle(styles, input.namedStyle) ?? importPresetCellStyle(root, namespaceUri, styles, input.namedStyle);
     if (selectedNamedStyle?.presetBase) {
-        writeArchiveText(entries, partPath, serializeOoxmlXml(document));
+        writeXlsxPartTree(entries, partPath, document);
         styles = parseXlsxStylesModel(entries);
     }
     const namedBase = selectedNamedStyle
@@ -237,20 +233,18 @@ export function ensureXlsxCellStyle(entries, input, baseStyleIndex = 0) {
         ...(alignment ? { alignment } : {}),
         ...(protection ? { protection } : {}),
     };
-    if (serializeOoxmlXml(document) !== source) {
-        writeArchiveText(entries, partPath, serializeOoxmlXml(document));
+    if (writeXlsxPartTree(entries, partPath, document)) {
         styles = parseXlsxStylesModel(entries);
     }
     const existing = styles.cellFormats.find((format) => canonicalKey(stripIndex(format)) === canonicalKey(candidate));
     if (existing)
         return existing.index;
-    const latestSource = readArchiveText(entries, partPath);
-    const latestDocument = parseOoxmlXml(latestSource, partPath);
+    const latestDocument = readXlsxPartTree(entries, partPath);
     const latestRoot = latestDocument.children.find((node) => node.kind === 'element');
     const cellXfs = ensureContainer(latestRoot, namespaceUri, 'cellXfs');
     cellXfs.children.push(createFormat(prefix, namespaceUri, candidate));
     synchronizeCount(cellXfs, namespaceUri, 'xf');
-    writeArchiveText(entries, partPath, serializeOoxmlXml(latestDocument));
+    writeXlsxPartTree(entries, partPath, latestDocument);
     return styles.cellFormats.length;
 }
 
@@ -298,8 +292,7 @@ function mergeStylePatch(base, patch) {
 }
 
 function ensureBaseline(entries, partPath, namespaceUri) {
-    const source = readArchiveText(entries, partPath);
-    const document = parseOoxmlXml(source, partPath);
+    const document = readXlsxPartTree(entries, partPath);
     const root = document.children.find((node) => node.kind === 'element');
     if (!root || root.name.namespaceUri !== namespaceUri || root.name.localName !== 'styleSheet')
         throw new Error(`XLSX style sheet root is invalid: ${partPath}`);
@@ -337,9 +330,7 @@ function ensureBaseline(entries, partPath, namespaceUri) {
         ]));
     }
     synchronizeCount(cellStyles, namespaceUri, 'cellStyle');
-    const serialized = serializeOoxmlXml(document);
-    if (serialized !== source)
-        writeArchiveText(entries, partPath, serialized);
+    writeXlsxPartTree(entries, partPath, document);
 }
 
 function ensureResource(root, namespaceUri, containerName, childName, resources, candidate, factory) {
@@ -383,9 +374,9 @@ function createStylesPart(entries, inspection) {
     while (entries.has(partPath)) {
         partPath = path.posix.join(directory, 'styles', `styles${index++}.xml`);
     }
-    writeArchiveText(entries, partPath, `<styleSheet xmlns="${inspection.profile.spreadsheetml}"/>`);
-    updateOoxmlContentTypes(entries, { overrides: { [partPath]: STYLES_CONTENT_TYPE } });
-    const packageModel = parseOoxmlPackageModel(entries);
+    writeXlsxTemplatePart(entries, partPath, `<styleSheet xmlns="${inspection.profile.spreadsheetml}"/>`);
+    updateOoxmlContentTypes(entries, { overrides: { [partPath]: STYLES_CONTENT_TYPE } }, xlsxPartDrafts(entries));
+    const packageModel = readXlsxPackageGraph(entries);
     const relationships = packageModel.relationshipSets.find(({ sourcePart }) => sourcePart === inspection.parts.workbook)?.relationships ?? [];
     const ids = new Set(relationships.map(({ id }) => id));
     let relationshipId = 'rStyles';
@@ -397,7 +388,7 @@ function createStylesPart(entries, inspection) {
         type: `${inspection.profile.documentRelationships}/styles`,
         target: path.posix.relative(directory, partPath),
         targetMode: 'Internal',
-    }] });
+    }] }, xlsxPartDrafts(entries));
     return partPath;
 }
 
@@ -678,12 +669,4 @@ function integerInRange(value, minimum, maximum, label) {
     if (!Number.isSafeInteger(value) || value < minimum || value > maximum)
         throw new RangeError(`XLSX ${label} is outside ${minimum}:${maximum}: ${value}`);
     return value;
-}
-
-function changedArchiveParts(before, after) {
-    return [...new Set([...before.keys(), ...after.keys()])].filter((partPath) => !sameBytes(before.get(partPath), after.get(partPath))).sort();
-}
-
-function sameBytes(left, right) {
-    return left === right || (left && right && left.length === right.length && left.every((value, index) => value === right[index]));
 }

@@ -1,3 +1,4 @@
+import { readXlsxPackageGraph, xlsxPartDrafts } from '../opc/partTrees.js';
 import { posix } from 'node:path';
 import { updateOoxmlContentTypes } from '@mokrew/document/opc/ooxml/contentTypes';
 import { parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
@@ -28,14 +29,14 @@ export function storeWorksheetImage(entries: Map<string, Uint8Array>, workbookPa
     while (entries.has(candidate())) index++;
     const part = candidate();
     entries.set(part, bytes);
-    updateOoxmlContentTypes(entries, { overrides: { [part]: String(media.mimeType) } });
+    updateOoxmlContentTypes(entries, { overrides: { [part]: String(media.mimeType) } }, xlsxPartDrafts(entries));
     return part;
 }
 
 export function linkWorksheetImage(entries: Map<string, Uint8Array>, owner: string, mediaPart: string, profile: Profile): string {
-    const relationships = parseOoxmlPackageModel(entries).relationshipSets.find(set => set.sourcePart === owner)?.relationships ?? [];
+    const relationships = readXlsxPackageGraph(entries).relationshipSets.find(set => set.sourcePart === owner)?.relationships ?? [];
     const id: string = allocateXlsxRelationshipId(relationships.map((item: { id: string }) => item.id), 'rIdImage');
     updateOoxmlRelationships(entries, owner, { upsert: [{ id, type: profile.documentRelationships + '/image',
-        target: posix.relative(posix.dirname(owner), mediaPart), targetMode: 'Internal' }] });
+        target: posix.relative(posix.dirname(owner), mediaPart), targetMode: 'Internal' }] }, xlsxPartDrafts(entries));
     return id;
 }

@@ -1,7 +1,7 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/worksheetPhoneticEditor.mjs
-import { readArchiveText, writeArchiveText } from '@mokrew/document/opc/opc/package';
-import { childOoxmlElements, ooxmlElement, ooxmlName, parseOoxmlXml, serializeOoxmlXml, } from '@mokrew/document/opc/ooxml/xmlAst';
+import { readXlsxPartTree, writeXlsxPartTree } from '../opc/partTrees.js';
+import { childOoxmlElements, ooxmlElement, ooxmlName, } from '@mokrew/document/opc/ooxml/xmlAst';
 import { inspectXlsxPackage } from './package.js';
 import { validateXlsxPhoneticProperties, } from './richText.js';
 import { parseXlsxWorkbookModel } from './workbookModel.js';
@@ -17,8 +17,7 @@ export function applyXlsxWorksheetPhoneticPropertiesEdit(entries, edit) {
         throw new Error(`XLSX ${sheet.kind} does not expose worksheet phonetic properties: ${sheet.name}`);
     }
     parseXlsxWorksheetModel(entries, edit.sheetId);
-    const source = readArchiveText(entries, sheet.partPath);
-    const document = parseOoxmlXml(source, sheet.partPath);
+    const document = readXlsxPartTree(entries, sheet.partPath);
     const root = document.children.find((node) => node.kind === 'element');
     if (!root || root.name.namespaceUri !== inspection.profile.spreadsheetml || root.name.localName !== 'worksheet') {
         throw new Error(`XLSX worksheet root is invalid: ${sheet.partPath}`);
@@ -45,10 +44,8 @@ export function applyXlsxWorksheetPhoneticPropertiesEdit(entries, edit) {
             && (xlsxWorksheetChildOrder(node.name.localName) ?? Number.MAX_SAFE_INTEGER) > desiredOrder);
         root.children.splice(insertionIndex >= 0 ? insertionIndex : root.children.length, 0, element);
     }
-    const serialized = serializeOoxmlXml(document);
-    if (serialized === source)
+    if (!writeXlsxPartTree(entries, sheet.partPath, document))
         return Object.freeze([]);
-    writeArchiveText(entries, sheet.partPath, serialized);
     return Object.freeze([sheet.partPath]);
 }
 function validateEdit(edit) {

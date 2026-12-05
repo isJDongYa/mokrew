@@ -1,12 +1,12 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/commentEditor.mjs
+import { diffXlsxPartState, readXlsxPackageGraph, readXlsxPartTree, snapshotXlsxPartState, writeXlsxPartTree, xlsxPartDrafts } from '../opc/partTrees.js';
 import * as path from 'node:path';
-import { readArchiveText, writeArchiveText } from '@mokrew/document/opc/opc/package';
 import { updateOoxmlContentTypes } from '@mokrew/document/opc/ooxml/contentTypes';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
 import { updateOoxmlRelationships } from '@mokrew/document/opc/ooxml/relationships';
-import { childOoxmlElements, findOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName, parseOoxmlXml, serializeOoxmlXml, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
+import { childOoxmlElements, findOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName, parseOoxmlXml, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
 import { formatXlsxCellReference, parseXlsxCellReference } from './cellReference.js';
 import { EXCEL_VML_NAMESPACE, OFFICE_VML_NAMESPACE, VML_NAMESPACE, findXlsxVmlNoteClients, getXlsxVmlShapeId, xlsxThreadPlaceholderId } from './comments.js';
 import { inspectXlsxPackage } from './package.js';
@@ -17,7 +17,7 @@ import { xlsxWorksheetChildOrder } from './worksheetSchema.js';
 const COMMENTS_CONTENT_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.comments+xml';
 const VML_CONTENT_TYPE = 'application/vnd.openxmlformats-officedocument.vmlDrawing';
 export function applyXlsxSetCommentEdit(entries, edit, threadId) {
-    const before = new Map(entries);
+    const before = snapshotXlsxPartState(entries);
     const context = resolveCommentContext(entries, edit.sheetId);
     const cell = formatXlsxCellReference(parseXlsxCellReference(edit.cell));
     const existing = context.model.comments.find(({ reference }) => reference === cell);
@@ -42,7 +42,7 @@ export function applyXlsxSetCommentEdit(entries, edit, threadId) {
     const vmlPart = legacyDrawing
         ?? allocatePart(entries, path.posix.join(path.posix.dirname(context.inspection.parts.workbook), 'drawings'), 'vmlDrawing', '.vml');
     const commentsDocument = entries.has(commentsPart)
-        ? parseOoxmlXml(readArchiveText(entries, commentsPart), commentsPart)
+        ? readXlsxPartTree(entries, commentsPart)
         : parseOoxmlXml(`<comments xmlns="${context.inspection.profile.spreadsheetml}"><authors/><commentList/></comments>`, commentsPart);
     const commentsRoot = requiredRoot(commentsDocument, context.inspection.profile.spreadsheetml, 'comments', commentsPart);
     const authors = firstOoxmlElement(commentsRoot, context.inspection.profile.spreadsheetml, 'authors');
@@ -70,9 +70,9 @@ export function applyXlsxSetCommentEdit(entries, edit, threadId) {
         comment.children.unshift(newText);
     sortComments(commentList, context.inspection.profile.spreadsheetml);
     compactCommentAuthors(authors, commentList, context.inspection.profile.spreadsheetml);
-    writeArchiveText(entries, commentsPart, serializeOoxmlXml(commentsDocument));
+    writeXlsxPartTree(entries, commentsPart, commentsDocument);
     const vmlDocument = entries.has(vmlPart)
-        ? parseOoxmlXml(readArchiveText(entries, vmlPart), vmlPart)
+        ? readXlsxPartTree(entries, vmlPart)
         : createVmlDocument(vmlPart);
     const vmlRoot = requiredVmlRoot(vmlDocument, vmlPart);
     if (!legacyDrawing) {
@@ -90,14 +90,13 @@ export function applyXlsxSetCommentEdit(entries, edit, threadId) {
     else {
         updateVmlNoteShape(shape, cell, edit.anchor, edit.visible);
     }
-    writeArchiveText(entries, vmlPart, serializeOoxmlXml(vmlDocument));
+    writeXlsxPartTree(entries, vmlPart, vmlDocument);
     updateOoxmlContentTypes(entries, {
         defaults: { vml: VML_CONTENT_TYPE },
         overrides: { [commentsPart]: COMMENTS_CONTENT_TYPE },
-    });
+    }, xlsxPartDrafts(entries));
     const commentRelationshipId = commentsRelationship?.id ?? allocateRelationshipId(relationships.map(({ id }) => id), 'rIdComments');
-    const worksheetSource = readArchiveText(entries, context.sheet.partPath);
-    const worksheetDocument = parseOoxmlXml(worksheetSource, context.sheet.partPath);
+    const worksheetDocument = readXlsxPartTree(entries, context.sheet.partPath);
     const worksheetRoot = requiredRoot(worksheetDocument, context.inspection.profile.spreadsheetml, 'worksheet', context.sheet.partPath);
     let legacyElement = firstOoxmlElement(worksheetRoot, context.inspection.profile.spreadsheetml, 'legacyDrawing');
     const legacyRelationshipId = legacyElement
@@ -110,7 +109,7 @@ export function applyXlsxSetCommentEdit(entries, edit, threadId) {
     }
     const relationshipPrefix = ensureNamespace(worksheetRoot, 'r', context.inspection.profile.relationshipAttributes);
     setOoxmlAttribute(legacyElement, ooxmlName(relationshipPrefix, 'id', context.inspection.profile.relationshipAttributes), vmlRelationshipId);
-    writeArchiveText(entries, context.sheet.partPath, serializeOoxmlXml(worksheetDocument));
+    writeXlsxPartTree(entries, context.sheet.partPath, worksheetDocument);
     updateOoxmlRelationships(entries, context.sheet.partPath, {
         upsert: [
             {
@@ -126,12 +125,12 @@ export function applyXlsxSetCommentEdit(entries, edit, threadId) {
                 targetMode: 'Internal',
             },
         ],
-    });
+    }, xlsxPartDrafts(entries));
     parseXlsxWorksheetModel(entries, edit.sheetId);
-    return Object.freeze(changedArchiveParts(before, entries));
+    return Object.freeze(diffXlsxPartState(before, entries));
 }
 export function applyXlsxDeleteCommentEdit(entries, edit, threadId) {
-    const before = new Map(entries);
+    const before = snapshotXlsxPartState(entries);
     const context = resolveCommentContext(entries, edit.sheetId);
     const cell = formatXlsxCellReference(parseXlsxCellReference(edit.cell));
     const existing = context.model.comments.find(({ reference }) => reference === cell);
@@ -141,7 +140,7 @@ export function applyXlsxDeleteCommentEdit(entries, edit, threadId) {
         throw new Error('Use the threaded comment action to remove a comment thread');
     }
     const commentsPart = context.model.commentsPartPath;
-    const document = parseOoxmlXml(readArchiveText(entries, commentsPart), commentsPart);
+    const document = readXlsxPartTree(entries, commentsPart);
     const root = requiredRoot(document, context.inspection.profile.spreadsheetml, 'comments', commentsPart);
     const authors = firstOoxmlElement(root, context.inspection.profile.spreadsheetml, 'authors');
     const commentList = firstOoxmlElement(root, context.inspection.profile.spreadsheetml, 'commentList');
@@ -156,17 +155,17 @@ export function applyXlsxDeleteCommentEdit(entries, edit, threadId) {
     const commentsRelationship = relationships.find(({ type }) => type === commentsRelationshipType);
     const vmlRelationship = relationships.find(({ type, resolvedTarget }) => type === vmlRelationshipType && resolvedTarget === context.model.legacyDrawingPartPath);
     if (remainingComments.length > 0)
-        writeArchiveText(entries, commentsPart, serializeOoxmlXml(document));
+        writeXlsxPartTree(entries, commentsPart, document);
     else {
         entries.delete(commentsPart);
-        updateOoxmlContentTypes(entries, { overrides: { [commentsPart]: null } });
+        updateOoxmlContentTypes(entries, { overrides: { [commentsPart]: null } }, xlsxPartDrafts(entries));
         if (commentsRelationship) {
-            updateOoxmlRelationships(entries, context.sheet.partPath, { removeIds: [commentsRelationship.id] });
+            updateOoxmlRelationships(entries, context.sheet.partPath, { removeIds: [commentsRelationship.id] }, xlsxPartDrafts(entries));
         }
     }
     if (context.model.legacyDrawingPartPath) {
         const vmlPart = context.model.legacyDrawingPartPath;
-        const vmlDocument = parseOoxmlXml(readArchiveText(entries, vmlPart), vmlPart);
+        const vmlDocument = readXlsxPartTree(entries, vmlPart);
         const vmlRoot = requiredVmlRoot(vmlDocument, vmlPart);
         const shape = findVmlNoteShape(vmlRoot, cell);
         if (shape)
@@ -179,21 +178,21 @@ export function applyXlsxDeleteCommentEdit(entries, edit, threadId) {
         }
         const remainingShapes = findOoxmlElements(vmlRoot, VML_NAMESPACE, 'shape');
         if (remainingShapes.length > 0)
-            writeArchiveText(entries, vmlPart, serializeOoxmlXml(vmlDocument));
+            writeXlsxPartTree(entries, vmlPart, vmlDocument);
         else {
             entries.delete(vmlPart);
             if (vmlRelationship)
-                updateOoxmlRelationships(entries, context.sheet.partPath, { removeIds: [vmlRelationship.id] });
+                updateOoxmlRelationships(entries, context.sheet.partPath, { removeIds: [vmlRelationship.id] }, xlsxPartDrafts(entries));
             removeLegacyDrawingReference(entries, context, vmlRelationship?.id);
             if (![...entries.keys()].some((partPath) => partPath.toLowerCase().endsWith('.vml'))) {
-                updateOoxmlContentTypes(entries, { defaults: { vml: null } });
+                updateOoxmlContentTypes(entries, { defaults: { vml: null } }, xlsxPartDrafts(entries));
             }
         }
         void allShapes;
     }
     removeEmptyRelationshipPart(entries, context.sheet.partPath);
     parseXlsxWorksheetModel(entries, edit.sheetId);
-    return Object.freeze(changedArchiveParts(before, entries));
+    return Object.freeze(diffXlsxPartState(before, entries));
 }
 function resolveCommentContext(entries, sheetId) {
     if (!sheetId)
@@ -207,7 +206,7 @@ function resolveCommentContext(entries, sheetId) {
     return { inspection, sheet, model: parseXlsxWorksheetModel(entries, sheetId) };
 }
 function worksheetRelationships(entries, worksheetPart) {
-    return parseOoxmlPackageModel(entries).relationshipSets.find(({ sourcePart }) => sourcePart === worksheetPart)?.relationships ?? [];
+    return readXlsxPackageGraph(entries).relationshipSets.find(({ sourcePart }) => sourcePart === worksheetPart)?.relationships ?? [];
 }
 function compactCommentAuthors(authors, commentList, namespaceUri) {
     const authorElements = childOoxmlElements(authors, namespaceUri, 'author');
@@ -368,8 +367,7 @@ function setPresenceChild(parent, localName, present) {
         parent.children.splice(parent.children.indexOf(existing), 1);
 }
 function removeLegacyDrawingReference(entries, context, relationshipId) {
-    const source = readArchiveText(entries, context.sheet.partPath);
-    const document = parseOoxmlXml(source, context.sheet.partPath);
+    const document = readXlsxPartTree(entries, context.sheet.partPath);
     const root = requiredRoot(document, context.inspection.profile.spreadsheetml, 'worksheet', context.sheet.partPath);
     const legacy = firstOoxmlElement(root, context.inspection.profile.spreadsheetml, 'legacyDrawing');
     if (!legacy)
@@ -377,7 +375,7 @@ function removeLegacyDrawingReference(entries, context, relationshipId) {
     const id = getOoxmlAttribute(legacy, context.inspection.profile.relationshipAttributes, 'id');
     if (relationshipId === undefined || id === relationshipId)
         root.children.splice(root.children.indexOf(legacy), 1);
-    writeArchiveText(entries, context.sheet.partPath, serializeOoxmlXml(document));
+    writeXlsxPartTree(entries, context.sheet.partPath, document);
 }
 function sortComments(commentList, namespaceUri) {
     const comments = childOoxmlElements(commentList, namespaceUri, 'comment');
@@ -487,21 +485,7 @@ function removeEmptyRelationshipPart(entries, sourcePart) {
     const relationshipPart = path.posix.join(path.posix.dirname(sourcePart), '_rels', `${path.posix.basename(sourcePart)}.rels`);
     if (!entries.has(relationshipPart))
         return;
-    const set = parseOoxmlPackageModel(entries).relationshipSets.find(({ relationshipPart: candidate }) => candidate === relationshipPart);
+    const set = readXlsxPackageGraph(entries).relationshipSets.find(({ relationshipPart: candidate }) => candidate === relationshipPart);
     if (set && set.relationships.length === 0)
         entries.delete(relationshipPart);
-}
-function changedArchiveParts(before, after) {
-    const paths = new Set([...before.keys(), ...after.keys()]);
-    return [...paths].filter((partPath) => !sameBytes(before.get(partPath), after.get(partPath))).sort();
-}
-function sameBytes(left, right) {
-    if (left === right)
-        return true;
-    if (!left || !right || left.byteLength !== right.byteLength)
-        return false;
-    for (let index = 0; index < left.byteLength; index += 1)
-        if (left[index] !== right[index])
-            return false;
-    return true;
 }

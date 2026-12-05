@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { readXlsxPartTree, writeXlsxPartTree } from '../opc/partTrees.js';
 import {readArchiveText,writeArchiveText} from '@mokrew/document/opc/opc/package';
 import {firstOoxmlElement,ooxmlName,parseOoxmlXml,serializeOoxmlXml,setOoxmlAttribute} from '@mokrew/document/opc/ooxml/xmlAst';
 import {formatXlsxCellReference,parseXlsxCellRangeReference,parseXlsxCellReference} from './cellReference.js';
@@ -59,7 +60,7 @@ export function editXlsxFormulaGroup(entries,ast,command) {
 
   if(text===formula.text&&after.reference===before.reference) return;
   const ns=inspectXlsxPackage(entries).profile.spreadsheetml;
-  const rootDocument=parseOoxmlXml(readArchiveText(entries,sheet.partPath),sheet.partPath);
+  const rootDocument=readXlsxPartTree(entries, sheet.partPath);
   const root=rootDocument.children.find(node=>node.kind==='element');
   const grid=firstOoxmlElement(root,ns,'sheetData');
   const originalCells=new Map(sheet.cells.filter(belongs).map(item=>[item.reference,item]));
@@ -80,6 +81,6 @@ export function editXlsxFormulaGroup(entries,ast,command) {
     if(xlsxRowHasNoSemanticContent(row)) grid.children.splice(grid.children.indexOf(row),1);
   }
   updateXlsxWorksheetDimension(root,grid,ns);
-  writeArchiveText(entries,sheet.partPath,serializeOoxmlXml(rootDocument));
+  writeXlsxPartTree(entries, sheet.partPath, rootDocument);
   invalidateXlsxCalculationChain(entries);
 }

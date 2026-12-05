@@ -1,7 +1,7 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/definedNameEditor.mjs
-import { readArchiveText, writeArchiveText } from '@mokrew/document/opc/opc/package';
-import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName, parseOoxmlXml, serializeOoxmlXml, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
+import { readXlsxPartTree, writeXlsxPartTree } from '../opc/partTrees.js';
+import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
 import { inspectXlsxPackage } from './package.js';
 import { parseXlsxWorkbookModel, validateXlsxDefinedName } from './workbookModel.js';
 export function applyXlsxDefinedNameEdit(entries, edit) {
@@ -15,8 +15,7 @@ export function applyXlsxDefinedNameEdit(entries, edit) {
         throw new Error(`XLSX defined name scope sheet was not found: ${edit.scopeSheetId}`);
     }
     const partPath = inspection.parts.workbook;
-    const source = readArchiveText(entries, partPath);
-    const document = parseOoxmlXml(source, partPath);
+    const document = readXlsxPartTree(entries, partPath);
     const root = document.children.find((node) => node.kind === 'element');
     if (!root || root.name.namespaceUri !== inspection.profile.spreadsheetml || root.name.localName !== 'workbook') {
         throw new Error(`XLSX workbook root is invalid: ${partPath}`);
@@ -64,10 +63,8 @@ export function applyXlsxDefinedNameEdit(entries, edit) {
         }
         replaceElementText(element, edit.formula);
     }
-    const serialized = serializeOoxmlXml(document);
-    if (serialized === source)
+    if (!writeXlsxPartTree(entries, partPath, document))
         return Object.freeze([]);
-    writeArchiveText(entries, partPath, serialized);
     return Object.freeze([partPath]);
 }
 function parsedLocalSheetId(element) {

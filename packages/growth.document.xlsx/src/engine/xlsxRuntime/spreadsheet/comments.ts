@@ -1,8 +1,8 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/comments.mjs
-import { readArchiveText } from '@mokrew/document/opc/opc/package';
+import { inspectXlsxPartTree, readXlsxPackageGraph } from '../opc/partTrees.js';
 import { parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
-import { childOoxmlElements, findOoxmlElements, firstOoxmlElement, getOoxmlAttribute, parseOoxmlXml, visitOoxmlElements, } from '@mokrew/document/opc/ooxml/xmlAst';
+import { childOoxmlElements, findOoxmlElements, firstOoxmlElement, getOoxmlAttribute, visitOoxmlElements, } from '@mokrew/document/opc/ooxml/xmlAst';
 import { formatXlsxCellReference, parseXlsxCellRangeReference } from './cellReference.js';
 import { parseXlsxRichString } from './richText.js';
 export const VML_NAMESPACE = 'urn:schemas-microsoft-com:vml';
@@ -36,7 +36,7 @@ export function xlsxThreadPlaceholderId(author) {
 }
 
 export function parseXlsxWorksheetComments(entries, context) {
-    const packageModel = parseOoxmlPackageModel(entries);
+    const packageModel = readXlsxPackageGraph(entries);
     const relationshipSet = packageModel.relationshipSets.find(({ sourcePart }) => sourcePart === context.worksheetPart);
     const commentRelationships = relationshipSet?.relationships.filter(({ type }) => type === `${context.documentRelationshipNamespace}/comments`) ?? [];
     if (commentRelationships.length > 1) {
@@ -82,7 +82,7 @@ export function parseXlsxWorksheetComments(entries, context) {
     if (declaredType !== COMMENTS_CONTENT_TYPE) {
         throw new Error(`XLSX comments content type is invalid: ${declaredType ?? '<missing>'}`);
     }
-    const document = parseOoxmlXml(readArchiveText(entries, commentsRelationship.resolvedTarget), commentsRelationship.resolvedTarget);
+    const document = inspectXlsxPartTree(entries, commentsRelationship.resolvedTarget);
     const root = requiredRoot(document, context.spreadsheetNamespace, 'comments', commentsRelationship.resolvedTarget);
     const standardChildren = childOoxmlElements(root).filter(({ name }) => name.namespaceUri === context.spreadsheetNamespace);
     if (standardChildren.length < 2 || standardChildren[0].name.localName !== 'authors'
@@ -151,7 +151,7 @@ export function parseXlsxWorksheetComments(entries, context) {
     });
 }
 function parseVmlNotePresentations(entries, partPath) {
-    const document = parseOoxmlXml(readArchiveText(entries, partPath), partPath);
+    const document = inspectXlsxPartTree(entries, partPath);
     const roots = document.children.filter((node) => node.kind === 'element');
     if (roots.length !== 1 || roots[0].name.localName !== 'xml') {
         throw new Error(`XLSX VML drawing root is invalid: ${partPath}`);

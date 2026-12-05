@@ -1,6 +1,6 @@
 // @ts-nocheck
-import { readArchiveText, writeArchiveText } from '@mokrew/document/opc/opc/package';
-import { firstOoxmlElement, getOoxmlAttribute, ooxmlName, parseOoxmlXml, serializeOoxmlXml, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
+import { readXlsxPartTree, writeXlsxPartTree } from '../opc/partTrees.js';
+import { firstOoxmlElement, getOoxmlAttribute, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { formatXlsxCellReference } from './cellReference.js';
 import { translateXlsxFormulaA1References } from './formulaReferences.js';
 import { inspectXlsxPackage } from './package.js';
@@ -12,7 +12,7 @@ export function appendXlsxNativeRecordGrid(entries, edit) {
   const ns = inspectXlsxPackage(entries).profile.spreadsheetml;
   const sheet = parseXlsxWorkbookModel(entries).sheets.find(({id}) => id === edit.sheetId);
   if (!sheet) throw new Error('XLSX record worksheet is unavailable');
-  const worksheet = parseOoxmlXml(readArchiveText(entries,sheet.partPath),sheet.partPath);
+  const worksheet = readXlsxPartTree(entries, sheet.partPath);
   const root = worksheet.children.find(node => node.kind === 'element');
   const sheetData = firstOoxmlElement(root,ns,'sheetData');
   const attr = name => ooxmlName('',name,'');
@@ -57,13 +57,13 @@ export function appendXlsxNativeRecordGrid(entries, edit) {
   }
   for (const row of rows.values()) if (xlsxRowHasNoSemanticContent(row)) sheetData.children.splice(sheetData.children.indexOf(row),1);
   updateXlsxWorksheetDimension(root,sheetData,ns);
-  writeArchiveText(entries,sheet.partPath,serializeOoxmlXml(worksheet));
+  writeXlsxPartTree(entries, sheet.partPath, worksheet);
   if (!edit.tablePart) return;
-  const part = parseOoxmlXml(readArchiveText(entries,edit.tablePart),edit.tablePart);
+  const part = readXlsxPartTree(entries, edit.tablePart);
   const table = part.children.find(node => node.kind === 'element');
   if (getOoxmlAttribute(table,undefined,'ref') !== edit.previousRange) throw new Error('The native table range changed before the record could be added');
   setOoxmlAttribute(table,attr('ref'),edit.nextRange);
   const filter = firstOoxmlElement(table,ns,'autoFilter');
   if (filter) setOoxmlAttribute(filter,attr('ref'),edit.filterRange);
-  writeArchiveText(entries,edit.tablePart,serializeOoxmlXml(part));
+  writeXlsxPartTree(entries, edit.tablePart, part);
 }

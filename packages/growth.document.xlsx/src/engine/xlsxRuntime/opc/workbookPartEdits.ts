@@ -1,7 +1,6 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/ast/workbookMaterializer.mjs
 import { applyXlsxCommand } from '../spreadsheet/commandProtocol.js';
-import { xlsxWorkbookPropertiesCommand } from './workbookProperties.js';
+import { xlsxWorkbookPropertiesCommand } from '../ast/workbookProperties.js';
 import { compactXlsxNativeRows } from '../spreadsheet/dataCompactionEditor.js';
 import { appendXlsxNativeRecordGrid } from '../spreadsheet/recordFormEditor.js';
 import { applyXlsxNativeReportCellWrites } from '../spreadsheet/analysisReportEditor.js';
@@ -32,9 +31,8 @@ const NULLABLE_CALCULATION_FIELDS = new Set([
   'calculationId', 'concurrentManualCount',
 ]);
 
-export function materializeXlsxWorkbookAst(ast, sourceEntries, options = {}, keepMetadataIndexBase = false) {
+export function writeXlsxWorkbookChanges(entries, ast, options = {}, keepMetadataIndexBase = false) {
   assertAst(ast);
-  const entries = cloneEntries(sourceEntries);
   const metadataIndexBase = ast.metadataCatalog?.indexBase;
   setXlsxMetadataIndexBaseHint(entries, metadataIndexBase);
   for (const edit of ast.gridEdits) applyXlsxMaterializedGridEdit(entries, edit, options);
@@ -208,10 +206,6 @@ function columnRangeCommand(sheetId, min, max, range) {
   }
   if (range.outlineLevel > 0) command.outlineLevel = range.outlineLevel;
   return command;
-}
-
-function cloneEntries(entries) {
-  return new Map([...entries].map(([partPath, bytes]) => [partPath, Buffer.from(bytes)]));
 }
 
 function assertAst(ast) {

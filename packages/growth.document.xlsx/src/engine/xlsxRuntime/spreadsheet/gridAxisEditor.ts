@@ -1,7 +1,7 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/gridAxisEditor.mjs
-import { readArchiveText, writeArchiveText } from '@mokrew/document/opc/opc/package';
-import { childOoxmlElements, cloneOoxmlNode, findOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName, parseOoxmlXml, serializeOoxmlXml, setOoxmlAttribute, visitOoxmlElements, } from '@mokrew/document/opc/ooxml/xmlAst';
+import { diffXlsxPartState, readXlsxPartTree, snapshotXlsxPartState, writeXlsxPartTree } from '../opc/partTrees.js';
+import { childOoxmlElements, cloneOoxmlNode, findOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName, setOoxmlAttribute, visitOoxmlElements, } from '@mokrew/document/opc/ooxml/xmlAst';
 import { MAX_XLSX_COLUMN, MAX_XLSX_ROW, formatXlsxCellReference, parseXlsxCellRangeReference, } from './cellReference.js';
 import { compactXlsxCellMetadata } from './metadataEditor.js';
 import { parseXlsxMetadataModel } from './metadata.js';
@@ -25,7 +25,7 @@ import { parseXlsxWorksheetModel } from './worksheetModel.js';
  * transform layer; this function owns physical row/c and column-format records.
  */
 export function applyXlsxGridAxisMutationEdit(entries, edit) {
-    const before = new Map(entries);
+    const before = snapshotXlsxPartState(entries);
     validateEdit(edit);
     const inspection = inspectXlsxPackage(entries);
     const workbook = parseXlsxWorkbookModel(entries);
@@ -39,8 +39,7 @@ export function applyXlsxGridAxisMutationEdit(entries, edit) {
     assertInsertionDoesNotOverflow(model, edit);
     removeSemanticsDeletedWithAxis(entries, edit, model);
     model = parseXlsxWorksheetModel(entries, edit.sheetId);
-    const source = readArchiveText(entries, sheet.partPath);
-    const document = parseOoxmlXml(source, sheet.partPath);
+    const document = readXlsxPartTree(entries, sheet.partPath);
     const roots = document.children.filter((node) => node.kind === 'element');
     if (roots.length !== 1 || roots[0].name.namespaceUri !== inspection.profile.spreadsheetml
         || roots[0].name.localName !== 'worksheet') {
@@ -60,9 +59,7 @@ export function applyXlsxGridAxisMutationEdit(entries, edit) {
     rewriteWorksheetFormulaReferences(root, inspection.profile.spreadsheetml, sheet.name, edit);
     rewriteWorksheetRangeAnchors(root, inspection.profile.spreadsheetml, edit);
     updateXlsxWorksheetDimension(root, sheetData, inspection.profile.spreadsheetml);
-    const serialized = serializeOoxmlXml(document);
-    if (serialized !== source)
-        writeArchiveText(entries, sheet.partPath, serialized);
+    writeXlsxPartTree(entries, sheet.partPath, document);
     rewriteCommentParts(entries, model, edit);
     rewriteDrawingAnchors(entries, model, edit);
     rewriteTableAxisParts(entries, model, inspection.profile.spreadsheetml, edit);
@@ -75,7 +72,7 @@ export function applyXlsxGridAxisMutationEdit(entries, edit) {
             compactXlsxValueMetadata(entries, metadata);
     }
     parseXlsxWorksheetModel(entries, edit.sheetId);
-    return Object.freeze(changedArchiveParts(before, entries));
+    return Object.freeze(diffXlsxPartState(before, entries));
 }
 function removeSemanticsDeletedWithAxis(entries, edit, model) {
     if (edit.mutation !== 'delete')
@@ -567,8 +564,7 @@ function rewriteCommentParts(entries, model, edit) {
     if (model.comments.length === 0)
         return;
     if (model.commentsPartPath && entries.has(model.commentsPartPath)) {
-        const source = readArchiveText(entries, model.commentsPartPath);
-        const document = parseOoxmlXml(source, model.commentsPartPath);
+        const document = readXlsxPartTree(entries, model.commentsPartPath);
         visitOoxmlElements(document, (element) => {
             if (element.name.localName !== 'comment')
                 return;
@@ -580,13 +576,10 @@ function rewriteCommentParts(entries, model, edit) {
                 throw new Error(`XLSX live comment was deleted without lifecycle cleanup: ${reference}`);
             setOoxmlAttribute(element, ooxmlName('', 'ref', ''), transformed.startCell);
         });
-        const serialized = serializeOoxmlXml(document);
-        if (serialized !== source)
-            writeArchiveText(entries, model.commentsPartPath, serialized);
+        writeXlsxPartTree(entries, model.commentsPartPath, document);
     }
     if (model.legacyDrawingPartPath && entries.has(model.legacyDrawingPartPath)) {
-        const source = readArchiveText(entries, model.legacyDrawingPartPath);
-        const document = parseOoxmlXml(source, model.legacyDrawingPartPath);
+        const document = readXlsxPartTree(entries, model.legacyDrawingPartPath);
         for (const client of findXlsxVmlNoteClients(document)) {
             const row = Number(vmlChildText(client, 'Row'));
             const column = Number(vmlChildText(client, 'Column'));
@@ -613,9 +606,7 @@ function rewriteCommentParts(entries, model, edit) {
                 setElementText(anchor, values.join(', '));
             }
         }
-        const serialized = serializeOoxmlXml(document);
-        if (serialized !== source)
-            writeArchiveText(entries, model.legacyDrawingPartPath, serialized);
+        writeXlsxPartTree(entries, model.legacyDrawingPartPath, document);
     }
 }
 function transformZeroBasedAnchor(value, edit) {
@@ -643,8 +634,7 @@ function rewriteDrawingAnchors(entries, model, edit) {
     const coordinate = edit.axis === 'row' ? 'row' : 'col';
     const maximum = edit.axis === 'row' ? MAX_XLSX_ROW : MAX_XLSX_COLUMN;
     for (const part of new Set(model.drawings.map(item => item.drawingPartPath))) {
-        const original = readArchiveText(entries, part);
-        const xml = parseOoxmlXml(original, part);
+        const xml = readXlsxPartTree(entries, part);
         const root = xml.children.find(node => node.kind === 'element');
         const namespace = root.name.namespaceUri;
         for (const anchor of childOoxmlElements(root, namespace)) {
@@ -664,8 +654,7 @@ function rewriteDrawingAnchors(entries, model, edit) {
                 if (end !== start) setElementText(marker, String(end));
             }
         }
-        const changed = serializeOoxmlXml(xml);
-        if (changed !== original) writeArchiveText(entries, part, changed);
+        writeXlsxPartTree(entries, part, xml);
     }
 }
 function rewriteTableAxisParts(entries, model, namespace, edit) {
@@ -673,8 +662,7 @@ function rewriteTableAxisParts(entries, model, namespace, edit) {
         const before = parseXlsxCellRangeReference(table.range);
         const after = transformAnchorReference(table.range, edit);
         if (!after || before.reference === after.reference) continue;
-        const original = readArchiveText(entries, table.partPath);
-        const xml = parseOoxmlXml(original, table.partPath);
+        const xml = readXlsxPartTree(entries, table.partPath);
         const root = xml.children.find(node => node.kind === 'element');
         const columns = firstOoxmlElement(root, namespace, 'tableColumns');
         const headers = [];
@@ -708,7 +696,7 @@ function rewriteTableAxisParts(entries, model, namespace, edit) {
         }
         setOoxmlAttribute(root, ooxmlName('', 'ref', ''), after.reference);
         rewriteWorksheetFilterAnchors(root, namespace, edit);
-        writeArchiveText(entries, table.partPath, serializeOoxmlXml(xml));
+        writeXlsxPartTree(entries, table.partPath, xml);
         for (const {cell, name} of headers) applyXlsxWorksheetTypedCellEdit(entries, {
             sheetId: edit.sheetId, cell, content: { kind: 'inlineString', value: { kind: 'plain', text: name } },
         });
@@ -726,8 +714,7 @@ function rewriteCrossPartFormulaReferences(entries, workbook, sheet, spreadsheet
         if (partPath === sheet.partPath || partPath === '[Content_Types].xml'
             || !partPath.endsWith('.xml'))
             continue;
-        const source = readArchiveText(entries, partPath);
-        const document = parseOoxmlXml(source, partPath);
+        const document = readXlsxPartTree(entries, partPath);
         let changed = false;
         visitOoxmlElements(document, (element) => {
             if (FORMULA_TEXT_ELEMENT_NAMES.has(element.name.localName)) {
@@ -761,7 +748,7 @@ function rewriteCrossPartFormulaReferences(entries, workbook, sheet, spreadsheet
             }
         });
         if (changed)
-            writeArchiveText(entries, partPath, serializeOoxmlXml(document));
+            writeXlsxPartTree(entries, partPath, document);
     }
 }
 function validateEdit(edit) {
@@ -913,18 +900,4 @@ function columnSignature(element) {
         .filter(({ name }) => name.localName !== 'min' && name.localName !== 'max')
         .map(({ name, value }) => [name.namespaceUri, name.localName, value])
         .sort((left, right) => JSON.stringify(left).localeCompare(JSON.stringify(right))));
-}
-function changedArchiveParts(before, after) {
-    const paths = new Set([...before.keys(), ...after.keys()]);
-    return [...paths].filter((partPath) => !sameBytes(before.get(partPath), after.get(partPath))).sort();
-}
-function sameBytes(left, right) {
-    if (left === right)
-        return true;
-    if (!left || !right || left.byteLength !== right.byteLength)
-        return false;
-    for (let index = 0; index < left.byteLength; index += 1)
-        if (left[index] !== right[index])
-            return false;
-    return true;
 }

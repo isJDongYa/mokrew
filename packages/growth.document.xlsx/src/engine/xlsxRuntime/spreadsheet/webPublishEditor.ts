@@ -1,7 +1,7 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/webPublishEditor.mjs
-import { readArchiveText, writeArchiveText } from '@mokrew/document/opc/opc/package';
-import { firstOoxmlElement, ooxmlElement, ooxmlName, parseOoxmlXml, serializeOoxmlXml, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
+import { readXlsxPartTree, writeXlsxPartTree } from '../opc/partTrees.js';
+import { firstOoxmlElement, ooxmlElement, ooxmlName, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
 import { parseXlsxCellRangeReference } from './cellReference.js';
 import { inspectXlsxPackage } from './package.js';
 import { XLSX_WEB_SOURCE_TYPES, } from './webPublish.js';
@@ -17,8 +17,7 @@ export function applyXlsxSetWebPublishItemsEdit(entries, edit) {
     if (sheet.kind !== 'worksheet')
         throw new Error(`XLSX ${sheet.kind} does not expose web publish items: ${sheet.name}`);
     parseXlsxWorksheetModel(entries, edit.sheetId);
-    const source = readArchiveText(entries, sheet.partPath);
-    const document = parseOoxmlXml(source, sheet.partPath);
+    const document = readXlsxPartTree(entries, sheet.partPath);
     const root = requiredWorksheetRoot(document, inspection.profile.spreadsheetml, sheet.partPath);
     const existing = firstOoxmlElement(root, inspection.profile.spreadsheetml, 'webPublishItems');
     if (existing)
@@ -47,10 +46,8 @@ export function applyXlsxSetWebPublishItemsEdit(entries, edit) {
         });
         insertWorksheetChild(root, container);
     }
-    const serialized = serializeOoxmlXml(document);
-    if (serialized === source)
+    if (!writeXlsxPartTree(entries, sheet.partPath, document))
         return Object.freeze([]);
-    writeArchiveText(entries, sheet.partPath, serialized);
     parseXlsxWorksheetModel(entries, edit.sheetId);
     return Object.freeze([sheet.partPath]);
 }

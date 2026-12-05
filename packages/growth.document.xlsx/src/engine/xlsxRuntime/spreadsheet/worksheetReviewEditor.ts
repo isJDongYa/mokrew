@@ -1,7 +1,7 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/worksheetReviewEditor.mjs
-import { readArchiveText, writeArchiveText } from '@mokrew/document/opc/opc/package';
-import { firstOoxmlElement, ooxmlElement, ooxmlName, parseOoxmlXml, serializeOoxmlXml, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
+import { readXlsxPartTree, writeXlsxPartTree } from '../opc/partTrees.js';
+import { firstOoxmlElement, ooxmlElement, ooxmlName, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
 import { inspectXlsxPackage } from './package.js';
 import { validateXlsxPasswordVerifier } from './workbookModel.js';
 import { parseXlsxWorkbookModel } from './workbookModel.js';
@@ -18,8 +18,7 @@ export function applyXlsxSetWorksheetProtectionEdit(entries, edit) {
     if (sheet.kind !== 'worksheet')
         throw new Error(`XLSX ${sheet.kind} does not expose worksheet protection: ${sheet.name}`);
     parseXlsxWorksheetModel(entries, edit.sheetId);
-    const source = readArchiveText(entries, sheet.partPath);
-    const document = parseOoxmlXml(source, sheet.partPath);
+    const document = readXlsxPartTree(entries, sheet.partPath);
     const root = document.children.find((node) => node.kind === 'element');
     if (!root || root.name.namespaceUri !== inspection.profile.spreadsheetml || root.name.localName !== 'worksheet') {
         throw new Error(`XLSX worksheet root is invalid: ${sheet.partPath}`);
@@ -39,10 +38,8 @@ export function applyXlsxSetWorksheetProtectionEdit(entries, edit) {
         if (edit.protection.verifier !== undefined)
             setVerifier(element, edit.protection.verifier);
     }
-    const serialized = serializeOoxmlXml(document);
-    if (serialized === source)
+    if (!writeXlsxPartTree(entries, sheet.partPath, document))
         return Object.freeze([]);
-    writeArchiveText(entries, sheet.partPath, serialized);
     return Object.freeze([sheet.partPath]);
 }
 export function applyXlsxSetProtectedRangesEdit(entries, edit) {
@@ -54,8 +51,7 @@ export function applyXlsxSetProtectedRangesEdit(entries, edit) {
     if (sheet.kind !== 'worksheet')
         throw new Error(`XLSX ${sheet.kind} does not expose protected ranges: ${sheet.name}`);
     parseXlsxWorksheetModel(entries, edit.sheetId);
-    const source = readArchiveText(entries, sheet.partPath);
-    const document = parseOoxmlXml(source, sheet.partPath);
+    const document = readXlsxPartTree(entries, sheet.partPath);
     const root = document.children.find((node) => node.kind === 'element');
     if (!root || root.name.namespaceUri !== inspection.profile.spreadsheetml || root.name.localName !== 'worksheet') {
         throw new Error(`XLSX worksheet root is invalid: ${sheet.partPath}`);
@@ -76,10 +72,8 @@ export function applyXlsxSetProtectedRangesEdit(entries, edit) {
             return element;
         });
     }
-    const serialized = serializeOoxmlXml(document);
-    if (serialized === source)
+    if (!writeXlsxPartTree(entries, sheet.partPath, document))
         return Object.freeze([]);
-    writeArchiveText(entries, sheet.partPath, serialized);
     return Object.freeze([sheet.partPath]);
 }
 export function applyXlsxSetScenariosEdit(entries, edit) {
@@ -91,8 +85,7 @@ export function applyXlsxSetScenariosEdit(entries, edit) {
     if (sheet.kind !== 'worksheet')
         throw new Error(`XLSX ${sheet.kind} does not expose scenarios: ${sheet.name}`);
     parseXlsxWorksheetModel(entries, edit.sheetId);
-    const source = readArchiveText(entries, sheet.partPath);
-    const document = parseOoxmlXml(source, sheet.partPath);
+    const document = readXlsxPartTree(entries, sheet.partPath);
     const root = document.children.find((node) => node.kind === 'element');
     if (!root || root.name.namespaceUri !== inspection.profile.spreadsheetml || root.name.localName !== 'worksheet') {
         throw new Error(`XLSX worksheet root is invalid: ${sheet.partPath}`);
@@ -140,10 +133,8 @@ export function applyXlsxSetScenariosEdit(entries, edit) {
             return scenario;
         });
     }
-    const serialized = serializeOoxmlXml(document);
-    if (serialized === source)
+    if (!writeXlsxPartTree(entries, sheet.partPath, document))
         return Object.freeze([]);
-    writeArchiveText(entries, sheet.partPath, serialized);
     return Object.freeze([sheet.partPath]);
 }
 export function applyXlsxSetCellWatchesEdit(entries, edit) {
@@ -383,19 +374,16 @@ function openWorksheetForReviewEdit(entries, sheetId, capability) {
     if (sheet.kind !== 'worksheet')
         throw new Error(`XLSX ${sheet.kind} does not expose ${capability}: ${sheet.name}`);
     parseXlsxWorksheetModel(entries, sheetId);
-    const source = readArchiveText(entries, sheet.partPath);
-    const document = parseOoxmlXml(source, sheet.partPath);
+    const document = readXlsxPartTree(entries, sheet.partPath);
     const root = document.children.find((node) => node.kind === 'element');
     if (!root || root.name.namespaceUri !== inspection.profile.spreadsheetml || root.name.localName !== 'worksheet') {
         throw new Error(`XLSX worksheet root is invalid: ${sheet.partPath}`);
     }
-    return { source, document, root, partPath: sheet.partPath, namespaceUri: inspection.profile.spreadsheetml };
+    return { document, root, partPath: sheet.partPath, namespaceUri: inspection.profile.spreadsheetml };
 }
 function finishWorksheetReviewEdit(entries, context) {
-    const serialized = serializeOoxmlXml(context.document);
-    if (serialized === context.source)
+    if (!writeXlsxPartTree(entries, context.partPath, context.document))
         return Object.freeze([]);
-    writeArchiveText(entries, context.partPath, serialized);
     return Object.freeze([context.partPath]);
 }
 function childElement(parent, namespaceUri, localName) {

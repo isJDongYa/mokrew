@@ -1,9 +1,9 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/worksheetModel.mjs
-import { readArchiveText } from '@mokrew/document/opc/opc/package';
+import { inspectXlsxPartTree } from '../opc/partTrees.js';
 import { OOXML_NAMESPACE, SUPPORTED_XLSX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
 import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
-import { childOoxmlElements, findOoxmlElements, firstOoxmlElement, getOoxmlAttribute, parseOoxmlXml, } from '@mokrew/document/opc/ooxml/xmlAst';
+import { childOoxmlElements, findOoxmlElements, firstOoxmlElement, getOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
 import { inspectXlsxPackage } from './package.js';
 import { parseXlsxWorkbookModel } from './workbookModel.js';
 import { formatXlsxCellReference, parseXlsxCellRangeReference, parseXlsxCellReference, parseXlsxSequenceOfReferences, } from './cellReference.js';
@@ -39,15 +39,15 @@ const ADDITIONAL_CHARACTERISTICS_NAMESPACE = OOXML_NAMESPACE.spreadsheet2010Addi
 const REPEATABLE_WORKSHEET_CHILDREN = new Set([
     'conditionalFormatting',
 ]);
-export function parseXlsxWorksheetModel(entries, stableSheetId, sharedMetadata) {
-    const inspection = inspectXlsxPackage(entries);
-    const workbook = parseXlsxWorkbookModel(entries);
+export function parseXlsxWorksheetModel(entries, stableSheetId, sharedMetadata, options = {}) {
+    const inspection = inspectXlsxPackage(entries, undefined, options.readXmlPart);
+    const workbook = options.workbook ?? parseXlsxWorkbookModel(entries, options);
     const sheet = workbook.sheets.find(({ id }) => id === stableSheetId);
     if (!sheet)
         throw new Error(`XLSX worksheet was not found: ${stableSheetId}`);
     if (sheet.kind !== 'worksheet')
         throw new Error(`XLSX ${sheet.kind} does not have worksheet child grammar: ${sheet.name}`);
-    const sourceDocument = parseOoxmlXml(readArchiveText(entries, sheet.partPath), sheet.partPath);
+    const sourceDocument = options.readXmlPart?.(sheet.partPath) ?? inspectXlsxPartTree(entries, sheet.partPath);
     const sourceRoot = sourceDocument.children.find((node) => node.kind === 'element');
     const document = processMarkupCompatibility(sourceDocument, SUPPORTED_XLSX_NAMESPACES);
     const root = document.children.find((node) => node.kind === 'element');

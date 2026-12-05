@@ -1,8 +1,8 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/worksheetViewEditor.mjs
-import { readArchiveText, writeArchiveText } from '@mokrew/document/opc/opc/package';
+import { readXlsxPartTree, writeXlsxPartTree } from '../opc/partTrees.js';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
-import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName, parseOoxmlXml, serializeOoxmlXml, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
+import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
 import { parseXlsxCellRangeReference, parseXlsxCellReference, parseXlsxSequenceOfReferences, formatXlsxCellReference, } from './cellReference.js';
 import { inspectXlsxPackage } from './package.js';
 import { parseXlsxWorkbookModel } from './workbookModel.js';
@@ -13,8 +13,7 @@ export function applyXlsxWorksheetPropertiesEdit(entries, edit) {
     validatePropertiesEdit(edit);
     const target = worksheetEditTarget(entries, edit.sheetId);
     parseXlsxWorksheetModel(entries, edit.sheetId);
-    const source = readArchiveText(entries, target.partPath);
-    const { document, root } = worksheetDocument(source, target.partPath, target.namespaceUri);
+    const { document, root } = worksheetDocument(entries, target.partPath, target.namespaceUri);
     const hasMutation = edit.fitToPage !== undefined || PROPERTY_ATTRIBUTE_NAMES.some(([field]) => edit[field] !== undefined);
     if (!hasMutation)
         return Object.freeze([]);
@@ -37,15 +36,14 @@ export function applyXlsxWorksheetPropertiesEdit(entries, edit) {
         }
         if (pageOptions) setBooleanAttribute(pageOptions, 'fitToPage', edit.fitToPage);
     }
-    return writeIfChanged(entries, target.partPath, source, serializeOoxmlXml(document));
+    return Object.freeze(writeXlsxPartTree(entries, target.partPath, document) ? [target.partPath] : []);
 }
 export function applyXlsxWorksheetTabColorEdit(entries, { sheetId, rgb }) {
     if (rgb !== null && (typeof rgb !== 'string' || !/^[0-9A-Fa-f]{8}$/u.test(rgb))) {
         throw new TypeError('XLSX worksheet tab color requires eight ARGB digits');
     }
     const target = worksheetEditTarget(entries, sheetId);
-    const source = readArchiveText(entries, target.partPath);
-    const { document, root } = worksheetDocument(source, target.partPath, target.namespaceUri);
+    const { document, root } = worksheetDocument(entries, target.partPath, target.namespaceUri);
     const current = firstOoxmlElement(root, target.namespaceUri, 'sheetPr');
     if (rgb === null && !current) return [];
     const properties = current ?? ensureWorksheetChild(root, target.namespaceUri, 'sheetPr');
@@ -54,7 +52,7 @@ export function applyXlsxWorksheetTabColorEdit(entries, { sheetId, rgb }) {
     if (rgb !== null) properties.children.unshift(ooxmlElement(ooxmlName(properties.name.prefix, 'tabColor', target.namespaceUri), [
         { name: ooxmlName('', 'rgb', ''), value: rgb.toUpperCase() },
     ]));
-    return writeIfChanged(entries, target.partPath, source, serializeOoxmlXml(document));
+    return Object.freeze(writeXlsxPartTree(entries, target.partPath, document) ? [target.partPath] : []);
 }
 export function applyXlsxWorksheetViewStateEdit(entries, edit) {
     validateViewEdit(edit);
@@ -64,8 +62,7 @@ export function applyXlsxWorksheetViewStateEdit(entries, edit) {
         throw new Error(`XLSX sheetView workbookViewId does not identify a workbook view: ${edit.workbookViewId}`);
     }
     parseXlsxWorksheetModel(entries, edit.sheetId);
-    const source = readArchiveText(entries, target.partPath);
-    const { document, root } = worksheetDocument(source, target.partPath, target.namespaceUri);
+    const { document, root } = worksheetDocument(entries, target.partPath, target.namespaceUri);
     const sheetViews = ensureWorksheetChild(root, target.namespaceUri, 'sheetViews');
     const views = childOoxmlElements(sheetViews, target.namespaceUri, 'sheetView');
     const matches = views.filter((view) => Number(getOoxmlAttribute(view, undefined, 'workbookViewId')) === edit.workbookViewId);
@@ -91,7 +88,7 @@ export function applyXlsxWorksheetViewStateEdit(entries, edit) {
     if (edit.showDataTypeIcons !== undefined) {
         setShowDataTypeIcons(root, view, target.namespaceUri, edit.showDataTypeIcons);
     }
-    return writeIfChanged(entries, target.partPath, source, serializeOoxmlXml(document));
+    return Object.freeze(writeXlsxPartTree(entries, target.partPath, document) ? [target.partPath] : []);
 }
 const PROPERTY_ATTRIBUTE_NAMES = Object.freeze([
     ['syncHorizontal', 'syncHorizontal', 'boolean'],
@@ -255,8 +252,8 @@ function worksheetEditTarget(entries, sheetId) {
         throw new Error(`XLSX ${sheet.kind} does not expose worksheet view state: ${sheet.name}`);
     return { partPath: sheet.partPath, namespaceUri: inspection.profile.spreadsheetml };
 }
-function worksheetDocument(source, partPath, namespaceUri) {
-    const document = parseOoxmlXml(source, partPath);
+function worksheetDocument(entries, partPath, namespaceUri) {
+    const document = readXlsxPartTree(entries, partPath);
     const root = document.children.find((node) => node.kind === 'element');
     if (!root || root.name.namespaceUri !== namespaceUri || root.name.localName !== 'worksheet') {
         throw new Error(`XLSX worksheet root is invalid: ${partPath}`);
@@ -353,10 +350,4 @@ function isPaneState(value) {
 }
 function isViewKind(value) {
     return value === 'normal' || value === 'pageBreakPreview' || value === 'pageLayout';
-}
-function writeIfChanged(entries, partPath, source, serialized) {
-    if (source === serialized)
-        return Object.freeze([]);
-    writeArchiveText(entries, partPath, serialized);
-    return Object.freeze([partPath]);
 }
