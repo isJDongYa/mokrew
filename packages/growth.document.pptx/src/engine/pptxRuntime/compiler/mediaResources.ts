@@ -85,7 +85,7 @@ function writeMediaShape(entries, slideId, element, edit, assets) {
   updateOoxmlRelationships(entries, context.slide.partPath, { upsert, removeIds });
   writeArchiveText(entries, context.slide.partPath, serializeOoxmlXml(context.slideDocument));
   removeUnusedPptxResourceRelationship(context, previousPoster);
-  retireMediaParts(entries, retire);
+  discardUnreferencedPptxAssets(entries, retire, { cleanupUnusedDefaults: true });
 }
 
 function installCaptionMedia(context, picture, element, edit, upsert) {
@@ -154,14 +154,21 @@ function writeAsset(context, assets, part) {
   if (mime !== asset.mimeType) updateOoxmlContentTypes(context.entries, { overrides: { [part]: asset.mimeType } });
 }
 
-function retireMediaParts(entries, retire) {
-  if (!retire.size) return;
-  const relationships = parseOoxmlPackageModel(entries).relationshipSets;
-  const unreferenced = [...retire].filter(part => !relationships.some(set => set.relationships.some(item =>
-    item.targetMode === 'Internal' && item.resolvedTarget?.replace(/[?#].*$/u, '') === part)));
+export function discardUnreferencedPptxAssets(entries, candidates, { cleanupUnusedDefaults = false } = {}) {
+  if (!candidates.size) return;
+  const referenced = new Set();
+  for (const set of parseOoxmlPackageModel(entries).relationshipSets) {
+    for (const link of set.relationships) {
+      if (link.targetMode === 'Internal' && link.resolvedTarget) {
+        referenced.add(link.resolvedTarget.replace(/[?#].*$/u, ''));
+      }
+    }
+  }
+  const unreferenced = [...candidates].filter(part => entries.has(part) && !referenced.has(part));
   if (!unreferenced.length) return;
   for (const part of unreferenced) deletePart(entries, part);
   updateOoxmlContentTypes(entries, {
-    overrides: Object.fromEntries(unreferenced.map(part => [part, null])), cleanupOrphans: true, cleanupUnusedDefaults: true,
+    overrides: Object.fromEntries(unreferenced.map(part => [part, null])),
+    ...(cleanupUnusedDefaults ? { cleanupOrphans: true, cleanupUnusedDefaults } : {}),
   });
 }

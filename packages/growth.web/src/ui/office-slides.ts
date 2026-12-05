@@ -81,6 +81,7 @@ export function slidesRibbon(view: OfficeView, presentation: Fields, target: Sli
   inspect: (kind: SlideInspector) => void,
   clipboard: { copy: () => Promise<void>; paste: () => Promise<void>; canPaste: boolean },
   canvas: { draw: (tool: SlideDrawingTool) => void; drawing?: SlideDrawingTool;
+    currentSlide: () => Fields;
     editPath: () => void; editingPath?: boolean;
     brush: (kind: 'format' | 'animation') => void; activeBrush?: 'format' | 'animation';
     previewTransition: () => void;
@@ -223,6 +224,11 @@ export function slidesRibbon(view: OfficeView, presentation: Fields, target: Sli
   });
   const patchShape = (extra: Fields) => shapeCommand('setShapeStyle', extra);
   const runCommand = (command: Fields | undefined) => { if (command) tools.app.act(() => tools.dispatch(command)) };
+  const currentSlideAction = (caption: Caption, glyph: string, kind: string, disabled: boolean, compact = false) =>
+    tools.action(caption, glyph, () => {
+      const activeId = stringValue(canvas.currentSlide().id);
+      if (activeId) runCommand(slideCommand(kind, { slideId: activeId }));
+    }, { disabled, compact });
   const changeParagraph = (properties: Fields) => hasTextBody ? shapeCommand('setParagraphProperties', {
     properties, ...(range && !hasMath ? { range } : {}),
   }) : undefined;
@@ -630,8 +636,8 @@ export function slidesRibbon(view: OfficeView, presentation: Fields, target: Sli
       tools.group(['幻灯片', 'Slides'], tools.primary(addSlide), tools.rows([
         tools.select(['版式', 'Layout'], stringValue(object(slide?.layout).partPath), layoutOptions, slideId && layoutOptions.length
           ? layoutPartPath => runCommand(slideCommand('setSlideLayout', { layoutPartPath })) : undefined),
-        tools.command(['复制幻灯片', 'Duplicate slide'], 'copy', slideId ? slideCommand('duplicateSlide') : undefined, { compact: true }),
-        tools.command(['删除幻灯片', 'Delete slide'], 'trash-2', slideId && slides.length > 1 ? slideCommand('deleteSlide') : undefined, { compact: true }),
+        currentSlideAction(['复制幻灯片', 'Duplicate slide'], 'copy', 'duplicateSlide', !slideId, true),
+        currentSlideAction(['删除幻灯片', 'Delete slide'], 'trash-2', 'deleteSlide', !slideId || slides.length <= 1, true),
       ], [
         tools.command(['上移', 'Move earlier'], 'arrow-up', index > 0 ? slideCommand('moveSlide', { position: index - 1 }) : undefined, { compact: true }),
         tools.command(['下移', 'Move later'], 'arrow-down', index >= 0 && index < slides.length - 1 ? slideCommand('moveSlide', { position: index + 1 }) : undefined, { compact: true }),
@@ -669,7 +675,7 @@ export function slidesRibbon(view: OfficeView, presentation: Fields, target: Sli
           slideId ? values => slideCommand('setSlideFooter', { footer: values.footer?.trim() || null })! : undefined)),
       tools.group(['幻灯片', 'Slides'],
         tools.command(['新建幻灯片', 'New slide'], 'plus', { kind: 'presentation.addSlide', position: index + 1 }),
-        tools.command(['复制幻灯片', 'Duplicate slide'], 'copy', slideId ? slideCommand('duplicateSlide') : undefined)),
+        currentSlideAction(['复制幻灯片', 'Duplicate slide'], 'copy', 'duplicateSlide', !slideId)),
       tools.group(['文字与形状', 'Text and shapes'], tools.action(['文本框', 'Text box'], 'type', () => canvas.draw({ kind: 'textBox' }),
         { disabled: !slideId, pressed: canvas.drawing?.kind === 'textBox' }),
       shapeMenu,

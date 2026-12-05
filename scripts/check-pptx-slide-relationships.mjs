@@ -21,7 +21,7 @@ const original = file => readFileSync(join(fixtures, file));
 const open = (name, bytes = original(name)) => createPptxDocumentSession(name, bytes);
 const from = (model, part) => model.relationshipSets.find(set => set.sourcePart === part)?.relationships ?? [];
 const support = (model, path) => ooxmlContentTypeForPart(model.contentTypes, path);
-const isOwned = type => type === PPTX_MODERN_COMMENTS_RELATIONSHIP || /\/(notesSlide|comments)$/u.test(type);
+const isOwned = type => type === PPTX_MODERN_COMMENTS_RELATIONSHIP || /\/(notesSlide|comments|chart|chartEx)$/u.test(type);
 function save(name, bytes) {
   mkdirSync(artifacts, { recursive: true });
   writeFileSync(join(artifacts, name), bytes);

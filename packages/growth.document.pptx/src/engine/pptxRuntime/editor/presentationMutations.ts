@@ -15,7 +15,7 @@ import { applyPptxAstSlideTransition } from '../ast/slideTransition.js';
 import { editPptxAstImageProperties } from './imageProperties.js';
 import { editPptxAstMediaProperties } from '../ast/mediaProperties.js';
 import { editPptxAstAnimation } from './interactiveAnimations.js';
-import { editPptxAstTextRange } from './textRange.js';
+import { copyPptxTextBodies, editPptxAstTextRange } from './textRange.js';
 import { editPptxAstShapeTreeStructure } from '../ast/shapeTreeStructure.js';
 import { arrangePptxAstShapes } from '../ast/shapeArrangement.js';
 import { editPptxAstTableStructure } from '../ast/tableStructure.js';
@@ -27,6 +27,7 @@ import { replacePptxParagraphText } from '../ast/replaceTextRuns.js';
 import { pptxAspectRatioMatches } from '../presentation/aspectRatio.js';
 import { resolveDrawingShapeGeometry } from '@mokrew/document/drawing/shape-geometry';
 import { normalizeSlideBackground } from '../presentation/slideBackground.js';
+import { editPptxAstModernComment } from './modernComments.js';
 import { assertPptxPresentationAst } from '../ast/model.js';
 import { isPptxDrawingEffect, normalizePptxDrawingEffect, pptxDrawingEffectAppearance,
   pptxDrawingEffectOrder } from '../presentation/drawingEffectValues.js';
@@ -35,7 +36,7 @@ export function applyPptxAstCommand(ast, command, options = {}) {
   assertPptxPresentationAst(ast);
   if (command.kind === 'presentation.moveSlide') return moveSlide(ast, command);
   if (command.kind === 'presentation.addSlide') return addPptxAstSlide(ast, command);
-  if (command.kind === 'presentation.duplicateSlide') return duplicatePptxAstSlide(ast, command);
+  if (command.kind === 'presentation.duplicateSlide') return duplicatePptxAstSlide(ast, command, copyPptxTextBodies);
   if (command.kind === 'presentation.deleteSlide') return deletePptxAstSlide(ast, command);
   if (command.kind === 'presentation.setSlideLayout') return setPptxAstSlideLayout(ast, command);
   if (command.kind === 'presentation.setViewProperties') return setPptxAstViewProperties(ast, command);
@@ -47,6 +48,8 @@ export function applyPptxAstCommand(ast, command, options = {}) {
   if (tableStructure) return tableStructure;
   const legacyComment = editPptxAstLegacyComment(ast, command, options);
   if (legacyComment) return legacyComment;
+  const modernComment = editPptxAstModernComment(ast, command, options);
+  if (modernComment) return modernComment;
   const imageProperties = editPptxAstImageProperties(ast, command);
   if (imageProperties) return imageProperties;
   const mediaProperties = editPptxAstMediaProperties(ast, command);
@@ -717,8 +720,12 @@ function setChartData(ast, command) {
   }
   const title = command.title === undefined ? target.element.title : command.title;
   if (title === target.element.title && JSON.stringify(series) === JSON.stringify(target.element.series)) return noChange(ast);
+  const nextSeries = Object.freeze(series);
   const elements = updateElement(target.slide.elements, target.element.id, (element) => Object.freeze({
-    ...element, title, series: Object.freeze(series), meta: dirtyNodeMeta(element.meta),
+    ...element, title, series: nextSeries, meta: dirtyNodeMeta(element.meta),
+    ...(element.plots?.length ? {
+      plots: Object.freeze([Object.freeze({ ...element.plots[0], series: nextSeries }), ...element.plots.slice(1)]),
+    } : {}),
   }));
   const slides = replaceSlide(ast.presentation.slides, target.slideIndex, { ...target.slide, elements });
   const edit = Object.freeze({

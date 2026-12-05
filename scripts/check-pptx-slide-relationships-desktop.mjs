@@ -76,9 +76,18 @@ export async function checkPptxSlideRelationshipsDesktop(context) {
   const deleteSlide = ribbon + ' button[aria-label="删除幻灯片"]:not(:disabled)';
   await until(() => evaluate(ui('.office-nav [data-slide-number="4"]') + '?.getAttribute("aria-current") === "page"'),
     'settle on the selected native page before deleting it');
+  const beforeDelete = (await view()).slides.map(slide => slide.id);
   await hit('delete the true page participating in the custom show', deleteSlide);
-  await until(async () => (await view()).customShows.find(item => item.name === 'Short briefing')?.slideIds.join(',') === '256,260',
-    'retain only the original surviving members');
+  try {
+    await until(async () => (await view()).slides.length === beforeDelete.length - 1,
+      'delete the selected native slide from the document AST');
+  } catch (error) {
+    const notice = await evaluate(ui('#notice') + '?.textContent');
+    throw new Error(error.message + ' (' + notice + ')', { cause: error });
+  }
+  const afterDelete = await view();
+  assert.deepEqual(beforeDelete.filter(id => !afterDelete.slides.some(slide => slide.id === id)), ['259']);
+  assert.deepEqual(afterDelete.customShows.find(item => item.name === 'Short briefing').slideIds, ['256', '260']);
   await saveDocument();
   await reopenSavedOffice(custom, page(1));
   await edit();

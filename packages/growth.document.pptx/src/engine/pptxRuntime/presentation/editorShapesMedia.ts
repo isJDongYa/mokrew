@@ -44,6 +44,7 @@ import { referencedPptxRelationshipIds } from './editorXmlSupport.js';
 import { powerpoint2010Media } from './editorXmlSupport.js';
 import { PPTX_SVG_EXTENSION_URI, PPTX_SVG_MIME, isPptxSvg, pptxPictureMeasurements } from './pictureResources.js';
 import { retainPptxCompatibilityBranches } from './compatibilityWriteback.js';
+import { detachedPptxChartWorkbooks, isPptxChartRelationship } from './ownedChartParts.js';
 export function applyPptxDeleteShapeEdit(entries, command) {
   const context = slideEditContext(entries, command.slideId);
   const source = new Map([[context.slide.partPath, entries.get(context.slide.partPath)]]);
@@ -61,15 +62,20 @@ export function applyPptxDeleteShapeEdit(entries, command) {
     .map((id) => context.slide.relationships.find((relationship) => relationship.id === id))
     .filter((relationship) => relationship && ownedShapeRelationship(relationship));
   if (removableRelationships.length > 0) {
-    updateOoxmlRelationships(entries, context.slide.partPath, { removeIds: removableRelationships.map(({ id }) => id) });
-    for (const relationship of removableRelationships) {
-      if (relationship.targetMode !== 'Internal'
-        || !isExclusivelyReferencedBy(context.inspection.packageModel, relationship.resolvedTarget, context.slide.partPath)) continue;
-      deletePart(entries, relationship.resolvedTarget);
-      updateOoxmlContentTypes(entries, {
-        overrides: { [relationship.resolvedTarget]: null }, cleanupOrphans: true, cleanupUnusedDefaults: true,
-      });
-    }
+    const removeIds = new Set(removableRelationships.map(({ id }) => id));
+    const model = context.inspection.packageModel;
+    const owned = removableRelationships.filter(relation => relation.targetMode === 'Internal'
+      && !model.relationshipSets.some(({ sourcePart, relationships }) => relationships.some(other =>
+        other.targetMode === 'Internal' && other.resolvedTarget === relation.resolvedTarget
+        && (sourcePart !== context.slide.partPath || !removeIds.has(other.id)))));
+    const charts = owned.filter(relation => isPptxChartRelationship(relation.type)).map(relation => relation.resolvedTarget);
+    const targets = new Set(owned.map(relation => relation.resolvedTarget));
+    for (const part of detachedPptxChartWorkbooks(model, charts, targets)) targets.add(part);
+    updateOoxmlRelationships(entries, context.slide.partPath, { removeIds: [...removeIds] });
+    for (const target of targets) deletePart(entries, target);
+    if (targets.size) updateOoxmlContentTypes(entries, {
+      overrides: Object.fromEntries([...targets].map(part => [part, null])), cleanupOrphans: true, cleanupUnusedDefaults: true,
+    });
   }
   writeArchiveText(entries, context.slide.partPath, serializeOoxmlXml(context.slideDocument));
   retainPptxCompatibilityBranches(source, entries);

@@ -23,7 +23,6 @@ import { editPptxShapeGeometry } from './shapeAdjustment.js';
 import { editPptxMath, pptxMathCommands } from './math.js';
 import { editPptxPictureResource, isPptxPictureResourceEdit } from './imageProperties.js';
 import { applyPptxTransitionSoundEdit } from '../presentation/editorTextTransition.js';
-import { applyPptxModernCommentEdit, pptxModernCommentCommands } from '../presentation/modernComments.js';
 import { applyPptxCommand } from '../presentation/commandProtocol.js';
 import { validatePptxPackageForSave } from '../presentation/validation.js';
 import { applyPptxEraseInkEdit } from '../presentation/slideInk.js';
@@ -118,14 +117,6 @@ function applyOne(working, command, options) {
       result: result.result,
     };
   }
-  if (pptxModernCommentCommands.has(command.kind)) {
-    const entries = materializePptxPresentationAst(working.ast, working.sourceEntries);
-    const before = cloneEntries(entries);
-    applyPptxModernCommentEdit(entries, command, options);
-    validatePptxPackageForSave(entries);
-    const result = legacyChangeResult(command, changedArchiveParts(before, entries));
-    return { ast: parsePptxPresentationAst(entries), sourceEntries: entries, fallbackCount: working.fallbackCount, result };
-  }
   if (command.kind === 'presentation.setCustomProperty') {
     const edited = editPptxCustomProperty(working.ast, command);
     if (!edited) return { ...working, result: legacyChangeResult(command, []) };
@@ -158,12 +149,8 @@ function applyOne(working, command, options) {
       result: legacyChangeResult(command, changedParts),
     };
   }
-  let localEntries = working.sourceEntries;
-  let native = applyPptxAstCommand(working.ast, command, { ...options, sourceEntries: localEntries });
-  if (!native && command.kind === 'presentation.duplicateSlide') {
-    localEntries = materializePptxPresentationAst(working.ast, localEntries);
-    native = applyPptxAstCommand(parsePptxPresentationAst(localEntries), command, options);
-  }
+  const localEntries = working.sourceEntries;
+  const native = applyPptxAstCommand(working.ast, command, { ...options, sourceEntries: localEntries });
   if (native) {
     const validationEntries = materializePptxPresentationAst(native.ast, localEntries);
     validatePptxPackageForSave(validationEntries);

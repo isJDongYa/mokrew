@@ -26,10 +26,14 @@ export function writePptxShapePictureFill(entries: Map<string, Uint8Array>, slid
     const part = fill.partPath;
     const id = fill.relationshipId;
     if (!part || !id) throw new Error('PPTX picture fill asset is missing its part or relationship');
-    if (entries.has(part) || context.slide.relationships.some((link: { id: string }) => link.id === id)) {
-      throw new Error('PPTX picture fill asset conflicts with an authored part or relationship');
+    const bytes = Buffer.from(asset.dataBase64, 'base64');
+    const current = entries.get(part);
+    if (current && !bytes.equals(current)) throw new Error('PPTX picture fill asset conflicts with an authored part');
+    const link = context.slide.relationships.find((candidate: { id: string }) => candidate.id === id);
+    if (link && (!previousIds.has(id) || link.type !== profile.documentRelationships + '/image' || link.targetMode !== 'Internal')) {
+      throw new Error('PPTX picture fill asset conflicts with an authored relationship');
     }
-    entries.set(part, Buffer.from(asset.dataBase64, 'base64'));
+    if (!current) entries.set(part, bytes);
     if (ooxmlContentTypeForPart(context.inspection.packageModel.contentTypes, part) !== asset.mimeType) {
       updateOoxmlContentTypes(entries, { overrides: { [part]: asset.mimeType } });
     }

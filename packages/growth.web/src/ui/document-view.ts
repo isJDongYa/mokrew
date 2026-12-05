@@ -70,7 +70,8 @@ import { openSlideTimingInspection } from './slide-timing-inspection.js';
 import { mountSlideAdjustmentHandles, mountSlideCanvasSelection, mountSlideDrawingTool, mountSlideGeometry, mountSlideObjectList, mountSlideReadingOrder, mountSlideResizeHandles, slideTargets } from './slide-canvas-controls.js';
 import type { SlideDrawingTool, SlideInspector } from './slide-canvas-controls.js';
 import { mountSlideRulers } from './slide-ruler.js';
-import { configureSlideTextBox, fitSlideTextBox, slideNumberLabel } from './slide-text-layout.js';
+import { configureSlideTextBox, fitSlideTextBox, observeSlideTextLayout, slideNumberLabel } from './slide-text-layout.js';
+import { prepareSlideTabs, type SlideTabLayout } from './slide-tabs.js';
 import { slideShapeGeometry } from './slide-shape-geometry.js';
 import { slideWordArt } from './slide-word-art.js';
 import { slideVmlClipRegion } from './slide-vml-clip.js';
@@ -2134,16 +2135,19 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     }
     const ranges: Range[] = [];
     for (const span of shape.querySelectorAll<HTMLElement>(':scope > .slide-text-box [data-slide-text-offset]')) {
-      const content = span.firstChild;
-      const offset = Number(span.dataset.slideTextOffset);
-      if (!content || content.nodeType !== Node.TEXT_NODE || !Number.isFinite(offset)) continue;
-      const start = Math.max(0, selected.start - offset);
-      const end = Math.min(content.textContent!.length, selected.end - offset);
-      if (end <= start) continue;
-      const range = window.document.createRange();
-      range.setStart(content, start);
-      range.setEnd(content, end);
-      ranges.push(range);
+      let offset = Number(span.dataset.slideTextOffset);
+      if (!Number.isFinite(offset)) continue;
+      const walker = window.document.createTreeWalker(span, NodeFilter.SHOW_TEXT);
+      for (let content = walker.nextNode(); content instanceof Text; content = walker.nextNode()) {
+        const start = Math.max(0, selected.start - offset);
+        const end = Math.min(content.length, selected.end - offset);
+        offset += content.length;
+        if (end <= start) continue;
+        const range = window.document.createRange();
+        range.setStart(content, start);
+        range.setEnd(content, end);
+        ranges.push(range);
+      }
     }
     if (ranges.length) CSS.highlights.set('office-slide-selection', new Highlight(...ranges));
     else CSS.highlights.delete('office-slide-selection');
@@ -2471,7 +2475,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
             switchSlideMaster(text(part?.partPath));
           }, toggleSlideInspector,
           { copy: copySlideObjects, paste: pasteSlideObjects, canPaste: slideClipboard.has(app) },
-          { draw: startSlideDrawing, drawing: drawingTool, brush: kind => app.act(() => startSlideBrush(kind)), activeBrush: slideBrush?.kind,
+          { draw: startSlideDrawing, drawing: drawingTool, currentSlide, brush: kind => app.act(() => startSlideBrush(kind)), activeBrush: slideBrush?.kind,
             editPath: () => {
               const id = text(shapes[0]?.id);
               setSlidePathTarget(slidePathTarget?.slideId === current.id && slidePathTarget?.shapeId === id ? undefined : id);
@@ -2822,13 +2826,17 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         if (editing) {
           const actions = element('div', 'slide-comment-controls slide-comment-actions');
           const selected = shapeIds.length === 1 ? slideTargets(list(item.elements)).find(({ shape }) => shape.id === shapeIds[0])?.shape : undefined;
-          const slideId = text(item.id);
-          const add = (caption: Caption, iconName: string, shapeId?: string) => button(local(caption), event =>
-            composeSlideComment(app, event.currentTarget as HTMLElement, slideId, { shapeId }, dispatch), iconName);
-          const page = add(['新建页批注', 'New slide comment'], 'message-square-plus');
-          const object = add(['为所选对象添加批注', 'Comment on selected object'], 'message-square-plus', text(selected?.id));
-          page.disabled = !slideId;
-          object.disabled = !slideId || !selected;
+          const add = (caption: Caption, useSelection = false) => button(local(caption), event => {
+            const current = currentSlide();
+            const slideId = text(current.id);
+            const shapeId = useSelection && shapeIds.length === 1 ? shapeIds[0] : undefined;
+            if (!slideId || useSelection && (!shapeId || !slideTargets(list(current.elements)).some(({ shape }) => shape.id === shapeId))) return;
+            composeSlideComment(app, event.currentTarget as HTMLElement, slideId, { shapeId }, dispatch);
+          }, 'message-square-plus');
+          const page = add(['新建页批注', 'New slide comment']);
+          const object = add(['为所选对象添加批注', 'Comment on selected object'], true);
+          page.disabled = !item.id;
+          object.disabled = !item.id || !selected;
           actions.append(page, object);
           inspector.append(actions);
         }
@@ -6220,6 +6228,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       }
       if (shape.appearance3d && threeDimensionalFront) mountPptxDrawing3d(node,threeDimensionalFront,shape,pointSize);
       if (shape.type === 'table') {
+        const tableTabs: SlideTabLayout[] = [];
         const table = element('table', 'office-slide-table');
         const appearance = slideTableAppearance(base, item, shape, pointSize);
         const columns = list(shape.columns);
@@ -6262,6 +6271,9 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
                 line.append(segment);
               }
               if (!line.textContent) line.append(text(paragraph.text) || element('br'));
+              line.style.whiteSpace = 'pre-wrap';
+              const arrangeTabs = prepareSlideTabs(line, paragraph, pointSize);
+              if (arrangeTabs) tableTabs.push(arrangeTabs);
               td.append(line);
             }
             if (!paragraphs.length) td.textContent = plain;
@@ -6294,6 +6306,9 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         frame.append(table);
         node.classList.add('office-slide-table-shape');
         node.append(frame, appearance.borders);
+        if (tableTabs.length) observeSlideTextLayout(table, () => {
+          for (const arrangeTabs of tableTabs) arrangeTabs();
+        }, request?.signal);
       }
       if (shape.type === 'chart') node.append(renderOfficeChart(shape, obj(obj(item.theme).colors)));
       if (shape.type === 'diagram') {
@@ -6345,16 +6360,13 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         textBox.style.width = (number(textBounds.right) - number(textBounds.left)) / number(view.width) * 100 + '%';
         textBox.style.height = (number(textBounds.bottom) - number(textBounds.top)) / number(view.height) * 100 + '%';
       }
-      if (layout.anchor === 'bottom') textBox.style.justifyContent = 'safe end';
-      if (layout.anchor === 'middle') textBox.style.justifyContent = 'safe center';
-      if (layout.anchor === 'justified') textBox.style.justifyContent = 'space-between';
-      if (layout.anchor === 'distributed') textBox.style.justifyContent = 'space-evenly';
       for (const [side, fallback] of [['Top', 3.6], ['Right', 7.2], ['Bottom', 3.6], ['Left', 7.2]] as const) {
         const inset = layout[side.toLowerCase() + 'Inset'];
         textBox.style['padding' + side as 'paddingTop' | 'paddingRight' | 'paddingBottom' | 'paddingLeft'] =
           pointSize(typeof inset === 'number' ? inset : fallback);
       }
       let textOffset = 0;
+      const paragraphTabs = new Map<Element, SlideTabLayout>();
       const numbering: { type: string; value: number }[] = [];
       for (const [index, paragraph] of paragraphs.entries()) {
         const line = element('div', 'slide-text-paragraph');
@@ -6426,6 +6438,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           line.append(segment);
           textOffset += value.length;
         }
+        const arrangeTabs = prepareSlideTabs(line, paragraph, pointSize);
+        if (arrangeTabs) paragraphTabs.set(line, arrangeTabs);
         textBox.append(line);
         textOffset++;
       }
@@ -6570,7 +6584,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           indicator.append(icon('scissors'));
           node.append(indicator);
         }
-        fitSlideTextBox(textBox, node, layout, textFlow, indicator, request?.signal);
+        fitSlideTextBox(textBox, node, layout, textFlow, indicator, request?.signal, paragraphTabs);
       }
     };
     for (const shape of list(item.inheritedElements)) addShape(shape, surface, width, height, 0, 0, false, 'inherited');

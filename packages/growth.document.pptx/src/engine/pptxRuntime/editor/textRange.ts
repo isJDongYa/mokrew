@@ -355,6 +355,45 @@ function insertToken(map, range, command, context) {
   return true;
 }
 
+function textMarkupProfile(ast) {
+  const strict = ast.source.conformance === 'strict';
+  return strict ? {
+    drawingml: OOXML_NAMESPACE.strictDrawingml, presentationml: OOXML_NAMESPACE.strictPresentationml,
+    relationshipAttributes: OOXML_NAMESPACE.strictRelationshipAttributes,
+  } : {
+    drawingml: OOXML_NAMESPACE.drawingml, presentationml: OOXML_NAMESPACE.presentationml,
+    relationshipAttributes: OOXML_NAMESPACE.relationshipAttributes,
+  };
+}
+
+function editableTextMarkup(native, element, pending, profile) {
+  if (!native?.syntax && !pending.has('textBody')) throw new Error('PPTX object has no text body');
+  const body = native?.syntax ? cloneOoxmlNode(native.syntax) : createTextBody([], profile);
+  if (pending.has('textBody')) replaceTextBodyParagraphs(body, element.textBody.paragraphs, profile);
+  else if (pending.has('textCharacters')) replaceTextBodyCharacters(body, element.textBody.paragraphs);
+  return body;
+}
+
+export function copyPptxTextBodies(ast, slide) {
+  const original = ast.textBodiesBySlide?.[slide.id];
+  let boxes;
+  const profile = textMarkupProfile(ast);
+  const visit = shapes => {
+    for (const shape of shapes) {
+      const fields = ast.dirtyFields[`pptx:shape:${slide.id}:${shape.id}`];
+      if (fields?.includes('textBody') || fields?.includes('textCharacters')) {
+        boxes ??= { ...original?.boxes };
+        const native = boxes[shape.id];
+        const syntax = freezePptxTextMarkup(editableTextMarkup(native, shape, new Set(fields), profile));
+        boxes[shape.id] = Object.freeze({ ...native, syntax });
+      }
+      if (shape.children) visit(shape.children);
+    }
+  };
+  visit(slide.elements);
+  return boxes ? Object.freeze({ ...original, boxes: Object.freeze(boxes) }) : original;
+}
+
 export function editPptxAstTextRange(ast, command, resourceEntries) {
   if (!pptxTextRangeCommands.has(command.kind)) return undefined;
   const slideIndex = ast.presentation.slides.findIndex(({ id }) => id === command.slideId);
@@ -367,18 +406,8 @@ export function editPptxAstTextRange(ast, command, resourceEntries) {
   const nativeSlide = ast.textBodiesBySlide?.[slide.id];
   const native = nativeSlide?.boxes[element.id];
   const pending = new Set(ast.dirtyFields[nodeId] ?? []);
-  const strict = ast.source.conformance === 'strict';
-  const profile = strict ? {
-    drawingml: OOXML_NAMESPACE.strictDrawingml, presentationml: OOXML_NAMESPACE.strictPresentationml,
-    relationshipAttributes: OOXML_NAMESPACE.strictRelationshipAttributes,
-  } : {
-    drawingml: OOXML_NAMESPACE.drawingml, presentationml: OOXML_NAMESPACE.presentationml,
-    relationshipAttributes: OOXML_NAMESPACE.relationshipAttributes,
-  };
-  if (!native?.syntax && !pending.has('textBody')) throw new Error('PPTX object has no text body');
-  const body = native?.syntax ? cloneOoxmlNode(native.syntax) : createTextBody([], profile);
-  if (pending.has('textBody')) replaceTextBodyParagraphs(body, element.textBody.paragraphs, profile);
-  else if (pending.has('textCharacters')) replaceTextBodyCharacters(body, element.textBody.paragraphs);
+  const profile = textMarkupProfile(ast);
+  const body = editableTextMarkup(native, element, pending, profile);
   const beforeMarkup = cloneOoxmlNode(body);
   const context = { inspection: { profile }, partPath: slide.partPath, body };
   const picture = preparePptxTextPictures(ast, slide, nativeSlide?.sourcePart ?? slide.partPath,

@@ -40,7 +40,7 @@ export function writePptxTextBody(entries, slideId, shapeId, syntax, pictures) {
   const type = context.inspection.profile.documentRelationships + '/image';
   for (const [part, asset] of Object.entries(pictures ?? {})) {
     const id = asset.relationshipId;
-    if (asset.slideId !== slideId || !nextRelationships.has(id)) continue;
+    if (!asset.slideIds.includes(slideId) || !nextRelationships.has(id)) continue;
     const previous = context.slide.relationships.find(relationship => relationship.id === id);
     if (previous && (previous.type !== type || previous.targetMode !== 'Internal' || previous.resolvedTarget !== part)) {
       throw new Error('PPTX text image relationship conflicts with an existing relationship: ' + id);

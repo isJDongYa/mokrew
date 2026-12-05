@@ -183,7 +183,7 @@ export function applyPptxCommentEdit(entries, command) {
 }
 
 export function applyPptxAddCommentEdit(entries, command, options = {}) {
-  const context = slideEditContext(entries, command.slideId);
+  const context = options.authorOnly ? { inspection: inspectPptxPackage(entries) } : slideEditContext(entries, command.slideId);
   const text = nonemptyString(command.text, 'comment text');
   const x = nonnegativeInteger(command.x, 'comment x');
   const y = nonnegativeInteger(command.y, 'comment y');
@@ -192,9 +192,14 @@ export function applyPptxAddCommentEdit(entries, command, options = {}) {
   const createdAt = commentTimestamp(command.createdAt, options.clock);
   const comments = pptxCommentDocuments(entries, context.inspection);
   const authors = ensureCommentAuthorsPart(entries, context);
-  const author = selectCommentAuthor(authors.root, comments, { name: authorName, initials: authorInitials });
-  const index = nextCommentIndex(author.element, comments, author.id);
-  setOoxmlAttribute(author.element, ooxmlName('', 'lastIdx', ''), index);
+  const author = selectCommentAuthor(authors.root, comments, {
+    name: authorName, initials: authorInitials, id: options.nativeIdentity?.authorId,
+  });
+  const index = options.nativeIdentity?.index ?? nextCommentIndex(author.element, comments, author.id);
+  const lastIndex = Number(attribute(author.element, 'lastIdx')) || 0;
+  setOoxmlAttribute(author.element, ooxmlName('', 'lastIdx', ''), String(Math.max(lastIndex, Number(index))));
+  writeArchiveText(entries, authors.partPath, serializeOoxmlXml(authors.document));
+  if (options.authorOnly) return;
   const target = ensureSlideCommentsPart(entries, context);
   target.root.children.push(createCommentElement(context.inspection.profile, {
     authorId: author.id,
@@ -204,7 +209,6 @@ export function applyPptxAddCommentEdit(entries, command, options = {}) {
     x,
     y,
   }));
-  writeArchiveText(entries, authors.partPath, serializeOoxmlXml(authors.document));
   writeArchiveText(entries, target.partPath, serializeOoxmlXml(target.document));
 }
 
@@ -323,19 +327,16 @@ function ensureCommentAuthorsPart(entries, context) {
 
 function selectCommentAuthor(authorRoot, commentDocuments, identity) {
   const authorElements = elementChildren(authorRoot, 'cmAuthor');
-  const matching = authorElements.find((element) => (
-    attribute(element, 'name') === identity.name && attribute(element, 'initials') === identity.initials
-  ));
+  const matching = authorElements.find((element) => identity.id !== undefined
+    ? attribute(element, 'id') === identity.id
+    : attribute(element, 'name') === identity.name && attribute(element, 'initials') === identity.initials);
   if (matching) return { id: attribute(matching, 'id'), element: matching };
   const declaredIds = new Set(authorElements.map((element) => attribute(element, 'id')).filter(Boolean));
   const referencedIds = new Set(commentDocuments.flatMap(({ root: commentRoot }) => descendants(commentRoot, 'cm')
     .map((comment) => attribute(comment, 'authorId')).filter(Boolean)));
-  let id;
-  if (authorElements.length === 0 && referencedIds.size > 0) {
-    id = [...referencedIds].sort(compareNumericText)[0];
-  } else {
-    id = allocateNumericTextIdentity(new Set([...declaredIds, ...referencedIds]));
-  }
+  const id = identity.id ?? (authorElements.length === 0 && referencedIds.size > 0
+    ? [...referencedIds].sort(compareNumericText)[0]
+    : allocateNumericTextIdentity(new Set([...declaredIds, ...referencedIds])));
   const element = ooxmlElement(ooxmlName(authorRoot.name.prefix, 'cmAuthor', authorRoot.name.namespaceUri), [
     { name: ooxmlName('', 'id', ''), value: id },
     { name: ooxmlName('', 'name', ''), value: identity.name },

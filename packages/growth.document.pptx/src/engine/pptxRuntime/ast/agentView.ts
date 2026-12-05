@@ -25,6 +25,13 @@ type Shape = Fields & {
     readonly bubbleSizes?: readonly unknown[];
   })[];
 };
+type Comment = Fields & {
+  readonly id: string;
+  readonly text?: string;
+  readonly meta: { readonly nodeId: string; readonly sourceAnchor?: Fields };
+  readonly replies?: readonly Comment[];
+  readonly reactions?: readonly Fields[];
+};
 type Slide = {
   readonly id: string;
   readonly name?: string;
@@ -34,6 +41,8 @@ type Slide = {
   readonly inheritedElements?: readonly Shape[];
   readonly animations?: readonly Fields[];
   readonly timingNodeIds?: readonly string[];
+  readonly comments?: readonly Comment[];
+  readonly modernComments?: readonly Comment[];
   readonly notes?: { readonly partPath?: string; readonly text?: string };
   readonly layout?: { readonly partPath: string; readonly name?: string; readonly type?: string };
   readonly master?: { readonly partPath: string; readonly name?: string };
@@ -129,6 +138,32 @@ function chartSeries(series: NonNullable<Shape['series']>[number], offset: numbe
   };
 }
 
+function commentSummary(comment: Comment, textLimit: number) {
+  return {
+    commentId: comment.id, nodeId: comment.meta.nodeId, sourceAnchor: comment.meta.sourceAnchor,
+    kind: comment.kind === 'modern' || comment.status !== undefined ? 'modern' : 'legacy',
+    status: comment.status, authorId: comment.authorId, authorName: comment.authorName,
+    authorInitials: comment.authorInitials, createdAt: comment.createdAt, position: comment.position,
+    anchor: comment.anchor, title: comment.title, startDate: comment.startDate, dueDate: comment.dueDate,
+    assignedAuthorIds: comment.assignedAuthorIds, completionPercent: comment.completionPercent,
+    replyCount: comment.replies?.length ?? 0, reactionCount: comment.reactions?.length ?? 0,
+    ...excerpt(comment.text, textLimit),
+  };
+}
+
+function commentSelection(slide: Slide, options: Fields, offset: number, limit: number) {
+  const comments = [...(slide.comments ?? []), ...(slide.modernComments ?? [])];
+  if (options.commentId === undefined) return { comments: window(comments, offset, limit, comment => commentSummary(comment, 480)) };
+  const id = identifier(options.commentId, '需要有效的 PPTX 批注 ID。');
+  const matching = comments.filter(comment => comment.meta.nodeId === id || comment.id === id);
+  if (matching.length !== 1) throw new Error('PPTX 批注已失效、不存在或 ID 重复，请用列表中返回的 nodeId。');
+  const comment = matching[0]!;
+  return {
+    comment: commentSummary(comment, 2000),
+    replies: window(comment.replies ?? [], offset, limit, reply => commentSummary(reply, 1000)),
+  };
+}
+
 export function readPptxAgentView(input: unknown, selector?: unknown, fallbackPage?: unknown) {
   assertPptxPresentationAst(input);
   const ast = input as PptxPresentationSnapshot<Presentation>;
@@ -154,7 +189,7 @@ export function readPptxAgentView(input: unknown, selector?: unknown, fallbackPa
     return result({ resources: window(ast.resourcePaths, offset, limit,
       partPath => ({ partPath, mimeType: ast.resourceMimeTypes?.[partPath] })) });
   }
-  if (!['slide', 'shape', 'text', 'table', 'chart', 'notes', 'timing'].includes(String(scope))) {
+  if (!['slide', 'shape', 'text', 'table', 'chart', 'notes', 'timing', 'comments'].includes(String(scope))) {
     throw new TypeError('不支持的 PPTX AST 查询范围。');
   }
   const requestedSlideId = options.slideId === undefined ? undefined : identifier(options.slideId, '需要有效的 PPTX 幻灯片 ID。');
@@ -164,6 +199,7 @@ export function readPptxAgentView(input: unknown, selector?: unknown, fallbackPa
   const slide = presentation.slides[position];
   if (!slide) throw new Error('PPTX 幻灯片已失效或不存在，请重新读取演示文稿。');
   const info = slideSummary(slide, position);
+  if (scope === 'comments') return result({ slide: info, ...commentSelection(slide, options, offset, limit) });
   if (scope === 'notes') {
     const lines = (slide.notes?.text ?? '').split('\n');
     return result({ slide: info, notes: { sourcePart: slide.notes?.partPath, lines: window(lines, offset, limit, line => excerpt(line, 2000)) } });

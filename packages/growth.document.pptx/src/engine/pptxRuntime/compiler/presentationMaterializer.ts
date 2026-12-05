@@ -40,7 +40,8 @@ import { writePptxTextBody } from './textBody.js';
 import { materializePptxRetiredIdentities } from './identityMarkup.js';
 import { writePptxCustomProperties } from './customProperties.js';
 import { writePptxShapePictureFill } from './shapePictureFill.js';
-import { writePptxMediaResources } from './mediaResources.js';
+import { discardUnreferencedPptxAssets, writePptxMediaResources } from './mediaResources.js';
+import { writePptxModernComments } from './modernComments.js';
 import { writePptxPrintProperties } from './printProperties.js';
 import { PPTX_PRINT_PROPERTIES_NODE } from '../ast/printProperties.js';
 
@@ -48,12 +49,20 @@ export function materializePptxPresentationAst(ast, sourceEntries) {
   assertAst(ast);
   const entries = cloneEntries(sourceEntries);
   const dirtyNodeIds = new Set(ast.dirtyNodeIds);
+  const copiedAssets = new Set();
   for (const edit of ast.structuralEdits) {
     if (edit.kind.startsWith('presentation.')
       && (edit.kind.endsWith('CustomShow') || edit.kind.endsWith('Section'))) {
       applyPptxShowOrganizationEdit(entries, edit);
     } else {
       applyPptxSlideStructureEdit(entries, edit);
+      if (edit.kind === 'presentation.duplicateSlide' && edit.snapshot) {
+        const { snapshot } = edit;
+        materializeSlideChanges(entries, snapshot, new Set(snapshot.dirtyNodeIds));
+        for (const assets of [snapshot.mediaAssets, snapshot.textPictureAssets, snapshot.pictureFillAssets]) {
+          for (const part of Object.keys(assets)) if (!sourceEntries.has(part)) copiedAssets.add(part);
+        }
+      }
     }
   }
   if (ast.slideOrderDirty) {
@@ -66,6 +75,16 @@ export function materializePptxPresentationAst(ast, sourceEntries) {
   if (dirtyNodeIds.has('pptx:presentation:sections')) applyPptxShowOrganizationEdit(entries, {
     kind: 'presentation.writeSectionRoster', sections: ast.presentation.sections,
   });
+  materializeSlideChanges(entries, ast, dirtyNodeIds);
+  materializePresentationProperties(entries, ast, dirtyNodeIds);
+  writePptxCustomProperties(entries, ast);
+  materializePptxRetiredIdentities(entries, ast.retiredIdentities);
+  discardUnreferencedPptxAssets(entries, copiedAssets);
+  retainPptxCompatibilityBranches(sourceEntries, entries);
+  return entries;
+}
+
+function materializeSlideChanges(entries, ast, dirtyNodeIds) {
   writePptxMediaResources(entries, ast);
   for (const edit of ast.shapeStructureEdits) {
     if (edit.kind === 'presentation.setConnectorConnections') applyPptxConnectorConnectionsEdit(entries, edit);
@@ -74,13 +93,9 @@ export function materializePptxPresentationAst(ast, sourceEntries) {
   for (const edit of ast.tableEdits) materializeTableEdit(entries, edit);
   for (const edit of ast.commentEdits) materializeCommentEdit(entries, edit);
   for (const slide of ast.presentation.slides) materializeSlide(entries, ast, slide, dirtyNodeIds);
+  writePptxModernComments(entries, ast);
   for (const edit of ast.chartDataEdits) applyPptxChartDataEdit(entries, edit);
   for (const edit of ast.drawingEffectEdits ?? []) writePptxDrawingObjectEffect(entries, edit);
-  materializePresentationProperties(entries, ast, dirtyNodeIds);
-  writePptxCustomProperties(entries, ast);
-  materializePptxRetiredIdentities(entries, ast.retiredIdentities);
-  retainPptxCompatibilityBranches(sourceEntries, entries);
-  return entries;
 }
 
 function materializeSlide(entries, ast, slide, dirtyNodeIds) {
@@ -186,7 +201,9 @@ function materializeTableEdit(entries, edit) {
 }
 
 function materializeCommentEdit(entries, edit) {
-  if (edit.kind === 'presentation.addComment') applyPptxAddCommentEdit(entries, edit);
+  if (edit.kind === 'presentation.addComment') applyPptxAddCommentEdit(entries, edit, {
+    nativeIdentity: edit.nativeIdentity, authorOnly: edit.authorOnly,
+  });
   else if (edit.kind === 'presentation.updateCommentAuthor') applyPptxCommentAuthorEdit(entries, edit);
   else applyPptxCommentEdit(entries, edit);
 }

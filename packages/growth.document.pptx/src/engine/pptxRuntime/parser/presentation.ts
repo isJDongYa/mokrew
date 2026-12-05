@@ -47,6 +47,10 @@ export function parsePptxPresentationAst(entries: ReadonlyMap<string, Uint8Array
       ...author,
       meta: cleanNodeMeta(`pptx:comment-author:${author.id}`, `${author.partPath}#author=${author.id}`),
     }))),
+    modernCommentAuthors: Object.freeze(presentationModel.modernCommentAuthors.map((author) => Object.freeze({
+      ...author,
+      meta: cleanNodeMeta(`pptx:modern-comment-author:${author.id}`, `${author.partPath}#author=${author.id}`),
+    }))),
     meta: cleanNodeMeta('pptx:presentation', presentationModel.partPath),
   });
   return Object.freeze({
@@ -68,6 +72,7 @@ export function parsePptxPresentationAst(entries: ReadonlyMap<string, Uint8Array
     slideOrderDirty: false,
     tableEdits: Object.freeze([]),
     commentEdits: Object.freeze([]),
+    modernCommentEdits: Object.freeze([]),
     chartDataEdits: Object.freeze([]),
     shapeStructureEdits: Object.freeze([]),
     structuralEdits: Object.freeze([]),

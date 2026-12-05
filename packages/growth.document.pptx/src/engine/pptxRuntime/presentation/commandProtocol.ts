@@ -55,7 +55,6 @@ import {
   applyPptxMediaPlaybackEdit,
 } from '../compiler/partWriters.js';
 import { applyPptxViewPropertiesEdit } from './viewProperties.js';
-import { applyPptxModernCommentEdit } from './modernComments.js';
 
 const handlers = new Map();
 const descriptors = [];
@@ -156,12 +155,12 @@ register('presentation.addComment', 'comment', applyPptxAddCommentEdit);
 register('presentation.updateCommentAuthor', 'comment-author', applyPptxCommentAuthorEdit);
 register('presentation.updateComment', 'comment', applyPptxCommentEdit);
 register('presentation.deleteComment', 'comment', applyPptxCommentEdit);
-register('presentation.addModernComment', 'modern-comment', applyPptxModernCommentEdit);
-register('presentation.replyModernComment', 'modern-comment', applyPptxModernCommentEdit);
-register('presentation.addModernCommentReaction', 'modern-comment-reaction', applyPptxModernCommentEdit);
-register('presentation.deleteModernCommentReaction', 'modern-comment-reaction', applyPptxModernCommentEdit);
-register('presentation.updateModernComment', 'modern-comment', applyPptxModernCommentEdit);
-register('presentation.deleteModernComment', 'modern-comment', applyPptxModernCommentEdit);
+register('presentation.addModernComment', 'modern-comment');
+register('presentation.replyModernComment', 'modern-comment');
+register('presentation.addModernCommentReaction', 'modern-comment-reaction');
+register('presentation.deleteModernCommentReaction', 'modern-comment-reaction');
+register('presentation.updateModernComment', 'modern-comment');
+register('presentation.deleteModernComment', 'modern-comment');
 for (const kind of [
   'presentation.addSlide',
   'presentation.duplicateSlide',

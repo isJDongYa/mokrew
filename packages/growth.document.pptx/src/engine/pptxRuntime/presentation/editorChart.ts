@@ -15,6 +15,7 @@ import {
   setOoxmlAttribute,
 } from '@mokrew/document/opc/ooxml/xmlAst';
 import { inspectPptxPackage, pptxRelationshipsFor } from './package.js';
+import { clonePptxOwnedChartPart, isolatePptxChartWorkbook } from './ownedChartParts.js';
 import { chartWorkbook, readChartWorkbookSeries, readChartWorkbookValues, writeChartWorkbook } from '@mokrew/document/drawing/chart-workbook';
 import { editablePptxPlotType, pptxSeriesCategories, PPTX_SHARED_PLOT_ELEMENTS } from './chartTypes.js';
 import { isPptxChartAppearanceEdit, updatePptxChartAppearance } from './chartAppearance.js';
@@ -30,13 +31,20 @@ export function applyPptxChartDataEdit(entries, command) {
   const context = slideEditContext(entries, command.slideId);
   const frame = requiredShape(context.slideRoot, command.shapeId);
   if (frame.name.localName !== 'graphicFrame') throw new TypeError(`PPTX shape is not a chart: ${command.shapeId}`);
-  const chartReference = firstDescendant(frame, 'chart');
-  const relationshipId = attribute(chartReference, 'id');
+  const profile = context.inspection.profile;
+  const graphic = firstChildInNamespace(frame, 'graphic', profile.drawingml);
+  const graphicData = firstChildInNamespace(graphic, 'graphicData', profile.drawingml);
+  const chartReference = firstChildInNamespace(graphicData, 'chart', profile.chart);
+  const reference = chartReference?.attributes.find(({ name }) =>
+    name.localName === 'id' && name.namespaceUri === profile.relationshipAttributes);
+  const relationshipId = reference?.value;
   const relationship = context.slide.relationships.find(({ id }) => id === relationshipId);
-  if (!chartReference || !relationship || relationship.targetMode !== 'Internal' || !entries.has(relationship.resolvedTarget)) {
+  if (!reference || !relationship || relationship.type !== profile.documentRelationships + '/chart'
+    || relationship.targetMode !== 'Internal' || !entries.has(relationship.resolvedTarget)) {
     throw new TypeError(`PPTX graphic frame is not a chart: ${command.shapeId}`);
   }
-  const document = parseOoxmlXml(readArchiveText(entries, relationship.resolvedTarget), relationship.resolvedTarget);
+  const originalMarkup = readArchiveText(entries, relationship.resolvedTarget);
+  const document = parseOoxmlXml(originalMarkup, relationship.resolvedTarget);
   const chartSpace = root(document);
   const workbook = chartWorkbook(chartSpace, pptxRelationshipsFor(context.inspection.packageModel, relationship.resolvedTarget));
   if (workbook && (workbook.kind !== 'embedded' || !/\.xlsx$/iu.test(workbook.partPath) || !entries.has(workbook.partPath))) {
@@ -77,11 +85,40 @@ export function applyPptxChartDataEdit(entries, command) {
     if (workbook) assignWorkbookCells(assignments, firstChild(firstChild(chart, 'title'), 'tx'), [command.title]);
     setChartTitle(chart, command.title);
   }
-  if (workbook && assignments.size) {
-    const changes = [...assignments.values()].filter(item => item.changed);
-    if (changes.length) entries.set(workbook.partPath, writeChartWorkbook(entries.get(workbook.partPath), changes));
+  const markup = serializeOoxmlXml(document);
+  const cells = [...assignments.values()].filter(item => item.changed);
+  if (markup === originalMarkup && !cells.length) return;
+  const output = isolateChartDataTarget(context, chartReference, reference, relationship, workbook, cells.length > 0);
+  if (cells.length) entries.set(output.workbookPart, writeChartWorkbook(entries.get(output.workbookPart), cells));
+  writeArchiveText(entries, output.chartPart, markup);
+}
+
+function isolateChartDataTarget(context, chartReference, reference, relationship, workbook, editedWorkbook) {
+  const { entries, inspection, slide, slideRoot, slideDocument } = context;
+  const model = inspection.packageModel;
+  const chartPart = relationship.resolvedTarget;
+  const referenceIsShared = allDescendants(slideRoot).some(node => node !== chartReference
+    && node.attributes.some(({ name, value }) => name.namespaceUri === reference.name.namespaceUri && value === relationship.id));
+  const chartIsShared = model.relationshipSets.some(({ sourcePart, relationships }) => relationships.some(item =>
+    item.targetMode === 'Internal' && item.resolvedTarget === chartPart
+    && (sourcePart !== slide.partPath || item.id !== relationship.id)));
+
+  if (!referenceIsShared && !chartIsShared) {
+    return {
+      chartPart, workbookPart: editedWorkbook ? isolatePptxChartWorkbook(entries, model, chartPart, workbook.partPath) : workbook?.partPath,
+    };
   }
-  writeArchiveText(entries, relationship.resolvedTarget, serializeOoxmlXml(document));
+
+  const owned = clonePptxOwnedChartPart(entries, model, chartPart);
+  const id = referenceIsShared ? allocateRelationshipId(slide.relationships) : relationship.id;
+  updateOoxmlRelationships(entries, slide.partPath, {
+    upsert: [{ id, type: relationship.type, target: relativeTarget(slide.partPath, owned.partPath), targetMode: 'Internal' }],
+  });
+  if (id !== relationship.id) {
+    setOoxmlAttribute(chartReference, reference.name, id);
+    writeArchiveText(entries, slide.partPath, serializeOoxmlXml(slideDocument));
+  }
+  return { chartPart: owned.partPath, workbookPart: workbook?.partPath && owned.workbooks.get(workbook.partPath) };
 }
 
 function isolatedChart(entries, command) {

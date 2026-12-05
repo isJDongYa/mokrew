@@ -48,11 +48,12 @@ const nativeDocumentCommandSchema = {
 };
 const pptxReadSelectorSchema = {
   type: 'object',
-  description: '按需读取 PPTX 的当前 AST。形状和单页使用幻灯片 ID 或页码。表格、文本和图表数据可翻页读取。',
+  description: '按需读取 PPTX 的当前 AST。形状和单页使用幻灯片 ID 或页码。表格、文本、图表数据和单页批注可翻页读取。',
   properties: {
-    scope: { type: 'string', enum: ['overview', 'slides', 'slide', 'shape', 'text', 'table', 'chart', 'notes', 'timing', 'resources'] },
+    scope: { type: 'string', enum: ['overview', 'slides', 'slide', 'shape', 'text', 'table', 'chart', 'notes', 'timing', 'comments', 'resources'] },
     slideId: { type: 'string', description: '演示 AST 返回的幻灯片 ID。' },
     shapeId: { type: 'string', description: '当前幻灯片中 AST 返回的形状 ID。' },
+    commentId: { type: 'string', description: '在 comments 范围传入批注列表的 nodeId 或 commentId，可读取此批注和分页回复。' },
     page: { type: 'integer', minimum: 1 },
     offset: { type: 'integer', minimum: 0, description: '使用上一页结果的 nextOffset 继续读取。' },
     limit: { type: 'integer', minimum: 1, maximum: 100 },

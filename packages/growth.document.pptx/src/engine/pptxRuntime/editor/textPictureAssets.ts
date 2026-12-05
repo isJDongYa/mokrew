@@ -17,7 +17,7 @@ export function preparePptxTextPictures(ast, slide, sourcePart, resourceEntries,
     });
   };
   for (const [part, asset] of Object.entries(staged ?? {})) {
-    if (asset.slideId === slide.id) relate(part, asset);
+    if (asset.slideIds.includes(slide.id)) relate(part, asset);
   }
 
   let prepared = paint;
@@ -35,7 +35,7 @@ export function preparePptxTextPictures(ast, slide, sourcePart, resourceEntries,
       const bytes = imageBytes({ mimeType, dataBase64 });
       if (!pptxNaturalPictureSize(bytes, mimeType)) throw new TypeError('PPTX text fill picture cannot be decoded');
       const base64 = Buffer.from(bytes).toString('base64');
-      const reused = Object.values(staged ?? {}).find(asset => asset.slideId === slide.id && asset.mimeType === mimeType && asset.dataBase64 === base64);
+      const reused = Object.values(staged ?? {}).find(asset => asset.slideIds.includes(slide.id) && asset.mimeType === mimeType && asset.dataBase64 === base64);
       if (reused) {
         prepared = { ...properties, relationshipId: reused.relationshipId };
       } else {
@@ -44,7 +44,7 @@ export function preparePptxTextPictures(ast, slide, sourcePart, resourceEntries,
         const folder = posix.join(posix.dirname(ast.presentation.partPath), 'media');
         const stem = posix.join(folder, 'mokrew-text-' + slide.id + '-' + digest);
         const part = freeIdentifier(stem, '.' + IMAGE_FORMATS[mimeType], candidate => resourceEntries?.has(candidate) || Object.hasOwn(staged ?? {}, candidate));
-        const asset = Object.freeze({ slideId: slide.id, relationshipId: id, mimeType, dataBase64: base64 });
+        const asset = Object.freeze({ slideIds: Object.freeze([slide.id]), relationshipId: id, mimeType, dataBase64: base64 });
         relate(part, asset);
         assets = Object.freeze({ ...staged, [part]: asset });
         prepared = { ...properties, relationshipId: id };
@@ -55,7 +55,7 @@ export function preparePptxTextPictures(ast, slide, sourcePart, resourceEntries,
   const entries = assets ? new Map(resourceEntries) : resourceEntries ?? new Map();
   const overrides = { ...ast.source.contentTypes.overrides };
   for (const [part, asset] of Object.entries(assets ?? {})) {
-    if (asset.slideId !== slide.id) continue;
+    if (!asset.slideIds.includes(slide.id)) continue;
     entries.set(part, Buffer.from(asset.dataBase64, 'base64'));
     overrides['/' + part] = asset.mimeType;
   }

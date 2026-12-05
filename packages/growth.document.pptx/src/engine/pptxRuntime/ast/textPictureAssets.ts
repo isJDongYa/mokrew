@@ -8,7 +8,7 @@ type TextShape = { readonly children?: readonly TextShape[]; readonly textBody?:
 }; };
 
 export type PptxTextPictureAsset = Readonly<{
-  slideId: string;
+  slideIds: readonly string[];
   relationshipId: string;
   mimeType: string;
   dataBase64: string;

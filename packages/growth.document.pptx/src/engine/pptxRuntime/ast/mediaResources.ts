@@ -10,7 +10,27 @@ export type PptxMediaChanges = Readonly<{
   captionMediaRelationshipId?: string;
 }>;
 
-type Shape = { readonly id: string; readonly children?: readonly Shape[] };
+type Shape = {
+  readonly id: string;
+  readonly mediaExtensionRelationshipId?: string;
+  readonly relationshipId?: string;
+  readonly posterResourceId?: string;
+  readonly resourceId?: string;
+  readonly mediaCaptions?: readonly { resourceId?: string }[];
+  readonly children?: readonly Shape[];
+};
+
+type MediaRelationship = Readonly<{
+  id: string;
+  type: string;
+  targetMode: string;
+  target: string;
+  resolvedTarget?: string;
+}>;
+type MediaSource = Readonly<{
+  relationships: readonly MediaRelationship[];
+  references: Readonly<Record<string, number>>;
+}>;
 type MediaSnapshot = {
   readonly mediaResourceChanges?: Readonly<Record<string, Readonly<Record<string, PptxMediaChanges>>>>;
   readonly mediaAssets?: Readonly<Record<string, PptxMediaAsset>>;
@@ -26,13 +46,64 @@ function collectShapeIds(elements: readonly Shape[], active: Set<string>): void 
   }
 }
 
+/** The copy's authored resource identities include the source's staged relationships at the time of copying. */
+export function copyPptxMediaSources(ast: MediaSnapshot & {
+  readonly mediaSourcesBySlide?: Readonly<Record<string, MediaSource>>;
+  readonly source: { readonly relationshipSets: readonly { sourcePart: string; relationships: readonly MediaRelationship[] }[] };
+}, slide: { readonly id: string; readonly partPath: string; readonly elements: readonly Shape[] }): MediaSource | undefined {
+  const source = ast.mediaSourcesBySlide?.[slide.id];
+  const changes = ast.mediaResourceChanges?.[slide.id];
+  if (!changes) return source;
+  const links = new Map((source?.relationships ?? ast.source.relationshipSets.find(set => set.sourcePart === slide.partPath)?.relationships
+    ?? []).map(link => [link.id, link]));
+  const indexed = new Map<string, Shape>();
+  const findShapes = (shapes: readonly Shape[]) => {
+    for (const shape of shapes) {
+      indexed.set(shape.id, shape);
+      if (shape.children) findShapes(shape.children);
+    }
+  };
+  findShapes(slide.elements);
+  const retain = (id: string, role: string, part: string) => links.set(id, Object.freeze({
+    id, type: 'pptx/' + role, targetMode: 'Internal', target: part, resolvedTarget: part,
+  }));
+  for (const [id, change] of Object.entries(changes)) {
+    if (change.source) {
+      const { relationshipId, extensionRelationshipId, resourceId } = change.source;
+      // The role is used to validate subsequent media commands and reserve relationship IDs.
+      retain(relationshipId, 'media', resourceId);
+      const extension = extensionRelationshipId ?? indexed.get(id)?.mediaExtensionRelationshipId;
+      if (extension && extension !== relationshipId) retain(extension, 'media', resourceId);
+    }
+    if (change.poster) retain(change.poster.relationshipId, 'image', change.poster.resourceId);
+    for (const caption of change.captions ?? []) retain(caption.relationshipId, 'mediaTrack', caption.resourceId);
+    const extension = change.captionMediaRelationshipId;
+    const shape = indexed.get(id);
+    if (extension && shape?.resourceId && !links.has(extension)) retain(extension, 'media', shape.resourceId);
+    else if (extension && !links.has(extension)) {
+      const primary = shape?.relationshipId;
+      const original = primary ? links.get(primary) : undefined;
+      if (original) links.set(extension, Object.freeze({ ...original, id: extension, type: 'pptx/media' }));
+    }
+  }
+  return Object.freeze({ relationships: Object.freeze([...links.values()]), references: source?.references ?? Object.freeze({}) });
+}
+
 /** Keep only resources referenced by the latest media edit on an active shape. */
 export function pruneUnusedPptxMediaAssets<T extends MediaSnapshot>(ast: T): T {
   if (!ast.mediaResourceChanges || !ast.mediaAssets) return ast;
   const changes: Record<string, Readonly<Record<string, PptxMediaChanges>>> = Object.create(null);
   const used = new Set<string>();
   let removedChanges = false;
+  const retainCurrentAssets = (shapes: readonly Shape[]) => {
+    for (const shape of shapes) {
+      const paths = [shape.resourceId, shape.posterResourceId, ...(shape.mediaCaptions ?? []).map(caption => caption.resourceId)];
+      for (const path of paths) if (path && Object.hasOwn(ast.mediaAssets!, path)) used.add(path);
+      if (shape.children) retainCurrentAssets(shape.children);
+    }
+  };
   for (const slide of ast.presentation.slides) {
+    retainCurrentAssets(slide.elements);
     const edits = ast.mediaResourceChanges[slide.id];
     if (!edits) continue;
     const ids = new Set<string>();

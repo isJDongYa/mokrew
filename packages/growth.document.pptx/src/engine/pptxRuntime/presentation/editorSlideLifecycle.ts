@@ -2,6 +2,7 @@
 // Ported from Echo Ink Studio echoink.growth.document.pptx/src/pptxRuntime/presentation/editorSlideLifecycle.mjs
 import { PPTX_MODERN_COMMENTS_CONTENT_TYPE, PPTX_MODERN_COMMENTS_RELATIONSHIP } from './modernComments.js';
 import { copyPptxModernCommentPart } from './modernCommentCopies.js';
+import { clonePptxOwnedChartPart, detachedPptxChartWorkbooks, isPptxChartRelationship } from './ownedChartParts.js';
 import * as path from 'node:path';
 import { readArchiveText, writeArchiveText } from '@mokrew/document/opc/opc/package';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
@@ -89,7 +90,18 @@ function insertSectionMembership(presentationRoot, primarySlideList, sourceSlide
 }
 
 function cloneOwnedSlideParts(entries, inspection, source, newSlidePart, newSlideId) {
+  const charts = new Map();
   for (const relationship of source.relationships) {
+    if (isPptxChartRelationship(relationship.type) && relationship.targetMode === 'Internal'
+      && entries.has(relationship.resolvedTarget)) {
+      const sourceChart = relationship.resolvedTarget;
+      const chart = charts.get(sourceChart) ?? clonePptxOwnedChartPart(entries, inspection.packageModel, sourceChart).partPath;
+      charts.set(sourceChart, chart);
+      updateOoxmlRelationships(entries, newSlidePart, {
+        upsert: [{ id: relationship.id, type: relationship.type, target: relativeTarget(newSlidePart, chart), targetMode: 'Internal' }],
+      });
+      continue;
+    }
     const modern = relationship.type === PPTX_MODERN_COMMENTS_RELATIONSHIP;
     const documentRelationships = inspection.profile.documentRelationships;
     const notes = relationship.type === documentRelationships + '/notesSlide';
@@ -156,11 +168,13 @@ function deleteSlide(entries, command) {
     || (element.name.localName === 'sld' && relationshipAttributeValue(element, 'id') === slide.relationshipId));
   writeArchiveText(entries, inspection.parts.presentation, serializeOoxmlXml(document));
   updateOoxmlRelationships(entries, inspection.parts.presentation, { removeIds: [slide.relationshipId] });
-  const ownedParts = slide.relationships
+  const owned = slide.relationships
     .filter((relationship) => relationship.targetMode === 'Internal'
-      && ['comments', 'notesSlide'].includes(relationship.type.slice(relationship.type.lastIndexOf('/') + 1)))
-    .map(({ resolvedTarget }) => resolvedTarget)
-    .filter((partPath) => isExclusivelyReferencedBy(inspection.packageModel, partPath, slide.partPath));
+      && (isPptxChartRelationship(relationship.type) || /\/(comments|notesSlide)$/u.test(relationship.type))
+      && isExclusivelyReferencedBy(inspection.packageModel, relationship.resolvedTarget, slide.partPath));
+  const detachedCharts = owned.filter(rel => isPptxChartRelationship(rel.type)).map(rel => rel.resolvedTarget);
+  const ownedParts = [...new Set(owned.map(rel => rel.resolvedTarget))];
+  ownedParts.push(...detachedPptxChartWorkbooks(inspection.packageModel, detachedCharts, new Set([slide.partPath, ...ownedParts])));
   for (const partPath of ownedParts) deletePart(entries, partPath);
   deletePart(entries, slide.partPath);
   updateOoxmlContentTypes(entries, {
@@ -178,7 +192,8 @@ function isExclusivelyReferencedBy(packageModel, targetPart, ownerPart) {
 
 function ownedShapeRelationship(relationship) {
   const kind = relationship.type.slice(relationship.type.lastIndexOf('/') + 1);
-  return ['audio', 'chart', 'diagramData', 'diagramDrawing', 'image', 'media', 'oleObject', 'package', 'video'].includes(kind);
+  return isPptxChartRelationship(relationship.type)
+    || ['audio', 'diagramData', 'diagramDrawing', 'image', 'media', 'oleObject', 'package', 'video'].includes(kind);
 }
 
 function relationshipReferences(node) {
