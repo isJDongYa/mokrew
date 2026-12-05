@@ -11,7 +11,7 @@ const output = resolve(process.argv[3] ?? 'dist/test-results/pptx-timing');
 const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const modulePath = path => pathToFileURL(join(tree, 'node_modules/@mokrew', path));
 const { createPptxDocumentSession } = await import(modulePath('growth.document.pptx/dist/engine/pptxRuntime/session.js'));
-const { readPptxTimingAst } = await import(modulePath('growth.document.pptx/dist/engine/pptxRuntime/ast/timingStructure.js'));
+const { readPptxTimingAst } = await import(modulePath('growth.document.pptx/dist/engine/pptxRuntime/parser/timing.js'));
 const session = createPptxDocumentSession(source, readFileSync(source));
 after(() => session.close());
 const slides = session.ast().presentation.slides;
@@ -146,4 +146,53 @@ test('all 97 clause witnesses survive schema validation, a native transition edi
     assert.equal(records.offset, 50);
     assert.equal(records.rows[0].partPath, gallery.partPath);
   } finally { reopened.close() }
+});
+
+test('current timing inspector and Agent read the same staged animation revision, including after undo and cold reopen', async () => {
+  const document = createPptxDocumentSession(source, readFileSync(source));
+  const { id: slideId, partPath: galleryPart } = document.ast().presentation.slides[4];
+  const query = 'CT_TLCommonTimeNodeData';
+  const attributes = row => Object.fromEntries(row.attributes.map(item => [item.name.localName, item.value]));
+  const effectRow = rows => rows.find(row => row.kind === query && attributes(row).id === '17');
+  const verify = (current, delayMs) => {
+    const inspector = current.preview({ view: 'presentation-timing-structure', slideId, query });
+    const agent = current.preview({ view: 'pptx-agent-ast', selector: { scope: 'timing', slideId, query, limit: 100 } });
+    const preview = current.preview();
+    const page = preview.presentation.slides[4];
+    assert.equal(inspector.revision, agent.revision);
+    assert.equal(inspector.revision, preview.revision);
+    assert.equal(Object.hasOwn(page, 'activeTiming'), false);
+    assert.equal(Object.hasOwn(page, 'timing'), false);
+    assert.deepEqual(effectRow(inspector.rows), effectRow(agent.pptx.nodes.items));
+    const path = effectRow(inspector.rows).path;
+    const condition = agent.pptx.nodes.items.find(row => row.name.localName === 'stCondLst' && row.path.startsWith(path + '/'));
+    if (delayMs !== undefined) {
+      assert.ok(condition);
+      const conditions = current.preview({ view: 'presentation-timing-structure', slideId, query: condition.path });
+      const value = conditions.rows.find(row => row.name.localName === 'cond');
+      assert.equal(attributes(value).delay, String(delayMs));
+    } else assert.equal(condition, undefined);
+    assert.equal(page.animations.find(item => item.id === '17').delayMs, delayMs);
+  };
+  try {
+    verify(document, undefined);
+    const change = document.apply({ kind: 'presentation.updateAnimation', slideId, animationId: '17', delayMs: 135 });
+    assert.equal(change.changed, true);
+    assert.equal(document.state().legacyFallbackCount, 0);
+    verify(document, 135);
+    assert.equal(document.undo(), true);
+    verify(document, undefined);
+    assert.equal(document.redo(), true);
+    verify(document, 135);
+    mkdirSync(output, { recursive: true });
+    const saved = join(output, 'pptx-48-edited-native-timing-cold.pptx');
+    writeFileSync(saved, document.serialize());
+    const cold = createPptxDocumentSession(saved, readFileSync(saved));
+    try {
+      verify(cold, 135);
+      assert.equal((await cold.validateSchema({})).invalidParts, 0);
+      const parts = cold.entries();
+      for (const [part, bytes] of entries) if (part !== galleryPart) assert.deepEqual(parts.get(part), bytes, part);
+    } finally { cold.close() }
+  } finally { document.close() }
 });

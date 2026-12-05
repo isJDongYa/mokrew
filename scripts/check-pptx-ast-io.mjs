@@ -212,3 +212,48 @@ test('Agent document_read observes staged PPTX auxiliary-paper size and placehol
     rmSync(area, { recursive: true, force: true });
   }
 });
+
+test('PPTX Agent document_read shows the current chart range, bounded cache, and native workbook link before saving', async () => {
+  const name = 'regressions/pptx-98-native-chart-series-sources.pptx';
+  const source = read(name);
+  const area = mkdtempSync(join(tmpdir(), 'mokrew-pptx-chart-agent-'));
+  const file = join(area, 'chart.pptx');
+  writeFileSync(file, source);
+  const previousHome = process.env.MOKREW_DEFAULT_WORKSPACE_DIR;
+  process.env.MOKREW_DEFAULT_WORKSPACE_DIR = join(area, 'home');
+  const engine = new RunningTree(join(area, 'state'));
+  try {
+    const { id: workspace } = await engine.dispatch('workspace.add', { path: area });
+    const { id } = await engine.dispatch('document.open', { workspace, path: file });
+    const invoke = async (name, input) => {
+      let reply = await engine.dispatch('tool.invoke', { workspace, name, input: { id, ...input } });
+      if (reply.detailResource) reply = JSON.parse(engine.resources.bytes(reply.detailResource).toString());
+      assert.equal(reply.ok, true, reply.text);
+      return reply;
+    };
+    const query = async pptx => JSON.parse((await invoke('document_read', { pptx })).text);
+    const second = await query({ scope: 'slide', page: 2 });
+    const slideId = second.content.pptx.slide.slideId;
+    const shapeId = second.content.pptx.shapes.items.find(shape => shape.type === 'chart').shapeId;
+    const selector = { scope: 'chart', slideId, shapeId, cacheLevel: 0, limit: 2 };
+    const before = await query(selector);
+    const old = before.content.pptx.chart;
+    assert.equal(old.source.kind, 'embedded');
+    assert.notEqual(old.series.valueFormula, "'Review Data'!$D$2:$D$4");
+    assert.equal(old.series.sources.values.cache.points.nextOffset, 2);
+    await invoke('document_edit', { revision: before.document.revision,
+      command: { kind: 'presentation.setChartSeriesSource', slideId, shapeId, seriesIndex: 0, sourceRange: "'Review Data'!$D$2:$D$4" } });
+    const staged = await query({ ...selector, offset: 2 });
+    const changed = staged.content.pptx.chart;
+    assert.ok(staged.document.revision > before.document.revision);
+    assert.deepEqual(changed.source, old.source);
+    assert.equal(changed.series.sources.values.formula, "'Review Data'!$D$2:$D$4");
+    assert.deepEqual(changed.series.sources.values.cache.points.items, [{ index: 2, text: '58' }]);
+    assert.deepEqual(readFileSync(file), source);
+  } finally {
+    await engine.close();
+    if (previousHome === undefined) delete process.env.MOKREW_DEFAULT_WORKSPACE_DIR;
+    else process.env.MOKREW_DEFAULT_WORKSPACE_DIR = previousHome;
+    rmSync(area, { recursive: true, force: true });
+  }
+});

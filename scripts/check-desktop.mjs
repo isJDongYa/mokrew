@@ -362,6 +362,7 @@ try {
       pictureCrop: ['./check-pptx-picture-crop-desktop.mjs', 'pptxPictureCropFixtures', 'checkPptxPictureCropDesktop'],
       pictureAst: ['./check-pptx-picture-ast-desktop.mjs', 'pptxPictureAstFixtures', 'checkPptxPicturesDesktop'],
       pictureResources: ['./check-pptx-picture-ast-desktop.mjs', 'pptxPictureResourcesFixtures', 'checkPptxPictureResourcesDesktop'],
+      slideImport: ['./check-pptx-import-slides-desktop.mjs', 'pptxSlideImportFixtures', 'checkPptxImportSlidesDesktop'],
       pictureAppearance: ['./check-pptx-picture-ast-desktop.mjs', 'pptxPictureAppearanceFixtures', 'checkPptxPictureAppearanceDesktop'],
       pictureAuthorProperties: ['./check-pptx-picture-author-properties-desktop.mjs', 'pptxPictureAuthorPropertiesFixtures', 'checkPptxPictureAuthorPropertiesDesktop'],
       pictureColourEffects: ['./check-pptx-picture-colour-effects-desktop.mjs', 'pptxPictureColourEffectsFixtures', 'checkPptxPictureColourEffectsDesktop'],
@@ -371,6 +372,7 @@ try {
       reviewActions: ['./check-pptx-review-actions-desktop.mjs', 'pptxReviewActionsFixtures', 'checkPptxReviewActionsDesktop'],
       characterPaint: ['./check-pptx-text-paint-desktop.mjs', 'pptxTextPaintFixtures', 'checkPptxTextPaintDesktop'],
       chartCompatibility: ['./check-pptx-chart-compatibility-desktop.mjs', 'pptxChartCompatibilityFixtures', 'checkPptxChartCompatibilityDesktop'],
+      chartSeries: ['./check-pptx-native-chart-series-desktop.mjs', 'pptxNativeChartSeriesFixtures', 'checkPptxNativeChartSeriesDesktop'],
       chartOwnership: ['./check-pptx-chart-ownership-desktop.mjs', 'pptxChartOwnershipFixtures', 'checkPptxChartOwnershipDesktop'],
       narrationVideo: ['./check-pptx-narration-video-desktop.mjs', 'pptxNarrationVideoFixtures', 'checkPptxNarrationVideoDesktop'],
       qrExport: ['./check-pptx-qr-export-desktop.mjs', 'pptxQrExportFixtures', 'checkPptxQrExportDesktop'],
@@ -706,6 +708,10 @@ try {
   if (checklist || process.env.MOKREW_PPTX_SCENARIO?.split(',').includes('nativeTables')) {
     const { preparePptxNativeTableCopies } = await import('./check-pptx-native-tables-desktop.mjs');
     preparePptxNativeTableCopies(project);
+  }
+  if (process.env.MOKREW_PPTX_SCENARIO?.split(',').includes('slideImport')) {
+    const { preparePptxSlideImportCopies } = await import('./check-pptx-import-slides-desktop.mjs');
+    preparePptxSlideImportCopies(project);
   }
   if (checklist) {
     copyFileSync(join(project, 'pptx-27-decorative-reading-order-and-group-layers.pptx'), join(project, savedReadingOrderFixture));

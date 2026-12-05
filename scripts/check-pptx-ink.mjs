@@ -14,6 +14,12 @@ const { parseInkTraceSamples } = await import(pathToFileURL(join(tree,
   'node_modules/@mokrew/document/dist/opc/ooxml/inkMl.js')));
 const load = () => createPptxDocumentSession(name, readFileSync(join(fixtures, name)));
 const annotations = session => session.ast().presentation.slides[0].elements.filter(shape => shape.type === 'ink');
+const pen = (session, slideId) => ({
+  kind: 'presentation.addInk', slideId,
+  bounds: { x: 3000000, y: 1350000, width: 2100000, height: 800000 }, color: '#315B70', width: 2.5,
+  points: [{x: .1,y: .3}, {x: .35,y: .8}, {x: .9,y: .15}],
+  previewBase64: Buffer.from(session.entries().get('ppt/media/oldInk.png')).toString('base64'),
+});
 
 test('PPTX-P193 renders decodable native traces and preserves original InkML, relationship and picture fallback after unrelated AST edits', async () => {
   const session = load();
@@ -43,17 +49,20 @@ test('PPTX-P193 renders decodable native traces and preserves original InkML, re
 test('PPTX-E210 PPTX-E211 insert and erase one native InkML stroke transactionally, preserving other inks and native fallback bytes', async () => {
   const session = load();
   try {
-    const slide = session.ast().presentation.slides[0];
-    const command = { kind: 'presentation.addInk', slideId: slide.id,
-      bounds: { x: 3000000, y: 1350000, width: 2100000, height: 800000 }, color: '#315B70', width: 2.5,
-      points: [{x: .1,y: .3}, {x: .35,y: .8}, {x: .9,y: .15}],
-      previewBase64: Buffer.from(session.entries().get('ppt/media/oldInk.png')).toString('base64') };
+    const initial = session.ast();
+    const [slide, untouched] = initial.presentation.slides;
+    const command = pen(session, slide.id);
     assert.throws(() => session.apply({ ...command, points: [{x: NaN,y: 1}, {x: 0,y: 1}] }), /pen points/u);
     assert.equal(session.state().dirty, false);
     session.apply(command);
+    assert.equal(session.ast().source, initial.source);
+    assert.equal(session.ast().presentation.slides[1], untouched);
     const native = annotations(session).find(shape => shape.id !== '70');
     assert.equal(native.ink.traces.length, 1);
     assert.equal(native.ink.brushes[0].color, '#315B70');
+    const selection = session.preview({ view: 'pptx-agent-ast', selector: { scope: 'shape', slideId: slide.id, shapeId: native.id } });
+    assert.equal(selection.pptx.shape.ink.sourcePart, native.partPath);
+    assert.equal(selection.pptx.shape.ink.traces.items[0].pointCount, 3);
     const original = session.entries();
     const raw = Buffer.from(original.get(slide.partPath)).toString();
     assert.equal([...raw.matchAll(/<p:contentPart\b/gu)].length, 2);
@@ -66,13 +75,51 @@ test('PPTX-E210 PPTX-E211 insert and erase one native InkML stroke transactional
     const reopened = createPptxDocumentSession(saved, readFileSync(saved));
     try {
       assert.deepEqual(annotations(reopened).map(shape => shape.id), ['70', native.id]);
+      assert.deepEqual(annotations(reopened)[1].ink, native.ink);
+      const reopenedSource = reopened.ast().source;
       reopened.apply({ kind: 'presentation.eraseInk', slideId: slide.id, shapeId: native.id });
+      assert.equal(reopened.ast().source, reopenedSource);
       assert.equal(reopened.state().legacyFallbackCount, 0);
       assert.deepEqual(annotations(reopened).map(shape => shape.id), ['70']);
       assert.ok(!reopened.entries().has(native.partPath));
       assert.deepEqual(reopened.entries().get('ppt/ink/oldInk.xml'), original.get('ppt/ink/oldInk.xml'));
       const verified = createPptxDocumentSession(saved, reopened.serialize());
       try { assert.deepEqual(annotations(verified).map(shape => shape.id), ['70']) } finally { verified.close() }
+    } finally { reopened.close() }
+  } finally { session.close() }
+});
+
+test('shared ink resources survive a draft duplicate, and a mixed invalid edit preserves the live snapshot', async () => {
+  const session = load();
+  try {
+    const initial = session.ast();
+    const [slide] = initial.presentation.slides;
+    const other = slide.elements.find(shape => shape.type !== 'ink');
+    assert.ok(other);
+    const erase = (slideId, shapeId) => ({ kind: 'presentation.eraseInk', slideId, shapeId });
+    assert.throws(() => session.apply({ kind: 'document.batch',
+      commands: [pen(session, slide.id), erase(slide.id, other.id)] }), /target is not ink/u);
+    assert.equal(session.ast(), initial);
+    session.apply(pen(session, slide.id));
+    const added = annotations(session).find(shape => shape.id !== '70');
+    session.apply({ kind: 'presentation.duplicateSlide', slideId: slide.id });
+    const duplicate = session.ast().presentation.slides.find(page => !initial.presentation.slides.some(({ id }) => page.id === id));
+    assert.ok(duplicate.elements.some(shape => shape.type === 'ink' && shape.partPath === added.partPath));
+    session.apply(erase(slide.id, added.id));
+    assert.equal(session.ast().source, initial.source);
+    const saved = join(output, 'pptx-68-ink-shared-reopened.pptx');
+    mkdirSync(output, { recursive: true });
+    writeFileSync(saved, session.serialize());
+    const reopened = createPptxDocumentSession(saved, readFileSync(saved));
+    try {
+      assert.equal((await reopened.validateSchema({})).invalidParts, 0);
+      assert.deepEqual(annotations(reopened).map(shape => shape.id), ['70']);
+      assert.ok(reopened.entries().has(added.partPath));
+      const page = reopened.ast().presentation.slides.find(({ id }) => id === duplicate.id);
+      assert.equal(page.elements.find(shape => shape.id === added.id).partPath, added.partPath);
+      reopened.apply(erase(duplicate.id, added.id));
+      assert.ok(!reopened.entries().has(added.partPath));
+      assert.deepEqual(annotations(reopened).map(shape => shape.id), ['70']);
     } finally { reopened.close() }
   } finally { session.close() }
 });

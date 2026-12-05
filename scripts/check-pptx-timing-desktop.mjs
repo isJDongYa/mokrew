@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { copyFileSync, mkdirSync, readFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { unzipSync } from 'fflate';
@@ -12,8 +12,21 @@ const effects = ['blinds', 'checker', 'circle', 'comb', 'cover', 'cut', 'diamond
 export async function checkPptxTimingDesktop(context) {
   const { openOffice, saveDocument, reopenSavedOffice, evaluate, until, hit, valueOf, resize, waitForForm,
     ui, shot, toggleMax, mouseClick, project, savedChecklistSamples, tree } = context;
-  const { parseOoxmlXml, findOoxmlElements } = await import(pathToFileURL(join(tree,
-    'node_modules/@mokrew/document/dist/opc/ooxml/xmlAst.js')));
+  const { readPptxTimingAst } = await import(pathToFileURL(join(tree,
+    'node_modules/@mokrew/growth.document.pptx/dist/engine/pptxRuntime/parser/timing.js')));
+  const timingPart = 'ppt/slides/slide5.xml';
+  const parse = pkg => readPptxTimingAst(new Map(Object.entries(pkg)), timingPart);
+  const rowType = { name: '原生类型', path: '结构位置', value: '值' };
+  const readRows = roots => roots.flatMap(node => [{
+    name: node.name.qualifiedName, type: node.kind, path: node.path,
+    fields: [
+      [rowType.name, node.kind === 'extension' ? '扩展标记' : node.kind],
+      [rowType.path, node.path],
+      ...node.attributes.map(({ name, value }) => [name.qualifiedName, value]),
+      ...(node.text ? [[rowType.value, node.text]] : []),
+    ],
+  }, ...readRows(node.children)]);
+
   const canvas = '.document-body .slide-surface';
   const page = index => canvas + '[data-document-page="' + index + '"]:not([hidden])';
   const ribbon = '.document-ribbon:not([hidden])';
@@ -40,6 +53,30 @@ export async function checkPptxTimingDesktop(context) {
     await hit('open Animation ribbon', tab('动画'));
     await hit('inspect the selected slide timing', control('查看时间轴'));
     await contains(dialog + ' header', 'ppt/slides/slide5.xml');
+  };
+  const captureRows = async (expected, phase) => {
+    const entry = dialog + ' article[data-pptx-timing-type]';
+    const next = dialog + ' footer button[aria-label="下页"]';
+    const rows = [];
+    for (let offset = 0; offset < expected.length; offset += 50) {
+      const count = Math.min(50, expected.length - offset);
+      const firstPath = expected[offset].path;
+      const page = await until(() => evaluate(`(() => {
+        const elements = [...document.querySelectorAll(${JSON.stringify(entry)})];
+        const location = elements[0]?.querySelector('dd:nth-of-type(2)')?.textContent;
+        if (elements.length !== ${count} || location !== ${JSON.stringify(firstPath)}) return;
+        return elements.map(node => {
+          const fields = [...node.querySelectorAll('dt')].map(term => [term.textContent, term.nextElementSibling.textContent]);
+          return { name: node.querySelector('strong').textContent, type: node.dataset.pptxTimingType, path: fields[1][1], fields };
+        });
+      })()`), phase + ' native timing rows ' + (offset + 1) + '–' + (offset + count));
+      assert.deepEqual(page, expected.slice(offset, offset + count));
+      rows.push(...page);
+      if (offset === 0 || offset + count === expected.length) await shot('checklist-pptx-48-' + phase + '-timing-' + offset);
+      if (offset + count < expected.length) await hit('read the next timing page', next + ':not([disabled])');
+    }
+    assert.equal(await evaluate(ui(next) + '.disabled'), true);
+    return rows;
   };
   const query = async name => {
     await valueOf(search, name);
@@ -80,6 +117,7 @@ export async function checkPptxTimingDesktop(context) {
   await edit();
   await selectInEditor(5);
   await timeline();
+  const sourceRows = await captureRows(readRows(parse(original)), 'source');
   await query('p:to');
   await types('p:to', ['CT_TLPoint', 'CT_TLAnimVariant', 'a:CT_Color']);
   await shot('checklist-pptx-48-identical-qname-different-context');
@@ -97,15 +135,12 @@ export async function checkPptxTimingDesktop(context) {
   await waitForForm();
   await saveDocument();
   const saved = unzipSync(readFileSync(file));
-  const part = 'ppt/slides/slide5.xml';
-  const changed = new TextDecoder().decode(saved[part]);
-  const xml = new TextDecoder().decode(original[part]);
-  const timingNode = source => findOoxmlElements(parseOoxmlXml(source, part),
-    'http://schemas.openxmlformats.org/presentationml/2006/main', 'timing')[0];
-  assert.ok(timingNode(xml));
-  assert.deepEqual(timingNode(changed), timingNode(xml));
+  const changed = new TextDecoder().decode(saved[timingPart]);
+  const timingNode = pkg => parse(pkg).find(node => node.kind === 'CT_SlideTiming');
+  assert.ok(timingNode(original));
+  assert.deepEqual(timingNode(saved), timingNode(original));
   assert.match(changed, /advClick="0"[^>]*advTm="1850"[^>]*:dur="1250"/u);
-  for (const [name, bytes] of Object.entries(original)) if (name !== part) assert.deepEqual(saved[name], bytes, name);
+  for (const [part, bytes] of Object.entries(original)) if (part !== timingPart) assert.deepEqual(saved[part], bytes, part);
 
   await reopenSavedOffice(name, canvas);
   if (!await evaluate('Boolean(' + ui(picker) + ')')) {
@@ -116,6 +151,7 @@ export async function checkPptxTimingDesktop(context) {
   await edit();
   await selectInEditor(5);
   await timeline();
+  const reopenedRows = await captureRows(readRows(parse(saved)), 'reopened');
   await query('p:to');
   await types('p:to', ['CT_TLPoint', 'CT_TLAnimVariant', 'a:CT_Color']);
   await query('CT_OrientationTransition');
@@ -127,7 +163,10 @@ export async function checkPptxTimingDesktop(context) {
   if (savedChecklistSamples) {
     mkdirSync(savedChecklistSamples, { recursive: true });
     copyFileSync(file, join(savedChecklistSamples, 'pptx-48-desktop-reopened.pptx'));
+    writeFileSync(join(savedChecklistSamples, 'pptx-48-rendered-timing-rows.json'),
+      JSON.stringify({ part: timingPart, sourceRows, reopenedRows }, null, 2) + '\n');
   }
   await toggleMax(false);
-  console.log('PPTX timing rendered all 25 slides and reopened the native timing edit and authored structures.');
+  console.log('PPTX timing rendered all 25 slides and compared ' + sourceRows.length
+    + ' actual timing inspector rows with the independent native decoder both before and after cold reopen.');
 }
