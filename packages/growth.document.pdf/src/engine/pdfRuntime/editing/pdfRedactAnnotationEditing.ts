@@ -1,5 +1,6 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/editing/pdfRedactAnnotationEditing.mjs
+import { pdfAuthoredContentDraft } from './pdfAuthoredContentDraft.js';
 import { validatePdfTextString } from './pdfEditingValidation.js';
 import { pdfRedactionPath, pdfRedactionPolygons } from '../geometry/pdfRedactionGeometry.js';
 import { encodeFormValue } from './pdfTextAppearanceEditing.js';
@@ -92,7 +93,7 @@ export function createPdfRedactAnnotationAppearanceStream(style) {
     const polygons = pdfRedactionPolygons(style.rect, style.quadPoints);
     const commands = ['q', '/GS0 gs', `${color} RG`, '1.5 w', '[4 2] 0 d',
         ...polygons.map(points => pdfRedactionPath(points, left, bottom) + '\nS'), 'Q'];
-    return stream(Buffer.from(commands.join('\n'), 'latin1'), {
+    return pdfAuthoredContentDraft(commands.join('\n'), {
         Type: name('XObject'), Subtype: name('Form'), FormType: 1,
         BBox: [0, 0, width, height],
         Group: dict({ S: name('Transparency'), I: true, K: false }),
@@ -192,5 +193,4 @@ function rgb(value, fallback) {
 
 function name(value) { return { kind: 'name', value }; }
 function dict(entries) { return { kind: 'dict', entries }; }
-function stream(data, entries) { return { kind: 'stream', dict: dict(entries), data }; }
 function formatNumber(value) { return Number.isInteger(value) ? String(value) : String(Number(value.toFixed(6))); }

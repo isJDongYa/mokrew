@@ -7,7 +7,7 @@ export function pdfEditingSessionState(session) {
         format: 'pdf',
         standard: 'ISO 32000-2:2020',
         sourceHash: session.sourceDigest,
-        revision: session.cursor,
+        revision: session.documentAst.revision,
         dirty: session.cursor !== session.cleanCursor,
         canUndo: session.cursor > 0,
         canRedo: session.cursor < session.history.length,

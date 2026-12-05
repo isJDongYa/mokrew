@@ -1,6 +1,5 @@
-import { parsePdfContentStreamAst, serializePdfContentStreamAstToBuffer } from '../content/pdfContentStream.js';
 import { interpretPdfPage } from '../content/pdfPageInterpreter.js';
-import { decodePdfStream } from '../content/pdfStreamContexts.js';
+import { readPdfDocumentContentStreamAst, replacePdfContentStreamAstNodes } from '../document/pdfDocumentAst.js';
 import { createParsedPdfDocumentFromModel } from '../document/pdfParsedDocument.js';
 import type { parsePdfDocumentModel } from '../document/pdfDocumentModel.js';
 import { createPdfFontDefinition } from '../font/pdfFontDefinition.js';
@@ -9,7 +8,7 @@ import { multiplyPdfMatrix } from '../geometry/pdfGeometry.js';
 import { pdfDictFromValue } from '../syntax/pdfValueAccessors.js';
 import { isPdfDict, isPdfName, objectKey } from '../syntax/pdfValues.js';
 import { assertPageOwnedContentStream, encodePdfTextForFont, pageContentSources, validatePdfReplaceTextCommand } from './pdfPageTextEditing.js';
-import { maxPdfObjectNumber, pdfDict, pdfName, pdfRef, pdfStream } from './pdfSessionMutationValues.js';
+import { maxPdfObjectNumber, pdfDict, pdfName, pdfRef } from './pdfSessionMutationValues.js';
 import { planPdfEditableFont } from './pdfEditableFont.js';
 import { measurePdfTextBlock } from './pdfTextBlockLayout.js';
 import type { PdfTextBlockOptions } from './pdfTextBlockLayout.js';
@@ -17,6 +16,7 @@ import type { PdfTextBlockOptions } from './pdfTextBlockLayout.js';
 type Pdf = ReturnType<typeof parsePdfDocumentModel>;
 type Ref = ReturnType<typeof pdfRef>;
 type Font = ReturnType<typeof createPdfFontDefinition>;
+type OperationDraft = Parameters<typeof replacePdfContentStreamAstNodes>[1][number];
 type NativeRun = {
   textMatrix: number[];
   textState: { fontName:string; fontSize:number; charSpacing:number; wordSpacing:number; horizontalScale:number; textRise:number; renderingMode:number; leading:number };
@@ -67,7 +67,7 @@ export function planPdfTextStyle(model:Pdf, command:StyleCommand, inspect?:'layo
   const source=pageContentSources(model,page).find(({key:refKey}:{key:string})=>key===refKey);
   if (!source || source.stream.dict.entries.F!==undefined) throw new Error('源文字流无法安全编辑。');
   assertPageOwnedContentStream(model,page,source);
-  const ast=parsePdfContentStreamAst(decodePdfStream(source.stream));
+  const ast=readPdfDocumentContentStreamAst(model,source.stream,{ref:source.ref});
   const operation=command.target.operatorIndex;
   const start=ast.nodes.slice(0,operation).findLastIndex(({operator})=>operator==='BT');
   if (start<0 || command.target.textOperandIndex!==0 || ast.nodes[operation]?.operator!=='Tj'
@@ -103,7 +103,7 @@ export function planPdfTextStyle(model:Pdf, command:StyleCommand, inspect?:'layo
   while(markerIndex>=0 && wrapperPrefix.has(ast.nodes[markerIndex]!.operator)) markerIndex--;
   while(markerEnd<ast.nodes.length && wrapperSuffix.has(ast.nodes[markerEnd]!.operator)) markerEnd++;
   const marker=ast.nodes[markerIndex];
-  const tags=marker?.operator==='BDC' && isPdfDict(marker.operands[1]) ? marker.operands[1].entries : undefined;
+  const tags=marker?.operator==='BDC' ? pdfDictFromValue(marker.operands[1])?.entries : undefined;
   const baseline=tags?.EchoInkTypography;
   const authored=Array.isArray(baseline) && baseline.length===7 && isPdfName(baseline[0]) &&
     baseline.slice(1).every(value=>typeof value==='number' && Number.isFinite(value)) &&
@@ -130,9 +130,10 @@ export function planPdfTextStyle(model:Pdf, command:StyleCommand, inspect?:'layo
     const originalText=encodePdfTextForFont(decoded.text,font);
     const restored=[node('BT'),node('Tf',[originalFont,size]),node('Tc',[charSpacing]),node('Tw',[wordSpacing]),
       node('Tz',[horizontalScale]),node('Ts',[rise]),node('Tr',[0]),node('TL',[leading]),node('Tm',textMatrix),
-      node('Tj',[originalText]),node('ET')];
-    ast.nodes.splice(markerIndex-1,markerEnd+3-markerIndex,...restored as typeof ast.nodes);
-    return {objects:[{ref:source.ref,value:writeTextStream(source.stream,ast)}]};
+      {...ast.nodes[operation]!,operands:[originalText]},node('ET')];
+    const nodes:OperationDraft[]=[...ast.nodes];
+    nodes.splice(markerIndex-1,markerEnd+3-markerIndex,...restored);
+    return {objects:[],contentStreams:[{ref:source.ref,ast:replacePdfContentStreamAstNodes(ast,nodes)}]};
   }
   let reflow:ReturnType<typeof measurePdfTextBlock> | undefined;
   if (reflowing) {
@@ -221,8 +222,10 @@ export function planPdfTextStyle(model:Pdf, command:StyleCommand, inspect?:'layo
     node('Tm',multiplyPdfMatrix(textMatrix,[1,0,0,1,x,y])),
     ...(codes ? [justified ? node('TJ',[justified]) : node('Tj',[codes])] : []),
   ]);
-  const replacement=[...(parts[0]!.codes.length ? block(0,bytes(0)) : []),...graphics,
-    ...(reflowNodes ? [node('BT'),...oldSet,...reflowNodes,node('ET')] : block(before,selected,set(name,size,spacing,rise)))];
+  const selectedBlock=reflowNodes ? [node('BT'),...oldSet,...reflowNodes,node('ET')] : block(before,selected,set(name,size,spacing,rise));
+  const showing=selectedBlock.find(value=>value.operator==='TJ' || value.operator==='Tj');
+  if (showing) Object.assign(showing,{meta:ast.nodes[operation]!.meta});
+  const replacement=[...(parts[0]!.codes.length ? block(0,bytes(0)) : []),...graphics,...selectedBlock];
   if (underline || strike) {
     const width=decodeAndMeasurePdfText(selected,font,{...textState,fontSize:size,charSpacing:spacing,textRise:rise}).advance;
     replacement.push(node('cm',textMatrix),node('w',[Math.max(.35,size*.055)]));
@@ -234,18 +237,10 @@ export function planPdfTextStyle(model:Pdf, command:StyleCommand, inspect?:'layo
   if (!reuseWrapper) replacement.push(...(parts[2]!.codes.length ? block(after,bytes(2)) : [node('BT'),...oldSet,node('ET')]));
   const firstNode=reuseWrapper ? markerIndex-1 : start;
   const lastNode=reuseWrapper ? markerEnd+2 : operation+2;
-  ast.nodes.splice(firstNode,lastNode-firstNode,...replacement as typeof ast.nodes);
-  objects.push({ref:source.ref,value:writeTextStream(source.stream,ast)});
+  const nodes:OperationDraft[]=[...ast.nodes];
+  nodes.splice(firstNode,lastNode-firstNode,...replacement);
   if (resources.Font!==page.resources.entries.Font || resources.ExtGState!==page.resources.entries.ExtGState) {
     objects.push({ref:page.pageRef,value:pdfDict({...page.dict.entries,Resources:pdfDict(resources)})});
   }
-  return {objects};
-}
-
-function writeTextStream(stream: {dict:{entries:Record<string,unknown>}},ast:ReturnType<typeof parsePdfContentStreamAst>) {
-  const original={...stream.dict.entries};
-  delete original.Length;
-  delete original.Filter;
-  delete original.DecodeParms;
-  return pdfStream(serializePdfContentStreamAstToBuffer(ast),original);
+  return {objects,contentStreams:[{ref:source.ref,ast:replacePdfContentStreamAstNodes(ast,nodes)}]};
 }

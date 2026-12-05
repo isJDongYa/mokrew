@@ -71,8 +71,10 @@ export async function checkPdfWorkbenchDesktop(context) {
   await until(() => evaluate('Boolean('+ui('.office-pinned-actions '+btn('裁剪页面'))+')'),'the PDF Quick Access Toolbar contains a pinned command');
   await tab('开始');
   await hit('find a PDF ribbon command',ribbon+btn('查找命令'));
-  await valueOf('.office-command-search input[type=search]','裁剪');
-  await hit('run the search result','.office-command-result[aria-label="裁剪页面"]');
+  const searchField = '.office-command-search input[type=search]';
+  await until(() => evaluate('document.activeElement === ' + ui(searchField)), 'focus the ribbon search input');
+  await call('Input.insertText',{ text:'裁剪' });
+  await hit('run the search result','.office-command-result[aria-label="裁剪页面"]:not(:disabled)');
   await until(() => evaluate('Boolean('+ui('.form-popover input[aria-label="左"]')+')'),'search activates the native crop form');
   await call('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
   await waitForForm();

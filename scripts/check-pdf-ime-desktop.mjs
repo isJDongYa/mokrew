@@ -88,7 +88,9 @@ export async function checkPdfImeDesktop(context) {
   const transactionReplay=context.commitReplay === true;
   const capture=transactionReplay ? 'checklist-pdf-ime-chromium' : replay ? 'checklist-pdf-ime-cancel-replay' : 'checklist-pdf-ime-native';
   const focusDir=process.env.MOKREW_PDF_MACOS_IME_FOCUS_DIR;
-  if(!replay && !transactionReplay) assert.ok(process.platform==='darwin' && helper && existsSync(helper),'the compiled macOS Pinyin helper is required for real IME testing');
+  const manual=Boolean(focusDir && process.env.MOKREW_PDF_MACOS_IME_MANUAL==='1');
+  if(!replay && !transactionReplay) assert.ok(process.platform==='darwin' && (manual || helper && existsSync(helper)),
+    'real Pinyin testing needs an interactive test window or the compiled macOS helper');
   const localFont=join(project,font);
   copyFileSync(join(mediaFixture,'__echoink_document_fixtures__','pdf','font-87',font),localFont);
   const source=join(project,file);
@@ -151,8 +153,9 @@ export async function checkPdfImeDesktop(context) {
     if(focusDir){
       mkdirSync(focusDir,{recursive:true});
       writeFileSync(join(focusDir,'ready.json'),JSON.stringify({desktopPid,fixture:file,editor:'replacement text'})+'\n');
-      await until(()=>existsSync(join(focusDir,'focused')), 'physically focus the isolated PDF editor',120_000);
-      await until(()=>evaluate(`document.hasFocus() && document.activeElement===${ui(editor)}`),'verify the physically focused PDF input');
+      if(!manual) await until(()=>existsSync(join(focusDir,'focused')), 'physically focus the isolated PDF editor',120_000);
+      await until(()=>evaluate(`document.hasFocus() && document.activeElement===${ui(editor)}`),
+        'verify the physically focused PDF input',120_000);
     } else await focusDocument();
   }
   const action=async input=>{
@@ -203,7 +206,14 @@ export async function checkPdfImeDesktop(context) {
     const text=step==='compose' ? replay?.preedit ?? 'zhong wen' : '';
     return call('Input.imeSetComposition',{text,selectionStart:text.length,selectionEnd:text.length});
   });
-  else restoredInputSource=await useMacInput(helper,desktopPid,async (input,originalInput)=>{
+  else if(manual) {
+    let sequence=0;
+    await action(async step=>{
+      const id=++sequence;
+      writeFileSync(join(focusDir,'step.json'),JSON.stringify({id,step,desktopPid})+'\n');
+      await until(()=>existsSync(join(focusDir,'done-'+id)), 'complete the actual Pinyin action '+step,120_000);
+    });
+  } else restoredInputSource=await useMacInput(helper,desktopPid,async (input,originalInput)=>{
     if(process.env.MOKREW_PDF_MACOS_IME_INPUT_MENU==='1' && originalInput==='com.apple.keylayout.ABC'){
       const latin=await chooseInputMenu('ABC');
       const pinyin=await chooseInputMenu('Pinyin');

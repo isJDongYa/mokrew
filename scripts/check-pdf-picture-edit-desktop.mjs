@@ -49,6 +49,11 @@ export async function checkPdfPictureEditDesktop(context) {
     await until(() => evaluate(ui('.pdf-selection-status:not([hidden])') + '?.textContent === "图片"'),'show the current native image selection type');
   };
   const action = (caption) => hit(caption,ribbon + ' ' + btn(caption) + ':not(:disabled)');
+  const imageActions = disabled => until(() => evaluate(`(() => {
+    const controls = ['替换图片', '删除选中图片'].map(label =>
+      document.querySelector(${JSON.stringify(ribbon)} + ' button[aria-label="' + label + '"]'));
+    return controls.every(control => control?.disabled === ${disabled});
+  })()`), disabled ? 'disable image commands without an image selection' : 'enable image commands for the selected image');
   const choose = async filename => {
     const picker = '.path-picker[open]';
     await hit(filename,picker + ' .path-picker-row[data-path=' + JSON.stringify(join(project,filename)) + ']');
@@ -70,10 +75,37 @@ export async function checkPdfPictureEditDesktop(context) {
   await color(1,270,210,blue);
   await hit('enter PDF editing','button.document-mode[aria-label="编辑"]');
   await until(() => evaluate(`Boolean(document.querySelector('.pdf-stage[data-page="1"] .pdf-text [data-office-pdf-text]'))`), 'mount the editable paper before clicking an image');
+  await tab('编辑');
+  await imageActions(true);
   await pickImage(280,208);
+  await tab('编辑');
+  await imageActions(false);
+  await shot('checklist-pdf-image-actions-enabled');
+  await clickPoint(1,347,42);
+  await imageActions(true);
+  await shot('checklist-pdf-image-actions-disabled');
+  passed('PDF-U011');
+  await pickImage(280,208);
+  const clickedImage = await position(1,280,208);
+  await until(() => evaluate(`(() => {
+    const outline = ${ui('.pdf-stage[data-page="1"] .pdf-image-transform polygon')}?.getBoundingClientRect();
+    return outline && outline.left < ${clickedImage.x} && outline.right > ${clickedImage.x}
+      && outline.top < ${clickedImage.y} && outline.bottom > ${clickedImage.y};
+  })()`), 'draw the selection frame over the specifically clicked occurrence of the shared image');
+  const id = await activeDocument();
+  const initialRevision = (await host.runtime.dispatch('document.status',{id})).revision;
   await action('替换图片');
   await choose(replacement);
-  await color(1,270,210,green);
+  try {
+    await until(async () => (await host.runtime.dispatch('document.status',{id})).revision > initialRevision,
+      'the selected image replacement reaches a new native document revision');
+    await color(1,270,210,green);
+  } catch (cause) {
+    await shot('checklist-pdf-image-replacement-failure');
+    const state = await host.runtime.dispatch('document.status',{id});
+    const feedback = await evaluate(`[...document.querySelectorAll('[role=alert], .toast')].map(node => node.textContent)`);
+    throw new Error(`Image replacement revision ${initialRevision} → ${state.revision}, pixel ${await sample(1,270,210)}, feedback ${JSON.stringify(feedback)}`, {cause});
+  }
   await color(1,335,210,plum);
   await color(1,70,210,blue);
   await pickImage(286,208);

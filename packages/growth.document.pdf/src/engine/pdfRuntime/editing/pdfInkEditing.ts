@@ -1,5 +1,6 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/editing/pdfInkEditing.mjs
+import { pdfAuthoredContentDraft } from './pdfAuthoredContentDraft.js';
 import { isPdfDict } from '../syntax/pdfValues.js';
 import { pdfAnnotationPathCommands, readPdfAnnotationPath } from '../document/pdfAnnotationPath.js';
 
@@ -72,7 +73,7 @@ export function createPdfInkAppearanceStream(style) {
         commands.push('S');
     }
     commands.push('Q');
-    return stream(Buffer.from(commands.join('\n'), 'latin1'), {
+    return pdfAuthoredContentDraft(commands.join('\n'), {
         Type: name('XObject'), Subtype: name('Form'), FormType: 1,
         BBox: [0, 0, right - left, top - bottom],
         Resources: dict({ ExtGState: dict({ GS0: dict({ Type: name('ExtGState'), CA: style.opacity, ca: style.opacity }) }) }),
@@ -93,5 +94,4 @@ function validateRgb(value) {
 function rgb(value, fallback) { return Array.isArray(value) && value.length === 3 && value.every(Number.isFinite) ? [...value] : [...fallback]; }
 function name(value) { return { kind: 'name', value }; }
 function dict(entries) { return { kind: 'dict', entries }; }
-function stream(data, entries) { return { kind: 'stream', dict: dict(entries), data }; }
 function formatNumber(value) { return Number.isInteger(value) ? String(value) : String(Number(value.toFixed(6))); }

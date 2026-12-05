@@ -5,8 +5,8 @@ import { createPdfFreeTextAppearanceStream, pdfFreeTextDefaultAppearance, pdfFre
 import { createPdfInkAppearanceStream, pdfInkStyle, validatePdfInkCommand, } from './pdfInkEditing.js';
 import { createPdfShapeAnnotationAppearanceStream, PDF_SHAPE_ANNOTATION_TYPES, pdfShapeAnnotationStyle, validatePdfShapeAnnotationCommand, writePdfShapeProperties } from './pdfShapeAnnotationEditing.js';
 import { createPdfTextMarkupAppearanceStream, pdfTextMarkupRect, validatePdfTextMarkupOpacity, validatePdfTextMarkupQuadPoints, validatePdfTextMarkupType, } from './pdfTextMarkupEditing.js';
-import { encodeFormValue as encodeTextValue, serializeAppendedText, writePdfAppendedTextFont, writePdfFormFieldValues, } from './pdfTextAppearanceEditing.js';
-import { createPdfPageTextStreamReplacements, validatePdfReplaceTextCommand, } from './pdfPageTextEditing.js';
+import { encodeFormValue as encodeTextValue, pdfAppendedTextOperations, writePdfAppendedTextFont, writePdfFormFieldValues, } from './pdfTextAppearanceEditing.js';
+import { createPdfPageTextStreamEdits, validatePdfReplaceTextCommand, } from './pdfPageTextEditing.js';
 import { clonePdfPageForDuplication, validateDuplicatablePdfPage } from './pdfPageDuplication.js';
 import { assertPageCanBeDetached, editablePageTreeContext, materializePdfPageTreeLeafEntries, pdfPageObjectKey as pageObjectKey, validateCurrentPageNumber, validatePagePosition, validatePdfPageSelection } from './pdfPageSequence.js';
 import { createPdfLinkAnnotationEntries, updatePdfLinkAnnotationEntries, validatePdfLinkAnnotationCommand } from './pdfLinkAnnotationEditing.js';
@@ -28,6 +28,8 @@ import { addPdfEmbeddedMediaAnnotation, validatePdfEmbeddedMediaCommand } from '
 import { validatePdfFileAttachmentAnnotationCommand } from './pdfFileAttachmentAnnotationEditing.js';
 import { addPdfFileAttachmentAnnotation, updatePdfFileAttachmentAnnotation } from './pdfFileAttachmentAnnotationMutation.js';
 import { createPdfDocumentSessionClass } from './pdfDocumentSessionLifecycle.js';
+import { editPdfDocumentAst } from './pdfDocumentEditor.js';
+import { stagePdfAuthoredContentDrafts } from './pdfAuthoredContentDraft.js';
 import { appendPdfPageContent, maxPdfObjectNumber as maxObjectNumber, pdfDict as dict, pdfName as name, pdfRef as ref, pdfStream as stream, resolvePdfArray as resolveArray, resolvedPdfDict as resolvedDict, samePdfRef as sameRef } from './pdfSessionMutationValues.js';
 import { collectPdfNamedDestinationContexts } from '../document/pdfDestinationStructure.js';
 import { validatePdfNamedDestinationCommand, writePdfNamedDestinations } from './pdfNamedDestinationEditing.js';
@@ -49,6 +51,7 @@ import { applyPdfFormCommandValues, validatePdfFormCommand } from './pdfFormEdit
 import { createPdfOptionalContentMutation, isPdfOptionalContentCommand, validatePdfOptionalContentCommand } from './pdfOptionalContentEditing.js';
 import { validatePdfTabOrder, writePdfTabOrder } from './pdfTabOrderEditing.js';
 import { applyPdfMutationToDocumentModel } from '../document/pdfDocumentModel.js';
+import { createPdfAuthoredContentStreamAst } from '../document/pdfDocumentAst.js';
 import { effectivePdfVersion } from '../document/pdfDocumentHeader.js';
 import { validatePdfFormDefinition, writePdfFormDefinition } from './pdfFormDefinitionEditing.js';
 import { validatePdfFormFieldCreation, writePdfFormFieldCreation } from './pdfFormFieldCreation.js';
@@ -58,7 +61,7 @@ import { isPdfFlattenCommand, planPdfFlatten, writePdfFlatten } from './pdfFlatt
 import { buildPdfAnnotationImport } from './pdfAnnotationInterchange.js';
 import { buildPdfOcrLayers, planPdfOcrBlockEdit, planPdfOcrLayers } from './pdfOcrTextLayer.js';
 import { buildPdfContentsPage } from './pdfContentsPages.js';
-import { preparePdfDocumentCommand, flattenPdfDocumentCommands } from './pdfDocumentCommand.js';
+import { preparePdfDocumentCommand } from './pdfDocumentCommand.js';
 import { planPdfRequirementPenalty } from './pdfRequirementEditing.js';
 import { planPdfAttachmentCollectionValues, planPdfAttachmentThumbnail, planPdfCollectionFolderThumbnail,
     planPdfCollectionFolderValues } from './pdfAttachmentPresentationEditing.js';
@@ -100,11 +103,20 @@ export function openPdf2CertificateProtectedSession(filePath, input, identity, o
 }
 
 export function previewPdfDocumentCommand(model, command) {
+    let staged = model;
     const validated = preparePdfDocumentCommand(command, {
         model, validate: validatePdfCommand,
-        advanceModel: (current, nested) => applyPdfMutationToDocumentModel(current, buildPdfMutation(current, [nested])),
+        advanceModel: (current, nested) => {
+            staged = applyPdfMutationToDocumentModel(current, buildPdfMutation(current, [nested]));
+            return staged;
+        },
     });
-    return applyPdfMutationToDocumentModel(model, buildPdfMutation(model, flattenPdfDocumentCommands([validated])));
+    return validated.kind === 'document.batch' ? staged
+        : applyPdfMutationToDocumentModel(model, buildPdfMutation(model, [validated]));
+}
+
+export function previewPdfDocumentAstCommand(ast, command) {
+    return editPdfDocumentAst(ast, command, { validateCommand: validatePdfCommand, buildMutation: buildPdfMutation }).ast;
 }
 
 function validatePdfCommand(model, command) {
@@ -314,9 +326,6 @@ function validatePdfCommand(model, command) {
     }
     if (command.kind === 'pdf.replaceText') {
         validatePdfReplaceTextCommand(command);
-        const currentModel = model;
-        const page = currentModel.getPages()[command.pageNumber - 1];
-        createPdfPageTextStreamReplacements(currentModel, page, [command]);
         return;
     }
     if (['pdf.replaceImage', 'pdf.addImage', 'pdf.replaceImageOccurrence', 'pdf.setImagePlacement', 'pdf.setImageCrop', 'pdf.setImageOpacity', 'pdf.deleteImage'].includes(command.kind)) {
@@ -583,6 +592,10 @@ function validatePdfCommand(model, command) {
     throw new TypeError(`Unsupported PDF edit command: ${command.kind}`);
 }
 function buildPdfMutation(model, commands) {
+    return stagePdfAuthoredContentDrafts(model, planPdfMutation(model, commands));
+}
+
+function planPdfMutation(model, commands) {
     const separately = { 'pdf.importAnnotations': buildPdfAnnotationImport, 'pdf.importPages': planPdfPageImport, 'pdf.setTextStyle': planPdfTextStyle,
         'pdf.setRequirementPenalty': planPdfRequirementPenalty,
         'pdf.setAttachmentCollectionValues': planPdfAttachmentCollectionValues,
@@ -600,40 +613,8 @@ function buildPdfMutation(model, commands) {
         'pdf.setStructureElement': planPdfStructureMutation, 'pdf.setStructureOrder': planPdfStructureMutation,
         'pdf.setStructureTableHeaders': planPdfStructureMutation, 'pdf.tagContent': planPdfContentTag,
         'pdf.writeContentsPage': buildPdfContentsPage, ...graphicObjectPlanners };
-    if (commands.some(command => Object.hasOwn(separately, command.kind))) {
-        const objects = new Map();
-        const trailerEntries = {};
-        let pending = model;
-        // These commands work on the page tree and objects created by earlier commands.
-        const merge = mutation => {
-            for (const object of mutation.objects) objects.set(objectKey(object.ref.objectNumber, object.ref.generationNumber), object);
-            Object.assign(trailerEntries, mutation.trailerEntries);
-            pending = applyPdfMutationToDocumentModel(pending, mutation);
-        };
-        let start = 0;
-        for (const [index, command] of commands.entries()) {
-            if (!Object.hasOwn(separately, command.kind)) continue;
-            if (index > start) merge(buildPdfMutation(pending, commands.slice(start, index)));
-            merge(separately[command.kind](pending, command));
-            start = index + 1;
-        }
-        if (start < commands.length) merge(buildPdfMutation(pending, commands.slice(start)));
-        return { objects: [...objects.values()], ...(Object.keys(trailerEntries).length ? { trailerEntries } : {}) };
-    }
-    if (commands.length > 1 && commands.some(command => isPdfFlattenCommand(command.kind)
-        || ['pdf.updateFormField', 'pdf.addFormField', 'pdf.setFormAction', 'pdf.moveAnnotation', 'pdf.setDocumentPartRanges', 'pdf.duplicatePage'].includes(command.kind))) {
-        // Commands that depend on earlier object changes must use the staged model.
-        const objects = new Map();
-        const trailerEntries = {};
-        let staged = model;
-        for (const command of commands) {
-            const mutation = buildPdfMutation(staged, [command]);
-            for (const object of mutation.objects) objects.set(objectKey(object.ref.objectNumber, object.ref.generationNumber), object);
-            Object.assign(trailerEntries, mutation.trailerEntries);
-            staged = applyPdfMutationToDocumentModel(staged, mutation);
-        }
-        return { objects: [...objects.values()], ...(Object.keys(trailerEntries).length ? { trailerEntries } : {}) };
-    }
+    const [operation] = commands;
+    if (Object.hasOwn(separately, operation.kind)) return separately[operation.kind](model, operation);
     const metadata = {};
     const catalogMetadata = {};
     let documentPartRanges;
@@ -647,6 +628,7 @@ function buildPdfMutation(model, commands) {
     const pageText = new Map();
     const pageVectors = new Map();
     const pageTextReplacements = new Map();
+    const contentStreams = [];
     const pageImageReplacements = new Set();
     const pageImageAdditions = new Map();
     const pageImageOccurrenceEdits = new Map();
@@ -663,6 +645,7 @@ function buildPdfMutation(model, commands) {
     const trailerEntries = {};
     let nextObjectNumber = maxObjectNumber(model) + 1;
     const addObject = (objectRef, value) => objects.set(objectKey(objectRef.objectNumber, objectRef.generationNumber), { ref: objectRef, value });
+    const addContentStream = (reference, ast) => contentStreams.push({ ref: reference, ast });
     const pendingValue = (objectRef) => objects.get(objectKey(objectRef.objectNumber, objectRef.generationNumber))?.value ?? model.objects.get(objectKey(objectRef.objectNumber, objectRef.generationNumber))?.value;
     const pendingDict = (objectRef) => {
         const value = pendingValue(objectRef);
@@ -740,6 +723,7 @@ function buildPdfMutation(model, commands) {
                 sourceEntries: materializePdfPageTreeLeafEntries(model, sourcePage, pageTree.rootRef),
                 objects,
                 addObject,
+                addContentStream,
                 nextRef: () => ref(nextObjectNumber++),
             });
             virtualPages.splice(command.position - 1, 0, clonedPage);
@@ -888,7 +872,7 @@ function buildPdfMutation(model, commands) {
             addObject(ref, value);
         }
         else if (isPdfFlattenCommand(command.kind)) {
-            writePdfFlatten(model, command, addObject, () => ref(nextObjectNumber++));
+            writePdfFlatten(model, command, addObject, addContentStream, () => ref(nextObjectNumber++));
         }
         else if (['pdf.setFormFieldValue', 'pdf.resetForm', 'pdf.executeFormAction'].includes(command.kind)) {
             applyPdfFormCommandValues(model, command, formValues);
@@ -1096,7 +1080,9 @@ function buildPdfMutation(model, commands) {
             let fontName = 'MokrewHelvetica';
             for (let suffix = 2; Object.hasOwn(existingFonts, fontName); suffix += 1) fontName = 'MokrewHelvetica' + suffix;
             const contentRef = ref(nextObjectNumber++);
-            addObject(contentRef, stream(Buffer.from(textAdditions.map(command => serializeAppendedText(command, fontName)).join('\n'), 'latin1')));
+            addObject(contentRef, stream(Buffer.alloc(0)));
+            addContentStream(contentRef, createPdfAuthoredContentStreamAst(model, contentRef,
+                textAdditions.flatMap(command => pdfAppendedTextOperations(command, fontName))));
             entries.Contents = appendPdfPageContent(model, entries.Contents, contentRef);
             entries.Resources = dict({
                 ...resourceEntries,
@@ -1109,23 +1095,22 @@ function buildPdfMutation(model, commands) {
             additions: pageImageAdditions.get(pageKey) ?? [],
             nextRef: () => ref(nextObjectNumber++),
             addObject,
+            addContentStream,
         });
-        writePdfImageOccurrenceCommands({ page, entries, commands: pageImageOccurrenceEdits.get(pageKey) ?? [], nextRef: () => ref(nextObjectNumber++), addObject,
+        writePdfImageOccurrenceCommands({ model, page, entries, commands: pageImageOccurrenceEdits.get(pageKey) ?? [], nextRef: () => ref(nextObjectNumber++), addObject, addContentStream,
             resolveValue: (value) => isPdfRef(value) ? pendingValue(value) : value, resolveDictionary: pendingResolvedDict });
         const surfaces = pageSurfaces.get(pageKey);
         if (surfaces) writePdfPageSurfaces({ page, entries, ...surfaces, imageCache: pageSurfaceImages, nextRef: () => ref(nextObjectNumber++), addObject,
             resolveValue: value => isPdfRef(value) ? pendingValue(value) : value, resolveDictionary: pendingResolvedDict });
         const vectors = pageVectors.get(pageKey);
-        if (vectors) writePdfPageVectors({ entries, commands: vectors, nextRef: () => ref(nextObjectNumber++), addObject,
+        if (vectors) writePdfPageVectors({ model, entries, commands: vectors, nextRef: () => ref(nextObjectNumber++), addObject, addContentStream,
             resolveValue: value => isPdfRef(value) ? pendingValue(value) : value });
         addObject(page.pageRef, dict(entries));
     }
     for (const page of virtualPages) {
         const replacements = page.blank ? undefined : pageTextReplacements.get(pageObjectKey(page));
         if (!replacements?.length) continue;
-        for (const replacement of createPdfPageTextStreamReplacements(model, page, replacements)) {
-            addObject(replacement.ref, replacement.value);
-        }
+        contentStreams.push(...createPdfPageTextStreamEdits(model, page, replacements));
     }
     for (const update of annotationUpdates.values()) {
         const command = update.command;
@@ -1297,6 +1282,7 @@ function buildPdfMutation(model, commands) {
     }
     return {
         objects: [...objects.values()],
+        ...(contentStreams.length ? { contentStreams } : {}),
         ...(Object.keys(trailerEntries).length > 0 ? { trailerEntries } : {}),
     };
 }

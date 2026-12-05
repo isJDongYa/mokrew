@@ -77,7 +77,14 @@ export async function checkPdfCreationDesktop(context) {
   await until(()=>evaluate(`Boolean(${ui('.tab[data-active=true] .title[aria-label='+JSON.stringify(converted)+']')} && ${ui(canvas)})`),'render the generated image as a native PDF');
   await hit('enter scan PDF edit mode',button('编辑')+'.document-mode');
   await hit('save the generated PDF through the edit ribbon','.document-ribbon:not([hidden]) .office-quick-actions '+button('保存'));
-  await hit('save the generated native PDF',chooser+' '+button('保存'));
+  const saveAddress = chooser+' .path-picker-toolbar input';
+  await until(()=>evaluate(`Boolean(${ui(saveAddress)})`),'open the generated PDF save destination chooser');
+  await valueOf(saveAddress,project);
+  await evaluate(`${ui(chooser+' .path-picker-toolbar')}.requestSubmit()`);
+  await until(()=>evaluate(`${ui(saveAddress)}?.value===${JSON.stringify(project)} && ${ui(chooser+' .path-picker-list')}?.getAttribute('aria-busy')==='false'`),
+    'select the active workspace as the save destination');
+  await valueOf(chooser+' .path-picker-details input',converted);
+  await hit('save the generated native PDF',chooser+' '+button('保存')+':not(:disabled)');
   await until(()=>existsSync(join(project,converted)),'save the generated scan to disk');
   assert.match(fileInfo(converted),/^Pages:\s+1$/m);
   assert.deepEqual(readFileSync(imagePath),input);

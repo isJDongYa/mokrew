@@ -26,7 +26,7 @@ function appendPdfTextItem(context, rawText, textOperandIndex = 0) {
     const width = decoded.vertical ? Math.max(0,...decoded.glyphs.map(glyph=>glyph.width))*scale : Math.max(0, decoded.advance * scale);
     const height = Math.max(1, Math.abs(decoded.vertical ? decoded.advance : textState.fontSize) * scale);
     const itemIndex = context.textItems.length;
-    const { span, operatorIndex, reference } = context.textSource;
+    const { span, operatorIndex, reference, astSelection } = context.textSource;
     const editTarget = context.currentEditTarget?.(textOperandIndex);
     context.textItems.push({
         text: decoded.text,
@@ -54,6 +54,7 @@ function appendPdfTextItem(context, rawText, textOperandIndex = 0) {
             textOperandIndex,
             ...(reference?.objectNumber !== undefined ? { streamReference: [reference.objectNumber, reference.generationNumber] } : {}),
         },
+        ...(astSelection ? { astSelection: { ...astSelection, textOperandIndex, start: 0, end: decoded.text.length } } : {}),
         ...(editTarget ? { editTarget } : {}),
     });
     const hasVisibleGlyphs = decoded.glyphs.some((glyph) => glyph.text.trim().length > 0);

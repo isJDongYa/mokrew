@@ -1,5 +1,6 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/editing/pdfCaretAnnotationEditing.mjs
+import { pdfAuthoredContentDraft } from './pdfAuthoredContentDraft.js';
 import { isPdfName } from '../syntax/pdfValues.js';
 import { validatePdfTextString } from './pdfEditingValidation.js';
 
@@ -57,7 +58,7 @@ export function createPdfCaretAnnotationAppearanceStream(style) {
             `1 0 0 1 ${formatNumber(width * 0.62)} ${formatNumber(height * 0.56)} Tm`, '(P) Tj', 'ET');
     }
     commands.push('Q');
-    return stream(Buffer.from(commands.join('\n'), 'latin1'), {
+    return pdfAuthoredContentDraft(commands.join('\n'), {
         Type: name('XObject'), Subtype: name('Form'), FormType: 1, BBox: [0, 0, width, height],
         Resources: dict({
             Font: dict({ HelvB: dict({ Type: name('Font'), Subtype: name('Type1'), BaseFont: name('Helvetica-Bold'), Encoding: name('WinAnsiEncoding') }) }),
@@ -83,5 +84,4 @@ function validateRgb(value) {
 function rgb(value, fallback) { return Array.isArray(value) && value.length === 3 && value.every(Number.isFinite) ? [...value] : [...fallback]; }
 function name(value) { return { kind: 'name', value }; }
 function dict(entries) { return { kind: 'dict', entries }; }
-function stream(data, entries) { return { kind: 'stream', dict: dict(entries), data }; }
 function formatNumber(value) { return Number.isInteger(value) ? String(value) : String(Number(value.toFixed(6))); }

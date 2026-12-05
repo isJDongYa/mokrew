@@ -5466,7 +5466,10 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       const address = (value: Fields | undefined) => {
         const explicit = obj(value?.editTarget);
         if (Object.keys(explicit).length) return explicit;
-        const keys = ['id', 'key', 'objectRef', 'resourceId', 'streamObjectNumber', 'streamGenerationNumber', 'operatorIndex', 'paintOrder', 'formName'];
+        const selection = obj(value?.astSelection);
+        if (typeof selection.nodeId === 'string') return selection;
+        const keys = ['id', 'key', 'objectRef', 'resourceId', 'streamObjectNumber', 'streamGenerationNumber', 'operatorIndex', 'paintOrder', 'formName',
+          'nodeId', 'documentId', 'revision', 'occurrenceId'];
         return Object.fromEntries(keys.flatMap(key => value?.[key] === undefined ? [] : [[key, value[key]]]));
       };
       const targets: NonNullable<Extract<OfficeAnchor, { format: 'pdf' }>['targets']> =
@@ -5481,6 +5484,11 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       }
       if (selected) targets.push({ type: 'text', address: selected.target });
       if (!targets.length && !pdfTarget.selectedArea && !target.closest('[data-document-page]')) return;
+      if (!targets.some(item => typeof item.address.nodeId === 'string')) {
+        const page = list(snapshot.pageSizes).find(item => item.pageNumber === pdfTarget.page);
+        const address = obj(page?.astSelection);
+        if (typeof address.nodeId === 'string') targets.push({ type: 'page', address });
+      }
       const box = pdfTarget.objects?.[0]?.bounds;
       anchor = { format: 'pdf', page: pdfTarget.page, targets, text: selected?.range, rect: pdfTarget.box ?? (box ?
         { x: box[0], y: box[1], width: box[2] - box[0], height: box[3] - box[1] } : undefined) };
@@ -7144,7 +7152,9 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         renderSlideNotes();
         break;
       }
-      case 'pdf':
+      case 'pdf': {
+        const viewerRevision = document.revision;
+        const viewerAstRevision = obj(snapshot.astRevision);
         renderPdfLayers(editable);
         mountPdfAttachments(pdfAttachments,list(snapshot.attachments),obj(obj(snapshot.catalogResources).collection),
           (filename,resource)=>app.act(async () => {
@@ -7222,10 +7232,20 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
             pdf = page;
             localStorage.setItem(savedPage, String(page));
           },
-          read: async (page, signal, print, layers, printComments) => (await get({
-            page, ...(print ? { print: true, ...(printComments === false ? { printComments } : {}) } : {}),
-            ...(layers ? { baseLayerConfig: false, layerVisibility: layers } : {}),
-          }, signal)).content,
+          read: async (page, signal, print, layers, printComments) => {
+            const result = await get({
+              page, ...(print ? { print: true, ...(printComments === false ? { printComments } : {}) } : {}),
+              ...(layers ? { baseLayerConfig: false, layerVisibility: layers } : {}),
+            }, signal);
+            signal.throwIfAborted();
+            const astRevision = obj(result.content.astRevision);
+            if (result.document.revision !== viewerRevision || document?.revision !== viewerRevision ||
+              typeof viewerAstRevision.documentId === 'string' &&
+              (astRevision.documentId !== viewerAstRevision.documentId || astRevision.revision !== viewerAstRevision.revision)) {
+              throw new DOMException(local(['PDF 版本已变动', 'The PDF version changed']), 'AbortError');
+            }
+            return result.content;
+          },
           asset: async (resource, signal) => {
             const asset = await app.api<{ mime: string; base64: string }>('document.resource', { ...scope, resource }, signal);
             return 'data:' + asset.mime + ';base64,' + asset.base64;
@@ -7240,6 +7260,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         }
         syncDisplay();
         break;
+      }
     }
     if (document?.format === 'docx') wordPair.rebuild();
     syncWordFontWarning();

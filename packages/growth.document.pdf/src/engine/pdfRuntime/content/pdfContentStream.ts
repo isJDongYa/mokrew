@@ -1,6 +1,7 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/content/pdfContentStream.mjs
 import { PdfObjectParser } from '../syntax/objectParser/pdfObjectParser.js';
+import { serializePdfNumber } from '../syntax/pdfNumberSyntax.js';
 import { isPdfDict, isPdfKeyword, isPdfName, isPdfRef, isPdfStream, } from '../syntax/pdfValues.js';
 import { pdfContentOperandError } from './pdfContentOperands.js';
 const PDF_CONTENT_OPERATOR_CATEGORIES = {
@@ -124,6 +125,16 @@ function normalizeInlineImageDict(dict) {
 function contentOperatorCategory(operator) {
     return Object.hasOwn(PDF_CONTENT_OPERATOR_CATEGORIES, operator) ? PDF_CONTENT_OPERATOR_CATEGORIES[operator] : 'unsupported';
 }
+export function createPdfContentOperator(operator, operands, compatibilityDepth = 0) {
+    const category = contentOperatorCategory(operator);
+    const supported = category !== 'unsupported';
+    const operandError = pdfContentOperandError(operator, operands);
+    return {
+        kind: 'operator' as const, operator, category, supported, operands,
+        ...(operandError ? { operandError } : {}),
+        ...(!supported && compatibilityDepth > 0 ? { ignoredInCompatibility: true } : {}),
+    };
+}
 export function parsePdfContentStreamAst(data, compatibilityDepth = 0) {
     const text = typeof data === 'string' ? data : Buffer.from(data.buffer, data.byteOffset, data.byteLength).toString('latin1');
     const parser = new PdfObjectParser(text);
@@ -137,18 +148,8 @@ export function parsePdfContentStreamAst(data, compatibilityDepth = 0) {
             const end = parser.position();
             const start = operandStart ?? tokenStart;
             const operator = value.value;
-            const category = contentOperatorCategory(operator);
-            const supported = category !== 'unsupported';
-            const operandError = pdfContentOperandError(operator, operands);
-            const details = {
-                kind: 'operator',
-                operator,
-                category,
-                supported,
-                ...(operandError ? { operandError } : {}),
-                ...(!supported && compatibilityDepth > 0 ? { ignoredInCompatibility: true } : {}),
-                operands: operands.splice(0),
-            };
+            const details = createPdfContentOperator(operator, operands.splice(0), compatibilityDepth);
+            const { operandError } = details;
             if (operator === 'BI') {
                 const inlineImage = parser.readInlineImage();
                 const dict = normalizeInlineImageDict(inlineImage.dict);
@@ -199,7 +200,7 @@ function serializePdfContentValue(value) {
     if (typeof value === 'boolean')
         return value ? 'true' : 'false';
     if (typeof value === 'number')
-        return Number.isInteger(value) ? String(value) : String(Number(value.toFixed(6)));
+        return serializePdfNumber(value);
     if (typeof value === 'string')
         return `(${escapePdfLiteralString(value)})`;
     if (isPdfName(value))
@@ -228,7 +229,7 @@ function serializeInlineImageDict(dict) {
 export function serializePdfContentStreamAst(ast) {
     return serializePdfContentStreamAstToBuffer(ast).toString('latin1');
 }
-function serializePdfContentAstNode(node) {
+export function serializePdfContentAstNode(node) {
     if (node.operator === 'BI' && node.inlineImage) {
         const dictionary = serializeInlineImageDict(node.inlineImage.dict);
         return Buffer.concat([

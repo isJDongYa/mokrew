@@ -31,12 +31,27 @@ const xrefCompanionLimit = 8;
 const xrefStorageId = /^xref-[a-f0-9-]{36}$/u;
 type NativeDocumentCommand = Fields & { kind: string };
 const commandKind = /^[a-z][a-z0-9]*(?:\.[A-Za-z][A-Za-z0-9]*)+$/u;
+const pdfReadSelectorSchema = {
+  type: 'object',
+  required: ['scope'],
+  properties: {
+    scope: { type: 'string', enum: ['overview', 'page', 'content-stream', 'node', 'object'],
+      description: '读取当前 PDF AST。page 返回页面和内容流引用，content-stream 分页读取操作，node 读取稳定节点 ID，object 查看原生间接对象。' },
+    page: { type: 'integer', minimum: 1, description: 'scope=page 时必填，第一页为 1。' },
+    objectNumber: { type: 'integer', minimum: 1, description: 'content-stream 或 object 的对象号。' },
+    generationNumber: { type: 'integer', minimum: 0, description: 'PDF 对象代号，默认为 0。' },
+    nodeId: { type: 'string', description: 'scope=node 时必填，使用当前 AST 返回的节点 ID。' },
+    offset: { type: 'integer', minimum: 0, description: '使用上次返回的 nextOffset 继续。' },
+    limit: { type: 'integer', minimum: 1, maximum: 100 },
+  },
+  additionalProperties: false,
+};
 const nativeDocumentCommandSchema = {
   type: 'object',
   required: ['kind'],
   properties: {
     kind: { type: 'string', pattern: commandKind.source,
-      description: '原生命令类型，例如 word.setRunFormat、sheet.setCell、presentation.insertTextToken 或相应格式的其他命令。' },
+      description: '原生命令类型，例如 word.setRunFormat、sheet.setCell、presentation.insertTextToken 或 pdf.replaceText。PDF 正文替换使用当前 AST 或页面预览返回的 editTarget。' },
     paragraphId: { type: 'string', description: 'Word 段落 ID，从 document_read 的正文块中读取。' },
     startOffset: { type: 'integer', minimum: 0, description: 'Word 正文选区起点，使用 UTF-16 偏移。' },
     endOffset: { type: 'integer', minimum: 0, description: 'Word 正文选区终点，不含该位置。' },
@@ -414,6 +429,8 @@ export class Documents {
   }
   async preview(id: string, request: Fields = {}, signal?: AbortSignal): Promise<unknown> {
     const entry = this.get(id);
+    const pdfAst = request.view === 'pdf-agent-ast';
+    if (pdfAst && entry.format !== 'pdf') throw new Error('PDF AST 读取只支持 PDF 文档');
     const officeConversion = request.view === 'pdf-pptx-conversion' ? 'pptx'
       : request.view === 'pdf-xlsx-conversion' ? 'xlsx' : request.view === 'pdf-docx-conversion' ? 'docx' : undefined;
     if (officeConversion) {
@@ -449,7 +466,11 @@ export class Documents {
       }
       return { document: this.view(entry), content };
     }
-    return { document: this.view(entry), content: await provider.project(id, request, signal) };
+    const content = await provider.project(id, request, signal);
+    if (pdfAst && this.get(id).revision !== entry.revision) {
+      throw new Error('PDF 文档版本在读取期间发生变化，请重新读取');
+    }
+    return { document: this.view(entry), content };
   }
 
   private async previewPdfOffice(entry:DocumentEntry,format:'pptx'|'xlsx'|'docx',pages:unknown,context:ToolContext) {
@@ -677,8 +698,10 @@ export class Documents {
         } } : proposed;
       const result = native.apply(id, command);
       if (result && typeof result === 'object' && 'changed' in result && result.changed === false) return this.view(entry);
+      const replay = entry.format === 'pdf' && result && typeof result === 'object' && 'replayCommand' in result
+        ? nativeDocumentCommand(result.replayCommand) : command;
       if (clean > cursor) clean = -1;
-      history.splice(cursor, history.length - cursor, command);
+      history.splice(cursor, history.length - cursor, replay);
       cursor += 1;
     }
     let next = sealed;
@@ -815,7 +838,17 @@ export class Documents {
     const extension = entry.format === 'pdf' ? '.pdf' : extname(entry.name).toLowerCase();
     if (path !== entry.path && extname(path).toLowerCase() !== extension)
       throw new Error('另存路径须使用相同格式');
-    const bytes = await this.serialized(id);
+    const engine = await this.engine(entry);
+    const assertSaveRevision = () => {
+      const latest = this.get(id);
+      if (latest.revision !== entry.revision || latest.path !== entry.path || latest.version !== entry.version
+        || this.engines.get(id)?.provider !== engine || this.formatEngine(entry.format) !== engine) {
+        throw new Error('当前文档已变更，请重新保存');
+      }
+    };
+    assertSaveRevision();
+    const bytes = Buffer.from(await engine.serialize(id, this.historyLength(entry) === 0));
+    assertSaveRevision();
     for (const companion of entry.pdfXrefCompanions ?? []) {
       if (dirname(path) !== dirname(companion.path)) {
         throw new Error('此 PDF 需要配套交叉引用文件，请保存到所选文件所在的目录。');
@@ -837,12 +870,7 @@ export class Documents {
         : found && versionOf(this.files.readFileSync(path)) === entry.version;
       if (!matches) throw externalChange();
     }
-    if (current && entry.cleanCursor === entry.cursor) {
-      const latest = this.get(id);
-      if (latest.revision !== entry.revision || latest.path !== entry.path || latest.version !== entry.version)
-        throw new Error('当前文档已变更，请重新保存');
-      return this.view(latest);
-    }
+    if (current && entry.cleanCursor === entry.cursor) return this.view(entry);
     if (path !== entry.path && found) throw new Error('另存目标已存在');
     const hash = versionOf(bytes);
     const wordBackup = current?.state === 'available' && current.file.version !== hash
@@ -869,7 +897,7 @@ export class Documents {
       throw error;
     }
     const result = this.get(id);
-    (await this.engine(result)).saved(id);
+    engine.saved(id);
     return this.view(result);
   }
   async saveProtectedOfficeCopy(id: string, target: string, password: string, revision: unknown, signal: AbortSignal) {
@@ -1135,14 +1163,16 @@ export class Documents {
         return { ok: true, text: JSON.stringify(value), value, views: [{ type: 'document', resource: value.id, name: value.name }] };
       });
     }, true));
-    this.tools.register(tool('document_read', '读取共享文档引擎的结构、当前文档 revision 和预览数据。', {
-      id: text, page: { type: 'integer' },
+    this.tools.register(tool('document_read', '读取当前文档的结构和 revision。PDF 可用 pdf 指定要读取的 AST 范围。', {
+      id: text, page: { type: 'integer' }, pdf: pdfReadSelectorSchema,
     }, ['id'], (args, context) => {
       const value = document(args, context);
       return { canRetry: true,
         execute: async () => {
-          const request = context.callId === undefined ? args : {};
-          const content = await this.preview(value.id, { ...request, page: args.page ?? 1 }, context.signal);
+          const request = args.pdf === undefined
+            ? { ...(context.callId === undefined ? args : {}), page: args.page ?? 1 }
+            : { view: 'pdf-agent-ast', selector: args.pdf };
+          const content = await this.preview(value.id, request, context.signal);
           return { ok: true, text: JSON.stringify(content) };
         },
       };

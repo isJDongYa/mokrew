@@ -1,7 +1,8 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/editing/pdfTextAnnotationEditing.mjs
+import { pdfAuthoredContentDraft } from './pdfAuthoredContentDraft.js';
 import { validatePdfTextString, validateRgb } from './pdfEditingValidation.js';
-import { pdfDict as dict, pdfName as name, pdfStream as stream } from './pdfSessionMutationValues.js';
+import { pdfDict as dict, pdfName as name } from './pdfSessionMutationValues.js';
 
 export function validatePdfTextAnnotationCommand(command, { update = false } = {}) {
     const geometry = ['x', 'y', 'width', 'height'];
@@ -44,6 +45,6 @@ export function createPdfNoteAppearance(rect, color, opacity = 1, reply = false)
     const body = ['q', '/GS0 gs', `${format(width / 100)} 0 0 ${format(height / 100)} 0 0 cm`,
         `${color.map(format).join(' ')} rg`, '0.34 0.29 0.18 RG 4 w 1 j', path,
         reply ? '30 66 m 69 66 l S 30 53 m 59 53 l S' : '26 53 m 73 53 l S 26 36 m 65 36 l S', 'Q'].join('\n');
-    return stream(Buffer.from(body, 'ascii'), { Type: name('XObject'), Subtype: name('Form'), BBox: [0, 0, width, height],
+    return pdfAuthoredContentDraft(body, { Type: name('XObject'), Subtype: name('Form'), BBox: [0, 0, width, height],
         Resources: dict({ ExtGState: dict({ GS0: dict({ Type: name('ExtGState'), CA: opacity, ca: opacity }) }) }) });
 }

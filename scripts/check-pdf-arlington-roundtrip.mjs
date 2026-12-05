@@ -19,6 +19,13 @@ const { createPdf2DocumentSession } = await load(runtime, 'editing/pdfDocumentSe
 const { parsePdfDocumentModel } = await load(runtime, 'document/pdfDocumentModel.js');
 const { inspectPdfLinearization } = await load(runtime, 'document/pdfLinearization.js');
 const { createPdfPreviewDocumentSource } = await load(runtime, 'pdfEngine.js');
+const readOnlyWitness = process.env.MOKREW_PDF_READONLY_WITNESS === '1';
+const pdfFormat = readOnlyWitness
+  ? (await load(join(runtime, '../..'), 'format.js')).create({
+      context: async () => ({createCanvas, DOMMatrix, Image}),
+    }, {existsSync, readFileSync}, {})
+  : undefined;
+
 const { isPdfRef, objectKey } = await load(runtime, 'syntax/pdfValues.js');
 const { renderPdfPageToCanvas } = await load(join(tree, 'node_modules/@mokrew/document/dist/canvas'), 'pdfCanvasDevice.js');
 const environmentBonds = { requireById: id => ({
@@ -158,26 +165,36 @@ async function verify(file) {
     const nativeBefore=await pdfPages(file,original,pages.length);
     const referenceBefore=await referencePages(file,pages.length);
     result.sourceRender={echo:nativeBefore,poppler:referenceBefore};
-    phase='edit-and-save';
     const isolated=join(output,'native',sourceHash);
     mkdirSync(isolated,{recursive:true});
-    const pending=createPdf2DocumentSession(file,original,{environmentBonds});
     let saved;
     const firstDate='D:20261203000000Z';
     const date=model.resolve(model.trailer.entries.Info)?.entries.ModDate===firstDate ? 'D:20261203000001Z' : firstDate;
-    try {
-      assert.equal(pending.apply({kind:'pdf.setMetadata',values:{ModDate:date}}).changed,true);
-      saved=Buffer.from(pending.save());
-    } finally { pending.close(); }
-    assert.ok(saved.length>original.length,'the native edit wrote an incremental revision');
-    assert.deepEqual(saved.subarray(0,original.length),original);
+    if (pdfFormat) {
+      phase='read-only-save';
+      await pdfFormat.open({id:sourceHash,name:basename(file), bytes:original, history:[],cursor:0,cleanCursor:0});
+      try {
+        saved=Buffer.from(await pdfFormat.serialize(sourceHash,true));
+        assert.deepEqual(saved,original,'read-only checkpoints preserve every source byte');
+        result.saveBehavior='read-only-byte-preservation';
+      } finally { await pdfFormat.close(sourceHash); }
+    } else {
+      phase='edit-and-save';
+      const pending=createPdf2DocumentSession(file,original,{environmentBonds});
+      try {
+        assert.equal(pending.apply({kind:'pdf.setMetadata',values:{ModDate:date}}).changed,true);
+        saved=Buffer.from(pending.save());
+      } finally { pending.close(); }
+      assert.ok(saved.length>original.length,'the native edit wrote an incremental revision');
+      assert.deepEqual(saved.subarray(0,original.length),original);
+    }
     const destination=join(isolated,basename(file).replace(/\.pdf$/iu,'-reopened.pdf'));
     writeFileSync(destination,saved);
     result.reopened=destination;
     result.reopenedSha256=digest(saved);
     phase='reopen-and-compare-graph';
     const next=parsePdfDocumentModel(saved);
-    const graph=compareGraph(model,next,date);
+    const graph=pdfFormat ? {preserved:next.objects.size,retired:[],hybridTrailers:[]} : compareGraph(model,next,date);
     result.preservedOriginalObjects=graph.preserved;
     result.retiredObjects=graph.retired;
     if (graph.hybridTrailers.length) result.reachableHybridTrailers=graph.hybridTrailers;
@@ -212,6 +229,7 @@ for (const [index,file] of files.entries()) {
   results.push(result);
   console.log(index+1+'/'+files.length,result.status,basename(file),result.phase ?? '');
 }
+await pdfFormat?.release();
 const summary={treeLock, files:files.length, verified:results.filter(item=>item.status==='verified').length,
   unverified:results.filter(item=>item.status!=='verified').length};
 writeFileSync(join(output,'roundtrip.json'),JSON.stringify({summary,results},null,2)+'\n');

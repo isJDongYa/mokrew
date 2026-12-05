@@ -1,6 +1,6 @@
 // @ts-nocheck
-import { parsePdfContentStreamAst } from '../content/pdfContentStream.js';
-import { decodePdfStream } from '../content/pdfStreamContexts.js';
+import { createPdfAuthoredContentStreamAst, readEditedPdfContentStreams,
+    readPdfDocumentContentStreamAst, replacePdfContentStreamAstNodes } from '../document/pdfDocumentContentAst.js';
 import { pdfNameValue } from '../syntax/pdfValueAccessors.js';
 import { isPdfDict, isPdfRef, isPdfStream, objectKey } from '../syntax/pdfValues.js';
 import { maxPdfObjectNumber, pdfDict, pdfName, pdfRef, pdfStream, samePdfRef } from './pdfSessionMutationValues.js';
@@ -10,7 +10,7 @@ import { validateRgb } from './pdfEditingValidation.js';
 const shapeMarker = 'EchoInkReusableShape';
 const privateMarker = 'EchoInkFormInstance';
 const fillMarker = 'EchoInkFormFill';
-const programBytes = program => Buffer.from(program.join('\n') + '\n', 'ascii');
+const operator = (operator, operands = []) => ({ operator, operands });
 
 function editingPage(model, pageNumber) {
     const page = Number.isInteger(pageNumber) ? model.getPages()[pageNumber - 1] : undefined;
@@ -27,6 +27,7 @@ function mutation(model, context) {
     const { page, contents, resourceEntries, xObjectEntries } = context;
     let objectNumber = maxPdfObjectNumber(model);
     const objects = [];
+    const contentStreams = [];
     const pending = new Map();
     const next = () => pdfRef(++objectNumber);
     const put = (reference, value) => {
@@ -35,7 +36,13 @@ function mutation(model, context) {
         return reference;
     };
     const resolve = value => (isPdfRef(value) ? pending.get(objectKey(value.objectNumber, value.generationNumber)) : undefined) ?? model.resolve(value);
-    const stream = (program, metadata) => put(next(), pdfStream(programBytes(program), metadata));
+    const setContent = (ref, ast) => contentStreams.push({ ref, ast });
+    const author = (ref, operations, source) => setContent(ref, createPdfAuthoredContentStreamAst(model, ref, operations, source));
+    const stream = (program, metadata) => {
+        const reference = put(next(), pdfStream(Buffer.alloc(0), metadata));
+        author(reference, program);
+        return reference;
+    };
     const attach = reference => {
         let suffix = 1;
         while (Object.hasOwn(xObjectEntries, 'MokrewForm' + suffix)) suffix += 1;
@@ -53,10 +60,11 @@ function mutation(model, context) {
             throw new RangeError('PDF Form placement needs finite coordinates');
         }
         isolateVectorPaint(contents, resolve, stream);
-        contents.push(stream(['q', '1 0 0 1 ' + x.toFixed(6) + ' ' + y.toFixed(6) + ' cm', '/' + name + ' Do', 'Q'],
+        contents.push(stream([operator('q'), operator('cm', [1, 0, 0, 1, Number(x.toFixed(6)), Number(y.toFixed(6))]),
+            operator('Do', [pdfName(name)]), operator('Q')],
             { EchoInkFormPlacement:true }));
     };
-    return { objects, next, put, attach, place, persistPage };
+    return { changes: { objects, contentStreams }, next, put, setContent, author, stream, attach, place, persistPage };
 }
 
 export function planPdfAddReusableForm(model, command) {
@@ -66,15 +74,15 @@ export function planPdfAddReusableForm(model, command) {
     // The stream's axis-aligned BBox is also a clip. Reserve room for the authored
     // stroke, including the initial miter limit, before referencing the same stream.
     const padding = command.strokeColor ? command.strokeWidth * 5 : 0;
-    const root = native.put(native.next(), pdfStream(programBytes(vectorProgram({ ...command, x:0, y:0 })), {
+    const root = native.stream(vectorProgram({ ...command, x:0, y:0 }), {
         Type:pdfName('XObject'), Subtype:pdfName('Form'), FormType:1,
         BBox:[-padding, -padding, command.width + padding, command.height + padding],
         Resources:pdfDict({}), [shapeMarker]:pdfName(command.shape),
-    }));
+    });
     const name = native.attach(root);
     native.place(name, command.x, command.y);
     native.persistPage();
-    return { objects:native.objects };
+    return native.changes;
 }
 
 function selectedForm(model, command) {
@@ -91,8 +99,8 @@ function selectedForm(model, command) {
     const source = context.contents[position];
     const pageStream = model.resolve(source);
     if (!isPdfStream(pageStream) || pageStream.dict.entries.F !== undefined) throw new Error('PDF Form edit needs a local page content stream');
-    const bytes = decodePdfStream(pageStream);
-    const operation = parsePdfContentStreamAst(bytes).nodes[target.operatorIndex];
+    const ast = readPdfDocumentContentStreamAst(model, pageStream, { ref: source });
+    const operation = ast.nodes[target.operatorIndex];
     const name = pdfNameValue(operation?.operands[0]);
     const reference = name && context.xObjectEntries[name];
     const form = model.resolve(reference);
@@ -102,7 +110,7 @@ function selectedForm(model, command) {
         || !isPdfStream(form) || pdfNameValue(form.dict.entries.Subtype) !== 'Form' || form.dict.entries.F !== undefined) {
         throw new Error('PDF Form occurrence is stale or is not a local Form XObject');
     }
-    return { ...context, source, pageStream, bytes, operation, name, reference, form, position };
+    return { ...context, source, pageStream, ast, operatorIndex: target.operatorIndex, operation, name, reference, form, position };
 }
 
 export function planPdfPlaceReusableForm(model, command) {
@@ -111,7 +119,7 @@ export function planPdfPlaceReusableForm(model, command) {
     const native = mutation(model, context);
     native.place(context.name, command.x, command.y);
     native.persistPage();
-    return { objects:native.objects };
+    return native.changes;
 }
 
 function resourceCopy(model, value, native, copies, depth = 0) {
@@ -125,6 +133,8 @@ function resourceCopy(model, value, native, copies, depth = 0) {
         const copy = native.next();
         copies.set(key, copy);
         native.put(copy, resourceCopy(model, original, native, copies, depth + 1));
+        const edited = readEditedPdfContentStreams(model).get(key);
+        if (edited) native.author(copy, edited.nodes, edited);
         return copy;
     }
     if (Array.isArray(value)) return value.map(item => resourceCopy(model, item, native, copies, depth + 1));
@@ -144,20 +154,15 @@ function resourceCopy(model, value, native, copies, depth = 0) {
     return value;
 }
 
-function editableStreamEntries(stream) {
-    const { Length, Filter, DecodeParms, ...entries } = stream.dict.entries;
-    return entries;
-}
-
 export function planPdfDetachFormInstance(model, command) {
     const context = selectedForm(model, command);
     const { form, page } = context;
     const native = mutation(model, context);
+    const formAst = readPdfDocumentContentStreamAst(model, form, { ref: context.reference });
     let localResources = model.resolve(form.dict.entries.Resources);
     if (!localResources) {
-        const ops = parsePdfContentStreamAst(decodePdfStream(form)).nodes;
         const namedOperators = new Set(['Do', 'Tf', 'gs', 'sh', 'cs', 'CS', 'scn', 'SCN', 'BDC', 'DP']);
-        if (ops.some(node => namedOperators.has(node.operator)) || Object.hasOwn(page.resources.entries,'ColorSpace')) {
+        if (formAst.nodes.some(node => namedOperators.has(node.operator)) || Object.hasOwn(page.resources.entries,'ColorSpace')) {
             throw new Error('This older Form requires inherited resources');
         }
         localResources = pdfDict({});
@@ -165,32 +170,39 @@ export function planPdfDetachFormInstance(model, command) {
     if (!isPdfDict(localResources)) throw new Error('PDF Form requires a valid resource dictionary');
     const root = native.next();
     const copies = new Map([[objectKey(context.reference.objectNumber, context.reference.generationNumber), root]]);
-    const directColors = parsePdfContentStreamAst(decodePdfStream(form)).nodes.filter(node => node.operator === 'rg' && !node.operandError);
+    const directColors = formAst.nodes.filter(node => node.operator === 'rg' && !node.operandError);
     const cloned = resourceCopy(model, pdfStream(form.data, { ...form.dict.entries, Resources:localResources,
         [privateMarker]:true, [fillMarker]:directColors.length === 1 }), native, copies);
     native.put(root, cloned);
+    native.author(root, formAst.nodes, formAst);
     const name = native.attach(root);
-    replaceFormInvocation(model, context, native, '/' + name + ' Do');
-    return { objects:native.objects };
+    replaceFormInvocation(model, context, native, name);
+    return native.changes;
 }
 
-function replaceFormInvocation(model, context, native, replacement) {
-    const { bytes, operation, position, pageStream, contents, source, page } = context;
-    const updated = Buffer.concat([bytes.subarray(0, operation.sourceSpan.start), Buffer.from(replacement, 'ascii'),
-        bytes.subarray(operation.sourceSpan.end)]);
+function replaceFormInvocation(model, context, native, replacementName) {
+    const { ast, operation, operatorIndex, position, pageStream, contents, source, page } = context;
+    const operators = replacementName === undefined ? ast.nodes.toSpliced(operatorIndex, 1)
+        : ast.nodes.toSpliced(operatorIndex, 1, { ...operation, operands: [pdfName(replacementName)] });
     const pageKey = objectKey(page.pageRef.objectNumber, page.pageRef.generationNumber);
     const incoming = model.objectReferences.incoming.get(objectKey(source.objectNumber, source.generationNumber)) ?? [];
     const exclusive = contents.filter(ref => samePdfRef(ref, source)).length === 1 && incoming.every(owner => owner.fromKey === pageKey);
     if (!exclusive && page.dict.entries.StructParents !== undefined) throw new Error('PDF Form occurrence has shared tagged page content');
-    contents[position] = native.put(exclusive ? source : native.next(), pdfStream(updated, editableStreamEntries(pageStream)));
+    if (exclusive) native.setContent(source, replacePdfContentStreamAstNodes(ast, operators));
+    else {
+        const { Length, ...entries } = pageStream.dict.entries;
+        const reference = native.put(native.next(), pdfStream(pageStream.data, entries));
+        native.author(reference, operators, ast);
+        contents[position] = reference;
+    }
     native.persistPage();
 }
 
 export function planPdfDeleteFormInstance(model, command) {
     const context = selectedForm(model, command);
     const native = mutation(model, context);
-    replaceFormInvocation(model, context, native, '\n');
-    return { objects:native.objects };
+    replaceFormInvocation(model, context, native);
+    return native.changes;
 }
 
 export function planPdfSetFormInstanceFill(model, command) {
@@ -206,17 +218,16 @@ export function planPdfSetFormInstanceFill(model, command) {
     const occurrences = context.contents.reduce((count, source) => {
         const stream = model.resolve(source);
         if (!isPdfStream(stream) || stream.dict.entries.F !== undefined) throw new Error('PDF Form fill requires local content streams');
-        return count + parsePdfContentStreamAst(decodePdfStream(stream)).nodes.filter(node =>
+        return count + readPdfDocumentContentStreamAst(model, stream, { ref: source }).nodes.filter(node =>
             node.operator === 'Do' && pdfNameValue(node.operands[0]) === context.name).length;
     }, 0);
     if (occurrences !== 1) throw new Error('PDF Form resource is shared by multiple placements');
-    const bytes = decodePdfStream(form);
-    const colors = parsePdfContentStreamAst(bytes).nodes.filter(node => node.operator === 'rg' && !node.operandError);
+    const ast = readPdfDocumentContentStreamAst(model, form, { ref: reference });
+    const colors = ast.nodes.filter(node => node.operator === 'rg' && !node.operandError);
     if (colors.length !== 1) throw new Error('The selected Form shape has no single editable RGB fill');
-    const segment = colors[0].sourceSpan;
-    const fill = command.fillColor.map(value => value.toFixed(6)).join(' ') + ' rg';
-    const updated = Buffer.concat([bytes.subarray(0, segment.start), Buffer.from(fill, 'ascii'), bytes.subarray(segment.end)]);
-    return { objects:[{ ref:reference, value:pdfStream(updated, editableStreamEntries(form)) }] };
+    const nodes = ast.nodes.map(node => node === colors[0]
+        ? { ...node, operands: command.fillColor.map(value => Number(value.toFixed(6))) } : node);
+    return { objects: [], contentStreams: [{ ref: reference, ast: replacePdfContentStreamAstNodes(ast, nodes) }] };
 }
 
 export function pdfFormOccurrenceProperties(stream) {

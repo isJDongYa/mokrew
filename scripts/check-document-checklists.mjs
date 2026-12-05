@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { isDeepStrictEqual } from 'node:util';
 import { basename, join, resolve } from 'node:path';
 import { after, test } from 'node:test';
 import { unzipSync, zipSync } from 'fflate';
@@ -19,6 +20,7 @@ import { parseOoxmlXml } from '../dist/tree/node_modules/@mokrew/document/dist/o
 import { createPptxDocumentSession } from '../dist/tree/node_modules/@mokrew/growth.document.pptx/dist/engine/pptxRuntime/session.js';
 import { createPdf2DocumentSession } from '../dist/tree/node_modules/@mokrew/growth.document.pdf/dist/engine/pdfRuntime/editing/pdfDocumentSession.js';
 import { extractPdfDocumentStructure } from '../dist/tree/node_modules/@mokrew/growth.document.pdf/dist/engine/pdfRuntime/document/pdfDocumentStructure.js';
+import { readPdfDocumentContentStreamAst } from '../dist/tree/node_modules/@mokrew/growth.document.pdf/dist/engine/pdfRuntime/document/pdfDocumentAst.js';
 import { parsePdfXfdfFields } from '../dist/tree/node_modules/@mokrew/growth.document.pdf/dist/engine/pdfRuntime/document/pdfXfdf.js';
 import { parsePdfXfdfAnnotations } from '../dist/tree/node_modules/@mokrew/growth.document.pdf/dist/engine/pdfRuntime/document/pdfXfdfAnnotations.js';
 import { createPdfPreviewDocumentSourceFromModel } from '../dist/tree/node_modules/@mokrew/growth.document.pdf/dist/engine/pdfRuntime/pdfEngine.js';
@@ -113,6 +115,14 @@ function nativeChange(format, sample, command, verify) {
   verify(engine[format](basename(path), bytes), bytes, true);
   assert.deepEqual(readFileSync(path), input, 'Fixture originals must be preserved');
   return bytes;
+}
+
+function pdfDrawingStream(session, source) {
+  const ref = typeof source === 'string' ? {
+    kind: 'ref', objectNumber: Number(source.split(':')[0]), generationNumber: Number(source.split(':')[1]),
+  } : source;
+  const model = session.ast().model;
+  return readPdfDocumentContentStreamAst(model, model.resolve(ref), { ref });
 }
 
 test('DOCX-P084 body blocks preserve interleaving of intro, table, and closing text', () => {
@@ -7882,7 +7892,10 @@ test('PDF-E190 preserves rotated appearance placement, working page resources an
     const stamp = taggedPdfObject(session, 0);
     assert.deepEqual(stamp.dict.entries.Matrix, [0, 1, -1, 0, 20, -13]);
     const page = model.getPages()[1];
-    assert.match(model.resolve(page.dict.entries.Contents.at(-1)).data.toString(), /5\.25 0 0 1\.9 406\.75 298 cm\n\/MokrewFlatten1 Do/u);
+    const placement = pdfDrawingStream(session, page.dict.entries.Contents.at(-1));
+    const draw = placement.nodes.findIndex(node => node.operator === 'Do');
+    assert.deepEqual(placement.nodes[draw-1].operands, [5.25, 0, 0, 1.9, 406.75, 298]);
+    assert.equal(placement.nodes[draw].operands[0].value, 'MokrewFlatten1');
     const annots = pdfStructure(session).pageAnnotations.get(2);
     assert.equal(annots.some(annotation => annotation.contents === 'Rotated result stamp'), false);
     assert.ok(annots.some(annotation => annotation.contents === 'Keep this review marker'));
@@ -7932,10 +7945,13 @@ const annotationCases = [
 ];
 for (const [id, type, command, verify] of annotationCases) {
   test(`PDF-E${id} ${type} creation writes an editable annotation with a native normal appearance`, () => {
-    nativeChange('pdf', 18, command, session => {
+    nativeChange('pdf', 18, command, (session, _bytes, reopened) => {
       const item = reviewPage(session).at(-1);
       assert.equal(item.subtype, type);
       assert.ok(item.id && item.ref && item.appearance.normal[0].ref);
+      const appearance = pdfDrawingStream(session, item.appearance.normal[0].ref);
+      assert.ok(appearance.nodes.length > 0);
+      if (!reopened) assert.ok(session.ast().contentStreams.has(item.appearance.normal[0].ref.replace(':',' ')));
       assert.equal(reviewNote(session).title, 'Ada');
       verify(item, session);
     });
@@ -7945,10 +7961,9 @@ const editOutline = (session, kind, properties) => reviewAdd(kind, { annotationI
 test('PDF-E155 changes the painted annotation color and native /C entry', () => {
   nativeChange('pdf', 18, session => editOutline(session, 'updateShapeAnnotation', { color: [0.1, 0.4, 0.7] }), session => {
     const item = reviewNote(session, 'Handoff outline');
-    const model = session.ast().model;
-    const source = model.resolve(pdfRef(Number(item.appearance.normal[0].ref.split(':')[0]))).data.toString();
+    const source = pdfDrawingStream(session, item.appearance.normal[0].ref);
     assert.deepEqual(item.color, [0.1, 0.4, 0.7]);
-    assert.match(source, /0\.1 0\.4 0\.7 RG/u);
+    assert.deepEqual(source.nodes.find(node => node.operator === 'RG').operands, [0.1, 0.4, 0.7]);
   });
 });
 test('PDF-E156 writes opacity both to the annotation and its native appearance graphics state', () => {
@@ -7972,9 +7987,9 @@ test('PDF-E158 writes dashed border style and width into /BS and the visible For
   nativeChange('pdf', 18, session => editOutline(session, 'updateShapeAnnotation', { borderStyle: 'D', width: 3.5 }), session => {
     const item = reviewNote(session, 'Handoff outline');
     assert.deepEqual([item.borderStyle.style, item.borderStyle.width, item.borderStyle.dashPattern], ['D', 3.5, [4, 3]]);
-    const source = session.ast().model.resolve(pdfRef(Number(item.appearance.normal[0].ref.split(':')[0]))).data.toString();
-    assert.match(source, /3\.5 w/u);
-    assert.match(source, /\[4 3\] 0 d/u);
+    const source = pdfDrawingStream(session, item.appearance.normal[0].ref);
+    assert.deepEqual(source.nodes.find(node => node.operator === 'w').operands, [3.5]);
+    assert.deepEqual(source.nodes.find(node => node.operator === 'd').operands, [[4, 3], 0]);
   });
 });
 for (const [id, state] of [[159, undefined], [160, 'Completed'], [161, 'None']]) {
@@ -8640,6 +8655,13 @@ test('PDF-R031 reports an unreadable page and still searches the remaining nativ
   assert.ok(content.matches.some(match => match.page === 2 && match.text.includes(text)));
 });
 
+const pdfOperations = (model, stream) => readPdfDocumentContentStreamAst(model, stream).nodes
+  .map(({ operator, operands }) => [operator, ...operands]);
+function pdfOperatorSequence(operations, sequence) {
+  return operations.findIndex((_operation, index) =>
+    sequence.every((expected, offset) => isDeepStrictEqual(operations[index + offset], expected)));
+}
+
 const recognizedPdf = (pages) => ({ kind: 'pdf.writeOcrTextLayer', pages });
 const syntheticOcr = [
   { pageNumber: 1, runs: [{ text: 'Calibration marker OCR-DELTA-20', rect: [41, 569, 331, 587], confidence: 1 },
@@ -8681,13 +8703,17 @@ test('PDF-E194 offers installed device languages and uses Chinese on a rotated, 
 });
 
 test('PDF-E203 PDF-E204 PDF-R058 writes a native invisible text layer with Unicode, source rectangles and undo/redo', async () => {
-  const saved = nativeChange('pdf', 20, recognizedPdf(syntheticOcr), session => {
+  const saved = nativeChange('pdf', 20, recognizedPdf(syntheticOcr), (session, _bytes, reopened) => {
     const model = session.ast().model;
     for (const source of syntheticOcr) {
       const page = model.getPages()[source.pageNumber - 1];
       const streams = page.contents.filter(stream => stream.dict.entries.EchoInkOCR === true);
       assert.equal(streams.length, source.runs.length);
-      assert.ok(streams.every(stream => /\b3 Tr\b/u.test(stream.data.toString())));
+      for (const stream of streams) {
+        const content = readPdfDocumentContentStreamAst(model, stream);
+        assert.ok(content.nodes.some(({ operator, operands }) => operator === 'Tr' && operands[0] === 3));
+        if (reopened) assert.match(stream.data.toString(), /\b3 Tr\b/u);
+      }
       const fonts = model.resolve(page.resources.entries.Font)?.entries;
       const font = model.resolve(Object.values(fonts).find(ref => model.resolve(ref)?.entries.EchoInkOCRFont));
       assert.equal(font.entries.Subtype.value, 'Type3');
@@ -8760,7 +8786,13 @@ test('PDF-E205 writes visible editable OCR blocks, edits both scripts after reop
     const layers = saved.ast().model.getPages()[index].contents;
     const generated = layers.find(layer => layer.dict.entries.EchoInkOCRText);
     assert.ok(generated);
-    assert.match(generated.data.toString(), /\bre f\s+Q[\s\S]+\b0 Tr\b[\s\S]+\bTj\b/u);
+    const operations = pdfOperations(saved.ast().model, generated);
+    const rect = operations.findIndex(([operator]) => operator === 're');
+    assert.ok(rect >= 0);
+    assert.deepEqual(operations.slice(rect + 1, rect + 3), [['f'], ['Q']]);
+    const rendering = pdfOperatorSequence(operations, [['Tr', 0]]);
+    assert.ok(rendering > rect + 2);
+    assert.ok(operations.slice(rendering + 1).some(([operator]) => operator === 'Tj'));
     assert.ok(generated.dict.entries.EchoInkOCRBox.every((value, index) => Math.abs(value - page.runs[0].rect[index]) < .000001));
     assert.ok(originalSession.ast().model.getPages()[index].contents.every(original =>
       layers.some(layer => layer.data.equals(original.data))));
@@ -8804,9 +8836,9 @@ test('PDF-E221 preserves two independent selected lines in a native Redact annot
     const model = session.ast().model;
     const [ref] = model.resolve(model.getPages()[0].dict.entries.Annots);
     const annotation = model.resolve(ref).entries;
-    const normal = model.resolve(annotation.AP.entries.N);
-    assert.equal((normal.data.toString().match(/^S$/gmu) ?? []).length, 2);
-    assert.doesNotMatch(normal.data.toString(), /^f$/mu);
+    const normal = pdfDrawingStream(session, annotation.AP.entries.N);
+    assert.equal(normal.nodes.filter(node => node.operator === 'S').length, 2);
+    assert.equal(normal.nodes.some(node => node.operator === 'f'), false);
     assert.ok(scanAssets(session).readTextPages('HARBOR PRIVATE ALPHA').length);
   });
   writeResult('pdf-25-two-text-redaction-marks.pdf', saved);
@@ -9096,7 +9128,7 @@ test('PDF-E226 PDF-E230 removes only selected glyph operands and their marked-co
   assert.equal(preserved.entries.ActualText,undefined);
   const page = model.getPages()[0];
   assert.equal(page.contents.length,3);
-  assert.match(page.contents[1].data.toString('latin1'),/\/Span << \/MCID 0 >> BDC/u);
+  assert.ok(pdfOperatorSequence(pdfOperations(model, page.contents[1]), [['BDC', pdfName('Span'), pdfDict({ MCID:0 })]]) >= 0);
   const pending = model.getPages().flatMap(item => model.resolve(item.dict.entries.Annots) ?? []);
   assert.equal(pending.filter(ref=>model.resolve(ref)?.entries.Subtype?.value === 'Redact').length,2);
   assert.deepEqual(readFileSync(path),original);
@@ -9118,7 +9150,11 @@ test('PDF-E226 PDF-E229 rewrites both quote operators on a rotated page and remo
   const pages = model.getPages();
   assert.deepEqual(pages[0].cropBox,[22,30,530,680]);
   assert.equal(pages[0].rotation,90);
-  assert.match(pages[0].contents[1].data.toString('latin1'),/2 Tw\n0\.4 Tc\nT\*\n\[.*\] TJ/u);
+  const quote = pdfOperations(model, pages[0].contents[1]);
+  const spaced = pdfOperatorSequence(quote, [['Tw',2], ['Tc',0.4], ['T*']]);
+  assert.ok(spaced >= 0);
+  assert.equal(quote[spaced + 3][0], 'TJ');
+  assert.ok(Array.isArray(quote[spaced + 3][1]));
   const ocr = pages[1].contents.filter(stream=>stream.dict.entries.EchoInkOCR === true);
   assert.equal(ocr.length,1);
   assert.equal(ocr[0].dict.entries.EchoInkOCRText,undefined);
@@ -9186,16 +9222,22 @@ test('PDF-E227 physically subtracts overlapping and microscopic marks from nativ
   assert.deepEqual(pages[1].cropBox,[24,40,588,756]);
   assert.equal(pages[1].rotation,90);
   const { decodePdfStream } = await import('../dist/tree/node_modules/@mokrew/growth.document.pdf/dist/engine/pdfRuntime/content/pdfStreamContexts.js');
-  const pageStream = index => pages[index].contents.map(stream=>decodePdfStream(stream).toString('latin1')).join('\n');
-  assert.doesNotMatch(pageStream(0),/80 300 420 180 re|230 370 20 18 re/u);
-  const micro = pageStream(0).split('0.71 0.23 0.17 rg')[1].split('\nf')[0];
-  const bands = [...micro.matchAll(/^([\d.]+) ([\d.]+) ([\d.]+) ([\d.]+) re$/gmu)]
-    .map(match=>match.slice(1).map(value=>Math.round(Number(value)*1_000_000)));
+  const operations = pages[0].contents.flatMap(stream => pdfOperations(model, stream));
+  assert.equal(pdfOperatorSequence(operations, [['re',80,300,420,180]]), -1);
+  assert.equal(pdfOperatorSequence(operations, [['re',230,370,20,18]]), -1);
+  const micro = pdfOperatorSequence(operations, [['rg',0.71,0.23,0.17]]);
+  assert.ok(micro >= 0);
+  const fill = operations.findIndex(([operator], index) => index > micro && operator === 'f');
+  assert.ok(fill > micro);
+  const bands = operations.slice(micro + 1, fill).filter(([operator]) => operator === 're')
+    .map(([, ...values]) => values.map(value => Math.round(value * 1_000_000)));
   assert.equal(bands.length,4);
   assert.equal(bands.reduce((total,[,,w,h])=>total+w*h,0),76_000_000);
   assert.ok(bands.every(([x,y,w,h])=> x+w<=60_000_002 || x>=60_000_004 || y+h<=563_000_000 || y>=573_000_000));
-  assert.doesNotMatch(pageStream(1),/50\.125 80\.25 240 100\.5 re|STATION-28/u);
-  assert.match(pageStream(0),/69 210 m 153 188 242 245 330 221 c S/u);
+  const rotated = pages[1].contents.flatMap(stream => pdfOperations(model, stream));
+  assert.equal(pdfOperatorSequence(rotated, [['re',50.125,80.25,240,100.5]]), -1);
+  assert.ok(pages[1].contents.every(stream => !decodePdfStream(stream).includes(Buffer.from('STATION-28'))));
+  assert.ok(pdfOperatorSequence(operations, [['m',69,210], ['c',153,188,242,245,330,221], ['S']]) >= 0);
   assert.ok(scanAssets(session).readTextPages('Public: mounting side').length);
   assert.deepEqual(readFileSync(path),original);
   writeResult('pdf-28-rectangular-redacted-copy.pdf',output);
@@ -9210,16 +9252,23 @@ test('PDF-E227 saves curved stroke outlines, complex fill and oblique cuts, incl
   const output = Buffer.from(base64,'base64');
   const model = engine.pdf('clipped.pdf',output).ast().model;
   const pages = model.getPages();
-  const native = page => pages[page].contents.map(stream=>stream.data.toString('latin1'));
-  const curved = native(2).join('\n');
-  assert.doesNotMatch(curved,/64 420 m 140 490 230 380 320 455 c S|374 386 180 131 re|76 240 199 79 re/u);
-  assert.match(curved,/q\n0\.66 0\.25 0\.25 rg\n[-\d. ]+ m[\s\S]+ c[\s\S]+f\*\nQ/u);
-  const [ ,splitBefore,splitAfter,shared] = native(3);
-  assert.equal(splitBefore.trim(),'0.23 0.43 0.64 rg');
-  assert.doesNotMatch(splitAfter,/90 300 180 100 re W f/u);
-  assert.match(splitAfter,/W\nn/u);
-  assert.deepEqual(shared,native(4)[1]);
-  assert.match(shared,/360 225 180 87 re f/u);
+  const curved = pages[2].contents.flatMap(stream => pdfOperations(model, stream));
+  assert.equal(pdfOperatorSequence(curved, [['m',64,420], ['c',140,490,230,380,320,455], ['S']]), -1);
+  assert.equal(pdfOperatorSequence(curved, [['re',374,386,180,131]]), -1);
+  assert.equal(pdfOperatorSequence(curved, [['re',76,240,199,79]]), -1);
+  const painted = pdfOperatorSequence(curved, [['q'], ['rg',0.66,0.25,0.25]]);
+  assert.ok(painted >= 0);
+  assert.equal(curved[painted + 2][0], 'm');
+  const outline = curved.slice(painted + 3);
+  const fill = pdfOperatorSequence(outline, [['f*'], ['Q']]);
+  assert.ok(fill >= 0 && outline.slice(0, fill).some(([operator]) => operator === 'c'));
+  const [, splitBefore, splitAfter, shared] = pages[3].contents;
+  assert.deepEqual(pdfOperations(model, splitBefore), [['rg',0.23,0.43,0.64]]);
+  const clipped = pdfOperations(model, splitAfter);
+  assert.equal(pdfOperatorSequence(clipped, [['re',90,300,180,100], ['W'], ['f']]), -1);
+  assert.ok(pdfOperatorSequence(clipped, [['W'], ['n']]) >= 0);
+  assert.deepEqual(shared.data, pages[4].contents[1].data);
+  assert.ok(pdfOperatorSequence(pdfOperations(model, shared), [['re',360,225,180,87], ['f']]) >= 0);
   writeResult('pdf-28-curved-and-clipped-redacted-copy.pdf',output);
 });
 
@@ -9319,10 +9368,10 @@ test('PDF-E206 preserves every original content stream and identifies previous l
 });
 
 function nativeFormChange(fieldName, value, verify) {
-  return nativeChange('pdf', 14, pdfValue(fieldName, value), session => {
+  return nativeChange('pdf', 14, pdfValue(fieldName, value), (session, _bytes, reopened) => {
     const field = namedField(formSample(session), fieldName);
     assert.deepEqual(field.value, value === null ? undefined : value);
-    verify?.(field, session);
+    verify?.(field, session, reopened);
   });
 }
 test('PDF-E167 writes a multiline field value, preserves its parent and reloads it through the native AST', () => {
@@ -9334,9 +9383,8 @@ test('PDF-E167 writes a multiline field value, preserves its parent and reloads 
 test('PDF-E168 writes only valid choice exports and generates the matching visible display label', () => {
   assert.throws(() => open('pdf', 14).apply(pdfValue('status', 'Review complete')), /not present in Opt/u);
   nativeFormChange('status', 'R', (field, session) => {
-    const appearance = field.widgets[0].appearance.normal[0].ref.split(':').join(' ');
-    const stream = session.ast().model.objects.get(appearance).value;
-    assert.match(stream.data.toString('latin1'), /\(Review complete\) Tj/u);
+    const stream = pdfDrawingStream(session, field.widgets[0].appearance.normal[0].ref);
+    assert.deepEqual(stream.nodes.find(node => node.operator === 'Tj').operands, ['Review complete']);
   });
 });
 test('PDF-E169 writes a checkbox value and selects the corresponding Off appearance', () => {
@@ -9348,10 +9396,13 @@ test('PDF-E170 selects a single radio widget and rejects clearing a NoToggleToOf
 });
 test('PDF-E171 regenerates the text Widget appearance after the native value changes', () => {
   const original = namedField(formSample(), 'inspection.memo').widgets[0].appearance.normal[0].ref;
-  nativeFormChange('inspection.memo', 'Bay 10\nOK', (field, session) => {
+  nativeFormChange('inspection.memo', 'Bay 10\nOK', (field, session, reopened) => {
     const next = field.widgets[0].appearance.normal[0].ref;
     assert.notEqual(next, original);
-    assert.match(session.ast().model.objects.get(next.replace(':', ' ')).value.data.toString('latin1'), /\(Bay 10\) Tj\nT\*\n\(OK\) Tj/u);
+    const content = pdfDrawingStream(session, next);
+    const text = content.nodes.filter(node => node.operator === 'Tj' || node.operator === 'T*');
+    assert.deepEqual(text.map(({operator,operands}) => [operator,operands]), [['Tj',['Bay 10']],['T*',[]],['Tj',['OK']]]);
+    if (!reopened) assert.ok(session.ast().contentStreams.has(next.replace(':',' ')));
   });
 });
 test('PDF-E173 enforces inherited MaxLen before writing any native object', () => {
@@ -9607,7 +9658,8 @@ test('PDF-E234 inserts and replaces a native editable signature widget appearanc
     assert.notDeepEqual(first, originalFirst);
     const form = model.resolve(first);
     assert.equal(form.dict.entries.Subtype.value, 'Form');
-    assert.match(form.data.toString('ascii'), /\/MokrewSignature Do/u);
+    const draw = pdfDrawingStream(session, first).nodes.find(node => node.operator === 'Do');
+    assert.equal(draw.operands[0].value, 'MokrewSignature');
     const image = model.resolve(form.dict.entries.Resources.entries.XObject.entries.MokrewSignature);
     assert.equal(image.dict.entries.Subtype.value, 'Image');
     assert.equal(image.dict.entries.Width, 180);
@@ -9678,11 +9730,12 @@ test('PDF-E235 PDF-E236 authenticates, lists, renames and removes selectable RSA
   assert.equal(renamed.label, 'Operations RSA test');
   assert.equal(renamed.fingerprint, rsa.fingerprint);
   assert.equal(renamed.id, rsa.id);
-  const statePath = join(area, 'state', 'state.json');
-  const stateText = readFileSync(statePath, 'utf8');
-  assert.ok(!stateText.includes(signing31TestAssets.rsa.password) && !stateText.includes(signing31TestAssets.ec.password));
-  const stored = JSON.parse(stateText).pdfSigningCertificates;
-  const protectedPath = join(area, 'state', 'credentials', stored.find(item => item.id === ec.id).credential);
+  const { app, credentials } = runtime.store.paths;
+  const stores = [app, app + '-wal'].filter(existsSync).map(path => readFileSync(path));
+  assert.ok(stores.length && stores.every(database => !database.includes(signing31TestAssets.rsa.password)
+    && !database.includes(signing31TestAssets.ec.password)));
+  const stored = runtime.store.read().pdfSigningCertificates;
+  const protectedPath = join(credentials, 'entries', stored.find(item => item.id === ec.id).credential);
   assert.ok(!readFileSync(protectedPath).equals(readFileSync(signing31TestAssets.ec.path)), 'the encrypted PKCS #12 has an additional vault envelope');
   assert.ok(!JSON.stringify(await signing31List()).includes(stored[0].credential), 'only opaque public IDs leave the credential owner');
   assert.deepEqual((await runtime.dispatch('document.pdfSigningRemove', { certificate: ec.id })).map(item => item.id), [rsa.id]);

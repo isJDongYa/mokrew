@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { copyFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-const pdf='pdf-50-canal-native-links-bookmarks-and-text.pdf';
-export const pdfTextStyleFixtures=[pdf];
+const pdf='pdf-50-text-style-input.pdf';
+export const pdfTextStyleFixtures=[['pdf-50-canal-native-links-bookmarks-and-text.pdf',pdf]];
 const canvas='.pdf-stage[data-page="1"] canvas.pdf-page';
 const original='UPPER RED TIDE LOWER';
 const title='A. Portrait crop witness';

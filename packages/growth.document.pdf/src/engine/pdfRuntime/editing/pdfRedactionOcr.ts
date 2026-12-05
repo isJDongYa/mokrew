@@ -1,6 +1,5 @@
 // @ts-nocheck
-import { parsePdfContentStreamAst } from '../content/pdfContentStream.js';
-import { decodePdfStream } from '../content/pdfStreamContexts.js';
+import { readPdfDocumentContentStreamAst } from '../document/pdfDocumentAst.js';
 import { multiplyPdfMatrix } from '../geometry/pdfGeometry.js';
 import { pdfNameValue } from '../syntax/pdfValueAccessors.js';
 import { isPdfDict, isPdfName, isPdfStream } from '../syntax/pdfValues.js';
@@ -25,7 +24,7 @@ function glyphSource(model, font, code, blank, cache) {
     const stream = name && model.resolve(procedures?.entries[name]);
     if (name !== 'g' + code || !Number.isFinite(width) || !isPdfStream(stream)) throw invalidOcr();
     if (!cache.has(stream)) {
-        const { nodes, trailingOperandCount } = parsePdfContentStreamAst(decodePdfStream(stream));
+        const { nodes, trailingOperandCount } = readPdfDocumentContentStreamAst(model, stream);
         if (trailingOperandCount || nodes[0]?.operator !== 'd1' || !nodes.slice(1).every(node => 'mlchf'.includes(node.operator) && node.operator.length === 1)) {
             throw invalidOcr();
         }
@@ -51,7 +50,7 @@ export function verifyNativePdfOcrBounds(model, page, stream, state, pageMatrix)
     const bounds = normalizedBox(entries.EchoInkOCRBounds);
     if (!bounds || bounds[0] >= bounds[2] || bounds[1] >= bounds[3] || state.ctm.some((n,i) => n !== pageMatrix[i])
         || state.text.charSpacing !== 0 || state.text.wordSpacing !== 0 || state.text.textRise !== 0) throw invalidOcr();
-    const { nodes, trailingOperandCount } = parsePdfContentStreamAst(decodePdfStream(stream));
+    const { nodes, trailingOperandCount } = readPdfDocumentContentStreamAst(model, stream);
     const visible = typeof entries.EchoInkOCRText === 'string';
     const grammar = visible ? /^q q cm rg re f Q rg BT Tr Tz Tm (?:Tf Tj )+ET Q$/u
         : /^q BT Tr Tz Tm (?:Tf Tj )+ET Q$/u;

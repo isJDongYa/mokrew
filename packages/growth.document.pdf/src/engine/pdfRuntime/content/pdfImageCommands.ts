@@ -141,7 +141,7 @@ export function createPdfImageResourceSnapshot({ filePath, pageNumber, name, str
     };
 }
 
-export function pdfImageEditContext(source, operatorIndex, nodes, imageName) {
+export function pdfImageEditContext(source, operatorIndex, nodes, imageName, astSelection) {
     if (!source || !Number.isSafeInteger(operatorIndex)) return undefined;
     const propertiesIndex = operatorIndex - (pdfImageOpacityResource(nodes[operatorIndex - 1]) ? 1 : 0);
     const crop = pdfImageClipBeforeDraw(nodes, propertiesIndex);
@@ -164,6 +164,8 @@ export function pdfImageEditContext(source, operatorIndex, nodes, imageName) {
             streamGenerationNumber: source.generationNumber,
             transformOperatorIndex,
             operatorIndex,
+            ...astSelection,
+            ...(astSelection && transform.meta?.nodeId ? { transformNodeId:transform.meta.nodeId } : {}),
         }),
         placement,
         ...(crop ? { crop } : {}),

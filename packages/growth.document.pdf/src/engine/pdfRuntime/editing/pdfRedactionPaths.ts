@@ -105,9 +105,8 @@ function nativeContours(svg) {
     return nodes;
 }
 
-function pathText(nodes) {
-    const numeric = value => value.toFixed(10).replace(/\.?0+$/u,'');
-    return nodes.map(({ operator, operands }) => [...operands.map(numeric),operator].join(' ')).join('\n');
+function pathOperations(nodes) {
+    return nodes.map(({ operator, operands }) => op(operator, operands.map(value => Number(value.toFixed(10)))));
 }
 
 function boundsOf(path) {
@@ -160,7 +159,7 @@ function rectDifference(candidate, masks, paint) {
         if (remaining.length > 4096) throw invalidGeometry();
     }
     const commands = remaining.map(([a,b,c,d]) => op('re',[a,b,c-a,d-b].map(value=>value/unit)));
-    return { hits, body:commands.length ? pathText([...commands,op(paint)]) : '' };
+    return { hits, body:commands.length ? pathOperations([...commands,op(paint)]) : [] };
 }
 
 // Expand only the general boolean-operation mask. Its boundary must remain
@@ -201,7 +200,7 @@ function cutPath(path, candidate, masks, paint, canvas) {
         if (exact) return exact;
     }
     const bounds = boundsOf(path);
-    if (!nonempty(bounds)) return { hits:new Set(), body:'' };
+    if (!nonempty(bounds)) return { hits:new Set(), body:[] };
     const original = path;
     const hits = new Set();
     let remaining = new Path2D(original);
@@ -211,9 +210,9 @@ function cutPath(path, candidate, masks, paint, canvas) {
         const margin = Math.max(4e-6,Math.max(...bounds.map(Math.abs),...shape.flat().map(Math.abs))*4e-7);
         remaining = remaining.op(polygonPath(Path2D,paddedPolygon(shape,margin)),PathOp.Difference);
     }
-    if (!hits.size) return { hits, body:'' };
+    if (!hits.size) return { hits, body:[] };
     const svg = remaining.toSVGString();
-    if (!svg) return { hits, body:'' };
+    if (!svg) return { hits, body:[] };
     const contours = nativeContours(svg);
     const fill = remaining.getFillType();
     if (fill !== FillType.EvenOdd && fill !== FillType.Winding) throw invalidGeometry();
@@ -221,7 +220,7 @@ function cutPath(path, candidate, masks, paint, canvas) {
     if (!replay) throw invalidGeometry();
     replay.setFillType(fill);
     for (const { source } of masks) if (visibleIntersection(replay,source,canvas)) throw invalidGeometry();
-    return { hits, body:pathText([...contours,op(fill === FillType.EvenOdd ? 'f*' : 'f')]) };
+    return { hits, body:pathOperations([...contours,op(fill === FillType.EvenOdd ? 'f*' : 'f')]) };
 }
 
 function strokeOutline(path, state, canvas) {
@@ -238,7 +237,7 @@ function strokeOutline(path, state, canvas) {
     return path.stroke({ width:state.lineWidth,cap,join,miterLimit:state.miterLimit });
 }
 
-export function createPdfPathRedactionPlanner(groups, canvas, serialize) {
+export function createPdfPathRedactionPlanner(groups, canvas) {
     if (!canvas?.Path2D) return undefined;
     if (groups.reduce((count,group) => count+group.regions.length,0)>4096) throw invalidGeometry();
     let segments = [];
@@ -256,10 +255,9 @@ export function createPdfPathRedactionPlanner(groups, canvas, serialize) {
         if (previous?.source === source) {
             if (previous.index+1 !== index) return false;
             previous.index = index;
-            previous.end = node.sourceSpan.end;
         } else {
             if (previous && (index !== 0 || ranges.some(range => range.source === source))) return false;
-            ranges.push({ source,index,...node.sourceSpan });
+            ranges.push({ source,first:index,index });
         }
         return true;
     }
@@ -292,22 +290,25 @@ export function createPdfPathRedactionPlanner(groups, canvas, serialize) {
         // The combined operators still paint both components in PDF's fill-then-stroke order.
         if (parts.length === 2) {
             const [fill,stroke] = parts;
-            if (!fill.hits.size) fill.body = pathText([...segments,op(opName.endsWith('*') ? 'f*' : 'f')]);
-            if (!stroke.hits.size) stroke.body = pathText([...segments,op(opName === 'b' || opName === 'b*' ? 's' : 'S')]);
+            if (!fill.hits.size) fill.body = pathOperations([...segments,op(opName.endsWith('*') ? 'f*' : 'f')]);
+            if (!stroke.hits.size) stroke.body = pathOperations([...segments,op(opName === 'b' || opName === 'b*' ? 's' : 'S')]);
         }
         const stroke = strokes ? parts.at(-1) : undefined;
-        if (stroke?.hits.size && stroke.body) stroke.body = 'q\n' + serialize(strokeColor) + stroke.body + '\nQ';
+        if (stroke?.hits.size && stroke.body.length) stroke.body = [op('q'), ...strokeColor, ...stroke.body, op('Q')];
         if (clipping) {
             const clipPath = geometrySource(canvas.Path2D,segments);
             const rule = clipping === 'W*' ? 'f*' : 'f';
             if (rule === 'f*') clipPath.setFillType(canvas.FillType.EvenOdd);
             const clip = cutPath(clipPath,segments,masks,rule,canvas);
-            const body = !clip.hits.size ? pathText([...segments,op(clipping),op('n')])
-                : clip.body ? clip.body.replace(/\nf(\*)?$/u, '\nW$1\nn') : '0 0 0 0 re W n';
+            const body = !clip.hits.size ? pathOperations([...segments,op(clipping),op('n')])
+                : clip.body.length ? [...clip.body.slice(0, -1), op(clip.body.at(-1).operator === 'f*' ? 'W*' : 'W'), op('n')]
+                    : [op('re', [0,0,0,0]), op('W'), op('n')];
             parts.push({ body });
         }
-        const replacement = parts.map(part => part.body).filter(Boolean).join('\n');
-        const edits = ranges.map(({ source,start,end },i) => ({ source,start,end,replacement:i === ranges.length-1 ? replacement : '' }));
+        const replacement = parts.flatMap(part => part.body);
+        const edits = ranges.map(({ source,first,index },i) => ({
+            source, first, index, replacement: i === ranges.length-1 ? replacement : [],
+        }));
         return { hits, edits };
     }
     return {

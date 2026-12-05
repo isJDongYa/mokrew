@@ -1,8 +1,7 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/editing/pdfImagePlacementEditing.mjs
-import { parsePdfContentStreamAst, serializePdfContentStreamAstToBuffer } from '../content/pdfContentStream.js';
-import { decodePdfStream } from '../content/pdfStreamContexts.js';
 import { decomposePdfImagePlacement, pdfImageOpacityResource, pdfImagePlacementMatrix } from '../content/pdfImagePlacement.js';
+import { createPdfAuthoredContentStreamAst, readPdfDocumentContentStreamAst, replacePdfContentStreamAstNodes } from '../document/pdfDocumentAst.js';
 import { isPdfDict, isPdfName, isPdfRef, isPdfStream, objectKey } from '../syntax/pdfValues.js';
 import { pdfDict, pdfName, pdfStream } from './pdfSessionMutationValues.js';
 import { addPdfImageObjects, pdfAddedImagePlan, pdfImageReplacementContext, pdfImportedImage } from './pdfImageReplacement.js';
@@ -29,25 +28,28 @@ export function validatePdfImageOccurrenceCommand(model, page, command) {
         throw new RangeError('PDF image opacity must be between 0 and 1');
     }
     if (command.kind === 'pdf.replaceImageOccurrence') pdfImportedImage(command);
-    const source = pageContentSources(page.dict.entries.Contents, (value) => model.resolve(value))
+    const source = pageContentSources(model, page.dict.entries.Contents, (value) => model.resolve(value))
         .find(({ key }) => key === targetKey(command.target));
     if (!source) throw new RangeError('PDF image edit target is stale or does not belong to the selected page');
     assertEditableOccurrence(source.ast, command);
 }
 
 export function writePdfImageOccurrenceCommands({
+    model,
     page,
     entries,
     commands,
     nextRef,
     addObject,
+    addContentStream,
     resolveValue,
     resolveDictionary,
 }) {
     if (commands.length === 0) return;
-    const resolvedContents = resolveValue(entries.Contents);
+    const rawContents = entries.Contents;
+    const resolvedContents = resolveValue(rawContents);
     let contents = contentEntries(entries.Contents, resolvedContents);
-    const sources = new Map(pageContentSources(entries.Contents, resolveValue).map((source) => [source.key, source]));
+    const sources = new Map(pageContentSources(model, rawContents, resolveValue).map((source) => [source.key, source]));
     const deletedNames = new Set();
     for (const command of commands) {
         const key = targetKey(command.target);
@@ -56,18 +58,21 @@ export function writePdfImageOccurrenceCommands({
             throw new RangeError('PDF image edit target is stale or is not uniquely owned by the selected page content sequence');
         }
         assertEditableOccurrence(source.ast, command);
+        const nodes = [...source.ast.nodes];
         if (command.kind === 'pdf.setImagePlacement') {
-            const existing = decomposePdfImagePlacement(source.ast.nodes[command.target.transformOperatorIndex].operands);
-            source.ast.nodes[command.target.transformOperatorIndex].operands = pdfImagePlacementMatrix({
+            const index = command.target.transformOperatorIndex;
+            const transform = nodes[index];
+            const existing = decomposePdfImagePlacement(transform.operands);
+            nodes[index] = { ...transform, operands: pdfImagePlacementMatrix({
                 ...command,
                 rotation: command.rotation ?? existing?.rotation ?? 0,
                 flipX: command.flipX ?? existing?.flipX ?? false,
-            });
+            }) };
         }
         else if (command.kind === 'pdf.setImageCrop') {
             const replacement = pdfImageCropNodes(command);
-            const cropEnd = command.target.operatorIndex - Number(Boolean(pdfImageOpacityResource(source.ast.nodes[command.target.operatorIndex - 1])));
-            source.ast.nodes.splice(
+            const cropEnd = command.target.operatorIndex - Number(Boolean(pdfImageOpacityResource(nodes[command.target.operatorIndex - 1])));
+            nodes.splice(
                 command.target.transformOperatorIndex + 1,
                 cropEnd - command.target.transformOperatorIndex - 1,
                 ...replacement,
@@ -86,8 +91,9 @@ export function writePdfImageOccurrenceCommands({
             if (!Object.hasOwn(states, name)) states[name] = pdfDict({ Type: pdfName('ExtGState'), ca: command.opacity });
             entries.Resources = pdfDict({ ...resources.entries, ExtGState: pdfDict(states) });
             const index = command.target.operatorIndex;
-            const replacing = Number(Boolean(pdfImageOpacityResource(source.ast.nodes[index - 1])));
-            source.ast.nodes.splice(index - replacing, replacing, { operator: 'gs', operands: [pdfName(name)] });
+            const replacing = Number(Boolean(pdfImageOpacityResource(nodes[index - 1])));
+            nodes.splice(index - replacing, replacing, { ...(replacing ? nodes[index - 1] : {}),
+                operator: 'gs', operands: [pdfName(name)] });
         }
         else if (command.kind === 'pdf.replaceImageOccurrence') {
             const resources = resolveDictionary(entries.Resources) ?? page.resources;
@@ -98,31 +104,50 @@ export function writePdfImageOccurrenceCommands({
             const name = `MokrewImage${suffix}`;
             entriesByName[name] = addPdfImageObjects(pdfImportedImage(command), nextRef, addObject);
             entries.Resources = pdfDict({ ...resources.entries, XObject: pdfDict(entriesByName) });
-            source.ast.nodes[command.target.operatorIndex].operands = [pdfName(name)];
+            const index = command.target.operatorIndex;
+            nodes[index] = { ...nodes[index], operands: [pdfName(name)] };
             deletedNames.add(command.imageName);
         }
         else {
             const start = command.target.transformOperatorIndex - 1;
-            source.ast.nodes.splice(start, command.target.operatorIndex + 2 - start);
+            nodes.splice(start, command.target.operatorIndex + 2 - start);
             deletedNames.add(command.imageName);
         }
-        const replacementRef = nextRef();
-        const replacement = rewrittenContentStream(source.stream, source.ast);
-        addObject(replacementRef, replacement);
+        const isOwned = isPageOwnedStream(model, page.pageRef, rawContents, resolvedContents, key);
+        const replacementRef = isOwned ? source.ref : nextRef();
+        const replacement = isOwned ? source.stream : editableContentStream(source.stream);
+        if (!isOwned) addObject(replacementRef, replacement);
+        const ast = isOwned ? replacePdfContentStreamAstNodes(source.ast, nodes)
+            : createPdfAuthoredContentStreamAst(model, replacementRef, nodes, source.ast);
+        addContentStream(replacementRef, ast);
         contents = contents.map((entry) => sameTargetRef(entry, command.target) ? replacementRef : entry);
         sources.delete(key);
         sources.set(objectKey(replacementRef.objectNumber, replacementRef.generationNumber), {
             key: objectKey(replacementRef.objectNumber, replacementRef.generationNumber),
             ref: replacementRef,
             stream: replacement,
-            ast: source.ast,
+            ast,
         });
     }
-    entries.Contents = Array.isArray(resolvedContents) ? contents : contents[0];
-    removeUnusedImageResources(entries, page, contents, deletedNames, resolveValue, resolveDictionary);
+    const oldContents = contentEntries(rawContents, resolvedContents);
+    if (contents.some((reference, index) => reference !== oldContents[index])) {
+        entries.Contents = Array.isArray(resolvedContents) ? contents : contents[0];
+    }
+    removeUnusedImageResources(entries, page, [...sources.values()], deletedNames, resolveDictionary);
 }
 
-function pageContentSources(rawContents, resolveValue) {
+function isPageOwnedStream(model, pageRef, contents, resolved, key) {
+    const pageKey = objectKey(pageRef.objectNumber, pageRef.generationNumber);
+    const incoming = model.objectReferences.incoming;
+    const owners = new Set([pageKey]);
+    if (isPdfRef(contents) && Array.isArray(resolved)) {
+        const arrayKey = objectKey(contents.objectNumber, contents.generationNumber);
+        if ((incoming.get(arrayKey) ?? []).every(owner => owner.fromKey === pageKey)) owners.add(arrayKey);
+    }
+    return (incoming.get(key) ?? []).every(owner => owners.has(owner.fromKey));
+}
+
+function pageContentSources(model, rawContents, resolveValue) {
     return contentEntries(rawContents, resolveValue(rawContents)).flatMap((entry) => {
         if (!isPdfRef(entry)) return [];
         const value = resolveValue(entry);
@@ -134,7 +159,7 @@ function pageContentSources(rawContents, resolveValue) {
             key: objectKey(entry.objectNumber, entry.generationNumber),
             ref: entry,
             stream: value,
-            ast: parsePdfContentStreamAst(decodePdfStream(value)),
+            ast: readPdfDocumentContentStreamAst(model, value, { ref: entry }),
         }];
     });
 }
@@ -160,9 +185,9 @@ function assertEditableOccurrence(ast, command) {
     }
 }
 
-function removeUnusedImageResources(entries, page, contents, deletedNames, resolveValue, resolveDictionary) {
-    if (deletedNames.size === 0) return;
-    const usedNames = new Set(pageContentSources(contents, resolveValue)
+function removeUnusedImageResources(entries, page, sources, deletedNames, resolveDictionary) {
+    if (deletedNames.size === 0 || sources.some(({ ast }) => ast.opaque)) return;
+    const usedNames = new Set(sources
         .flatMap(({ ast }) => ast.nodes)
         .filter(({ operator }) => operator === 'Do')
         .map(({ operands }) => operands.at(-1))
@@ -180,12 +205,12 @@ function removeUnusedImageResources(entries, page, contents, deletedNames, resol
     if (changed) entries.Resources = pdfDict({ ...resources.entries, XObject: pdfDict(nextXObjects) });
 }
 
-function rewrittenContentStream(source, ast) {
+function editableContentStream(source) {
     const entries = { ...source.dict.entries };
     delete entries.Length;
     delete entries.Filter;
     delete entries.DecodeParms;
-    return pdfStream(serializePdfContentStreamAstToBuffer(ast), entries);
+    return pdfStream(Buffer.alloc(0), entries);
 }
 
 function validateTarget(target) {

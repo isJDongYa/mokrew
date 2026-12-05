@@ -8,7 +8,7 @@ import { isPdfName, isPdfRef, } from '../syntax/pdfValues.js';
 import { restorePdfGraphicsState, snapshotPdfGraphicsState, } from './pdfGraphicsStateOperations.js';
 import { createPdfImageMaskCommand, createPdfImageCommand, createPdfImageResourceSnapshot, createPdfInlineImageCommand, } from './pdfImageCommands.js';
 import { clearPdfPathState, } from './pdfPathOperations.js';
-import { createPdfImageEncodingContext, decodePdfStream } from './pdfStreamContexts.js';
+import { createPdfImageEncodingContext } from './pdfStreamContexts.js';
 function restorePathState(target, source) {
     target.pathOpen = source.pathOpen;
     target.currentPathPoint = source.currentPathPoint;
@@ -43,6 +43,7 @@ function appendPdfImage(context,name,stream,ref,{alternate=false}={}) {
         occurrenceId,
     });
     image.inPageResources = !alternate && context.resourceStack.length === 1;
+    if (context.astSelection) image.astSelection = context.astSelection;
     const paintOrder = context.currentPaintOrder?.();
     if (paintOrder !== undefined) image.paintOrder = paintOrder;
     context.images.set(occurrenceId, image);
@@ -89,12 +90,12 @@ function appendPdfForm(context, stream, name, ref) {
     }
     context.resourceStack.push(formResources);
     clearPdfPathState(context.pathState);
-    context.processContent(decodePdfStream(stream, context.objects).toString('latin1'), undefined, {
+    context.processContent(stream, undefined, {
         kind: 'form',
         name,
         ownsResources: Boolean(ownResources),
         ...(ref ? { objectNumber: ref.objectNumber, generationNumber: ref.generationNumber } : {}),
-    });
+    }, ref);
     context.resourceStack.pop();
     if (transparencyGroup) {
         context.renderOps.push({ type: 'endTransparencyGroup' });

@@ -1,5 +1,6 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/editing/pdfFileAttachmentAnnotationEditing.mjs
+import { pdfAuthoredContentDraft } from './pdfAuthoredContentDraft.js';
 import { isPdfDict, isPdfName, isPdfRef, isPdfStream, objectKey } from '../syntax/pdfValues.js';
 import {
   decodePdfAttachmentBase64,
@@ -130,7 +131,7 @@ export function createPdfFileAttachmentAppearanceStream(style) {
     commands.push(`${n(right - inset)} ${n(top)} m`, `${n(left + inset)} ${n(top)} l`, `${n(left)} ${n(top - inset)} l`, `${n(left)} ${n(bottom + inset)} l`, `${n(left + inset)} ${n(bottom)} l`, `${n(right - inset)} ${n(bottom)} l`, `${n(right)} ${n(bottom + inset)} l`, `${n(right)} ${n(top - inset)} l`, 'S');
   }
   commands.push('Q');
-  return stream(Buffer.from(commands.join('\n'), 'latin1'), {
+  return pdfAuthoredContentDraft(commands.join('\n'), {
     Type: name('XObject'), Subtype: name('Form'), FormType: 1,
     BBox: [0, 0, width, height], Resources: dict({}),
   });

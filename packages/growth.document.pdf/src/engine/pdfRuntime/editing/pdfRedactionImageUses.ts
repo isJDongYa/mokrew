@@ -1,6 +1,5 @@
 // @ts-nocheck
-import { parsePdfContentStreamAst } from '../content/pdfContentStream.js';
-import { decodePdfStream } from '../content/pdfStreamContexts.js';
+import { readPdfDocumentContentStreamAst } from '../document/pdfDocumentAst.js';
 import { inspectReachablePdfValues } from '../document/pdfFullRewrite.js';
 import { multiplyPdfMatrix } from '../geometry/pdfGeometry.js';
 import { pdfNameValue } from '../syntax/pdfValueAccessors.js';
@@ -24,14 +23,14 @@ const pathEnd = new Set(['n','f','f*','F','S','s','B','B*','b','b*']);
 const implicitImageUse = ({ operator, operands }) => operator === 'Do' || operator === 'gs' || !operator
     || (operator === 'scn' || operator === 'SCN') && operands.some(isPdfName);
 
-function operators(stream) {
+function operators(model, stream) {
     const entries=stream.dict.entries;
     const indirect = value => isPdfRef(value) || Array.isArray(value) && value.some(indirect)
         || isPdfDict(value) && Object.values(value.entries).some(indirect);
     if (entries.F!==undefined || entries.FFilter!==undefined || entries.FDecodeParms!==undefined
         || [entries.Filter,entries.DecodeParms,entries.DP].some(indirect)) throw imageOwnershipError();
-    const parsed = parsePdfContentStreamAst(decodePdfStream(stream));
-    if (parsed.trailingOperandCount || parsed.nodes.some(node=>!node.supported)) throw imageOwnershipError();
+    const parsed = readPdfDocumentContentStreamAst(model, stream);
+    if (parsed.opaque || parsed.trailingOperandCount || parsed.nodes.some(node=>!node.supported)) throw imageOwnershipError();
     return parsed.nodes;
 }
 
@@ -65,7 +64,7 @@ export function collectPdfImageUses(model, pages) {
     const parsedStreams = new Map();
     let operationCount = 0;
     const read = stream => {
-        if (!parsedStreams.has(stream)) parsedStreams.set(stream,operators(stream));
+        if (!parsedStreams.has(stream)) parsedStreams.set(stream,operators(model,stream));
         return parsedStreams.get(stream);
     };
     const registered = resources => {

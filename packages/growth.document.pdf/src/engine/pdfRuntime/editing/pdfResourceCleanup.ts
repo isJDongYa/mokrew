@@ -1,5 +1,6 @@
 import { decodePdfStreamDataWithDiagnostics } from '../filters/pdfFilters.js';
 import { parsePdfContentStreamAst } from '../content/pdfContentStream.js';
+import { createPdfDocumentAst, materializePdfDocumentAst, PDF_DOCUMENT_AST_KIND } from '../document/pdfDocumentAst.js';
 import { rewritePdfDocument } from '../document/pdfFullRewrite.js';
 import { pdfNameValue } from '../syntax/pdfValueAccessors.js';
 import { isPdfDict,isPdfRef,isPdfStream,objectKey } from '../syntax/pdfValues.js';
@@ -303,12 +304,21 @@ function scanResources(model:PdfDocumentModel,signal?:AbortSignal): Usage {
   return {replacements,removals,skipped,scopes:scopes.size};
 }
 
-export function inspectPdfResourceCleanup(model:PdfDocumentModel,signal?:AbortSignal) {
+type CleanupSource = PdfDocumentModel | ReturnType<typeof createPdfDocumentAst>;
+
+function cleanupModel(source:CleanupSource) {
+  const ast = source.kind===PDF_DOCUMENT_AST_KIND ? source : createPdfDocumentAst(source,{repairPageTree:false});
+  return materializePdfDocumentAst(ast) as PdfDocumentModel;
+}
+
+export function inspectPdfResourceCleanup(source:CleanupSource,signal?:AbortSignal) {
+  const model=cleanupModel(source);
   const {removals,skipped,scopes}=scanResources(model,signal);
   return {removals,skipped,scopes};
 }
 
-export function createPdfResourceCleanupCopy(model:PdfDocumentModel,signal?:AbortSignal) {
+export function createPdfResourceCleanupCopy(source:CleanupSource,signal?:AbortSignal) {
+  const model=cleanupModel(source);
   const plan=scanResources(model,signal);
   if (!plan.removals.length) throw new Error('当前 PDF 没有可清理的未使用资源。');
   signal?.throwIfAborted();

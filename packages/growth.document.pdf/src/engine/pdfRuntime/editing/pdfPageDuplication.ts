@@ -1,6 +1,7 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/editing/pdfPageDuplication.mjs
 import { cloneTaggedPageAssociations, planPdfTaggedPageDuplication } from './pdfPageTagDuplication.js';
+import { createPdfAuthoredContentStreamAst, readPdfDocumentContentStreamAst } from '../document/pdfDocumentAst.js';
 import { isPdfDict, isPdfName, isPdfRef, isPdfStream, objectKey } from '../syntax/pdfValues.js';
 
 export function validateDuplicatablePdfPage(model, page) {
@@ -17,7 +18,7 @@ export function validateDuplicatablePdfPage(model, page) {
     }
 }
 
-export function clonePdfPageForDuplication({ model, sourcePage, pageRef, pageTreeRef, sourceEntries, objects, addObject, nextRef }) {
+export function clonePdfPageForDuplication({ model, sourcePage, pageRef, pageTreeRef, sourceEntries, objects, addObject, addContentStream, nextRef }) {
     if (!sourcePage?.dict || !isPdfDict(sourcePage.dict)) {
         throw new Error('PDF page duplication requires an editable page dictionary');
     }
@@ -31,11 +32,15 @@ export function clonePdfPageForDuplication({ model, sourcePage, pageRef, pageTre
             throw new Error('PDF page duplication requires content streams or arrays of content streams');
         }
         const contentRef = nextRef();
+        const ast = readPdfDocumentContentStreamAst(model, source, { ref: isPdfRef(value) ? value : undefined });
         addObject(contentRef, {
             kind: 'stream',
             dict: dict({ ...source.dict.entries }),
             data: Buffer.from(source.data),
         });
+        if (ast.meta.dirtyState !== 'clean') {
+            addContentStream(contentRef, createPdfAuthoredContentStreamAst(model, contentRef, ast.nodes, ast));
+        }
         return contentRef;
     };
     if (!sourceEntries || typeof sourceEntries !== 'object' || Array.isArray(sourceEntries)) {

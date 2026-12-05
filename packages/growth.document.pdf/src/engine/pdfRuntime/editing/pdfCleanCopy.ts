@@ -1,5 +1,7 @@
 // @ts-nocheck
 import { inspectReachablePdfValues, omitPdfValue, rewritePdfDocument } from '../document/pdfFullRewrite.js';
+import { createPdfDocumentAst, PDF_DOCUMENT_AST_KIND } from '../document/pdfDocumentAst.js';
+import { materializePdfDocumentAst } from '../document/pdfDocumentCompiler.js';
 import { collectPdfNameTree, pdfStructureStringValue } from '../document/pdfDocumentStructureHelpers.js';
 import { pdfNameValue } from '../syntax/pdfValueAccessors.js';
 import { isPdfDict, isPdfStream } from '../syntax/pdfValues.js';
@@ -56,7 +58,8 @@ function assertCanRewrite(model) {
     if (countPdfSignatures(model)) throw new Error('A PDF full rewrite invalidates existing signatures');
 }
 
-export function pdfCleanCopyOptions(model) {
+export function pdfCleanCopyOptions(source) {
+    const model = source.kind === PDF_DOCUMENT_AST_KIND ? source.model : source;
     if (model.security.encrypted) throw new Error('Encrypted PDF copies require a writable security policy');
     if (countPdfSignatures(model)) return {
         signatureImpact:'invalidated', metadataKeys:[], attachments:[], xmp:false, revisions:model.xref.revisions.length,
@@ -76,8 +79,10 @@ function selectedStrings(value, known, message) {
     return new Set(value);
 }
 
-export function createPdfCleanCopy(model, request) {
-    assertCanRewrite(model);
+export function createPdfCleanCopy(source, request) {
+    const ast = source.kind === PDF_DOCUMENT_AST_KIND ? source : createPdfDocumentAst(source, { repairPageTree:false });
+    assertCanRewrite(ast.model);
+    const model = materializePdfDocumentAst(ast);
     const { values, groups, info, xmp } = inspection(model);
     const keys = selectedStrings(request.metadataKeys, new Set(Object.keys(info?.entries ?? {})), 'The PDF metadata selection is stale');
     const chosen = selectedStrings(request.attachmentIds, new Set(groups.map(group => group.id)), 'The PDF attachment selection is stale');

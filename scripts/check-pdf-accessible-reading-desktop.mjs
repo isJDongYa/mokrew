@@ -7,17 +7,20 @@ import { createCanvas,loadImage } from '@napi-rs/canvas';
 import { accessibleFixture,fieldName,savedFieldName,width,height,probes } from './pdf-accessible-reading-fixture.mjs';
 import { readingFixture } from './pdf-reading-order-fixture.mjs';
 
-export const pdfAccessibleReadingFixtures=[accessibleFixture,readingFixture];
+const readingConfidenceFixture = 'pdf-61-accessible-reading-confidence-input.pdf';
+export const pdfAccessibleReadingFixtures = [accessibleFixture, [readingFixture, readingConfidenceFixture]];
 export const pdfAccessibleReadingIds=['PDF-R064','PDF-R065','PDF-R066','PDF-R067','PDF-V136'];
 
 export async function checkPdfVoiceOverDesktop(context) {
-  const {savedChecklistSamples,desktopPid,evaluate,ui,until,shot,passed}=context;
+  const {savedChecklistSamples,desktopPid,evaluate,until,shot,passed}=context;
   const manualForeground=process.env.MOKREW_VOICEOVER_PAUSE_READY==='1';
+  const signalDirectory=process.env.MOKREW_VOICEOVER_SIGNAL_DIR;
   assert.equal(process.platform,'darwin');
-  assert.ok(process.env.MOKREW_VOICEOVER_SIGNAL_DIR && savedChecklistSamples);
+  assert.ok(signalDirectory && savedChecklistSamples);
+  assert.ok(Number.isSafeInteger(desktopPid));
   mkdirSync(savedChecklistSamples,{recursive:true});
   const script=join(savedChecklistSamples,'read-pdf-voiceover.applescript');
-  writeFileSync(script,`use framework "AppKit"
+  if (!manualForeground) writeFileSync(script,`use framework "AppKit"
 use scripting additions
 
 on focusTestWindow(appPID)
@@ -82,13 +85,30 @@ end run
 `);
   const read=promisify(execFile);
   const phrases={};
+  const observe=async (stage,expected)=>{
+    mkdirSync(signalDirectory,{recursive:true});
+    const ready=join(signalDirectory,stage+'-ready.json');
+    const evidence=join(signalDirectory,stage+'-observed.json');
+    assert.ok(!existsSync(ready) && !existsSync(evidence),'Use a fresh directory for each VoiceOver run');
+    writeFileSync(ready,JSON.stringify({desktopPid,document:accessibleFixture,stage,labels:Object.keys(expected)})+'\n');
+    await until(()=>existsSync(evidence),'operator observes actual VoiceOver phrases for the '+stage,300_000);
+    const proof=JSON.parse(readFileSync(evidence,'utf8'));
+    assert.equal(proof.desktopPid,desktopPid);
+    assert.equal(proof.reader,'macOS VoiceOver');
+    for(const [key,pattern] of Object.entries(expected)){
+      assert.equal(typeof proof.phrases?.[key],'string',key);
+      assert.match(proof.phrases[key],pattern);
+      phrases[key]=proof.phrases[key];
+    }
+    await shot('checklist-pdf-voiceover-'+stage);
+  };
   const focused=async (selector,key,expected)=>{
-    if(!manualForeground) await read('/usr/bin/osascript',[script,String(desktopPid),'activate','automatic'],{timeout:18000});
+    await read('/usr/bin/osascript',[script,String(desktopPid),'activate','automatic'],{timeout:18000});
     await until(()=>evaluate(`(() => { const focus=document.querySelector(${JSON.stringify(selector)});
       if(!focus) return false; if(!focus.hasAttribute('tabindex') && !focus.matches('input,button')) focus.tabIndex=-1;
       if(document.activeElement===focus) focus.blur();
       focus.focus({preventScroll:true}); return document.activeElement===focus; })()`),'focus the reopened PDF '+key);
-    const {stdout}=await read('/usr/bin/osascript',[script,String(desktopPid),key,manualForeground?'manual':'automatic'],{timeout:18000});
+    const {stdout}=await read('/usr/bin/osascript',[script,String(desktopPid),key,'automatic'],{timeout:18000});
     phrases[key]=stdout.trim();
     writeFileSync(join(savedChecklistSamples,'voiceover-phrases-in-progress.json'),JSON.stringify(phrases,null,2)+'\n');
     assert.match(phrases[key],expected);
@@ -97,18 +117,8 @@ end run
   await checkPdfAccessibleReadingDesktop({...context,pdfVoiceOver:{
     async paper() {
       if(manualForeground) {
-        const directory=process.env.MOKREW_VOICEOVER_SIGNAL_DIR;
-        writeFileSync(join(directory,'ready.json'),JSON.stringify({desktopPid,dialog:'辅助阅读'})+'\n');
-        const evidence=join(directory,'observed.json');
-        await until(()=>existsSync(evidence),'all real system VoiceOver phrases for the reopened sample',300_000);
-        const proof=JSON.parse(readFileSync(evidence,'utf8'));
-        assert.equal(proof.desktopPid,desktopPid);
-        assert.equal(proof.reader,'macOS VoiceOver');
-        for(const [name,expected] of Object.entries({heading:/Harbor shipment/i,'table-heading':/Recorded mass/i,
-          'table-cell':/940 kg/i,field:new RegExp(savedFieldName,'i'),tool:/辅助阅读/})) {
-          assert.match(proof.phrases[name],expected);
-        }
-        Object.assign(phrases,proof.phrases);
+        await observe('paper',{heading:/Harbor shipment/i,'table-heading':/Recorded mass/i,
+          'table-cell':/(?:940|nine hundred (?:and )?forty)\s*(?:kg|kilograms?)/i,field:new RegExp(savedFieldName,'i')});
         return;
       }
       await focused('.pdf-accessible-reading[open] article h1','heading',/Harbor shipment/i);
@@ -117,11 +127,16 @@ end run
       await focused('.pdf-accessible-reading[open] .pdf-accessible-fields input[aria-label='+JSON.stringify(savedFieldName)+']','field',new RegExp(savedFieldName,'i'));
     },
     async workbench() {
-      if(manualForeground) return;
+      if(manualForeground) {
+        await observe('workbench',{tool:/辅助阅读/});
+        return;
+      }
       await focused('button[aria-label="辅助阅读"]','tool',/辅助阅读/);
     },
   }});
-  writeFileSync(join(savedChecklistSamples,'voiceover-verification.json'),JSON.stringify({reader:'macOS VoiceOver',document:accessibleFixture,phrases},null,2)+'\n');
+  writeFileSync(join(savedChecklistSamples,'voiceover-verification.json'),JSON.stringify({
+    reader:'macOS VoiceOver',document:accessibleFixture,desktopPid,method:manualForeground ? 'operator observation' : 'VoiceOver phrase capture',phrases,
+  },null,2)+'\n');
   passed('PDF-V120');
 }
 
@@ -261,7 +276,7 @@ export async function checkPdfAccessibleReadingDesktop(context) {
   await context.pdfVoiceOver?.workbench();
   await verifyNestedHighlights();
   await toggleMax(false);
-  await openOffice(readingFixture,paper(1));
+  await openOffice(readingConfidenceFixture,paper(1));
   await page(2,'available');
   await page(4,'uncertain');
   await shot('checklist-pdf-67-untagged-layout-confidence');

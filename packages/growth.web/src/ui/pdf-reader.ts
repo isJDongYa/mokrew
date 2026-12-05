@@ -852,8 +852,13 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
         const find = (point: { item:Fields; offset:number }) => {
           const match=runs.find(({span})=>{
             const item=textTargets.get(span);
-            if (item?.text!==point.item.text || item?.x!==point.item.x || item?.y!==point.item.y) return false;
+            if (item?.text!==point.item.text) return false;
             const current=object(item?.editTarget), saved=object(point.item.editTarget);
+            if (typeof saved.nodeId === 'string' && typeof current.nodeId === 'string') {
+              return current.nodeId === saved.nodeId && current.documentId === saved.documentId
+                && current.textOperandIndex === saved.textOperandIndex && item?.x===point.item.x && item?.y===point.item.y;
+            }
+            if (item?.x!==point.item.x || item?.y!==point.item.y) return false;
             return ['streamObjectNumber','streamGenerationNumber','operatorIndex','textOperandIndex']
               .every(key=>current[key]===saved[key]);
           })?.span.firstChild;

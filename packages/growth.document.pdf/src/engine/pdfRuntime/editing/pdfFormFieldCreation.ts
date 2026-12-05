@@ -2,7 +2,8 @@
 import { extractPdfAcroFormFields } from '../document/pdfAcroformStructure.js';
 import { isPdfRef } from '../syntax/pdfValues.js';
 import { pdfPartialFieldName } from './pdfFormDefinitionEditing.js';
-import { pdfDict as dict, pdfName as name, pdfStream as stream, resolvePdfArray, resolvedPdfDict } from './pdfSessionMutationValues.js';
+import { pdfAuthoredContentDraft } from './pdfAuthoredContentDraft.js';
+import { pdfDict as dict, pdfName as name, resolvePdfArray, resolvedPdfDict } from './pdfSessionMutationValues.js';
 import { createFormTextAppearanceStream, encodeFormValue } from './pdfTextAppearanceEditing.js';
 
 const types = { text: 'Tx', choice: 'Ch', checkbox: 'Btn', radio: 'Btn', signature: 'Sig', button: 'Btn' };
@@ -125,6 +126,6 @@ function markAppearance(width, height, selected, label) {
         mark.push(`BT /${label.fontName} ${fontSize} Tf 0.13 0.2 0.31 rg 1 0 0 1 ${side + 8} ${Math.max(2, (height - fontSize) / 2)} Tm (${text}) Tj ET`);
     }
     mark.push('Q');
-    return stream(Buffer.from(mark.join('\n'), 'latin1'), { Type: name('XObject'), Subtype: name('Form'), BBox: [0, 0, width, height],
+    return pdfAuthoredContentDraft(mark.join('\n'), { Type: name('XObject'), Subtype: name('Form'), BBox: [0, 0, width, height],
         ...(label ? { Resources: dict({ Font: dict({ [label.fontName]: label.font }) }) } : {}) });
 }

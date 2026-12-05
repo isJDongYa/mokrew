@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { pdfAuthoredContentDraft } from './pdfAuthoredContentDraft.js';
 import {pdfPlayableMediaType} from '../document/pdfSpecialAnnotationStructure.js';
 import {decodePdfAttachmentBase64,validatePdfAttachmentFilename} from './pdfAttachmentEditing.js';
 import {encodeFormValue} from './pdfTextAppearanceEditing.js';
@@ -34,7 +35,7 @@ export function addPdfEmbeddedMediaAnnotation({command,annotationRef,pageRef,nex
     const color=command.mediaKind==='audio' ? '0.16 0.36 0.38' : '0.12 0.26 0.43';
     const icon=command.mediaKind==='audio' ? '33 40 10 20 re f 43 40 m 60 29 l 60 71 l 43 60 l h f'
         : '40 28 m 40 72 l 70 50 l h f';
-    addObject(appearanceRef,stream(Buffer.from(`${color} rg 0 0 100 100 re f 1 g ${icon}\n`,'ascii'),
+    addObject(appearanceRef,pdfAuthoredContentDraft(`${color} rg 0 0 100 100 re f 1 g ${icon}\n`,
         {Type:name('XObject'),Subtype:name('Form'),FormType:1,BBox:[0,0,100,100],Resources:dict({})}));
     const clip=dict({Type:name('MediaClip'),S:name('MCD'),N:filename,D:fileRef,CT:mimeType});
     const rendition=dict({Type:name('Rendition'),S:name('MR'),N:filename,C:clip,P:dict({MH:dict({A:false,C:true})})});

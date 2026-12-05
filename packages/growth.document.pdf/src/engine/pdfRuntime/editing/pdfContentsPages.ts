@@ -2,6 +2,7 @@ import { isPdfRef } from '../syntax/pdfValues.js';
 import { encodePdfTextStringHex } from '../syntax/pdfTextString.js';
 import { maxPdfObjectNumber, pdfDict, pdfName, pdfRef, pdfStream } from './pdfSessionMutationValues.js';
 import { createPdfLinkAnnotationEntries } from './pdfLinkAnnotationEditing.js';
+import { pdfAuthoredContentDraft } from './pdfAuthoredContentDraft.js';
 import { extractPdfOutline } from '../document/pdfOutlineStructure.js';
 import { extractPdfNamedDestinations } from '../document/pdfDestinationStructure.js';
 import type { PdfDocumentModel } from '../document/pdfDocumentModel.js';
@@ -200,7 +201,7 @@ export function buildPdfContentsPage(model:PdfDocumentModel,command:ContentsPage
       for(const i of [0,1,2,3]) box[i]=i<2?Math.min(box[i]!,bounds[i]!):Math.max(box[i]!,bounds[i]!);
       const outline=path.map(([name,...args])=>[...args.map(num),name].join(' '));
       const header=[width,0,...bounds].map(num).join(' ')+' d1';
-      return add(pdfStream(ascii([header,...outline,...(path.length?['f']:[]),''].join('\n'))));
+      return add(pdfAuthoredContentDraft([header,...outline,...(path.length?['f']:[])].join('\n')));
     });
     fonts[font]=add(pdfDict({Type:pdfName('Font'),Subtype:pdfName('Type3'),Name:pdfName(font),FontBBox:box,
       FontMatrix:[.001,0,0,.001,0,0],CharProcs:pdfDict(Object.fromEntries(names.map((value,i)=>[value,refs[i]]))),
@@ -219,6 +220,6 @@ export function buildPdfContentsPage(model:PdfDocumentModel,command:ContentsPage
   }).join('\n');
   const links=command.links.map(link=>add(pdfDict(createPdfLinkAnnotationEntries(link,source.pageRef,pages))));
   objects.push({ref:source.pageRef,value:pdfDict({...source.dict.entries,
-    Resources:pdfDict({...source.resources.entries,Font:pdfDict(fonts)}),Contents:add(pdfStream(ascii(content))),Annots:links})});
+    Resources:pdfDict({...source.resources.entries,Font:pdfDict(fonts)}),Contents:add(pdfAuthoredContentDraft(content)),Annots:links})});
   return {objects};
 }

@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { fallbackFixture, fallbackText, requestedFamily, width, height, fallbackInk } from './pdf-font-fallback-fixture.mjs';
 
 export const pdfFontFallbackFixtures = [fallbackFixture];
-export const pdfFontFallbackIds = ['PDF-R048'];
+export const pdfFontFallbackIds = ['PDF-R048','PDF-R410'];
 
 export async function checkPdfFontFallbackDesktop(context) {
   const { openOffice, activeDocument, reopenSavedOffice, saveDocument, evaluate, until, shot, passed, hit, mouseClick,

@@ -3,7 +3,9 @@ import { copyFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const source = 'pdf-47-viewport-physical-scale.pdf';
-export const pdfNativeNavigationFixtures = [source];
+const navigationFixture = 'pdf-47-native-navigation-input.pdf';
+const selectionFixture = 'pdf-47-native-drag-selection-input.pdf';
+export const pdfNativeNavigationFixtures = [[source, navigationFixture], [source, selectionFixture]];
 const mode = 'button.document-mode[aria-label="编辑"]';
 const ribbon = '.document-ribbon:not([hidden])';
 const btn = label=>`button[aria-label=${JSON.stringify(label)}]`;
@@ -14,7 +16,7 @@ const canvas = number=>page(number)+' canvas.pdf-page';
 export async function checkPdfNativeNavigationDesktop(context) {
   const { activeDocument, call, evaluate, hit, host, openOffice, passed, project, reopenSavedOffice, resize, savedChecklistSamples,
     saveDocument, shot, toggleMax, ui, until, valueOf, waitForForm } = context;
-  const path = join(project,source);
+  const path = join(project, navigationFixture);
   const before = readFileSync(path);
   const inspect = async number=>(await host.runtime.dispatch('document.preview',{id:await activeDocument(),page:number})).content;
   const key = (value,code,windowsVirtualKeyCode,modifiers=0)=>call('Input.dispatchKeyEvent',{
@@ -27,7 +29,7 @@ export async function checkPdfNativeNavigationDesktop(context) {
   const editedTitle = 'Native title from the narrow ribbon';
   const wideText = 'Wide dock authored native text';
   await resize(1540,980);
-  await openOffice(source,canvas(1));
+  await openOffice(navigationFixture,canvas(1));
   await hit('enter the PDF editor',mode);
   await hit('show editing commands in the wide PDF ribbon',tab('编辑'));
   const insert = `${ribbon} ${btn('添加文字')}:not(:disabled)`;
@@ -80,7 +82,7 @@ export async function checkPdfNativeNavigationDesktop(context) {
   await saveDocument();
   const data=readFileSync(path);
   assert.deepEqual(data.subarray(0,before.length),before);
-  await reopenSavedOffice(source,canvas(1));
+  await reopenSavedOffice(navigationFixture,canvas(1));
   const reopened = await inspect(1);
   assert.equal(reopened.documentInfo.Title,editedTitle);
   assert.ok(reopened.pages[0].textItems.some(item=>item.text===wideText));
@@ -95,7 +97,7 @@ export async function checkPdfNativeNavigationDesktop(context) {
 export async function checkPdfDragSelectionDesktop(context) {
   const { openOffice,call,evaluate,hit,passed,resize,shot,ui,until,valueOf } = context;
   await resize(1540,980);
-  await openOffice(source,canvas(1));
+  await openOffice(selectionFixture,canvas(1));
   const readerPage='.document-reading-controls:not([hidden]) input[aria-label="页码"]';
   await until(()=>evaluate('Boolean('+ui(readerPage)+')'),'resume the PDF reader before jumping');
   await valueOf(readerPage,'3');

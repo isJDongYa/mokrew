@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { copyFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-const fixture='pdf-87-native-replacement-font.pdf';
-export const pdfTextBlockFixtures=[fixture];
+const fixture='pdf-87-text-block-input.pdf';
+export const pdfTextBlockFixtures=[['pdf-87-native-replacement-font.pdf',fixture]];
 export async function checkPdfTextBlockDesktop(context) {
   const {activeDocument,evaluate,hit,host,openOffice,passed,project,reopenSavedOffice,resize,saveDocument,savedChecklistSamples,shot,ui,until,valueOf}=context;
   const source=join(project,fixture), initial=readFileSync(source);

@@ -1,7 +1,6 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/editing/pdfPageTextEditing.mjs
-import { parsePdfContentStreamAst, serializePdfContentStreamAstToBuffer } from '../content/pdfContentStream.js';
-import { decodePdfStream } from '../content/pdfStreamContexts.js';
+import { readPdfDocumentContentStreamAst, replacePdfContentStreamAstNodes } from '../document/pdfDocumentAst.js';
 import { resolvePdfGraphicsStateFont } from '../content/pdfExtGstateAdvancedOperations.js';
 import { createPdfFontDefinition } from '../font/pdfFontDefinition.js';
 import { pdfDictFromValue, pdfDictValue, resolvePdfValue } from '../syntax/pdfValueAccessors.js';
@@ -26,18 +25,16 @@ export function validatePdfReplaceTextCommand(command) {
         throw new RangeError('PDF text replacement stream object number must be positive');
 }
 
-export function createPdfPageTextStreamReplacements(model, page, commands) {
+export function createPdfPageTextStreamEdits(model, page, commands) {
     if (!page || page.blank)
         throw new Error('PDF existing text cannot be edited on a newly inserted blank page');
     const sources = pageContentSources(model, page);
-    const astByKey = new Map();
-    const modified = new Set();
-    const stateFor=source=>{
-        let state=astByKey.get(source.key);
-        if (!state) {
-            state={source,ast:parsePdfContentStreamAst(decodePdfStream(source.stream,model.objects))};
-            astByKey.set(source.key,state);
-        }
+    const drafts = new Map();
+    const stateFor = source => {
+        if (drafts.has(source.key)) return drafts.get(source.key);
+        const ast = readPdfDocumentContentStreamAst(model, source.stream, { ref: source.ref });
+        const state = { source, ast, nodes: [...ast.nodes], modified: false };
+        drafts.set(source.key, state);
         return state;
     };
     for (const command of commands) {
@@ -48,34 +45,25 @@ export function createPdfPageTextStreamReplacements(model, page, commands) {
         if (!source)
             throw new RangeError('PDF text replacement target is stale or does not belong to the selected page');
         assertPageOwnedContentStream(model, page, source);
-        const state=stateFor(source);
-        const operation = state.ast.nodes[target.operatorIndex];
+        const state = stateFor(source);
+        const operation = state.nodes[target.operatorIndex];
         if (!operation || !TEXT_SHOWING_OPERATORS.has(operation.operator))
             throw new RangeError('PDF text replacement target operator is stale or is not a text-showing operator');
-        const preceding=sources.filter(candidate=>candidate.index<source.index).map(candidate=>stateFor(candidate).ast.nodes);
-        const activeFont=fontAtOperation(model,page,[...preceding,state.ast.nodes.slice(0,target.operatorIndex)]);
+        const preceding=sources.filter(candidate=>candidate.index<source.index).map(candidate=>stateFor(candidate).nodes);
+        const activeFont=fontAtOperation(model,page,[...preceding,state.nodes.slice(0,target.operatorIndex)]);
         if (!activeFont)
             throw new Error('PDF text replacement target has no active font');
         const font = pageFont(model,page,activeFont);
         const encoded = encodePdfTextForFont(command.text, font);
-        replaceTextOperand(operation, target.textOperandIndex, encoded);
-        modified.add(state);
+        const changed = { ...operation, operands: operation.operands.map(value => Array.isArray(value) ? [...value] : value) };
+        if (replaceTextOperand(changed, target.textOperandIndex, encoded)) {
+            state.nodes[target.operatorIndex] = changed;
+            state.modified = true;
+        }
     }
-    return [...modified].map(({ source, ast }) => {
-        const entries = { ...source.stream.dict.entries };
-        delete entries.Length;
-        delete entries.Filter;
-        delete entries.DecodeParms;
-        delete entries.DP;
-        delete entries.F;
-        delete entries.FFilter;
-        delete entries.FDecodeParms;
-        delete entries.DL;
-        return {
-            ref: source.ref,
-            value: { kind: 'stream', dict: { kind: 'dict', entries }, data: serializePdfContentStreamAstToBuffer(ast) },
-        };
-    });
+    return [...drafts.values()].filter(state => state.modified).map(({ source, ast, nodes }) => ({
+        ref: source.ref, ast: replacePdfContentStreamAstNodes(ast, nodes),
+    }));
 }
 
 export function assertPageOwnedContentStream(model, page, source) {
@@ -178,15 +166,17 @@ function replaceTextOperand(operation, textOperandIndex, encoded) {
         const arrayIndex = indexes[textOperandIndex];
         if (arrayIndex === undefined)
             throw new RangeError('PDF text replacement target string operand is stale');
+        if (array[arrayIndex] === encoded) return false;
         array[arrayIndex] = encoded;
-        return;
+        return true;
     }
     if (textOperandIndex !== 0)
         throw new RangeError('PDF text replacement target string operand is stale');
     for (let index = operation.operands.length - 1; index >= 0; index -= 1) {
         if (typeof operation.operands[index] === 'string') {
+            if (operation.operands[index] === encoded) return false;
             operation.operands[index] = encoded;
-            return;
+            return true;
         }
     }
     throw new Error('PDF text replacement target has no string operand');

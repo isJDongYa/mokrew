@@ -13,7 +13,9 @@ import { createCanvas, loadImage } from '@napi-rs/canvas';
 
 const app = resolve(process.argv[2] ?? '.');
 const bundled = process.platform === 'darwin' && app.endsWith('.app');
-const tree = bundled ? join(app, 'Contents/Resources/app') : fileURLToPath(new URL('../dist/tree', import.meta.url));
+const tree = bundled ? join(app, 'Contents/Resources/app')
+  : process.env.MOKREW_DOCUMENT_TREE ? resolve(process.env.MOKREW_DOCUMENT_TREE)
+    : fileURLToPath(new URL('../dist/tree', import.meta.url));
 const program = process.env.MOKREW_ELECTRON ?? (bundled ? join(app, 'Contents/MacOS/mokrew') : resolve('node_modules/electron/dist',
   process.platform === 'darwin' ? 'Electron.app/Contents/MacOS/Electron' : process.platform === 'win32' ? 'electron.exe' : 'electron'));
 assert.ok(existsSync(program), 'Electron executable unavailable');
@@ -37,7 +39,8 @@ try {
   const texts = ['brief.txt', 'notes.md'];
   mkdirSync(nested, { recursive: true });
   for (const name of texts) writeFileSync(join(project, name), 'Fixture for ' + name);
-  const mediaFixture = fileURLToPath(new URL('../../../test_echo_code/test1/', import.meta.url));
+  const mediaFixture = process.env.MOKREW_TEST_FIXTURES ? resolve(process.env.MOKREW_TEST_FIXTURES)
+    : fileURLToPath(new URL('../../../test_echo_code/test1/', import.meta.url));
   const markdownFixture = join(project, 'code', 'all_features.md');
   mkdirSync(join(project, 'code'));
   mkdirSync(join(project, 'files'));
@@ -64,6 +67,9 @@ try {
   };
   for (const [format, name] of documents) copyFileSync(join(mediaFixture, '__echoink_document_fixtures__', format, name), join(project, name));
   const checklist = process.env.MOKREW_DOCUMENT_CHECKLIST === '1';
+  const pdfLegacyScope = process.env.MOKREW_PDF_LEGACY_CHECKLIST;
+  const pdfLegacyChecklist = !checklist && ['1', 'reader', 'review', 'ocr'].includes(pdfLegacyScope);
+  const pdfLegacyLayerFixture = process.env.MOKREW_PDF_LEGACY_LAYER_FIXTURE;
   const checkpoint35 = process.env.MOKREW_DOCUMENT_CHECKLIST === '35';
   const docxSource = process.env.MOKREW_DOCUMENT_CHECKLIST === '36';
   const docxScenarios = [];
@@ -356,6 +362,7 @@ try {
   const pdfScenarios = [];
   if (process.env.MOKREW_PDF_SCENARIO) {
     const modules = {
+      pdfAst: ['./check-pdf-ast-desktop.mjs', 'pdfAstFixtures', 'checkPdfAstDesktop'],
       viewport: ['./check-pdf-viewport-desktop.mjs', 'pdfViewportFixtures', 'checkPdfViewportDesktop'],
       stationery: ['./check-pdf-stationery-desktop.mjs', 'pdfStationeryFixtures', 'checkPdfStationeryDesktop'],
       pageSurfaces: ['./check-pdf-page-surfaces-desktop.mjs', 'pdfPageSurfaceFixtures', 'checkPdfPageSurfacesDesktop'],
@@ -380,8 +387,8 @@ try {
       pdfFormMerge: ['./check-pdf-form-merge-desktop.mjs', 'pdfFormMergeFixtures', 'checkPdfFormMergeDesktop'],
       pdfRegionSplit: ['./check-pdf-region-split-desktop.mjs', 'pdfRegionSplitFixtures', 'checkPdfRegionSplitDesktop'],
       pdfTranslation: ['./check-pdf-translation-desktop.mjs', 'pdfTranslationFixtures', 'checkPdfTranslationDesktop'],
-      pdfClipboard: ['./check-pdf-translation-desktop.mjs', 'pdfTranslationFixtures', 'checkPdfClipboardDesktop'],
-      pdfFindReplace: ['./check-pdf-translation-desktop.mjs', 'pdfTranslationFixtures', 'checkPdfFindReplaceDesktop'],
+      pdfClipboard: ['./check-pdf-translation-desktop.mjs', 'pdfClipboardFixtures', 'checkPdfClipboardDesktop'],
+      pdfFindReplace: ['./check-pdf-translation-desktop.mjs', 'pdfFindReplaceFixtures', 'checkPdfFindReplaceDesktop'],
       pdfTextStyle: ['./check-pdf-text-style-desktop.mjs', 'pdfTextStyleFixtures', 'checkPdfTextStyleDesktop'],
       pdfEmbeddedFont: ['./check-pdf-embedded-font-desktop.mjs', 'pdfEmbeddedFontFixtures', 'checkPdfEmbeddedFontDesktop'],
       pdfTextBlock: ['./check-pdf-text-block-layout-desktop.mjs', 'pdfTextBlockFixtures', 'checkPdfTextBlockDesktop'],
@@ -468,8 +475,9 @@ try {
       assert.ok(Object.hasOwn(modules, scenario), 'Unknown PDF desktop scenario: ' + scenario);
       const [path, fixtureExport, checkExport] = modules[scenario];
       const module = await import(path);
-      for (const name of module[fixtureExport]) {
-        copyFileSync(join(mediaFixture, '__echoink_document_fixtures__', 'pdf', name), join(project, basename(name)));
+      for (const fixture of module[fixtureExport]) {
+        const [name, destination] = Array.isArray(fixture) ? fixture : [fixture, basename(fixture)];
+        copyFileSync(join(mediaFixture, '__echoink_document_fixtures__', 'pdf', name), join(project, destination));
       }
       pdfScenarios.push(module[checkExport]);
     }
@@ -664,6 +672,10 @@ try {
     for (const id of ['e257', 'e258', 'e259']) {
       copyFileSync(join(project, 'pptx-35-picture-native-glow-shadow-reflection.pptx'), join(project, 'pptx-35-' + id + '.pptx'));
     }
+  } else if (pdfLegacyChecklist) {
+    for (const [format, name] of checklistDocuments) {
+      if (format === 'pdf') copyFileSync(join(mediaFixture, '__echoink_document_fixtures__', format, name), join(project, name));
+    }
   }
   if (checklist) {
     copyFileSync(join(project, 'pptx-27-decorative-reading-order-and-group-layers.pptx'), join(project, savedReadingOrderFixture));
@@ -676,6 +688,8 @@ try {
     copyFileSync(join(project, 'pptx-32-native-chart-layout-style-and-labels.pptx'), join(project, 'pptx-32-round-trip.pptx'));
     copyFileSync(join(project, 'pptx-33-native-chart-series-axes-and-data-table.pptx'), join(project, 'pptx-33-round-trip.pptx'));
     copyFileSync(join(project, 'pptx-34-native-picture-batch-and-export.pptx'), join(project, 'pptx-34-round-trip.pptx'));
+  }
+  if (checklist || pdfLegacyChecklist) {
     copyFileSync(join(project, 'pdf-30-signature-fields-and-appearances.pdf'), join(project, 'pdf-30-reopened-signature-appearance.pdf'));
     for (const name of ['rsa-test-identity.p12', 'ec-test-identity.p12'])
       copyFileSync(join(mediaFixture, '__echoink_document_fixtures__', 'pdf', 'signing-31', name), join(project, name));
@@ -694,14 +708,17 @@ try {
       { ref: model.getPages()[0].dict.entries.Contents,
         value: pdfStream(Buffer.from('broken flate stream'), { Filter: pdfName('FlateDecode') }) },
     ] }));
+    copyFileSync(join(mediaFixture, '__echoink_document_fixtures__', 'pdf', 'pdf-17-field-import.xfdf'), join(project, 'pdf-17-field-import.xfdf'));
+    copyFileSync(join(mediaFixture, '__echoink_document_fixtures__', 'pdf', 'pdf-19-review-exchange.xfdf'), join(project, 'pdf-19-review-exchange.xfdf'));
+    writeFileSync(join(project, 'clearance.txt'), 'Gate 4 / Clearance verified\n');
+    if (pdfLegacyChecklist && pdfLegacyLayerFixture) copyFileSync(pdfLegacyLayerFixture, join(project, 'screen-and-print-layers.pdf'));
+  }
+  if (checklist) {
     const vectorGraphic = 'pptx-25-replacement-route.svg';
     copyFileSync(join(mediaFixture, '__echoink_document_fixtures__', 'pptx', vectorGraphic), join(project, vectorGraphic));
     const sourcePictureSlide = unzipSync(readFileSync(join(project, 'pptx-23-picture-editing-and-shared-assets.pptx')));
     writeFileSync(join(project, 'replacement-pressure-diagram.png'), sourcePictureSlide['ppt/media/image5.png']);
     makeWrappedRowSample();
-    copyFileSync(join(mediaFixture, '__echoink_document_fixtures__', 'pdf', 'pdf-17-field-import.xfdf'), join(project, 'pdf-17-field-import.xfdf'));
-    copyFileSync(join(mediaFixture, '__echoink_document_fixtures__', 'pdf', 'pdf-19-review-exchange.xfdf'), join(project, 'pdf-19-review-exchange.xfdf'));
-    writeFileSync(join(project, 'clearance.txt'), 'Gate 4 / Clearance verified\n');
     for (const theme of ['source', 'destination']) copyFileSync(join(project, 'pptx-15-section-organization.pptx'), join(project, 'reuse-slides-' + theme + '.pptx'));
     if (savedChecklistSamples) for (const name of ['screen-and-print-layers.pdf', 'slide-hover-link.pptx']) {
       copyFileSync(join(savedChecklistSamples, name), join(project, name));
@@ -728,7 +745,7 @@ try {
     writeFileSync(join(project, 'master-source.pptx'), zipSync(original));
   }
   const workspace = await host.runtime.dispatch('workspace.add', { name: 'Desktop workspace alias', path: project });
-  if (checklist) {
+  if (checklist || pdfLegacyChecklist) {
     const savedFixture = async (name, command) => {
       const { id } = await host.runtime.dispatch('document.open', { workspace: workspace.id, path: join(project, name) });
       await host.runtime.dispatch('document.mode', { id, edit: true });
@@ -736,7 +753,7 @@ try {
       await host.runtime.dispatch('document.save', { id });
       await host.runtime.dispatch('document.discard', { id });
     };
-    await savedFixture('xlsx-01-operations-workbook.xlsx', { kind: 'workbook.upsertDefinedName', name: 'ReadingWindow', formula: "'Readings'!$B$4:$C$6" });
+    if (checklist) await savedFixture('xlsx-01-operations-workbook.xlsx', { kind: 'workbook.upsertDefinedName', name: 'ReadingWindow', formula: "'Readings'!$B$4:$C$6" });
     await savedFixture('pdf-01-operations-report.pdf', { kind: 'pdf.addNamedDestination', name: 'Measured output',
       pageNumber: 4, fit: 'XYZ', parameters: [36, 728, 1.25] });
   }
@@ -745,6 +762,8 @@ try {
   const secondChat = await host.runtime.dispatch('session.new', { name: 'Desktop second session', workspace: workspace.id });
   const nativeVoiceOver = process.env.MOKREW_VOICEOVER_SIGNAL_DIR && (docxBatch === '46' && process.env.MOKREW_DOCX_SCENARIO === 'voiceOver'
     || process.env.MOKREW_PPTX_SCENARIO === 'voiceOver' || process.env.MOKREW_PDF_SCENARIO === 'pdfVoiceOver');
+  const manualPdfVoiceOver = nativeVoiceOver && process.env.MOKREW_PDF_SCENARIO === 'pdfVoiceOver'
+    && process.env.MOKREW_VOICEOVER_PAUSE_READY === '1';
   const nativeAudience = process.env.MOKREW_PPTX_SCENARIO === 'presenter' && process.env.MOKREW_PPTX_AUDIENCE_DISPLAY;
   const nativeIme = process.env.MOKREW_PDF_SCENARIO?.split(',').includes('macIme');
   const args = [...(nativeVoiceOver || nativeAudience || nativeIme ? [] : ['--headless']), '--disable-gpu', '--remote-debugging-port=0', '--user-data-dir=' + profile];
@@ -795,7 +814,7 @@ try {
     if (reply.exceptionDetails) throw new Error(reply.exceptionDetails.exception?.description ?? reply.exceptionDetails.text);
     return reply.result.value;
   };
-  if (nativeVoiceOver || nativeIme && !process.env.MOKREW_PDF_MACOS_IME_FOCUS_DIR) {
+  if (nativeVoiceOver && !manualPdfVoiceOver || nativeIme && !process.env.MOKREW_PDF_MACOS_IME_FOCUS_DIR) {
     await call('Page.bringToFront');
     await promisify(execFile)('/usr/bin/osascript', [
       '-e', 'tell application id "com.apple.systemevents" to set frontmost of (first application process whose unix id is ' + desktopPid + ') to true',
@@ -1511,7 +1530,20 @@ try {
     if (format === 'docx') assert.ok(captured.anchor.start?.paragraphId || captured.anchor.nodes?.length);
     if (format === 'xlsx') assert.ok(captured.anchor.sheet && captured.anchor.ranges.length);
     if (format === 'pptx') assert.ok(captured.anchor.slideId && captured.anchor.shapes.length);
-    if (format === 'pdf') assert.ok(captured.anchor.page === 1 && captured.anchor.targets?.length);
+    if (format === 'pdf') {
+      assert.ok(captured.anchor.page === 1 && captured.anchor.targets?.length);
+      const address = captured.anchor.targets.find(target => target.type === 'text')?.address;
+      assert.equal(typeof address?.nodeId, 'string', 'the selected PDF text has a stable content node identity');
+      const result = await host.runtime.dispatch('document.preview', { id: captured.documentId, view: 'pdf-agent-ast',
+        selector: { scope: 'node', nodeId: address.nodeId } });
+      assert.equal(result.content.documentId, address.documentId);
+      assert.equal(result.content.revision, address.revision);
+      assert.equal(result.content.node.nodeId, address.nodeId);
+      assert.ok(['Tj', 'TJ', "'", '"'].includes(result.content.node.operator));
+      assert.equal(address.textOperandIndex, 0);
+      assert.deepEqual(captured.anchor.text, { start:0, end:8 });
+      passed('PDF-R404','PDF-R405');
+    }
     await shot('office-' + format + '-edit');
     await evaluate(ui('button.document-mode[aria-label="只读"]') + '.click()');
     await until(() => evaluate('Boolean(' + ui('.document-reading-controls:not([hidden])') + ')'), 'desktop returns to read mode');
@@ -10308,9 +10340,12 @@ try {
       await toggleMax(false);
     }
 
+  }
+
+  const pageField = '.document-reading-controls input[type=number]';
+  const atPage = number => evaluate(ui(pageField) + '.value === "' + number + '"');
+  if (checklist || pdfLegacyChecklist && pdfLegacyScope === '1') {
     await openOffice('pdf-01-operations-report.pdf', 'canvas.pdf-page');
-    const pageField = '.document-reading-controls input[type=number]';
-    const atPage = number => evaluate(ui(pageField) + '.value === "' + number + '"');
     await click('button[aria-label="书签"]');
     await hit('PDF bookmark target menu', '[role=menuitem][aria-label="Calibration record"]');
     await until(() => atPage(7), 'bookmark jumps to its real page');
@@ -10328,6 +10363,8 @@ try {
     assert.equal(await evaluate('Boolean(' + ui('.pdf-stage[data-page="10"] canvas') + ')'), false);
     await pressEnter('.document-reading-controls input[type=search]', 'PDF MASTER END');
     await until(() => evaluate('getSelection().toString() === "PDF MASTER END"'), 'PDF search selects an initially undrawn page');
+    await until(() => evaluate('Boolean(' + ui('.pdf-stage[data-page="10"] canvas.pdf-page') + '?.width)'), 'paint the initially undrawn page when search makes it visible');
+    passed('PDF-R030');
     await click('.document-reading-controls button[aria-label="放大"]');
     await until(() => evaluate(ui('.document-reading-controls input[data-zoom]') + '.value === "135%"'), 'zoom after selecting PDF search result');
     await until(() => evaluate('getSelection().toString() === "PDF MASTER END"'), 'rerasterization keeps the found text selected');
@@ -10677,6 +10714,8 @@ try {
       await saveDocument();
       await shot('checklist-pdf-created-form-fields');
       await readable('return to PDF reader to select the existing fields');
+      await hit('keep the field-design page fixed while opening the side panel',
+        '.document-reading-controls:not([hidden]) button[aria-label="单页查看"]');
       await valueOf(pageField, '2');
       await until(() => atPage(2), 'show the page with the original nested field');
       await click('button.document-mode[aria-label="编辑"]');
@@ -10702,6 +10741,12 @@ try {
       await hit('show the field descriptions in the inspector', 'button[aria-label="填写字段"]');
       await until(() => evaluate(`Array.from(document.querySelectorAll('.office-form-row label')).some(label => label.textContent.includes('到站清单'))`), 'field inspector displays the authored alternate name');
       passed('PDF-E183');
+      assert.equal((await find('intake.review', 2)).widgets[0].pageNumber, 2);
+      await hit('open page navigation after showing the field inspector', '[role=tab][aria-label="开始"]');
+      await valueOf('.office-page-tools input[type=number]', '2');
+      await until(() => evaluate(`Boolean(${ui('.pdf-stage[data-page="2"]:not([hidden]) canvas.pdf-page')}?.width)`),
+        'make the known page-2 widget visible again');
+      await hit('return to the page-2 field design tools', formTab);
       await edit('调整字段尺寸', 'intake.review', { '宽度（pt）': '302.5', '高度（pt）': '44.25' });
       await until(async () => JSON.stringify((await find('intake.review', 2))?.widgets[0].rect) === '[55,517.75,357.5,562]', 'chosen Widget gets exact point dimensions');
       await saveDocument();
@@ -10719,6 +10764,9 @@ try {
       await toggleMax(false);
     }
 
+  }
+
+  if (checklist || pdfLegacyChecklist && ['1','review'].includes(pdfLegacyScope)) {
     // Native PDF review on a sample with authored annotations and selectable text on two pages.
     {
       const name = 'pdf-18-annotation-review-and-measurement.pdf';
@@ -11207,6 +11255,9 @@ try {
       await toggleMax(false);
     }
 
+  }
+
+  if (checklist || pdfLegacyChecklist && ['1','ocr'].includes(pdfLegacyScope)) {
     // Local recognition of scanned pages, followed by search and native PDF writeback.
     if (process.platform === 'darwin') {
       const name = 'pdf-20-scanned-registration-and-ocr.pdf';
@@ -11229,6 +11280,8 @@ try {
       assert.ok((await lines(1)).some(text => text.includes('OCR-DELTA-20')));
       assert.ok((await lines(1)).some(text => text.includes('pressure gauge')));
       passed('PDF-E191','PDF-E194');
+      await hit('return to the first scanned sheet before drawing the OCR rectangle', '.office-nav [data-office-pdf-page="1"]');
+      await until(() => evaluate(`${ui(canvas(1))}?.width > 0`), 'the first scanned page is painted before drawing');
       await evaluate(`(() => {
         const page = ${ui(canvas(1))};
         const box = page.getBoundingClientRect();
@@ -11343,6 +11396,9 @@ try {
       await resize(1280, 900);
     }
 
+  }
+
+  if (checklist || pdfLegacyChecklist && pdfLegacyScope === '1') {
     // Convert one real OCR selection to visible editable PDF content.
     if (process.platform === 'darwin') {
       const name = 'pdf-24-editable-scan-register.pdf';
@@ -12518,6 +12574,9 @@ try {
       await toggleMax(false);
     }
 
+  }
+
+  if (checklist || pdfLegacyChecklist && ['1','reader'].includes(pdfLegacyScope)) {
     await openOffice('pdf-02-page-boxes-rotation-labels.pdf', 'button[data-pdf-page-label]');
     assert.equal(await evaluate(ui('button[data-pdf-page-label]') + '.textContent'), 'i');
     await click('button[aria-label="按页标签跳转"]');
@@ -12631,7 +12690,7 @@ try {
     passed('PDF-R024');
     await toggleMax(false);
 
-    if (savedChecklistSamples) {
+    if (savedChecklistSamples && (!pdfLegacyChecklist || pdfLegacyLayerFixture)) {
       await openOffice('screen-and-print-layers.pdf', '.pdf-stage[data-page="1"] canvas.pdf-page');
       const layerOnPage = value => evaluate(ui('.pdf-stage[data-page="1"] .pdf-text') + '?.textContent.includes(' + JSON.stringify(value) + ')');
       await hit('reading-mode layer side pane', '.document-reading-controls button[aria-label="图层"]');

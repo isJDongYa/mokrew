@@ -5,7 +5,11 @@ import { copyFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const fixture='pdf-50-canal-native-links-bookmarks-and-text.pdf';
-export const pdfTranslationFixtures=[fixture];
+const clipboardFixture = 'pdf-50-clipboard-input.pdf';
+const findReplaceFixture = 'pdf-50-find-replace-input.pdf';
+export const pdfTranslationFixtures = [fixture];
+export const pdfClipboardFixtures = [[fixture, clipboardFixture]];
+export const pdfFindReplaceFixtures = [[fixture, findReplaceFixture]];
 const canvas='.pdf-stage[data-page="1"] canvas.pdf-page';
 const original='UPPER RED TIDE LOWER';
 const selection='RED TIDE';
@@ -108,10 +112,10 @@ export async function checkPdfClipboardDesktop(context) {
     ${ui('.pdf-stage[data-page="1"] .pdf-text')}.dispatchEvent(event);
     return {text:data.getData('text/plain'),handled:event.defaultPrevented};
   })()`);
-  const source=join(project,fixture);
+  const source=join(project,clipboardFixture);
   const before=readFileSync(source);
   await resize(1540,960);
-  await openOffice(fixture,canvas);
+  await openOffice(clipboardFixture,canvas);
   await hit('edit the actual PDF native text','button.document-mode[aria-label="编辑"]');
   const start=original.indexOf(selection), end=start+selection.length;
   await pick(original,start,end);
@@ -127,7 +131,7 @@ export async function checkPdfClipboardDesktop(context) {
   await until(async()=>(await preview()).textItems.some(item=>item.text===appended),'paste the encoding-supported plain text into the same native Tj');
   await saveDocument();
   assert.deepEqual(readFileSync(source).subarray(0,before.length),before);
-  await reopenSavedOffice(fixture,canvas);
+  await reopenSavedOffice(clipboardFixture,canvas);
   const render=await preview();
   assert.ok(render.textItems.some(item=>item.text===appended));
   assert.ok(!render.textItems.some(item=>item.text.includes('HTML formatting')));
@@ -144,12 +148,12 @@ export async function checkPdfFindReplaceDesktop(context) {
   const {activeDocument,evaluate,hit,host,openOffice,passed,project,reopenSavedOffice,resize,saveDocument,savedChecklistSamples,shot,ui,until,valueOf,waitForForm}=context;
   const dialog='.pdf-find-replace[open]';
   const toolbar='.document-ribbon:not([hidden])';
-  const originalSource=join(project,fixture);
+  const originalSource=join(project,findReplaceFixture);
   const initial=readFileSync(originalSource);
   const measure=async()=>(await host.runtime.dispatch('document.preview',{id:await activeDocument(),page:1}));
   const seed='RED TIDE STAYS, RED TIDE FINAL';
   await resize(1530,970);
-  await openOffice(fixture,canvas);
+  await openOffice(findReplaceFixture,canvas);
   await hit('enter the native PDF editor','button.document-mode[aria-label="编辑"]');
   await hit('open the editing tools',toolbar+' [role=tab][aria-label="编辑"]');
   await hit('author an additional native text operand',toolbar+' '+button('添加文字'));
@@ -186,7 +190,7 @@ export async function checkPdfFindReplaceDesktop(context) {
   }
   await saveDocument();
   assert.deepEqual(readFileSync(originalSource).subarray(0,initial.length),initial);
-  await reopenSavedOffice(fixture,canvas);
+  await reopenSavedOffice(findReplaceFixture,canvas);
   const texts=(await measure()).content.pages[0].textItems.map(item=>item.text);
   assert.ok(texts.includes('UPPER ACCEPTED LOWER') && texts.includes('RED TIDE STAYS, ACCEPTED FINAL'));
   if(savedChecklistSamples){
