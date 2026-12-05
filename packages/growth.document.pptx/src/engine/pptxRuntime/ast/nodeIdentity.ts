@@ -5,7 +5,11 @@ export type PptxRetiredIdentities = Readonly<{
   slides: readonly string[];
   shapes: Readonly<Record<string, readonly string[]>>;
 }>;
-type Shape = { readonly id: string; readonly children?: readonly Shape[] };
+type Shape = {
+  readonly id: string;
+  readonly children?: readonly Shape[];
+  readonly embeddedObject?: { readonly fallback?: Shape };
+};
 type Slide = { readonly id: string; readonly elements: readonly Shape[] };
 type Snapshot = {
   readonly presentation: { readonly slides: readonly Slide[] };
@@ -53,6 +57,7 @@ function shapeIds(elements: readonly Shape[], ids = new Set<string>()): Readonly
   for (const element of elements) {
     if (pptxNativeId(element.id, 1, PPTX_MAX_SHAPE_ID) !== undefined) ids.add(element.id);
     if (element.children) shapeIds(element.children, ids);
+    if (element.embeddedObject?.fallback) shapeIds([element.embeddedObject.fallback], ids);
   }
   return ids;
 }

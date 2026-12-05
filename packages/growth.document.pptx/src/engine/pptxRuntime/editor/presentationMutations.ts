@@ -2,6 +2,7 @@
 import { duplicatePptxAstGroup } from './duplicateShape.js';
 import { addPptxAstTable } from './addTable.js';
 import { addPptxAstDrawing } from './addDrawing.js';
+import { addPptxAstAttachment } from './addAttachment.js';
 import { deletePptxAstShape } from './deleteShape.js';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 import { pptxTableThemeColors } from '../presentation/drawingModel.js';
@@ -17,6 +18,7 @@ import { editPptxAstShowOrganization } from '../ast/showOrganization.js';
 import { pastePptxAstTableRange } from '../ast/tableRange.js';
 import { applyPptxAstSlideTransition } from '../ast/slideTransition.js';
 import { editPptxAstImageProperties } from './imageProperties.js';
+import { editPptxAstPictureSources } from './pictureSources.js';
 import { editPptxAstMediaProperties } from '../ast/mediaProperties.js';
 import { editPptxAstAnimation } from './interactiveAnimations.js';
 import { copyPptxTextBodies, editPptxAstTextRange } from './textRange.js';
@@ -51,6 +53,7 @@ export function applyPptxAstCommand(ast, command, options = {}) {
   }
   if (command.kind === 'presentation.pasteTableRange') return pastePptxAstTableRange(ast, command);
   if (command.kind === 'presentation.addTable') return addPptxAstTable(ast, command);
+  if (command.kind === 'presentation.addAttachment') return addPptxAstAttachment(ast, command, options.sourceEntries);
   const added = addPptxAstDrawing(ast, command, options.sourceEntries);
   if (added) return added;
   const tableStructure = editPptxAstTableStructure(ast, command);
@@ -61,6 +64,8 @@ export function applyPptxAstCommand(ast, command, options = {}) {
   if (modernComment) return modernComment;
   const imageProperties = editPptxAstImageProperties(ast, command);
   if (imageProperties) return imageProperties;
+  const pictureSources = editPptxAstPictureSources(ast, command, options.sourceEntries);
+  if (pictureSources) return pictureSources;
   const mediaProperties = editPptxAstMediaProperties(ast, command);
   if (mediaProperties) return mediaProperties;
   const text = editPptxAstTextRange(ast, command, options.sourceEntries);

@@ -20,8 +20,9 @@ export function slideTableAppearance(base: Fields, slide: Fields, table: Fields,
   const themes = object(options.themes);
   const theme = object(themes[stringValue(slide.tableStyleThemeKey ?? object(slide.theme).partPath)] ?? themes.default);
   const styleId = stringValue(table.styleId ?? options.defaultId).toUpperCase();
-  const style = object(table.inlineTableStyle ?? theme[styleId]);
-  const known = Object.keys(style).length > 0;
+  const definition = table.inlineTableStyle ?? theme[styleId];
+  const style = object(definition);
+  const useFallback = definition === undefined;
   const rows = records(table.rows);
   const cols = records(table.columns);
   const grid = rows.map(row => records(row.cells));
@@ -84,7 +85,7 @@ export function slideTableAppearance(base: Fields, slide: Fields, table: Fields,
         width: Math.max(1, xs[origin.lastCol + 1]! - xs[col]!),
         height: Math.max(1, ys[origin.lastRow + 1]! - ys[row]!),
       }, resource);
-    } else if (!known && !tableFill.kind && (firstRow && row === 0 || table.bandedRows && row % 2)) {
+    } else if (useFallback && !tableFill.kind && (firstRow && row === 0 || table.bandedRows && row % 2)) {
       cell.style.backgroundColor = '#eaf0f7';
     }
     return Object.assign({}, ...layers.map(layer => object(layer.text))) as Fields;
@@ -101,7 +102,7 @@ export function slideTableAppearance(base: Fields, slide: Fields, table: Fields,
       const line = index === 0 && inner ? edges[inner] : edges[side];
       if (line) return { line: object(line), direct: false };
     }
-    if (!known && side !== 'diagonalDown' && side !== 'diagonalUp') return { line: implicitGrid, direct: false };
+    if (useFallback && side !== 'diagonalDown' && side !== 'diagonalUp') return { line: implicitGrid, direct: false };
   };
 
   const svg = document.createElementNS(svgNamespace, 'svg');

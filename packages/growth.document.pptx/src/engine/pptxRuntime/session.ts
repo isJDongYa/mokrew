@@ -198,7 +198,8 @@ export function createPptxDocumentSession(filePath, input, options = {}) {
       const resource = pptxPreviewResource(documentAst, normalized);
       if (!resource) throw new Error(`OOXML preview resource was not found: ${resourceId}`);
       const asset = documentAst.pictureFillAssets?.[normalized] ?? documentAst.mediaAssets?.[normalized]
-        ?? documentAst.textPictureAssets?.[normalized];
+        ?? documentAst.textPictureAssets?.[normalized] ?? documentAst.pictureAssets?.[normalized]
+        ?? documentAst.attachmentAssets?.[normalized];
       const source = asset ? Buffer.from(asset.dataBase64, 'base64') : sourceEntries.get(normalized);
       if (!source) throw new Error(`OOXML preview resource was not found: ${resourceId}`);
       const font = isPptxPreviewFontMime(resource.mimeType) ? readPptxEmbeddedFont(source) : undefined;

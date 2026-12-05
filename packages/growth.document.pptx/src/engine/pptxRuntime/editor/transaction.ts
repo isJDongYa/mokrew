@@ -7,6 +7,7 @@ import { retainPptxNodeIdentities } from '../ast/nodeIdentity.js';
 import { pruneUnusedPictureFillAssets } from '../ast/pictureFills.js';
 import { pruneUnusedPptxTextPictures } from '../ast/textPictureAssets.js';
 import { pruneUnusedPptxMediaAssets } from '../ast/mediaResources.js';
+import { pruneUnusedPptxAttachmentAssets } from '../ast/attachmentCreation.js';
 import { editPptxMediaResource, isPptxMediaResourceEdit } from './mediaResources.js';
 import { editPptxShapePictureFill } from './shapePictureFill.js';
 import { parsePptxPresentationAst } from '../parser/presentation.js';
@@ -42,7 +43,7 @@ export function applyPptxTransaction(snapshot, command, options = {}, baseRevisi
   for (const nested of commands) {
     const next = applyOne(working, nested, options);
     const assets = pruneUnusedPptxMediaAssets(pruneUnusedPptxTextPictures(pruneUnusedPictureFillAssets(next.ast)));
-    working = { ...next, ast: retainPptxNodeIdentities(working.ast, assets) };
+    working = { ...next, ast: retainPptxNodeIdentities(working.ast, pruneUnusedPptxAttachmentAssets(assets)) };
     results.push(working.result);
   }
   return Object.freeze({
@@ -149,14 +150,15 @@ function applyOne(working, command, options) {
   if (native) {
     const validationEntries = materializePptxPresentationAst(native.ast, localEntries);
     validatePptxPackageForSave(validationEntries);
-    const result = native.textRelationshipsRemoved || native.reportChangedParts ? Object.freeze({
+    const removedSlide = command.kind === 'presentation.deleteSlide';
+    const result = native.textRelationshipsRemoved || native.reportChangedParts || removedSlide ? Object.freeze({
       ...native,
       changedParts: Object.freeze(changedArchiveParts(
         materializePptxPresentationAst(working.ast, localEntries), validationEntries,
       )),
     }) : native;
     return {
-      ast: command.kind === 'presentation.deleteShape'
+      ast: removedSlide || ['presentation.deleteShape', 'presentation.replaceImage'].includes(command.kind)
         ? removeDeletedResources(native.ast, validationEntries, result.changedParts) : native.ast,
       sourceEntries: localEntries,
       fallbackCount: working.fallbackCount,

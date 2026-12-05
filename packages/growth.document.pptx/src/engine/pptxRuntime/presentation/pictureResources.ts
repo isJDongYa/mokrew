@@ -144,6 +144,14 @@ function oriented(size: TiffMeasurements): Measurements {
   return turn ? { width: size.height, height: size.width, dpiX: size.dpiY, dpiY: size.dpiX } : size;
 }
 
+export function fitPptxPicture(slot: { x: number; y: number; width: number; height: number },
+  dimensions: { width: number; height: number }) {
+  const scale = Math.min(slot.width / dimensions.width, slot.height / dimensions.height);
+  const width = Math.max(1, Math.round(dimensions.width * scale));
+  const height = Math.max(1, Math.round(dimensions.height * scale));
+  return { x: slot.x + Math.round((slot.width - width) / 2), y: slot.y + Math.round((slot.height - height) / 2), width, height };
+}
+
 export function pptxNaturalPictureSize(bytes: Uint8Array, mime: string) {
   const value = pptxPictureMeasurements(bytes, mime);
   if (!value) return undefined;

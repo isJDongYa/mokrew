@@ -1,0 +1,88 @@
+// @ts-nocheck
+import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
+import { ooxmlElement, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
+import { drawingNamespaces } from './drawingCreation.js';
+import { imageBytes, relationshipAttributeValue, relationshipReferences } from '../presentation/editorSlideLifecycle.js';
+import {
+  elementChildren, ensureChild, firstChild, firstChildInNamespace, removeNode, transformElement,
+} from '../presentation/editorXmlSupport.js';
+import { isPptxSvg, PPTX_SVG_EXTENSION_URI, PPTX_SVG_MIME, pptxPictureMeasurements } from '../presentation/pictureResources.js';
+
+const plain = name => ooxmlName('', name, '');
+
+export function preparePptxPictureInput(command) {
+  const bytes = imageBytes(command);
+  const raster = pptxPictureMeasurements(bytes, command.mimeType);
+  if (!raster) throw new Error('PPTX picture data does not match a supported image');
+  if (command.svgBase64 === undefined) return { bytes, mimeType: command.mimeType, dimensions: raster };
+  if (command.mimeType !== 'image/png' || typeof command.svgBase64 !== 'string' || command.svgBase64.length > 16 * 1024 * 1024
+    || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/u.test(command.svgBase64)) {
+    throw new TypeError('A PPTX SVG graphic requires valid SVG bytes and a PNG fallback');
+  }
+  const svg = Buffer.from(command.svgBase64, 'base64');
+  if (!isPptxSvg(svg)) throw new TypeError('PPTX graphic is not a valid SVG');
+  return { bytes, svg, mimeType: command.mimeType, dimensions: pptxPictureMeasurements(svg, PPTX_SVG_MIME) ?? raster };
+}
+
+export function createPptxPictureMarkup(profile, shape, blip) {
+  const { id, name, bounds, description } = shape;
+  const p = profile.presentationml;
+  const a = profile.drawingml;
+  return ooxmlElement(ooxmlName('p', 'pic', p), [
+    ...drawingNamespaces(profile), { name: ooxmlName('xmlns', 'r', OOXML_NAMESPACE.xmlns), value: profile.relationshipAttributes },
+  ], [
+    ooxmlElement(ooxmlName('p', 'nvPicPr', p), [], [
+      ooxmlElement(ooxmlName('p', 'cNvPr', p), [
+        { name: plain('id'), value: id },
+        { name: plain('name'), value: name },
+        ...(description ? [{ name: plain('descr'), value: description }] : []),
+      ]),
+      ooxmlElement(ooxmlName('p', 'cNvPicPr', p)),
+      ooxmlElement(ooxmlName('p', 'nvPr', p)),
+    ]),
+    ooxmlElement(ooxmlName('p', 'blipFill', p), [], [
+      blip,
+      ooxmlElement(ooxmlName('a', 'stretch', a), [], [ooxmlElement(ooxmlName('a', 'fillRect', a))]),
+    ]),
+    ooxmlElement(ooxmlName('p', 'spPr', p), [], [
+      transformElement(bounds, profile),
+      ooxmlElement(ooxmlName('a', 'prstGeom', a), [{ name: plain('prst'), value: 'rect' }], [ooxmlElement(ooxmlName('a', 'avLst', a))]),
+    ]),
+  ]);
+}
+
+export function writePptxPictureSourceMarkup(blip, profile, embeddedId, vectorId, existingSvg) {
+  setOoxmlAttribute(blip, ooxmlName('xmlns', 'r', OOXML_NAMESPACE.xmlns), profile.relationshipAttributes);
+  setOoxmlAttribute(blip, ooxmlName('r', 'embed', profile.relationshipAttributes), embeddedId);
+  if (!existingSvg) setOoxmlAttribute(blip, ooxmlName('r', 'link', profile.relationshipAttributes), undefined);
+  if (!vectorId) return;
+  if (existingSvg) {
+    setOoxmlAttribute(existingSvg, ooxmlName('r', 'embed', profile.relationshipAttributes), vectorId);
+    return;
+  }
+  const a = profile.drawingml;
+  const extensions = firstChildInNamespace(blip, 'extLst', a) ?? ensureChild(blip, 'extLst', 'a', a);
+  extensions.children.push(ooxmlElement(ooxmlName('a', 'ext', a), [
+    { name: ooxmlName('xmlns', 'a', OOXML_NAMESPACE.xmlns), value: a },
+    { name: plain('uri'), value: PPTX_SVG_EXTENSION_URI },
+  ], [ooxmlElement(ooxmlName('asvg', 'svgBlip', OOXML_NAMESPACE.drawingSvg), [
+    { name: ooxmlName('xmlns', 'asvg', OOXML_NAMESPACE.xmlns), value: OOXML_NAMESPACE.drawingSvg },
+    { name: ooxmlName('r', 'embed', profile.relationshipAttributes), value: vectorId },
+  ])]));
+}
+
+export function removePptxPictureSources(blip) {
+  const oldIds = [relationshipAttributeValue(blip, 'embed'), relationshipAttributeValue(blip, 'link')];
+  const extensions = firstChild(blip, 'extLst');
+  for (const extension of elementChildren(extensions, 'ext')) {
+    const staleSources = elementChildren(extension).filter(node =>
+      node.name.localName === 'svgBlip' && node.name.namespaceUri === OOXML_NAMESPACE.drawingSvg
+      || node.name.localName === 'imgProps' && node.name.namespaceUri === OOXML_NAMESPACE.drawing2010);
+    for (const source of staleSources) {
+      oldIds.push(...relationshipReferences(source));
+      removeNode(extension, source);
+    }
+    if (staleSources.length && !elementChildren(extension).length) removeNode(extensions, extension);
+  }
+  return oldIds.filter(Boolean);
+}

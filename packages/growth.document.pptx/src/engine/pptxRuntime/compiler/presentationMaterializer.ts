@@ -44,6 +44,8 @@ import { reconcilePptxDeletedShapeResources, writePptxDeletedShape } from './del
 import { writePptxModernComments } from './modernComments.js';
 import { writePptxPrintProperties } from './printProperties.js';
 import { writePptxDrawingInsertion } from './drawingInsertion.js';
+import { writePptxPictureSources } from './pictureSources.js';
+import { writePptxAttachmentInsertion } from './attachmentInsertion.js';
 import { writePptxTableGrid } from './tableGrid.js';
 import { writePptxTableCellPaint } from '../presentation/editorImagesTables.js';
 import { PPTX_PRINT_PROPERTIES_NODE } from '../ast/printProperties.js';
@@ -64,6 +66,11 @@ export function materializePptxPresentationAst(ast, sourceEntries) {
         materializeSlideChanges(entries, snapshot, new Set(snapshot.dirtyNodeIds));
         for (const assets of [snapshot.mediaAssets, snapshot.textPictureAssets, snapshot.pictureFillAssets]) {
           for (const part of Object.keys(assets)) if (!sourceEntries.has(part)) copiedAssets.add(part);
+        }
+        for (const shapeEdit of snapshot.shapeStructureEdits) {
+          const sources = shapeEdit.kind === 'insertAttachment' ? [shapeEdit.source, shapeEdit.thumbnail]
+            : shapeEdit.kind === 'insertPicture' || shapeEdit.kind === 'replacePicture' ? shapeEdit.sources : [];
+          for (const { partPath } of sources) if (!sourceEntries.has(partPath)) copiedAssets.add(partPath);
         }
       }
     }
@@ -93,6 +100,12 @@ function materializeSlideChanges(entries, ast, dirtyNodeIds) {
   const deletionResources = new Map();
   for (const edit of ast.shapeStructureEdits) {
     if (edit.kind === 'insertTable' || edit.kind === 'insertDrawing') writePptxDrawingInsertion(entries, edit);
+    else if (edit.kind === 'insertPicture' || edit.kind === 'replacePicture') {
+      const ids = deletionResources.get(edit.slideId) ?? new Set();
+      for (const id of writePptxPictureSources(entries, edit)) ids.add(id);
+      if (ids.size) deletionResources.set(edit.slideId, ids);
+    }
+    else if (edit.kind === 'insertAttachment') writePptxAttachmentInsertion(entries, edit);
     else if (edit.kind === 'insertMedia') writePptxMediaInsertion(entries, ast, edit, removedMedia.get(edit.slideId + ':' + edit.shapeId));
     else if (edit.kind === 'presentation.setConnectorConnections') applyPptxConnectorConnectionsEdit(entries, edit);
     else if (edit.kind === 'presentation.duplicateShape' && edit.snapshot) materializeGroupCopy(entries, edit);

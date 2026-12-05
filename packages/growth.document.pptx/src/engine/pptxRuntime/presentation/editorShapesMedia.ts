@@ -22,8 +22,9 @@ import { groupTopLevelPptxShapes, ungroupTopLevelPptxShape } from './shapeGroupi
 import { createPptxTableGraphicFrame } from './tableCreation.js';
 import { createPptxTableShape } from '../ast/tableCreation.js';
 import {
-  connectorConnectionElement, createPptxConnectorMarkup, createPptxPresetShapeMarkup, createPptxTextShapeMarkup, drawingNamespaces,
+  connectorConnectionElement, createPptxConnectorMarkup, createPptxPresetShapeMarkup, createPptxTextShapeMarkup,
 } from '../ast/drawingCreation.js';
+import { createPptxPictureMarkup, preparePptxPictureInput, removePptxPictureSources, writePptxPictureSourceMarkup } from '../ast/pictureCreation.js';
 import { createPptxChart } from './chartCreation.js';
 import { CHART_WORKBOOK_TYPE } from '@mokrew/document/drawing/chart-creation';
 import { arrangeTopLevelPptxShapes } from './shapeArrangement.js';
@@ -45,7 +46,7 @@ import {
 } from './editorSlideLifecycle.js';
 import { referencedPptxRelationshipIds } from './editorXmlSupport.js';
 import { powerpoint2010Media } from './editorXmlSupport.js';
-import { PPTX_SVG_EXTENSION_URI, PPTX_SVG_MIME, isPptxSvg, pptxPictureMeasurements } from './pictureResources.js';
+import { PPTX_SVG_EXTENSION_URI, PPTX_SVG_MIME, fitPptxPicture, pptxPictureMeasurements } from './pictureResources.js';
 import { retainPptxCompatibilityBranches } from './compatibilityWriteback.js';
 import { detachedPptxChartWorkbooks, isPptxChartRelationship } from './ownedChartParts.js';
 export function applyPptxDeleteShapeEdit(entries, command) {
@@ -326,52 +327,20 @@ export function applyPptxAddImageEdit(entries, command) {
   const shapeTree = firstDescendant(context.slideRoot, 'spTree');
   if (!shapeTree) throw new Error(`PPTX slide shape tree is missing: ${context.slide.partPath}`);
   const slot = validateBounds(command.bounds);
-  const image = pictureInput(command);
-  const bounds = command.fitImage === true ? fitPicture(slot, image.dimensions) : slot;
+  const image = preparePptxPictureInput(command);
+  const bounds = command.fitImage === true ? fitPptxPicture(slot, image.dimensions) : slot;
   const shapeId = allocateShapeId(context.slideRoot, command.shapeId);
   const profile = context.inspection.profile;
-  const p = profile.presentationml;
   const a = profile.drawingml;
   const blip = ooxmlElement(ooxmlName('a', 'blip', a));
   writePictureSources(entries, context, blip, image);
-  const picture = ooxmlElement(ooxmlName('p', 'pic', p), [
-    ...drawingNamespaces(profile), { name: ooxmlName('xmlns', 'r', OOXML_NAMESPACE.xmlns), value: profile.relationshipAttributes },
-  ], [
-    ooxmlElement(ooxmlName('p', 'nvPicPr', p), [], [
-      ooxmlElement(ooxmlName('p', 'cNvPr', p), [
-        { name: ooxmlName('', 'id', ''), value: shapeId },
-        { name: ooxmlName('', 'name', ''), value: nonemptyString(command.name, 'name') },
-        ...(command.alt ? [{ name: ooxmlName('', 'descr', ''), value: string(command.alt, 'alt') }] : []),
-      ]),
-      ooxmlElement(ooxmlName('p', 'cNvPicPr', p)),
-      ooxmlElement(ooxmlName('p', 'nvPr', p)),
-    ]),
-    ooxmlElement(ooxmlName('p', 'blipFill', p), [], [
-      blip,
-      ooxmlElement(ooxmlName('a', 'stretch', a), [], [ooxmlElement(ooxmlName('a', 'fillRect', a))]),
-    ]),
-    ooxmlElement(ooxmlName('p', 'spPr', p), [], [
-      transformElement(bounds, profile),
-      ooxmlElement(ooxmlName('a', 'prstGeom', a), [{ name: ooxmlName('', 'prst', ''), value: 'rect' }], [ooxmlElement(ooxmlName('a', 'avLst', a))]),
-    ]),
-  ]);
+  const picture = createPptxPictureMarkup(profile, {
+    id: shapeId, name: nonemptyString(command.name, 'name'), bounds,
+    description: command.alt ? string(command.alt, 'alt') : undefined,
+  }, blip);
   insertBeforeNamedChildren(shapeTree, picture, ['extLst']);
   writeArchiveText(entries, context.slide.partPath, serializeOoxmlXml(context.slideDocument));
   return shapeId;
-}
-
-function pictureInput(command) {
-  const bytes = imageBytes(command);
-  const raster = pptxPictureMeasurements(bytes, command.mimeType);
-  if (!raster) throw new Error('PPTX picture data does not match a supported image');
-  if (command.svgBase64 === undefined) return { bytes, mimeType: command.mimeType, dimensions: raster };
-  if (command.mimeType !== 'image/png' || typeof command.svgBase64 !== 'string' || command.svgBase64.length > 16 * 1024 * 1024
-    || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/u.test(command.svgBase64)) {
-    throw new TypeError('A PPTX SVG graphic requires valid SVG bytes and a PNG fallback');
-  }
-  const svg = Buffer.from(command.svgBase64, 'base64');
-  if (!isPptxSvg(svg)) throw new TypeError('PPTX graphic is not a valid SVG');
-  return { bytes, svg, mimeType: command.mimeType, dimensions: pptxPictureMeasurements(svg, PPTX_SVG_MIME) ?? raster };
 }
 
 function writePictureSources(entries, context, blip, image, existingSvg) {
@@ -393,34 +362,9 @@ function writePictureSources(entries, context, blip, image, existingSvg) {
     return id;
   };
   const fallbackId = store(image.bytes, image.mimeType, IMAGE_FORMATS[image.mimeType]);
-  setOoxmlAttribute(blip, ooxmlName('xmlns', 'r', OOXML_NAMESPACE.xmlns), profile.relationshipAttributes);
-  setOoxmlAttribute(blip, ooxmlName('r', 'embed', profile.relationshipAttributes), fallbackId);
-  if (!existingSvg) setOoxmlAttribute(blip, ooxmlName('r', 'link', profile.relationshipAttributes), undefined);
-  if (image.svg) {
-    const svgId = store(image.svg, PPTX_SVG_MIME, 'svg');
-    if (existingSvg) {
-      setOoxmlAttribute(existingSvg, ooxmlName('r', 'embed', profile.relationshipAttributes), svgId);
-      updateOoxmlRelationships(entries, context.slide.partPath, { upsert: additions });
-      return;
-    }
-    const extensions = firstChildInNamespace(blip, 'extLst', profile.drawingml)
-      ?? ensureChild(blip, 'extLst', 'a', profile.drawingml);
-    extensions.children.push(ooxmlElement(ooxmlName('a', 'ext', profile.drawingml), [
-      { name: ooxmlName('xmlns', 'a', OOXML_NAMESPACE.xmlns), value: profile.drawingml },
-      { name: ooxmlName('', 'uri', ''), value: PPTX_SVG_EXTENSION_URI },
-    ], [ooxmlElement(ooxmlName('asvg', 'svgBlip', OOXML_NAMESPACE.drawingSvg), [
-      { name: ooxmlName('xmlns', 'asvg', OOXML_NAMESPACE.xmlns), value: OOXML_NAMESPACE.drawingSvg },
-      { name: ooxmlName('r', 'embed', profile.relationshipAttributes), value: svgId },
-    ])]));
-  }
+  const vectorId = image.svg ? store(image.svg, PPTX_SVG_MIME, 'svg') : undefined;
+  writePptxPictureSourceMarkup(blip, profile, fallbackId, vectorId, existingSvg);
   updateOoxmlRelationships(entries, context.slide.partPath, { upsert: additions });
-}
-
-function fitPicture(slot, dimensions) {
-  const scale = Math.min(slot.width / dimensions.width, slot.height / dimensions.height);
-  const width = Math.max(1, Math.round(dimensions.width * scale));
-  const height = Math.max(1, Math.round(dimensions.height * scale));
-  return { x: slot.x + Math.round((slot.width - width) / 2), y: slot.y + Math.round((slot.height - height) / 2), width, height };
 }
 
 export function applyPptxAddVideoEdit(entries, command) {
@@ -478,19 +422,8 @@ export function applyPptxReplaceImageEdit(entries, command) {
       throw new Error('PPTX picture source changed or has unsupported alternate data');
     }
   }
-  const image = pictureInput(command);
-  const oldIds = [relationshipAttributeValue(blip, 'embed'), relationshipAttributeValue(blip, 'link')];
-  const extensions = firstChild(blip, 'extLst');
-  for (const extension of elementChildren(extensions, 'ext')) {
-    const staleSources = elementChildren(extension).filter(node =>
-      node.name.localName === 'svgBlip' && node.name.namespaceUri === OOXML_NAMESPACE.drawingSvg
-      || node.name.localName === 'imgProps' && node.name.namespaceUri === OOXML_NAMESPACE.drawing2010);
-    for (const source of staleSources) {
-      oldIds.push(...relationshipReferences(source));
-      removeNode(extension, source);
-    }
-    if (staleSources.length && !elementChildren(extension).length) removeNode(extensions, extension);
-  }
+  const image = preparePptxPictureInput(command);
+  const oldIds = removePptxPictureSources(blip);
   writePictureSources(entries, context, blip, image);
   writeArchiveText(entries, context.slide.partPath, serializeOoxmlXml(context.slideDocument));
   retirePictureResources(context, oldIds);
@@ -526,7 +459,7 @@ export function applyPptxSvgPaintEdit(entries, command) {
   if (hash !== command.paintedHash) throw new Error('PPTX fallback does not match the prepared SVG paint');
   if (Buffer.from(original).equals(bytes)) return shapeIdentity(picture);
   if (command.mimeType !== 'image/png') throw new TypeError('PPTX SVG paint requires a PNG fallback');
-  const image = pictureInput({ mimeType: command.mimeType, dataBase64: command.dataBase64, svgBase64: bytes.toString('base64') });
+  const image = preparePptxPictureInput({ mimeType: command.mimeType, dataBase64: command.dataBase64, svgBase64: bytes.toString('base64') });
   const raster = pptxPictureMeasurements(image.bytes, 'image/png');
   if (raster.width > 2048 || raster.height > 2048) throw new RangeError('PPTX SVG compatibility image exceeds the supported size');
   const { width, height } = image.dimensions;

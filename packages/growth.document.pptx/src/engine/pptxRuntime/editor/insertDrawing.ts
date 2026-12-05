@@ -1,7 +1,6 @@
 // @ts-nocheck
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 import { applyPptxAddChartEdit } from '../presentation/editorShapesMedia.js';
-import { applyPptxAddAttachmentEdit } from '../presentation/editorEmbeddedObject.js';
 import { applyPptxAddInkEdit } from '../presentation/slideInk.js';
 import { validatePptxPackageForSave } from '../presentation/validation.js';
 import { retainPptxCompatibilityBranches } from '../presentation/compatibilityWriteback.js';
@@ -9,7 +8,6 @@ import { parsePptxPresentationAst } from '../parser/presentation.js';
 
 const writers = new Map([
   ['presentation.addChart', applyPptxAddChartEdit],
-  ['presentation.addAttachment', applyPptxAddAttachmentEdit],
   ['presentation.addInk', applyPptxAddInkEdit],
 ]);
 export const isPptxDrawingInsertion = kind => writers.has(kind);

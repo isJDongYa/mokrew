@@ -2,8 +2,7 @@
 // Ported from Echo Ink Studio echoink.growth.document.pptx/src/pptxRuntime/ast/imageProperties.mjs
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 import {
-  applyPptxAddImageEdit, applyPptxImageAppearanceEdit, applyPptxImageTransparencyEdit,
-  applyPptxReplaceImageEdit, applyPptxSvgPaintEdit,
+  applyPptxImageAppearanceEdit, applyPptxImageTransparencyEdit, applyPptxSvgPaintEdit,
 } from '../presentation/editorShapesMedia.js';
 import { applyPptxDrawingObject3dEdit } from '../presentation/drawing3d.js';
 import { validatePptxPackageForSave } from '../presentation/validation.js';
@@ -11,8 +10,6 @@ import { importPptxPictureSlides } from './pictureSlideImport.js';
 import { parsePptxPresentationAst } from '../parser/presentation.js';
 
 const nativePictureEdits = new Map([
-  ['presentation.addImage', applyPptxAddImageEdit],
-  ['presentation.replaceImage', applyPptxReplaceImageEdit],
   ['presentation.setObject3d', applyPptxDrawingObject3dEdit],
   ['presentation.setSvgPaint', applyPptxSvgPaintEdit],
   ['presentation.setImageTransparency', applyPptxImageTransparencyEdit],
@@ -35,15 +32,13 @@ export function editPptxPictureResource(previous, ast, command) {
   const meta = dirtyNodeMeta(next.meta);
   const nodeId = `pptx:shape:${command.slideId}:${shapeId}`;
   const dirtyNodeIds = Object.freeze([nodeId]);
-  const insertion = command.kind === 'presentation.addImage';
   const property = command.kind === 'presentation.setImageTransparency' ? 'transparency'
-    : command.kind === 'presentation.replaceImage' ? 'resourceId'
-      : command.kind === 'presentation.setSvgPaint' ? command.paint.channel
+    : command.kind === 'presentation.setSvgPaint' ? command.paint.channel
         : command.kind === 'presentation.setObject3d' ? 'appearance3d' : 'pictureEffects';
   return {
     entries, ast: Object.freeze({ ...next, meta, dirtyNodeIds, presentation: Object.freeze({ ...next.presentation, meta }) }),
     result: Object.freeze({ changed: true, changedNodeIds: dirtyNodeIds, changedParts: Object.freeze(changedParts),
-      structuralChanges: Object.freeze([Object.freeze(insertion ? { kind: 'insert', nodeId } : { kind: 'property', nodeId, property })]),
+      structuralChanges: Object.freeze([Object.freeze({ kind: 'property', nodeId, property })]),
       inverse: Object.freeze({ kind: 'pptx.internal.restore', commandKind: command.kind }),
     }),
   };

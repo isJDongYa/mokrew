@@ -231,8 +231,9 @@ function collectionChange(ast, options) {
 
 function presentationSlideIds(ast, value, label) {
   if (!Array.isArray(value) || value.length === 0) throw new TypeError(`PPTX ${label} must be a non-empty array`);
-  if (value.some((slideId) => typeof slideId !== 'string' || slideId.length === 0)
-    || new Set(value).size !== value.length) throw new TypeError(`PPTX ${label} must contain unique slide identities`);
+  if (value.some((slideId) => typeof slideId !== 'string' || slideId.length === 0)) {
+    throw new TypeError(`PPTX ${label} must contain non-empty slide identities`);
+  }
   const available = new Set(ast.presentation.slides.map(({ id }) => id));
   const missing = value.find((slideId) => !available.has(slideId));
   if (missing) throw new Error(`PPTX slide was not found: ${missing}`);
@@ -241,6 +242,7 @@ function presentationSlideIds(ast, value, label) {
 
 function sectionSlideIds(ast, value, otherSections) {
   const slideIds = presentationSlideIds(ast, value, 'section slideIds');
+  if (new Set(slideIds).size !== slideIds.length) throw new TypeError('PPTX section slideIds must contain unique slide identities');
   const assigned = new Set(otherSections.flatMap((section) => section.slideIds));
   if (slideIds.some((slideId) => assigned.has(slideId))) {
     throw new Error('PPTX slide already belongs to another section');

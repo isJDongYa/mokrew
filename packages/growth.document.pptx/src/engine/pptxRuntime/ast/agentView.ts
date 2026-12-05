@@ -127,6 +127,19 @@ function mediaSummary(shape: Shape, offset: number, limit: number) {
   };
 }
 
+function attachmentSummary(shape: Shape) {
+  if (shape.type !== 'embedded-object' || !shape.embeddedObject) return undefined;
+  const embedded = shape.embeddedObject as Fields;
+  const fallback = embedded.fallback as Fields | undefined;
+  return {
+    kind: embedded.kind, name: embedded.name, programId: embedded.programId, showAsIcon: embedded.showAsIcon,
+    sourcePartPath: embedded.sourcePartPath, sourceRelationshipType: embedded.sourceRelationshipType,
+    relationshipId: embedded.relationshipId, externalTarget: embedded.externalTarget,
+    mimeType: embedded.mimeType, byteLength: embedded.byteLength,
+    ...(fallback ? { fallback: { resourceId: fallback.resourceId, relationshipId: fallback.relationshipId, mimeType: fallback.mimeType } } : {}),
+  };
+}
+
 function chartSeries(series: NonNullable<Shape['series']>[number], offset: number, limit: number) {
   const pointCount = Math.max(series.categories?.length ?? 0, series.values?.length ?? 0, series.bubbleSizes?.length ?? 0);
   const points = Array.from({ length: Math.max(0, Math.min(limit, pointCount - offset)) }, (_, index) => {
@@ -258,7 +271,10 @@ export function readPptxAgentView(input: unknown, selector?: unknown, fallbackPa
     rotation: shape.rotation, flipHorizontal: shape.flipHorizontal, flipVertical: shape.flipVertical,
     locks: shape.locks, placeholder: shape.placeholder, placeholderSources: shape.placeholderSources, fill: shape.fill,
     resourceId: shape.resourceId, relationshipId: shape.relationshipId, partPath: shape.partPath,
-    media: mediaSummary(shape, offset, limit), startConnection: shape.startConnection, endConnection: shape.endConnection,
+    ...(shape.type === 'image' ? { pictureSources: shape.pictureSources, crop: shape.crop,
+      naturalSize: shape.naturalSize, title: shape.title, description: shape.description, clickAction: shape.clickAction } : {}),
+    media: mediaSummary(shape, offset, limit), embeddedObject: attachmentSummary(shape),
+    startConnection: shape.startConnection, endConnection: shape.endConnection,
     childCount: shape.children?.length ?? 0, paragraphCount: shape.textBody?.paragraphs.length ?? 0,
   } });
 }

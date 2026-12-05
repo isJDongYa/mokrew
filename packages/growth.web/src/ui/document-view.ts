@@ -3701,7 +3701,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       slideInkEvents?.abort();
       presenter?.dispose();
       if (keepInk && annotations.size && !disposed) {
-        const commands = slides.flatMap(page => (annotations.get(text(page.id)) ?? [])
+        const commands = all.flatMap(page => (annotations.get(text(page.id)) ?? [])
           .map(stroke => slideInkCommand(text(page.id), slideDimensions(base, page), stroke)));
         if (commands.length) app.act(() => applyCommand({ command: { kind: 'document.batch', commands } }));
       }
