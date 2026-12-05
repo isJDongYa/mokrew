@@ -292,6 +292,47 @@ def analyze(profile, root, source_root, mapping, known, gather_candidates=False)
     return observations, errors, unbound, owner_candidates
 
 
+def analyze_vml(profile, envelope, known, source_envelope=None, source_mapping=None):
+    # ECMA-376 Part 4 §8.2 uses a no-namespace xml envelope. The normative
+    # VML schema applies to the enclosed markup and does not declare that root.
+    if profile.family != "Transitional" or envelope.tag != "xml" or uses_mce(envelope):
+        return {}, [{"path": "/xml[1]", "reason": "Unsupported raw VML envelope"}], Counter(), []
+    if envelope.attrib or (envelope.text or "").strip():
+        return {}, [{"path": "/xml[1]", "reason": "Unexpected envelope attributes or text"}], Counter(), []
+    physical = xml_paths(envelope)
+    raw_envelope = source_envelope if source_envelope is not None else envelope
+    projected_to_source = source_mapping or {}
+    observations = {}
+    failures = []
+    unbound = Counter()
+    for child in envelope:
+        if not isinstance(child.tag, str):
+            continue
+        owner_schema = profile.parts.get(namespace(child.tag), "")
+        if not owner_schema.startswith("vml-") or (child.tail or "").strip():
+            failures.append({"path": physical[child], "reason": "Unvalidated VML envelope content"})
+            continue
+        mapping = {local: projected_to_source.get(physical[node], physical[node])
+                   for node, local in xml_paths(child).items()}
+        data, errors, outside, _ = analyze(profile, child, raw_envelope, mapping, known)
+        failures.extend({"path": physical[child], "schemaPath": error["path"], "reason": error["reason"]} for error in errors)
+        unbound.update(outside)
+        for key, record in data.items():
+            observations.setdefault(key, dict(record, validation="official VML payload within native xml envelope"))
+    return ({} if failures else observations), failures, unbound, []
+
+
+def authored_vml(profile, native, known, bridge, part, payload):
+    if not uses_mce(native):
+        return analyze_vml(profile, native, known)
+    effective = bridge.ask(mode="effective", part=part, base64=b64encode(payload).decode(),
+                           supported=sorted(uri for uri in (*profile.parts, XML) if uri))
+    if "error" in effective:
+        return {}, [{"path": "/xml[1]", "reason": effective["error"]}], Counter(), []
+    projection = effective["value"]
+    return analyze_vml(profile, read_xml(projection["xml"].encode()), known, native, projection["mapping"])
+
+
 def write_json(path, value):
     path.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
@@ -316,6 +357,7 @@ def scan(root, known, extensions, profiles, bridge, paths, report_path):
         label = info["family"]
         package_profile = profiles[label]
         admitted = set(info["reachable"])
+        vml_parts = set(info["vmlParts"])
         parts = Counter()
         packages.append({"file": name, "sha256": info["sha256"], "profile": label, "parts": parts})
         with ZipFile(file) as archive:
@@ -331,19 +373,32 @@ def scan(root, known, extensions, profiles, bridge, paths, report_path):
                     native = read_xml(payload)
                     uri = namespace(native.tag)
                     profile = profiles["OPC"] if uri in profiles["OPC"].parts else package_profile
-                    if uri not in profile.parts:
-                        parts["root namespace not indexed"] += 1
-                        continue
-                    records, failures, unbound, _ = analyze(profile, native, native, {}, known)
+                    if part in vml_parts:
+                        records, failures, unbound, _ = analyze_vml(profile, native, known)
+                        status = "invalid VML payload XSD" if failures else "valid VML payload XSD"
+                    else:
+                        if uri not in profile.parts:
+                            parts["root namespace not indexed"] += 1
+                            continue
+                        records, failures, unbound, _ = analyze(profile, native, native, {}, known)
+                        status = "invalid raw XSD" if failures else "valid raw XSD"
                     unmatched.update(unbound)
-                    status = "invalid raw XSD" if failures else "valid raw XSD"
                     parts[status] += 1
                     if failures:
                         issues.append({"file": name, "part": part, "lane": "raw", "errors": failures[:5]})
                     for key, event in records.items():
                         witnesses[key].setdefault("raw", dict(file=name, sha256=info["sha256"], part=part, **event))
 
-                    if uses_mce(native):
+                    if part in vml_parts and uses_mce(native):
+                        records, failures, unbound, _ = authored_vml(profile, native, known, bridge, part, payload)
+                        status = "invalid MCE-effective VML payload XSD" if failures else "valid MCE-effective VML payload XSD"
+                        unmatched.update(unbound)
+                        parts[status] += 1
+                        if failures:
+                            issues.append({"file": name, "part": part, "lane": "mce-effective", "errors": failures[:5]})
+                        for key, event in records.items():
+                            witnesses[key].setdefault("mce-effective", dict(file=name, sha256=info["sha256"], part=part, **event))
+                    elif uses_mce(native):
                         effective = bridge.ask(mode="effective", part=part, base64=b64encode(payload).decode(),
                                                supported=supported[label])
                         if "error" in effective:
@@ -588,10 +643,14 @@ def verify_generated(root, witness_path, profiles, known, bridge, output, native
         with ZipFile(source) as archive:
             for part, known_witnesses in observed.items():
                 assert part in package["reachable"], part
-                node = read_xml(archive.read(part))
+                payload = archive.read(part)
+                node = read_xml(payload)
                 uri = namespace(node.tag)
                 profile = profiles["OPC"] if uri in profiles["OPC"].parts else profiles[package["family"]]
-                all_sites, errors, _, _ = analyze(profile, node, node, {}, known)
+                if part in package["vmlParts"]:
+                    all_sites, errors, _, _ = authored_vml(profile, node, known, bridge, part, payload)
+                else:
+                    all_sites, errors, _, _ = analyze(profile, node, node, {}, known)
                 if errors:
                     raise ValueError(f"{file} {part}: {errors}")
                 for witness in known_witnesses:

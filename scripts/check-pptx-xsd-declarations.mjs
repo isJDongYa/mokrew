@@ -9,7 +9,7 @@ const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const load = (pkg, path) => import(pathToFileURL(join(tree, 'node_modules/@mokrew', pkg, 'dist', path)).href);
 const [
   { readOoxmlArchive },
-  { parseOoxmlPackageModel },
+  { parseOoxmlPackageModel, ooxmlContentTypeForPart },
   { processMarkupCompatibility },
   { prepareOoxmlSchemaXml },
   { decodeOoxmlXmlSource, parseOoxmlXml },
@@ -55,19 +55,26 @@ function graph(file) {
   if (main?.length !== 1) throw new Error('Root office-document relationship is missing or ambiguous');
   const [document] = main;
   const reachable = new Set(['[Content_Types].xml']);
+  const vmlParts = new Set();
   const queued = [''];
   for (let cursor = 0; cursor < queued.length; cursor++) {
     const relationships = byParent.get(queued[cursor]);
     if (!relationships) continue;
     reachable.add(relationships.relationshipPart);
     for (const target of relationships.relationships) {
-      if (target.targetMode !== 'Internal' || !archive.has(target.resolvedTarget) || reachable.has(target.resolvedTarget)) continue;
+      if (target.targetMode !== 'Internal' || !archive.has(target.resolvedTarget)) continue;
+      if (target.type === 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/vmlDrawing'
+        && ooxmlContentTypeForPart(model.contentTypes, target.resolvedTarget)
+          === 'application/vnd.openxmlformats-officedocument.vmlDrawing') {
+        vmlParts.add(target.resolvedTarget);
+      }
+      if (reachable.has(target.resolvedTarget)) continue;
       reachable.add(target.resolvedTarget);
       queued.push(target.resolvedTarget);
     }
   }
   return { family: officeFamilies.get(document.type), main: document.resolvedTarget, sha256: hash(bytes),
-    signed: Boolean(model.specialParts.signatures.length), reachable: [...reachable].sort() };
+    signed: Boolean(model.specialParts.signatures.length), reachable: [...reachable].sort(), vmlParts: [...vmlParts].sort() };
 }
 
 function effective({ part, base64, supported }) {
