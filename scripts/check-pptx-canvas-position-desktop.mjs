@@ -196,6 +196,46 @@ export async function checkPptxCanvasPositionDesktop(context) {
     prior = saved.bytes;
     distributions.push({ axis, ...result });
   }
+  const alignments = [];
+  for (const { label, kind, axis, extent, otherAxis, center } of [
+    { label: '左对齐', kind: 'align-left', axis: 'x', extent: 'width', otherAxis: 'y', center: false },
+    { label: '水平居中', kind: 'align-horizontal-center', axis: 'x', extent: 'width', otherAxis: 'y', center: true },
+    { label: '垂直居中', kind: 'align-vertical-center', axis: 'y', extent: 'height', otherAxis: 'x', center: true },
+  ]) {
+    await edit();
+    await selectForArrange(targets);
+    const before = await Promise.all(targets.map(target => shape(target.id)));
+    const original = before.map(visualBounds);
+    const start = Math.min(...original.map(box => box[axis]));
+    const end = Math.max(...original.map(box => box[axis] + box[extent]));
+    const expected = center ? (start + end) / 2 : start;
+    const coordinate = box => box[axis] + (center ? box[extent] / 2 : 0);
+    assert.ok(original.some(box => Math.abs(coordinate(box) - expected) > 2));
+    await arrange(label);
+    const aligned = await until(async () => {
+      const items = await Promise.all(targets.map(target => shape(target.id)));
+      if (items.some(item => Math.abs(coordinate(visualBounds(item)) - expected) > 1)) return;
+      for (const [index, item] of items.entries()) {
+        assert.equal(item.bounds[otherAxis], before[index].bounds[otherAxis]);
+        assert.equal(item.bounds.width, before[index].bounds.width);
+        assert.equal(item.bounds.height, before[index].bounds.height);
+        assert.equal(item.rotation, before[index].rotation);
+      }
+      return items.map(item => item.bounds);
+    }, 'align the actual selected objects against their selection ' + kind);
+    const live = await Promise.all(targets.map(target => sameVisualGeometry(target.id, dimensions)));
+    assert.ok(live.every(box => Math.abs(coordinate(box) - coordinate(live[0])) <= 2));
+    await shot('checklist-pptx-' + kind + '-live');
+    const saved = await saveCold(arrangement, prior, [nativePart], 'pptx-18-' + kind + '-cold.pptx');
+    assert.deepEqual(await Promise.all(targets.map(async target => (await shape(target.id)).bounds)), aligned);
+    const cold = await Promise.all(targets.map(target => sameVisualGeometry(target.id, dimensions)));
+    assert.ok(cold.every(box => Math.abs(coordinate(box) - coordinate(cold[0])) <= 2));
+    assert.deepEqual((await shape(centerTarget.id)).bounds, centered);
+    await shot('checklist-pptx-' + kind + '-cold');
+    prior = saved.bytes;
+    alignments.push({ kind, axis, expected, targets: targets.map(target => target.id), native: aligned,
+      live: live.map(coordinate), cold: cold.map(coordinate) });
+  }
   await toggleMax(false);
 
   const authoredGuides = read(guidance);
@@ -412,9 +452,9 @@ export async function checkPptxCanvasPositionDesktop(context) {
     mkdirSync(savedChecklistSamples, { recursive: true });
     for (const [name, { bytes }] of artifactFiles) writeFileSync(join(savedChecklistSamples, name), bytes);
     writeFileSync(join(savedChecklistSamples, 'canvas-position-proof.json'), JSON.stringify({
-      centered, distributions, gridSize, guideBeforeDrag, unsnapped, snapped, rotated: { bounds: rotated.bounds, rotation: rotated.rotation },
+      centered, distributions, alignments, gridSize, guideBeforeDrag, unsnapped, snapped, rotated: { bounds: rotated.bounds, rotation: rotated.rotation },
       ruler: { initialRulers, fractionalRulers, beforeScroll, afterScroll, scrolledRulers, changedSelectionRulers },
     }, null, 2) + '\n');
   }
-  passed('PPTX-E112', 'PPTX-E113', 'PPTX-E114', 'PPTX-E115', 'PPTX-E116', 'PPTX-E117', 'PPTX-E118');
+  passed('PPTX-E110', 'PPTX-E111', 'PPTX-E112', 'PPTX-E113', 'PPTX-E114', 'PPTX-E115', 'PPTX-E116', 'PPTX-E117', 'PPTX-E118');
 }

@@ -37,11 +37,43 @@ function named(node, name) {
   return found;
 }
 
+function compareLiveTiming(document, archive) {
+  const rows = [];
+  for (const { id: slideId, partPath } of document.ast().presentation.slides) {
+    const expected = flatten(readPptxTimingAst(archive, partPath)).map(({ children, ...node }) => node);
+    const inspector = [];
+    for (let offset = 0; offset === 0 || offset < expected.length; offset += 50) {
+      const page = document.preview({ view: 'presentation-timing-structure', slideId, offset });
+      assert.equal(page.revision, document.state().revision);
+      assert.equal(page.partPath, partPath);
+      assert.equal(page.total, expected.length);
+      inspector.push(...page.rows);
+    }
+    const agent = [];
+    let offset = 0;
+    do {
+      const response = document.preview({ view: 'pptx-agent-ast', selector: { scope: 'timing', slideId, detail: true, offset, limit: 100 } });
+      assert.equal(response.revision, document.state().revision);
+      assert.equal(response.pptx.nodes.total, expected.length);
+      agent.push(...response.pptx.nodes.items);
+      offset = response.pptx.nodes.nextOffset;
+    } while (offset !== undefined);
+    assert.deepEqual(inspector, expected, partPath + ' inspector rows');
+    assert.deepEqual(agent, expected, partPath + ' Agent rows');
+    rows.push(...inspector);
+  }
+  return rows;
+}
+
+function clauseNode(records, name, type, parent) {
+  return records.find(node => node.name.namespaceUri === pml && node.name.localName === name
+    && node.kind === type && (parent === undefined || node.parentType === parent));
+}
+
 for (const [index, [name, type, parent]] of timingClauses.entries()) {
   const identifier = 'PPTX-V' + String(index + 23).padStart(3, '0');
   test(identifier + ' §19.5.' + (index + 1) + ' ' + name + ' → ' + type, () => {
-    const match = all.find(node => node.name.namespaceUri === pml && node.name.localName === name
-      && node.kind === type && (parent === undefined || node.parentType === parent));
+    const match = clauseNode(all, name, type, parent);
     assert.ok(match, name + ' in its declared context');
     assert.match(match.partPath, /^ppt\/slides\/slide\d+\.xml$/u);
     assert.ok(match.path.includes('/p:sld/p:'));
@@ -117,12 +149,13 @@ test('all 97 clause witnesses survive schema validation, a native transition edi
   const gallery = slides[4];
   assert.equal(slides.length, 25);
   assert.equal((await session.validateSchema({})).invalidParts, 0);
+  const sourceRows = compareLiveTiming(session, entries);
   const before = readPptxTimingAst(entries, gallery.partPath).find(node => node.kind === 'CT_SlideTiming');
   assert.ok(before);
   assert.equal(gallery.elements.find(shape => shape.id === '99').resourceId, 'ppt/media/harbor-timing-clip.mp4');
   const result = session.apply({
     kind: 'presentation.setSlideTransition', slideId: gallery.id,
-    patch: true, transition: { durationMs: 1_250, advanceOnClick: false, advanceAfterMs: 1_850 },
+    patch: true, transition: { speed: 'slow', durationMs: 1_250, advanceOnClick: false, advanceAfterMs: 1_850 },
   });
   assert.equal(result.changed, true);
   assert.equal(session.state().legacyFallbackCount, 0);
@@ -135,10 +168,17 @@ test('all 97 clause witnesses survive schema validation, a native transition edi
   const reopened = createPptxDocumentSession(path, readFileSync(path));
   try {
     assert.equal(reopened.ast().presentation.slides[4].transition.durationMs, 1_250);
+    assert.equal(reopened.ast().presentation.slides[4].transition.speed, 'slow');
     assert.equal(reopened.ast().presentation.slides[4].transition.advanceOnClick, false);
     assert.equal(reopened.ast().presentation.slides[4].transition.advanceAfterMs, 1_850);
     assert.equal((await reopened.validateSchema({})).invalidParts, 0);
     const last = reopened.entries();
+    const reopenedRows = compareLiveTiming(reopened, last);
+    for (const [name, type, parent] of timingClauses) {
+      const original = clauseNode(sourceRows, name, type, parent);
+      assert.ok(original);
+      assert.deepEqual(clauseNode(reopenedRows, name, type, parent), original, name + ' as ' + type);
+    }
     assert.deepEqual(readPptxTimingAst(last, gallery.partPath).find(node => node.kind === 'CT_SlideTiming'), before);
     for (const [part, bytes] of entries) if (part !== gallery.partPath) assert.deepEqual(last.get(part), bytes, part);
     const records = reopened.preview({ view: 'presentation-timing-structure', slideId: gallery.id, offset: 50 });

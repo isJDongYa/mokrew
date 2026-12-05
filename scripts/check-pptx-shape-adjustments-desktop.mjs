@@ -57,7 +57,7 @@ export async function checkPptxShapeAdjustmentsDesktop(context) {
   const saved = unzipSync(readFileSync(filePath));
   for (const [part,bytes] of Object.entries(original)) if (part !== 'ppt/slides/slide1.xml') assert.deepEqual(saved[part],bytes,part);
   const markup = strFromU8(saved['ppt/slides/slide1.xml']);
-  assert.match(markup,/<a:prstGeom prst="roundRect"><a:avLst><a:gd[^>]+ name="adj" fmla="val (?:4\d{4}|50000)"\/>/u);
+  assert.match(markup,/<a:prstGeom prst="roundRect"><a:avLst><a:gd(?: xmlns:a=[^ ]+)? name="adj" fmla="val (?:4\d{4}|50000)"\/>/u);
   assert.match(markup,/<a:custGeom><a:avLst><a:gd name="adjX" fmla="val 80000"\/>/u);
   await reopenSavedOffice(name,surface);
   await exists(outline(4),'custom curve outline is rendered after reopen');

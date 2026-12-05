@@ -45,13 +45,15 @@ export async function checkPptxPackageEditingDesktop(context) {
     mkdirSync(savedChecklistSamples, { recursive: true });
     copyFileSync(join(project, input), join(savedChecklistSamples, name));
   };
-  const rawFallback = filename => {
+  const rawBranch = (filename, start, close) => {
     const xml = Buffer.from(unzipSync(readFileSync(join(project, filename)))[slidePart]);
-    const first = xml.indexOf('<mc:Fallback>');
-    const end = xml.indexOf('</mc:Fallback>', first);
+    const first = xml.indexOf(start);
+    const end = xml.indexOf(close, first);
     assert.ok(first >= 0 && end > first);
-    return xml.subarray(first, end + '</mc:Fallback>'.length);
+    return xml.subarray(first, end + close.length);
   };
+  const fallbackBranch = () => rawBranch(opaque, '<mc:Fallback>', '</mc:Fallback>');
+  const future = () => rawBranch(opaque, '<mc:Choice Requires="a q">', '</mc:Choice>');
   const approve = async () => {
     await edit();
     await hit('select native presentation Home tools', ribbon + ' [role=tab][aria-label="开始"]');
@@ -72,7 +74,9 @@ export async function checkPptxPackageEditingDesktop(context) {
   await openOffice(opaque, surface);
   await text(surface, sourceTitle);
   await image();
-  const fallback = rawFallback(opaque);
+  const fallback = fallbackBranch();
+  const futureChoice = future();
+  assert.match(fallback.toString(), /q:stamp = '&#x41;'/u);
   assert.match(fallback.toString(), /<!\[CDATA\[FR-91: preserve & transfer\]\]>/u);
   await approve();
   await saveDocument();
@@ -80,11 +84,12 @@ export async function checkPptxPackageEditingDesktop(context) {
   await showTop();
   await text(surface, approved);
   await image();
-  assert.deepEqual(rawFallback(opaque), fallback);
+  assert.deepEqual(fallbackBranch(), fallback);
+  assert.deepEqual(future(), futureChoice);
   await shot('checklist-pptx-36-opaque-fallback-edit-reopened');
   saveReceipt(opaque, 'pptx-36-opaque-fallback-desktop-reopened.pptx');
   await toggleMax(false);
-  passed('PPTX-V017');
+  passed('PPTX-V017', 'PPTX-V519');
 
   await openOffice(strict, surface);
   await text(surface, 'Strict channel survey');
@@ -116,9 +121,16 @@ export async function checkPptxPackageEditingDesktop(context) {
   const nativeParts = unzipSync(readFileSync(join(project, strict)));
   assert.match(Buffer.from(nativeParts['docProps/custom.xml']).toString(), /<vt:i4>21<\/vt:i4>/u);
   assert.match(Buffer.from(nativeParts['_rels/.rels']).toString(), /purl\.oclc\.org\/ooxml\/officeDocument\/relationships\/customProperties/u);
+  assert.match(Buffer.from(nativeParts['ppt/slides/slide1.xml']).toString(), /purl\.oclc\.org\/ooxml\/presentationml\/main/u);
+  await fileMenu('验证 XML 模式');
+  const schema = '.presentation-schema-dialog[open]';
+  await text(schema + ' [role=status]', 'Strict · 已检查');
+  await text(schema + ' [role=status]', '模式验证通过');
+  await shot('checklist-pptx-37-saved-strict-schema');
+  await close(schema);
   saveReceipt(strict, 'pptx-37-custom-property-desktop-reopened.pptx');
   await toggleMax(false);
-  passed('PPTX-E337');
+  passed('PPTX-E337', 'PPTX-V513');
 
   await openOffice(signed, surface);
   await edit();
@@ -127,6 +139,9 @@ export async function checkPptxPackageEditingDesktop(context) {
   const original = readFileSync(join(project, signed));
   await showSignature('present', '当前文稿包含包签名');
   await text(details + ' .workbook-package-records', '完整性通过，证书未验证');
+  await text(details + ' .workbook-package-records', slidePart);
+  await text(details + ' .workbook-package-records', 'package/_rels/dispatch.xml.rels');
+  await shot('checklist-pptx-39-original-coverage-before-edit');
   await removeSeal();
   await signatureState('removal-pending', '保存后将移除原签名。保存前可以撤销。');
   assert.deepEqual(readFileSync(join(project, signed)), original);
@@ -175,5 +190,5 @@ export async function checkPptxPackageEditingDesktop(context) {
   saveReceipt(signed, 'pptx-39-desktop-save-without-signature.pptx');
   saveReceipt(recovered, 'pptx-39-desktop-restored-original-signature.pptx');
   await toggleMax(false);
-  passed('PPTX-E333', 'PPTX-E334', 'PPTX-E336');
+  passed('PPTX-E333', 'PPTX-E334', 'PPTX-E336', 'PPTX-C021');
 }

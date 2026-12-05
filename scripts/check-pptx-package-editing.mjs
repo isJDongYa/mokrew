@@ -11,6 +11,9 @@ const artifacts = resolve(process.argv[3] ?? 'dist/test-results/pptx-package-edi
 const packageModule = (name, file) => import(pathToFileURL(join(tree, 'node_modules/@mokrew', name, 'dist', file)));
 const { RunningTree } = await packageModule('tree', 'startup.js');
 const { createPptxDocumentSession } = await packageModule('growth.document.pptx', 'engine/pptxRuntime/session.js');
+const { compilePptxArchive } = await packageModule('growth.document.pptx', 'engine/pptxRuntime/compiler/package.js');
+const { applyPptxAstCommand } = await packageModule('growth.document.pptx', 'engine/pptxRuntime/editor/presentationMutations.js');
+const { editPptxCustomProperty } = await packageModule('growth.document.pptx', 'engine/pptxRuntime/editor/customProperties.js');
 const { readOoxmlArchive, readArchiveText } = await packageModule('document', 'opc/opc/package.js');
 const { ooxmlContentTypeForPart, parseOoxmlPackageModel } = await packageModule('document', 'opc/ooxml/packageModel.js');
 const { OOXML_NAMESPACE: namespaces } = await packageModule('document', 'opc/ooxml/namespaces.js');
@@ -34,6 +37,54 @@ function branch(source, start = '<mc:Fallback>', end = '</mc:Fallback>') {
   assert.ok(last > first);
   return Buffer.from(source.slice(first, last + end.length));
 }
+
+test('PPTX-C021 evaluates source signature coverage before emitting the compiled package', () => {
+  const original = readFileSync(join(fixtures, signed));
+  const source = readOoxmlArchive(original);
+  const session = native(signed, original);
+  try {
+    const initial = session.ast();
+    assert.equal(compilePptxArchive(initial, source).signatureState, 'unchanged');
+    const untouchedCoverage = editPptxCustomProperty(initial, {
+      kind: 'presentation.setCustomProperty', name: 'Inspection docket', valueType: 'i4', value: 8,
+    });
+    const preserved = compilePptxArchive(untouchedCoverage.ast, source);
+    assert.equal(preserved.signatureState, 'preserved');
+    assert.ok(!preserved.changedParts.includes(slidePart));
+    const retained = native(signed, preserved.bytes);
+    try {
+      const report = retained.inspectPackage({ section: 'signatures' });
+      assert.ok(report.rows.some(row => row.detail.status === 'integrity-valid'));
+      assert.ok(report.rows.some(row => row.key === slidePart && row.detail.status === 'match'));
+      assert.equal(retained.ast().presentation.package.properties.custom.find(row => row.name === 'Inspection docket').value, 8);
+    } finally { retained.close(); }
+
+    const covered = applyPptxAstCommand(initial, revise(title, edited), { sourceEntries: source });
+    assert.ok(covered.changed);
+    assert.throws(() => compilePptxArchive(covered.ast, source), /original signature coverage/u);
+    assert.deepEqual(session.serialize(), original);
+    assert.throws(() => session.apply(revise(title, edited)), /digitally signed/u);
+
+    const result = session.apply({ kind: 'document.removeDigitalSignatures' });
+    assert.deepEqual(result.changedNodeIds, ['pptx:presentation:package-signatures']);
+    assert.equal(session.ast().source, initial.source);
+    assert.equal(session.ast().presentation.slides, initial.presentation.slides);
+    assert.deepEqual(session.ast().presentation.package.specialParts.signatures, []);
+    assert.equal(session.inspectPackage({ section: 'signatures' }).signatureState, 'removal-pending');
+    assert.equal(session.apply({ kind: 'document.removeDigitalSignatures' }).changed, false);
+    assert.equal(session.apply(revise(title, edited)).changed, true);
+    const unsigned = compilePptxArchive(session.ast(), source);
+    assert.equal(unsigned.signatureState, 'removed');
+    assert.deepEqual(unsigned.bytes, session.serialize());
+    const reopened = native(signed, unsigned.bytes);
+    try {
+      assert.equal(reopened.ast().presentation.slides[0].elements.find(element => element.id === '2').text, edited);
+      assert.deepEqual(reopened.inspectPackage({ section: 'signatures' }).rows, []);
+    } finally { reopened.close(); }
+    artifact('pptx-39-compiler-signature-preserved.pptx', preserved.bytes);
+    artifact('pptx-39-compiler-signature-removal.pptx', unsigned.bytes);
+  } finally { session.close(); }
+});
 
 test('PPTX-V017 retains exact opaque fallback bytes after an edit to the active branch of the same slide part', () => {
   const original = readFileSync(join(fixtures, opaque));

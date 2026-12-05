@@ -10,6 +10,9 @@ const output = resolve(process.argv[3] ?? 'dist/test-results/pptx-shape-adjustme
 const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const load = module => import(pathToFileURL(join(tree, 'node_modules/@mokrew', module)));
 const { createPptxDocumentSession } = await load('growth.document.pptx/dist/engine/pptxRuntime/session.js');
+const { parsePptxDocument } = await load('growth.document.pptx/dist/engine/pptxRuntime/parser/document.js');
+const { applyPptxTransaction } = await load('growth.document.pptx/dist/engine/pptxRuntime/editor/transaction.js');
+const { compilePptxArchive } = await load('growth.document.pptx/dist/engine/pptxRuntime/compiler/package.js');
 const { readOoxmlArchive, writeOoxmlArchive } = await load('document/dist/opc/opc/package.js');
 const { drawingShapeHandleAxes, solveDrawingShapeHandle } = await load('document/dist/drawing/shapeGeometry.js');
 const path = join(fixtures,name);
@@ -19,6 +22,29 @@ const open = (source = bytes) => createPptxDocumentSession(path,source);
 const slide = session => session.ast().presentation.slides[0];
 const element = (session,id) => slide(session).elements.find(shape => shape.id === id);
 const xml = (archive,path) => new TextDecoder().decode(archive.get(path));
+
+test('PPTX-E169 commits adjustment guides in the AST before a compiler writes any source part', () => {
+  const { ast, entries } = parsePptxDocument(bytes);
+  const [first, other] = ast.presentation.slides;
+  const source = structuredClone(entries);
+  const apply = (snapshot, shapeId, values) => applyPptxTransaction(snapshot, {
+    kind: 'presentation.setShapeAdjustment', slideId: first.id, shapeId, handle: 0, values,
+  });
+  const adjusted = apply(apply({ ast, sourceEntries: entries }, '5', { adj: 42000 }), '4', { adjX: 75000 });
+  assert.equal(adjusted.sourceEntries, entries);
+  assert.deepEqual(entries, source);
+  assert.equal(adjusted.ast.presentation.slides[1], other);
+  assert.notEqual(adjusted.ast.presentation.slides[0], first);
+  const geometry = id => adjusted.ast.presentation.slides[0].elements.find(item => item.id === id).geometry;
+  assert.equal(geometry('5').adjustments.find(guide => guide.name === 'adj').formula, 'val 42000');
+  assert.equal(geometry('4').source.adjustments.find(guide => guide.name === 'adjX').formula, 'val 75000');
+  const saved = compilePptxArchive(adjusted.ast, adjusted.sourceEntries);
+  assert.deepEqual(saved.changedParts, [first.partPath]);
+  const reopened = open(saved.bytes);
+  try {
+    for (const id of ['4', '5']) assert.deepEqual(element(reopened, id).geometry, geometry(id));
+  } finally { reopened.close(); }
+});
 
 test('PPTX-E169 edits native preset and custom adjustment formulas with source path, constraints and lock preservation', () => {
   const session = open();
@@ -38,6 +64,13 @@ test('PPTX-E169 edits native preset and custom adjustment formulas with source p
     assert.equal(apply(custom,{ adjX:75000 }).changed,true);
     assert.equal(apply(round,adjustment).changed,false);
     assert.equal(session.state().legacyFallbackCount,0);
+    const detail = id => session.preview({ view: 'pptx-agent-ast', selector: { scope: 'shape', detail: true, page: 1, shapeId: id, limit: 1 } });
+    const preset = detail('5');
+    assert.equal(preset.revision, session.state().revision);
+    assert.equal(preset.pptx.shape.geometry.preset, 'roundRect');
+    assert.deepEqual(preset.pptx.shape.geometry.adjustments.items, [{ name: 'adj', formula: 'val 42000' }]);
+    assert.equal(preset.pptx.shape.geometry.handles.items[0].axes[0].current, 42000);
+    assert.equal(detail('4').pptx.shape.geometry.handles.items[0].axes[0].current, 75000);
     const saved = session.serialize();
     const edited = readOoxmlArchive(saved);
     for (const [part, data] of archive) if (part !== 'ppt/slides/slide1.xml') assert.deepEqual(edited.get(part),data,part);

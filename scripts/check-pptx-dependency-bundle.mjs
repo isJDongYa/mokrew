@@ -24,7 +24,7 @@ const docOnly = 'ppt/fonts/document-only-EOT.fntdata';
 const getAssets = session => session.preview({view:'presentation-dependencies'}).assets;
 const select = (asset,notice) => ({id:asset.id,digest:asset.digest,permission:true,...(notice ? { licenseNotice:notice } : {})});
 
-test('PPTX-E352 lists current embedded dependencies and packages only items with confirmed rights',()=>{
+test('PPTX-E205/E352 reads native alternative text and packages only dependencies with confirmed rights',()=>{
   const session = open();
   try {
     const items = getAssets(session);
@@ -85,4 +85,35 @@ test('PPTX-E352 lists current embedded dependencies and packages only items with
     writeFileSync(join(output,'pptx-83-authorized-dependencies-native.zip'),bundle);
     writeFileSync(join(output,'pptx-83-dependencies-native-reopened.pptx'),changed);
   } finally { session.close() }
+});
+
+test('PPTX-E206 compiles both states of the decorative marker and preserves native alternative text', async () => {
+  const session = open();
+  try {
+    const initial = session.ast();
+    const { id: slideId, partPath } = initial.presentation.slides[0];
+    const description = 'A local navigation signal';
+    assert.equal(session.apply({ kind: 'presentation.setShapeAltText', slideId, shapeId: '4', description }).changed, true);
+    const selector = { scope: 'shape', slideId, shapeId: '4' };
+    for (const decorative of [true, false]) {
+      assert.equal(session.apply({ kind: 'presentation.setShapeDecorative', slideId, shapeId: '4', decorative }).changed, true);
+      const current = session.preview({ view: 'pptx-agent-ast', selector });
+      assert.equal(current.revision, session.state().revision);
+      assert.equal(current.pptx.shape.decorative, decorative);
+      assert.equal(current.pptx.shape.description, description);
+      assert.equal(session.ast().source, initial.source);
+      const written = session.serialize();
+      const reopened = open(written);
+      try {
+        const rendered = reopened.preview().presentation.slides[0].elements.find(shape => shape.id === '4');
+        assert.equal(rendered.decorative, decorative);
+        assert.equal(rendered.description, description);
+        assert.match(reopened.readPart(partPath).toString(), new RegExp('<adec:decorative[^>]+val="' + Number(decorative) + '"', 'u'));
+        for (const [path, bytes] of source) if (path !== partPath) assert.deepEqual(reopened.readPart(path), Buffer.from(bytes), path);
+        assert.equal((await reopened.validateSchema({})).invalidParts, 0);
+      } finally { reopened.close(); }
+      mkdirSync(output, { recursive: true });
+      writeFileSync(join(output, 'pptx-83-decorative-' + decorative + '-native.pptx'), written);
+    }
+  } finally { session.close(); }
 });

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { copyFileSync, mkdirSync, readFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { unzipSync, strFromU8 } from 'fflate';
 
@@ -8,7 +8,7 @@ export const pptxPathPointsFixtures = [name];
 
 export async function checkPptxPathPointsDesktop(context) {
   const { openOffice, reopenSavedOffice, saveDocument, evaluate, until, shot, passed, hit,
-    resize, project, savedChecklistSamples, ui, call, toggleMax } = context;
+    resize, project, savedChecklistSamples, ui, call, toggleMax, activeDocument, host } = context;
   const surface = '.document-body .slide-surface';
   const page = surface + '[data-document-page="1"]:not([hidden])';
   const shape = page + ' [data-slide-text-object="slide:4"]';
@@ -20,10 +20,32 @@ export async function checkPptxPathPointsDesktop(context) {
   const original = unzipSync(readFileSync(filePath));
   const exists = (selector,label) => until(() => evaluate('Boolean(' + ui(selector) + ')'),label);
   const paths = () => evaluate(`[...${ui(vector)}.querySelectorAll(':scope > path')].map(path => path.getAttribute('d'))`);
+  const readGeometry = async options => {
+    const id = await activeDocument();
+    const owner = await host.runtime.dispatch('document.status', { id });
+    let reply = await host.runtime.dispatch('tool.invoke', { workspace: owner.workspaceId, session: owner.sessionId,
+      homeWorkspace: owner.homeWorkspaceId, name: 'document_read',
+      input: { id, pptx: { scope: 'shape', detail: true, page: 1, shapeId: '4', limit: 1, ...options } } });
+    if (reply.detailResource) reply = JSON.parse(host.runtime.resources.bytes(reply.detailResource).toString());
+    assert.equal(reply.ok, true, reply.text);
+    const { document, content } = JSON.parse(reply.text);
+    assert.equal(document.id, id);
+    assert.equal(content.kind, 'pptx.ast-selection');
+    assert.equal(content.revision, document.astRevision);
+    return { revision: content.revision, geometry: content.pptx.shape.geometry };
+  };
 
   await resize(1536,950);
   await openOffice(name,surface);
   const originalPaths = await paths();
+  const source = await readGeometry({});
+  assert.equal(source.geometry.pathCount, 2);
+  assert.equal(source.geometry.paths.nextOffset, 1);
+  assert.equal(source.geometry.handles.items[0].axes[0].name, 'adjX');
+  const before = await readGeometry({ pathIndex: 0, offset: 1 });
+  const controlPoint = snapshot => snapshot.geometry.path.steps.items[0].points[0];
+  assert.equal(before.geometry.path.steps.items[0].kind, 'cubicBezTo');
+  assert.deepEqual(controlPoint(before), { point: 0, x: '14000', y: '0' });
   await hit('enter editable native geometry',caption('编辑') + '.document-mode');
   await hit('select the authored custom outline',shape + '[data-slide-shape]');
   await hit('open Object format',ribbon + '[role=tab][data-office-tab=shape]');
@@ -50,6 +72,11 @@ export async function checkPptxPathPointsDesktop(context) {
   const edited = await paths();
   assert.notEqual(edited[0],originalPaths[0]);
   assert.equal(edited[1],originalPaths[1]);
+  const current = await readGeometry({ pathIndex: 0, offset: 1 });
+  assert.ok(current.revision > before.revision);
+  assert.notEqual(controlPoint(current).x, controlPoint(before).x);
+  assert.equal(controlPoint(current).y, controlPoint(before).y);
+  assert.deepEqual(unzipSync(readFileSync(filePath)), original);
   await saveDocument();
   const written = unzipSync(readFileSync(filePath));
   for (const [part,data] of Object.entries(original)) if (part !== 'ppt/slides/slide1.xml') assert.deepEqual(written[part],data,part);
@@ -57,12 +84,15 @@ export async function checkPptxPathPointsDesktop(context) {
   const x = Number(markup.match(/<a:cubicBezTo><a:pt x="(\d+)" y="0"\/><a:pt x="73000"/u)?.[1]);
   assert.ok(x > 25700 && x < 26300,String(x));
   await reopenSavedOffice(name,surface);
+  const reopened = await readGeometry({ pathIndex: 0, offset: 1 });
+  assert.deepEqual(reopened.geometry, current.geometry);
   await exists(vector + ' > path','Edited DrawingML paths render after reopening');
   assert.deepEqual(await paths(),edited);
   await shot('checklist-pptx-43-path-point-saved-reopened');
   if (savedChecklistSamples) {
     mkdirSync(savedChecklistSamples,{recursive:true});
     copyFileSync(filePath,join(savedChecklistSamples,'pptx-43-path-points-desktop-reopened.pptx'));
+    writeFileSync(join(savedChecklistSamples, 'pptx-43-agent-geometry-proof.json'), JSON.stringify({ source, before, current, reopened }, null, 2) + '\n');
   }
   passed('PPTX-E170');
   await toggleMax(false);

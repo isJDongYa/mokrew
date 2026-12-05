@@ -10,6 +10,9 @@ const output = resolve(process.argv[3] ?? 'dist/test-results/pptx-path-points');
 const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const load = module => import(pathToFileURL(join(tree, 'node_modules/@mokrew', module)));
 const { createPptxDocumentSession } = await load('growth.document.pptx/dist/engine/pptxRuntime/session.js');
+const { parsePptxDocument } = await load('growth.document.pptx/dist/engine/pptxRuntime/parser/document.js');
+const { applyPptxTransaction } = await load('growth.document.pptx/dist/engine/pptxRuntime/editor/transaction.js');
+const { compilePptxArchive } = await load('growth.document.pptx/dist/engine/pptxRuntime/compiler/package.js');
 const { readOoxmlArchive, writeOoxmlArchive } = await load('document/dist/opc/opc/package.js');
 const path = join(fixtures,name);
 const bytes = readFileSync(path);
@@ -20,6 +23,26 @@ const shape = session => page(session).elements.find(item => item.id === '4');
 const text = bytes => new TextDecoder().decode(bytes);
 const command = session => ({ kind:'presentation.setShapePathPoint', slideId:page(session).id, shapeId:'4',
   path:0,step:1,point:0,x:33000 });
+
+test('PPTX-E170 commits lexical control points in the AST before a compiler writes any source part', () => {
+  const { ast, entries } = parsePptxDocument(bytes);
+  const [first, other] = ast.presentation.slides;
+  const source = structuredClone(entries);
+  const adjusted = applyPptxTransaction({ ast, sourceEntries: entries }, {
+    kind: 'presentation.setShapePathPoint', slideId: first.id, shapeId: '4', path: 0, step: 1, point: 0, x: 33000,
+  });
+  assert.equal(adjusted.sourceEntries, entries);
+  assert.deepEqual(entries, source);
+  assert.equal(adjusted.ast.presentation.slides[1], other);
+  assert.notEqual(adjusted.ast.presentation.slides[0], first);
+  const geometry = adjusted.ast.presentation.slides[0].elements.find(item => item.id === '4').geometry;
+  assert.deepEqual(geometry.source.paths[0].commands[1].points[0], { x: '33000', y: '0' });
+  const saved = compilePptxArchive(adjusted.ast, adjusted.sourceEntries);
+  assert.deepEqual(saved.changedParts, [first.partPath]);
+  const reopened = open(saved.bytes);
+  try { assert.deepEqual(shape(reopened).geometry, geometry); }
+  finally { reopened.close(); }
+});
 
 test('PPTX-E170 moves a selected cubic Bézier control point while the other freeform commands survive native save/reopen', () => {
   const session = open();

@@ -13,7 +13,7 @@ const downloadedName = 'pptx-83-licensed-presentation-dependencies-dependencies.
 
 export async function checkPptxDependencyBundleDesktop(context) {
   const { openOffice, reopenSavedOffice, saveDocument, evaluate, until, hit, ui, resize, shot,
-    waitForForm, project, savedChecklistSamples, passed, activeDocument, host, call } = context;
+    waitForForm, project, savedChecklistSamples, passed, activeDocument, host, call, readable } = context;
   const path = join(project,name);
   const original = unzipSync(readFileSync(path));
   const terms = readFileSync(join(project,license),'utf8').trim();
@@ -31,6 +31,12 @@ export async function checkPptxDependencyBundleDesktop(context) {
     const img = ${ui(beacon + ' img')};
     return img?.complete === true && img.naturalWidth === 260 && img.getBoundingClientRect().width>100;
   })()`),'native authorized media renders as the authored beacon artwork');
+  const selectBeacon = async () => {
+    await hit('select authorized graphic',beacon+'[data-slide-shape]');
+    await hit('open the selected image’s object format tab',ribbon + '[role=tab][data-office-tab=shape]');
+  };
+  const actualAlt = expected => until(() => evaluate(ui(beacon + ' img') + '?.alt === ' + JSON.stringify(expected)),
+    'read the corresponding native alternative from the actual image');
   async function showDialog() {
     await hit('open presentation File menu',ribbon + '.office-file-menu');
     await hit('open dependency packaging menu','[role=menuitem][aria-label="打包演示文稿依赖"]');
@@ -41,8 +47,7 @@ export async function checkPptxDependencyBundleDesktop(context) {
   await openOffice(name,paper);
   await edit();
   await checkRendered();
-  await hit('select authorized graphic',beacon+'[data-slide-shape]');
-  await hit('open the selected image’s object format tab',ribbon + '[role=tab][data-office-tab=shape]');
+  await selectBeacon();
   await hit('edit accessibility description',ribbon + 'button[aria-label="替代文字"]');
   await until(() => evaluate('Boolean(document.querySelector(".form-popover form textarea[aria-label=说明]"))'),'the alternate text form opens');
   await evaluate(`(() => {
@@ -59,6 +64,10 @@ export async function checkPptxDependencyBundleDesktop(context) {
     assert.ok(Buffer.from(changed[part]).equals(Buffer.from(data)),part);
   }
   await reopenSavedOffice(name,surface);
+  await checkRendered();
+  await actualAlt('Harbor cue illustration');
+  await shot('checklist-pptx-83-native-alternative-text-after-reopen');
+  passed('PPTX-E205');
   await edit();
   await checkRendered();
   await showDialog();
@@ -105,4 +114,31 @@ export async function checkPptxDependencyBundleDesktop(context) {
     copyFileSync(downloaded,join(savedChecklistSamples,'pptx-83-authorized-dependencies-desktop.zip'));
   }
   passed('PPTX-E352');
+  await until(() => evaluate('!' + ui(dialog)), 'leave the dependencies inspector after writing the zip');
+
+  const decorative = ribbon + 'button[aria-label="标记为装饰性"]';
+  const mark = async (pressed, next) => {
+    await selectBeacon();
+    await hit('change the image’s native decorative property', decorative + '[aria-pressed=' + JSON.stringify(String(pressed)) + ']');
+    await until(() => evaluate(ui(decorative) + '?.getAttribute("aria-pressed") === ' + JSON.stringify(String(next))),
+      'report the staged AST state through the ribbon');
+    const projection = await dispatch('pptx-agent-ast', { selector: { scope: 'shape', page: 1, shapeId: '4' } });
+    assert.equal(projection.content.pptx.shape.decorative, next);
+    await readable('render the staged accessibility change in the reader');
+    await checkRendered();
+    await actualAlt(next ? '' : 'Harbor cue illustration');
+    assert.equal(await evaluate(ui(beacon) + '?.getAttribute("aria-hidden")'), next ? 'true' : null);
+    await edit();
+    await saveDocument();
+    await reopenSavedOffice(name,surface);
+    await checkRendered();
+    await actualAlt(next ? '' : 'Harbor cue illustration');
+    assert.equal(await evaluate(ui(beacon) + '?.getAttribute("aria-hidden")'), next ? 'true' : null);
+    await shot('checklist-pptx-83-native-decorative-' + next + '-cold');
+    if (savedChecklistSamples) copyFileSync(path, join(savedChecklistSamples, 'pptx-83-decorative-' + next + '-cold.pptx'));
+  };
+  await mark(false, true);
+  await edit();
+  await mark(true, false);
+  passed('PPTX-E206');
 }

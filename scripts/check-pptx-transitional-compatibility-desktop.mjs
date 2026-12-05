@@ -77,10 +77,18 @@ export async function checkPptxTransitionalCompatibilityDesktop(context) {
   await hit('re-enter the editor to check continued view state', '.document-mode[aria-label="编辑"]');
   await until(() => evaluate('document.querySelectorAll(' + JSON.stringify(guides) + ').length === 2'), 'reopen both author guides from native XML');
   await shot('checklist-pptx-71-transitional-saved-reopened');
+  await hit('inspect the saved Transitional presentation', ribbon + ' .office-file-menu');
+  await hit('verify the conformance of the saved package', '[role=menuitem][aria-label="验证 XML 模式"]');
+  const schema = '.presentation-schema-dialog[open]';
+  await seen(schema + ' [role=status]', 'Transitional · 已检查');
+  await seen(schema + ' [role=status]', '模式验证通过');
+  await shot('checklist-pptx-71-saved-transitional-schema');
+  await hit('close the Transitional schema report', schema + ' button[aria-label="关闭"]');
   if (savedChecklistSamples) {
     mkdirSync(savedChecklistSamples, { recursive: true });
     copyFileSync(join(project,file), join(savedChecklistSamples, 'comparison-71-native-transitional-edit-reopened.pptx'));
   }
   passed('PPTX-P110','PPTX-P111','PPTX-P115','PPTX-P116');
+  passed('PPTX-V514');
   await toggleMax(false);
 }
