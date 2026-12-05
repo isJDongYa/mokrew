@@ -17,7 +17,7 @@ const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const grid = '.worksheet-grid:not([hidden])';
 
 export async function checkXlsxAstPipeline({ openOffice, activeDocument, reopenSavedOffice, saveDocument,
-  gridValue, evaluate, until, hit, shot, toggleMax, resize, project, savedChecklistSamples, host, tree }) {
+  gridValue, evaluate, until, hit, shot, toggleMax, resize, project, savedChecklistSamples, host, tree, passed }) {
   const module = path => import(pathToFileURL(join(tree, 'node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime', path)).href);
   const [{ openXlsxPackage }, { parseXlsxWorkbookAst }] = await Promise.all([module('parser/package.js'), module('parser/workbook.js')]);
   const report = {

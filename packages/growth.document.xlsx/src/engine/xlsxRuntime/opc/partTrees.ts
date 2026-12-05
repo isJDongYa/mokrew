@@ -11,6 +11,7 @@ export const xlsxXmlPartReader = Symbol('xlsx.xmlPartReader');
 type PartState = ReadonlyMap<string, Uint8Array | XlsxXmlPart>;
 export type XlsxPartDrafts = Omit<OoxmlPartDrafts, 'write'> & {
   write(path: string, tree: XlsxXmlTree): boolean;
+  delete(path: string): boolean;
   copy(source: string, target: string): void;
   snapshot(): PartState;
 };

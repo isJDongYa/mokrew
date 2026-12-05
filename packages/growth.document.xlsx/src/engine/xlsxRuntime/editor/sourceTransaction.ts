@@ -29,6 +29,7 @@ class XlsxMutableArchive extends Map<string, Uint8Array> {
     this[xlsxXmlPartDrafts] = {
       has: path => this.has(path),
       keys: () => this.keys(),
+      delete: path => this.delete(path),
       read: path => createXlsxXmlPartDraft(this.readPart(path)).tree,
       write: (path, tree) => {
         if (this.has(path) && isDeepStrictEqual(this.readPart(path).tree, tree)) return false;
