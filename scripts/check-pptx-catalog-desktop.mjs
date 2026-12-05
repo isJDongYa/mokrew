@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { unzipSync } from 'fflate';
 
@@ -11,7 +11,8 @@ const examples = [
   ['pptx-52-native-review-anchors.pptx', 'ppt/review-roster.xml'],
 ];
 const opaque = 'comparison-36-opaque-mce-lexicals.pptx';
-export const pptxCatalogFixtures = [...examples.map(([name]) => name), opaque];
+const captions = 'pptx-55-audio-video-captions.pptx';
+export const pptxCatalogFixtures = [...examples.map(([name]) => name), opaque, captions];
 const first = '.document-body .slide-surface[data-document-page="1"]:not([hidden])';
 const ribbon = '.document-ribbon:not([hidden])';
 const panel = '.presentation-package-dialog[open]';
@@ -19,7 +20,8 @@ const content = panel + ' .workbook-package-records';
 const select = panel + ' select[aria-label="XML 部件"]';
 
 export async function checkPptxCatalogDesktop(context) {
-  const { project, openOffice, reopenSavedOffice, saveDocument, evaluate, until, hit, ui, valueOf, resize, shot, toggleMax, passed } = context;
+  const { project, openOffice, reopenSavedOffice, saveDocument, evaluate, until, hit, ui, valueOf, resize, shot,
+    toggleMax, passed, savedChecklistSamples } = context;
   const edit = () => hit('edit the selected presentation', '.document-mode[aria-label="编辑"]');
   const tab = name => hit('open the package ' + name + ' inspection', panel + ' [data-presentation-package-section="' + name + '"]');
   const open = async name => {
@@ -105,7 +107,50 @@ export async function checkPptxCatalogDesktop(context) {
   await seen(content + ' [data-package-field="raw"]', '&#x41;');
   await seen(content + ' [data-package-field="path"]', 'Fallback[1]');
   await shot('checklist-pptx-v004-lexical-attribute-after-native-reopen');
-  passed('PPTX-V003', 'PPTX-V004');
+  passed('PPTX-V003');
+  await close();
+  await toggleMax(false);
+
+  const track = '{http://schemas.microsoft.com/office/powerpoint/2017/3/main}track';
+  const pathCell = content + ' [data-package-field="path"]';
+  const chooseCaptionPart = async () => {
+    await until(() => evaluate(ui(select) + '?.options.length > 0'), 'list the caption slide source part');
+    await valueOf(select, 'ppt/slides/slide1.xml');
+  };
+  await openOffice(captions, first);
+  await edit();
+  await open('source-elements');
+  await chooseCaptionPart();
+  await query('name=' + track);
+  await seen(pathCell, 'tracksInfo');
+  const trackPath = await evaluate(ui(pathCell) + '.textContent');
+  assert.ok(trackPath.length > 512);
+  const captionLanguage = async () => {
+    await query('name=lang parent=' + track + ' path=' + trackPath);
+    await seen(content + ' [data-package-field="raw"]', 'zh-CN');
+    assert.equal(await evaluate(ui(pathCell) + '.textContent'), trackPath);
+    assert.equal(await evaluate(`document.querySelectorAll(${JSON.stringify(content + ' article')}).length`), 1);
+  };
+  await tab('source-attributes');
+  await captionLanguage();
+  await shot('pptx-caption-source-full-path-before');
+  await close();
+  await hit('open the caption slide design controls', ribbon + ' [role=tab][aria-label="设计"]');
+  await valueOf(ribbon + ' input[aria-label="背景颜色"]', '#b9d4e3');
+  await fill();
+  await saveDocument();
+  await reopenSavedOffice(captions, first);
+  await fill();
+  await edit();
+  await open('source-attributes');
+  await chooseCaptionPart();
+  await captionLanguage();
+  await shot('pptx-caption-source-full-path-reopened');
+  if (savedChecklistSamples) {
+    mkdirSync(savedChecklistSamples, { recursive: true });
+    copyFileSync(join(project, captions), join(savedChecklistSamples, 'pptx-55-caption-source-full-path-reopened.pptx'));
+  }
+  console.log('PPTX native caption source full path survived AST edit, save and cold reopen');
   await close();
   await toggleMax(false);
 }

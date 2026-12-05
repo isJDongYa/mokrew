@@ -91,7 +91,8 @@ export function inspectPptxSourceEntries(entries: Entries, sourceName: string, p
   const sourceView = section === 'source-elements' || section === 'source-attributes';
   const xmlParts = section === 'compatibility' || sourceView ? [...entries.keys()].filter(part =>
     /\.(?:xml|rels)$/iu.test(part) || /(?:\+|\/)xml$/iu.test(contentTypeFor(part) ?? '')).sort() : [];
-  const query = typeof request.query === 'string' ? request.query.slice(0, 512).trim() : '';
+  const query = typeof request.query === 'string'
+    ? (sourceView ? request.query : request.query.slice(0, 512)).trim() : '';
   const offset = typeof request.offset === 'number' && Number.isSafeInteger(request.offset) ? Math.max(0, request.offset) : 0;
   if (sourceView) {
     if (!xmlParts.includes(path)) throw new Error('请选择当前演示文稿中的 XML 部件。');

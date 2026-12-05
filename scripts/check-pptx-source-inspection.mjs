@@ -181,7 +181,10 @@ test('MS-PPTX Appendix A declarations locate modern comment and caption XML afte
     assert.equal(track.query, 'name=' + clark(p173, 'track'));
     const before = nodeQuery(subtitleSession, strictSlide, track.query).rows[0];
     assert.ok(before.detail.path.includes('tracksInfo'));
-    const language = 'name=lang parent=' + clark(p173, 'track');
+    const pathFilter = 'path=' + before.detail.path;
+    const language = 'name=lang parent=' + clark(p173, 'track') + ' ' + pathFilter;
+    assert.ok(pathFilter.length > 512);
+    assert.equal(nodeQuery(subtitleSession, strictSlide, pathFilter).total, 1);
     const lang = attributeQuery(subtitleSession, strictSlide, language).rows[0];
     checkPosition(subtitleSession, lang, 'lang="zh-CN"');
     const slide = subtitleSession.ast().presentation.slides[0];
@@ -190,7 +193,7 @@ test('MS-PPTX Appendix A declarations locate modern comment and caption XML afte
     const reopened = fresh(subtitle, subtitleSession.save());
     try {
       assert.equal(reopened.preview().presentation.slides[0].background.fill.color, '#B9D4E3');
-      const after = nodeQuery(reopened, strictSlide, track.query).rows[0];
+      const after = nodeQuery(reopened, strictSlide, pathFilter).rows[0];
       assert.equal(after.detail.path, before.detail.path);
       checkPosition(reopened, attributeQuery(reopened, strictSlide, language).rows[0], 'lang="zh-CN"');
     } finally { reopened.close(); }
