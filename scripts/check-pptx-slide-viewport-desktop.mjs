@@ -226,6 +226,6 @@ export async function checkPptxSlideViewportDesktop(context) {
       changed, originalHistory: before, background: cold.slides[0].background.fill.color,
     }, null, 2) + '\n');
   }
-  passed('PPTX-A011', 'PPTX-E078');
+  passed('PPTX-A011', 'PPTX-E078', 'PPTX-U012');
   await toggleMax(false);
 }

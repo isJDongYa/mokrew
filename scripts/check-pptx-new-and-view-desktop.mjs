@@ -91,7 +91,7 @@ export async function checkPptxNewAndViewDesktop(context) {
   await wait(page(1) + ':not([hidden])', 'continuous view includes the preceding native slide');
   await wait(page(2) + ':not([hidden])', 'continuous view includes the current native slide');
   await hit('switch the editor status bar back to a single slide', statusTools + ' button[aria-label="单页查看"]');
-  await wait(page(1) + '[hidden]', 'single native slide paging hides its previous page surface');
+  await until(() => evaluate('!' + ui(page(1) + ':not([hidden])')), 'single native slide paging removes the previous page from view');
   assert.equal(await evaluate(ui(firstPage) + '?.value'), '2');
   passed('PPTX-E042');
 
@@ -117,6 +117,7 @@ export async function checkPptxNewAndViewDesktop(context) {
   await shot('checklist-pptx-61-native-object-pane');
   passed('PPTX-E036');
 
+  const prior = await activeDocument();
   await hit('open actual native File commands', ribbon + ' .office-file-menu');
   await hit('save an independent PPTX', '[role=menuitem][aria-label="另存为"]');
   const filename = chooser + ' .path-picker-details input';
@@ -129,8 +130,7 @@ export async function checkPptxNewAndViewDesktop(context) {
   assert.match(Buffer.from(clone['ppt/slides/slide1.xml']).toString(), /Quay inspection completed\./u);
   assert.ok(clone['ppt/slides/slide2.xml']);
   capture(alternate, 'comparison-61-saved-as-native-presentation.pptx');
-  const prior = await activeDocument();
-  await toggleMax(false);
+  if (await evaluate('document.querySelectorAll(".dock").length === 1')) await toggleMax(false);
   const old = '.tab button.title[aria-label=' + JSON.stringify(name) + '] ~ .tab-close';
   if (await evaluate('Boolean(' + ui(old) + ')')) {
     await click(old);
@@ -138,7 +138,8 @@ export async function checkPptxNewAndViewDesktop(context) {
   }
   await host.runtime.dispatch('document.discard', { id: prior });
   await showFiles();
-  await openOffice(copy, page(1));
+  await hit('open the saved presentation copy from the workspace', '.file-row[aria-label=' + JSON.stringify(copy) + ']');
+  await wait('.tab[data-active=true] button[aria-label=' + JSON.stringify(copy) + ']', 'select the saved copy as the active tab');
   await seen(page(1), title);
   assert.notEqual(await activeDocument(), prior);
   await shot('checklist-pptx-61-native-save-as-reopened');
@@ -155,5 +156,5 @@ export async function checkPptxNewAndViewDesktop(context) {
   await mouseClick(readTools + ' button[aria-label="退出全屏阅读"]');
   await until(() => evaluate('document.fullscreenElement === null'), 'leave actual full-screen presentation reading');
   passed('PPTX-E043');
-  await toggleMax(false);
+  if (await evaluate('document.querySelectorAll(".dock").length === 1')) await toggleMax(false);
 }

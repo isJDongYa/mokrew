@@ -88,6 +88,13 @@ export async function checkPptxEditorControlsDesktop(context) {
   await focus(home);
   await key('ArrowRight');
   await wait(tab('插入', true), 'keyboard arrow selects the next enabled native ribbon tab');
+  await until(() => evaluate(`(() => {
+    const insert = ${ui(command('幻灯片页码'))};
+    const deck = ${ui(page(1))};
+    return insert?.closest('[role="group"]')?.getClientRects().length && deck?.getClientRects().length;
+  })()`), 'show the Insert command group alongside the live page in the wide Dock');
+  await shot('checklist-pptx-workbench-wide-insert-and-slide');
+  passed('PPTX-E005', 'PPTX-V120');
   assert.equal(await evaluate('document.activeElement === ' + ui(tab('插入'))), true);
   await key('End');
   await wait(ribbon + ' [role=tab][tabindex="0"][aria-selected="true"]', 'keyboard End moves to the last available ribbon tab');
@@ -106,7 +113,7 @@ export async function checkPptxEditorControlsDesktop(context) {
   await hit('reach replace text through the hidden group', popup + ' button[aria-label="替换文字"]');
   await replaceInOpenForm(originalTitle, overflowTitle);
   await shot('checklist-pptx-workbench-narrow-native-command');
-  passed('PPTX-E007');
+  passed('PPTX-E007', 'PPTX-V121');
 
   await resize(1580, 975);
   await hit('find existing presentation commands', command('查找命令'));

@@ -19,6 +19,12 @@ export async function checkPptxScene3dDesktop(context) {
   const button = title => ribbon + 'button[aria-label=' + JSON.stringify(title) + ']:not(:disabled)';
   const deck = async () => (await host.runtime.dispatch('document.preview',{id:await activeDocument()})).content.presentation;
   const item = async id => (await deck()).slides[2].elements.find(item => item.id === String(id));
+  const agent = async id => {
+    const response = await host.runtime.dispatch('document.preview',{ id:await activeDocument(), view:'pptx-agent-ast',
+      selector:{ scope:'shape',page:3,shapeId:String(id),detail:true } });
+    assert.equal(response.content.revision,response.document.astRevision);
+    return response.content.pptx.shape.appearance3d;
+  };
   const edit = async () => hit('edit native drawing objects','button.document-mode[aria-label="编辑"]');
 
   async function jump(page) {
@@ -68,8 +74,11 @@ export async function checkPptxScene3dDesktop(context) {
       const view = await box(selector);
       const control = await box(compare);
       assert.ok(Math.abs(view.width-control.width) > 14,JSON.stringify({id,view,control}));
-      const [[r,g,b]] = await points(selector,[[.5,.5]]);
-      assert.ok(Math.max(r,g,b)<248 || Math.max(r,g,b)-Math.min(r,g,b)>18,'camera projection retains the visible object');
+      await until(async () => {
+        const samples = await points(selector,[[.4,.5],[.5,.5],[.6,.5],[.5,.4],[.5,.6]]);
+        return samples.filter(([r,g,b,a]) => a === 255
+          && (Math.max(r,g,b)<248 || Math.max(r,g,b)-Math.min(r,g,b)>18)).length >= 2;
+      },'3D object ' + id + ' is painted on the visible page after the surface and graphics layer settle');
     }
   }
 
@@ -79,6 +88,7 @@ export async function checkPptxScene3dDesktop(context) {
   await jump(3);
   await verifyRendered();
   await shot('checklist-pptx-73-authored-3d-shape-and-picture');
+  const liveAppearance = new Map();
   for (const [id,tab,extrusion,material,rig] of [[4,'shape',36,'plastic','harsh'],[5,'picture',30,'softmetal','sunrise']]) {
     await choose(id,tab);
     const selector = shape(3,id);
@@ -94,6 +104,8 @@ export async function checkPptxScene3dDesktop(context) {
     await until(async () => (await item(id)).appearance3d.scene.camera.rotation.longitude === 72,'new camera angle is native');
     await form('三维光照',{'光照预设':rig,'光源方向':'br','俯仰（°）':7,'偏航（°）':4,'翻滚（°）':60});
     await until(async () => (await item(id)).appearance3d.scene.light.rig === rig,'new light rig is native');
+    liveAppearance.set(id,await agent(id));
+    assert.deepEqual(liveAppearance.get(id),(await item(id)).appearance3d);
     await until(() => evaluate('Boolean(' + ui(selector + '[data-slide-three-dimensional="perspectiveFront"][data-slide-material="' +
       material + '"][data-slide-light-rig="' + rig + '"]') + ')'),'changed 3D projection is on the canvas');
     const after = await box(selector);
@@ -119,6 +131,7 @@ export async function checkPptxScene3dDesktop(context) {
   await edit();
   await jump(3);
   await verifyRendered();
+  for (const [id, appearance] of liveAppearance) assert.deepEqual(await agent(id),appearance);
   await shot('checklist-pptx-73-3d-shape-and-picture-saved-reopened');
 
   // Group extents establish the child coordinate system. The slide remains the clipping boundary.

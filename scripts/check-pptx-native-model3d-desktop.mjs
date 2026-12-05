@@ -1,17 +1,18 @@
 import assert from 'node:assert/strict';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { unzipSync } from 'fflate';
 
 const file='pptx-81-reusable-survey-prism-model.pptx';
+const dualFile='regressions/pptx-107-native-model-sources.pptx';
 const payload='ppt/media/survey-prism.glb';
 const raster='ppt/media/survey-prism-preview.png';
 const page=index=>'.office-center .document-body .slide-surface[data-document-page="'+index+'"]:not([hidden])';
 const pictures=index=>page(index)+' [data-slide-text-object] img';
 const ribbon='.document-ribbon:not([hidden])';
 const model=ribbon+' button[aria-label="下载三维模型"]';
-export const pptxNativeModel3dFixtures=[file];
+export const pptxNativeModel3dFixtures=[file,dualFile];
 
 export async function checkPptxNativeModel3dDesktop(context) {
   const { openOffice, saveDocument, reopenSavedOffice, evaluate, valueOf, ui, hit, resize, shot, until, passed,
@@ -19,11 +20,36 @@ export async function checkPptxNativeModel3dDesktop(context) {
   const downloads=mkdtempSync(join(tmpdir(),'mokrew-pptx-model-download-'));
   const downloaded=join(downloads,'survey-prism.glb');
   const modelOf=async()=>(await host.runtime.dispatch('document.preview',{id:await activeDocument(),view:'workbench'})).content.presentation;
+  const readModel=async(page,selector)=>{
+    const response=await host.runtime.dispatch('document.preview',{id:await activeDocument(),view:'pptx-agent-ast',
+      selector:{scope:'model3d',page,...selector}});
+    assert.equal(response.content.revision,response.document.astRevision);
+    return response.content.pptx.models;
+  };
   const decoded=(index)=>until(()=>evaluate(`(() => {
     const images=[...document.querySelectorAll(${JSON.stringify(pictures(index))})];
     return images.length===2 && images.every(image=>image.complete && image.naturalWidth===520 && image.naturalHeight===380
       && image.getBoundingClientRect().width > 40);
   })()`),'show actual rasterized models on page '+index);
+  async function rasterPixels(index, bytes) {
+    const expected=Buffer.from(bytes).toString('base64');
+    const compare=async (selector,base64) => {
+      const expected = await createImageBitmap(new Blob([Uint8Array.from(atob(base64),ch=>ch.charCodeAt(0))],
+        {type:'image/png'}));
+      const canvas = new OffscreenCanvas(expected.width,expected.height);
+      const context = canvas.getContext('2d',{willReadFrequently:true});
+      const read = image => {
+        context.clearRect(0,0,canvas.width,canvas.height);
+        context.drawImage(image,0,0);
+        return context.getImageData(0,0,canvas.width,canvas.height).data;
+      };
+      const reference = read(expected);
+      return [...document.querySelectorAll(selector)].every(image =>
+        read(image).every((value, i) => value === reference[i]));
+    };
+    const same=await evaluate('('+compare.toString()+')('+JSON.stringify(pictures(index))+','+JSON.stringify(expected)+')');
+    assert.equal(same,true,'each painted native model uses the actual authored raster pixels');
+  }
   const select=async id=>{
     const shape=page(1)+' [data-slide-shape="'+id+'"]';
     await hit('select the model fallback by its actual displayed shape',shape);
@@ -34,6 +60,11 @@ export async function checkPptxNativeModel3dDesktop(context) {
   await openOffice(file,page(1));
   await decoded(1);
   const source=unzipSync(readFileSync(join(project,file)));
+  await rasterPixels(1,source[raster]);
+  const limited=await readModel(1,{limit:1});
+  assert.deepEqual([limited.total,limited.nextOffset,limited.items[0].primaryDrawingId],[2,1,'77']);
+  assert.equal((await readModel(1,{offset:1,limit:1})).items[0].sources.linked.target,'https://assets.example.invalid/survey-prism.glb');
+  assert.deepEqual(await readModel(1,{shapeId:'77'}),await readModel(1,{shapeId:'87'}));
   await shot('checklist-pptx-81-native-rasterized-model-previews');
   await hit('enable the native PPTX editor','.document-mode[aria-label="编辑"]');
   await select(88);
@@ -55,8 +86,11 @@ export async function checkPptxNativeModel3dDesktop(context) {
   assert.equal(Object.keys(saved).filter(part=>part.endsWith('.glb')).length,1);
   await reopenSavedOffice(file,page(1));
   await decoded(1);
+  await rasterPixels(1,source[raster]);
   await valueOf('.document-reading-controls:not([hidden]) input[aria-label="页码"]','2');
   await decoded(2);
+  await rasterPixels(2,source[raster]);
+  assert.equal((await readModel(2,{shapeId:'87'})).items[0].sources.embedded.partPath,payload);
   for (const slide of (await modelOf()).slides) {
     assert.equal(slide.models3d[0].resourceId,payload);
     assert.equal(slide.models3d[0].raster.resourceId,raster);
@@ -68,6 +102,14 @@ export async function checkPptxNativeModel3dDesktop(context) {
     copyFileSync(join(project,file),join(savedChecklistSamples,'comparison-81-reusable-survey-prism-duplicated.pptx'));
     copyFileSync(downloaded,join(savedChecklistSamples,'survey-prism.glb'));
   }
+  await toggleMax(false);
+  await openOffice(basename(dualFile),page(1));
+  await decoded(1);
+  await rasterPixels(1,source[raster]);
+  const dual=(await readModel(1,{shapeId:'77'})).items[0];
+  assert.equal(dual.sources.embedded.partPath,payload);
+  assert.equal(dual.sources.linked.target,'https://assets.example.invalid/survey-prism.glb');
+  await shot('checklist-pptx-107-embedded-and-linked-model-preview');
   passed('PPTX-P198');
   await toggleMax(false);
 }

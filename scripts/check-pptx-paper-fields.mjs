@@ -12,6 +12,7 @@ const runtime = join(tree, 'node_modules/@mokrew/growth.document.pptx/dist/engin
 const { createPptxDocumentSession } = await import(pathToFileURL(join(runtime, 'session.js')).href);
 const { parsePptxDocument } = await import(pathToFileURL(join(runtime, 'parser/document.js')).href);
 const { applyPptxTransaction } = await import(pathToFileURL(join(runtime, 'editor/transaction.js')).href);
+const { compilePptxArchive } = await import(pathToFileURL(join(runtime, 'compiler/package.js')).href);
 const fixture = join(fixtures, 'pptx-57-handout-paper-slide-fields-and-notes.pptx');
 const raw = readFileSync(fixture);
 const text = (archive, name) => Buffer.from(archive[name]).toString('utf8');
@@ -19,6 +20,51 @@ const footer = 'Field office A & B';
 const notes = ['Intake notes revised for the afternoon shift.', 'Log the final sample count.'];
 const numbered = slide => slide.elements.find(value => value.placeholder?.type === 'sldNum');
 const footed = slide => slide.elements.find(value => value.placeholder?.type === 'ftr');
+
+test('PPTX-E342/E343 creates, updates and removes slide fields in the current AST before compilation', async () => {
+  const { ast, entries } = parsePptxDocument(raw);
+  const original = [...entries].map(([part, bytes]) => [part, Buffer.from(bytes)]);
+  const [first, second] = ast.presentation.slides;
+  const command = { kind: 'presentation.setSlideFooter', slideId: second.id };
+  const snapshot = { ast, sourceEntries: entries, revision: 0, legacyFallbackCount: 0 };
+  const staged = applyPptxTransaction(snapshot, { ...command, showNumber: true, footer });
+  assert.equal(staged.result.structuralChanges.filter(change => change.kind === 'insert').length, 2);
+  assert.equal(staged.sourceEntries, entries);
+  assert.equal(staged.ast.source, ast.source);
+  assert.equal(staged.ast.presentation.slides[0], first);
+  const sheet = staged.ast.presentation.slides[1];
+  const number = numbered(sheet);
+  const initialFooter = footed(sheet);
+  assert.equal(number.textBody.paragraphs[0].runs[0].fieldType, 'slidenum');
+  assert.equal(number.text, '8');
+  assert.equal(initialFooter.text, footer);
+  const updated = applyPptxTransaction({ ...snapshot, ast: staged.ast }, { ...command, footer: 'Second site review' });
+  const current = updated.ast.presentation.slides[1];
+  assert.equal(footed(current).id, initialFooter.id);
+  assert.equal(footed(current).text, 'Second site review');
+  assert.equal(numbered(current), number);
+  for (const [part, bytes] of original) assert.deepEqual(Buffer.from(entries.get(part)), bytes);
+  const compiled = compilePptxArchive(updated.ast, entries);
+  assert.deepEqual(compiled.changedParts, [second.partPath]);
+  assert.deepEqual(compilePptxArchive(updated.ast, entries).bytes, compiled.bytes);
+  const cold = createPptxDocumentSession(fixture, compiled.bytes);
+  try {
+    const prior = cold.ast();
+    assert.equal(footed(prior.presentation.slides[1]).text, 'Second site review');
+    assert.equal(numbered(prior.presentation.slides[1]).textBody.paragraphs[0].runs[0].fieldId, number.textBody.paragraphs[0].runs[0].fieldId);
+    assert.equal((await cold.validateSchema({})).invalidParts, 0);
+    assert.throws(() => cold.apply({ ...command, showNumber: false, footer: '' }), /printable/u);
+    assert.equal(cold.ast(), prior);
+    assert.equal(cold.apply({ ...command, showNumber: false, footer: null }).changed, true);
+    assert.equal(cold.ast().source, prior.source);
+    const withoutFields = createPptxDocumentSession(fixture, cold.serialize());
+    try {
+      assert.equal(footed(withoutFields.ast().presentation.slides[1]), undefined);
+      assert.equal(numbered(withoutFields.ast().presentation.slides[1]), undefined);
+      assert.equal((await withoutFields.validateSchema({})).invalidParts, 0);
+    } finally { withoutFields.close(); }
+  } finally { cold.close(); }
+});
 
 test('PPTX-E075/E076/E341 keeps ordered notes and handout edits in the native AST until compilation', async () => {
   const { ast, entries } = parsePptxDocument(raw);

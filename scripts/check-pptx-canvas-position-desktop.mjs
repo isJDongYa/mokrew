@@ -3,6 +3,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { unzipSync } from 'fflate';
+import { checkPptxGroupingDesktop, pptxGroupingFixtures } from './check-pptx-grouping-desktop.mjs';
 
 const arrangement = 'pptx-18-canvas-geometry-and-groups.pptx';
 const guidance = 'pptx-10-saved-view-and-guides.pptx';
@@ -16,7 +17,8 @@ const drawing = id => slide + ' [data-slide-shape=' + JSON.stringify(id) + ']';
 const command = label => ' button[aria-label=' + JSON.stringify(label) + ']:not(:disabled)';
 const menu = label => '[role=menuitem][aria-label=' + JSON.stringify(label) + ']';
 const emuPerInch = 914400;
-export const pptxCanvasPositionFixtures = [arrangement, guidance, measuring];
+const groupingOnly = process.env.MOKREW_PPTX_CANVAS_CASE === 'groups';
+export const pptxCanvasPositionFixtures = groupingOnly ? pptxGroupingFixtures : [arrangement, guidance, measuring];
 
 function visualBounds({ bounds: box, rotation = 0 }) {
   const angle = rotation * Math.PI / 180;
@@ -26,6 +28,7 @@ function visualBounds({ bounds: box, rotation = 0 }) {
 }
 
 export async function checkPptxCanvasPositionDesktop(context) {
+  if (groupingOnly) return checkPptxGroupingDesktop(context);
   const { activeDocument, call, evaluate, host, mousePoint, openOffice, passed, project, reopenSavedOffice,
     resize, saveDocument, savedChecklistSamples, shot, toggleMax, tree, ui, until, waitForForm } = context;
   const artifactFiles = new Map();
