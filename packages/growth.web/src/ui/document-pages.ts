@@ -4,6 +4,8 @@ import { officeLabel } from './office-ribbon.js';
 
 export type PageMode = 'continuous' | 'single';
 
+const continuousPageInset = 20;
+
 export function pageMode(key: string, initial: PageMode = 'continuous'): PageMode {
   const value = localStorage.getItem(key);
   return value === 'single' || value === 'continuous' ? value : initial;
@@ -322,7 +324,7 @@ export function mountDocumentPages(app: Workbench, viewport: HTMLElement, toolba
     if (atEnd()) return count;
     let low = 0;
     let high = count - 1;
-    const edge = viewport.getBoundingClientRect().top + 20;
+    const edge = viewport.getBoundingClientRect().top + continuousPageInset;
     while (low < high) {
       const middle = Math.ceil((low + high) / 2);
       if (pages[middle]!.getBoundingClientRect().top <= edge) low = middle;
@@ -348,11 +350,12 @@ export function mountDocumentPages(app: Workbench, viewport: HTMLElement, toolba
     scrollTarget = viewport.scrollTop;
     update();
   }
-  function viewportCenter(): { x: number; y: number } {
+  function viewportPoint(): { x: number; y: number } {
     const frame = viewport.getBoundingClientRect();
     return {
       x: frame.left + viewport.clientLeft + viewport.clientWidth / 2,
-      y: frame.top + viewport.clientTop + viewport.clientHeight / 2,
+      y: viewportKey && mode === 'continuous' ? frame.top + continuousPageInset
+        : frame.top + viewport.clientTop + viewport.clientHeight / 2,
     };
   }
   function rememberViewport(): void {
@@ -361,30 +364,30 @@ export function mountDocumentPages(app: Workbench, viewport: HTMLElement, toolba
     const slideId = page?.dataset.slideId;
     const bounds = page?.getBoundingClientRect();
     if (!slideId || !bounds?.width || !bounds.height) return;
-    const center = viewportCenter();
-    const anchor = { slideId, x: (center.x - bounds.left) / bounds.width, y: (center.y - bounds.top) / bounds.height };
+    const point = viewportPoint();
+    const anchor = { slideId, x: (point.x - bounds.left) / bounds.width, y: (point.y - bounds.top) / bounds.height };
     if (anchor.slideId === storedViewport?.slideId && anchor.x === storedViewport.x && anchor.y === storedViewport.y) return;
     storedViewport = anchor;
     localStorage.setItem(viewportKey, JSON.stringify(anchor));
   }
   function resizeSlide(scale: number): void {
     const slide = pages[current - 1];
-    const beforeCenter = viewportCenter();
+    const beforePoint = viewportPoint();
     const before = slide?.getBoundingClientRect();
     const fraction = (offset: number, size: number) => {
       const ratio = offset / Math.max(size, 1);
-      // The viewport center can cross the active slide's edge in continuous view.
+      // At the end of continuous view, the reference point can sit before the last slide.
       return viewportKey && positionedSlides ? ratio : Math.min(1, Math.max(0, ratio));
     };
     for (const page of pages) page.style.inlineSize = options.slideSize!.width * scale + 'px';
     if (slide && before) {
       const after = slide.getBoundingClientRect();
-      const afterCenter = viewportCenter();
+      const afterPoint = viewportPoint();
       const saved = restoreViewport?.slideId === slide.dataset.slideId ? restoreViewport : undefined;
-      const x = saved?.x ?? fraction(beforeCenter.x - before.left, before.width);
-      const y = saved?.y ?? fraction(beforeCenter.y - before.top, before.height);
-      viewport.scrollLeft += after.left + x * after.width - afterCenter.x;
-      if (saved || positionedSlides) viewport.scrollTop += after.top + y * after.height - afterCenter.y;
+      const x = saved?.x ?? fraction(beforePoint.x - before.left, before.width);
+      const y = saved?.y ?? fraction(beforePoint.y - before.top, before.height);
+      viewport.scrollLeft += after.left + x * after.width - afterPoint.x;
+      if (saved || positionedSlides) viewport.scrollTop += after.top + y * after.height - afterPoint.y;
       else viewport.scrollTop = mode === 'continuous' ? position(slide) - 8 : 0;
     }
     positionedSlides = true;
