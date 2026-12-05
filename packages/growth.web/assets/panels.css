@@ -1951,8 +1951,8 @@ figure.pdf-geometry-preview figcaption { margin-block-start: 4px }
 .worksheet-corner { z-index: 5 }
 .worksheet-fixed-heading { z-index: 1; background: var(--sheet-heading) }
 .worksheet-column-heads { inset: 0 0 auto 0; block-size: 22px; border-block-end: 1px solid var(--sheet-grid-line) }
-.worksheet-row-heads { inset-block: 0; inset-inline-start: 0; inline-size: 42px; border-inline-end: 1px solid var(--sheet-grid-line) }
-.worksheet-corner { inset-block-start: 0; inset-inline-start: 0; inline-size: 42px; block-size: 22px; border-block-end: 1px solid var(--sheet-grid-line) }
+.worksheet-row-heads { inset-block: 0; inset-inline-start: 0; inline-size: var(--worksheet-row-heading-width); border-inline-end: 1px solid var(--sheet-grid-line) }
+.worksheet-corner { inset-block-start: 0; inset-inline-start: 0; inline-size: var(--worksheet-row-heading-width); block-size: 22px; border-block-end: 1px solid var(--sheet-grid-line) }
 .worksheet-column-heads > span, .worksheet-row-heads > span {
   position: absolute; display: grid; place-items: center; font-size: 11px;
 }

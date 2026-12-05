@@ -66,7 +66,16 @@ function dimension(count: number, normal: number, custom: Interval[]) {
       else right = middle;
     }
     const block = blocks[left]!;
-    return block.first + Math.floor((target - block.offset) / block.size);
+    let first = block.first;
+    let last = block.last;
+    // Use the same coordinates as offset(), including fractional row boundaries.
+    while (first < last) {
+      const middle = (first + last + 1) >>> 1;
+      const start = block.offset + (middle - block.first) * block.size;
+      if (start <= target) first = middle;
+      else last = middle - 1;
+    }
+    return first;
   }
   return { total, offset, at, size: (index: number) => offset(index + 1) - offset(index) };
 }

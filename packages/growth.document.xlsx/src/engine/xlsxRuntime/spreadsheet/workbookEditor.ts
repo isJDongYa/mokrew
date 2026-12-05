@@ -12,6 +12,7 @@ import { inspectXlsxPackage } from './package.js';
 import { tokenizeXlsxFormula } from './formulaLanguage.js';
 import { parseXlsxWorkbookModel, validateXlsxSheetName } from './workbookModel.js';
 import { applyXlsxDefinedNameEdit } from './definedNameEditor.js';
+import { maximumXlsxSheetId, retainXlsxSheetIdCeiling, xlsxSheetIdCeiling } from './sheetIdentity.js';
 const TABLE_CONTENT_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.table+xml';
 const WORKSHEET_CONTENT_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml';
 const CHARTSHEET_CONTENT_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.chartsheet+xml';
@@ -258,9 +259,11 @@ function deleteSheet(entries, context, edit) {
     if (sheet.state === 'visible' && context.model.sheets.filter(({ state }) => state === 'visible').length === 1) {
         throw new Error('XLSX workbook must retain at least one visible sheet');
     }
+    const previousCeiling = xlsxSheetIdCeiling(context.root);
     for (const container of context.sheetsContainers) {
         removeSheetElement(container, context, sheet.relationshipId);
     }
+    if (xlsxSheetIdCeiling(context.root) < previousCeiling) retainXlsxSheetIdCeiling(context.root, previousCeiling);
     removeAndRemapDefinedNameScopes(context, sheet.position);
     adjustWorkbookViewsForDelete(context, sheet.position);
     writeWorkbook(entries, context);
@@ -297,8 +300,8 @@ function assertAvailableSheetName(context, name, excludedId) {
         throw new Error(`Duplicate XLSX sheet name: ${name}`);
 }
 function allocateSheetId(context) {
-    const maximum = Math.max(...context.model.sheets.map(({ sheetId }) => sheetId), 0);
-    if (maximum >= 0xFFFF_FFFF)
+    const maximum = xlsxSheetIdCeiling(context.root);
+    if (maximum >= maximumXlsxSheetId)
         throw new Error('XLSX sheet id space is exhausted');
     return maximum + 1;
 }

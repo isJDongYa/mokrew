@@ -3,6 +3,7 @@ import type { DocumentAsset, DocumentEngine, DocumentFields, Format, OpenDocumen
 
 export type NativeSession = {
   apply(command: DocumentFields): unknown;
+  replay?(command: DocumentFields): unknown;
   undo(): boolean;
   redo(): boolean;
   serialize(): Uint8Array;
@@ -36,7 +37,9 @@ export class NativeFormat implements DocumentEngine {
       try {
         for (let i = 0; i < source.history.length; i++) {
           if (i === source.cleanCursor) native.acceptSaved();
-          native.apply(source.history[i]!);
+          const command = source.history[i]!;
+          if (native.replay) native.replay(command);
+          else native.apply(command);
         }
         if (source.history.length === source.cleanCursor) native.acceptSaved();
         for (let i = source.history.length; i > source.cursor; i--) native.undo();

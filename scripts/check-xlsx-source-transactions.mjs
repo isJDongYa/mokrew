@@ -25,6 +25,8 @@ const [
 ]);
 
 const fixture = name => join(test1, '__echoink_document_fixtures__', 'xlsx', name);
+const changedArchiveParts = (before, after) => [...new Set([...before.keys(), ...after.keys()])]
+  .filter(path => !before.has(path) || !after.has(path) || !Buffer.from(before.get(path)).equals(after.get(path))).sort();
 const external = 'https://example.invalid/checklists/ast?kind=workbook&phase=save#cell';
 const sourceFiles = {
   transitional: 'xlsx-111-links-and-file-attachment.xlsx',
@@ -132,6 +134,111 @@ test('copying an already edited worksheet forks its source AST before any new sh
   const reopened = createXlsxDocumentSession(path, saved);
   assert.equal(reopened.ast().worksheets.get(copy.id).properties.tabColor.rgb, 'FF087F77');
   assert.equal(reopened.ast().workbook.sheets.find(sheet => sheet.id === copy.id).name, copyName);
+});
+
+test('XLSX-C004 XLSX-C014 XLSX-C015 records the exact compiled parts when a sheet and dependent resources are added and deleted', () => {
+  const path = fixture('xlsx-85-native-sheet-operations.xlsx');
+  const original = readFileSync(path);
+  const workbook = createXlsxDocumentSession(path, original);
+  const source = workbook.ast().workbook.sheets[0];
+  const name = 'Detached field copy';
+  const copied = workbook.apply({ kind: 'workbook.copySheet', sheetId: source.id, name });
+  const sourceParts = readOoxmlArchive(original);
+  const additional = workbook.save();
+  const addedParts = readOoxmlArchive(additional);
+  assert.deepEqual(copied.changedParts, changedArchiveParts(sourceParts, addedParts));
+  const reopened = createXlsxDocumentSession(path, additional);
+  const sheet = reopened.ast().workbook.sheets.find(sheet => sheet.name === name);
+  assert.ok(sheet && sheet.id !== source.id);
+  const newSheet = reopened.ast().worksheets.get(sheet.id);
+  assert.equal(newSheet.cells.find(cell => cell.reference === 'B5').content.value, 30);
+  assert.equal(newSheet.tables.length, 1);
+  assert.ok(reopened.ast().source.relationships.some(relation => relation.resolved === sheet.partPath));
+  assert.ok(reopened.ast().source.parts.some(part => part.path === sheet.partPath && part.contentType.endsWith('.worksheet+xml')));
+
+  const deleted = reopened.apply({ kind: 'workbook.deleteSheet', sheetId: sheet.id });
+  const removal = reopened.save();
+  const removedParts = readOoxmlArchive(removal);
+  assert.deepEqual(deleted.changedParts, changedArchiveParts(addedParts, removedParts));
+  for (const part of addedParts.keys()) if (!sourceParts.has(part)) assert.equal(removedParts.has(part), false, part);
+  const final = createXlsxDocumentSession(path, removal).ast();
+  assert.equal(final.workbook.sheets.some(sheet => sheet.name === name), false);
+  assert.equal(final.source.relationships.some(relation => relation.resolved === sheet.partPath), false);
+  assert.equal(final.source.parts.some(part => part.path === sheet.partPath), false);
+  assert.deepEqual(readFileSync(path), original);
+  if (output) {
+    mkdirSync(output, { recursive: true });
+    writeFileSync(join(output, 'xlsx-85-native-opc-added-copy.xlsx'), additional);
+    writeFileSync(join(output, 'xlsx-85-native-opc-removed-copy.xlsx'), removal);
+  }
+});
+
+test('XLSX-C005 resynchronizes cross-sheet formulas, local names and calc-chain registrations from the edited sheet', () => {
+  const path = fixture('xlsx-66-native-ledger-writeback.xlsx');
+  const original = readFileSync(path);
+  const workbook = createXlsxDocumentSession(path, original);
+  const [source, target] = workbook.ast().workbook.sheets;
+  const calculation = workbook.ast().workbook.calculationChain.partPath;
+  const rename = workbook.apply({ kind: 'workbook.renameSheet', sheetId: source.id, name: 'Calibration Log' });
+  assert.deepEqual(rename.changedParts, [
+    '[Content_Types].xml', 'xl/_rels/workbook.xml.rels', calculation, 'xl/workbook.xml', target.partPath,
+  ]);
+  const shift = workbook.apply({ kind: 'sheet.insertRows', sheetId: source.id, beforeRow: 3, count: 1 });
+  assert.deepEqual(shift.changedParts, ['xl/workbook.xml', source.partPath, target.partPath]);
+  const readDependent = ast => ast.worksheets.get(target.id).cells.find(cell => cell.reference === 'B4');
+  assert.equal(readDependent(workbook.ast()).content.value, 287, 'manual calculation retains the prior cache until requested');
+  const recalculated = workbook.apply({ kind: 'workbook.recalculate' });
+  assert.ok(recalculated.changedParts.includes(target.partPath));
+  const written = workbook.save();
+  const reopened = createXlsxDocumentSession(path, written).ast();
+  const localName = reopened.workbook.definedNames.find(item => item.name === 'AnchorOnField');
+  assert.deepEqual([localName.scope.sheetId, localName.formula], [source.id, '$A$4']);
+  const dependent = readDependent(reopened);
+  assert.equal(dependent.formula.text, "SUM(B2:B3)+'Calibration Log'!I4");
+  assert.equal(dependent.content.value, 279);
+  assert.equal(reopened.workbook.calculationChain, undefined);
+  assert.equal(reopened.source.relationships.some(item => item.resolved === calculation), false);
+  assert.equal(reopened.source.parts.some(part => part.path === calculation), false);
+  assert.equal(readOoxmlArchive(written).has(calculation), false);
+  if (output) {
+    mkdirSync(output, { recursive: true });
+    writeFileSync(join(output, 'xlsx-66-native-opc-dependent-writeback.xlsx'), written);
+  }
+});
+
+test('XLSX-P090 preserves the authored dimension when coordinates stay unchanged and rebuilds it when the grid grows', () => {
+  const path = fixture('xlsx-134-sparse-authored-dimension.xlsx');
+  const original = readFileSync(path);
+  const open = bytes => createXlsxDocumentSession(path, bytes);
+  const workbook = open(original);
+  const sheet = workbook.ast().workbook.sheets[0];
+  const model = session => session.ast().worksheets.get(sheet.id);
+  const cell = (session, ref) => model(session).cells.find(cell => cell.reference === ref);
+  const last = 'XFD1048576';
+  assert.equal(model(workbook).dimension.reference, 'A1:F30');
+  assert.equal(cell(workbook, last).content.value.text, 'SPARSE END / XFD1048576');
+  assert.equal(workbook.preview().workbook.sheets[0].maxRow, 1048576);
+  assert.equal(workbook.preview().workbook.sheets[0].maxColumn, 16384);
+  workbook.apply({ kind: 'sheet.setCell', sheet: sheet.id, cell: 'A4', value: 'Existing location' });
+  const valueOnly = workbook.save();
+  const reopened = open(valueOnly);
+  assert.equal(model(reopened).dimension.reference, 'A1:F30');
+  assert.equal(cell(reopened, 'A4').content.value.text, 'Existing location');
+  assert.equal(cell(reopened, last).content.value.text, 'SPARSE END / XFD1048576');
+
+  assert.equal(cell(reopened, 'H30'), undefined);
+  reopened.apply({ kind: 'sheet.setCell', sheet: sheet.id, cell: 'H30', value: 68 });
+  const withNewCoordinate = reopened.save();
+  const expanded = open(withNewCoordinate);
+  assert.equal(model(expanded).dimension.reference, 'A1:XFD1048576');
+  assert.equal(cell(expanded, 'H30').content.value, 68);
+  assert.equal(cell(expanded, last).content.value.text, 'SPARSE END / XFD1048576');
+  assert.deepEqual(readFileSync(path), original);
+  if (output) {
+    mkdirSync(output, { recursive: true });
+    writeFileSync(join(output, 'xlsx-134-dimension-value-edit.xlsx'), valueOnly);
+    writeFileSync(join(output, 'xlsx-134-dimension-coordinate-edit.xlsx'), withNewCoordinate);
+  }
 });
 
 test('registered source operations report the actual cell and table identities', () => {

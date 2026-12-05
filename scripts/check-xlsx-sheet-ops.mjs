@@ -76,3 +76,93 @@ test('native worksheet operations preserve source content, copied table identity
   mkdirSync(output,{recursive:true});
   writeFileSync(join(output,'xlsx-85-native-sheet-operations-reopened.xlsx'),bytes);
 });
+
+for (const [family, filename] of [
+  ['transitional', 'xlsx-85-native-sheet-operations.xlsx'],
+  ['strict', 'xlsx-36-strict-gate-ledger.xlsx'],
+]) {
+  test('XLSX-A008 ' + family + ' retains sheet identities through deletion, undo, branching and package reopens', async () => {
+    const path = join(fixtures, filename);
+    const bytes = readFileSync(path);
+    const openWorkbook = (input = bytes) => createXlsxDocumentSession(path, input);
+    const sheets = session => session.ast().workbook.sheets;
+    const deleteSheet = (session, sheetId) => session.apply({ kind: 'workbook.deleteSheet', sheetId });
+    const add = name => ({ kind: 'workbook.addSheet', name });
+    const rejectSelection = (session, id) => {
+      const unchanged = session.ast();
+      assert.throws(() => cell(session, id, 'A1'), /找不到工作表|worksheet was not found/u);
+      assert.throws(() => session.apply({ kind: 'sheet.setCell', sheet: id, cell: 'A1', value: 'stale target' }),
+        /找不到工作表|worksheet was not found/u);
+      assert.equal(session.ast(), unchanged);
+    };
+    const native = openWorkbook();
+    assert.deepEqual(native.serialize(), bytes);
+    const highest = sheets(native).reduce((maximum, sheet) => sheet.sheetId > maximum.sheetId ? sheet : maximum);
+    const deletion = { kind: 'workbook.deleteSheet', sheetId: highest.id };
+    native.apply(deletion);
+    rejectSelection(native, highest.id);
+    assert.equal(native.undo(), true);
+    assert.deepEqual(sheets(native).find(sheet => sheet.id === highest.id), highest);
+    assert.deepEqual(native.serialize(), bytes);
+    assert.equal(native.redo(), true);
+    rejectSelection(native, highest.id);
+    const removed = native.save();
+    const workbookPart = native.ast().source.workbookPart;
+    const reopened = openWorkbook(removed);
+    assert.equal(reopened.ast().source.family, family);
+    const schema = await reopened.validateSchema({ part: workbookPart });
+    assert.equal(schema.checkedParts, 1);
+    assert.equal(schema.invalidParts, 0, JSON.stringify(schema.issues));
+
+    reopened.apply(add(highest.name));
+    const abandoned = sheets(reopened).find(sheet => sheet.name === highest.name);
+    assert.ok(abandoned.sheetId > highest.sheetId);
+    assert.equal(reopened.undo(), true);
+    assert.deepEqual(reopened.serialize(), removed);
+    assert.equal(reopened.redo(), true);
+    assert.deepEqual(sheets(reopened).find(sheet => sheet.id === abandoned.id), abandoned);
+    assert.equal(reopened.undo(), true);
+
+    const replacementReceipt = reopened.apply(add(highest.name));
+    const replacement = sheets(reopened).find(sheet => sheet.name === highest.name);
+    assert.ok(replacement.sheetId > abandoned.sheetId);
+    assert.notEqual(replacement.relationshipId, abandoned.relationshipId);
+    assert.notEqual(replacement.partPath, highest.partPath);
+    assert.notEqual(replacement.partPath, abandoned.partPath);
+    assert.equal(reopened.state().canRedo, false);
+    for (const stale of [highest, abandoned]) rejectSelection(reopened, stale.id);
+    assert.ok(replacementReceipt.replayCommand);
+    const replayed = openWorkbook(removed);
+    assert.throws(() => replayed.apply(replacementReceipt.replayCommand), /does not support edit command/u);
+    replayed.replay(replacementReceipt.replayCommand);
+    assert.deepEqual(sheets(replayed).find(sheet => sheet.id === replacement.id), replacement);
+    const set = { kind: 'sheet.setCell', sheet: replacement.id, cell: 'A1', value: 'Verified replacement' };
+    reopened.apply(set);
+    replayed.replay(set);
+    const saved = reopened.save();
+    assert.deepEqual(replayed.save(), saved);
+    const loaded = openWorkbook(saved);
+    for (const stale of [highest, abandoned]) rejectSelection(loaded, stale.id);
+    assert.equal(cell(loaded, replacement.id, 'A1').value, 'Verified replacement');
+    assert.equal((await loaded.validateSchema({ part: workbookPart })).invalidParts, 0);
+
+    // Once the sheet had been saved, saving its undo must retire the published identity too.
+    const published = openWorkbook(removed);
+    published.apply(add(highest.name));
+    published.save();
+    assert.equal(published.undo(), true);
+    const undoBytes = published.save();
+    assert.notDeepEqual(undoBytes, removed);
+    assert.deepEqual(published.serialize(), undoBytes);
+    const afterUndo = openWorkbook(undoBytes);
+    afterUndo.apply(add(highest.name));
+    assert.ok(sheets(afterUndo).find(sheet => sheet.name === highest.name).sheetId > abandoned.sheetId);
+    if (family === 'transitional') {
+      mkdirSync(output, { recursive: true });
+      writeFileSync(join(output, 'xlsx-85-worksheet-identities-reopened.xlsx'), saved);
+    } else {
+      mkdirSync(output, { recursive: true });
+      writeFileSync(join(output, 'xlsx-36-worksheet-identities-reopened.xlsx'), saved);
+    }
+  });
+}

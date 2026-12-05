@@ -31,7 +31,7 @@ import { createPdfIncrementalUpdate, parsePdfDocumentModel } from '../dist/tree/
 import { inspectPdfSignatures } from '../dist/tree/node_modules/@mokrew/growth.document.pdf/dist/engine/pdfRuntime/document/pdfSignatureInspection.js';
 import { pdfSignatureScheme } from '../dist/tree/node_modules/@mokrew/growth.document.pdf/dist/engine/pdfRuntime/document/pdfSignatureCms.js';
 import { maxPdfObjectNumber, pdfDict, pdfName, pdfRef, pdfStream, resolvePdfArray } from '../dist/tree/node_modules/@mokrew/growth.document.pdf/dist/engine/pdfRuntime/editing/pdfSessionMutationValues.js';
-import { xlsxStandardFormulas } from './xlsx-standard-formulas.mjs';
+import { buildXlsxStandardExampleWorkbook, standardFormulaRows, xlsxCoordinateExamples } from './xlsx-standard-example-workbook.mjs';
 import { engineeringRows, xlsxEngineeringSheets } from './xlsx-engineering-cases.mjs';
 import { probabilityRows, xlsxProbabilitySheets } from './xlsx-probability-cases.mjs';
 import { financeRows, xlsxFinanceSheets } from './xlsx-finance-cases.mjs';
@@ -2880,32 +2880,11 @@ test('XLSX-E171 persists native calculation errors and keeps an unavailable vola
   assert.equal(session.state().legacyFallbackCount, 0);
 });
 
-const standardFormulaRows = new Map();
-let formulaIndex = 30;
-for (const [clause, cases] of xlsxStandardFormulas) {
-  standardFormulaRows.set(clause, cases.map(item => ({ row: formulaIndex++, item })));
-}
-
 let workbookWithStandardResults;
 function readStandardFormulaResults() {
   if (workbookWithStandardResults) return workbookWithStandardResults;
-  const entries = unzipSync(readFileSync(fixture('xlsx', 5)));
-  const part = 'xl/worksheets/sheet2.xml';
-  const days = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
-    .map((day, index) => `<x:c r="${'FGHIJKL'[index]}7" t="inlineStr"><x:is><x:t>${day}</x:t></x:is></x:c>`).join('');
-  const xml = Buffer.from(entries[part]).toString()
-    .replace(/(<x:row r="1"[^>]*>)([\s\S]*?)(<\/x:row>)/u, '$1$2<x:c r="H1" t="e"><x:v>#DIV/0!</x:v></x:c><x:c r="I1" t="e"><x:v>#N/A</x:v></x:c>$3')
-    .replace(/(<x:row r="2"[^>]*>)([\s\S]*?)(<\/x:row>)/u, '$1$2<x:c r="E2" t="b"><x:v>1</x:v></x:c><x:c r="F2"><x:v>123</x:v></x:c>$3')
-    .replace(/(<x:c r="C2"[^>]*?)\s*\/>/u, '$1><x:v>123</x:v></x:c>')
-    .replace(/(<x:row r="7"[^>]*>)([\s\S]*?)(<\/x:row>)/u, '$1$2<x:c r="E7"><x:v>2</x:v></x:c>' + days + '$3');
-  const escaped = value => value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
-  const rows = [...standardFormulaRows.values()].flat().map(({ row, item: [formula] }) => {
-    const input = formula.replace(/\bA1\b/gu, 'H1').replace(/\bB1\b/gu, 'I1');
-    return `<x:row r="${row}"><x:c r="K${row}"><x:f>${escaped(input)}</x:f></x:c></x:row>`;
-  }).join('');
-  assert.notEqual(xml, Buffer.from(entries[part]).toString());
-  entries[part] = Buffer.from(xml.replace('</x:sheetData>', rows + '</x:sheetData>'));
-  const session = engine.xlsx('ecma-376-formulas.xlsx', zipSync(entries), { clock: { now: () => new Date(2006, 0, 2, 12) } });
+  const source = buildXlsxStandardExampleWorkbook(readFileSync(fixture('xlsx', 5)));
+  const session = engine.xlsx('ecma-376-formulas.xlsx', source, { clock: { now: () => new Date(2006, 0, 2, 12) } });
   session.apply({ kind: 'workbook.recalculate' });
   assert.equal(session.state().legacyFallbackCount, 0);
   const bytes = session.serialize();
@@ -3137,13 +3116,12 @@ test('XLSX-V070 XLSX-V309 verifies coordinates and full row and column arrays in
   const source = open('xlsx', 10);
   const name = 'Q1 data';
   const sheet = workbookSheetId(source, name);
-  const cases = [['D16', 'ROW()', 16], ['D17', 'COLUMN()', 4], ['D18', 'COLUMN(E17:E19)', 5], ['D19', 'ROW(E17:G17)', 17],
-    ['D20', 'INDEX(COLUMN(E16:F17),1,1)', 5], ['D21', 'INDEX(COLUMN(E16:F17),1,2)', 6],
-    ['D22', 'INDEX(ROW(E16:G17),1,1)', 16], ['D23', 'INDEX(ROW(E16:G17),2,1)', 17]];
-  source.apply({ kind: 'document.batch', commands: cases.map(([cell,text]) => ({ kind: 'sheet.setCell', sheet, cell, formula: { kind:'normal',text }, value: null })) });
+  source.apply({ kind: 'document.batch', commands: xlsxCoordinateExamples.map(([,cell,text]) => ({
+    kind: 'sheet.setCell', sheet, cell, formula: { kind:'normal',text }, value: null,
+  })) });
   source.apply({ kind: 'workbook.recalculate' });
   const reopened = engine.xlsx('coordinates.xlsx', source.serialize());
-  for (const [cell, , expected] of cases) assert.equal(formulaContent(reopened, name, cell).value, expected);
+  for (const [,cell,,expected] of xlsxCoordinateExamples) assert.equal(formulaContent(reopened, name, cell).value, expected);
   assert.equal(source.state().legacyFallbackCount, 0);
 });
 test('XLSX-P068 retains the workbook tab order', () => {

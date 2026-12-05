@@ -704,8 +704,10 @@ export class Documents {
         } } : proposed;
       const result = native.apply(id, command);
       if (result && typeof result === 'object' && 'changed' in result && result.changed === false) return this.view(entry);
+      const replayCommand = result && typeof result === 'object' && 'replayCommand' in result
+        ? record(result.replayCommand, '文档编辑历史') : command;
       if (clean > cursor) clean = -1;
-      history.splice(cursor, history.length - cursor, command);
+      history.splice(cursor, history.length - cursor, replayCommand);
       cursor += 1;
     }
     let next = sealed;
@@ -842,7 +844,9 @@ export class Documents {
     const extension = entry.format === 'pdf' ? '.pdf' : extname(entry.name).toLowerCase();
     if (path !== entry.path && extname(path).toLowerCase() !== extension)
       throw new Error('另存路径须使用相同格式');
-    const bytes = await this.serialized(id);
+    const native = await this.engine(entry);
+    if (this.get(id).revision !== entry.revision) throw new Error('当前文档已变更，请重新保存');
+    const bytes = Buffer.from(await native.serialize(id, this.historyLength(entry) === 0));
     for (const companion of entry.pdfXrefCompanions ?? []) {
       if (dirname(path) !== dirname(companion.path)) {
         throw new Error('此 PDF 需要配套交叉引用文件，请保存到所选文件所在的目录。');
@@ -896,7 +900,8 @@ export class Documents {
       throw error;
     }
     const result = this.get(id);
-    (await this.engine(result)).saved(id);
+    // A saved XLSX at a new path reopens from the persisted clean cursor on its next engine access.
+    if (entry.format !== 'xlsx' || result.path === entry.path) native.saved(id);
     return this.view(result);
   }
   async saveProtectedOfficeCopy(id: string, target: string, password: string, revision: unknown, signal: AbortSignal) {

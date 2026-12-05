@@ -47,8 +47,22 @@ export async function checkXlsxWorkbench({openOffice, reopenSavedOffice, saveDoc
     await call('Input.dispatchMouseEvent', { type: 'mouseReleased', ...end, button: 'left', clickCount: 1, modifiers });
   };
   async function select(ref, active = ref.split(':').at(-1)) {
+    await until(() => evaluate(`new Promise(resolve => {
+      const field = ${ui(nameBox)};
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve(field?.isConnected
+        && field === ${ui(nameBox)} && field.getBoundingClientRect().width > 0)));
+    })`), 'the name box is attached to the active worksheet');
     await pressEnter(nameBox,ref);
-    await wait(activeCell(active), 'active cell ' + active + ' in grid');
+    await wait(activeCell(active), 'active cell ' + active + ' in grid').catch(async cause => {
+      await shot('xlsx-workbench-selection-failed-' + active);
+      const state = await evaluate(`({
+        name: ${ui(nameBox)}?.value,
+        active: Array.from(document.querySelectorAll('.worksheet-active-cell'), cell => cell.dataset.cell),
+        edit: Boolean(${ui(formula)}),
+        scrollTop: ${ui(scroller)}?.scrollTop,
+      })`);
+      throw new Error(cause.message + ' ' + JSON.stringify(state), { cause });
+    });
   }
   const header = '.worksheet-column-heads [data-index="2"]';
   await resize(1480,960);
@@ -334,6 +348,17 @@ export async function checkXlsxWorkbench({openOffice, reopenSavedOffice, saveDoc
   assert.equal(await text(activeCell('B4')),'34.00');
   const snapshot = await host.runtime.dispatch('document.preview',{id:await activeDocument(),view:'workbench'});
   assert.equal(snapshot.content.workbook.sheets[0].view.pane.state,'split');
+  const topPane = splits + '[data-pane="topLeft"] .worksheet-scroll';
+  const bottomPane = splits + '[data-pane="bottomLeft"] .worksheet-scroll';
+  const paneScroll = selector => evaluate(ui(selector) + '.scrollTop');
+  const topStart = await paneScroll(topPane);
+  const bottomStart = await paneScroll(bottomPane);
+  await evaluate(ui(bottomPane) + '.scrollBy(0, 260)');
+  await until(async () => await paneScroll(bottomPane) > bottomStart + 200,
+    'the lower split pane scrolls on its own');
+  assert.equal(await paneScroll(topPane), topStart);
+  await shot('xlsx-46-reopened-split-independent-scroll');
+  passed('XLSX-R007');
   if (savedChecklistSamples) copyFileSync(path,join(savedChecklistSamples,'xlsx46-grid-workbench-reopened.xlsx'));
   await shot('xlsx-46-saved-grid-workbench-reopened');
   passed('XLSX-E037');
@@ -342,6 +367,7 @@ export async function checkXlsxWorkbench({openOffice, reopenSavedOffice, saveDoc
   await toggleMax(false);
   await openOffice(frozen, grid + ' .worksheet-window[data-fixed-rows][data-fixed-columns]');
   await hit('edit the workbook with frozen cell headers', mode('编辑'));
+  await wait(formula, 'the frozen worksheet has mounted its editing formula bar');
   await select('C32');
   await until(() => evaluate(ui(scroller) + '.scrollTop > 100'), 'the editable body scrolls under the frozen headers');
   const point = await xy(cell('B3'));
@@ -379,6 +405,12 @@ export async function checkXlsxWorkbench({openOffice, reopenSavedOffice, saveDoc
   await openOffice(sparse, grid);
   const far = 'XFD1048576';
   assert.equal(await evaluate('Boolean(' + ui(cell(far)) + ')'), false);
+  await evaluate(`(() => {
+    const viewport = ${ui(scroller)};
+    viewport.scrollTo(viewport.scrollWidth, viewport.scrollHeight);
+  })()`);
+  await until(async () => (await text(cell(far)))?.includes('SPARSE END'), 'scrolling reaches the last sparse cell');
+  await shot('xlsx-02-scrolled-to-sparse-end');
   await select(far);
   await until(async () => (await text(activeCell(far)))?.includes('SPARSE END'), 'the last legal cell paints from the sparse AST');
   const farDocument = await activeDocument();
@@ -387,8 +419,56 @@ export async function checkXlsxWorkbench({openOffice, reopenSavedOffice, saveDoc
   assert.equal(await text(activeCell(far)), content.xlsx.cell.value);
   const painted = await evaluate('document.querySelectorAll(' + JSON.stringify(grid + ' td[data-cell]') + ').length');
   assert.ok(painted > 0 && painted < 4000, 'the visible sparse sheet mounts a bounded set of cells');
+  async function checkLastHeadings() {
+    const geometry = await evaluate(`(() => {
+      const row = ${ui(grid + ' .worksheet-row-heads [data-index="1048576"]')};
+      const column = ${ui(grid + ' .worksheet-column-heads [data-index="16384"]')};
+      const cell = ${ui(activeCell(far))}.getBoundingClientRect();
+      const scroll = ${ui(scroller)}.getBoundingClientRect();
+      const text = document.createRange();
+      text.selectNodeContents(row.firstChild);
+      const digits = text.getBoundingClientRect();
+      const heading = row.closest('.worksheet-row-heads').getBoundingClientRect();
+      return {
+        row: row.textContent,
+        column: column.textContent,
+        leftSpace: digits.left - heading.left,
+        rightSpace: heading.right - digits.right,
+        rowOffset: row.getBoundingClientRect().top - cell.top,
+        columnOffset: column.getBoundingClientRect().left - cell.left,
+        insideViewport: digits.top >= scroll.top && digits.bottom <= scroll.bottom,
+      };
+    })()`);
+    assert.equal(geometry.row, '1048576');
+    assert.equal(geometry.column, 'XFD');
+    assert.ok(geometry.leftSpace >= 1 && geometry.rightSpace >= 1 && geometry.insideViewport,
+      'all seven digits are visible inside the row header: ' + JSON.stringify(geometry));
+    assert.ok(Math.abs(geometry.rowOffset) < 2 && Math.abs(geometry.columnOffset) < 2,
+      'the last headings remain aligned with their native cell: ' + JSON.stringify(geometry));
+  }
+  const readFormula = '.worksheet-formula:not([hidden]) > input:last-child';
+  assert.equal(await evaluate(ui(readFormula) + '.readOnly'), true);
+  assert.equal(await value(readFormula), content.xlsx.cell.value);
   await shot('xlsx-02-sparse-last-cell-actual-window');
+  await checkLastHeadings();
   await select('A1');
   await until(() => evaluate('!' + ui(cell(far))), 'the far sparse cell unmounts on return to the first row');
-  passed('XLSX-R082', 'XLSX-R411');
+  passed('XLSX-R003', 'XLSX-R008', 'XLSX-R082', 'XLSX-R411');
+
+  await hit('edit at the sparse workbook edge', mode('编辑'));
+  await select(far);
+  const changed = 'SPARSE END / verified row header';
+  await pressEnter(formula, changed);
+  await until(async () => await text(activeCell(far)) === changed, 'the last legal cell paints its native AST edit');
+  await saveDocument();
+  await reopenSavedOffice(sparse, grid);
+  await select(far);
+  await until(async () => await text(activeCell(far)) === changed, 'the last legal cell paints the saved AST value');
+  const reopened = await host.runtime.dispatch('document.preview', { id: await activeDocument(), view: 'xlsx-agent-ast',
+    selector: { scope: 'cell', sheetId: 'workbook:sheet:1', cell: far } });
+  assert.equal(reopened.content.xlsx.cell.value, changed);
+  await checkLastHeadings();
+  if (savedChecklistSamples) copyFileSync(join(project, sparse), join(savedChecklistSamples, 'xlsx02-sparse-headings-reopened.xlsx'));
+  await shot('xlsx-02-reopened-last-row-and-column-headings');
+  passed('XLSX-R009');
 }

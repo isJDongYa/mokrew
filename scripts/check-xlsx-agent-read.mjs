@@ -19,7 +19,8 @@ async function workbook(name, check) {
   const path = join(project, name);
   copyFileSync(join(fixtureDir, name), path);
   const original = readFileSync(path);
-  const tree = new RunningTree(join(temporary, 'runtime'));
+  const runtime = join(temporary, 'runtime');
+  let tree = new RunningTree(runtime);
   try {
     const { id: workspace } = await tree.dispatch('workspace.add', { name: 'Spreadsheet Agent review', path: project });
     const open = () => tree.dispatch('document.open', { workspace, path });
@@ -40,6 +41,11 @@ async function workbook(name, check) {
     };
     const cell = (sheetId, address) => read({ scope: 'cell', sheetId, cell: address });
     const edit = (revision, command) => invoke('document_edit', { revision, command });
+    const restart = async () => {
+      await tree.close();
+      tree = new RunningTree(runtime);
+      return tree;
+    };
     const reopen = async (artifact) => {
       await invoke('document_save', {});
       const saved = readFileSync(path);
@@ -54,7 +60,7 @@ async function workbook(name, check) {
       }
       return saved;
     };
-    await check({ cell, edit, invoke, read, reopen, tree, currentId: () => id, original, path });
+    await check({ cell, edit, invoke, read, reopen, restart, tree, currentId: () => id, original, path });
   } finally {
     await tree.close();
     rmSync(temporary, { recursive: true, force: true });
@@ -279,6 +285,49 @@ test('XLSX-A003/A004 and E507 retain existing identities and reject a currently 
     await reopen('xlsx-85-surviving-and-removed-identity-reopened.xlsx');
     assert.deepEqual((await cell(first, 'A5')).view.cell, native.view.cell);
     await assert.rejects(read({ scope: 'sheet', sheetId: removed.view.sheet.id }), /没有工作表/u);
+  });
+});
+
+test('XLSX-A008 Agent selectors cannot alias deleted or abandoned worksheets after branch replay and reopen', async () => {
+  await workbook('xlsx-85-native-sheet-operations.xlsx', async ({ cell, edit, read, reopen, restart, tree, currentId }) => {
+    const permanent = async command => edit((await read()).document.revision, command);
+    const sheet = async name => {
+      const { id, partPath } = (await read()).view.items.find(item => item.name === name);
+      return { id, partPath };
+    };
+    const name = 'Retired';
+    const old = await sheet(name);
+    const add = { kind: 'workbook.addSheet', name };
+    await permanent({ kind: 'workbook.deleteSheet', sheetId: old.id });
+    await permanent(add);
+    const abandoned = await sheet(name);
+    assert.notEqual(abandoned.id, old.id);
+    await tree.dispatch('document.mode', { id: currentId(), edit: true });
+    await tree.dispatch('document.command', { id: currentId(), direction: 'undo' });
+    await permanent(add);
+    const current = await sheet(name);
+    assert.notEqual(current.id, old.id);
+    assert.notEqual(current.id, abandoned.id);
+    assert.notEqual(current.partPath, abandoned.partPath);
+    await permanent({ kind: 'sheet.setCell', sheet: current.id, cell: 'A1', value: 'New sheet after branch' });
+
+    const verify = async () => {
+      const revision = (await read()).document.revision;
+      for (const stale of [old, abandoned]) {
+        await assert.rejects(cell(stale.id, 'A1'), /没有工作表/u);
+        await assert.rejects(edit(revision, { kind: 'sheet.setCell', sheet: stale.id, cell: 'A1', value: 'Stale address' }),
+          /找不到工作表|worksheet was not found/u);
+      }
+      assert.equal((await read()).document.revision, revision);
+      assert.deepEqual(await sheet(name), current);
+      assert.equal((await cell(current.id, 'A1')).view.cell.value, 'New sheet after branch');
+      assert.equal((await cell(second, 'B2')).view.cell.value, '#REF!');
+    };
+    await verify();
+    await restart();
+    await verify();
+    await reopen('xlsx-85-agent-worksheet-identities-reopened.xlsx');
+    await verify();
   });
 });
 

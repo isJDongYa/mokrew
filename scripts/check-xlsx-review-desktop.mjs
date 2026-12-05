@@ -133,7 +133,34 @@ export async function checkXlsxReview({ openOffice, reopenSavedOffice, saveDocum
   await navigate('上一条批注或备注', 'Inventory', 'B4');
   assert.equal(await evaluate(ui(note + ' p') + '.textContent'), 'Supplier note updated on desktop');
   await close();
+
+  await hit('edit the reopened workbook to show the Find ribbon', 'button.document-mode[aria-label="编辑"]');
+  await hit('open the Home ribbon', '.document-ribbon [role=tab][aria-label="开始"]');
+  await hit('search notes and threaded comments', '.document-ribbon [data-office-command-id="Find"]:not(:disabled)');
+  const search = '.sheet-find-dialog[open]';
+  const mode = search + ' select[aria-label="查找对象"]';
+  await until(() => evaluate('Boolean(' + ui(mode) + ')'), 'the reopened workbook Find dialog is visible');
+  const field = ui(search + ' input[aria-label="查找内容"]');
+  await evaluate(`${ui(mode)}.value = 'annotation'; ${ui(mode)}.dispatchEvent(new Event('input', { bubbles: true }))`);
+  async function findReview(text, reference, label) {
+    await evaluate(`(() => {
+      const control = ${field};
+      control.value = ${JSON.stringify(text)};
+      control.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`);
+    await hit('search the saved native review entries', search + ' button[aria-label="查找匹配项"]:not(:disabled)');
+    const match = search + ' [data-sheet-find-cell=' + JSON.stringify(reference) + ']';
+    await until(() => evaluate(`${ui(search + ' .sheet-find-status')}?.dataset.sheetFindCount === '1'
+      && ${ui(match + ' .sheet-find-before')}?.textContent.includes(${JSON.stringify(text)})`), 'find the saved ' + label);
+    await hit('select the native search match', match);
+    await until(() => evaluate('Boolean(' + ui(td(reference) + '.worksheet-active-cell') + ')'),
+      'the search selects the native review anchor ' + reference);
+    await shot('xlsx-56-find-reopened-' + label);
+  }
+  await findReview('Supplier note updated on desktop', 'B4', 'legacy-note');
+  await findReview('Desktop reply to the opening order', 'B8', 'threaded-comment');
+  await hit('close the review search', search + ' button[aria-label="关闭"]');
   await toggleMax(false);
   await resize(1280, 900);
-  passed('XLSX-R054','XLSX-E279','XLSX-E280','XLSX-E281','XLSX-E282','XLSX-E283','XLSX-E284');
+  passed('XLSX-R022','XLSX-R054','XLSX-E279','XLSX-E280','XLSX-E281','XLSX-E282','XLSX-E283','XLSX-E284');
 }

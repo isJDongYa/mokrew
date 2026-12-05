@@ -59,8 +59,8 @@ test('XLSX-P224–P233 native connection, query and cached external data, edits 
       const [ole] = groups('ole-link');
       assert.deepEqual([ole.title,ole.target,ole.detail],['ArchiveLedger.Preview',oleReference,['Calibration gate preview']]);
       assert.deepEqual(groups('volatile').map(row=>[row.title,row.dataType,row.reference,row.value,row.detail]),[
-        ['Mokrew.SampleSoundings','realTimeData','1:B5','14',['North gate']],
-        ['Mokrew.SampleSoundings','realTimeData','1:A11','North gauge checked at 06:20',['Witness date and time']],
+        ['EchoInk.SampleSoundings','realTimeData','1:B5','14',['North gate']],
+        ['EchoInk.SampleSoundings','realTimeData','1:A11','North gauge checked at 06:20',['Witness date and time']],
       ]);
       assert.equal((await sources(id,'North gauge checked at 06:20')).total,1);
       return selected;

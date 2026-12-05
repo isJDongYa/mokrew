@@ -98,7 +98,7 @@ type SheetOptions = {
   openAnnotation?: (anchor: HTMLElement, sheetId: string, cell: string) => void;
 };
 let readerSequence = 0;
-const titleWidth = 42;
+const rowHeadingWidth = 54;
 const titleHeight = 22;
 const address = ({ row, column }: Address) => sheetColumn(column) + row;
 
@@ -110,7 +110,7 @@ function createGridPane(app: Workbench, start: PaneStart): GridPane {
   const surface = element('div', 'worksheet-surface');
   const rowHeads = element('div', 'worksheet-row-heads');
   const columnHeads = element('div', 'worksheet-column-heads');
-  const headingWidth = start.columnBand ? 0 : titleWidth;
+  const headingWidth = start.columnBand ? 0 : rowHeadingWidth;
   const headingHeight = start.rowBand ? 0 : titleHeight;
   const corner = element('div', 'worksheet-corner');
   rowHeads.hidden = !headingWidth;
@@ -153,6 +153,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
   }
   const readersId = ++readerSequence;
   const grid = element('div', 'worksheet-grid');
+  grid.style.setProperty('--worksheet-row-heading-width', rowHeadingWidth + 'px');
   const tabs = element('div', 'worksheet-tabs');
   const formula = element('div', 'worksheet-formula');
   const printTools = element('div', 'worksheet-print-controls');
@@ -980,7 +981,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
     cell.dataset.column = String(begin.column);
     const source = cells.get(id);
     const model = effectiveView()?.showFormulas && source?.formulaBarValue?.startsWith('=')
-      ? { ...source, value: source.formulaBarValue, richText: undefined } : source;
+      ? { ...source, value: source.formulaBarValue, textKind: 'string', richText: undefined } : source;
     paintCell(cell, model, begin, size);
     const difference = differences.get(id);
     if (difference) {
@@ -1500,7 +1501,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
       const view = sheetSplitPanes(effectiveView(), axes);
       const tracks = (split: number, headings: number) => split
         ? `min(${split + headings}px, 76%) minmax(0, 1fr)` : 'minmax(0, 1fr)';
-      paneHost.style.gridTemplateColumns = tracks(view.x, titleWidth);
+      paneHost.style.gridTemplateColumns = tracks(view.x, rowHeadingWidth);
       paneHost.style.gridTemplateRows = tracks(view.y, titleHeight);
       panes = view.panes.map(start => createGridPane(app, start));
       const split = panes.length > 1;

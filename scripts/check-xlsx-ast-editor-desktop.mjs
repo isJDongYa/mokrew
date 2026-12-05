@@ -5,7 +5,8 @@ import { categorySource, chartAuthoringFixture, valueSource } from './check-xlsx
 
 const ledger = 'xlsx-66-native-ledger-writeback.xlsx';
 const formulas = 'xlsx-05-formula-references-and-errors.xlsx';
-export const xlsxAstEditorFixtures = [ledger, formulas, chartAuthoringFixture];
+const worksheetOperations = 'xlsx-85-native-sheet-operations.xlsx';
+export const xlsxAstEditorFixtures = [ledger, formulas, chartAuthoringFixture, worksheetOperations];
 
 const worksheet = 'workbook:sheet:1';
 const grid = '.worksheet-grid:not([hidden])';
@@ -151,5 +152,57 @@ export async function checkXlsxAstEditor(context) {
   await shot('xlsx-74-same-name-chart-identities-reopened');
   saveEvidence(chartAuthoringFixture, 'xlsx-74-same-name-chart-identities-reopened.xlsx');
   passed('XLSX-A002');
+  await toggleMax(false);
+
+  await openOffice(worksheetOperations, grid);
+  await enableEditing();
+  const retiredTab = '.worksheet-tab[aria-label="Retired"]';
+  const selectAst = async selector => (await host.runtime.dispatch('document.preview', {
+    id: await activeDocument(), view: 'xlsx-agent-ast', selector,
+  })).content.xlsx;
+  const retiredSheet = async () => {
+    const { id, partPath } = (await selectAst({ scope: 'overview' })).items.find(item => item.name === 'Retired');
+    return { id, partPath };
+  };
+  const originalSheet = await retiredSheet();
+  await evaluate(ui(retiredTab) + ".dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true}))");
+  await hit('remove the original worksheet', '[role=menuitem][aria-label="删除工作表"]');
+  await until(() => evaluate('!' + ui(retiredTab)), 'the old worksheet tab is removed from rendering');
+  await gridValue('Linked summary', 'B2', '#REF!');
+  const addSameName = async () => {
+    await hit('create a worksheet using the former label', '.worksheet-new-tab');
+    const input = '.form-popover input[aria-label="工作表名"]';
+    await supports(input, 'worksheet name field is visible');
+    await evaluate("(() => { const input = " + ui(input) + "; input.value = 'Retired'; "
+      + "input.dispatchEvent(new Event('input',{bubbles:true})); })()");
+    await hit('confirm worksheet creation', '.form-popover button[type=submit]:not(:disabled)');
+    await supports(retiredTab, 'same-name worksheet is rendered');
+    return retiredSheet();
+  };
+  const abandonedSheet = await addSameName();
+  assert.notEqual(abandonedSheet.id, originalSheet.id);
+  await hit('undo the first same-name worksheet', undo);
+  await until(() => evaluate('!' + ui(retiredTab)), 'undo removes the new worksheet');
+  const replacementSheet = await addSameName();
+  for (const stale of [originalSheet, abandonedSheet]) {
+    assert.notEqual(replacementSheet.id, stale.id);
+    assert.notEqual(replacementSheet.partPath, stale.partPath);
+    await assert.rejects(selectAst({ scope: 'cell', sheetId: stale.id, cell: 'A1' }), /没有工作表/u);
+  }
+  await hit('select the replacement worksheet', retiredTab);
+  await supports(retiredTab + '[aria-selected=true]', 'replacement worksheet is selected before cell editing');
+  await write('A1', 'Visible replacement sheet');
+  await gridValue('Retired', 'A1', 'Visible replacement sheet');
+  await saveDocument();
+  await reopenSavedOffice(worksheetOperations, grid);
+  await gridValue('Linked summary', 'B2', '#REF!');
+  await gridValue('Retired', 'A1', 'Visible replacement sheet');
+  assert.deepEqual(await retiredSheet(), replacementSheet);
+  for (const stale of [originalSheet, abandonedSheet]) {
+    await assert.rejects(selectAst({ scope: 'cell', sheetId: stale.id, cell: 'A1' }), /没有工作表/u);
+  }
+  await shot('xlsx-85-worksheet-identities-reopened');
+  saveEvidence(worksheetOperations, 'xlsx-85-desktop-worksheet-identities-reopened.xlsx');
+  console.log('Desktop verified retired worksheet identities for XLSX-A008');
   await toggleMax(false);
 }

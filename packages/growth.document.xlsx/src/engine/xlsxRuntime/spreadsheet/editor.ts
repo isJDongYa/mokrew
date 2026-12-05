@@ -45,11 +45,14 @@ export function applyXlsxWorksheetEdit(entries, edit, nativeMetadata, validated 
     const compatible = usesAlternateGrid(root);
     const active = compatible ? activeGrid(root, namespace) : undefined;
     const sheetData = active?.originalData ?? ensureSheetData(root, namespace);
+    let changedCoordinates = false;
     for (const mutation of mutations) {
-        applyCellMutation(sheetData, namespace, mutation, workbook.properties.dateSystem, active);
+        if (applyCellMutation(sheetData, namespace, mutation, workbook.properties.dateSystem, active)) changedCoordinates = true;
     }
     if (nativeMetadata) writeXlsxPlannedMetadata(entries, sheetData, namespace, nativeMetadata);
-    updateXlsxWorksheetDimension(root, sheetData, namespace, compatible ? activeGrid(root, namespace, false) : undefined);
+    if (changedCoordinates || nativeMetadata?.patches.length) {
+        updateXlsxWorksheetDimension(root, sheetData, namespace, compatible ? activeGrid(root, namespace, false) : undefined);
+    }
     const changed = new Set();
     if (writeXlsxPartTree(entries, worksheet.partPath, document)) {
         changed.add(worksheet.partPath);
@@ -180,9 +183,12 @@ function ensureSheetData(root, namespaceUri) {
 function applyCellMutation(sheetData, namespace, mutation, dateSystem, active) {
     const reference = formatXlsxCellReference(mutation.reference);
     const row = active?.rows.get(mutation.reference.row) ?? ensureXlsxRow(sheetData, namespace, mutation.reference.row);
-    const cell = active?.cells.get(reference) ?? ensureXlsxCell(row, namespace, mutation.reference);
+    const existing = active?.cells.get(reference)
+        ?? resolveXlsxCells(row, mutation.reference.row, namespace).find(({ address }) => address === reference)?.element;
+    const cell = existing ?? ensureXlsxCell(row, namespace, mutation.reference);
     writeXlsxTypedCellContent(cell, namespace, mutation.content, mutation.formula, dateSystem, reference);
-    if (xlsxCellHasNoSemanticContent(cell)) {
+    const remove = xlsxCellHasNoSemanticContent(cell);
+    if (remove) {
         const parent = active?.parents.get(cell) ?? row;
         parent.children.splice(parent.children.indexOf(cell), 1);
         active?.cells.delete(reference);
@@ -192,4 +198,5 @@ function applyCellMutation(sheetData, namespace, mutation, dateSystem, active) {
         parent.children.splice(parent.children.indexOf(row), 1);
         active?.rows.delete(mutation.reference.row);
     }
+    return existing ? remove : !remove;
 }

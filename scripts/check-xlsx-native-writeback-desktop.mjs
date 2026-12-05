@@ -5,7 +5,8 @@ import { pathToFileURL } from 'node:url';
 import { unzipSync } from 'fflate';
 
 const fixture = 'xlsx-66-native-ledger-writeback.xlsx';
-export const xlsxNativeWritebackFixtures = [fixture];
+const sparse = 'xlsx-134-sparse-authored-dimension.xlsx';
+export const xlsxNativeWritebackFixtures = [fixture, sparse];
 const cell = ref => `.worksheet-window td[data-cell="${ref}"]`;
 const formula = '.worksheet-formula-editing > input:last-child';
 const nameBox = '.worksheet-formula > input:first-child';
@@ -13,7 +14,7 @@ const ribbon = label => '.document-ribbon [data-office-command="' + label + '"]:
 const tab = label => '.document-ribbon-tabs [role=tab][aria-label="' + label + '"]';
 
 export async function checkXlsxNativeWriteback({ openOffice, activeDocument, reopenSavedOffice, saveDocument, evaluate, until,
-  gridValue, project, host, tree, ui, hit, valueOf, pressEnter, waitForForm, resize, shot, passed, savedChecklistSamples }) {
+  gridValue, project, host, tree, ui, hit, valueOf, pressEnter, waitForForm, resize, shot, passed, savedChecklistSamples, toggleMax }) {
   const directory = join(tree, 'node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime');
   const { createXlsxDocumentSession } = await import(pathToFileURL(join(directory, 'session.js')).href);
   const { calculateXlsxModel } = await import(pathToFileURL(join(directory, 'spreadsheet/formulaCalculation.js')).href);
@@ -145,4 +146,28 @@ export async function checkXlsxNativeWriteback({ openOffice, activeDocument, reo
   if (savedChecklistSamples) copyFileSync(path,join(savedChecklistSamples,'xlsx-66-native-ledger-writeback-reopened.xlsx'));
   passed('XLSX-P204','XLSX-P205','XLSX-P206','XLSX-P207','XLSX-P208','XLSX-P210','XLSX-P212','XLSX-P213',
     'XLSX-E320','XLSX-E321','XLSX-E323','XLSX-V009','XLSX-V010','XLSX-V011');
+
+  const sparsePath = join(project, sparse);
+  const sparseSource = readFileSync(sparsePath);
+  const sparseModel = bytes => [...createXlsxDocumentSession(sparsePath, bytes).ast().worksheets.values()][0];
+  const last = 'XFD1048576';
+  await toggleMax(false);
+  await openOffice(sparse,cell('A4'));
+  assert.equal(sparseModel(sparseSource).dimension.reference, 'A1:F30');
+  await hit('edit a value independently of the declared dimension', 'button.document-mode[aria-label="编辑"]');
+  await until(() => evaluate('Boolean(' + ui(formula) + ')'), 'editable sparse worksheet');
+  await select('A4');
+  await mutate(() => pressEnter(formula,'Updated origin marker'),'edit a cell at an existing coordinate');
+  await until(() => evaluate(ui(cell('A4')) + '?.textContent.trim() === "Updated origin marker"'), 'paint the edited origin marker');
+  await saveDocument();
+  const sparseWritten = readFileSync(sparsePath);
+  assert.equal(sparseModel(sparseWritten).dimension.reference, 'A1:F30');
+  assert.equal(sparseModel(sparseWritten).cells.find(item=>item.reference===last).content.value.text,'SPARSE END / XFD1048576');
+  await reopenSavedOffice(sparse,cell('A4'));
+  await until(() => evaluate(ui(cell('A4')) + '?.textContent.trim() === "Updated origin marker"'), 'paint the committed origin marker after reopening');
+  await select(last);
+  await until(() => evaluate(ui(cell(last)) + '?.textContent.includes("SPARSE END / XFD1048576")'), 'paint the distant authored cell after reopening');
+  await shot('xlsx-134-authored-dimension-reopened');
+  if (savedChecklistSamples) copyFileSync(sparsePath,join(savedChecklistSamples,'xlsx-134-authored-dimension-reopened.xlsx'));
+  passed('XLSX-P089','XLSX-P090');
 }

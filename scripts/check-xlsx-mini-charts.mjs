@@ -49,6 +49,9 @@ export function assertVendorSparklinePackage(source, saved) {
   const withoutCalculation = bytes => strFromU8(bytes).replace(/\r\n/gu,'\n').replace(/<calcPr\b[^>]*\/>/u,'').replace(/\s+\/>/gu,'/>');
   assert.ok(withoutCalculation(after[bookPart])===withoutCalculation(before[bookPart]), 'only the calculation properties change in the workbook XML');
   assert.match(strFromU8(after[bookPart]),/<calcPr\b[^>]*\bfullCalcOnLoad="1"/u);
+  const dimension = bytes => /<dimension\b[^>]*\bref="([^"]+)"/u.exec(strFromU8(bytes))?.[1];
+  assert.equal(dimension(before[worksheet]), 'B1:M3');
+  assert.equal(dimension(after[worksheet]), dimension(before[worksheet]));
   function authoredGroups(bytes) {
     const extension = /<x14:sparklineGroups\b[^>]*>[\s\S]*?<\/x14:sparklineGroups>/u.exec(strFromU8(bytes))?.[0];
     assert.ok(extension, 'the authored worksheet has native Excel sparkline groups');

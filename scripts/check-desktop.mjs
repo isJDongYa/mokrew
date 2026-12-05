@@ -174,6 +174,10 @@ try {
     const modules = {
       styles: ['./check-xlsx-styles-desktop.mjs', 'xlsxStyleFixtures', 'checkXlsxStyles'],
       formulas: ['./check-xlsx-scalar-functions-desktop.mjs', 'xlsxFormulaFixtures', 'checkXlsxFormulas'],
+      standardExamples: ['./check-xlsx-standard-catalog-desktop.mjs', 'xlsxStandardExampleFixtures', 'checkXlsxStandardExamples'],
+      standardFamilies: ['./check-xlsx-standard-catalog-desktop.mjs', 'xlsxStandardFamilyFixtures', 'checkXlsxStandardFamilies'],
+      standardStatistics: ['./check-xlsx-standard-catalog-desktop.mjs', 'xlsxStandardStatisticsFixtures', 'checkXlsxStandardStatistics'],
+      coordinates: ['./check-xlsx-standard-catalog-desktop.mjs', 'xlsxCoordinateFormulaFixtures', 'checkXlsxCoordinateFormulas'],
       eastAsianFormulas: ['./check-xlsx-east-asian-formulas-desktop.mjs', 'eastAsianFormulaFixtures', 'checkXlsxEastAsianFormulas'],
       matrixFormulas: ['./check-xlsx-matrix-formulas-desktop.mjs', 'matrixFormulaFixtures', 'checkXlsxMatrixFormulas'],
       scientificFormulas: ['./check-xlsx-scientific-formulas-desktop.mjs', 'scientificFormulaFixtures', 'checkXlsxScientificFormulas'],
