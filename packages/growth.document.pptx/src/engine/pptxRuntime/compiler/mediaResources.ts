@@ -4,13 +4,13 @@ import { updateOoxmlContentTypes } from '@mokrew/document/opc/ooxml/contentTypes
 import { ooxmlContentTypeForPart, parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
 import { updateOoxmlRelationships } from '@mokrew/document/opc/ooxml/relationships';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
-import { ooxmlName, serializeOoxmlXml, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
-import { MEDIA_RELATIONSHIP_TYPE, PPTX_MEDIA_TRACK_RELATIONSHIP } from '../presentation/editorConstants.js';
-import { relationshipAttributeValue, relationshipReferences } from '../presentation/editorSlideLifecycle.js';
+import { ooxmlElement, ooxmlName, serializeOoxmlXml, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
+import { MEDIA_EXTENSION_URI, MEDIA_RELATIONSHIP_TYPE, PPTX_MEDIA_TRACK_RELATIONSHIP } from '../presentation/editorConstants.js';
+import { relationshipAttributeValue } from '../presentation/editorSlideLifecycle.js';
 import { removeUnusedPptxResourceRelationship } from '../presentation/editorShapesMedia.js';
 import {
-  deletePart, firstChild, firstDescendant, insertBeforeNamedChildren, powerpoint2010Media, referencedPptxRelationshipIds, relativeTarget,
-  requiredShape, slideEditContext,
+  attribute, deletePart, elementChildrenInNamespace, firstChild, firstChildInNamespace, firstDescendant, findParent,
+  insertBeforeNamedChildren, powerpoint2010Media, referencedPptxRelationshipIds, relativeTarget, requiredShape, slideEditContext,
 } from '../presentation/editorXmlSupport.js';
 import { appendPptxCaptionMarkup, createPptxMediaExtension, createPptxMediaPicture } from '../presentation/mediaMarkup.js';
 
@@ -76,7 +76,7 @@ function writeMediaShape(entries, slideId, element, edit, assets) {
   if (edit.source) {
     writeAsset(context, assets, edit.source.resourceId);
     if (edit.inserted === undefined) {
-      replaceMediaLinks(context, picture, element.type, edit.source, upsert, retire, displaced);
+      replaceMediaLinks(context, picture, element, edit.source, upsert, retire, displaced);
     }
   }
 
@@ -121,38 +121,49 @@ function installCaptionMedia(context, picture, element, edit, upsert) {
   return createPptxMediaExtension(context.inspection.profile, picture, edit.captionMediaRelationshipId, primary.targetMode === 'External');
 }
 
-function replaceMediaLinks(context, picture, type, source, upsert, retire, displaced) {
+function replaceMediaLinks(context, picture, element, source, upsert, retire, displaced) {
   const { profile } = context.inspection;
-  const extension = powerpoint2010Media(picture);
-  const names = type === 'audio' ? ['audioFile', 'media'] : ['videoFile', 'quickTimeFile', 'media'];
-  const primary = names.map(name => firstDescendant(picture, name)).find(Boolean);
-  const primaryId = relationshipReferences(primary)[0];
-  const extensionId = relationshipReferences(extension)[0];
-  if (!primaryId) throw new Error('PPTX source media relationship disappeared before writeback');
-  for (const previousId of new Set([primaryId, extensionId])) {
-    const previous = context.slide.relationships.find(item => item.id === previousId);
-    if (previous?.targetMode === 'Internal' && previous.resolvedTarget) {
-      retire.add(previous.resolvedTarget.replace(/[?#].*$/u, ''));
-    }
-  }
-  const selected = [[primary, primaryId, source.relationshipId, primary === extension ? MEDIA_RELATIONSHIP_TYPE : profile.documentRelationships + '/' + type]];
-  if (extension && extension !== primary && extensionId) {
-    selected.push([extension, extensionId, source.extensionRelationshipId ?? source.relationshipId, MEDIA_RELATIONSHIP_TYPE]);
-  }
+  const pml = profile.presentationml;
+  const nonVisual = firstChildInNamespace(firstChildInNamespace(picture, 'nvPicPr', pml), 'nvPr', pml);
+  const names = element.type === 'audio' ? ['audioFile', 'wavAudioFile'] : ['videoFile', 'quickTimeFile'];
+  const primary = names.map(name => firstChildInNamespace(nonVisual, name, profile.drawingml)).find(Boolean);
+  const extensions = firstChildInNamespace(nonVisual, 'extLst', pml);
+  const marker = elementChildrenInNamespace(extensions, 'ext', pml)
+    .find(item => attribute(item, 'uri')?.toUpperCase() === MEDIA_EXTENSION_URI);
+  const modern = firstChildInNamespace(marker, 'media', OOXML_NAMESPACE.powerpoint2010);
+  const selected = [
+    [modern, source.extensionRelationshipId, MEDIA_RELATIONSHIP_TYPE, true],
+    [primary, source.legacyRelationshipId, profile.documentRelationships + '/' + element.type, false],
+  ];
   const written = new Set();
-  for (const [node, oldId, nextId, kind] of selected) {
-    if (oldId !== nextId) displaced.add(oldId);
-    for (const { name, value } of [...node.attributes]) {
-      if (value !== oldId || name.namespaceUri !== profile.relationshipAttributes) continue;
-      if (node === extension && name.localName === 'link') {
-        setOoxmlAttribute(node, name, undefined);
-        setOoxmlAttribute(node, ooxmlName(name.prefix, 'embed', name.namespaceUri), nextId);
-      } else setOoxmlAttribute(node, name, nextId);
+  for (const [authored, nextId, kind, extension] of selected) {
+    if (!nextId) continue;
+    if (!authored) throw new Error('PPTX source media relationship disappeared before writeback');
+    const nativeLinks = authored.attributes.filter(({ name }) => name.namespaceUri === profile.relationshipAttributes
+      && ['link', 'embed'].includes(name.localName));
+    if (!nativeLinks.length) throw new Error('PPTX source media relationship disappeared before writeback');
+    for (const { name, value } of nativeLinks) {
+      if (value !== nextId) displaced.add(value);
+      const previous = context.slide.relationships.find(item => item.id === value);
+      if (previous?.targetMode === 'Internal' && previous.resolvedTarget) retire.add(previous.resolvedTarget.replace(/[?#].*$/u, ''));
+      setOoxmlAttribute(authored, name, undefined);
     }
+    const wav = authored.name.localName === 'wavAudioFile' && element.mimeType === 'audio/wav';
+    const node = authored.name.localName === 'wavAudioFile' && !wav ? useAudioFile(picture, authored) : authored;
+    setOoxmlAttribute(node, ooxmlName(nativeLinks[0].name.prefix, extension || wav ? 'embed' : 'link', profile.relationshipAttributes), nextId);
     if (written.has(nextId)) continue;
     written.add(nextId);
     upsert.push(relationship(context, nextId, kind, source.resourceId));
   }
+}
+
+function useAudioFile(picture, wavAudioFile) {
+  const owner = findParent(picture, wavAudioFile);
+  const { prefix, namespaceUri } = wavAudioFile.name;
+  const replacement = ooxmlElement(ooxmlName(prefix, 'audioFile', namespaceUri),
+    wavAudioFile.attributes.filter(({ name }) => name.namespaceUri === OOXML_NAMESPACE.xmlns), wavAudioFile.children);
+  owner.children.splice(owner.children.indexOf(wavAudioFile), 1, replacement);
+  return replacement;
 }
 
 function writeRelationshipAttribute(node, profile, name, id, declare) {

@@ -25,6 +25,7 @@ import { projectPptxTextScene } from './textAppearance.js';
 import { readPptxTableTrackId } from './tableTracks.js';
 import { PPTX_TABLE_CELL_LINES } from './tablePaint.js';
 import { parsePptxMediaPicture } from '../parser/media.js';
+import { parsePptxDrawingAction } from '../parser/drawingAction.js';
 import { PPTX_PHOTO_EXTENSION_URI, PPTX_SVG_EXTENSION_URI, PPTX_SVG_MIME, isPptxSvg, pptxNaturalPictureSize } from './pictureResources.js';
 import { readPptxPictureEffectMarkup, projectPptxPictureEffectMarkup } from '../ast/pictureEffectMarkup.js';
 
@@ -739,41 +740,19 @@ function parseContentPart(node, context) {
   }));
 }
 
-function parseShapeAction(hyperlink, context) {
-  if (!hyperlink) return;
-  const relationshipId = relationshipAttribute(hyperlink, 'id');
-  const relationship = relationshipId ? context?.relationshipMap?.get(relationshipId) : undefined;
-  const rawAction = attribute(hyperlink, 'action');
-  const relativeJump = rawAction?.match(/^ppaction:\/\/hlinkshowjump\?jump=(nextslide|previousslide|firstslide|lastslide|endshow)$/u)?.[1];
-  const jumpNames = {
-    nextslide: 'nextSlide', previousslide: 'previousSlide', firstslide: 'firstSlide',
-    lastslide: 'lastSlide', endshow: 'endShow',
-  };
-  return Object.freeze(compact({
-    kind: relationship?.targetMode === 'External' ? 'external'
-      : rawAction === 'ppaction://hlinksldjump' && relationship?.targetMode === 'Internal' ? 'slide'
-        : relativeJump ? 'relative' : 'unresolved',
-    relationshipId,
-    target: relationship?.targetMode === 'Internal' ? relationship.resolvedTarget : relationship?.target,
-    jump: relativeJump ? jumpNames[relativeJump] : undefined,
-    rawAction: !relativeJump && rawAction !== 'ppaction://hlinksldjump' ? rawAction : undefined,
-    tooltip: attribute(hyperlink, 'tooltip'),
-  }));
-}
-
 function parseIdentity(node, context) {
   const container = DRAWING_LOCK_PATHS[node?.name?.localName]?.[0];
   const properties = container ? firstChild(firstChild(node, container), 'cNvPr') : firstDescendant(node, 'cNvPr');
+  const drawing = node.name.namespaceUri === OOXML_NAMESPACE.strictPresentationml ? OOXML_NAMESPACE.strictDrawingml : OOXML_NAMESPACE.drawingml;
   return compact({
     id: attribute(properties, 'id') ?? '',
     name: attribute(properties, 'name') ?? '',
     title: attribute(properties, 'title'),
     description: attribute(properties, 'descr'),
     hidden: optionalBoolean(attribute(properties, 'hidden')),
-    decorative: readPptxDecorativeObject(properties, node.name.namespaceUri === OOXML_NAMESPACE.strictPresentationml
-      ? OOXML_NAMESPACE.strictDrawingml : OOXML_NAMESPACE.drawingml),
-    clickAction: parseShapeAction(firstChild(properties, 'hlinkClick'), context),
-    hoverAction: parseShapeAction(firstChild(properties, 'hlinkHover'), context),
+    decorative: readPptxDecorativeObject(properties, drawing),
+    clickAction: parsePptxDrawingAction(elementChildren(properties, 'hlinkClick').find(node => node.name.namespaceUri === drawing), context),
+    hoverAction: parsePptxDrawingAction(elementChildren(properties, 'hlinkHover').find(node => node.name.namespaceUri === drawing), context),
   });
 }
 
@@ -1208,9 +1187,9 @@ function parseRun(run, theme, index, relationshipMap, sourceContext) {
 function parseTextCharacterProperties(properties, theme, relationshipMap, sourceContext) {
   const fill = parseFill(properties, theme, sourceContext);
   const highlight = parseColorNode(elementChildren(firstChild(properties, 'highlight'))[0], theme);
-  const hyperlink = firstChild(properties, 'hlinkClick');
-  const hyperlinkRelationshipId = relationshipAttribute(hyperlink, 'id');
-  const hyperlinkRelationship = hyperlinkRelationshipId ? relationshipMap.get(hyperlinkRelationshipId) : undefined;
+  const actionContext = { ...sourceContext, relationshipMap };
+  const clickAction = parsePptxDrawingAction(firstChild(properties, 'hlinkClick'), actionContext);
+  const hoverAction = parsePptxDrawingAction(firstChild(properties, 'hlinkMouseOver'), actionContext);
   const fontRoles = compact({
     latin: attribute(firstChild(properties, 'latin'), 'typeface'),
     eastAsian: attribute(firstChild(properties, 'ea'), 'typeface'),
@@ -1241,16 +1220,15 @@ function parseTextCharacterProperties(properties, theme, relationshipMap, source
     textOutline: parseLine(properties, theme),
     textEffects: firstChild(properties, 'effectLst') ? parseEffects(properties, theme) : undefined,
     highlight: highlight.color,
-    hyperlink: hyperlinkRelationshipId ? Object.freeze(compact({
-      kind: hyperlinkRelationship?.targetMode === 'External' ? 'external'
-        : hyperlinkRelationship?.targetMode === 'Internal' ? 'internal' : 'unresolved',
-      relationshipId: hyperlinkRelationshipId,
-      target: hyperlinkRelationship?.targetMode === 'Internal'
-        ? hyperlinkRelationship.resolvedTarget
-        : hyperlinkRelationship?.target,
-    })) : undefined,
-    action: attribute(hyperlink, 'action'),
-    tooltip: attribute(hyperlink, 'tooltip'),
+    hyperlink: clickAction?.kind === 'external' || clickAction?.kind === 'slide' ? Object.freeze({
+      kind: clickAction.kind === 'slide' ? 'internal' : 'external',
+      relationshipId: clickAction.relationshipId,
+      target: clickAction.target,
+    }) : undefined,
+    action: clickAction?.rawAction,
+    tooltip: clickAction?.tooltip,
+    clickAction,
+    hoverAction,
   }));
 }
 

@@ -6,6 +6,7 @@ import type { PptxPaperSize } from './auxiliaryPaper.js';
 import type { PptxChartSeriesSources } from './chartSources.js';
 import type { PptxChartAppearance } from './chartAppearance.js';
 import { pptxMediaPlaybackDefaults } from './mediaPlayback.js';
+import type { PptxDrawingAction } from './drawingAction.js';
 
 type Fields = Readonly<Record<string, unknown>>;
 type TextBody = {
@@ -20,6 +21,8 @@ type Shape = Fields & {
   readonly meta?: { readonly nodeId?: string; readonly sourceAnchor?: Fields };
   readonly text?: string;
   readonly textBody?: TextBody;
+  readonly clickAction?: PptxDrawingAction;
+  readonly hoverAction?: PptxDrawingAction;
   readonly mediaCaptions?: readonly Fields[];
   readonly mediaBookmarks?: readonly Fields[];
   readonly pictureEffects?: readonly Fields[];
@@ -347,12 +350,17 @@ export function readPptxAgentView(input: unknown, selector?: unknown, fallbackPa
     const series = shape.series?.[index];
     if (!series) throw new Error('PPTX 图表系列已失效或不存在。');
     const appearance = shape.chartAppearance;
-    const marker = appearance?.series.find(item => item.index === series.index)?.marker;
+    const appearanceSeries = appearance?.series.find(item => item.index === series.index);
     return result({ slide: info, shape: target, chart: { type: shape.chartType, title: shape.title, source: shape.sourceWorkbook,
-      seriesCount: shape.series?.length ?? 0, series: { ...chartSeries(series, offset, limit, cacheLevel), marker },
+      canChangeChartType: shape.canChangeChartType,
+      seriesCount: shape.series?.length ?? 0, series: { ...chartSeries(series, offset, limit, cacheLevel),
+        marker: appearanceSeries?.marker, labels: appearanceSeries?.labels,
+        ...(appearanceSeries?.points.length ? { pointLabels: window(appearanceSeries.points, offset, limit, value => value) } : {}),
+      },
       ...(appearance ? { appearance: {
         plot: appearance.plot, valueAxisId: appearance.valueAxisId, scale: appearance.scale, logScaleAllowed: appearance.logScaleAllowed,
-        minorGridlines: appearance.minorGridlines, dataTable: appearance.dataTable,
+        minorGridlines: appearance.minorGridlines, dataTable: appearance.dataTable, layout: appearance.layout, style: appearance.style,
+        axisTitles: appearance.axisTitles, axisTitleTargets: appearance.axisTitleTargets, legend: appearance.legend, labels: appearance.labels,
       } } : {}),
     } });
   }

@@ -1,6 +1,7 @@
 export type PptxMediaAsset = Readonly<{ mimeType: string; dataBase64: string }>;
 export type PptxMediaLink = Readonly<{ relationshipId: string; resourceId: string }>;
-export type PptxMediaSourceLink = PptxMediaLink & Readonly<{ extensionRelationshipId?: string }>;
+/** Only the authored roles selected by the replacement are written back. */
+export type PptxMediaSourceLink = Readonly<{ resourceId: string; legacyRelationshipId?: string; extensionRelationshipId?: string }>;
 export type PptxMediaCaptionLink = PptxMediaLink & Readonly<{ id: string; label: string; language?: string }>;
 export type PptxMediaChanges = Readonly<{
   inserted?: number;
@@ -13,6 +14,7 @@ export type PptxMediaChanges = Readonly<{
 type Shape = {
   readonly id: string;
   readonly mediaExtensionRelationshipId?: string;
+  readonly mediaLegacyRelationshipId?: string;
   readonly relationshipId?: string;
   readonly posterResourceId?: string;
   readonly resourceId?: string;
@@ -69,11 +71,9 @@ export function copyPptxMediaSources(ast: MediaSnapshot & {
   }));
   for (const [id, change] of Object.entries(changes)) {
     if (change.source) {
-      const { relationshipId, extensionRelationshipId, resourceId } = change.source;
-      // The role is used to validate subsequent media commands and reserve relationship IDs.
-      retain(relationshipId, 'media', resourceId);
-      const extension = extensionRelationshipId ?? indexed.get(id)?.mediaExtensionRelationshipId;
-      if (extension && extension !== relationshipId) retain(extension, 'media', resourceId);
+      const { legacyRelationshipId, extensionRelationshipId, resourceId } = change.source;
+      if (legacyRelationshipId) retain(legacyRelationshipId, 'media', resourceId);
+      if (extensionRelationshipId) retain(extensionRelationshipId, 'media', resourceId);
     }
     if (change.poster) retain(change.poster.relationshipId, 'image', change.poster.resourceId);
     for (const caption of change.captions ?? []) retain(caption.relationshipId, 'mediaTrack', caption.resourceId);
@@ -81,7 +81,7 @@ export function copyPptxMediaSources(ast: MediaSnapshot & {
     const shape = indexed.get(id);
     if (extension && shape?.resourceId && !links.has(extension)) retain(extension, 'media', shape.resourceId);
     else if (extension && !links.has(extension)) {
-      const primary = shape?.relationshipId;
+      const primary = shape?.mediaLegacyRelationshipId ?? shape?.relationshipId;
       const original = primary ? links.get(primary) : undefined;
       if (original) links.set(extension, Object.freeze({ ...original, id: extension, type: 'pptx/media' }));
     }

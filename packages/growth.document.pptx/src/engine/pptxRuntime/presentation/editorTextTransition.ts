@@ -60,17 +60,17 @@ export function applyPptxShapeActionEdit(entries, command) {
   const identity = directShapeIdentity(shape);
   if (!identity) throw new Error(`PPTX shape has no non-visual identity: ${command.shapeId}`);
   const event = command.event === 'hover' ? 'hlinkHover' : 'hlinkClick';
-  const previous = firstChild(identity, event);
+  const profile = context.inspection.profile;
+  const previous = firstChildInNamespace(identity, event, profile.drawingml);
   const previousRelationshipIds = previous ? referencedPptxRelationshipIds(previous) : new Set();
-  if (previous) removeNode(identity, previous);
   const upsert = [];
-  if (command.action !== null) {
+  if (command.action === null) {
+    if (previous) removeNode(identity, previous);
+  } else {
     const action = command.action;
     if (!action || typeof action !== 'object' || Array.isArray(action)) throw new TypeError('PPTX shape action must be an object or null');
-    const attributes = [
-      { name: ooxmlName('xmlns', 'a', OOXML_NAMESPACE.xmlns), value: context.inspection.profile.drawingml },
-      { name: ooxmlName('xmlns', 'r', OOXML_NAMESPACE.xmlns), value: context.inspection.profile.relationshipAttributes },
-    ];
+    let relationshipId;
+    let actionSetting;
     if (action.kind === 'external') {
       const target = nonemptyString(action.target, 'shape action target');
       validateSafePptxHyperlinkTarget(target);
@@ -81,7 +81,7 @@ export function applyPptxShapeActionEdit(entries, command) {
         relationship = { id: allocateRelationshipId(context.slide.relationships), type: relationshipType, target, targetMode: 'External' };
         upsert.push(relationship);
       }
-      attributes.push({ name: ooxmlName('r', 'id', context.inspection.profile.relationshipAttributes), value: relationship.id });
+      relationshipId = relationship.id;
     }
     else if (action.kind === 'slide') {
       const targetSlide = requiredSlide(context.inspection, action.targetSlideId);
@@ -95,22 +95,31 @@ export function applyPptxShapeActionEdit(entries, command) {
         };
         upsert.push(relationship);
       }
-      attributes.push({ name: ooxmlName('r', 'id', context.inspection.profile.relationshipAttributes), value: relationship.id });
-      attributes.push({ name: ooxmlName('', 'action', ''), value: 'ppaction://hlinksldjump' });
+      relationshipId = relationship.id;
+      actionSetting = 'ppaction://hlinksldjump';
     }
     else if (action.kind === 'relative') {
       const jump = PPTX_RELATIVE_SHAPE_ACTIONS[action.jump];
       if (!jump) throw new TypeError(`Unsupported PPTX relative shape action: ${action.jump}`);
-      attributes.push({ name: ooxmlName('', 'action', ''), value: `ppaction://hlinkshowjump?jump=${jump}` });
+      actionSetting = `ppaction://hlinkshowjump?jump=${jump}`;
     }
     else throw new TypeError(`Unsupported PPTX shape action kind: ${action.kind}`);
+    let tooltip;
     if (action.tooltip !== undefined) {
-      const tooltip = string(action.tooltip, 'shape action tooltip');
+      tooltip = string(action.tooltip, 'shape action tooltip');
       if (tooltip.length > 255) throw new RangeError('PPTX shape action tooltip cannot exceed 255 characters');
-      attributes.push({ name: ooxmlName('', 'tooltip', ''), value: tooltip });
     }
-    const link = ooxmlElement(ooxmlName('a', event, context.inspection.profile.drawingml), attributes);
-    insertBeforeNamedChildren(identity, link, event === 'hlinkClick' ? ['hlinkHover', 'extLst'] : ['extLst']);
+    const link = previous ?? ooxmlElement(ooxmlName('a', event, profile.drawingml), [
+      { name: ooxmlName('xmlns', 'a', OOXML_NAMESPACE.xmlns), value: profile.drawingml },
+    ]);
+    const idName = ooxmlName('r', 'id', profile.relationshipAttributes);
+    if (relationshipId !== undefined && !link.attributes.some(({ name }) => name.localName === 'id' && name.namespaceUri === profile.relationshipAttributes)) {
+      setOoxmlAttribute(link, ooxmlName('xmlns', 'r', OOXML_NAMESPACE.xmlns), profile.relationshipAttributes);
+    }
+    setOoxmlAttribute(link, idName, relationshipId);
+    setOoxmlAttribute(link, ooxmlName('', 'action', ''), actionSetting);
+    setOoxmlAttribute(link, ooxmlName('', 'tooltip', ''), tooltip);
+    if (!previous) insertBeforeNamedChildren(identity, link, event === 'hlinkClick' ? ['hlinkHover', 'extLst'] : ['extLst']);
   }
   writeArchiveText(entries, context.slide.partPath, serializeOoxmlXml(context.slideDocument));
   reconcilePptxTextRelationships(context, previousRelationshipIds, upsert, ['slide']);

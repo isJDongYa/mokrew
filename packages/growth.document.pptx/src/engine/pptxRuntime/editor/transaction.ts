@@ -16,11 +16,10 @@ import { importPptxAstSlides } from './importSlides.js';
 import { editPptxSlideDesign, pptxSlideDesignCommands } from './slideDesign.js';
 import { editPptxShapeGroups, pptxGroupCommands } from './groupShapes.js';
 import { pastePptxShapes, pptxShapeClipboardCommands } from './shapeClipboard.js';
-import { insertPptxDrawing, isPptxDrawingInsertion } from './insertDrawing.js';
-import { editPptxChartSource, isPptxChartSourceEdit } from './chartSource.js';
 import { editPptxMergeShapes } from './mergeShapes.js';
 import { editPptxConnectorAnchors, isPptxConnectorAnchorEdit } from './connectorAnchors.js';
 import { editPptxShapeGeometry } from './shapeAdjustment.js';
+import { pptxShapeNudges } from './nudgeShapes.js';
 import { editPptxMath, pptxMathCommands } from './math.js';
 import { editPptxPictureResource, isPptxPictureResourceEdit } from './imageProperties.js';
 import { editPptxTransitionSound } from './transitionSound.js';
@@ -54,6 +53,15 @@ export function applyPptxTransaction(snapshot, command, options = {}, baseRevisi
 }
 
 function applyOne(working, command, options) {
+  if (command.kind === 'presentation.nudgeShapes') {
+    let current = working;
+    const changes = [];
+    for (const move of pptxShapeNudges(working.ast, command)) {
+      current = applyOne(current, move, options);
+      changes.push(current.result);
+    }
+    return { ...current, result: mergeChangeResults(command, changes) };
+  }
   if (isPptxMediaResourceEdit(command.kind)) {
     const edited = editPptxMediaResource(working.ast, command);
     if (!edited) return { ...working, result: legacyChangeResult(command, []) };
@@ -73,12 +81,6 @@ function applyOne(working, command, options) {
     validatePptxPackageForSave(entries);
     return { ...working, ast: edited.ast, result: { ...edited, changedParts: changedArchiveParts(before, entries) } };
   }
-  if (isPptxChartSourceEdit(command.kind)) {
-    const edited = editPptxChartSource(materializePptxPresentationAst(working.ast, working.sourceEntries), working.ast, command);
-    return edited.result.changed ? {
-      ast: edited.ast, sourceEntries: edited.entries, fallbackCount: working.fallbackCount, result: edited.result,
-    } : { ...working, result: edited.result };
-  }
   if (isPptxConnectorAnchorEdit(working.ast, command)) {
     const { ast, changes } = editPptxConnectorAnchors(working.ast, command);
     if (changes.length) validatePptxPackageForSave(materializePptxPresentationAst(ast, working.sourceEntries));
@@ -93,15 +95,14 @@ function applyOne(working, command, options) {
   }
   if (pptxShapeClipboardCommands.has(command.kind)
       || pptxSlideDesignCommands.has(command.kind) || pptxGroupCommands.has(command.kind)
-      || isPptxDrawingInsertion(command.kind) || isPptxPictureResourceEdit(command.kind)
+      || isPptxPictureResourceEdit(command.kind)
       || pptxMathCommands.has(command.kind) || command.kind === 'presentation.setShapeAdjustment' || command.kind === 'presentation.setShapePathPoint' || command.kind === 'presentation.mergeShapes') {
     const edit = pptxShapeClipboardCommands.has(command.kind) ? pastePptxShapes
         : pptxGroupCommands.has(command.kind) ? editPptxShapeGroups
-          : isPptxDrawingInsertion(command.kind) ? insertPptxDrawing
-            : isPptxPictureResourceEdit(command.kind) ? editPptxPictureResource
-                : pptxMathCommands.has(command.kind) ? editPptxMath
-                  : command.kind === 'presentation.setShapeAdjustment' || command.kind === 'presentation.setShapePathPoint'
-                    ? editPptxShapeGeometry : command.kind === 'presentation.mergeShapes' ? editPptxMergeShapes : editPptxSlideDesign;
+          : isPptxPictureResourceEdit(command.kind) ? editPptxPictureResource
+            : pptxMathCommands.has(command.kind) ? editPptxMath
+              : command.kind === 'presentation.setShapeAdjustment' || command.kind === 'presentation.setShapePathPoint'
+                ? editPptxShapeGeometry : command.kind === 'presentation.mergeShapes' ? editPptxMergeShapes : editPptxSlideDesign;
     const result = edit(materializePptxPresentationAst(working.ast, working.sourceEntries), working.ast, command);
     return {
       ast: result.ast,

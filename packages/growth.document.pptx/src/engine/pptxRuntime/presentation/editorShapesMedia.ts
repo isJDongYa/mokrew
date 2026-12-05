@@ -24,13 +24,11 @@ import {
   connectorConnectionElement, createPptxConnectorMarkup, createPptxPresetShapeMarkup, createPptxTextShapeMarkup,
 } from '../ast/drawingCreation.js';
 import { createPptxPictureMarkup, preparePptxPictureInput, removePptxPictureSources, writePptxPictureSourceMarkup } from '../ast/pictureCreation.js';
-import { createPptxChart } from './chartCreation.js';
-import { CHART_WORKBOOK_TYPE } from '@mokrew/document/drawing/chart-creation';
 import { arrangeTopLevelPptxShapes } from './shapeArrangement.js';
 import { validatePptxTransitionEffect } from './transitionValidation.js';
 import { writePptxDrawingOrder } from './shapeOrderWriteback.js';
 import { PPTX_MEDIA_TRACK_RELATIONSHIP } from './editorConstants.js';
-import { SLIDE_CONTENT_TYPE, NOTES_CONTENT_TYPE, COMMENTS_CONTENT_TYPE, COMMENT_AUTHORS_CONTENT_TYPE, LEGACY_COMMENT_PRESENCE_EXTENSION_URI, CHART_CONTENT_TYPE, IMAGE_FORMATS, VIDEO_FORMATS, AUDIO_FORMATS, SLIDE_SIZE_TYPES, CATEGORY_VALUE_CHARTS, BASIC_ENTRANCE_ANIMATIONS, ANIMATION_TRIGGER_NODE_TYPES, SAFE_PPTX_TEXT_ACTIONS, PPTX_RELATIVE_SHAPE_ACTIONS, SECTION_EXTENSION_URI, MEDIA_EXTENSION_URI, MEDIA_RELATIONSHIP_TYPE } from './editorConstants.js';
+import { SLIDE_CONTENT_TYPE, NOTES_CONTENT_TYPE, COMMENTS_CONTENT_TYPE, COMMENT_AUTHORS_CONTENT_TYPE, LEGACY_COMMENT_PRESENCE_EXTENSION_URI, IMAGE_FORMATS, VIDEO_FORMATS, AUDIO_FORMATS, SLIDE_SIZE_TYPES, CATEGORY_VALUE_CHARTS, BASIC_ENTRANCE_ANIMATIONS, ANIMATION_TRIGGER_NODE_TYPES, SAFE_PPTX_TEXT_ACTIONS, PPTX_RELATIVE_SHAPE_ACTIONS, SECTION_EXTENSION_URI, MEDIA_EXTENSION_URI, MEDIA_RELATIONSHIP_TYPE } from './editorConstants.js';
 import { slideEditContext, requiredSlide, requiredShape, drawingLockContext, setShapeLocks, directShapeIdentity, shapeLockEnabled, assertShapeUnlocked, explicitShapeTransform, assertShapeTransformUnlocked, selectedTopLevelShapes, assertShapeArrangementUnlocked, projectedArrangementBounds, allShapeNodes, shapeIdentity, placeholderType, ensureTextBody, createTextBody, replaceTextBodyParagraphs, paragraphElement, textCharacterPropertiesElement, tabStopListElement, highlightElement, runHyperlinkElement, textSpacingElement, bulletElement, textElement, ensureTransform, transformElement, ensureShapeProperties, setSolidFill, solidFillElement, setLine, removeFillChildren, replaceOrderedChildren, replaceString, distributeText, setElementText, validateParagraphs, validateBounds, allocateSlideId, allocateShapeId, allocateRelationshipId, allocateSiblingPart, allocatePart, relationshipPart, relativeTarget, deletePart, insertionPosition, existingPosition, insertElementAt, insertBeforeNamedChildren, ensureChild, findParent, removeNode, root, elementChildren, elementChildrenInNamespace, firstChildInNamespace, firstChild, allDescendants, descendants, firstDescendant, attribute, elementText, paragraphAlignment, validateColor, validatedId, nonemptyString, string, safeInteger, positiveSafeInteger, nonnegativeInteger, finite, textCoordinate32, positiveFinite, nonnegativeFinite, percentageNumber, requiredBoolean, xmlToken } from './editorXmlSupport.js';
 import { mediaShapeKind, removeAnimationsForShape } from './editorAnimationComments.js';
 import { appendPptxCaptionMarkup, createPptxMediaExtension, createPptxMediaPicture } from './mediaMarkup.js';
@@ -278,50 +276,6 @@ export function applyPptxAddTableEdit(entries, command) {
   if (extensionIndex < 0) shapeTree.children.push(table);
   else shapeTree.children.splice(extensionIndex, 0, table);
   writeArchiveText(entries, context.slide.partPath, serializeOoxmlXml(context.slideDocument));
-}
-
-export function applyPptxAddChartEdit(entries, command) {
-  const context = slideEditContext(entries, command.slideId);
-  const bounds = validateBounds(command.bounds);
-  const shapeTree = firstDescendant(context.slideRoot, 'spTree');
-  if (!shapeTree) throw new Error(`PPTX slide shape tree is missing: ${context.slide.partPath}`);
-  const shapeId = allocateShapeId(context.slideRoot, command.shapeId);
-  const chartPart = allocatePart(entries, path.posix.join(path.posix.dirname(context.inspection.parts.presentation), 'charts'), 'chart', '.xml');
-  const workbookPart = allocatePart(entries, path.posix.join(path.posix.dirname(context.inspection.parts.presentation), 'embeddings'), 'mokrew-chart-', '.xlsx');
-  const relationshipId = allocateRelationshipId(context.slide.relationships);
-  const workbookRelationshipId = 'rId1';
-  const created = createPptxChart({
-    profile: context.inspection.profile,
-    shapeId,
-    name: command.name === undefined ? `Chart ${shapeId}` : nonemptyString(command.name, 'name'),
-    bounds,
-    relationshipId,
-    workbookRelationshipId,
-    chartType: command.chartType,
-    title: command.title ?? '',
-    series: command.series,
-  });
-  writeArchiveText(entries, chartPart, created.chartXml);
-  entries.set(workbookPart, created.workbook);
-  updateOoxmlContentTypes(entries, { overrides: { [chartPart]: CHART_CONTENT_TYPE, [workbookPart]: CHART_WORKBOOK_TYPE } });
-  updateOoxmlRelationships(entries, chartPart, { upsert: [{
-    id: workbookRelationshipId,
-    type: `${context.inspection.profile.documentRelationships}/package`,
-    target: relativeTarget(chartPart, workbookPart),
-    targetMode: 'Internal',
-  }] });
-  updateOoxmlRelationships(entries, context.slide.partPath, { upsert: [{
-    id: relationshipId,
-    type: `${context.inspection.profile.documentRelationships}/chart`,
-    target: relativeTarget(context.slide.partPath, chartPart),
-    targetMode: 'Internal',
-  }] });
-  const extensionIndex = shapeTree.children.findIndex((child) => child.kind === 'element' && child.name.localName === 'extLst');
-  if (extensionIndex < 0) shapeTree.children.push(created.frame);
-  else shapeTree.children.splice(extensionIndex, 0, created.frame);
-  writeArchiveText(entries, context.slide.partPath, serializeOoxmlXml(context.slideDocument));
-  return [context.slide.partPath, relationshipPart(context.slide.partPath), '[Content_Types].xml',
-    chartPart, relationshipPart(chartPart), workbookPart];
 }
 
 export function applyPptxAddImageEdit(entries, command) {

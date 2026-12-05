@@ -2,6 +2,7 @@
 // Ported from Echo Ink Studio echoink.growth.document.pptx/src/pptxRuntime/ast/presentationMaterializer.mjs
 import { updateOoxmlContentTypes } from '@mokrew/document/opc/ooxml/contentTypes';
 import { writePptxChartSeries } from './chartSeries.js';
+import { writePptxChartInsertion } from './chartInsertion.js';
 import { writePptxChartAppearance } from './chartAppearance.js';
 import { isPptxChartAppearanceEdit } from '../ast/chartAppearance.js';
 import {
@@ -120,6 +121,7 @@ function materializeSlideChanges(entries, ast, dirtyNodeIds, retiredTransitionPa
   const deletionResources = new Map();
   for (const edit of ast.shapeStructureEdits) {
     if (edit.kind === 'insertTable' || edit.kind === 'insertDrawing') writePptxDrawingInsertion(entries, edit);
+    else if (edit.kind === 'insertChart') writePptxChartInsertion(entries, edit);
     else if (['insertPicture', 'replacePicture', 'paintPicture'].includes(edit.kind)) {
       const ids = deletionResources.get(edit.slideId) ?? new Set();
       for (const id of writePptxPictureSources(entries, edit)) ids.add(id);

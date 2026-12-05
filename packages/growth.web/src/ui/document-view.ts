@@ -703,7 +703,9 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       const usesCommittedRange = ['presentation.formatTextRange', 'presentation.insertTextToken',
         'presentation.clearTextFormatting', 'presentation.setParagraphProperties', 'presentation.setTextBoxProperties'].includes(text(mutation.kind))
         || mutation.kind === 'presentation.setNotesText' && Array.isArray(mutation.expectedParagraphTexts);
-      const revision = data.direction || usesCommittedRange || mutation.kind === 'pdf.setFormFieldValue' ? document.revision : expected;
+      const usesCurrentGeometry = mutation.kind === 'presentation.nudgeShapes';
+      const revision = data.direction || usesCommittedRange || usesCurrentGeometry || mutation.kind === 'pdf.setFormFieldValue'
+        ? document.revision : expected;
       const beforeGroup = document.format === 'pptx' && mutation.kind === 'presentation.ungroupShape'
         ? slideTargets(list(currentSlide().elements)).find(({ shape }) => shape.id === mutation.shapeId)?.shape
         : undefined;

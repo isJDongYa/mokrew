@@ -29,25 +29,31 @@ export function capturePptxGroupMedia(ast, slide, members, ids) {
       paths.add(link.resourceId);
       return Object.freeze({ ...link, relationshipId: reserve(role) });
     };
-    const source = previous.source && Object.freeze({
-      ...relink(previous.source, 'Source'),
-      ...(previous.source.extensionRelationshipId ? { extensionRelationshipId: reserve('SourceExtension') } : {}),
-    });
+    let source;
+    if (previous.source) {
+      const old = previous.source;
+      paths.add(old.resourceId);
+      const legacy = old.legacyRelationshipId && reserve('Source');
+      const modern = old.extensionRelationshipId && (old.extensionRelationshipId === old.legacyRelationshipId
+        ? legacy : reserve('SourceExtension'));
+      source = Object.freeze({ resourceId: old.resourceId, legacyRelationshipId: legacy, extensionRelationshipId: modern });
+    }
     const poster = previous.poster ? relink(previous.poster, 'Poster') : previous.poster;
     const captions = previous.captions?.map((link, i) => relink(link, 'Caption' + i));
     const extension = previous.captionMediaRelationshipId && reserve('CaptionExtension');
-    const sharesExtension = shape.mediaExtensionRelationshipId === shape.relationshipId;
+    const legacy = source?.legacyRelationshipId ?? shape.mediaLegacyRelationshipId;
+    const modern = source?.extensionRelationshipId ?? extension ?? shape.mediaExtensionRelationshipId;
+    const relationshipId = legacy ?? modern;
+    const active = source?.legacyRelationshipId ?? source?.extensionRelationshipId ?? shape.activeMediaRelationshipId;
     if (source || poster || captions?.length || extension) patches.set(shape.id, Object.freeze({
-      ...(source ? { relationshipId: source.relationshipId } : {}),
+      ...(source || extension ? { relationshipId, mediaLegacyRelationshipId: legacy, mediaExtensionRelationshipId: modern,
+        activeMediaRelationshipId: active === relationshipId ? undefined : active } : {}),
       ...(poster ? { posterRelationshipId: poster.relationshipId } : {}),
       ...(captions?.length ? {
         mediaCaptions: Object.freeze(shape.mediaCaptions.map(item => {
           const staged = captions.find(link => link.id === item.id);
           return staged ? Object.freeze({ ...item, relationshipId: staged.relationshipId }) : item;
         })),
-      } : {}),
-      ...(extension || source?.extensionRelationshipId || source && sharesExtension ? {
-        mediaExtensionRelationshipId: extension ?? source.extensionRelationshipId ?? source.relationshipId,
       } : {}),
     }));
     changes[id] = Object.freeze({

@@ -422,13 +422,17 @@ export function slidesRibbon(view: OfficeView, presentation: Fields, target: Sli
     }
     return band.height >= height * .08 ? { ...bounds,y:band.y,height:Math.min(bounds.height,band.height) } : bounds;
   };
-  const layoutOptions = records(presentation.layouts).map<OfficeOption>(layout => {
+  const availableLayouts = records(presentation.layouts);
+  const masterPath = object(slide?.master).partPath;
+  const blankLayout = availableLayouts.find(layout => layout.type === 'blank' && object(layout.master).partPath === masterPath)
+    ?? availableLayouts.find(layout => layout.type === 'blank');
+  const layoutOptions = availableLayouts.map<OfficeOption>(layout => {
     const name = stringValue(layout.name ?? layout.partPath);
     return [stringValue(layout.partPath), [name, name]];
   }).filter(option => Boolean(option[0]));
   const addSlide = tools.menu(['新建幻灯片', 'New slide'], 'plus', [
     tools.item(['空白', 'Blank'], { kind: 'presentation.addSlide', position: index + 1 }),
-    ...layoutOptions.map(([layoutPartPath, caption]) => tools.item(caption,
+    ...layoutOptions.filter(([layoutPartPath]) => layoutPartPath !== blankLayout?.partPath).map(([layoutPartPath, caption]) => tools.item(caption,
       { kind: 'presentation.addSlide', position: index + 1, layoutPartPath })),
     { label: tools.label(['从文稿插入幻灯片', 'Insert slides from presentation']), icon: 'file-plus', run: () => {
       const caption = ['选择源演示文稿', 'Choose source presentation'] as const;
@@ -1262,7 +1266,9 @@ export function slidesRibbon(view: OfficeView, presentation: Fields, target: Sli
       }) : []);
       const axisTitle = (axis: 'category' | 'value', caption: Caption) => tools.form(caption,'type',[
         field('text',['标题内容','Title text'],stringValue(titles[axis])),
-      ], supported && titles[axis] !== undefined ? values => shapeCommand('setChartAxisTitle',{ axis, text: values.text ?? '' })! : undefined);
+      ], supported && object(object(appearance.axisTitleTargets)[axis]).id
+        ? values => shapeCommand('setChartAxisTitle',{ axis, axisId: object(object(appearance.axisTitleTargets)[axis]).id,
+          text: values.text ?? '' })! : undefined);
       const workbookSeries = object(shape.sourceWorkbook).kind === 'embedded' ? series.filter(item => Boolean(item.valueFormula)) : [];
       const seriesOptions = workbookSeries.map<OfficeOption>(item => {
         const index = stringValue(item.index);

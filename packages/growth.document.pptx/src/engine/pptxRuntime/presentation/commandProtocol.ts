@@ -2,12 +2,10 @@
 // Ported from Echo Ink Studio echoink.growth.document.pptx/src/pptxRuntime/presentation/commandProtocol.mjs
 import { applyPptxPictureShapeEffectEdit } from './pictureShapeEffects.js';
 import { applyPptxAddInkEdit, applyPptxEraseInkEdit } from './slideInk.js';
-import { pptxChartAppearanceCommands } from './chartAppearance.js';
 import {
   applyPptxAddTextShapeEdit,
   applyPptxAddShapeEdit,
   applyPptxAddTableEdit,
-  applyPptxAddChartEdit,
   applyPptxAddConnectorEdit,
   applyPptxAddImageEdit,
   applyPptxAddVideoEdit,
@@ -16,7 +14,6 @@ import {
   applyPptxCommentAuthorEdit,
   applyPptxCommentEdit,
   applyPptxChartDataEdit,
-  applyPptxChartSourceEdit,
   applyPptxConnectorConnectionsEdit,
   applyPptxDeleteShapeEdit,
   applyPptxShapeStructureEdit,
@@ -95,8 +92,6 @@ for (const kind of [
   'presentation.distributeTableColumns',
 ]) register(kind, 'table-structure', applyPptxTableStructureEdit);
 register('presentation.setChartData', 'chart', applyPptxChartDataEdit);
-register('presentation.setChartType', 'chart', applyPptxChartSourceEdit);
-for (const kind of pptxChartAppearanceCommands) register(kind, 'chart', applyPptxChartSourceEdit);
 register('presentation.setConnectorConnections', 'shape', applyPptxConnectorConnectionsEdit);
 register('presentation.setSlideSize', 'presentation', applyPptxSlideSizeEdit);
 register('presentation.setViewProperties', 'presentation', applyPptxViewPropertiesEdit);
@@ -112,7 +107,6 @@ for (const kind of [
 register('presentation.addTextShape', 'shape', applyPptxAddTextShapeEdit);
 register('presentation.addShape', 'shape', applyPptxAddShapeEdit);
 register('presentation.addTable', 'table-structure', applyPptxAddTableEdit);
-register('presentation.addChart', 'chart', applyPptxAddChartEdit);
 register('presentation.addConnector', 'shape', applyPptxAddConnectorEdit);
 register('presentation.duplicateShape', 'shape', applyPptxShapeStructureEdit);
 register('presentation.reorderShape', 'shape', applyPptxShapeStructureEdit);

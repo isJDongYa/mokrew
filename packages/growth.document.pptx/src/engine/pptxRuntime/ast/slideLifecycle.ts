@@ -9,6 +9,7 @@ import { copiedPptxCommentId } from '../presentation/modernCommentCopies.js';
 import { allocatePptxNativeId, PPTX_MAX_SLIDE_ID } from './nodeIdentity.js';
 import { copyPptxMediaSources } from './mediaResources.js';
 import { copyPptxModernCommentAnchor, copyPptxModernCommentChanges } from './modernCommentChanges.js';
+import { allocatePptxChartParts } from './chartInsertion.js';
 
 const DEFAULT_BACKGROUND = Object.freeze({
   kind: 'properties',
@@ -24,9 +25,13 @@ export function addPptxAstSlide(ast, command) {
   if (command.name !== undefined && (typeof command.name !== 'string' || command.name.length === 0)) {
     throw new TypeError('name must be non-empty text');
   }
+  const active = slides[position - 1] ?? slides[position];
+  const layouts = ast.presentation.layouts;
+  const sameMaster = layout => active?.master && layout.master?.partPath === active.master.partPath;
   const layout = command.layoutPartPath
-    ? ast.presentation.layouts.find(({ partPath }) => partPath === command.layoutPartPath)
-    : ast.presentation.layouts[0];
+    ? layouts.find(({ partPath }) => partPath === command.layoutPartPath)
+    : layouts.find(item => item.type === 'blank' && sameMaster(item))
+      ?? layouts.find(item => item.type === 'blank') ?? layouts.find(sameMaster) ?? layouts[0];
   if (!layout) throw new Error('PPTX cannot add a slide without an available slide layout');
   const master = layout.master
     ? ast.presentation.masters.find(({ partPath }) => partPath === layout.master.partPath)
@@ -72,8 +77,7 @@ export function addPptxAstSlide(ast, command) {
   });
   const nextSlides = [...slides];
   nextSlides.splice(position, 0, slide);
-  const preceding = slides[position - 1] ?? slides[position];
-  const section = ast.presentation.sections.find(item => item.slideIds.includes(preceding?.id));
+  const section = ast.presentation.sections.find(item => item.slideIds.includes(active?.id));
   const sections = section ? Object.freeze(ast.presentation.sections.map(item => item === section
     ? Object.freeze({ ...item, slideIds: Object.freeze(nextSlides.filter(candidate => candidate === slide || item.slideIds.includes(candidate.id)).map(candidate => candidate.id)) })
     : item)) : ast.presentation.sections;
@@ -134,14 +138,23 @@ export function duplicatePptxAstSlide(ast, command, copyTextBodies) {
   const slideId = allocateSlideId(ast);
   const name = command.name ?? `${source.name} (Copy)`;
   const partPath = `ppt/slides/__created-${slideId}.xml`;
+  const chartParts = new Map(ast.shapeStructureEdits.filter(edit => edit.kind === 'insertChart' && edit.slideId === source.id)
+    .map(edit => [edit.shapeId, allocatePptxChartParts(ast.source, slideId, edit.shapeId)]));
+  const copyChartParts = drawings => drawings.map(drawing => {
+    const parts = chartParts.get(drawing.id);
+    const children = drawing.children ? copyChartParts(drawing.children) : undefined;
+    return parts ? { ...drawing, partPath: parts.chartPart,
+      sourceWorkbook: { ...drawing.sourceWorkbook, partPath: parts.workbookPart } }
+      : children ? { ...drawing, children } : drawing;
+  });
   const copy = Object.freeze({
     ...deepFreeze(structuredClone(source)),
     id: slideId,
     relationshipId: undefined,
     partPath,
     name,
-    directElements: deepFreeze(structuredClone(source.directElements ?? [])),
-    elements: decorateElements(deepFreeze(structuredClone(source.elements)), slideId),
+    directElements: deepFreeze(structuredClone(copyChartParts(source.directElements ?? []))),
+    elements: decorateElements(deepFreeze(structuredClone(copyChartParts(source.elements))), slideId),
     comments: Object.freeze(source.comments.map((comment) => Object.freeze({
       ...deepFreeze(structuredClone(comment)),
       partPath: undefined,
@@ -182,7 +195,7 @@ export function duplicatePptxAstSlide(ast, command, copyTextBodies) {
   const sections = duplicateSectionMembership(ast.presentation.sections, source.id, slideId);
   const nodeId = `pptx:slide:${slideId}`;
   const rootMeta = dirtyNodeMeta(ast.meta);
-  const snapshot = captureCopiedSlideChanges(ast, source, copy);
+  const snapshot = captureCopiedSlideChanges(ast, source, copy, chartParts);
   const mediaSources = copyPptxMediaSources(ast, source);
   const textBodies = copyTextBodies(ast, source);
   const textPictures = snapshot?.textPictureAssets;
@@ -249,7 +262,7 @@ export function duplicatePptxAstSlide(ast, command, copyTextBodies) {
 
 // Capture only the source's changes relative to its structural base. The compiler
 // applies these to the new slide before compiling any subsequent edits.
-function captureCopiedSlideChanges(ast, source, copy) {
+function captureCopiedSlideChanges(ast, source, copy, chartParts) {
   const shapePrefix = `pptx:shape:${source.id}:`;
   const slideNodeId = `pptx:slide:${source.id}`;
   const dirtyFields = Object.freeze(Object.fromEntries(Object.entries(ast.dirtyFields).flatMap(([nodeId, fields]) => {
@@ -259,7 +272,9 @@ function captureCopiedSlideChanges(ast, source, copy) {
   })));
   const editsOnCopy = edits => Object.freeze((edits ?? []).filter(edit => edit.slideId === source.id)
     .map(edit => Object.freeze({ ...edit, slideId: copy.id })));
-  const shapeStructureEdits = editsOnCopy(ast.shapeStructureEdits);
+  const shapeStructureEdits = Object.freeze(editsOnCopy(ast.shapeStructureEdits).map(edit => edit.kind === 'insertChart'
+    ? Object.freeze({ ...edit, ...(chartParts.get(edit.shapeId) ?? allocatePptxChartParts(ast.source, copy.id, edit.shapeId)) })
+    : edit));
   const tableEdits = editsOnCopy(ast.tableEdits);
   const commentEdits = editsOnCopy(ast.commentEdits);
   const modernCommentEdits = copyPptxModernCommentChanges(ast.modernCommentEdits, source.id, copy.id);

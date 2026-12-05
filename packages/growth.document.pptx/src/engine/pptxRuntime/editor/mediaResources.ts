@@ -101,44 +101,49 @@ function editSource(ast, slide, shape, pending, command, occupied, info, inserte
   const extension = (shape.type === 'audio' ? AUDIO_FORMATS : VIDEO_FORMATS)[command.mimeType];
   const asset = makeAsset(ast, slide.id, shape.id, shape.type, extension, command.mimeType, bytes);
   if (shape.resourceId === asset.path && shape.mimeType === command.mimeType) return undefined;
-  const original = shape.relationshipId;
-  const oldExtension = shape.mediaExtensionRelationshipId;
-  const ownPrimaryReferences = oldExtension === original ? 2 : 1;
-  if (!inserted && !pending.source) validateMediaRelationships(info, shape);
-  const roles = pending.source ? {
-    relationshipId: pending.source.relationshipId, extensionRelationshipId: pending.source.extensionRelationshipId,
-  } : {
-    relationshipId: original && (info?.references[original] ?? 0) <= ownPrimaryReferences
-      ? original : reserveRelationship(occupied, shape.id, 'Source'),
-    ...(oldExtension ? {
-      extensionRelationshipId: oldExtension === original ? undefined : (info?.references[oldExtension] ?? 0) <= 1
-        ? oldExtension : reserveRelationship(occupied, shape.id, 'Extension'),
-    } : {}),
-  };
+  const roles = pending.source ?? (inserted ? { legacyRelationshipId: reserveRelationship(occupied, shape.id, 'Source') }
+    : replacementRoles(info, shape, occupied));
   const source = Object.freeze({ ...roles, resourceId: asset.path });
+  const legacyRelationshipId = source.legacyRelationshipId ?? shape.mediaLegacyRelationshipId;
+  const extensionRelationshipId = source.extensionRelationshipId ?? shape.mediaExtensionRelationshipId;
+  const relationshipId = legacyRelationshipId ?? extensionRelationshipId;
+  const active = source.legacyRelationshipId ?? source.extensionRelationshipId;
   return {
     field: 'resourceId', change: { source }, asset,
     properties: {
       resourceId: asset.path, mimeType: command.mimeType, externalSource: undefined,
-      relationshipId: source.relationshipId,
-      mediaExtensionRelationshipId: oldExtension === original && oldExtension ? source.relationshipId
-        : source.extensionRelationshipId ?? pending.captionMediaRelationshipId,
+      relationshipId, mediaLegacyRelationshipId: legacyRelationshipId, mediaExtensionRelationshipId: extensionRelationshipId,
+      activeMediaRelationshipId: active === relationshipId ? undefined : active,
     },
   };
 }
 
-function validateMediaRelationships(info, shape) {
-  const roles = info?.relationships ?? [];
-  const source = roles.find(link => link.id === shape.relationshipId);
-  const supported = ['media', shape.type];
-  if (!source || !supported.includes(source.type.split('/').at(-1))) {
+function replacementRoles(info, shape, occupied) {
+  const relationships = info?.relationships ?? [];
+  const activeId = shape.activeMediaRelationshipId ?? shape.relationshipId;
+  const active = relationships.find(link => link.id === activeId && ['media', shape.type].includes(link.type.split('/').at(-1)));
+  if (!active) {
     throw new Error(`PPTX ${shape.type} relationship is missing: ${shape.id}`);
   }
-  const extension = shape.mediaExtensionRelationshipId && roles.find(link => link.id === shape.mediaExtensionRelationshipId);
-  if (extension && (extension.targetMode !== source.targetMode
-    || (extension.targetMode === 'External' ? extension.target !== source.target : extension.resolvedTarget !== source.resolvedTarget))) {
-    throw new Error(`PPTX ${shape.type} extension relationship does not match its media source: ${shape.id}`);
-  }
+  const legacyId = shape.mediaLegacyRelationshipId;
+  const extensionId = shape.mediaExtensionRelationshipId;
+  const target = relation => relation?.targetMode === 'External' ? relation.target : relation?.resolvedTarget;
+  const selects = id => {
+    if (!id) return false;
+    if (id === activeId) return true;
+    const other = relationships.find(link => link.id === id && ['media', shape.type].includes(link.type.split('/').at(-1)));
+    return other?.targetMode === active.targetMode && target(other) === target(active);
+  };
+  const takeLegacy = selects(legacyId);
+  const takeExtension = selects(extensionId);
+  const shared = takeLegacy && takeExtension && legacyId === extensionId;
+  const reserve = (id, role) => (info?.references[id] ?? 0) <= (shared ? 2 : 1)
+    ? id : reserveRelationship(occupied, shape.id, role);
+  const legacyRelationshipId = takeLegacy ? reserve(legacyId, 'Source') : undefined;
+  return {
+    legacyRelationshipId,
+    extensionRelationshipId: takeExtension ? (shared ? legacyRelationshipId : reserve(extensionId, 'Extension')) : undefined,
+  };
 }
 
 function editPoster(ast, slide, shape, input, occupied) {
@@ -196,7 +201,8 @@ function usedRelationshipIds(ast, slide, info) {
     .find(set => set.sourcePart === slide.partPath)?.relationships ?? [];
   const occupied = new Set(authored.map(link => link.id));
   for (const edit of Object.values(ast.mediaResourceChanges?.[slide.id] ?? {})) {
-    for (const link of [edit.source, edit.poster, ...(edit.captions ?? [])]) if (link) occupied.add(link.relationshipId);
+    for (const link of [edit.poster, ...(edit.captions ?? [])]) if (link) occupied.add(link.relationshipId);
+    if (edit.source?.legacyRelationshipId) occupied.add(edit.source.legacyRelationshipId);
     if (edit.source?.extensionRelationshipId) occupied.add(edit.source.extensionRelationshipId);
     if (edit.captionMediaRelationshipId) occupied.add(edit.captionMediaRelationshipId);
   }
@@ -215,7 +221,9 @@ function makeAsset(ast, slideId, shapeId, role, extension, mimeType, bytes) {
   const directory = posix.join(posix.dirname(ast.presentation.partPath), 'media');
   const token = sha256Hex(bytes).slice(0, 24);
   const stem = `mokrew-${role}-${slideId}-${shapeId}-${token}`;
-  const source = new Set(ast.source.parts.map(part => part.partPath));
+  const source = new Set([
+    ...ast.source.parts.map(part => part.partPath), ...Object.keys(ast.importedSlideAssets ?? {}),
+  ]);
   const dataBase64 = Buffer.from(bytes).toString('base64');
   const content = Object.freeze({ mimeType, dataBase64 });
   for (let index = 0;; index += 1) {

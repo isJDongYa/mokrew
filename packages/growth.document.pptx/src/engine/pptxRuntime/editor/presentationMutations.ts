@@ -13,6 +13,7 @@ import { editPptxAuxiliaryPaper } from './auxiliaryPaper.js';
 import { capturePptxChartWorkbookCells, editPptxAstChartSeries, updatePptxNativeChartCache } from './chartSeries.js';
 import { canUsePptxLogScale, isPptxChartAppearanceCommand } from '../ast/chartAppearance.js';
 import { editPptxAstChartAppearance } from './chartAppearance.js';
+import { addPptxAstChart } from './addChart.js';
 import { addPptxAstSlide, deletePptxAstSlide, duplicatePptxAstSlide } from '../ast/slideLifecycle.js';
 import { setPptxAstViewProperties } from '../ast/viewProperties.js';
 import {
@@ -37,7 +38,7 @@ import { arrangePptxAstShapes } from '../ast/shapeArrangement.js';
 import { editPptxAstTableStructure, pptxTableGridDelta, withPptxSlideTable } from '../ast/tableStructure.js';
 import { pptxTableMarginInEmu } from '../presentation/tableTracks.js';
 import { editPptxAstLegacyComment } from '../ast/legacyComments.js';
-import { PPTX_RELATIVE_SHAPE_ACTIONS } from '../presentation/editorConstants.js';
+import { PPTX_DRAWING_ACTION_DEFAULTS, PPTX_RELATIVE_SHAPE_ACTIONS, readPptxActionSetting } from '../ast/drawingAction.js';
 import { validateSafePptxHyperlinkTarget } from '../presentation/editorTextTransition.js';
 import { replacePptxParagraphText } from '../ast/replaceTextRuns.js';
 import { pptxAspectRatioMatches } from '../presentation/aspectRatio.js';
@@ -133,6 +134,7 @@ export function applyPptxAstCommand(ast, command, options = {}) {
     return setTableDimension(ast, command);
   }
   if (command.kind === 'presentation.setChartData') return setChartData(ast, command);
+  if (command.kind === 'presentation.addChart') return addPptxAstChart(ast, command);
   if (command.kind === 'presentation.setChartSeriesSource' || command.kind === 'presentation.addChartSeries') {
     const target = shapeContext(ast, command.slideId, command.shapeId);
     const update = editPptxAstChartSeries(target.element, command, options.sourceEntries);
@@ -393,7 +395,16 @@ function setShapeAction(ast, command) {
   let value;
   if (action !== null) {
     if (!action || typeof action !== 'object' || Array.isArray(action)) throw new TypeError('PPTX shape action must be an object or null');
-    value = { kind: action.kind };
+    const { targetFrame, invalidUrl, history, highlightClick, endSound, sound, tooltip } = previous ?? {};
+    value = {
+      ...PPTX_DRAWING_ACTION_DEFAULTS,
+      ...(history !== undefined ? { history, highlightClick, endSound } : {}),
+      ...(targetFrame !== undefined ? { targetFrame } : {}),
+      ...(invalidUrl !== undefined ? { invalidUrl } : {}),
+      ...(sound ? { sound } : {}),
+      ...(tooltip !== undefined ? { tooltip } : {}),
+      kind: action.kind,
+    };
     if (action.kind === 'external') {
       if (typeof action.target !== 'string' || !action.target.trim()) throw new TypeError('PPTX shape action target is required');
       validateSafePptxHyperlinkTarget(action.target);
@@ -403,13 +414,22 @@ function setShapeAction(ast, command) {
       if (!slide) throw new Error(`PPTX slide was not found: ${action.targetSlideId}`);
       value.target = slide.partPath;
       value.targetSlideId = slide.id;
+      value.rawAction = 'ppaction://hlinksldjump';
     } else if (action.kind === 'relative') {
       if (!Object.hasOwn(PPTX_RELATIVE_SHAPE_ACTIONS, action.jump)) throw new TypeError('Invalid PPTX relative shape action');
       value.jump = action.jump;
+      value.rawAction = `ppaction://hlinkshowjump?jump=${PPTX_RELATIVE_SHAPE_ACTIONS[value.jump]}`;
     } else throw new TypeError('Unsupported PPTX shape action kind');
-    if (action.tooltip !== undefined) {
+    if (value.rawAction) value.actionSetting = readPptxActionSetting(value.rawAction);
+    if (action.tooltip === null) delete value.tooltip;
+    else if (action.tooltip !== undefined) {
       if (typeof action.tooltip !== 'string' || action.tooltip.length > 255) throw new TypeError('Invalid PPTX action tooltip');
       value.tooltip = action.tooltip;
+    }
+    if (previous?.kind === value.kind && previous.target === value.target && previous.relationshipId) {
+      value.relationshipId = previous.relationshipId;
+      value.relationshipType = previous.relationshipType;
+      value.relationshipTargetMode = previous.relationshipTargetMode;
     }
     Object.freeze(value);
   }

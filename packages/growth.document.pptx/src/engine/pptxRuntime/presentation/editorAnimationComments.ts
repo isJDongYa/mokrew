@@ -113,13 +113,15 @@ export function applyPptxMediaPlaybackEdit(entries, command) {
 
 function mediaShapeKind(context, picture) {
   if (picture.name.localName !== 'pic') throw new TypeError('PPTX media playback target must be a picture shape');
-  const mediaElement = ['audioFile', 'videoFile', 'quickTimeFile', 'media']
+  const mediaElement = ['audioFile', 'wavAudioFile', 'videoFile', 'quickTimeFile', 'media']
     .map((localName) => firstDescendant(picture, localName))
     .find(Boolean);
   const relationshipId = relationshipReferences(mediaElement)[0];
   const relationship = context.slide.relationships.find(({ id }) => id === relationshipId);
   const relationshipKind = relationship?.type.slice(relationship.type.lastIndexOf('/') + 1);
-  if (mediaElement?.name.localName === 'audioFile' || relationshipKind === 'audio') return 'audio';
+  if (['audioFile', 'wavAudioFile'].includes(mediaElement?.name.localName) || relationshipKind === 'audio') return 'audio';
+  if (relationship?.resolvedTarget && ooxmlContentTypeForPart(context.inspection.packageModel.contentTypes, relationship.resolvedTarget)
+    ?.startsWith('audio/')) return 'audio';
   if (mediaElement || ['media', 'video'].includes(relationshipKind)) return 'video';
   throw new TypeError('PPTX media playback target is not audio or video');
 }

@@ -97,6 +97,7 @@ export function parsePptxMediaPicture(picture, blip, context) {
   return compact({
     type,
     relationshipId,
+    mediaLegacyRelationshipId: legacyId,
     mediaExtensionRelationshipId,
     activeMediaRelationshipId: active?.relationshipId !== relationshipId ? active?.relationshipId : undefined,
     resourceId: active?.part ? context.addResource(active.part, active.mimeType) : undefined,

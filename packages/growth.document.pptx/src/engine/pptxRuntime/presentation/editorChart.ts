@@ -16,8 +16,6 @@ import {
 import { inspectPptxPackage, pptxRelationshipsFor } from './package.js';
 import { clonePptxOwnedChartPart, isolatePptxChartWorkbook } from './ownedChartParts.js';
 import { chartWorkbook, writeChartWorkbook } from '@mokrew/document/drawing/chart-workbook';
-import { editablePptxPlotType, PPTX_SHARED_PLOT_ELEMENTS } from './chartTypes.js';
-import { isPptxChartAppearanceEdit, updatePptxChartAppearance } from './chartAppearance.js';
 import { sheetColumn, sheetRange } from '@mokrew/document/sheet-layout';
 import { groupTopLevelPptxShapes, ungroupTopLevelPptxShape } from './shapeGrouping.js';
 import { createPptxTableGraphicFrame } from './tableCreation.js';
@@ -136,35 +134,6 @@ export function isolatedChart(entries, command) {
   const document = parseOoxmlXml(readArchiveText(entries, part), part);
   const chartSpace = root(document);
   return { part, document, chartSpace, plotArea: firstChild(firstChild(chartSpace, 'chart'), 'plotArea'), context };
-}
-
-export function applyPptxChartSourceEdit(entries, command) {
-  const { part, document, chartSpace, plotArea, context } = isolatedChart(entries, command);
-  if (isPptxChartAppearanceEdit(command.kind)) {
-    const before = serializeOoxmlXml(document);
-    updatePptxChartAppearance(chartSpace,plotArea,context.inspection.profile.drawingml,command);
-    const after = serializeOoxmlXml(document);
-    if (before === after) return [];
-    writeArchiveText(entries,part,after);
-    return [part];
-  } else if (command.kind === 'presentation.setChartType') {
-    if (command.chartType !== 'line' && command.chartType !== 'bar') throw new TypeError('Choose a column or line chart');
-    const current = editablePptxPlotType(plotArea);
-    if (!current) throw new Error('This PPTX chart cannot be safely converted between column and line');
-    if (current.kind === command.chartType) return [];
-    const { plot } = current;
-    const name = localName => ooxmlName(plot.name.prefix, localName, plot.name.namespaceUri);
-    const value = (localName, val) => ooxmlElement(name(localName), [{ name: ooxmlName('', 'val', ''), value: val }]);
-    const bar = command.chartType === 'bar';
-    const converted = ooxmlElement(name(bar ? 'barChart' : 'lineChart'), [...plot.attributes], [
-      ...(bar ? [value('barDir', 'col')] : []),
-      value('grouping', bar ? 'clustered' : 'standard'),
-      ...elementChildren(plot).filter(child => PPTX_SHARED_PLOT_ELEMENTS.includes(child.name.localName)),
-    ]);
-    plotArea.children.splice(plotArea.children.indexOf(plot), 1, converted);
-  } else throw new TypeError('Unsupported PPTX chart presentation edit: ' + command.kind);
-  writeArchiveText(entries, part, serializeOoxmlXml(document));
-  return [part];
 }
 
 function assignWorkbookCells(assignments, source, values) {

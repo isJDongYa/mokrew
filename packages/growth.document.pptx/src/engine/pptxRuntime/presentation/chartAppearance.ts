@@ -1,21 +1,11 @@
 // @ts-nocheck
-import { cloneOoxmlNode, ooxmlElement, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
-import { allDescendants, attribute, elementChildren, elementText, firstChild, insertBeforeNamedChildren, removeNode, setElementText } from './editorXmlSupport.js';
+import { allDescendants, attribute, elementChildren, elementText, firstChild } from './editorXmlSupport.js';
 
 import { pptxSeriesCategories } from './chartTypes.js';
 
-export const pptxChartAppearanceCommands = ['setChartLayout', 'setChartStyle', 'setChartAxisTitle', 'setChartLegend', 'setChartDataLabels',
-  'setChartPointLabel'].map(command => 'presentation.' + command);
-export const isPptxChartAppearanceEdit = kind => pptxChartAppearanceCommands.includes(kind);
-const CHART_ORDER = ['autoTitleDeleted','pivotFmts','view3D','floor','sideWall','backWall','plotArea','legend','plotVisOnly','dispBlanksAs','showDLblsOverMax','extLst'];
-const LABEL_ORDER = ['dLbl','delete','numFmt','spPr','txPr','dLblPos','showLegendKey','showVal','showCatName','showSerName','showPercent',
-  'showBubbleSize','separator','showLeaderLines','leaderLines','extLst'];
-const AXIS_TITLE_BEFORE = ['numFmt','majorTickMark','minorTickMark','tickLblPos','spPr','txPr','crossAx','extLst'];
-const FLAG_XML = { showValue:'showVal',showCategory:'showCatName',showSeries:'showSerName',showLegend:'showLegendKey',
+export const CHART_DATA_LABEL_XML_FIELDS = { showValue:'showVal',showCategory:'showCatName',showSeries:'showSerName',showLegend:'showLegendKey',
   showPercent:'showPercent',showBubble:'showBubbleSize' };
 const DATA_TABLE_FLAGS = { horizontal:'showHorzBorder', vertical:'showVertBorder', outline:'showOutline', keys:'showKeys' };
-const LEGEND_POSITIONS = ['b','t','l','r','tr'];
-const props = (local, value) => ({ name: ooxmlName('',local,''), value: String(value) });
 const valueOf = (node, child) => attribute(firstChild(node, child), 'val');
 const boolean = value => value == null ? undefined : value === '1' || value === 'true';
 const number = value => value != null && Number.isFinite(Number(value)) ? Number(value) : undefined;
@@ -39,7 +29,7 @@ export function chartAxes(area, plot) {
   };
 }
 
-function readTitle(node) {
+export function readChartTitle(node) {
   const source = firstChild(node,'tx');
   const paragraphs = elementChildren(firstChild(source,'rich'),'p');
   if (paragraphs.length) return paragraphs.map(paragraph => allDescendants(paragraph)
@@ -47,9 +37,14 @@ function readTitle(node) {
   return allDescendants(source).filter(item => item.name.localName === 'v').map(elementText).join(' ');
 }
 
+export function editableChartText(node) {
+  const text = firstChild(node, 'tx');
+  return !text || allDescendants(firstChild(text, 'rich')).filter(item => item.name.localName === 't').length === 1;
+}
+
 function readLabels(node) {
   if (!node) return undefined;
-  const value = Object.fromEntries(Object.entries(FLAG_XML).map(([field,local]) => [field,boolean(valueOf(node,local))]));
+  const value = Object.fromEntries(Object.entries(CHART_DATA_LABEL_XML_FIELDS).map(([field,local]) => [field,boolean(valueOf(node,local))]));
   const separator = firstChild(node,'separator');
   return compact({ ...value, hidden: boolean(valueOf(node,'delete')), position: valueOf(node,'dLblPos'),
     separator: separator && elementText(separator) });
@@ -92,7 +87,8 @@ export function readPptxChartAppearance(root, area) {
       labels: readLabels(labels),
       marker: marker && compact({ symbol:valueOf(marker,'symbol'), size:number(valueOf(marker,'size')) }),
       points: elementChildren(labels,'dLbl').map(point => compact({
-        index:number(valueOf(point,'idx')), ...readLabels(point), text:firstChild(point,'tx') && readTitle(point),
+        index:number(valueOf(point,'idx')), ...readLabels(point), text:firstChild(point,'tx') && readChartTitle(point),
+        textEditable: editableChartText(point),
       })),
     });
   });
@@ -108,8 +104,12 @@ export function readPptxChartAppearance(root, area) {
     layout, style:number(valueOf(root,'style')), canAddSeries:Boolean(pptxSeriesCategories(plot)),
     canSetStyle: !elementChildren(root).some(child => child.name.localName === 'AlternateContent'
       && allDescendants(child).some(item => item.name.localName === 'style')),
-    axisTitles: compact({ category: axes.category && readTitle(firstChild(axes.category,'title')),
-      value: axes.value && readTitle(firstChild(axes.value,'title')) }),
+    axisTitles: compact({ category: axes.category && readChartTitle(firstChild(axes.category,'title')),
+      value: axes.value && readChartTitle(firstChild(axes.value,'title')) }),
+    axisTitleTargets: Object.freeze(Object.fromEntries(Object.entries(axes).flatMap(([role, axis]) => {
+      const id = valueOf(axis,'axId');
+      return id ? [[role, Object.freeze({ id, textEditable: editableChartText(firstChild(axis,'title')) })]] : [];
+    }))),
     scale: axes.value && compact({ min:number(valueOf(scaling,'min')), max:number(valueOf(scaling,'max')),
       step:number(valueOf(axes.value,'majorUnit')), logBase:number(valueOf(scaling,'logBase')), minorStep:number(valueOf(axes.value,'minorUnit')) }),
     logScaleAllowed:supportsLogScale(axes.value,plot),
@@ -119,136 +119,4 @@ export function readPptxChartAppearance(root, area) {
     legend: legend && { position:valueOf(legend,'legendPos') ?? 'r', overlay:Boolean(boolean(valueOf(legend,'overlay'))) },
     labels:readLabels(firstChild(plot,'dLbls')), series,
   }));
-}
-
-export function updatePptxChartAppearance(chartSpace, area, drawingNamespace, command) {
-  const plot = supportedPlot(area), chart = firstChild(chartSpace,'chart');
-  if (!plot || !chart) throw new Error('PPTX appearance editing requires a single column or line plot');
-  const chartName = local => ooxmlName(chart.name.prefix,local,chart.name.namespaceUri);
-  const node = (local, children = []) => ooxmlElement(chartName(local),[],children);
-  const val = (local, value) => ooxmlElement(chartName(local),[props('val',value)]);
-  const attr = (element, name, value) => setOoxmlAttribute(element,ooxmlName('',name,''),String(value));
-  const ensure = (owner, name, before) => {
-    const current = firstChild(owner,name);
-    if (current) return current;
-    const created = node(name);
-    insertBeforeNamedChildren(owner,created,before);
-    return created;
-  };
-  const upsert = (owner, name, value, order) => {
-    const element = firstChild(owner,name);
-    if (element) attr(element,'val',value);
-    else insertBeforeNamedChildren(owner,val(name,value),order.slice(order.indexOf(name)+1));
-  };
-  const rich = text => {
-    const a = (local, children = []) => ooxmlElement(ooxmlName('a',local,drawingNamespace),[],children);
-    const body = a('p',[a('r',[a('t',[{ kind:'text',value:text }])])]);
-    const item = node('rich',[a('bodyPr'),a('lstStyle'),body]);
-    setOoxmlAttribute(item,ooxmlName('xmlns','a','http://www.w3.org/2000/xmlns/'),drawingNamespace);
-    return node('tx',[item]);
-  };
-  const validateText = text => {
-    if (typeof text !== 'string' || text.length > 512 || /[\u0000-\u0008\u000b\u000c\u000e-\u001f]/u.test(text)) {
-      throw new TypeError('PPTX chart text must contain at most 512 valid characters');
-    }
-    return text;
-  };
-  const setRichText = (owner, text) => {
-    const prior = firstChild(owner,'tx');
-    if (!prior) {
-      insertBeforeNamedChildren(owner,rich(text),owner.name.localName === 'dLbl' ? LABEL_ORDER.slice(2)
-        : ['layout','overlay','spPr','txPr','extLst']);
-      return;
-    }
-    const runs = allDescendants(firstChild(prior,'rich')).filter(item => item.name.localName === 't');
-    if (runs.length !== 1) throw new Error('PPTX chart title or label has complex or linked text');
-    setElementText(runs[0],text);
-  };
-  switch (command.kind) {
-    case 'presentation.setChartLayout': {
-      const existing = firstChild(area,'layout');
-      const manual = firstChild(existing,'manualLayout');
-      if (command.mode === 'automatic') {
-        if (manual) {
-          removeNode(existing,manual);
-          if (!elementChildren(existing).length) removeNode(area,existing);
-        }
-      } else if (command.mode === 'compact') {
-        const layout = ensure(area,'layout',elementChildren(area).map(item => item.name.localName));
-        const target = ensure(layout,'manualLayout',['extLst']);
-        const values = {layoutTarget:'inner',xMode:'edge',yMode:'edge',wMode:'factor',hMode:'factor',x:'0.20',y:'0.25',w:'0.65',h:'0.48'};
-        for (const [name,value] of Object.entries(values)) upsert(target,name,value,[...Object.keys(values),'extLst']);
-      } else throw new TypeError('Choose automatic or compact PPTX chart layout');
-      break;
-    }
-    case 'presentation.setChartStyle': {
-      if (![10,26].includes(command.style)) throw new TypeError('PPTX chart style must be preset 10 or 26');
-      if (!readPptxChartAppearance(chartSpace,area).canSetStyle) throw new Error('PPTX chart uses an alternate style definition');
-      upsert(chartSpace,'style',command.style,['style','clrMapOvr','pivotSource','protection','chart','spPr','txPr','externalData','printSettings','userShapes','extLst']);
-      break;
-    }
-    case 'presentation.setChartAxisTitle': {
-      const axis = chartAxes(area,plot)[command.axis];
-      if (!axis || !['category','value'].includes(command.axis)) throw new Error('PPTX chart axis was not found');
-      const text = validateText(command.text);
-      if (text === readTitle(firstChild(axis,'title'))) break;
-      if (!text.trim()) {
-        const existing = firstChild(axis,'title');
-        if (existing) removeNode(axis,existing);
-        break;
-      }
-      const title = ensure(axis,'title',AXIS_TITLE_BEFORE);
-      setRichText(title,text);
-      break;
-    }
-    case 'presentation.setChartLegend': {
-      const existing = firstChild(chart,'legend');
-      if (command.position === null) {
-        if (existing) removeNode(chart,existing);
-        break;
-      }
-      if (!LEGEND_POSITIONS.includes(command.position)) throw new TypeError('Invalid PPTX chart legend position');
-      const legend = ensure(chart,'legend',CHART_ORDER.slice(CHART_ORDER.indexOf('legend')+1));
-      upsert(legend,'legendPos',command.position,['legendPos','legendEntry','layout','overlay','spPr','txPr','extLst']);
-      if (!existing) upsert(legend,'overlay','0',['overlay','spPr','txPr','extLst']);
-      break;
-    }
-    case 'presentation.setChartDataLabels': {
-      const positions = plot.name.localName === 'barChart' ? ['ctr','inEnd','inBase','outEnd'] : ['ctr','t','b','l','r'];
-      if (!positions.includes(command.position) || ![command.showValue,command.showSeries,command.showCategory].every(x => typeof x === 'boolean')
-        || typeof command.separator !== 'string' || command.separator.length > 32) throw new TypeError('Invalid PPTX data label settings');
-      validateText(command.separator);
-      const labels = ensure(plot,'dLbls',['gapWidth','overlap','dropLines','hiLowLines','upDownBars','marker','smooth','axId','extLst']);
-      if (boolean(valueOf(labels,'delete'))) upsert(labels,'delete','0',LABEL_ORDER);
-      upsert(labels,'dLblPos',command.position,LABEL_ORDER);
-      for (const field of ['showValue','showSeries','showCategory']) upsert(labels,FLAG_XML[field],command[field] ? '1' : '0',LABEL_ORDER);
-      const separator = ensure(labels,'separator',LABEL_ORDER.slice(LABEL_ORDER.indexOf('separator')+1));
-      setElementText(separator,command.separator);
-      break;
-    }
-    case 'presentation.setChartPointLabel': {
-      const series = elementChildren(plot,'ser').find((item,index) => (number(valueOf(item,'idx')) ?? index) === command.seriesIndex);
-      const cache = pointCache(series);
-      if (!series || !Number.isInteger(command.pointIndex)
-        || !elementChildren(cache,'pt').some(point => number(attribute(point,'idx')) === command.pointIndex)) throw new Error('PPTX chart data point was not found');
-      const text = validateText(command.text);
-      if (!text.trim()) throw new TypeError('Enter a non-empty PPTX chart point label');
-      let labels = firstChild(series,'dLbls');
-      if (!labels) {
-        const baseline = firstChild(plot,'dLbls');
-        labels = baseline ? cloneOoxmlNode(baseline) : node('dLbls');
-        insertBeforeNamedChildren(series,labels,['trendline','errBars','cat','val','shape','smooth','extLst']);
-      }
-      let point = elementChildren(labels,'dLbl').find(item => number(valueOf(item,'idx')) === command.pointIndex);
-      if (!point) {
-        point = node('dLbl',[val('idx',command.pointIndex),rich(text)]);
-        insertBeforeNamedChildren(labels,point,LABEL_ORDER.slice(1));
-      } else if (text !== readTitle(point)) setRichText(point,text);
-      const order = ['idx','delete','layout','tx',...LABEL_ORDER.slice(2)];
-      if (boolean(valueOf(point,'delete'))) upsert(point,'delete','0',order);
-      upsert(point,'dLblPos',plot.name.localName === 'barChart' ? 'outEnd' : 't',order);
-      for (const local of Object.values(FLAG_XML)) upsert(point,local,'0',order);
-      break;
-    }
-  }
 }

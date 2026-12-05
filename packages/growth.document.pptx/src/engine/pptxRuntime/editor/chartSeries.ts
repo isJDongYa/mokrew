@@ -1,9 +1,11 @@
 import { readChartWorkbookSeries, readChartWorkbookValues } from '@mokrew/document/drawing/chart-workbook';
 import type { ChartWorkbookCellValues } from '@mokrew/document/drawing/chart-workbook';
+import { stagedOfficeChartWorksheet } from '@mokrew/document/drawing/chart-creation';
 import { sheetColumn, sheetRange } from '@mokrew/document/sheet-layout';
 import type { PptxChartSeriesSources, PptxChartSourceEdit } from '../ast/chartSources.js';
 import { withChartCache } from '../ast/chartSources.js';
 import { canUsePptxLogScale } from '../ast/chartAppearance.js';
+import type { PptxNewChart } from '../ast/chartInsertion.js';
 
 type Series = Readonly<{
   index: number;
@@ -28,6 +30,7 @@ type ChartDrawing = Readonly<{
   sourceWorkbook?: Readonly<{ kind: string; partPath?: string }>;
   chartAppearance?: Appearance;
   sourceCellValues?: ChartWorkbookCellValues;
+  chartSeed?: PptxNewChart;
   plots?: readonly Readonly<{ series: readonly Series[] }>[];
   series: readonly Series[];
 }>;
@@ -47,7 +50,8 @@ export function editPptxAstChartSeries(chart: ChartDrawing, command: ChartSource
   const workbook = chart.sourceWorkbook;
   const bytes = workbook?.kind === 'embedded' && workbook.partPath && /\.xlsx$/iu.test(workbook.partPath)
     ? entries.get(workbook.partPath) : undefined;
-  if (!bytes) throw new Error('PPTX chart source edit requires an embedded workbook');
+  const source = bytes ?? (chart.chartSeed && stagedOfficeChartWorksheet(chart.chartSeed.series));
+  if (!source) throw new Error('PPTX chart source edit requires an embedded workbook');
   if ((chart.plots?.length ?? 0) > 1 || !categoryValue.has(chart.chartType)) {
     throw new Error('PPTX chart source edit requires one category/value plot');
   }
@@ -60,7 +64,7 @@ export function editPptxAstChartSeries(chart: ChartDrawing, command: ChartSource
       throw new Error('PPTX chart series insertion requires an unstacked plot with a shared local category range');
     }
     const nameFormula = requiredText(command.nameRange, 'series name cell');
-    const read = readChartWorkbookSeries(bytes, nameFormula, formula, categoryCount, chart.sourceCellValues);
+    const read = readChartWorkbookSeries(source, nameFormula, formula, categoryCount, chart.sourceCellValues);
     const values = Object.freeze(read.values);
     const index = nextIdentity(chart.series, 'index');
     const order = nextIdentity(chart.series, 'order');
@@ -87,7 +91,7 @@ export function editPptxAstChartSeries(chart: ChartDrawing, command: ChartSource
   if (numbers?.kind !== 'numRef' || numbers.formula === undefined || !numbers.cache || categoryCount === undefined) {
     throw new Error('PPTX chart series requires a native numeric reference and category cache');
   }
-  const values = Object.freeze(readChartWorkbookValues(bytes, formula, categoryCount, chart.sourceCellValues));
+  const values = Object.freeze(readChartWorkbookValues(source, formula, categoryCount, chart.sourceCellValues));
   if (numbers.formula === formula && previous.values.length === values.length
     && previous.values.every((value, index) => value === values[index])) return undefined;
   const next = Object.freeze({ ...previous, valueFormula: formula, values,

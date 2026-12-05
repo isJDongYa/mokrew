@@ -126,15 +126,7 @@ export function mountSlideCanvasSelection(paper: HTMLElement, slide: Fields, sig
     event.preventDefault();
     event.stopPropagation();
     const unit = emuPerPoint * (event.shiftKey ? 10 : 1);
-    const shapes = slideTargets(records(slide.elements)).filter(({ shape, parent }) => ids.has(String(shape.id))
-      && !ids.has(String(parent?.id)) && !object(shape.locks).noMove);
-    const commands = shapes.flatMap(({ shape }) => {
-      const bounds = slideShapeBounds(shape);
-      if (!(bounds.width > 0 && bounds.height > 0)) return [];
-      return [{ kind: 'presentation.setShapeTransform', slideId: slide.id, shapeId: shape.id,
-        bounds: { ...bounds, x: bounds.x + arrow[0] * unit, y: bounds.y + arrow[1] * unit } }];
-    });
-    if (commands.length) command({ kind: 'document.batch', commands });
+    command({ kind: 'presentation.nudgeShapes', slideId: slide.id, shapeIds: [...ids], dx: arrow[0] * unit, dy: arrow[1] * unit });
   }, { signal });
 }
 

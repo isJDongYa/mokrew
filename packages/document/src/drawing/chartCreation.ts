@@ -1,7 +1,8 @@
 // @ts-nocheck
 import { ooxmlElement, ooxmlName, serializeOoxmlXml } from '../opc/ooxml/xmlAst.js';
 import { createChartWorkbook } from './chartWorkbookCreation.js';
-export { CHART_WORKBOOK_TYPE } from './chartWorkbookCreation.js';
+export { CHART_WORKBOOK_TYPE, createChartWorkbook, officeChartSeriesReferences, stagedOfficeChartWorksheet } from './chartWorkbookCreation.js';
+export type { OfficeChartSeriesData } from './chartWorkbookCreation.js';
 
 const XMLNS = 'http://www.w3.org/2000/xmlns/';
 const CHART_TYPES = Object.freeze({ bar: 'barChart', line: 'lineChart', pie: 'pieChart' });
@@ -10,7 +11,7 @@ const COLORS = ['4279B5', 'D27645', '408370', '8A63A1', 'B79C46', '6890A1'];
 export function createOfficeChart({ profile, workbookRelationshipId, chartType, title = '', series, explicitPaint = false }) {
   const typeName = CHART_TYPES[chartType];
   if (!typeName) throw new TypeError(`Office chart type is unsupported: ${chartType}`);
-  const values = validateSeries(series);
+  const values = validateOfficeChartSeries(series);
   const workbook = createChartWorkbook(values, profile.conformance === 'strict');
   const c = profile.chart;
   const a = profile.drawingml;
@@ -135,7 +136,7 @@ function axis(c, kind, id, cross, position) {
   ]);
 }
 
-function validateSeries(value) {
+export function validateOfficeChartSeries(value) {
   if (!Array.isArray(value) || value.length === 0) throw new TypeError('Office chart series must be a non-empty array');
   return value.map((item, index) => {
     if (!item || typeof item !== 'object' || Array.isArray(item)) throw new TypeError(`Office chart series ${index} must be an object`);
