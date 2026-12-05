@@ -306,6 +306,7 @@ try {
       astRender: ['./check-pptx-ast-render-desktop.mjs', 'pptxAstRenderFixtures', 'checkPptxAstRenderDesktop'],
       astIO: ['./check-pptx-ast-io-desktop.mjs', 'pptxAstIoFixtures', 'checkPptxAstIoDesktop'],
       presentationGraph: ['./check-pptx-presentation-graph-desktop.mjs', 'pptxPresentationGraphFixtures', 'checkPptxPresentationGraphDesktop'],
+      drawingTree: ['./check-pptx-drawing-tree-desktop.mjs', 'pptxDrawingTreeFixtures', 'checkPptxDrawingTreeDesktop'],
       oleFallback: ['./check-pptx-ole-fallback-desktop.mjs', 'pptxOleFallbackFixtures', 'checkPptxOleFallbackDesktop'],
       oleAttachments: ['./check-pptx-attachments-desktop.mjs', 'pptxAttachmentsFixtures', 'checkPptxAttachmentsDesktop'],
       diagrams: ['./check-pptx-diagrams-desktop.mjs', 'pptxDiagramFixtures', 'checkPptxDiagramsDesktop'],

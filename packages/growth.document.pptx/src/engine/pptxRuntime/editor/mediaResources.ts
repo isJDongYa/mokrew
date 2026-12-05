@@ -1,0 +1,259 @@
+// @ts-nocheck
+import { randomUUID } from 'node:crypto';
+import { posix } from 'node:path';
+import { createNodeMeta } from '@mokrew/document/metadata/metadata';
+import { sha256Hex } from '@mokrew/document/metadata/sha256';
+import { allocatePptxNativeId, PPTX_MAX_SHAPE_ID } from '../ast/nodeIdentity.js';
+import { AUDIO_FORMATS, IMAGE_FORMATS, VIDEO_FORMATS } from '../presentation/editorConstants.js';
+import { audioBytes, imageBytes, videoBytes } from '../presentation/editorSlideLifecycle.js';
+import { nonemptyString, string, validateBounds } from '../presentation/editorXmlSupport.js';
+
+const actions = Object.freeze({
+  'presentation.addAudio': { mediaType: 'audio', type: 'insert' },
+  'presentation.addVideo': { mediaType: 'video', type: 'insert' },
+  'presentation.replaceAudio': { mediaType: 'audio', type: 'source' },
+  'presentation.replaceVideo': { mediaType: 'video', type: 'source' },
+  'presentation.setMediaPoster': { type: 'poster' },
+  'presentation.addMediaCaption': { mediaType: 'video', type: 'caption' },
+});
+const crop = Object.freeze({ left: 0, top: 0, right: 0, bottom: 0 });
+export const isPptxMediaResourceEdit = kind => Object.hasOwn(actions, kind);
+
+export function editPptxMediaResource(ast, command) {
+  const action = actions[command.kind];
+  const index = ast.presentation.slides.findIndex(slide => slide.id === command.slideId);
+  if (index < 0) throw new Error(`PPTX slide was not found: ${command.slideId}`);
+  const slide = ast.presentation.slides[index];
+  const inserted = action.type === 'insert';
+  const current = inserted ? newMediaShape(ast, slide, command, action.mediaType) : findShape(slide.elements, command.shapeId);
+  if (!current) throw new Error(`PPTX shape was not found: ${command.shapeId}`);
+  if (!['audio', 'video'].includes(current.type) || action.mediaType && current.type !== action.mediaType) {
+    throw new TypeError(`PPTX shape is not ${action.mediaType ?? 'audio or video'}: ${current.id}`);
+  }
+  const sourceInfo = ast.mediaSourcesBySlide?.[slide.id];
+  const pending = ast.mediaResourceChanges?.[slide.id]?.[current.id] ?? {};
+  const occupied = usedRelationshipIds(ast, slide, sourceInfo);
+  const group = action.type === 'insert' || action.type === 'source'
+    ? editSource(ast, slide, current, pending, command, occupied, sourceInfo, inserted)
+    : action.type === 'poster' ? editPoster(ast, slide, current, command.poster, occupied)
+      : editCaption(ast, slide, current, pending, command, occupied);
+  if (!group) return undefined;
+
+  const { field, properties, change, asset } = group;
+  const nodeId = `pptx:shape:${slide.id}:${current.id}`;
+  const meta = createNodeMeta({ ...ast.meta, dirtyState: 'modified' });
+  const targetMeta = createNodeMeta({
+    nodeId, ...current.meta, dirtyState: inserted || current.meta?.dirtyState === 'created' ? 'created' : 'modified',
+  });
+  const elements = editElementList(slide.elements, current.id, inserted, current, properties, targetMeta);
+  const direct = editElementList(slide.directElements ?? slide.elements, current.id, inserted, current, properties);
+  const slides = [...ast.presentation.slides];
+  slides[index] = Object.freeze({ ...slide, elements, directElements: direct });
+  const changes = Object.freeze({ ...pending, ...change, ...(inserted ? { inserted: slide.elements.length } : {}) });
+  const mediaResourceChanges = Object.freeze({
+    ...ast.mediaResourceChanges,
+    [slide.id]: Object.freeze({ ...ast.mediaResourceChanges?.[slide.id], [current.id]: changes }),
+  });
+  const changedNodeIds = Object.freeze(inserted ? [`pptx:slide:${slide.id}`, nodeId] : [nodeId]);
+  return Object.freeze({
+    ast: Object.freeze({
+      ...ast, meta,
+      presentation: Object.freeze({ ...ast.presentation, meta, slides: Object.freeze(slides) }),
+      dirtyNodeIds: Object.freeze([...new Set([...ast.dirtyNodeIds, ...changedNodeIds])]),
+      dirtyFields: Object.freeze({
+        ...ast.dirtyFields, [nodeId]: Object.freeze([...new Set([...(ast.dirtyFields[nodeId] ?? []), 'mediaResources'])]),
+      }),
+      mediaResourceChanges,
+      ...(asset ? {
+        mediaAssets: Object.freeze({ ...ast.mediaAssets, [asset.path]: asset.content }),
+        resourcePaths: Object.freeze([...new Set([...ast.resourcePaths, asset.path])].sort()),
+        resourceMimeTypes: Object.freeze({ ...ast.resourceMimeTypes, [asset.path]: asset.content.mimeType }),
+      } : {}),
+    }),
+    changed: true,
+    changedNodeIds,
+    structuralChanges: Object.freeze([Object.freeze(inserted
+      ? { kind: 'insert', nodeId, parentNodeId: changedNodeIds[0], position: slide.elements.length }
+      : { kind: 'property', nodeId, property: field, before: current[field], after: properties[field] })]),
+    inverse: Object.freeze(inserted ? { kind: 'presentation.deleteShape', slideId: slide.id, shapeId: current.id }
+      : { kind: 'pptx.internal.restore', commandKind: command.kind }),
+  });
+}
+
+function newMediaShape(ast, slide, command, type) {
+  const used = new Set(['1', ...(ast.retiredIdentities.shapes[slide.id] ?? [])]);
+  visitShapes(slide.elements, shape => used.add(shape.id));
+  return Object.freeze({
+    id: allocatePptxNativeId(used, 1, PPTX_MAX_SHAPE_ID, command.shapeId),
+    type,
+    name: nonemptyString(command.name, 'name'),
+    ...(command.alt ? { description: string(command.alt, 'alt') } : {}),
+    bounds: validateBounds(command.bounds),
+    transformExplicit: true,
+    locks: Object.freeze({ noChangeAspect: true }),
+    crop,
+  });
+}
+
+function editSource(ast, slide, shape, pending, command, occupied, info, inserted) {
+  const bytes = shape.type === 'audio' ? audioBytes(command) : videoBytes(command);
+  const extension = (shape.type === 'audio' ? AUDIO_FORMATS : VIDEO_FORMATS)[command.mimeType];
+  const asset = makeAsset(ast, slide.id, shape.id, shape.type, extension, command.mimeType, bytes);
+  if (shape.resourceId === asset.path && shape.mimeType === command.mimeType) return undefined;
+  const original = shape.relationshipId;
+  const oldExtension = shape.mediaExtensionRelationshipId;
+  const ownPrimaryReferences = oldExtension === original ? 2 : 1;
+  if (!inserted && !pending.source) validateMediaRelationships(info, shape);
+  const roles = pending.source ? {
+    relationshipId: pending.source.relationshipId, extensionRelationshipId: pending.source.extensionRelationshipId,
+  } : {
+    relationshipId: original && (info?.references[original] ?? 0) <= ownPrimaryReferences
+      ? original : reserveRelationship(occupied, shape.id, 'Source'),
+    ...(oldExtension ? {
+      extensionRelationshipId: oldExtension === original ? undefined : (info?.references[oldExtension] ?? 0) <= 1
+        ? oldExtension : reserveRelationship(occupied, shape.id, 'Extension'),
+    } : {}),
+  };
+  const source = Object.freeze({ ...roles, resourceId: asset.path });
+  return {
+    field: 'resourceId', change: { source }, asset,
+    properties: {
+      resourceId: asset.path, mimeType: command.mimeType, externalSource: undefined,
+      relationshipId: source.relationshipId,
+      mediaExtensionRelationshipId: oldExtension === original && oldExtension ? source.relationshipId
+        : source.extensionRelationshipId ?? pending.captionMediaRelationshipId,
+    },
+  };
+}
+
+function validateMediaRelationships(info, shape) {
+  const roles = info?.relationships ?? [];
+  const source = roles.find(link => link.id === shape.relationshipId);
+  const supported = ['media', shape.type];
+  if (!source || !supported.includes(source.type.split('/').at(-1))) {
+    throw new Error(`PPTX ${shape.type} relationship is missing: ${shape.id}`);
+  }
+  const extension = shape.mediaExtensionRelationshipId && roles.find(link => link.id === shape.mediaExtensionRelationshipId);
+  if (extension && (extension.targetMode !== source.targetMode
+    || (extension.targetMode === 'External' ? extension.target !== source.target : extension.resolvedTarget !== source.resolvedTarget))) {
+    throw new Error(`PPTX ${shape.type} extension relationship does not match its media source: ${shape.id}`);
+  }
+}
+
+function editPoster(ast, slide, shape, input, occupied) {
+  if (input === null) {
+    if (!shape.posterRelationshipId) return undefined;
+    return {
+      field: 'posterResourceId', change: { poster: null },
+      properties: { posterResourceId: undefined, posterMimeType: undefined, posterRelationshipId: undefined, posterExternalSource: undefined },
+    };
+  }
+  if (!input || typeof input !== 'object' || Array.isArray(input)) throw new TypeError('PPTX media poster must be an image object or null');
+  const asset = makeAsset(ast, slide.id, shape.id, 'poster', IMAGE_FORMATS[input.mimeType], input.mimeType, imageBytes(input));
+  if (shape.posterResourceId === asset.path) return undefined;
+  const poster = Object.freeze({ relationshipId: reserveRelationship(occupied, shape.id, 'Poster'), resourceId: asset.path });
+  return {
+    field: 'posterResourceId', change: { poster }, asset,
+    properties: { posterResourceId: asset.path, posterMimeType: input.mimeType, posterRelationshipId: poster.relationshipId, posterExternalSource: undefined },
+  };
+}
+
+function editCaption(ast, slide, shape, pending, command, occupied) {
+  const label = nonemptyString(command.label, 'caption label');
+  const language = command.language === undefined ? undefined : Intl.getCanonicalLocales(command.language)[0];
+  if (label.length > 256 || /[\u0000-\u001f]/u.test(label)) throw new TypeError('PPTX caption label is invalid');
+  if (typeof command.dataBase64 !== 'string' || command.dataBase64.length > 1_400_000) {
+    throw new TypeError('PPTX caption data must contain at most 1 MiB of UTF-8 WebVTT');
+  }
+  const bytes = Buffer.from(command.dataBase64, 'base64');
+  const source = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  if (bytes.length > 1024 * 1024 || bytes.toString('base64') !== command.dataBase64
+    || !/^WEBVTT(?:[ \t][^\r\n]*)?(?:\r\n|\r|\n|$)/u.test(source)) throw new TypeError('PPTX caption must be a WebVTT file');
+  const asset = makeAsset(ast, slide.id, shape.id, 'caption', 'vtt', 'text/vtt', bytes);
+  const caption = Object.freeze({
+    id: '{' + randomUUID().toUpperCase() + '}', label, ...(language ? { language } : {}),
+    relationshipId: reserveRelationship(occupied, shape.id, 'Caption'), resourceId: asset.path,
+  });
+  const captionMediaRelationshipId = pending.captionMediaRelationshipId
+    ?? (shape.mediaExtensionRelationshipId ? undefined : reserveRelationship(occupied, shape.id, 'Extension'));
+  const displayLocation = shape.mediaCaptions?.[0]?.displayLocation ?? 'media';
+  return {
+    field: 'mediaCaptions', asset,
+    change: {
+      captions: Object.freeze([...(pending.captions ?? []), caption]),
+      ...(captionMediaRelationshipId ? { captionMediaRelationshipId } : {}),
+    },
+    properties: {
+      mediaCaptions: Object.freeze([...(shape.mediaCaptions ?? []), Object.freeze({ ...caption, displayLocation })]),
+      ...(captionMediaRelationshipId ? { mediaExtensionRelationshipId: captionMediaRelationshipId } : {}),
+    },
+  };
+}
+
+function usedRelationshipIds(ast, slide, info) {
+  const authored = info?.relationships ?? ast.source.relationshipSets
+    .find(set => set.sourcePart === slide.partPath)?.relationships ?? [];
+  const occupied = new Set(authored.map(link => link.id));
+  for (const edit of Object.values(ast.mediaResourceChanges?.[slide.id] ?? {})) {
+    for (const link of [edit.source, edit.poster, ...(edit.captions ?? [])]) if (link) occupied.add(link.relationshipId);
+    if (edit.source?.extensionRelationshipId) occupied.add(edit.source.extensionRelationshipId);
+    if (edit.captionMediaRelationshipId) occupied.add(edit.captionMediaRelationshipId);
+  }
+  return occupied;
+}
+
+function reserveRelationship(occupied, shapeId, role) {
+  const base = 'rIdMokrewMedia' + shapeId + role;
+  let id = base;
+  for (let index = 1; occupied.has(id); index += 1) id = base + '_' + index;
+  occupied.add(id);
+  return id;
+}
+
+function makeAsset(ast, slideId, shapeId, role, extension, mimeType, bytes) {
+  const directory = posix.join(posix.dirname(ast.presentation.partPath), 'media');
+  const token = sha256Hex(bytes).slice(0, 24);
+  const stem = `mokrew-${role}-${slideId}-${shapeId}-${token}`;
+  const source = new Set(ast.source.parts.map(part => part.partPath));
+  const dataBase64 = Buffer.from(bytes).toString('base64');
+  const content = Object.freeze({ mimeType, dataBase64 });
+  for (let index = 0;; index += 1) {
+    const candidate = posix.join(directory, stem + (index ? '-' + index : '') + '.' + extension);
+    const staged = ast.mediaAssets?.[candidate];
+    if (!source.has(candidate) && (!staged || staged.mimeType === mimeType && staged.dataBase64 === dataBase64)) {
+      return { path: candidate, content };
+    }
+  }
+}
+
+function visitShapes(elements, visit) {
+  for (const element of elements) {
+    visit(element);
+    if (element.children) visitShapes(element.children, visit);
+  }
+}
+
+function findShape(elements, id) {
+  for (const shape of elements) {
+    if (shape.id === id) return shape;
+    const found = shape.children && findShape(shape.children, id);
+    if (found) return found;
+  }
+}
+
+function editElementList(elements, id, inserted, current, properties, meta) {
+  if (inserted) return Object.freeze([...elements, Object.freeze({ ...current, ...properties, ...(meta ? { meta } : {}) })]);
+  let changed = false;
+  const next = elements.map(shape => {
+    if (shape.id === id) {
+      changed = true;
+      return Object.freeze({ ...shape, ...properties, ...(meta ? { meta } : {}) });
+    }
+    if (!shape.children) return shape;
+    const children = editElementList(shape.children, id, false, current, properties, meta);
+    if (children === shape.children) return shape;
+    changed = true;
+    return Object.freeze({ ...shape, children });
+  });
+  return changed ? Object.freeze(next) : elements;
+}

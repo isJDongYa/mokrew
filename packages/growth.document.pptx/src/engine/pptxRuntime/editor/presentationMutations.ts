@@ -5,6 +5,10 @@ import { normalizePptxTablePaint, pptxTablePaintRegion } from '../presentation/t
 import { setPptxAstSlideLayout } from '../ast/slideLayout.js';
 import { addPptxAstSlide, deletePptxAstSlide, duplicatePptxAstSlide } from '../ast/slideLifecycle.js';
 import { setPptxAstViewProperties } from '../ast/viewProperties.js';
+import {
+  allocatePptxPresentationPropertiesPath, DEFAULT_PPTX_PRINT_PROPERTIES, PPTX_HANDOUT_COUNTS,
+  PPTX_PRINT_PROPERTIES_NODE, pptxHandoutPrintLayout,
+} from '../ast/printProperties.js';
 import { editPptxAstShowOrganization } from '../ast/showOrganization.js';
 import { pastePptxAstTableRange } from '../ast/tableRange.js';
 import { applyPptxAstSlideTransition } from '../ast/slideTransition.js';
@@ -35,6 +39,9 @@ export function applyPptxAstCommand(ast, command, options = {}) {
   if (command.kind === 'presentation.deleteSlide') return deletePptxAstSlide(ast, command);
   if (command.kind === 'presentation.setSlideLayout') return setPptxAstSlideLayout(ast, command);
   if (command.kind === 'presentation.setViewProperties') return setPptxAstViewProperties(ast, command);
+  if (command.kind === 'presentation.setPrintProperties' || command.kind === 'presentation.setHandoutLayout') {
+    return setPrintProperties(ast, command);
+  }
   if (command.kind === 'presentation.pasteTableRange') return pastePptxAstTableRange(ast, command);
   const tableStructure = editPptxAstTableStructure(ast, command);
   if (tableStructure) return tableStructure;
@@ -1008,6 +1015,68 @@ function setShowProperties(ast, command) {
     inverse: { kind: command.kind, ...previous },
     presentation: { ...ast.presentation, showProperties: value },
   });
+}
+
+const printOutputs = new Set(['slides', 'notes', 'outline', ...PPTX_HANDOUT_COUNTS.map(count => 'handouts' + count)]);
+const printBooleanFields = [
+  ['frameSlides', 'frame slides'],
+  ['printHiddenSlides', 'hidden slides'],
+  ['scaleToFitPaper', 'scale to fit paper'],
+];
+
+function setPrintProperties(ast, command) {
+  const presentation = ast.presentation;
+  const previous = presentation.printProperties;
+  const values = { ...command };
+  if (command.kind === 'presentation.setHandoutLayout') {
+    if (!presentation.handoutMasters.some(master => master.partPath === command.masterPartPath)) {
+      throw new Error('PPTX handout master was not found: ' + command.masterPartPath);
+    }
+    if (!PPTX_HANDOUT_COUNTS.includes(command.count)) {
+      throw new TypeError('PPTX handout layout accepts 1, 2, 3, 4, 6 or 9 slides per page');
+    }
+    values.printWhat = 'handouts' + command.count;
+  }
+  const next = { ...(previous ?? DEFAULT_PPTX_PRINT_PROPERTIES) };
+  const fields = [];
+  const update = (field, value) => {
+    if (!previous || next[field] !== value) {
+      next[field] = value;
+      fields.push(field);
+    }
+  };
+  if (values.printWhat !== undefined) {
+    if (!printOutputs.has(values.printWhat)) throw new TypeError('Invalid PPTX print output selection');
+    update('printWhat', values.printWhat);
+  }
+  if (values.colorMode !== undefined) {
+    if (!['clr', 'gray', 'bw'].includes(values.colorMode)) throw new TypeError('Invalid PPTX print color');
+    update('colorMode', values.colorMode);
+  }
+  for (const [field, label] of printBooleanFields) {
+    const value = values[field];
+    if (value === undefined) continue;
+    if (typeof value !== 'boolean') throw new TypeError('Invalid PPTX print ' + label + ' setting');
+    update(field, value);
+  }
+  if (!fields.length) return noChange(ast);
+  const printProperties = Object.freeze(next);
+  const partPath = ast.source.presentationPropertiesPart ?? allocatePptxPresentationPropertiesPath(
+    presentation.partPath, ast.source.parts.map(part => part.partPath),
+  );
+  const handoutMasters = fields.includes('printWhat') ? Object.freeze(presentation.handoutMasters.map(master =>
+    Object.freeze({ ...master, printLayout: pptxHandoutPrintLayout(printProperties, partPath) }))) : presentation.handoutMasters;
+  const edit = rootChange(ast, {
+    nodeId: PPTX_PRINT_PROPERTIES_NODE,
+    dirtyFields: fields,
+    presentation: { ...presentation, handoutMasters, printProperties },
+    structuralChange: {
+      kind: 'property', nodeId: PPTX_PRINT_PROPERTIES_NODE, property: 'printProperties',
+      before: previous, after: printProperties,
+    },
+    inverse: { kind: 'pptx.internal.restore', commandKind: command.kind },
+  });
+  return Object.freeze({ ...edit, reportChangedParts: true });
 }
 
 function transitionCommandValue(transition) {

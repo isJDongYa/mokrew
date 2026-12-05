@@ -1,0 +1,72 @@
+// @ts-nocheck
+import { posix } from 'node:path';
+import { sha256Hex } from '@mokrew/document/metadata/sha256';
+import { IMAGE_FORMATS } from '../presentation/editorConstants.js';
+import { imageBytes } from '../presentation/editorSlideLifecycle.js';
+import { pptxNaturalPictureSize } from '../presentation/pictureResources.js';
+
+export function preparePptxTextPictures(ast, slide, sourcePart, resourceEntries, paint, profile) {
+  const authored = ast.source.relationshipSets.find(set => set.sourcePart === sourcePart)?.relationships ?? [];
+  const relationships = new Map(authored.map(relation => [relation.id, relation]));
+  const staged = ast.textPictureAssets;
+  let assets = staged;
+  const imageType = profile.relationshipAttributes + '/image';
+  const relate = (part, asset) => {
+    relationships.set(asset.relationshipId, {
+      id: asset.relationshipId, type: imageType, targetMode: 'Internal', resolvedTarget: part,
+    });
+  };
+  for (const [part, asset] of Object.entries(staged ?? {})) {
+    if (asset.slideId === slide.id) relate(part, asset);
+  }
+
+  let prepared = paint;
+  if (paint?.kind === 'image') {
+    const { mimeType, dataBase64, relationshipId, ...properties } = paint;
+    if (relationshipId !== undefined) {
+      if (mimeType !== undefined || dataBase64 !== undefined) throw new TypeError('PPTX text image requires either a relationshipId or image data');
+      const link = relationships.get(relationshipId);
+      if (link?.type !== imageType || link.targetMode !== 'Internal'
+          || (!resourceEntries?.has(link.resolvedTarget) && !staged?.[link.resolvedTarget])) {
+        throw new Error('PPTX text image relationship is stale or mismatched: ' + relationshipId);
+      }
+      prepared = { ...properties, relationshipId };
+    } else {
+      const bytes = imageBytes({ mimeType, dataBase64 });
+      if (!pptxNaturalPictureSize(bytes, mimeType)) throw new TypeError('PPTX text fill picture cannot be decoded');
+      const base64 = Buffer.from(bytes).toString('base64');
+      const reused = Object.values(staged ?? {}).find(asset => asset.slideId === slide.id && asset.mimeType === mimeType && asset.dataBase64 === base64);
+      if (reused) {
+        prepared = { ...properties, relationshipId: reused.relationshipId };
+      } else {
+        const digest = sha256Hex(bytes).slice(0, 24);
+        const id = freeIdentifier('rIdMokrewText' + digest, '', candidate => relationships.has(candidate));
+        const folder = posix.join(posix.dirname(ast.presentation.partPath), 'media');
+        const stem = posix.join(folder, 'mokrew-text-' + slide.id + '-' + digest);
+        const part = freeIdentifier(stem, '.' + IMAGE_FORMATS[mimeType], candidate => resourceEntries?.has(candidate) || Object.hasOwn(staged ?? {}, candidate));
+        const asset = Object.freeze({ slideId: slide.id, relationshipId: id, mimeType, dataBase64: base64 });
+        relate(part, asset);
+        assets = Object.freeze({ ...staged, [part]: asset });
+        prepared = { ...properties, relationshipId: id };
+      }
+    }
+  }
+
+  const entries = assets ? new Map(resourceEntries) : resourceEntries ?? new Map();
+  const overrides = { ...ast.source.contentTypes.overrides };
+  for (const [part, asset] of Object.entries(assets ?? {})) {
+    if (asset.slideId !== slide.id) continue;
+    entries.set(part, Buffer.from(asset.dataBase64, 'base64'));
+    overrides['/' + part] = asset.mimeType;
+  }
+  return {
+    prepared, assets, entries, relationshipMap: relationships,
+    contentTypes: { ...ast.source.contentTypes, overrides },
+  };
+}
+
+function freeIdentifier(base, extension, used) {
+  let candidate = base + extension;
+  for (let index = 1; used(candidate); index += 1) candidate = base + '_' + index + extension;
+  return candidate;
+}

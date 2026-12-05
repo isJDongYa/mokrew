@@ -26,10 +26,11 @@ import { CHART_WORKBOOK_TYPE } from '@mokrew/document/drawing/chart-creation';
 import { arrangeTopLevelPptxShapes } from './shapeArrangement.js';
 import { validatePptxTransitionEffect } from './transitionValidation.js';
 import { relativePptxShapePosition } from './shapeOrder.js';
-import { PPTX_MEDIA_TRACK_EXTENSION, PPTX_MEDIA_TRACK_RELATIONSHIP } from './editorConstants.js';
+import { PPTX_MEDIA_TRACK_RELATIONSHIP } from './editorConstants.js';
 import { SLIDE_CONTENT_TYPE, NOTES_CONTENT_TYPE, COMMENTS_CONTENT_TYPE, COMMENT_AUTHORS_CONTENT_TYPE, LEGACY_COMMENT_PRESENCE_EXTENSION_URI, CHART_CONTENT_TYPE, IMAGE_FORMATS, VIDEO_FORMATS, AUDIO_FORMATS, SLIDE_SIZE_TYPES, CATEGORY_VALUE_CHARTS, INSERTABLE_PRESET_SHAPES, INSERTABLE_CONNECTOR_PRESETS, BASIC_ENTRANCE_ANIMATIONS, ANIMATION_TRIGGER_NODE_TYPES, SAFE_PPTX_TEXT_ACTIONS, PPTX_RELATIVE_SHAPE_ACTIONS, SECTION_EXTENSION_URI, MEDIA_EXTENSION_URI, MEDIA_RELATIONSHIP_TYPE } from './editorConstants.js';
 import { slideEditContext, requiredSlide, requiredShape, drawingLockContext, setShapeLocks, directShapeIdentity, shapeLockEnabled, assertShapeUnlocked, explicitShapeTransform, assertShapeTransformUnlocked, selectedTopLevelShapes, assertShapeArrangementUnlocked, projectedArrangementBounds, allShapeNodes, shapeIdentity, placeholderType, ensureTextBody, createTextBody, replaceTextBodyParagraphs, paragraphElement, textCharacterPropertiesElement, tabStopListElement, highlightElement, runHyperlinkElement, textSpacingElement, bulletElement, textElement, ensureTransform, transformElement, ensureShapeProperties, setSolidFill, solidFillElement, setLine, removeFillChildren, replaceOrderedChildren, replaceString, distributeText, setElementText, validateParagraphs, validateBounds, allocateSlideId, allocateShapeId, allocateRelationshipId, allocateSiblingPart, allocatePart, relationshipPart, relativeTarget, deletePart, insertionPosition, existingPosition, insertElementAt, insertBeforeNamedChildren, ensureChild, findParent, removeNode, root, elementChildren, elementChildrenInNamespace, firstChildInNamespace, firstChild, allDescendants, descendants, firstDescendant, attribute, elementText, paragraphAlignment, validateColor, validatedId, nonemptyString, string, safeInteger, positiveSafeInteger, nonnegativeInteger, finite, textCoordinate32, positiveFinite, nonnegativeFinite, percentageNumber, requiredBoolean, xmlToken } from './editorXmlSupport.js';
 import { mediaShapeKind, removeAnimationsForShape } from './editorAnimationComments.js';
+import { appendPptxCaptionMarkup, createPptxMediaExtension, createPptxMediaPicture } from './mediaMarkup.js';
 import {
   audioBytes,
   imageBytes,
@@ -538,13 +539,13 @@ function fitPicture(slot, dimensions) {
 
 export function applyPptxAddVideoEdit(entries, command) {
   applyPptxAddMediaEdit(entries, command, {
-    formats: VIDEO_FORMATS, bytes: videoBytes, relationshipKind: 'video', mediaElement: 'videoFile', stem: 'video',
+    formats: VIDEO_FORMATS, bytes: videoBytes, relationshipKind: 'video', stem: 'video',
   });
 }
 
 export function applyPptxAddAudioEdit(entries, command) {
   applyPptxAddMediaEdit(entries, command, {
-    formats: AUDIO_FORMATS, bytes: audioBytes, relationshipKind: 'audio', mediaElement: 'audioFile', stem: 'audio',
+    formats: AUDIO_FORMATS, bytes: audioBytes, relationshipKind: 'audio', stem: 'audio',
   });
 }
 
@@ -567,38 +568,11 @@ function applyPptxAddMediaEdit(entries, command, media) {
     targetMode: 'Internal',
   }] });
   const shapeId = allocateShapeId(context.slideRoot, command.shapeId);
-  const profile = context.inspection.profile;
-  const p = profile.presentationml;
-  const a = profile.drawingml;
-  const picture = ooxmlElement(ooxmlName('p', 'pic', p), [
-    { name: ooxmlName('xmlns', 'p', OOXML_NAMESPACE.xmlns), value: p },
-    { name: ooxmlName('xmlns', 'a', OOXML_NAMESPACE.xmlns), value: a },
-    { name: ooxmlName('xmlns', 'r', OOXML_NAMESPACE.xmlns), value: profile.relationshipAttributes },
-  ], [
-    ooxmlElement(ooxmlName('p', 'nvPicPr', p), [], [
-      ooxmlElement(ooxmlName('p', 'cNvPr', p), [
-        { name: ooxmlName('', 'id', ''), value: shapeId },
-        { name: ooxmlName('', 'name', ''), value: nonemptyString(command.name, 'name') },
-        ...(command.alt ? [{ name: ooxmlName('', 'descr', ''), value: string(command.alt, 'alt') }] : []),
-      ]),
-      ooxmlElement(ooxmlName('p', 'cNvPicPr', p), [], [
-        ooxmlElement(ooxmlName('a', 'picLocks', a), [{ name: ooxmlName('', 'noChangeAspect', ''), value: '1' }]),
-      ]),
-      ooxmlElement(ooxmlName('p', 'nvPr', p), [], [
-        ooxmlElement(ooxmlName('a', media.mediaElement, a), [
-          { name: ooxmlName('r', 'link', profile.relationshipAttributes), value: relationshipId },
-        ]),
-      ]),
-    ]),
-    ooxmlElement(ooxmlName('p', 'blipFill', p), [], [
-      ooxmlElement(ooxmlName('a', 'blip', a)),
-      ooxmlElement(ooxmlName('a', 'stretch', a), [], [ooxmlElement(ooxmlName('a', 'fillRect', a))]),
-    ]),
-    ooxmlElement(ooxmlName('p', 'spPr', p), [], [
-      transformElement(bounds, profile),
-      ooxmlElement(ooxmlName('a', 'prstGeom', a), [{ name: ooxmlName('', 'prst', ''), value: 'rect' }], [ooxmlElement(ooxmlName('a', 'avLst', a))]),
-    ]),
-  ]);
+  const picture = createPptxMediaPicture(context.inspection.profile, {
+    id: shapeId, type: media.relationshipKind, bounds, relationshipId,
+    name: nonemptyString(command.name, 'name'),
+    description: command.alt ? string(command.alt, 'alt') : undefined,
+  });
   shapeTree.children.push(picture);
   writeArchiveText(entries, context.slide.partPath, serializeOoxmlXml(context.slideDocument));
 }
@@ -863,30 +837,10 @@ export function applyPptxAddMediaCaptionEdit(entries, command) {
     || !/^WEBVTT(?:[ \t][^\r\n]*)?(?:\r\n|\r|\n|$)/u.test(source)) throw new TypeError('PPTX caption must be a WebVTT file');
   const profile = context.inspection.profile;
   const media = powerpoint2010Media(picture) ?? createPowerpoint2010Media(context, picture);
-  const ns = OOXML_NAMESPACE.powerpoint2017MediaTracks;
-  const extList = ensureChild(media, 'extLst', 'p14', OOXML_NAMESPACE.powerpoint2010);
-  const ext = elementChildrenInNamespace(extList, 'ext', profile.presentationml)
-    .find(node => attribute(node, 'uri') === PPTX_MEDIA_TRACK_EXTENSION)
-    ?? appendElement(extList, ooxmlElement(ooxmlName('p', 'ext', profile.presentationml), [
-      { name: ooxmlName('', 'uri', ''), value: PPTX_MEDIA_TRACK_EXTENSION },
-    ]));
-  const tracks = firstChildInNamespace(ext, 'tracksInfo', ns)
-    ?? appendElement(ext, ooxmlElement(ooxmlName('p173', 'tracksInfo', ns), [
-      { name: ooxmlName('xmlns', 'p173', OOXML_NAMESPACE.xmlns), value: ns },
-      { name: ooxmlName('', 'displayLoc', ''), value: 'media' },
-    ]));
-  const list = firstChildInNamespace(tracks, 'trackLst', ns)
-    ?? appendElement(tracks, ooxmlElement(ooxmlName('p173', 'trackLst', ns)));
   const part = allocatePart(entries, path.posix.join(path.posix.dirname(context.inspection.parts.presentation), 'media'), 'caption', '.vtt');
   const relationships = pptxRelationshipsFor(inspectPptxPackage(entries).packageModel, context.slide.partPath);
   const id = allocateRelationshipId(relationships);
-  list.children.push(ooxmlElement(ooxmlName('p173', 'track', ns), [
-    { name: ooxmlName('xmlns', 'r', OOXML_NAMESPACE.xmlns), value: profile.relationshipAttributes },
-    { name: ooxmlName('', 'id', ''), value: '{' + randomUUID().toUpperCase() + '}' },
-    { name: ooxmlName('', 'label', ''), value: label },
-    ...(language ? [{ name: ooxmlName('', 'lang', ''), value: language }] : []),
-    { name: ooxmlName('r', 'embed', profile.relationshipAttributes), value: id },
-  ]));
+  appendPptxCaptionMarkup(profile, picture, media, { id: '{' + randomUUID().toUpperCase() + '}', label, language, relationshipId: id });
   entries.set(part, bytes);
   updateOoxmlContentTypes(entries, { overrides: { [part]: 'text/vtt' } });
   updateOoxmlRelationships(entries, context.slide.partPath, { upsert: [{
@@ -894,11 +848,6 @@ export function applyPptxAddMediaCaptionEdit(entries, command) {
   }] });
   writeArchiveText(entries, context.slide.partPath, serializeOoxmlXml(context.slideDocument));
   return shapeIdentity(picture);
-}
-
-function appendElement(parent, child) {
-  parent.children.push(child);
-  return child;
 }
 
 export function applyPptxMediaTrimEdit(entries, command) {
@@ -1001,21 +950,7 @@ function createPowerpoint2010Media(context, picture) {
     target: sourceRelationship.target,
     targetMode: sourceRelationship.targetMode,
   }] });
-  setOoxmlAttribute(context.slideRoot, ooxmlName('xmlns', 'p14', OOXML_NAMESPACE.xmlns), OOXML_NAMESPACE.powerpoint2010);
-  const nonVisualProperties = firstChild(firstChild(picture, 'nvPicPr'), 'nvPr');
-  if (!nonVisualProperties) throw new Error(`PPTX media shape has no non-visual properties: ${shapeIdentity(picture)}`);
-  const extensionList = ensureChild(nonVisualProperties, 'extLst', 'p', context.inspection.profile.presentationml);
-  const media = ooxmlElement(ooxmlName('p14', 'media', OOXML_NAMESPACE.powerpoint2010), [
-    { name: ooxmlName('xmlns', 'r', OOXML_NAMESPACE.xmlns), value: context.inspection.profile.relationshipAttributes },
-    {
-      name: ooxmlName('r', sourceRelationship.targetMode === 'External' ? 'link' : 'embed', context.inspection.profile.relationshipAttributes),
-      value: relationshipId,
-    },
-  ]);
-  extensionList.children.push(ooxmlElement(ooxmlName('p', 'ext', context.inspection.profile.presentationml), [
-    { name: ooxmlName('', 'uri', ''), value: MEDIA_EXTENSION_URI },
-  ], [media]));
-  return media;
+  return createPptxMediaExtension(context.inspection.profile, picture, relationshipId, sourceRelationship.targetMode === 'External');
 }
 
 function removeUnusedPptxResourceRelationship(context, relationshipId) {

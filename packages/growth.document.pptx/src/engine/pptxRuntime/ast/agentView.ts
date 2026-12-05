@@ -14,6 +14,8 @@ type Shape = Fields & {
   readonly meta?: { readonly nodeId?: string; readonly sourceAnchor?: Fields };
   readonly text?: string;
   readonly textBody?: TextBody;
+  readonly mediaCaptions?: readonly Fields[];
+  readonly mediaBookmarks?: readonly Fields[];
   readonly children?: readonly Shape[];
   readonly rows?: readonly { readonly cells: readonly Cell[] }[];
   readonly columns?: readonly unknown[];
@@ -42,6 +44,7 @@ type Presentation = {
   readonly conformance: 'strict' | 'transitional';
   readonly partPath: string;
   readonly slideSize: { readonly width: number; readonly height: number };
+  readonly printProperties?: Fields;
   readonly slides: readonly Slide[];
   readonly masters: readonly unknown[];
   readonly layouts: readonly unknown[];
@@ -96,6 +99,23 @@ function shapeSummary(slide: Slide, { shape, parentShapeId, position }: LocatedS
   };
 }
 
+function mediaSummary(shape: Shape, offset: number, limit: number) {
+  if (shape.type !== 'video' && shape.type !== 'audio') return shape.media;
+  return {
+    mimeType: shape.mimeType,
+    externalSource: shape.externalSource,
+    extensionRelationshipId: shape.mediaExtensionRelationshipId,
+    posterResourceId: shape.posterResourceId,
+    posterRelationshipId: shape.posterRelationshipId,
+    posterMimeType: shape.posterMimeType,
+    posterExternalSource: shape.posterExternalSource,
+    trim: shape.mediaTrim,
+    playback: shape.playback,
+    captions: window(shape.mediaCaptions ?? [], offset, limit, caption => caption),
+    bookmarks: window(shape.mediaBookmarks ?? [], offset, limit, bookmark => bookmark),
+  };
+}
+
 function chartSeries(series: NonNullable<Shape['series']>[number], offset: number, limit: number) {
   const pointCount = Math.max(series.categories?.length ?? 0, series.values?.length ?? 0, series.bubbleSizes?.length ?? 0);
   const points = Array.from({ length: Math.max(0, Math.min(limit, pointCount - offset)) }, (_, index) => {
@@ -125,6 +145,7 @@ export function readPptxAgentView(input: unknown, selector?: unknown, fallbackPa
       ...(scope === 'overview' ? {
         masterCount: presentation.masters.length, layoutCount: presentation.layouts.length,
         themeCount: presentation.themes.length, resourceCount: ast.resourcePaths.length,
+        ...(presentation.printProperties ? { printProperties: presentation.printProperties } : {}),
       } : {}),
       slides: window(presentation.slides, offset, limit, slideSummary),
     });
@@ -190,7 +211,7 @@ export function readPptxAgentView(input: unknown, selector?: unknown, fallbackPa
     rotation: shape.rotation, flipHorizontal: shape.flipHorizontal, flipVertical: shape.flipVertical,
     locks: shape.locks, placeholder: shape.placeholder, placeholderSources: shape.placeholderSources, fill: shape.fill,
     resourceId: shape.resourceId, relationshipId: shape.relationshipId, partPath: shape.partPath,
-    media: shape.media, startConnection: shape.startConnection, endConnection: shape.endConnection,
+    media: mediaSummary(shape, offset, limit), startConnection: shape.startConnection, endConnection: shape.endConnection,
     childCount: shape.children?.length ?? 0, paragraphCount: shape.textBody?.paragraphs.length ?? 0,
   } });
 }

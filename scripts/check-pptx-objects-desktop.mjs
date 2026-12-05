@@ -81,6 +81,11 @@ export async function checkPptxObjectsDesktop(context) {
     assert.ok(Math.abs(nested.x - 65) < .001 && Math.abs(nested.y - 21) < .001);
     assert.equal(await evaluate(ui(shapePath(12)) + '.style.fill.toLowerCase()'), 'rgb(52, 92, 105)');
     assert.match(await evaluate(ui(vector(17)) + '.style.filter'), /^drop-shadow\(/u);
+    const padding = await evaluate(`(() => {
+      const text = ${ui(shape(4) + ' .slide-text-box')};
+      return [parseFloat(text.style.left),parseFloat(text.style.top)];
+    })()`);
+    assert.ok(Math.abs(padding[0] - 17) < .01 && Math.abs(padding[1] - 25) < .01, JSON.stringify(padding));
   }
   async function verifyPaint(colors, patternColors) {
     await exists(vector(5) + ' linearGradient', 'authored gradient fill on the page');
@@ -106,6 +111,56 @@ export async function checkPptxObjectsDesktop(context) {
   async function fitPage() {
     await hit('fit entire source slide', '.document-reading-controls:not([hidden]) button[aria-label="适应整页"]');
     await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))');
+  }
+  async function verifyTextAndEffects() {
+    await goto(2);
+    const box = shape(5,2) + ' .slide-text-box';
+    const line = box + ' .slide-text-paragraph';
+    await exists(line, 'the native text box exposes its paragraphs after layout');
+    await exists(shape(5,2) + ' .slide-text-link[href="https://example.org/inspection-reference"]', 'authored text link in the reader');
+    assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll(${JSON.stringify(shape(5,2) + ' [data-slide-field]')}), node => [node.dataset.slideField,node.textContent])`),
+      [['datetime1','December 3, 2026'],['slidenum','2']]);
+    assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll(${JSON.stringify(shape(5,2) + ' .slide-paragraph-marker')}), node => node.textContent)`), ['3.','•']);
+    const styles = await evaluate(`(() => {
+      const box = ${ui(box)}, [first,second] = box.querySelectorAll('.slide-text-paragraph');
+      const [start,link] = first.querySelectorAll(':scope > :not(.slide-paragraph-marker)');
+      const computed = getComputedStyle(box), p = getComputedStyle(first), s = getComputedStyle(start), l = getComputedStyle(link);
+      const points = value => parseFloat(value) * 12192000 / (${ui(page(2))}.getBoundingClientRect().width * 12700);
+      return { texts:[first.textContent,second.textContent],bold:s.fontWeight, sizes:parseFloat(s.fontSize)/parseFloat(l.fontSize),
+        letter:parseFloat(s.letterSpacing)/parseFloat(s.fontSize), line:parseFloat(p.lineHeight)/parseFloat(p.fontSize),
+        before:points(p.marginBlockStart), after:points(p.marginBlockEnd), justify:computed.justifyContent,
+        padding:[computed.paddingLeft,computed.paddingTop,computed.paddingRight,computed.paddingBottom].map(points) };
+    })()`);
+    assert.deepEqual(styles.texts, ['3.Field check Reference','•Record date December 3, 2026 on slide 2']);
+    assert.equal(styles.bold,'700');
+    assert.ok(Math.abs(styles.sizes - 21/17) < .01 && Math.abs(styles.letter - 1.2/21) < .01, JSON.stringify(styles));
+    assert.ok(Math.abs(styles.line - 1.3*.95) < .01 && Math.abs(styles.before/styles.after - 9/6) < .01, JSON.stringify(styles));
+    assert.match(styles.justify, /center/u);
+    assert.ok(styles.padding.every((value,index) => Math.abs(value - [18.5,9.8,13.6,5.4][index]) < .08), JSON.stringify(styles));
+    await exists(vector(6,2) + '[data-shape-glow]', 'authored glow filter paints on the native shape');
+    await exists(shape(7,2) + ' [data-shape-reflection]', 'authored reflection has a faded mirror');
+    await exists(vector(8,2) + '[data-shape-soft-edge]', 'authored soft edge is present');
+    await exists(vector(9,2) + '[data-shape-blur]', 'authored general blur paints on the native shape');
+    const blur = await evaluate(`(() => {
+      const holder = ${ui(shape(9,2))}, vector = ${ui(vector(9,2))};
+      const filter = holder.querySelector('filter[id^="pptx-shape-blur-"]');
+      const radius = filter.querySelector('feGaussianBlur').getAttribute('stdDeviation').split(' ').map(Number);
+      const bounds = holder.getBoundingClientRect();
+      const y = bounds.top + bounds.height/2;
+      return { id:filter.id, style:vector.style.filter, radius, grow:Number(filter.getAttribute('width')),
+        positions:[[bounds.left-2,y],[bounds.left-15,y],[bounds.left+bounds.width/2,y]] };
+    })()`);
+    assert.ok(blur.style.includes(blur.id));
+    assert.ok(blur.grow > 1 && Math.abs(blur.radius[0] - 76200/1500000/2) < 1e-8 && Math.abs(blur.radius[1] - 76200/900000/2) < 1e-8);
+    const screenshot = await loadImage(Buffer.from((await call('Page.captureScreenshot',{format:'png'})).data,'base64'));
+    const [width,height] = await evaluate('[innerWidth,innerHeight]');
+    const canvas = createCanvas(screenshot.width,screenshot.height);
+    const paint = canvas.getContext('2d');
+    paint.drawImage(screenshot,0,0);
+    const [near,far,center] = blur.positions.map(([x,y]) => [...paint.getImageData(Math.floor(x * screenshot.width/width),
+      Math.floor(y * screenshot.height/height),1,1).data]);
+    const distance = (a,b) => a.slice(0,3).reduce((total,value,i) => total + Math.abs(value-b[i]),0);
+    assert.ok(distance(near,far) > 4 && distance(near,center) > 8, JSON.stringify({blur,near,far,center}));
   }
   async function form(name, values) {
     await hit(name, ribbon(caption(name) + ':not(:disabled)'));
@@ -188,11 +243,7 @@ export async function checkPptxObjectsDesktop(context) {
     JSON.stringify({ paper, ellipseMiddle, rectCorner }));
   assert.ok(difference(shadowNear, paper) > 9 && difference(shadowFar, paper) < 8,
     JSON.stringify({ paper, shadowNear, shadowFar }));
-  await goto(2);
-  await exists(shape(5,2) + ' .slide-text-link[href="https://example.org/inspection-reference"]', 'authored text link in the reader');
-  assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll(${JSON.stringify(shape(5,2) + ' [data-slide-field]')}), node => [node.dataset.slideField,node.textContent])`),
-    [['datetime1','December 3, 2026'],['slidenum','2']]);
-  assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll(${JSON.stringify(shape(5,2) + ' .slide-paragraph-marker')}), node => node.textContent)`), ['3.','•']);
+  await verifyTextAndEffects();
   await shot('checklist-pptx-43-text-paragraphs-and-links');
   await goto(1);
   await hit('open slide editor', caption('编辑') + '.document-mode');
@@ -240,12 +291,18 @@ export async function checkPptxObjectsDesktop(context) {
   assert.equal(await evaluate(ui(shapePath(14)) + '.style.fill.toLowerCase()'), 'rgb(46, 132, 144)');
   assert.equal(await evaluate(ui(shapePath(4)) + '.style.stroke.toLowerCase()'), 'rgb(62, 93, 165)');
   await shot('checklist-pptx-43-contour-paints-reopened');
+  await verifyTextAndEffects();
+  await shot('checklist-pptx-43-authoring-effects-text-reopened');
   if (savedChecklistSamples) {
     mkdirSync(savedChecklistSamples, { recursive: true });
     copyFileSync(savedPath, join(savedChecklistSamples, 'pptx-43-contours-and-fills-desktop-reopened.pptx'));
   }
   passed('PPTX-P133','PPTX-R028','PPTX-R029','PPTX-R030','PPTX-R031','PPTX-R032','PPTX-R043',
     'PPTX-E176','PPTX-E177','PPTX-E179','PPTX-E180');
+  passed('PPTX-P117','PPTX-P118','PPTX-P122','PPTX-P123','PPTX-P127','PPTX-P131','PPTX-P132',
+    'PPTX-P134','PPTX-P135','PPTX-P137','PPTX-P138','PPTX-P140','PPTX-P141','PPTX-P142','PPTX-P144','PPTX-P145',
+    'PPTX-P146','PPTX-P147','PPTX-P148','PPTX-P149','PPTX-P150','PPTX-P151','PPTX-P152','PPTX-P153',
+    'PPTX-P154','PPTX-P155','PPTX-P158','PPTX-P159','PPTX-P160','PPTX-P161','PPTX-P162','PPTX-P164','PPTX-P165','PPTX-P169','PPTX-P170');
   await toggleMax(false);
 
   await openOffice(tableFixture, slide);

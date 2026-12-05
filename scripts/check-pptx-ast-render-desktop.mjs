@@ -379,9 +379,83 @@ export async function checkPptxAstRenderDesktop({
     passed('PPTX-A008');
   }
 
+  async function checkSlideLineage() {
+    const sameName = 'Same authored page name';
+    const drawingId = '9';
+    const inspect = async (slideId, shapeId) => (await dispatch('document.preview', {
+      id: await activeDocument(), view: 'pptx-agent-ast',
+      selector: { scope: shapeId ? 'shape' : 'slide', slideId, ...(shapeId ? { shapeId } : {}) },
+    })).content;
+    const visibleDrawing = async (number, slideId, expected) => {
+      if (await evaluate('Boolean(' + ui(reading) + ')')) {
+        await valueOf(reading + ' input[aria-label="页码"]', String(number));
+      } else {
+        await hit('go to native slide ' + number, '[data-slide-number="' + number + '"]');
+      }
+      const selector = page(number) + '[data-slide-id="' + slideId + '"] [data-slide-text-object="slide:' + drawingId + '"]';
+      await until(() => evaluate(`(() => {
+        const drawing = ${ui(selector)};
+        if (!drawing?.textContent.includes(${JSON.stringify(expected)})) return false;
+        const range = document.createRange();
+        range.selectNodeContents(drawing);
+        for (const bounds of range.getClientRects()) {
+          const x = bounds.left + bounds.width / 2;
+          const y = bounds.top + bounds.height / 2;
+          if (bounds.width && bounds.height && drawing.contains(document.elementFromPoint(x, y))) return true;
+        }
+        drawing.scrollIntoView({ block: 'center', inline: 'nearest' });
+        return false;
+      })()`), 'draw the unchanged native object on slide ' + number);
+    };
+    await openOffice(layers, page(1));
+    await enterEdit();
+    const initial = (await get()).content;
+    const { id: sourceId } = initial.presentation.slides[0];
+    const source = (await inspect(sourceId, drawingId)).pptx.shape;
+    assert.ok(source.text);
+    await command({ kind: 'presentation.addSlide', name: sameName, position: 0 });
+    assert.equal((await inspect(sourceId)).pptx.slide.page, 2);
+    assert.equal((await inspect(sourceId)).revision, (await get()).content.revision);
+    const blankId = (await get()).content.presentation.slides[0].id;
+    await command({ kind: 'presentation.duplicateSlide', slideId: sourceId, name: sameName, position: 1 });
+    const copyId = (await get()).content.presentation.slides[1].id;
+    const copied = (await inspect(copyId, drawingId)).pptx.shape;
+    assert.notEqual(copied.nodeId, source.nodeId);
+    const beforeMove = (await get()).content.revision;
+    await command({ kind: 'presentation.moveSlide', slideId: sourceId, position: 1 });
+    const view = (await get()).content;
+    const current = await inspect(sourceId, drawingId);
+    const ids = [blankId, sourceId, copyId, ...initial.presentation.slides.slice(1).map(slide => slide.id)];
+    assert.deepEqual(view.presentation.slides.map(slide => slide.id), ids);
+    assert.equal(current.revision, view.revision);
+    assert.ok(current.revision > beforeMove);
+    assert.equal(current.pptx.shape.nodeId, source.nodeId);
+    await hit('read the current unsaved presentation', 'button.document-mode[aria-label="只读"]');
+    await shown(reading, 'load the reader from the current AST');
+    await visibleDrawing(2, sourceId, source.text);
+    await visibleDrawing(3, copyId, copied.text);
+    await shot('pptx-02-slide-lineage-current');
+    await hit('return to the editor to save the native presentation', edit);
+    await until(async () => (await status()).mode === 'edit'
+      && await evaluate('Boolean(' + ui('.office-quick-actions button[aria-label="保存"]') + ')'), 'show the native save action');
+    await saveDocument();
+    await reopenSavedOffice(layers, page(1));
+    await visibleDrawing(2, sourceId, source.text);
+    await visibleDrawing(3, copyId, copied.text);
+    const reopened = (await get()).content;
+    assert.deepEqual(reopened.presentation.slides.map(slide => slide.id), ids);
+    assert.deepEqual(reopened.presentation.slides.filter(slide => slide.name === sameName).map(slide => slide.id), [blankId, copyId]);
+    assert.equal((await inspect(sourceId, drawingId)).pptx.shape.nodeId, source.nodeId);
+    assert.equal((await inspect(copyId, drawingId)).pptx.shape.nodeId, copied.nodeId);
+    await shot('pptx-02-slide-lineage-reopened');
+    saveWitness(layers, 'pptx-02-slide-lineage-desktop-reopened.pptx');
+    writeProof('pptx-02-slide-lineage-desktop.json', { ids, beforeMove, revision: current.revision, source, copied });
+    passed('PPTX-A001', 'PPTX-A002', 'PPTX-A003', 'PPTX-A004', 'PPTX-A005', 'PPTX-C022');
+  }
+
   await resize(1640, 994);
   const scenarios = { snapshots: checkSnapshots, group: checkGroupSelection, text: checkTextSelection,
-    resources: checkResources, race: checkLateRender, identity: checkRetiredIdentity };
+    resources: checkResources, race: checkLateRender, identity: checkRetiredIdentity, lineage: checkSlideLineage };
   for (const [key, run] of Object.entries(scenarios)) {
     if (process.env.MOKREW_PPTX_AST_RENDER_CASE && process.env.MOKREW_PPTX_AST_RENDER_CASE !== key) continue;
     await run();

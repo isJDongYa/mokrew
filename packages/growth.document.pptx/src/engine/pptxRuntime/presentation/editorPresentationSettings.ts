@@ -1,11 +1,8 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pptx/src/pptxRuntime/presentation/editorPresentationSettings.mjs
-import * as path from 'node:path';
 import { readArchiveText, writeArchiveText } from '@mokrew/document/opc/opc/package';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
-import { updateOoxmlContentTypes } from '@mokrew/document/opc/ooxml/contentTypes';
-import { ooxmlContentTypeForPart } from '@mokrew/document/opc/ooxml/packageModel';
-import { updateOoxmlRelationships } from '@mokrew/document/opc/ooxml/relationships';
+import { openPptxPresentationPropertiesPart } from './presentationPropertiesPart.js';
 import {
   cloneOoxmlNode,
   ooxmlElement,
@@ -45,13 +42,8 @@ export function applyPptxShowPropertiesEdit(entries, command) {
   const main = parseOoxmlXml(readArchiveText(entries, presentationPart), presentationPart);
   const presentation = root(main);
   const profile = inspection.profile;
-  const existing = inspection.parts.presentationProperties;
-  const preferredPath = path.posix.join(path.posix.dirname(presentationPart), 'presProps.xml');
-  const partPath = existing?.partPath
-    ?? (entries.has(preferredPath) ? allocateSiblingPart(entries, presentationPart, 'presProps') : preferredPath);
-  const document = existing ? parseOoxmlXml(readArchiveText(entries, partPath), partPath)
-    : parseOoxmlXml(`<p:presentationPr xmlns:p="${profile.presentationml}"/>`, partPath);
-  const settings = root(document);
+  const properties = openPptxPresentationPropertiesPart(entries, inspection);
+  const settings = properties.settings;
   const legacy = firstChildInNamespace(presentation, 'showPr', profile.presentationml);
   const mode = nonemptyString(command.mode, 'mode');
   if (!['present', 'browse', 'kiosk'].includes(mode)) throw new TypeError(`PPTX show mode is invalid: ${mode}`);
@@ -101,18 +93,10 @@ export function applyPptxShowPropertiesEdit(entries, command) {
       { name: ooxmlName('', 'val', ''), value: penColor.slice(1) },
     ]));
   }
-  writeArchiveText(entries, partPath, serializeOoxmlXml(document));
+  properties.write();
   if (legacy) {
     removeNode(presentation, legacy);
     writeArchiveText(entries, presentationPart, serializeOoxmlXml(main));
-  }
-  if (!existing) {
-    updateOoxmlContentTypes(entries, { overrides: { [partPath]: 'application/vnd.openxmlformats-officedocument.presentationml.presProps+xml' } });
-    const relationships = pptxRelationshipsFor(inspection.packageModel, presentationPart);
-    updateOoxmlRelationships(entries, presentationPart, { upsert: [{
-      id: allocateRelationshipId(relationships), type: `${profile.documentRelationships}/presProps`,
-      target: relativeTarget(presentationPart, partPath), targetMode: 'Internal',
-    }] });
   }
 }
 

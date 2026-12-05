@@ -40,6 +40,9 @@ import { writePptxTextBody } from './textBody.js';
 import { materializePptxRetiredIdentities } from './identityMarkup.js';
 import { writePptxCustomProperties } from './customProperties.js';
 import { writePptxShapePictureFill } from './shapePictureFill.js';
+import { writePptxMediaResources } from './mediaResources.js';
+import { writePptxPrintProperties } from './printProperties.js';
+import { PPTX_PRINT_PROPERTIES_NODE } from '../ast/printProperties.js';
 
 export function materializePptxPresentationAst(ast, sourceEntries) {
   assertAst(ast);
@@ -63,6 +66,7 @@ export function materializePptxPresentationAst(ast, sourceEntries) {
   if (dirtyNodeIds.has('pptx:presentation:sections')) applyPptxShowOrganizationEdit(entries, {
     kind: 'presentation.writeSectionRoster', sections: ast.presentation.sections,
   });
+  writePptxMediaResources(entries, ast);
   for (const edit of ast.shapeStructureEdits) {
     if (edit.kind === 'presentation.setConnectorConnections') applyPptxConnectorConnectionsEdit(entries, edit);
     else applyPptxShapeStructureEdit(entries, edit);
@@ -108,7 +112,7 @@ function materializeElement(entries, ast, slide, element, dirtyNodeIds) {
   if (!dirtyNodeIds.has(nodeId)) return;
   const fields = new Set(ast.dirtyFields?.[nodeId] ?? []);
   if (fields.has('nativeTextBody')) {
-    writePptxTextBody(entries, slide.id, element.id, ast.textBodiesBySlide[slide.id].boxes[element.id].syntax);
+    writePptxTextBody(entries, slide.id, element.id, ast.textBodiesBySlide[slide.id].boxes[element.id].syntax, ast.textPictureAssets);
   }
   if (fields.has('textBody')) applyPptxShapeTextEdit(entries, {
     kind: 'presentation.setShapeText', slideId: slide.id, shapeId: element.id,
@@ -203,6 +207,9 @@ function materializePresentationProperties(entries, ast, dirtyNodeIds) {
   if (dirtyNodeIds.has('pptx:presentation:view-properties')) applyPptxViewPropertiesEdit(entries, {
     kind: 'presentation.setViewProperties', ...ast.presentation.viewProperties,
   });
+  if (dirtyNodeIds.has(PPTX_PRINT_PROPERTIES_NODE)) {
+    writePptxPrintProperties(entries, ast.presentation.printProperties, ast.dirtyFields[PPTX_PRINT_PROPERTIES_NODE]);
+  }
 }
 
 function flattenElements(elements) {

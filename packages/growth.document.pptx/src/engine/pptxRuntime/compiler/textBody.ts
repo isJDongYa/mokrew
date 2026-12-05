@@ -1,15 +1,17 @@
 // @ts-nocheck
 import { writeArchiveText } from '@mokrew/document/opc/opc/package';
+import { updateOoxmlContentTypes } from '@mokrew/document/opc/ooxml/contentTypes';
+import { ooxmlContentTypeForPart } from '@mokrew/document/opc/ooxml/packageModel';
 import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
 import { SUPPORTED_PPTX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
 import { cloneOoxmlNode, firstOoxmlElement, serializeOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
 import { reconcilePptxTextRelationships } from '../presentation/editorTextTransition.js';
 import {
-  findParent, insertBeforeNamedChildren, referencedPptxRelationshipIds, requiredShape, slideEditContext,
+  findParent, insertBeforeNamedChildren, referencedPptxRelationshipIds, relativeTarget, requiredShape, slideEditContext,
 } from '../presentation/editorXmlSupport.js';
 
 /** Write the specific authored text subtree and preserve the rest of the source slide. */
-export function writePptxTextBody(entries, slideId, shapeId, syntax) {
+export function writePptxTextBody(entries, slideId, shapeId, syntax, pictures) {
   const context = slideEditContext(entries, slideId);
   const shape = requiredShape(context.slideRoot, shapeId);
   const namespace = context.inspection.profile.presentationml;
@@ -33,7 +35,27 @@ export function writePptxTextBody(entries, slideId, shapeId, syntax) {
   }
   writeArchiveText(entries, context.slide.partPath, serializeOoxmlXml(context.slideDocument));
   const nextRelationships = referencedPptxRelationshipIds(written);
-  if ([...oldRelationships].some(id => !nextRelationships.has(id))) {
-    reconcilePptxTextRelationships(context, oldRelationships, []);
+  const additions = [];
+  const overrides = {};
+  const type = context.inspection.profile.documentRelationships + '/image';
+  for (const [part, asset] of Object.entries(pictures ?? {})) {
+    const id = asset.relationshipId;
+    if (asset.slideId !== slideId || !nextRelationships.has(id)) continue;
+    const previous = context.slide.relationships.find(relationship => relationship.id === id);
+    if (previous && (previous.type !== type || previous.targetMode !== 'Internal' || previous.resolvedTarget !== part)) {
+      throw new Error('PPTX text image relationship conflicts with an existing relationship: ' + id);
+    }
+    const bytes = Buffer.from(asset.dataBase64, 'base64');
+    const current = entries.get(part);
+    if (current && !bytes.equals(current)) throw new Error('PPTX text image conflicts with an existing part: ' + part);
+    if (!current) entries.set(part, bytes);
+    if (ooxmlContentTypeForPart(context.inspection.packageModel.contentTypes, part) !== asset.mimeType) {
+      overrides[part] = asset.mimeType;
+    }
+    if (!previous) additions.push({ id, type, target: relativeTarget(context.slide.partPath, part), targetMode: 'Internal' });
+  }
+  if (Object.keys(overrides).length) updateOoxmlContentTypes(entries, { overrides });
+  if (additions.length || [...oldRelationships].some(id => !nextRelationships.has(id))) {
+    reconcilePptxTextRelationships(context, oldRelationships, additions);
   }
 }

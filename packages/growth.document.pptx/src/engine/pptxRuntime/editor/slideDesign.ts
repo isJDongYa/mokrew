@@ -17,7 +17,7 @@ import { createPptxDiagramFromSelection } from '../presentation/diagramCreation.
 import { editPptxDiagram } from '../presentation/diagramModel.js';
 import { applyPptxSlideBackgroundEdit } from '../presentation/editorTextTransition.js';
 import { setSlideLayout } from '../presentation/editorSlideLifecycle.js';
-import { PPTX_HANDOUT_COUNTS, resolvePptxSlidePlaceholders } from '../presentation/presentationModel.js';
+import { resolvePptxSlidePlaceholders } from '../presentation/presentationModel.js';
 import { validatePptxPackageForSave } from '../presentation/validation.js';
 import { parsePptxPresentationAst } from '../parser/presentation.js';
 
@@ -36,8 +36,7 @@ export const pptxSlideDesignCommands = new Set([
   'presentation.addSlideLayout', 'presentation.moveSlideLayout', 'presentation.renameSlideLayout',
   'presentation.deleteSlideLayout', 'presentation.addLayoutPlaceholder', 'presentation.setLayoutPlaceholder',
   'presentation.setSlideMasterFonts', 'presentation.setSlideLayout', 'presentation.resetSlidePlaceholders',
-  'presentation.setAuxiliaryMasterPlaceholder', 'presentation.setHandoutLayout',
-  'presentation.setPrintProperties', 'presentation.setSlideBackgroundImage', 'presentation.setDiagramNodeText',
+  'presentation.setAuxiliaryMasterPlaceholder', 'presentation.setSlideBackgroundImage', 'presentation.setDiagramNodeText',
   'presentation.insertDiagramNode', 'presentation.changeDiagramNodeLevel', 'presentation.splitDiagramShapes',
   'presentation.setDiagramLayout', 'presentation.setDiagramPalette', 'presentation.resetDiagramStyle',
   'presentation.convertListToDiagram', 'presentation.convertPicturesToDiagram',
@@ -474,12 +473,6 @@ export function editPptxSlideDesign(previous, ast, command) {
     if (changed) { save(partPath, document); record('property', partPath, kind === undefined ? 'placeholderBounds' : 'placeholderType') }
   }
 
-  function setHandoutLayout() {
-    const master = required(inspection.parts.handoutMasters, command.masterPartPath, 'handout master');
-    if (!PPTX_HANDOUT_COUNTS.includes(command.count)) throw new TypeError('PPTX handout layout accepts 1, 2, 3, 4, 6 or 9 slides per page');
-    setPrintProperties({ printWhat: 'handouts' + command.count }, master.partPath, 'printLayout');
-  }
-
   function setHandoutPaper() {
     const master = required(inspection.parts.handoutMasters, command.masterPartPath, 'handout master');
     const { width, height } = command;
@@ -589,39 +582,6 @@ export function editPptxSlideDesign(previous, ast, command) {
     if (changes.length) save(slide.partPath, document);
   }
 
-  function setPrintProperties(values, subject = mainPart, property = 'printProperties') {
-    const attributes = [];
-    if (values.printWhat !== undefined) {
-      const outputs = ['slides', 'notes', 'outline', ...PPTX_HANDOUT_COUNTS.map(count => 'handouts' + count)];
-      if (!outputs.includes(values.printWhat)) throw new TypeError('Invalid PPTX print output selection');
-      attributes.push(['prnWhat', values.printWhat]);
-    }
-    if (values.colorMode !== undefined) {
-      if (!['clr', 'gray', 'bw'].includes(values.colorMode)) throw new TypeError('Invalid PPTX print color');
-      attributes.push(['clrMode', values.colorMode]);
-    }
-    if (values.printHiddenSlides !== undefined) {
-      if (typeof values.printHiddenSlides !== 'boolean') throw new TypeError('Invalid PPTX print hidden slides setting');
-      attributes.push(['hiddenSlides', values.printHiddenSlides ? '1' : '0']);
-    }
-    const part = inspection.parts.presentationProperties?.partPath ?? allocatePart('', 'presProps');
-    const exists = entries.has(part);
-    const document = exists ? load(part) : { children: [p('presentationPr', [ns('p', pml)])] };
-    const settings = root(document);
-    const print = child(settings, 'prnPr') ?? p('prnPr', [ns('p', pml)]);
-    const changed = attributes.map(([field, value]) => set(print, field, value)).some(Boolean);
-    if (!changed) return;
-    if (!child(settings, 'prnPr')) {
-      insertBeforeNamedChildren(settings, print, ['showPr', 'clrMru', 'extLst']);
-    }
-    save(part, document);
-    if (!exists) {
-      addRelation(mainPart, part, 'presProps');
-      contentTypes[part] = PART_TYPE + 'presProps+xml';
-    }
-    record('property', subject, property);
-  }
-
   function resetSlide() {
     const slide = ast.presentation.slides.find(slide => slide.id === command.slideId);
     if (!slide) throw new Error('PPTX slide was not found');
@@ -665,10 +625,8 @@ export function editPptxSlideDesign(previous, ast, command) {
     case 'presentation.addLayoutPlaceholder':
     case 'presentation.setLayoutPlaceholder':
     case 'presentation.setAuxiliaryMasterPlaceholder': editPlaceholder(); break;
-    case 'presentation.setHandoutLayout': setHandoutLayout(); break;
     case 'presentation.setHandoutPaper': setHandoutPaper(); break;
     case 'presentation.setSlideFooter': setSlideFooter(); break;
-    case 'presentation.setPrintProperties': setPrintProperties(command); break;
     case 'presentation.convertListToDiagram':
     case 'presentation.convertPicturesToDiagram': {
       const id = createPptxDiagramFromSelection(entries, ast, command);

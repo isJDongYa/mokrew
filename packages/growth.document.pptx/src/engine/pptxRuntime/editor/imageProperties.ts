@@ -2,9 +2,8 @@
 // Ported from Echo Ink Studio echoink.growth.document.pptx/src/pptxRuntime/ast/imageProperties.mjs
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 import {
-  applyPptxAddImageEdit, applyPptxAddMediaCaptionEdit, applyPptxImageAppearanceEdit, applyPptxImageTransparencyEdit,
-  applyPptxMediaPosterEdit, applyPptxReplaceAudioEdit, applyPptxReplaceImageEdit,
-  applyPptxReplaceVideoEdit, applyPptxSvgPaintEdit,
+  applyPptxAddImageEdit, applyPptxImageAppearanceEdit, applyPptxImageTransparencyEdit,
+  applyPptxReplaceImageEdit, applyPptxSvgPaintEdit,
 } from '../presentation/editorShapesMedia.js';
 import { applyPptxDrawingObject3dEdit } from '../presentation/drawing3d.js';
 import { validatePptxPackageForSave } from '../presentation/validation.js';
@@ -19,10 +18,6 @@ const nativePictureEdits = new Map([
   ['presentation.setImageTransparency', applyPptxImageTransparencyEdit],
   ['presentation.setImageLuminance', applyPptxImageAppearanceEdit],
   ['presentation.setImageTransparentColor', applyPptxImageAppearanceEdit],
-  ['presentation.replaceAudio', applyPptxReplaceAudioEdit],
-  ['presentation.replaceVideo', applyPptxReplaceVideoEdit],
-  ['presentation.setMediaPoster', applyPptxMediaPosterEdit],
-  ['presentation.addMediaCaption', applyPptxAddMediaCaptionEdit],
 ]);
 export const isPptxPictureResourceEdit = kind => kind === 'presentation.importPictureSlides' || nativePictureEdits.has(kind);
 
@@ -42,11 +37,9 @@ export function editPptxPictureResource(previous, ast, command) {
   const dirtyNodeIds = Object.freeze([nodeId]);
   const insertion = command.kind === 'presentation.addImage';
   const property = command.kind === 'presentation.setImageTransparency' ? 'transparency'
-    : ['presentation.replaceImage', 'presentation.replaceAudio', 'presentation.replaceVideo'].includes(command.kind) ? 'resourceId'
-      : command.kind === 'presentation.setMediaPoster' ? 'posterResourceId'
-        : command.kind === 'presentation.addMediaCaption' ? 'mediaCaptions'
+    : command.kind === 'presentation.replaceImage' ? 'resourceId'
       : command.kind === 'presentation.setSvgPaint' ? command.paint.channel
-          : command.kind === 'presentation.setObject3d' ? 'appearance3d' : 'pictureEffects';
+        : command.kind === 'presentation.setObject3d' ? 'appearance3d' : 'pictureEffects';
   return {
     entries, ast: Object.freeze({ ...next, meta, dirtyNodeIds, presentation: Object.freeze({ ...next.presentation, meta }) }),
     result: Object.freeze({ changed: true, changedNodeIds: dirtyNodeIds, changedParts: Object.freeze(changedParts),

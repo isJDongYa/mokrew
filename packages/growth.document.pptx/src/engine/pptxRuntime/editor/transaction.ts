@@ -5,6 +5,9 @@ import { editPptxCustomProperty } from './customProperties.js';
 import { applyPptxAstCommand } from './presentationMutations.js';
 import { retainPptxNodeIdentities } from '../ast/nodeIdentity.js';
 import { pruneUnusedPictureFillAssets } from '../ast/pictureFills.js';
+import { pruneUnusedPptxTextPictures } from '../ast/textPictureAssets.js';
+import { pruneUnusedPptxMediaAssets } from '../ast/mediaResources.js';
+import { editPptxMediaResource, isPptxMediaResourceEdit } from './mediaResources.js';
 import { editPptxShapePictureFill } from './shapePictureFill.js';
 import { parsePptxPresentationAst } from '../parser/presentation.js';
 import { materializePptxPresentationAst } from '../compiler/presentationMaterializer.js';
@@ -18,8 +21,6 @@ import { editPptxMergeShapes } from './mergeShapes.js';
 import { editPptxConnectorAnchors, isPptxConnectorAnchorEdit } from './connectorAnchors.js';
 import { editPptxShapeGeometry } from './shapeAdjustment.js';
 import { editPptxMath, pptxMathCommands } from './math.js';
-import { isPptxTextImageEdit } from './textRange.js';
-import { editPptxTextImageRange } from './textImageRange.js';
 import { editPptxPictureResource, isPptxPictureResourceEdit } from './imageProperties.js';
 import { applyPptxTransitionSoundEdit } from '../presentation/editorTextTransition.js';
 import { applyPptxModernCommentEdit, pptxModernCommentCommands } from '../presentation/modernComments.js';
@@ -41,7 +42,8 @@ export function applyPptxTransaction(snapshot, command, options = {}, baseRevisi
   const results = [];
   for (const nested of commands) {
     const next = applyOne(working, nested, options);
-    working = { ...next, ast: retainPptxNodeIdentities(working.ast, pruneUnusedPictureFillAssets(next.ast)) };
+    const assets = pruneUnusedPptxMediaAssets(pruneUnusedPptxTextPictures(pruneUnusedPictureFillAssets(next.ast)));
+    working = { ...next, ast: retainPptxNodeIdentities(working.ast, assets) };
     results.push(working.result);
   }
   return Object.freeze({
@@ -53,6 +55,22 @@ export function applyPptxTransaction(snapshot, command, options = {}, baseRevisi
 }
 
 function applyOne(working, command, options) {
+  if (isPptxMediaResourceEdit(command.kind)) {
+    const edited = editPptxMediaResource(working.ast, command);
+    if (!edited) return { ...working, result: legacyChangeResult(command, []) };
+    const before = materializePptxPresentationAst(working.ast, working.sourceEntries);
+    const next = pruneUnusedPptxMediaAssets(edited.ast);
+    const entries = materializePptxPresentationAst(next, working.sourceEntries);
+    validatePptxPackageForSave(entries);
+    const changedParts = changedArchiveParts(before, entries);
+    const removed = new Set(changedParts.filter(part => !entries.has(part)));
+    const ast = removed.size ? Object.freeze({
+      ...next,
+      resourcePaths: Object.freeze(next.resourcePaths.filter(path => !removed.has(path))),
+      resourceMimeTypes: Object.freeze(Object.fromEntries(Object.entries(next.resourceMimeTypes).filter(([path]) => !removed.has(path)))),
+    }) : next;
+    return { ...working, ast, result: { ...edited, changedParts } };
+  }
   if (command.kind === 'presentation.setShapePictureFill') {
     const edited = editPptxShapePictureFill(working.ast, command);
     if (!edited) return { ...working, result: legacyChangeResult(command, []) };
@@ -82,14 +100,13 @@ function applyOne(working, command, options) {
   }
   if (command.kind === 'presentation.importSlides' || pptxShapeClipboardCommands.has(command.kind)
       || pptxSlideDesignCommands.has(command.kind) || pptxGroupCommands.has(command.kind)
-      || isPptxDrawingInsertion(command.kind) || isPptxTextImageEdit(command) || isPptxPictureResourceEdit(command.kind)
+      || isPptxDrawingInsertion(command.kind) || isPptxPictureResourceEdit(command.kind)
       || pptxMathCommands.has(command.kind) || command.kind === 'presentation.setShapeAdjustment' || command.kind === 'presentation.setShapePathPoint' || command.kind === 'presentation.mergeShapes') {
     const edit = command.kind === 'presentation.importSlides' ? importPptxAstSlides
       : pptxShapeClipboardCommands.has(command.kind) ? pastePptxShapes
         : pptxGroupCommands.has(command.kind) ? editPptxShapeGroups
           : isPptxDrawingInsertion(command.kind) ? insertPptxDrawing
-            : isPptxTextImageEdit(command) ? editPptxTextImageRange
-              : isPptxPictureResourceEdit(command.kind) ? editPptxPictureResource
+            : isPptxPictureResourceEdit(command.kind) ? editPptxPictureResource
                 : pptxMathCommands.has(command.kind) ? editPptxMath
                   : command.kind === 'presentation.setShapeAdjustment' || command.kind === 'presentation.setShapePathPoint'
                     ? editPptxShapeGeometry : command.kind === 'presentation.mergeShapes' ? editPptxMergeShapes : editPptxSlideDesign;
@@ -150,7 +167,7 @@ function applyOne(working, command, options) {
   if (native) {
     const validationEntries = materializePptxPresentationAst(native.ast, localEntries);
     validatePptxPackageForSave(validationEntries);
-    const result = native.textRelationshipsRemoved ? Object.freeze({
+    const result = native.textRelationshipsRemoved || native.reportChangedParts ? Object.freeze({
       ...native,
       changedParts: Object.freeze(changedArchiveParts(
         materializePptxPresentationAst(working.ast, localEntries), validationEntries,

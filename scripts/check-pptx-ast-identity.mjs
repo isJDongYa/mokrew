@@ -12,6 +12,9 @@ const moduleUrl = path => pathToFileURL(join(tree, 'node_modules/@mokrew/growth.
 const { createPptxDocumentSession } = await import(moduleUrl('session.js'));
 const { readPptxAgentView } = await import(moduleUrl('ast/agentView.js'));
 const { allocatePptxNativeId } = await import(moduleUrl('ast/nodeIdentity.js'));
+const opcUrl = path => pathToFileURL(join(tree, 'node_modules/@mokrew/document/dist/opc', path));
+const { parseOoxmlPackageModel } = await import(opcUrl('ooxml/packageModel.js'));
+const { readOoxmlArchive } = await import(opcUrl('opc/package.js'));
 const sample = 'pptx-02-shapes-groups-and-layering.pptx';
 const open = (name = sample, bytes = readFileSync(join(fixtures, name))) => createPptxDocumentSession(name, bytes);
 const save = (name, bytes) => {
@@ -28,6 +31,63 @@ const deleteShape = (slideId, shapeId) => ({ kind: 'presentation.deleteShape', s
 const sourceSlideId = '256', retiredShapeId = '9';
 const shapeGone = /PPTX 形状已失效或不存在/u;
 const slideGone = /PPTX 幻灯片已失效或不存在/u;
+
+test('PPTX-A001–A005 keep one live revision and stable identities through native slide edits and reopen', async () => {
+  const doc = open();
+  const initial = doc.ast();
+  const source = initial.presentation.slides[0];
+  const originalDrawing = readShape(doc, source.id, retiredShapeId);
+  const authoredName = 'Same authored page name';
+  const readAgent = (scope, selectors = {}) => doc.preview({ view: 'pptx-agent-ast', selector: { scope, ...selectors } });
+  const verifyVersion = update => {
+    assert.equal(update.revision, doc.state().revision);
+    assert.equal(doc.preview().revision, update.revision);
+    assert.equal(readAgent('slide', { slideId: source.id }).revision, update.revision);
+    assert.equal(doc.ast().source, initial.source);
+    assert.equal(doc.ast().presentation.slides.find(slide => slide.id === source.id), source);
+    assert.deepEqual(readShape(doc, source.id, retiredShapeId), originalDrawing);
+  };
+  const blank = doc.apply({ kind: 'presentation.addSlide', name: authoredName, position: 0 });
+  verifyVersion(blank);
+  const blankId = doc.ast().presentation.slides[0].id;
+  assert.equal(readSlide(doc, blankId).name, authoredName);
+  const copy = doc.apply({ kind: 'presentation.duplicateSlide', slideId: source.id, name: authoredName, position: 1 });
+  verifyVersion(copy);
+  const copyId = doc.ast().presentation.slides[1].id;
+  assert.equal(readSlide(doc, copyId).name, authoredName);
+  assert.notEqual(readSlide(doc, blankId).nodeId, readSlide(doc, copyId).nodeId);
+  const copiedDrawing = readShape(doc, copyId, retiredShapeId);
+  assert.notEqual(copiedDrawing.nodeId, originalDrawing.nodeId);
+  assert.equal(copiedDrawing.text, originalDrawing.text);
+  const moved = doc.apply({ kind: 'presentation.moveSlide', slideId: source.id, position: 1 });
+  verifyVersion(moved);
+  assert.equal(doc.state().legacyFallbackCount, 0);
+  const order = [blankId, source.id, copyId, ...initial.presentation.slides.slice(1).map(slide => slide.id)];
+  assert.deepEqual(doc.preview().presentation.slides.map(slide => slide.id), order);
+  const bytes = doc.save();
+  doc.close();
+  const reopened = open(sample, bytes);
+  try {
+    const ids = reopened.ast().presentation.slides;
+    const contents = reopened.readPart('ppt/presentation.xml').toString();
+    const nativeOrder = [...contents.matchAll(/<p:sldId\b[^>]*\bid="(\d+)"[^>]*\br:id="([^"]+)"/gu)]
+      .map(([, id, relationship]) => [id, relationship]);
+    assert.deepEqual(nativeOrder, ids.map(slide => [slide.id, slide.relationshipId]));
+    assert.deepEqual(nativeOrder.map(([id]) => id), order);
+    const pkg = parseOoxmlPackageModel(readOoxmlArchive(bytes));
+    const relationships = pkg.relationshipSets.find(set => set.sourcePart === 'ppt/presentation.xml').relationships;
+    for (const slide of ids) {
+      assert.equal(relationships.find(relation => relation.id === slide.relationshipId)?.resolvedTarget, slide.partPath);
+    }
+    assert.equal(new Set(ids.map(slide => slide.partPath)).size, ids.length);
+    assert.deepEqual(ids.filter(slide => slide.name === authoredName).map(slide => slide.id), [blankId, copyId]);
+    assert.equal(readShape(reopened, source.id, retiredShapeId).nodeId, originalDrawing.nodeId);
+    assert.equal(readShape(reopened, copyId, retiredShapeId).nodeId, copiedDrawing.nodeId);
+    assert.equal((await reopened.validateSchema({})).invalidParts, 0);
+    save('pptx-02-slide-lineage-reopened.pptx', bytes);
+    save('slide-lineage.json', JSON.stringify({ order, nativeOrder, originalDrawing, copiedDrawing, outputSha256: sha(bytes) }, null, 2) + '\n');
+  } finally { reopened.close(); }
+});
 
 test('PPTX-A008 rejects an old shape after same-batch replacement, and after the saved package is reopened', () => {
   const doc = open();

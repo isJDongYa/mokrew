@@ -1,8 +1,8 @@
 // @ts-nocheck
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 import {
-  applyPptxAddAudioEdit, applyPptxAddChartEdit, applyPptxAddConnectorEdit, applyPptxAddShapeEdit,
-  applyPptxAddTableEdit, applyPptxAddTextShapeEdit, applyPptxAddVideoEdit,
+  applyPptxAddChartEdit, applyPptxAddConnectorEdit, applyPptxAddShapeEdit,
+  applyPptxAddTableEdit, applyPptxAddTextShapeEdit,
 } from '../presentation/editorShapesMedia.js';
 import { applyPptxAddAttachmentEdit } from '../presentation/editorEmbeddedObject.js';
 import { applyPptxAddInkEdit } from '../presentation/slideInk.js';
@@ -18,8 +18,6 @@ const writers = new Map([
   ['presentation.addChart', applyPptxAddChartEdit],
   ['presentation.addAttachment', applyPptxAddAttachmentEdit],
   ['presentation.addInk', applyPptxAddInkEdit],
-  ['presentation.addVideo', applyPptxAddVideoEdit],
-  ['presentation.addAudio', applyPptxAddAudioEdit],
 ]);
 export const isPptxDrawingInsertion = kind => writers.has(kind);
 

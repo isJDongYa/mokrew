@@ -52,14 +52,22 @@ test('PPTX-P221 PPTX-P222 PPTX-P224 PPTX-P225 PPTX-P227 reads both authored loca
 
 test('PPTX-P223 PPTX-E293 PPTX-E294 PPTX-E295 PPTX-E296 PPTX-E297 PPTX-E298 PPTX-E299 PPTX-E300 PPTX-E301 PPTX-E355 round-trips native video, audio and captions', async () => {
   const session = createPptxDocumentSession(file, original);
+  const initial = session.ast();
   const [first, second, third] = slides(session);
   const bounds = { x: 1_500_000, y: 2_400_000, width: 4_000_000, height: 2_250_000 };
   const before = session.entries();
   const onVideo = (kind, extra) => ({ kind: 'presentation.' + kind, slideId: first.id, shapeId: '90', ...extra });
   try {
+    assert.throws(() => session.apply({ kind: 'document.batch', commands: [
+      { kind: 'presentation.addVideo', slideId: second.id, shapeId: '92', ...clip, bounds },
+      onVideo('addMediaCaption', { ...captions, dataBase64: Buffer.from('Invalid captions').toString('base64') }),
+    ] }), /WebVTT/u);
+    assert.strictEqual(session.ast(), initial);
+    assert.deepEqual(session.serialize(), original);
     const batch = session.apply({ kind: 'document.batch', commands: [
       { kind: 'presentation.addVideo', slideId: second.id, shapeId: '92', ...clip, bounds },
       { kind: 'presentation.addAudio', slideId: second.id, shapeId: '93', ...wav, bounds: { ...bounds, x: 6_500_000 } },
+      { kind: 'presentation.addMediaCaption', slideId: second.id, shapeId: '92', ...captions },
       onVideo('replaceVideo', clip),
       onVideo('setMediaPoster', { poster: image }),
       onVideo('setMediaTrim', { trim: { startMs: 250, endMs: 150 } }),
@@ -72,6 +80,40 @@ test('PPTX-P223 PPTX-E293 PPTX-E294 PPTX-E295 PPTX-E296 PPTX-E297 PPTX-E298 PPTX
     assert.ok(batch.changedNodeIds.includes('pptx:shape:' + second.id + ':92'));
     assert.ok(batch.changedNodeIds.includes('pptx:shape:' + second.id + ':93'));
     assert.equal(shape(session, 0, '90').mediaCaptions.length, 2);
+    const live = session.ast();
+    assert.strictEqual(live.source, initial.source);
+    assert.strictEqual(live.presentation.slides[2], third);
+    assert.deepEqual(readFileSync(file), original);
+    const changed = shape(session, 0, '90');
+    const inserted = shape(session, 1, '92');
+    const addedSound = shape(session, 1, '93');
+    assert.equal(initial.presentation.slides[0].elements.find(item => item.id === '90').resourceId, 'ppt/media/inspection-original.mp4');
+    assert.equal(changed.relationshipId, 'rIdFixtureVideo');
+    assert.notEqual(changed.resourceId, 'ppt/media/inspection-original.mp4');
+    assert.ok(!live.resourcePaths.includes('ppt/media/inspection-original.mp4'));
+    assert.ok(batch.structuralChanges.some(change => change.property === 'posterResourceId' && change.after === changed.posterResourceId));
+    assert.ok(batch.structuralChanges.some(change => change.property === 'mediaCaptions' && change.after.at(-1).id === changed.mediaCaptions.at(-1).id));
+    assert.ok(batch.changedParts.includes(changed.resourceId));
+    assert.ok(batch.changedParts.includes(changed.posterResourceId));
+    assert.ok(batch.changedParts.includes(inserted.mediaCaptions[0].resourceId));
+    assert.equal(session.preview().presentation.slides[1].elements.find(item => item.id === inserted.id).resourceId, inserted.resourceId);
+    const agentView = session.preview({ view: 'pptx-agent-ast',
+      selector: { scope: 'shape', slideId: first.id, shapeId: changed.id, offset: 1, limit: 1 } });
+    assert.equal(agentView.revision, session.state().revision);
+    assert.equal(agentView.pptx.shape.resourceId, changed.resourceId);
+    assert.equal(agentView.pptx.shape.media.mimeType, changed.mimeType);
+    assert.equal(agentView.pptx.shape.media.posterResourceId, changed.posterResourceId);
+    assert.deepEqual(agentView.pptx.shape.media.trim, changed.mediaTrim);
+    assert.deepEqual(agentView.pptx.shape.media.playback, changed.playback);
+    assert.deepEqual(agentView.pptx.shape.media.captions, { total: 2, offset: 1, items: [changed.mediaCaptions[1]] });
+    for (const [id, witness] of [
+      [changed.resourceId, mediaFilm], [changed.posterResourceId, mediaPoster],
+      [inserted.resourceId, mediaFilm], [inserted.mediaCaptions[0].resourceId, mediaCaption],
+      [addedSound.resourceId, mediaAudio],
+    ]) {
+      assert.ok(Object.isFrozen(live.mediaAssets[id]));
+      assert.deepEqual(session.readPreviewResource(id).bytes, read(witness));
+    }
     mkdirSync(output, { recursive: true });
     const saved = join(output, 'pptx-55-media-ast-reopened.pptx');
     writeFileSync(saved, session.serialize());
@@ -85,6 +127,10 @@ test('PPTX-P223 PPTX-E293 PPTX-E294 PPTX-E295 PPTX-E296 PPTX-E297 PPTX-E298 PPTX
       assert.equal(video.mimeType, 'video/webm');
       assert.equal(addedVideo.type, 'video');
       assert.equal(addedAudio.type, 'audio');
+      assert.deepEqual(addedVideo.mediaCaptions, inserted.mediaCaptions);
+      assert.equal(addedVideo.mediaExtensionRelationshipId, inserted.mediaExtensionRelationshipId);
+      assert.deepEqual(video.mediaCaptions, changed.mediaCaptions);
+      assert.deepEqual([video.resourceId, video.posterResourceId], [changed.resourceId, changed.posterResourceId]);
       assert.deepEqual(reloaded.readPreviewResource(addedVideo.resourceId).bytes, read(mediaFilm));
       assert.deepEqual(reloaded.readPreviewResource(addedAudio.resourceId).bytes, read(mediaAudio));
       assert.deepEqual(reloaded.readPreviewResource(video.resourceId).bytes, read(mediaFilm));
@@ -101,5 +147,10 @@ test('PPTX-P223 PPTX-E293 PPTX-E294 PPTX-E295 PPTX-E296 PPTX-E297 PPTX-E298 PPTX
       assert.ok(!parts.has('ppt/media/inspection-original.mp4'), 'old unshared video data removed');
       assert.equal((await reloaded.validateSchema({})).invalidParts, 0);
     } finally { reloaded.close() }
+    assert.ok(session.undo());
+    assert.strictEqual(session.ast(), initial);
+    assert.ok(session.redo());
+    assert.strictEqual(session.ast().mediaAssets, live.mediaAssets);
+    assert.deepEqual(readFileSync(file), original);
   } finally { session.close() }
 });

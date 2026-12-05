@@ -13,6 +13,7 @@ import { pptxPreviewResource, projectPptxPresentationAst } from './render/presen
 import { applyPptxTransaction } from './editor/transaction.js';
 import { inspectPptxTimingAst } from './ast/timingStructure.js';
 import { retainPptxNodeIdentities } from './ast/nodeIdentity.js';
+import { readPptxAgentView } from './ast/agentView.js';
 import { capturePptxShapes } from './editor/shapeClipboard.js';
 import { previewPptxSvgPaint } from './presentation/editorShapesMedia.js';
 import { isPptxPreviewFontMime, readPptxEmbeddedFont } from './presentation/embeddedFonts.js';
@@ -103,6 +104,12 @@ export function createPptxDocumentSession(filePath, input, options = {}) {
     });
   };
   const preview = (previewOptions = {}) => {
+    if (previewOptions.view === 'pptx-agent-ast') {
+      return Object.freeze({
+        ...readPptxAgentView(documentAst, previewOptions.selector, previewOptions.page),
+        revision,
+      });
+    }
     if (previewOptions.view === 'presentation-timing-structure') {
       const slide = documentAst.presentation.slides.find(({ id }) => id === previewOptions.slideId);
       if (!slide) throw new Error('PPTX slide was not found: ' + previewOptions.slideId);
@@ -190,7 +197,8 @@ export function createPptxDocumentSession(filePath, input, options = {}) {
       if (!normalized || normalized !== resourceId) throw new Error(`Invalid OOXML preview resource path: ${resourceId}`);
       const resource = pptxPreviewResource(documentAst, normalized);
       if (!resource) throw new Error(`OOXML preview resource was not found: ${resourceId}`);
-      const asset = documentAst.pictureFillAssets?.[normalized];
+      const asset = documentAst.pictureFillAssets?.[normalized] ?? documentAst.mediaAssets?.[normalized]
+        ?? documentAst.textPictureAssets?.[normalized];
       const source = asset ? Buffer.from(asset.dataBase64, 'base64') : sourceEntries.get(normalized);
       if (!source) throw new Error(`OOXML preview resource was not found: ${resourceId}`);
       const font = isPptxPreviewFontMime(resource.mimeType) ? readPptxEmbeddedFont(source) : undefined;

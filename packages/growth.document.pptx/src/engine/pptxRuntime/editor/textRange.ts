@@ -14,13 +14,11 @@ import {
 } from '../presentation/editorXmlSupport.js';
 import { setPptxTextWarp } from '../presentation/textWarp.js';
 import { patchPptxTextEffect, patchPptxTextScene } from '../presentation/textAppearance.js';
+import { preparePptxTextPictures } from './textPictureAssets.js';
 
 const pptxTextRangeCommands = new Set(['presentation.formatTextRange', 'presentation.insertTextToken',
   'presentation.clearTextFormatting', 'presentation.setTextBoxProperties', 'presentation.setParagraphProperties']);
 
-export function isPptxTextImageEdit(command) {
-  return command.kind === 'presentation.formatTextRange' && command.style?.textPaint?.kind === 'image';
-}
 const tokenNames = new Set(['r', 'fld', 'br']);
 const allowedStyles = new Set(['fontFamily', 'fontSize', 'bold', 'italic', 'underline', 'strike', 'baseline', 'spacing', 'highlight', 'color', 'textPaint', 'textOutline', 'textEffect']);
 const fillNames = ['noFill', 'solidFill', 'gradFill', 'blipFill', 'pattFill', 'grpFill'];
@@ -358,7 +356,7 @@ function insertToken(map, range, command, context) {
 }
 
 export function editPptxAstTextRange(ast, command, resourceEntries) {
-  if (!pptxTextRangeCommands.has(command.kind) || isPptxTextImageEdit(command)) return undefined;
+  if (!pptxTextRangeCommands.has(command.kind)) return undefined;
   const slideIndex = ast.presentation.slides.findIndex(({ id }) => id === command.slideId);
   if (slideIndex < 0) throw new Error(`PPTX slide was not found: ${command.slideId}`);
   const slide = ast.presentation.slides[slideIndex];
@@ -383,17 +381,19 @@ export function editPptxAstTextRange(ast, command, resourceEntries) {
   else if (pending.has('textCharacters')) replaceTextBodyCharacters(body, element.textBody.paragraphs);
   const beforeMarkup = cloneOoxmlNode(body);
   const context = { inspection: { profile }, partPath: slide.partPath, body };
-  mutatePptxTextMarkup(body, context, command, command.style);
+  const picture = preparePptxTextPictures(ast, slide, nativeSlide?.sourcePart ?? slide.partPath,
+    resourceEntries, command.kind === 'presentation.formatTextRange' ? command.style?.textPaint : undefined, profile);
+  const formatting = picture.prepared === command.style?.textPaint ? command.style : { ...command.style, textPaint: picture.prepared };
+  mutatePptxTextMarkup(body, context, command, formatting);
   if (isDeepStrictEqual(body, beforeMarkup)) {
     return Object.freeze({ ast, changed: false, changedNodeIds: Object.freeze([]) });
   }
 
   const effective = projectTextBodyMarkup(body, nativeSlide);
-  const relations = ast.source.relationshipSets.find(set => set.sourcePart === nativeSlide?.sourcePart)?.relationships ?? [];
-  const relationshipMap = new Map(relations.map(relation => [relation.id, relation]));
+  const { assets, entries, relationshipMap, contentTypes } = picture;
   const addResource = path => path;
   const direct = parsePptxTextBody(effective, slide.theme, relationshipMap, addResource, {
-    entries: resourceEntries ?? new Map(), relationshipMap, packageModel: { contentTypes: ast.source.contentTypes }, addResource,
+    entries, relationshipMap, packageModel: { contentTypes }, addResource,
   }, native?.inheritedListStyles);
   const boxChange = command.kind === 'presentation.setTextBoxProperties';
   const textBody = Object.freeze({
@@ -424,6 +424,7 @@ export function editPptxAstTextRange(ast, command, resourceEntries) {
   const nextRelationships = referencedPptxRelationshipIds(body);
   const textRelationshipsRemoved = [...referencedPptxRelationshipIds(beforeMarkup)].some(id => !nextRelationships.has(id));
   const nextSource = Object.freeze({ ...native, syntax: freezePptxTextMarkup(body) });
+  const addedPicture = assets !== ast.textPictureAssets;
   return Object.freeze({
     ast: Object.freeze({
       ...ast, meta,
@@ -433,10 +434,17 @@ export function editPptxAstTextRange(ast, command, resourceEntries) {
       }) }),
       dirtyNodeIds: Object.freeze([...new Set([...ast.dirtyNodeIds, nodeId])]),
       dirtyFields: Object.freeze({ ...ast.dirtyFields, [nodeId]: Object.freeze([...fields]) }),
+      ...(addedPicture ? {
+        textPictureAssets: assets,
+        resourcePaths: Object.freeze([...new Set([...ast.resourcePaths, ...Object.keys(assets)])].sort()),
+        resourceMimeTypes: Object.freeze({ ...ast.resourceMimeTypes,
+          ...Object.fromEntries(Object.entries(assets).map(([id, asset]) => [id, asset.mimeType])) }),
+      } : {}),
     }),
     changed: true,
     changedParts: Object.freeze([slide.partPath]),
     ...(textRelationshipsRemoved ? { textRelationshipsRemoved } : {}),
+    ...(addedPicture ? { reportChangedParts: true } : {}),
     changedNodeIds,
     structuralChanges: Object.freeze([Object.freeze({ kind: 'property', nodeId, property, before, after })]),
     inverse: Object.freeze({ kind: 'pptx.internal.restore', commandKind: command.kind }),
@@ -472,7 +480,7 @@ function dirtyMeta(meta) {
   return meta.dirtyState === 'modified' ? meta : createNodeMeta({ ...meta, dirtyState: 'modified' });
 }
 
-export function mutatePptxTextMarkup(body, context, command, formatting) {
+function mutatePptxTextMarkup(body, context, command, formatting) {
   const { profile } = context.inspection;
   const boxChange = command.kind === 'presentation.setTextBoxProperties';
   const paragraphChange = command.kind === 'presentation.setParagraphProperties';

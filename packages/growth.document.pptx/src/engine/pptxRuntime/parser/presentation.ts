@@ -13,6 +13,7 @@ export function parsePptxPresentationAst(entries: ReadonlyMap<string, Uint8Array
   const resourceMimeTypes: Record<string, string> = {};
   const opaqueMarkup: PptxOpaqueMarkup[] = [];
   const textBodiesBySlide = Object.create(null);
+  const mediaSourcesBySlide = Object.create(null);
   const presentationModel = parsePptxPresentationModel(entries, (partPath: string, mimeType?: string) => {
     const normalized = normalizePartPath(partPath);
     if (!normalized) return '';
@@ -20,7 +21,8 @@ export function parsePptxPresentationAst(entries: ReadonlyMap<string, Uint8Array
     if (mimeType) resourceMimeTypes[normalized] = mimeType;
     return normalized;
   }, inspection, partPath => readPptxMarkupPart(entries, partPath, item => opaqueMarkup.push(item)),
-  (slideId, text) => { textBodiesBySlide[slideId] = text; });
+  (slideId, text) => { textBodiesBySlide[slideId] = text; },
+  (slideId, media) => { mediaSourcesBySlide[slideId] = media; });
   const slides = Object.freeze(presentationModel.slides.map((slide) => Object.freeze({
     ...slide,
     elements: decorateElements(slide.elements, slide),
@@ -52,6 +54,7 @@ export function parsePptxPresentationAst(entries: ReadonlyMap<string, Uint8Array
     meta: presentation.meta,
     presentation,
     textBodiesBySlide: Object.freeze(textBodiesBySlide),
+    mediaSourcesBySlide: Object.freeze(mediaSourcesBySlide),
     retiredIdentities: Object.freeze({
       slides: inspection.retiredSlideIds,
       shapes: Object.freeze(Object.fromEntries(inspection.parts.slides
@@ -108,6 +111,7 @@ function buildPptxSource(entries: ReadonlyMap<string, Uint8Array>, inspection: R
     standard: profile.conformance === 'strict'
       ? Object.freeze({ part1: standard.part1, part2: standard.part2, part3: standard.part3 }) : standard,
     presentationPart: parts.presentation,
+    presentationPropertiesPart: parts.presentationProperties?.partPath,
     contentTypes, parts: partRecords, resources: resourceRecords,
     relationshipSets: packageModel.relationshipSets,
     opaqueMarkup: Object.freeze(opaqueMarkup),

@@ -3,7 +3,7 @@
 import { freezePptxTiming, pptxTimingNodeIds, projectPptxAnimations } from '../ast/timingModel.js';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
-import { readPptxMarkupPart, sourcePptxTextMarkup, sourcePptxTimingMarkup } from '../parser/markup.js';
+import { readPptxMarkupPart, sourcePptxSlideMarkup, sourcePptxTextMarkup, sourcePptxTimingMarkup } from '../parser/markup.js';
 import { freezePptxTextMarkup } from '../ast/textBody.js';
 import {
   inspectPptxPackage,
@@ -30,15 +30,15 @@ import { parsePptxChangesInfo, parsePptxRevisionInfo } from './collaborationMeta
 import { readPptxEmbeddedFont } from './embeddedFonts.js';
 import { readLegacyPptx } from './legacyVml.js';
 import { readPptxAttachedMetadata, readPptxHtmlPublication, readPptxLegacyWebProperties } from './legacyMetadata.js';
+import { DEFAULT_PPTX_PRINT_PROPERTIES, pptxHandoutPrintLayout } from '../ast/printProperties.js';
 
 const DEFAULT_SLIDE_SIZE = Object.freeze({ width: 9_144_000, height: 5_143_500 });
 const DEFAULT_NOTES_SIZE = Object.freeze({ width: 6_858_000, height: 9_144_000 });
 const SECTION_EXTENSION_URI = '{521415D9-36F7-43E2-AB2F-B90AF26B5E84}';
 const LEGACY_COMMENT_PRESENCE_EXTENSION_URI = '{19B8F6BF-5375-455C-9EA6-DF929625EA0E}';
-export const PPTX_HANDOUT_COUNTS = Object.freeze([1, 2, 3, 4, 6, 9]);
 
 export function parsePptxPresentationModel(entries, addResource = () => '', inspection = inspectPptxPackage(entries),
-  readMarkup = partPath => readPptxMarkupPart(entries, partPath), captureSlideText) {
+  readMarkup = partPath => readPptxMarkupPart(entries, partPath), captureSlideText, captureSlideMedia) {
   const { packageModel, parts, profile } = inspection;
   const presentationRoot = root(readMarkup(parts.presentation));
   const defaultTextStyle = firstChild(presentationRoot, 'defaultTextStyle');
@@ -69,16 +69,13 @@ export function parsePptxPresentationModel(entries, addResource = () => '', insp
   const notesMastersByPart = new Map(notesMasters.map((master) => [master.partPath, master]));
   const printPropertiesNode = firstChild(settingsRoot, 'prnPr');
   const printProperties = printPropertiesNode ? parsePrintProperties(printPropertiesNode) : undefined;
-  const handoutCount = Number(printProperties?.printWhat?.match(/^handouts([1-9])$/u)?.[1]);
   const handoutMasters = parts.handoutMasters.map((record) => Object.freeze({
     ...parseInheritedPart({
       readMarkup,
       addResource, entries, packageModel, profile, record, rootName: 'handoutMaster',
       theme: record.theme ? themes.get(record.theme.partPath) : undefined,
     }),
-    printLayout: Object.freeze(PPTX_HANDOUT_COUNTS.includes(handoutCount) ? {
-      count: handoutCount, partPath: parts.presentationProperties.partPath,
-    } : { count: 6 }),
+    printLayout: pptxHandoutPrintLayout(printProperties, parts.presentationProperties?.partPath),
   }));
   const masters = parts.slideMasters.map((record) => {
     const themeRecord = relatedRecord(packageModel, record.partPath, 'theme', parts.themes);
@@ -145,6 +142,7 @@ export function parsePptxPresentationModel(entries, addResource = () => '', insp
     textStylesByPart,
     defaultTextStyle,
     captureSlideText,
+    captureSlideMedia,
   }));
   return Object.freeze({
     conformance: profile.conformance,
@@ -197,7 +195,7 @@ export function parsePptxPresentationModel(entries, addResource = () => '', insp
 }
 
 function parseSlide({ readMarkup, slideSize, addResource, commentAuthors, modernCommentAuthors, entries, index, packageModel, profile, record, themes,
-  notesMastersByPart, layoutsByPart, mastersByPart, textStylesByPart, defaultTextStyle, captureSlideText }) {
+  notesMastersByPart, layoutsByPart, mastersByPart, textStylesByPart, defaultTextStyle, captureSlideText, captureSlideMedia }) {
   const document = readMarkup(record.partPath);
   const slideRoot = root(document);
   const commonSlide = firstChild(slideRoot, 'cSld');
@@ -238,6 +236,21 @@ function parseSlide({ readMarkup, slideSize, addResource, commentAuthors, modern
       .map(attribute => Object.freeze({ ...attribute, name: Object.freeze({ ...attribute.name }) }))),
     boxes: Object.freeze(textBoxes),
   }));
+  if (captureSlideMedia && record.relationships.some(relationship => /\/(?:video|audio|media)$/u.test(relationship.type))) {
+    const source = sourcePptxSlideMarkup(slideRoot);
+    const ids = new Set(record.relationships.filter(relationship => /\/(?:video|audio|media)$/u.test(relationship.type))
+      .map(relationship => relationship.id));
+    const references = Object.create(null);
+    for (const node of [source, ...allDescendants(source)]) {
+      for (const { name, value } of node.attributes) {
+        if (name.namespaceUri === profile.relationshipAttributes && ids.has(value)
+          && ['id', 'embed', 'link'].includes(name.localName)) references[value] = (references[value] ?? 0) + 1;
+      }
+    }
+    captureSlideMedia(record.id, Object.freeze({
+      relationships: record.relationships, references: Object.freeze(references),
+    }));
+  }
   const timing = firstChildInNamespace(slideRoot, 'timing', profile.presentationml);
   const elements = attachMediaPlayback(
     resolveSlidePlaceholders(rawElements, layout?.elements ?? [], master?.elements ?? [], {
@@ -724,12 +737,13 @@ function parseShowProperties(show) {
 }
 
 function parsePrintProperties(element) {
+  const defaults = DEFAULT_PPTX_PRINT_PROPERTIES;
   return Object.freeze({
-    printWhat: attribute(element, 'prnWhat') ?? 'slides',
-    colorMode: attribute(element, 'clrMode') ?? 'clr',
-    frameSlides: boolean(attribute(element, 'frameSlides'), false),
-    printHiddenSlides: boolean(attribute(element, 'hiddenSlides'), false),
-    scaleToFitPaper: boolean(attribute(element, 'scaleToFitPaper'), false),
+    printWhat: attribute(element, 'prnWhat') ?? defaults.printWhat,
+    colorMode: attribute(element, 'clrMode') ?? defaults.colorMode,
+    frameSlides: boolean(attribute(element, 'frameSlides'), defaults.frameSlides),
+    printHiddenSlides: boolean(attribute(element, 'hiddenSlides'), defaults.printHiddenSlides),
+    scaleToFitPaper: boolean(attribute(element, 'scaleToFitPaper'), defaults.scaleToFitPaper),
   });
 }
 

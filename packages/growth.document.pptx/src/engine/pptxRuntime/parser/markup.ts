@@ -11,6 +11,11 @@ type Location = { start: number; end: number };
 const understoodNamespaces: ReadonlySet<string> = SUPPORTED_PPTX_NAMESPACES;
 const nativeTimelines = new WeakMap<MarkupNode, MarkupNode>();
 const nativeTextBodies = new WeakMap<MarkupNode, MarkupNode>();
+const nativeSlideRoots = new WeakMap<MarkupNode, MarkupNode>();
+
+export function sourcePptxSlideMarkup(projected: MarkupNode): MarkupNode {
+  return nativeSlideRoots.get(projected) ?? projected;
+}
 
 export function sourcePptxTextMarkup(projected: MarkupNode): MarkupNode {
   return nativeTextBodies.get(projected) ?? projected;
@@ -55,6 +60,11 @@ export function readPptxMarkupPart(entries: ReadonlyMap<string, Uint8Array>, par
         if (kind === 'attribute') preserveAt('unsupported-attribute', node, name);
       },
       onElement(original: MarkupNode, projected: MarkupNode) {
+        if (original.name.localName === 'sld'
+          && (original.name.namespaceUri === OOXML_NAMESPACE.presentationml
+            || original.name.namespaceUri === OOXML_NAMESPACE.strictPresentationml)) {
+          nativeSlideRoots.set(projected, original);
+        }
         if (original.name.localName === 'timing'
           && (original.name.namespaceUri === OOXML_NAMESPACE.presentationml
             || original.name.namespaceUri === OOXML_NAMESPACE.strictPresentationml)) {

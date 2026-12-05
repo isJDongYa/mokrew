@@ -396,6 +396,7 @@ function parsePicture(node, context) {
       locks: parseDrawingLocks(node),
       ...transform,
       relationshipId: mediaRelationshipId,
+      mediaExtensionRelationshipId: relationshipAttribute(powerpointMedia, 'embed') ?? relationshipAttribute(powerpointMedia, 'link'),
       resourceId,
       externalSource: mediaRelationship?.targetMode === 'External' ? mediaRelationship.target : undefined,
       mimeType,
@@ -565,7 +566,12 @@ function mediaTimeOffset(value) {
 
 function parseGraphicFrame(node, context) {
   const identity = parseIdentity(node, context);
-  const graphicData = firstDescendant(node, 'graphicData');
+  const childrenIn = (parent, localName, namespace) => elementChildren(parent, localName)
+    .find(child => child.name.namespaceUri === namespace);
+  const strict = node.name.namespaceUri === OOXML_NAMESPACE.strictPresentationml;
+  const drawingNamespace = strict ? OOXML_NAMESPACE.strictDrawingml : OOXML_NAMESPACE.drawingml;
+  const graphic = childrenIn(node, 'graphic', drawingNamespace);
+  const graphicData = childrenIn(graphic, 'graphicData', drawingNamespace);
   const uri = attribute(graphicData, 'uri') ?? '';
   const common = { ...identity, locks: parseDrawingLocks(node), ...parseTransform(node), graphicUri: uri };
   const ole = elementChildren(graphicData).find(child => child.name.localName === 'oleObj'
@@ -599,8 +605,11 @@ function parseGraphicFrame(node, context) {
       })),
     });
   }
-  if (firstDescendant(graphicData, 'tbl')) {
-    const table = parseTable(firstDescendant(graphicData, 'tbl'), context.theme, identity.id, context.relationshipMap, context.addResource, context);
+  const tableNamespace = strict ? 'http://purl.oclc.org/ooxml/drawingml/table' : 'http://schemas.openxmlformats.org/drawingml/2006/table';
+  const tableNode = uri === tableNamespace || uri === 'http://schemas.openxmlformats.org/drawingml/2006/table'
+    ? childrenIn(graphicData, 'tbl', drawingNamespace) : undefined;
+  if (tableNode) {
+    const table = parseTable(tableNode, context.theme, identity.id, context.relationshipMap, context.addResource, context);
     return Object.freeze({ type: 'table', ...common, ...table });
   }
   const model = elementChildren(graphicData).find(child => child.name.namespaceUri === pptxModel3dNamespace && child.name.localName === 'model3d');
@@ -610,7 +619,9 @@ function parseGraphicFrame(node, context) {
         ? OOXML_NAMESPACE.strictRelationshipAttributes : OOXML_NAMESPACE.relationshipAttributes });
     return Object.freeze({ ...common, type: 'image', resourceId: native.raster?.resourceId, mimeType: native.raster?.mimeType });
   }
-  const chartReference = firstDescendant(graphicData, 'chart');
+  const chartNamespace = strict ? OOXML_NAMESPACE.strictChart : OOXML_NAMESPACE.chart;
+  const chartReference = uri === chartExtensionNamespace ? childrenIn(graphicData, 'chart', chartExtensionNamespace)
+    : uri === chartNamespace || uri === OOXML_NAMESPACE.chart ? childrenIn(graphicData, 'chart', chartNamespace) : undefined;
   if (chartReference) {
     const relationshipId = relationshipAttribute(chartReference, 'id');
     const relationship = relationshipId ? context.relationshipMap.get(relationshipId) : undefined;
@@ -683,7 +694,8 @@ function parseContentPart(node, context) {
   const relationshipId = relationshipAttribute(node, 'id');
   const relationship = relationshipId ? context.relationshipMap.get(relationshipId) : undefined;
   const partPath = relationship?.targetMode === 'Internal' ? relationship.resolvedTarget : undefined;
-  const identity = parseIdentity(node, context);
+  const sourceIdentity = parseIdentity(node, context);
+  const identity = { ...sourceIdentity, id: sourceIdentity.id || relationshipId || '', name: sourceIdentity.name || 'Content part' };
   if (partPath && context.entries.has(partPath)
     && ooxmlContentTypeForPart(context.packageModel.contentTypes, partPath) === 'application/inkml+xml') {
     let ink;
@@ -692,8 +704,7 @@ function parseContentPart(node, context) {
   }
   return Object.freeze(compact({
     type: 'content-part',
-    id: relationshipId ?? '',
-    name: 'Content part',
+    ...identity,
     bounds: DEFAULT_BOUNDS,
     relationshipId,
     partPath,
@@ -949,8 +960,9 @@ function parseEffects(shapeProperties, theme) {
   if (!list) return Object.freeze([]);
   return Object.freeze(elementChildren(list).map((effect) => Object.freeze(compact({
     type: effect.name.localName,
-    radius: emuPoints(attribute(effect, ['softEdge','glow','blur'].includes(effect.name.localName) ? 'rad' : 'blurRad')),
-    grow: effect.name.localName === 'blur' ? optionalBoolean(attribute(effect, 'grow')) : undefined,
+    radius: emuPoints(attribute(effect, ['softEdge','glow','blur'].includes(effect.name.localName) ? 'rad' : 'blurRad'))
+      ?? (effect.name.localName === 'blur' ? 0 : undefined),
+    grow: effect.name.localName === 'blur' ? boolean(attribute(effect, 'grow'), true) : undefined,
     distance: emuPoints(attribute(effect, 'dist')),
     direction: angle(attribute(effect, 'dir')),
     ...(effect.name.localName === 'reflection' ? {
