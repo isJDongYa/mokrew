@@ -484,10 +484,27 @@ def legacy_diagram(decks, binary_donor):
     return deck
 
 
+def smart_tags(decks, strict):
+    office = STRICT_OFFICE if strict else OFFICE
+    deck = Deck(decks(37 if strict else 3), office)
+    identifier = 'rStrictSmartTags' if strict else 'rTransitionalSmartTags'
+    path = 'ppt/smartTags/authoringStore.bin'
+    # MS-OI29500 §§2.1.1111 and 3.3.1.3 use the MS-PPT §2.11.28 payload
+    # without its RecordHeader. This empty store uses MS-OSHARED §2.3.4.1.
+    deck.add(path, 'application/vnd.ms-powerpoint.smartTags', pack('<IIHHII', 0, 0, 12, 0x0100, 0, 0))
+    deck.edge(PRESENTATION, 'smartTags', identifier, path,
+              uri='http://schemas.microsoft.com/office/2006/relationships/smartTags')
+    source = deck.parts[PRESENTATION].decode('utf-8')
+    marker = '<p:extLst>' if '<p:extLst>' in source else '</p:presentation>'
+    deck.insert(PRESENTATION, marker, f'<p:smartTags xmlns:r="{office}/relationships" r:id="{identifier}"/>')
+    return deck
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('fixtures', type=Path)
     parser.add_argument('output', type=Path)
+    parser.add_argument('--smart-tags-only', action='store_true', help='Write only the SmartTags witnesses')
     args = parser.parse_args()
     cache = {}
 
@@ -498,6 +515,10 @@ def main():
         return cache[number]
 
     args.output.mkdir(parents=True, exist_ok=True)
+    for family, strict in [('strict', True), ('transitional', False)]:
+        smart_tags(donor, strict).write(args.output / f'pptx-relationships-{family}-smart-tags.pptx')
+    if args.smart_tags_only:
+        return
     for name, build in [
         ('strict-metadata', strict_metadata), ('transitional-metadata', transitional_metadata),
         ('strict-drawings', strict_drawings), ('strict-lexical-examples', strict_examples),

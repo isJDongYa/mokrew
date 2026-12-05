@@ -143,6 +143,9 @@ function pickBackground(slide) {
 }
 
 const packageCase = /(?:^|\/)pptx-relationships-(?:strict|transitional)/u;
+const smartTagsType = 'http://schemas.microsoft.com/office/2006/relationships/smartTags';
+const smartTagsPart = 'ppt/smartTags/authoringStore.bin';
+const smartTagsMime = 'application/vnd.ms-powerpoint.smartTags';
 const legacyRows = () => rows.filter(row => row.fixture).map(row => ({
   ...row, ownerRoot: '', referencePart: '', targetRoot: '', roleCheck: 'physical',
 }));
@@ -211,6 +214,65 @@ test('PPTX verifies native source and target roles in test1 and reopens Compiler
   console.log('PPTX relationship role coverage', JSON.stringify({ ...status, reports: reports.length }));
   if (output) writeFileSync(join(output, 'native-relationship-result.json'), JSON.stringify(status, null, 2) + '\n');
   if (process.env.PPTX_REQUIRE_COMPLETE_RELATIONSHIPS === '1') assert.deepEqual(missing, []);
+});
+
+if (detailedLedger) test('PowerPoint SmartTags resolves the explicit binary store in both OOXML profiles after native AST save', async () => {
+  const registered = allWitnesses.find(row => row.type === smartTagsType);
+  assert.equal(registered.roleCheck, 'explicit');
+  assert.equal(registered.expectedMode, 'Internal');
+  const reports = [];
+  for (const [profile, pml, office, id] of [
+    ['Strict', 'http://purl.oclc.org/ooxml/presentationml/main', 'http://purl.oclc.org/ooxml/officeDocument', 'rStrictSmartTags'],
+    ['Transitional', 'http://schemas.openxmlformats.org/presentationml/2006/main',
+      'http://schemas.openxmlformats.org/officeDocument/2006', 'rTransitionalSmartTags'],
+  ]) {
+    const name = `regressions/relationship-witnesses/pptx-relationships-${profile.toLowerCase()}-smart-tags.pptx`;
+    const bytes = readFileSync(join(fixtures, name));
+    const parts = readOoxmlArchive(bytes);
+    const relationship = { ...registered, profile, fixture: name, id, ownerRoot: `{${pml}}presentation`,
+      referenceElement: `{${pml}}smartTags`, referenceAttribute: `{${office}/relationships}id` };
+    const observe = async session => {
+      verifyRelationships(session, [relationship]);
+      const records = session.inspectPackage({ section: 'source-attributes', part: 'ppt/presentation.xml',
+        query: `name=${relationship.referenceAttribute} parent=${relationship.referenceElement}` });
+      assert.equal(records.total, 1);
+      const value = records.rows[0].detail;
+      assert.equal(value.value, id);
+      assert.equal(value.path, `/${relationship.ownerRoot}[1]/${relationship.referenceElement}[1]`);
+      const binary = session.readPart(smartTagsPart);
+      assert.equal(binary.byteLength, 20);
+      // Header-free SmartTagStore11Container with a version 1.0 PropertyBagStore.
+      const view = new DataView(binary.buffer, binary.byteOffset, binary.byteLength);
+      assert.deepEqual([view.getUint32(0, true), view.getUint32(4, true), view.getUint16(8, true),
+        view.getUint16(10, true), view.getUint32(12, true), view.getUint32(16, true)], [0, 0, 12, 0x0100, 0, 0]);
+      assert.ok(!session.ast().source.relationshipSets.some(set => set.sourcePart === smartTagsPart));
+      const schema = await session.validateSchema({});
+      assert.equal(schema.invalidParts, 0, JSON.stringify(schema.issues));
+      return { ownerAttributes: value, binarySha256: sha256(binary), mime: smartTagsMime, schemaParts: schema.checkedParts };
+    };
+    const session = createPptxDocumentSession(name, bytes);
+    try {
+      const before = await observe(session);
+      const slide = session.ast().presentation.slides[0];
+      assert.equal(session.apply({ kind: 'presentation.setSlideBackground', slideId: slide.id,
+        background: { color: '#B9D4E3' } }).changed, true);
+      assert.equal(session.state().legacyFallbackCount, 0);
+      const saved = session.save();
+      const savedParts = readOoxmlArchive(saved);
+      assert.deepEqual([...parts.keys()].filter(part => !Buffer.from(parts.get(part)).equals(Buffer.from(savedParts.get(part)))), [slide.partPath]);
+      const reopened = createPptxDocumentSession(name, saved);
+      try {
+        assert.equal(reopened.preview().presentation.slides[0].background.fill.color, '#B9D4E3');
+        const after = await observe(reopened);
+        assert.deepEqual(after, before);
+        const outputName = output ? join(output, 'saved', basename(name)) : null;
+        if (outputName) writeFileSync(outputName, saved);
+        reports.push({ name, profile, originalHash: sha256(bytes), reopenedHash: sha256(saved), relationship,
+          before, after, outputName });
+      } finally { reopened.close(); }
+    } finally { session.close(); }
+  }
+  if (output) writeFileSync(join(output, 'smart-tags-native-result.json'), JSON.stringify(reports, null, 2) + '\n');
 });
 
 if (detailedLedger) test('PPTX Strict HTML publication URI has a compatibility witness and the native Strict element is schema-invalid', async () => {
