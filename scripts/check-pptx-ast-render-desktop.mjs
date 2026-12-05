@@ -241,7 +241,7 @@ export async function checkPptxAstRenderDesktop({
           const document = await dispatchOriginal.call(this, 'document.status', {id:reopened});
           if (!removed) { renameSync(path, oldPath); removed = true }
           requests.projections++;
-          return { document, content:projectPptxPresentationAst({ ast, filePath:missing, revision:document.cursor }) };
+          return { document, content:projectPptxPresentationAst({ ast, filePath:missing, revision:document.astRevision }) };
         }
         if (action === 'document.resource') {
           assert.ok(usable.has(args.resource), 'resource handle belongs to the supplied AST');
@@ -320,6 +320,90 @@ export async function checkPptxAstRenderDesktop({
       writeProof('pptx-69-render-version-race.json', { before:before.document.revision, after:update.revision, trace });
       passed('PPTX-R407');
     } finally { await evaluate('window.pptxRenderFixture?.release?.(); window.pptxRenderFixture?.restore()') }
+  }
+
+  async function checkPreviewConsistency() {
+    await openOffice(layers, page(1));
+    await enterEdit();
+    const id = await activeDocument();
+    const before = await get();
+    const content = page(1) + ' [data-slide-text-object="slide:2"]';
+    const canvasRoot = '.document-body';
+    const readRevisions = () => evaluate(`(() => {
+      const paper = ${ui(page(1))};
+      const root = paper.closest(${JSON.stringify(canvasRoot)});
+      return {
+        current: Number(root.dataset.currentDocumentRevision), currentAst: Number(root.dataset.currentAstRevision),
+        preview: Number(root.dataset.previewDocumentRevision), previewAst: Number(root.dataset.previewAstRevision),
+        painted: Number(paper.dataset.documentRevision), paintedAst: Number(paper.dataset.astRevision),
+      };
+    })()`);
+    const initial = await readRevisions();
+    assert.deepEqual(initial, { current: before.document.revision, currentAst: before.content.revision,
+      preview: before.document.revision, previewAst: before.content.revision,
+      painted: before.document.revision, paintedAst: before.content.revision });
+    await evaluate(`(() => {
+      const fetch = window.fetch;
+      const probe = window.pptxPreviewProbe = { requests:0, arrived:[], failed:0, release:[], restore(){window.fetch=fetch} };
+      window.fetch = async (url, init) => {
+        const payload = url === '/api/action' && typeof init?.body === 'string' && JSON.parse(init.body);
+        if (payload?.action !== 'document.preview' || payload.args?.id !== ${JSON.stringify(id)}
+            || payload.args?.view !== 'workbench') return fetch(url, init);
+        const index = ++probe.requests;
+        if (index === 2) {
+          probe.failed++;
+          return new Response(JSON.stringify({ error:'Synthetic preview transport 503' }),
+            { status:503, headers:{ 'Content-Type':'application/json' } });
+        }
+        const response = await fetch(url, init);
+        if (index !== 1 && index !== 3) return response;
+        probe.arrived.push(index);
+        return new Promise(resolve => { probe.release[index] = () => resolve(response) });
+      };
+    })()`);
+    const first = 'First revision held in transport';
+    const latest = 'Newest AST after preview retry';
+    try {
+      const replace = (search, replacement) => command({
+        kind: 'presentation.replaceText', slideId: before.content.presentation.slides[0].id, search, replacement,
+      });
+      const firstEdit = await replace('Native shape order', first);
+      await until(() => evaluate('window.pptxPreviewProbe.arrived.includes(1)'), 'hold a real workbench projection in transit');
+      assert.equal((await readRevisions()).painted, initial.painted);
+      const newestEdit = await replace(first, latest);
+      assert.ok(newestEdit.revision > firstEdit.revision);
+      await evaluate('window.pptxPreviewProbe.release[1]()');
+      await until(() => evaluate('window.pptxPreviewProbe.arrived.includes(3)'), 'automatically retry the same revision after 503');
+      const pending = await readRevisions();
+      assert.deepEqual(pending, { current: newestEdit.revision, currentAst: before.content.revision + 2,
+        preview: initial.preview, previewAst: initial.previewAst, painted: initial.painted, paintedAst: initial.paintedAst });
+      assert.equal(await evaluate(ui(content) + '.textContent.trim()'), 'Native shape order');
+      assert.equal(await evaluate('window.pptxPreviewProbe.failed'), 1);
+      const search = await dispatch('document.preview', { id, view: 'search', query: latest });
+      assert.equal(search.document.revision, pending.current);
+      assert.equal(search.content.revision, pending.currentAst);
+      assert.equal(search.content.matches[0].shape, '2');
+      await evaluate('window.pptxPreviewProbe.release[3]()');
+      await loaded(page(1), newestEdit.revision);
+      assert.equal(await evaluate(ui(content) + '.textContent.trim()'), latest);
+      const final = await readRevisions();
+      assert.equal(final.paintedAst, final.currentAst);
+      assert.equal(final.previewAst, final.currentAst);
+      await shot('pptx-02-preview-retries-current-ast');
+      await saveDocument();
+      await reopenSavedOffice(layers, page(1));
+      await until(() => evaluate(ui(content) + '?.textContent.trim() === ' + JSON.stringify(latest)), 'cold open the correct native text');
+      const restored = await get();
+      const restoredSearch = await dispatch('document.preview', { id: await activeDocument(), view: 'search', query: latest });
+      assert.equal(restored.document.astRevision, restoredSearch.content.revision);
+      assert.equal(restoredSearch.content.matches[0].shape, '2');
+      saveWitness(layers, 'pptx-02-preview-current-ast-reopened.pptx');
+      writeProof('pptx-02-current-and-painted-revisions.json', { initial, firstEdit: firstEdit.revision, pending, final,
+        restoredAst: restored.document.astRevision, failedPreviewResponses: 1, currentSearch: restoredSearch.content.matches });
+      passed('PPTX-A012', 'PPTX-A014');
+    } finally {
+      await evaluate('window.pptxPreviewProbe.release.forEach(release=>release?.()); window.pptxPreviewProbe.restore()');
+    }
   }
 
   async function checkRetiredIdentity() {
@@ -455,7 +539,8 @@ export async function checkPptxAstRenderDesktop({
 
   await resize(1640, 994);
   const scenarios = { snapshots: checkSnapshots, group: checkGroupSelection, text: checkTextSelection,
-    resources: checkResources, race: checkLateRender, identity: checkRetiredIdentity, lineage: checkSlideLineage };
+    resources: checkResources, race: checkLateRender, previewRevision: checkPreviewConsistency,
+    identity: checkRetiredIdentity, lineage: checkSlideLineage };
   for (const [key, run] of Object.entries(scenarios)) {
     if (process.env.MOKREW_PPTX_AST_RENDER_CASE && process.env.MOKREW_PPTX_AST_RENDER_CASE !== key) continue;
     await run();

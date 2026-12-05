@@ -257,3 +257,55 @@ test('PPTX Agent document_read shows the current chart range, bounded cache, and
     rmSync(area, { recursive: true, force: true });
   }
 });
+
+test('PPTX Agent reads and edits chart markers and the native value axis at the active revision', async () => {
+  const source = read('regressions/pptx-98-native-chart-series-sources.pptx');
+  const area = mkdtempSync(join(tmpdir(), 'mokrew-pptx-chart-appearance-agent-'));
+  const file = join(area, 'chart.pptx');
+  writeFileSync(file, source);
+  const previousHome = process.env.MOKREW_DEFAULT_WORKSPACE_DIR;
+  process.env.MOKREW_DEFAULT_WORKSPACE_DIR = join(area, 'home');
+  const engine = new RunningTree(join(area, 'state'));
+  try {
+    const { id: workspace } = await engine.dispatch('workspace.add', { path: area });
+    const { id } = await engine.dispatch('document.open', { workspace, path: file });
+    const invoke = async (name, input) => {
+      let reply = await engine.dispatch('tool.invoke', { workspace, name, input: { id, ...input } });
+      if (reply.detailResource) reply = JSON.parse(engine.resources.bytes(reply.detailResource).toString());
+      assert.equal(reply.ok, true, reply.text);
+      return reply;
+    };
+    const query = async pptx => JSON.parse((await invoke('document_read', { pptx })).text);
+    const slide = await query({ scope: 'slide', page: 3 });
+    const slideId = slide.content.pptx.slide.slideId;
+    const shapeId = slide.content.pptx.shapes.items.find(shape => shape.type === 'chart').shapeId;
+    const request = { scope: 'chart', slideId, shapeId, seriesIndex: 0, limit: 1 };
+    const before = await query(request);
+    const old = before.content.pptx.chart;
+    const axisId = old.appearance.valueAxisId;
+    assert.equal(axisId, '2140495176');
+    assert.deepEqual(old.series.marker, { symbol: 'circle', size: 5 });
+    const commands = [
+      { kind: 'presentation.setChartMarker', slideId, shapeId, seriesIndex: old.series.index, symbol: 'diamond', size: 8 },
+      { kind: 'presentation.setChartLogScale', slideId, shapeId, axisId, base: 10 },
+      { kind: 'presentation.setChartMinorGridlines', slideId, shapeId, axisId, visible: false },
+      { kind: 'presentation.setChartDataTable', slideId, shapeId, visible: true, keys: false },
+    ];
+    await invoke('document_edit', { revision: before.document.revision, command: { kind: 'document.batch', commands } });
+    const staged = await query(request);
+    const appearance = staged.content.pptx.chart;
+    assert.ok(staged.document.revision > before.document.revision);
+    assert.deepEqual(appearance.series.marker, { symbol: 'diamond', size: 8 });
+    assert.deepEqual(appearance.appearance.scale, { min: 1, max: 1000, minorStep: 50, logBase: 10 });
+    assert.equal(appearance.appearance.valueAxisId, axisId);
+    assert.equal(appearance.appearance.minorGridlines, undefined);
+    assert.deepEqual(appearance.appearance.dataTable, { horizontal: true, vertical: true, outline: true, keys: false });
+    assert.deepEqual(appearance.source, old.source);
+    assert.deepEqual(readFileSync(file), source);
+  } finally {
+    await engine.close();
+    if (previousHome === undefined) delete process.env.MOKREW_DEFAULT_WORKSPACE_DIR;
+    else process.env.MOKREW_DEFAULT_WORKSPACE_DIR = previousHome;
+    rmSync(area, { recursive: true, force: true });
+  }
+});
