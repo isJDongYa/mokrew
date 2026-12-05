@@ -781,8 +781,12 @@
 .office-center { display: flex; flex: 1; flex-direction: column; min-inline-size: 0; min-block-size: 0 }
 .office-center > .document-body { flex: 1; min-inline-size: 0; min-block-size: 0 }
 .office-notes { flex: none; display: flex; border-block-start: 1px solid var(--line); background: var(--chrome) }
-.office-notes textarea { inline-size: 100%; block-size: 50px; min-block-size: 29px; max-block-size: 30vh; padding: 5px 8px; font: 11px/17px var(--ui-font); border: 0; border-radius: 0; resize: vertical }
-.office-notes[hidden] { display: none }
+.office-notes textarea { flex: 1; min-inline-size: 0; block-size: 50px; min-block-size: 29px; max-block-size: 30vh; padding: 5px 8px; font: 11px/17px var(--ui-font); border: 0; border-radius: 0; resize: vertical }
+.office-notes-navigator { flex: 0 1 154px; min-inline-size: 78px; max-block-size: 50px; overflow: auto; border-inline-end: 1px solid var(--line) }
+.office-notes-navigator-item { display: block; inline-size: 100%; padding: 3px 8px; color: inherit; background: transparent; border: 0; border-radius: 0; text-align: start; font: 11px/17px var(--ui-font); white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.office-notes-navigator-item:hover, .office-notes-navigator-item[aria-current="true"] { background: var(--accent-fill) }
+.office-notes-navigator-item:focus-visible { outline-offset: -2px }
+.office-notes[hidden], .office-notes-navigator[hidden] { display: none }
 .office-print-frame, .office-print-measure { position: fixed; inset-inline-start: -20000px; inset-block-start: 0; pointer-events: none; border: 0 }
 .office-property { display: grid; gap: 2px; padding: 2px 4px 5px; overflow-wrap: anywhere; font-size: 11px }
 .office-slide-table, .office-chart { inline-size: 100%; block-size: 100%; border-collapse: collapse }
@@ -2634,9 +2638,11 @@ button.worksheet-slicer-item { color:inherit; cursor:pointer; text-align:start; 
 .office-slide-sorter-tools { flex-wrap: wrap; padding: 4px 8px; gap: 6px }
 .office-slide-sorter-tools > [role=status] { margin-inline-end: auto }
 .office-slide-sorter-grid {
-  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(176px,100%), 1fr));
-  align-content: start; gap: 8px; padding: 8px; min-block-size: 0; overflow: auto;
+  display: flex; flex-direction: column; gap: 8px; padding: 8px; min-block-size: 0; overflow: auto;
 }
+.office-slide-sorter-section { display: grid; gap: 4px }
+.office-slide-sorter-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(176px,100%), 1fr)); gap: 8px }
+.office-slide-sorter-cards[hidden] { display: none }
 .office-slide-sorter-card { min-inline-size: 0; text-align: start; padding: 4px; color: var(--text); border: 1px solid var(--line) }
 .office-slide-sorter-card[aria-selected="true"] { border-color: var(--accent); background: var(--accent-fill) }
 .office-slide-sorter-card > :last-child { display: block; padding: 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }

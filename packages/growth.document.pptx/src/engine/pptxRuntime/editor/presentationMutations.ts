@@ -925,12 +925,39 @@ function setNotesText(ast, command) {
   const slideIndex = ast.presentation.slides.findIndex(({ id }) => id === command.slideId);
   if (slideIndex < 0) throw new Error(`PPTX slide was not found: ${command.slideId}`);
   const slide = ast.presentation.slides[slideIndex];
-  const paragraphs = freezeParagraphs(command.paragraphs);
-  const text = paragraphs.map(({ text: paragraphText }) => paragraphText).join('\n');
   const previousParagraphs = slide.notes?.paragraphs ?? notesParagraphs(slide.notes);
+  const plain = command.paragraphTexts !== undefined;
+  let paragraphs, paragraphOrigins;
+  if (plain) {
+    const values = command.paragraphTexts;
+    if (!Array.isArray(values) || !values.length || values.some(value => typeof value !== 'string')) {
+      throw new TypeError('PPTX note paragraphs must be a non-empty array of strings');
+    }
+    const previous = previousParagraphs.map(paragraph => paragraph.text);
+    if (JSON.stringify(command.expectedParagraphTexts) !== JSON.stringify(previous)) {
+      throw new Error('PPTX speaker notes changed before the draft could be applied');
+    }
+    if (JSON.stringify(previous) === JSON.stringify(values)) return noChange(ast);
+    const sourceIndices = slide.notes?.paragraphOrigins
+      ?? (slide.notes?.paragraphs || !slide.notes?.partPath ? [] : previous.map((_, index) => index));
+    const shift = previous.length - values.length;
+    let head = 0;
+    let tail = values.length;
+    while (head < Math.min(previous.length, values.length) && previous[head] === values[head]) head++;
+    while (tail > head && tail - 1 + shift >= head && previous[tail - 1 + shift] === values[tail - 1]) tail--;
+    const indices = values.map((value, index) => index < head ? index : index >= tail ? index + shift
+      : shift === 0 && previous[index] === value ? index : undefined);
+    paragraphOrigins = Object.freeze(indices.map(index => sourceIndices[index] ?? null));
+    paragraphs = Object.freeze(values.map((value, index) => indices[index] === undefined
+      ? Object.freeze({ text: value, runs: Object.freeze(value.split('\n').flatMap((part, line) => [
+        ...(line ? [Object.freeze({ text: '\n', break: true })] : []), Object.freeze({ text: part }),
+      ])) }) : previousParagraphs[indices[index]]));
+  } else paragraphs = freezeParagraphs(command.paragraphs);
+  const text = paragraphs.map(({ text: paragraphText }) => paragraphText).join('\n');
   if (JSON.stringify(previousParagraphs) === JSON.stringify(paragraphs)) return noChange(ast);
   const nodeId = `pptx:slide:${slide.id}`;
-  const notes = Object.freeze({ ...(slide.notes ?? {}), text, paragraphs });
+  const { paragraphOrigins: previousOrigins, ...previousNotes } = slide.notes ?? {};
+  const notes = Object.freeze({ ...previousNotes, text, paragraphs, ...(paragraphOrigins ? { paragraphOrigins } : {}) });
   const slides = replaceSlide(ast.presentation.slides, slideIndex, {
     ...slide, notes, meta: dirtyNodeMeta(slide.meta),
   });

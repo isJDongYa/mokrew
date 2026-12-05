@@ -275,11 +275,14 @@ function createTextBody(paragraphs, profile) {
   ]);
 }
 
-function replaceTextBodyParagraphs(textBody, paragraphs, profile) {
+function replaceTextBodyParagraphs(textBody, paragraphs, profile, paragraphOrigins) {
+  const authored = paragraphOrigins ? elementChildrenInNamespace(textBody, 'p', profile.drawingml) : [];
   textBody.children = textBody.children.filter((child) => child.kind !== 'element' || child.name.localName !== 'p');
   const extensionIndex = textBody.children.findIndex((child) => child.kind === 'element' && child.name.localName === 'extLst');
-  const insertion = paragraphs.map((paragraph) => {
-    const node = paragraphElement(paragraph, profile);
+  const insertion = paragraphs.map((paragraph, index) => {
+    const preserved = authored[paragraphOrigins?.[index]];
+    if (preserved) return preserved;
+    const node = paragraphElement(paragraph, profile, Boolean(paragraphOrigins));
     // Some producers declare the DrawingML namespace only on each authored paragraph.
     setOoxmlAttribute(node, ooxmlName('xmlns', 'a', OOXML_NAMESPACE.xmlns), profile.drawingml);
     return node;
@@ -288,7 +291,7 @@ function replaceTextBodyParagraphs(textBody, paragraphs, profile) {
   else textBody.children.splice(extensionIndex, 0, ...insertion);
 }
 
-function paragraphElement(paragraph, profile) {
+function paragraphElement(paragraph, profile, softBreaks = false) {
   const properties = [];
   if (paragraph.alignment !== undefined) properties.push({ name: ooxmlName('', 'algn', ''), value: paragraphAlignment(paragraph.alignment) });
   if (paragraph.level !== undefined) properties.push({ name: ooxmlName('', 'lvl', ''), value: String(nonnegativeInteger(paragraph.level, 'paragraph level')) });
@@ -322,6 +325,10 @@ function paragraphElement(paragraph, profile) {
   const children = [];
   if (properties.length > 0 || paragraphPropertyChildren.length > 0) children.push(ooxmlElement(ooxmlName('a', 'pPr', profile.drawingml), properties, paragraphPropertyChildren));
   for (const run of paragraph.runs) {
+    if (softBreaks && run.break === true) {
+      children.push(ooxmlElement(ooxmlName('a', 'br', profile.drawingml)));
+      continue;
+    }
     const runProperties = textCharacterPropertiesElement('rPr', run, profile, { hyperlink: true });
     children.push(ooxmlElement(ooxmlName('a', 'r', profile.drawingml), [], [
       ...(runProperties ? [runProperties] : []),

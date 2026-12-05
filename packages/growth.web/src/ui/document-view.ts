@@ -203,6 +203,7 @@ import type { SlideTypography } from './slide-typography.js';
 import { slideTableAppearance } from './slide-table-appearance.js';
 import { exportSlideBackgroundImage, paintSlideBackground, slidePaintCss, waitForSlideBackgrounds } from './slide-background.js';
 import { slideNotesDocument } from './slide-notes-document.js';
+import { mountSlideNotesPane } from './slide-notes-pane.js';
 
 type View = Omit<DocumentEntry, 'history' | 'password' | 'pending' | 'peerDiskVersion'> & { dirty: boolean; canUndo: boolean; canRedo: boolean;
   peerChanges?: { drafts: number; saved: boolean } };
@@ -420,6 +421,9 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   notes.id = 'pptx-notes-' + crypto.randomUUID();
   notes.setAttribute('role', 'region');
   notes.setAttribute('aria-label', officeLabel(app, ['讲者备注', 'Speaker notes']));
+  const notesPane = mountSlideNotesPane(app, notes, (slideId, paragraphTexts, expectedParagraphTexts) => applyCommand({
+    command: { kind: 'presentation.setNotesText', slideId, paragraphTexts, expectedParagraphTexts },
+  }));
   const ruler = element('div', 'office-ruler');
   ribbon.hidden = reading.hidden = ruler.hidden = true;
   const documentRoot = element('div', 'document-body');
@@ -694,7 +698,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         throw new Error(local(['切换到标记视图后继续编辑正文', 'Switch to All markup to edit the document text']));
       }
       const usesCommittedRange = ['presentation.formatTextRange', 'presentation.insertTextToken',
-        'presentation.clearTextFormatting', 'presentation.setParagraphProperties', 'presentation.setTextBoxProperties'].includes(text(mutation.kind));
+        'presentation.clearTextFormatting', 'presentation.setParagraphProperties', 'presentation.setTextBoxProperties'].includes(text(mutation.kind))
+        || mutation.kind === 'presentation.setNotesText' && Array.isArray(mutation.expectedParagraphTexts);
       const revision = data.direction || usesCommittedRange || mutation.kind === 'pdf.setFormFieldValue' ? document.revision : expected;
       const beforeGroup = document.format === 'pptx' && mutation.kind === 'presentation.ungroupShape'
         ? slideTargets(list(currentSlide().elements)).find(({ shape }) => shape.id === mutation.shapeId)?.shape
@@ -937,14 +942,17 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     event.stopPropagation();
     app.act(action);
   });
-  function commitInput(): void {
+  function commitInput(waitForNotes = false): Promise<void> | undefined {
     if (sheetView) { sheetView.commitInput(); return }
+    const pending = document?.format === 'pptx' ? notesPane.flush() : undefined;
+    if (pending && !waitForNotes) app.act(() => pending);
     const active = window.document.activeElement;
-    if (!(active instanceof HTMLElement) || !host.contains(active)) return;
-    if (active.matches('.document-inline-input, .office-notes textarea, .office-properties :is(input, textarea, select)')) active.blur();
+    if (active instanceof HTMLElement && host.contains(active)
+      && active.matches('.document-inline-input, .office-properties :is(input, textarea, select)')) active.blur();
+    return pending;
   }
   const save = async () => {
-    commitInput();
+    await commitInput(true);
     if (document?.format === 'docx') {
       await equationModes.commitAll(commands => applyCommand({ command: { kind: 'document.batch', commands } }));
     }
@@ -1015,7 +1023,11 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     } else if (key === 's') {
       event.preventDefault();
       if (document.path && !event.shiftKey) app.act(save);
-      else { commitInput(); const current = document; app.act(async () => { await pendingMutation; app.saveDocumentAs(scope, current, load) }) }
+      else { const current = document; app.act(async () => {
+        await commitInput(true);
+        await pendingMutation;
+        app.saveDocumentAs(scope, current, load);
+      }) }
     } else if (!(event.target instanceof Element && event.target.closest('input,textarea,select,[contenteditable]')) && (key === 'z' || key === 'y')) {
       event.preventDefault();
       command({ direction: key === 'y' || event.shiftKey ? 'redo' : 'undo' });
@@ -1027,7 +1039,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     switchingMode = true;
     mode.setAttribute('aria-busy', 'true');
     try {
-      commitInput();
+      await commitInput(true);
       await pendingMutation;
       const edit = document.mode === 'read';
       if (!edit) { sheetSearchDialog?.close(); smartFillDialog?.close() }
@@ -2031,7 +2043,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     const base = obj(snapshot.presentation);
     const size = obj(base.slideSize);
     return { name: document?.name ?? tab.name, width: number(size.width) || 12_192_000, height: number(size.height) || 6_858_000,
-      pages: list(base.slides).map(item => ({ id: text(item.id), label: slideTitle(item), hidden: item.hidden === true })) };
+      pages: list(base.slides).map(item => ({ id: text(item.id), label: slideTitle(item), hidden: item.hidden === true })),
+      sections: list(base.sections) };
   }
   function showSlideCompanion(): void {
     if (slideCompanion?.dialog.open) {
@@ -2043,11 +2056,12 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       source: slideViewSource, active: slide + 1, key: savedSlide, parent: viewEvents.signal,
       canvas: index => {
         const base = obj(snapshot.presentation);
-        return slideCanvas(base, list(base.slides)[index]!);
+        return slideCanvas(base, list(base.slides)[index]!, true);
       },
       render: (index, navigate, surface, signal) => {
+        if (document?.format !== 'pptx') return;
         const base = obj(snapshot.presentation);
-        slideSurface(base, list(base.slides)[index]!, 'companion', undefined, surface, navigate, undefined, signal);
+        return renderSlidePage(base, list(base.slides)[index]!, 'companion', surface, signal, document.revision, navigate);
       },
     });
   }
@@ -2130,7 +2144,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   function paintSlideTextRange(): void {
     if (!CSS.highlights || document?.format !== 'pptx') return;
     const selected = slideTextRange;
-    const shape = selected && documentRoot.querySelector('.slide-surface:not([hidden]) [data-slide-shape="' + CSS.escape(selected.shapeId) + '"]');
+    const shape = selected && documentRoot.querySelector(`.slide-surface[data-document-page="${slide + 1}"] [data-slide-shape="${CSS.escape(selected.shapeId)}"]`);
     if (!selected || selected.end <= selected.start || !shape || selected.slideId !== currentSlide().id) {
       CSS.highlights.delete('office-slide-selection');
       return;
@@ -3746,6 +3760,26 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     selection?.addRange(range);
     range.startContainer.parentElement?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }
+  function exposeSlideMatch(shape: HTMLElement, target: HTMLElement, segment: HTMLElement): void {
+    const restore: (() => void)[] = [];
+    const set = (node: HTMLElement, name: string, value: string | null) => {
+      const original = node.getAttribute(name);
+      if (original === value) return;
+      const update = (next: string | null) => next === null ? node.removeAttribute(name) : node.setAttribute(name, next);
+      restore.push(() => update(original));
+      update(value);
+    };
+    // The reader usually announces a group as one object. Expose its matched child only while it has focus.
+    for (let owner: HTMLElement | null = shape; owner; owner = owner.parentElement?.closest<HTMLElement>('.office-slide-group') ?? null) {
+      if (owner.getAttribute('aria-hidden') === 'true') set(owner, 'aria-hidden', null);
+      if (owner.classList.contains('office-slide-group') && owner.getAttribute('role') === 'img') set(owner, 'role', 'group');
+    }
+    if (target === shape && !target.hasAttribute('role')) {
+      set(target, 'role', 'group');
+      if (!target.hasAttribute('aria-label')) set(target, 'aria-label', segment.textContent?.trim() || null);
+    }
+    if (restore.length) target.addEventListener('blur', () => restore.reverse().forEach(reset => reset()), { once: true });
+  }
   function locateSlideMatch(hit: Fields, query: string): void {
     const page = number(hit.page);
     openPage?.(page);
@@ -3764,6 +3798,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     target.classList.add('slide-search-target');
     if (document?.mode === 'edit' && shape.dataset.slideShape) selectSlideShape(shape, cellId || undefined);
     if (!target.hasAttribute('tabindex')) target.tabIndex = -1;
+    if (target !== window.document.activeElement) exposeSlideMatch(shape, target, segment);
     target.focus({ preventScroll: true });
     const range = documentMatch(segment, query, undefined, { offset: number(hit.offset), length: number(hit.length) });
     if (range) selectMatch(range);
@@ -3779,7 +3814,11 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     app.popups.menu(anchor, matches.map(hit => ({
       label: text(hit.name) || text(hit.slide) || app.tr('page') + ' ' + number(hit.page),
       shortcut: number(hit.page) + ' · ' + text(hit.excerpt),
-      run: () => { lastFoundText = query; locateSlideMatch(hit, query) },
+      run: () => {
+        if (serial !== searchTick || signal?.aborted) return;
+        lastFoundText = query;
+        locateSlideMatch(hit, query);
+      },
     })), { caption: local(['查找结果', 'Find results']) });
   }
   async function showPdfMatches(anchor: HTMLElement, query: string): Promise<void> {
@@ -5927,16 +5966,16 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     if (!deferBackground) slideBackground(surface, item, { width, height }, pictureUrl);
     return surface;
   }
-  function slideBackground(surface: HTMLElement, item: Fields, size: { width: number; height: number }, resource: (key: string) => Promise<string>): void {
+  function slideBackground(surface: HTMLElement, item: Fields, size: { width: number; height: number }, resource: (key: string) => Promise<string>, signal?: AbortSignal): void {
     const fill = obj(obj(item.background).fill);
-    if (fill.kind) paintSlideBackground(surface, fill, size, resource);
+    if (fill.kind) paintSlideBackground(surface, fill, size, resource, signal);
     else surface.style.background = color(item.background);
   }
-  async function renderSlidePage(base: Fields, item: Fields, thumbnail: boolean, paper: HTMLElement,
-    signal: AbortSignal, revision: number): Promise<void> {
+  async function renderSlidePage(base: Fields, item: Fields, thumbnail: boolean | 'companion', paper: HTMLElement,
+    signal: AbortSignal, revision: number, navigate?: (index: number) => void): Promise<void> {
     delete paper.dataset.documentRevision;
     const work = slideAssetScope(signal, revision);
-    slideSurface(base, item, thumbnail, undefined, paper, undefined, work);
+    slideSurface(base, item, thumbnail, undefined, paper, navigate, work);
     await work.ready();
     paper.dataset.documentRevision = String(revision);
   }
@@ -5993,7 +6032,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     const documentSurface = !thumbnail && !presenting;
     const { width, height } = slideDimensions(base, item);
     const resourceUrl = work?.url ?? pictureUrl;
-    if (work) slideBackground(surface, item, { width, height }, resourceUrl);
+    if (work) slideBackground(surface, item, { width, height }, resourceUrl, work.signal);
     const slides = list(base.slides);
     const alternative = (shape: Fields): string => text(shape.description) || text(shape.title);
     const groupLabel = (shape: Fields): string => alternative(shape) || list(shape.children)
@@ -6705,23 +6744,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   }
 
   function renderSlideNotes(): void {
-    if (notes.hidden) return;
-    const item = currentSlide();
-    if (!item.id || notes.dataset.slide === String(item.id) && notes.contains(window.document.activeElement)) return;
-    notes.dataset.slide = String(item.id);
-    const original = slideNotes(item);
-    const label = local(['讲者备注', 'Speaker notes']);
-    const editor = element('textarea');
-    editor.value = original;
-    editor.readOnly = document?.mode !== 'edit';
-    editor.placeholder = label;
-    editor.setAttribute('aria-label', label);
-    editor.addEventListener('change', () => {
-      if (editor.readOnly || editor.value === original) return;
-      command({ command: { kind: 'presentation.setNotesText', slideId: item.id,
-        paragraphs: editor.value.split('\n').map(text => ({ runs: [{ text }] })) } });
-    });
-    notes.replaceChildren(editor);
+    if (!notes.hidden) notesPane.show(currentSlide(), document?.mode === 'edit');
   }
 
   let inspectingPdfSignatures = false;
@@ -7196,6 +7219,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
             }
             if (changed) {
               selectSlideSection(undefined);
+              if (slidePathTarget) setSlidePathTarget();
               shapeIds = [];
               if (editable) localStorage.removeItem(slideSelectionKey);
               slideTextRange = undefined;

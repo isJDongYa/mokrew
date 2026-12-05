@@ -350,7 +350,7 @@ export function applyPptxNotesTextEdit(entries, command) {
     ?? elementChildren(shapeTree).find((shape) => firstDescendant(shape, 'txBody'));
   if (!notesShape) throw new Error(`PPTX notes slide has no text body: ${relation.resolvedTarget}`);
   const textBody = ensureTextBody(notesShape, context.inspection.profile);
-  replaceTextBodyParagraphs(textBody, paragraphs, context.inspection.profile);
+  replaceTextBodyParagraphs(textBody, paragraphs, context.inspection.profile, command.paragraphOrigins);
   writeArchiveText(entries, relation.resolvedTarget, serializeOoxmlXml(document));
 }
 

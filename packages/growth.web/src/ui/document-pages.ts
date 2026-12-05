@@ -176,39 +176,47 @@ export function mountDocumentPages(app: Workbench, viewport: HTMLElement, toolba
   let scrollTarget: number | undefined;
   for (const [index, page] of pages.entries()) page.dataset.documentPage = String(index + 1);
   if (options.papers) stack.dataset.wordPages = '';
-  arrange();
-  viewport.append(stack);
+  if (options.slideSize) stack.dataset.slidePages = '';
 
   const pending = new Set(options.populate ? pages : []);
-  const rendering = new Map<HTMLElement, AbortController>();
+  const renders = new Map<HTMLElement, { controller: AbortController; running: boolean }>();
   const observer = options.populate ? new IntersectionObserver(entries => {
     for (const entry of entries) if (entry.target instanceof HTMLElement) {
       const index = Number(entry.target.dataset.documentPage);
+      if (!stack.contains(entry.target) || (options.slideSize && mode === 'single' && index !== current)) continue;
       if (entry.isIntersecting && !entry.target.hidden) populate(index);
       else if (options.cancelObsoletePages && index !== current) cancel(entry.target);
     }
   }, { root: viewport, rootMargin: '160px 0px' }) : undefined;
-  for (const page of pending) observer?.observe(page);
+  arrange();
+  viewport.append(stack);
   options.signal.addEventListener('abort', () => observer?.disconnect(), { once: true });
   function populate(index: number): void {
     const page = pages[index - 1];
-    if (!page || !options.populate || options.signal.aborted || !pending.delete(page)) return;
+    if (!page || !stack.contains(page) || !options.populate || options.signal.aborted || !pending.delete(page)) return;
     const controller = new AbortController();
-    rendering.set(page, controller);
+    const render = { controller, running: true };
+    renders.set(page, render);
     const signal = AbortSignal.any([options.signal, controller.signal]);
     const settled = () => {
-      if (rendering.get(page) !== controller) return;
-      rendering.delete(page);
+      if (renders.get(page) !== render) return;
+      render.running = false;
+      if (!options.slideSize) renders.delete(page);
       observer?.unobserve(page);
     };
     void Promise.resolve(options.populate(index, signal)).then(settled, settled);
   }
-  function cancel(page: HTMLElement): void {
-    const controller = rendering.get(page);
-    if (!controller) return;
-    rendering.delete(page);
-    controller.abort();
+  function cancel(page: HTMLElement, unmount = false): void {
+    const render = renders.get(page);
+    if (!render || (!unmount && !render.running)) return;
+    renders.delete(page);
+    render.controller.abort();
     page.replaceChildren();
+    if (options.slideSize) {
+      page.style.removeProperty('background');
+      delete page.dataset.slideBackground;
+      delete page.dataset.documentRevision;
+    }
     pending.add(page);
   }
   function update(): void {
@@ -225,9 +233,9 @@ export function mountDocumentPages(app: Workbench, viewport: HTMLElement, toolba
       detail.setAttribute('aria-label', title('文档编号 ', 'Document page label ') + label);
     }
     options.select(current);
-    if (options.cancelObsoletePages) for (const page of rendering.keys()) {
+    if (options.cancelObsoletePages) for (const [page, render] of renders) {
       const distance = Math.abs(Number(page.dataset.documentPage) - current);
-      if (distance > (mode === 'single' ? 0 : 2)) cancel(page);
+      if (render.running && distance > (mode === 'single' ? 0 : 2)) cancel(page);
     }
     populate(current);
   }
@@ -237,10 +245,37 @@ export function mountDocumentPages(app: Workbench, viewport: HTMLElement, toolba
   function atEnd(): boolean {
     return viewport.scrollHeight > viewport.clientHeight && viewport.scrollTop + viewport.clientHeight >= viewport.scrollHeight - 1;
   }
+  function observeMountedPages(): void {
+    for (const page of pending) if (stack.contains(page)) observer?.observe(page);
+  }
+  function arrangeSlides(): void {
+    const active = pages[current - 1];
+    if (mode === 'single') {
+      for (const mounted of Array.from(stack.children)) {
+        if (mounted === active || !(mounted instanceof HTMLElement)) continue;
+        if (mounted.contains(viewport.ownerDocument.activeElement)) viewport.focus({ preventScroll: true });
+        observer?.unobserve(mounted);
+        cancel(mounted, true);
+        mounted.remove();
+      }
+      if (active && active.parentElement !== stack) stack.append(active);
+      if (active && pending.has(active)) observer?.observe(active);
+      return;
+    }
+    if (stack.childElementCount !== count) {
+      if (active?.parentElement === stack) {
+        stack.prepend(...pages.slice(0, current - 1));
+        stack.append(...pages.slice(current));
+      } else stack.replaceChildren(...pages);
+    }
+    observeMountedPages();
+  }
   function arrange(): void {
     spreadRows = [];
+    if (options.slideSize) { arrangeSlides(); return }
     if (mode !== 'spread' || !options.papers) {
       stack.replaceChildren(...pages);
+      observeMountedPages();
       return;
     }
     const fragment = document.createDocumentFragment();
@@ -260,6 +295,7 @@ export function mountDocumentPages(app: Workbench, viewport: HTMLElement, toolba
       index = end;
     }
     stack.replaceChildren(fragment);
+    observeMountedPages();
   }
   function turn(page: number, step: number): number {
     if (mode !== 'spread') return page + step;
@@ -314,7 +350,8 @@ export function mountDocumentPages(app: Workbench, viewport: HTMLElement, toolba
   }
   function jump(page: number, offset = 0): void {
     current = pageNumber(page, count);
-    if (mode === 'spread') for (const row of spreadRows) {
+    if (options.slideSize && mode === 'single') arrangeSlides();
+    else if (mode === 'spread') for (const row of spreadRows) {
       const shown = current >= row.start && current <= row.end;
       row.node.hidden = !shown;
       for (const page of pages.slice(row.start - 1, row.end)) page.hidden = !shown;
@@ -334,7 +371,7 @@ export function mountDocumentPages(app: Workbench, viewport: HTMLElement, toolba
       ? { anchor: selection.anchorNode, anchorOffset: selection.anchorOffset, focus: selection.focusNode, focusOffset: selection.focusOffset }
       : undefined;
     const selected = pages[current - 1];
-    const offset = options.papers && selected ? Math.max(0, (viewport.scrollTop - position(selected) + 8)
+    const offset = (options.papers || options.slideSize) && selected ? Math.max(0, (viewport.scrollTop - position(selected) + 8)
       / Math.max(1, selected.getBoundingClientRect().height)) : 0;
     const index = current;
     mode = next;
@@ -358,7 +395,6 @@ export function mountDocumentPages(app: Workbench, viewport: HTMLElement, toolba
   jump(current);
   const zoomKey = options.modeKey.replace(/:edit-mode$/u, ':mode');
   if (options.slideSize) {
-    stack.dataset.slidePages = '';
     mountPageZoom(app, viewport, toolbar, zoomKey + ':slide-zoom', () => options.slideSize!, resizeSlide, options.signal);
     jump(current);
   } else if (options.papers) {

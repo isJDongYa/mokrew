@@ -10,6 +10,34 @@ export function slideTitle(slide: Fields): string {
   return stringValue(title?.text).trim() || stringValue(slide.title ?? slide.name);
 }
 
+type SlideSection = { id: string; name: string; order: number };
+type SlideSectionGroup = { section?: SlideSection; indexes: number[] };
+
+export function slideSectionGroups(slideIds: readonly string[], sections: readonly Fields[]): SlideSectionGroup[] {
+  const membership = new Map<string, SlideSection>();
+  const empty: SlideSection[] = [];
+  for (const [order, source] of sections.entries()) {
+    const id = stringValue(source.id);
+    if (!id || !Array.isArray(source.slideIds)) continue;
+    const section = { id, name: stringValue(source.name), order };
+    if (!source.slideIds.length) empty.push(section);
+    for (const slide of source.slideIds) if (!membership.has(String(slide))) membership.set(String(slide), section);
+  }
+  const groups: SlideSectionGroup[] = [];
+  let current: SlideSectionGroup | undefined;
+  for (const [index, id] of slideIds.entries()) {
+    const section = membership.get(id);
+    if (!current || current.section !== section) {
+      if (section) while (empty.length && empty[0]!.order < section.order) groups.push({ section: empty.shift()!, indexes: [] });
+      current = { section, indexes: [] };
+      groups.push(current);
+    }
+    current.indexes.push(index);
+  }
+  for (const section of empty) groups.push({ section, indexes: [] });
+  return groups;
+}
+
 export function mountSlideNavigation(app: Workbench, pane: HTMLElement, target: HTMLElement, presentation: Fields, options: {
   key: string;
   current: () => number;
@@ -39,16 +67,7 @@ export function mountSlideNavigation(app: Workbench, pane: HTMLElement, target: 
   target.append(modes, rows);
   const slides = records(presentation.slides);
   let dragging: { id: string; index: number } | undefined;
-  const names = new Map<string, string>();
-  const membership = new Map<string, string>();
-  const empty = new Set<string>();
-  for (const section of records(presentation.sections)) {
-    const id = stringValue(section.id);
-    if (!id || !Array.isArray(section.slideIds)) continue;
-    names.set(id, stringValue(section.name) || local('未命名节', 'Untitled section'));
-    if (!section.slideIds.length) empty.add(id);
-    for (const slide of section.slideIds) if (!membership.has(String(slide))) membership.set(String(slide), id);
-  }
+  const groups = slideSectionGroups(slides.map(slide => stringValue(slide.id)), records(presentation.sections));
   const preview = new WeakMap<Element, () => void>();
   let thumbnailsRender: AbortController | undefined;
   const observer = new IntersectionObserver(entries => {
@@ -75,12 +94,9 @@ export function mountSlideNavigation(app: Workbench, pane: HTMLElement, target: 
     rows.replaceChildren();
     thumbnails.setAttribute('aria-pressed', String(mode === 'thumbnails'));
     outline.setAttribute('aria-pressed', String(mode === 'outline'));
-    let previous: string | undefined;
-    let group = rows;
-    const emptySections = mode === 'thumbnails' ? [...empty] : [];
-    const roster = [...names.keys()];
-    function appendSection(id: string, isEmpty: boolean): HTMLDivElement {
-      const header = button(names.get(id)!, () => {
+    function appendSection(section: SlideSection, isEmpty: boolean): HTMLDivElement {
+      const { id, name } = section;
+      const header = button(name || local('未命名节', 'Untitled section'), () => {
         options.selectSection?.(id);
         if (!isEmpty) {
           if (!collapsed.delete(id)) collapsed.add(id);
@@ -104,17 +120,8 @@ export function mountSlideNavigation(app: Workbench, pane: HTMLElement, target: 
         (header.nextElementSibling as HTMLElement).hidden = !open;
       }
     }
-    for (const [index, slide] of slides.entries()) {
-      const id = mode === 'thumbnails' ? membership.get(String(slide.id)) : undefined;
-      if (id !== previous) {
-        group = rows;
-        if (id) {
-          const position = roster.indexOf(id);
-          while (emptySections.length && roster.indexOf(emptySections[0]!) < position) appendSection(emptySections.shift()!, true);
-          group = appendSection(id, false);
-        }
-        previous = id;
-      }
+    function appendSlide(index: number, group: HTMLElement): void {
+      const slide = slides[index]!;
       const thumbnail = mode === 'thumbnails' ? options.thumbnail(slide) : undefined;
       const name = slideTitle(slide) || String(index + 1);
       const row = navigationItem(name, String(index + 1), () => options.jump(index + 1), thumbnail?.paper);
@@ -181,7 +188,14 @@ export function mountSlideNavigation(app: Workbench, pane: HTMLElement, target: 
         observer.observe(thumbnail.paper);
       } else group.append(row);
     }
-    for (const id of emptySections) appendSection(id, true);
+    if (mode === 'outline') {
+      for (const index of slides.keys()) appendSlide(index, rows);
+      return;
+    }
+    for (const { section, indexes } of groups) {
+      const group = section ? appendSection(section, indexes.length === 0) : rows;
+      for (const index of indexes) appendSlide(index, group);
+    }
   }
   function clearDrop(): void {
     for (const row of rows.querySelectorAll<HTMLElement>('[data-slide-drop]')) delete row.dataset.slideDrop;

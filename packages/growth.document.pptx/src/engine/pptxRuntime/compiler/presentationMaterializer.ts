@@ -163,7 +163,7 @@ function materializeSlide(entries, ast, slide, dirtyNodeIds) {
     kind: 'presentation.setSlideLayout', slideId: slide.id, layoutPartPath: slide.layout.partPath,
   });
   if (dirtyNodeIds.has(slideNodeId) && fields.has('notes')) applyPptxNotesTextEdit(entries, {
-    kind: 'presentation.setNotesText', slideId: slide.id, paragraphs: slide.notes.paragraphs,
+    kind: 'presentation.setNotesText', slideId: slide.id, paragraphs: slide.notes.paragraphs, paragraphOrigins: slide.notes.paragraphOrigins,
   });
   if (dirtyNodeIds.has(slideNodeId) && fields.has('background')) applyPptxSlideBackgroundEdit(entries, {
     kind: 'presentation.setSlideBackground', slideId: slide.id,

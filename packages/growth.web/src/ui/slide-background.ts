@@ -76,10 +76,11 @@ export function slidePaintCss(fill: Fields): string {
   return transparentColor(fill);
 }
 
-export function paintDrawingBackground(surface: HTMLElement, fill: Fields, size: SlideSize, resourceUrl: ResourceUrl): Promise<void> | undefined {
+export function paintDrawingBackground(surface: HTMLElement, fill: Fields, size: SlideSize, resourceUrl: ResourceUrl,
+  signal?: AbortSignal): Promise<void> | undefined {
   if (fill.kind === 'image') {
     const ready = imageBackground(fill, size, resourceUrl).then(async css => {
-      if (!css) return;
+      if (!css || signal?.aborted) return;
       surface.style.background = css;
       const image = new Image();
       image.src = css.split('"')[1] ?? '';
@@ -92,10 +93,10 @@ export function paintDrawingBackground(surface: HTMLElement, fill: Fields, size:
   if (css) surface.style.background = css;
 }
 
-export function paintSlideBackground(surface: HTMLElement, fill: Fields, size: SlideSize, resourceUrl: ResourceUrl): void {
-  const ready = paintDrawingBackground(surface, fill, size, resourceUrl);
+export function paintSlideBackground(surface: HTMLElement, fill: Fields, size: SlideSize, resourceUrl: ResourceUrl, signal?: AbortSignal): void {
+  const ready = paintDrawingBackground(surface, fill, size, resourceUrl, signal);
   if (fill.kind === 'image') void ready?.then(() => {
-    if (surface.style.background) surface.dataset.slideBackground = stringValue(fill.mode);
+    if (!signal?.aborted && surface.style.background) surface.dataset.slideBackground = stringValue(fill.mode);
   });
   if (fill.kind === 'pattern') surface.dataset.slideBackground = stringValue(fill.preset);
 }
