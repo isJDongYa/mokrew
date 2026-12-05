@@ -492,6 +492,7 @@ function parseInheritedPart({ readMarkup, addResource, entries, packageModel, re
   return Object.freeze({
     ...record,
     ...(theme ? { theme } : {}),
+    themeSource: slideThemeSource(relationships, partRoot, readMarkup, baseTheme?.partPath),
     name: attribute(commonSlide, 'name') ?? ({
       sldLayout: 'Layout', notesMaster: 'Notes Master', handoutMaster: 'Handout Master',
     }[rootName] ?? 'Master'),

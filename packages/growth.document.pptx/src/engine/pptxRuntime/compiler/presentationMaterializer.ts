@@ -26,7 +26,6 @@ import {
   applyPptxShapeTransformEdit,
   applyPptxShowOrganizationEdit,
   applyPptxShowPropertiesEdit,
-  applyPptxSlideBackgroundEdit,
   applyPptxSlideSizeEdit,
   applyPptxSlideStructureEdit,
   applyPptxTableCellStyleEdit,
@@ -43,7 +42,7 @@ import { writePptxSlideTransition } from './slideTransition.js';
 import { writePptxTextBody } from './textBody.js';
 import { materializePptxRetiredIdentities } from './identityMarkup.js';
 import { writePptxCustomProperties } from './customProperties.js';
-import { writePptxShapePictureFill } from './shapePictureFill.js';
+import { writePptxShapePictureFill, writePptxSlideBackground } from './shapePictureFill.js';
 import { discardUnreferencedPptxAssets, writePptxMediaInsertion, writePptxMediaResources } from './mediaResources.js';
 import { writePptxGroupCopy } from './duplicateShape.js';
 import { reconcilePptxDeletedShapeResources, writePptxDeletedShape } from './deletedShape.js';
@@ -51,10 +50,12 @@ import { writePptxMergedShapeGeometry } from './mergeShapes.js';
 import { writePptxModernComments } from './modernComments.js';
 import { writePptxPrintProperties } from './printProperties.js';
 import { writePptxAuxiliaryPaper } from './auxiliaryPaper.js';
-import { isPptxMasterDesignDeletion, writePptxMasterDesign, writePptxPlaceholderTransformReset } from './slideDesign.js';
+import { isPptxMasterDesignDeletion, writePptxMasterDesign, writePptxPlaceholderTransformReset, writePptxThemeDesign } from './slideDesign.js';
 import { writePptxDrawingInsertion } from './drawingInsertion.js';
 import { writePptxShapeGeometry } from './shapeGeometry.js';
+import { writePptxClipboardDrawings } from './clipboardPaste.js';
 import { writePptxDrawing3d } from './drawing3d.js';
+import { writePptxDiagram, writePptxDiagramSplit } from './diagram.js';
 import { writePptxDrawingGroup } from './groupShapes.js';
 import { writePptxPictureSources } from './pictureSources.js';
 import { writePptxPictureEffects } from './pictureEffects.js';
@@ -76,6 +77,8 @@ export function materializePptxPresentationAst(ast, sourceEntries) {
     if (edit.kind === 'pptx.masterDesign') {
       if (isPptxMasterDesignDeletion(edit)) retiredDesignParts.push(edit);
       else entries = writePptxMasterDesign(entries, ast, edit);
+    } else if (edit.kind === 'pptx.themeDesign') {
+      entries = writePptxThemeDesign(entries, ast, edit);
     } else if (edit.kind === 'presentation.importSlides') {
       writePptxImportedSlides(entries, edit);
     } else if (edit.kind.startsWith('presentation.')
@@ -133,6 +136,7 @@ function materializeSlideChanges(entries, ast, dirtyNodeIds, retiredTransitionPa
   const deletionResources = new Map();
   for (const edit of ast.shapeStructureEdits) {
     if (edit.kind === 'insertTable' || edit.kind === 'insertDrawing') writePptxDrawingInsertion(entries, edit);
+    else if (edit.kind === 'insertClipboardShapes') writePptxClipboardDrawings(entries, edit);
     else if (edit.kind === 'insertChart') writePptxChartInsertion(entries, edit);
     else if (['insertPicture', 'replacePicture', 'paintPicture'].includes(edit.kind)) {
       const ids = deletionResources.get(edit.slideId) ?? new Set();
@@ -142,6 +146,7 @@ function materializeSlideChanges(entries, ast, dirtyNodeIds, retiredTransitionPa
     else if (edit.kind === 'insertAttachment') writePptxAttachmentInsertion(entries, edit);
     else if (edit.kind === 'insertInk') writePptxInkInsertion(entries, edit);
     else if (edit.kind === 'mergeShapeGeometry') writePptxMergedShapeGeometry(entries, edit);
+    else if (edit.kind === 'splitDiagram') writePptxDiagramSplit(entries, edit);
     else if (edit.kind === 'insertMedia') writePptxMediaInsertion(entries, ast, edit, removedMedia.get(edit.slideId + ':' + edit.shapeId));
     else if (edit.kind === 'presentation.setConnectorConnections') applyPptxConnectorConnectionsEdit(entries, edit);
     else if (edit.kind === 'groupDrawing' || edit.kind === 'ungroupDrawing') {
@@ -214,10 +219,7 @@ function materializeSlide(entries, ast, slide, dirtyNodeIds, retiredTransitionPa
   if (dirtyNodeIds.has(slideNodeId) && fields.has('notes')) applyPptxNotesTextEdit(entries, {
     kind: 'presentation.setNotesText', slideId: slide.id, paragraphs: slide.notes.paragraphs, paragraphOrigins: slide.notes.paragraphOrigins,
   });
-  if (dirtyNodeIds.has(slideNodeId) && fields.has('background')) applyPptxSlideBackgroundEdit(entries, {
-    kind: 'presentation.setSlideBackground', slideId: slide.id,
-    background: slide.directBackground?.fill ?? null,
-  });
+  if (dirtyNodeIds.has(slideNodeId) && fields.has('background')) writePptxSlideBackground(entries, slide, ast.pictureFillAssets);
   if (dirtyNodeIds.has(slideNodeId) && fields.has('transition')) writePptxSlideTransition(entries, slide, retiredTransitionParts);
   if (fields.has('animations')) writePptxTiming(entries, slide);
   const direct = new Map(flattenElements(slide.directElements ?? []).map(element => [element.id, element]));
@@ -274,6 +276,7 @@ function materializeElement(entries, ast, slide, element, dirtyNodeIds, direct) 
       fields.has('geometryAdjustments'), fields.has('geometryPathPoints'));
   }
   if (fields.has('drawing3dMarkup')) writePptxDrawing3d(entries, slide.id, element.id, direct.drawing3dMarkup);
+  if (fields.has('diagramMarkup') && direct.diagramMarkup) writePptxDiagram(entries, slide.id, element.id, direct.diagramMarkup, direct.diagramChangedSlots);
   if (fields.has('pictureFill') && element.fill?.kind === 'image') {
     writePptxShapePictureFill(entries, slide.id, element.id, element.fill, ast.pictureFillAssets?.[element.fill.partPath]);
   } else if (fields.has('fill')) applyPptxShapeStyleEdit(entries, {

@@ -19,7 +19,7 @@ export function editPptxAstMasterDesign(ast, command, sourceEntries) {
   const { masters, layouts } = presentation;
   const master = masters.find(part => part.partPath === command.masterPartPath);
   const layout = layouts.find(part => part.partPath === command.layoutPartPath);
-  const plan = newDesignPlan(ast);
+  const plan = newPptxDesignPlan(ast);
   const update = (kind, partPath, property, changes, extra = {}) =>
     finish(ast, { ...changes }, [{ kind, nodeId: 'pptx:design:' + partPath, ...(property ? { property } : {}) }], command, plan, extra);
   const replaceMaster = next => Object.freeze(masters.map(item => item === master ? next : item));
@@ -215,11 +215,11 @@ export function editPptxAstMasterDesign(ast, command, sourceEntries) {
   }
 }
 
-function newDesignPlan(ast) {
+export function newPptxDesignPlan(ast) {
   const parts = [];
   const ids = [];
   const relations = [];
-  const designEdits = ast.structuralEdits.filter(edit => edit.kind === 'pptx.masterDesign');
+  const designEdits = ast.structuralEdits.filter(edit => edit.kind === 'pptx.masterDesign' || edit.kind === 'pptx.themeDesign');
   const designParts = [...ast.presentation.masters, ...ast.presentation.layouts, ...ast.presentation.themes].map(part => part.partPath);
   const key = part => decodeURIComponent(part).normalize('NFC').toLocaleLowerCase('en-US');
   const reserved = new Set([...ast.source.parts.map(part => part.partPath), ...designParts, ...designEdits.flatMap(edit => edit.parts)]
@@ -381,6 +381,17 @@ function findTheme(presentation, partPath) {
   return presentation.themes.find(part => part.partPath === partPath);
 }
 
+export function isPptxThemeShared(ast, themePart, sourceMaster) {
+  const current = new Set(ast.presentation.masters.map(({ partPath }) => partPath));
+  const retired = new Set(ast.structuralEdits.filter(edit => edit.kind === 'pptx.masterDesign'
+    && edit.command.kind === 'presentation.deleteSlideMaster').map(edit => edit.command.masterPartPath));
+  if (ast.presentation.masters.some(master => master.partPath !== sourceMaster && master.theme?.partPath === themePart)) return true;
+  return ast.source.relationshipSets.some(({ sourcePart, relationships }) => sourcePart !== sourceMaster
+    && sourcePart !== themePart && !retired.has(sourcePart) && relationships.some(relation => relation.targetMode === 'Internal'
+      && relation.resolvedTarget.split(/[?#]/u, 1)[0] === themePart
+      && !(current.has(sourcePart) && relation.type.endsWith('/theme'))));
+}
+
 function editMasterFonts(ast, command, master, plan, update) {
   requirePart(master, command.masterPartPath, 'slide master');
   const { presentation } = ast;
@@ -397,7 +408,7 @@ function editMasterFonts(ast, command, master, plan, update) {
   }
   if (name === theme.fontSchemeName && isDeepStrictEqual(values, theme.fonts)) return unchanged(ast);
   const fonts = Object.freeze(values);
-  const shared = externallyUsed(ast, new Set([theme.partPath]), [master.partPath]);
+  const shared = isPptxThemeShared(ast, theme.partPath, master.partPath);
   const partPath = shared ? plan.part('theme', 'theme') : theme.partPath;
   const patch = { partPath, fontSchemeName: name, fonts };
   const sameTheme = value => value?.partPath === theme.partPath;
@@ -430,7 +441,7 @@ function editMasterFonts(ast, command, master, plan, update) {
   });
 }
 
-function refreshProjectedFontFaces(value, fonts) {
+export function refreshProjectedFontFaces(value, fonts) {
   if (!value || typeof value !== 'object') return value;
   if (Array.isArray(value)) {
     const items = value.map(item => refreshProjectedFontFaces(item, fonts));

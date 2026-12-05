@@ -1,39 +1,30 @@
 // @ts-nocheck
 import { posix as path } from 'node:path';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
-import { readArchiveText, readOoxmlArchive, writeArchiveText, writeOoxmlArchive } from '@mokrew/document/opc/opc/package';
+import { writeArchiveText, writeOoxmlArchive } from '@mokrew/document/opc/opc/package';
 import { updateOoxmlContentTypes } from '@mokrew/document/opc/ooxml/contentTypes';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
-import { ooxmlContentTypeForPart, parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
+import { ooxmlContentTypeForPart } from '@mokrew/document/opc/ooxml/packageModel';
 import { updateOoxmlRelationships } from '@mokrew/document/opc/ooxml/relationships';
-import { cloneOoxmlNode, ooxmlName, parseOoxmlXml, serializeOoxmlXml, setOoxmlAttribute, visitOoxmlElements } from '@mokrew/document/opc/ooxml/xmlAst';
+import { cloneOoxmlNode, ooxmlName, serializeOoxmlXml, setOoxmlAttribute, visitOoxmlElements } from '@mokrew/document/opc/ooxml/xmlAst';
 import {
   allocateRelationshipId, allDescendants, allShapeNodes, attribute, elementChildren, findParent, firstChild, firstDescendant,
-  insertBeforeNamedChildren, relativeTarget, relationshipPart, removeNode, requiredShape, root, slideEditContext,
+  relativeTarget, relationshipPart, removeNode, requiredShape, slideEditContext,
 } from '../presentation/editorXmlSupport.js';
 import { applyPptxShapeTransformEdit } from '../presentation/editorTextTransition.js';
 import { applyGroupTransformToChild } from '../presentation/shapeGrouping.js';
 import { pptxRelationshipsFor } from '../presentation/package.js';
 import { validatePptxPackageForSave } from '../presentation/validation.js';
 import { parsePptxPresentationAst } from '../parser/presentation.js';
-import { captureSelectedTiming, mergeSelectedTiming, replacePaintedTiming } from '../ast/shapeClipboardTiming.js';
+import { captureSelectedTiming } from '../ast/shapeClipboardTiming.js';
 import { prepareShapeFormat } from '../ast/shapeFormatPainter.js';
-import { allocatePptxNativeId, PPTX_MAX_SHAPE_ID } from '../ast/nodeIdentity.js';
-import { readPptxRetiredIds } from '../presentation/identityMarkup.js';
 
-const maxArchiveBytes = 20 * 1024 * 1024;
-const maxContentBytes = 60 * 1024 * 1024;
-const maxParts = 2000;
-const manifestPath = 'echoink/shape-clipboard.json';
+import { decodePptxShapeClipboard, pptxShapeClipboardLimits, pptxShapeClipboardManifestPath as manifestPath } from '../parser/shapeClipboard.js';
+
+const { maxArchiveBytes, maxContentBytes, maxParts } = pptxShapeClipboardLimits;
 const contentTypes = '[Content_Types].xml';
-export const pptxShapeClipboardCommands = new Set(['presentation.pasteShapes', 'presentation.paintShapeFormat', 'presentation.paintShapeAnimation']);
 const shapeKinds = new Set(['sp', 'pic', 'graphicFrame', 'grpSp', 'cxnSp']);
 const sourceOnlyParts = /\.(?:presentation(?:\.main)?|slideLayout|slideMaster|notesSlide|notesMaster|handoutMaster|comments|commentAuthors)\+xml$/u;
-const entryLimits = {
-  maxCompressedBytes: maxArchiveBytes, maxTotalUncompressedBytes: maxContentBytes,
-  maxPartUncompressedBytes: maxContentBytes, maxEntries: maxParts,
-};
-const load = (entries, part) => parseOoxmlXml(readArchiveText(entries, part), part);
 const relationTarget = relationship => relationship.resolvedTarget.split(/[?#]/u, 1)[0];
 const localAttribute = name => ooxmlName('', name, '');
 const partsComparisonKey = part => decodeURIComponent(part).normalize('NFC').toLowerCase();
@@ -71,10 +62,6 @@ function partTypes(model, part) {
 
 function directShapes(tree, namespace) {
   return elementChildren(tree).filter(({ name }) => name.namespaceUri === namespace && shapeKinds.has(name.localName));
-}
-
-function existingShapeIds(root) {
-  return new Set(identityNodes(root).map(node => attribute(node, 'id')));
 }
 
 function remapRelationshipAttributes(node, namespace, remap) {
@@ -210,17 +197,8 @@ export function capturePptxShapes(entries, ast, request) {
   return { dataBase64: Buffer.from(bytes).toString('base64'), count: copied.length, hasTiming: !!timing };
 }
 
-export function pastePptxShapes(entries, ast, command) {
-  if (typeof command.dataBase64 !== 'string' || !command.dataBase64.length || command.dataBase64.length > Math.ceil(maxArchiveBytes / 3) * 4) {
-    throw new TypeError('PPTX object paste requires a clipboard fragment');
-  }
-  const bytes = Buffer.from(command.dataBase64, 'base64');
-  if (bytes.toString('base64') !== command.dataBase64) throw new TypeError('Invalid PPTX clipboard data');
-  const fragment = readOoxmlArchive(bytes, entryLimits);
-  const manifest = JSON.parse(readArchiveText(fragment, manifestPath));
-  if (!manifest || manifest.version !== 1 || !fragment.has(manifest.slidePart)) throw new Error('Unsupported PPTX clipboard fragment');
-  const sourceModel = parseOoxmlPackageModel(fragment);
-  const source = root(load(fragment, manifest.slidePart));
+export function paintPptxShapeFormat(entries, ast, command) {
+  const { fragment, manifest, sourceModel, source } = decodePptxShapeClipboard(command.dataBase64);
   const nextEntries = new Map(entries);
   const context = slideEditContext(nextEntries, command.slideId);
   const { profile, parts } = context.inspection;
@@ -229,33 +207,13 @@ export function pastePptxShapes(entries, ast, command) {
   if (manifest.conformance !== profile.conformance || source.name.namespaceUri !== profile.presentationml) {
     throw new Error('PPTX object copy requires matching Strict or Transitional packages');
   }
-  const targetTree = firstChild(firstChild(context.slideRoot, 'cSld'), 'spTree');
   const sourceCommon = firstChild(source, 'cSld');
   const sourceTree = firstChild(sourceCommon, 'spTree');
-  const shapes = directShapes(sourceTree, profile.presentationml);
-  const formatPaint = command.kind === 'presentation.paintShapeFormat';
-  const animationPaint = command.kind === 'presentation.paintShapeAnimation';
-  const painting = formatPaint || animationPaint;
-  const timing = formatPaint ? undefined : firstChild(source, 'timing');
-  if (!targetTree || !shapes.length || shapes.length > 500) throw new Error('PPTX clipboard drawing is empty or invalid');
-  const targetShape = painting ? requiredShape(context.slideRoot, command.shapeId) : undefined;
-  if (painting && shapes.length !== 1) throw new Error('PPTX painting requires exactly one source object');
-  if (animationPaint && !timing) throw new Error('PPTX source object has no transferable animation');
-  for (const shape of shapes) copyNamespaces(shape, [sourceTree, sourceCommon, source]);
-  const format = formatPaint ? prepareShapeFormat(shapes[0], targetShape, profile, copyNamespaces) : undefined;
-  const shapeIds = new Map();
-  const usedIds = existingShapeIds(context.slideRoot);
-  usedIds.add('1');
-  for (const id of readPptxRetiredIds(context.slideRoot, 1, PPTX_MAX_SHAPE_ID)) usedIds.add(id);
-  if (targetShape) shapeIds.set(shapeIdentity(shapes[0]), shapeIdentity(targetShape));
-  else for (const shape of shapes) for (const identity of identityNodes(shape)) {
-    const original = attribute(identity, 'id');
-    if (!original || shapeIds.has(original) || !Number.isSafeInteger(Number(original))) throw new Error('PPTX clipboard drawing identities must be unique integers');
-    const id = allocatePptxNativeId(usedIds, 1, PPTX_MAX_SHAPE_ID);
-    usedIds.add(id);
-    shapeIds.set(original, id);
-    setOoxmlAttribute(identity, localAttribute('id'), id);
-  }
+  const [sourceShape, ...others] = directShapes(sourceTree, profile.presentationml);
+  if (!sourceShape || others.length) throw new Error('PPTX painting requires exactly one source object');
+  const targetShape = requiredShape(context.slideRoot, command.shapeId);
+  copyNamespaces(sourceShape, [sourceTree, sourceCommon, source]);
+  const format = prepareShapeFormat(sourceShape, targetShape, profile, copyNamespaces);
   const usedParts = new Set([...entries.keys()].map(partsComparisonKey));
   const assigned = new Map();
   const counters = new Map();
@@ -275,8 +233,7 @@ export function pastePptxShapes(entries, ast, command) {
     overrides[target] = partTypes(sourceModel, part);
   }
   const sourceRelationships = pptxRelationshipsFor(sourceModel, manifest.slidePart);
-  const sourceNodes = format ? format.nodes : animationPaint ? [timing] : timing ? [...shapes, timing] : shapes;
-  const selectedReferences = usedRelationships(sourceNodes, profile.relationshipAttributes);
+  const selectedReferences = usedRelationships(format.nodes, profile.relationshipAttributes);
   const relationships = sourceRelationships.filter(relation => selectedReferences.has(relation.id));
   const isInternalSlide = relation => relation.targetMode === 'Internal' && relation.type === profile.documentRelationships + '/slide';
   const copiedParts = trackParts(fragment, sourceModel, relationships.filter(value => value.targetMode === 'Internal'
@@ -311,22 +268,8 @@ export function pastePptxShapes(entries, ast, command) {
     inserted.push(next);
     relationMap.set(relation.id, id);
   }
-  if (format) {
-    for (const node of format.nodes) remapRelationshipAttributes(node, profile.relationshipAttributes, relationMap);
-    format.apply();
-  } else if (!animationPaint) {
-    for (const shape of shapes) {
-      pruneShapeLinks(shape, shapeIds);
-      remapRelationshipAttributes(shape, profile.relationshipAttributes, relationMap);
-      insertBeforeNamedChildren(targetTree, shape, ['extLst']);
-    }
-  }
-  if (timing) {
-    copyNamespaces(timing, [source]);
-    remapRelationshipAttributes(timing, profile.relationshipAttributes, relationMap);
-    const positions = animationPaint ? replacePaintedTiming(context.slideRoot, shapeIdentity(targetShape)) : undefined;
-    mergeSelectedTiming(timing, context.slideRoot, shapeIds, copyNamespaces, positions);
-  }
+  for (const node of format.nodes) remapRelationshipAttributes(node, profile.relationshipAttributes, relationMap);
+  format.apply();
   updateOoxmlContentTypes(nextEntries, { overrides });
   if (inserted.length) updateOoxmlRelationships(nextEntries, destPart, { upsert: inserted });
   writeArchiveText(nextEntries, destPart, serializeOoxmlXml(context.slideDocument));
@@ -334,12 +277,9 @@ export function pastePptxShapes(entries, ast, command) {
   const updated = parsePptxPresentationAst(nextEntries);
   const meta = createNodeMeta({ ...updated.meta, dirtyState: 'modified' });
   const slideNodeId = 'pptx:slide:' + command.slideId;
-  const structuralChanges = targetShape ? [Object.freeze({
-    kind: 'property', nodeId: 'pptx:shape:' + command.slideId + ':' + shapeIdentity(targetShape),
-    property: formatPaint ? 'format' : 'animations',
-  })] : shapes.map(shape => Object.freeze({
-    kind: 'insert', nodeId: 'pptx:shape:' + command.slideId + ':' + shapeIdentity(shape), parentNodeId: slideNodeId,
-  }));
+  const structuralChanges = [Object.freeze({
+    kind: 'property', nodeId: 'pptx:shape:' + command.slideId + ':' + shapeIdentity(targetShape), property: 'format',
+  })];
   const changedNodeIds = Object.freeze([slideNodeId, ...structuralChanges.map(change => change.nodeId)]);
   return {
     entries: nextEntries,
@@ -351,3 +291,6 @@ export function pastePptxShapes(entries, ast, command) {
     }),
   };
 }
+
+export { copyNamespaces, directShapes, identityNodes, partTypes, partsComparisonKey, pruneShapeLinks,
+  relationTarget, remapRelationshipAttributes, trackParts, usedRelationships };

@@ -29,10 +29,7 @@ import { removeUnusedPptxResourceRelationship } from './editorShapesMedia.js';
 import { referencedPptxRelationshipIds } from './editorXmlSupport.js';
 import { replaceTextBodyCharacters } from './editorXmlSupport.js';
 import { setPaintElement, setShapePaint } from './editorXmlSupport.js';
-import { pptxNaturalPictureSize } from './pictureResources.js';
 import { normalizeSlideBackground } from './slideBackground.js';
-import { normalizePictureFillPlacement } from '../ast/pictureFills.js';
-import { writePictureFillPlacement } from './pictureFillMarkup.js';
 export function applyPptxShapeTextEdit(entries, command, options = {}) {
   const context = slideEditContext(entries, command.slideId);
   const shape = requiredShape(context.slideRoot, command.shapeId);
@@ -467,18 +464,18 @@ export function applyPptxSlideStructureEdit(entries, command) {
   else throw new Error(`Unsupported PPTX slide structure command: ${command.kind}`);
 }
 
-export function applyPptxSlideBackgroundEdit(entries, command) {
+export function applyPptxSlideBackgroundEdit(entries, command, prepareImage) {
   const context = slideEditContext(entries, command.slideId);
   const profile = context.inspection.profile;
   const commonSlide = firstChild(context.slideRoot, 'cSld');
   if (!commonSlide) throw new Error(`PPTX slide has no common slide data: ${context.slide.partPath}`);
   const existing = firstChild(commonSlide, 'bg');
   const previousIds = existing ? referencedPptxRelationshipIds(existing) : new Set();
-  const imageEdit = command.kind === 'presentation.setSlideBackgroundImage';
+  const imageEdit = typeof prepareImage === 'function';
   const oldPicture = firstChild(firstChild(existing, 'bgPr'), 'blipFill');
   const relationships = [];
   if (command.background === null) {
-    if (!existing || (imageEdit && !oldPicture)) return;
+    if (!existing) return;
     removeNode(commonSlide, existing);
   } else {
     const background = existing ?? ooxmlElement(ooxmlName('p', 'bg', profile.presentationml));
@@ -494,40 +491,13 @@ export function applyPptxSlideBackgroundEdit(entries, command) {
     setOoxmlAttribute(properties, drawingNamespace, profile.drawingml);
     if (imageEdit) {
       setOoxmlAttribute(properties, ooxmlName('xmlns', 'r', OOXML_NAMESPACE.xmlns), profile.relationshipAttributes);
-      setPaintElement(properties, preparePicturePaint(context, oldPicture, command.background, relationships));
+      setPaintElement(properties, prepareImage(context, oldPicture, relationships));
     } else {
       setShapePaint(properties, normalizeSlideBackground(command.background), profile);
     }
   }
   writeArchiveText(entries, context.slide.partPath, serializeOoxmlXml(context.slideDocument));
   if (imageEdit || previousIds.size) reconcilePptxTextRelationships(context, previousIds, relationships);
-}
-
-function preparePicturePaint(context, previous, fill, relationships) {
-  const placement = normalizePictureFillPlacement(fill);
-  const profile = context.inspection.profile;
-  const drawing = (name, fields = {}, children = []) => ooxmlElement(ooxmlName('a', name, profile.drawingml),
-    Object.entries(fields).map(([key, value]) => ({ name: ooxmlName('', key, ''), value: String(value) })), children);
-  let picture;
-  if (fill.dataBase64 === undefined) {
-    if (!previous || !firstChild(previous, 'blip')) throw new Error('PPTX object has no picture fill to update');
-    picture = cloneOoxmlNode(previous);
-  } else {
-    const bytes = imageBytes(fill);
-    if (!pptxNaturalPictureSize(bytes, fill.mimeType)) throw new TypeError('PPTX fill picture cannot be decoded');
-    const extension = IMAGE_FORMATS[fill.mimeType];
-    const part = allocatePart(context.entries, path.posix.join(path.posix.dirname(context.inspection.parts.presentation), 'media'), 'image', '.' + extension);
-    context.entries.set(part, bytes);
-    updateOoxmlContentTypes(context.entries, { defaults: { [extension]: fill.mimeType } });
-    const id = allocateRelationshipId(context.slide.relationships);
-    const type = profile.documentRelationships + '/image';
-    relationships.push({ id, type, target: relativeTarget(context.slide.partPath, part), targetMode: 'Internal' });
-    const blip = drawing('blip');
-    setOoxmlAttribute(blip, ooxmlName('r', 'embed', profile.relationshipAttributes), id);
-    picture = drawing('blipFill', {}, [blip, drawing('srcRect')]);
-  }
-  writePictureFillPlacement(picture, placement, profile);
-  return picture;
 }
 
 export function applyPptxSlideTransitionEdit(entries, command) {

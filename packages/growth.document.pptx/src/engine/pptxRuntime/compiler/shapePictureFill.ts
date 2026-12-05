@@ -4,7 +4,7 @@ import { ooxmlContentTypeForPart } from '@mokrew/document/opc/ooxml/packageModel
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { cloneOoxmlNode, ooxmlName, serializeOoxmlXml, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import type { PictureFillAsset, ShapePictureFill } from '../ast/pictureFills.js';
-import { reconcilePptxTextRelationships } from '../presentation/editorTextTransition.js';
+import { applyPptxSlideBackgroundEdit, reconcilePptxTextRelationships } from '../presentation/editorTextTransition.js';
 import {
   ensureShapeProperties, firstChildInNamespace, referencedPptxRelationshipIds, relativeTarget,
   requiredShape, setPaintElement, slideEditContext,
@@ -19,7 +19,36 @@ export function writePptxShapePictureFill(entries: Map<string, Uint8Array>, slid
   const properties = ensureShapeProperties(shape, profile);
   const previous = firstChildInNamespace(properties, 'blipFill', profile.drawingml);
   const previousIds = previous ? referencedPptxRelationshipIds(previous) : new Set();
-  const relationships = [];
+  const relationships: ImageRelationship[] = [];
+  const picture = preparePptxPictureFill(context, previous, fill, asset, relationships);
+  setOoxmlAttribute(properties, ooxmlName('xmlns', 'a', OOXML_NAMESPACE.xmlns), profile.drawingml);
+  setOoxmlAttribute(properties, ooxmlName('xmlns', 'r', OOXML_NAMESPACE.xmlns), profile.relationshipAttributes);
+  setPaintElement(properties, picture);
+  writeArchiveText(entries, context.slide.partPath, serializeOoxmlXml(context.slideDocument));
+  reconcilePptxTextRelationships(context, previousIds, relationships);
+}
+
+type ImageRelationship = { id: string; type: string; target: string; targetMode: 'Internal' };
+
+type BackgroundFill = ShapePictureFill | Readonly<{ kind: 'solid' | 'gradient' | 'pattern' | 'none' }>;
+
+export function writePptxSlideBackground(entries: Map<string, Uint8Array>,
+  slide: { readonly id: string; readonly directBackground?: { readonly fill?: BackgroundFill } },
+  assets?: Readonly<Record<string, PictureFillAsset>>) {
+  const fill = slide.directBackground?.fill;
+  const prepareImage = fill?.kind === 'image'
+    ? (context: ReturnType<typeof slideEditContext>, previous: ReturnType<typeof firstChildInNamespace>, relationships: ImageRelationship[]) =>
+      preparePptxPictureFill(context, previous, fill, fill.partPath ? assets?.[fill.partPath] : undefined, relationships)
+    : undefined;
+  return applyPptxSlideBackgroundEdit(entries, {
+    kind: 'presentation.setSlideBackground', slideId: slide.id, background: fill ?? null,
+  }, prepareImage);
+}
+
+export function preparePptxPictureFill(context: ReturnType<typeof slideEditContext>, previous: ReturnType<typeof firstChildInNamespace>,
+  fill: ShapePictureFill, asset: PictureFillAsset | undefined, relationships: ImageRelationship[]) {
+  const { entries } = context;
+  const { profile } = context.inspection;
   let picture;
 
   if (asset) {
@@ -30,7 +59,8 @@ export function writePptxShapePictureFill(entries: Map<string, Uint8Array>, slid
     const current = entries.get(part);
     if (current && !bytes.equals(current)) throw new Error('PPTX picture fill asset conflicts with an authored part');
     const link = context.slide.relationships.find((candidate: { id: string }) => candidate.id === id);
-    if (link && (!previousIds.has(id) || link.type !== profile.documentRelationships + '/image' || link.targetMode !== 'Internal')) {
+    if (link && (!(previous && referencedPptxRelationshipIds(previous).has(id))
+      || link.type !== profile.documentRelationships + '/image' || link.targetMode !== 'Internal')) {
       throw new Error('PPTX picture fill asset conflicts with an authored relationship');
     }
     if (!current) entries.set(part, bytes);
@@ -51,9 +81,5 @@ export function writePptxShapePictureFill(entries: Map<string, Uint8Array>, slid
     picture = cloneOoxmlNode(previous);
   }
   writePictureFillPlacement(picture, fill, profile);
-  setOoxmlAttribute(properties, ooxmlName('xmlns', 'a', OOXML_NAMESPACE.xmlns), profile.drawingml);
-  setOoxmlAttribute(properties, ooxmlName('xmlns', 'r', OOXML_NAMESPACE.xmlns), profile.relationshipAttributes);
-  setPaintElement(properties, picture);
-  writeArchiveText(entries, context.slide.partPath, serializeOoxmlXml(context.slideDocument));
-  reconcilePptxTextRelationships(context, previousIds, relationships);
+  return picture;
 }

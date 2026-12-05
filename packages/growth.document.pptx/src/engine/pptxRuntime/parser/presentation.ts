@@ -9,6 +9,7 @@ import { PPTX_PRESENTATION_AST_KIND } from '../ast/model.js';
 import { inspectPptxPackage } from '../presentation/package.js';
 import { parsePptxPresentationModel } from '../presentation/presentationModel.js';
 import { readPptxMarkupPart, sourcePptxSlideMarkup, type PptxOpaqueMarkup } from './markup.js';
+import { capturePptxTypefaces } from './typefaces.js';
 
 export function parsePptxPresentationAst(entries: ReadonlyMap<string, Uint8Array>, inspection = inspectPptxPackage(entries),
   selectedSlideIds?: ReadonlySet<string>) {
@@ -76,6 +77,7 @@ export function parsePptxPresentationAst(entries: ReadonlyMap<string, Uint8Array
     }))),
     meta: cleanNodeMeta('pptx:presentation', presentationModel.partPath),
   });
+  const source = buildPptxSource(entries, inspection, resourcePaths, resourceMimeTypes, opaqueMarkup);
   return Object.freeze({
     kind: PPTX_PRESENTATION_AST_KIND,
     meta: presentation.meta,
@@ -91,7 +93,8 @@ export function parsePptxPresentationAst(entries: ReadonlyMap<string, Uint8Array
       shapes: Object.freeze(Object.fromEntries(inspection.parts.slides
         .filter(slide => slide.retiredShapeIds.length).map(slide => [slide.id, slide.retiredShapeIds]))),
     }),
-    source: buildPptxSource(entries, inspection, resourcePaths, resourceMimeTypes, opaqueMarkup),
+    source,
+    authoredTypefaces: capturePptxTypefaces(entries, source.parts),
     resourcePaths: Object.freeze([...resourcePaths].sort()),
     resourceMimeTypes: Object.freeze(resourceMimeTypes),
     dirtyNodeIds: Object.freeze([]),

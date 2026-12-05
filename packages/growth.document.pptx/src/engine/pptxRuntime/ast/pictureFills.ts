@@ -72,7 +72,10 @@ function tileChoice(value: unknown, allowed: readonly string[], field: string): 
 type AssetConsumer = { readonly fill?: { readonly resourceId?: string } | null; readonly children?: readonly AssetConsumer[] };
 type PictureFillAssetSnapshot = {
   readonly pictureFillAssets?: Readonly<Record<string, PictureFillAsset>>;
-  readonly presentation: { readonly slides: readonly { readonly elements: readonly AssetConsumer[] }[] };
+  readonly presentation: { readonly slides: readonly {
+    readonly elements: readonly AssetConsumer[];
+    readonly directBackground?: { readonly fill?: AssetConsumer['fill'] };
+  }[] };
   readonly resourcePaths: readonly string[];
   readonly resourceMimeTypes?: Readonly<Record<string, string>>;
 };
@@ -88,7 +91,11 @@ export function pruneUnusedPictureFillAssets<T extends PictureFillAssetSnapshot>
       if (element.children) collect(element.children);
     }
   };
-  for (const slide of ast.presentation.slides) collect(slide.elements);
+  for (const slide of ast.presentation.slides) {
+    collect(slide.elements);
+    const background = slide.directBackground?.fill?.resourceId;
+    if (background && Object.hasOwn(assets, background)) used.add(background);
+  }
   if (Object.keys(assets).length === used.size) return ast;
   const removed = new Set(Object.keys(assets).filter(id => !used.has(id)));
   const mimeTypes = Object.fromEntries(Object.entries(ast.resourceMimeTypes ?? {}).filter(([id]) => !removed.has(id)));

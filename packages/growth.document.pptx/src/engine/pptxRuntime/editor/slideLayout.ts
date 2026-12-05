@@ -15,7 +15,7 @@ export function setPptxAstSlideLayout(ast, command, sourceEntries) {
   if (typeof command.layoutPartPath !== 'string' || command.layoutPartPath.length === 0) {
     throw new TypeError('layoutPartPath must be non-empty text');
   }
-  const { slides, layouts, masters, themes } = ast.presentation;
+  const { slides, layouts, masters } = ast.presentation;
   const index = slides.findIndex(({ id }) => id === command.slideId);
   if (index < 0) throw new Error(`PPTX slide was not found: ${command.slideId}`);
   const slide = slides[index];
@@ -26,39 +26,8 @@ export function setPptxAstSlideLayout(ast, command, sourceEntries) {
   const master = masters.find(({ partPath }) => partPath === layout.master?.partPath);
   const previousLayout = layouts.find(({ partPath }) => partPath === slide.layout?.partPath);
   const previousMaster = masters.find(({ partPath }) => partPath === slide.master?.partPath);
-  const fallbackTheme = slide.themeSource?.fallbackPart && themes.find(({ partPath }) => partPath === slide.themeSource.fallbackPart);
-  const theme = projectPptxSlideTheme(slide.themeSource, layout, master, fallbackTheme);
-  const authored = pptxAuthoredElementsForLayout(slide, previousLayout, previousMaster, ast.dirtyFields);
-  const painted = projectSlidePaint(authored, slide.id, ast.dirtyFields, theme);
-  const native = copyPptxTextBodies(ast, slide);
-  const resources = new Map();
-  const addResource = (part, mime) => { resources.set(part, mime); return part; };
-  const markup = projectPptxLayoutMarkup(ast, slide, native, theme, sourceEntries, addResource);
-  const text = refreshPptxLayoutText(ast, slide, native, painted, layout, master, markup.text);
-  const inheritedBackground = layout.background ?? master?.background ?? DEFAULT_BACKGROUND;
-  const inheritedBackgroundOrigin = layout.background ? 'layout' : master?.background ? 'master' : 'default';
+  const { nextSlide, text, resources } = projectPptxSlideDesign(ast, slide, layout, master, previousLayout, previousMaster, sourceEntries);
   const nodeId = `pptx:slide:${slide.id}`;
-  const directBackground = !ast.dirtyFields[nodeId]?.includes('background') && slide.themeSource?.background
-    ? markup.background(slide.themeSource.background) : slide.directBackground;
-  const layoutReference = pptxPartReference(layout);
-  const nextSlide = Object.freeze({
-    ...slide,
-    layout: layoutReference,
-    master: master && pptxPartReference(master),
-    theme,
-    tableStyleThemeKey:pptxTableStyleThemeKey(theme),
-    directElements: text.elements,
-    elements: resolvePptxSlidePlaceholders(text.elements, layout.elements ?? [], master?.elements ?? [], {
-      directPartPath: slide.partPath, layoutPartPath: layout.partPath, masterPartPath: master?.partPath,
-    }),
-    inheritedElements: inheritedPptxSlideElements(layout, master, slide.showMasterShapes),
-    inheritedBackground,
-    inheritedBackgroundOrigin,
-    directBackground,
-    background: directBackground ?? inheritedBackground,
-    backgroundOrigin: directBackground ? 'slide' : inheritedBackgroundOrigin,
-    meta: modified(slide.meta),
-  });
   const rootMeta = modified(ast.meta);
   return Object.freeze({
     ast: Object.freeze({
@@ -67,7 +36,8 @@ export function setPptxAstSlideLayout(ast, command, sourceEntries) {
       presentation: Object.freeze({
         ...ast.presentation,
         meta: rootMeta,
-        slides: Object.freeze(slides.map((previous, position) => position === index ? nextSlide : previous)),
+        slides: Object.freeze(slides.map((previous, position) => position === index
+          ? Object.freeze({ ...nextSlide, meta: modified(slide.meta) }) : previous)),
       }),
       ...(text.native ? { textBodiesBySlide: Object.freeze({ ...ast.textBodiesBySlide, [slide.id]: text.native }) } : {}),
       ...(resources.size ? {
@@ -84,11 +54,48 @@ export function setPptxAstSlideLayout(ast, command, sourceEntries) {
     changed: true,
     changedNodeIds: Object.freeze([nodeId]),
     structuralChanges: Object.freeze([Object.freeze({
-      kind: 'property', nodeId, property: 'layout', before: slide.layout, after: layoutReference,
+      kind: 'property', nodeId, property: 'layout', before: slide.layout, after: nextSlide.layout,
     })]),
     reportChangedParts: true,
     inverse: Object.freeze({ kind: 'presentation.setSlideLayout', slideId: slide.id, layoutPartPath: slide.layout?.partPath }),
   });
+}
+
+export function projectPptxSlideDesign(ast, slide, layout, master, previousLayout, previousMaster, sourceEntries) {
+  const { themes } = ast.presentation;
+  const fallbackTheme = slide.themeSource?.fallbackPart && themes.find(({ partPath }) => partPath === slide.themeSource.fallbackPart);
+  const theme = projectPptxSlideTheme(slide.themeSource, layout, master, fallbackTheme);
+  const authored = pptxAuthoredElementsForLayout(slide, previousLayout, previousMaster, ast.dirtyFields);
+  const painted = projectSlidePaint(authored, slide.id, ast.dirtyFields, theme);
+  const native = copyPptxTextBodies(ast, slide);
+  const resources = new Map();
+  const addResource = (part, mime) => { resources.set(part, mime); return part; };
+  const markup = projectPptxLayoutMarkup(ast, slide, native, theme, sourceEntries, addResource);
+  const text = refreshPptxLayoutText(ast, slide, native, painted, layout, master, markup.text);
+  const inheritedBackground = layout?.background ?? master?.background ?? DEFAULT_BACKGROUND;
+  const inheritedBackgroundOrigin = layout?.background ? 'layout' : master?.background ? 'master' : 'default';
+  const nodeId = `pptx:slide:${slide.id}`;
+  const directBackground = !ast.dirtyFields[nodeId]?.includes('background') && slide.themeSource?.background
+    ? markup.background(slide.themeSource.background) : slide.directBackground;
+  const layoutReference = layout && pptxPartReference(layout);
+  const nextSlide = Object.freeze({
+    ...slide,
+    layout: layoutReference,
+    master: master && pptxPartReference(master),
+    theme,
+    tableStyleThemeKey: pptxTableStyleThemeKey(theme),
+    directElements: text.elements,
+    elements: resolvePptxSlidePlaceholders(text.elements, layout?.elements ?? [], master?.elements ?? [], {
+      directPartPath: slide.partPath, layoutPartPath: layout?.partPath, masterPartPath: master?.partPath,
+    }),
+    inheritedElements: inheritedPptxSlideElements(layout, master, slide.showMasterShapes),
+    inheritedBackground,
+    inheritedBackgroundOrigin,
+    directBackground,
+    background: directBackground ?? inheritedBackground,
+    backgroundOrigin: directBackground ? 'slide' : inheritedBackgroundOrigin,
+  });
+  return { nextSlide, text, resources };
 }
 
 function projectSlidePaint(shapes, slideId, dirtyFields, theme) {

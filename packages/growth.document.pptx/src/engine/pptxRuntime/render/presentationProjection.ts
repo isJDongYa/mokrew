@@ -2,17 +2,26 @@ import { basename } from 'node:path';
 import { getMimeTypeByPartPath, normalizePartPath } from '@mokrew/document/opc/projection/pathUtils';
 import { assertPptxPresentationAst, type PptxPresentationSnapshot } from '../ast/model.js';
 
-type ProjectableShape = { pictureEffectMarkup?: unknown; children?: readonly ProjectableShape[] };
+type ProjectableShape = { pictureEffectMarkup?: unknown; diagramMarkup?: unknown; diagramChangedSlots?: unknown; children?: readonly ProjectableShape[] };
 type ProjectableSlide = {
   timing?: unknown;
   activeTiming?: unknown;
   timingPrefix?: string;
   timingAttributes?: readonly unknown[];
   transitionMarkup?: unknown;
+  themeSource?: unknown;
   elements?: readonly ProjectableShape[];
   directElements?: readonly ProjectableShape[];
 };
-type ProjectablePresentation = { slides: readonly ProjectableSlide[] };
+type ProjectableDesign = { themeSource?: unknown; partPath: string };
+type ProjectablePresentation = {
+  slides: readonly ProjectableSlide[];
+  masters?: readonly ProjectableDesign[];
+  layouts?: readonly ProjectableDesign[];
+  notesMasters?: readonly ProjectableDesign[];
+  handoutMasters?: readonly ProjectableDesign[];
+  tableStyles?: { source?: unknown; themes?: unknown };
+};
 
 type Resource = Readonly<{ id: string; path: string; mimeType: string }>;
 type ResourceUrlBuilder = (filePath: string, partPath: string) => string;
@@ -37,8 +46,8 @@ function renderShapes(shapes: readonly ProjectableShape[] | undefined): readonly
   if (!shapes) return undefined;
   const next = shapes.map(shape => {
     const children = renderShapes(shape.children);
-    if (!('pictureEffectMarkup' in shape) && children === shape.children) return shape;
-    const { pictureEffectMarkup: _syntax, ...renderable } = shape;
+    if (!('pictureEffectMarkup' in shape) && !('diagramMarkup' in shape) && children === shape.children) return shape;
+    const { pictureEffectMarkup: _syntax, diagramMarkup: _diagram, diagramChangedSlots: _diagramSlots, ...renderable } = shape;
     return { ...renderable, ...(children ? { children } : {}) };
   });
   return next.every((shape, index) => shape === shapes[index]) ? shapes : next;
@@ -47,10 +56,16 @@ function renderShapes(shapes: readonly ProjectableShape[] | undefined): readonly
 function renderSlide(slide: ProjectableSlide) {
   const elements = renderShapes(slide.elements);
   const directElements = renderShapes(slide.directElements);
-  if (!('timing' in slide) && !('activeTiming' in slide) && !('transitionMarkup' in slide) && elements === slide.elements && directElements === slide.directElements) return slide;
+  if (!('timing' in slide) && !('activeTiming' in slide) && !('transitionMarkup' in slide) && !('themeSource' in slide)
+    && elements === slide.elements && directElements === slide.directElements) return slide;
   const { timing: _timing, activeTiming: _effectiveTiming, timingPrefix: _timingPrefix, timingAttributes: _timingAttributes,
-    transitionMarkup: _transitionMarkup, ...renderable } = slide;
+    transitionMarkup: _transitionMarkup, themeSource: _themeSource, ...renderable } = slide;
   return { ...renderable, ...(elements ? { elements } : {}), ...(directElements ? { directElements } : {}) };
+}
+
+function renderDesign<T extends ProjectableDesign>(part: T) {
+  const { themeSource: _source, ...renderable } = part;
+  return renderable;
 }
 
 export function projectPptxPresentationAst<Presentation extends ProjectablePresentation>({
@@ -62,7 +77,8 @@ export function projectPptxPresentationAst<Presentation extends ProjectablePrese
   assertPptxPresentationAst(ast);
   const resources = Object.fromEntries(ast.resourcePaths.map(path =>
     [path, { ...renderHandle(ast, path), url: resourceUrlBuilder(filePath, path) }]));
-  const slides = ast.presentation.slides.map(renderSlide);
+  const { slides, masters, layouts, notesMasters, handoutMasters, tableStyles, ...presentation } = ast.presentation;
+  const { source: _tableStyleSource, ...renderTableStyles } = tableStyles ?? {};
   return {
     kind: 'office' as const,
     path: filePath,
@@ -71,8 +87,14 @@ export function projectPptxPresentationAst<Presentation extends ProjectablePrese
     title: basename(filePath),
     warnings: [],
     resources,
-    presentation: slides.every((slide, index) => slide === ast.presentation.slides[index])
-      ? ast.presentation : { ...ast.presentation, slides },
+    presentation: {
+      ...presentation, slides: slides.map(renderSlide),
+      ...(masters ? { masters: masters.map(renderDesign) } : {}),
+      ...(layouts ? { layouts: layouts.map(renderDesign) } : {}),
+      ...(notesMasters ? { notesMasters: notesMasters.map(renderDesign) } : {}),
+      ...(handoutMasters ? { handoutMasters: handoutMasters.map(renderDesign) } : {}),
+      ...(tableStyles ? { tableStyles: renderTableStyles } : {}),
+    },
     ...(revision === undefined ? {} : { revision }),
   };
 }

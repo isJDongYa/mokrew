@@ -14,7 +14,7 @@ import { materializePptxPresentationAst } from '../compiler/presentationMaterial
 import { importPptxAstSlides } from './importSlides.js';
 import { editPptxSlideDesign, pptxSlideDesignCommands } from './slideDesign.js';
 import { editPptxShapeGroups, pptxGroupCommands } from './groupShapes.js';
-import { pastePptxShapes, pptxShapeClipboardCommands } from './shapeClipboard.js';
+import { paintPptxShapeFormat } from './shapeClipboard.js';
 import { editPptxConnectorAnchors, isPptxConnectorAnchorEdit } from './connectorAnchors.js';
 import { isPptxShapeGeometryEdit } from './shapeAdjustment.js';
 import { pptxShapeNudges } from './nudgeShapes.js';
@@ -89,9 +89,8 @@ function applyOne(working, command, options) {
     validatePptxPackageForSave(entries);
     return { ...working, ast: imported.ast, result: { ...imported.result, changedParts: changedArchiveParts(before, entries) } };
   }
-  if (pptxShapeClipboardCommands.has(command.kind) || pptxSlideDesignCommands.has(command.kind)) {
-    const edit = pptxShapeClipboardCommands.has(command.kind) ? pastePptxShapes
-      : editPptxSlideDesign;
+  if (command.kind === 'presentation.paintShapeFormat' || pptxSlideDesignCommands.has(command.kind)) {
+    const edit = command.kind === 'presentation.paintShapeFormat' ? paintPptxShapeFormat : editPptxSlideDesign;
     const result = edit(materializePptxPresentationAst(working.ast, working.sourceEntries), working.ast, command);
     return {
       ast: result.ast,
@@ -151,7 +150,8 @@ function applyOne(working, command, options) {
     return {
       ast: removedSlide || soundEdit || ['presentation.deleteShape', 'presentation.eraseInk', 'presentation.mergeShapes',
         'presentation.setSlideFooter', 'presentation.replaceImage', 'presentation.setSvgPaint',
-        'presentation.setSlideTransition', 'presentation.applySlideTransition'].includes(command.kind)
+        'presentation.setSlideTransition', 'presentation.applySlideTransition',
+        'presentation.setSlideBackground', 'presentation.setSlideBackgroundImage'].includes(command.kind)
         ? removeDeletedResources(native.ast, validationEntries, result.changedParts ?? []) : native.ast,
       sourceEntries: localEntries,
       fallbackCount: working.fallbackCount,

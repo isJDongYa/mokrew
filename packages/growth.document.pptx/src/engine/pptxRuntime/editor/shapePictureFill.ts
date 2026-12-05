@@ -53,31 +53,14 @@ export function editPptxShapePictureFill<T extends Snapshot>(ast: T, command: Co
 
   const previous = shape.fill?.kind === 'image' ? shape.fill as ShapePictureFill : undefined;
   const input = command.fill!;
-  let asset: PictureFillAsset | undefined;
-  let nextFill: ShapePictureFill;
   if (input.dataBase64 === undefined) {
     const direct = findShape(slide.directElements ?? slide.elements, shape.id)?.fill;
     if (!previous || direct?.kind !== 'image') throw new Error('PPTX object has no picture fill to update');
-    const liveFill = { ...previous } as Partial<ShapePictureFill> & { tile?: unknown; stretchBounds?: unknown };
-    delete liveFill.tile;
-    delete liveFill.stretchBounds;
-    nextFill = Object.freeze({ ...liveFill, ...placement }) as ShapePictureFill;
-  } else {
-    const bytes = imageBytes(input);
-    const mimeType = input.mimeType as keyof typeof IMAGE_FORMATS;
-    const size = pptxNaturalPictureSize(bytes, mimeType);
-    if (!size) throw new TypeError('PPTX fill picture cannot be decoded');
-    const dataBase64 = Buffer.from(bytes).toString('base64');
-    const staged = previous?.partPath ? ast.pictureFillAssets?.[previous.partPath] : undefined;
-    const partPath = staged?.mimeType === mimeType && staged.dataBase64 === dataBase64 ? previous!.partPath!
-      : picturePartPath(ast, slide, shape, sha256Hex(bytes), IMAGE_FORMATS[mimeType]);
-    const relationshipId = pictureRelationshipId(ast, slide, shape);
-    asset = Object.freeze({ mimeType, dataBase64 });
-    nextFill = Object.freeze({
-      kind: 'image', relationshipId, resourceId: partPath, partPath,
-      ...size, sourceBounds: emptyPictureFillBounds, ...placement,
-    });
   }
+  const { fill: nextFill, asset } = stagePptxPictureFill(ast, slide, previous, input, {
+    placement, partStem: 'mokrew-fill-' + slide.id + '-' + shape.id,
+    relationshipStem: 'rIdMokrewPictureFill' + shape.id,
+  });
   if (isDeepStrictEqual(previous, nextFill)) return undefined;
 
   const nodeId = 'pptx:shape:' + slide.id + ':' + shape.id;
@@ -139,9 +122,43 @@ function setShapeFill(elements: readonly Shape[], id: string, fill: ShapePicture
   return changed ? Object.freeze(items) : elements;
 }
 
-function picturePartPath(ast: Snapshot, slide: Slide, shape: Shape, digest: string, extension: string): string {
+export function stagePptxPictureFill(ast: Snapshot, slide: Slide, previous: ShapePictureFill | undefined,
+  input: NonNullable<Command['fill']>, options: {
+    placement: ReturnType<typeof normalizePictureFillPlacement>;
+    partStem: string;
+    relationshipStem: string;
+  }): { fill: ShapePictureFill; asset?: PictureFillAsset } {
+  if (input.dataBase64 === undefined) {
+    if (!previous) throw new Error('PPTX object has no picture fill to update');
+    const liveFill = { ...previous } as Partial<ShapePictureFill> & { tile?: unknown; stretchBounds?: unknown };
+    delete liveFill.tile;
+    delete liveFill.stretchBounds;
+    return { fill: Object.freeze({ ...liveFill, ...options.placement }) as ShapePictureFill };
+  }
+  const bytes = imageBytes(input);
+  const mimeType = input.mimeType as keyof typeof IMAGE_FORMATS;
+  const size = pptxNaturalPictureSize(bytes, mimeType);
+  if (!size) throw new TypeError('PPTX fill picture cannot be decoded');
+  const dataBase64 = Buffer.from(bytes).toString('base64');
+  const priorPath = previous?.partPath;
+  const staged = priorPath ? ast.pictureFillAssets?.[priorPath] : undefined;
+  const sameAsset = priorPath && staged?.mimeType === mimeType && staged.dataBase64 === dataBase64;
+  const partPath = sameAsset ? priorPath
+    : picturePartPath(ast, options.partStem, sha256Hex(bytes), IMAGE_FORMATS[mimeType]);
+  const relationshipId = sameAsset && previous.relationshipId
+    ? previous.relationshipId : pictureRelationshipId(ast, slide, options.relationshipStem);
+  return {
+    fill: Object.freeze({
+      kind: 'image', relationshipId, resourceId: partPath, partPath,
+      ...size, sourceBounds: emptyPictureFillBounds, ...options.placement,
+    }),
+    asset: Object.freeze({ mimeType, dataBase64 }),
+  };
+}
+
+function picturePartPath(ast: Snapshot, prefix: string, digest: string, extension: string): string {
   const directory = posix.join(posix.dirname(ast.presentation.partPath), 'media');
-  const stem = 'mokrew-fill-' + slide.id + '-' + shape.id + '-' + digest.slice(0, 24);
+  const stem = prefix + '-' + digest.slice(0, 24);
   const occupied = new Set([...ast.source.parts.map(part => part.partPath), ...Object.keys(ast.pictureFillAssets ?? {})]);
   let index = 0;
   let candidate: string;
@@ -152,10 +169,9 @@ function picturePartPath(ast: Snapshot, slide: Slide, shape: Shape, digest: stri
   return candidate;
 }
 
-function pictureRelationshipId(ast: Snapshot, slide: Slide, shape: Shape): string {
+function pictureRelationshipId(ast: Snapshot, slide: Slide, base: string): string {
   const source = ast.source.relationshipSets.find(set => set.sourcePart === slide.partPath);
   const occupied = new Set(source?.relationships.map(item => item.id) ?? []);
-  const base = 'rIdMokrewPictureFill' + shape.id;
   let candidate = base;
   for (let index = 1; occupied.has(candidate); index += 1) candidate = base + '_' + index;
   return candidate;

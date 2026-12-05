@@ -1,4 +1,4 @@
-import { writeOoxmlArchive } from '@mokrew/document/opc/opc/package';
+import { writeOoxmlArchive, writeOoxmlArchiveReusingParts } from '@mokrew/document/opc/opc/package';
 import { inspectOoxmlDigitalSignatures } from '@mokrew/document/opc/ooxml/digitalSignatures';
 import { discoverOoxmlDigitalSignatureParts } from '@mokrew/document/opc/ooxml/packageModel';
 import type { PptxPresentationSnapshot } from '../ast/model.js';
@@ -35,7 +35,8 @@ function assessSignatures(original: Parts, source: Parts, compiled: Parts, ast: 
   return 'preserved';
 }
 
-export function compilePptxArchive(ast: Snapshot, sourceEntries: Parts, originalEntries: Parts = sourceEntries) {
+export function compilePptxArchive(ast: Snapshot, sourceEntries: Parts, originalEntries: Parts = sourceEntries,
+  options: { readonly incrementalFrom?: Uint8Array } = {}) {
   const entries = materializePptxPresentationAst(ast, sourceEntries) as Map<string, Uint8Array>;
   const validated = validatePptxPackageForSave(entries);
   if (validated.conformance !== ast.presentation.conformance) {
@@ -43,8 +44,12 @@ export function compilePptxArchive(ast: Snapshot, sourceEntries: Parts, original
   }
   const changes = changedParts(originalEntries, entries);
   const signatureState = assessSignatures(originalEntries, sourceEntries, entries, ast, changes);
+  const archive = options.incrementalFrom ? writeOoxmlArchiveReusingParts(entries, options.incrementalFrom)
+    : { bytes: writeOoxmlArchive(entries), reusedParts: [] };
   return Object.freeze({
-    bytes: writeOoxmlArchive(entries),
+    bytes: archive.bytes,
+    archiveMode: archive.reusedParts.length ? 'incremental' : 'full',
+    reusedParts: Object.freeze(archive.reusedParts),
     conformance: validated.conformance as Snapshot['presentation']['conformance'],
     changedParts: changes,
     signatureState,

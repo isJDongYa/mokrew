@@ -8,6 +8,7 @@ import { updateOoxmlRelationships } from '@mokrew/document/opc/ooxml/relationshi
 import { getOoxmlAttribute, ooxmlElement, ooxmlName, parseOoxmlXml, serializeOoxmlXml, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { PPTX_DEFAULT_DESIGN_COLOR_MAP, PPTX_DEFAULT_DESIGN_COLORS, PPTX_DESIGN_MASTER_ID_MIN,
   PPTX_LAYOUT_PLACEHOLDER_TYPES } from '../ast/masterDesign.js';
+import { pptxTypefaceAttribute, pptxTypefaceKey, pptxTypefacePart, pptxTypefaceRoot } from '../ast/typefaces.js';
 import {
   allocateRelationshipId, allDescendants, allShapeNodes, deletePart, elementChildrenInNamespace, firstChildInNamespace, insertBeforeNamedChildren,
   insertElementAt, relativeTarget, relationshipPart, removeNode, requiredShape, root, shapeIdentity, slideEditContext,
@@ -15,14 +16,11 @@ import {
 } from '../presentation/editorXmlSupport.js';
 import { inspectPptxPackage, pptxRelationshipsFor } from '../presentation/package.js';
 import { createPptxDiagramFromSelection } from '../presentation/diagramCreation.js';
-import { editPptxDiagram } from '../presentation/diagramModel.js';
-import { applyPptxSlideBackgroundEdit } from '../presentation/editorTextTransition.js';
 
 const PART_TYPE = 'application/vnd.openxmlformats-officedocument.presentationml.';
 const THEME_FONT_SCRIPTS = [['Latin', 'latin'], ['EastAsian', 'ea'], ['ComplexScript', 'cs']];
 const THEME_COLOR_ROLES = new Set(['dk1', 'lt1', 'dk2', 'lt2', 'accent1', 'accent2', 'accent3',
   'accent4', 'accent5', 'accent6', 'hlink', 'folHlink']);
-const DRAWING_FONT_ELEMENTS = new Set(['latin', 'ea', 'cs', 'sym', 'font', 'buFont']);
 
 export function writePptxSlideDesign(previous, ast, command, plan) {
   const entries = new Map(previous);
@@ -272,7 +270,7 @@ export function writePptxSlideDesign(previous, ast, command, plan) {
     }
     if (!changed) return;
     let destination = theme.resolvedTarget;
-    if (hasExternalUse(new Set([destination]), [master.partPath])) {
+    if (plan ? plan.parts.length > 0 : hasExternalUse(new Set([destination]), [master.partPath])) {
       destination = copyTheme(master.partPath, new Map());
       updateOoxmlRelationships(entries, master.partPath, { upsert: [{
         ...theme, target: relativeTarget(master.partPath, destination),
@@ -284,7 +282,9 @@ export function writePptxSlideDesign(previous, ast, command, plan) {
 
   function setPresentationTheme() {
     const { partPath } = required(inspection.parts.themes, command.themePartPath, 'theme');
-    for (const master of inspection.parts.slideMasters) {
+    for (const master of plan?.masterPaths
+      ? plan.masterPaths.map(path => required(inspection.parts.slideMasters, path, 'slide master'))
+      : inspection.parts.slideMasters) {
       const current = rels(master.partPath).find(relation => relation.type === type('theme'));
       if (current?.resolvedTarget === partPath) continue;
       if (current) updateOoxmlRelationships(entries, master.partPath, { upsert: [{
@@ -321,7 +321,7 @@ export function writePptxSlideDesign(previous, ast, command, plan) {
     }
     if (!changed) return;
     let destination = theme.resolvedTarget;
-    if (hasExternalUse(new Set([destination]), [master.partPath])) {
+    if (plan ? plan.parts.length > 0 : hasExternalUse(new Set([destination]), [master.partPath])) {
       destination = copyTheme(master.partPath, new Map());
       updateOoxmlRelationships(entries, master.partPath, { upsert: [{
         ...theme, target: relativeTarget(master.partPath, destination),
@@ -332,20 +332,17 @@ export function writePptxSlideDesign(previous, ast, command, plan) {
   }
 
   function replacePresentationFonts() {
-    const from = validatedName(command.from).normalize('NFC').toLowerCase();
+    const from = pptxTypefaceKey(validatedName(command.from));
     const destination = validatedName(command.to);
-    const namespaces = new Set([dml, pml, profile.chart]);
     for (const part of previous.keys()) {
-      const contentType = ooxmlContentTypeForPart(packageModel.contentTypes, part) ?? '';
-      if (!/(?:presentationml\.|drawingml\.|\.theme(?:Override)?\+xml$)/u.test(contentType) || !part.endsWith('.xml')) continue;
+      if (!pptxTypefacePart(part, ooxmlContentTypeForPart(packageModel.contentTypes, part))) continue;
       const document = load(part);
       const parent = root(document);
-      if (!parent || !namespaces.has(parent.name.namespaceUri)) continue;
+      if (!pptxTypefaceRoot(parent)) continue;
       let changed = false;
       for (const element of allDescendants(parent)) {
-        if (element.name.namespaceUri !== dml || !DRAWING_FONT_ELEMENTS.has(element.name.localName)) continue;
-        const family = attributes(element, 'typeface');
-        if (family?.trim().normalize('NFC').toLowerCase() === from) {
+        const family = pptxTypefaceAttribute(element)?.value;
+        if (family !== undefined && pptxTypefaceKey(family) === from) {
           changed = set(element, 'typeface', destination) || changed;
         }
       }
@@ -485,23 +482,6 @@ export function writePptxSlideDesign(previous, ast, command, plan) {
       record('replace', 'pptx:slide:' + command.slideId + ':shape:' + id, 'diagram');
       break;
     }
-    case 'presentation.setDiagramNodeText':
-    case 'presentation.insertDiagramNode':
-    case 'presentation.changeDiagramNodeLevel':
-    case 'presentation.splitDiagramShapes':
-    case 'presentation.setDiagramLayout':
-    case 'presentation.setDiagramPalette':
-    case 'presentation.resetDiagramStyle':
-      if (editPptxDiagram(entries, ast, command)) record('property', 'pptx:slide:' + command.slideId + ':shape:' + command.shapeId, 'diagram');
-      break;
-    case 'presentation.setSlideBackgroundImage': {
-      const slide = ast.presentation.slides.find(item => item.id === command.slideId);
-      if (!slide) throw new Error('PPTX slide was not found: ' + command.slideId);
-      if (command.background === null && slide.directBackground?.fill?.kind !== 'image') break;
-      applyPptxSlideBackgroundEdit(entries, command);
-      record('property', 'pptx:slide:' + slide.id, 'background');
-      break;
-    }
     case 'presentation.setPresentationTheme': setPresentationTheme(); break;
     case 'presentation.setSlideMasterPalette': editMasterPalette(); break;
     case 'presentation.replacePresentationFonts': replacePresentationFonts(); break;
@@ -520,6 +500,10 @@ export function isPptxMasterDesignDeletion(edit) {
 }
 
 export function writePptxMasterDesign(entries, ast, edit) {
+  return writePptxSlideDesign(entries, ast, edit.command, edit).entries;
+}
+
+export function writePptxThemeDesign(entries, ast, edit) {
   return writePptxSlideDesign(entries, ast, edit.command, edit).entries;
 }
 

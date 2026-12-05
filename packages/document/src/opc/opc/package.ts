@@ -1,9 +1,9 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.document.opc/src/opc/package.mjs
-import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
+import { strFromU8, strToU8, unzipSync, Zip, ZipDeflate, zipSync } from 'fflate';
 import { crc32 } from 'node:zlib';
 import { normalizePartPath } from '../projection/pathUtils.js';
-import { zipChecksums } from './zipCentralDirectory.js';
+import { zipCompressedPayload, zipDirectory } from './zipCentralDirectory.js';
 const DEFAULT_ARCHIVE_LIMITS = Object.freeze({
     maxEntries: 20_000,
     maxCompressedBytes: 512 * 1024 * 1024,
@@ -19,7 +19,7 @@ export function hasOoxmlZipSignature(input: Uint8Array): boolean {
     return input[2] === 3 && input[3] === 4 || input[2] === 5 && input[3] === 6;
 }
 
-export function readOoxmlArchive(input, limits = {}, onPhysicalEntry?) {
+export function readOoxmlArchive(input, limits = {}, onPhysicalEntry?, onCompressedPart?) {
     if (input.byteLength >= 8
         && input[0] === 0xD0
         && input[1] === 0xCF
@@ -36,13 +36,14 @@ export function readOoxmlArchive(input, limits = {}, onPhysicalEntry?) {
         throw new Error(`OOXML compressed package size limit exceeded: ${input.byteLength} > ${budget.maxCompressedBytes}`);
     }
     const canonicalParts = new Map();
-    const checksums = zipChecksums(input);
+    const directory = zipDirectory(input);
     let physicalIndex = 0;
     let entryCount = 0;
     let totalUncompressedBytes = 0;
     const unzipped = unzipSync(input, {
         filter(info) {
-            const checksum = checksums[physicalIndex++];
+            const physical = directory[physicalIndex++];
+            const checksum = physical?.checksum;
             if (info.name.endsWith('/')) {
                 assertSafeZipDirectory(info.name);
                 return false;
@@ -72,16 +73,16 @@ export function readOoxmlArchive(input, limits = {}, onPhysicalEntry?) {
             if (previous !== undefined) {
                 throw new Error(`Duplicate OPC part after URI normalization: ${previous.entryPath} and ${info.name}`);
             }
-            canonicalParts.set(comparisonKey, { entryPath: info.name, normalized, checksum, length: info.originalSize,
+            canonicalParts.set(comparisonKey, { entryPath: info.name, normalized, checksum, physical, length: info.originalSize,
                 compression: info.compression, compressedBytes: info.size });
             return true;
         },
     });
     const entries = new Map();
-    if (physicalIndex !== checksums.length) throw new Error('OOXML ZIP entry count does not match the central directory');
+    if (physicalIndex !== directory.length) throw new Error('OOXML ZIP entry count does not match the central directory');
     const interleaved = new Map();
     const wholeParts = new Set();
-    for (const { entryPath, normalized, checksum, length, compression, compressedBytes } of canonicalParts.values()) {
+    for (const { entryPath, normalized, checksum, physical, length, compression, compressedBytes } of canonicalParts.values()) {
         const bytes = unzipped[entryPath];
         if (!bytes)
             throw new Error(`OOXML ZIP extractor omitted validated part: ${entryPath}`);
@@ -99,6 +100,10 @@ export function readOoxmlArchive(input, limits = {}, onPhysicalEntry?) {
         } else {
             wholeParts.add(opcPartComparisonKey(normalized));
             entries.set(normalized, bytes);
+            if (onCompressedPart && physical?.compressedSize === compressedBytes && physical.compression === compression) {
+                const payload = zipCompressedPayload(input, physical);
+                if (payload) onCompressedPart(normalized, { payload, size: length, compression, crc: checksum });
+            }
         }
     }
     for (const [key, pieces] of interleaved) {
@@ -209,11 +214,43 @@ export function createOoxmlPartLookup(entries) {
     };
 }
 export function writeOoxmlArchive(entries) {
-    const archive = {};
+    const archive = Object.create(null);
     for (const [entryPath, bytes] of entries) {
         archive[entryPath] = bytes;
     }
     return Buffer.from(zipSync(archive, { level: 6, mtime: DETERMINISTIC_ARCHIVE_MTIME }));
+}
+export function writeOoxmlArchiveReusingParts(entries: ReadonlyMap<string, Uint8Array>, previous: Uint8Array) {
+    const reusable = new Map();
+    const prior = readOoxmlArchive(previous, {}, undefined, (part, record) => reusable.set(part, record));
+    const reusedParts: string[] = [];
+    for (const [part, record] of reusable) {
+        const bytes = entries.get(part);
+        if (!bytes || !Buffer.from(bytes).equals(prior.get(part))) reusable.delete(part);
+        else reusedParts.push(part);
+    }
+    if (!reusedParts.length) return { bytes: writeOoxmlArchive(entries), reusedParts };
+    const chunks: Buffer[] = [];
+    const archive = new Zip((error, chunk) => {
+        if (error) throw error;
+        if (chunk.length) chunks.push(Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength));
+    });
+    for (const [filename, bytes] of entries) {
+        const existing = reusable.get(filename);
+        if (existing) {
+            const { payload, ...entry } = existing;
+            const stream = { ...entry, filename, mtime: DETERMINISTIC_ARCHIVE_MTIME, ondata: undefined };
+            archive.add(stream);
+            stream.ondata(null, payload, true);
+        } else {
+            const stream = new ZipDeflate(filename, { level: 6 });
+            stream.mtime = DETERMINISTIC_ARCHIVE_MTIME;
+            archive.add(stream);
+            stream.push(bytes, true);
+        }
+    }
+    archive.end();
+    return { bytes: Buffer.concat(chunks), reusedParts: reusedParts.sort() };
 }
 export function readArchiveText(entries, partPath) {
     const normalized = normalizePartPath(partPath);

@@ -65,9 +65,11 @@ export function createPptxDocumentSession(filePath, input, options = {}) {
     legacyFallbackCount,
   });
   const materializedEntries = () => materializePptxPresentationAst(documentAst, sourceEntries);
-  const serializePackage = () => {
+  const serializePackage = (archiveMode = 'full') => {
+    if (archiveMode !== 'full' && archiveMode !== 'incremental') throw new TypeError('Unknown PPTX archive compilation mode');
     if (documentAst === initialAst && sourceEntries === initialEntries) return Buffer.from(input);
-    return compilePptxArchive(documentAst, sourceEntries, initialEntries).bytes;
+    return compilePptxArchive(documentAst, sourceEntries, initialEntries,
+      archiveMode === 'incremental' ? { incrementalFrom: input } : {}).bytes;
   };
   const mutate = (command, { derived = false, baseRevision } = {}) => {
     const before = snapshot();
@@ -154,9 +156,9 @@ export function createPptxDocumentSession(filePath, input, options = {}) {
       revision += 1;
       return true;
     },
-    serialize() {
+    serialize({ archiveMode } = {}) {
       if (encryptedSource) throw new Error('This session came from an encrypted source; use serializeEncrypted to avoid exposing plaintext');
-      return serializePackage();
+      return serializePackage(archiveMode);
     },
     save() {
       if (encryptedSource) throw new Error('This session came from an encrypted source; use saveEncrypted to avoid silently writing plaintext');
@@ -208,7 +210,7 @@ export function createPptxDocumentSession(filePath, input, options = {}) {
       const asset = documentAst.pictureFillAssets?.[normalized] ?? documentAst.mediaAssets?.[normalized]
         ?? documentAst.textPictureAssets?.[normalized] ?? documentAst.pictureAssets?.[normalized]
         ?? documentAst.attachmentAssets?.[normalized] ?? documentAst.transitionSoundAssets?.[normalized]
-        ?? documentAst.importedSlideAssets?.[normalized];
+        ?? documentAst.importedSlideAssets?.[normalized] ?? documentAst.clipboardAssets?.[normalized];
       const source = asset ? Buffer.from(asset.dataBase64, 'base64') : sourceEntries.get(normalized);
       if (!source) throw new Error(`OOXML preview resource was not found: ${resourceId}`);
       const font = isPptxPreviewFontMime(resource.mimeType) ? readPptxEmbeddedFont(source) : undefined;

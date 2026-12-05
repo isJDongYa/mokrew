@@ -21,7 +21,7 @@ import { describePptxModel3d, pptxModel3dNamespace } from '../parser/model3d.js'
 import { sourcePptxDrawing3dMarkup } from '../parser/markup.js';
 import { freezePptxTextMarkup } from '../ast/textBody.js';
 import { pptxRelationshipsFor } from './package.js';
-import { parsePptxDiagram } from './diagramModel.js';
+import { parsePptxDiagram, projectPptxDiagramMarkup } from './diagramModel.js';
 import { readPptxDecorativeObject } from './decorativeObjects.js';
 import { projectPptxTextScene } from './textAppearance.js';
 import { readPptxTableTrackId } from './tableTracks.js';
@@ -67,8 +67,14 @@ export function parsePptxTableStyleCatalog(entries, part, themes, packageModel, 
   const root = part && rootElement(processMarkupCompatibility(
     parseOoxmlXml(readArchiveText(entries, part.partPath), part.partPath), SUPPORTED_PPTX_NAMESPACES,
   ));
+  const source = part && root ? Object.freeze({ partPath: part.partPath, root: freezePptxTextMarkup(root) }) : undefined;
+  return projectPptxTableStyleCatalog(source, themes, { entries, packageModel, addResource });
+}
+
+export function projectPptxTableStyleCatalog(source, themes, resources) {
+  const root = source?.root;
   const nodes = elementChildren(root, 'tblStyle');
-  const context = part && withPptxPartRelationships({ entries, packageModel, addResource }, part.partPath);
+  const context = source && withPptxPartRelationships(resources, source.partPath);
   const definitions = new Map(nodes.filter(node => /^\{[A-F0-9]{8}(?:-[A-F0-9]{4}){3}-[A-F0-9]{12}\}$/iu.test(attribute(node, 'styleId') ?? ''))
     .map(node => [attribute(node, 'styleId').toUpperCase(), node]));
   const choices = new Map([[BUILTIN_MEDIUM_TABLE, 'Medium Style 2 – Accent 1'], [BUILTIN_GRID_TABLE, 'No Style, Table Grid']]);
@@ -79,6 +85,7 @@ export function parsePptxTableStyleCatalog(entries, part, themes, packageModel, 
     ...Object.fromEntries([...definitions].map(([id, node]) => [id, parseTableStyleRegions(node, theme, context)])),
   });
   return Object.freeze({
+    ...(source ? { source } : {}),
     defaultId: attribute(root, 'def')?.toUpperCase(),
     choices: Object.freeze([...choices].map(([id, name]) => Object.freeze({ id, name }))),
     themes: Object.freeze(Object.fromEntries([...themes, ['default', undefined]].map(([path, theme]) => [path, resolve(theme)]))),
@@ -673,16 +680,24 @@ function parseGraphicFrame(node, context) {
       ...chart,
     }));
   }
-  const diagram = uri.endsWith('/diagram') ? parsePptxDiagram(graphicData, context, (tree, relationshipMap) =>
-    elementChildren(tree).flatMap(child => parseShapeTreeNode(child, { ...context, relationshipMap }))) : undefined;
+  const diagram = uri.endsWith('/diagram') ? parsePptxDiagram(graphicData, context,
+    (tree, relationshipMap) => projectDiagramDrawing(tree, relationshipMap, context)) : undefined;
   const relationshipIds = allRelationshipAttributes(graphicData);
   return Object.freeze({
     type: uri.includes('diagram') ? 'diagram' : 'graphic',
     ...common,
-    ...(diagram ? { diagram } : {}),
+    ...diagram,
     relationshipIds: Object.freeze(relationshipIds),
     text: elementText(graphicData).trim(),
   });
+}
+
+export function projectPptxDiagramDrawingMarkup(markup, context) {
+  return projectPptxDiagramMarkup(markup, (tree, relationships) => projectDiagramDrawing(tree, relationships, context));
+}
+
+function projectDiagramDrawing(tree, relationshipMap, context) {
+  return elementChildren(tree).flatMap(child => parseShapeTreeNode(child, { ...context, relationshipMap, captureTextBody: undefined }));
 }
 
 function parseGroup(node, context) {

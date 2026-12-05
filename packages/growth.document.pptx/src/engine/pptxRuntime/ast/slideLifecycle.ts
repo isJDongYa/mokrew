@@ -300,6 +300,7 @@ function captureCopiedSlideChanges(ast, source, copy, chartParts) {
     }
   };
   addPictures(copy.elements);
+  if (copy.directBackground?.fill?.kind === 'image') picturePaths.add(copy.directBackground.fill.partPath);
   const pick = (assets, paths) => Object.freeze(Object.fromEntries(Object.entries(assets ?? {})
     .filter(([path]) => paths.has(path))));
   return Object.freeze({

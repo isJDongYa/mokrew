@@ -1,0 +1,57 @@
+// @ts-nocheck
+import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
+import { SUPPORTED_PPTX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
+import { parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
+import { ooxmlElement, ooxmlName, parseOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
+import { readArchiveText, readOoxmlArchive } from '@mokrew/document/opc/opc/package';
+import { freezePptxTextMarkup } from '../ast/textBody.js';
+import { parsePptxShapeTree } from '../presentation/drawingModel.js';
+
+export const pptxShapeClipboardLimits = Object.freeze({
+  maxArchiveBytes: 20 * 1024 * 1024, maxContentBytes: 60 * 1024 * 1024, maxParts: 2000,
+});
+export const pptxShapeClipboardManifestPath = 'echoink/shape-clipboard.json';
+
+export function decodePptxShapeClipboard(dataBase64) {
+  const { maxArchiveBytes, maxContentBytes, maxParts } = pptxShapeClipboardLimits;
+  if (typeof dataBase64 !== 'string' || !dataBase64.length || dataBase64.length > Math.ceil(maxArchiveBytes / 3) * 4) {
+    throw new TypeError('PPTX object paste requires a clipboard fragment');
+  }
+  const bytes = Buffer.from(dataBase64, 'base64');
+  if (bytes.toString('base64') !== dataBase64) throw new TypeError('Invalid PPTX clipboard data');
+  const fragment = readOoxmlArchive(bytes, {
+    maxCompressedBytes: maxArchiveBytes, maxTotalUncompressedBytes: maxContentBytes,
+    maxPartUncompressedBytes: maxContentBytes, maxEntries: maxParts,
+  });
+  const manifest = JSON.parse(readArchiveText(fragment, pptxShapeClipboardManifestPath));
+  if (!manifest || manifest.version !== 1 || !fragment.has(manifest.slidePart)) throw new Error('Unsupported PPTX clipboard fragment');
+  const sourceModel = parseOoxmlPackageModel(fragment);
+  const document = parseOoxmlXml(readArchiveText(fragment, manifest.slidePart), manifest.slidePart);
+  const source = document.children.find(node => node.kind === 'element');
+  if (!source) throw new Error('PPTX clipboard fragment is missing its native slide syntax');
+  return { fragment, manifest, sourceModel, source };
+}
+
+export function parsePptxClipboardDrawings(drawings, { entries, relationships, model, theme, presentationml }) {
+  const raw = new WeakMap();
+  const tree = ooxmlElement(ooxmlName('p', 'spTree', presentationml), [], drawings);
+  const [shapeTree] = processMarkupCompatibility({ kind: 'document', children: [tree] }, SUPPORTED_PPTX_NAMESPACES, {
+    ignorePreservation: true, onElement(source, node) { raw.set(node, source); },
+  }).children;
+  const resources = new Map();
+  const boxes = {};
+  const shapes = parsePptxShapeTree({
+    entries, relationships, packageModel: model, shapeTree, theme,
+    pictureMarkupSource: node => raw.get(node),
+    addResource(partPath, mime) {
+      resources.set(partPath, mime);
+      return partPath;
+    },
+    captureTextBody(id, body) {
+      boxes[id] = Object.freeze({ syntax: freezePptxTextMarkup(raw.get(body) ?? body),
+        inheritedListStyles: Object.freeze([]), inheritedBoxProperties: Object.freeze({}) });
+    },
+  });
+  if (shapes.length !== drawings.length) throw new Error('PPTX clipboard contains an unsupported drawing');
+  return { shapes, boxes, resources };
+}

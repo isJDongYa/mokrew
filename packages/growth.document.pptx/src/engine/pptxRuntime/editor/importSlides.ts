@@ -309,6 +309,7 @@ function importResources(current, imported, parts) {
     authoredShapeIdsBySlide: Object.freeze({ ...current.authoredShapeIdsBySlide, ...imported.authoredShapeIdsBySlide }),
     authoredGroupShapeIdsBySlide: Object.freeze({ ...current.authoredGroupShapeIdsBySlide, ...imported.authoredGroupShapeIdsBySlide }),
     textBodiesBySlide: Object.freeze({ ...current.textBodiesBySlide, ...imported.textBodiesBySlide }),
+    authoredTypefaces: Object.freeze([...new Set([...current.authoredTypefaces, ...imported.authoredTypefaces])]),
     textInheritance: Object.freeze({ ...current.textInheritance,
       parts: Object.freeze({ ...imported.textInheritance?.parts, ...current.textInheritance?.parts }) }),
     mediaSourcesBySlide: Object.freeze({ ...current.mediaSourcesBySlide, ...imported.mediaSourcesBySlide }),

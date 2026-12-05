@@ -1,0 +1,48 @@
+// @ts-nocheck
+import { readArchiveText } from '@mokrew/document/opc/opc/package';
+import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
+import { SUPPORTED_PPTX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
+import { parseOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
+import { pptxRelationshipsFor } from './package.js';
+import { allDescendants, attribute, firstChild, root } from './editorXmlSupport.js';
+
+export const drawingNamespace = 'http://schemas.microsoft.com/office/drawing/2008/diagram';
+export const isDiagram = node => /\/drawingml\/(?:2006\/)?diagram$/u.test(node?.name?.namespaceUri ?? '');
+export const relationshipAttribute = (node, name) => node?.attributes.find(attribute => attribute.name.localName === name
+  && /\/relationships$/u.test(attribute.name.namespaceUri))?.value;
+export const partDefinition = {
+  data: ['dm', 'diagramData', 'dataModel'],
+  layout: ['lo', 'diagramLayout', 'layoutDef'],
+  quickStyle: ['qs', 'diagramQuickStyle', 'styleDef'],
+  colors: ['cs', 'diagramColors', 'colorsDef'],
+};
+
+function readPart(context, records, id, kind, rootName) {
+  const relation = records.get(id);
+  if (!relation?.type.endsWith('/' + kind) || relation.targetMode !== 'Internal'
+    || !context.entries.has(relation.resolvedTarget)) return undefined;
+  const partPath = relation.resolvedTarget;
+  const document = parseOoxmlXml(readArchiveText(context.entries, partPath), partPath);
+  const element = root(processMarkupCompatibility(document, SUPPORTED_PPTX_NAMESPACES));
+  if (element?.name.localName !== rootName || (kind === 'diagramDrawing' ? element.name.namespaceUri !== drawingNamespace : !isDiagram(element))) return undefined;
+  return { partPath, relation, document, element };
+}
+
+export function diagramSource(graphic, context) {
+  const related = firstChild(graphic, 'relIds');
+  if (!isDiagram(related)) return undefined;
+  const parts = Object.fromEntries(Object.entries(partDefinition).map(([slot, [name, kind, rootName]]) => [
+    slot, readPart(context, context.relationshipMap, relationshipAttribute(related, name), kind, rootName),
+  ]));
+  const data = parts.data;
+  if (!data) return undefined;
+  const extension = allDescendants(firstChild(data.element, 'extLst')).find(item =>
+    item.name.localName === 'dataModelExt' && item.name.namespaceUri === drawingNamespace);
+  const id = attribute(extension, 'relId');
+  const internal = new Map(pptxRelationshipsFor(context.packageModel, data.partPath).map(relation => [relation.id, relation]));
+  const slideDrawing = readPart(context, context.relationshipMap, id, 'diagramDrawing', 'drawing');
+  const internalDrawing = slideDrawing ? undefined : readPart(context, internal, id, 'diagramDrawing', 'drawing');
+  parts.drawing = slideDrawing ?? internalDrawing;
+  if (parts.drawing) parts.drawing.ownerSlot = internalDrawing ? 'data' : 'slide';
+  return parts;
+}

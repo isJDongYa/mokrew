@@ -495,7 +495,7 @@ export function editPptxAstTextRange(ast, command, resourceEntries, updateSyntax
 export function projectPptxLayoutMarkup(ast, slide, nativeSlide, theme, resourceEntries, addResource) {
   const { entries, relationshipMap, contentTypes } = preparePptxTextPictures(ast, slide,
     nativeSlide?.sourcePart ?? slide.partPath, resourceEntries, undefined, textMarkupProfile(ast));
-  const context = { entries, relationshipMap, packageModel: { contentTypes }, addResource };
+  const context = { entries, relationshipMap, packageModel: { contentTypes, relationshipSets: ast.source.relationshipSets }, addResource };
   return {
     text(syntax, styles) {
       return parsePptxTextBody(projectTextBodyMarkup(syntax, nativeSlide), theme, relationshipMap, addResource, context, styles);

@@ -12,6 +12,7 @@ import { pptxTableThemeColors } from '../presentation/drawingModel.js';
 import { normalizePptxTablePaint, pptxTablePaintRegion } from '../presentation/tablePaint.js';
 import { setPptxAstSlideLayout } from './slideLayout.js';
 import { editPptxAstMasterDesign } from './masterDesign.js';
+import { editPptxAstThemeDesign, pptxThemeDesignCommands } from './themeDesign.js';
 import { pptxMasterDesignCommands } from '../ast/masterDesign.js';
 import { editPptxAuxiliaryPaper } from './auxiliaryPaper.js';
 import { capturePptxChartWorkbookCells, editPptxAstChartSeries, updatePptxNativeChartCache } from './chartSeries.js';
@@ -26,12 +27,14 @@ import {
 } from '../ast/printProperties.js';
 import { editPptxAstShowOrganization } from '../ast/showOrganization.js';
 import { pastePptxAstTableRange } from '../ast/tableRange.js';
+import { paintPptxAstShapeAnimation, pastePptxAstShapes } from './clipboardPaste.js';
 import { applyPptxAstSlideTransition } from '../ast/slideTransition.js';
 import { editPptxTransitionMarkup, emptyPptxTransitionMarkup, projectPptxTransitionMarkup,
   validatePptxMorphOption } from '../ast/transitionMarkup.js';
 import { PPTX_STANDARD_TRANSITION_TYPES, validatePptxTransitionEffect } from '../presentation/transitionValidation.js';
 import { editPptxAstImageProperties } from './imageProperties.js';
 import { editPptxDrawing3d } from './drawing3d.js';
+import { diagramEditCommands, editPptxDiagramAst, splitPptxDiagramAst } from './diagram.js';
 import { pptxDrawingMarkupProfile } from '../ast/drawingCreation.js';
 import { editPptxAstIconPaint } from './iconPaint.js';
 import { editPptxAstPictureSources } from './pictureSources.js';
@@ -51,6 +54,8 @@ import { replacePptxParagraphText } from '../ast/replaceTextRuns.js';
 import { pptxAspectRatioMatches } from '../presentation/aspectRatio.js';
 import { resolveDrawingShapeGeometry } from '@mokrew/document/drawing/shape-geometry';
 import { normalizeSlideBackground } from '../presentation/slideBackground.js';
+import { normalizePictureFillPlacement } from '../ast/pictureFills.js';
+import { stagePptxPictureFill } from './shapePictureFill.js';
 import { editPptxAstModernComment } from './modernComments.js';
 import { assertPptxPresentationAst } from '../ast/model.js';
 import { isPptxDrawingEffect, normalizePptxDrawingEffect, pptxDrawingEffectAppearance,
@@ -70,6 +75,7 @@ export function applyPptxAstCommand(ast, command, options = {}) {
   if (command.kind === 'presentation.setSlideLayout') return setPptxAstSlideLayout(ast, command, options.sourceEntries);
   if (command.kind === 'presentation.setSlideFooter') return editPptxSlideFooter(ast, command, options.sourceEntries);
   if (pptxMasterDesignCommands.has(command.kind)) return editPptxAstMasterDesign(ast, command, options.sourceEntries);
+  if (pptxThemeDesignCommands.has(command.kind)) return editPptxAstThemeDesign(ast, command, options.sourceEntries);
   if (command.kind === 'presentation.setViewProperties') return setPptxAstViewProperties(ast, command);
   if (command.kind === 'presentation.setPrintProperties' || command.kind === 'presentation.setHandoutLayout') {
     return setPrintProperties(ast, command);
@@ -89,6 +95,8 @@ export function applyPptxAstCommand(ast, command, options = {}) {
     });
   }
   if (command.kind === 'presentation.pasteTableRange') return pastePptxAstTableRange(ast, command);
+  if (command.kind === 'presentation.pasteShapes') return pastePptxAstShapes(ast, command, options.sourceEntries);
+  if (command.kind === 'presentation.paintShapeAnimation') return paintPptxAstShapeAnimation(ast, command, options.sourceEntries);
   if (command.kind === 'presentation.addTable') return addPptxAstTable(ast, command);
   if (command.kind === 'presentation.addAttachment') return addPptxAstAttachment(ast, command, options.sourceEntries);
   if (command.kind === 'presentation.setSvgPaint') return editPptxAstIconPaint(ast, command, options.sourceEntries);
@@ -117,7 +125,9 @@ export function applyPptxAstCommand(ast, command, options = {}) {
   const showOrganization = editPptxAstShowOrganization(ast, command);
   if (showOrganization) return showOrganization;
   if (command.kind === 'presentation.replaceText') return replaceText(ast, command);
-  if (command.kind === 'presentation.setSlideBackground') return setSlideBackground(ast, command);
+  if (command.kind === 'presentation.setSlideBackground' || command.kind === 'presentation.setSlideBackgroundImage') {
+    return setSlideBackground(ast, command);
+  }
   if (command.kind === 'presentation.setSlideTransition') return setSlideTransition(ast, command);
   if (command.kind === 'presentation.applySlideTransition') return applyPptxAstSlideTransition(ast, command);
   if (command.kind === 'presentation.setShowProperties') return setShowProperties(ast, command);
@@ -127,6 +137,8 @@ export function applyPptxAstCommand(ast, command, options = {}) {
   if (command.kind === 'presentation.setShapeAltText') return setShapeAltText(ast, command);
   if (command.kind === 'presentation.setShapeTransform') return setShapeTransform(ast, command);
   if (command.kind === 'presentation.setObject3d') return setObject3d(ast, command);
+  if (diagramEditCommands.has(command.kind)) return setDiagram(ast, command, options.sourceEntries);
+  if (command.kind === 'presentation.splitDiagramShapes') return splitDiagram(ast, command, options.sourceEntries);
   if (isPptxShapeGeometryEdit(command.kind)) return setShapeGeometry(ast, command);
   if (command.kind === 'presentation.restoreImageSize') {
     const { element } = shapeContext(ast, command.slideId, command.shapeId);
@@ -480,6 +492,50 @@ function changeShapeProperties(ast, target, patch, inverse) {
     nodeId: target.nodeId, dirtyFields: fields,
     structuralChange: { kind: 'property', nodeId: target.nodeId, fields, after: patch },
     inverse, presentation: { ...ast.presentation, slides },
+  });
+}
+
+function setDiagram(ast, command, sourceEntries) {
+  const target = shapeContext(ast, command.slideId, command.shapeId);
+  if (target.element.type !== 'diagram') throw new Error('Selected object is not a native PPTX diagram');
+  const patch = editPptxDiagramAst(ast, target.slide, target.element, command, sourceEntries);
+  if (!patch) return noChange(ast);
+  const elements = updateElement(target.slide.elements, target.element.id, element => Object.freeze({
+    ...element, ...patch, meta: dirtyNodeMeta(element.meta),
+  }));
+  const directElements = target.slide.directElements && updateElement(target.slide.directElements, target.element.id,
+    element => Object.freeze({ ...element, ...patch }));
+  const slides = replaceSlide(ast.presentation.slides, target.slideIndex, { ...target.slide, elements, directElements });
+  const result = rootChange(ast, {
+    nodeId: target.nodeId, dirtyFields: ['diagramMarkup'],
+    structuralChange: { kind: 'property', nodeId: target.nodeId, property: 'diagram', partSlots: patch.diagramChangedSlots },
+    inverse: { kind: 'pptx.internal.restore', commandKind: command.kind },
+    presentation: { ...ast.presentation, slides },
+  });
+  return Object.freeze({ ...result, reportChangedParts: true });
+}
+
+function splitDiagram(ast, command, sourceEntries) {
+  const target = shapeContext(ast, command.slideId, command.shapeId);
+  if (target.element.type !== 'diagram') throw new Error('Selected object is not a native PPTX diagram');
+  const { group, nodeIds, textBoxes, edit } = splitPptxDiagramAst(ast, target.slide, target.element, sourceEntries);
+  const elements = updateElement(target.slide.elements, group.id, () => group);
+  const directElements = target.slide.directElements && updateElement(target.slide.directElements, group.id, () => group);
+  const slides = replaceSlide(ast.presentation.slides, target.slideIndex, { ...target.slide, elements, directElements });
+  const result = rootChange(ast, {
+    nodeId: target.nodeId,
+    structuralChange: { kind: 'replace', nodeId: target.nodeId, property: 'drawingType', after: 'group' },
+    inverse: { kind: 'pptx.internal.restore', commandKind: command.kind },
+    presentation: { ...ast.presentation, slides },
+  });
+  const text = ast.textBodiesBySlide[target.slide.id];
+  return Object.freeze({ ...result, changedNodeIds: Object.freeze(nodeIds), reportChangedParts: true,
+    ast: Object.freeze({ ...result.ast,
+      shapeStructureEdits: Object.freeze([...ast.shapeStructureEdits, edit]),
+      textBodiesBySlide: Object.freeze({ ...ast.textBodiesBySlide, [target.slide.id]: Object.freeze({
+        ...text, sourcePart: text?.sourcePart ?? target.slide.partPath, boxes: Object.freeze({ ...text?.boxes, ...textBoxes }),
+      }) }),
+    }),
   });
 }
 
@@ -1108,11 +1164,20 @@ function setSlideBackground(ast, command) {
   }
   const slide = ast.presentation.slides[slideIndex];
   const previous = slide.directBackground;
+  const imageEdit = command.kind === 'presentation.setSlideBackgroundImage';
+  const previousImage = previous?.fill?.kind === 'image' ? previous.fill : undefined;
+  if (imageEdit && command.background === null && !previousImage) return noChange(ast);
+  const image = imageEdit && command.background !== null
+    ? stagePptxPictureFill(ast, slide, previousImage, command.background, {
+      placement: normalizePictureFillPlacement(command.background),
+      partStem: 'mokrew-background-' + slide.id,
+      relationshipStem: 'rIdMokrewBackground' + slide.id,
+    }) : undefined;
   const directBackground = command.background === null
     ? undefined
     : Object.freeze({
       kind: 'properties',
-      fill: normalizeSlideBackground(command.background),
+      fill: image?.fill ?? normalizeSlideBackground(command.background),
     });
   if (JSON.stringify(previous) === JSON.stringify(directBackground)) return noChange(ast);
   const nodeId = `pptx:slide:${slide.id}`;
@@ -1125,17 +1190,22 @@ function setSlideBackground(ast, command) {
     backgroundOrigin,
     meta: dirtyNodeMeta(slide.meta),
   });
-  return rootChange(ast, {
+  const partPath = image?.fill.partPath;
+  const asset = image?.asset;
+  const staged = asset && partPath ? {
+    ...ast,
+    pictureFillAssets: Object.freeze({ ...ast.pictureFillAssets, [partPath]: asset }),
+    resourcePaths: Object.freeze([...new Set([...ast.resourcePaths, partPath])].sort()),
+    resourceMimeTypes: Object.freeze({ ...ast.resourceMimeTypes, [partPath]: asset.mimeType }),
+  } : ast;
+  const result = rootChange(staged, {
     nodeId,
     dirtyFields: ['background'],
     structuralChange: { kind: 'property', nodeId, property: 'background', before: previous, after: directBackground },
-    inverse: {
-      kind: command.kind,
-      slideId: slide.id,
-      background: previous?.kind === 'properties' && ['solid', 'gradient', 'pattern'].includes(previous.fill?.kind) ? previous.fill : null,
-    },
+    inverse: { kind: 'pptx.internal.restore', commandKind: command.kind },
     presentation: { ...ast.presentation, slides },
   });
+  return Object.freeze({ ...result, reportChangedParts: true });
 }
 
 function setSlideTransition(ast, command) {

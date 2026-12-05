@@ -5,11 +5,7 @@ import { parsePptxPresentationAst } from '../parser/presentation.js';
 import { validatePptxPackageForSave } from '../presentation/validation.js';
 
 export const pptxSlideDesignCommands = new Set([
-  'presentation.setSlideBackgroundImage', 'presentation.setDiagramNodeText',
-  'presentation.insertDiagramNode', 'presentation.changeDiagramNodeLevel', 'presentation.splitDiagramShapes',
-  'presentation.setDiagramLayout', 'presentation.setDiagramPalette', 'presentation.resetDiagramStyle',
   'presentation.convertListToDiagram', 'presentation.convertPicturesToDiagram',
-  'presentation.setPresentationTheme', 'presentation.setSlideMasterPalette', 'presentation.replacePresentationFonts',
 ]);
 
 export function editPptxSlideDesign(previous, ast, command) {
