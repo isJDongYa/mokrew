@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
 import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createCanvas, loadImage } from '@napi-rs/canvas';
@@ -15,7 +16,7 @@ export const pptxPresenterFixtures = [file];
 
 export async function checkPptxPresenterDesktop(context) {
   const { hit, mouseClick, until, call, evaluate, ui, shot, openOffice, resize, activeDocument, host, valueOf,
-    saveDocument, reopenSavedOffice, toggleMax, project, savedChecklistSamples, passed } = context;
+    saveDocument, reopenSavedOffice, toggleMax, project, savedChecklistSamples, passed, debugHttp } = context;
   const visible = selector => evaluate('Boolean(' + ui(selector) + ')');
   const current = async () => (await host.runtime.dispatch('document.preview', { id: await activeDocument() })).content.presentation;
   const edit = async () => {
@@ -113,6 +114,33 @@ export async function checkPptxPresenterDesktop(context) {
   if (requestedDisplay) {
     assert.notDeepEqual(opened.origins[0], opened.origins[1]);
     assert.equal(nativeDisplay.current, false);
+    const audience = await until(async () => (await fetch(debugHttp + '/json/list', { signal:AbortSignal.timeout(3000) })
+      .then(response => response.json())).find(page => page.type === 'page' && page.url === 'about:blank' && page.title === 'mokrew 放映'),
+      'locate the Electron surface on the selected audience display');
+    const socket = new WebSocket(audience.webSocketDebuggerUrl);
+    let pixels;
+    try {
+      await once(socket,'open',{ signal:AbortSignal.timeout(5000) });
+      const captured = once(socket,'message',{ signal:AbortSignal.timeout(5000) });
+      socket.send(JSON.stringify({ id:1, method:'Page.captureScreenshot', params:{ format:'png' } }));
+      const [response] = await captured;
+      pixels = Buffer.from(JSON.parse(response.data).result.data,'base64');
+    } finally { socket.close() }
+    const picture = await loadImage(pixels);
+    assert.deepEqual([picture.width,picture.height],[nativeDisplay.width,nativeDisplay.height]);
+    const canvas = createCanvas(picture.width,picture.height);
+    const graphics = canvas.getContext('2d');
+    graphics.drawImage(picture,0,0);
+    const rgba = graphics.getImageData(0,0,picture.width,picture.height).data;
+    let painted = 0;
+    for (let offset=0;offset<rgba.length;offset+=16) {
+      if (rgba[offset] > 120 && rgba[offset+1] > 120 && rgba[offset+2] > 120) painted++;
+    }
+    assert.ok(painted > picture.width*picture.height/25,'paint the authored slide on the target Electron surface');
+    if (savedChecklistSamples) {
+      mkdirSync(savedChecklistSamples,{recursive:true});
+      writeFileSync(join(savedChecklistSamples,'pptx-57-native-audience-window.png'),pixels);
+    }
     console.log('Actual macOS presentation screens', JSON.stringify({ controllerDisplay, nativeDisplay, positions: opened.origins }));
   }
   await until(() => evaluate(ui(presenter + ' .office-presenter-notes p') + '?.textContent === ' + JSON.stringify(first.notes.text)), 'only presenter notes contain the saved text');

@@ -15,6 +15,7 @@ const { applyPptxTransaction } = await load(runtime + '/editor/transaction.js');
 const { compilePptxArchive } = await load(runtime + '/compiler/package.js');
 const base = join(fixtures, 'pptx-18-canvas-geometry-and-groups.pptx');
 const shearPath = join(fixtures, 'regressions/group-transforms/pptx-18-non-uniform-group-shear.pptx');
+const tableShearPath = join(fixtures, 'regressions/group-transforms/pptx-07-table-group-shear.pptx');
 const source = readFileSync(base);
 const open = bytes => createPptxDocumentSession(base, bytes);
 const find = (slide, id) => slide.elements.find(item => item.id === id);
@@ -36,10 +37,14 @@ function corners(shape) {
 }
 
 function groupCorners(group, shape) {
+  return inGroup(group, corners(shape));
+}
+
+function inGroup(group, points) {
   const { x, y, width, height } = group.bounds;
   const { rotation, flipHorizontal, flipVertical, childBounds: original } = group;
   const radians = (rotation ?? 0) * Math.PI / 180;
-  return corners(shape).map(([u, v]) => {
+  return points.map(([u, v]) => {
     const dx = ((u - original.x) / original.width - .5) * width * (flipHorizontal ? -1 : 1);
     const dy = ((v - original.y) / original.height - .5) * height * (flipVertical ? -1 : 1);
     return [x + width / 2 + Math.cos(radians) * dx - Math.sin(radians) * dy,
@@ -147,9 +152,10 @@ test('PPTX group events follow prior and later AST edits and can repeatedly repa
   } finally { session.close(); }
 });
 
-test('An anisotropically scaled group with a rotated member rejects shear without changing AST, history or native bytes', async () => {
+test('PPTX-E109 preserves native text, both composed frames and exact corners of differently scaled editable members', async () => {
   const original = readFileSync(shearPath);
-  const session = createPptxDocumentSession(shearPath, original);
+  const mk = bytes => createPptxDocumentSession(shearPath, bytes);
+  const session = mk(original);
   try {
     const ast = session.ast();
     const page = ast.presentation.slides[1];
@@ -157,10 +163,134 @@ test('An anisotropically scaled group with a rotated member rejects shear withou
     assert.equal(group.bounds.width / group.childBounds.width, 1.2);
     assert.equal(group.children.find(item => item.id === '4').rotation, 25);
     assert.equal((await session.validateSchema({})).invalidParts, 0);
-    const revision = session.state().revision;
-    assert.throws(() => session.apply(command(page, group.id)), /would skew shape 4/u);
-    assert.equal(session.state().revision, revision);
-    assert.equal(session.ast(), ast);
+    const parsed = parsePptxDocument(original);
+    const archived = structuredClone(parsed.entries);
+    const applied = applyPptxTransaction({ ast: parsed.ast, sourceEntries: parsed.entries }, command(page, group.id));
+    assert.equal(applied.sourceEntries, parsed.entries);
+    assert.deepEqual(parsed.entries, archived);
+    assert.equal(applied.legacyFallbackCount, 0);
+    const live = applied.ast.presentation.slides[1];
+    const frames = live.elements.filter(item => item.type === 'group');
+    assert.deepEqual(frames.map(frame => frame.children.map(item => item.id)), [['4'], ['5']]);
+    assert.equal(find(live, group.id), undefined);
+    for (const [index, frame] of frames.entries()) {
+      assert.deepEqual(groupCorners(frame, frame.children[0]), groupCorners(group, group.children[index]));
+      assert.equal(frame.children[0].text, group.children[index].text);
+    }
+    const compiled = compilePptxArchive(applied.ast, applied.sourceEntries);
+    assert.deepEqual(compiled.changedParts, [page.partPath]);
+    const reopened = mk(compiled.bytes);
+    try {
+      const second = reopened.ast().presentation.slides[1];
+      for (const [index, frame] of frames.entries()) {
+        const saved = find(second, frame.id);
+        assert.deepEqual(groupCorners(saved, saved.children[0]), groupCorners(group, group.children[index]));
+        assert.deepEqual(saved.children[0].textBody, group.children[index].textBody);
+      }
+      assert.equal((await reopened.validateSchema({})).invalidParts, 0);
+      const revision = reopened.state().revision;
+      assert.throws(() => reopened.apply(command(second, frames[0].id)), /needs its current group frame/u);
+      assert.equal(reopened.state().revision, revision);
+      assert.equal(reopened.apply({ kind: 'presentation.setShapeText', slideId: page.id, shapeId: '4',
+        paragraphs: [{ runs: [{ text: 'Updated interlock' }] }] }).changed, true);
+      const edited = mk(reopened.serialize());
+      try { assert.equal(find(edited.ast().presentation.slides[1], frames[0].id).children[0].text, 'Updated interlock'); }
+      finally { edited.close(); }
+    } finally { reopened.close(); }
+    assert.equal(session.apply(command(page, group.id)).changed, true);
+    const serialized = session.serialize();
+    assert.ok(session.undo());
     assert.deepEqual(session.serialize(), original);
+    assert.ok(session.redo());
+    assert.deepEqual(session.serialize(), serialized);
+    saveSample('pptx-18-affine-text-native-cold.pptx', compiled.bytes);
+  } finally { session.close(); }
+});
+
+test('PPTX-E109 promotes an exact solid marker and keeps the sheared table native in its own frame after a pending group move', async () => {
+  const source = readFileSync(tableShearPath);
+  const { ast, entries } = parsePptxDocument(source);
+  const page = ast.presentation.slides[0];
+  const previous = find(page, '7');
+  const bounds = { ...previous.bounds, x: previous.bounds.x + 157000, y: previous.bounds.y - 112000 };
+  const intended = { ...previous, bounds, rotation: 5 };
+  const applied = applyPptxTransaction({ ast, sourceEntries: entries }, { kind: 'document.batch', commands: [
+    { kind: 'presentation.setShapeTransform', slideId: page.id, shapeId: '7', bounds, rotation: intended.rotation },
+    command(page, '7'),
+  ] });
+  assert.equal(applied.sourceEntries, entries);
+  assert.equal(applied.legacyFallbackCount, 0);
+  const next = applied.ast.presentation.slides[0];
+  const marker = find(next, '8');
+  const frame = next.elements.find(item => item.children?.[0].type === 'table');
+  assert.deepEqual(frame.bounds, intended.bounds);
+  assert.equal(frame.rotation, intended.rotation);
+  assert.deepEqual(frame.children[0].rows, previous.children[0].rows);
+  assert.equal(next.elements.indexOf(marker), next.elements.indexOf(frame) + 1);
+  assert.deepEqual(groupCorners(frame, frame.children[0]), groupCorners(intended, previous.children[0]));
+  assertCorners(groupCorners(intended, previous.children[1]), corners(marker));
+  const compiled = compilePptxArchive(applied.ast, applied.sourceEntries);
+  assert.deepEqual(compiled.changedParts, [page.partPath]);
+  const reopened = createPptxDocumentSession(tableShearPath, compiled.bytes);
+  try {
+    const cold = reopened.ast().presentation.slides[0];
+    const coldFrame = find(cold, frame.id);
+    assert.deepEqual(coldFrame.children[0].rows, previous.children[0].rows);
+    assert.deepEqual(groupCorners(coldFrame, coldFrame.children[0]), groupCorners(intended, previous.children[0]));
+    assertCorners(groupCorners(intended, previous.children[1]), corners(find(cold, '8')));
+    assert.equal((await reopened.validateSchema({})).invalidParts, 0);
+  } finally { reopened.close(); }
+  saveSample('pptx-07-affine-table-native-cold.pptx', compiled.bytes);
+});
+
+test('PPTX-E109 retains every ancestor transform, external connector target and leaf timing, and rejects collective timing atomically', async () => {
+  const original = readFileSync(shearPath);
+  const session = createPptxDocumentSession(shearPath, original);
+  const page = () => session.ast().presentation.slides[1];
+  const edit = data => session.apply({ ...data, slideId: page().id });
+  try {
+    edit({ kind: 'presentation.addShape', shapeId: '50', name: 'Ancestor sibling', preset: 'rect',
+      bounds: { x: 700000, y: 4100000, width: 650000, height: 320000 } });
+    edit({ kind: 'presentation.groupShapes', shapeIds: ['7', '50'], name: 'Authored ancestor' });
+    const parentId = page().elements.find(item => item.name === 'Authored ancestor').id;
+    const initial = find(page(), parentId);
+    edit({ kind: 'presentation.setShapeTransform', shapeId: parentId, rotation: -11, flipVertical: true,
+      bounds: { ...initial.bounds, width: Math.round(initial.bounds.width * .87) } });
+    edit({ kind: 'presentation.addConnector', shapeId: '100', preset: 'straightConnector1',
+      bounds: { x: 500000, y: 500000, width: 700000, height: 900000 }, startConnection: { shapeId: '4', index: 0 } });
+    edit({ kind: 'presentation.addAnimation', shapeId: '4', preset: 'appear', trigger: 'onClick' });
+    const parent = find(page(), parentId);
+    const inner = parent.children.find(item => item.id === '7');
+    const connector = find(page(), '100');
+    const timing = page().timing;
+    assert.ok(timing);
+    edit(command(page(), inner.id));
+    const live = find(page(), parentId);
+    const frames = live.children.filter(item => item.type === 'group');
+    assert.deepEqual(frames.map(item => item.children[0].id), ['4', '5']);
+    assert.deepEqual(live.children.map(item => item.id), [...frames.map(item => item.id), '50']);
+    assert.equal(find(page(), '100'), connector);
+    assert.equal(page().timing, timing);
+    const world = inner.children.map(child => inGroup(parent, groupCorners(inner, child)));
+    frames.forEach((frame, index) => assert.deepEqual(inGroup(live, groupCorners(frame, frame.children[0])), world[index]));
+    const bytes = session.serialize();
+    const cold = createPptxDocumentSession(shearPath, bytes);
+    try {
+      const second = cold.ast().presentation.slides[1];
+      const restored = find(second, parentId);
+      restored.children.filter(item => item.type === 'group').forEach((frame, index) => {
+        assert.deepEqual(inGroup(restored, groupCorners(frame, frame.children[0])), world[index]);
+      });
+      assert.deepEqual(find(second, '100').startConnection, connector.startConnection);
+      assert.ok(second.animations.some(item => item.targetShapeId === '4'));
+      assert.equal((await cold.validateSchema({})).invalidParts, 0);
+    } finally { cold.close(); }
+    saveSample('pptx-18-affine-nested-anchors-native-cold.pptx', bytes);
+    edit({ kind: 'presentation.addAnimation', shapeId: frames[0].id, preset: 'appear', trigger: 'onClick' });
+    const before = session.ast();
+    const revision = session.state().revision;
+    assert.throws(() => edit(command(page(), frames[0].id)), /timing targets the group/u);
+    assert.equal(session.ast(), before);
+    assert.equal(session.state().revision, revision);
   } finally { session.close(); }
 });

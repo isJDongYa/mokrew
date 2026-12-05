@@ -308,6 +308,7 @@ try {
       comments: ['./check-pptx-comments-desktop.mjs', 'pptxCommentsFixtures', 'checkPptxCommentsDesktop'],
       commentMonikers: ['./check-pptx-comment-monikers-desktop.mjs', 'pptxCommentMonikersFixtures', 'checkPptxCommentMonikersDesktop'],
       catalog: ['./check-pptx-catalog-desktop.mjs', 'pptxCatalogFixtures', 'checkPptxCatalogDesktop'],
+      relationshipCoverage: ['./check-pptx-relationships-desktop.mjs', 'pptxRelationshipFixtures', 'checkPptxRelationshipsDesktop'],
       embeddedFonts: ['./check-pptx-embedded-fonts-desktop.mjs', 'pptxEmbeddedFontFixtures', 'checkPptxEmbeddedFontsDesktop'],
       fontMtx: ['./check-pptx-font-mtx-desktop.mjs', 'pptxFontMtxFixtures', 'checkPptxFontMtxDesktop'],
       officeMath: ['./check-pptx-office-math-desktop.mjs', 'pptxOfficeMathFixtures', 'checkPptxOfficeMathDesktop'],
@@ -335,6 +336,7 @@ try {
       deleteShapeTiming: ['./check-pptx-delete-shape-timing-desktop.mjs', 'pptxDeleteShapeTimingFixtures', 'checkPptxDeleteShapeTimingDesktop'],
       legacyVml: ['./check-pptx-vml-desktop.mjs', 'pptxVmlFixtures', 'checkPptxVmlDesktop'],
       editorControls: ['./check-pptx-editor-controls-desktop.mjs', 'pptxEditorControlFixtures', 'checkPptxEditorControlsDesktop'],
+      macIme: ['./check-pptx-macos-ime-desktop.mjs', 'pptxMacImeFixtures', 'checkPptxMacImeDesktop'],
       workbench: ['./check-pptx-workbench-desktop.mjs', 'pptxWorkbenchFixtures', 'checkPptxWorkbenchDesktop'],
       newAndView: ['./check-pptx-new-and-view-desktop.mjs', 'pptxNewViewFixtures', 'checkPptxNewAndViewDesktop'],
       shapeAdjustments: ['./check-pptx-shape-adjustments-desktop.mjs', 'pptxShapeAdjustmentsFixtures', 'checkPptxShapeAdjustmentsDesktop'],
@@ -392,6 +394,7 @@ try {
       characterEffects: ['./check-pptx-text-effects-desktop.mjs', 'pptxTextEffectsFixtures', 'checkPptxTextEffectsDesktop'],
       annexH: ['./check-pptx-annex-h-desktop.mjs', 'pptxAnnexHFixtures', 'checkPptxAnnexHDesktop'],
       voiceOver: ['./check-pptx-voiceover-desktop.mjs', 'pptxVoiceOverFixtures', 'checkPptxVoiceOverDesktop'],
+      vendorInterop: ['./check-pptx-vendor-interop-desktop.mjs', 'pptxVendorInteropFixtures', 'checkPptxVendorInteropDesktop'],
       renderRecovery: ['./check-pptx-render-recovery-desktop.mjs', 'pptxRenderRecoveryFixtures', 'checkPptxRenderRecoveryDesktop'],
       nativeModel3d: ['./check-pptx-native-model3d-desktop.mjs', 'pptxNativeModel3dFixtures', 'checkPptxNativeModel3dDesktop'],
       dependencyBundle: ['./check-pptx-dependency-bundle-desktop.mjs', 'pptxDependencyBundleFixtures', 'checkPptxDependencyBundleDesktop'],
@@ -804,7 +807,8 @@ try {
     || process.env.MOKREW_PPTX_SCENARIO === 'voiceOver' || process.env.MOKREW_PDF_SCENARIO === 'pdfVoiceOver');
   const nativeAudience = process.env.MOKREW_PPTX_SCENARIO === 'presenter' && process.env.MOKREW_PPTX_AUDIENCE_DISPLAY;
   const nativeIme = process.env.MOKREW_PDF_SCENARIO?.split(',').includes('macIme');
-  const args = [...(nativeVoiceOver || nativeAudience || nativeIme ? [] : ['--headless']), '--disable-gpu', '--remote-debugging-port=0', '--user-data-dir=' + profile];
+  const nativePptxIme = process.env.MOKREW_PPTX_SCENARIO === 'macIme';
+  const args = [...(nativeVoiceOver || nativeAudience || nativeIme || nativePptxIme ? [] : ['--headless']), '--disable-gpu', '--remote-debugging-port=0', '--user-data-dir=' + profile];
   if (!bundled) args.push(app);
   const launchServices = bundled && (nativeVoiceOver || nativeIme) && process.env.MOKREW_TEST_LAUNCH_SERVICES === '1';
   if (launchServices) {
@@ -866,7 +870,8 @@ try {
     if (reply.exceptionDetails) throw new Error(reply.exceptionDetails.exception?.description ?? reply.exceptionDetails.text);
     return reply.result.value;
   };
-  if (nativeVoiceOver || nativeIme && !process.env.MOKREW_PDF_MACOS_IME_FOCUS_DIR) {
+  const autoFocusVoiceOver = nativeVoiceOver && process.env.MOKREW_VOICEOVER_PAUSE_READY !== '1';
+  if (autoFocusVoiceOver || nativeIme && !process.env.MOKREW_PDF_MACOS_IME_FOCUS_DIR) {
     await call('Page.bringToFront');
     await promisify(execFile)('/usr/bin/osascript', [
       '-e', 'tell application id "com.apple.systemevents" to set frontmost of (first application process whose unix id is ' + desktopPid + ') to true',
@@ -968,9 +973,9 @@ try {
   };
 
   const nativePptxVoiceOver = nativeVoiceOver && process.env.MOKREW_PPTX_SCENARIO === 'voiceOver';
-  if (nativeIme || nativePptxVoiceOver || nativeVoiceOver && process.env.MOKREW_PDF_SCENARIO === 'pdfVoiceOver') {
+  if (nativeIme || nativePptxIme || nativePptxVoiceOver || nativeVoiceOver && process.env.MOKREW_PDF_SCENARIO === 'pdfVoiceOver') {
     await hit('open the isolated fixture file tree', '#activity [data-rail-view="files"]');
-    for (const checkNative of nativePptxVoiceOver ? pptxScenarios : pdfScenarios) await checkNative({openOffice, activeDocument, reopenSavedOffice, saveDocument,
+    for (const checkNative of nativePptxVoiceOver || nativePptxIme ? pptxScenarios : pdfScenarios) await checkNative({openOffice, activeDocument, reopenSavedOffice, saveDocument,
       evaluate, until, shot, passed, hit, click, valueOf, toggleMax, resize, project, savedChecklistSamples, host, call,
       pressEnter, mouseClick, ui, mediaFixture, waitForForm, readable, gridValue, tree, desktopPid });
   } else {
@@ -1633,7 +1638,7 @@ try {
 
   const pptxDesktopContext = { openOffice, activeDocument, reopenSavedOffice, saveDocument, evaluate, until, shot, passed,
     hit, click, valueOf, toggleMax, resize, project, savedChecklistSamples, host, call, pressEnter, mouseClick, ui, mediaFixture,
-    waitForForm, readable, tree, desktopPid, referenceDraft, mousePoint, cdpEvent,
+    waitForForm, readable, tree, desktopPid, referenceDraft, mousePoint, cdpEvent, debugHttp: http,
     pathPicker, pickerAddress, pickerRow, pickerButton, waitForFolder };
   for (const checkPptx of pptxScenarios) {
     await checkPptx(pptxDesktopContext);
