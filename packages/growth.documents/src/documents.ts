@@ -680,9 +680,11 @@ export class Documents {
     const verb = args.direction;
     let clean = entry.cleanCursor;
     if (verb === 'undo') {
-      if (native.undo(id)) cursor -= 1;
+      if (!native.undo(id)) return this.view(entry);
+      cursor -= 1;
     } else if (verb === 'redo') {
-      if (native.redo(id)) cursor += 1;
+      if (!native.redo(id)) return this.view(entry);
+      cursor += 1;
     } else {
       const supplied = nativeDocumentCommand(args.command);
       const nested = supplied.kind === 'document.batch' && Array.isArray(supplied.commands) ? supplied.commands : [supplied];

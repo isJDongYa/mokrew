@@ -4,11 +4,14 @@ import { join } from 'node:path';
 import { unzipSync } from 'fflate';
 
 const sample = 'xlsx-46-retention-grid-workbench.xlsx';
-export const xlsxWorkbenchFixtures = [sample];
+const frozen = 'xlsx-06-frozen-panes-merged-grid.xlsx';
+const sparse = 'xlsx-02-sparse-grid-last-cell.xlsx';
+export const xlsxWorkbenchFixtures = [sample, frozen, sparse];
 const grid = '.worksheet-grid:not([hidden])';
 const scroller = grid + ' .worksheet-scroll';
 const nameBox = '.worksheet-formula:not([hidden]) > input:first-child';
 const formula = '.worksheet-formula-editing > input:last-child';
+const reader = '.document-reading-controls:not([hidden])';
 const mode = value => '.document-mode[aria-label=' + JSON.stringify(value) + ']';
 const tab = name => '.document-ribbon [data-office-tab=' + JSON.stringify(name) + ']';
 const tool = label => '.document-ribbon button[aria-label=' + JSON.stringify(label) + ']';
@@ -18,7 +21,7 @@ const chart = grid + ' .worksheet-drawing:has(canvas)';
 const activeCell = ref => cell(ref) + '.worksheet-active-cell';
 
 export async function checkXlsxWorkbench({openOffice, reopenSavedOffice, saveDocument, activeDocument, evaluate, until, shot,
-  hit, click, resize, project, savedChecklistSamples, host, call, pressEnter, mouseClick, valueOf, ui, passed}) {
+  hit, click, resize, toggleMax, project, savedChecklistSamples, host, call, pressEnter, mouseClick, valueOf, ui, passed}) {
   const wait = (selector, caption) => until(() => evaluate('Boolean(' + ui(selector) + ')'), caption);
   const frame = () => evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))');
   const value = selector => evaluate(ui(selector) + '?.value');
@@ -57,13 +60,39 @@ export async function checkXlsxWorkbench({openOffice, reopenSavedOffice, saveDoc
   assert.equal(headingFill,'rgb(215, 235, 240)');
   await shot('xlsx-46-authored-color-in-dark-mode');
   passed('XLSX-V402');
+
+  const searchOptions = reader + ' button[aria-label="工作表查找选项"]';
+  await hit('open worksheet search from the reading toolbar', searchOptions);
+  const findForm = '.form-popover';
+  await wait(findForm + ' input[aria-label="查找"]', 'worksheet reader shows actual search options');
+  await valueOf(findForm + ' input[aria-label="查找"]', 'Pending');
+  await hit('search the read-only sheet', findForm + ' button[type=submit]');
+  await hit('locate the native search result', menu('Dispatch shifts!B5'));
+  await wait(activeCell('B5'), 'the read-only search result selects B5');
+  assert.equal(await text(activeCell('B5')), 'Pending');
+  passed('XLSX-U001', 'XLSX-R020');
+
+  const readerZoom = reader + ' .zoom-controls:not([hidden]) input[data-zoom]';
+  await valueOf(readerZoom, '125%');
+  await until(() => evaluate(`getComputedStyle(${ui(grid)}).zoom === '1.25'`), 'reading toolbar changes the painted worksheet scale');
+  await shot('xlsx-46-reader-zoom-and-match');
+  await valueOf(readerZoom, '100%');
+  await until(() => evaluate(`getComputedStyle(${ui(grid)}).zoom === '1'`), 'restore the reader viewport scale');
+  passed('XLSX-U004');
+
+  const initialCell = await text(cell('B2'));
   await focus(scroller);
   await key('End',2);
   await wait(activeCell('G64'), 'Control-End reaches actual last used cell inside a stale dimension');
   assert.equal(await text(activeCell('G64')),'7');
   passed('XLSX-R017');
-
+  assert.equal(await evaluate(`(() => {
+    const model = ${ui(cell('B2'))}, viewport = ${ui(scroller)};
+    return !!model && model.getBoundingClientRect().bottom > viewport.getBoundingClientRect().top;
+  })()`), false, 'the original native cell has left the visible region');
   await select('B2');
+  assert.equal(await text(activeCell('B2')), initialCell);
+  passed('XLSX-R412');
   const logicalB = await evaluate(`[${ui(header)}.getBoundingClientRect(),${ui(cell('B2'))}.getBoundingClientRect()].map(rect => [rect.left,rect.width])`);
   assert.ok(Math.abs(logicalB[0][0]-logicalB[1][0])<2 && Math.abs(logicalB[0][1]-logicalB[1][1])<2,
     'native B2 aligns to the visible B heading without a phantom header column');
@@ -119,6 +148,24 @@ export async function checkXlsxWorkbench({openOffice, reopenSavedOffice, saveDoc
   await until(async () => await text(cell('B4')) === '34', 'editing native B4 updates the grid');
   await wait('.sheet-dirty-status:not([hidden])','status bar reports the unsaved workbook');
   passed('XLSX-E011');
+  const undo = '.office-quick-actions button[aria-label="撤销"]';
+  const redo = '.office-quick-actions button[aria-label="重做"]';
+  async function historyState(canUndo, canRedo) {
+    await until(async () => {
+      const { canUndo: undoable, canRedo: redoable } = await host.runtime.dispatch('document.status', { id: await activeDocument() });
+      return undoable === canUndo && redoable === canRedo
+        && await evaluate(ui(undo) + '.disabled') === !canUndo && await evaluate(ui(redo) + '.disabled') === !canRedo;
+    }, 'undo and redo actions track the current AST transaction history');
+  }
+  await historyState(true, false);
+  await hit('undo the first edit from the workbench', undo + ':not(:disabled)');
+  await until(async () => await text(cell('B4')) === '30', 'undo restores the native B4 value');
+  await historyState(false, true);
+  await hit('redo the native edit from the workbench', redo + ':not(:disabled)');
+  await until(async () => await text(cell('B4')) === '34', 'redo restores the committed B4 value');
+  await historyState(true, false);
+  await select('B4');
+  passed('XLSX-U010');
 
   await hit('return to workbook preview',mode('只读'));
   await wait(activeCell('D62'),'preview restores its original anchor');
@@ -132,7 +179,7 @@ export async function checkXlsxWorkbench({openOffice, reopenSavedOffice, saveDoc
   await wait('.worksheet-formula-editing ' + '+ ' + grid, 'editing mode has its own selection');
   await wait(activeCell('B4'),'edit mode restores its active cell');
   assert.equal(await value(nameBox),'B4');
-  passed('XLSX-E003');
+  passed('XLSX-E003','XLSX-U012');
 
   await select('B2:C5');
   await until(async () => await number('count') === '7' && await number('sum') === '234', 'status bar recalculates after edited B4');
@@ -199,10 +246,11 @@ export async function checkXlsxWorkbench({openOffice, reopenSavedOffice, saveDoc
   await wait('.office-properties:not([hidden])','command search actually opens the worksheet properties panel');
   passed('XLSX-E013');
 
+  assert.equal(await evaluate('Boolean(' + ui(tab('drawing')) + ')'), false, 'a cell selection has no chart ribbon');
   await mouseClick(chart);
   await until(() => evaluate(`${ui(tab('drawing'))}?.getAttribute('aria-selected') === 'true' && ${ui(chart)}?.classList.contains('office-active-object')`),
     'chart selection brings native chart ribbon to the foreground');
-  passed('XLSX-E006');
+  passed('XLSX-E006','XLSX-U011');
   const initialWidth = await evaluate(ui('.office-center') + '.clientWidth');
   const grip = await xy('.word-properties-grip:not([hidden])');
   await pointer(grip,{x:grip.x-80,y:grip.y});
@@ -234,10 +282,24 @@ export async function checkXlsxWorkbench({openOffice, reopenSavedOffice, saveDoc
 
   await hit('activate Home on a narrow workbook Dock',tab('home'));
   await resize(430,880);
-  await hit('narrow workbook ribbon exposes group overflow','.document-ribbon .office-group-overflow:not([hidden])');
-  await hit('open the omitted Editing group',menu('编辑'));
-  const narrowFind = '.office-group-popup button[aria-label="查找"]';
-  await hit('execute Find from the narrow overflow menu',narrowFind);
+  await frame();
+  const narrowFind = '.office-group-popup button[data-office-command-id="Find"]:not(:disabled)';
+  const ribbonLayout = `(() => ({
+    width: innerWidth,
+    tab: document.querySelector('.document-ribbon [aria-selected=true]')?.getAttribute('data-office-tab'),
+    overflow: document.querySelector('.office-group-overflow')?.getAttribute('aria-expanded'),
+    groups: Array.from(document.querySelectorAll('.office-group-slot'), group =>
+      [group.dataset.officeGroup, group.querySelector('button.office-group-trigger')?.getAttribute('aria-label')]),
+    popup: Array.from(document.querySelectorAll('.office-group-popup button'), button => button.getAttribute('aria-label')),
+  }))()`;
+  try {
+    await hit('narrow workbook ribbon exposes group overflow','.document-ribbon .office-group-overflow:not([hidden])');
+    await hit('open the omitted Editing group',menu('编辑'));
+    await hit('execute Find from the narrow overflow menu',narrowFind);
+  } catch (cause) {
+    await shot('xlsx-46-narrow-ribbon-action-state');
+    throw new Error('Narrow XLSX ribbon state ' + JSON.stringify(await evaluate(ribbonLayout)), { cause });
+  }
   const find = '.sheet-find-dialog[open]';
   await wait(find,'narrow Dock executes the Find command');
   await evaluate(`(() => {
@@ -275,4 +337,58 @@ export async function checkXlsxWorkbench({openOffice, reopenSavedOffice, saveDoc
   if (savedChecklistSamples) copyFileSync(path,join(savedChecklistSamples,'xlsx46-grid-workbench-reopened.xlsx'));
   await shot('xlsx-46-saved-grid-workbench-reopened');
   passed('XLSX-E037');
+
+  await resize(1430, 660);
+  await toggleMax(false);
+  await openOffice(frozen, grid + ' .worksheet-window[data-fixed-rows][data-fixed-columns]');
+  await hit('edit the workbook with frozen cell headers', mode('编辑'));
+  await select('C32');
+  await until(() => evaluate(ui(scroller) + '.scrollTop > 100'), 'the editable body scrolls under the frozen headers');
+  const point = await xy(cell('B3'));
+  assert.equal(await evaluate(`document.elementFromPoint(${point.x}, ${point.y})?.closest('td')?.dataset.cell`), 'B3');
+  await pointer(point, point);
+  await wait(activeCell('B3'), 'the actual frozen cell position selects B3');
+  assert.equal(await value(nameBox), 'B3');
+  assert.equal(await text(activeCell('B3')), 'Sensor');
+  assert.ok(await evaluate(ui(scroller) + '.scrollTop > 100'), 'the frozen hit does not reset the body scroll');
+  await call('Input.dispatchMouseEvent', { type: 'mousePressed', ...point, button: 'right', buttons: 2, clickCount: 1 });
+  await call('Input.dispatchMouseEvent', { type: 'mouseReleased', ...point, button: 'right', clickCount: 1 });
+  await hit('capture the frozen cell as a native selection', menu('添加到会话'));
+  const id = await activeDocument();
+  const found = await until(async () => {
+    for (const record of await host.runtime.dispatch('workbench.list')) {
+      const reference = record.kind === 'composer' && record.value.references?.find(item => item.documentId === id);
+      if (reference) return { record, reference };
+    }
+  }, 'the actual frozen cell has an AST anchor in the composer draft');
+  const { record, reference } = found;
+  assert.equal(reference.anchor.format, 'xlsx');
+  assert.equal(reference.anchor.sheet, 'workbook:sheet:1');
+  assert.equal(reference.anchor.ranges.length, 1);
+  assert.match(reference.anchor.ranges[0], /^B3(?::B3)?$/u);
+  const selected = await host.runtime.dispatch('document.preview', { id, view: 'xlsx-agent-ast',
+    selector: { scope: 'range', sheetId: reference.anchor.sheet, range: reference.anchor.ranges[0] } });
+  assert.equal(selected.document.revision, reference.revision);
+  assert.deepEqual(selected.content.xlsx.items.map(item => [item.id, item.value]), [['workbook:sheet:1:cell:B3', 'Sensor']]);
+  await shot('xlsx-06-frozen-geometric-hit-native-anchor');
+  await host.runtime.dispatch('workbench.save', { kind: record.kind, slot: record.slot, workspace: record.workspaceId,
+    session: record.sessionId, value: { ...record.value, references: record.value.references.filter(item => item !== reference) } });
+  passed('XLSX-R404', 'XLSX-R416');
+
+  await toggleMax(false);
+  await openOffice(sparse, grid);
+  const far = 'XFD1048576';
+  assert.equal(await evaluate('Boolean(' + ui(cell(far)) + ')'), false);
+  await select(far);
+  await until(async () => (await text(activeCell(far)))?.includes('SPARSE END'), 'the last legal cell paints from the sparse AST');
+  const farDocument = await activeDocument();
+  const { content } = await host.runtime.dispatch('document.preview', { id: farDocument, view: 'xlsx-agent-ast',
+    selector: { scope: 'cell', sheetId: 'workbook:sheet:1', cell: far } });
+  assert.equal(await text(activeCell(far)), content.xlsx.cell.value);
+  const painted = await evaluate('document.querySelectorAll(' + JSON.stringify(grid + ' td[data-cell]') + ').length');
+  assert.ok(painted > 0 && painted < 4000, 'the visible sparse sheet mounts a bounded set of cells');
+  await shot('xlsx-02-sparse-last-cell-actual-window');
+  await select('A1');
+  await until(() => evaluate('!' + ui(cell(far))), 'the far sparse cell unmounts on return to the first row');
+  passed('XLSX-R082', 'XLSX-R411');
 }

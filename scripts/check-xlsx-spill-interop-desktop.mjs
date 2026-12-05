@@ -4,7 +4,8 @@ import { join } from 'node:path';
 import { unzipSync } from 'fflate';
 
 const name='xlsx-129-native-blocked-spill.xlsx';
-export const xlsxSpillInteropFixtures=[name];
+const blockedName='xlsx-130-already-blocked-dynamic-array.xlsx';
+export const xlsxSpillInteropFixtures=[name,blockedName];
 const sheet='Spill Lab';
 const grid='.worksheet-grid';
 const field=`${grid} td[data-cell="E11"]`;
@@ -13,7 +14,7 @@ const formula='.worksheet-formula > input:last-child';
 
 export async function checkXlsxSpillInterop(context){
   const {openOffice,reopenSavedOffice,saveDocument,evaluate,until,shot,hit,toggleMax,project,savedChecklistSamples,
-    ui,pressEnter,gridValue,resize}=context;
+    ui,pressEnter,gridValue,resize,passed}=context;
   const path=join(project,name);
   const original=unzipSync(readFileSync(path));
   const cells=async expected=>{
@@ -58,4 +59,31 @@ export async function checkXlsxSpillInterop(context){
   }
   console.log(witness ? 'XLSX-V016 mokrew desktop matched the Excel-verified workbook and reopened both spill errors.'
     : 'XLSX-V016 mokrew desktop reopened both spill errors after native save.');
+
+  await openOffice(blockedName,grid);
+  const blockedPath=join(project,blockedName);
+  const excelInput=process.env.MOKREW_XLSX_SPILL_EXCEL_BLOCKED;
+  if(excelInput) assert.deepEqual(readFileSync(blockedPath),readFileSync(excelInput),'Mokrew and Excel must open identical blocked bytes');
+  await cells(blocked);
+  await shot('checklist-xlsx-130-initial-spill-blocked');
+  await hit('edit the file with a preexisting spill error','.document-mode[aria-label="编辑"]');
+  await select('E11');
+  await until(()=>evaluate('Boolean('+ui(formula+':not([readonly])')+')'),'allow editing the occupied cell');
+  await pressEnter(formula,'');
+  const restored={D10:'3',E10:'50',E11:'60',E12:'70',G10:'50',H10:'6',I10:'7',I11:'#SPILL!'};
+  await cells(restored);
+  await select('E11');
+  await until(()=>evaluate('Boolean('+ui(formula+'[readonly]')+')'),'protect the generated spill follower');
+  await saveDocument();
+  const repaired=readFileSync(blockedPath);
+  const excelRepair=process.env.MOKREW_XLSX_SPILL_EXCEL_REPAIRED;
+  if(excelRepair) assert.deepEqual(repaired,readFileSync(excelRepair),'desktop repair must match the Excel-verified bytes');
+  await reopenSavedOffice(blockedName,grid);
+  await cells(restored);
+  await shot('checklist-xlsx-130-reopened-spill-repaired');
+  await toggleMax(false);
+  if(savedChecklistSamples) {
+    copyFileSync(blockedPath,join(savedChecklistSamples,'xlsx-130-spill-cleared.xlsx'));
+  }
+  if(excelInput && excelRepair) passed('XLSX-V016','XLSX-V508','XLSX-V512','XLSX-V517','XLSX-V518','XLSX-V519');
 }

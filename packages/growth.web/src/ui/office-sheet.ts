@@ -238,7 +238,7 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
   const breakAt = (axis: 'row' | 'column', remove = false) => {
     const key = axis === 'row' ? 'rowBreaks' : 'columnBreaks';
     const id = axis === 'row' ? boundary.row - 1 : boundary.column - 1;
-    const previous = records(object(printSettings[key]).breaks).map(item => ({ id: numeric(item.id ?? item.position),
+    const previous = records(object(printSettings[key]).breaks).map(item => ({ id: numeric(item.position),
       min: numeric(item.min), max: numeric(item.max), manual: item.manual === true, pivotCreated: item.pivotCreated === true }));
     if (remove && !previous.some(item => item.id === id && item.manual === true)) return undefined;
     const replacement = previous.filter(item => item.id !== id);

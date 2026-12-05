@@ -114,6 +114,7 @@ export function createXlsxDocumentSession(filePath, input, options = {}) {
     sourceEntries = working.sourceEntries;
     recentCell = working.recentCell;
     if (!derived) {
+      if (cleanCursor > cursor) cleanCursor = -1;
       history = history.slice(0, cursor);
       history.push(Object.freeze({ before, after: snapshot(), command, result }));
       cursor += 1;

@@ -252,3 +252,70 @@ test('XLSX Agent separates the dynamic spill formula and its current dependent e
     assert.equal((await cell(first, 'G10')).view.cell.value, 50);
   });
 });
+
+test('XLSX-A003/A004 and E507 retain existing identities and reject a currently absent worksheet selection', async () => {
+  await workbook('xlsx-85-native-sheet-operations.xlsx', async ({ cell, edit, read, reopen, path, original }) => {
+    const third = 'workbook:sheet:3';
+    const native = await cell(first, 'A5');
+    const removed = await read({ scope: 'sheet', sheetId: third, limit: 1 });
+    const anchor = (await read({ scope: 'sheet', sheetId: first, limit: 1 })).view.sheet;
+    assert.equal(native.view.cell.value, 'Pine');
+    await edit(native.document.revision, { kind: 'workbook.addSheet', name: 'Adjacent notes', position: 0 });
+    let current = await read();
+    assert.ok(current.view.items[0].id !== first);
+    assert.deepEqual((await cell(first, 'A5')).view.cell, native.view.cell);
+    await edit(current.document.revision, { kind: 'workbook.moveSheet', sheetId: first, position: current.view.items.length - 1 });
+    current = await read();
+    assert.equal(current.view.items.at(-1).id, first);
+    assert.equal((await read({ scope: 'sheet', sheetId: first, limit: 1 })).view.sheet.partPath, anchor.partPath);
+    assert.deepEqual((await cell(first, 'A5')).view.cell, native.view.cell);
+    await edit(current.document.revision, { kind: 'workbook.deleteSheet', sheetId: removed.view.sheet.id });
+    current = await read();
+    await assert.rejects(read({ scope: 'range', sheetId: removed.view.sheet.id, range: 'A1:A2' }), /没有工作表/u);
+    await assert.rejects(edit(current.document.revision, { kind: 'sheet.setCell', sheet: removed.view.sheet.id, cell: 'A1',
+      value: 'The former worksheet must stay unavailable' }), /找不到工作表|worksheet was not found/u);
+    assert.equal((await read()).document.revision, current.document.revision);
+    assert.deepEqual(readFileSync(path), original);
+    await reopen('xlsx-85-surviving-and-removed-identity-reopened.xlsx');
+    assert.deepEqual((await cell(first, 'A5')).view.cell, native.view.cell);
+    await assert.rejects(read({ scope: 'sheet', sheetId: removed.view.sheet.id }), /没有工作表/u);
+  });
+});
+
+test('XLSX-E510/E511 Agent revision advances for undo and the replacement edit, while boundary no-ops preserve it', async () => {
+  await workbook('xlsx-05-formula-references-and-errors.xlsx', async ({ cell, edit, read, tree, currentId, reopen }) => {
+    const id = currentId();
+    await tree.dispatch('document.mode', { id, edit: true });
+    const status = () => tree.dispatch('document.status', { id });
+    const history = direction => tree.dispatch('document.command', { id, direction });
+    const initial = await status();
+    await history('undo');
+    await history('redo');
+    assert.equal((await status()).revision, initial.revision);
+    assert.equal((await status()).dirty, false);
+    const command = { kind: 'sheet.setCell', sheet: second, cell: 'B4' };
+    await edit(initial.revision, { ...command, value: 12 });
+    assert.equal((await read()).document.revision, initial.revision);
+    await edit(initial.revision, { ...command, value: 15 });
+    const firstEdit = await status();
+    assert.equal(firstEdit.revision, initial.revision + 1);
+    assert.equal(firstEdit.dirty, true);
+    await history('undo');
+    const afterUndo = await status();
+    assert.equal(afterUndo.revision, firstEdit.revision + 1);
+    assert.equal(afterUndo.dirty, false);
+    assert.equal(afterUndo.canRedo, true);
+    await assert.rejects(edit(firstEdit.revision, { ...command, value: 20 }), /读取当前文档版本/u);
+    await edit(afterUndo.revision, { ...command, value: 20 });
+    const replacement = await status();
+    assert.equal(replacement.revision, afterUndo.revision + 1);
+    assert.equal(replacement.canRedo, false);
+    assert.equal(replacement.dirty, true);
+    await history('redo');
+    assert.equal((await status()).revision, replacement.revision);
+    assert.equal((await cell(second, 'B4')).view.cell.value, 20);
+    await reopen('xlsx-05-agent-replacement-branch-reopened.xlsx');
+    assert.equal((await cell(second, 'B4')).view.cell.value, 20);
+    assert.equal((await cell(first, 'C4')).view.cell.value, 63);
+  });
+});

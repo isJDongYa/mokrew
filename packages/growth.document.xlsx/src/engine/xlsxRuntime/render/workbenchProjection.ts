@@ -212,20 +212,22 @@ function sheetView(ast: WorkbookAst, sheet: Sheet, metrics: unknown, formula: Re
     { row: Math.max(1, rows.at(-1)?.index ?? 0), column: rows.reduce((last, row) => Math.max(last, row.cells.at(-1)?.column ?? 0), 1) });
   const axes = sheetAxes(layout);
   const view = model?.views?.[0];
+  const byIndex = new Map(rows.map(row => [row.index, row]));
   const outline = { ...sheet, layout, maxRow, maxColumn, usedCell, merges, tables: preview?.tables ?? [],
     tabColor: preview?.tabColor, tabColorRgb: preview?.tabColorRgb, backgroundResourceId: preview?.backgroundResourceId,
     customProperties: model?.customProperties, customViews: model?.customViews,
     drawings: sheetDrawings(ast, sheet, preview?.drawings ?? []), sparklines, review: preview?.review,
     spills: model?.cells.flatMap(cell => {
       const formula = cell.formula as { kind: string; range?: { reference: string } } | undefined;
-      return formula?.kind === 'dynamicArray' && formula.range ? [{ anchor: cell.reference, range: formula.range.reference }] : [];
+      if (formula?.kind !== 'dynamicArray' || !formula.range) return [];
+      const anchor = byIndex.get(cell.row)?.cells.find(item => item.ref === cell.reference);
+      return [{ anchor: cell.reference, range: formula.range.reference, blocked: anchor?.textKind === 'error' && anchor.value === '#SPILL!' }];
     }),
     protection: model?.protection, protectedRanges: model?.protectedRanges, printSettings: preview?.printSettings, view, autoFilter, sortState:model?.sortState,
     paneOrigins: view?.pane?.state === 'split' ? sheetSplitPanes(view, axes).panes : undefined,
     manualHiddenRows, outlineGroups: projectXlsxWorksheetOutline(model), dataValidations: model?.dataValidations, dataValidationCollections: model?.dataValidationCollections,
     conditionalFormattingRules: model?.conditionalFormattingRules, pivotReports: xlsxPivotOutline(ast.workbook.advancedData, sheet.partPath),
     pivotPresentation: xlsxPivotPresentation(ast.workbook.advancedData, sheet.partPath) };
-  const byIndex = new Map(rows.map(row => [row.index, row]));
   const names = ast.workbook.definedNames?.filter(value => value.scope.sheetId === sheet.id) ?? [];
   const area = names.find(value => value.type === 'printArea')?.formula;
   const titles = names.find(value => value.type === 'printTitles')?.formula;

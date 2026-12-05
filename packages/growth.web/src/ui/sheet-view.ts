@@ -38,7 +38,7 @@ type SavedWorkbookView = { name: string; guid: string; activeSheet: number };
 type SavedSheetView = SheetView & { guid: string; selection?: NonNullable<SheetView['selections']>[number] };
 type SheetOutlineGroup = { axis:'row'|'column'; first:number; last:number; level:number; summary:number; collapsed:boolean };
 type Sheet = { id: string; name: string; kind?: string; maxRow: number; maxColumn: number; layout?: SheetLayout; state?: string;
-  spills?: { anchor: string; range: string }[];
+  spills?: { anchor: string; range: string; blocked: boolean }[];
   outlineGroups?: SheetOutlineGroup[]; backgroundResourceId?: string; usedCell?: Address; tabColorRgb?: string; printSettings?: WorksheetPageBreaks; customViews?: SavedSheetView[]; macroLocale?: string;
   dataValidations?: SheetValidationRule[]; dataValidationCollections?: SheetValidationCollection; pivotPresentation?: PivotPresentation; sparklines?: Fields[];
   view?: SheetView; review?: Fields; drawings?: Fields[]; merges?: SheetMerge[]; autoFilter?: WorksheetAutoFilter; manualHiddenRows?: number[]; protection?: { sheet?: boolean }; protectedRanges?: SheetProtectionRanges };
@@ -438,7 +438,10 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
       active.row, active.column, cells.get(address(active))?.style?.locked !== false);
   }
   function currentSpill() {
-    return current?.sheet.spills?.find(item => {
+    const spills = current?.sheet.spills;
+    const reference = address(active);
+    return spills?.find(item => item.anchor === reference) ?? spills?.find(item => {
+      if (item.blocked) return false;
       const bounds = sheetRange(item.range);
       return bounds && active.row >= bounds.start.row && active.row <= bounds.end.row
         && active.column >= bounds.start.column && active.column <= bounds.end.column;
@@ -480,7 +483,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
     const id = address(active);
     const spill = currentSpill();
     spillOwner.hidden = !spill || spill.anchor === id;
-    spillError.hidden = !spill || spill.anchor !== id || scalar(cells.get(id)?.value) !== '#SPILL!';
+    spillError.hidden = !spill?.blocked || spill.anchor !== id;
     if (spillBlock && (spillBlock.source !== id || spillBlock.sheet !== current?.sheet.id)) spillBlock = undefined;
     const from = { row: Math.min(origin.row, extent.row), column: Math.min(origin.column, extent.column) };
     const to = { row: Math.max(origin.row, extent.row), column: Math.max(origin.column, extent.column) };

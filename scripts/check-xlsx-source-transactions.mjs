@@ -148,3 +148,151 @@ test('registered source operations report the actual cell and table identities',
   const reopened = createXlsxDocumentSession(path, workbook.save());
   assert.equal(reopened.ast().worksheets.get(sheet.id).tables.some(item => item.id === table.id), false);
 });
+
+test('XLSX-E510 a new edit after undo replaces the redo branch and stays dirty until saved', () => {
+  const path = fixture('xlsx-66-native-ledger-writeback.xlsx');
+  const input = readFileSync(path);
+  const workbook = createXlsxDocumentSession(path, input);
+  const [sheet] = workbook.ast().workbook.sheets;
+  const edit = (cell, value) => workbook.apply({ kind: 'sheet.setCell', sheet: sheet.id, cell, value });
+  const content = (session, cell) => session.ast().worksheets.get(sheet.id).cells.find(item => item.reference === cell).content;
+  edit('A2', 'Retained calibration label');
+  edit('A3', 'Discarded calibration label');
+  const priorSave = workbook.save();
+  assert.equal(workbook.state().dirty, false);
+  assert.equal(workbook.undo(), true);
+  assert.equal(workbook.state().canRedo, true);
+  edit('A3', 'Replacement calibration label');
+  assert.equal(workbook.state().canRedo, false);
+  assert.equal(workbook.redo(), false);
+  assert.equal(workbook.state().dirty, true);
+  assert.deepEqual(readFileSync(path), input);
+  const finalSave = workbook.save();
+  assert.notDeepEqual(finalSave, priorSave);
+  assert.equal(workbook.state().dirty, false);
+  const reopened = createXlsxDocumentSession(path, finalSave);
+  const text = (session, reference) => {
+    const cell = content(session, reference);
+    return [cell.kind, cell.value.text];
+  };
+  assert.deepEqual(text(reopened, 'A2'), ['inlineString', 'Retained calibration label']);
+  assert.deepEqual(text(reopened, 'A3'), ['inlineString', 'Replacement calibration label']);
+  assert.deepEqual(text(createXlsxDocumentSession(path, priorSave), 'A3'), ['inlineString', 'Discarded calibration label']);
+});
+
+test('XLSX-E511 identical scalar and formula input preserve the original version and source bytes', () => {
+  const path = fixture('xlsx-05-formula-references-and-errors.xlsx');
+  const original = readFileSync(path);
+  const workbook = createXlsxDocumentSession(path, original);
+  const source = workbook.ast();
+  const [report, inputs] = source.workbook.sheets;
+  const numeric = source.worksheets.get(inputs.id).cells.find(cell => cell.reference === 'B4');
+  const authoredFormula = source.worksheets.get(report.id).cells.find(cell => cell.reference === 'C4');
+  assert.equal(numeric.content.value, 12);
+  assert.equal(numeric.content.lexical, '12');
+  const commands = [
+    { kind: 'sheet.setCell', sheet: inputs.id, cell: 'B4', value: 12 },
+    { kind: 'sheet.setCell', sheet: report.id, cell: 'C4', value: null,
+      formula: { kind: 'normal', text: authoredFormula.formula.text } },
+    { kind: 'workbook.renameSheet', sheetId: report.id, name: report.name },
+  ];
+  for (const command of commands) {
+    assert.equal(workbook.apply(command).changed, false);
+    assert.equal(workbook.state().revision, 0);
+    assert.equal(workbook.state().dirty, false);
+    assert.equal(workbook.ast(), source);
+  }
+  assert.deepEqual(workbook.save(), original);
+  workbook.apply({ kind: 'workbook.setCalculation', mode: 'manual' });
+  assert.equal(workbook.apply({ ...commands[1], value: 123 }).changed, true,
+    'explicitly changing a formula cache still changes the AST');
+  assert.equal(workbook.ast().worksheets.get(report.id).cells.find(cell => cell.reference === 'C4').content.value, 123);
+});
+
+test('XLSX-E514 editing a formula updates only its cell and the affected dependent results', () => {
+  const path = fixture('xlsx-05-formula-references-and-errors.xlsx');
+  const original = readFileSync(path);
+  const workbook = createXlsxDocumentSession(path, original);
+  const source = workbook.ast();
+  const [report, inputs] = source.workbook.sheets;
+  const cells = (ast, sheet) => new Map(ast.worksheets.get(sheet.id).cells.map(cell => [cell.reference, cell]));
+  const before = cells(source, report);
+  const result = workbook.apply({ kind: 'sheet.setCell', sheet: report.id, cell: 'C4', value: null,
+    formula: { kind: 'normal', text: 'SUM(Inputs!B4:B6)+1' } });
+  const pending = cells(workbook.ast(), report);
+  assert.deepEqual(result.changedNodeIds, ['xlsx:cell:' + report.id + ':C4','xlsx:cell:' + report.id + ':C7']);
+  assert.equal(pending.get('C4').formula.text, 'SUM(Inputs!B4:B6)+1');
+  assert.equal(pending.get('C4').content.value, 56);
+  assert.deepEqual(pending.get('C7').formula, before.get('C7').formula);
+  assert.equal(pending.get('C7').content.value, 'Check');
+  for (const [reference, originalCell] of before) {
+    if (!['C4', 'C7'].includes(reference)) assert.equal(pending.get(reference), originalCell, reference);
+  }
+  assert.equal(workbook.ast().worksheets.get(inputs.id), source.worksheets.get(inputs.id));
+  assert.deepEqual(readFileSync(path), original);
+  const saved = workbook.save();
+  assert.deepEqual(readOoxmlArchive(saved).get(inputs.partPath), readOoxmlArchive(original).get(inputs.partPath));
+  const reopened = cells(createXlsxDocumentSession(path, saved).ast(), report);
+  assert.equal(reopened.get('C4').formula.text, pending.get('C4').formula.text);
+  assert.equal(reopened.get('C4').content.value, 56);
+  assert.equal(reopened.get('C7').content.value, 'Check');
+});
+
+test('XLSX-A013 the source AST and compiler detect a retained relationship to a deleted drawing resource', () => {
+  const path = fixture('xlsx-85-native-sheet-operations.xlsx');
+  const bytes = readFileSync(path);
+  const resources = readOoxmlArchive(bytes);
+  const source = parseXlsxWorkbookAst(resources, path);
+  const relationship = source.source.relationships.find(item => item.type.endsWith('/image'));
+  assert.ok(relationship && relationship.mode === 'Internal' && resources.has(relationship.resolved));
+  const draft = editXlsxSourceParts(source.source.xmlParts, resources, entries => entries.delete(relationship.resolved));
+  const broken = parseXlsxWorkbookAst(draft.entries, path, {}, draft.xmlParts);
+  const issue = broken.source.diagnostics.find(item => item.source === relationship.source && item.id === relationship.id);
+  assert.equal(issue.issue, 'missing-target');
+  assert.equal(issue.resolved, relationship.resolved);
+  assert.ok(issue.sourceSpan.end > issue.sourceSpan.start);
+  assert.throws(() => compileXlsxArchive(broken, draft.entries), /dangling|missing|not found/u);
+  assert.deepEqual(readFileSync(path), bytes);
+});
+
+test('XLSX-E517 a native cell style edit preserves the styles of every cell outside the selection', () => {
+  const path = fixture('xlsx-48-coating-register-styles.xlsx');
+  const original = readFileSync(path);
+  const workbook = createXlsxDocumentSession(path, original);
+  const [sheet] = workbook.ast().workbook.sheets;
+  const presentations = session => session.ast().worksheets.get(sheet.id).cellPresentations;
+  const before = presentations(workbook);
+  const bold = before.get('B9').resolvedStyle.font.bold;
+  const receipt = workbook.apply({ kind: 'sheet.setRangeStyle', sheetId: sheet.id, range: 'B9',
+    style: { font: { bold: !bold } } });
+  assert.deepEqual(receipt.changedNodeIds, ['xlsx:range-format:' + sheet.id + ':B9']);
+  const pending = presentations(workbook);
+  assert.equal(pending.get('B9').resolvedStyle.font.bold, !bold);
+  const changed = [...before.keys()].filter(reference =>
+    JSON.stringify(pending.get(reference)?.resolvedStyle) !== JSON.stringify(before.get(reference)?.resolvedStyle));
+  assert.deepEqual(changed, ['B9']);
+  assert.deepEqual(readFileSync(path), original);
+  const saved = workbook.save();
+  const reopened = presentations(createXlsxDocumentSession(path, saved));
+  for (const [reference, presentation] of pending) {
+    assert.deepEqual(reopened.get(reference).resolvedStyle, presentation.resolvedStyle, reference);
+  }
+});
+
+test('XLSX-E520 undo restores the shared string references and their original table bytes', () => {
+  const path = fixture('xlsx-66-native-ledger-writeback.xlsx');
+  const original = readFileSync(path);
+  const workbook = createXlsxDocumentSession(path, original);
+  const savedState = workbook.ast();
+  const [sheet] = savedState.workbook.sheets;
+  const label = reference => workbook.ast().worksheets.get(sheet.id).cells.find(cell => cell.reference === reference).content;
+  const shared = { kind: 'sharedString', index: 0 };
+  assert.deepEqual([label('A2'), label('A3')], [shared, shared]);
+  workbook.apply({ kind: 'sheet.setCell', sheet: sheet.id, cell: 'A2', value: 'Independent calibration label' });
+  assert.equal(label('A2').kind, 'inlineString');
+  assert.deepEqual(label('A3'), shared);
+  assert.equal(workbook.undo(), true);
+  assert.deepEqual([label('A2'), label('A3')], [shared, shared]);
+  assert.equal(workbook.ast().sharedStrings, savedState.sharedStrings);
+  assert.deepEqual(workbook.serialize(), original);
+});

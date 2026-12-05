@@ -77,6 +77,37 @@ export async function checkXlsxPrintNavigation({ openOffice, activeDocument, reo
     return paper;
   };
   await hit('open worksheet paper again', selector('.worksheet-grid-controls', '打印预览'));
+  const pageAt = page => until(() => evaluate(
+    ui(addressField) + '?.value === ' + JSON.stringify(String(page))
+      + ' && Boolean(' + ui(papers + '[data-document-page="' + page + '"] .sheet-paper-surface') + ')',
+  ), 'visible sheet paper ' + page);
+  await openPaperPage(1);
+  assert.equal(await evaluate(ui(addressField) + '.max'), String(view({ page: 1 }).count));
+  assert.equal(await evaluate(ui(tabs + ' .pdf-total') + '?.textContent.trim()'), '/ 5');
+  assert.equal(await evaluate(ui(selector(tabs, '上一页')) + '.disabled'), true);
+  await hit('next page from the printed sheet toolbar', selector(tabs, '下一页') + ':not(:disabled)');
+  await pageAt(2);
+  await hit('previous page from the printed sheet toolbar', selector(tabs, '上一页') + ':not(:disabled)');
+  await pageAt(1);
+  await shot('xlsx-60-paper-toolbar-page-and-total');
+  passed('XLSX-R064', 'XLSX-U002', 'XLSX-U003', 'XLSX-U006');
+
+  await hit('use continuous printed worksheet viewing', selector(tabs, '连续查看'));
+  assert.equal(await evaluate(ui(selector(tabs, '连续查看')) + '.getAttribute("aria-pressed")'), 'true');
+  await until(() => evaluate('!' + ui(papers + '[data-document-page="5"]')), 'offscreen sheet paper five remains unpainted');
+  await evaluate(`(() => { const pane = ${ui(viewport)}; pane.scrollTop = pane.scrollHeight; })()`);
+  await pageAt(5);
+  assert.equal(await evaluate(ui(selector(tabs, '下一页')) + '.disabled'), true);
+  await shot('xlsx-60-continuous-last-page-virtualized');
+  passed('XLSX-R063', 'XLSX-R084');
+  await hit('use single-page printed worksheet viewing', selector(tabs, '单页查看'));
+  await openPaperPage(1);
+  await openPaperPage(5);
+  assert.equal(await evaluate(ui(selector(tabs, '单页查看')) + '.getAttribute("aria-pressed")'), 'true');
+  assert.equal(await evaluate('document.querySelectorAll(' + JSON.stringify(papers) + ').length'), 1);
+  await shot('xlsx-60-last-page-address-single');
+  passed('XLSX-U005', 'XLSX-V410');
+  await hit('return to continuous printed worksheet viewing', selector(tabs, '连续查看'));
   await openPaperPage(1);
   const pixel = image => evaluate(`(() => {
     const image = ${ui(image)};
@@ -164,10 +195,17 @@ export async function checkXlsxPrintNavigation({ openOffice, activeDocument, reo
   }
   await reopenSavedOffice(name, grid('B3'));
   await gridValue('Field report', 'C3', '417');
+  const reopened = await activeDocument();
+  const gridRevision = (await host.runtime.dispatch('document.status', { id: reopened })).revision;
   await hit('read media from the reopened workbook', selector('.worksheet-grid-controls', '打印预览'));
-  await openPaperPage(1);
+  const page = await openPaperPage(1);
+  await until(() => evaluate(ui(page + ' td[title="C3"]') + '?.textContent.trim() === "417"'),
+    'the actual printed paper agrees with the active native grid');
+  assert.equal((await host.runtime.dispatch('document.status', { id: reopened })).revision, gridRevision);
   await until(async () => Boolean(await pixel(firstMark)), 'reopened first-page VML graphic');
   assert.deepEqual(await pixel(firstMark), [19,110,125,255]);
+  await shot('xlsx-60-reopened-grid-and-paper-snapshot');
+  passed('XLSX-R065', 'XLSX-R413');
   if (savedChecklistSamples) {
     copyFileSync(path, join(savedChecklistSamples, 'xlsx-60-native-print-navigation-reopened.xlsx'));
     copyFileSync(png, join(savedChecklistSamples, 'xlsx-60-rendered-selection.png'));

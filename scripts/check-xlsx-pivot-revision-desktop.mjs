@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import { copyFileSync,mkdirSync,readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { unzipSync } from 'fflate';
+import { sharedPivotFixture, sharedPivotFixtureParts } from './xlsx-pivot-revision-cases.mjs';
 
-const file='xlsx-117-shared-harbor-pivot.xlsx';
+const file=sharedPivotFixture;
 const grid='.worksheet-grid';
 const port='Port summary';
 const shift='Shift summary';
@@ -15,9 +17,15 @@ export const xlsxPivotRevisionFixtures=[file];
 
 export async function checkXlsxPivotRevision(context){
   const {openOffice,reopenSavedOffice,hit,until,gridValue,ui,evaluate,shot,saveDocument,project,
-    savedChecklistSamples,passed,resize,toggleMax,pressEnter,valueOf}=context;
+    savedChecklistSamples,passed,resize,toggleMax,pressEnter,valueOf,tree}=context;
   const filePath=join(project,file);
-  const before=unzipSync(readFileSync(filePath));
+  const sourceBytes=readFileSync(filePath);
+  const before=unzipSync(sourceBytes);
+  const {createXlsxDocumentSession}=await import(pathToFileURL(join(tree,
+    'node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/session.js')).href);
+  const original=createXlsxDocumentSession(filePath,sourceBytes);
+  const parts=sharedPivotFixtureParts(original.ast());
+  original.close();
   const contains=(selector,text)=>until(()=>evaluate(ui(selector)+'?.textContent.includes('+JSON.stringify(text)+')'),'show '+text);
   const enabled=(selector,value)=>until(()=>evaluate(ui(selector)+'?.value === '+JSON.stringify(value)),'field selection '+value);
   const select=async address=>{
@@ -95,9 +103,9 @@ export async function checkXlsxPivotRevision(context){
   const text=part=>Buffer.from(saved[part]).toString();
   for(const part of ['[Content_Types].xml','xl/styles.xml',...Object.keys(before).filter(name=>name.endsWith('.rels'))])
     assert.deepEqual(saved[part],before[part],part);
-  assert.match(text('xl/pivotTables/mokrewPivot1.xml'),/cacheId="1"[\s\S]*<field x="1"\/>[\s\S]*<field x="2"\/>[\s\S]*subtotal="average"/u);
-  assert.match(text('xl/pivotTables/mokrewPivot2.xml'),/cacheId="1"[\s\S]*subtotal="sum"/u);
-  assert.match(text('xl/pivotCache/mokrewRecords1.xml'),/count="6"/u);
+  assert.match(text(parts.port),/cacheId="1"[\s\S]*<field x="1"\/>[\s\S]*<field x="2"\/>[\s\S]*subtotal="average"/u);
+  assert.match(text(parts.shift),/cacheId="1"[\s\S]*subtotal="sum"/u);
+  assert.match(text(parts.records),/count="6"/u);
   await reopenSavedOffice(file,grid);
   await gridValue(port,'D7','45');
   await gridValue(shift,'B6','270');
@@ -114,5 +122,5 @@ export async function checkXlsxPivotRevision(context){
     copyFileSync(filePath,join(savedChecklistSamples,'xlsx-117-desktop-shared-pivot-reopened.xlsx'));
   }
   await toggleMax(false);
-  passed('XLSX-E210','XLSX-E211','XLSX-E212','XLSX-E214');
+  passed('XLSX-E210','XLSX-E211','XLSX-E212','XLSX-E214','XLSX-E521');
 }

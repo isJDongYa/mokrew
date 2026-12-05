@@ -1,9 +1,11 @@
 // @ts-nocheck
+import { isDeepStrictEqual } from 'node:util';
 import { assertXlsxWorkbookAst, createXlsxNodeMeta, freezeXlsxTree, markXlsxNodeEdited } from '../ast/workbookAst.js';
 import { planXlsxScalarMetadata } from '../ast/metadataBindings.js';
 import { planAutoSum } from '../ast/autoSum.js';
 import { fallbackText, previewCellStyle, previewDataType, previewTextDetails } from '../preview/spreadsheet.js';
 import { parseXlsxCellRangeReference, parseXlsxCellReference } from '../spreadsheet/cellReference.js';
+import { xlsxStoredFormulaText } from '../spreadsheet/formulaLanguage.js';
 import { parseXlsxNumberFormat } from '../spreadsheet/numberFormat.js';
 import { applyXlsxWorkbookPropertiesMutation } from '../ast/workbookProperties.js';
 import { editXlsxAstMergedRanges, mergedRangeCoveringCell } from '../ast/mergedRanges.js';
@@ -1093,7 +1095,7 @@ function applyCellMutation(ast, mutation) {
   const metadata = ast.metadataCatalog ? planXlsxScalarMetadata(ast, sheet.id, previous, cellIdentity, mutation.content, mutation.formula) : undefined;
   const content = metadata?.content ?? mutation.content;
   const nextSemantic = semanticCell(sheet.id, mutation.cell, reference, content, mutation.formula, metadata?.cells?.get(mutation.cell) ?? previous);
-  if (!metadata?.write && sameCell(previous, nextSemantic)) return noChange(ast);
+  if (!metadata?.write && sameCell(previous, nextSemantic, mutation.materializeKind)) return noChange(ast);
   const cells = worksheet.cells.filter(({ reference: candidate }) => candidate !== mutation.cell);
   if (nextSemantic) cells.push(nextSemantic);
   cells.sort((left, right) => left.row - right.row || left.column - right.column);
@@ -1276,9 +1278,35 @@ function storageType(content) {
   return ({ inlineString: 'inlineStr', boolean: 'b', sharedString: 's', error: 'e', formulaString: 'str', date: 'd' })[content.kind] ?? 'n';
 }
 
-function sameCell(left, right) {
-  return JSON.stringify(left?.content) === JSON.stringify(right?.content)
-    && JSON.stringify(left?.formula) === JSON.stringify(right?.formula);
+function sameCell(left, right, editKind) {
+  const before = left?.formula;
+  const after = right?.formula;
+  if (before?.kind === 'normal' && after?.kind === 'normal') {
+    if (!sameNormalFormula(before, after)) return false;
+    // Entering the current formula again does not discard its existing cache.
+    if (editKind === 'sheet.setCell' && right.content === undefined) return true;
+  } else if (!isDeepStrictEqual(before, after)) return false;
+  return sameCellContent(left?.content, right?.content);
+}
+
+function sameNormalFormula(before, after) {
+  const text = xlsxStoredFormulaText(after.text);
+  return xlsxStoredFormulaText(before.text) === text
+    && (before.preserveSpace ?? false) === (after.preserveSpace === true || /^\s|\s$/u.test(text))
+    && (before.calculateCell ?? false) === (after.calculateCell ?? false)
+    && (before.assignsValueToName ?? false) === (after.assignsValueToName ?? false);
+}
+
+function sameCellContent(before, after) {
+  if (before?.kind === 'number' && after?.kind === 'number') return before.value === after.value;
+  const simpleInline = content => content?.kind === 'inlineString' && content.value?.kind === 'plain'
+    && !content.value.phoneticRuns?.length && !content.value.phoneticProperties;
+  if (simpleInline(before) && simpleInline(after)) {
+    return before.value.text === after.value.text
+      && (before.value.preserveSpace === true || /^\s|\s$/u.test(before.value.text))
+        === (after.value.preserveSpace === true || /^\s|\s$/u.test(after.value.text));
+  }
+  return isDeepStrictEqual(before, after);
 }
 
 function cellReference(row, column) {

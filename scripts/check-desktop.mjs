@@ -207,6 +207,7 @@ try {
       pageBoundaries: ['./check-xlsx-page-boundaries-desktop.mjs', 'xlsxPageBoundaryFixtures', 'checkXlsxPageBoundaries'],
       nativeWriteback: ['./check-xlsx-native-writeback-desktop.mjs', 'xlsxNativeWritebackFixtures', 'checkXlsxNativeWriteback'],
       astPipeline: ['./check-xlsx-ast-pipeline-desktop.mjs', 'xlsxAstPipelineFixtures', 'checkXlsxAstPipeline'],
+      astEditor: ['./check-xlsx-ast-editor-desktop.mjs', 'xlsxAstEditorFixtures', 'checkXlsxAstEditor'],
       historyCleanup: ['./check-xlsx-history-cleanup-desktop.mjs', 'xlsxHistoryCleanupFixtures', 'checkXlsxHistoryCleanup'],
       foreignClipboard: ['./check-xlsx-foreign-clipboard-desktop.mjs', 'xlsxForeignClipboardFixtures', 'checkXlsxForeignClipboard'],
       authoredExtensions: ['./check-xlsx-authored-extensions-desktop.mjs', 'xlsxAuthoredExtensionFixtures', 'checkXlsxAuthoredExtensions'],

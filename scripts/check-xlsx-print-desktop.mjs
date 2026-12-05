@@ -143,11 +143,13 @@ export async function checkXlsxPrint({ openOffice, reopenSavedOffice, activeDocu
   await select('A1:G20');
   await command('设置打印区域', data => data.printArea === "'Field report'!$A$1:$G$20");
   await form('重复打印标题', { 行范围:'$1:$2',列范围:'$A:$B' }, data => data.printTitles === "'Field report'!$1:$2,'Field report'!$A:$B");
+  const breakPositions = (data, axis) => data.printSettings[axis + 'Breaks'].breaks.map(item => item.position);
   await select('F11');
-  await command('插入行分页符', data => data.printSettings.rowBreaks.breaks.some(item => item.position === 10));
-  await command('插入列分页符', data => data.printSettings.columnBreaks.breaks.some(item => item.position === 5));
+  await command('插入行分页符', data => breakPositions(data, 'row').join(',') === '9,10');
+  await command('插入列分页符', data => breakPositions(data, 'column').join(',') === '4,5');
   await select('F11');
-  await choose('移除当前分页符', '移除行分页符', data => !data.printSettings.rowBreaks.breaks.some(item => item.position === 10));
+  await choose('移除当前分页符', '移除行分页符', data => breakPositions(data, 'row').join(',') === '9'
+    && breakPositions(data, 'column').join(',') === '4,5');
   await choose('纸张大小', 'A3', data => data.printSettings.pageSetup.paperSize === 8);
   await command('纵向纸张', data => data.printSettings.pageSetup.orientation === 'portrait');
   await form('页边距', { '左（英寸）':'0.55', '下（英寸）':'0.82' }, data => data.printSettings.margins.left === .55 && data.printSettings.margins.bottom === .82);
@@ -174,7 +176,7 @@ export async function checkXlsxPrint({ openOffice, reopenSavedOffice, activeDocu
   assert.deepEqual(after.ast().parseDiagnostics, []);
   const revision = options(after);
   assert.deepEqual(revision.rowBreaks.breaks.map(item => item.position), [9]);
-  assert.ok(revision.columnBreaks.breaks.some(item => item.position === 5));
+  assert.deepEqual(revision.columnBreaks.breaks.map(item => item.position), [4, 5]);
   assert.deepEqual([revision.pageSetup.fitToWidth, revision.pageSetup.fitToHeight, revision.pageSetup.scale, revision.pageSetup.pageOrder], [1,2,91,'downThenOver']);
   assert.equal(revision.pageSetup.printerSettingsPartPath, printerPath);
   const written = unzipSync(readFileSync(file));
