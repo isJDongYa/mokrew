@@ -55,7 +55,7 @@ import { openWorkbookSourceCompatibility } from './workbook-source-compatibility
 import type { SheetAuditAction } from './office-sheet.js';
 import { slideNotes, slidesRibbon } from './office-slides.js';
 import { openSlideCompanion, openSlideSorter } from './slide-workbench-views.js';
-import { playSlideTransition } from './slide-transition-player.js';
+import { playSlideTransition, previewPullUsesPreviousSlide } from './slide-transition-player.js';
 import { playSlideEffect, slideEffectDuration, supportedSlideEffect } from './slide-animation-playback.js';
 import { mountSlideAnimationPane } from './slide-animation-pane.js';
 import { mountSlideMediaPlayback } from './office-slide-media.js';
@@ -3415,9 +3415,16 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   }
 
   function previewSlideTransition(): void {
-    const current = list(obj(snapshot.presentation).slides)[slide];
+    const base = obj(snapshot.presentation);
+    const pages = list(base.slides);
+    const current = pages[slide];
     const surface = documentRoot.querySelector<HTMLElement>(`.slide-surface[data-document-page="${slide + 1}"]:not([hidden])`);
-    if (current && surface) playSlideTransition(surface, obj(current.transition), obj(current.transitionFallback));
+    if (!current || !surface) return;
+    const transition = obj(current.transition);
+    const fallback = obj(current.transitionFallback);
+    const previous = pages[slide - 1];
+    playSlideTransition(surface, transition, fallback, previewPullUsesPreviousSlide(transition, fallback)
+      ? { preview: true, surface: previous ? slideSurface(base, previous, true) : undefined } : undefined);
   }
 
   function slidesInShowOrder(base: Fields, show: 'beginning' | 'current' | string[]): Fields[] {
@@ -3456,6 +3463,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     const dialog = element('dialog', 'office-slideshow');
     slideshow = dialog;
     const stage = element('div', 'office-slideshow-stage');
+    const viewport = element('div', 'office-slideshow-viewport');
+    stage.append(viewport);
     const audience = options.audience;
     const presenter = audience ? mountSlidePresenter(app) : undefined;
     const keepInk = keepSlideInk && document?.mode === 'edit';
@@ -3465,6 +3474,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     let inkCanvas: ReturnType<typeof mountSlideInk> | undefined;
     let slideInkEvents: AbortController | undefined;
     let slidePlayback: AbortController | undefined;
+    let presentedSurface: HTMLElement | undefined;
+    let cancelTransition: (() => void) | undefined;
     if (presenter) dialog.classList.add('office-slide-presenter-dialog');
     const rehearsed = new Map<string, number>();
     let rehearsalSlide: string | undefined;
@@ -3562,6 +3573,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     }
     const jump = (next: number) => {
       window.clearTimeout(timer);
+      cancelTransition?.();
       slidePlayback?.abort();
       slidePlayback = new AbortController();
       recordRehearsed();
@@ -3585,7 +3597,9 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           if (destination >= 0 && destination < slides.length && destination !== current) jump(destination);
         }
       }, undefined, undefined, undefined, slidePlayback.signal);
-      stage.replaceChildren(surface);
+      const previousSurface = presentedSurface;
+      presentedSurface = surface;
+      viewport.replaceChildren(surface);
       stage.dataset.slideId = text(page.id);
       slideInkEvents?.abort();
       slideInkEvents = new AbortController();
@@ -3689,7 +3703,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       immediate.forEach(play => play());
       forward.disabled = !canAdvance() && !cues.length;
       const transition = obj(page.transition);
-      playSlideTransition(surface, transition, obj(page.transitionFallback));
+      cancelTransition = playSlideTransition(surface, transition, obj(page.transitionFallback), { surface: previousSurface });
       playCue(transition);
       scheduleAdvance();
     };
@@ -3702,6 +3716,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     });
     dialog.addEventListener('close', () => {
       window.clearTimeout(timer);
+      cancelTransition?.();
       slidePlayback?.abort();
       releaseCue();
       slideInkEvents?.abort();

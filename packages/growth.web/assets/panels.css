@@ -814,6 +814,19 @@
 .office-slideshow { inline-size: min(96vw, max(560px, 150vh)); max-inline-size: 96vw; max-block-size: 96vh; padding: 0; border: 0; background: #202126; color: #eaeaf0 }
 .office-slideshow::backdrop { background: #121317e8 }
 .office-slideshow-stage { position: relative; padding: 6px }
+.office-slideshow-viewport { position: relative; isolation: isolate; overflow: hidden; inline-size: 100% }
+@property --ooxml-slide-wheel-reveal {
+  syntax: "<angle>";
+  inherits: false;
+  initial-value: 0deg;
+}
+.office-slide-transition-wheel {
+  mask-image: repeating-conic-gradient(#000 0deg var(--ooxml-slide-wheel-reveal),
+    transparent var(--ooxml-slide-wheel-reveal) var(--ooxml-slide-wheel-step));
+}
+.office-slide-transition-layer { position: absolute; inset: 0; z-index: -1; display: grid; place-items: center; pointer-events: none }
+.office-slide-transition-layer[data-slide-transition-outgoing="above"] { z-index: 1; background: #202126 }
+.office-slide-transition-preview > .slide-surface { inline-size: 100%; margin: 0 }
 .office-slideshow-stage[data-blank="black"]::after,
 .office-slideshow-stage[data-blank="white"]::after { content: ""; position: absolute; inset: 0; z-index: 2 }
 .office-slideshow-stage[data-blank="black"]::after { background: #000 }
@@ -824,7 +837,7 @@
 .office-slideshow-audience-body { margin: 0; background: #000; overflow: hidden }
 .office-slideshow-audience { max-inline-size: none; max-block-size: none; inline-size: 100vw; block-size: 100vh; background: #000 }
 .office-slideshow-audience .office-slideshow-stage { inline-size: 100%; block-size: 100%; display: grid; place-items: center; padding: 0 }
-.office-slideshow-audience .office-slideshow-stage .slide-surface { inline-size: min(100vw, calc(100vh * var(--office-audience-ratio, 1.78))) }
+.office-slideshow-audience .office-slideshow-viewport { inline-size: min(100vw, calc(100vh * var(--office-audience-ratio, 1.78))) }
 .office-slide-presenter-dialog { inline-size: min(92vw, 1100px) }
 .office-slide-presenter { display: grid; grid-template-columns: 2fr 1fr; gap: 16px; padding: 16px }
 .office-slide-presenter h2 { margin: 0 0 6px; font-size: .85rem; font-weight: 500 }
