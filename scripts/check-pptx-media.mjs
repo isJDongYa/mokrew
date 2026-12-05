@@ -3,6 +3,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { test } from 'node:test';
+import { unzipSync } from 'fflate';
 
 export const mediaDeck = 'pptx-55-audio-video-captions.pptx';
 export const mediaFilm = 'pptx-55-replacement-local.webm';
@@ -47,6 +48,44 @@ test('PPTX-P221 PPTX-P222 PPTX-P224 PPTX-P225 PPTX-P227 reads both authored loca
     [['media', '巡查字幕', 'zh-CN', 'rIdFixtureCaptions', 'ppt/media/inspection-zh.vtt']]);
     assert.equal(session.readPreviewResource(video.mediaCaptions[0].resourceId).mimeType, 'text/vtt');
     assert.equal((await session.validateSchema({})).invalidParts, 0);
+  } finally { session.close() }
+});
+
+test('PPTX-E521 writes only the changed native media range and cold-reopens the same AST time values', async () => {
+  const session = createPptxDocumentSession(file, original);
+  const before = session.ast();
+  const first = slides(session)[0];
+  const trim = { startMs: 420, endMs: 550 };
+  const nodeId = 'pptx:shape:' + first.id + ':90';
+  try {
+    const receipt = session.apply({ kind: 'presentation.setMediaTrim', slideId: first.id, shapeId: '90', trim });
+    assert.strictEqual(session.ast().source, before.source);
+    assert.notDeepEqual(first.elements.find(element => element.id === '90').mediaTrim, trim);
+    assert.deepEqual(shape(session, 0, '90').mediaTrim, trim);
+    assert.deepEqual(session.ast().dirtyFields[nodeId], ['mediaTrim']);
+    assert.deepEqual(receipt.changedNodeIds, [nodeId]);
+    assert.ok(receipt.structuralChanges.some(change => change.nodeId === nodeId && change.property === 'mediaTrim'
+      && change.after.startMs === trim.startMs && change.after.endMs === trim.endMs));
+    assert.deepEqual(session.preview({ view: 'pptx-agent-ast', selector: { scope: 'shape', slideId: first.id, shapeId: '90' } })
+      .pptx.shape.media.trim, trim);
+    assert.equal(session.state().legacyFallbackCount, 0);
+    assert.deepEqual(readFileSync(file), original);
+    const bytes = session.save();
+    const source = unzipSync(original);
+    const saved = unzipSync(bytes);
+    assert.deepEqual(Object.keys(saved).sort(), Object.keys(source).sort());
+    assert.deepEqual(Object.keys(saved).filter(part => Buffer.compare(saved[part], source[part]) !== 0), [first.partPath]);
+    assert.match(Buffer.from(saved[first.partPath]).toString(), /<p14:trim st="420" end="550"\/>/u);
+    mkdirSync(output, { recursive: true });
+    const witness = join(output, 'pptx-55-trim-only-reopened.pptx');
+    writeFileSync(witness, bytes);
+    const cold = createPptxDocumentSession(witness, readFileSync(witness));
+    try {
+      assert.deepEqual(shape(cold, 0, '90').mediaTrim, trim);
+      const validation = await cold.validateSchema({});
+      assert.ok(validation.checkedParts > 0);
+      assert.equal(validation.invalidParts, 0);
+    } finally { cold.close() }
   } finally { session.close() }
 });
 

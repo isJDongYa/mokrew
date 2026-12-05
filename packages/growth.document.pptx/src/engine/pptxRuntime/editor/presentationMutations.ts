@@ -1,6 +1,7 @@
 // @ts-nocheck
 import { duplicatePptxAstGroup } from './duplicateShape.js';
 import { addPptxAstTable } from './addTable.js';
+import { addPptxAstDrawing } from './addDrawing.js';
 import { deletePptxAstShape } from './deleteShape.js';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 import { pptxTableThemeColors } from '../presentation/drawingModel.js';
@@ -50,6 +51,8 @@ export function applyPptxAstCommand(ast, command, options = {}) {
   }
   if (command.kind === 'presentation.pasteTableRange') return pastePptxAstTableRange(ast, command);
   if (command.kind === 'presentation.addTable') return addPptxAstTable(ast, command);
+  const added = addPptxAstDrawing(ast, command, options.sourceEntries);
+  if (added) return added;
   const tableStructure = editPptxAstTableStructure(ast, command);
   if (tableStructure) return tableStructure;
   const legacyComment = editPptxAstLegacyComment(ast, command, options);

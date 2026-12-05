@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { posix } from 'node:path';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 import { sha256Hex } from '@mokrew/document/metadata/sha256';
-import { allocatePptxNativeId, PPTX_MAX_SHAPE_ID } from '../ast/nodeIdentity.js';
+import { allocatePptxSlideShapeId } from '../ast/nodeIdentity.js';
 import { AUDIO_FORMATS, IMAGE_FORMATS, VIDEO_FORMATS } from '../presentation/editorConstants.js';
 import { audioBytes, imageBytes, videoBytes } from '../presentation/editorSlideLifecycle.js';
 import { nonemptyString, string, validateBounds } from '../presentation/editorXmlSupport.js';
@@ -84,10 +84,8 @@ export function editPptxMediaResource(ast, command) {
 }
 
 function newMediaShape(ast, slide, command, type) {
-  const used = new Set(['1', ...(ast.retiredIdentities.shapes[slide.id] ?? [])]);
-  visitShapes(slide.elements, shape => used.add(shape.id));
   return Object.freeze({
-    id: allocatePptxNativeId(used, 1, PPTX_MAX_SHAPE_ID, command.shapeId),
+    id: allocatePptxSlideShapeId(ast, slide, command.shapeId),
     type,
     name: nonemptyString(command.name, 'name'),
     ...(command.alt ? { description: string(command.alt, 'alt') } : {}),

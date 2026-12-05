@@ -49,11 +49,20 @@ export function pptxTableThemeColors(theme) {
     .map(([role, key]) => [role, colors[key]])) });
 }
 
-export function parsePptxTableStyleCatalog(entries, part, themes) {
+export function pptxTableStyleThemeKey(theme) {
+  if (!theme?.partPath) return 'default';
+  const roles = Object.entries(PPTX_STANDARD_COLOR_MAP);
+  const mapping = roles.map(([role, fallback]) => theme.colorMap?.[role] ?? fallback);
+  return theme.overridePartPath || roles.some(([, fallback], index) => fallback !== mapping[index])
+    ? JSON.stringify([theme.partPath, theme.overridePartPath ?? '', mapping]) : theme.partPath;
+}
+
+export function parsePptxTableStyleCatalog(entries, part, themes, packageModel, addResource) {
   const root = part && rootElement(processMarkupCompatibility(
     parseOoxmlXml(readArchiveText(entries, part.partPath), part.partPath), SUPPORTED_PPTX_NAMESPACES,
   ));
   const nodes = elementChildren(root, 'tblStyle');
+  const context = part && withPptxPartRelationships({ entries, packageModel, addResource }, part.partPath);
   const definitions = new Map(nodes.filter(node => /^\{[A-F0-9]{8}(?:-[A-F0-9]{4}){3}-[A-F0-9]{12}\}$/iu.test(attribute(node, 'styleId') ?? ''))
     .map(node => [attribute(node, 'styleId').toUpperCase(), node]));
   const choices = new Map([[BUILTIN_MEDIUM_TABLE, 'Medium Style 2 – Accent 1'], [BUILTIN_GRID_TABLE, 'No Style, Table Grid']]);
@@ -61,7 +70,7 @@ export function parsePptxTableStyleCatalog(entries, part, themes) {
   const resolve = theme => Object.freeze({
     [BUILTIN_MEDIUM_TABLE]: builtinTableStyle(theme, true),
     [BUILTIN_GRID_TABLE]: builtinTableStyle(theme, false),
-    ...Object.fromEntries([...definitions].map(([id, node]) => [id, parseTableStyleRegions(node, theme)])),
+    ...Object.fromEntries([...definitions].map(([id, node]) => [id, parseTableStyleRegions(node, theme, context)])),
   });
   return Object.freeze({
     defaultId: attribute(root, 'def')?.toUpperCase(),
@@ -88,32 +97,126 @@ function builtinTableStyle(theme, medium) {
   });
 }
 
-function parseTableStyleRegions(style, theme) {
-  const themeWithAliases = { ...theme, colors: pptxTableThemeColors(theme) };
-  return Object.freeze(Object.fromEntries(TABLE_STYLE_REGIONS.flatMap(region => {
+function parseTableStyleRegions(style, theme, context) {
+  const themeWithAliases = tableReferenceTheme(theme);
+  const tableContext = { ...context, tablePaint: true };
+  const background = firstChild(style, 'tblBg');
+  const regions = TABLE_STYLE_REGIONS.flatMap(region => {
     const node = firstChild(style, region);
     if (!node) return [];
     const properties = firstChild(node, 'tcStyle');
     const rawBorders = firstChild(properties, 'tcBdr');
     const borders = Object.fromEntries(Object.entries(TABLE_STYLE_LINE_NAMES).flatMap(([side, localName]) => {
-      const line = parseLine(firstChild(rawBorders, localName), themeWithAliases);
-      return line ? [[side, line]] : [];
-    }));
-    const rawText = firstChild(node, 'tcTxStyle');
-    const paint = parseColorNode(elementChildren(rawText).find(isColorNode), themeWithAliases);
-    const fontRef = attribute(firstChild(rawText, 'fontRef'), 'idx');
-    const text = rawText && Object.freeze(compact({
-      ...paint,
-      bold: tableStyleSwitch(attribute(rawText, 'b')),
-      italic: tableStyleSwitch(attribute(rawText, 'i')),
-      fontFamily: fontRef === 'major' ? theme?.fonts?.majorLatin : fontRef === 'minor' ? theme?.fonts?.minorLatin : undefined,
+      const wrapper = firstChild(rawBorders, localName);
+      const direct = parseLine(wrapper, themeWithAliases, 'ln', tableContext);
+      const reference = readTableStyleReference(wrapper, 'lnRef', themeWithAliases);
+      const format = themeFormatNodes.get(themeWithAliases);
+      const indexed = reference?.index > 0 ? elementChildren(firstChild(format?.node, 'lnStyleLst'))[reference.index - 1] : undefined;
+      const resolved = indexed && parseLine({ children:[indexed] },
+        { ...themeWithAliases, placeholderColor:reference }, 'ln', withPptxPartRelationships(tableContext, format.partPath));
+      if (direct) return [[side, direct]];
+      if (!reference) return [];
+      return [[side, Object.freeze({ ...(resolved ?? (reference.index === 0 ? { kind:'none' } : {})), lineReference:reference })]];
     }));
     return [[region, Object.freeze(compact({
-      fill: parseFill(firstChild(properties, 'fill'), themeWithAliases),
+      ...parseTableStyleFill(properties, themeWithAliases, tableContext),
       borders: Object.keys(borders).length ? Object.freeze(borders) : undefined,
-      text,
+      text: parseTableTextStyle(firstChild(node, 'tcTxStyle'), themeWithAliases),
+      cell3D: tablePaintMarkup(firstChild(properties, 'cell3D')),
     }))]];
-  })));
+  });
+  if (background) regions.unshift(['tblBg', Object.freeze(compact({
+    ...parseTableStyleFill(background, themeWithAliases, tableContext),
+    ...parseTableStyleEffects(background, themeWithAliases),
+  }))]);
+  return Object.freeze(Object.fromEntries(regions));
+}
+
+function tableReferenceTheme(theme) {
+  const effective = { ...theme, colors:pptxTableThemeColors(theme) };
+  const source = themeFormatNodes.get(theme);
+  if (source) themeFormatNodes.set(effective, source);
+  return effective;
+}
+
+function withPptxPartRelationships(context, partPath) {
+  if (!context || !partPath || !context.packageModel) return context;
+  const relationships = pptxRelationshipsFor(context.packageModel, partPath);
+  return { ...context, relationshipMap: new Map(relationships.map(relationship => [relationship.id, relationship])) };
+}
+
+function readTableStyleReference(container, key, theme) {
+  const node = firstChild(container, key);
+  if (!node) return undefined;
+  const color = elementChildren(node).find(isColorNode);
+  return Object.freeze({ index: integer(attribute(node, 'idx'), 0), ...parseTablePaintColor(color, theme, true) });
+}
+
+function tableThemeFillStyle(theme, index) {
+  const format = themeFormatNodes.get(theme);
+  if (!format || index < 1 || index === 1000) return undefined;
+  const styles = index >= 1001 ? 'bgFillStyleLst' : 'fillStyleLst';
+  const style = elementChildren(firstChild(format.node, styles))[index >= 1001 ? index - 1001 : index - 1];
+  return style ? { style, partPath:format.partPath } : undefined;
+}
+
+function parseTableStyleFill(container, theme, context) {
+  const direct = parseFill(firstChild(container, 'fill'), theme, context);
+  if (direct) return { fill: direct };
+  const fillReference = readTableStyleReference(container, 'fillRef', theme);
+  if (!fillReference) return {};
+  const { index } = fillReference;
+  if (index === 0 || index === 1000) return { fill:Object.freeze({ kind:'none' }), fillReference };
+  const resolved = tableThemeFillStyle(theme, index);
+  const fill = resolved && parseFill({ children:[resolved.style] }, { ...theme, placeholderColor:fillReference },
+    withPptxPartRelationships(context, resolved.partPath));
+  return { fill, fillReference };
+}
+
+function parseTableStyleEffects(container, theme) {
+  const effectReference = readTableStyleReference(container, 'effectRef', theme);
+  const format = themeFormatNodes.get(theme);
+  const referenced = effectReference?.index > 0
+    ? elementChildren(firstChild(format?.node, 'effectStyleLst'))[effectReference.index - 1] : undefined;
+  const direct = firstChild(container, 'effectLst') || firstChild(container, 'effectDag');
+  const effectSource = direct ? container : referenced;
+  if (!effectSource) return { effectReference };
+  const effectTheme = referenced && !direct ? { ...theme, placeholderColor:effectReference } : theme;
+  return { effectReference, effects:parseEffects(effectSource, effectTheme),
+    effectGraph:tablePaintMarkup(firstChild(effectSource, 'effectDag')) };
+}
+
+function parseTableTextStyle(node, theme) {
+  if (!node) return undefined;
+  const inlineFont = firstChild(node, 'font');
+  const referenceNode = firstChild(node, 'fontRef');
+  const index = attribute(referenceNode, 'idx');
+  const referencedPaint = parseTablePaintColor(elementChildren(referenceNode).find(isColorNode), theme, true);
+  const directPaint = elementChildren(node).find(isColorNode);
+  const fontReference = referenceNode ? Object.freeze({ index, ...referencedPaint }) : undefined;
+  const themeFont = family => ['major','minor'].includes(index) ? theme.fonts?.[index + family] : undefined;
+  const inline = (script, family) => attribute(firstChild(inlineFont, script), 'typeface') || themeFont(family);
+  return Object.freeze(compact({
+    ...(directPaint ? parseTablePaintColor(directPaint, theme, true) : referencedPaint),
+    bold: tableStyleSwitch(attribute(node, 'b')),
+    italic: tableStyleSwitch(attribute(node, 'i')),
+    fontFamily: inline('latin', 'Latin'),
+    eastAsianFont: inline('ea', 'EastAsian'),
+    complexScriptFont: inline('cs', 'ComplexScript'),
+    fontReference,
+    fontCollection: tablePaintMarkup(inlineFont),
+  }));
+}
+
+function tablePaintMarkup(node) {
+  if (!node) return undefined;
+  return Object.freeze({
+    kind:node.name.localName,
+    ...(node.attributes.length ? { attributes:Object.freeze(node.attributes.map(({ name, value }) =>
+      Object.freeze({ name:name.qualifiedName, namespace:name.namespaceUri, value }))) } : {}),
+    ...(node.children.length ? { children:Object.freeze(node.children.flatMap(child => child.kind === 'element'
+      ? [tablePaintMarkup(child)] : child.kind === 'text' ? [child.value] : [])) } : {}),
+  });
 }
 
 function tableStyleSwitch(value) {
@@ -812,7 +915,7 @@ function parseFill(container, theme, context) {
   if (!container) return undefined;
   if (firstChild(container, 'noFill')) return Object.freeze({ kind: 'none' });
   const solid = firstChild(container, 'solidFill');
-  if (solid) return Object.freeze({ kind: 'solid', ...parseColorNode(elementChildren(solid)[0], theme) });
+  if (solid) return Object.freeze({ kind: 'solid', ...parseTablePaintColor(elementChildren(solid)[0], theme, context?.tablePaint) });
   const gradient = firstChild(container, 'gradFill');
   if (gradient) {
     const path = firstChild(gradient, 'path');
@@ -822,7 +925,7 @@ function parseFill(container, theme, context) {
       flip: attribute(gradient, 'flip'),
       stops: Object.freeze(elementDescendants(firstChild(gradient, 'gsLst'), 'gs').map((stop) => Object.freeze({
         position: percentage(attribute(stop, 'pos'), 0),
-        ...parseColorNode(elementChildren(stop)[0], theme),
+        ...parseTablePaintColor(elementChildren(stop)[0], theme, context?.tablePaint, true),
       }))),
       angle: angle(attribute(firstChild(gradient, 'lin'), 'ang')),
       scaled: optionalBoolean(attribute(firstChild(gradient, 'lin'), 'scaled')),
@@ -835,14 +938,14 @@ function parseFill(container, theme, context) {
   const pattern = firstChild(container, 'pattFill');
   if (pattern) return Object.freeze({
     kind: 'pattern', preset: attribute(pattern, 'prst') ?? '',
-    foreground: parseColorNode(elementChildren(firstChild(pattern, 'fgClr'))[0], theme),
-    background: parseColorNode(elementChildren(firstChild(pattern, 'bgClr'))[0], theme),
+    foreground: parseTablePaintColor(elementChildren(firstChild(pattern, 'fgClr'))[0], theme, context?.tablePaint),
+    background: parseTablePaintColor(elementChildren(firstChild(pattern, 'bgClr'))[0], theme, context?.tablePaint),
   });
   const blip = firstChild(container, 'blipFill');
   if (blip) {
     const source = firstChild(blip, 'blip');
     const relationshipId = relationshipAttribute(source, 'embed') ?? relationshipAttribute(source, 'link');
-    const relationship = context?.relationshipMap.get(relationshipId);
+    const relationship = context?.relationshipMap?.get(relationshipId);
     const partPath = relationship?.targetMode === 'Internal' ? relationship.resolvedTarget : undefined;
     const bytes = partPath ? context.entries.get(partPath) : undefined;
     const mime = partPath ? ooxmlContentTypeForPart(context.packageModel.contentTypes, partPath) ?? mimeTypeForPath(partPath) : undefined;
@@ -855,6 +958,12 @@ function parseFill(container, theme, context) {
       mode: tile ? 'tile' : 'stretch',
       dpi: optionalInteger(attribute(blip, 'dpi')),
       rotateWithShape: optionalBoolean(attribute(blip, 'rotWithShape')),
+      ...(context?.tablePaint ? compact({
+        compression:attribute(source, 'cstate'),
+        embeddedRelationshipId:relationshipAttribute(source, 'embed'),
+        linkedRelationshipId:relationshipAttribute(source, 'link'),
+        blipEffects: elementChildren(source).length ? Object.freeze(elementChildren(source).map(tablePaintMarkup)) : undefined,
+      }) : {}),
       sourceBounds: parseRelativeRectangle(firstChild(blip, 'srcRect')),
       stretchBounds: parseRelativeRectangle(firstChild(firstChild(blip, 'stretch'), 'fillRect')),
       tile: tile ? Object.freeze(compact({
@@ -1009,6 +1118,28 @@ function parseColorNode(node, theme) {
     scheme,
     ...(scheme && transforms.length ? { schemeTransforms: Object.freeze(transforms) } : {}),
     transparency: alpha === undefined ? undefined : round(100 - alpha),
+  });
+}
+
+function parseTablePaintColor(node, theme, rich, alwaysRecord) {
+  const result = parseColorNode(node, theme);
+  if (!node || !rich) return result;
+  if (!alwaysRecord && node.name.localName === 'srgbClr' && !elementChildren(node).length) return result;
+  const referenceAlpha = attribute(node, 'val') === 'phClr' ? theme?.placeholderColor?.transparency : undefined;
+  let alpha = 100;
+  for (const transform of elementChildren(node)) {
+    const { localName } = transform.name;
+    const value = percentage(attribute(transform,'val'),0);
+    if (localName === 'alpha') alpha = value;
+    else if (localName === 'alphaMod') alpha *= value / 100;
+    else if (localName === 'alphaOff') alpha += value;
+    alpha = Math.max(0, Math.min(100, alpha));
+  }
+  if (referenceAlpha !== undefined) alpha *= (100 - referenceAlpha) / 100;
+  return Object.freeze({
+    ...result,
+    ...(alpha !== 100 || result.transparency !== undefined ? { transparency:round(100 - alpha) } : {}),
+    colorSource:tablePaintMarkup(node),
   });
 }
 
@@ -1237,7 +1368,8 @@ function parseTextSpacing(node) {
 
 function parseTable(table, theme, shapeId, relationshipMap, addResource, sourceContext) {
   const properties = firstChild(table, 'tblPr');
-  const tableTheme = { ...theme, colors: pptxTableThemeColors(theme) };
+  const tableTheme = tableReferenceTheme(theme);
+  const tableContext = { ...sourceContext, tablePaint:true };
   const inlineStyle = firstChild(properties, 'tableStyle');
   const grid = firstChild(table, 'tblGrid');
   const columns = elementChildren(grid, 'gridCol').map((column, index) => Object.freeze(compact({
@@ -1253,7 +1385,7 @@ function parseTable(table, theme, shapeId, relationshipMap, addResource, sourceC
       const textBody = parsePptxTextBody(firstChild(cell, 'txBody'), theme, relationshipMap, addResource, sourceContext);
       const cellProperties = firstChild(cell, 'tcPr');
       const borders = Object.fromEntries(Object.entries(PPTX_TABLE_CELL_LINES).flatMap(([side, localName]) => {
-        const line = parseLine(cellProperties, tableTheme, localName, sourceContext);
+        const line = parseLine(cellProperties, tableTheme, localName, tableContext);
         return line ? [[side, line]] : [];
       }));
       return Object.freeze(compact({
@@ -1277,7 +1409,7 @@ function parseTable(table, theme, shapeId, relationshipMap, addResource, sourceC
           horz: 'horizontal', vert: 'vertical', vert270: 'vertical270', eaVert: 'eastAsianVertical',
           mongolianVert: 'mongolianVertical', wordArtVert: 'wordArtVertical', wordArtVertRtl: 'wordArtVerticalRtl',
         }),
-        fill: parseFill(cellProperties, tableTheme, sourceContext),
+        fill: parseFill(cellProperties, tableTheme, tableContext),
         borders: Object.keys(borders).length ? Object.freeze(borders) : undefined,
       }));
     })),
@@ -1286,7 +1418,12 @@ function parseTable(table, theme, shapeId, relationshipMap, addResource, sourceC
     rows: Object.freeze(rows),
     columns: Object.freeze(columns),
     styleId: elementText(firstChild(properties, 'tableStyleId')).trim() || undefined,
-    inlineTableStyle: inlineStyle ? parseTableStyleRegions(inlineStyle, theme) : undefined,
+    inlineTableStyle: inlineStyle ? parseTableStyleRegions(inlineStyle, theme, tableContext) : undefined,
+    ...compact({
+      tableFill: parseFill(properties, tableTheme, tableContext),
+      tableEffects: firstChild(properties, 'effectLst') ? parseEffects(properties, tableTheme) : undefined,
+      tableEffectGraph: tablePaintMarkup(firstChild(properties, 'effectDag')),
+    }),
     firstRow: boolean(attribute(properties, 'firstRow'), false),
     firstColumn: boolean(attribute(properties, 'firstCol'), false),
     lastRow: boolean(attribute(properties, 'lastRow'), false),

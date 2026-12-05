@@ -47,6 +47,7 @@ type Slide = {
   readonly layout?: { readonly partPath: string; readonly name?: string; readonly type?: string };
   readonly master?: { readonly partPath: string; readonly name?: string };
   readonly theme?: { readonly partPath: string; readonly name?: string };
+  readonly tableStyleThemeKey?: string;
   readonly transition?: Fields;
 };
 type Presentation = {
@@ -58,6 +59,7 @@ type Presentation = {
   readonly masters: readonly unknown[];
   readonly layouts: readonly unknown[];
   readonly themes: readonly unknown[];
+  readonly tableStyles?: { readonly defaultId?: string; readonly themes:Readonly<Record<string, Fields>> };
 };
 type LocatedShape = { shape: Shape; parentShapeId?: string; position: number };
 
@@ -231,9 +233,18 @@ export function readPptxAgentView(input: unknown, selector?: unknown, fallbackPa
     if (shape.type !== 'table') throw new Error('请选择 PPTX 表格形状。');
     const rows = shape.rows ?? [];
     const cells = rows.flatMap(row => row.cells);
+    const catalog = presentation.tableStyles;
+    const palette = catalog?.themes[slide.tableStyleThemeKey ?? slide.theme?.partPath ?? 'default'] ?? catalog?.themes.default;
+    const styleId = typeof shape.styleId === 'string' ? shape.styleId : catalog?.defaultId;
     return result({ slide: info, shape: target, rows: rows.length, columns: shape.columns?.length ?? 0,
-      cells: window(cells, offset, limit, ({ id, row, column, text, rowSpan, columnSpan }) =>
-        ({ id, row, column, rowSpan, columnSpan, ...excerpt(text, 1000) })) });
+      appearance: {
+        styleId, style:shape.inlineTableStyle ?? (styleId ? palette?.[styleId.toUpperCase()] : undefined),
+        fill:shape.tableFill, rightToLeft:shape.rightToLeft,
+        firstRow:shape.firstRow, lastRow:shape.lastRow, firstColumn:shape.firstColumn, lastColumn:shape.lastColumn,
+        bandedRows:shape.bandedRows, bandedColumns:shape.bandedColumns,
+      },
+      cells: window(cells, offset, limit, ({ id, row, column, text, rowSpan, columnSpan, fill }) =>
+        ({ id, row, column, rowSpan, columnSpan, fill, ...excerpt(text, 1000) })) });
   }
   if (scope === 'chart') {
     if (shape.type !== 'chart') throw new Error('请选择 PPTX 图表形状。');

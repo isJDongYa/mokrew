@@ -12,6 +12,15 @@ type Snapshot = {
   readonly retiredIdentities: PptxRetiredIdentities;
 };
 
+export function allocatePptxSlideShapeId(snapshot: Pick<Snapshot, 'retiredIdentities'> & {
+  readonly authoredShapeIdsBySlide?: Readonly<Record<string, readonly string[]>>;
+}, slide: Slide, preferred?: string): string {
+  const reserved = new Set(['1', ...(snapshot.authoredShapeIdsBySlide?.[slide.id] ?? []),
+    ...(snapshot.retiredIdentities.shapes[slide.id] ?? [])]);
+  shapeIds(slide.elements, reserved);
+  return allocatePptxNativeId(reserved, 1, PPTX_MAX_SHAPE_ID, preferred);
+}
+
 export function pptxNativeId(value: string, minimum: number, maximum: number): number | undefined {
   if (typeof value !== 'string' || !/^\d{1,10}$/u.test(value)) return;
   const number = Number(value);

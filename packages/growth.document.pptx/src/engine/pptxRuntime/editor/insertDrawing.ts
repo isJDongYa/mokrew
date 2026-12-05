@@ -1,9 +1,6 @@
 // @ts-nocheck
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
-import {
-  applyPptxAddChartEdit, applyPptxAddConnectorEdit, applyPptxAddShapeEdit,
-  applyPptxAddTextShapeEdit,
-} from '../presentation/editorShapesMedia.js';
+import { applyPptxAddChartEdit } from '../presentation/editorShapesMedia.js';
 import { applyPptxAddAttachmentEdit } from '../presentation/editorEmbeddedObject.js';
 import { applyPptxAddInkEdit } from '../presentation/slideInk.js';
 import { validatePptxPackageForSave } from '../presentation/validation.js';
@@ -11,9 +8,6 @@ import { retainPptxCompatibilityBranches } from '../presentation/compatibilityWr
 import { parsePptxPresentationAst } from '../parser/presentation.js';
 
 const writers = new Map([
-  ['presentation.addTextShape', applyPptxAddTextShapeEdit],
-  ['presentation.addShape', applyPptxAddShapeEdit],
-  ['presentation.addConnector', applyPptxAddConnectorEdit],
   ['presentation.addChart', applyPptxAddChartEdit],
   ['presentation.addAttachment', applyPptxAddAttachmentEdit],
   ['presentation.addInk', applyPptxAddInkEdit],

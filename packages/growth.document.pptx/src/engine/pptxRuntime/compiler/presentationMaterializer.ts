@@ -43,7 +43,7 @@ import { writePptxGroupCopy } from './duplicateShape.js';
 import { reconcilePptxDeletedShapeResources, writePptxDeletedShape } from './deletedShape.js';
 import { writePptxModernComments } from './modernComments.js';
 import { writePptxPrintProperties } from './printProperties.js';
-import { writePptxTableInsertion } from './tableInsertion.js';
+import { writePptxDrawingInsertion } from './drawingInsertion.js';
 import { writePptxTableGrid } from './tableGrid.js';
 import { writePptxTableCellPaint } from '../presentation/editorImagesTables.js';
 import { PPTX_PRINT_PROPERTIES_NODE } from '../ast/printProperties.js';
@@ -92,7 +92,7 @@ function materializeSlideChanges(entries, ast, dirtyNodeIds) {
     transientMedia ? [[slideId + ':' + transientMedia.shape.id, transientMedia]] : []));
   const deletionResources = new Map();
   for (const edit of ast.shapeStructureEdits) {
-    if (edit.kind === 'insertTable') writePptxTableInsertion(entries, edit);
+    if (edit.kind === 'insertTable' || edit.kind === 'insertDrawing') writePptxDrawingInsertion(entries, edit);
     else if (edit.kind === 'insertMedia') writePptxMediaInsertion(entries, ast, edit, removedMedia.get(edit.slideId + ':' + edit.shapeId));
     else if (edit.kind === 'presentation.setConnectorConnections') applyPptxConnectorConnectionsEdit(entries, edit);
     else if (edit.kind === 'presentation.duplicateShape' && edit.snapshot) materializeGroupCopy(entries, edit);

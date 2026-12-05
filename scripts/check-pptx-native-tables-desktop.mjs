@@ -454,7 +454,7 @@ export async function checkPptxNativeTablesDesktop(context) {
     await hit('select the painted witness register',cell(3,1,1));
     await tab();
     await waitColor(3,1,1,'rgb(246, 220, 171)');
-    assert.match(await evaluate('getComputedStyle(' + ui(cell(3,3,2)) + ').backgroundImage'), /repeating-linear-gradient/u);
+    assert.match(await evaluate('getComputedStyle(' + ui(cell(3,3,2)) + ').backgroundImage'), /data:image\/svg\+xml,%3Csvg/u);
     assert.equal(await evaluate('Boolean(' + ui(properties(3,'diag-down:3:3')) + ')'),true);
     const witness = ui(cell(3,3,3));
     const rich = () => evaluate(`(() => {

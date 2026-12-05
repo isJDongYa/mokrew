@@ -29,7 +29,7 @@ export function openSlideCompanion(app: Workbench, options: {
   active: number;
   key: string;
   canvas: (index: number) => HTMLElement;
-  render: (index: number, navigate: (index: number) => void, canvas: HTMLElement) => void;
+  render: (index: number, navigate: (index: number) => void, canvas: HTMLElement, signal: AbortSignal) => void;
   parent: AbortSignal;
 }): SlideViewPanel {
   const { dialog, name, signal } = presentationWindow(app, 'office-slide-companion', ['演示文稿第二视图', 'Second presentation view'], options.parent);
@@ -58,7 +58,7 @@ export function openSlideCompanion(app: Workbench, options: {
       slideSize: { width: width / 9525, height: height / 9525 },
       populate(index) {
         const surface = surfaces[index - 1]!;
-        if (!surface.childElementCount) options.render(index - 1, page => navigate(page), surface);
+        if (!surface.childElementCount) options.render(index - 1, page => navigate(page), surface, active);
       },
       select(index) {
         partId = pages[index - 1]?.id;

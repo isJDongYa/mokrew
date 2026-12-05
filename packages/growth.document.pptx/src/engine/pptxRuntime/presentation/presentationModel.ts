@@ -13,7 +13,7 @@ import {
   parsePptxBackground,
   parsePptxColorMap,
   parsePptxShapeTree,
-  parsePptxTableStyleCatalog,
+  parsePptxTableStyleCatalog, pptxTableStyleThemeKey,
   parsePptxTextBody,
   parsePptxTheme,
   pptxThemeWithColorMap,
@@ -48,7 +48,6 @@ export function parsePptxPresentationModel(entries, addResource = () => '', insp
   const slideSizeNode = firstChild(presentationRoot, 'sldSz');
   const notesSizeNode = firstChild(presentationRoot, 'notesSz');
   const themes = new Map(parts.themes.map(({ partPath }) => [partPath, parsePptxTheme(entries, partPath)]));
-  const tableStyles = parsePptxTableStyleCatalog(entries, parts.tableStyles, themes);
   const commentAuthors = parseLegacyCommentAuthors(entries, readMarkup, parts.commentAuthors);
   const modernCommentAuthors = parsePptxModernCommentAuthors(entries, packageModel, parts.presentation);
   const revisionInfo = parsePptxRevisionInfo(entries, packageModel, parts.presentation);
@@ -155,6 +154,11 @@ export function parsePptxPresentationModel(entries, addResource = () => '', insp
     captureSlideText,
     captureSlideMedia,
   }));
+  const tableThemes = new Map(themes);
+  for (const drawing of [...masters, ...layouts, ...slides]) if (drawing.theme) {
+    tableThemes.set(pptxTableStyleThemeKey(drawing.theme), drawing.theme);
+  }
+  const tableStyles = parsePptxTableStyleCatalog(entries, parts.tableStyles, tableThemes, packageModel, addResource);
   return Object.freeze({
     conformance: profile.conformance,
     partPath: parts.presentation,
@@ -304,7 +308,7 @@ function parseSlide({ readMarkup, slideSize, addResource, commentAuthors, modern
     ...(legacy ? { legacy } : {}),
     ...(layout ? { layout: partReference(layout) } : {}),
     ...(master ? { master: partReference(master) } : {}),
-    ...(theme ? { theme } : {}),
+    ...(theme ? { theme, tableStyleThemeKey:pptxTableStyleThemeKey(theme) } : {}),
     themeSource,
     notes,
     comments,

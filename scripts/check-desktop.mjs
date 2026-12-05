@@ -293,6 +293,7 @@ try {
       slideTabs: ['./check-pptx-slide-tabs-desktop.mjs', 'pptxSlideTabFixtures', 'checkPptxSlideTabsDesktop'],
       textRanges: ['./check-pptx-text-ranges-desktop.mjs', 'pptxTextRangeFixtures', 'checkPptxTextRanges'],
       media: ['./check-pptx-media-desktop.mjs', 'pptxMediaFixtures', 'checkPptxMediaDesktop'],
+      mediaTrim: ['./check-pptx-media-trim-desktop.mjs', 'pptxMediaTrimFixtures', 'checkPptxMediaTrimDesktop'],
       metadata: ['./check-pptx-metadata-desktop.mjs', 'pptxMetadataFixtures', 'checkPptxMetadataDesktop'],
       print: ['./check-pptx-print-desktop.mjs', 'pptxPrintFixtures', 'checkPptxPrintDesktop'],
       themes: ['./check-pptx-themes-desktop.mjs', 'pptxThemeFixtures', 'checkPptxThemesDesktop'],
@@ -310,6 +311,8 @@ try {
       presentationGraph: ['./check-pptx-presentation-graph-desktop.mjs', 'pptxPresentationGraphFixtures', 'checkPptxPresentationGraphDesktop'],
       drawingTree: ['./check-pptx-drawing-tree-desktop.mjs', 'pptxDrawingTreeFixtures', 'checkPptxDrawingTreeDesktop'],
       nativeTables: ['./check-pptx-native-tables-desktop.mjs', 'pptxNativeTableFixtures', 'checkPptxNativeTablesDesktop'],
+      tableStyleLayers: ['./check-pptx-table-style-layers-desktop.mjs', 'pptxTableStyleLayersFixtures', 'checkPptxTableStyleLayersDesktop'],
+      drawingInsertions: ['./check-pptx-drawing-insertions-desktop.mjs', 'pptxDrawingInsertionFixtures', 'checkPptxDrawingInsertionsDesktop'],
       drawingOrder: ['./check-pptx-drawing-order-desktop.mjs', 'pptxDrawingOrderFixtures', 'checkPptxDrawingOrderDesktop'],
       oleFallback: ['./check-pptx-ole-fallback-desktop.mjs', 'pptxOleFallbackFixtures', 'checkPptxOleFallbackDesktop'],
       oleAttachments: ['./check-pptx-attachments-desktop.mjs', 'pptxAttachmentsFixtures', 'checkPptxAttachmentsDesktop'],
@@ -8444,7 +8447,7 @@ try {
       await drag(.76, .68, .49, .83);
       const line = await until(async () => {
         const item = (await slide(2)).elements.find(item => item.type === 'connector');
-        return item && await visible(node(2, item.id) + ' svg.office-slide-connector line') && item;
+        return item && await visible(node(2, item.id) + ' svg.office-slide-connector > path[d]') && item;
       }, 'the native connector renders with its endpoint direction');
       assert.deepEqual([line.flipHorizontal, line.flipVertical], [true, false]);
       assert.ok(Math.abs(line.bounds.width / size.width - .27) < .003);

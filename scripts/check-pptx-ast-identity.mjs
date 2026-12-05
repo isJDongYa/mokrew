@@ -225,7 +225,7 @@ test('PPTX-A008 preserves exact MCE alternatives when recording a retirement in 
   save('comparison-36-retired-shape-mce-preserved.pptx', written);
 });
 
-test('PPTX E223 reserves IDs in inactive drawing branches for original and copied pages only', async () => {
+test('PPTX reserves inactive branch IDs for tables, drawings and media on original and copied pages', async () => {
   const file = 'pptx-36-dispatch-package.pptx';
   const part = 'ppt/slides/slide2.xml';
   const archive = readOoxmlArchive(readFileSync(join(fixtures, file)));
@@ -242,6 +242,8 @@ test('PPTX E223 reserves IDs in inactive drawing branches for original and copie
   const slide = session.ast().presentation.slides[1];
   const bounds = { x: 250000, y: 250000, width: 900000, height: 500000 };
   const add = (slideId, shapeId) => ({ kind: 'presentation.addTable', slideId, bounds, rows: 1, columns: 1, shapeId });
+  const addAudio = (slideId, shapeId) => ({ kind: 'presentation.addAudio', slideId, shapeId, bounds,
+    name: 'Harbor cue', mimeType: 'audio/wav', dataBase64: readFileSync(join(fixtures, 'pptx-53-harbor-cue.wav')).toString('base64') });
   try {
     assert.equal(slide.elements.some(drawing => drawing.id === '8'), false, 'the active projection excludes the authored choice');
     assert.ok(session.ast().authoredShapeIdsBySlide[slide.id].includes('8'));
@@ -250,9 +252,14 @@ test('PPTX E223 reserves IDs in inactive drawing branches for original and copie
     for (const target of [slide.id, copy.id]) {
       const before = session.ast();
       assert.throws(() => session.apply(add(target, '8')), /ID already exists or was retired/u);
+      assert.throws(() => session.apply(addShape(target, 'Hidden ID collision', '8')), /ID already exists or was retired/u);
+      assert.throws(() => session.apply(addAudio(target, '8')), /ID already exists or was retired/u);
       assert.strictEqual(session.ast(), before);
       assert.equal(session.apply(add(target)).changed, true);
       assert.equal(session.ast().presentation.slides.find(item => item.id === target).elements.at(-1).id, '9');
+      assert.equal(session.apply(addAudio(target)).changed, true);
+      const last = session.ast().presentation.slides.find(item => item.id === target).elements.at(-1);
+      assert.deepEqual([last.type, last.id], ['audio', '10']);
     }
 
     assert.equal(session.apply({ kind: 'presentation.addSlide', name: 'Unrelated page with independent identities' }).changed, true);
@@ -266,7 +273,8 @@ test('PPTX E223 reserves IDs in inactive drawing branches for original and copie
         const xml = reopened.readPart(found.partPath).toString();
         const ids = nativeIds(xml);
         assert.equal(ids.length, new Set(ids).size, JSON.stringify(ids));
-        assert.ok(ids.includes('8') && ids.includes('9'));
+        assert.ok(['8','9','10'].every(id => ids.includes(id)));
+        assert.equal(found.elements.find(item => item.id === '10').type, 'audio');
         assert.ok(!reopened.ast().retiredIdentities.shapes[target]?.includes('8'));
       }
       const own = reopened.ast().presentation.slides.find(item => item.id === unrelated.id);

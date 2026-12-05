@@ -5,7 +5,7 @@ import {
   inheritedPptxSlideElements, pptxPartReference, pptxSlideTextInheritance, projectPptxSlideTheme,
   resolvePptxSlidePlaceholders,
 } from '../presentation/presentationModel.js';
-import { projectPptxSchemeColors } from '../presentation/drawingModel.js';
+import { pptxTableStyleThemeKey, projectPptxSchemeColors } from '../presentation/drawingModel.js';
 import { copyPptxTextBodies, projectPptxLayoutMarkup } from './textRange.js';
 
 const DEFAULT_BACKGROUND = Object.freeze({ kind: 'properties', fill: Object.freeze({ kind: 'solid', color: '#FFFFFF' }) });
@@ -46,6 +46,7 @@ export function setPptxAstSlideLayout(ast, command, sourceEntries) {
     layout: layoutReference,
     master: master && pptxPartReference(master),
     theme,
+    tableStyleThemeKey:pptxTableStyleThemeKey(theme),
     directElements: text.elements,
     elements: resolvePptxSlidePlaceholders(text.elements, layout.elements ?? [], master?.elements ?? [], {
       directPartPath: slide.partPath, layoutPartPath: layout.partPath, masterPartPath: master?.partPath,
