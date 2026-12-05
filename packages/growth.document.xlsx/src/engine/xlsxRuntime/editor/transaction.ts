@@ -23,14 +23,14 @@ function stageWorkbookParts(ast, resources, options, keepMetadataIndexBase = fal
     entries => writeXlsxWorkbookChanges(entries, ast, options, keepMetadataIndexBase));
 }
 
-function stageSourceEdit(working, filePath, options, apply) {
+function stageSourceEdit(working, filePath, options, apply, allocateObjectIdentity) {
   let changedParts;
   const draft = editXlsxSourceParts(working.ast.source.xmlParts, working.sourceEntries, entries => {
     writeXlsxWorkbookChanges(entries, working.ast, options);
     const previous = snapshotXlsxPartState(entries);
     apply(entries);
     changedParts = diffXlsxPartState(previous, entries);
-  });
+  }, allocateObjectIdentity);
   if (!changedParts.length) return { ...working, changedParts };
   const ast = retainXlsxFilterVisibility(working.ast, parseXlsxWorkbookAst(draft.entries, filePath, options, draft.xmlParts));
   return { ...working, ast, sourceEntries: draft.entries, changedParts };
@@ -42,7 +42,7 @@ function visibleFormulaCell(ast, command) {
   return { sheetId: location.sheetId, reference: formatXlsxCellReference(reference) };
 }
 
-function applyOne(working, input, validationAccepted, { filePath, options, calculateFeed }) {
+function applyOne(working, input, validationAccepted, { filePath, options, calculateFeed, allocateObjectIdentity }) {
   assertWorkbookProtection(working.ast, xlsxArchiveView(working.sourceEntries, working.ast.source.xmlParts), input);
   const { command, mutation } = prepareXlsxSpillCommand(working.ast, input);
   if (command.kind === 'workbook.captureRtd') {
@@ -75,7 +75,7 @@ function applyOne(working, input, validationAccepted, { filePath, options, calcu
         } else if (!working.ast.metadataCatalog || native.changed) {
           applyXlsxCommand(entries, command, options);
         }
-      });
+      }, allocateObjectIdentity);
     const changedParts = compareXlsxPartStates(
       snapshotXlsxAuthoredParts(before.xmlParts, before.entries),
       snapshotXlsxAuthoredParts(after.xmlParts, after.entries),
@@ -91,7 +91,7 @@ function applyOne(working, input, validationAccepted, { filePath, options, calcu
   } : xlsxSourceEdit(command, options.formulaEnvironment?.documentPath ?? filePath, working.ast, options.formulaEnvironment, options);
   if (!sourceEdit) throw new Error('XLSX does not support edit command ' + command.kind);
 
-  let { ast, sourceEntries, changedParts } = stageSourceEdit(working, filePath, options, sourceEdit.apply);
+  let { ast, sourceEntries, changedParts } = stageSourceEdit(working, filePath, options, sourceEdit.apply, allocateObjectIdentity);
   if (changedParts.length && ['sheet.insertCells', 'sheet.deleteCells'].includes(command.kind) && ast.workbook.calculation?.mode !== 'manual') {
     const calculated = recalculateXlsxAst(ast, { automatic: true }, options);
     ast = calculated.ast;
@@ -108,7 +108,7 @@ function applyOne(working, input, validationAccepted, { filePath, options, calcu
   return { ...working, ast, sourceEntries, result };
 }
 
-export function applyXlsxTransaction(initial, command, { filePath, options, validationGeneration, calculateFeed }) {
+export function applyXlsxTransaction(initial, command, { filePath, options, validationGeneration, calculateFeed, allocateObjectIdentity }) {
   const commands = command.kind === 'document.batch' ? validateDocumentBatch(command) : [command];
   const approval = command.validationApproval;
   if (approval !== undefined && (!approval || approval.generation !== validationGeneration
@@ -121,7 +121,7 @@ export function applyXlsxTransaction(initial, command, { filePath, options, vali
   let recalculateWorkbook = false;
   const retiredDefinedNames = new Set();
   for (const nested of commands) {
-    working = applyOne(working, nested, approval !== undefined, { filePath, options, calculateFeed });
+    working = applyOne(working, nested, approval !== undefined, { filePath, options, calculateFeed, allocateObjectIdentity });
     results.push(working.result);
     if ((nested.kind === 'sheet.moveRange' || nested.kind === 'sheet.copyRange') && working.result.changed) {
       recalculateWorkbook = true;

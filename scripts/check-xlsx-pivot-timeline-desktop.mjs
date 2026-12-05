@@ -8,7 +8,7 @@ const grid='.worksheet-grid';
 const timeline='[data-drawing-kind="timeline"] .worksheet-timeline';
 const sheet='Port summary';
 const state='xl/timelineCaches/inspection-period.xml';
-const report='xl/pivotTables/mokrewPivot1.xml';
+const report='xl/pivotTables/echoInkPivot1.xml';
 const start=timeline+' input[aria-label="起始日期"]';
 const end=timeline+' input[aria-label="截止日期"]';
 const apply=timeline+' button[aria-label="应用日期范围"]';
@@ -57,10 +57,10 @@ export async function checkXlsxPivotTimeline(context) {
 
   const saved=unzipSync(readFileSync(target));
   for(const part of ['xl/worksheets/sheet1.xml','xl/worksheets/sheet3.xml','xl/styles.xml','xl/timelines/inspection-window.xml',
-    'xl/drawings/drawing1.xml','xl/pivotTables/mokrewPivot2.xml','xl/pivotCache/mokrewCache1.xml','xl/pivotCache/mokrewRecords1.xml'])
+    'xl/drawings/drawing1.xml','xl/pivotTables/echoInkPivot2.xml','xl/pivotCache/echoInkCache1.xml','xl/pivotCache/echoInkRecords1.xml'])
     assert.deepEqual(saved[part],original[part],part);
   assert.match(Buffer.from(saved[state]).toString(),/<x15:selection startDate="2026-02-01T00:00:00" endDate="2026-04-20T00:00:00"\/>/u);
-  assert.match(Buffer.from(saved[report]).toString(),/<filter fld="4" type="dateBetween" id="0" name="MokrewTimelineRange">/u);
+  assert.match(Buffer.from(saved[report]).toString(),/<filter fld="4" type="dateBetween" id="0" name="EchoInkTimelineRange">/u);
   await reopenSavedOffice(workbook,grid);
   await gridValue(sheet,'B8','160');
   await range('2026-02-01','2026-04-20');

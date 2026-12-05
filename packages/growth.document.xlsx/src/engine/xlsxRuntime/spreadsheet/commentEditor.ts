@@ -14,6 +14,7 @@ import { createXlsxRichStringElement, validateXlsxRichStringEdit } from './richT
 import { parseXlsxWorkbookModel } from './workbookModel.js';
 import { parseXlsxWorksheetModel } from './worksheetModel.js';
 import { xlsxWorksheetChildOrder } from './worksheetSchema.js';
+import { newXlsxObjectIdentity } from './objectIdentity.js';
 const COMMENTS_CONTENT_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.comments+xml';
 const VML_CONTENT_TYPE = 'application/vnd.openxmlformats-officedocument.vmlDrawing';
 export function applyXlsxSetCommentEdit(entries, edit, threadId) {
@@ -21,6 +22,7 @@ export function applyXlsxSetCommentEdit(entries, edit, threadId) {
     const context = resolveCommentContext(entries, edit.sheetId);
     const cell = formatXlsxCellReference(parseXlsxCellReference(edit.cell));
     const existing = context.model.comments.find(({ reference }) => reference === cell);
+    assertNoteIdentity(edit.noteId, existing);
     if (existing && xlsxThreadPlaceholderId(existing.author.name) !== threadId) {
         throw new Error('This cell already contains a different type of worksheet annotation');
     }
@@ -57,6 +59,7 @@ export function applyXlsxSetCommentEdit(entries, edit, threadId) {
         .find((candidate) => getOoxmlAttribute(candidate, undefined, 'ref') === cell);
     if (!comment) {
         comment = ooxmlElement(ooxmlName(commentList.name.prefix, 'comment', context.inspection.profile.spreadsheetml));
+        setOoxmlAttribute(comment, ooxmlName('', 'guid', ''), threadId ?? newXlsxObjectIdentity(entries));
         commentList.children.push(comment);
     }
     setOoxmlAttribute(comment, ooxmlName('', 'ref', ''), cell);
@@ -134,6 +137,7 @@ export function applyXlsxDeleteCommentEdit(entries, edit, threadId) {
     const context = resolveCommentContext(entries, edit.sheetId);
     const cell = formatXlsxCellReference(parseXlsxCellReference(edit.cell));
     const existing = context.model.comments.find(({ reference }) => reference === cell);
+    assertNoteIdentity(edit.noteId, existing);
     if (!existing || !context.model.commentsPartPath)
         return Object.freeze([]);
     if (xlsxThreadPlaceholderId(existing.author.name) !== threadId) {
@@ -193,6 +197,11 @@ export function applyXlsxDeleteCommentEdit(entries, edit, threadId) {
     removeEmptyRelationshipPart(entries, context.sheet.partPath);
     parseXlsxWorksheetModel(entries, edit.sheetId);
     return Object.freeze(diffXlsxPartState(before, entries));
+}
+function assertNoteIdentity(noteId, existing) {
+    if (noteId !== undefined && existing?.id !== noteId) {
+        throw new Error(`XLSX legacy note was not found: ${noteId}`);
+    }
 }
 function resolveCommentContext(entries, sheetId) {
     if (!sheetId)

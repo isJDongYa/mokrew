@@ -60,6 +60,23 @@ async function verify() {
   const zipSaved = unzipSync(outputBytes);
   const xml = part => Buffer.from(zipSaved[part]).toString();
 
+  test('XLSX-P168 XLSX-P169 XLSX-P170 XLSX-P287 reads authored review coordinates, person records, and VML note anchors', () => {
+    const originalNote = original.comments.find(item => item.reference === 'B4');
+    assert.deepEqual(originalNote.presentation.anchor, {
+      from: { column: 2, columnOffset: 15, row: 3, rowOffset: 2 },
+      to: { column: 5, columnOffset: 31, row: 7, rowOffset: 1 },
+    });
+    assert.equal(note(reopened).reference, 'B4');
+    assert.deepEqual(note(reopened).presentation, originalNote.presentation);
+    const messages = conversation(reopened).messages;
+    assert.deepEqual(messages.slice(0,3).map(message => [message.author.displayName, message.author.userId, message.parentId]), [
+      ['Mira Lee', 'mira.lee', undefined], ['Jon Yu', 'jon.yu', root], ['Ada Ng', 'ada.ng', dispatch],
+    ]);
+    const vml = Object.keys(zipSource).find(part => part.endsWith('.vml') && Buffer.from(zipSource[part]).toString().includes('2, 15, 3, 2, 5, 31, 7, 1'));
+    assert.ok(vml);
+    assert.match(xml(vml), /<x:Anchor>2, 15, 3, 2, 5, 31, 7, 1<\/x:Anchor>/u);
+  });
+
   test('XLSX-E280 edits the source legacy note while preserving author, anchor, and the other worksheet note', () => {
     const originalNote = original.comments.find(item => item.reference === 'B4');
     assert.equal(originalNote.text.text, 'Original supplier note');

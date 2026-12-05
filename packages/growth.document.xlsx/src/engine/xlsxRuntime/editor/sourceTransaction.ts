@@ -7,8 +7,9 @@ import { copyXlsxPackagePart, diffXlsxPartState, snapshotXlsxAuthoredParts, xlsx
 type SourceEntries = ReadonlyMap<string, Uint8Array>;
 type SourceParts = ReadonlyMap<string, XlsxXmlPart>;
 
-export function editXlsxSourceParts(sourceParts: SourceParts, sourceEntries: SourceEntries, apply: (entries: XlsxMutableArchive) => void) {
-  const archive = new XlsxMutableArchive(sourceParts, sourceEntries);
+export function editXlsxSourceParts(sourceParts: SourceParts, sourceEntries: SourceEntries,
+  apply: (entries: XlsxMutableArchive) => void, allocateObjectIdentity?: () => string) {
+  const archive = new XlsxMutableArchive(sourceParts, sourceEntries, allocateObjectIdentity);
   const before = archive[xlsxXmlPartDrafts].snapshot();
   apply(archive);
   const changedParts = Object.freeze(diffXlsxPartState(before, archive));
@@ -22,11 +23,12 @@ class XlsxMutableArchive extends Map<string, Uint8Array> {
   private readonly compiled = new WeakMap<XlsxXmlPart, Uint8Array>();
   readonly [xlsxXmlPartDrafts]: XlsxPartDrafts;
 
-  constructor(parts: SourceParts, entries: SourceEntries) {
+  constructor(parts: SourceParts, entries: SourceEntries, allocateObjectIdentity?: () => string) {
     super();
     this.parts = new Map(parts);
     this.resources = new Map(entries);
     this[xlsxXmlPartDrafts] = {
+      allocateObjectIdentity,
       has: path => this.has(path),
       keys: () => this.keys(),
       delete: path => this.delete(path),

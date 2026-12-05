@@ -28,6 +28,7 @@ import { readXlsxPivotTool } from './ast/pivotTool.js';
 import { readXlsxPivotRevision } from './ast/pivotRevision.js';
 import { readXlsxPivotSlicerOptions } from './spreadsheet/pivotSlicerEditor.js';
 import { retainWorkbookCompatibilityLexicals } from './spreadsheet/compatibilitySource.js';
+import { validXlsxObjectSeed, xlsxObjectIdentityAllocation } from './spreadsheet/objectIdentity.js';
 import { maximumXlsxSheetId, reserveXlsxWorkbookSheetIds, xlsxWorkbookSheetIdCeiling } from './spreadsheet/sheetIdentity.js';
 import { workbookCompatibilityInspection } from './spreadsheet/compatibilityInspection.js';
 import { workbookPackageInspection } from './spreadsheet/packageInspection.js';
@@ -39,7 +40,7 @@ import { readOfficeFileAttachment } from '@mokrew/document/opc/ooxml/embeddedFil
 
 const officeCryptography = { createCipheriv, createDecipheriv, createHash, createHmac, timingSafeEqual };
 const officeEntropy = { bytes: randomBytes };
-const replayWithSheetIdCeiling = 'xlsx.internal.replayWithSheetIdCeiling';
+const replayWithIdentities = 'xlsx.internal.replayWithSheetIdCeiling';
 
 export function createXlsxDocumentSession(filePath, input, options = {}) {
   if (documentFormat(filePath) !== 'xlsx') throw new Error('XLSX document session requires a SpreadsheetML package extension');
@@ -114,7 +115,7 @@ export function createXlsxDocumentSession(filePath, input, options = {}) {
     }
     cleanCursor = cursor;
   };
-  const mutate = (command, { derived = false, savedSheetIdCeiling = 0 } = {}) => {
+  const mutate = (command, { derived = false, savedSheetIdCeiling = 0, savedObjectSeed } = {}) => {
     if (command.kind !== 'document.removeDigitalSignatures' && documentAst.source.signatureParts.length > 0) {
       throw new Error('This OOXML package is digitally signed and is read-only until its signatures are explicitly removed');
     }
@@ -123,9 +124,10 @@ export function createXlsxDocumentSession(filePath, input, options = {}) {
     // Undo restores workbook content, while identities already exposed by the session stay reserved.
     const ceiling = Math.max(issuedSheetIdCeiling, savedSheetIdCeiling);
     const baseAst = reserveXlsxWorkbookSheetIds(documentAst, ceiling);
+    const objectIdentities = xlsxObjectIdentityAllocation(savedObjectSeed);
     const { working, result: change } = applyXlsxTransaction({
       ast: baseAst, sourceEntries, recentCell,
-    }, command, { filePath, options, validationGeneration, calculateFeed });
+    }, command, { filePath, options, validationGeneration, calculateFeed, allocateObjectIdentity: objectIdentities.allocate });
     if (!change.changed) {
       return Object.freeze({ changed: false, changedParts: Object.freeze([]), revision: cursor,
         ...(derived ? { rollback: () => undefined } : {}) });
@@ -144,9 +146,12 @@ export function createXlsxDocumentSession(filePath, input, options = {}) {
       history = history.slice(0, cursor);
       history.push(Object.freeze({ before, after: snapshot(), command, result }));
       cursor += 1;
-      // A replacement history branch must reproduce the same allocation after runtime restart.
+      // Persist the inputs needed to reproduce identities without replaying abandoned edits.
+      const objectSeed = objectIdentities.usedSeed();
+      const replayCommand = baseAst !== before.ast || objectSeed
+        ? { kind: replayWithIdentities, command, ceiling, ...(objectSeed ? { objectSeed } : {}) } : undefined;
       return Object.freeze({ ...result, revision: cursor,
-        ...(baseAst === before.ast ? {} : { replayCommand: { kind: replayWithSheetIdCeiling, command, ceiling } }) });
+        ...(replayCommand ? { replayCommand } : {}) });
     }
     updateHistorySnapshot();
     let active = true;
@@ -168,10 +173,13 @@ export function createXlsxDocumentSession(filePath, input, options = {}) {
     ast: () => documentAst,
     apply: (command) => mutate(command),
     replay(command) {
-      if (command.kind !== replayWithSheetIdCeiling) return mutate(command);
-      if (!Number.isInteger(command.ceiling) || command.ceiling < 1 || command.ceiling > maximumXlsxSheetId
-          || typeof command.command?.kind !== 'string') throw new Error('XLSX worksheet identity history is invalid');
-      return mutate(command.command, { savedSheetIdCeiling: command.ceiling });
+      if (command.kind !== replayWithIdentities) return mutate(command);
+      if (!Number.isInteger(command.ceiling) || command.ceiling < 0 || command.ceiling > maximumXlsxSheetId
+          || typeof command.command?.kind !== 'string'
+          || command.objectSeed !== undefined && !validXlsxObjectSeed(command.objectSeed)) {
+        throw new Error('XLSX identity history is invalid');
+      }
+      return mutate(command.command, { savedSheetIdCeiling: command.ceiling, savedObjectSeed: command.objectSeed });
     },
     applyDerived: (command) => mutate(command, { derived: true }),
     undo() {

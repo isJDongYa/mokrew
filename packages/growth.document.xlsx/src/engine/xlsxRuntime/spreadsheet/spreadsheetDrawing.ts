@@ -11,6 +11,7 @@ import { drawingObjectProperties, readWorksheetAnchorSource, readWorksheetCrop, 
 import { readXlsxChartStyles } from './chartSourceStyles.js';
 import { readXlsxWorksheetControls } from './worksheetFormControls.js';
 import { readWorksheetCamera } from './cameraDrawing.js';
+import { readXlsxDrawingIdentity } from './objectIdentity.js';
 
 const EMU_PER_PIXEL = 9_525;
 
@@ -52,6 +53,9 @@ export function parseXlsxWorksheetDrawings(entries, worksheetRoot, context) {
     }));
     const pkg = officePackageFromArchive(entries);
     const ids = new Set();
+    const identities = new Set();
+    const identityNamespace = root.name.namespaceUri === OOXML_NAMESPACE.spreadsheetDrawing
+        ? OOXML_NAMESPACE.drawingml : OOXML_NAMESPACE.strictDrawingml;
     const anchors = childOoxmlElements(root).map((anchor, index) => {
         if (!isSpreadsheetDrawing(anchor.name.namespaceUri)
             || !['twoCellAnchor', 'oneCellAnchor', 'absoluteAnchor'].includes(anchor.name.localName))
@@ -64,9 +68,13 @@ export function parseXlsxWorksheetDrawings(entries, worksheetRoot, context) {
         if (ids.has(numericId))
             throw new Error(`Duplicate XLSX drawing id: ${numericId}`);
         ids.add(numericId);
+        const identity = readXlsxDrawingIdentity(properties, identityNamespace);
+        const id = `${context.stableSheetId}:drawing:${identity ?? `${partPath}:${numericId}`}`;
+        if (identities.has(id)) throw new Error(`Duplicate XLSX drawing identity: ${id}`);
+        identities.add(id);
         const name = getOoxmlAttribute(properties, undefined, 'name') ?? `Drawing ${numericId}`;
         const common = {
-            id: `${context.stableSheetId}:drawing:${partPath}:${numericId}`,
+            id,
             numericId,
             name,
             ...(getOoxmlAttribute(properties, undefined, 'descr') ? { alt: getOoxmlAttribute(properties, undefined, 'descr') } : {}),

@@ -1,5 +1,6 @@
 import { formatXlsxCellReference, parseXlsxCellRangeReference } from '@mokrew/document/xlsx/cell-reference';
 import type { XlsxPackageSource } from './packageSource.js';
+import { xlsxThreadPlaceholderId } from '../spreadsheet/comments.js';
 
 type Fields = Record<string, unknown>;
 type Scalar = string | number | boolean | null;
@@ -36,6 +37,9 @@ type Worksheet = {
   mergedRanges?: readonly { id: string; reference: string; topLeftCell: string }[];
   tables?: readonly (Structure & { columns?: readonly unknown[] })[];
   drawings?: readonly Structure[];
+  comments?: readonly { id: string; reference: string; author: { name: string }; text: { text: string } }[];
+  reviewConversations?: readonly { reference: string; done: boolean;
+    messages: readonly { id: string; text: string; parentId?: string }[] }[];
   dataValidations?: readonly Structure[];
   conditionalFormattingRules?: readonly Structure[];
   extensions?: readonly Structure[];
@@ -183,6 +187,16 @@ function *sheetObjects(worksheet: Worksheet) {
   for (const merge of worksheet.mergedRanges ?? []) yield { kind: 'merge', ...merge };
   for (const drawing of worksheet.drawings ?? []) {
     yield { kind: 'drawing', drawingKind: drawing.kind, ...pick(drawing, ['id', 'name', 'anchor', 'drawingPartPath', 'external']) };
+  }
+  for (const note of worksheet.comments ?? []) {
+    if (xlsxThreadPlaceholderId(note.author.name)) continue;
+    yield { kind: 'note', id: note.id, reference: note.reference, text: clipped(note.text.text, 240) };
+  }
+  for (const thread of worksheet.reviewConversations ?? []) {
+    for (const message of thread.messages) {
+      yield { kind: 'threadedComment', id: message.id, reference: thread.reference, text: clipped(message.text, 240),
+        done: thread.done, ...(message.parentId ? { parentId: message.parentId } : {}) };
+    }
   }
 }
 

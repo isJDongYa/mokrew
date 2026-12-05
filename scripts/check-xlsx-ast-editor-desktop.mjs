@@ -132,6 +132,9 @@ export async function checkXlsxAstEditor(context) {
   const matchingDrawings = async () => (await host.runtime.dispatch('document.preview', { id: await activeDocument(),
     view: 'xlsx-agent-ast', selector: { scope: 'objects', sheetId: worksheet },
   })).content.xlsx.items.filter(item => item.name === title);
+  const deleteChart = async drawingId => host.runtime.dispatch('document.command', { id: await activeDocument(),
+    command: { kind: 'sheet.deleteDrawing', sheetId: worksheet, drawingId },
+  });
   const matchingCanvases = grid + ' canvas[aria-label=' + JSON.stringify(title) + ']';
   const paint = () => until(() => evaluate(
     'Array.from(document.querySelectorAll(' + JSON.stringify(matchingCanvases) + ')).filter(node => node.getBoundingClientRect().width >= 285).length === 2'),
@@ -145,13 +148,37 @@ export async function checkXlsxAstEditor(context) {
   assert.equal(siblings[0].id, originalChart.id);
   assert.notEqual(siblings[0].id, siblings[1].id);
   await paint();
+  await deleteChart(siblings[1].id);
+  const oneChart = () => until(() => evaluate('document.querySelectorAll(' + JSON.stringify(matchingCanvases) + ').length === 1'),
+    'only the surviving same-name chart is rendered');
+  await oneChart();
+  await addChart(14);
+  const abandoned = (await matchingDrawings())[1];
+  assert.notEqual(abandoned.id, siblings[1].id);
+  await paint();
+  await hit('undo the replacement chart before the new branch', undo);
+  await oneChart();
+  await addChart(14);
+  const replacementDrawings = await matchingDrawings();
+  assert.equal(replacementDrawings[0].id, originalChart.id);
+  for (const stale of [siblings[1], abandoned]) {
+    assert.notEqual(replacementDrawings[1].id, stale.id);
+    await assert.rejects(deleteChart(stale.id), /drawing was not found/u);
+  }
+  await paint();
   await saveDocument();
   await reopenSavedOffice(chartAuthoringFixture, grid);
-  assert.deepEqual(await matchingDrawings(), siblings);
+  assert.deepEqual(await matchingDrawings(), replacementDrawings);
   await paint();
   await shot('xlsx-74-same-name-chart-identities-reopened');
   saveEvidence(chartAuthoringFixture, 'xlsx-74-same-name-chart-identities-reopened.xlsx');
+  await enableEditing();
+  for (const stale of [siblings[1], abandoned]) {
+    await assert.rejects(deleteChart(stale.id), /drawing was not found/u);
+  }
+  await paint();
   passed('XLSX-A002');
+  console.log('Desktop verified retired chart identities for XLSX-A008');
   await toggleMax(false);
 
   await openOffice(worksheetOperations, grid);

@@ -3011,6 +3011,47 @@ test('XLSX-P175 XLSX-P176 XLSX-P177 XLSX-P178 XLSX-P179 records original syntax 
   assert.deepEqual(arguments_.map(argument => [argument.kind, argument.value]), [['boolean', true], ['missing', undefined], ['text', '']]);
 });
 
+test('XLSX-P178 reads signed and mixed literal arrays and retains unsupported authored expressions on save', () => {
+  const sourcePath = fixture('xlsx', 10);
+  const original = readFileSync(sourcePath);
+  const openSample = bytes => engine.xlsx(sourcePath, bytes);
+  const numeric = 'SUM({-1.25E+1,2.5;3,4})';
+  const mixed = 'IFERROR(INDEX({TRUE,"cargo";#N/A,-1.25E+1},2,1),"blocked")';
+  for (const invalid of ['{A1,2}', '{1+2,3}', '{12%,3}', '{(1),2}', '{{1,2},{3,4}}', '{SUM(A1:A2),2}', '{1,2;3}']) {
+    assert.throws(() => inspectXlsxFormula(invalid), /array entries must be scalar constants|rows must have equal width/u, invalid);
+  }
+  const workbook = openSample(original);
+  const sheet = workbookSheetId(workbook, auditName);
+  const edit = (cell, text) => ({ kind: 'sheet.setCell', sheet, cell, value: null, formula: { kind: 'normal', text } });
+  workbook.apply({ kind: 'document.batch', commands: [edit('B20', numeric), edit('B25', mixed)] });
+  workbook.apply({ kind: 'workbook.recalculate' });
+  const saved = workbook.save();
+  const reopened = openSample(saved);
+  assert.equal(nativeFormula(reopened, auditName, 'B20').text, numeric);
+  assert.equal(formulaContent(reopened, auditName, 'B20').value, -3);
+  assert.equal(nativeFormula(reopened, auditName, 'B25').text, mixed);
+  assert.equal(formulaContent(reopened, auditName, 'B25').value, 'blocked');
+  const array = inspectXlsxFormula(mixed).expression.arguments[0].arguments[0];
+  assert.deepEqual(array.rows.map(row => row.map(value => value.kind)), [['boolean','text'],['error','unary']]);
+  assert.equal(array.rows[1][1].operand.lexical, '1.25E+1');
+
+  const parts = unzipSync(original);
+  const part = workbook.ast().workbook.sheets[0].partPath;
+  const source = Buffer.from(parts[part]).toString();
+  const malformedText = 'SUM({A1,2;3,4})';
+  assert.ok(source.includes('SUM({1,2.5;3,4})'));
+  parts[part] = Buffer.from(source.replace('SUM({1,2.5;3,4})', malformedText));
+  const malformed = openSample(zipSync(parts));
+  const syntax = malformed.readWorkbookView({ view: 'formulaAudit', sheet, cell: 'B20', direction: 'precedents' });
+  assert.equal(syntax.formula, malformedText);
+  assert.match(syntax.diagnostic.message, /array entries must be scalar constants/u);
+  malformed.apply({ kind: 'sheet.setCell', sheet, cell: 'A25', value: 'An unrelated value edit' });
+  const preserved = openSample(malformed.save());
+  assert.equal(nativeFormula(preserved, auditName, 'B20').text, malformedText);
+  assert.equal(workbook.state().legacyFallbackCount, 0);
+  writeResult('xlsx-10-array-constants-reopened.xlsx', saved);
+});
+
 test('XLSX-P180 XLSX-P181 XLSX-P182 XLSX-P183 XLSX-P184 parses Excel precedence, explicit groups and all four axis combinations', () => {
   const workbook = open('xlsx', 10);
   const source = nativeFormula(workbook, auditName, 'B18').text;
@@ -3090,6 +3131,33 @@ test('XLSX-P194 XLSX-P195 XLSX-P196 XLSX-P197 XLSX-P198 reads shared followers, 
   assert.equal(formulaContent(saved, sheet, 'F5').value, 58);
   assert.equal(nativeFormula(saved, sheet, 'F5').masterCell, 'F4');
   assert.equal(nativeFormula(saved, sheet, 'H4').range.reference, 'H4:H5');
+});
+
+test('XLSX-P197 writes a row-oriented input table and calculates against its parsed range before saving', () => {
+  const workbook = open('xlsx', 10);
+  const name = 'Q3 data';
+  const sheet = workbookSheetId(workbook, name);
+  assert.equal(workbook.ast().metadataCatalog, undefined);
+  const result = workbook.apply({ kind: 'document.batch', commands: [
+    { kind: 'sheet.setCell', sheet, cell: 'O4', value: null, formula: { kind: 'normal', text: 'B4*2' } },
+    { kind: 'sheet.setCell', sheet, cell: 'P3', value: 16 },
+    { kind: 'sheet.setCell', sheet, cell: 'Q3', value: 19 },
+    { kind: 'sheet.setTypedCell', sheetId: sheet, cell: 'P4', content: { kind: 'number', value: 0 },
+      formula: { kind: 'dataTable', range: 'P4:Q4', rowInput: true, inputCell1: 'B4' } },
+  ] });
+  assert.equal(result.changed, true);
+  const verify = session => {
+    const master = nativeFormula(session, name, 'P4');
+    assert.deepEqual([master.kind, master.range.reference, master.range.startCell, master.rowInput, master.inputCell1],
+      ['dataTable','P4:Q4','P4',true,'B4']);
+    assert.equal(formulaContent(session, name, 'P4').value, 32);
+    assert.equal(formulaContent(session, name, 'Q4').value, 38);
+  };
+  verify(workbook);
+  const bytes = workbook.save();
+  verify(engine.xlsx('row-input-table.xlsx', bytes));
+  assert.match(packagePart(bytes, 'xl/worksheets/sheet4.xml'), /<f\b(?=[^>]*\bt="dataTable")(?=[^>]*\bref="P4:Q4")(?=[^>]*\bdtr="1")/u);
+  writeResult('xlsx-10-row-input-data-table-reopened.xlsx', bytes);
 });
 
 test('XLSX-E150 XLSX-E151 cycles a shared parser reference span and writes the qualified formula into its original cell', () => {

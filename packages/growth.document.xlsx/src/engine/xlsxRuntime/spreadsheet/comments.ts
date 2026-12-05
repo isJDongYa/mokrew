@@ -129,7 +129,7 @@ export function parseXlsxWorksheetComments(entries, context) {
         }
         const shapeId = optionalUnsignedInteger(element, 'shapeId');
         return Object.freeze({
-            id: `${context.stableSheetId}:comment:${range.startCell}`,
+            id: `${context.stableSheetId}:comment:${guid?.toUpperCase() ?? range.startCell}`,
             reference: range.startCell,
             authorId,
             author,

@@ -266,6 +266,7 @@ try {
       cellDiagnostics: ['./check-xlsx-cell-diagnostics-desktop.mjs', 'xlsxCellDiagnosticFixtures', 'checkXlsxCellDiagnostic'],
       sortFilter: ['./check-xlsx-sort-and-filters-desktop.mjs', 'xlsxSortFilterFixtures', 'checkXlsxSortFilter'],
       compatibilityLexicals: ['./check-xlsx-compatibility-lexicals-desktop.mjs', 'xlsxCompatibilityLexicalFixtures', 'checkXlsxCompatibilityLexicals'],
+      referenceApps: ['./check-xlsx-reference-apps-desktop.mjs', 'xlsxReferenceAppFixtures', 'checkXlsxReferenceApps'],
       chartFormat: ['./check-xlsx-chart-format-desktop.mjs', 'chartFormatFixtures', 'checkXlsxChartFormat'],
       linkedWorkbooks: ['./check-xlsx-linked-workbooks-desktop.mjs', 'xlsxLinkedWorkbookFixtures', 'checkXlsxLinkedWorkbooks'],
       sheetOps: ['./check-xlsx-sheet-ops-desktop.mjs', 'xlsxSheetOpsFixtures', 'checkXlsxSheetOps'],

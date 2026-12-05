@@ -5,6 +5,7 @@ import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { unzipSync } from 'fflate';
 import { RunningTree } from '../dist/tree/node_modules/@mokrew/tree/dist/startup.js';
+import { categorySource, chartAuthoringFixture, valueSource } from './check-xlsx-chart-authoring.mjs';
 
 const fixtureDir = join(resolve(process.argv[2] ?? '../../test_echo_code/test1'), '__echoink_document_fixtures__', 'xlsx');
 const output = process.argv[3] && resolve(process.argv[3]);
@@ -327,6 +328,43 @@ test('XLSX-A008 Agent selectors cannot alias deleted or abandoned worksheets aft
     await restart();
     await verify();
     await reopen('xlsx-85-agent-worksheet-identities-reopened.xlsx');
+    await verify();
+  });
+});
+
+test('XLSX-A008 Agent chart IDs target the same entity after history replay and reject deleted identities after reopening', async () => {
+  await workbook(chartAuthoringFixture, async ({ read, edit, restart, reopen, tree, currentId }) => {
+    const name = 'Agent replacement chart';
+    const add = { kind: 'sheet.addChart', sheetId: first, name, title: name, chartType: 'bar',
+      categoriesFormula: categorySource('Column case'), valuesFormula: valueSource('Column case'),
+      seriesName: 'Observed shipments', anchor: { kind: 'oneCell', from: { row: 14, column: 5 }, width: 300, height: 180 } };
+    const command = async input => edit((await read()).document.revision, input);
+    const selected = async () => (await read({ scope: 'objects', sheetId: first })).view.items.find(item => item.name === name);
+    const removal = drawingId => ({ kind: 'sheet.deleteDrawing', sheetId: first, drawingId });
+    await command(add);
+    const removed = await selected();
+    await command(removal(removed.id));
+    await command(add);
+    const abandoned = await selected();
+    await tree.dispatch('document.mode', { id: currentId(), edit: true });
+    await tree.dispatch('document.command', { id: currentId(), direction: 'undo' });
+    await command(add);
+    const replacement = await selected();
+    assert.notEqual(replacement.id, removed.id);
+    assert.notEqual(replacement.id, abandoned.id);
+    assert.equal(replacement.drawingPartPath, removed.drawingPartPath);
+    const verify = async () => {
+      const revision = (await read()).document.revision;
+      for (const stale of [removed, abandoned]) {
+        await assert.rejects(edit(revision, removal(stale.id)), /drawing was not found/u);
+      }
+      assert.equal((await read()).document.revision, revision);
+      assert.deepEqual(await selected(), replacement);
+    };
+    await verify();
+    await restart();
+    await verify();
+    await reopen('xlsx-74-agent-drawing-identity-reopened.xlsx');
     await verify();
   });
 });

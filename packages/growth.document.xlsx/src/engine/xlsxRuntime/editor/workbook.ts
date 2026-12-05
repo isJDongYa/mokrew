@@ -99,8 +99,9 @@ export function applyXlsxWorkbookAstCommand(ast, command, options = {}) {
       normalizeMutation(plan.sheet.id, field.cell, field.content, undefined, 'sheet.setTypedCell')));
   } else mutations = cellMutations(command);
   if (!mutations) return undefined;
-  // Formula group creation and destruction can allocate their own metadata types and records.
-  if (ast.metadataCatalog && mutations.some(mutation => {
+  // A formula group uses the source transaction to refresh its range, members, and metadata together.
+  const editsFormulaCell = command.kind === 'sheet.setCell' || command.kind === 'sheet.setTypedCell';
+  if ((editsFormulaCell || ast.metadataCatalog) && mutations.some(mutation => {
     const sheet = ast.workbook.sheets.find(({ id, name }) => id === mutation.sheet || name === mutation.sheet);
     const previous = ast.worksheets.get(sheet?.id)?.cells.find(cell => cell.reference === mutation.cell);
     return !!previous?.formulaMembership || [previous?.formula, mutation.formula].some(formula => formula && formula.kind !== 'normal');

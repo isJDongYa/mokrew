@@ -127,6 +127,9 @@ export async function checkXlsxSheetOps({openOffice,reopenSavedOffice,saveDocume
   await openContext(renamed);
   await clickReady(item('向右移动工作表'),'move worksheet right menu item');
   await until(async()=>(await snapshot()).sheets[0].name==='Linked summary','worksheet tab order changed on the native model');
+  await until(()=>evaluate(`Array.from(document.querySelectorAll('.worksheet-tabs .worksheet-tab'))
+    .map(tab=>tab.getAttribute('aria-label')).slice(0,2).join('|') === ${JSON.stringify('Linked summary|' + renamed)}`),
+    'the tab strip has painted the new worksheet order');
   await isActive(renamed);
   await openContext(renamed);
   await clickReady(item('工作表标签颜色'),'worksheet tab color menu item');

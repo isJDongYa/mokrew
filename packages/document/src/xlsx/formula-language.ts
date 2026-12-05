@@ -455,7 +455,12 @@ class FormulaParser {
                 // unquoted MDX names. They are lexical members only in this argument.
                 if (cubeMemberArray && this.current().type === 'cube-member') {
                     row.push(node('cubeMember', { value: this.take().value }));
-                } else row.push(this.expression(0, false));
+                } else {
+                    const start = this.current().start;
+                    const item = this.expression(0, false);
+                    if (!arrayConstantItem(item)) formulaSyntax('XLSX array entries must be scalar constants', start);
+                    row.push(item);
+                }
                 if (this.match(','))
                     continue;
                 rows.push(Object.freeze(row));
@@ -471,6 +476,12 @@ class FormulaParser {
         }
         formulaSyntax(`Unexpected XLSX formula token ${current.value || current.type}`, current.start);
     }
+}
+
+function arrayConstantItem(value) {
+    return ['number', 'text', 'boolean'].includes(value.kind)
+        || value.kind === 'error' && value.sheet === undefined && value.workbook === undefined
+        || value.kind === 'unary' && value.operator === '-' && value.operand.kind === 'number';
 }
 
 function referenceOperand(value) {

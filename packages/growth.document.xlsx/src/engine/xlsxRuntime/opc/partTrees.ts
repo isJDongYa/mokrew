@@ -13,6 +13,7 @@ export type XlsxPartDrafts = Omit<OoxmlPartDrafts, 'write'> & {
   write(path: string, tree: XlsxXmlTree): boolean;
   delete(path: string): boolean;
   copy(source: string, target: string): void;
+  allocateObjectIdentity?: () => string;
   snapshot(): PartState;
 };
 

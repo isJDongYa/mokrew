@@ -15,6 +15,7 @@ import { parseXlsxWorkbookModel } from './workbookModel.js';
 import { parseXlsxWorksheetModel } from './worksheetModel.js';
 import { applyXlsxDeleteCommentEdit, applyXlsxSetCommentEdit } from './commentEditor.js';
 import { xlsxThreadPlaceholderId } from './comments.js';
+import { newXlsxObjectIdentity } from './objectIdentity.js';
 
 export function applyXlsxAddThreadedCommentEdit(entries, edit) {
     validateEdit(edit);
@@ -49,8 +50,7 @@ export function applyXlsxAddThreadedCommentEdit(entries, edit) {
     const commentsPart = ensureThreadedCommentsPart(entries, context);
     const commentDocument = readXlsxPartTree(entries, commentsPart);
     const commentRoot = commentDocument.children.find((node) => node.kind === 'element');
-    const count = childOoxmlElements(commentRoot, XLSX_THREADED_COMMENTS_NAMESPACE, 'threadedComment').length;
-    const commentId = guidFor(`comment\0${edit.sheetId}\0${reference}\0${edit.createdAt}\0${edit.text}\0${count}`);
+    const commentId = newXlsxObjectIdentity(entries);
     const prefix = commentRoot.name.prefix;
     const comment = ooxmlElement(ooxmlName(prefix, 'threadedComment', XLSX_THREADED_COMMENTS_NAMESPACE), [
         attribute('ref', reference), attribute('dT', new Date(edit.createdAt).toISOString()), attribute('personId', personId), attribute('id', commentId),
@@ -79,8 +79,7 @@ export function applyXlsxCopyThreadEdit(entries, { source, sourceNote, destinati
     const destinationXml = readXlsxPartTree(entries, destinationPart);
     const destinationRoot = destinationXml.children.find(node => node.kind === 'element');
     const reference = formatXlsxCellReference(parseXlsxCellReference(destinationCell));
-    const ids = new Map(source.messages.map(message => [message.id.toUpperCase(),
-        guidFor(`copy\0${message.id.toUpperCase()}\0${destinationSheetId}\0${reference}`)]));
+    const ids = new Map(source.messages.map(message => [message.id.toUpperCase(), newXlsxObjectIdentity(entries)]));
     const attributeName = name => ooxmlName('', name, '');
     for (const item of childOoxmlElements(sourceRoot, XLSX_THREADED_COMMENTS_NAMESPACE, 'threadedComment')) {
         const id = ids.get(getOoxmlAttribute(item, undefined, 'id')?.toUpperCase());

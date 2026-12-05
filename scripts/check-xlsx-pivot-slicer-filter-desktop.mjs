@@ -10,7 +10,7 @@ const slicer='[data-drawing-kind="slicer"] .worksheet-slicer';
 const name='.worksheet-formula-editing > input:first-child';
 const sheet='Port summary';
 const cache='xl/slicerCaches/mokrewFilter1.xml';
-const pivot='xl/pivotTables/mokrewPivot1.xml';
+const pivot='xl/pivotTables/echoInkPivot1.xml';
 export const xlsxPivotSlicerFilterFixtures=[workbook];
 
 export async function checkXlsxPivotSlicerFilter(context){

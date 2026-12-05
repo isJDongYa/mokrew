@@ -22,6 +22,7 @@ import { insertXlsxCheckbox } from './worksheetFormControls.js';
 import { slicerDrawingNamespace } from './pivotLinkedParts.js';
 import { createOfficeFileAttachment } from '@mokrew/document/opc/ooxml/embeddedFile';
 import { cameraExtensionUri,cameraSourceRange } from './cameraDrawing.js';
+import { identifyXlsxDrawing } from './objectIdentity.js';
 
 const DRAWING_CONTENT_TYPE = 'application/vnd.openxmlformats-officedocument.drawing+xml';
 const CHART_CONTENT_TYPE = 'application/vnd.openxmlformats-officedocument.drawingml.chart+xml';
@@ -707,6 +708,11 @@ function openDrawing(entries, context, partPath) {
     return { document, root, partPath, context };
 }
 function appendDrawing(entries, drawing, anchor, object) {
+    const properties = drawingObjectProperties(object) ?? findOoxmlElements(object, drawing.root.name.namespaceUri, 'cNvPr')[0];
+    if (properties) {
+        const namespace = drawing.root.name.namespaceUri === strictSpreadsheetDrawing ? OOXML_NAMESPACE.strictDrawingml : OOXML_NAMESPACE.drawingml;
+        identifyXlsxDrawing(entries, properties, namespace);
+    }
     drawing.root.children.push(createAnchor(drawing, anchor, object));
     writeXlsxPartTree(entries, drawing.partPath, drawing.document);
 }

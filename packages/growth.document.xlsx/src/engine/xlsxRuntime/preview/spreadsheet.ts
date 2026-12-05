@@ -122,6 +122,7 @@ function parseWorksheet(pkg, worksheetPartPath, options) {
         .map(conversation => conversation.messages[0].id.toUpperCase()));
     const comments = (options.worksheetModel?.comments ?? [])
         .filter(comment => !threadIds.has(xlsxThreadPlaceholderId(comment.author.name))).map((comment) => ({
+        id: comment.id,
         ref: comment.reference,
         author: comment.author.name,
         text: comment.text.text,

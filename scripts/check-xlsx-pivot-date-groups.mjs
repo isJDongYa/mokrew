@@ -19,8 +19,8 @@ const shift='workbook:sheet:3';
 const fields={view:'pivotRevision',sheetId:port,cell:'A3'};
 const details={view:'pivotDetails',sheet:port,cell:'A3'};
 const sheet=which=>({view:'grid',sheet:which,rowStart:3,columnStart:1,rowCount:10,columnCount:3});
-const cachePart='xl/pivotCache/mokrewCache1.xml';
-const tablePart='xl/pivotTables/mokrewPivot1.xml';
+const cachePart='xl/pivotCache/echoInkCache1.xml';
+const tablePart='xl/pivotTables/echoInkPivot1.xml';
 const classify=(pivotId,unit)=>({kind:'sheet.revisePivotFields',sheetId:port,pivotId,rowField:4,columnField:null,valueField:3,subtotal:'sum',
   grouping:unit?{field:4,unit}:null});
 const pairs=data=>data.rows.filter(row=>row.index>=4&&row.index<12).map(row=>row.cells.map(cell=>cell.value));

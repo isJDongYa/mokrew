@@ -4,6 +4,7 @@ import { inspectXlsxPartTree, readXlsxPackageGraph } from '../opc/partTrees.js';
 import { parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
 import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { parseXlsxCellRangeReference } from './cellReference.js';
+import { readXlsxTableIdentity } from './objectIdentity.js';
 
 export function parseXlsxWorksheetTables(entries, worksheetRoot, context) {
     const containers = childOoxmlElements(worksheetRoot, context.namespaceUri, 'tableParts');
@@ -93,7 +94,7 @@ function parseTablePart(entries, partPath, context) {
     if (autoFilter && headerRowCount === 0)
         throw new Error(`XLSX table autoFilter requires a header row: ${name}`);
     return Object.freeze({
-        id: `${context.stableSheetId}:table:${partPath}`,
+        id: `${context.stableSheetId}:table:${readXlsxTableIdentity(root) ?? partPath}`,
         numericId,
         name,
         displayName,
