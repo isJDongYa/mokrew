@@ -4,6 +4,8 @@ import { readArchiveText } from '@mokrew/document/opc/opc/package';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { PptxParseError, pptxParseFailure } from '../parser/diagnostics.js';
 import { processPptxMarkup } from '../parser/markup.js';
+import { PPTX_MAX_SHAPE_ID, PPTX_MAX_SLIDE_ID } from '../ast/nodeIdentity.js';
+import { readPptxRetiredIds } from './identityMarkup.js';
 import {
   ooxmlContentTypeForPart,
   parseOoxmlPackageModel,
@@ -189,6 +191,7 @@ export function inspectPptxPackage(entries) {
     profile,
     contentType,
     identity: MAIN_CONTENT_TYPES[contentType],
+    retiredSlideIds: readPptxRetiredIds(rawRoot, 256, PPTX_MAX_SLIDE_ID),
     documents: Object.freeze({
       presentation: presentationDocument,
     }),
@@ -337,8 +340,9 @@ function declaredPresentationPart({
     throw new Error(`PPTX ${label} relationship type is invalid: ${relationship.type}`);
   }
   const partPath = requiredInternalPart(entries, relationship, label, sourcePart);
-  assertPartRoot(entries, partPath, rootLocalName, profile.presentationml);
-  return Object.freeze({ id, relationshipId, partPath });
+  const raw = assertPartRoot(entries, partPath, rootLocalName, profile.presentationml);
+  return Object.freeze({ id, relationshipId, partPath, ...(expectedKind === 'slide'
+    ? { retiredShapeIds: readPptxRetiredIds(raw, 1, PPTX_MAX_SHAPE_ID) } : {}) });
 }
 
 function optionalSingletonParts(entries, relationships, profile, sourcePart) {
@@ -409,6 +413,7 @@ function assertPartRoot(entries, partPath, localName, namespaceUri) {
   if (raw.name.namespaceUri !== namespaceUri || semantic.name.namespaceUri !== namespaceUri) {
     throw new Error(`PPTX ${localName} namespace does not match the presentation in ${partPath}`);
   }
+  return raw;
 }
 
 export function pptxRelationshipsFor(packageModel, sourcePart) {

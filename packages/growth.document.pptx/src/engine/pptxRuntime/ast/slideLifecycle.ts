@@ -6,6 +6,7 @@ import {
   pptxPartReference,
 } from '../presentation/presentationModel.js';
 import { copiedPptxCommentId } from '../presentation/modernCommentCopies.js';
+import { allocatePptxNativeId, PPTX_MAX_SLIDE_ID } from './nodeIdentity.js';
 
 const DEFAULT_BACKGROUND = Object.freeze({
   kind: 'properties',
@@ -28,7 +29,7 @@ export function addPptxAstSlide(ast, command) {
   const master = layout.master
     ? ast.presentation.masters.find(({ partPath }) => partPath === layout.master.partPath)
     : undefined;
-  const slideId = allocateSlideId(slides);
+  const slideId = allocateSlideId(ast);
   const name = command.name ?? `Slide ${slides.length + 1}`;
   const inheritedBackground = layout.background ?? master?.background ?? DEFAULT_BACKGROUND;
   const emptyElements = Object.freeze([]);
@@ -94,6 +95,7 @@ export function addPptxAstSlide(ast, command) {
         ...ast.structuralEdits,
         Object.freeze({
           kind: 'presentation.addSlide',
+          allocatedSlideId: slideId,
           position,
           name,
           layoutPartPath: layout.partPath,
@@ -131,7 +133,7 @@ export function duplicatePptxAstSlide(ast, command) {
     || ast.commentEdits.some((edit) => edit.slideId === source.id);
   if (sourceHasPendingEdits) return undefined;
 
-  const slideId = allocateSlideId(ast.presentation.slides);
+  const slideId = allocateSlideId(ast);
   const name = command.name ?? `${source.name} (Copy)`;
   const partPath = `ppt/slides/__created-${slideId}.xml`;
   const copy = Object.freeze({
@@ -199,6 +201,7 @@ export function duplicatePptxAstSlide(ast, command) {
         ...ast.structuralEdits,
         Object.freeze({
           kind: 'presentation.duplicateSlide',
+          allocatedSlideId: slideId,
           slideId: source.id,
           position,
           name,
@@ -284,11 +287,8 @@ export function deletePptxAstSlide(ast, command) {
   });
 }
 
-function allocateSlideId(slides) {
-  const ids = slides.map(({ id }) => Number(id)).filter(Number.isSafeInteger);
-  let candidate = Math.max(255, ...ids) + 1;
-  while (slides.some(({ id }) => id === String(candidate))) candidate += 1;
-  return String(candidate);
+function allocateSlideId(ast) {
+  return allocatePptxNativeId([...ast.presentation.slides.map(({ id }) => id), ...ast.retiredIdentities.slides], 256, PPTX_MAX_SLIDE_ID);
 }
 
 function decorateElements(elements, slideId) {

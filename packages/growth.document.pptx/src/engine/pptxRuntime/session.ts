@@ -12,6 +12,7 @@ import { compilePptxArchive } from './compiler/package.js';
 import { pptxPreviewResource, projectPptxPresentationAst } from './render/presentationProjection.js';
 import { applyPptxTransaction } from './editor/transaction.js';
 import { inspectPptxTimingAst } from './ast/timingStructure.js';
+import { retainPptxNodeIdentities } from './ast/nodeIdentity.js';
 import { capturePptxShapes } from './editor/shapeClipboard.js';
 import { previewPptxSvgPaint } from './presentation/editorShapesMedia.js';
 import { isPptxPreviewFontMime, readPptxEmbeddedFont } from './presentation/embeddedFonts.js';
@@ -26,6 +27,7 @@ export function createPptxDocumentSession(filePath, input, options = {}) {
   const { ast: initialAst, entries: initialEntries, physicalEntries: sourcePhysicalEntries } = parsePptxDocument(input);
   let sourceEntries = initialEntries;
   let documentAst = initialAst;
+  let branchIdentityAst;
   let history = [];
   let cursor = 0;
   let revision = 0;
@@ -40,6 +42,8 @@ export function createPptxDocumentSession(filePath, input, options = {}) {
 
   const snapshot = () => Object.freeze({ ast: documentAst, sourceEntries, legacyFallbackCount, revision });
   const restore = (value) => {
+    const lineage = retainPptxNodeIdentities(branchIdentityAst ?? documentAst, value.ast);
+    branchIdentityAst = lineage === value.ast ? undefined : lineage;
     documentAst = value.ast;
     sourceEntries = value.sourceEntries;
     legacyFallbackCount = value.legacyFallbackCount;
@@ -65,12 +69,15 @@ export function createPptxDocumentSession(filePath, input, options = {}) {
   const mutate = (command, { derived = false, baseRevision } = {}) => {
     const before = snapshot();
     const historyBefore = derived ? [...history] : undefined;
-    const candidate = applyPptxTransaction(before, command, options, baseRevision);
+    // A discarded undo branch reserves its IDs for the next real edit without dirtying a clean snapshot.
+    const working = branchIdentityAst ? { ...before, ast: branchIdentityAst } : before;
+    const candidate = applyPptxTransaction(working, command, options, baseRevision);
     const { result } = candidate;
     if (!result.changed) {
       return Object.freeze({ ...result, revision, ...(derived ? { rollback: () => undefined } : {}) });
     }
     documentAst = candidate.ast;
+    branchIdentityAst = undefined;
     sourceEntries = candidate.sourceEntries;
     legacyFallbackCount = candidate.legacyFallbackCount;
     revision += 1;
@@ -192,6 +199,7 @@ export function createPptxDocumentSession(filePath, input, options = {}) {
     close() {
       sourceEntries = new Map();
       documentAst = undefined;
+      branchIdentityAst = undefined;
       history = [];
       cursor = 0;
       cleanCursor = 0;

@@ -7,6 +7,8 @@ import {
   firstDescendant, referencedPptxRelationshipIds, relativeTarget, shapeIdentity,
 } from './editorXmlSupport.js';
 import { pptxRelationshipsFor } from './package.js';
+import { allocatePptxNativeId, PPTX_MAX_SHAPE_ID } from '../ast/nodeIdentity.js';
+import { readPptxRetiredIds } from './identityMarkup.js';
 
 const cacheNamespace = 'http://schemas.microsoft.com/office/drawing/2008/diagram';
 const cacheTypes = new Set(['sp', 'grpSp', 'pic', 'cxnSp']);
@@ -45,10 +47,12 @@ export function splitPptxDiagram(context, frame, source, viewport) {
   const caption = (node, kind) => elementText(firstDescendant(firstChild(node, 'txBody'), 't')).trim()
     || attribute(firstDescendant(node, 'cNvPr'), 'name') || kind;
   const each = nodes => nodes.filter(Boolean);
-  let nextId = Math.max(0, ...allShapeNodes(context.slideRoot).map(item => Number(shapeIdentity(item))).filter(Number.isSafeInteger)) + 1;
+  const usedIds = new Set(['1', ...allShapeNodes(context.slideRoot).map(shapeIdentity),
+    ...readPptxRetiredIds(context.slideRoot, 1, PPTX_MAX_SHAPE_ID)]);
   const next = () => {
-    if (nextId > 4_294_967_295) throw new RangeError('PPTX drawing IDs are exhausted');
-    return nextId++;
+    const id = allocatePptxNativeId(usedIds, 1, PPTX_MAX_SHAPE_ID);
+    usedIds.add(id);
+    return id;
   };
   const nonVisual = (container, detail, identity, name, textBox = false) => p(container, [], [
     p('cNvPr', [plain('id', identity), plain('name', name)]),

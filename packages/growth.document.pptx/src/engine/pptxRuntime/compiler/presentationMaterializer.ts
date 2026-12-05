@@ -1,7 +1,6 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pptx/src/pptxRuntime/ast/presentationMaterializer.mjs
 import {
-  applyPptxAnimationEdit,
   applyPptxAddCommentEdit,
   applyPptxChartDataEdit,
   applyPptxConnectorConnectionsEdit,
@@ -36,6 +35,9 @@ import { applyPptxViewPropertiesEdit } from '../presentation/viewProperties.js';
 import { applyPptxShapeTextCharacters } from '../presentation/editorTextTransition.js';
 import { writePptxDrawingObjectEffect } from '../presentation/pictureShapeEffects.js';
 import { retainPptxCompatibilityBranches } from '../presentation/compatibilityWriteback.js';
+import { writePptxTiming } from './timing.js';
+import { materializePptxRetiredIdentities } from './identityMarkup.js';
+import { writePptxCustomProperties } from './customProperties.js';
 
 export function materializePptxPresentationAst(ast, sourceEntries) {
   assertAst(ast);
@@ -65,11 +67,12 @@ export function materializePptxPresentationAst(ast, sourceEntries) {
   }
   for (const edit of ast.tableEdits) materializeTableEdit(entries, edit);
   for (const edit of ast.commentEdits) materializeCommentEdit(entries, edit);
-  for (const edit of ast.animationEdits) applyPptxAnimationEdit(entries, edit);
   for (const slide of ast.presentation.slides) materializeSlide(entries, ast, slide, dirtyNodeIds);
   for (const edit of ast.chartDataEdits) applyPptxChartDataEdit(entries, edit);
   for (const edit of ast.drawingEffectEdits ?? []) writePptxDrawingObjectEffect(entries, edit);
   materializePresentationProperties(entries, ast, dirtyNodeIds);
+  writePptxCustomProperties(entries, ast);
+  materializePptxRetiredIdentities(entries, ast.retiredIdentities);
   retainPptxCompatibilityBranches(sourceEntries, entries);
   return entries;
 }
@@ -94,6 +97,7 @@ function materializeSlide(entries, ast, slide, dirtyNodeIds) {
     kind: 'presentation.setSlideTransition', slideId: slide.id,
     transition: slide.transition ? structuredClone(slide.transition) : null,
   });
+  if (fields.has('animations')) writePptxTiming(entries, slide);
   for (const element of flattenElements(slide.elements)) materializeElement(entries, ast, slide, element, dirtyNodeIds);
 }
 

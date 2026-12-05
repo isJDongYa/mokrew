@@ -18,6 +18,8 @@ import { validatePptxPackageForSave } from '../presentation/validation.js';
 import { parsePptxPresentationAst } from '../parser/presentation.js';
 import { captureSelectedTiming, mergeSelectedTiming, replacePaintedTiming } from '../ast/shapeClipboardTiming.js';
 import { prepareShapeFormat } from '../ast/shapeFormatPainter.js';
+import { allocatePptxNativeId, PPTX_MAX_SHAPE_ID } from '../ast/nodeIdentity.js';
+import { readPptxRetiredIds } from '../presentation/identityMarkup.js';
 
 const maxArchiveBytes = 20 * 1024 * 1024;
 const maxContentBytes = 60 * 1024 * 1024;
@@ -243,13 +245,13 @@ export function pastePptxShapes(entries, ast, command) {
   const format = formatPaint ? prepareShapeFormat(shapes[0], targetShape, profile, copyNamespaces) : undefined;
   const shapeIds = new Map();
   const usedIds = existingShapeIds(context.slideRoot);
-  let nextId = Math.max(1, ...[...usedIds].map(Number).filter(Number.isSafeInteger));
+  usedIds.add('1');
+  for (const id of readPptxRetiredIds(context.slideRoot, 1, PPTX_MAX_SHAPE_ID)) usedIds.add(id);
   if (targetShape) shapeIds.set(shapeIdentity(shapes[0]), shapeIdentity(targetShape));
   else for (const shape of shapes) for (const identity of identityNodes(shape)) {
     const original = attribute(identity, 'id');
     if (!original || shapeIds.has(original) || !Number.isSafeInteger(Number(original))) throw new Error('PPTX clipboard drawing identities must be unique integers');
-    do { nextId = nextId === 4_294_967_295 ? 1 : nextId + 1 } while (usedIds.has(String(nextId)));
-    const id = String(nextId);
+    const id = allocatePptxNativeId(usedIds, 1, PPTX_MAX_SHAPE_ID);
     usedIds.add(id);
     shapeIds.set(original, id);
     setOoxmlAttribute(identity, localAttribute('id'), id);

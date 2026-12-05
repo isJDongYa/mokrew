@@ -1,8 +1,9 @@
 // @ts-nocheck
 import { discoverOoxmlDigitalSignatureParts } from '@mokrew/document/opc/ooxml/packageModel';
 import { removeOoxmlDigitalSignatures } from '@mokrew/document/opc/ooxml/digitalSignatures';
-import { applyOoxmlCustomPropertyCommand } from '@mokrew/document/opc/ooxml/properties';
+import { editPptxCustomProperty } from './customProperties.js';
 import { applyPptxAstCommand } from './presentationMutations.js';
+import { retainPptxNodeIdentities } from '../ast/nodeIdentity.js';
 import { parsePptxPresentationAst } from '../parser/presentation.js';
 import { materializePptxPresentationAst } from '../compiler/presentationMaterializer.js';
 import { importPptxAstSlides } from './importSlides.js';
@@ -12,7 +13,6 @@ import { pastePptxShapes, pptxShapeClipboardCommands } from './shapeClipboard.js
 import { insertPptxDrawing, isPptxDrawingInsertion } from './insertDrawing.js';
 import { editPptxChartSource, isPptxChartSourceEdit } from './chartSource.js';
 import { editPptxMergeShapes } from './mergeShapes.js';
-import { editPptxInteractiveAnimation, isPptxInteractiveAnimationEdit } from './interactiveAnimations.js';
 import { editPptxConnectorAnchors, isPptxConnectorAnchorEdit } from './connectorAnchors.js';
 import { editPptxShapeGeometry } from './shapeAdjustment.js';
 import { editPptxMath, pptxMathCommands } from './math.js';
@@ -37,7 +37,8 @@ export function applyPptxTransaction(snapshot, command, options = {}, baseRevisi
   let working = { ast: snapshot.ast, sourceEntries: snapshot.sourceEntries, fallbackCount: snapshot.legacyFallbackCount ?? 0 };
   const results = [];
   for (const nested of commands) {
-    working = applyOne(working, nested, options);
+    const next = applyOne(working, nested, options);
+    working = { ...next, ast: retainPptxNodeIdentities(working.ast, next.ast) };
     results.push(working.result);
   }
   return Object.freeze({
@@ -67,10 +68,6 @@ function applyOne(working, command, options) {
     const { ast, changes } = editPptxConnectorAnchors(working.ast, command);
     if (changes.length) validatePptxPackageForSave(materializePptxPresentationAst(ast, working.sourceEntries));
     return { ...working, ast, result: mergeChangeResults(command, changes) };
-  }
-  if (isPptxInteractiveAnimationEdit(working.ast,command)) {
-    const edited = editPptxInteractiveAnimation(materializePptxPresentationAst(working.ast,working.sourceEntries),working.ast,command);
-    if (edited) return { ast:edited.ast,sourceEntries:edited.entries,fallbackCount:working.fallbackCount,result:edited.result };
   }
   if (command.kind === 'presentation.importSlides' || pptxShapeClipboardCommands.has(command.kind)
       || pptxSlideDesignCommands.has(command.kind) || pptxGroupCommands.has(command.kind)
@@ -102,12 +99,15 @@ function applyOne(working, command, options) {
     return { ast: parsePptxPresentationAst(entries), sourceEntries: entries, fallbackCount: working.fallbackCount, result };
   }
   if (command.kind === 'presentation.setCustomProperty') {
-    const entries = materializePptxPresentationAst(working.ast, working.sourceEntries);
-    const receipt = applyOoxmlCustomPropertyCommand(entries, command);
-    const result = legacyChangeResult(command, receipt.changedParts);
-    if (!receipt.changed) return { ...working, result };
+    const edited = editPptxCustomProperty(working.ast, command);
+    if (!edited) return { ...working, result: legacyChangeResult(command, []) };
+    const before = materializePptxPresentationAst(working.ast, working.sourceEntries);
+    const entries = materializePptxPresentationAst(edited.ast, working.sourceEntries);
     validatePptxPackageForSave(entries);
-    return { ast: parsePptxPresentationAst(entries), sourceEntries: entries, fallbackCount: working.fallbackCount, result };
+    return {
+      ...working, ast: edited.ast,
+      result: { ...edited, changedParts: changedArchiveParts(before, entries) },
+    };
   }
   if (command.kind === 'presentation.setSlideTransitionSound') {
     const entries = materializePptxPresentationAst(working.ast, working.sourceEntries);

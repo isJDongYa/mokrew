@@ -17,6 +17,8 @@ import {
   setOoxmlAttribute,
 } from '@mokrew/document/opc/ooxml/xmlAst';
 import { inspectPptxPackage, pptxRelationshipsFor } from './package.js';
+import { allocatePptxNativeId, PPTX_MAX_SHAPE_ID, PPTX_MAX_SLIDE_ID } from '../ast/nodeIdentity.js';
+import { readPptxRetiredIds } from './identityMarkup.js';
 import { pptxAspectRatioMatches } from './aspectRatio.js';
 import { groupTopLevelPptxShapes, ungroupTopLevelPptxShape } from './shapeGrouping.js';
 import { createPptxTableGraphicFrame } from './tableCreation.js';
@@ -743,18 +745,14 @@ function validateBounds(value) {
   return Object.freeze(bounds);
 }
 
-function allocateSlideId(slides) {
-  const ids = slides.map(({ id }) => Number(id)).filter(Number.isSafeInteger);
-  let candidate = Math.max(255, ...ids) + 1;
-  while (slides.some(({ id }) => id === String(candidate))) candidate += 1;
-  return String(candidate);
+function allocateSlideId(slides, retired = [], preferred) {
+  return allocatePptxNativeId([...slides.map(({ id }) => id), ...retired], 256, PPTX_MAX_SLIDE_ID, preferred);
 }
 
-function allocateShapeId(slideRoot) {
-  const ids = allShapeNodes(slideRoot).map(shapeIdentity).map(Number).filter(Number.isSafeInteger);
-  let candidate = Math.max(1, ...ids) + 1;
-  while (ids.includes(candidate)) candidate += 1;
-  return String(candidate);
+function allocateShapeId(slideRoot, preferred = undefined) {
+  const ids = allShapeNodes(slideRoot).map(shapeIdentity);
+  ids.push('1', ...readPptxRetiredIds(slideRoot, 1, PPTX_MAX_SHAPE_ID));
+  return allocatePptxNativeId(ids, 1, PPTX_MAX_SHAPE_ID, preferred);
 }
 
 function allocateRelationshipId(relationships) {

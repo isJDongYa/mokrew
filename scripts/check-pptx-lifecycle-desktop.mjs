@@ -100,6 +100,55 @@ export async function checkPptxLifecycleDesktop(context) {
   await openOffice(source, first);
   await seen(first, title);
   const id = await activeDocument();
+  if (process.env.MOKREW_PPTX_LIFECYCLE_CASE === 'saveRevision') {
+    const rpc = (action, args = {}) => host.runtime.dispatch(action, {
+      workspace: workspace.id, session: originalSession, id, ...args,
+    });
+    await edit();
+    await replace(title, initialDraft);
+    const documents = host.runtime.tree.startById('mokrew.documents');
+    const files = documents.files;
+    const savedFirst = 'concurrent-first-persisted.pptx';
+    let queued;
+    try {
+      documents.files = {
+        ...files,
+        atomicWrite(destination, bytes, mode) {
+          files.atomicWrite(destination, bytes, mode);
+          if (destination === path && !queued) {
+            queued = documents.command(id, command(id, initialDraft, revisedDraft));
+          }
+        },
+      };
+      const checkpoint = await rpc('document.save');
+      assert.ok(queued);
+      const live = await queued;
+      assert.equal(live.cleanCursor, checkpoint.cursor);
+      assert.equal(live.dirty, true);
+      copyFileSync(path, join(project, savedFirst));
+    } finally {
+      documents.files = files;
+    }
+    await toggleMax(false);
+    await showFiles();
+    await openOffice(savedFirst, first);
+    await seen(first, initialDraft);
+    await shot('checklist-pptx-lifecycle-concurrent-first-save');
+    await activate(path);
+    await seen(first, revisedDraft);
+    await rpc('document.save');
+    await reopenSavedOffice(source, first);
+    await seen(first, revisedDraft);
+    await shot('checklist-pptx-lifecycle-concurrent-second-save');
+    if (savedChecklistSamples) {
+      mkdirSync(savedChecklistSamples, { recursive: true });
+      copyFileSync(join(project, savedFirst), join(savedChecklistSamples, 'pptx-36-first-concurrent-save.pptx'));
+      copyFileSync(path, join(savedChecklistSamples, 'pptx-36-second-concurrent-save.pptx'));
+    }
+    await toggleMax(false);
+    passed('PPTX-C010');
+    return;
+  }
   const initial = await status(id);
   await replace(title, initialDraft);
   await readable('switch to the real read-only preview while the draft remains unsaved');

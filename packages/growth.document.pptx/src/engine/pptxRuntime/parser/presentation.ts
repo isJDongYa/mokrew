@@ -49,6 +49,11 @@ export function parsePptxPresentationAst(entries: ReadonlyMap<string, Uint8Array
     kind: PPTX_PRESENTATION_AST_KIND,
     meta: presentation.meta,
     presentation,
+    retiredIdentities: Object.freeze({
+      slides: inspection.retiredSlideIds,
+      shapes: Object.freeze(Object.fromEntries(inspection.parts.slides
+        .filter(slide => slide.retiredShapeIds.length).map(slide => [slide.id, slide.retiredShapeIds]))),
+    }),
     source: buildPptxSource(entries, inspection, resourcePaths, resourceMimeTypes, opaqueMarkup),
     resourcePaths: Object.freeze([...resourcePaths].sort()),
     resourceMimeTypes: Object.freeze(resourceMimeTypes),
@@ -58,7 +63,6 @@ export function parsePptxPresentationAst(entries: ReadonlyMap<string, Uint8Array
     tableEdits: Object.freeze([]),
     commentEdits: Object.freeze([]),
     chartDataEdits: Object.freeze([]),
-    animationEdits: Object.freeze([]),
     shapeStructureEdits: Object.freeze([]),
     structuralEdits: Object.freeze([]),
   });

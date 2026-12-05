@@ -10,7 +10,7 @@ import { pastePptxAstTableRange } from '../ast/tableRange.js';
 import { applyPptxAstSlideTransition } from '../ast/slideTransition.js';
 import { editPptxAstImageProperties } from './imageProperties.js';
 import { editPptxAstMediaProperties } from '../ast/mediaProperties.js';
-import { editPptxAstAnimation } from '../ast/animations.js';
+import { editPptxAstAnimation } from './interactiveAnimations.js';
 import { editPptxAstShapeTreeStructure } from '../ast/shapeTreeStructure.js';
 import { arrangePptxAstShapes } from '../ast/shapeArrangement.js';
 import { editPptxAstTableStructure } from '../ast/tableStructure.js';

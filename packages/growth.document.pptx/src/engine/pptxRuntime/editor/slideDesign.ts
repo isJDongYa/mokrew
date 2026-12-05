@@ -9,7 +9,7 @@ import { ooxmlContentTypeForPart } from '@mokrew/document/opc/ooxml/packageModel
 import { updateOoxmlRelationships } from '@mokrew/document/opc/ooxml/relationships';
 import { getOoxmlAttribute, ooxmlElement, ooxmlName, parseOoxmlXml, serializeOoxmlXml, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import {
-  allocateRelationshipId, allDescendants, allShapeNodes, deletePart, elementChildrenInNamespace, firstChildInNamespace, insertBeforeNamedChildren,
+  allocateRelationshipId, allocateShapeId, allDescendants, allShapeNodes, deletePart, elementChildrenInNamespace, firstChildInNamespace, insertBeforeNamedChildren,
   insertElementAt, relativeTarget, relationshipPart, removeNode, root, shapeIdentity, textElement, transformElement, validateBounds, validateColor,
 } from '../presentation/editorXmlSupport.js';
 import { inspectPptxPackage, pptxRelationshipsFor } from '../presentation/package.js';
@@ -569,7 +569,7 @@ export function editPptxSlideDesign(previous, ast, command) {
         record('property', slide.partPath, kind);
         continue;
       }
-      const shapeId = Math.max(1, ...allShapeNodes(root(document)).map(shapeIdentity).map(Number).filter(Number.isSafeInteger)) + 1;
+      const shapeId = allocateShapeId(root(document));
       const bounds = source?.bounds ?? {
         x: Math.round(width * (numbered ? .86 : .07)), y: Math.round(height * .9),
         width: Math.round(width * (numbered ? .09 : .76)), height: Math.round(height * .075),

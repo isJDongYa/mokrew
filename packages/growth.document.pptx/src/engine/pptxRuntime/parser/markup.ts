@@ -9,6 +9,11 @@ type MarkupNode = {
 };
 type Location = { start: number; end: number };
 const understoodNamespaces: ReadonlySet<string> = SUPPORTED_PPTX_NAMESPACES;
+const nativeTimelines = new WeakMap<MarkupNode, MarkupNode>();
+
+export function sourcePptxTimingMarkup(projected: MarkupNode): MarkupNode {
+  return nativeTimelines.get(projected) ?? projected;
+}
 export type PptxOpaqueMarkup = Readonly<{
   kind: 'unsupported-element' | 'unsupported-attribute' | 'inactive-compatibility-branch';
   partPath: string;
@@ -44,6 +49,11 @@ export function readPptxMarkupPart(entries: ReadonlyMap<string, Uint8Array>, par
         if (kind === 'attribute') preserveAt('unsupported-attribute', node, name);
       },
       onElement(original: MarkupNode, projected: MarkupNode) {
+        if (original.name.localName === 'timing'
+          && (original.name.namespaceUri === OOXML_NAMESPACE.presentationml
+            || original.name.namespaceUri === OOXML_NAMESPACE.strictPresentationml)) {
+          nativeTimelines.set(projected, original);
+        }
         for (const { name } of original.attributes) {
           if (!projected.attributes.some(attribute => attribute.name.qualifiedName === name.qualifiedName)) {
             preserveAt('unsupported-attribute', original, name);

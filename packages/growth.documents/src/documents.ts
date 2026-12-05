@@ -841,7 +841,8 @@ export class Documents {
     const extension = entry.format === 'pdf' ? '.pdf' : extname(entry.name).toLowerCase();
     if (path !== entry.path && extname(path).toLowerCase() !== extension)
       throw new Error('另存路径须使用相同格式');
-    const bytes = await this.serialized(id);
+    const compiledBy = await this.engine(entry);
+    const bytes = Buffer.from(await compiledBy.serialize(id, this.historyLength(entry) === 0));
     for (const companion of entry.pdfXrefCompanions ?? []) {
       if (dirname(path) !== dirname(companion.path)) {
         throw new Error('此 PDF 需要配套交叉引用文件，请保存到所选文件所在的目录。');
@@ -895,7 +896,9 @@ export class Documents {
       throw error;
     }
     const result = this.get(id);
-    (await this.engine(result)).saved(id);
+    // PowerPoint acknowledges the compiled cursor before a queued edit can advance the live AST.
+    if (entry.format === 'pptx') compiledBy.saved(id);
+    else (await this.engine(result)).saved(id);
     return this.view(result);
   }
   async saveProtectedOfficeCopy(id: string, target: string, password: string, revision: unknown, signal: AbortSignal) {

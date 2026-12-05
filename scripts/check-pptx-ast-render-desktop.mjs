@@ -322,9 +322,66 @@ export async function checkPptxAstRenderDesktop({
     } finally { await evaluate('window.pptxRenderFixture?.release?.(); window.pptxRenderFixture?.restore()') }
   }
 
+  async function checkRetiredIdentity() {
+    const oldId = '9';
+    const replacement = 'New drawing with a new native identity';
+    const readShape = async (slideId, shapeId) => dispatch('document.preview', {
+      id: await activeDocument(), view: 'pptx-agent-ast', selector: { scope: 'shape', slideId, shapeId },
+    });
+    const visibleReplacement = async (shapeId) => {
+      const node = ui(shape(1, shapeId));
+      await shown(shape(1, shapeId), 'render the replacement under its newly allocated node');
+      await evaluate(node + '.scrollIntoView({block:"center",inline:"nearest"})');
+      await until(() => evaluate(`(() => {
+        const target = ${node};
+        if (!target || target.textContent.trim() !== ${JSON.stringify(replacement)}) return false;
+        const text = document.createRange();
+        text.selectNodeContents(target);
+        return [...text.getClientRects()].some(bounds => {
+          if (!bounds.width || !bounds.height) return false;
+          const x = bounds.x + bounds.width / 2, y = bounds.y + bounds.height / 2;
+          if (x < 0 || y < 80 || x >= innerWidth || y >= innerHeight - 50) return false;
+          return target.contains(document.elementFromPoint(x, y));
+        });
+      })()`), 'paint the replacement text within the visible canvas');
+    };
+    await openOffice(layers, page(1));
+    await enterEdit();
+    await shown(shape(1, oldId), 'render the original high-ID drawing');
+    const { id: slideId } = (await get()).content.presentation.slides[0];
+    const prior = (await readShape(slideId, oldId)).content.pptx.shape;
+    const reference = await contextReference(shape(1, oldId), await activeDocument(), slideId, oldId);
+    assert.equal(reference.anchor.shapes[0], prior.shapeId);
+    const result = await command({ kind: 'document.batch', commands: [
+      { kind: 'presentation.deleteShape', slideId, shapeId: oldId },
+      { kind: 'presentation.addTextShape', slideId, text: replacement,
+        bounds: { x: 5_100_000, y: 4_900_000, width: 5_700_000, height: 650_000 } },
+    ] });
+    const updated = await get();
+    const created = updated.content.presentation.slides[0].elements.find(element => element.text === replacement);
+    assert.notEqual(created.id, oldId);
+    await loaded(page(1), result.revision);
+    assert.equal(await evaluate('Boolean(' + ui(shape(1, oldId)) + ')'), false);
+    await visibleReplacement(created.id);
+    await assert.rejects(readShape(slideId, reference.anchor.shapes[0]), /形状已失效或不存在/u);
+    await shot('pptx-02-retired-identity-current-canvas');
+    await saveDocument();
+    await reopenSavedOffice(layers, page(1));
+    await visibleReplacement(created.id);
+    const reopened = (await readShape(slideId, created.id)).content.pptx.shape;
+    assert.equal(reopened.text, replacement);
+    assert.equal(reopened.nodeId, created.meta.nodeId);
+    await assert.rejects(readShape(slideId, reference.anchor.shapes[0]), /形状已失效或不存在/u);
+    assert.equal(await evaluate('Boolean(' + ui(shape(1, oldId)) + ')'), false);
+    await shot('pptx-02-retired-identity-reopened');
+    saveWitness(layers, 'pptx-02-retired-identity-desktop-reopened.pptx');
+    writeProof('pptx-02-retired-identity.json', { reference, oldNodeId: prior.nodeId, newNodeId: reopened.nodeId });
+    passed('PPTX-A008');
+  }
+
   await resize(1640, 994);
   const scenarios = { snapshots: checkSnapshots, group: checkGroupSelection, text: checkTextSelection,
-    resources: checkResources, race: checkLateRender };
+    resources: checkResources, race: checkLateRender, identity: checkRetiredIdentity };
   for (const [key, run] of Object.entries(scenarios)) {
     if (process.env.MOKREW_PPTX_AST_RENDER_CASE && process.env.MOKREW_PPTX_AST_RENDER_CASE !== key) continue;
     await run();

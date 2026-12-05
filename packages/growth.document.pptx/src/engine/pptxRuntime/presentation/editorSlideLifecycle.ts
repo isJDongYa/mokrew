@@ -38,7 +38,7 @@ function duplicateSlide(entries, command) {
   const source = requiredSlide(inspection, command.slideId);
   const position = insertionPosition(command.position, inspection.parts.slides.length);
   const partPath = allocateSiblingPart(entries, source.partPath, 'slide');
-  const slideId = allocateSlideId(inspection.parts.slides);
+  const slideId = allocateSlideId(inspection.parts.slides, inspection.retiredSlideIds, command.allocatedSlideId);
   const sourceDocument = parseOoxmlXml(readArchiveText(entries, source.partPath), source.partPath);
   const copyDocument = cloneOoxmlNode(sourceDocument);
   const copyRoot = root(copyDocument);
@@ -281,7 +281,7 @@ function addSlide(entries, command) {
   const sourceDirectory = path.posix.join(path.posix.dirname(inspection.parts.presentation), 'slides');
   const partPath = allocatePart(entries, sourceDirectory, 'slide', '.xml');
   const relationshipId = allocateRelationshipId(pptxRelationshipsFor(inspection.packageModel, inspection.parts.presentation));
-  const slideId = allocateSlideId(inspection.parts.slides);
+  const slideId = allocateSlideId(inspection.parts.slides, inspection.retiredSlideIds, command.allocatedSlideId);
   const p = inspection.profile.presentationml;
   const a = inspection.profile.drawingml;
   const document = {

@@ -12,10 +12,11 @@ const engine = join(tree, 'node_modules/@mokrew/growth.document.pptx/dist/engine
 const { createPptxDocumentSession } = await import(pathToFileURL(engine));
 const original = readFileSync(fixture);
 
-test('PPTX-E278–E290 and E292 edit native timing behavior, reorder and remove while preserving unedited parts', async () => {
+test('PPTX-E281 PPTX-E289 PPTX-E290 PPTX-E292 edit the live timing AST, compile changed slide only, and reopen', async () => {
   const session = createPptxDocumentSession(fixture, original);
   try {
-    const source = session.ast().presentation.slides[0];
+    const originalAst = session.ast();
+    const source = originalAst.presentation.slides[0];
     const originalEntries = session.entries();
     const edit = (action, details) => session.apply({ kind: 'presentation.' + action, slideId: source.id, ...details });
     for (const [shapeId, preset, trigger, extra] of [
@@ -28,13 +29,31 @@ test('PPTX-E278–E290 and E292 edit native timing behavior, reorder and remove 
     const effects = () => session.ast().presentation.slides[0].animations;
     const motion = effects().find(item => item.preset === 'motion-path');
     const path = 'M 0 0 C 0.02 0.01 0.05 0.15 0.14 0.18 L 0.06 0.24 E';
-    edit('updateAnimation', { animationId: motion.id, motionPath: path, accelerate: 30, decelerate: 40 });
+    const beforeTiming = session.ast();
+    const motionEdit = edit('updateAnimation', { animationId: motion.id, motionPath: path, accelerate: 30, decelerate: 40 });
+    assert.deepEqual(motionEdit.changedParts, [source.partPath]);
+    assert.ok(motionEdit.structuralChanges.some(change => change.property === 'timing' && change.after.motionPath === path));
+    assert.equal(beforeTiming.presentation.slides[0].animations.find(item => item.id === motion.id).motionPath, motion.motionPath);
+    assert.equal(session.ast().presentation.slides[0].animations.find(item => item.id === motion.id).motionPath, path);
+    const target = edit('updateAnimation', { animationId: motion.id, trigger: 'shapeClick', triggerShapeId: '7' });
+    assert.ok(target.structuralChanges.some(change => change.after.triggerShapeId === '7'));
+    assert.equal(effects().find(item => item.id === motion.id).triggerShapeId, '7');
     assert.throws(() => edit('updateAnimation', { animationId: motion.id, accelerate: 80 }), /100 percent/u);
     assert.throws(() => edit('updateAnimation', { animationId: motion.id, trigger: 'shapeClick', triggerShapeId: '999' }), /trigger shape was not found/u);
     assert.equal(effects().find(item => item.id === motion.id).accelerate, 30);
     const paragraph = effects().find(item => item.paragraphBuild === 'p');
     edit('moveAnimation', { animationId: motion.id, position: 4 });
     assert.deepEqual(effects().map(item => item.preset), ['fade', 'change-fill-color', 'fade-out', 'appear', 'motion-path']);
+    const workingAst = session.ast();
+    assert.strictEqual(workingAst.source, originalAst.source);
+    assert.ok(Object.isFrozen(workingAst.presentation.slides[0].timing));
+    for (const [index, sibling] of originalAst.presentation.slides.entries()) {
+      if (index) assert.strictEqual(workingAst.presentation.slides[index], sibling);
+    }
+    const preview = session.preview().presentation.slides[0];
+    assert.deepEqual(preview.animations, effects());
+    assert.equal('timing' in preview, false);
+    assert.deepEqual(readFileSync(fixture), original);
     const entryPath = source.partPath;
     const nativeEntries = session.entries();
     for (const [name, bytes] of nativeEntries) {
@@ -44,7 +63,7 @@ test('PPTX-E278–E290 and E292 edit native timing behavior, reorder and remove 
     assert.match(timing, /<p:animEffect transition="out" filter="fade">/u);
     assert.match(timing, /<a:srgbClr[^>]*val="215FAA"\/>/u);
     assert.ok(timing.includes('path="' + path + '"'));
-    assert.match(timing, /<p:cond evt="onClick" delay="0"><p:tgtEl><p:spTgt spid="4"\/>/u);
+    assert.match(timing, /<p:cond evt="onClick" delay="0"><p:tgtEl><p:spTgt spid="7"\/>/u);
     assert.match(timing, /<p:bldP spid="7" grpId="[0-9]+" build="p"\/>/u);
     assert.equal((await session.validateSchema({})).invalidParts, 0);
     mkdirSync(output, { recursive: true });
@@ -58,7 +77,7 @@ test('PPTX-E278–E290 and E292 edit native timing behavior, reorder and remove 
         ['appear', 'onClick', 0, 500], ['motion-path', 'shapeClick', 0, 900],
       ]);
       const cue = rebuilt.at(-1);
-      assert.deepEqual([cue.id, cue.triggerShapeId, cue.motionPath, cue.accelerate, cue.decelerate], [motion.id, '4', path, 30, 40]);
+      assert.deepEqual([cue.id, cue.triggerShapeId, cue.motionPath, cue.accelerate, cue.decelerate], [motion.id, '7', path, 30, 40]);
       assert.equal(rebuilt[1].color, '#215FAA');
       assert.equal(rebuilt[2].repeatTimes, 2);
       assert.equal(rebuilt[3].paragraphBuild, 'p');
@@ -67,5 +86,19 @@ test('PPTX-E278–E290 and E292 edit native timing behavior, reorder and remove 
     edit('removeAnimation', { animationId: paragraph.id });
     assert.doesNotMatch(Buffer.from(session.entries().get(entryPath)).toString(), /<p:bldP /u);
     assert.equal(effects().some(item => item.id === paragraph.id), false);
+    const beforeRemoval = session.ast();
+    const removed = edit('removeAnimation', { animationId: motion.id });
+    assert.ok(removed.structuralChanges.some(change => change.kind === 'delete' && change.position === 3));
+    assert.strictEqual(beforeRemoval.source, session.ast().source);
+    assert.equal(beforeRemoval.presentation.slides[0].animations.at(-1).id, motion.id);
+    assert.ok(!effects().some(item => item.id === motion.id));
+    const removal = join(output, 'pptx-58-animation-removal-reopened.pptx');
+    writeFileSync(removal, session.serialize());
+    const reopenedRemoval = createPptxDocumentSession(removal, readFileSync(removal));
+    try {
+      assert.deepEqual(reopenedRemoval.ast().presentation.slides[0].animations, effects());
+      assert.doesNotMatch(Buffer.from(reopenedRemoval.entries().get(entryPath)).toString(), /interactiveSeq|<p:bldP /u);
+    } finally { reopenedRemoval.close() }
+    assert.deepEqual(readFileSync(fixture), original);
   } finally { session.close() }
 });

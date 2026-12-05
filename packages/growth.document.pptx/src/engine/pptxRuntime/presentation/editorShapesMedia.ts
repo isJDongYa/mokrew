@@ -42,8 +42,10 @@ import {
 import { referencedPptxRelationshipIds } from './editorXmlSupport.js';
 import { powerpoint2010Media } from './editorXmlSupport.js';
 import { PPTX_SVG_EXTENSION_URI, PPTX_SVG_MIME, isPptxSvg, pptxPictureMeasurements } from './pictureResources.js';
+import { retainPptxCompatibilityBranches } from './compatibilityWriteback.js';
 export function applyPptxDeleteShapeEdit(entries, command) {
   const context = slideEditContext(entries, command.slideId);
+  const source = new Map([[context.slide.partPath, entries.get(context.slide.partPath)]]);
   const target = requiredShape(context.slideRoot, command.shapeId);
   const shapeId = shapeIdentity(target);
   const relationshipIds = relationshipReferences(target);
@@ -69,6 +71,7 @@ export function applyPptxDeleteShapeEdit(entries, command) {
     }
   }
   writeArchiveText(entries, context.slide.partPath, serializeOoxmlXml(context.slideDocument));
+  retainPptxCompatibilityBranches(source, entries);
 }
 
 export function applyPptxConnectorConnectionsEdit(entries, command) {
@@ -254,8 +257,7 @@ export function applyPptxAddTextShapeEdit(entries, command) {
   const shapeTree = firstDescendant(context.slideRoot, 'spTree');
   if (!shapeTree) throw new Error(`PPTX slide shape tree is missing: ${context.slide.partPath}`);
   const profile = context.inspection.profile;
-  const shapeId = command.shapeId === undefined ? allocateShapeId(context.slideRoot) : validatedId(command.shapeId, 'shapeId');
-  if (allShapeNodes(context.slideRoot).some((shape) => shapeIdentity(shape) === shapeId)) throw new Error(`PPTX shape Id already exists: ${shapeId}`);
+  const shapeId = allocateShapeId(context.slideRoot, command.shapeId);
   const p = profile.presentationml;
   const a = profile.drawingml;
   const body = createTextBody(validateParagraphs(command.paragraphs ?? [{ runs: [{ text: command.text ?? '' }] }]), profile);
@@ -296,8 +298,7 @@ export function applyPptxAddShapeEdit(entries, command) {
   const shapeTree = firstDescendant(context.slideRoot, 'spTree');
   if (!shapeTree) throw new Error(`PPTX slide shape tree is missing: ${context.slide.partPath}`);
   const profile = context.inspection.profile;
-  const shapeId = command.shapeId === undefined ? allocateShapeId(context.slideRoot) : validatedId(command.shapeId, 'shapeId');
-  if (allShapeNodes(context.slideRoot).some((shape) => shapeIdentity(shape) === shapeId)) throw new Error(`PPTX shape Id already exists: ${shapeId}`);
+  const shapeId = allocateShapeId(context.slideRoot, command.shapeId);
   const p = profile.presentationml;
   const a = profile.drawingml;
   const shapeProperties = ooxmlElement(ooxmlName('p', 'spPr', p), [], [
@@ -332,8 +333,7 @@ export function applyPptxAddConnectorEdit(entries, command) {
   const shapeTree = firstDescendant(context.slideRoot, 'spTree');
   if (!shapeTree) throw new Error(`PPTX slide shape tree is missing: ${context.slide.partPath}`);
   const profile = context.inspection.profile;
-  const shapeId = command.shapeId === undefined ? allocateShapeId(context.slideRoot) : validatedId(command.shapeId, 'shapeId');
-  if (allShapeNodes(context.slideRoot).some((shape) => shapeIdentity(shape) === shapeId)) throw new Error(`PPTX shape Id already exists: ${shapeId}`);
+  const shapeId = allocateShapeId(context.slideRoot, command.shapeId);
   const start = validatedConnectorConnection(context.slideRoot, shapeId, command.startConnection ?? null, 'startConnection');
   const end = validatedConnectorConnection(context.slideRoot, shapeId, command.endConnection ?? null, 'endConnection');
   const p = profile.presentationml;
@@ -374,8 +374,7 @@ export function applyPptxAddTableEdit(entries, command) {
   const bounds = validateBounds(command.bounds);
   const shapeTree = firstDescendant(context.slideRoot, 'spTree');
   if (!shapeTree) throw new Error(`PPTX slide shape tree is missing: ${context.slide.partPath}`);
-  const shapeId = command.shapeId === undefined ? allocateShapeId(context.slideRoot) : validatedId(command.shapeId, 'shapeId');
-  if (allShapeNodes(context.slideRoot).some((shape) => shapeIdentity(shape) === shapeId)) throw new Error(`PPTX shape Id already exists: ${shapeId}`);
+  const shapeId = allocateShapeId(context.slideRoot, command.shapeId);
   const table = createPptxTableGraphicFrame({
     profile: context.inspection.profile,
     shapeId,
@@ -396,8 +395,7 @@ export function applyPptxAddChartEdit(entries, command) {
   const bounds = validateBounds(command.bounds);
   const shapeTree = firstDescendant(context.slideRoot, 'spTree');
   if (!shapeTree) throw new Error(`PPTX slide shape tree is missing: ${context.slide.partPath}`);
-  const shapeId = command.shapeId === undefined ? allocateShapeId(context.slideRoot) : validatedId(command.shapeId, 'shapeId');
-  if (allShapeNodes(context.slideRoot).some((shape) => shapeIdentity(shape) === shapeId)) throw new Error(`PPTX shape Id already exists: ${shapeId}`);
+  const shapeId = allocateShapeId(context.slideRoot, command.shapeId);
   const chartPart = allocatePart(entries, path.posix.join(path.posix.dirname(context.inspection.parts.presentation), 'charts'), 'chart', '.xml');
   const workbookPart = allocatePart(entries, path.posix.join(path.posix.dirname(context.inspection.parts.presentation), 'embeddings'), 'mokrew-chart-', '.xlsx');
   const relationshipId = allocateRelationshipId(context.slide.relationships);
@@ -443,8 +441,7 @@ export function applyPptxAddImageEdit(entries, command) {
   const slot = validateBounds(command.bounds);
   const image = pictureInput(command);
   const bounds = command.fitImage === true ? fitPicture(slot, image.dimensions) : slot;
-  const shapeId = command.shapeId === undefined ? allocateShapeId(context.slideRoot) : validatedId(command.shapeId, 'shapeId');
-  if (allShapeNodes(context.slideRoot).some((shape) => shapeIdentity(shape) === shapeId)) throw new Error(`PPTX shape Id already exists: ${shapeId}`);
+  const shapeId = allocateShapeId(context.slideRoot, command.shapeId);
   const profile = context.inspection.profile;
   const p = profile.presentationml;
   const a = profile.drawingml;
@@ -569,8 +566,7 @@ function applyPptxAddMediaEdit(entries, command, media) {
     target: relativeTarget(context.slide.partPath, mediaPart),
     targetMode: 'Internal',
   }] });
-  const shapeId = command.shapeId === undefined ? allocateShapeId(context.slideRoot) : validatedId(command.shapeId, 'shapeId');
-  if (allShapeNodes(context.slideRoot).some((shape) => shapeIdentity(shape) === shapeId)) throw new Error(`PPTX shape Id already exists: ${shapeId}`);
+  const shapeId = allocateShapeId(context.slideRoot, command.shapeId);
   const profile = context.inspection.profile;
   const p = profile.presentationml;
   const a = profile.drawingml;

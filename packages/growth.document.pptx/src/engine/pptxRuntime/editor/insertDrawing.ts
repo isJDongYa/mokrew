@@ -7,6 +7,7 @@ import {
 import { applyPptxAddAttachmentEdit } from '../presentation/editorEmbeddedObject.js';
 import { applyPptxAddInkEdit } from '../presentation/slideInk.js';
 import { validatePptxPackageForSave } from '../presentation/validation.js';
+import { retainPptxCompatibilityBranches } from '../presentation/compatibilityWriteback.js';
 import { parsePptxPresentationAst } from '../parser/presentation.js';
 
 const writers = new Map([
@@ -27,6 +28,7 @@ export function insertPptxDrawing(previous, ast, command) {
   if (!before) throw new Error('PPTX slide was not found: ' + command.slideId);
   const entries = new Map(previous);
   const affectedParts = writers.get(command.kind)(entries, command);
+  retainPptxCompatibilityBranches(previous, entries);
   validatePptxPackageForSave(entries);
   const updated = parsePptxPresentationAst(entries);
   const slide = updated.presentation.slides.find(item => item.id === command.slideId);

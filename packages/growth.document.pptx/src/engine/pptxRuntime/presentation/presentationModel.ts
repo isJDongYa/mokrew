@@ -1,8 +1,9 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pptx/src/pptxRuntime/presentation/presentationModel.mjs
+import { freezePptxTiming, pptxTimingNodeIds, projectPptxAnimations } from '../ast/timingModel.js';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
-import { readPptxMarkupPart } from '../parser/markup.js';
+import { readPptxMarkupPart, sourcePptxTimingMarkup } from '../parser/markup.js';
 import {
   inspectPptxPackage,
   pptxRelationshipsFor,
@@ -213,7 +214,7 @@ function parseSlide({ readMarkup, slideSize, addResource, commentAuthors, modern
     theme,
     inheritedTextStyles: placeholder => inheritedPlaceholderTextStyles(placeholder, layout, master, textStylesByPart, defaultTextStyle),
   });
-  const timing = firstChild(slideRoot, 'timing');
+  const timing = firstChildInNamespace(slideRoot, 'timing', profile.presentationml);
   const elements = attachMediaPlayback(
     resolveSlidePlaceholders(rawElements, layout?.elements ?? [], master?.elements ?? [], {
       directPartPath: record.partPath, layoutPartPath: layout?.partPath, masterPartPath: master?.partPath,
@@ -264,9 +265,17 @@ function parseSlide({ readMarkup, slideSize, addResource, commentAuthors, modern
     ...(models3d.length ? { models3d } : {}),
     ...(attachedMetadata ? { attachedMetadata } : {}),
     transition: parseTransition(firstChild(slideRoot, 'transition'), record.relationships, addResource),
-    animations: parseAnimations(timing),
-    timingNodeIds: Object.freeze(elementDescendants(timing, 'cTn')
-      .map((node) => attribute(node, 'id')).filter(Boolean)),
+    ...(timing ? {
+      timing: freezePptxTiming(sourcePptxTimingMarkup(timing)),
+      timingPrefix: slideRoot.name.prefix,
+      timingAttributes: Object.freeze(slideRoot.attributes.filter(({ name }) =>
+        name.namespaceUri === OOXML_NAMESPACE.xmlns || name.namespaceUri === OOXML_NAMESPACE.markupCompatibility).map(attribute => {
+        Object.freeze(attribute.name);
+        return Object.freeze(attribute);
+      })),
+    } : {}),
+    animations: projectPptxAnimations(timing),
+    timingNodeIds: pptxTimingNodeIds(timing),
     customerData: parseRelationshipReferences(firstChild(slideRoot, 'custDataLst')),
     tags: parseRelationshipReferences(firstChild(commonSlide, 'tags')),
   });
@@ -618,94 +627,6 @@ function parseTransition(node, relationships = [], addResource = () => '') {
     }) : undefined,
     stopSound: firstDescendant(soundAction, 'endSnd') ? true : undefined,
   }));
-}
-
-function parseAnimations(timing) {
-  if (!timing) return Object.freeze([]);
-  const output = [];
-  const builds = new Map(elementChildren(firstChild(timing, 'bldLst'), 'bldP').map(entry =>
-    [attribute(entry, 'spid') + ':' + attribute(entry, 'grpId'), entry]));
-  const clickTrigger = node => {
-    const start = firstChild(node, 'stCondLst');
-    const condition = elementChildren(start, 'cond').find(item => attribute(item, 'evt') === 'onClick' && firstDescendant(item, 'spTgt'));
-    return attribute(firstDescendant(condition, 'spTgt'), 'spid');
-  };
-  const walk = (node, inheritedTrigger) => {
-    const isTimeNode = node.name.localName === 'cTn';
-    const shapeTrigger = isTimeNode ? clickTrigger(node) ?? inheritedTrigger : inheritedTrigger;
-    const presetId = isTimeNode ? attribute(node, 'presetID') : undefined;
-    if (presetId) readEffect(node, presetId, shapeTrigger);
-    for (const child of elementChildren(node)) walk(child, shapeTrigger);
-  };
-  const readEffect = (node, presetId, shapeTrigger) => {
-    const filter = firstChild(firstChild(node, 'childTnLst'), 'animEffect');
-    const timed = attribute(filter,'filter') === 'fade' && attribute(filter,'transition') === 'in' ? filter : node;
-    const behavior = firstDescendant(timed, 'cBhvr');
-    const target = firstDescendant(behavior ?? node, 'spTgt');
-    const condition = firstDescendant(firstChild(node, 'stCondLst'), 'cond');
-    const bookmarkTarget = elementDescendants(condition, 'bmkTgt')
-      .find(({ name }) => name.namespaceUri === OOXML_NAMESPACE.powerpoint2010);
-    const behaviorTimeNode = firstDescendant(behavior, 'cTn');
-    const repeated = attribute(node, 'repeatCount');
-    const color = attribute(firstDescendant(firstChild(firstDescendant(node, 'animClr'), 'to'), 'srgbClr'), 'val');
-    const build = builds.get(attribute(target, 'spid') + ':' + attribute(node, 'grpId'));
-    const paragraphRange = firstDescendant(target, 'pRg');
-    output.push(Object.freeze(compact({
-      id: attribute(node, 'id') ?? '',
-      behaviorTimeNodeId: attribute(behaviorTimeNode, 'id'),
-      presetId: integer(presetId, 0),
-      presetClass: attribute(node, 'presetClass'),
-      presetSubtype: optionalInteger(attribute(node, 'presetSubtype')),
-      preset: animationPreset(attribute(node, 'presetClass'), integer(presetId, 0)),
-      trigger: bookmarkTarget ? 'mediaBookmark' : shapeTrigger ? 'shapeClick' : animationTrigger(attribute(node, 'nodeType')),
-      triggerShapeId: bookmarkTarget ? undefined : shapeTrigger,
-      sequenceTrigger: shapeTrigger ? animationTrigger(attribute(node, 'nodeType')) : undefined,
-      mediaBookmarkTrigger: bookmarkTarget ? Object.freeze({
-        mediaShapeId: attribute(bookmarkTarget, 'spid') ?? '',
-        bookmarkName: attribute(bookmarkTarget, 'bmkName') ?? '',
-      }) : undefined,
-      targetShapeId: attribute(target, 'spid'),
-      delayMs: duration(attribute(condition, 'delay')),
-      durationMs: duration(attribute(node, 'dur') ?? (timed !== node ? attribute(behaviorTimeNode, 'dur') : undefined)),
-      repeatCount: repeated,
-      repeatTimes: animationPercentage(repeated),
-      accelerate: animationPercentage(attribute(node, 'accel')),
-      decelerate: animationPercentage(attribute(node, 'decel')),
-      color: /^[0-9a-f]{6}$/iu.test(color ?? '') ? '#' + color.toUpperCase() : undefined,
-      motionPath: attribute(firstDescendant(node, 'animMotion'), 'path'),
-      paragraphBuild: attribute(build, 'build'),
-      paragraphStart: optionalInteger(attribute(paragraphRange, 'st')),
-      paragraphEnd: optionalInteger(attribute(paragraphRange, 'end')),
-      autoReverse: optionalBoolean(attribute(node, 'autoRev')),
-      fill: attribute(node, 'fill'),
-      restart: attribute(node, 'restart'),
-    })));
-  };
-  walk(timing);
-  return Object.freeze(output);
-}
-
-function animationPercentage(value) {
-  if (value === undefined || value === 'indefinite') return undefined;
-  const number = value.endsWith('%') ? Number.parseFloat(value) : Number(value) / 1000;
-  return Number.isFinite(number) ? number : undefined;
-}
-
-function animationTrigger(nodeType) {
-  return ({
-    clickEffect: 'onClick',
-    withEffect: 'withPrevious',
-    afterEffect: 'afterPrevious',
-  })[nodeType] ?? 'onClick';
-}
-
-function animationPreset(presetClass, presetId) {
-  const common = {
-    'entr:1': 'appear', 'entr:2': 'fly-in', 'entr:10': 'fade',
-    'exit:1': 'disappear', 'exit:2': 'fly-out', 'exit:10': 'fade-out',
-    'emph:1': 'change-fill-color', 'path:1': 'motion-path',
-  };
-  return common[`${presetClass}:${presetId}`] ?? `preset-${presetClass ?? 'unknown'}-${presetId}`;
 }
 
 function parseSections(rootElement) {

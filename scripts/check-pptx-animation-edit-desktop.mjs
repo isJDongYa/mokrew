@@ -94,12 +94,18 @@ export async function checkPptxAnimationEditDesktop(context) {
     const shape = ${ui(editShape('5'))};
     if (!button || !shape) return;
     button.click();
-    return { effects: shape.getAnimations().map(animation => animation.effect.getTiming()),
-      layer: shape.closest('.slide-surface')?.outerHTML.slice(0,300),
-      reduced: matchMedia('(prefers-reduced-motion: reduce)').matches };
-  })()`), 'access the selected native animation and slide canvas');
-  assert.ok(preview.effects.some(effect => effect.duration === 1000), JSON.stringify(preview));
-  await until(() => evaluate(ui(editShape('5')) + '?.getAnimations().some(item => item.effect.getTiming().duration === 1000)'), 'preview the selected effect on the real canvas');
+    return {
+      effects: shape.getAnimations().map(({ effect }) => ({
+        duration: effect.getTiming().duration,
+        targetMatches: effect.target === shape,
+        opacity: effect.getKeyframes().map(frame => frame.opacity),
+      })),
+      reduced: matchMedia('(prefers-reduced-motion: reduce)').matches,
+    };
+  })()`), 'start the selected native animation on the real slide canvas');
+  assert.equal(preview.reduced, false);
+  assert.ok(preview.effects.some(({ duration, targetMatches, opacity }) =>
+    duration === 1000 && targetMatches && opacity.join(',') === '0,1'), JSON.stringify(preview));
   await shot('checklist-pptx-58-animation-pane-preview');
 
   await saveDocument();

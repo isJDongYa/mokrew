@@ -18,6 +18,7 @@ import { applyPptxShowOrganizationEdit } from '../presentation/editorPresentatio
 import { inspectPptxPackage, pptxRelationshipsFor } from '../presentation/package.js';
 import { validatePptxPackageForSave } from '../presentation/validation.js';
 import { parsePptxPresentationAst } from '../parser/presentation.js';
+import { allocatePptxNativeId, PPTX_MAX_SLIDE_ID } from '../ast/nodeIdentity.js';
 
 const MAX_SOURCE_BYTES = 20 * 1024 * 1024;
 const MASTER_ID_START = 2_147_483_648;
@@ -70,8 +71,7 @@ export function importPptxAstSlides(entries, previousAst, command) {
     for (const layout of elementChildrenInNamespace(list, 'sldLayoutId', presentationml)) masterIds.add(Number(getOoxmlAttribute(layout, '', 'id')));
   }
   const namedLayouts = new Map();
-  const slideIds = new Set(into.parts.slides.map(slide => Number(slide.id)).filter(Number.isSafeInteger));
-  let nextSlideId = Math.max(255, ...slideIds);
+  const slideIds = new Set([...into.parts.slides.map(slide => slide.id), ...into.retiredSlideIds]);
   let nextMasterId = MASTER_ID_START;
   let importedNotesMaster;
   let legacyAuthorIds;
@@ -137,12 +137,11 @@ export function importPptxAstSlides(entries, previousAst, command) {
 
   const slideList = presentationList('sldIdLst', ['sldSz', 'notesSz', 'smartTags', 'embeddedFontLst', 'custShowLst', 'photoAlbum', 'custDataLst', 'kinsoku', 'defaultTextStyle', 'modifyVerifier', 'extLst']);
   const insertedSlides = slides.map((slide, index) => {
-    do { nextSlideId = nextSlideId >= MASTER_ID_START - 1 ? 256 : nextSlideId + 1 } while (slideIds.has(nextSlideId));
-    slideIds.add(nextSlideId);
+    const id = allocatePptxNativeId(slideIds, 256, PPTX_MAX_SLIDE_ID);
+    slideIds.add(id);
     const copied = reserve(slide.partPath);
     unselected.delete(slide.partPath);
     const relationshipId = addPresentationRelationship('slide', copied);
-    const id = String(nextSlideId);
     insertElementAt(slideList, 'sldId', position + index, addDeclaration(slideList, 'sldId', relationshipId, id));
     return id;
   });

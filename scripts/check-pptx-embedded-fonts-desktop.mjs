@@ -4,6 +4,8 @@ import { join } from 'node:path';
 import { unzipSync } from 'fflate';
 
 const name = 'pptx-46-embedded-font-metrics-and-fallback.pptx';
+const embeddedFamily = 'Echo Ink Fixture Metric';
+const missingFamily = 'Echo Ink Absent Slide Typeface 64';
 export const pptxEmbeddedFontFixtures = [name];
 export async function checkPptxEmbeddedFontsDesktop(context) {
   const { openOffice, reopenSavedOffice, saveDocument, evaluate, until, shot, passed, hit, valueOf, toggleMax,
@@ -24,7 +26,7 @@ export async function checkPptxEmbeddedFontsDesktop(context) {
     await hit('single slide reader','.document-reading-controls:not([hidden]) .page-mode-controls button:nth-of-type(2)');
   }
   async function inspectEmbedded() {
-    await exists(face(1,4) + '[data-slide-font-embedded="mokrew Fixture Metric"]','native embedded family used');
+    await exists(face(1,4) + '[data-slide-font-embedded=' + JSON.stringify(embeddedFamily) + ']', 'native embedded family used');
     const metrics = await evaluate(`(() => {
       const spec = ${JSON.stringify([4,5,6,7].map(id => face(1,id)))}.map(selector => document.querySelector(selector));
       const resolved = spec.map(node => {
@@ -37,13 +39,27 @@ export async function checkPptxEmbeddedFontsDesktop(context) {
       const installed = [...document.fonts].filter(font => font.family === resolved[0].family).map(font => [font.weight,font.style,font.status]);
       return { resolved, installed };
     })()`);
-    assert.ok(metrics.resolved.every(run => run.family.startsWith('mokrew Slide Font') && run.nodeMode === 'mokrew Fixture Metric'));
+    assert.ok(metrics.resolved.every(run => run.family.startsWith('mokrew Slide Font') && run.nodeMode === embeddedFamily));
     assert.deepEqual(metrics.resolved.map(run => [run.weight,run.style]),[['400','normal'],['700','normal'],['400','italic'],['700','italic']]);
     assert.deepEqual(metrics.installed.sort(),[
       ['bold','italic','loaded'],['bold','normal','loaded'],['normal','italic','loaded'],['normal','normal','loaded'],
     ]);
     assert.ok(metrics.resolved.every(run => run.width > 20));
     return metrics.resolved.map(run => run.width);
+  }
+  async function inspectSubstitution(width) {
+    await exists(face(2,4) + '[data-slide-font-missing=' + JSON.stringify(missingFamily) + '][data-slide-font-substitute="sans-serif"]',
+      'missing source font renders with explicit substitute');
+    const missing = '.document-pane .word-font-warning:not([hidden])';
+    await hit('show missing font substitutions', missing);
+    await exists('[role=menuitem][aria-label=' + JSON.stringify(missingFamily + ' · 已替换为 sans-serif') + ']',
+      'status names original and substituted face');
+    await call('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',windowsVirtualKeyCode:27});
+    await call('Input.dispatchKeyEvent',{type:'keyUp',key:'Escape',windowsVirtualKeyCode:27});
+    const fallback = await evaluate('[' + ui(face(2,4)) + ',' + ui(face(2,5)) + '].map(node => [getComputedStyle(node).fontFamily,node.getBoundingClientRect().width])');
+    assert.equal(fallback[0][0],fallback[1][0]);
+    assert.ok(Math.abs(fallback[0][1]-fallback[1][1]) < 1);
+    assert.ok(Math.abs(width-fallback[0][1]) > 6,'loaded face metrics differ from a fallback');
   }
 
   await resize(1536,950);
@@ -53,17 +69,7 @@ export async function checkPptxEmbeddedFontsDesktop(context) {
   const widths = await inspectEmbedded();
   await shot('checklist-pptx-46-embedded-font-faces');
   await jump(2);
-  await exists(face(2,4) + '[data-slide-font-missing="mokrew Absent Slide Typeface 64"][data-slide-font-substitute="sans-serif"]',
-    'missing source font renders with explicit substitute');
-  const missing = '.document-pane .word-font-warning:not([hidden])';
-  await hit('show missing font substitutions',missing);
-  await exists('[role=menuitem][aria-label="mokrew Absent Slide Typeface 64 · 已替换为 sans-serif"]','status names original and substituted face');
-  await call('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',windowsVirtualKeyCode:27});
-  await call('Input.dispatchKeyEvent',{type:'keyUp',key:'Escape',windowsVirtualKeyCode:27});
-  const fallback = await evaluate(`[${ui(face(2,4))},${ui(face(2,5))}].map(node => [getComputedStyle(node).fontFamily,node.getBoundingClientRect().width])`);
-  assert.equal(fallback[0][0],fallback[1][0]);
-  assert.ok(Math.abs(fallback[0][1]-fallback[1][1]) < 1);
-  assert.ok(Math.abs(widths[0]-fallback[0][1]) > 6,'loaded face metrics differ from a fallback');
+  await inspectSubstitution(widths[0]);
   await shot('checklist-pptx-46-font-substitution');
   await hit('enter editable presentation',caption('编辑') + '.document-mode');
   await hit('replace title without touching font settings','.document-ribbon:not([hidden]) ' + caption('替换文字'));
@@ -84,6 +90,9 @@ export async function checkPptxEmbeddedFontsDesktop(context) {
   assert.ok(reopened.every((width,index) => Math.abs(width-widths[index]) < .4));
   assert.match(await evaluate(ui(slide(1)) + '.textContent'),/Pressure gauge type review/u);
   await shot('checklist-pptx-46-font-metrics-reopened');
+  await jump(2);
+  await inspectSubstitution(reopened[0]);
+  await shot('checklist-pptx-46-font-substitution-reopened');
   if (savedChecklistSamples) {
     mkdirSync(savedChecklistSamples,{recursive:true});
     copyFileSync(filePath,join(savedChecklistSamples,'pptx-46-embedded-fonts-desktop-reopened.pptx'));
