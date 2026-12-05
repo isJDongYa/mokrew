@@ -13,6 +13,7 @@ const { readOoxmlArchive, readArchiveText } = await importFrom('document', 'opc/
 const { parseOoxmlPackageModel, ooxmlContentTypeForPart } = await importFrom('document', 'opc/ooxml/packageModel.js');
 
 const file = 'pptx-52-native-review-anchors.pptx';
+const legacyAuthorPart = 'ppt/review-roster.xml';
 const legacyPart = 'ppt/comments/legacy-checks.xml';
 const rootOne = 'ppt/comments/thread1.xml';
 const rootTwo = 'ppt/comments/thread2.xml';
@@ -32,7 +33,10 @@ test('PPTX-P232/P233/P234 reads distinct legacy authors, modern replies and sour
   const session = opened();
   try {
     assert.deepEqual(model(session).commentAuthors.map(({ id, name, initials, partPath }) => [id, name, initials, partPath]),
-      [['0', 'Mira Quay', 'MQ', 'ppt/review-roster.xml'], ['1', 'Jun Narrows', 'JN', 'ppt/review-roster.xml']]);
+      [['0', 'Mira Quay', 'MQ', legacyAuthorPart], ['1', 'Jun Narrows', 'JN', legacyAuthorPart]]);
+    assert.deepEqual(model(session).slides[0].comments.map(({ authorName, authorInitials, partPath }) => [authorName, authorInitials, partPath]),
+      [['Mira Quay', 'MQ', legacyPart], ['Jun Narrows', 'JN', legacyPart]]);
+    assert.deepEqual(session.serialize(), original);
     assert.deepEqual(model(session).slides[0].comments.map(({ authorId, id, position, meta }) => [authorId, id, position.x, meta.nodeId]),
       [['0', '1', 1320, 'pptx:comment:256:0:1'], ['1', '1', 1320, 'pptx:comment:256:1:1']]);
     assert.equal(thread(session, 0).authorName, 'Mira Quay');
@@ -87,12 +91,15 @@ test('PPTX-E325/E326/E327/E328/E329/E330 performs typed comment edits and reopen
     const native = readOoxmlArchive(saved);
     const changed = [...baseline].filter(([path, bytes]) => !Buffer.from(bytes).equals(native.get(path))).map(([path]) => path);
     assert.deepEqual(new Set(changed), new Set([authorPart, legacyPart, rootOne, rootTwo]));
+    assert.deepEqual(native.get(legacyAuthorPart), baseline.get(legacyAuthorPart));
     const packageModel = parseOoxmlPackageModel(native);
     assert.equal(ooxmlContentTypeForPart(packageModel.contentTypes, rootTwo), 'application/vnd.ms-powerpoint.comments+xml');
     assert.match(readArchiveText(native, rootTwo), /<ac:spMk id="2"\s*\/>/u);
     const reopened = createPptxDocumentSession(file, saved);
     try {
-      assert.deepEqual(model(reopened).slides[0].comments.map(item => item.authorName), ['Mira Quay']);
+      assert.deepEqual(model(reopened).commentAuthors, model(session).commentAuthors);
+      assert.deepEqual(model(reopened).slides[0].comments.map(({ authorId, authorName, authorInitials, partPath }) => [authorId, authorName, authorInitials, partPath]),
+        [['0', 'Mira Quay', 'MQ', legacyPart]]);
       assert.equal(thread(reopened, 1).id, prior.id);
       assert.deepEqual(thread(reopened, 1).replies, prior.replies);
       const reply = model(reopened).slides[1].modernComments.find(item => item.id === object.id);

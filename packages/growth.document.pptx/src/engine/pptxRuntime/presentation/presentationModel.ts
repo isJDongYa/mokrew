@@ -48,7 +48,7 @@ export function parsePptxPresentationModel(entries, addResource = () => '', insp
   const notesSizeNode = firstChild(presentationRoot, 'notesSz');
   const themes = new Map(parts.themes.map(({ partPath }) => [partPath, parsePptxTheme(entries, partPath)]));
   const tableStyles = parsePptxTableStyleCatalog(entries, parts.tableStyles, themes);
-  const commentAuthors = parseCommentAuthors(readMarkup, parts.commentAuthors);
+  const commentAuthors = parseLegacyCommentAuthors(entries, readMarkup, parts.commentAuthors);
   const modernCommentAuthors = parsePptxModernCommentAuthors(entries, packageModel, parts.presentation);
   const revisionInfo = parsePptxRevisionInfo(entries, packageModel, parts.presentation);
   const changesInfo = parsePptxChangesInfo(entries, packageModel, parts.presentation);
@@ -263,7 +263,7 @@ function parseSlide({ readMarkup, slideSize, addResource, commentAuthors, modern
     commonSlide, slideSize, picture => parsePptxShapeTree({ entries, shapeTree: { children: [picture] },
       relationships: record.relationships, packageModel, addResource, theme })[0]) : undefined;
   const notes = parseNotes(entries, readMarkup, packageModel, record, profile, addResource, theme, notesMastersByPart);
-  const comments = parseComments(readMarkup, packageModel, record, profile, commentAuthors);
+  const comments = parseLegacyComments(entries, readMarkup, record, profile, commentAuthors);
   const chartExtensions = readPptxSlideChartExtensions(entries, record.relationships);
   const models3d = readPptxSlideModels(record.partPath, profile.presentationml, { entries, relationships: record.relationships,
     contentTypes: packageModel.contentTypes, relationshipNamespace: profile.relationshipAttributes, addResource });
@@ -569,7 +569,7 @@ function parseNotes(entries, readMarkup, packageModel, slideRecord, profile, add
   });
 }
 
-function parseComments(readMarkup, packageModel, slideRecord, profile, commentAuthors) {
+function parseLegacyComments(entries, readMarkup, slideRecord, profile, commentAuthors) {
   const relationships = slideRecord.relationships.filter(({ type }) =>
     type === `${profile.documentRelationships}/comments`);
   return Object.freeze(relationships.flatMap((relation) => {
@@ -598,7 +598,7 @@ function parseComments(readMarkup, packageModel, slideRecord, profile, commentAu
   }));
 }
 
-function parseCommentAuthors(readMarkup, part) {
+function parseLegacyCommentAuthors(entries, readMarkup, part) {
   if (!part?.partPath || !entries.has(part.partPath)) return new Map();
   const document = readMarkup(part.partPath);
   return new Map(elementDescendants(root(document), 'cmAuthor').map((author) => {
