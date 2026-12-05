@@ -1,7 +1,7 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/dataValidationEditor.mjs
 import { diffXlsxPartState, readXlsxPartTree, snapshotXlsxPartState, writeXlsxPartTree } from '../opc/partTrees.js';
-import { nextDocumentGuid } from '@mokrew/document/opc/opc/documentIdentifier';
+import { newXlsxObjectIdentity } from './objectIdentity.js';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
 import { XLSX_DATA_VALIDATION_EXTENSION_URI, XLSX_DATA_VALIDATION_LIST_NAMESPACE, XLSX_DATA_VALIDATION_REVISION_NAMESPACE, XLSX_DATA_VALIDATION_X14_NAMESPACE, XLSX_DATA_VALIDATION_XM_NAMESPACE, parseXlsxWorksheetDataValidations, validateXlsxDataValidationRule, } from './dataValidation.js';
@@ -22,6 +22,7 @@ export function applyXlsxSetDataValidationEdit(entries, edit, plannedUid) {
         throw new Error(`XLSX data validation was not found: ${edit.validationId}`);
     }
     const worksheet = openWorksheet(entries, context.sheet.partPath, context.spreadsheetNamespace);
+    retainXlsxValidationIdentities(worksheet.root, context.spreadsheetNamespace, context.model.dataValidations);
     const replace = existing?.source === edit.source;
     if (existing && !replace) {
         removeValidationElement(worksheet.root, context.spreadsheetNamespace, existing.source, existing.index, existing.uid);
@@ -30,7 +31,7 @@ export function applyXlsxSetDataValidationEdit(entries, edit, plannedUid) {
     const collection = context.model.dataValidationCollections[edit.source];
     const container = ensureValidationContainer(worksheet.root, context.spreadsheetNamespace, edit.source);
     applyCollectionAttributes(container, editedCollection(collection, edit));
-    const uid = edit.source === 'x14' ? plannedUid ?? validationUid(existing) : undefined;
+    const uid = existing?.uid ?? plannedUid ?? newXlsxObjectIdentity(entries);
     const element = createValidationElement(worksheet.root, container, context.spreadsheetNamespace, edit, uid);
     if (replace) {
         const target = validationElement(container, existing.index, existing.uid);
@@ -48,19 +49,20 @@ export function applyXlsxDeleteDataValidationEdit(entries, edit) {
     if (!existing)
         throw new Error(`XLSX data validation was not found: ${edit.validationId}`);
     const worksheet = openWorksheet(entries, context.sheet.partPath, context.spreadsheetNamespace);
+    retainXlsxValidationIdentities(worksheet.root, context.spreadsheetNamespace, context.model.dataValidations);
     removeValidationElement(worksheet.root, context.spreadsheetNamespace, existing.source, existing.index, existing.uid);
     cleanupEmptyValidationContainers(worksheet.root, context.spreadsheetNamespace);
     writeXlsxPartTree(entries, context.sheet.partPath, worksheet.document);
     parseXlsxWorksheetModel(entries, edit.sheetId);
     return Object.freeze(diffXlsxPartState(before, entries));
 }
-export function planXlsxDataValidationEdit(sheet, edit) {
+export function planXlsxDataValidationEdit(sheet, edit, allocateObjectIdentity = newXlsxObjectIdentity) {
     const existing = sheet.dataValidations.find(({ id }) => id === edit.validationId);
     if (edit.validationId !== undefined && !existing)
         throw new Error(`XLSX data validation was not found: ${edit.validationId}`);
     if (edit.kind === 'sheet.deleteDataValidation') {
         if (!existing) throw new Error('XLSX data validation ID is required');
-        return { validations: indexedRules(sheet.id, sheet.dataValidations.filter(rule => rule !== existing)),
+        return { validations: indexedRules(sheet.dataValidations.filter(rule => rule !== existing)),
             collections: updateCollections(sheet.dataValidationCollections, existing.source,
                 sheet.dataValidations.some(rule => rule !== existing && rule.source === existing.source)), existing };
     }
@@ -68,7 +70,7 @@ export function planXlsxDataValidationEdit(sheet, edit) {
     validateCollectionEdit(edit.collection);
     if (edit.type === 'custom' && edit.formula1 !== existing?.formula1) parseXlsxFormula(edit.formula1);
     const collection = editedCollection(sheet.dataValidationCollections[edit.source], edit);
-    const uid = edit.source === 'x14' ? validationUid(existing) : undefined;
+    const uid = existing?.uid ?? allocateObjectIdentity();
     const ns = OOXML_NAMESPACE.spreadsheetml;
     const root = ooxmlElement(ooxmlName('', 'worksheet', ns));
     const container = ensureValidationContainer(root, ns, edit.source);
@@ -77,7 +79,7 @@ export function planXlsxDataValidationEdit(sheet, edit) {
     const sameCollection = existing?.source === edit.source;
     const candidates = sheet.dataValidations.flatMap(item => item === existing ? sameCollection ? [rule] : [] : [item]);
     if (!sameCollection) candidates.push(rule);
-    const validations = indexedRules(sheet.id, candidates);
+    const validations = indexedRules(candidates);
     const collections = { ...sheet.dataValidationCollections, [edit.source]: collection };
     if (existing && !validations.some(item => item.source === existing.source)) delete collections[existing.source];
     return { validations, collections: Object.freeze(collections), uid, existing,
@@ -90,11 +92,10 @@ function updateCollections(collections, source, keep) {
     delete next[source];
     return Object.freeze(next);
 }
-function indexedRules(sheetId, rules) {
+function indexedRules(rules) {
     return Object.freeze(['base', 'x14'].flatMap(source => rules.filter(rule => rule.source === source)
         .map((rule, index) => {
-            const id = `${sheetId}:data-validation:${source}:${rule.uid ?? index}`;
-            return id === rule.id && index === rule.index ? rule : Object.freeze({ ...rule, id, index });
+            return index === rule.index ? rule : Object.freeze({ ...rule, index });
         })));
 }
 function editedCollection(previous, edit) {
@@ -104,9 +105,6 @@ function editedCollection(previous, edit) {
         source: edit.source, disablePrompts: edit.collection?.disablePrompts ?? previous?.disablePrompts ?? false,
         ...(xWindow !== undefined ? { xWindow } : {}), ...(yWindow !== undefined ? { yWindow } : {}),
     });
-}
-function validationUid(existing) {
-    return existing?.source === 'x14' && existing.uid ? existing.uid : nextDocumentGuid();
 }
 function resolveContext(entries, sheetId) {
     if (!sheetId)
@@ -149,10 +147,7 @@ function createValidationElement(root, container, spreadsheetNamespace, edit, ui
     setNullableAttribute(element, 'error', edit.error);
     setNullableAttribute(element, 'promptTitle', edit.promptTitle);
     setNullableAttribute(element, 'prompt', edit.prompt);
-    if (uid !== undefined) {
-        const revisionPrefix = ensureNamespace(root, 'xr', XLSX_DATA_VALIDATION_REVISION_NAMESPACE);
-        setOoxmlAttribute(element, ooxmlName(revisionPrefix, 'uid', XLSX_DATA_VALIDATION_REVISION_NAMESPACE), uid);
-    }
+    writeValidationUid(root, element, uid);
     const formula1 = optionalText(edit.formula1);
     const formula2 = optionalText(edit.formula2);
     const listText = optionalText(edit.listText);
@@ -202,9 +197,26 @@ function removeValidationElement(root, spreadsheetNamespace, source, index, uid)
 }
 function validationElement(container, index, uid) {
     const elements = childOoxmlElements(container, container.name.namespaceUri, 'dataValidation');
-    const target = uid === undefined ? elements[index] : elements.find((element) => getOoxmlAttribute(element, XLSX_DATA_VALIDATION_REVISION_NAMESPACE, 'uid') === uid);
+    const target = uid === undefined ? elements[index]
+        : elements.find(element => getOoxmlAttribute(element, XLSX_DATA_VALIDATION_REVISION_NAMESPACE, 'uid')?.toUpperCase() === uid);
     if (!target) throw new Error('XLSX data validation element is missing');
     return target;
+}
+export function writeValidationUid(root, element, uid) {
+    const prefix = ensureNamespace(root, 'xr', XLSX_DATA_VALIDATION_REVISION_NAMESPACE);
+    setOoxmlAttribute(element, ooxmlName(prefix, 'uid', XLSX_DATA_VALIDATION_REVISION_NAMESPACE), uid);
+    ensureIgnorablePrefix(root, prefix);
+}
+export function retainXlsxValidationIdentities(root, spreadsheetNamespace, rules) {
+    for (const [source, collection] of Map.groupBy(rules, rule => rule.source)) {
+        const container = findValidationContainer(root, spreadsheetNamespace, source);
+        for (const { index, uid } of collection) {
+            const element = validationElement(container, index);
+            if (getOoxmlAttribute(element, XLSX_DATA_VALIDATION_REVISION_NAMESPACE, 'uid') === undefined) {
+                writeValidationUid(root, element, uid);
+            }
+        }
+    }
 }
 function ensureValidationContainer(root, spreadsheetNamespace, source) {
     const existing = findValidationContainer(root, spreadsheetNamespace, source);

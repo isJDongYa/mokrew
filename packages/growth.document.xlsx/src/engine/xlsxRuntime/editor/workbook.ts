@@ -20,7 +20,7 @@ import { planXlsxDataValidationEdit } from '../spreadsheet/dataValidationEditor.
 import { planXlsxAutoFit } from '../spreadsheet/layoutMetrics.js';
 import { applyXlsxNumberFormatToPreviewCell, projectXlsxNumberFormatRows, xlsxNumberFormatSource } from '../ast/numberFormatView.js';
 import {
-  nextXlsxFilterVisibility, normalizeXlsxFilterColumn, updateXlsxFilterColumn, xlsxFilterRgb, xlsxFilterVisibility,
+  editXlsxManualRowVisibility, nextXlsxFilterVisibility, normalizeXlsxFilterColumn, updateXlsxFilterColumn, xlsxFilterRgb, xlsxFilterVisibility,
 } from '../ast/worksheetFilters.js';
 
 export function applyXlsxWorkbookAstCommand(ast, command, options = {}) {
@@ -36,10 +36,10 @@ export function applyXlsxWorkbookAstCommand(ast, command, options = {}) {
   if (command.kind === 'sheet.setRowProperties') return applyRowPropertiesMutation(ast, command);
   if (command.kind === 'sheet.removeDuplicates') return deduplicateXlsxRows(ast, command);
   if (command.kind === 'sheet.setConditionalFormattingRule' || command.kind === 'sheet.deleteConditionalFormattingRule') {
-    return applyConditionalFormattingMutation(ast, command);
+    return applyConditionalFormattingMutation(ast, command, options.allocateObjectIdentity);
   }
   if (command.kind === 'sheet.setDataValidation' || command.kind === 'sheet.deleteDataValidation') {
-    return applyDataValidationMutation(ast, command);
+    return applyDataValidationMutation(ast, command, options.allocateObjectIdentity);
   }
   if (command.kind === 'sheet.setAutoFilterColumn') return applyFilterColumnMutation(ast, command);
   if (command.kind === 'sheet.filterRange' && command.hasHeader === true) {
@@ -142,7 +142,7 @@ export function applyXlsxWorkbookAstCommand(ast, command, options = {}) {
   });
 }
 
-function applyConditionalFormattingMutation(ast, command) {
+function applyConditionalFormattingMutation(ast, command, allocateObjectIdentity) {
   const sheet = ast.worksheets.get(command.sheetId);
   if (!sheet || sheet.opaqueSource) throw new Error(`XLSX worksheet is unavailable: ${command.sheetId}`);
   const { format, ...raw } = command;
@@ -154,7 +154,7 @@ function applyConditionalFormattingMutation(ast, command) {
   });
   const styles = style ? Object.freeze([...ast.conditionalStyles, style]) : ast.conditionalStyles;
   const edit = freezeXlsxTree(structuredClone(style ? { ...raw, dxfId: styles.length - 1 } : raw));
-  const { rules, formattings } = planXlsxConditionalFormattingEdit(sheet, edit);
+  const { rules, formattings, uid } = planXlsxConditionalFormattingEdit(sheet, edit, allocateObjectIdentity);
   const conditionalFormattingRules = rules.map(rule => {
     if (rule.dxfId === undefined) return rule;
     const differentialStyle = styles[rule.dxfId];
@@ -171,7 +171,7 @@ function applyConditionalFormattingMutation(ast, command) {
     conditionalFormattingRules: Object.freeze(conditionalFormattingRules) }));
   return Object.freeze({
     ast: Object.freeze({ ...ast, meta, workbook: Object.freeze({ ...ast.workbook, meta }), worksheets,
-      conditionalStyles: styles, conditionalEdits: Object.freeze([...ast.conditionalEdits, Object.freeze({ edit })]),
+      conditionalStyles: styles, conditionalEdits: Object.freeze([...ast.conditionalEdits, Object.freeze({ edit, uid })]),
       ...(patch ? { differentialStyleEdits: Object.freeze([...ast.differentialStyleEdits,
         Object.freeze({ index: styles.length - 1, style: Object.freeze({ ...patch, sourceId }) })]) } : {}),
       dirtyNodeIds: Object.freeze([...new Set([...ast.dirtyNodeIds, nodeId])]),
@@ -210,10 +210,10 @@ function conditionalStyle(input) {
   });
 }
 
-function applyDataValidationMutation(ast, command) {
+function applyDataValidationMutation(ast, command, allocateObjectIdentity) {
   const sheet = ast.worksheets.get(command.sheetId);
   if (!sheet || sheet.opaqueSource) throw new Error(`XLSX worksheet is unavailable: ${command.sheetId}`);
-  const { validations, collections, existing, rule, uid } = planXlsxDataValidationEdit(sheet, command);
+  const { validations, collections, existing, rule, uid } = planXlsxDataValidationEdit(sheet, command, allocateObjectIdentity);
   if (JSON.stringify(validations) === JSON.stringify(sheet.dataValidations)
       && JSON.stringify(collections) === JSON.stringify(sheet.dataValidationCollections)) {
     return Object.freeze({ ...noChange(ast), validateMaterialization: true });
@@ -881,7 +881,7 @@ function applyRowPropertiesMutation(ast, command) {
   const previous = worksheet.rows.find(({ index }) => index === command.row);
   const base = previous ?? defaultWorksheetRow(sheet.id, command.row);
   const visibility = command.hidden !== undefined && (worksheet.autoFilter || worksheet.filterVisibility)
-    ? xlsxFilterVisibility(worksheet, ast.sharedStrings, ast.conditionalStyles) : undefined;
+    ? xlsxFilterVisibility(worksheet) : undefined;
   const nextRow = { ...base };
   for (const field of ['styleIndex', 'height', 'dyDescent']) {
     if (command[field] === null) delete nextRow[field];
@@ -898,13 +898,10 @@ function applyRowPropertiesMutation(ast, command) {
   let filterVisibility = worksheet.filterVisibility;
   let manualChanged = false;
   if (visibility) {
-    const manual = new Set(visibility.manual);
-    const hiding = command.hidden === true;
-    manualChanged = manual.has(command.row) !== hiding;
-    if (hiding) manual.add(command.row);
-    else manual.delete(command.row);
-    filterVisibility = Object.freeze({ ...visibility, manual });
-    nextRow.hidden = hiding || filterVisibility.excluded.has(command.row);
+    const edit = editXlsxManualRowVisibility(worksheet, command, visibility, ast.sharedStrings, ast.conditionalStyles);
+    filterVisibility = edit.visibility;
+    manualChanged = edit.changed;
+    nextRow.hidden = filterVisibility.manual.has(command.row) || filterVisibility.excluded.has(command.row);
   }
   if (!manualChanged && JSON.stringify(previous ?? base) === JSON.stringify(nextRow)) {
     return visibility ? Object.freeze({ ...noChange(ast), validateMaterialization: true }) : noChange(ast);
@@ -1006,7 +1003,7 @@ function applyFilterColumnMutation(ast, command) {
   })];
   for (const index of new Set([...sourceRows.keys(), ...filterVisibility.excluded])) {
     const previous = sourceRows.get(index);
-    const hidden = filterVisibility.manual.has(index) || filterVisibility.excluded.has(index);
+    const hidden = filterVisibility.manual.has(index) || filterVisibility.excluded.has(index) || filterVisibility.unattributed.has(index);
     if ((previous?.hidden ?? false) === hidden) continue;
     const row = Object.freeze({ ...(previous ?? defaultWorksheetRow(sheetId, index)), hidden });
     if (rowHasProperties(row) || materialized.has(index)) rows.set(index, row);

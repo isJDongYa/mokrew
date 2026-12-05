@@ -1,5 +1,6 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/conditionalFormatting.mjs
+import { importedXlsxObjectIdentity, readXlsxConditionalRuleIdentity } from './objectIdentity.js';
 import { childOoxmlElements, getOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
 import { parseXlsxSequenceOfReferences } from './cellReference.js';
 const TYPES = [
@@ -50,7 +51,7 @@ export function parseXlsxWorksheetConditionalFormatting(root, stableSheetId, spr
         const formattingRuleIds = [];
         for (const [ruleIndex, ruleElement] of ruleElements.entries()) {
             const rule = parseRule(ruleElement, {
-                formattingId, formattingIndex, ruleIndex, ranges, pivot, spreadsheetNamespace,
+                stableSheetId, formattingId, formattingIndex, ruleIndex, ranges, pivot, spreadsheetNamespace,
             });
             if (priorities.has(rule.priority)) {
                 throw new Error(`Duplicate XLSX conditional formatting priority: ${rule.priority}`);
@@ -147,9 +148,12 @@ function parseRule(element, context) {
     if (stdDev !== undefined && (stdDev < 0 || stdDev > 2_147_483_647)) {
         throw new RangeError('XLSX conditional formatting stdDev must be a non-negative 32-bit integer');
     }
-    const id = `${context.formattingId}:rule:${context.ruleIndex}`;
+    const uid = readXlsxConditionalRuleIdentity(element) ?? importedXlsxObjectIdentity(
+        `${context.formattingId}:rule:${context.ruleIndex}:${context.ranges.join(' ')}`);
+    const id = `${context.stableSheetId}:conditional-formatting:rule:${uid}`;
     return Object.freeze({
         id,
+        uid,
         formattingId: context.formattingId,
         formattingIndex: context.formattingIndex,
         index: context.ruleIndex,

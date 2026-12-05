@@ -57,7 +57,7 @@ function applyOne(working, input, validationAccepted, { filePath, options, calcu
       visibleCell: visibleFormulaCell(working.ast, command) }, options);
     return { ...working, ast: result.ast, result };
   }
-  const native = applyXlsxWorkbookAstCommand(working.ast, command, { ...options, validationAccepted });
+  const native = applyXlsxWorkbookAstCommand(working.ast, command, { ...options, validationAccepted, allocateObjectIdentity });
   if (native) {
     if (!native.changed && native.validateMaterialization) {
       return { ...working, result: Object.freeze({ ...native, changedParts: Object.freeze([]) }) };

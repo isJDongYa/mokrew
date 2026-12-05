@@ -84,6 +84,7 @@ interface WorkbookAst {
     cells: { reference: string; row: number; column: number; formula?: { kind: string }; formulaMembership?: unknown; content?: {kind:string;value?:unknown} }[];
     cellPresentations?: Map<string,{ effectiveStyleIndex:number; resolvedStyle?:{protection?:{locked?:boolean}} }>; format?: SheetLayout; views?: SheetView[];
     autoFilter?: DocumentFields & {reference?: string; columns: readonly {criteria?: {kind: string; differentialFormatId?: number; cellColor?: boolean}}[]};
+    filterVisibility?: { manual: ReadonlySet<number>; excluded: ReadonlySet<number>; unattributed: ReadonlySet<number> };
     sortState?: DocumentFields; conditionalFormattingRules?: unknown[]; dataValidations?: unknown[]; dataValidationCollections?: DocumentFields; opaqueSource?: boolean;
     customProperties?: DocumentFields[]; customViews?: DocumentFields[]; protection?: DocumentFields; protectedRanges?: SheetProtectionRanges;
     mergedRanges?: { reference: string; topLeftCell: string; rowCount: number; columnCount: number }[] }>;
@@ -199,8 +200,8 @@ function sheetView(ast: WorkbookAst, sheet: Sheet, metrics: unknown, formula: Re
   const maxRow = merges.reduce((last, merge) => Math.max(last, merge.endRow), Math.max(sparkLimits.row, preview?.maxRow ?? 0, rows.at(-1)?.index ?? 0));
   const lastColumn = rows.reduce((last, row) => Math.max(last, row.cells.at(-1)?.column ?? 0), Math.max(1, preview?.maxColumn ?? 0));
   const maxColumn = merges.reduce((last, merge) => Math.max(last, merge.endColumn), Math.max(lastColumn, sparkLimits.column));
-  const manualHiddenRows = model?.autoFilter?.reference
-    ? [...xlsxFilterVisibility(model, ast.sharedStrings ?? [], ast.conditionalStyles).manual] : undefined;
+  const filterVisibility = model && (model.autoFilter || model.filterVisibility) ? xlsxFilterVisibility(model) : undefined;
+  const manualHiddenRows = filterVisibility ? [...filterVisibility.manual] : undefined;
   const autoFilter = model?.autoFilter && { ...model.autoFilter, columns:model.autoFilter.columns.map(column => {
     const { criteria } = column;
     const color = criteria?.kind === 'color' && criteria.differentialFormatId !== undefined
@@ -225,7 +226,8 @@ function sheetView(ast: WorkbookAst, sheet: Sheet, metrics: unknown, formula: Re
     }),
     protection: model?.protection, protectedRanges: model?.protectedRanges, printSettings: preview?.printSettings, view, autoFilter, sortState:model?.sortState,
     paneOrigins: view?.pane?.state === 'split' ? sheetSplitPanes(view, axes).panes : undefined,
-    manualHiddenRows, outlineGroups: projectXlsxWorksheetOutline(model), dataValidations: model?.dataValidations, dataValidationCollections: model?.dataValidationCollections,
+    manualHiddenRows, unattributedHiddenRows: filterVisibility ? [...filterVisibility.unattributed] : undefined,
+    outlineGroups: projectXlsxWorksheetOutline(model), dataValidations: model?.dataValidations, dataValidationCollections: model?.dataValidationCollections,
     conditionalFormattingRules: model?.conditionalFormattingRules, pivotReports: xlsxPivotOutline(ast.workbook.advancedData, sheet.partPath),
     pivotPresentation: xlsxPivotPresentation(ast.workbook.advancedData, sheet.partPath) };
   const names = ast.workbook.definedNames?.filter(value => value.scope.sheetId === sheet.id) ?? [];
@@ -300,7 +302,7 @@ export function readWorkbookView(ast: WorkbookAst, request: DocumentFields, metr
     return {reference,expression,steps:formulaTrace.steps,limited:formulaTrace.limit};
   }
   if (request.view === 'formulaAudit') {
-    const audit = readXlsxFormulaAudit(ast,request);
+    const audit = readXlsxFormulaAudit(ast,request,formulaEnvironment);
     if (request.direction!=='precedents') return audit;
     const key = String(request.sheet)+'!'+String(request.cell).replaceAll('$','').toUpperCase();
     const offlineFormula = workbookFormulaProjection(ast,formulaEnvironment)?.offline.get(key);

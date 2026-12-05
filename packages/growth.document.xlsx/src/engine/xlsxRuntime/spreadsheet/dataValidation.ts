@@ -2,6 +2,7 @@
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/dataValidation.mjs
 import { childOoxmlElements, findOoxmlElements, getOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
 import { parseXlsxSequenceOfReferences } from './cellReference.js';
+import { importedXlsxObjectIdentity } from './objectIdentity.js';
 export const XLSX_DATA_VALIDATION_X14_NAMESPACE = 'http://schemas.microsoft.com/office/spreadsheetml/2009/9/main';
 export const XLSX_DATA_VALIDATION_XM_NAMESPACE = 'http://schemas.microsoft.com/office/excel/2006/main';
 export const XLSX_DATA_VALIDATION_LIST_NAMESPACE = 'http://schemas.microsoft.com/office/spreadsheetml/2011/1/ac';
@@ -118,11 +119,11 @@ function parseValidationChildren(container, source, stableSheetId, spreadsheetNa
         const ranges = source === 'base'
             ? parseSqref(getOoxmlAttribute(element, undefined, 'sqref'))
             : parseX14Sqref(element);
-        const uid = source === 'x14'
-            ? getOoxmlAttribute(element, XLSX_DATA_VALIDATION_REVISION_NAMESPACE, 'uid')
-            : undefined;
-        if (uid !== undefined && !isGuid(uid))
-            throw new Error(`XLSX x14 data validation UID is invalid: ${uid}`);
+        const storedUid = getOoxmlAttribute(element, XLSX_DATA_VALIDATION_REVISION_NAMESPACE, 'uid');
+        if (storedUid !== undefined && !isGuid(storedUid))
+            throw new Error(`XLSX data validation UID is invalid: ${storedUid}`);
+        const uid = storedUid?.toUpperCase()
+            ?? importedXlsxObjectIdentity(`${stableSheetId}:data-validation:${source}:${index}:${ranges.join(' ')}`);
         const raw = {
             source,
             ranges,
@@ -145,9 +146,7 @@ function parseValidationChildren(container, source, stableSheetId, spreadsheetNa
         };
         validateXlsxDataValidationRule(raw);
         return Object.freeze({
-            id: uid
-                ? `${stableSheetId}:data-validation:x14:${uid}`
-                : `${stableSheetId}:data-validation:${source}:${index}`,
+            id: `${stableSheetId}:data-validation:${source}:${uid}`,
             source,
             index,
             ranges: Object.freeze(ranges),
@@ -166,7 +165,7 @@ function parseValidationChildren(container, source, stableSheetId, spreadsheetNa
             ...(formula1 !== undefined ? { formula1 } : {}),
             ...(formula2 !== undefined ? { formula2 } : {}),
             ...(listText !== undefined ? { listText } : {}),
-            ...(uid !== undefined ? { uid } : {}),
+            uid,
             ...(referenceState ? { referenceState } : {}),
         });
     });

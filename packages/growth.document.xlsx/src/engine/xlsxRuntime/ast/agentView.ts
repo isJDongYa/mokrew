@@ -42,6 +42,7 @@ type Worksheet = {
     messages: readonly { id: string; text: string; parentId?: string }[] }[];
   dataValidations?: readonly Structure[];
   conditionalFormattingRules?: readonly Structure[];
+  sparklineGroups?: readonly Structure[];
   extensions?: readonly Structure[];
 };
 type DefinedName = { id: string; name: string; type: string; hidden?: boolean; formula: string;
@@ -197,6 +198,15 @@ function *sheetObjects(worksheet: Worksheet) {
       yield { kind: 'threadedComment', id: message.id, reference: thread.reference, text: clipped(message.text, 240),
         done: thread.done, ...(message.parentId ? { parentId: message.parentId } : {}) };
     }
+  }
+  for (const rule of worksheet.dataValidations ?? []) {
+    yield { kind: 'dataValidation', ...pick(rule, ['id', 'source', 'ranges', 'type']) };
+  }
+  for (const rule of worksheet.conditionalFormattingRules ?? []) {
+    yield { kind: 'conditionalFormattingRule', ...pick(rule, ['id', 'ranges', 'type', 'priority']) };
+  }
+  for (const group of worksheet.sparklineGroups ?? []) {
+    yield { kind: 'sparklineGroup', ...pick(group, ['id', 'type', 'sparklineIds']) };
   }
 }
 

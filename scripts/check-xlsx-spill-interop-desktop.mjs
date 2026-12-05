@@ -51,7 +51,9 @@ export async function checkXlsxSpillInterop(context){
   await select('E10');
   await hit('show the occupied cell after reopening','.worksheet-formula button[aria-label="查看占用溢出区的单元格"]:not([hidden])');
   await until(()=>evaluate('Boolean('+ui(field+'[data-spill-blocker]')+')'),'mark the occupied E11 cell');
+  assert.equal(await evaluate(ui(field+'[data-spill-blocker]')+'?.title'), 'E11');
   await shot('checklist-xlsx-129-spill-reopened-and-blocker');
+  passed('XLSX-R414');
   await toggleMax(false);
   if(savedChecklistSamples){
     mkdirSync(savedChecklistSamples,{recursive:true});

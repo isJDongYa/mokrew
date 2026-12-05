@@ -8,7 +8,7 @@ import { cubeKey, loadLocalCubeFacts } from './localCubeModel.js';
 import { parseXlsxFormula, serializeXlsxFormula } from './formulaLanguage.js';
 import { calculateXlsxNumericIterations } from './iterativeCalculation.js';
 import { offlineProviderFunctions } from './offlineFormulaSources.js';
-import { xlsxFilterVisibility } from '../ast/worksheetFilters.js';
+import { xlsxFilterEffectRows } from '../ast/worksheetFilters.js';
 import { alignXlsxCriteriaArea, collectXlsxReferenceAreas, createXlsxReferenceContext, lexicalXlsxName, resolveXlsxName, resolveXlsxReference, xlsxAreaContains, xlsxAreaSize } from './formulaAreas.js';
 import { translateXlsxFormulaA1References } from './formulaReferences.js';
 import { parseXlsxSharedStringTable } from './sharedStrings.js';
@@ -138,6 +138,7 @@ export function calculateXlsxModel(workbook, models, sharedStrings, options = {}
     const dynamicArrays = new Map();
     const dynamicRanges = new Map();
     const spillBlockers = new Map();
+    const spillSources = new Map();
     const arrayFollowers = new Map();
     for (const [key, formula] of formulas) {
         const dynamic = formula.cell.formula.kind === 'dynamicArray';
@@ -182,7 +183,7 @@ export function calculateXlsxModel(workbook, models, sharedStrings, options = {}
     const hyperlinkTargets = new Map();
     const context = {
         workbook, sharedStrings, formulas, results, state, order, diagnostics, sheetById, referenceContext,
-        clock, legacyArrays, legacyArrayMembers, dynamicArrays, dynamicRanges, spillBlockers, arrayFollowers, preserveUnavailable: options.preserveUnavailable,
+        clock, legacyArrays, legacyArrayMembers, dynamicArrays, dynamicRanges, spillBlockers, spillSources, arrayFollowers, preserveUnavailable: options.preserveUnavailable,
         unavailable: new Set(), namesInProgress: new Set(),
         retiredDefinedNames: options.retiredDefinedNames,
         formulaTrace: options.formulaTrace,
@@ -248,6 +249,7 @@ export function calculateXlsxModel(workbook, models, sharedStrings, options = {}
         arrayFollowers,
         dynamicRanges,
         spillBlockers,
+        spillSources,
         hyperlinkTargets,
         graph,
         reverseGraph,
@@ -388,32 +390,40 @@ function stageDynamicSpill(anchor, formula, value, context) {
     const rows = value.kind === 'array' ? value.rows : [[value]];
     const end = { row: row + rows.length - 1, column: column + (rows[0]?.length ?? 0) - 1 };
     const next = new Map();
-    let blocked = end.row > MAX_XLSX_ROW || end.column > MAX_XLSX_COLUMN || !rows[0]?.length;
-    if (!blocked && (rows.length > 1 || rows[0].length > 1)) {
+    let blocker = end.row > MAX_XLSX_ROW || end.column > MAX_XLSX_COLUMN ? { kind: 'worksheet-boundary' }
+        : !rows[0]?.length ? { kind: 'empty-array' } : undefined;
+    if (!blocker && (rows.length > 1 || rows[0].length > 1)) {
         const intersects = range => row <= range.end.row && end.row >= range.start.row
             && column <= range.end.column && end.column >= range.start.column;
-        const overlap = [...(item.model.mergedRanges ?? []).map(item => item.reference),
-            ...(item.model.tables ?? []).map(item => item.range)].map(parseXlsxCellRangeReference).find(intersects);
-        blocked = Boolean(overlap);
-        if (overlap) context.spillBlockers.set(anchor, [overlap.startCell]);
+        const obstacles = [...(item.model.mergedRanges ?? []).map(merge => ({ kind: 'merged-range', range: merge.reference, id: merge.id })),
+            ...(item.model.tables ?? []).map(table => ({ kind: 'table', range: table.range, id: table.id }))];
+        for (const obstacle of obstacles) {
+            const area = parseXlsxCellRangeReference(obstacle.range);
+            if (!intersects(area)) continue;
+            blocker = { ...obstacle, cell: area.startCell };
+            break;
+        }
         for (const [i,line] of rows.entries()) {
-            if (blocked) break;
+            if (blocker) break;
             for (const [j,item] of line.entries()) {
                 if (!i && !j) continue;
                 const target = formatXlsxCellReference({ row: row + i, column: column + j });
                 const key = cellKey(sheetId, target);
                 const owner = context.legacyArrayMembers.get(key);
                 const existing = context.results.get(key);
-                if (context.formulas.has(key) || owner && owner !== anchor || !owner && existing && existing.kind !== 'blank') {
-                    blocked = true;
-                    context.spillBlockers.set(anchor, [target]);
-                    break;
-                }
+                if (context.formulas.has(key)) blocker = { kind: 'formula-cell', cell: target };
+                else if (owner && owner !== anchor) blocker = { kind: 'array-member', cell: target, owner: owner.slice(owner.lastIndexOf('!') + 1) };
+                else if (!owner && existing && existing.kind !== 'blank') blocker = { kind: 'occupied-cell', cell: target };
+                if (blocker) break;
                 const result = item.kind === 'blank' ? number(0) : item;
                 next.set(key, { sheetId, reference: target, key, row:i, column:j, result });
             }
         }
     }
+    const blocked = Boolean(blocker);
+    if (blocker?.cell) context.spillBlockers.set(anchor, [blocker.cell]);
+    context.spillSources.set(anchor, Object.freeze({ sheetId, anchor: reference, rows: rows.length, columns: rows[0]?.length ?? 0,
+        blocked, ...(blocker ? { blocker: Object.freeze(blocker) } : {}) }));
     if (blocked) next.clear();
     for (const member of previous) if (!next.has(member.key) && context.results.has(member.key)) {
         const result = blank();
@@ -1073,7 +1083,7 @@ function evaluateSubtotal([selection, ...operands], current, context) {
             const model = context.sheetById.get(area.sheetId)?.model;
             if (!model) return error('#REF!');
             if (!visibility.has(area.sheetId)) {
-                const filtered = xlsxFilterVisibility(model, context.sharedStrings).excluded;
+                const filtered = xlsxFilterEffectRows(model, context.sharedStrings);
                 const hiddenRows = excludeHidden ? model.rows.filter(row => row.hidden).map(row => row.index) : [];
                 visibility.set(area.sheetId, new Set([...filtered, ...hiddenRows]));
             }

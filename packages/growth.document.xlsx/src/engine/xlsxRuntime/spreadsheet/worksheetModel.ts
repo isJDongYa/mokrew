@@ -28,6 +28,7 @@ import { parseXlsxWorksheetCustomProperties, } from './customProperty.js';
 import { parseXlsxCellSmartTags } from './smartTag.js';
 import { parseXlsxWebPublishItems } from './webPublish.js';
 import { parseXlsxWorksheetExtensions, } from './worksheetExtension.js';
+import { readXlsxRowVisibilitySource } from './rowVisibilitySource.js';
 import { parseXlsxWorksheetTables } from './table.js';
 import { parseXlsxWorksheetDrawings } from './spreadsheetDrawing.js';
 import { parseXlsxThreadedReview } from './threadedComments.js';
@@ -201,6 +202,7 @@ export function parseXlsxWorksheetModel(entries, stableSheetId, sharedMetadata, 
         worksheetPart: sheet.partPath,
         legacyComments: comments.comments,
     });
+    const filterVisibility = readXlsxRowVisibilitySource(sourceRoot, grid.rows, autoFilter);
     return Object.freeze({
         id: sheet.id,
         sheetId: sheet.sheetId,
@@ -216,6 +218,7 @@ export function parseXlsxWorksheetModel(entries, stableSheetId, sharedMetadata, 
         cellWatches,
         ignoredErrors,
         ...(autoFilter ? { autoFilter } : {}),
+        ...(filterVisibility ? { filterVisibility } : {}),
         ...(sortState ? { sortState } : {}),
         customViews,
         customProperties,

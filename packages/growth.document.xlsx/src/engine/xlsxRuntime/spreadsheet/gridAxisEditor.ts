@@ -1,5 +1,6 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/gridAxisEditor.mjs
+import { retainXlsxRuleIdentities } from './rangeMoveRules.js';
 import { diffXlsxPartState, readXlsxPartTree, snapshotXlsxPartState, writeXlsxPartTree } from '../opc/partTrees.js';
 import { childOoxmlElements, cloneOoxmlNode, findOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName, setOoxmlAttribute, visitOoxmlElements, } from '@mokrew/document/opc/ooxml/xmlAst';
 import { MAX_XLSX_COLUMN, MAX_XLSX_ROW, formatXlsxCellReference, parseXlsxCellRangeReference, } from './cellReference.js';
@@ -46,6 +47,7 @@ export function applyXlsxGridAxisMutationEdit(entries, edit) {
         throw new Error(`XLSX worksheet root is invalid: ${sheet.partPath}`);
     }
     const root = roots[0];
+    retainXlsxRuleIdentities(root, model);
     const sheetData = firstOoxmlElement(root, inspection.profile.spreadsheetml, 'sheetData');
     if (!sheetData)
         throw new Error(`XLSX worksheet has no sheetData: ${sheet.partPath}`);

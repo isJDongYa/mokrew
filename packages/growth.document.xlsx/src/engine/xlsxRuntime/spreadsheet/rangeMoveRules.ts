@@ -1,13 +1,16 @@
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { childOoxmlElements, cloneOoxmlNode, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName,
   setOoxmlAttribute, visitOoxmlElements } from '@mokrew/document/opc/ooxml/xmlAst';
-import { nextDocumentGuid } from '@mokrew/document/opc/opc/documentIdentifier';
 import { formatXlsxCellReference, parseXlsxCellRangeReference, MAX_XLSX_COLUMN, MAX_XLSX_ROW } from './cellReference.js';
 import { XLSX_DATA_VALIDATION_EXTENSION_URI, XLSX_DATA_VALIDATION_REVISION_NAMESPACE, XLSX_DATA_VALIDATION_X14_NAMESPACE,
   XLSX_DATA_VALIDATION_XM_NAMESPACE } from './dataValidation.js';
 import { rewriteXlsxMovedFormulaReferences, translateXlsxFormulaA1References } from './formulaReferences.js';
 import { transformXlsxGridInterval } from './referenceTransform.js';
 import { xlsxWorksheetChildOrder } from './worksheetSchema.js';
+import { readXlsxConditionalRuleIdentity, writeXlsxConditionalRuleIdentity } from './objectIdentity.js';
+import { retainXlsxConditionalRuleIdentities } from './conditionalFormattingEditor.js';
+import { retainXlsxValidationIdentities, writeValidationUid } from './dataValidationEditor.js';
+import { retainXlsxSparklineGroupIdentities } from './sparklineEditor.js';
 
 type QualifiedName = { prefix: string; localName: string; namespaceUri: string; qualifiedName: string };
 type Element = { kind: 'element'; name: QualifiedName; attributes: { name: QualifiedName; value: string }[];
@@ -177,13 +180,28 @@ function conditionalUsesFormula(group: Element): boolean {
   });
   return present;
 }
-function adjustCloneIds(group: Element, generated: Map<string,string>): void {
+export function retainXlsxRuleIdentities(root: Element, model: { conditionalFormattingRules: readonly unknown[];
+  dataValidations: readonly unknown[]; sparklineGroups: readonly unknown[] }): void {
+  const namespace = root.name.namespaceUri;
+  retainXlsxConditionalRuleIdentities(root, namespace, model.conditionalFormattingRules);
+  retainXlsxValidationIdentities(root, namespace, model.dataValidations);
+  retainXlsxSparklineGroupIdentities(root, model.sparklineGroups, undefined);
+}
+function adjustCloneIds(group: Element, generated: Map<string,string>, allocateIdentity: () => string): void {
   const newId = (old: string) => {
     let value = generated.get(old.toUpperCase());
-    if (!value) { value = nextDocumentGuid(); generated.set(old.toUpperCase(),value); }
+    if (!value) { value = allocateIdentity(); generated.set(old.toUpperCase(),value); }
     return value;
   };
   visitOoxmlElements({ children:[group] },(node: Element) => {
+    if (node.name.localName === 'dataValidation') {
+      const uid = node.attributes.find(item => item.name.namespaceUri === XLSX_DATA_VALIDATION_REVISION_NAMESPACE && item.name.localName === 'uid');
+      if (uid) setOoxmlAttribute(node,uid.name,newId(uid.value));
+    }
+    if (node.name.localName === 'cfRule' && node.name.namespaceUri !== x14) {
+      const uid = readXlsxConditionalRuleIdentity(node);
+      if (uid) writeXlsxConditionalRuleIdentity(node, newId(uid));
+    }
     if (node.name.namespaceUri !== x14) return;
     if (node.name.localName === 'cfRule') {
       const id = attr(node,'id');
@@ -191,10 +209,6 @@ function adjustCloneIds(group: Element, generated: Map<string,string>): void {
     }
     if (node.name.localName === 'id') for (const text of node.children) {
       if (text.kind === 'text' && text.value.trim()) text.value = newId(text.value.trim());
-    }
-    if (node.name.localName === 'dataValidation') {
-      const uid = node.attributes.find(item => item.name.namespaceUri === XLSX_DATA_VALIDATION_REVISION_NAMESPACE && item.name.localName === 'uid');
-      if (uid) setOoxmlAttribute(node,uid.name,newId(uid.value));
     }
   });
 }
@@ -235,7 +249,8 @@ function updateContainer(parent: Element, container: Element, child: string, cou
 }
 
 /** Cuts applies-to ranges in groups instead of splitting range-wide rules into one rule per cell. */
-export function moveXlsxRangeRules(sheets: readonly XmlContents[], move: XlsxRangeMovement): ReadonlySet<string> {
+export function moveXlsxRangeRules(sheets: readonly XmlContents[], move: XlsxRangeMovement,
+  allocateIdentity: () => string): ReadonlySet<string> {
   const origin = sheets.find(sheet => sheet.name === move.sourceName)!;
   const target = sheets.find(sheet => sheet.name === move.destinationName)!;
   const incoming: { location: RuleLocation; element: Element }[] = [];
@@ -259,8 +274,12 @@ export function moveXlsxRangeRules(sheets: readonly XmlContents[], move: XlsxRan
           continue;
         }
         const copy = cloneOoxmlNode(element);
-        if (remaining.length) adjustCloneIds(copy,generatedIds);
+        if (remaining.length) adjustCloneIds(copy,generatedIds,allocateIdentity);
         if (sheet !== target) retainBindings(copy, location.ancestors);
+        if (isValidation(type)) {
+          const uid = getOoxmlAttribute(copy, XLSX_DATA_VALIDATION_REVISION_NAMESPACE, 'uid');
+          if (uid) writeValidationUid(target.root, copy, uid);
+        }
         setRanges(copy,shifted);
         rewriteFormulas(copy,move,sheet.name,target.name,anchor,transfer[0]!.start);
         for (const rule of children(copy,'cfRule')) moved.add(rule);

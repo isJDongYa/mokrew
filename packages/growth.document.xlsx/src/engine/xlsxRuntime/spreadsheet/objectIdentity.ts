@@ -17,8 +17,17 @@ const tableIdentity = {
   prefix: 'mkTable',
   localName: 'tableIdentity',
 };
+const conditionalRuleIdentity = {
+  uri: 'urn:mokrew:xlsx:conditional-rule-identity:1',
+  namespace: 'urn:mokrew:xlsx:conditional-rule-identity:1',
+  prefix: 'mkRule',
+  localName: 'conditionalRuleIdentity',
+};
 type Extension = typeof drawingIdentity;
-type Element = Omit<ReturnType<typeof ooxmlElement>, 'children'> & { children: unknown[] };
+type Element = Omit<ReturnType<typeof ooxmlElement>, 'children' | 'attributes'> & {
+  children: unknown[];
+  attributes: { name: ReturnType<typeof ooxmlName>; value: string }[];
+};
 type Archive = Parameters<typeof xlsxPartDrafts>[0];
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
 
@@ -31,15 +40,23 @@ export function xlsxObjectIdentityAllocation(seed?: string) {
   return {
     allocate: () => {
       seed ??= randomUUID();
-      const hash = sha256Hex(Buffer.from(seed + ':' + ++sequence, 'utf8')).toUpperCase();
-      return `{${hash.slice(0, 8)}-${hash.slice(8, 12)}-${hash.slice(12, 16)}-${hash.slice(16, 20)}-${hash.slice(20, 32)}}`;
+      return guidFromIdentity(seed + ':' + ++sequence);
     },
     usedSeed: () => sequence ? seed : undefined,
   };
 }
 
-export function newXlsxObjectIdentity(entries: Archive): string {
-  return xlsxPartDrafts(entries)?.allocateObjectIdentity?.() ?? '{' + randomUUID().toUpperCase() + '}';
+export function newXlsxObjectIdentity(entries?: Archive): string {
+  return (entries && xlsxPartDrafts(entries)?.allocateObjectIdentity?.()) ?? '{' + randomUUID().toUpperCase() + '}';
+}
+
+function guidFromIdentity(identity: string) {
+  const hash = sha256Hex(Buffer.from(identity, 'utf8')).toUpperCase();
+  return `{${hash.slice(0, 8)}-${hash.slice(8, 12)}-${hash.slice(12, 16)}-${hash.slice(16, 20)}-${hash.slice(20, 32)}}`;
+}
+
+export function importedXlsxObjectIdentity(location: string) {
+  return guidFromIdentity('existing-native-node:' + location);
 }
 
 function extensionSlot(owner: Element, namespace: string, scheme: Extension) {
@@ -91,4 +108,12 @@ export function readXlsxTableIdentity(table: Element) {
 
 export function identifyXlsxTable(entries: Archive, table: Element) {
   writeIdentity(table, table.name.namespaceUri, tableIdentity, newXlsxObjectIdentity(entries));
+}
+
+export function readXlsxConditionalRuleIdentity(rule: Element) {
+  return readIdentity(rule, rule.name.namespaceUri, conditionalRuleIdentity);
+}
+
+export function writeXlsxConditionalRuleIdentity(rule: Element, identity: string) {
+  writeIdentity(rule, rule.name.namespaceUri, conditionalRuleIdentity, identity);
 }

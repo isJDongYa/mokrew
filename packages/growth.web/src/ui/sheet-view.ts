@@ -41,7 +41,9 @@ type Sheet = { id: string; name: string; kind?: string; maxRow: number; maxColum
   spills?: { anchor: string; range: string; blocked: boolean }[];
   outlineGroups?: SheetOutlineGroup[]; backgroundResourceId?: string; usedCell?: Address; tabColorRgb?: string; printSettings?: WorksheetPageBreaks; customViews?: SavedSheetView[]; macroLocale?: string;
   dataValidations?: SheetValidationRule[]; dataValidationCollections?: SheetValidationCollection; pivotPresentation?: PivotPresentation; sparklines?: Fields[];
-  view?: SheetView; review?: Fields; drawings?: Fields[]; merges?: SheetMerge[]; autoFilter?: WorksheetAutoFilter; manualHiddenRows?: number[]; protection?: { sheet?: boolean }; protectedRanges?: SheetProtectionRanges };
+  view?: SheetView; review?: Fields; drawings?: Fields[]; merges?: SheetMerge[]; autoFilter?: WorksheetAutoFilter;
+  manualHiddenRows?: number[]; unattributedHiddenRows?: number[];
+  protection?: { sheet?: boolean }; protectedRanges?: SheetProtectionRanges };
 type Address = { row: number; column: number };
 type SelectionRange = NonNullable<ReturnType<typeof sheetRange>>;
 export type SheetViewAnchor = { sheet: string; active: Address; origin: Address; extent: Address;
@@ -82,6 +84,7 @@ type SheetOptions = {
   select: (index: number) => void;
   storage: string;
   editable: boolean;
+  revision: number;
   signal: AbortSignal;
   read: (args: Fields, signal: AbortSignal) => Promise<Fields>;
   commit: (sheet: string, cell: string, text: string, dateOrder?: SheetDateOrder) => Promise<void>;
@@ -957,7 +960,8 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
       if (previous < item.index - 1) {
         const first = previous + 1;
         const last = item.index - 1;
-        if (!horizontal && sheet.manualHiddenRows && !sheet.manualHiddenRows.some(row => row >= first && row <= last)) return node;
+        if (!horizontal && sheet.manualHiddenRows
+          && ![...sheet.manualHiddenRows, ...(sheet.unattributedHiddenRows ?? [])].some(row => row >= first && row <= last)) return node;
         const hidden = horizontal ? sheetColumn(first) + ':' + sheetColumn(last) : first + ':' + last;
         const caption = horizontal ? label(`取消隐藏列 ${hidden}`, `Unhide columns ${hidden}`)
           : label(`取消隐藏行 ${hidden}`, `Unhide rows ${hidden}`);
@@ -1269,7 +1273,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
       options.read({ view: 'grid', sheet, ...range, ...(compareSheet ? { compareSheet } : {}),
         includeTextNeighbors: true, includePageBreaks: showPageBreaks }, controller.signal)))))
       .then(groups => {
-        if (controller.signal.aborted) return;
+        if (controller.signal.aborted || options.signal.aborted) return;
         cells.clear();
         differences.clear();
         const localCells = groups.map(projections => {
@@ -1285,9 +1289,10 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
         });
         for (const [index, plan] of plans.entries()) paint(plan.pane, plan.windows, localCells[index]!,
           groups[index]!.map(projection => (projection.pageBreaks as SheetPageBoundary[] | undefined) ?? []));
+        grid.dataset.documentRevision = String(options.revision);
         updateFormula();
       }).catch(error => {
-        if (controller.signal.aborted) return;
+        if (controller.signal.aborted || options.signal.aborted || error?.name === 'AbortError') return;
         lastWindow = '';
         app.alert(error instanceof Error ? error.message : String(error));
       });
@@ -1331,6 +1336,18 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
       node.style.width = Math.max(18, width || 280) + 'px';
       node.style.height = Math.max(18, height || 170) + 'px';
       const resource = stringValue(drawing.resourceId ?? object(drawing.image).resourceId);
+      const diagnostic = object(drawing.resourceDiagnostic);
+      const showUnavailable = (code: string) => {
+        node.dataset.resourceState = code;
+        const caption = label('图片无法显示', 'Image unavailable');
+        const name = stringValue(drawing.name);
+        const detail = [name, stringValue(diagnostic.partPath)].filter(Boolean).join(' · ');
+        const status = element('span', 'worksheet-drawing-status', caption);
+        status.title = [caption, detail].filter(Boolean).join(' · ');
+        status.setAttribute('role', 'img');
+        status.setAttribute('aria-label', status.title);
+        node.replaceChildren(status);
+      };
       const control = object(drawing.control);
       if (control.kind === 'checkbox') {
         const title = stringValue(control.label) || stringValue(drawing.name);
@@ -1378,7 +1395,15 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
         control.replaceChildren(paintWorksheetPicture(drawing,options.picture(resource)));
         node.append(control);
       }
-      else if (resource) node.append(paintWorksheetPicture(drawing, options.picture(resource)));
+      else if (diagnostic.code) showUnavailable(stringValue(diagnostic.code));
+      else if (resource) {
+        const image = options.picture(resource);
+        node.append(paintWorksheetPicture(drawing, image));
+        if (drawing.kind === 'image') {
+          image.addEventListener('error', () => showUnavailable('decode-error'), { once: true });
+          void options.pictureUrl(resource).catch(() => showUnavailable('load-error'));
+        }
+      }
       else if (drawing.tree) node.append(paintWorksheetShape(object(drawing.tree),undefined,{width,height}));
       else continue;
       if (drawing.camera && current) paintCamera(node,drawing,Math.max(18,width || 280),Math.max(18,height || 170),current.sheet);

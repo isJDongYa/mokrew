@@ -39,6 +39,11 @@ export function parseXlsxWorkbookAst(resources, filePath, options = {}, authored
       let worksheet;
       try {
         worksheet = parseXlsxWorksheetModel(entries, sheet.id, metadataCatalog, { workbook: workbookModel, readXmlPart });
+        for (const drawing of worksheet.drawings ?? []) {
+          if (!drawing.resourceDiagnostic) continue;
+          parseDiagnostics.push(Object.freeze({ ...drawing.resourceDiagnostic, sourceNodeId: drawing.id,
+            partPath: drawing.resourceDiagnostic.partPath ?? drawing.drawingPartPath }));
+        }
       } catch (error) {
         parseDiagnostics.push(Object.freeze({ partPath: sheet.partPath, message: error.message }));
         worksheet = Object.freeze({

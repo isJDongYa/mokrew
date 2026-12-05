@@ -10,12 +10,14 @@ import { parseXlsxWorkbookModel } from './workbookModel.js';
 import { parseXlsxWorksheetModel } from './worksheetModel.js';
 import { xlsxWorksheetChildOrder } from './worksheetSchema.js';
 import { appendXlsxConditionalStyle } from './styleEditor.js';
-export function applyXlsxSetConditionalFormattingRuleEdit(entries, edit, newStyle) {
+import { newXlsxObjectIdentity, readXlsxConditionalRuleIdentity, writeXlsxConditionalRuleIdentity } from './objectIdentity.js';
+export function applyXlsxSetConditionalFormattingRuleEdit(entries, edit, newStyle, plannedUid = undefined) {
     const before = snapshotXlsxPartState(entries);
     if (newStyle) appendXlsxConditionalStyle(entries, edit.dxfId, newStyle);
     const context = resolveContext(entries, edit.sheetId);
     const worksheet = openWorksheet(entries, context.sheet.partPath, context.spreadsheetNamespace);
-    updateRuleTree(worksheet.root, context.spreadsheetNamespace, context.model, edit);
+    updateRuleTree(worksheet.root, context.spreadsheetNamespace, context.model, edit,
+        () => plannedUid ?? newXlsxObjectIdentity(entries));
     writeXlsxPartTree(entries, context.sheet.partPath, worksheet.document);
     parseXlsxWorksheetModel(entries, edit.sheetId);
     return Object.freeze(diffXlsxPartState(before, entries));
@@ -23,7 +25,7 @@ export function applyXlsxSetConditionalFormattingRuleEdit(entries, edit, newStyl
 export function applyXlsxDeleteConditionalFormattingRuleEdit(entries, edit) {
     return applyXlsxSetConditionalFormattingRuleEdit(entries, { ...edit, kind: 'sheet.deleteConditionalFormattingRule' });
 }
-export function planXlsxConditionalFormattingEdit(sheet, edit) {
+export function planXlsxConditionalFormattingEdit(sheet, edit, allocateObjectIdentity = newXlsxObjectIdentity) {
     const ns = OOXML_NAMESPACE.spreadsheetml;
     const root = ooxmlElement(ooxmlName('', 'worksheet', ns));
     const byId = new Map(sheet.conditionalFormattingRules.map(rule => [rule.id, rule]));
@@ -31,12 +33,13 @@ export function planXlsxConditionalFormattingEdit(sheet, edit) {
         const element = createConditionalFormattingContainer(root, ns, group.ranges, group.pivot);
         element.children.push(...group.ruleIds.map(id => createRuleElement('', ns, byId.get(id))));
     }
-    updateRuleTree(root, ns, sheet, edit);
-    return parseXlsxWorksheetConditionalFormatting(root, sheet.id, ns);
+    const uid = updateRuleTree(root, ns, sheet, edit, allocateObjectIdentity);
+    return { ...parseXlsxWorksheetConditionalFormatting(root, sheet.id, ns), uid };
 }
-function updateRuleTree(root, ns, model, edit) {
+function updateRuleTree(root, ns, model, edit, allocateObjectIdentity) {
     const existing = edit.ruleId === undefined ? undefined : model.conditionalFormattingRules.find(rule => rule.id === edit.ruleId);
     if (edit.ruleId !== undefined && !existing) throw new Error(`XLSX conditional formatting rule was not found: ${edit.ruleId}`);
+    retainXlsxConditionalRuleIdentities(root, ns, model.conditionalFormattingRules);
     const target = existing ? resolveRuleElement(root, ns, existing.formattingIndex, existing.index) : undefined;
     const deletion = edit.kind === 'sheet.deleteConditionalFormattingRule';
     if (deletion) {
@@ -62,6 +65,8 @@ function updateRuleTree(root, ns, model, edit) {
     }
     const rule = createRuleElement(container.name.prefix, ns, edit);
     if (target) rule.children.push(...childOoxmlElements(target.rule, ns, 'extLst'));
+    const uid = existing?.uid ?? allocateObjectIdentity();
+    writeXlsxConditionalRuleIdentity(rule, uid);
     if (retainGroup) container.children[container.children.indexOf(target.rule)] = rule;
     else {
         const extension = childOoxmlElements(container, ns, 'extLst')[0];
@@ -70,6 +75,13 @@ function updateRuleTree(root, ns, model, edit) {
     }
     cleanupEmptyContainers(root, ns);
     reorderPriorities(root, ns, rule, edit.priority);
+    return uid;
+}
+export function retainXlsxConditionalRuleIdentities(root, namespace, rules) {
+    for (const { formattingIndex, index, uid } of rules) {
+        const { rule } = resolveRuleElement(root, namespace, formattingIndex, index);
+        if (!readXlsxConditionalRuleIdentity(rule)) writeXlsxConditionalRuleIdentity(rule, uid);
+    }
 }
 function resolveContext(entries, sheetId) {
     if (!sheetId)

@@ -211,6 +211,9 @@ try {
       pageBoundaries: ['./check-xlsx-page-boundaries-desktop.mjs', 'xlsxPageBoundaryFixtures', 'checkXlsxPageBoundaries'],
       nativeWriteback: ['./check-xlsx-native-writeback-desktop.mjs', 'xlsxNativeWritebackFixtures', 'checkXlsxNativeWriteback'],
       astPipeline: ['./check-xlsx-ast-pipeline-desktop.mjs', 'xlsxAstPipelineFixtures', 'checkXlsxAstPipeline'],
+      revisionRender: ['./check-xlsx-revision-render-desktop.mjs', 'xlsxRevisionRenderFixtures', 'checkXlsxRevisionRender'],
+      resourceRender: ['./check-xlsx-resource-render-desktop.mjs', 'xlsxResourceRenderFixtures', 'checkXlsxResourceRender'],
+      coreCommands: ['./check-xlsx-core-commands-desktop.mjs', 'xlsxCoreCommandFixtures', 'checkXlsxCoreCommands'],
       astEditor: ['./check-xlsx-ast-editor-desktop.mjs', 'xlsxAstEditorFixtures', 'checkXlsxAstEditor'],
       historyCleanup: ['./check-xlsx-history-cleanup-desktop.mjs', 'xlsxHistoryCleanupFixtures', 'checkXlsxHistoryCleanup'],
       foreignClipboard: ['./check-xlsx-foreign-clipboard-desktop.mjs', 'xlsxForeignClipboardFixtures', 'checkXlsxForeignClipboard'],
@@ -267,6 +270,8 @@ try {
       sortFilter: ['./check-xlsx-sort-and-filters-desktop.mjs', 'xlsxSortFilterFixtures', 'checkXlsxSortFilter'],
       compatibilityLexicals: ['./check-xlsx-compatibility-lexicals-desktop.mjs', 'xlsxCompatibilityLexicalFixtures', 'checkXlsxCompatibilityLexicals'],
       referenceApps: ['./check-xlsx-reference-apps-desktop.mjs', 'xlsxReferenceAppFixtures', 'checkXlsxReferenceApps'],
+      finalInterop: ['./check-xlsx-final-interop-desktop.mjs', 'xlsxFinalInteropFixtures', 'checkXlsxFinalInterop'],
+      ...(process.env.MOKREW_VOICEOVER_SIGNAL_DIR ? { voiceOver: ['./check-xlsx-voiceover-desktop.mjs', 'xlsxVoiceOverFixtures', 'checkXlsxVoiceOver'] } : {}),
       chartFormat: ['./check-xlsx-chart-format-desktop.mjs', 'chartFormatFixtures', 'checkXlsxChartFormat'],
       linkedWorkbooks: ['./check-xlsx-linked-workbooks-desktop.mjs', 'xlsxLinkedWorkbookFixtures', 'checkXlsxLinkedWorkbooks'],
       sheetOps: ['./check-xlsx-sheet-ops-desktop.mjs', 'xlsxSheetOpsFixtures', 'checkXlsxSheetOps'],
@@ -752,8 +757,10 @@ try {
   await host.runtime.dispatch('workspace.select', { id: workspace.id });
   const firstChat = await host.runtime.dispatch('session.new', { name: 'Desktop fixture session', workspace: workspace.id });
   const secondChat = await host.runtime.dispatch('session.new', { name: 'Desktop second session', workspace: workspace.id });
-  const nativeVoiceOver = process.env.MOKREW_VOICEOVER_SIGNAL_DIR && (docxBatch === '46' && process.env.MOKREW_DOCX_SCENARIO === 'voiceOver'
-    || process.env.MOKREW_PPTX_SCENARIO === 'voiceOver' || process.env.MOKREW_PDF_SCENARIO === 'pdfVoiceOver');
+  const nativeXlsxVoiceOver = process.env.MOKREW_VOICEOVER_SIGNAL_DIR && process.env.MOKREW_XLSX_SCENARIO === 'voiceOver';
+  const nativeVoiceOver = nativeXlsxVoiceOver || process.env.MOKREW_VOICEOVER_SIGNAL_DIR
+    && (docxBatch === '46' && process.env.MOKREW_DOCX_SCENARIO === 'voiceOver'
+      || process.env.MOKREW_PPTX_SCENARIO === 'voiceOver' || process.env.MOKREW_PDF_SCENARIO === 'pdfVoiceOver');
   const nativeAudience = process.env.MOKREW_PPTX_SCENARIO === 'presenter' && process.env.MOKREW_PPTX_AUDIENCE_DISPLAY;
   const nativeIme = process.env.MOKREW_PDF_SCENARIO?.split(',').includes('macIme');
   const args = [...(nativeVoiceOver || nativeAudience || nativeIme ? [] : ['--headless']), '--disable-gpu', '--remote-debugging-port=0', '--user-data-dir=' + profile];
@@ -906,9 +913,10 @@ try {
   };
 
   const nativePptxVoiceOver = nativeVoiceOver && process.env.MOKREW_PPTX_SCENARIO === 'voiceOver';
-  if (nativeIme || nativePptxVoiceOver || nativeVoiceOver && process.env.MOKREW_PDF_SCENARIO === 'pdfVoiceOver') {
+  if (nativeIme || nativeXlsxVoiceOver || nativePptxVoiceOver || nativeVoiceOver && process.env.MOKREW_PDF_SCENARIO === 'pdfVoiceOver') {
     await hit('open the isolated fixture file tree', '#activity [data-rail-view="files"]');
-    for (const checkNative of nativePptxVoiceOver ? pptxScenarios : pdfScenarios) await checkNative({openOffice, activeDocument, reopenSavedOffice, saveDocument,
+    const nativeScenarios = nativeXlsxVoiceOver ? xlsxScenarios : nativePptxVoiceOver ? pptxScenarios : pdfScenarios;
+    for (const checkNative of nativeScenarios) await checkNative({openOffice, activeDocument, reopenSavedOffice, saveDocument,
       evaluate, until, shot, passed, hit, click, valueOf, toggleMax, resize, project, savedChecklistSamples, host, call,
       pressEnter, mouseClick, ui, mediaFixture, waitForForm, readable, gridValue, tree, desktopPid });
   } else {
@@ -1563,7 +1571,7 @@ try {
   for (const checkXlsx of xlsxScenarios) {
     await checkXlsx({ openOffice, activeDocument, reopenSavedOffice, saveDocument, evaluate, until, shot, passed,
       hit, click, valueOf, toggleMax, resize, project, savedChecklistSamples, host, call, pressEnter, mouseClick, ui, mediaFixture,
-      waitForForm, readable, gridValue, tree, desktopPid });
+      waitForForm, readable, gridValue, tree, desktopPid, referenceDraft });
     if (await evaluate(`document.querySelectorAll('.dock').length === 1 && Boolean(${ui('[data-window=editor] .dock-nav-menu')})`)) {
       await toggleMax(false);
     }

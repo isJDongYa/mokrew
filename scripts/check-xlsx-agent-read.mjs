@@ -369,6 +369,51 @@ test('XLSX-A008 Agent chart IDs target the same entity after history replay and 
   });
 });
 
+test('XLSX-A008 Agent validation, conditional-format and sparkline IDs are stable after restart and reject retired IDs', async () => {
+  await workbook('xlsx-05-formula-references-and-errors.xlsx', async ({ read, edit, restart, reopen, tree, currentId }) => {
+    const add = column => ({ kind: 'document.batch', commands: [
+      { kind: 'sheet.setDataValidation', sheetId: first, source: 'base', type: 'list', ranges: [column + '3'], formula1: '"Ready,Hold"' },
+      { kind: 'sheet.setDataValidation', sheetId: first, source: 'x14', type: 'list', ranges: [column + '4'], formula1: '"Ready,Hold"' },
+      { kind: 'sheet.setConditionalFormattingRule', sheetId: first, type: 'expression', ranges: [column + '5'],
+        priority: 1, formulas: [column + '5>0'] },
+      { kind: 'sheet.insertSparkline', sheetId: first, source: 'A3:B3', destination: column + '6', type: 'line' },
+    ] });
+    const apply = async command => edit((await read()).document.revision, command);
+    const selected = async () => (await read({ scope: 'objects', sheetId: first })).view.items
+      .filter(item => ['dataValidation', 'conditionalFormattingRule', 'sparklineGroup'].includes(item.kind));
+    const deleteObject = ({ kind, id }) => kind === 'dataValidation'
+      ? { kind: 'sheet.deleteDataValidation', sheetId: first, validationId: id }
+      : kind === 'conditionalFormattingRule'
+        ? { kind: 'sheet.deleteConditionalFormattingRule', sheetId: first, ruleId: id }
+        : { kind: 'sheet.deleteSparklineGroup', sheetId: first, groupId: id };
+    await apply(add('M'));
+    const retired = await selected();
+    assert.equal(retired.length, 4);
+    await apply({ kind: 'document.batch', commands: retired.map(deleteObject) });
+    await apply(add('N'));
+    const abandoned = await selected();
+    await tree.dispatch('document.mode', { id: currentId(), edit: true });
+    await tree.dispatch('document.command', { id: currentId(), direction: 'undo' });
+    assert.deepEqual(await selected(), []);
+    await apply(add('N'));
+    const replacement = await selected();
+    assert.equal(new Set([...retired, ...abandoned, ...replacement].map(item => item.id)).size, 12);
+    const verify = async () => {
+      const revision = (await read()).document.revision;
+      for (const stale of [...retired, ...abandoned]) {
+        await assert.rejects(edit(revision, deleteObject(stale)), /was not found/u);
+      }
+      assert.equal((await read()).document.revision, revision);
+      assert.deepEqual(await selected(), replacement);
+    };
+    await verify();
+    await restart();
+    await verify();
+    await reopen('xlsx-05-agent-rule-identities-reopened.xlsx');
+    await verify();
+  });
+});
+
 test('XLSX-E510/E511 Agent revision advances for undo and the replacement edit, while boundary no-ops preserve it', async () => {
   await workbook('xlsx-05-formula-references-and-errors.xlsx', async ({ cell, edit, read, tree, currentId, reopen }) => {
     const id = currentId();

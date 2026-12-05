@@ -18,7 +18,7 @@ import { parseXlsxWorksheetModel } from './worksheetModel.js';
 import { applyXlsxDeleteHyperlinkEdit } from './hyperlinkEditor.js';
 import { applyXlsxDeleteCommentEdit } from './commentEditor.js';
 import { applyXlsxDeleteThreadedCommentEdit } from './threadedCommentEditor.js';
-import { shiftXlsxRuleScopes, shiftXlsxScopeRectangles } from './rangeMoveRules.js';
+import { retainXlsxRuleIdentities, shiftXlsxRuleScopes, shiftXlsxScopeRectangles } from './rangeMoveRules.js';
 import { findXlsxVmlNoteClients } from './comments.js';
 import { XLSX_DATA_VALIDATION_XM_NAMESPACE } from './dataValidation.js';
 
@@ -95,6 +95,7 @@ export function applyXlsxCellAxisEdit(entries: Map<string,Uint8Array>, command: 
   const root = firstOoxmlElement(xml,ns,'worksheet');
   const grid = root && firstOoxmlElement(root,ns,'sheetData');
   if (!grid) throw new Error('工作表缺少单元格网格。');
+  retainXlsxRuleIdentities(root, remaining);
   const moving = [];
   for (const row of resolveXlsxRows(grid,ns)) {
     if (getOoxmlAttribute(row.element,undefined,'r')===undefined) setOoxmlAttribute(row.element,key('r'),String(row.index));

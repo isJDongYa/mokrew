@@ -4,6 +4,7 @@ import { parseXlsxCellRangeReference } from '../spreadsheet/cellReference.js';
 import { parseXlsxAutoFilter } from '../spreadsheet/filter.js';
 import { buildXlsxAutoFilterElement } from '../spreadsheet/filterEditor.js';
 import { wildcardExpression } from '../spreadsheet/formulaCalculation.js';
+import { xlsxFilterKey } from '../spreadsheet/rowVisibilitySource.js';
 
 const namespace = OOXML_NAMESPACE.spreadsheetml;
 const MAX_FILTER_ROWS = 1_000_000;
@@ -60,23 +61,32 @@ export function updateXlsxFilterColumn(previous, edit, sheetId) {
   });
 }
 
-export function xlsxFilterVisibility(worksheet, sharedStrings, styles) {
+export function xlsxFilterVisibility(worksheet) {
   if (worksheet.filterVisibility) return worksheet.filterVisibility;
   const manual = new Set();
   const excluded = new Set();
-  const filter = prepareFilter(worksheet, worksheet.autoFilter, sharedStrings, styles);
+  const unattributed = new Set();
+  const workbookFilter = worksheet.autoFilter?.columns.some(column => column.criteria) ? [worksheet.autoFilter.reference] : [];
+  const tableFilters = (worksheet.tables ?? []).filter(table => table.autoFilter).map(table => table.range);
+  const possibleFilters = [...workbookFilter, ...tableFilters].map(parseXlsxCellRangeReference);
   for (const row of worksheet.rows) {
     if (!row.hidden) continue;
-    // SpreadsheetML stores the effective mask. Failed rows in a saved filter are inferred
-    // as filtered unless mokrew observed an explicit manual hide in this editing session.
-    if (filter?.matches(row.index) === false) excluded.add(row.index);
+    // SpreadsheetML stores one effective flag. An active filter can overlap a manual hide.
+    if (possibleFilters.some(area => row.index > area.start.row && row.index <= area.end.row)) unattributed.add(row.index);
     else manual.add(row.index);
   }
-  return Object.freeze({ manual, excluded });
+  return Object.freeze({ manual, excluded, unattributed });
+}
+
+// SUBTOTAL uses the effect of current criteria even where an imported flag has no known origin.
+export function xlsxFilterEffectRows(worksheet, sharedStrings, styles) {
+  const { excluded, unattributed } = xlsxFilterVisibility(worksheet);
+  const filter = prepareFilter(worksheet, worksheet.autoFilter, sharedStrings, styles);
+  return filter ? new Set([...excluded, ...[...unattributed].filter(row => filter.matches(row) === false)]) : excluded;
 }
 
 export function nextXlsxFilterVisibility(worksheet, autoFilter, sharedStrings, styles) {
-  const previous = xlsxFilterVisibility(worksheet, sharedStrings, styles);
+  const previous = xlsxFilterVisibility(worksheet);
   const filter = prepareFilter(worksheet, autoFilter, sharedStrings, styles);
   const excluded = new Set();
   if (filter) {
@@ -85,7 +95,21 @@ export function nextXlsxFilterVisibility(worksheet, autoFilter, sharedStrings, s
       if (matches === false || matches === undefined && previous.excluded.has(row)) excluded.add(row);
     }
   }
-  return Object.freeze({ manual: previous.manual, excluded });
+  return Object.freeze({ manual: previous.manual, excluded, unattributed: previous.unattributed });
+}
+
+export function editXlsxManualRowVisibility(worksheet, command, visibility, sharedStrings, styles) {
+  const manual = new Set(visibility.manual);
+  const excluded = new Set(visibility.excluded);
+  const unattributed = new Set(visibility.unattributed);
+  if (command.hidden === true) manual.add(command.row);
+  else manual.delete(command.row);
+  unattributed.delete(command.row);
+  if (prepareFilter(worksheet, worksheet.autoFilter, sharedStrings, styles)?.matches(command.row) === false) excluded.add(command.row);
+  const changed = manual.has(command.row) !== visibility.manual.has(command.row)
+    || excluded.has(command.row) !== visibility.excluded.has(command.row)
+    || unattributed.has(command.row) !== visibility.unattributed.has(command.row);
+  return { visibility: Object.freeze({ manual, excluded, unattributed }), changed };
 }
 
 export function retainXlsxFilterVisibility(previous, parsed) {
@@ -93,7 +117,8 @@ export function retainXlsxFilterVisibility(previous, parsed) {
   for (const [id, worksheet] of previous.worksheets) {
     if (!worksheet.filterVisibility) continue;
     const restored = parsed.worksheets.get(id);
-    if (!restored || restored.opaqueSource || filterKey(worksheet.autoFilter) !== filterKey(restored.autoFilter)) continue;
+    if (!restored || restored.opaqueSource || restored.filterVisibility
+      || xlsxFilterKey(worksheet.autoFilter) !== xlsxFilterKey(restored.autoFilter)) continue;
     const before = worksheet.rows.filter(row => row.hidden).map(row => row.index);
     const after = restored.rows.filter(row => row.hidden).map(row => row.index);
     if (before.length !== after.length || before.some((row, index) => row !== after[index])) continue;
@@ -101,13 +126,6 @@ export function retainXlsxFilterVisibility(previous, parsed) {
     worksheets.set(id, Object.freeze({ ...restored, filterVisibility: worksheet.filterVisibility }));
   }
   return worksheets ? Object.freeze({ ...parsed, worksheets }) : parsed;
-}
-
-function filterKey(filter) {
-  if (!filter) return '';
-  const columns = filter.columns.filter(column => column.criteria).map(({ columnId, criteria }) => [columnId, criteria]);
-  columns.sort(([left], [right]) => left - right);
-  return JSON.stringify([filter.reference, columns]);
 }
 
 function prepareFilter(worksheet, autoFilter, sharedStrings, styles) {

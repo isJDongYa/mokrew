@@ -353,7 +353,8 @@ function parseWorksheet(pkg, worksheetPartPath, options) {
             ...(drawing.attachmentPartPath ? { attachment: { name:drawing.name,kind:'embedded-package' } } : {}),
             ...(drawing.camera ? { camera:drawing.camera } : {}),
             ...(drawing.mimeType ? { mimeType: drawing.mimeType } : {}),
-            ...(drawing.resourcePartPath ? { resourceId: options.addResource(drawing.resourcePartPath) } : {}),
+            ...(drawing.resourceDiagnostic ? { resourceDiagnostic: drawing.resourceDiagnostic }
+                : drawing.resourcePartPath ? { resourceId: options.addResource(drawing.resourcePartPath) } : {}),
             ...(drawing.target ? { target: drawing.target } : {}),
             ...(drawing.chart ? { chart: drawing.chart } : {}),
             ...(drawing.slicerName ? { slicerName: drawing.slicerName } : {}),

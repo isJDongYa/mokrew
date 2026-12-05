@@ -2,7 +2,7 @@
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/sparklineEditor.mjs
 import { diffXlsxPartState, readXlsxPartTree, snapshotXlsxPartState, writeXlsxPartTree } from '../opc/partTrees.js';
 import { sheetColumn, sheetRange } from '@mokrew/document/sheet-layout';
-import { nextDocumentGuid } from '@mokrew/document/opc/opc/documentIdentifier';
+import { newXlsxObjectIdentity } from './objectIdentity.js';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
 import { parseXlsxCellRangeReference } from './cellReference.js';
@@ -83,22 +83,15 @@ export function applyXlsxSetSparklineGroupEdit(entries, edit) {
     const target = existing && groups[existing.index];
     if (existing && !target)
         throw new Error('XLSX sparkline group XML identity is stale');
-    const revisionPrefix = ensureNamespace(worksheet.root, 'xr2', XLSX_SPARKLINE_REVISION_NAMESPACE);
-    for (const group of groups) {
-        if (getOoxmlAttribute(group, XLSX_SPARKLINE_REVISION_NAMESPACE, 'uid') === undefined) {
-            setOoxmlAttribute(group, ooxmlName(revisionPrefix, 'uid', XLSX_SPARKLINE_REVISION_NAMESPACE), createUid());
-        }
-    }
-    const uid = target
-        ? getOoxmlAttribute(target, XLSX_SPARKLINE_REVISION_NAMESPACE, 'uid') ?? createUid()
-        : createUid();
+    retainXlsxSparklineGroupIdentities(worksheet.root, context.model.sparklineGroups, groups);
+    const uid = existing?.uid ?? newXlsxObjectIdentity(entries);
     const replacement = createGroupElement(worksheet.root, edit, uid);
     if (target)
         container.children.splice(container.children.indexOf(target), 1, replacement);
     else
         container.children.push(replacement);
     ensureIgnorablePrefix(worksheet.root, ensureNamespace(worksheet.root, 'x14', XLSX_SPARKLINE_NAMESPACE));
-    ensureIgnorablePrefix(worksheet.root, revisionPrefix);
+    ensureIgnorablePrefix(worksheet.root, ensureNamespace(worksheet.root, 'xr2', XLSX_SPARKLINE_REVISION_NAMESPACE));
     writeXlsxPartTree(entries, context.sheet.partPath, worksheet.document);
     parseXlsxWorksheetModel(entries, edit.sheetId);
     return Object.freeze(diffXlsxPartState(before, entries));
@@ -117,6 +110,7 @@ export function applyXlsxDeleteSparklineGroupEdit(entries, edit) {
     const target = groups[existing.index];
     if (!target)
         throw new Error('XLSX sparkline group XML identity is stale');
+    retainXlsxSparklineGroupIdentities(worksheet.root, context.model.sparklineGroups, groups);
     container.children.splice(container.children.indexOf(target), 1);
     if (groups.length === 1) {
         extension.children.splice(extension.children.indexOf(container), 1);
@@ -235,8 +229,20 @@ function createColorElement(prefix, localName, color) {
 function textElement(prefix, localName, namespaceUri, value) {
     return ooxmlElement(ooxmlName(prefix, localName, namespaceUri), [], [{ kind: 'text', value }]);
 }
-function createUid() {
-    return nextDocumentGuid();
+export function retainXlsxSparklineGroupIdentities(root, groups, existingElements) {
+    if (!groups.length) return;
+    const list = firstOoxmlElement(root, root.name.namespaceUri, 'extLst');
+    const extension = sparklineExtension(list, root.name.namespaceUri);
+    const container = firstOoxmlElement(extension, XLSX_SPARKLINE_NAMESPACE, 'sparklineGroups');
+    const elements = existingElements ?? childOoxmlElements(container, XLSX_SPARKLINE_NAMESPACE, 'sparklineGroup');
+    for (const { index, uid } of groups) {
+        const node = elements[index];
+        if (getOoxmlAttribute(node, XLSX_SPARKLINE_REVISION_NAMESPACE, 'uid') === undefined) {
+            const prefix = ensureNamespace(root, 'xr2', XLSX_SPARKLINE_REVISION_NAMESPACE);
+            ensureIgnorablePrefix(root, prefix);
+            setOoxmlAttribute(node, ooxmlName(prefix, 'uid', XLSX_SPARKLINE_REVISION_NAMESPACE), uid);
+        }
+    }
 }
 function setDefaultedAttribute(element, name, value, fallback) {
     setOoxmlAttribute(element, ooxmlName('', name, ''), value === undefined || value === fallback ? undefined : value);

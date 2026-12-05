@@ -703,9 +703,11 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       const previousTableCell = slideCell;
       const beforeComments = document.format === 'docx' && mutation.kind === 'word.addComment'
         ? new Set(list(obj(snapshot.word).comments).map(comment => comment.id)) : undefined;
-      let commandData = data;
+      const viewport = document.format === 'xlsx' && !data.direction ? sheetView?.formulaViewport() : undefined;
+      const proposedMutation = viewport ? { ...mutation, formulaViewport: viewport } : mutation;
+      let commandData = viewport ? { ...data, command: proposedMutation } : data;
       if (document.format === 'xlsx' && !data.direction && requiresDataValidation(mutation)) {
-        const { content } = await get({ view: 'validateInput', command: mutation }, request?.signal);
+        const { content } = await get({ view: 'validateInput', command: proposedMutation }, request?.signal);
         const issues = list(content.issues);
         const rejected = issues.find(issue => issue.severity === 'stop');
         const issue = rejected ?? issues[0];
@@ -727,12 +729,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
               : local(['请调整输出后重试', 'Revise the report output before retrying']));
             return;
           }
-          commandData = { ...data, command: { ...mutation, validationApproval: content.approval } };
+          commandData = { ...data, command: { ...proposedMutation, validationApproval: content.approval } };
         }
-      }
-      if (document.format === 'xlsx' && !data.direction) {
-        const formulaViewport = sheetView?.formulaViewport();
-        if (formulaViewport) commandData = { ...commandData, command: { ...obj(commandData.command), formulaViewport } };
       }
       const previousCursor = document.cursor;
       const update = await app.api<View>('document.command', { ...scope, ...commandData, revision });
@@ -5451,9 +5449,22 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         excerpt = selected?.innerText ?? '';
       } else return;
     } else if (document.format === 'xlsx') {
-      if (!sheetTarget || !target.closest('td[data-cell], .worksheet-active-cell')) return;
-      anchor = { format: 'xlsx', sheet: sheetTarget.sheet, ranges: [...(sheetTarget.ranges?.length ? sheetTarget.ranges : [sheetTarget.range])] };
-      excerpt = sheetTarget.value;
+      if (!sheetTarget) return;
+      const formula = target instanceof HTMLInputElement && target.matches('.worksheet-formula > input:last-child');
+      const cell = target.closest<HTMLElement>('td[data-cell]');
+      if (formula) {
+        anchor = { format: 'xlsx', sheet: sheetTarget.sheet, ranges: [sheetTarget.cell] };
+      } else if (cell?.dataset.cell) {
+        const row = Number(cell.dataset.row), column = Number(cell.dataset.column);
+        const ranges = sheetTarget.ranges?.length ? sheetTarget.ranges : [sheetTarget.range];
+        const withinSelection = ranges.some(value => {
+          const range = sheetRange(value);
+          return range && row >= range.start.row && row <= range.end.row
+            && column >= range.start.column && column <= range.end.column;
+        });
+        anchor = { format: 'xlsx', sheet: sheetTarget.sheet, ranges: withinSelection ? [...ranges] : [cell.dataset.cell] };
+        excerpt = cell.querySelector('.worksheet-cell-content')?.textContent ?? '';
+      } else return;
     } else if (document.format === 'pptx') {
       const picked = slideNativeSelection();
       if (!picked || !target.closest('.slide-surface')) return;
@@ -6987,6 +6998,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         break;
       }
       case 'xlsx': {
+        const revision = document.revision;
         const sheetModeStorage = savedSheet + (editable ? ':edit' : ':read');
         const savedIndex = localStorage.getItem(sheetModeStorage) ?? localStorage.getItem(savedSheet);
         const source: Parameters<typeof createSheetCompanion>[3] = {
@@ -6994,9 +7006,15 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           referenceMode: obj(obj(snapshot.workbook).calculation).referenceMode === 'R1C1' ? 'R1C1' as const : 'A1' as const,
           definedNames: list(obj(snapshot.workbook).definedNames) as unknown as Parameters<typeof mountSheetView>[3]['definedNames'],
           customViews: list(obj(snapshot.workbook).customWorkbookViews) as unknown as Parameters<typeof mountSheetView>[3]['customViews'],
-          signal: controller.signal, current: () => sheet, picture: pic, pictureUrl,
+          signal: controller.signal, revision, current: () => sheet, picture: pic, pictureUrl,
           comparisonChanged: () => sheetView?.refreshComparison(),
-          read: async (fields, signal) => (await get(fields, signal)).content,
+          read: async (fields, signal) => {
+            const reply = await get(fields, signal);
+            if (controller.signal.aborted || reply.document.revision !== revision) {
+              throw new DOMException('The worksheet projection is no longer current.', 'AbortError');
+            }
+            return reply.content;
+          },
         };
         let companion: ReturnType<typeof createSheetCompanion> | undefined;
         sheetView = mountSheetView(app, documentRoot, pageTools, {
@@ -7290,6 +7308,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       const fetched = await get(merge ? { view: 'word-mail-merge-preview', ...merge } : undefined, controller.signal);
       const value = document ? fetched : await validateOfficeDraft(fetched, controller.signal);
       if (!value || disposed || controller.signal.aborted || generation !== sequence) return;
+      if (document?.format === 'xlsx' && value.document.revision < document.revision) return;
       const changed = document?.revision !== value.document.revision;
       if (value.document.format === 'docx' && (changed || !wordTypography)) {
         const typography = await readWordTypography(list(obj(value.content.word).fonts), resource =>

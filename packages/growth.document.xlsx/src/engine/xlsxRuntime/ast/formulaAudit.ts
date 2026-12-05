@@ -1,16 +1,12 @@
 // @ts-nocheck
 import { calculateXlsxModel, formulaText } from '../spreadsheet/formulaCalculation.js';
+import { collectXlsxReferenceAreas, createXlsxReferenceContext, resolveXlsxName } from '../spreadsheet/formulaAreas.js';
 import { inspectXlsxFormula } from '../spreadsheet/formulaLanguage.js';
 import { formatXlsxCellReference, parseXlsxCellReference } from '../spreadsheet/cellReference.js';
 
 const graphs = new WeakMap();
 
-export function readXlsxFormulaAudit(ast, request) {
-    const worksheet = ast.worksheets.get(request.sheet);
-    if (!worksheet || worksheet.opaqueSource) throw new Error('找不到工作表');
-    const point = parseXlsxCellReference(String(request.cell ?? '').replaceAll('$', ''));
-    const cell = formatXlsxCellReference(point);
-    const key = request.sheet + '!' + cell;
+export function readXlsxFormulaAudit(ast, request, formulaEnvironment) {
     const allSheets = ast.workbook.sheets;
     const describe = (area, extra = {}) => {
         const sheet = allSheets.find(sheet => sheet.id === area.sheetId);
@@ -26,6 +22,12 @@ export function readXlsxFormulaAudit(ast, request) {
         }
         return { targets: problems };
     }
+    if (typeof request.name === 'string') return readDefinedNameAudit(ast, request, describe);
+    const worksheet = ast.worksheets.get(request.sheet);
+    if (!worksheet || worksheet.opaqueSource) throw new Error('找不到工作表');
+    const point = parseXlsxCellReference(String(request.cell ?? '').replaceAll('$', ''));
+    const cell = formatXlsxCellReference(point);
+    const key = request.sheet + '!' + cell;
     let graph = graphs.get(ast);
     if (!graph) {
         graph = calculateXlsxModel(ast.workbook, ast.worksheets, ast.sharedStrings, { references: [] });
@@ -41,6 +43,43 @@ export function readXlsxFormulaAudit(ast, request) {
     const source = worksheet.cells.find(item => item.reference === cell && item.formula);
     const formula = source ? formulaText(source) : undefined;
     const diagnostic = graph.diagnostics.find(item => item.sheetId === request.sheet && item.cell === cell);
+    const spill = source?.formula.kind === 'dynamicArray'
+        ? readSpillAudit(ast, request.sheet, source, formulaEnvironment) : undefined;
     return { targets: (graph.dependencyAreas.get(key) ?? []).map(area => describe(area)),
+        ...(source ? { source: { kind: 'cell', id: source.id, sheetId: request.sheet, cell, partPath: worksheet.partPath } } : {}),
+        ...(spill ? { spill } : {}),
         ...(formula === undefined ? {} : { formula, ...(diagnostic ? { diagnostic } : { syntax: inspectXlsxFormula(formula) }) }) };
+}
+
+function readSpillAudit(ast, sheetId, source, formulaEnvironment) {
+    const anchor = source.reference;
+    const sourceRange = source.formula.range.reference ?? source.formula.range;
+    const calculation = calculateXlsxModel(ast.workbook, ast.worksheets, ast.sharedStrings,
+        { references: [[sheetId, anchor]], skipDataTables: true, preserveUnavailable: true, formulaEnvironment });
+    const proposed = calculation.spillSources.get(sheetId + '!' + anchor);
+    return { sheetId, anchor, sourceRange, cachedBlocked: source.content?.code === '#SPILL!', ...(proposed ? { proposed } : {}) };
+}
+
+function readDefinedNameAudit(ast, request, describe) {
+    const sheets = ast.workbook.sheets.flatMap(sheet => {
+        const model = ast.worksheets.get(sheet.id);
+        return model && !model.opaqueSource ? [{ sheet, model }] : [];
+    });
+    const current = request.sheet === undefined ? sheets[0] : sheets.find(item => item.sheet.id === request.sheet);
+    if (!current) throw new Error('找不到工作表');
+    const context = createXlsxReferenceContext(ast.workbook, sheets);
+    const name = request.name.toLocaleLowerCase('und');
+    const definition = request.scope === 'workbook' || request.scope === undefined && request.sheet === undefined
+        ? context.names.get('!' + name)
+        : resolveXlsxName({ name, ...(request.scope === 'sheet' ? { sheet: current.sheet.name } : {}) }, current, context)?.definition;
+    if (!definition) throw new Error('找不到定义的名称');
+    const { formula, scope, id } = definition;
+    const source = { kind: 'defined-name', id, name: definition.name, scope, partPath: ast.workbook.partPath };
+    let syntax;
+    try { syntax = inspectXlsxFormula(formula); } catch (error) {
+        return { source, formula, diagnostic: { kind: 'parse-error', message: error.message }, targets: [] };
+    }
+    const cell = request.cell ? parseXlsxCellReference(String(request.cell).replaceAll('$', '')) : undefined;
+    const targets = collectXlsxReferenceAreas(syntax.expression, current, cell, context).map(area => describe(area));
+    return { source, formula, syntax, targets };
 }

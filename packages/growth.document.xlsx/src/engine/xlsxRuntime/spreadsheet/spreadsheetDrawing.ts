@@ -2,6 +2,7 @@
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/spreadsheetDrawing.mjs
 import { inspectXlsxPartTree, readXlsxPackageGraph } from '../opc/partTrees.js';
 import { officePackageFromArchive } from '@mokrew/document/opc/opc/package';
+import { getMimeTypeByPartPath } from '@mokrew/document/opc/projection/pathUtils';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
 import { childOoxmlElements, findOoxmlElements, firstOoxmlElement, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
@@ -14,6 +15,7 @@ import { readWorksheetCamera } from './cameraDrawing.js';
 import { readXlsxDrawingIdentity } from './objectIdentity.js';
 
 const EMU_PER_PIXEL = 9_525;
+const displayImageTypes = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/bmp', 'image/webp', 'image/svg+xml']);
 
 export function parseXlsxWorksheetDrawings(entries, worksheetRoot, context) {
     const references = childOoxmlElements(worksheetRoot, context.spreadsheetNamespace, 'drawing');
@@ -94,20 +96,21 @@ export function parseXlsxWorksheetDrawings(entries, worksheetRoot, context) {
             const imageRelationshipId = getOoxmlAttribute(blip, context.relationshipAttributeNamespace, 'embed')
                 ?? getOoxmlAttribute(blip, context.relationshipAttributeNamespace, 'link');
             const imageRelationship = drawingRelationships.find(({ id }) => id === imageRelationshipId);
-            if (!imageRelationship)
-                throw new Error(`XLSX drawing image relationship is missing: ${imageRelationshipId}`);
             const crop = readWorksheetCrop(top);
             const camera = top?.name.localName === 'pic' ? readWorksheetCamera(top) : undefined;
             const attachmentPartPath = attachments.get(String(numericId));
+            const resourcePartPath = imageRelationship?.targetMode === 'Internal' ? imageRelationship.resolvedTarget : undefined;
+            const mimeType = resourcePartPath ? getMimeTypeByPartPath(resourcePartPath) : undefined;
+            const resourceDiagnostic = imageResourceIssue(entries, imageRelationship, imageRelationshipId,
+                context.documentRelationshipNamespace + '/image', resourcePartPath, mimeType);
             return Object.freeze({
                 ...common, kind: attachmentPartPath ? 'attachment' : camera ? 'camera' : 'image', relationshipId: imageRelationshipId,
                 ...(attachmentPartPath ? { attachmentPartPath } : {}),
                 ...(camera ? { camera } : {}),
                 ...(crop ? { crop } : {}),
-                external: imageRelationship.targetMode === 'External',
-                ...(imageRelationship.targetMode === 'External'
-                    ? { target: imageRelationship.target }
-                    : { resourcePartPath: imageRelationship.resolvedTarget, mimeType: imageMimeType(imageRelationship.resolvedTarget) }),
+                external: imageRelationship?.targetMode === 'External',
+                ...(resourcePartPath ? { resourcePartPath, mimeType } : {}),
+                ...(resourceDiagnostic ? { resourceDiagnostic } : imageRelationship?.targetMode === 'External' ? { target: imageRelationship.target } : {}),
             });
         }
         if (chart) {
@@ -195,8 +198,15 @@ function elementText(element) {
     return element?.children.map((node) => node.kind === 'text' || node.kind === 'cdata' ? node.value : '').join('') ?? '';
 }
 function emuPixels(value) { return Math.round(value / EMU_PER_PIXEL * 1000) / 1000; }
-function imageMimeType(partPath) {
-    const extension = partPath.split('.').pop()?.toLowerCase();
-    return extension === 'png' ? 'image/png' : extension === 'jpg' || extension === 'jpeg' ? 'image/jpeg'
-        : extension === 'gif' ? 'image/gif' : extension === 'svg' ? 'image/svg+xml' : 'application/octet-stream';
+function resourceIssue(code, message, relationshipId, partPath) {
+    return Object.freeze({ code, message, ...(relationshipId ? { relationshipId } : {}), ...(partPath ? { partPath } : {}) });
+}
+
+function imageResourceIssue(entries, relationship, id, expectedType, path, mimeType) {
+    if (!relationship) return resourceIssue('missing-relationship', 'The drawing image relationship is missing.', id);
+    if (relationship.type !== expectedType) return resourceIssue('invalid-relationship', 'The drawing relationship does not target an image.', id, path);
+    if (!path) return undefined;
+    if (!entries.has(path)) return resourceIssue('missing-part', 'The drawing image part is missing.', id, path);
+    if (!displayImageTypes.has(mimeType)) return resourceIssue('unsupported-image-type', 'The drawing image format is not supported for preview.', id, path);
+    return undefined;
 }

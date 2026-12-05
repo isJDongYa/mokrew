@@ -4,7 +4,8 @@ import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlName, se
 import { formatXlsxCellReference, parseXlsxCellRangeReference, parseXlsxCellReference } from './cellReference.js';
 import { applyXlsxMoveCellEdit } from './cellTransferEditor.js';
 import { rewriteXlsxMovedFormulaReferences } from './formulaReferences.js';
-import { moveXlsxRangeRules, retargetXlsxRuleDependencies } from './rangeMoveRules.js';
+import { moveXlsxRangeRules, retainXlsxRuleIdentities, retargetXlsxRuleDependencies } from './rangeMoveRules.js';
+import { newXlsxObjectIdentity } from './objectIdentity.js';
 import { inspectXlsxPackage } from './package.js';
 import { parseXlsxWorkbookModel } from './workbookModel.js';
 import { parseXlsxWorksheetModel } from './worksheetModel.js';
@@ -86,9 +87,12 @@ export function applyXlsxRangeMove(entries: Map<string, Uint8Array>, command: Re
   const sheetsForRules = [...affected.values()].flatMap(({ part,xml }) => {
     const name = parts.get(part);
     const root = name && firstOoxmlElement(xml,namespace,'worksheet');
-    return name && root ? [{ name,root }] : [];
+    const sheet = [sourceSheet, destinationSheet].find(sheet => sheet.partPath === part);
+    if (!name || !root || !sheet) return [];
+    retainXlsxRuleIdentities(root, parseXlsxWorksheetModel(entries, sheet.id, undefined));
+    return [{ name,root }];
   });
-  const changedRules = moveXlsxRangeRules(sheetsForRules,movement);
+  const changedRules = moveXlsxRangeRules(sheetsForRules,movement,() => newXlsxObjectIdentity(entries));
   for (const part of [workbook.partPath,...parts.keys()]) {
     const { xml } = affected.get(part) ?? open(part);
     const sheetName = parts.get(part);
