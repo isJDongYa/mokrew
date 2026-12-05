@@ -29,7 +29,7 @@ import { resolvePdfValue } from '../syntax/pdfValueAccessors.js';
 import { createPdfMarkedTextState } from './pdfMarkedText.js';
 import { createPdfPathHitCollector, pdfVectorShapeKey } from './pdfPathHitGeometry.js';
 import { appendPdfHitPath } from './pdfGlyphHitGeometry.js';
-export function interpretPdfPage(filePath, document, page, glyphResources = createPdfGlyphResourceRegistry(), environmentBonds, layerOptions, textGeometry, analysis) {
+export function interpretPdfPage(filePath, document, page, glyphResources = createPdfGlyphResourceRegistry(), environmentBonds, layerOptions, textGeometry, analysis, textBlockObserver?: (run: any) => void) {
     const pageTextItems = [];
     let textItems = pageTextItems;
     const images = new Map();
@@ -213,6 +213,7 @@ export function interpretPdfPage(filePath, document, page, glyphResources = crea
             addGlyphPathResource: glyphResources.addGlyphPathResource,
             textGeometry,
             semanticTag: markedText.tag(),
+            editorTextStyle: markedText.editorStyle(),
             ocr: activeOcr,
             textSource: {
                 span: operation.sourceSpan,
@@ -223,6 +224,9 @@ export function interpretPdfPage(filePath, document, page, glyphResources = crea
             traceText: analysis && (run => analysis.text({ ...run, stream: activeContentSource,
                 operatorIndex: activeOperatorIndex, ctm: [...graphicsState.ctm], lineWidth: graphicsState.lineWidth,
                 miterLimit: graphicsState.miterLimit })),
+            observeText: textBlockObserver && activeContentSource && !activeResourceScope.length && !activeOcr
+                && textOperationState.inTextObject ? (run => textBlockObserver({ ...run, stream: activeContentSource,
+                    operatorIndex: activeOperatorIndex, ctm: graphicsState.ctm })) : undefined,
             currentEditTarget: (textOperandIndex) => activeContentSource && !activeOcr ? {
                 streamObjectNumber: activeContentSource.objectNumber,
                 streamGenerationNumber: activeContentSource.generationNumber,
@@ -304,6 +308,7 @@ export function interpretPdfPage(filePath, document, page, glyphResources = crea
             if (operation.operator === 'BI' && operation.inlineImage) {
                 if (optionalContent.isVisible() && operation.inlineImage.spans.ei) {
                     markedText.observe('BI',[],graphicsState.ctm);
+                    const astSelection = operationSelection(operation);
                     appendPdfInlineImage({
                         filePath,
                         pageNumber: page.pageNumber,
@@ -317,6 +322,10 @@ export function interpretPdfPage(filePath, document, page, glyphResources = crea
                         processContent,
                         optionalContent,
                         environmentBonds,
+                        astSelection,
+                        currentPaintOrder: pathHit ? () => operations.length : undefined,
+                        currentImageEditContext: imageName => pdfImageEditContext(source, operatorIndex, ast.nodes, imageName,
+                            document.canonicalEditTargets ? astSelection : undefined),
                     }, operation.inlineImage.dict, operation.inlineImage.data);
                 }
                 continue;

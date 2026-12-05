@@ -13,7 +13,7 @@ export function pdfStructureControls(tools: OfficeTools, value: unknown): HTMLBu
       tools.app.form(current, [
         { id: 'role', label: tools.label(['角色', 'Role']), value: stringValue(item.type) },
         { id: 'alt', label: tools.label(['替代文字', 'Alternate description']), value: stringValue(item.alternateDescription), type: 'textarea' },
-      ], values => tools.dispatch({ kind: 'pdf.setStructureElement', elementId: item.id,
+      ], values => tools.dispatch({ operation: 'setStructureElement', elementId: item.id,
         ...(values.role !== item.type ? { role: values.role } : {}),
         ...(values.alt !== stringValue(item.alternateDescription) ? { alternateDescription: values.alt || null } : {}),
       }));
@@ -36,7 +36,7 @@ export function pdfStructureControls(tools: OfficeTools, value: unknown): HTMLBu
         if (sorted.some((entry, index) => numeric(entry.position) !== index + 1)) {
           throw new Error(tools.label(['每个位置应有一个结构标签。', 'Each position must contain exactly one structure tag.']));
         }
-        return tools.dispatch({ kind: 'pdf.setStructureOrder', parentId: item.id, order: sorted.map(entry => entry.id) });
+        return tools.dispatch({ operation: 'setStructureOrder', parentId: item.id, order: sorted.map(entry => entry.id) });
       });
     } })));
   }, { disabled: !parents.length });
@@ -64,7 +64,7 @@ export function pdfStructureControls(tools: OfficeTools, value: unknown): HTMLBu
       tools.app.form(anchor.getBoundingClientRect(), choices.map(header => ({
         id: stringValue(header.id), label: name(header), value: keys.has(header.structureId) ? 'yes' : 'no',
         options: [{ value:'no', label:tools.label(['不关联', 'Unlinked']) }, { value:'yes', label:tools.label(['关联', 'Linked']) }],
-      })), values => tools.dispatch({ kind:'pdf.setStructureTableHeaders', elementId:item.id,
+      })), values => tools.dispatch({ operation:'setStructureTableHeaders', elementId:item.id,
         headerIds:choices.filter(header => values[stringValue(header.id)] === 'yes').map(header => header.id) }));
     } })));
   }, { disabled:!cells.length });

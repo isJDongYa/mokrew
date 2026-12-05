@@ -23,7 +23,7 @@ const verifiedRecipient = Symbol('verified PDF recipient');
 export function createPdfDocumentSessionClass({ buildMutation, validateCommand }) {
   return class Pdf2DocumentSession {
     model; documentAst; history = []; cursor = 0; cleanCursor = 0;
-    sessionId; sourceDigest; signatureCount; filePath; clock;
+    sessionId; sourceDigest; signatureCount; filePath; clock; environmentBonds;
     #protection;
     #legacyPageReorder;
     #certification;
@@ -54,6 +54,7 @@ export function createPdfDocumentSessionClass({ buildMutation, validateCommand }
       this.sessionId = `pdf:${sha256Hex(Buffer.concat([Buffer.from(filePath), Buffer.from('\0'), Buffer.from(input)])).slice(0, 32)}`;
       this.filePath = filePath;
       this.clock = options.clock;
+      this.environmentBonds = options.environmentBonds;
       this.sourceDigest = sha256Hex(input);
       const recipient = options[verifiedRecipient];
       const original = recipient?.locked ?? options[verifiedCertification]
@@ -92,7 +93,7 @@ export function createPdfDocumentSessionClass({ buildMutation, validateCommand }
       const { ast: after, replayCommand, structuralChanges } = editPdfDocumentAst(before, command, {
         clock: this.clock,
         validateCommand,
-        buildMutation: this.#legacyPageReorder?.buildMutation ?? buildMutation,
+        buildMutation: this.#legacyPageReorder?.buildMutation ?? ((model, commands) => buildMutation(model, commands, this.environmentBonds)),
         ...(this.#certification ? {
           preflight: requireCertifiedAnnotationCommands,
           validateResult: candidate => requirePermittedCertifiedAnnotationChange(this.#certification, candidate.model),

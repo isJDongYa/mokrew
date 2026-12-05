@@ -61,6 +61,17 @@ const nativeDocumentCommandSchema = {
   },
   additionalProperties: true,
 };
+const pdfEditSchema = {
+  type: 'object',
+  required: ['operation'],
+  properties: {
+    operation: { type: 'string', pattern: '^[a-z][A-Za-z0-9]*$',
+      description: 'PDF Editor operation such as replaceText, setTextStyle, setTextBlockGeometry or setImagePlacement. Use batch with edits for one atomic edit.' },
+    pageNumber: { type: 'integer', minimum: 1 },
+    target: { type: 'object', description: 'The PDF object or text target returned by document_read. Use the current AST node and revision.' },
+  },
+  additionalProperties: true,
+};
 
 function nativeDocumentCommand(value: unknown): NativeDocumentCommand {
   const command = record(value, '编辑命令');
@@ -663,6 +674,35 @@ export class Documents {
     });
   }
   async command(id: string, args: Fields, fromAgent = false): Promise<unknown> {
+    return this.changeDocument(id, args, fromAgent);
+  }
+
+  async editPdf(id: string, args: Fields, fromAgent = false): Promise<unknown> {
+    if (this.get(id).format !== 'pdf') throw new Error('请选择 PDF 文档');
+    if (!Number.isSafeInteger(args.revision) || Number(args.revision) < 0) throw new Error('请先读取当前 PDF 版本');
+    return this.changeDocument(id, args, fromAgent, true);
+  }
+
+  private async legacyEdit(entry: DocumentEntry, input: unknown): Promise<Fields> {
+    const supplied = nativeDocumentCommand(input);
+    const nested = supplied.kind === 'document.batch' && Array.isArray(supplied.commands) ? supplied.commands : [supplied];
+    if (nested.some(item => item && typeof item === 'object' && item.kind === 'word.applyComparisonEdits')) {
+      throw new Error('请从文档比对中选择要合并的差异');
+    }
+    if (nested.some(item => item && typeof item === 'object' && item.kind === 'workbook.importWorksheet')) {
+      throw new Error('请选择要跨文件复制的现有工作表。');
+    }
+    const proposed = supplied.kind === 'word.mergeComparison'
+      ? record((await this.compareDocx(entry, supplied, true)).content, 'DOCX 比对合并命令')
+      : supplied.kind === 'workbook.copyWorksheetFrom' ? await this.copyWorkbookSheet(entry,supplied) : supplied;
+    if (entry.format === 'docx') return withWordCommandDates(proposed);
+    if (entry.format === 'xlsx' && proposed.kind === 'document.batch') return { ...proposed, revisionIdentity: {
+      guid: '{' + randomUUID().toUpperCase() + '}', dateTime: now(), author: 'mokrew',
+    } };
+    return proposed;
+  }
+
+  private async changeDocument(id: string, args: Fields, fromAgent: boolean, pdfEditor = false): Promise<unknown> {
     const entry = this.get(id);
     if (entry.mode !== 'edit' && !fromAgent) throw new Error('文档处于只读模式');
     if (args.revision !== undefined && args.revision !== entry.revision) throw new Error('请先读取当前文档版本');
@@ -680,26 +720,15 @@ export class Documents {
     } else if (verb === 'redo') {
       if (native.redo(id)) cursor += 1;
     } else {
-      const supplied = nativeDocumentCommand(args.command);
-      const nested = supplied.kind === 'document.batch' && Array.isArray(supplied.commands) ? supplied.commands : [supplied];
-      if (nested.some(item => item && typeof item === 'object' && item.kind === 'word.applyComparisonEdits')) {
-        throw new Error('请从文档比对中选择要合并的差异');
+      const change = pdfEditor ? record(args.edit, 'PDF 编辑操作') : await this.legacyEdit(entry, args.command);
+      if (pdfEditor && (typeof change.operation !== 'string' || Object.hasOwn(change, 'kind'))) {
+        throw new Error('请选择 PDF Editor 操作');
       }
-      if (nested.some(item => item && typeof item === 'object' && item.kind === 'workbook.importWorksheet')) {
-        throw new Error('请选择要跨文件复制的现有工作表。');
-      }
-      const proposed = supplied.kind === 'word.mergeComparison'
-        ? record((await this.compareDocx(entry, supplied, true)).content, 'DOCX 比对合并命令')
-        : supplied.kind === 'workbook.copyWorksheetFrom' ? await this.copyWorkbookSheet(entry,supplied) : supplied;
-      // History replays the original annotation and revision times across runtime restarts.
-      const command = entry.format === 'docx' ? withWordCommandDates(proposed)
-        : entry.format === 'xlsx' && proposed.kind === 'document.batch' ? { ...proposed, revisionIdentity: {
-          guid: '{' + randomUUID().toUpperCase() + '}', dateTime: now(), author: 'mokrew',
-        } } : proposed;
-      const result = native.apply(id, command);
+      if (this.get(id).revision !== entry.revision) throw new Error('文档版本已更改');
+      const result = native.apply(id, change);
       if (result && typeof result === 'object' && 'changed' in result && result.changed === false) return this.view(entry);
       const replay = entry.format === 'pdf' && result && typeof result === 'object' && 'replayCommand' in result
-        ? nativeDocumentCommand(result.replayCommand) : command;
+        ? nativeDocumentCommand(result.replayCommand) : change;
       if (clean > cursor) clean = -1;
       history.splice(cursor, history.length - cursor, replay);
       cursor += 1;
@@ -1201,6 +1230,20 @@ export class Documents {
           views: [{ type: 'document', resource: value.id, name: value.name }] };
       }, [target ? { kind: 'file', value: target } : { kind: 'operation', value: value.id, label: value.name }]);
     }));
+    this.tools.register(tool('document_pdf_edit', '从当前 PDF AST 选择对象，使用与图形端共用的 PDF Editor 提交修改。', {
+      id: text, edit: pdfEditSchema,
+      revision: { type: 'integer', minimum: 0, description: '使用 document_read 返回的当前 revision。' },
+    }, ['id', 'edit', 'revision'], (args, context) => {
+      const value = document(args, context);
+      const edit = record(args.edit, 'PDF 编辑操作');
+      if (!Number.isSafeInteger(args.revision) || Number(args.revision) < 0) throw new Error('文档 revision 必须是非负整数');
+      const target = value.path ? this.tools.path(context, value.path) : undefined;
+      return this.tools.plan(context, false, async () => {
+        const result = await this.editPdf(value.id, { edit, revision: args.revision }, true);
+        return { ok: true, text: JSON.stringify(result), value: result,
+          views: [{ type: 'document', resource: value.id, name: value.name }] };
+      }, [target ? { kind: 'file', value: target } : { kind: 'operation', value: value.id, label: value.name }]);
+    }));
     this.tools.register(tool('document_save', '按版本检查写回打开的原生文档，或另存为同格式文件。', { id: text, path: text }, ['id'], (args, context) => {
       const value = document(args, context);
       const path = args.path === undefined ? value.path : args.path;
@@ -1253,6 +1296,7 @@ export const documentOperations = {
   'document.resource': (owner, args, signal) => owner.previewResource(documentId(owner, args, signal), string(args.resource, '文档资源')),
   'document.mode': (owner, args, signal) => owner.mode(documentId(owner, args, signal), args.edit === true),
   'document.command': (owner, args, signal) => owner.command(documentId(owner, args, signal), args),
+  'document.pdfEdit': (owner, args, signal) => owner.editPdf(documentId(owner, args, signal), args),
   'document.save': (owner, args, signal) => {
     const id = documentId(owner, args, signal);
     if (args.copy === 'word-backup' || args.copy === 'word-reviewed' || args.copy === 'word-conformance'

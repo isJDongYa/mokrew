@@ -18,6 +18,7 @@ function appendPdfTextItem(context, rawText, textOperandIndex = 0) {
         context.traceText?.({ rawText, decoded, textMatrix, textState, font, textOperandIndex, outlines: [] });
         return;
     }
+    context.observeText?.({ rawText, decoded, textMatrix, textState, font, textOperandIndex });
     const renderTextMatrix = textState.textRise === 0
         ? textMatrix
         : multiplyMatrix(textMatrix, [1, 0, 0, 1, 0, textState.textRise]);
@@ -28,6 +29,9 @@ function appendPdfTextItem(context, rawText, textOperandIndex = 0) {
     const itemIndex = context.textItems.length;
     const { span, operatorIndex, reference, astSelection } = context.textSource;
     const editTarget = context.currentEditTarget?.(textOperandIndex);
+    const paintMode = textState.renderingMode;
+    const editorPainted = [0,2,4,6].includes(paintMode) && context.graphicsState.fillAlpha > 0
+        || [1,2,5,6].includes(paintMode) && context.graphicsState.strokeAlpha > 0;
     context.textItems.push({
         text: decoded.text,
         x: matrix[4],
@@ -37,6 +41,7 @@ function appendPdfTextItem(context, rawText, textOperandIndex = 0) {
         fontName: font.renderFontName,
         fontSize: textState.fontSize,
         transform: matrix,
+        paintsVisibleInk: editorPainted,
         glyphOutlineStatus: 'missing',
         fontSource: font.fontSource ?? undefined,
         fontSubstitution: font.fontSubstitution ?? undefined,
@@ -55,7 +60,14 @@ function appendPdfTextItem(context, rawText, textOperandIndex = 0) {
             ...(reference?.objectNumber !== undefined ? { streamReference: [reference.objectNumber, reference.generationNumber] } : {}),
         },
         ...(astSelection ? { astSelection: { ...astSelection, textOperandIndex, start: 0, end: decoded.text.length } } : {}),
-        ...(editTarget ? { editTarget } : {}),
+        ...(editTarget ? { editTarget, editorAppearance:{
+            fontName:font.displayName ?? font.renderFontName,
+            color:context.graphicsState.fillColor,
+            opacity:context.graphicsState.fillAlpha,
+            spacing:textState.charSpacing,
+            bold:/Bold/u.test(font.displayName ?? ''), italic:/Italic|Oblique/u.test(font.displayName ?? ''),
+            ...context.editorTextStyle,
+        } } : {}),
     });
     const hasVisibleGlyphs = decoded.glyphs.some((glyph) => glyph.text.trim().length > 0);
     const outlines = [];

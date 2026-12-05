@@ -33,7 +33,7 @@ export function pdfRedactionTools(view: OfficeView, target: PdfSelection, review
   const annotationId = selected.subtype === 'Redact' && typeof selected.ref === 'string' ? stringValue(selected.id) : '';
   const rect = Array.isArray(selected.rect) && selected.rect.length === 4 && selected.rect.every(Number.isFinite) ? selected.rect as Box : undefined;
   const writable = Boolean(annotationId) && !(numeric(selected.flags) & (64 | 128));
-  const position = (kind: string, pageNumber: number, fields: Fields) => ({ kind: 'pdf.' + kind, pageNumber, ...fields });
+  const position = (kind: string, pageNumber: number, fields: Fields) => ({ operation: kind, pageNumber, ...fields });
   const create = (pageNumber: number, box: Fields, quadPoints?: number[]) => position('addRedactAnnotation', pageNumber, {
     ...box, ...(quadPoints ? { quadPoints } : {}), text: tools.label(['待遮盖', 'Marked for redaction']),
   });

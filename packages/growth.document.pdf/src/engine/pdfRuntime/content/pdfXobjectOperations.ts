@@ -5,6 +5,7 @@ import { resolvePdfShading } from '../graphics/pdfShadings.js';
 import { resolvePdfTransparencyGroup } from '../graphics/pdfTransparency.js';
 import { pdfArrayValue as arrayValue, pdfDictFromValue as dictFromValue, pdfDictValue as dictValue, pdfNameValue as nameValue, pdfNumberArray as numberArray, pdfStreamFromValue as streamFromValue, resolvePdfValue as resolveValue, } from '../syntax/pdfValueAccessors.js';
 import { isPdfName, isPdfRef, } from '../syntax/pdfValues.js';
+import { pdfInlineImageEditName, pdfInlineImageResourceId } from '../document/pdfResourceIds.js';
 import { restorePdfGraphicsState, snapshotPdfGraphicsState, } from './pdfGraphicsStateOperations.js';
 import { createPdfImageMaskCommand, createPdfImageCommand, createPdfImageResourceSnapshot, createPdfInlineImageCommand, } from './pdfImageCommands.js';
 import { clearPdfPathState, } from './pdfPathOperations.js';
@@ -191,7 +192,33 @@ function appendPdfDirectShading(context, name) {
     return true;
 }
 export function appendPdfInlineImage(context, dict, data) {
-    context.renderOps.push(createPdfInlineImageCommand(context, dict, data));
+    const command = createPdfInlineImageCommand(context, dict, data);
+    context.renderOps.push(command);
+    if (command.type !== 'drawInlineImage') return;
+    const edit = context.currentImageEditContext?.(pdfInlineImageEditName);
+    if (!edit) return;
+    const resourceId = pdfInlineImageResourceId(context.pageNumber, edit.target);
+    const occurrenceId = `pdf-image-occurrence:${context.pageNumber}:${edit.target.streamObjectNumber}:${edit.target.streamGenerationNumber}:${edit.target.operatorIndex}`;
+    context.images.set(occurrenceId, {
+        resourceId,
+        occurrenceId,
+        name: pdfInlineImageEditName,
+        pageNumber: context.pageNumber,
+        width: command.width,
+        height: command.height,
+        mimeType: 'image/png',
+        filters: [],
+        byteLength: data.length,
+        transform: [...context.graphicsState.ctm],
+        opacity: context.graphicsState.fillAlpha,
+        editablePlacement: edit.placement,
+        editableCrop: edit.crop,
+        editTarget: edit.target,
+        astSelection: context.astSelection,
+        paintOrder: context.currentPaintOrder?.(),
+        inPageResources: true,
+        readImage: { pdfFilePath: context.filePath, resourceId },
+    });
 }
 export function applyPdfXObjectOperator(context, operator, operands) {
     if (operator === 'Do') {

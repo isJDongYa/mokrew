@@ -43,8 +43,8 @@ export function pdfDecorationCommands(snapshot: Fields, kind: PdfDecoration, opt
     const point = rotation === 90 ? { x: left + b, y: bottom + i }
       : rotation === 180 ? { x: right - i, y: bottom + b }
       : rotation === 270 ? { x: right - b, y: top - i } : { x: left + i, y: top - b };
-    return { kind: 'pdf.appendText', pageNumber: first + index, text: value, ...point, fontSize: fontSize / unit,
+    return { operation: 'appendText', pageNumber: first + index, text: value, ...point, fontSize: fontSize / unit,
       color, rotationDegrees: (rotation + angle) % 360 };
   });
-  return commands.length === 1 ? commands[0]! : { kind: 'document.batch', commands };
+  return commands.length === 1 ? commands[0]! : { operation:'batch',edits:commands };
 }

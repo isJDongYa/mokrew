@@ -29,6 +29,7 @@ type StyleCommand = { kind:string; pageNumber:number; target:{ streamObjectNumbe
   start:number; end:number; style?:Style; replacement?:{text:string; fontBase64:string}; layout?:PdfTextBlockOptions };
 
 const allowedTextSetup = new Set(['Tf','Tc','Tw','Tz','TL','Tr','Ts','Td','TD','T*','Tm']);
+const trailingTextPositions = new Set(['Td','T*','Tm']);
 const allowedStyles = new Set(['family','size','color','opacity','bold','italic','underline','strike','rise','spacing','risePoints']);
 const wrapperPrefix=new Set(['rg','RG','gs']);
 const wrapperSuffix=new Set(['cm','w','m','l','S']);
@@ -70,8 +71,14 @@ export function planPdfTextStyle(model:Pdf, command:StyleCommand, inspect?:'layo
   const ast=readPdfDocumentContentStreamAst(model,source.stream,{ref:source.ref});
   const operation=command.target.operatorIndex;
   const start=ast.nodes.slice(0,operation).findLastIndex(({operator})=>operator==='BT');
-  if (start<0 || command.target.textOperandIndex!==0 || ast.nodes[operation]?.operator!=='Tj'
-    || ast.nodes[operation+1]?.operator!=='ET' || !ast.nodes.slice(start+1,operation).every(({operator})=>allowedTextSetup.has(operator))) {
+  const showing=ast.nodes[operation];
+  const shown=showing?.operands.at(-1);
+  const single=showing?.operator==='TJ' ? Array.isArray(shown) && shown.filter(item=>typeof item==='string').length===1
+    : showing?.operator==='Tj' || showing?.operator==="'" || showing?.operator==='"';
+  let end=operation+1;
+  while (end<ast.nodes.length && trailingTextPositions.has(ast.nodes[end]!.operator) && !ast.nodes[end]!.operandError) end++;
+  if (start<0 || command.target.textOperandIndex!==0 || !single || showing?.operandError
+    || ast.nodes[end]?.operator!=='ET' || !ast.nodes.slice(start+1,operation).every(({operator})=>allowedTextSetup.has(operator))) {
     throw new Error('这个选区跨越了共享文字格式块。请选择一个可独立设置格式的文字对象。');
   }
 
@@ -99,7 +106,7 @@ export function planPdfTextStyle(model:Pdf, command:StyleCommand, inspect?:'layo
   if (!Number.isSafeInteger(command.start) || !Number.isSafeInteger(command.end) || command.start<0 || command.end>decoded.text.length || command.end<=command.start) {
     throw new RangeError('请选择有效的 PDF 字符范围。');
   }
-  let markerIndex=start-1, markerEnd=operation+2;
+  let markerIndex=start-1, markerEnd=end+1;
   while(markerIndex>=0 && wrapperPrefix.has(ast.nodes[markerIndex]!.operator)) markerIndex--;
   while(markerEnd<ast.nodes.length && wrapperSuffix.has(ast.nodes[markerEnd]!.operator)) markerEnd++;
   const marker=ast.nodes[markerIndex];
@@ -130,7 +137,7 @@ export function planPdfTextStyle(model:Pdf, command:StyleCommand, inspect?:'layo
     const originalText=encodePdfTextForFont(decoded.text,font);
     const restored=[node('BT'),node('Tf',[originalFont,size]),node('Tc',[charSpacing]),node('Tw',[wordSpacing]),
       node('Tz',[horizontalScale]),node('Ts',[rise]),node('Tr',[0]),node('TL',[leading]),node('Tm',textMatrix),
-      {...ast.nodes[operation]!,operands:[originalText]},node('ET')];
+      {...ast.nodes[operation]!,operator:'Tj',operands:[originalText]},node('ET')];
     const nodes:OperationDraft[]=[...ast.nodes];
     nodes.splice(markerIndex-1,markerEnd+3-markerIndex,...restored);
     return {objects:[],contentStreams:[{ref:source.ref,ast:replacePdfContentStreamAstNodes(ast,nodes)}]};
@@ -223,8 +230,8 @@ export function planPdfTextStyle(model:Pdf, command:StyleCommand, inspect?:'layo
     ...(codes ? [justified ? node('TJ',[justified]) : node('Tj',[codes])] : []),
   ]);
   const selectedBlock=reflowNodes ? [node('BT'),...oldSet,...reflowNodes,node('ET')] : block(before,selected,set(name,size,spacing,rise));
-  const showing=selectedBlock.find(value=>value.operator==='TJ' || value.operator==='Tj');
-  if (showing) Object.assign(showing,{meta:ast.nodes[operation]!.meta});
+  const selectedShowing=selectedBlock.find(value=>value.operator==='TJ' || value.operator==='Tj');
+  if (selectedShowing) Object.assign(selectedShowing,{meta:ast.nodes[operation]!.meta});
   const replacement=[...(parts[0]!.codes.length ? block(0,bytes(0)) : []),...graphics,...selectedBlock];
   if (underline || strike) {
     const width=decodeAndMeasurePdfText(selected,font,{...textState,fontSize:size,charSpacing:spacing,textRise:rise}).advance;
@@ -236,7 +243,7 @@ export function planPdfTextStyle(model:Pdf, command:StyleCommand, inspect?:'layo
   replacement.push(node('Q'),...(recordStyle ? [node('EMC')] : []));
   if (!reuseWrapper) replacement.push(...(parts[2]!.codes.length ? block(after,bytes(2)) : [node('BT'),...oldSet,node('ET')]));
   const firstNode=reuseWrapper ? markerIndex-1 : start;
-  const lastNode=reuseWrapper ? markerEnd+2 : operation+2;
+  const lastNode=reuseWrapper ? markerEnd+2 : end+1;
   const nodes:OperationDraft[]=[...ast.nodes];
   nodes.splice(firstNode,lastNode-firstNode,...replacement);
   if (resources.Font!==page.resources.entries.Font || resources.ExtGState!==page.resources.entries.ExtGState) {

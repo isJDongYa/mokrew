@@ -49,6 +49,9 @@ export function createPdfMarkedTextState(){
                 point:items.length,items,visible,
                 actualText:mark?.actualText,
                 artifact:mark?.tag==='Artifact',
+                editorStyle:Array.isArray(mark?.properties?.EchoInkTypography) ? {
+                    underline:mark.properties.Underline===true, strike:mark.properties.Strike===true,
+                } : undefined,
                 mcid:Number.isSafeInteger(mark?.properties?.MCID) ? mark.properties.MCID : undefined,
                 streamRef:source ?? (owner!==undefined ? [owner,nested.generationNumber].join(':') : undefined),
                 local:!scope?.resources?.length,
@@ -78,6 +81,9 @@ export function createPdfMarkedTextState(){
             const frame=stack.findLast(entry=>entry.mcid!==undefined);
             if(!frame) return artifact ? {artifact} : undefined;
             return {mcid:frame.mcid,streamRef:frame.streamRef,local:frame.local,...(artifact ? {artifact} : {})};
+        },
+        editorStyle(){
+            return stack.findLast(entry=>entry.editorStyle)?.editorStyle;
         },
         enterNested(){
             const previous=floor;

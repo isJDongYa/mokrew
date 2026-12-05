@@ -82,8 +82,8 @@ export async function checkPdfAstDesktop(context) {
   const intermediate = await astNode(id, selected.nodeId);
   assert.match(JSON.stringify(intermediate.content.node.operands), new RegExp(afterEditor));
   assert.notEqual(intermediate.content.revision, sourceNode.content.revision);
-  const edit = target => tool('document_edit', { id, revision: intermediate.document.revision,
-    command: { kind: 'pdf.replaceText', pageNumber: 1, target, text: afterAgent } });
+  const edit = target => tool('document_pdf_edit', { id, revision: intermediate.document.revision,
+    edit: { operation: 'replaceText', pageNumber: 1, target, text: afterAgent } });
   await assert.rejects(edit(selected), /revision|stale|版本|失效/iu, 'reject an obsolete AST selection with a current application revision');
   const edits = await edit(intermediate.content.node.editTarget);
   assert.equal(edits.ok, true, edits.text);
@@ -93,10 +93,10 @@ export async function checkPdfAstDesktop(context) {
   assert.match(JSON.stringify(committed.content.node.operands), new RegExp(afterAgent));
   assert.equal(textRun(await preview(id), afterAgent).editTarget.nodeId, selected.nodeId);
   assert.deepEqual(readFileSync(path), original);
-  const replace = (target, text) => ({ kind: 'pdf.replaceText', pageNumber: 1, target, text });
+  const replace = (target, text) => ({ operation: 'replaceText', pageNumber: 1, target, text });
   const latest = committed.content.node.editTarget;
-  await assert.rejects(tool('document_edit', { id, revision: committed.document.revision,
-    command: { kind: 'document.batch', commands: [
+  await assert.rejects(tool('document_pdf_edit', { id, revision: committed.document.revision,
+    edit: { operation: 'batch', edits: [
       replace(latest, 'TEMPORARY PARTIAL EDIT'),
       replace({ ...latest, nodeId: latest.nodeId + '-invalid' }, 'UNREACHABLE'),
     ] } }), /node|selection|节点|选区/iu);

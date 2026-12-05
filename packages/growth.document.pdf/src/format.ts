@@ -30,6 +30,7 @@ import { readPdfEmbeddedMediaResource } from './engine/pdfRuntime/document/pdfSp
 import { readPdfAlternatePresentation } from './engine/pdfRuntime/document/pdfAlternatePresentation.js';
 import type { pdfFastWebCopy } from './fast-web-copy.js';
 import type { pdfConformanceCopy } from './pdf-conformance-copy.js';
+import { pdfEditorIntent } from './engine/pdfRuntime/editing/pdfDocumentEditor.js';
 
 type PdfAst = ReturnType<typeof createPdfDocumentAst>;
 
@@ -163,8 +164,9 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
           import('./engine/pdfRuntime/editing/pdfContentsPages.js'),import('./engine/pdfRuntime/document/pdfDocumentModel.js'),
         ]);
         if(!(model instanceof PdfDocumentModel)) throw new Error('请在 PDF 编辑模式生成目录。');
-        return planPdfContentsPages(model,request,page=>request.language==='en'?'Page '+page:'第 '+page+' 页',
+        const plan = planPdfContentsPages(model,request,page=>request.language==='en'?'Page '+page:'第 '+page+' 页',
           text=>editableOcrGlyphs(text,engineOptions.environmentBonds));
+        return { ...plan, edit: pdfEditorIntent(plan.command) };
       }
       if (request.view === 'actions') {
         if (access && !access.copy) throw new Error('当前 PDF 的用户权限不允许复制或导出内容。');
@@ -455,7 +457,7 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
         const filter=scanFilter(request.filter);
         const draft=await scanCommands(document,drawing,request.page,filter,request.image,request.region,cancel);
         const {commands,originalBytes,outputBytes,removed}=draft;
-        if (request.view === 'scan-prepare') return {commands,originalBytes,outputBytes,removed};
+        if (request.view === 'scan-prepare') return {commands, edits:commands.map(pdfEditorIntent), originalBytes,outputBytes,removed};
         const { previewPdfDocumentAstCommand }=await import('./engine/pdfRuntime/editing/pdfDocumentSession.js');
         const next = commands.length ? previewPdfDocumentAstCommand(ast, { kind:'document.batch', commands }) : ast;
         const projected = pdf.createPdfPreviewDocumentSourceFromAst(source.name, next, optionsForRead);
@@ -482,7 +484,7 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
         const {planPdfTextStyle}=await import('./engine/pdfRuntime/editing/pdfTextStyleEditing.js');
         if (!(model instanceof PdfDocumentModel)) throw new Error('请以编辑模式打开 PDF 以预览文字排版。');
         signal?.throwIfAborted();
-        const command = request.command as Parameters<typeof planPdfTextStyle>[1];
+        const command = (request.edit ?? request.command) as Parameters<typeof planPdfTextStyle>[1];
         return request.view === 'text-block-layout'
           ? planPdfTextStyle(model,{...command,kind:'pdf.reflowTextBlock'},'layout').layout
           : planPdfTextStyle(model,{...command,kind:'pdf.setTextStyle'},'style').captured;
@@ -502,7 +504,8 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
         if (request.blockRef !== undefined) {
           const command = { kind: 'pdf.editOcrBlock', pageNumber: page, blockRef: request.blockRef, text: request.text };
           const plan = planPdfOcrBlockEdit(model, command);
-          return { command: { ...command, glyphs: editableOcrGlyphs(plan.runs.map(run => run.text), engineOptions.environmentBonds) } };
+          const prepared = { ...command, glyphs: editableOcrGlyphs(plan.runs.map(run => run.text), engineOptions.environmentBonds) };
+          return { command: prepared, edit: pdfEditorIntent(prepared) };
         }
         type Run = { text: string; rect: number[]; confidence: number };
         const plan = planPdfOcrLayers(model, request) as { pageNumber: number; region?: number[]; runs: Run[] }[];
@@ -519,7 +522,8 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
           const image = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height);
           pages.push({ pageNumber, region, runs: runs.map(run => ({ ...run, ...editableOcrColors(image, run.rect, width, height) })) });
         }
-        return { command: { kind: 'pdf.writeOcrEditableBlocks', pages, glyphs } };
+        const prepared = { kind: 'pdf.writeOcrEditableBlocks', pages, glyphs };
+        return { command: prepared, edit: pdfEditorIntent(prepared) };
       }
       if (request.view === 'ocr') {
         if (typeof page !== 'number' || !Number.isSafeInteger(page) || page < 1 || page > document.document.pages.length) {

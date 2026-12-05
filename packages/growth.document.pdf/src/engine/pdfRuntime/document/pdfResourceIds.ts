@@ -9,6 +9,18 @@ export function pdfImageResourceId(name, pageNumber, ref) {
         ? `pdf-image:${ref.objectNumber}:${ref.generationNumber}:${pageNumber}:${token}`
         : `pdf-image:0:0:${pageNumber}:${token}`;
 }
+export const pdfInlineImageEditName = 'InlineImage';
+export function pdfInlineImageResourceId(pageNumber, target) {
+    return `pdf-inline-image:${target.streamObjectNumber}:${target.streamGenerationNumber}:${pageNumber}:${target.operatorIndex}`;
+}
+export function parsePdfInlineImageResourceId(resourceId) {
+    const match = /^pdf-inline-image:(\d+):(\d+):(\d+):(\d+)$/u.exec(resourceId);
+    if (!match) return null;
+    const [objectNumber, generationNumber, pageNumber, operatorIndex] = match.slice(1).map(Number);
+    if (![objectNumber, generationNumber, pageNumber, operatorIndex].every(Number.isSafeInteger)
+        || objectNumber < 1 || pageNumber < 1) return null;
+    return { objectNumber, generationNumber, pageNumber, operatorIndex, name: pdfInlineImageEditName };
+}
 export function pdfFontResourceId(resourceName, ref) {
     if (!ref) {
         return null;

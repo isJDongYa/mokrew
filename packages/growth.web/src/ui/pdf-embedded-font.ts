@@ -44,7 +44,7 @@ export function showPdfEmbeddedFont(tools: OfficeTools, file: OfficeFile, initia
     refresh();
     tools.app.act(async () => {
       try {
-        await tools.dispatch({ ...target, kind:'pdf.replaceTextWithFont', replacement:{text:editor.value, fontBase64:file.base64} });
+        await tools.dispatch({ ...target, operation:'replaceTextWithFont', replacement:{text:editor.value, fontBase64:file.base64} });
         dialog.close();
       } finally {
         pending = false;

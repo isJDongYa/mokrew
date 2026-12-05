@@ -1,7 +1,7 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/content/pdfImageCommands.mjs
 import { createPdfImageEncodingContext } from './pdfStreamContexts.js';
-import { pdfImageResourceId } from '../document/pdfResourceIds.js';
+import { pdfImageResourceId, pdfInlineImageEditName } from '../document/pdfResourceIds.js';
 import { pdfImageMimeType } from '../image/pdfImageEncoding.js';
 import { decodePdfImagePixels, resolvePdfImagePixelInfo, } from '../image/pdfImagePixels.js';
 import { pdfImageFilters } from '../image/pdfImagePixelInfo.js';
@@ -150,12 +150,12 @@ export function pdfImageEditContext(source, operatorIndex, nodes, imageName, ast
     const transform = nodes[transformOperatorIndex];
     const draw = nodes[operatorIndex];
     const restore = nodes[operatorIndex + 1];
-    if (save?.operator !== 'q' || transform?.operator !== 'cm'
-        || draw?.operator !== 'Do' || restore?.operator !== 'Q') return undefined;
-    const drawName = draw.operands.at(-1);
+    if (save?.operator !== 'q' || transform?.operator !== 'cm' || restore?.operator !== 'Q') return undefined;
+    const drawName = draw?.operands.at(-1);
+    const external = draw?.operator === 'Do' && drawName?.kind === 'name' && drawName.value === imageName;
+    const inline = draw?.operator === 'BI' && Boolean(draw.inlineImage?.spans.ei) && imageName === pdfInlineImageEditName;
     const values = transform.operands;
-    if (!drawName || drawName.kind !== 'name' || drawName.value !== imageName
-        || values.length !== 6 || !values.every(Number.isFinite)) return undefined;
+    if (!(external || inline) || values.length !== 6 || !values.every(Number.isFinite)) return undefined;
     const placement = decomposePdfImagePlacement(values);
     if (!placement) return undefined;
     return Object.freeze({

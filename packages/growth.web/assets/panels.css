@@ -949,6 +949,13 @@
 .office-side-content { display: flex; flex-direction: column; gap: 4px; padding: 5px }
 .office-side-content .field { min-inline-size: 0 }
 .office-side-content textarea { resize: vertical; min-block-size: 54px }
+.pdf-object-properties { display: grid; gap: 5px; padding: 6px; border: 1px solid var(--line); border-radius: 4px }
+.pdf-object-properties h4 { margin: 0; font: inherit; font-weight: 600 }
+.pdf-object-properties .field { display: grid; grid-template-columns: minmax(0, 1fr) minmax(68px, 1fr); align-items: center; gap: 5px }
+.pdf-object-properties :is(input,select) { min-inline-size: 0; inline-size: 100%; box-sizing: border-box }
+.pdf-object-properties input[type="color"] { inline-size: 38px; min-block-size: 22px; padding: 1px }
+.pdf-object-property-buttons { display: flex; flex-wrap: wrap; gap: 3px }
+.pdf-object-property-buttons button[aria-pressed="true"] { color: var(--accent); background: var(--raised) }
 .word-comments-tools, .word-comments-filters, .word-comment-actions { display: flex; align-items: center; gap: 2px }
 .word-comments-tools { position: sticky; inset-block-start: 27px; z-index: 1; padding: 2px 4px; background: var(--chrome); box-shadow: inset 0 -1px var(--line) }
 .word-comments-filters { flex: 1; min-inline-size: 0 }
@@ -1416,12 +1423,41 @@
 .pdf-page-tile { position: absolute; display: block; background: #fff }
 .pdf-text { position: absolute; inset: 0; color: transparent; overflow: hidden; user-select: text }
 .pdf-text span { position: absolute; font-family: sans-serif; line-height: 1; white-space: pre; transform-origin: 0 100% }
+.pdf-text span[data-pdf-nonpainting-text] { pointer-events: none; user-select: none }
+.pdf-stage:has(.pdf-text-block-transform) .pdf-text .office-active-object { outline: none; box-shadow: none }
 .pdf-text ::selection { color: transparent; background: #3178cd60 }
 .pdf-image-transform { position: absolute; inset: 0; pointer-events: none; }
-.pdf-image-transform svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.pdf-image-transform > svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.pdf-image-transform-preview > svg { overflow: hidden; }
 .pdf-image-transform polygon { fill: none; stroke: var(--accent, #3178cd); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
-.pdf-image-transform-handle { position: absolute; width: 9px; height: 9px; padding: 0; transform: translate(-50%, -50%); border: 1px solid var(--accent, #3178cd); background: var(--paper, white); pointer-events: auto; cursor: nwse-resize; }
+.pdf-image-transform-preview { visibility: hidden; opacity: .82; }
+.pdf-image-transform[data-pdf-image-dragging] .pdf-image-transform-preview { visibility: visible; }
+.pdf-image-transform[data-pdf-image-dragging] polygon { stroke-dasharray: 4 3; }
+.pdf-stage:has(.pdf-image-transform[data-pdf-image-dragging]) :is(.pdf-text,.pdf-image-transform-handle) { cursor: grabbing; }
+.pdf-image-transform-handle { position: absolute; width: 9px; height: 9px; padding: 0; transform: translate(-50%, -50%); border: 1px solid var(--accent, #3178cd); background: var(--paper, white); pointer-events: auto; touch-action: none; cursor: nwse-resize; }
 .pdf-image-transform-handle[data-pdf-image-corner="0,0"], .pdf-image-transform-handle[data-pdf-image-corner="1,1"] { cursor: nesw-resize; }
+.pdf-text-block-transform { position: absolute; inset: 0; pointer-events: none; }
+.pdf-text-block-transform-ghost {
+  position: absolute; transform-origin: 0 0; box-sizing: border-box; white-space: pre-wrap;
+  overflow-wrap: anywhere; user-select: none; pointer-events: none;
+  color: var(--paper-ink, #242831); background: color-mix(in srgb, var(--paper, white) 74%, transparent);
+}
+.pdf-text-block-transform-outline { position: absolute; display: block; border: 1px solid var(--accent, #3178cd); box-sizing: border-box; }
+.pdf-text-block-transform[data-pdf-text-block-dragging] .pdf-text-block-transform-outline { border-style: dashed; }
+.pdf-text-block-transform-handle {
+  position: absolute; width: 10px; height: 10px; transform: translate(-50%, -50%); padding: 0;
+  border: 1px solid var(--accent, #3178cd); background: var(--paper, white); border-radius: 2px;
+  pointer-events: auto; touch-action: none; cursor: ew-resize;
+}
+.pdf-text-block-transform-vertical .pdf-text-block-transform-handle { cursor: ns-resize; }
+.pdf-text-block-transform-handle[data-pdf-text-block-handle="move"] {
+  width: 30px; height: 12px; transform: translate(-50%, calc(-100% - 2px)); cursor: grab;
+}
+.pdf-text-block-transform-handle[data-pdf-text-block-handle="move"]::after {
+  content: ""; display: block; width: 12px; height: 2px; margin: auto; border-block: 1px solid var(--accent, #3178cd);
+}
+.pdf-text-block-transform[data-pdf-text-block-dragging="move"] [data-pdf-text-block-handle="move"] { cursor: grabbing; }
+.pdf-text-block-transform-handle:focus-visible { outline: 2px solid var(--accent, #3178cd); outline-offset: 2px; }
 .pdf-find-replace { inline-size: min(620px, 92vw); }
 .pdf-find-replace-controls { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 8px; padding: 12px; }
 .pdf-find-replace-results { min-block-size: 48px; max-block-size: 42vh; overflow: auto; padding-inline: 12px; }
@@ -2694,3 +2730,26 @@ button.worksheet-slicer-item { color:inherit; cursor:pointer; text-align:start; 
 .pdf-conformance-copy [data-validation="valid"] { color: var(--accent) }
 
 .pdf-collection-folder > summary .pdf-attachment-thumbnail { margin-inline: 4px 6px; vertical-align: middle; }
+
+.pdf-inline-text {
+  position: absolute; z-index: 4; min-inline-size: 1.2em;
+  color: #181818; font-family: sans-serif; line-height: 1; transform-origin: 0 100%;
+}
+.pdf-inline-text-input {
+  display: block; box-sizing: border-box; inline-size: 100%; block-size: 1em; min-block-size: 0;
+  margin: 0; padding: 0; border: 0; outline: 1px solid var(--accent);
+  border-radius: 0; appearance: none; font: inherit; line-height: inherit;
+  color: inherit; caret-color: currentColor; background: var(--paper, white);
+}
+.pdf-inline-text-input:focus-visible { outline: 1px solid var(--accent); box-shadow: none }
+.pdf-inline-text-input[aria-invalid="true"] { outline-color: #cb453e; }
+.pdf-inline-text textarea.pdf-inline-text-input {
+  block-size: auto; min-block-size: max(1em, var(--pdf-inline-text-height, 1em));
+  max-block-size: 45cqw; field-sizing: content; resize: none; overflow-wrap: anywhere;
+}
+.pdf-inline-text-error {
+  position: absolute; z-index: 1; inset-block-start: 100%; inset-inline-start: 0;
+  inline-size: max-content; max-inline-size: 260px; padding: 4px 6px;
+  background: var(--surface); color: var(--text); border: 1px solid #cb453e;
+  font-size: 12px; line-height: 1.35; overflow-wrap: anywhere;
+}

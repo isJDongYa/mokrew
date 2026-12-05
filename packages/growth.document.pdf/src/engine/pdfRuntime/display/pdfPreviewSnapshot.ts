@@ -60,6 +60,7 @@ export function createPdfPreviewSnapshotFromDocumentSnapshot(snapshot, filePath,
             ...(page.astSelection ? { astSelection: page.astSelection } : {}),
             ...(page.measurements ? {measurements:page.measurements} : {}),
             textItems: mergePdfPreviewTextItems(page.textItems),
+            ...(page.textBlocks ? {textBlocks:page.textBlocks} : {}),
             readingOrder: page.readingOrder,
             images: page.images
                 .filter((image) => image.mimeType.startsWith('image/'))

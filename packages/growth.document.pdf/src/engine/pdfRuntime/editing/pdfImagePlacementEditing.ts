@@ -2,6 +2,7 @@
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/editing/pdfImagePlacementEditing.mjs
 import { decomposePdfImagePlacement, pdfImageOpacityResource, pdfImagePlacementMatrix } from '../content/pdfImagePlacement.js';
 import { createPdfAuthoredContentStreamAst, readPdfDocumentContentStreamAst, replacePdfContentStreamAstNodes } from '../document/pdfDocumentAst.js';
+import { pdfInlineImageEditName } from '../document/pdfResourceIds.js';
 import { isPdfDict, isPdfName, isPdfRef, isPdfStream, objectKey } from '../syntax/pdfValues.js';
 import { pdfDict, pdfName, pdfStream } from './pdfSessionMutationValues.js';
 import { addPdfImageObjects, pdfAddedImagePlan, pdfImageReplacementContext, pdfImportedImage } from './pdfImageReplacement.js';
@@ -105,13 +106,14 @@ export function writePdfImageOccurrenceCommands({
             entriesByName[name] = addPdfImageObjects(pdfImportedImage(command), nextRef, addObject);
             entries.Resources = pdfDict({ ...resources.entries, XObject: pdfDict(entriesByName) });
             const index = command.target.operatorIndex;
-            nodes[index] = { ...nodes[index], operands: [pdfName(name)] };
-            deletedNames.add(command.imageName);
+            const { inlineImage, ...draw } = nodes[index];
+            nodes[index] = { ...draw, operator:'Do', operands: [pdfName(name)] };
+            if (!inlineImage) deletedNames.add(command.imageName);
         }
         else {
             const start = command.target.transformOperatorIndex - 1;
+            if (nodes[command.target.operatorIndex].operator === 'Do') deletedNames.add(command.imageName);
             nodes.splice(start, command.target.operatorIndex + 2 - start);
-            deletedNames.add(command.imageName);
         }
         const isOwned = isPageOwnedStream(model, page.pageRef, rawContents, resolvedContents, key);
         const replacementRef = isOwned ? source.ref : nextRef();
@@ -177,11 +179,12 @@ function assertEditableOccurrence(ast, command) {
         && middle[0]?.operator === 're' && middle[0].operands?.length === 4
         && middle[0].operands.every(Number.isFinite)
         && middle[1]?.operator === 'W' && middle[2]?.operator === 'n');
+    const external = draw?.operator === 'Do' && isPdfName(drawName) && drawName.value === command.imageName;
+    const inline = draw?.operator === 'BI' && Boolean(draw.inlineImage?.spans.ei) && command.imageName === pdfInlineImageEditName;
     if (!supportedMiddle || save?.operator !== 'q' || transform?.operator !== 'cm'
-        || draw?.operator !== 'Do' || restore?.operator !== 'Q'
-        || !isPdfName(drawName) || drawName.value !== command.imageName
+        || !(external || inline) || restore?.operator !== 'Q'
         || transform.operands.length !== 6 || !transform.operands.every(Number.isFinite)) {
-        throw new RangeError('PDF image edit target is stale or is not an isolated q/cm/Do/Q occurrence');
+        throw new RangeError('PDF image edit target is stale or is not an isolated image occurrence');
     }
 }
 

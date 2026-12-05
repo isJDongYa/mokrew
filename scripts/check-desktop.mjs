@@ -363,6 +363,7 @@ try {
   if (process.env.MOKREW_PDF_SCENARIO) {
     const modules = {
       pdfAst: ['./check-pdf-ast-desktop.mjs', 'pdfAstFixtures', 'checkPdfAstDesktop'],
+      pdfDirectEdit: ['./check-pdf-direct-edit-desktop.mjs', 'pdfDirectEditFixtures', 'checkPdfDirectEditDesktop'],
       viewport: ['./check-pdf-viewport-desktop.mjs', 'pdfViewportFixtures', 'checkPdfViewportDesktop'],
       stationery: ['./check-pdf-stationery-desktop.mjs', 'pdfStationeryFixtures', 'checkPdfStationeryDesktop'],
       pageSurfaces: ['./check-pdf-page-surfaces-desktop.mjs', 'pdfPageSurfaceFixtures', 'checkPdfPageSurfacesDesktop'],
@@ -916,7 +917,9 @@ try {
   };
 
   const nativePptxVoiceOver = nativeVoiceOver && process.env.MOKREW_PPTX_SCENARIO === 'voiceOver';
-  if (nativeIme || nativePptxVoiceOver || nativeVoiceOver && process.env.MOKREW_PDF_SCENARIO === 'pdfVoiceOver') {
+  const directPdfEditor = process.env.MOKREW_PDF_SCENARIO === 'pdfDirectEdit'
+    || process.env.MOKREW_PDF_SCENARIO_ONLY === '1' && pdfScenarios.length>0;
+  if (directPdfEditor || nativeIme || nativePptxVoiceOver || nativeVoiceOver && process.env.MOKREW_PDF_SCENARIO === 'pdfVoiceOver') {
     await hit('open the isolated fixture file tree', '#activity [data-rail-view="files"]');
     for (const checkNative of nativePptxVoiceOver ? pptxScenarios : pdfScenarios) await checkNative({openOffice, activeDocument, reopenSavedOffice, saveDocument,
       evaluate, until, shot, passed, hit, click, valueOf, toggleMax, resize, project, savedChecklistSamples, host, call,

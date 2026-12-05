@@ -116,7 +116,41 @@ function contentChanges(before, after) {
     return changes;
 }
 
-export function editPdfDocumentAst(before, command, { clock, validateCommand, buildMutation, preflight, validateResult }) {
+const editorOperationName = /^[a-z][A-Za-z0-9]*$/u;
+
+// These commands describe persisted replay, which stays internal to the PDF editor.
+export function pdfEditorIntent(command) {
+    if (command.kind === 'document.batch') {
+        return { operation: 'batch', edits: command.commands.map(pdfEditorIntent) };
+    }
+    const { kind, ...details } = command;
+    if (typeof kind !== 'string' || !kind.startsWith('pdf.')) throw new TypeError('Expected a PDF editor operation');
+    return { ...details, operation: kind.slice(4) };
+}
+
+function editorReplayInput(edit, nested = false) {
+    if (!edit || typeof edit !== 'object' || Array.isArray(edit) || typeof edit.operation !== 'string'
+        || !editorOperationName.test(edit.operation) || Object.hasOwn(edit, 'kind')) {
+        throw new TypeError('Expected a PDF editor operation');
+    }
+    const { operation, ...details } = edit;
+    if (operation === 'setTextBlockGeometry') {
+        const target = details.target;
+        if (!target || typeof target !== 'object' || typeof target.documentId !== 'string'
+            || typeof target.nodeId !== 'string' || !Number.isSafeInteger(target.revision)) {
+            throw new TypeError('Select a text block from the current PDF AST');
+        }
+    }
+    if (operation !== 'batch') return { ...details, kind: 'pdf.' + operation };
+    const { edits, ...scope } = details;
+    if (nested || !Array.isArray(edits) || edits.length === 0 || edits.length > 1_000) {
+        throw new RangeError('A PDF edit batch requires 1 to 1,000 individual operations');
+    }
+    return { ...scope, kind: 'document.batch', commands: edits.map(item => editorReplayInput(item, true)) };
+}
+
+export function editPdfDocumentAst(before, edit, { clock, validateCommand, buildMutation, preflight, validateResult }) {
+    const command = edit && Object.hasOwn(edit, 'operation') ? editorReplayInput(edit) : edit;
     if (!command || typeof command.kind !== 'string') throw new TypeError('PDF edit command requires a kind');
     checkRevision(before, command);
     const batch = command.kind === 'document.batch';

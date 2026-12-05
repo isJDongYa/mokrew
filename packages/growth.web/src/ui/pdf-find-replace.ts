@@ -37,14 +37,13 @@ export function openPdfFindReplace(app:Workbench, initial:string, signal:AbortSi
       group.push(match);
       grouped.set(key,group);
     }
-    const commands=[...grouped.values()].map(group=>{
-      const {page,target,text}=group[0]!;
-      let updated=text;
-      for(const {start,end} of group.toSorted((a,b)=>b.start-a.start)) updated=updated.slice(0,start)+replacement.value+updated.slice(end);
-      return {kind:'pdf.replaceText',pageNumber:page,target,text:updated};
+    const edits=[...grouped.values()].map(group=>{
+      const {page,target}=group[0]!;
+      return {operation:'replaceText',pageNumber:page,target,
+        replacements:group.map(({start,end})=>({start,end,text:replacement.value}))};
     });
     apply.disabled=true;
-    try { await options.apply(plan.revision,commands); dialog.close(); }
+    try { await options.apply(plan.revision,edits); dialog.close(); }
     catch (error) {
       apply.disabled=false;
       status.textContent=error instanceof Error ? error.message : String(error);

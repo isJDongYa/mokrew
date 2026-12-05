@@ -8,7 +8,7 @@ type Selection = { page: number; total: number; pages: number[]; image?: string;
 export type ScanFilter = { turn: number; deskew: number; sharpen: number; ink: string; quality?: number };
 type Statistics = { originalBytes: number; outputBytes: number; removed: number };
 export type ScanPreview = Statistics & { before: string; after: string; beforeSize: number[]; afterSize: number[] };
-export type ScanPrepared = Statistics & { commands: Record<string, unknown>[] };
+export type ScanPrepared = Statistics & { edits: Record<string, unknown>[] };
 export type ScanExport = { name: string; mimeType: string; base64: string; entries: string[] };
 type Source = { page: number; image?: string; region?: PdfOcrBox };
 type Service = {
@@ -16,7 +16,7 @@ type Service = {
   revision(): number;
   preview(source: Source, filter: ScanFilter, signal: AbortSignal): Promise<ScanPreview>;
   prepare(source: Source, filter: ScanFilter, signal: AbortSignal): Promise<ScanPrepared>;
-  apply(commands: Record<string, unknown>[], revision: number): Promise<void>;
+  apply(edits: Record<string, unknown>[], revision: number): Promise<void>;
   export(pages: number[], mode: 'original' | 'page', template: string, signal: AbortSignal): Promise<ScanExport>;
 };
 
@@ -90,22 +90,22 @@ export function createPdfScanPanel(app: Workbench, service: Service) {
       throw new Error(local('框选笔迹后只能应用到当前页。清除选区后可批量去除颜色标记。', 'Apply the selected region to the current page. Clear the selection to process colored marks across a range.'));
     }
     const revision = service.revision();
-    const commands: Record<string, unknown>[] = [];
+    const edits: Record<string, unknown>[] = [];
     let imageDataLength = 0;
     for (const page of chosen) {
       signal.throwIfAborted();
       if (service.revision() !== revision) throw changed();
       status.textContent = local('正在处理第 ', 'Processing page ') + page;
       const result = await service.prepare(page === selection.page ? selection : { page }, filter, signal);
-      for (const command of result.commands) {
-        imageDataLength += typeof command.dataBase64 === 'string' ? command.dataBase64.length : 0;
+      for (const edit of result.edits) {
+        imageDataLength += typeof edit.dataBase64 === 'string' ? edit.dataBase64.length : 0;
         if (imageDataLength > 120 * 1024 * 1024) throw new Error(local('请选择更小的页码范围', 'Choose a smaller page range'));
-        commands.push(command);
+        edits.push(edit);
       }
     }
-    if (!commands.length) throw new Error(local('请选择一项扫描校正', 'Choose a scan correction'));
+    if (!edits.length) throw new Error(local('请选择一项扫描校正', 'Choose a scan correction'));
     signal.throwIfAborted();
-    await service.apply(commands, revision);
+    await service.apply(edits, revision);
     status.textContent = local('已应用到 ', 'Applied to ') + chosen.length + local(' 页', ' pages');
   });
   const extract = taskButton(local('提取原图', 'Extract embedded images'), 'image', signal => download('original', signal));

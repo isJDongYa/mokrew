@@ -44,6 +44,7 @@ import { pdfOpenViewDestination, pdfOpenViewZoom, pdfPagePresentationValues, wri
 import { planPdfContentTag } from './pdfPageTagEditing.js';
 import { planPdfPageImport } from './pdfPageImport.js';
 import { planPdfTextStyle } from './pdfTextStyleEditing.js';
+import { planPdfTextBlockGeometry, validatePdfTextBlockGeometry } from './pdfTextBlockGeometry.js';
 import { isPdfStructureMutation, planPdfStructureMutation } from './pdfStructureEditing.js';
 import { planPdfDocumentPartRanges, writePdfDocumentPartRanges } from './pdfDocumentPartEditing.js';
 import { validatePdfCatalogMetadataCommand, validatePdfMetadataCommand, writePdfCatalogMetadata, writePdfMetadata } from './pdfMetadataEditing.js';
@@ -173,6 +174,10 @@ function validatePdfCommand(model, command) {
     }
     if (['pdf.setTextStyle','pdf.replaceTextWithFont','pdf.reflowTextBlock','pdf.clearTextStyle'].includes(command.kind)) {
         planPdfTextStyle(model,command);
+        return;
+    }
+    if (command.kind === 'pdf.setTextBlockGeometry') {
+        validatePdfTextBlockGeometry(command);
         return;
     }
     if (command.kind === 'pdf.setMetadata') {
@@ -591,11 +596,11 @@ function validatePdfCommand(model, command) {
     }
     throw new TypeError(`Unsupported PDF edit command: ${command.kind}`);
 }
-function buildPdfMutation(model, commands) {
-    return stagePdfAuthoredContentDrafts(model, planPdfMutation(model, commands));
+function buildPdfMutation(model, commands, environmentBonds) {
+    return stagePdfAuthoredContentDrafts(model, planPdfMutation(model, commands, environmentBonds));
 }
 
-function planPdfMutation(model, commands) {
+function planPdfMutation(model, commands, environmentBonds) {
     const separately = { 'pdf.importAnnotations': buildPdfAnnotationImport, 'pdf.importPages': planPdfPageImport, 'pdf.setTextStyle': planPdfTextStyle,
         'pdf.setRequirementPenalty': planPdfRequirementPenalty,
         'pdf.setAttachmentCollectionValues': planPdfAttachmentCollectionValues,
@@ -614,6 +619,7 @@ function planPdfMutation(model, commands) {
         'pdf.setStructureTableHeaders': planPdfStructureMutation, 'pdf.tagContent': planPdfContentTag,
         'pdf.writeContentsPage': buildPdfContentsPage, ...graphicObjectPlanners };
     const [operation] = commands;
+    if (operation.kind === 'pdf.setTextBlockGeometry') return planPdfTextBlockGeometry(model, operation, environmentBonds);
     if (Object.hasOwn(separately, operation.kind)) return separately[operation.kind](model, operation);
     const metadata = {};
     const catalogMetadata = {};
