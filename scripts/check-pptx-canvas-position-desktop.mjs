@@ -3,6 +3,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { unzipSync } from 'fflate';
+import { checkPptxFormatBrushDesktop, pptxFormatBrushFixtures } from './check-pptx-format-brush-desktop.mjs';
 import { checkPptxClipboardDesktop, pptxClipboardFixtures } from './check-pptx-clipboard-desktop.mjs';
 import { checkPptxGroupingDesktop, pptxGroupingFixtures } from './check-pptx-grouping-desktop.mjs';
 
@@ -20,8 +21,9 @@ const menu = label => '[role=menuitem][aria-label=' + JSON.stringify(label) + ']
 const emuPerInch = 914400;
 const groupingOnly = process.env.MOKREW_PPTX_CANVAS_CASE === 'groups';
 const clipboardOnly = process.env.MOKREW_PPTX_CANVAS_CASE === 'clipboard';
+const formatBrushOnly = process.env.MOKREW_PPTX_CANVAS_CASE === 'formatBrush';
 export const pptxCanvasPositionFixtures = groupingOnly ? pptxGroupingFixtures
-  : clipboardOnly ? pptxClipboardFixtures : [arrangement, guidance, measuring];
+  : clipboardOnly ? pptxClipboardFixtures : formatBrushOnly ? pptxFormatBrushFixtures : [arrangement, guidance, measuring];
 
 function visualBounds({ bounds: box, rotation = 0 }) {
   const angle = rotation * Math.PI / 180;
@@ -33,6 +35,7 @@ function visualBounds({ bounds: box, rotation = 0 }) {
 export async function checkPptxCanvasPositionDesktop(context) {
   if (groupingOnly) return checkPptxGroupingDesktop(context);
   if (clipboardOnly) return checkPptxClipboardDesktop(context);
+  if (formatBrushOnly) return checkPptxFormatBrushDesktop(context);
   const { activeDocument, call, evaluate, host, mousePoint, openOffice, passed, project, reopenSavedOffice,
     resize, saveDocument, savedChecklistSamples, shot, toggleMax, tree, ui, until, waitForForm } = context;
   const artifactFiles = new Map();

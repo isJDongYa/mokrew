@@ -388,6 +388,7 @@ try {
       narrationVideo: ['./check-pptx-narration-video-desktop.mjs', 'pptxNarrationVideoFixtures', 'checkPptxNarrationVideoDesktop'],
       qrExport: ['./check-pptx-qr-export-desktop.mjs', 'pptxQrExportFixtures', 'checkPptxQrExportDesktop'],
       pictureProcessing: ['./check-pptx-picture-processing-desktop.mjs', 'pptxPictureProcessingFixtures', 'checkPptxPictureProcessingDesktop'],
+      pictureBatch: ['./check-pptx-picture-batch-desktop.mjs', 'pptxPictureBatchFixtures', 'checkPptxPictureBatchDesktop'],
       characterEffects: ['./check-pptx-text-effects-desktop.mjs', 'pptxTextEffectsFixtures', 'checkPptxTextEffectsDesktop'],
       annexH: ['./check-pptx-annex-h-desktop.mjs', 'pptxAnnexHFixtures', 'checkPptxAnnexHDesktop'],
       voiceOver: ['./check-pptx-voiceover-desktop.mjs', 'pptxVoiceOverFixtures', 'checkPptxVoiceOverDesktop'],
@@ -723,6 +724,10 @@ try {
   if (process.env.MOKREW_PPTX_SCENARIO?.split(',').includes('slideImport')) {
     const { preparePptxSlideImportCopies } = await import('./check-pptx-import-slides-desktop.mjs');
     preparePptxSlideImportCopies(project);
+  }
+  if (process.env.MOKREW_PPTX_SCENARIO?.split(',').includes('pictureBatch')) {
+    const { preparePptxPictureBatchCopies } = await import('./check-pptx-picture-batch-desktop.mjs');
+    preparePptxPictureBatchCopies(project);
   }
   if (checklist) {
     copyFileSync(join(project, 'pptx-27-decorative-reading-order-and-group-layers.pptx'), join(project, savedReadingOrderFixture));
