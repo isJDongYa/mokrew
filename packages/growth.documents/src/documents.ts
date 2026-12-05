@@ -421,7 +421,13 @@ export class Documents {
     return this.files.readFileSync(location);
   }
 
-  status(id: string): ReturnType<Documents['view']> { return this.view(this.get(id)) }
+  async status(id: string, signal?: AbortSignal) {
+    const entry = this.get(id);
+    if (entry.format === 'pptx' && this.engines.has(id)) {
+      return (await this.previewPptx(entry, { view: 'presentation-revision' }, signal)).document;
+    }
+    return this.view(entry);
+  }
   movePathsIn(state: State, project: (path?: string) => string | undefined): void {
     for (const document of state.documents ?? []) {
       const path = project(document.path);
@@ -452,6 +458,9 @@ export class Documents {
     if (request.view === 'word-print-pdf' || request.view === 'word-print-images' || request.view === 'sheet-print-images') {
       return this.finalizeOfficePrint(entry, request, signal);
     }
+    if (entry.format === 'pptx' && request.view !== 'compare-pdf' && request.view !== 'screenshot-ocr') {
+      return this.previewPptx(entry, request, signal);
+    }
     const provider = await this.engine(entry);
     if (request.view === 'compare-pdf') {
       const reference = this.get(string(request.referenceId, '对比文档 ID'));
@@ -470,10 +479,23 @@ export class Documents {
       return { document: this.view(entry), content };
     }
     const content = await provider.project(id, request, signal);
-    if (request.view === 'pptx-agent-ast' && this.get(id).revision !== entry.revision) {
-      throw new Error('演示文稿版本已更改，请重新读取。');
-    }
     return { document: this.view(entry), content };
+  }
+
+  private async previewPptx(entry: DocumentEntry, request: Fields, signal?: AbortSignal) {
+    const { id } = entry;
+    const provider = await this.engine(entry);
+    for (let attempt = 0; attempt < 4; attempt++) {
+      signal?.throwIfAborted();
+      const before = this.get(id);
+      const content = await provider.project(id, request, signal);
+      const after = this.get(id);
+      if (before.revision === after.revision && this.engines.get(id)?.provider === provider) {
+        const revision = content && typeof content === 'object' && 'revision' in content ? content.revision : undefined;
+        return { document: { ...this.view(after), ...(typeof revision === 'number' ? { astRevision: revision } : {}) }, content };
+      }
+    }
+    throw new Error('演示文稿在读取期间持续更改，请重试。');
   }
 
   private async previewPdfOffice(entry:DocumentEntry,format:'pptx'|'xlsx'|'docx',pages:unknown,context:ToolContext) {
@@ -1245,7 +1267,7 @@ const documentId = (owner: Documents, args: Fields, signal: AbortSignal) => owne
 
 export const documentOperations = {
   'document.open': (owner, args, signal) => owner.open(args, owner.context(args, signal)),
-  'document.status': (owner, args, signal) => owner.status(documentId(owner, args, signal)),
+  'document.status': (owner, args, signal) => owner.status(documentId(owner, args, signal), signal),
   'document.preview': (owner, args, signal) => owner.preview(documentId(owner, args, signal), args, signal),
   'document.scanSources': (owner, args, signal) => owner.scanSources(args.paths, owner.context(args, signal)),
   'document.scanCreate': (owner, args, signal) => owner.scanCreate(args, owner.context(args, signal)),

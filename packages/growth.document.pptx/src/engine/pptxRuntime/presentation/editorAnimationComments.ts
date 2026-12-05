@@ -67,7 +67,7 @@ export function applyPptxMediaPlaybackEdit(entries, command) {
   if (updates.length === 0) throw new TypeError('PPTX media playback edit must change at least one property');
   const { timing, rootChildren } = ensureTimingRoot(context);
   let mediaNode = allDescendants(timing).find((node) => node.name.localName === kind
-    && attribute(firstDescendant(node, 'spTgt'), 'spid') === shapeId);
+    && attribute(firstChild(firstChild(firstChild(node, 'cMediaNode'), 'tgtEl'), 'spTgt'), 'spid') === shapeId);
   if (!mediaNode) {
     mediaNode = createMediaTimingNode(context, kind, shapeId, timing);
     rootChildren.children.push(mediaNode);
@@ -79,7 +79,16 @@ export function applyPptxMediaPlaybackEdit(entries, command) {
   if (playback.muted !== undefined) setOoxmlAttribute(common, ooxmlName('', 'mute', ''), requiredBoolean(playback.muted, 'muted') ? '1' : '0');
   if (playback.playAcrossSlides !== undefined) setOoxmlAttribute(common, ooxmlName('', 'numSld', ''), String(positiveSafeInteger(playback.playAcrossSlides, 'playAcrossSlides')));
   if (playback.showWhenStopped !== undefined) setOoxmlAttribute(common, ooxmlName('', 'showWhenStopped', ''), requiredBoolean(playback.showWhenStopped, 'showWhenStopped') ? '1' : '0');
-  if (playback.loop !== undefined) setOoxmlAttribute(timeNode, ooxmlName('', 'repeatCount', ''), requiredBoolean(playback.loop, 'loop') ? 'indefinite' : undefined);
+  if (playback.loop !== undefined) {
+    const loop = requiredBoolean(playback.loop, 'loop');
+    const count = playback.repeatTimes !== undefined
+      ? String(Math.round(playback.repeatTimes * 1000))
+      : playback.repeatCountIndefinite || (loop && !playback.repeatDurationIndefinite) ? 'indefinite' : undefined;
+    const duration = playback.repeatDurationIndefinite ? 'indefinite'
+      : playback.repeatDurationMs === undefined ? undefined : String(playback.repeatDurationMs);
+    setOoxmlAttribute(timeNode, ooxmlName('', 'repeatCount', ''), count);
+    setOoxmlAttribute(timeNode, ooxmlName('', 'repeatDur', ''), duration);
+  }
   if (playback.rewind !== undefined) setOoxmlAttribute(timeNode, ooxmlName('', 'fill', ''), requiredBoolean(playback.rewind, 'rewind') ? 'remove' : 'hold');
   if (playback.fullScreen !== undefined) setOoxmlAttribute(mediaNode, ooxmlName('', 'fullScrn', ''), requiredBoolean(playback.fullScreen, 'fullScreen') ? '1' : '0');
   if (playback.narration !== undefined) setOoxmlAttribute(mediaNode, ooxmlName('', 'isNarration', ''), requiredBoolean(playback.narration, 'narration') ? '1' : '0');

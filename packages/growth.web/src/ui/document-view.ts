@@ -206,6 +206,7 @@ import { slideNotesDocument } from './slide-notes-document.js';
 import { mountSlideNotesPane } from './slide-notes-pane.js';
 
 type View = Omit<DocumentEntry, 'history' | 'password' | 'pending' | 'peerDiskVersion'> & { dirty: boolean; canUndo: boolean; canRedo: boolean;
+  astRevision?: number;
   peerChanges?: { drafts: number; saved: boolean } };
 type Fields = Record<string, unknown>;
 const obj = (value: unknown): Fields => value && typeof value === 'object' && !Array.isArray(value) ? value as Fields : {};
@@ -318,7 +319,6 @@ const officePendingPanels = new WeakMap<Workbench, Map<string, Promise<void>>>()
 type WordSelectionChange = { before?: WordHistorySelection; after?: WordHistorySelection };
 type SlideTextRange = { slideId: string; shapeId: string; start: number; end: number };
 type SlideNativeSelection = { slideId: string; ids: string[]; cell?: string; range?: SlideTextRange };
-type SlideReaderAnchor = { slideId: string; top: number; left: number };
 type SlideSelectionChange = { before?: SlideNativeSelection; after?: SlideNativeSelection };
 type WordViewportAnchor = { id: string; offset: number; top: number };
 type WordLayout = 'pages' | 'web' | 'outline';
@@ -483,6 +483,9 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   let disposed = false;
   let loadController: AbortController | undefined;
   let busy = false;
+  let watchSlideAfterLoad = false;
+  let slidePreviewRetry: number | undefined;
+  let slidePreviewRetryDelay = 100;
   let switchingMode = false;
   let pdf = Math.max(1, Math.floor(Number(localStorage.getItem(savedPage))) || 1);
   let sheet = Math.max(0, Number(localStorage.getItem(savedSheet)) || 0);
@@ -540,7 +543,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   let selectedDrawing: Fields | undefined;
   let shapeIds: string[] = [];
   const slideSelectionHistory = new Map<number, SlideSelectionChange>();
-  let slideReaderAnchor: SlideReaderAnchor | undefined;
+  let slideViewport: { mode: View['mode']; remember: () => void } | undefined;
   let slideEditorSelection: SlideNativeSelection | undefined;
   let slideCompanion: ReturnType<typeof openSlideCompanion> | undefined;
   let slideSorter: ReturnType<typeof openSlideSorter> | undefined;
@@ -1061,8 +1064,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       const previousPdfTarget = document.format === 'pdf' ? pdfTarget : undefined;
       const restorePdfTarget = edit && pdfEditSelection?.revision === document.revision ? pdfEditSelection.target : undefined;
       if (document.format === 'pptx') {
-        if (edit) slideReaderAnchor = currentSlideReaderAnchor();
-        else slideEditorSelection = slideNativeSelection();
+        slideViewport?.remember();
+        if (!edit) slideEditorSelection = slideNativeSelection();
       }
       document = await app.api<View>('document.mode', { ...scope, edit });
       if (previousPdfTarget) {
@@ -1071,10 +1074,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         pdfTarget = restorePdfTarget?.page === pdf ? restorePdfTarget : { page: pdf };
       }
       await load();
-      if (document.format === 'pptx') {
-        if (edit && slideEditorSelection) restoreSlideNativeSelection(slideEditorSelection);
-        if (!edit && slideReaderAnchor) restoreSlideReaderAnchor(slideReaderAnchor);
-      }
+      if (document.format === 'pptx' && edit && slideEditorSelection) restoreSlideNativeSelection(slideEditorSelection);
     } finally {
       switchingMode = false;
       mode.removeAttribute('aria-busy');
@@ -2061,7 +2061,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       render: (index, navigate, surface, signal) => {
         if (document?.format !== 'pptx') return;
         const base = obj(snapshot.presentation);
-        return renderSlidePage(base, list(base.slides)[index]!, 'companion', surface, signal, document.revision, navigate);
+        return renderSlidePage(base, list(base.slides)[index]!, 'companion', surface, signal,
+          document.revision, document.astRevision, navigate);
       },
     });
   }
@@ -2125,22 +2126,6 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       paintSlideTextRange();
     }
   }
-  function currentSlideReaderAnchor(): SlideReaderAnchor | undefined {
-    const slideId = text(currentSlide().id);
-    const surface = documentRoot.querySelector(`.slide-surface[data-document-page="${slide + 1}"]`);
-    if (!slideId || !surface) return;
-    const page = surface.getBoundingClientRect();
-    const viewport = documentRoot.getBoundingClientRect();
-    return { slideId, top: page.top - viewport.top, left: page.left - viewport.left };
-  }
-  function restoreSlideReaderAnchor(anchor: SlideReaderAnchor): void {
-    const surface = jumpToNativeSlide(anchor.slideId);
-    if (!surface) return;
-    const page = surface.getBoundingClientRect();
-    const viewport = documentRoot.getBoundingClientRect();
-    documentRoot.scrollBy({ top: page.top - viewport.top - anchor.top, left: page.left - viewport.left - anchor.left, behavior: 'instant' });
-  }
-
   function paintSlideTextRange(): void {
     if (!CSS.highlights || document?.format !== 'pptx') return;
     const selected = slideTextRange;
@@ -3814,19 +3799,32 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   async function showSlideMatches(anchor: HTMLElement, query: string, page?: number): Promise<void> {
     const serial = ++searchTick;
     const signal = request?.signal;
-    const { content } = await get({ view: 'search', query, ...(page ? { page } : {}) }, signal);
+    const found = await get({ view: 'search', query, ...(page ? { page } : {}) }, signal);
     if (serial !== searchTick || signal?.aborted) return;
+    if (!hasSlideSearchVersion(found)) {
+      if (found.document.revision > (document?.revision ?? -1)) await load();
+      if (serial === searchTick && anchor.isConnected && hasSlideSearchVersion(found)) {
+        return showSlideMatches(anchor, query, page);
+      }
+      return;
+    }
+    const { content } = found;
     const matches = list(content.matches);
     if (!matches.length) { app.alert(app.tr('noMatch')); return }
     app.popups.menu(anchor, matches.map(hit => ({
       label: text(hit.name) || text(hit.slide) || app.tr('page') + ' ' + number(hit.page),
       shortcut: number(hit.page) + ' · ' + text(hit.excerpt),
       run: () => {
-        if (serial !== searchTick || signal?.aborted) return;
+        if (serial !== searchTick || signal?.aborted || !hasSlideSearchVersion(found)) return;
         lastFoundText = query;
         locateSlideMatch(hit, query);
       },
     })), { caption: local(['查找结果', 'Find results']) });
+  }
+  function hasSlideSearchVersion(result: Awaited<ReturnType<typeof get>>): boolean {
+    return document?.format === 'pptx' && document.revision === result.document.revision
+      && snapshot.revision === result.content.revision
+      && text(documentRoot.dataset.currentDocumentRevision) === String(document.revision);
   }
   async function showPdfMatches(anchor: HTMLElement, query: string): Promise<void> {
     const serial = ++searchTick;
@@ -4429,11 +4427,13 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     }
     return pending;
   }
-  function slideAssetScope(signal: AbortSignal, revision: number) {
+  function slideAssetScope(signal: AbortSignal, revision: number, astRevision?: number) {
     const requests: Promise<unknown>[] = [];
     const verify = () => {
       signal.throwIfAborted();
-      if (document?.revision !== revision) throw new DOMException('The slide revision changed while rendering.', 'AbortError');
+      if (document?.revision !== revision || astRevision !== undefined && document.astRevision !== astRevision) {
+        throw new DOMException('The slide revision changed while rendering.', 'AbortError');
+      }
     };
     const load = async (source: string): Promise<string> => {
       verify();
@@ -4611,10 +4611,12 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
               }
             }
             const trim = obj(shape.mediaTrim);
-            media.volume = typeof playback.volume === 'number' ? Math.min(1, Math.max(0, playback.volume / 100)) : 1;
+            media.volume = typeof playback.volume === 'number' ? Math.min(1, Math.max(0, playback.volume / 100)) : .5;
             media.muted = Boolean(playback.muted);
             mountSlideMediaPlayback(media, {
               startMs: number(trim.startMs), endMs: number(trim.endMs), loop: Boolean(playback.loop),
+              repeatTimes: typeof playback.repeatTimes === 'number' ? playback.repeatTimes : undefined,
+              repeatDurationMs: typeof playback.repeatDurationMs === 'number' ? playback.repeatDurationMs : undefined,
             }, lifetime, decodeFailed);
             media.src = src;
             region.replaceChildren(media);
@@ -5979,12 +5981,15 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     else surface.style.background = color(item.background);
   }
   async function renderSlidePage(base: Fields, item: Fields, thumbnail: boolean | 'companion', paper: HTMLElement,
-    signal: AbortSignal, revision: number, navigate?: (index: number) => void): Promise<void> {
+    signal: AbortSignal, revision: number, astRevision?: number, navigate?: (index: number) => void): Promise<void> {
     delete paper.dataset.documentRevision;
-    const work = slideAssetScope(signal, revision);
+    delete paper.dataset.astRevision;
+    if (astRevision !== undefined) paper.dataset.projectedAstRevision = String(astRevision);
+    const work = slideAssetScope(signal, revision, astRevision);
     slideSurface(base, item, thumbnail, undefined, paper, navigate, work);
     await work.ready();
     paper.dataset.documentRevision = String(revision);
+    if (astRevision !== undefined) paper.dataset.astRevision = String(astRevision);
   }
   function nextSlideSelection(key: string, additive: boolean): string[] {
     if (!additive) return [key];
@@ -6841,6 +6846,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   }
 
   function content(): void {
+    if (slideViewport && slideViewport.mode === document?.mode) slideViewport.remember();
+    slideViewport = undefined;
     const wordViewport = document?.format === 'docx' ? wordViewportToRestore ?? wordViewportAnchor() : undefined;
     wordViewportToRestore = undefined;
     clearWordSearch();
@@ -7197,7 +7204,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         if (editable) documentRoot.removeAttribute('role');
         else documentRoot.setAttribute('role', 'document');
         documentRoot.setAttribute('aria-label', document.name);
-        const revision = document.revision;
+        const { revision, astRevision } = document;
         const base = obj(snapshot.presentation);
         if (editable && slideMasterSelection) {
           mountSlideMasterView(app, base, navContent, documentRoot, slideMasterSelection,
@@ -7219,8 +7226,9 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           () => shapeIds, controller.signal);
         const pagesView = mountDocumentPages(app, documentRoot, pageTools, pages, {
           initial: slide + 1, signal: controller.signal, modeKey: savedSlide + (editable ? ':edit-mode' : ':mode'), defaultMode: editable ? 'single' : 'continuous',
-          populate: (index, signal) => renderSlidePage(base, slides[index - 1]!, false, pages[index - 1]!, signal, revision),
+          populate: (index, signal) => renderSlidePage(base, slides[index - 1]!, false, pages[index - 1]!, signal, revision, astRevision),
           cancelObsoletePages: !editable,
+          rememberSlideViewport: true,
           slideSize: { width: (number(size.width) || 12_192_000) / 9525, height: (number(size.height) || 6_858_000) / 9525 },
           select: index => {
             const changed = slide !== index - 1;
@@ -7250,6 +7258,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         pageTools.append(select);
         if (editable) slideStatusTools.append(...pageTools.querySelectorAll(':scope > .page-controls'));
         openPage = pagesView.jump;
+        slideViewport = { mode: document.mode, remember: pagesView.rememberViewport };
         if (slideSection && !list(base.sections).some(section => section.id === slideSection)) slideSection = undefined;
         function selectSlideSection(id: string | undefined): void {
           if (slideSection === id) return;
@@ -7267,7 +7276,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           ...(editable ? { move: (slideId: string, position: number) => command({ command: { kind: 'presentation.moveSlide', slideId, position } }) } : {}),
           thumbnail: item => {
             const paper = slideCanvas(base, item, true);
-            return { paper, render: signal => renderSlidePage(base, item, true, paper, signal, revision) };
+            return { paper, render: signal => renderSlidePage(base, item, true, paper, signal, revision, astRevision) };
           },
         });
         renderSlideNotes();
@@ -7405,6 +7414,29 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     return value;
   }
 
+  function observeSlideRevision(state: View): void {
+    if (state.format !== 'pptx' || state.revision < Number(documentRoot.dataset.currentDocumentRevision ?? -1)) return;
+    documentRoot.dataset.currentDocumentRevision = String(state.revision);
+    if (state.astRevision !== undefined) documentRoot.dataset.currentAstRevision = String(state.astRevision);
+  }
+
+  function cancelSlidePreviewRetry(): void {
+    if (slidePreviewRetry !== undefined) window.clearTimeout(slidePreviewRetry);
+    slidePreviewRetry = undefined;
+    slidePreviewRetryDelay = 100;
+  }
+
+  function retrySlidePreview(): void {
+    if (disposed || slidePreviewRetry !== undefined) return;
+    slidePreviewRetry = window.setTimeout(() => {
+      slidePreviewRetry = undefined;
+      if (disposed) return;
+      if (busy) { retrySlidePreview(); return }
+      app.act(document ? watch : load);
+    }, slidePreviewRetryDelay);
+    slidePreviewRetryDelay = Math.min(2_000, slidePreviewRetryDelay * 2);
+  }
+
   async function load(): Promise<void> {
     if (disposed) return;
     const generation = ++sequence;
@@ -7419,8 +7451,12 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       const fetched = await get(merge ? { view: 'word-mail-merge-preview', ...merge } : undefined, controller.signal);
       const value = document ? fetched : await validateOfficeDraft(fetched, controller.signal);
       if (!value || disposed || controller.signal.aborted || generation !== sequence) return;
-      if (document?.format === 'pptx' && value.document.revision < document.revision) return;
-      const changed = document?.revision !== value.document.revision;
+      if (value.document.format === 'pptx' && value.document.revision < Number(documentRoot.dataset.currentDocumentRevision ?? -1)) {
+        retrySlidePreview();
+        return;
+      }
+      const changed = document?.revision !== value.document.revision
+        || value.document.format === 'pptx' && value.content.revision !== snapshot.revision;
       if (value.document.format === 'docx' && (changed || !wordTypography)) {
         const typography = await readWordTypography(list(obj(value.content.word).fonts), resource =>
           app.api<{ base64: string }>('document.resource', { ...scope, resource },controller.signal));
@@ -7429,13 +7465,25 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         for (const face of typography.faces) window.document.fonts.add(face);
         wordTypography = typography;
       }
-      if (value.document.format === 'pptx' && (changed || !slideTypography)) {
-        const typography = await readSlideTypography(list(obj(value.content.presentation).embeddedFonts), resource =>
-          app.api<{ base64: string }>('document.resource', { ...scope, resource, revision: value.document.revision },controller.signal));
+      if (value.document.format === 'pptx') {
+        const typography = changed || !slideTypography
+          ? await readSlideTypography(list(obj(value.content.presentation).embeddedFonts), resource =>
+            app.api<{ base64: string }>('document.resource', { ...scope, resource, revision: value.document.revision }, controller.signal))
+          : undefined;
+        const latest = await app.api<View>('document.status', scope, controller.signal);
         if (disposed || controller.signal.aborted || generation !== sequence) return;
-        for (const face of slideTypography?.faces ?? []) window.document.fonts.delete(face);
-        for (const face of typography.faces) window.document.fonts.add(face);
-        slideTypography = typography;
+        observeSlideRevision(latest);
+        if (latest.revision !== value.document.revision || latest.astRevision !== undefined
+          && latest.astRevision !== value.content.revision) {
+          retrySlidePreview();
+          return;
+        }
+        if (typography) {
+          for (const face of slideTypography?.faces ?? []) window.document.fonts.delete(face);
+          for (const face of typography.faces) window.document.fonts.add(face);
+          slideTypography = typography;
+        }
+        value.document.astRevision = latest.astRevision ?? (typeof value.content.revision === 'number' ? value.content.revision : undefined);
       }
       if (changed) { pictures.clear(); pictureVariants.clear(); resetSlideMedia() }
       const canvasFocus = value.document.format === 'pptx' && window.document.activeElement instanceof HTMLElement
@@ -7465,6 +7513,12 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       }
       document = value.document;
       snapshot = value.content;
+      if (document.format === 'pptx') {
+        observeSlideRevision(document);
+        documentRoot.dataset.previewDocumentRevision = String(document.revision);
+        if (document.astRevision !== undefined) documentRoot.dataset.previewAstRevision = String(document.astRevision);
+        cancelSlidePreviewRetry();
+      }
       if (document.format === 'docx' && wordReview.mode !== 'markup' && !list(obj(snapshot.word).revisions).length) {
         wordReview.setMode('markup');
       }
@@ -7486,28 +7540,55 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         (cell || shape || surface)?.focus({ preventScroll: true });
       }
     } catch (error) {
-      if (!controller.signal.aborted) throw error;
-    } finally { if (generation === sequence) busy = false }
-  }
-  let lastRevision = -1;
-  const watch = async () => {
-    if (busy || disposed || !document) return;
-    const state = await app.api<View>('document.status', scope);
-    if (state.format==='xlsx') paintSheetPeerStatus(state);
-    if (state.revision !== document.revision && lastRevision !== state.revision) {
-      if (state.cursor !== document.cursor) {
-        if (document.format === 'docx') wordSelectionHistory.clear();
-        if (document.format === 'xlsx') sheetHistory.clear();
-        if (document.format === 'pptx') slideSelectionHistory.clear();
-        if (document.format === 'pdf') pdfSelectionHistory.clear();
+      if (!controller.signal.aborted) {
+        if (document?.format === 'pptx') retrySlidePreview();
+        throw error;
       }
-      lastRevision = state.revision;
-      await load();
-    } else revealDocumentReference();
+    } finally {
+      if (generation === sequence) {
+        busy = false;
+        if (watchSlideAfterLoad && !disposed) {
+          watchSlideAfterLoad = false;
+          app.act(watch);
+        }
+      }
+    }
+  }
+  const watch = async () => {
+    if (disposed || !document) return;
+    if (busy) {
+      if (document.format === 'pptx') watchSlideAfterLoad = true;
+      return;
+    }
+    try {
+      const state = await app.api<View>('document.status', scope);
+      if (disposed) return;
+      if (busy) {
+        if (document.format === 'pptx') watchSlideAfterLoad = true;
+        return;
+      }
+      if (state.revision < document.revision) return;
+      observeSlideRevision(state);
+      if (state.format==='xlsx') paintSheetPeerStatus(state);
+      if (state.revision !== document.revision || state.astRevision !== document.astRevision && state.astRevision !== undefined) {
+        if (state.cursor !== document.cursor) {
+          if (document.format === 'docx') wordSelectionHistory.clear();
+          if (document.format === 'xlsx') sheetHistory.clear();
+          if (document.format === 'pptx') slideSelectionHistory.clear();
+          if (document.format === 'pdf') pdfSelectionHistory.clear();
+        }
+        await load();
+      } else revealDocumentReference();
+    } catch (error) {
+      if (disposed) return;
+      if (document.format !== 'pptx') throw error;
+      retrySlidePreview();
+    }
   };
   app.act(load);
   return {
     key: '', update: () => app.act(watch), dispose: () => {
+      slideViewport?.remember();
       const editingWord = document?.format === 'docx' && wordEditable();
       const editingSheet = document?.format === 'xlsx' && document.mode === 'edit';
       const editingPresentation = document?.format === 'pptx' && document.mode === 'edit';
@@ -7522,6 +7603,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         void pending.then(() => { if (documents.get(id) === pending) documents.delete(id) });
       }
       disposed = true;
+      cancelSlidePreviewRetry();
       loadController?.abort();
       wordPair.stop();
       wordCopySelection.clear();

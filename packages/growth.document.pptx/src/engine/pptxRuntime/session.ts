@@ -10,6 +10,7 @@ import { parsePptxDocument } from './parser/document.js';
 import { materializePptxPresentationAst } from './compiler/presentationMaterializer.js';
 import { compilePptxArchive } from './compiler/package.js';
 import { pptxPreviewResource, projectPptxPresentationAst } from './render/presentationProjection.js';
+import { searchPptxPresentation } from './render/searchProjection.js';
 import { applyPptxTransaction } from './editor/transaction.js';
 import { inspectPptxTimingAst } from './ast/timingStructure.js';
 import { retainPptxNodeIdentities } from './ast/nodeIdentity.js';
@@ -104,6 +105,12 @@ export function createPptxDocumentSession(filePath, input, options = {}) {
     });
   };
   const preview = (previewOptions = {}) => {
+    if (previewOptions.view === 'presentation-revision') return Object.freeze({ revision });
+    if (previewOptions.view === 'search') {
+      const query = typeof previewOptions.query === 'string' ? previewOptions.query.trim() : '';
+      const page = typeof previewOptions.page === 'number' ? previewOptions.page : undefined;
+      return { kind: 'pptx.search-projection', revision, matches: searchPptxPresentation(documentAst.presentation, query, page) };
+    }
     if (previewOptions.view === 'pptx-agent-ast') {
       return Object.freeze({
         ...readPptxAgentView(documentAst, previewOptions.selector, previewOptions.page),

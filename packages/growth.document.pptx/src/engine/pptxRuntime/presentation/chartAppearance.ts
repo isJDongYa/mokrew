@@ -5,7 +5,7 @@ import { allDescendants, attribute, elementChildren, elementText, firstChild, in
 import { pptxSeriesCategories } from './chartTypes.js';
 
 export const pptxChartAppearanceCommands = ['setChartLayout', 'setChartStyle', 'setChartAxisTitle', 'setChartLegend', 'setChartDataLabels',
-  'setChartPointLabel','setChartMarker','setChartLogScale','setChartMinorGridlines','setChartDataTable'].map(command => 'presentation.' + command);
+  'setChartPointLabel'].map(command => 'presentation.' + command);
 export const isPptxChartAppearanceEdit = kind => pptxChartAppearanceCommands.includes(kind);
 const CHART_ORDER = ['autoTitleDeleted','pivotFmts','view3D','floor','sideWall','backWall','plotArea','legend','plotVisOnly','dispBlanksAs','showDLblsOverMax','extLst'];
 const LABEL_ORDER = ['dLbl','delete','numFmt','spPr','txPr','dLblPos','showLegendKey','showVal','showCatName','showSerName','showPercent',
@@ -13,7 +13,6 @@ const LABEL_ORDER = ['dLbl','delete','numFmt','spPr','txPr','dLblPos','showLegen
 const AXIS_TITLE_BEFORE = ['numFmt','majorTickMark','minorTickMark','tickLblPos','spPr','txPr','crossAx','extLst'];
 const FLAG_XML = { showValue:'showVal',showCategory:'showCatName',showSeries:'showSerName',showLegend:'showLegendKey',
   showPercent:'showPercent',showBubble:'showBubbleSize' };
-const MARKER_SYMBOLS = ['circle','dash','diamond','dot','none','picture','plus','square','star','triangle','x'];
 const DATA_TABLE_FLAGS = { horizontal:'showHorzBorder', vertical:'showVertBorder', outline:'showOutline', keys:'showKeys' };
 const LEGEND_POSITIONS = ['b','t','l','r','tr'];
 const props = (local, value) => ({ name: ooxmlName('',local,''), value: String(value) });
@@ -23,14 +22,14 @@ const number = value => value != null && Number.isFinite(Number(value)) ? Number
 const compact = object => Object.fromEntries(Object.entries(object).filter(([,value]) => value !== undefined));
 const plots = plotArea => elementChildren(plotArea).filter(({ name }) => /Chart$/u.test(name.localName));
 
-function supportedPlot(area) {
+export function supportedPlot(area) {
   const match = plots(area);
   if (match.length !== 1) return undefined;
   const [plot] = match;
   return plot.name.localName === 'lineChart' || (plot.name.localName === 'barChart' && valueOf(plot,'barDir') === 'col') ? plot : undefined;
 }
 
-function chartAxes(area, plot) {
+export function chartAxes(area, plot) {
   if (!plot) return {};
   const ids = new Set(elementChildren(plot,'axId').map(child => attribute(child,'val')));
   const nodes = elementChildren(area).filter(node => ids.has(valueOf(node,'axId')));
@@ -104,6 +103,8 @@ export function readPptxChartAppearance(root, area) {
   const table = firstChild(area,'dTable');
   return Object.freeze(compact({
     plot:plot.name.localName === 'barChart' ? 'column' : 'line',
+    valueAxisId: valueOf(axes.value,'axId'),
+    ...(axes.value ? { valueAxisHasScaling: Boolean(scaling) } : {}),
     layout, style:number(valueOf(root,'style')), canAddSeries:Boolean(pptxSeriesCategories(plot)),
     canSetStyle: !elementChildren(root).some(child => child.name.localName === 'AlternateContent'
       && allDescendants(child).some(item => item.name.localName === 'style')),
@@ -223,68 +224,6 @@ export function updatePptxChartAppearance(chartSpace, area, drawingNamespace, co
       for (const field of ['showValue','showSeries','showCategory']) upsert(labels,FLAG_XML[field],command[field] ? '1' : '0',LABEL_ORDER);
       const separator = ensure(labels,'separator',LABEL_ORDER.slice(LABEL_ORDER.indexOf('separator')+1));
       setElementText(separator,command.separator);
-      break;
-    }
-    case 'presentation.setChartMarker': {
-      if (plot.name.localName !== 'lineChart') throw new Error('PPTX marker editing requires a line series');
-      const series = elementChildren(plot,'ser').find(item => number(valueOf(item,'idx')) === command.seriesIndex);
-      if (!series) throw new Error('PPTX chart series was not found');
-      if (!MARKER_SYMBOLS.includes(command.symbol) || command.symbol === 'picture'
-        || !Number.isInteger(command.size) || command.size < 2 || command.size > 72) throw new TypeError('Invalid PPTX series marker');
-      const marker = ensure(series,'marker',['dPt','dLbls','trendline','errBars','cat','val','smooth','extLst']);
-      upsert(marker,'symbol',command.symbol,['symbol','size','spPr','extLst']);
-      upsert(marker,'size',command.size,['symbol','size','spPr','extLst']);
-      break;
-    }
-    case 'presentation.setChartLogScale': {
-      const axis = chartAxes(area,plot).value;
-      if (!axis) throw new Error('PPTX value axis was not found');
-      const scaling = firstChild(axis,'scaling');
-      if (!scaling) throw new Error('PPTX value axis scaling was not found');
-      const current = firstChild(scaling,'logBase');
-      if (command.base === null) {
-        if (current) removeNode(scaling,current);
-        break;
-      }
-      if (!Number.isFinite(command.base) || command.base < 2 || command.base > 1000) throw new TypeError('Invalid PPTX logarithmic base');
-      if (!supportsLogScale(axis,plot)) throw new Error('PPTX logarithmic scale requires positive values and bounds');
-      upsert(scaling,'logBase',command.base,['logBase','orientation','max','min','extLst']);
-      break;
-    }
-    case 'presentation.setChartMinorGridlines': {
-      const axis = chartAxes(area,plot).value;
-      if (!axis) throw new Error('PPTX value axis was not found');
-      if (typeof command.visible !== 'boolean') throw new TypeError('Choose whether to show PPTX minor gridlines');
-      const current = firstChild(axis,'minorGridlines');
-      if (!command.visible) {
-        if (current) removeNode(axis,current);
-      } else if (!current) {
-        const a = (local, children = [], attrs = []) => ooxmlElement(ooxmlName('a',local,drawingNamespace),attrs,children);
-        const line = a('ln',[a('solidFill',[a('srgbClr',[],[props('val','839B9F')])]),
-          a('prstDash',[],[props('val','sysDot')])],[props('w','7620')]);
-        const style = node('spPr',[line]);
-        setOoxmlAttribute(style,ooxmlName('xmlns','a','http://www.w3.org/2000/xmlns/'),drawingNamespace);
-        insertBeforeNamedChildren(axis,node('minorGridlines',[style]),['title','numFmt','majorTickMark','minorTickMark','tickLblPos',
-          'spPr','txPr','crossAx','crosses','crossesAt','crossBetween','majorUnit','minorUnit','dispUnits','extLst']);
-      }
-      break;
-    }
-    case 'presentation.setChartDataTable': {
-      if (typeof command.visible !== 'boolean') throw new TypeError('Choose whether to show a PPTX chart data table');
-      const current = firstChild(area,'dTable');
-      if (!command.visible) {
-        if (current) removeNode(area,current);
-        break;
-      }
-      const entries = Object.entries(DATA_TABLE_FLAGS);
-      if (entries.some(([field]) => command[field] !== undefined && typeof command[field] !== 'boolean')) {
-        throw new TypeError('Invalid PPTX chart data table flags');
-      }
-      const table = current ?? ensure(area,'dTable',['spPr','extLst']);
-      const order = [...Object.values(DATA_TABLE_FLAGS),'spPr','txPr','extLst'];
-      for (const [field,local] of entries) {
-        if (!current || command[field] !== undefined) upsert(table,local,command[field] === false ? '0' : '1',order);
-      }
       break;
     }
     case 'presentation.setChartPointLabel': {

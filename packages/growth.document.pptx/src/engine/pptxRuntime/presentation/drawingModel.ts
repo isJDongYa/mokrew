@@ -24,7 +24,7 @@ import { readPptxDecorativeObject } from './decorativeObjects.js';
 import { projectPptxTextScene } from './textAppearance.js';
 import { readPptxTableTrackId } from './tableTracks.js';
 import { PPTX_TABLE_CELL_LINES } from './tablePaint.js';
-import { PPTX_MEDIA_TRACK_RELATIONSHIP } from './editorConstants.js';
+import { parsePptxMediaPicture } from '../parser/media.js';
 import { PPTX_PHOTO_EXTENSION_URI, PPTX_SVG_EXTENSION_URI, PPTX_SVG_MIME, isPptxSvg, pptxNaturalPictureSize } from './pictureResources.js';
 import { readPptxPictureEffectMarkup, projectPptxPictureEffectMarkup } from '../ast/pictureEffectMarkup.js';
 
@@ -472,50 +472,18 @@ function parsePicture(node, context) {
     line: parseLine(properties, context.theme),
     effects: parseEffects(properties, context.theme),
   };
-  const nonVisualProperties = firstChild(firstChild(node, 'nvPicPr'), 'nvPr');
-  const powerpointMedia = allDescendants(nonVisualProperties)
-    .find((element) => element.name.localName === 'media' && element.name.namespaceUri === OOXML_NAMESPACE.powerpoint2010);
-  const mediaElement = ['videoFile', 'quickTimeFile', 'audioFile']
-    .map((localName) => firstDescendant(nonVisualProperties, localName))
-    .find(Boolean)
-    ?? powerpointMedia
-    ?? firstDescendant(nonVisualProperties, 'media');
-  const mediaRelationshipId = relationshipAttribute(mediaElement, 'link')
-    ?? relationshipAttribute(mediaElement, 'embed');
-  const mediaRelationship = mediaRelationshipId ? context.relationshipMap.get(mediaRelationshipId) : undefined;
   const blipFill = firstChild(node, 'blipFill');
   const blip = firstDescendant(blipFill, 'blip');
   const posterRelationshipId = relationshipAttribute(blip, 'embed') ?? relationshipAttribute(blip, 'link');
-  const posterRelationship = posterRelationshipId ? context.relationshipMap.get(posterRelationshipId) : undefined;
-  const posterResourceId = posterRelationship?.targetMode === 'Internal'
-    ? context.addResource(posterRelationship.resolvedTarget)
-    : undefined;
   const crop = firstChild(blipFill, 'srcRect');
-  if (mediaElement || ['audio', 'video', 'media'].some((kind) => mediaRelationship?.type.endsWith(`/${kind}`))) {
-    const relationshipKind = mediaRelationship?.type.slice(mediaRelationship.type.lastIndexOf('/') + 1);
-    const type = mediaElement?.name.localName === 'audioFile' || relationshipKind === 'audio' ? 'audio' : 'video';
-    const mediaPart = mediaRelationship?.targetMode === 'Internal' && context.entries.has(mediaRelationship.resolvedTarget)
-      ? mediaRelationship.resolvedTarget : undefined;
-    const mimeType = mediaPart && (ooxmlContentTypeForPart(context.packageModel.contentTypes, mediaPart) ?? mimeTypeForPath(mediaPart));
-    const resourceId = mediaPart ? context.addResource(mediaPart,mimeType) : undefined;
+  const media = parsePptxMediaPicture(node, blip, context);
+  if (media) {
     return Object.freeze(compact({
-      type,
+      ...media,
       ...identity,
       ...appearance,
       locks: parseDrawingLocks(node),
       ...transform,
-      relationshipId: mediaRelationshipId,
-      mediaExtensionRelationshipId: relationshipAttribute(powerpointMedia, 'embed') ?? relationshipAttribute(powerpointMedia, 'link'),
-      resourceId,
-      externalSource: mediaRelationship?.targetMode === 'External' ? mediaRelationship.target : undefined,
-      mimeType,
-      posterRelationshipId,
-      posterResourceId,
-      posterExternalSource: posterRelationship?.targetMode === 'External' ? posterRelationship.target : undefined,
-      posterMimeType: posterResourceId ? mimeTypeForPath(posterResourceId) : undefined,
-      mediaTrim: parseMediaTrim(powerpointMedia),
-      mediaBookmarks: parseMediaBookmarks(powerpointMedia),
-      mediaCaptions: parseMediaCaptions(powerpointMedia, context),
       crop: Object.freeze({
         left: percentage(attribute(crop, 'l'), 0),
         top: percentage(attribute(crop, 't'), 0),
@@ -561,27 +529,6 @@ function parsePicture(node, context) {
     appearance3d: parseDrawing3d(properties,context.theme,node),
     canEditPictureEffects: Boolean(properties && !firstChild(properties,'effectDag')),
     placeholder: parsePlaceholder(node),
-  }));
-}
-
-function parseMediaCaptions(media, context) {
-  const namespace = OOXML_NAMESPACE.powerpoint2017MediaTracks;
-  const tracks = allDescendants(media).find(element =>
-    element.name.namespaceUri === namespace && element.name.localName === 'tracksInfo');
-  if (!tracks) return undefined;
-  const displayLocation = attribute(tracks, 'displayLoc');
-  const list = elementChildren(tracks, 'trackLst').find(element => element.name.namespaceUri === namespace);
-  return Object.freeze(elementChildren(list, 'track').filter(element => element.name.namespaceUri === namespace).map(track => {
-    const relationshipId = relationshipAttribute(track, 'link') ?? relationshipAttribute(track, 'embed');
-    const relationship = context.relationshipMap.get(relationshipId);
-    const known = relationship?.type === PPTX_MEDIA_TRACK_RELATIONSHIP;
-    const resourceId = known && relationship.targetMode === 'Internal'
-      ? context.addResource(relationship.resolvedTarget, 'text/vtt') : undefined;
-    return Object.freeze(compact({
-      id: attribute(track, 'id'), label: attribute(track, 'label'), language: attribute(track, 'lang'),
-      relationshipId, displayLocation, resourceId,
-      externalSource: known && relationship.targetMode === 'External' ? relationship.target : undefined,
-    }));
   }));
 }
 
@@ -642,31 +589,6 @@ function parsePictureEffects(blip, theme) {
     }
     return [{ node, value: Object.freeze(compact({ kind, ...parsed })) }];
   });
-}
-
-function parseMediaTrim(media) {
-  const trim = firstChild(media, 'trim');
-  if (!trim) return undefined;
-  return Object.freeze({
-    startMs: mediaTimeOffset(attribute(trim, 'st')),
-    endMs: mediaTimeOffset(attribute(trim, 'end')),
-  });
-}
-
-function parseMediaBookmarks(media) {
-  if (!media) return undefined;
-  const list = firstChild(media, 'bmkLst');
-  if (!list) return Object.freeze([]);
-  return Object.freeze(elementChildren(list, 'bmk').map((bookmark) => Object.freeze({
-    name: attribute(bookmark, 'name') ?? '',
-    timeMs: mediaTimeOffset(attribute(bookmark, 'time')),
-  })));
-}
-
-function mediaTimeOffset(value) {
-  if (value === undefined) return 0;
-  const parsed = Number(value);
-  return Number.isFinite(parsed) && parsed >= 0 ? parsed : 0;
 }
 
 function parseGraphicFrame(node, context) {

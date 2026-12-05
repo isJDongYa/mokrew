@@ -1243,6 +1243,12 @@ export function slidesRibbon(view: OfficeView, presentation: Fields, target: Sli
         return [String(item.index),[title,title]];
       });
       const marker = object(presentationSeries[0]?.marker);
+      const valueAxisId = stringValue(appearance.valueAxisId);
+      const visibleMinorGridlines = Boolean(appearance.minorGridlines && object(appearance.minorGridlines).hidden !== true);
+      const valueScales: OfficeOption[] = [['linear', ['线性','Linear']], ['10', ['以 10 为底的对数','Logarithmic (base 10)']]];
+      if (typeof scale.logBase === 'number' && scale.logBase !== 10) {
+        valueScales.push([String(scale.logBase), [`以 ${scale.logBase} 为底的对数`, `Logarithmic (base ${scale.logBase})`]]);
+      }
       const dataTableFields: [string,Caption][] = [
         ['horizontal',['水平边框','Horizontal borders']],['vertical',['垂直边框','Vertical borders']],
         ['outline',['外边框','Outline']],['keys',['图例键','Legend keys']],
@@ -1322,12 +1328,12 @@ export function slidesRibbon(view: OfficeView, presentation: Fields, target: Sli
           ], appearance.plot === 'line' && markerSeries.length ? values => shapeCommand('setChartMarker',{
             seriesIndex:Number(values.seriesIndex),symbol:values.symbol,size:Number(values.size),
           })! : undefined),
-          tools.select(['数值轴刻度','Value-axis scale'],scale.logBase === undefined ? 'linear' : String(scale.logBase),[
-            ['linear',['线性','Linear']],['10',['以 10 为底的对数','Logarithmic (base 10)']],
-          ], appearance.logScaleAllowed || scale.logBase !== undefined ? value => chartEdit('setChartLogScale',{base:value === 'linear' ? null : Number(value)}) : undefined),
+          tools.select(['数值轴刻度','Value-axis scale'],scale.logBase === undefined ? 'linear' : String(scale.logBase),valueScales,
+            valueAxisId && (appearance.logScaleAllowed || scale.logBase !== undefined)
+              ? value => chartEdit('setChartLogScale',{axisId:valueAxisId,base:value === 'linear' ? null : Number(value)}) : undefined),
           tools.command(['辅助网格线','Minor gridlines'],'grid-2x2',
-            appearance.scale ? shapeCommand('setChartMinorGridlines',{visible:!appearance.minorGridlines}) : undefined,
-            {pressed:Boolean(appearance.minorGridlines)}),
+            valueAxisId ? shapeCommand('setChartMinorGridlines',{axisId:valueAxisId,visible:!visibleMinorGridlines}) : undefined,
+            {pressed:visibleMinorGridlines}),
           tools.form(['图表数据表','Chart data table'],'table-2',[
             field('visible',['显示数据表','Show data table'],'yes','text',binary),
             ...dataTableFields.map(([name,label]) => field(name,label,dataTable[name] === false ? 'no' : 'yes','text',binary)),

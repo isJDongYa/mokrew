@@ -5,6 +5,7 @@ import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { readPptxMarkupPart, sourcePptxPictureMarkup, sourcePptxSlideMarkup, sourcePptxTextMarkup, sourcePptxTimingMarkup } from '../parser/markup.js';
 import { parsePptxSlideTransition } from '../parser/transition.js';
+import { parsePptxMediaPlayback } from '../parser/media.js';
 import { freezePptxTextMarkup } from '../ast/textBody.js';
 import {
   inspectPptxPackage,
@@ -273,7 +274,7 @@ function parseSlide({ readMarkup, slideSize, addResource, commentAuthors, modern
     resolveSlidePlaceholders(rawElements, layout?.elements ?? [], master?.elements ?? [], {
       directPartPath: record.partPath, layoutPartPath: layout?.partPath, masterPartPath: master?.partPath,
     }),
-    parseMediaPlayback(timing),
+    parsePptxMediaPlayback(timing),
   );
   const inheritedElements = inheritedSlideElements(layout, master, boolean(attribute(slideRoot, 'showMasterSp'), true));
   const legacy = profile.conformance === 'transitional' ? readLegacyPptx({ entries, relationships: record.relationships, packageModel, addResource },
@@ -340,44 +341,6 @@ function attachMediaPlayback(elements, playbackByShapeId) {
     const playback = playbackByShapeId.get(element.id);
     return playback ? Object.freeze({ ...element, playback }) : element;
   }));
-}
-
-function parseMediaPlayback(timing) {
-  const output = new Map();
-  if (!timing) return output;
-  for (const mediaNode of allDescendants(timing).filter(({ name }) => ['audio', 'video'].includes(name.localName))) {
-    const common = firstChild(mediaNode, 'cMediaNode');
-    const shapeId = attribute(firstDescendant(common, 'spTgt'), 'spid');
-    if (!common || !shapeId || output.has(shapeId)) continue;
-    const timeNode = firstChild(common, 'cTn');
-    const repeatCount = attribute(timeNode, 'repeatCount');
-    const starts = elementChildren(firstChild(timeNode, 'stCondLst'), 'cond');
-    const simpleStart = starts.length === 1 ? starts[0] : undefined;
-    const delay = optionalInteger(attribute(simpleStart, 'delay'));
-    const canStartOnLoad = simpleStart && !attribute(simpleStart, 'evt') && !elementChildren(simpleStart).length && delay !== undefined;
-    const startsOnClick = attribute(simpleStart, 'evt') === 'onClick'
-      && attribute(firstDescendant(simpleStart, 'spTgt'), 'spid') === shapeId;
-    output.set(shapeId, Object.freeze(compact({
-      volume: fixedPercentage(attribute(common, 'vol'), 50),
-      muted: boolean(attribute(common, 'mute'), false),
-      playAcrossSlides: integer(attribute(common, 'numSld'), 1),
-      showWhenStopped: boolean(attribute(common, 'showWhenStopped'), true),
-      loop: repeatCount === 'indefinite' || (Number.isFinite(Number(repeatCount)) && Number(repeatCount) > 1000),
-      rewind: attribute(timeNode, 'fill') === 'remove',
-      autoplay: canStartOnLoad ? true : startsOnClick ? false : undefined,
-      startDelayMs: canStartOnLoad ? delay : undefined,
-      ...(mediaNode.name.localName === 'video' ? { fullScreen: boolean(attribute(mediaNode, 'fullScrn'), false) } : {}),
-      ...(mediaNode.name.localName === 'audio' ? { narration: boolean(attribute(mediaNode, 'isNarration'), false) } : {}),
-    })));
-  }
-  return output;
-}
-
-function fixedPercentage(value, fallback) {
-  if (value === undefined) return fallback;
-  const parsed = value.endsWith('%') ? Number(value.slice(0, -1)) : Number(value) / 1000;
-  if (!Number.isFinite(parsed)) return fallback;
-  return Math.max(0, Math.min(100, Math.round(parsed * 1000) / 1000));
 }
 
 function masterPlaceholderType(type) {

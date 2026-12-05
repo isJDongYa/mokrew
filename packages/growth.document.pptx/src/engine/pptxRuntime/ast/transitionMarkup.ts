@@ -4,6 +4,7 @@ import { OOXML_NAMESPACE, SUPPORTED_PPTX_NAMESPACES } from '@mokrew/document/opc
 import { childOoxmlElements, cloneOoxmlNode, getOoxmlAttribute, ooxmlElement, ooxmlName,
   setOoxmlAttribute, visitOoxmlElements } from '@mokrew/document/opc/ooxml/xmlAst';
 import { freezePptxTiming } from './timingModel.js';
+import { parsePptxUniversalTimeOffset } from './nativeTime.js';
 
 const compatibility = OOXML_NAMESPACE.markupCompatibility;
 const morph = OOXML_NAMESPACE.powerpoint2015Morph;
@@ -11,7 +12,6 @@ const durationNamespace = OOXML_NAMESPACE.powerpoint2010;
 const attrs = { speed: 'spd', advanceOnClick: 'advClick', advanceAfterMs: 'advTm' };
 const effectAttrs = { direction: 'dir', orientation: 'orient', throughBlack: 'thruBlk', spokes: 'spokes' };
 const modes = new Set(['byObject', 'byWord', 'byChar']);
-const milliseconds = { h: 3_600_000, min: 60_000, s: 1_000, ms: 1, 'µs': .001, ns: .000001 };
 
 function named(node, namespace, localName) {
   return node && childOoxmlElements(node, namespace, localName)[0];
@@ -116,13 +116,6 @@ export function pptxTransitionSoundReferences(parent) {
   return references;
 }
 
-export function pptxTransitionDuration(value) {
-  const match = typeof value === 'string' && /^(\d+(?:\.\d+)?)(h|min|s|ms|µs|ns)?$/u.exec(value);
-  if (!match) return undefined;
-  const measured = Number(match[1]) * milliseconds[match[2] ?? 'ms'];
-  return measured <= Number.MAX_SAFE_INTEGER ? measured : undefined;
-}
-
 function parseInteger(value) {
   const n = Number(value);
   return Number.isSafeInteger(n) ? n : undefined;
@@ -150,7 +143,7 @@ function projectedTransition(node, markup, addResource) {
     spokes: parseInteger(getOoxmlAttribute(effect, '', 'spokes')),
     advanceAfterMs: parseInteger(getOoxmlAttribute(node, '', 'advTm')),
     advanceOnClick: optionalBool(getOoxmlAttribute(node, '', 'advClick')) ?? true,
-    durationMs: pptxTransitionDuration(getOoxmlAttribute(node, durationNamespace, 'dur')),
+    durationMs: parsePptxUniversalTimeOffset(getOoxmlAttribute(node, durationNamespace, 'dur')),
     speed: getOoxmlAttribute(node, '', 'spd') ?? 'fast',
     sound: start ? Object.freeze({ relationshipId, ...(resourceId ? { resourceId } : {}),
       ...(soundName ? { name: soundName } : {}), loop: optionalBool(getOoxmlAttribute(start, '', 'loop')) ?? false }) : undefined,

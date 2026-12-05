@@ -3,6 +3,7 @@ import type { ChartWorkbookCellValues } from '@mokrew/document/drawing/chart-wor
 import { sheetColumn, sheetRange } from '@mokrew/document/sheet-layout';
 import type { PptxChartSeriesSources, PptxChartSourceEdit } from '../ast/chartSources.js';
 import { withChartCache } from '../ast/chartSources.js';
+import { canUsePptxLogScale } from '../ast/chartAppearance.js';
 
 type Series = Readonly<{
   index: number;
@@ -104,11 +105,7 @@ function withSeries(chart: ChartDrawing, series: readonly Series[], index: numbe
   const previous = appearance.series?.find(item => item.index === index);
   const selected = Object.freeze({ points: Object.freeze([]), ...previous, index, indices: Object.freeze(data.values.map((_, position) => position)) });
   const existing = (appearance.series ?? []).map(item => item.index === index ? selected : item);
-  const scale = appearance.scale;
-  const positive = (value: number | string | undefined) => Number(value) > 0;
-  const logScaleAllowed = Boolean(scale) && [scale?.min, scale?.max].every(value => value === undefined || positive(value))
-    && (scale?.min === undefined || scale.max === undefined || scale.min < scale.max)
-    && series.every(item => item.values.length && item.values.every(positive));
+  const logScaleAllowed = canUsePptxLogScale(series, appearance.scale);
   return Object.freeze({ ...drawing, chartAppearance: Object.freeze({
     ...appearance, logScaleAllowed, series: Object.freeze(previous ? existing : [...existing, selected]),
   }) });

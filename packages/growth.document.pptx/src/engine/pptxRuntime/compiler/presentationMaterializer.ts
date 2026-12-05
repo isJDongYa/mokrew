@@ -2,6 +2,8 @@
 // Ported from Echo Ink Studio echoink.growth.document.pptx/src/pptxRuntime/ast/presentationMaterializer.mjs
 import { updateOoxmlContentTypes } from '@mokrew/document/opc/ooxml/contentTypes';
 import { writePptxChartSeries } from './chartSeries.js';
+import { writePptxChartAppearance } from './chartAppearance.js';
+import { isPptxChartAppearanceEdit } from '../ast/chartAppearance.js';
 import {
   applyPptxAddCommentEdit,
   applyPptxChartDataEdit,
@@ -173,6 +175,7 @@ function materializeGroupCopy(entries, edit) {
 
 function materializeChartEdit(entries, edit) {
   if (edit.kind === 'presentation.setChartData') applyPptxChartDataEdit(entries, edit);
+  else if (isPptxChartAppearanceEdit(edit.kind)) writePptxChartAppearance(entries, edit);
   else writePptxChartSeries(entries, edit);
 }
 

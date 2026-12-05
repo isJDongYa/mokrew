@@ -1,0 +1,11 @@
+const milliseconds = { h: 3_600_000, min: 60_000, s: 1_000, ms: 1, 'µs': .001, ns: .000001 } as const;
+
+/** Decode an MS-PPTX ST_UniversalTimeOffset, whose implicit unit is the millisecond. */
+export function parsePptxUniversalTimeOffset(value: unknown): number | undefined {
+  if (typeof value !== 'string') return undefined;
+  const match = /^(\d+(?:\.\d+)?)(h|min|s|ms|µs|ns)?$/u.exec(value);
+  if (!match) return undefined;
+  const unit = (match[2] ?? 'ms') as keyof typeof milliseconds;
+  const measured = Number(match[1]) * milliseconds[unit];
+  return measured <= Number.MAX_SAFE_INTEGER ? measured : undefined;
+}

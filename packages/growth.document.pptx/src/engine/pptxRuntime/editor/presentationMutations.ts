@@ -11,6 +11,8 @@ import { normalizePptxTablePaint, pptxTablePaintRegion } from '../presentation/t
 import { setPptxAstSlideLayout } from './slideLayout.js';
 import { editPptxAuxiliaryPaper } from './auxiliaryPaper.js';
 import { capturePptxChartWorkbookCells, editPptxAstChartSeries, updatePptxNativeChartCache } from './chartSeries.js';
+import { canUsePptxLogScale, isPptxChartAppearanceCommand } from '../ast/chartAppearance.js';
+import { editPptxAstChartAppearance } from './chartAppearance.js';
 import { addPptxAstSlide, deletePptxAstSlide, duplicatePptxAstSlide } from '../ast/slideLifecycle.js';
 import { setPptxAstViewProperties } from '../ast/viewProperties.js';
 import {
@@ -137,6 +139,15 @@ export function applyPptxAstCommand(ast, command, options = {}) {
     if (!update) return noChange(ast);
     const property = command.kind === 'presentation.setChartSeriesSource' ? 'chartSeriesSource' : 'chartSeries';
     const result = updateChartDrawing(ast, target, update.drawing, update.edit, property, {
+      kind: 'pptx.internal.restore', commandKind: command.kind,
+    });
+    return Object.freeze({ ...result, reportChangedParts: true });
+  }
+  if (isPptxChartAppearanceCommand(command.kind)) {
+    const target = shapeContext(ast, command.slideId, command.shapeId);
+    const update = editPptxAstChartAppearance(target.element, command);
+    if (!update) return noChange(ast);
+    const result = updateChartDrawing(ast, target, update.drawing, update.edit, 'chartAppearance', {
       kind: 'pptx.internal.restore', commandKind: command.kind,
     });
     return Object.freeze({ ...result, reportChangedParts: true });
@@ -780,6 +791,9 @@ function setChartData(ast, command) {
     title === target.element.title ? undefined : title);
   const drawing = {
     ...target.element, title, series: nextSeries, ...(sourceCellValues ? { sourceCellValues } : {}),
+    ...(target.element.chartAppearance ? { chartAppearance: Object.freeze({ ...target.element.chartAppearance,
+      logScaleAllowed: canUsePptxLogScale(nextSeries, target.element.chartAppearance.scale),
+    }) } : {}),
     ...(target.element.plots?.length ? {
       plots: Object.freeze([Object.freeze({ ...target.element.plots[0], series: nextSeries }), ...target.element.plots.slice(1)]),
     } : {}),

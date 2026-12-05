@@ -4,6 +4,8 @@ import { assertPptxPresentationAst } from './model.js';
 import type { PptxPresentationSnapshot } from './model.js';
 import type { PptxPaperSize } from './auxiliaryPaper.js';
 import type { PptxChartSeriesSources } from './chartSources.js';
+import type { PptxChartAppearance } from './chartAppearance.js';
+import { pptxMediaPlaybackDefaults } from './mediaPlayback.js';
 
 type Fields = Readonly<Record<string, unknown>>;
 type TextBody = {
@@ -24,6 +26,7 @@ type Shape = Fields & {
   readonly children?: readonly Shape[];
   readonly rows?: readonly { readonly cells: readonly Cell[] }[];
   readonly columns?: readonly unknown[];
+  readonly chartAppearance?: PptxChartAppearance;
   readonly series?: readonly (Fields & {
     readonly categories?: readonly unknown[];
     readonly values?: readonly unknown[];
@@ -132,13 +135,15 @@ function mediaSummary(shape: Shape, offset: number, limit: number) {
   return {
     mimeType: shape.mimeType,
     externalSource: shape.externalSource,
+    sourceRelationshipId: shape.activeMediaRelationshipId ?? shape.relationshipId,
+    legacyRelationshipId: shape.activeMediaRelationshipId ? shape.relationshipId : undefined,
     extensionRelationshipId: shape.mediaExtensionRelationshipId,
     posterResourceId: shape.posterResourceId,
     posterRelationshipId: shape.posterRelationshipId,
     posterMimeType: shape.posterMimeType,
     posterExternalSource: shape.posterExternalSource,
     trim: shape.mediaTrim,
-    playback: shape.playback,
+    playback: shape.playback ?? pptxMediaPlaybackDefaults(shape.type),
     captions: window(shape.mediaCaptions ?? [], offset, limit, caption => caption),
     bookmarks: window(shape.mediaBookmarks ?? [], offset, limit, bookmark => bookmark),
   };
@@ -341,8 +346,15 @@ export function readPptxAgentView(input: unknown, selector?: unknown, fallbackPa
     const cacheLevel = integer(options.cacheLevel, 0, '图表缓存层级必须为非负整数。');
     const series = shape.series?.[index];
     if (!series) throw new Error('PPTX 图表系列已失效或不存在。');
+    const appearance = shape.chartAppearance;
+    const marker = appearance?.series.find(item => item.index === series.index)?.marker;
     return result({ slide: info, shape: target, chart: { type: shape.chartType, title: shape.title, source: shape.sourceWorkbook,
-      seriesCount: shape.series?.length ?? 0, series: chartSeries(series, offset, limit, cacheLevel) } });
+      seriesCount: shape.series?.length ?? 0, series: { ...chartSeries(series, offset, limit, cacheLevel), marker },
+      ...(appearance ? { appearance: {
+        plot: appearance.plot, valueAxisId: appearance.valueAxisId, scale: appearance.scale, logScaleAllowed: appearance.logScaleAllowed,
+        minorGridlines: appearance.minorGridlines, dataTable: appearance.dataTable,
+      } } : {}),
+    } });
   }
   return result({ slide: info, shape: { ...target,
     rotation: shape.rotation, flipHorizontal: shape.flipHorizontal, flipVertical: shape.flipVertical,
