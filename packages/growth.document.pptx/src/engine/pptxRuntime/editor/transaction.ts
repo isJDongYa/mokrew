@@ -15,11 +15,9 @@ import { importPptxAstSlides } from './importSlides.js';
 import { editPptxSlideDesign, pptxSlideDesignCommands } from './slideDesign.js';
 import { editPptxShapeGroups, pptxGroupCommands } from './groupShapes.js';
 import { pastePptxShapes, pptxShapeClipboardCommands } from './shapeClipboard.js';
-import { editPptxMergeShapes } from './mergeShapes.js';
 import { editPptxConnectorAnchors, isPptxConnectorAnchorEdit } from './connectorAnchors.js';
 import { isPptxShapeGeometryEdit } from './shapeAdjustment.js';
 import { pptxShapeNudges } from './nudgeShapes.js';
-import { editPptxPictureResource, isPptxPictureResourceEdit } from './imageProperties.js';
 import { editPptxTransitionSound } from './transitionSound.js';
 import { applyPptxCommand } from '../presentation/commandProtocol.js';
 import { validatePptxPackageForSave } from '../presentation/validation.js';
@@ -91,14 +89,9 @@ function applyOne(working, command, options) {
     validatePptxPackageForSave(entries);
     return { ...working, ast: imported.ast, result: { ...imported.result, changedParts: changedArchiveParts(before, entries) } };
   }
-  if (pptxShapeClipboardCommands.has(command.kind)
-      || pptxSlideDesignCommands.has(command.kind) || pptxGroupCommands.has(command.kind)
-      || isPptxPictureResourceEdit(command.kind)
-      || command.kind === 'presentation.mergeShapes') {
+  if (pptxShapeClipboardCommands.has(command.kind) || pptxSlideDesignCommands.has(command.kind)) {
     const edit = pptxShapeClipboardCommands.has(command.kind) ? pastePptxShapes
-        : pptxGroupCommands.has(command.kind) ? editPptxShapeGroups
-          : isPptxPictureResourceEdit(command.kind) ? editPptxPictureResource
-            : command.kind === 'presentation.mergeShapes' ? editPptxMergeShapes : editPptxSlideDesign;
+      : editPptxSlideDesign;
     const result = edit(materializePptxPresentationAst(working.ast, working.sourceEntries), working.ast, command);
     return {
       ast: result.ast,
@@ -141,7 +134,8 @@ function applyOne(working, command, options) {
   const localEntries = working.sourceEntries;
   const soundEdit = command.kind === 'presentation.setSlideTransitionSound';
   const native = soundEdit ? editPptxTransitionSound(working.ast, command)
-    : applyPptxAstCommand(working.ast, command, { ...options, sourceEntries: localEntries });
+    : pptxGroupCommands.has(command.kind) ? editPptxShapeGroups(working.ast, command)
+      : applyPptxAstCommand(working.ast, command, { ...options, sourceEntries: localEntries });
   if (!native && soundEdit) return { ...working, result: legacyChangeResult(command, []) };
   if (native) {
     if (isPptxShapeGeometryEdit(command.kind)) return { ...working, ast: native.ast, result: native };
@@ -155,7 +149,8 @@ function applyOne(working, command, options) {
       )),
     }) : native;
     return {
-      ast: removedSlide || soundEdit || ['presentation.deleteShape', 'presentation.eraseInk', 'presentation.replaceImage', 'presentation.setSvgPaint',
+      ast: removedSlide || soundEdit || ['presentation.deleteShape', 'presentation.eraseInk', 'presentation.mergeShapes',
+        'presentation.setSlideFooter', 'presentation.replaceImage', 'presentation.setSvgPaint',
         'presentation.setSlideTransition', 'presentation.applySlideTransition'].includes(command.kind)
         ? removeDeletedResources(native.ast, validationEntries, result.changedParts ?? []) : native.ast,
       sourceEntries: localEntries,

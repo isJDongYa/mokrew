@@ -22,6 +22,10 @@ export function deletePptxAstShape(ast, command) {
   const shapeKey = id => `pptx:shape:${slide.id}:${id}`;
   const removedKeys = new Set([...removed].map(shapeKey));
   const dirtyFields = Object.fromEntries(Object.entries(ast.dirtyFields).filter(([id]) => !removedKeys.has(id)));
+  const authoredGroups = ast.authoredGroupShapeIdsBySlide?.[slide.id];
+  const remainingGroups = authoredGroups && Object.freeze(Object.fromEntries(Object.entries(authoredGroups)
+    .filter(([id]) => !removed.has(id))
+    .map(([id, members]) => [id, Object.freeze(members.filter(member => !removed.has(member)))])));
   dirtyFields[slideKey] = Object.freeze([...new Set([
     ...(dirtyFields[slideKey] ?? []), 'shapeTree', ...(timing ? ['animations'] : []),
   ])]);
@@ -57,6 +61,8 @@ export function deletePptxAstShape(ast, command) {
       }),
       dirtyNodeIds: Object.freeze([...new Set([...ast.dirtyNodeIds.filter(id => !removedKeys.has(id)), slideKey, ...survivors])]),
       dirtyFields: Object.freeze(dirtyFields),
+      ...(remainingGroups ? { authoredGroupShapeIdsBySlide: Object.freeze({ ...ast.authoredGroupShapeIdsBySlide,
+        [slide.id]: remainingGroups }) } : {}),
       ...(boxes ? { textBodiesBySlide:Object.freeze({ ...ast.textBodiesBySlide,
         [slide.id]:Object.freeze({ ...boxes, boxes:Object.freeze(Object.fromEntries(Object.entries(boxes.boxes)
           .filter(([id]) => !removed.has(id)))) }),

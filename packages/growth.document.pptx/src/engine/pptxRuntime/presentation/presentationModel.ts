@@ -25,7 +25,7 @@ import {
 } from './drawingModel.js';
 import { parsePptxViewProperties } from './viewProperties.js';
 import { readPptxSlideChartExtensions } from './chartSourceProperties.js';
-import { readPptxSlideModels } from './model3d.js';
+import { readPptxSlideModels } from '../parser/model3d.js';
 import {
   parsePptxModernCommentAuthors,
   parsePptxModernCommentsForSlide,
@@ -288,7 +288,8 @@ function parseSlide({ readMarkup, slideSize, addResource, commentAuthors, modern
   const notes = parseNotes(entries, readMarkup, packageModel, record, profile, addResource, theme, notesMastersByPart);
   const comments = parseLegacyComments(entries, readMarkup, record, profile, commentAuthors);
   const chartExtensions = readPptxSlideChartExtensions(entries, record.relationships);
-  const models3d = readPptxSlideModels(record.partPath, profile.presentationml, { entries, relationships: record.relationships,
+  const models3d = readPptxSlideModels(sourcePptxSlideMarkup(slideRoot), profile.presentationml, { entries,
+    relationshipMap: new Map(record.relationships.map(relation => [relation.id, relation])),
     contentTypes: packageModel.contentTypes, relationshipNamespace: profile.relationshipAttributes, addResource });
   const modernComments = parsePptxModernCommentsForSlide(entries, packageModel, record, modernCommentAuthors, elements);
   const attachedMetadata = readPptxAttachedMetadata(entries, packageModel, profile, record.partPath, slideRoot, commonSlide);

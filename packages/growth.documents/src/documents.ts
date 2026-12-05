@@ -50,9 +50,9 @@ const pptxReadSelectorSchema = {
   type: 'object',
   description: '按需读取 PPTX 的当前 AST。形状和单页使用幻灯片 ID 或页码。公式子式、表格、文本、图表数据、单页批注、母版和版式可翻页读取。',
   properties: {
-    scope: { type: 'string', enum: ['overview', 'slides', 'slide', 'shape', 'text', 'math', 'table', 'chart', 'notes', 'timing', 'comments', 'resources', 'auxiliary-master', 'master'] },
+    scope: { type: 'string', enum: ['overview', 'slides', 'slide', 'shape', 'text', 'math', 'table', 'chart', 'notes', 'timing', 'comments', 'resources', 'auxiliary-master', 'master', 'model3d'] },
     slideId: { type: 'string', description: '演示 AST 返回的幻灯片 ID。' },
-    shapeId: { type: 'string', description: '当前幻灯片、母版或版式中 AST 返回的形状 ID。' },
+    shapeId: { type: 'string', description: '当前幻灯片、母版或版式中的形状 ID。model3d 范围可按原生模型 ID 或兼容预览形状 ID 查找源关系。' },
     masterPartPath: { type: 'string', description: 'master 或 auxiliary-master 范围可选。省略时列出对应母版，传入返回的路径可读取该母版的形状。' },
     layoutPartPath: { type: 'string', description: 'master 范围可选。可按母版返回的版式路径读取该版式的形状。' },
     commentId: { type: 'string', description: '在 comments 范围传入批注列表的 nodeId 或 commentId，可读取此批注和分页回复。' },

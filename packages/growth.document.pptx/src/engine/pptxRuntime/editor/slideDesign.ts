@@ -9,7 +9,6 @@ export const pptxSlideDesignCommands = new Set([
   'presentation.insertDiagramNode', 'presentation.changeDiagramNodeLevel', 'presentation.splitDiagramShapes',
   'presentation.setDiagramLayout', 'presentation.setDiagramPalette', 'presentation.resetDiagramStyle',
   'presentation.convertListToDiagram', 'presentation.convertPicturesToDiagram',
-  'presentation.setSlideFooter',
   'presentation.setPresentationTheme', 'presentation.setSlideMasterPalette', 'presentation.replacePresentationFonts',
 ]);
 

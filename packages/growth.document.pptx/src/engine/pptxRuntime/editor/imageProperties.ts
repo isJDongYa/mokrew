@@ -1,36 +1,8 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pptx/src/pptxRuntime/ast/imageProperties.mjs
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
-import { applyPptxDrawingObject3dEdit } from '../presentation/drawing3d.js';
-import { validatePptxPackageForSave } from '../presentation/validation.js';
-import { parsePptxPresentationAst } from '../parser/presentation.js';
 import { projectPptxPictureEffectMarkup } from '../ast/pictureEffectMarkup.js';
 import { editPptxPictureEffectMarkup, pptxPictureEffectCommands } from './pictureEffects.js';
-
-export const isPptxPictureResourceEdit = kind => kind === 'presentation.setObject3d';
-
-export function editPptxPictureResource(previous, ast, command) {
-  const entries = new Map(previous);
-  const shapeId = applyPptxDrawingObject3dEdit(entries, command) ?? command.shapeId;
-  const changedParts = [...new Set([...previous.keys(), ...entries.keys()])].filter(path => {
-    const before = previous.get(path), after = entries.get(path);
-    return before !== after && (!before || !after || !Buffer.from(before).equals(Buffer.from(after)));
-  }).sort();
-  if (!changedParts.length) return { entries: previous, ast, result: Object.freeze({ changed: false, changedNodeIds: [] }) };
-  validatePptxPackageForSave(entries);
-  const next = parsePptxPresentationAst(entries);
-  const meta = dirtyNodeMeta(next.meta);
-  const nodeId = `pptx:shape:${command.slideId}:${shapeId}`;
-  const dirtyNodeIds = Object.freeze([nodeId]);
-  const property = 'appearance3d';
-  return {
-    entries, ast: Object.freeze({ ...next, meta, dirtyNodeIds, presentation: Object.freeze({ ...next.presentation, meta }) }),
-    result: Object.freeze({ changed: true, changedNodeIds: dirtyNodeIds, changedParts: Object.freeze(changedParts),
-      structuralChanges: Object.freeze([Object.freeze({ kind: 'property', nodeId, property })]),
-      inverse: Object.freeze({ kind: 'pptx.internal.restore', commandKind: command.kind }),
-    }),
-  };
-}
 
 export function editPptxAstImageProperties(ast, command) {
   const effectEdit = pptxPictureEffectCommands.has(command.kind);

@@ -1,5 +1,4 @@
 // @ts-nocheck
-import { randomUUID } from 'node:crypto';
 import { posix as path } from 'node:path';
 import { readArchiveText, writeArchiveText } from '@mokrew/document/opc/opc/package';
 import { updateOoxmlContentTypes } from '@mokrew/document/opc/ooxml/contentTypes';
@@ -10,8 +9,8 @@ import { getOoxmlAttribute, ooxmlElement, ooxmlName, parseOoxmlXml, serializeOox
 import { PPTX_DEFAULT_DESIGN_COLOR_MAP, PPTX_DEFAULT_DESIGN_COLORS, PPTX_DESIGN_MASTER_ID_MIN,
   PPTX_LAYOUT_PLACEHOLDER_TYPES } from '../ast/masterDesign.js';
 import {
-  allocateRelationshipId, allocateShapeId, allDescendants, allShapeNodes, deletePart, elementChildrenInNamespace, firstChildInNamespace, insertBeforeNamedChildren,
-  insertElementAt, relativeTarget, relationshipPart, removeNode, requiredShape, root, shapeIdentity, slideEditContext, textElement,
+  allocateRelationshipId, allDescendants, allShapeNodes, deletePart, elementChildrenInNamespace, firstChildInNamespace, insertBeforeNamedChildren,
+  insertElementAt, relativeTarget, relationshipPart, removeNode, requiredShape, root, shapeIdentity, slideEditContext,
   transformElement, validateBounds, validateColor,
 } from '../presentation/editorXmlSupport.js';
 import { inspectPptxPackage, pptxRelationshipsFor } from '../presentation/package.js';
@@ -467,73 +466,6 @@ export function writePptxSlideDesign(previous, ast, command, plan) {
     if (changed) { save(partPath, document); record('property', partPath, kind === undefined ? 'placeholderBounds' : 'placeholderType') }
   }
 
-  function setSlideFooter() {
-    const slides = ast.presentation.slides;
-    const index = slides.findIndex(slide => slide.id === command.slideId);
-    const slide = slides[index];
-    if (!slide) throw new Error('PPTX slide was not found: ' + command.slideId);
-    if (command.showNumber !== undefined && typeof command.showNumber !== 'boolean') throw new TypeError('Invalid PPTX slide number setting');
-    const footer = command.footer;
-    if (footer !== undefined && footer !== null && (typeof footer !== 'string' || !footer.trim() || footer.length > 512 || /[\x00-\x1f]/u.test(footer))) {
-      throw new TypeError('PPTX footer must contain 1–512 printable characters');
-    }
-    const values = [['sldNum', command.showNumber === false ? null : command.showNumber && String(ast.presentation.properties.firstSlideNumber + index)],
-      ['ftr', footer]];
-    const document = load(slide.partPath);
-    const tree = child(child(root(document), 'cSld'), 'spTree');
-    const layout = ast.presentation.layouts.find(item => item.partPath === slide.layout?.partPath);
-    const master = ast.presentation.masters.find(item => item.partPath === slide.master?.partPath);
-    const { width, height } = ast.presentation.slideSize;
-    for (const [kind, value] of values) {
-      if (value === undefined) continue;
-      const existing = elements(tree, 'sp').find(shape => attributes(placeholderNode(shape), 'type') === kind);
-      if (value === null) {
-        if (existing) { removeNode(tree, existing); record('delete', slide.partPath, kind) }
-        continue;
-      }
-      const numbered = kind === 'sldNum';
-      const field = a('fld', [plain('id', '{' + randomUUID().toUpperCase() + '}'), plain('type', 'slidenum')], [textElement(value, profile)]);
-      const styled = a('r', [], [a('rPr', [plain('sz', 1200)]), textElement(value, profile)]);
-      const source = [...(layout?.effectiveElements ?? layout?.elements ?? []), ...(master?.elements ?? [])]
-        .find(shape => shape.placeholder?.type === kind && shape.bounds?.width && shape.bounds?.height);
-      if (existing) {
-        const previous = slide.elements.find(item => item.placeholder?.type === kind);
-        if (numbered && previous?.textBody?.paragraphs.some(paragraph => paragraph.runs.some(run => run.fieldType === 'slidenum'))) continue;
-        if (!numbered && previous?.text === value) continue;
-        let body = child(existing, 'txBody');
-        if (!body) {
-          body = p('txBody', [], [a('bodyPr'), a('lstStyle')]);
-          insertBeforeNamedChildren(existing, body, ['extLst']);
-        }
-        const firstParagraph = child(body, 'p', dml);
-        const props = child(firstParagraph, 'pPr', dml);
-        const runProps = child(child(firstParagraph, 'r', dml), 'rPr', dml);
-        if (!numbered && runProps) styled.children[0] = runProps;
-        for (const previous of elementChildrenInNamespace(body, 'p', dml)) removeNode(body, previous);
-        body.children.push(a('p', [], [...(props ? [props] : []), numbered ? field : styled]));
-        record('property', slide.partPath, kind);
-        continue;
-      }
-      const shapeId = allocateShapeId(root(document));
-      const bounds = source?.bounds ?? {
-        x: Math.round(width * (numbered ? .86 : .07)), y: Math.round(height * .9),
-        width: Math.round(width * (numbered ? .09 : .76)), height: Math.round(height * .075),
-      };
-      const placeholder = [plain('type', kind)];
-      if (source?.placeholder?.index !== undefined) placeholder.push(plain('idx', source.placeholder.index));
-      const shape = p('sp', [], [
-        p('nvSpPr', [], [p('cNvPr', [plain('id', shapeId), plain('name', numbered ? 'Slide Number' : 'Footer')]),
-          p('cNvSpPr'), p('nvPr', [], [p('ph', placeholder)])]),
-        p('spPr', [], [transformElement(bounds, profile)]),
-        p('txBody', [], [a('bodyPr', [plain('anchor', 'ctr')]), a('lstStyle'),
-          a('p', [], [a('pPr', [plain('algn', numbered ? 'r' : 'l')], [a('defRPr', [plain('sz', 1200)])]), numbered ? field : styled])]),
-      ]);
-      insertBeforeNamedChildren(tree, shape, ['extLst']);
-      record('insert', slide.partPath, kind);
-    }
-    if (changes.length) save(slide.partPath, document);
-  }
-
   switch (command.kind) {
     case 'presentation.addSlideMaster': addMaster(false); break;
     case 'presentation.duplicateSlideMaster': addMaster(true); break;
@@ -547,7 +479,6 @@ export function writePptxSlideDesign(previous, ast, command, plan) {
     case 'presentation.deleteSlideLayout': editLayout(); break;
     case 'presentation.addLayoutPlaceholder':
     case 'presentation.setLayoutPlaceholder': editPlaceholder(); break;
-    case 'presentation.setSlideFooter': setSlideFooter(); break;
     case 'presentation.convertListToDiagram':
     case 'presentation.convertPicturesToDiagram': {
       const id = createPptxDiagramFromSelection(entries, ast, command);

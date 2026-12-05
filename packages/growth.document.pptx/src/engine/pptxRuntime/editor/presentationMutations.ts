@@ -1,7 +1,9 @@
 // @ts-nocheck
 import { duplicatePptxAstGroup } from './duplicateShape.js';
+import { editPptxAstMergeShapes } from './mergeShapes.js';
 import { addPptxAstTable } from './addTable.js';
 import { addPptxAstDrawing } from './addDrawing.js';
+import { editPptxSlideFooter } from './slideFooter.js';
 import { addPptxAstAttachment } from './addAttachment.js';
 import { deletePptxAstShape } from './deleteShape.js';
 import { addPptxAstInk } from './ink.js';
@@ -29,6 +31,8 @@ import { editPptxTransitionMarkup, emptyPptxTransitionMarkup, projectPptxTransit
   validatePptxMorphOption } from '../ast/transitionMarkup.js';
 import { PPTX_STANDARD_TRANSITION_TYPES, validatePptxTransitionEffect } from '../presentation/transitionValidation.js';
 import { editPptxAstImageProperties } from './imageProperties.js';
+import { editPptxDrawing3d } from './drawing3d.js';
+import { pptxDrawingMarkupProfile } from '../ast/drawingCreation.js';
 import { editPptxAstIconPaint } from './iconPaint.js';
 import { editPptxAstPictureSources } from './pictureSources.js';
 import { editPptxShapeGeometry, isPptxShapeGeometryEdit } from './shapeAdjustment.js';
@@ -59,10 +63,12 @@ export function applyPptxAstCommand(ast, command, options = {}) {
   if (command.kind === 'presentation.importPictureSlides') return importPptxPictureSlides(ast, command, options.sourceEntries);
   if (command.kind === 'presentation.duplicateSlide') return duplicatePptxAstSlide(ast, command, copyPptxTextBodies);
   if (command.kind === 'presentation.duplicateShape') return duplicatePptxAstGroup(ast, command);
+  if (command.kind === 'presentation.mergeShapes') return editPptxAstMergeShapes(ast, command);
   if (command.kind === 'presentation.addInk') return addPptxAstInk(ast, command);
   if (command.kind === 'presentation.deleteShape' || command.kind === 'presentation.eraseInk') return deletePptxAstShape(ast, command);
   if (command.kind === 'presentation.deleteSlide') return deletePptxAstSlide(ast, command);
   if (command.kind === 'presentation.setSlideLayout') return setPptxAstSlideLayout(ast, command, options.sourceEntries);
+  if (command.kind === 'presentation.setSlideFooter') return editPptxSlideFooter(ast, command, options.sourceEntries);
   if (pptxMasterDesignCommands.has(command.kind)) return editPptxAstMasterDesign(ast, command, options.sourceEntries);
   if (command.kind === 'presentation.setViewProperties') return setPptxAstViewProperties(ast, command);
   if (command.kind === 'presentation.setPrintProperties' || command.kind === 'presentation.setHandoutLayout') {
@@ -120,6 +126,7 @@ export function applyPptxAstCommand(ast, command, options = {}) {
   if (command.kind === 'presentation.setShapeAction') return setShapeAction(ast, command);
   if (command.kind === 'presentation.setShapeAltText') return setShapeAltText(ast, command);
   if (command.kind === 'presentation.setShapeTransform') return setShapeTransform(ast, command);
+  if (command.kind === 'presentation.setObject3d') return setObject3d(ast, command);
   if (isPptxShapeGeometryEdit(command.kind)) return setShapeGeometry(ast, command);
   if (command.kind === 'presentation.restoreImageSize') {
     const { element } = shapeContext(ast, command.slideId, command.shapeId);
@@ -474,6 +481,27 @@ function changeShapeProperties(ast, target, patch, inverse) {
     structuralChange: { kind: 'property', nodeId: target.nodeId, fields, after: patch },
     inverse, presentation: { ...ast.presentation, slides },
   });
+}
+
+function setObject3d(ast, command) {
+  const target = shapeContext(ast, command.slideId, command.shapeId);
+  const profile = pptxDrawingMarkupProfile(ast.source.conformance);
+  const patch = editPptxDrawing3d(target.element, profile, target.slide.theme, command);
+  if (!patch) return noChange(ast);
+  const replace = element => Object.freeze({ ...element, ...patch });
+  const directElements = target.slide.directElements && updateElement(target.slide.directElements, target.element.id, replace);
+  const elements = updateElement(target.slide.elements, target.element.id, element => Object.freeze({
+    ...replace(element), meta: dirtyNodeMeta(element.meta),
+  }));
+  const slides = replaceSlide(ast.presentation.slides, target.slideIndex, { ...target.slide, elements, directElements });
+  const result = rootChange(ast, {
+    nodeId: target.nodeId, dirtyFields: ['drawing3dMarkup'],
+    structuralChange: { kind: 'property', nodeId: target.nodeId, property: 'appearance3d',
+      before: target.element.appearance3d, after: patch.appearance3d },
+    inverse: { kind: 'pptx.internal.restore', commandKind: command.kind },
+    presentation: { ...ast.presentation, slides },
+  });
+  return Object.freeze({ ...result, reportChangedParts: true });
 }
 
 function setShapeMetadata(ast, command) {

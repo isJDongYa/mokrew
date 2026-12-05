@@ -1,49 +1,232 @@
 // @ts-nocheck
+import { resolveDrawingShapeGeometry } from '@mokrew/document/drawing/shape-geometry';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
-import { applyPptxShapeStructureEdit } from '../presentation/editorShapesMedia.js';
-import { applyPptxShapeTransformEdit } from '../presentation/editorTextTransition.js';
-import { validatePptxPackageForSave } from '../presentation/validation.js';
-import { parsePptxPresentationAst } from '../parser/presentation.js';
+import { allocatePptxSlideShapeId } from '../ast/nodeIdentity.js';
+import { childDrawingFrame, convertDrawingPoint, pageFrame, pointInParent } from './drawingFrame.js';
+import { removePptxShapeTiming } from './removeShapeTiming.js';
 
 export const pptxGroupCommands = new Set(['presentation.groupShapes', 'presentation.ungroupShape']);
 
-export function editPptxShapeGroups(previous, ast, command) {
+export function editPptxShapeGroups(ast, command) {
   const slide = ast.presentation.slides.find(item => item.id === command.slideId);
   if (!slide) throw new Error('PPTX slide was not found: ' + command.slideId);
-  const entries = new Map(previous);
-  const grouping = command.kind === 'presentation.groupShapes';
-  const flatten = items => items.flatMap(item => [item, ...flatten(item.children ?? [])]);
-  const previousShapes = flatten(slide.elements);
-  if (grouping && Array.isArray(command.shapeIds)) {
-    for (const id of command.shapeIds) {
-      const shape = previousShapes.find(item => item.id === id);
-      if (shape && !shape.transformExplicit && shape.bounds.width > 0 && shape.bounds.height > 0) {
-        applyPptxShapeTransformEdit(entries, {
-          kind: 'presentation.setShapeTransform', slideId: slide.id, shapeId: id,
-          bounds: shape.bounds, rotation: shape.rotation, flipHorizontal: shape.flipHorizontal, flipVertical: shape.flipVertical,
-        }, { validateLocks: false });
-      }
+  const planned = command.kind === 'presentation.groupShapes' ? groupDrawings(ast, slide, command)
+    : ungroupDrawings(ast, slide, command);
+  const { id, children, parentId, position, remap, edit, timing } = planned;
+  const grouping = edit.kind === 'groupDrawing';
+  const nodeKey = shapeId => 'pptx:shape:' + slide.id + ':' + shapeId;
+  const slideKey = 'pptx:slide:' + slide.id;
+  const groupKey = nodeKey(id);
+  const parentKey = parentId ? nodeKey(parentId) : slideKey;
+  const rootMeta = modified(ast.meta);
+  const nextSlide = Object.freeze({
+    ...slide, ...timing,
+    elements: updateSiblings(slide.elements, parentId, remap),
+    directElements: slide.directElements && updateSiblings(slide.directElements, parentId, remap, false),
+    meta: modified(slide.meta),
+  });
+  const dirtyFields = { ...ast.dirtyFields };
+  dirtyFields[slideKey] = Object.freeze([...new Set([...(dirtyFields[slideKey] ?? []), 'shapeTree', ...(timing ? ['animations'] : [])])]);
+  if (!grouping) delete dirtyFields[groupKey];
+  const changedNodeIds = Object.freeze([...new Set([slideKey, parentKey, groupKey, ...children.map(item => nodeKey(item.id))])]);
+  const dirtyNodeIds = Object.freeze([...new Set([...ast.dirtyNodeIds.filter(key => grouping || key !== groupKey), slideKey])]);
+  const structuralChanges = [
+    { kind: grouping ? 'insert' : 'delete', nodeId: groupKey, parentNodeId: parentKey, position },
+    ...children.map(child => ({
+      kind: 'move', nodeId: nodeKey(child.id), parentNodeId: grouping ? groupKey : parentKey,
+      before: Object.freeze({ parentNodeId: grouping ? parentKey : groupKey }),
+      after: Object.freeze({ parentNodeId: grouping ? groupKey : parentKey }),
+    })),
+  ];
+  return Object.freeze({
+    ast: Object.freeze({
+      ...ast, meta: rootMeta,
+      presentation: Object.freeze({ ...ast.presentation, meta: rootMeta,
+        slides: Object.freeze(ast.presentation.slides.map(item => item === slide ? nextSlide : item)) }),
+      authoredGroupShapeIdsBySlide: drawingGroupIdentities(ast, slide, planned, grouping),
+      dirtyFields: Object.freeze(dirtyFields), dirtyNodeIds,
+      shapeStructureEdits: Object.freeze([...ast.shapeStructureEdits, Object.freeze(edit)]),
+    }),
+    changed: true,
+    changedNodeIds,
+    changedParts: Object.freeze([slide.partPath]),
+    structuralChanges: Object.freeze(structuralChanges.map(Object.freeze)),
+    inverse: Object.freeze({ kind: 'pptx.internal.restore', commandKind: command.kind }),
+  });
+}
+
+function groupDrawings(ast, slide, command) {
+  const requested = command.shapeIds;
+  if (!Array.isArray(requested) || requested.length < 2) throw new TypeError('PPTX grouping requires at least two shape identities');
+  const ids = new Set(requested.map(value => drawingId(value)));
+  if (ids.size !== requested.length) throw new TypeError('PPTX grouping shape identities must be unique');
+  const first = locate(slide.elements, ids.values().next().value);
+  const chosen = first?.siblings.filter(shape => ids.has(shape.id));
+  if (!chosen || chosen.length !== ids.size) throw new Error('PPTX grouping requires objects from the same drawing parent');
+  for (const shape of chosen) {
+    if (shape.locks?.noGrp) throw new Error('PPTX grouping is locked for shape ' + shape.id + ' (noGrp)');
+    if (shape.type === 'ink' || !shape.bounds || !validBounds(shape.bounds)) {
+      throw new Error('PPTX shape requires an explicit transform for grouping: ' + shape.id);
     }
   }
-  applyPptxShapeStructureEdit(entries, command);
-  validatePptxPackageForSave(entries);
-  const next = parsePptxPresentationAst(entries);
-  const current = next.presentation.slides.find(item => item.id === slide.id);
-  const previousIds = new Set(previousShapes.map(item => item.id));
-  const id = grouping ? flatten(current.elements).find(item => !previousIds.has(item.id))?.id : command.shapeId;
-  if (!id) throw new Error('PPTX grouping transaction produced no group identity');
-  const nodeId = 'pptx:shape:' + slide.id + ':' + id;
-  const slideNodeId = 'pptx:slide:' + slide.id;
-  const meta = createNodeMeta({ ...next.meta, dirtyState: 'modified' });
-  const ids = grouping ? command.shapeIds : previousShapes.find(item => item.id === id)?.children?.map(item => item.id) ?? [];
-  const changedNodeIds = Object.freeze([slideNodeId, nodeId, ...ids.map(child => 'pptx:shape:' + slide.id + ':' + child)]);
-  return {
-    entries,
-    ast: Object.freeze({ ...next, meta, dirtyNodeIds: changedNodeIds, presentation: Object.freeze({ ...next.presentation, meta }) }),
-    result: Object.freeze({
-      changed: true, changedNodeIds, changedParts: Object.freeze([slide.partPath]),
-      structuralChanges: Object.freeze([Object.freeze({ kind: grouping ? 'insert' : 'delete', nodeId, parentNodeId: slideNodeId })]),
-      inverse: Object.freeze({ kind: 'pptx.internal.restore', commandKind: command.kind }),
-    }),
+  const id = allocatePptxSlideShapeId(ast, slide);
+  const name = command.name ?? ('Group ' + id);
+  if (typeof name !== 'string' || !name.trim()) throw new TypeError('PPTX group name must not be empty');
+  const bounds = drawingEnvelope(chosen);
+  if (!validBounds(bounds)) throw new RangeError('PPTX drawing group bounds are outside the native coordinate range');
+  const transform = { bounds, childBounds: bounds, rotation: 0, flipHorizontal: false, flipVertical: false, transformExplicit: true };
+  const inheritedTransforms = new Map(chosen.filter(shape => !shape.transformExplicit).map(shape => [shape.id, shapeTransform(shape)]));
+  const top = chosen.at(-1).id;
+  const groupBase = { type: 'group', id, name, ...transform };
+  const remap = (siblings, withMeta) => {
+    const children = Object.freeze(siblings.filter(shape => ids.has(shape.id))
+      .map(child => inheritedTransforms.has(child.id) ? updateTransform(child, inheritedTransforms.get(child.id), withMeta) : child));
+    const group = Object.freeze({ ...groupBase, children,
+      ...(withMeta ? { meta: createNodeMeta({ nodeId: 'pptx:shape:' + slide.id + ':' + id, dirtyState: 'created' }) } : {}) });
+    return Object.freeze(siblings.flatMap(node => node.id === top ? [group] : ids.has(node.id) ? [] : [node]));
   };
+  const edit = {
+    kind: 'groupDrawing', slideId: slide.id, parentId: first.parentId, shapeId: id, name, bounds,
+    memberIds: Object.freeze(chosen.map(shape => shape.id)),
+    transforms: Object.freeze([...inheritedTransforms].map(([shapeId, target]) => Object.freeze({ shapeId, ...target }))),
+  };
+  return {
+    id, children: chosen, parentId: first.parentId,
+    position: first.siblings.indexOf(chosen.at(-1)) - chosen.length + 1, remap, edit,
+  };
+}
+
+function ungroupDrawings(ast, slide, command) {
+  const id = drawingId(command.shapeId);
+  const source = locate(slide.elements, id);
+  const group = source?.shape;
+  if (group?.type !== 'group') throw new Error('PPTX object is not a group: ' + id);
+  if (group.locks?.noUngrp) throw new Error('PPTX ungrouping is locked for shape ' + id + ' (noUngrp)');
+  if (!group.children?.length) throw new Error('PPTX group does not contain any ungroupable drawing objects');
+  if (drawings(slide.elements).some(item => item.startConnection?.shapeId === id || item.endConnection?.shapeId === id)) {
+    throw new Error('PPTX group cannot be ungrouped while connectors target the group');
+  }
+  const active = new Set(drawings([group]).map(shape => shape.id));
+  if ((ast.authoredGroupShapeIdsBySlide?.[slide.id]?.[id] ?? []).some(shapeId => !active.has(shapeId))) {
+    throw new Error('PPTX group contains alternate drawings whose positions cannot be preserved during ungrouping');
+  }
+  const { bounds, childBounds } = group;
+  if (!bounds.width || !bounds.height || !childBounds?.width || !childBounds.height) {
+    throw new Error('PPTX group transform contains invalid coordinate extents');
+  }
+  const frame = childDrawingFrame(pageFrame, id, group, childBounds);
+  const transforms = new Map(group.children.map(child => [child.id, ungroupedTransform(group, child, frame)]));
+  const timing = removePptxShapeTiming(slide, new Set([id]));
+  const remap = (siblings, withMeta) => Object.freeze(siblings.flatMap(shape => shape.id !== id ? [shape]
+    : shape.children.map(child => updateTransform(child, transforms.get(child.id), withMeta))));
+  const edit = {
+    kind: 'ungroupDrawing', slideId: slide.id, parentId: source.parentId, shapeId: id,
+    transforms: Object.freeze([...transforms].map(([shapeId, target]) => Object.freeze({ shapeId, ...target }))),
+  };
+  return { id, children: group.children, parentId: source.parentId, position: source.index, remap, edit, timing };
+}
+
+function ungroupedTransform(group, child, frame) {
+  const { bounds } = child;
+  if (!child.transformExplicit || !validBounds(bounds)) {
+    throw new Error('PPTX group member requires an explicit transform for ungrouping: ' + child.id);
+  }
+  const project = (x, y) => convertDrawingPoint(pointInParent(child, { x, y }), frame, pageFrame);
+  const center = project(bounds.width / 2, bounds.height / 2);
+  if (!center || !frame.toPage) throw new Error('PPTX group transform contains invalid coordinate extents');
+  const [gx, gy, hx, hy] = frame.toPage;
+  const radians = (child.rotation ?? 0) * Math.PI / 180;
+  const cos = Math.cos(radians), sin = Math.sin(radians);
+  const xSign = child.flipHorizontal ? -1 : 1, ySign = child.flipVertical ? -1 : 1;
+  const a = xSign * (gx * cos + hx * sin), b = xSign * (gy * cos + hy * sin);
+  const c = ySign * (-gx * sin + hx * cos), d = ySign * (-gy * sin + hy * cos);
+  const scaleX = Math.hypot(a, b), scaleY = Math.hypot(c, d);
+  if (!scaleX || !scaleY || Math.abs(a * c + b * d) / (scaleX * scaleY) > 1e-7) {
+    throw new Error('PPTX ungrouping would skew shape ' + child.id + '. Keep the group to preserve its position and geometry.');
+  }
+  const width = Math.round(bounds.width * scaleX), height = Math.round(bounds.height * scaleY);
+  const flipHorizontal = Boolean(group.flipHorizontal) !== Boolean(child.flipHorizontal);
+  const flipVertical = Boolean(group.flipVertical) !== Boolean(child.flipVertical);
+  const angle = Math.atan2(flipHorizontal ? -b : b, flipHorizontal ? -a : a) * 180 / Math.PI;
+  const rotation = Math.round(angle * 60_000) / 60_000 || 0;
+  const next = Object.freeze({ x: Math.round(center.x - width / 2), y: Math.round(center.y - height / 2), width, height });
+  if (!validBounds(next)) throw new RangeError('PPTX ungrouping produced an out-of-range transform: ' + child.id);
+  return { bounds: next, rotation, flipHorizontal, flipVertical };
+}
+
+function shapeTransform(shape) {
+  return { bounds: shape.bounds, rotation: shape.rotation ?? 0,
+    flipHorizontal: Boolean(shape.flipHorizontal), flipVertical: Boolean(shape.flipVertical) };
+}
+
+function updateTransform(shape, transform, withMeta) {
+  const { bounds } = transform;
+  const geometry = shape.geometry && resolveDrawingShapeGeometry(shape.geometry, bounds.width, bounds.height);
+  return Object.freeze({ ...shape, ...transform, transformExplicit: true, ...(geometry ? { geometry } : {}),
+    ...(withMeta ? { meta: modified(shape.meta) } : {}) });
+}
+
+function drawingEnvelope(items) {
+  const points = items.flatMap(shape => {
+    const { width, height } = shape.bounds;
+    return [[0, 0], [width, 0], [0, height], [width, height]].map(([x, y]) => pointInParent(shape, { x, y }));
+  });
+  const x = Math.floor(Math.min(...points.map(point => point.x))), y = Math.floor(Math.min(...points.map(point => point.y)));
+  return Object.freeze({ x, y, width: Math.max(1, Math.ceil(Math.max(...points.map(point => point.x))) - x),
+    height: Math.max(1, Math.ceil(Math.max(...points.map(point => point.y))) - y) });
+}
+
+function validBounds({ x, y, width, height }) {
+  const min = -27273042329600, max = 27273042316900;
+  return [x, y, width, height].every(value => Number.isSafeInteger(value) && value >= min && value <= max)
+    && width >= 0 && height >= 0;
+}
+
+function drawingId(value) {
+  if (typeof value !== 'string' || !value.trim()) throw new TypeError('PPTX shapeId must not be empty');
+  return value.trim();
+}
+
+function locate(items, id, parentId) {
+  for (const [index, shape] of items.entries()) {
+    if (shape.id === id) return { shape, parentId, siblings: items, index };
+    const child = shape.children && locate(shape.children, id, shape.id);
+    if (child) return child;
+  }
+}
+
+function updateSiblings(elements, parentId, remap, withMeta = true) {
+  if (!parentId) return remap(elements, withMeta);
+  let changed = false;
+  const next = elements.map(shape => {
+    if (!shape.children) return shape;
+    const children = shape.id === parentId ? remap(shape.children, withMeta)
+      : updateSiblings(shape.children, parentId, remap, withMeta);
+    if (children === shape.children) return shape;
+    changed = true;
+    return Object.freeze({ ...shape, children, ...(withMeta ? { meta: modified(shape.meta) } : {}) });
+  });
+  return changed ? Object.freeze(next) : elements;
+}
+
+function drawings(items) {
+  return items.flatMap(item => [item, ...drawings(item.children ?? [])]);
+}
+
+function drawingGroupIdentities(ast, slide, { id, children }, grouping) {
+  const previous = ast.authoredGroupShapeIdsBySlide ?? {};
+  const groups = { ...previous[slide.id] };
+  if (grouping) {
+    groups[id] = Object.freeze([...new Set([id, ...drawings(children).flatMap(item => [item.id, ...(groups[item.id] ?? [])])])]);
+  } else {
+    delete groups[id];
+    for (const key of Object.keys(groups)) {
+      if (groups[key].includes(id)) groups[key] = Object.freeze(groups[key].filter(shapeId => shapeId !== id));
+    }
+  }
+  return Object.freeze({ ...previous, [slide.id]: Object.freeze(groups) });
+}
+
+function modified(meta) {
+  return meta.dirtyState === 'modified' ? meta : createNodeMeta({ ...meta, dirtyState: 'modified' });
 }

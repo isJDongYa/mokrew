@@ -396,14 +396,14 @@ export function copyPptxTextBodies(ast, slide, elements = slide.elements) {
   return boxes ? Object.freeze({ ...original, boxes: Object.freeze(boxes) }) : original;
 }
 
-export function editPptxAstTextRange(ast, command, resourceEntries) {
-  if (!pptxTextRangeCommands.has(command.kind)) return undefined;
+export function editPptxAstTextRange(ast, command, resourceEntries, updateSyntax) {
+  if (!updateSyntax && !pptxTextRangeCommands.has(command.kind)) return undefined;
   const slideIndex = ast.presentation.slides.findIndex(({ id }) => id === command.slideId);
   if (slideIndex < 0) throw new Error(`PPTX slide was not found: ${command.slideId}`);
   const slide = ast.presentation.slides[slideIndex];
   const element = findTextShape(slide.elements, command.shapeId);
   if (!element) throw new Error(`PPTX shape was not found: ${command.shapeId}`);
-  if (element.locks?.noTextEdit) throw new Error(`PPTX text editing is locked for shape ${element.id} (noTextEdit)`);
+  if (!updateSyntax && element.locks?.noTextEdit) throw new Error(`PPTX text editing is locked for shape ${element.id} (noTextEdit)`);
   const nodeId = `pptx:shape:${slide.id}:${element.id}`;
   const nativeSlide = ast.textBodiesBySlide?.[slide.id];
   const native = nativeSlide?.boxes[element.id];
@@ -421,7 +421,8 @@ export function editPptxAstTextRange(ast, command, resourceEntries) {
     const sourceNodes = new WeakMap();
     const effective = projectTextBodyMarkup(body, nativeSlide, sourceNodes);
     mathFallback = editPptxMathSlot(effective, sourceNodes, native?.mathFallback, profile, command);
-  } else mutatePptxTextMarkup(body, context, command, formatting);
+  } else if (updateSyntax) updateSyntax(body, profile);
+  else mutatePptxTextMarkup(body, context, command, formatting);
   if (isDeepStrictEqual(body, beforeMarkup)) {
     return Object.freeze({ ast, changed: false, changedNodeIds: Object.freeze([]) });
   }

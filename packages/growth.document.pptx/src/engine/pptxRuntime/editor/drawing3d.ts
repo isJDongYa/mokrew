@@ -1,9 +1,12 @@
-import { writeArchiveText } from '@mokrew/document/opc/opc/package';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
-import { ooxmlElement, ooxmlName, serializeOoxmlXml, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
-type OoxmlElement = { kind: string; name: ReturnType<typeof ooxmlName>; attributes: unknown[]; children: unknown[] };
-import { assertShapeUnlocked, firstChild, firstChildInNamespace, firstDescendant,
-  insertBeforeNamedChildren, removeNode, requiredShape, shapeIdentity, slideEditContext, validateColor } from './editorXmlSupport.js';
+import { cloneOoxmlNode, ooxmlElement, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
+import { isDeepStrictEqual } from 'node:util';
+import { freezePptxTextMarkup } from '../ast/textBody.js';
+import { parseDrawing3d } from '../presentation/drawingModel.js';
+import { firstChildInNamespace, insertBeforeNamedChildren, removeNode, validateColor } from '../presentation/editorXmlSupport.js';
+type Syntax = Parameters<typeof freezePptxTextMarkup>[0];
+type OoxmlElement = { kind: string; name: ReturnType<typeof ooxmlName>;
+  attributes: { name: ReturnType<typeof ooxmlName>; value: string }[]; children: Syntax[] };
 
 const materials = new Set('legacyMatte legacyPlastic legacyMetal legacyWireframe matte plastic metal warmMatte translucentPowder powder dkEdge softEdge clear flat softmetal'.split(' '));
 const bevels = new Set('relaxedInset circle slope cross angle softRound convex coolSlant divot riblet hardEdge artDeco'.split(' '));
@@ -23,7 +26,10 @@ const cameras = new Set([
 ]);
 
 type Fields = Record<string, unknown>;
-type Edit = { kind: string; slideId: string; shapeId: string; aspect: 'format' | 'rotation' | 'lighting'; settings: Fields | null };
+type Edit = { shapeId: string; aspect: 'format' | 'rotation' | 'lighting'; settings: Fields | null };
+type Markup = Readonly<{ scene?: OoxmlElement; format?: OoxmlElement; styleIndex?: number }>;
+type Shape = Readonly<{ type: string; pictureSources?: unknown; locks?: { noSelect?: boolean; noRot?: boolean }; drawing3dMarkup?: Markup }>;
+type Profile = Readonly<{ drawingml: string; presentationml: string }>;
 const formatOrder = ['bevelT','bevelB','extrusionClr','contourClr','extLst'];
 
 function range(value: unknown, label: string, min: number, max: number): number {
@@ -38,18 +44,32 @@ function choice(value: unknown, values: Set<string>, label: string): string {
   return value;
 }
 
-export function applyPptxDrawingObject3dEdit(entries: Map<string,Uint8Array>, command: Edit): string {
-  const context = slideEditContext(entries, command.slideId);
-  const shape = requiredShape(context.slideRoot, command.shapeId);
-  const profile = context.inspection.profile;
-  const nv = firstChild(firstChild(shape, 'nvPicPr'), 'nvPr');
-  const picture = shape.name.localName === 'pic' && firstChildInNamespace(shape,'blipFill',profile.presentationml)
-    && !['audioFile','videoFile','quickTimeFile','media'].some(name => firstDescendant(nv,name));
-  if (shape.name.localName !== 'sp' && !picture) throw new TypeError('PPTX 3D editing requires a drawing shape or still picture');
-  assertShapeUnlocked(shape,'noSelect','drawing 3D properties');
-  if (command.aspect === 'rotation') assertShapeUnlocked(shape,'noRot','drawing 3D rotation');
-  const properties = firstChildInNamespace(shape,'spPr',profile.presentationml) as OoxmlElement | undefined;
-  if (!properties) throw new Error('PPTX object has no drawing properties');
+export function editPptxDrawing3d(shape: Shape, profile: Profile, theme: unknown, command: Edit) {
+  const picture = shape.type === 'image' && shape.pictureSources;
+  if (shape.type !== 'shape' && !picture) throw new TypeError('PPTX 3D editing requires a drawing shape or still picture');
+  if (shape.locks?.noSelect) throw new Error(`PPTX drawing 3D properties is locked for shape ${command.shapeId} (noSelect)`);
+  if (command.aspect === 'rotation' && shape.locks?.noRot) {
+    throw new Error(`PPTX drawing 3D rotation is locked for shape ${command.shapeId} (noRot)`);
+  }
+  const { scene, format, styleIndex } = shape.drawing3dMarkup ?? {};
+  const properties: OoxmlElement = ooxmlElement(ooxmlName('p', 'spPr', profile.presentationml));
+  if (scene) properties.children.push(cloneOoxmlNode(scene));
+  if (format) properties.children.push(cloneOoxmlNode(format));
+  patchDrawing3d(properties, profile, command);
+  const nextScene = firstChildInNamespace(properties, 'scene3d', profile.drawingml) as OoxmlElement | undefined;
+  const nextFormat = firstChildInNamespace(properties, 'sp3d', profile.drawingml) as OoxmlElement | undefined;
+  if (isDeepStrictEqual(scene, nextScene) && isDeepStrictEqual(format, nextFormat)) return undefined;
+  return Object.freeze({
+    appearance3d: parseDrawing3d(properties, theme, styleIndex),
+    drawing3dMarkup: Object.freeze({
+      ...(styleIndex ? { styleIndex } : {}),
+      ...(nextScene ? { scene: freezePptxTextMarkup(nextScene) } : {}),
+      ...(nextFormat ? { format: freezePptxTextMarkup(nextFormat) } : {}),
+    }),
+  });
+}
+
+function patchDrawing3d(properties: OoxmlElement, profile: Profile, command: Edit): void {
   const { aspect, settings } = command;
   if (!['format','rotation','lighting'].includes(aspect)) throw new TypeError('Unsupported PPTX 3D property');
   if (settings !== null && (!settings || typeof settings !== 'object' || Array.isArray(settings))) throw new TypeError('Invalid PPTX 3D settings');
@@ -157,6 +177,4 @@ export function applyPptxDrawingObject3dEdit(entries: Map<string,Uint8Array>, co
       setRotation(light,settings);
     }
   }
-  writeArchiveText(entries, context.slide.partPath, serializeOoxmlXml(context.slideDocument));
-  return shapeIdentity(shape);
 }

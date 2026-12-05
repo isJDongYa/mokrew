@@ -66,17 +66,18 @@ export function applyPptxDeleteShapeEdit(entries, command) {
 export function removeUnusedPptxDeletedShapeRelationships(context, relationshipIds) {
   const { entries } = context;
   const model = context.inspection.packageModel;
+  const linkTypes = new Set(['hyperlink', 'slide'].map(kind => context.inspection.profile.documentRelationships + '/' + kind));
   const remainingReferences = new Set(relationshipReferences(context.slideRoot));
   const removableRelationships = relationshipIds
     .filter((id) => !remainingReferences.has(id))
     .map((id) => context.slide.relationships.find((relationship) => relationship.id === id))
     .filter((relationship) => relationship
-      && (ownedShapeRelationship(relationship) || relationship.type === PPTX_MEDIA_TRACK_RELATIONSHIP
+      && (linkTypes.has(relationship.type) || ownedShapeRelationship(relationship) || relationship.type === PPTX_MEDIA_TRACK_RELATIONSHIP
         || relationship.type.endsWith('/customXml') && relationship.targetMode === 'Internal'
           && ooxmlContentTypeForPart(model.contentTypes, relationship.resolvedTarget) === PPTX_INK_MIME));
   if (removableRelationships.length > 0) {
     const removeIds = new Set(removableRelationships.map(({ id }) => id));
-    const owned = removableRelationships.filter(relation => relation.targetMode === 'Internal'
+    const owned = removableRelationships.filter(relation => relation.targetMode === 'Internal' && !linkTypes.has(relation.type)
       && !model.relationshipSets.some(({ sourcePart, relationships }) => relationships.some(other =>
         other.targetMode === 'Internal' && other.resolvedTarget === relation.resolvedTarget
         && (sourcePart !== context.slide.partPath || !removeIds.has(other.id)))));

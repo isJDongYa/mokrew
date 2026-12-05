@@ -18,8 +18,7 @@ const constructors = new Map([
   ['presentation.insertMath', createPptxMathDrawingMarkup],
 ]);
 
-export function addPptxAstDrawing(ast, command, sourceEntries) {
-  const makeMarkup = constructors.get(command.kind);
+export function addPptxAstDrawing(ast, command, sourceEntries, makeMarkup = constructors.get(command.kind)) {
   if (!makeMarkup) return undefined;
   const slideIndex = ast.presentation.slides.findIndex(slide => slide.id === command.slideId);
   if (slideIndex < 0) throw new Error(`PPTX slide was not found: ${command.slideId}`);

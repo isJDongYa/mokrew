@@ -9,6 +9,7 @@ import type { PptxChartSeriesSources } from './chartSources.js';
 import type { PptxChartAppearance } from './chartAppearance.js';
 import { pptxMediaPlaybackDefaults } from './mediaPlayback.js';
 import type { PptxDrawingAction } from './drawingAction.js';
+import type { PptxModel3d } from './model3d.js';
 import { pptxMathOverview, selectPptxOfficeMath } from './mathSelection.js';
 import type { PptxMathProjection } from './mathSelection.js';
 
@@ -58,6 +59,7 @@ type Slide = TimingSlide & {
   readonly hidden?: boolean;
   readonly elements: readonly Shape[];
   readonly inheritedElements?: readonly Shape[];
+  readonly models3d?: readonly PptxModel3d[];
   readonly animations?: readonly Fields[];
   readonly timingNodeIds?: readonly string[];
   readonly comments?: readonly Comment[];
@@ -364,7 +366,7 @@ export function readPptxAgentView(input: unknown, selector?: unknown, fallbackPa
   }
   if (scope === 'auxiliary-master') return result(auxiliaryMasterSelection(presentation, options, offset, limit));
   if (scope === 'master') return result(slideDesignSelection(presentation, options, offset, limit));
-  if (!['slide', 'shape', 'text', 'math', 'table', 'chart', 'notes', 'timing', 'comments'].includes(String(scope))) {
+  if (!['slide', 'shape', 'text', 'math', 'table', 'chart', 'notes', 'timing', 'comments', 'model3d'].includes(String(scope))) {
     throw new TypeError('不支持的 PPTX AST 查询范围。');
   }
   const requestedSlideId = options.slideId === undefined ? undefined : identifier(options.slideId, '需要有效的 PPTX 幻灯片 ID。');
@@ -374,6 +376,12 @@ export function readPptxAgentView(input: unknown, selector?: unknown, fallbackPa
   const slide = presentation.slides[position];
   if (!slide) throw new Error('PPTX 幻灯片已失效或不存在，请重新读取演示文稿。');
   const info = slideSummary(slide, position);
+  if (scope === 'model3d') {
+    const shapeId = options.shapeId === undefined ? undefined : identifier(options.shapeId, '需要有效的 PPTX 三维模型形状 ID。');
+    const models = slide.models3d ?? [];
+    const matches = shapeId === undefined ? models : models.filter(model => model.drawingId === shapeId || model.primaryDrawingId === shapeId);
+    return result({ slide: info, models: window(matches, offset, limit, model => model) });
+  }
   if (scope === 'comments') return result({ slide: info, ...commentSelection(slide, options, offset, limit) });
   if (scope === 'notes') {
     const lines = (slide.notes?.text ?? '').split('\n');
@@ -450,6 +458,7 @@ export function readPptxAgentView(input: unknown, selector?: unknown, fallbackPa
     rotation: shape.rotation, flipHorizontal: shape.flipHorizontal, flipVertical: shape.flipVertical,
     locks: shape.locks, placeholder: shape.placeholder, placeholderSources: shape.placeholderSources, fill: shape.fill,
     ...(options.detail === true || options.pathIndex !== undefined ? { geometry: shapeGeometrySelection(shape, options, offset, limit) } : {}),
+    ...(options.detail === true && shape.appearance3d ? { appearance3d: shape.appearance3d } : {}),
     resourceId: shape.resourceId, relationshipId: shape.relationshipId, partPath: shape.partPath,
     ...(shape.clickAction ? { clickAction: shape.clickAction } : {}),
     ...(shape.hoverAction ? { hoverAction: shape.hoverAction } : {}),

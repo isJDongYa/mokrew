@@ -1,0 +1,135 @@
+import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
+import { ooxmlContentTypeForPart } from '@mokrew/document/opc/ooxml/packageModel';
+import { childOoxmlElements, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
+import type { PptxModel3d, PptxModel3dSource } from '../ast/model3d.js';
+
+export const pptxModel3dNamespace = 'http://schemas.microsoft.com/office/drawing/2017/model3d';
+const modelRelationship = 'http://schemas.microsoft.com/office/2017/06/relationships/model3d';
+const modelGlbMime = 'model/gltf-binary';
+const modelContentTypes = new Set([modelGlbMime, 'model/gltf.binary']);
+const mc = OOXML_NAMESPACE.markupCompatibility;
+
+type Element = { kind: 'element'; name: { namespaceUri: string; localName: string } };
+type Relationship = { id: string; type: string; target: string; targetMode: string; resolvedTarget?: string };
+type ModelSource = { entries: ReadonlyMap<string, Uint8Array>; relationshipMap: ReadonlyMap<string, Relationship>;
+  contentTypes: unknown; relationshipNamespace: string; addResource: (part: string, mime?: string) => string | undefined };
+type Role = 'embedded' | 'linked';
+type Kind = 'model' | 'image' | 'attribution';
+
+const children = (node: Element | undefined, namespace?: string, name?: string): Element[] =>
+  node ? childOoxmlElements(node, namespace, name) : [];
+const read = (node: Element | undefined, local: string): string | undefined => getOoxmlAttribute(node, '', local);
+
+function shapeId(node: Element, namespace: string): string | undefined {
+  const properties = children(node, namespace, node.name.localName === 'pic' ? 'nvPicPr' : 'nvGraphicFramePr')[0];
+  return read(children(properties, namespace, 'cNvPr')[0], 'id');
+}
+
+function validGlb(bytes: Uint8Array): boolean {
+  if (bytes.byteLength < 20) return false;
+  const data = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const jsonSize = data.getUint32(12, true);
+  return data.getUint32(0, true) === 0x46546c67 && data.getUint32(4, true) === 2
+    && data.getUint32(8, true) === bytes.byteLength && data.getUint32(16, true) === 0x4e4f534a
+    && jsonSize > 0 && jsonSize % 4 === 0 && jsonSize <= bytes.byteLength - 20;
+}
+
+function sourceReference(source: ModelSource, relationshipId: string | undefined, kind: Kind, role?: Role): PptxModel3dSource | undefined {
+  if (relationshipId === undefined) return undefined;
+  const relation = source.relationshipMap.get(relationshipId);
+  const expectedType = kind === 'model' ? modelRelationship
+    : kind === 'image' ? source.relationshipNamespace + '/image' : relation?.type;
+  const validRelationship = Boolean(relation && relation.type === expectedType && (role === undefined
+    || relation.targetMode === (role === 'embedded' ? 'Internal' : 'External')));
+  const partPath = validRelationship && relation?.targetMode === 'Internal' ? relation.resolvedTarget : undefined;
+  const bytes = partPath ? source.entries.get(partPath) : undefined;
+  const contentType = partPath ? ooxmlContentTypeForPart(source.contentTypes, partPath) as string | undefined : undefined;
+  const mimeType = kind === 'model' && bytes && contentType && modelContentTypes.has(contentType) && validGlb(bytes)
+    ? modelGlbMime : kind === 'image' && bytes && contentType?.startsWith('image/') ? contentType : undefined;
+  return Object.freeze({
+    relationshipId, relationshipType: relation?.type, targetMode: relation?.targetMode, target: relation?.target,
+    validRelationship, partPath, contentType, byteLength: bytes?.byteLength,
+    resourceId: partPath && mimeType ? source.addResource(partPath, mimeType) : undefined,
+  });
+}
+
+function sources(node: Element | undefined, source: ModelSource, kind: Kind) {
+  return Object.freeze({
+    embedded: sourceReference(source, getOoxmlAttribute(node, source.relationshipNamespace, 'embed'), kind, 'embedded'),
+    linked: sourceReference(source, getOoxmlAttribute(node, source.relationshipNamespace, 'link'), kind, 'linked'),
+  });
+}
+
+function defaultSource(source: ReturnType<typeof sources>) {
+  return source.embedded?.validRelationship ? source.embedded : source.linked?.validRelationship ? source.linked : source.embedded ?? source.linked;
+}
+
+export function describePptxModel3d(model: Element, source: ModelSource): PptxModel3d {
+  const native = sources(model, source, 'model');
+  const primary = defaultSource(native);
+  const raster = children(model, pptxModel3dNamespace, 'raster')[0];
+  const rasterSources = sources(children(raster, pptxModel3dNamespace, 'blip')[0], source, 'image');
+  const image = defaultSource(rasterSources);
+  const attribution = children(model, pptxModel3dNamespace, 'attrSrcUrl')[0];
+  return Object.freeze({
+    relationshipId: primary?.relationshipId,
+    relationshipType: primary?.relationshipType,
+    targetMode: primary?.targetMode,
+    partPath: primary?.partPath, contentType: primary?.contentType, byteLength: primary?.byteLength,
+    externalTarget: native.linked?.validRelationship ? native.linked.target : undefined,
+    resourceId: native.embedded?.resourceId, sources: native,
+    attribution: sourceReference(source, getOoxmlAttribute(attribution, source.relationshipNamespace, 'id'), 'attribution'),
+    raster: raster ? Object.freeze({
+      relationshipId: image?.relationshipId, partPath: image?.partPath, mimeType: image?.contentType,
+      renderer: read(raster, 'rName'), rendererVersion: read(raster, 'rVer'), resourceId: rasterSources.embedded?.resourceId,
+      sources: rasterSources,
+    }) : undefined,
+  });
+}
+
+export function readPptxSlideModels(slide: Element, presentationNamespace: string, source: ModelSource) {
+  const group = (node: Element) =>
+    node.name.namespaceUri === presentationNamespace && ['spTree', 'grpSp', 'cSld', 'sld'].includes(node.name.localName);
+  const frame = (node: Element) => node.name.namespaceUri === presentationNamespace && node.name.localName === 'graphicFrame';
+  const a = presentationNamespace === OOXML_NAMESPACE.strictPresentationml ? OOXML_NAMESPACE.strictDrawingml : OOXML_NAMESPACE.drawingml;
+  const output: PptxModel3d[] = [];
+  function modelFor(node: Element) {
+    if (!frame(node)) return undefined;
+    const graphic = children(node, a, 'graphic')[0];
+    const graphicData = children(graphic, a, 'graphicData')[0];
+    return read(graphicData, 'uri') === pptxModel3dNamespace ? children(graphicData, pptxModel3dNamespace, 'model3d')[0] : undefined;
+  }
+  function leaves(node: Element, predicate: (node: Element) => boolean): Element[] {
+    return children(node).flatMap(child => group(child) ? leaves(child, predicate) : predicate(child) ? [child] : []);
+  }
+  function record(node: Element, fallbackId?: string) {
+    const model = modelFor(node);
+    if (!model) return;
+    const primaryDrawingId = shapeId(node, presentationNamespace);
+    output.push(Object.freeze({ drawingId: fallbackId ?? primaryDrawingId, primaryDrawingId, ...describePptxModel3d(model, source) }));
+  }
+  function visit(node: Element) {
+    if (group(node)) {
+      children(node).forEach(visit);
+      return;
+    }
+    if (node.name.namespaceUri === mc && node.name.localName === 'AlternateContent') {
+      const fallback = children(node, mc, 'Fallback')[0];
+      const aliases = fallback ? leaves(fallback, child => child.name.namespaceUri === presentationNamespace && child.name.localName === 'pic')
+        .map(child => shapeId(child,presentationNamespace)) : [];
+      for (const choice of children(node, mc, 'Choice')) {
+        const frames = leaves(choice, candidate => Boolean(modelFor(candidate)));
+        for (const [index, candidate] of frames.entries()) {
+          const id = shapeId(candidate, presentationNamespace);
+          record(candidate, aliases.includes(id) ? id : aliases.length === frames.length ? aliases[index] : undefined);
+        }
+        leaves(choice, child => child.name.namespaceUri === mc && child.name.localName === 'AlternateContent').forEach(visit);
+      }
+      if (fallback) children(fallback).forEach(visit);
+      return;
+    }
+    record(node);
+  }
+  visit(slide);
+  return Object.freeze(output);
+}

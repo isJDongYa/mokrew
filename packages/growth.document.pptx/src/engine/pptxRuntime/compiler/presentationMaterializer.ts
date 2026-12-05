@@ -47,12 +47,15 @@ import { writePptxShapePictureFill } from './shapePictureFill.js';
 import { discardUnreferencedPptxAssets, writePptxMediaInsertion, writePptxMediaResources } from './mediaResources.js';
 import { writePptxGroupCopy } from './duplicateShape.js';
 import { reconcilePptxDeletedShapeResources, writePptxDeletedShape } from './deletedShape.js';
+import { writePptxMergedShapeGeometry } from './mergeShapes.js';
 import { writePptxModernComments } from './modernComments.js';
 import { writePptxPrintProperties } from './printProperties.js';
 import { writePptxAuxiliaryPaper } from './auxiliaryPaper.js';
 import { isPptxMasterDesignDeletion, writePptxMasterDesign, writePptxPlaceholderTransformReset } from './slideDesign.js';
 import { writePptxDrawingInsertion } from './drawingInsertion.js';
 import { writePptxShapeGeometry } from './shapeGeometry.js';
+import { writePptxDrawing3d } from './drawing3d.js';
+import { writePptxDrawingGroup } from './groupShapes.js';
 import { writePptxPictureSources } from './pictureSources.js';
 import { writePptxPictureEffects } from './pictureEffects.js';
 import { writePptxAttachmentInsertion } from './attachmentInsertion.js';
@@ -138,8 +141,17 @@ function materializeSlideChanges(entries, ast, dirtyNodeIds, retiredTransitionPa
     }
     else if (edit.kind === 'insertAttachment') writePptxAttachmentInsertion(entries, edit);
     else if (edit.kind === 'insertInk') writePptxInkInsertion(entries, edit);
+    else if (edit.kind === 'mergeShapeGeometry') writePptxMergedShapeGeometry(entries, edit);
     else if (edit.kind === 'insertMedia') writePptxMediaInsertion(entries, ast, edit, removedMedia.get(edit.slideId + ':' + edit.shapeId));
     else if (edit.kind === 'presentation.setConnectorConnections') applyPptxConnectorConnectionsEdit(entries, edit);
+    else if (edit.kind === 'groupDrawing' || edit.kind === 'ungroupDrawing') {
+      const removed = writePptxDrawingGroup(entries, edit);
+      if (removed.length) {
+        const ids = deletionResources.get(edit.slideId) ?? new Set();
+        for (const id of removed) ids.add(id);
+        deletionResources.set(edit.slideId, ids);
+      }
+    }
     else if (edit.kind === 'presentation.duplicateShape' && edit.snapshot) materializeGroupCopy(entries, edit);
     else if (edit.kind === 'presentation.deleteShape') {
       const ids = deletionResources.get(edit.slideId) ?? new Set();
@@ -261,6 +273,7 @@ function materializeElement(entries, ast, slide, element, dirtyNodeIds, direct) 
     writePptxShapeGeometry(entries, slide.id, element.id, element.geometry,
       fields.has('geometryAdjustments'), fields.has('geometryPathPoints'));
   }
+  if (fields.has('drawing3dMarkup')) writePptxDrawing3d(entries, slide.id, element.id, direct.drawing3dMarkup);
   if (fields.has('pictureFill') && element.fill?.kind === 'image') {
     writePptxShapePictureFill(entries, slide.id, element.id, element.fill, ast.pictureFillAssets?.[element.fill.partPath]);
   } else if (fields.has('fill')) applyPptxShapeStyleEdit(entries, {

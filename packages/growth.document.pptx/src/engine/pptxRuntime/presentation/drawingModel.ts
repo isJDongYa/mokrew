@@ -17,7 +17,9 @@ import {
   chartExtensionNamespace, readPptxChartAxes, readPptxChartExtension, readPptxChartStyleParts, readPptxTransitionalChartProperties,
 } from './chartSourceProperties.js';
 import { parsePptxCoordinate } from './coordinates.js';
-import { describePptxModel3d, pptxModel3dNamespace } from './model3d.js';
+import { describePptxModel3d, pptxModel3dNamespace } from '../parser/model3d.js';
+import { sourcePptxDrawing3dMarkup } from '../parser/markup.js';
+import { freezePptxTextMarkup } from '../ast/textBody.js';
 import { pptxRelationshipsFor } from './package.js';
 import { parsePptxDiagram } from './diagramModel.js';
 import { readPptxDecorativeObject } from './decorativeObjects.js';
@@ -465,7 +467,7 @@ function parseShape(node, context) {
     fill: parseFill(shapeProperties, context.theme, context),
     line: parseLine(shapeProperties, context.theme),
     effects: parseEffects(shapeProperties, context.theme),
-    appearance3d: parseDrawing3d(shapeProperties,context.theme,node),
+    ...readObject3d(shapeProperties, context.theme, node),
     canEditShapeEffects: Boolean(shapeProperties && !firstChild(shapeProperties,'effectDag')),
     text: textBody.text,
     textBody,
@@ -536,7 +538,7 @@ function parsePicture(node, context) {
     fillMode: firstChild(blipFill, 'tile') ? 'tile' : 'stretch',
     ...projectPptxPictureEffectMarkup(effects.map(({ value }) => value)),
     pictureEffectMarkup,
-    appearance3d: parseDrawing3d(properties,context.theme,node),
+    ...readObject3d(properties, context.theme, node),
     canEditPictureEffects: Boolean(properties && !firstChild(properties,'effectDag')),
     placeholder: parsePlaceholder(node),
   }));
@@ -651,7 +653,7 @@ function parseGraphicFrame(node, context) {
   }
   const model = elementChildren(graphicData).find(child => child.name.namespaceUri === pptxModel3dNamespace && child.name.localName === 'model3d');
   if (model && uri === pptxModel3dNamespace) {
-    const native = describePptxModel3d(model, { entries: context.entries, relationships: [...context.relationshipMap.values()],
+    const native = describePptxModel3d(model, { entries: context.entries, relationshipMap: context.relationshipMap,
       contentTypes: context.packageModel.contentTypes, addResource: context.addResource, relationshipNamespace: node.name.namespaceUri === OOXML_NAMESPACE.strictPresentationml
         ? OOXML_NAMESPACE.strictRelationshipAttributes : OOXML_NAMESPACE.relationshipAttributes });
     return Object.freeze({ ...common, type: 'image', resourceId: native.raster?.resourceId, mimeType: native.raster?.mimeType });
@@ -923,9 +925,22 @@ function parseLineEnd(node) {
   return Object.freeze(compact({ type: attribute(node, 'type'), width: attribute(node, 'w'), length: attribute(node, 'len') }));
 }
 
-function parseDrawing3d(properties, theme, owner) {
+function readObject3d(properties, theme, owner) {
   const effectRef = firstChild(firstChild(owner,'style'),'effectRef');
   const styleIndex = integer(attribute(effectRef,'idx'),0);
+  const nativeScene = firstChild(properties, 'scene3d');
+  const nativeFormat = firstChild(properties, 'sp3d');
+  return compact({
+    appearance3d: parseDrawing3d(properties, theme, styleIndex),
+    drawing3dMarkup: properties && (nativeScene || nativeFormat || styleIndex) ? Object.freeze(compact({
+      scene: nativeScene && freezePptxTextMarkup(sourcePptxDrawing3dMarkup(nativeScene)),
+      format: nativeFormat && freezePptxTextMarkup(sourcePptxDrawing3dMarkup(nativeFormat)),
+      ...(styleIndex ? { styleIndex } : {}),
+    })) : undefined,
+  });
+}
+
+export function parseDrawing3d(properties, theme, styleIndex = 0) {
   const inherited = styleIndex ? theme?.effectStyles?.[styleIndex-1]?.appearance3d : undefined;
   const nativeScene = firstChild(properties,'scene3d');
   const nativeFormat = firstChild(properties,'sp3d');
