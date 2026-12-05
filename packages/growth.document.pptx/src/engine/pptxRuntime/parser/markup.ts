@@ -10,6 +10,12 @@ type MarkupNode = {
 type Location = { start: number; end: number };
 const understoodNamespaces: ReadonlySet<string> = SUPPORTED_PPTX_NAMESPACES;
 const nativeTimelines = new WeakMap<MarkupNode, MarkupNode>();
+const nativeTextBodies = new WeakMap<MarkupNode, MarkupNode>();
+
+export function sourcePptxTextMarkup(projected: MarkupNode): MarkupNode {
+  return nativeTextBodies.get(projected) ?? projected;
+}
+
 
 export function sourcePptxTimingMarkup(projected: MarkupNode): MarkupNode {
   return nativeTimelines.get(projected) ?? projected;
@@ -53,6 +59,11 @@ export function readPptxMarkupPart(entries: ReadonlyMap<string, Uint8Array>, par
           && (original.name.namespaceUri === OOXML_NAMESPACE.presentationml
             || original.name.namespaceUri === OOXML_NAMESPACE.strictPresentationml)) {
           nativeTimelines.set(projected, original);
+        }
+        if (original.name.localName === 'txBody'
+          && (original.name.namespaceUri === OOXML_NAMESPACE.presentationml
+            || original.name.namespaceUri === OOXML_NAMESPACE.strictPresentationml)) {
+          nativeTextBodies.set(projected, original);
         }
         for (const { name } of original.attributes) {
           if (!projected.attributes.some(attribute => attribute.name.qualifiedName === name.qualifiedName)) {

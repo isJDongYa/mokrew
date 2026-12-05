@@ -3,7 +3,8 @@
 import { freezePptxTiming, pptxTimingNodeIds, projectPptxAnimations } from '../ast/timingModel.js';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
-import { readPptxMarkupPart, sourcePptxTimingMarkup } from '../parser/markup.js';
+import { readPptxMarkupPart, sourcePptxTextMarkup, sourcePptxTimingMarkup } from '../parser/markup.js';
+import { freezePptxTextMarkup } from '../ast/textBody.js';
 import {
   inspectPptxPackage,
   pptxRelationshipsFor,
@@ -37,7 +38,7 @@ const LEGACY_COMMENT_PRESENCE_EXTENSION_URI = '{19B8F6BF-5375-455C-9EA6-DF929625
 export const PPTX_HANDOUT_COUNTS = Object.freeze([1, 2, 3, 4, 6, 9]);
 
 export function parsePptxPresentationModel(entries, addResource = () => '', inspection = inspectPptxPackage(entries),
-  readMarkup = partPath => readPptxMarkupPart(entries, partPath)) {
+  readMarkup = partPath => readPptxMarkupPart(entries, partPath), captureSlideText) {
   const { packageModel, parts, profile } = inspection;
   const presentationRoot = root(readMarkup(parts.presentation));
   const defaultTextStyle = firstChild(presentationRoot, 'defaultTextStyle');
@@ -143,6 +144,7 @@ export function parsePptxPresentationModel(entries, addResource = () => '', insp
     mastersByPart,
     textStylesByPart,
     defaultTextStyle,
+    captureSlideText,
   }));
   return Object.freeze({
     conformance: profile.conformance,
@@ -162,7 +164,7 @@ export function parsePptxPresentationModel(entries, addResource = () => '', insp
     themes: Object.freeze([...themes.values()]),
     tableStyles,
     sections: parseSections(presentationRoot),
-    customShows: parseCustomShows(presentationRoot, slides),
+    customShows: parseCustomShows(presentationRoot, slides, profile),
     showProperties: parseShowProperties(firstChild(settingsRoot, 'showPr') ?? firstChild(presentationRoot, 'showPr')),
     ...(printProperties ? { printProperties } : {}),
     viewProperties: parsePptxViewProperties(entries, parts.viewProperties, profile),
@@ -195,7 +197,7 @@ export function parsePptxPresentationModel(entries, addResource = () => '', insp
 }
 
 function parseSlide({ readMarkup, slideSize, addResource, commentAuthors, modernCommentAuthors, entries, index, packageModel, profile, record, themes,
-  notesMastersByPart, layoutsByPart, mastersByPart, textStylesByPart, defaultTextStyle }) {
+  notesMastersByPart, layoutsByPart, mastersByPart, textStylesByPart, defaultTextStyle, captureSlideText }) {
   const document = readMarkup(record.partPath);
   const slideRoot = root(document);
   const commonSlide = firstChild(slideRoot, 'cSld');
@@ -205,6 +207,7 @@ function parseSlide({ readMarkup, slideSize, addResource, commentAuthors, modern
   const theme = effectivePartTheme(entries, record.relationships, slideRoot,
     layout?.theme ?? master?.theme ?? (record.theme ? themes.get(record.theme.partPath) : undefined),
     master?.theme?.colorMap);
+  const textBoxes = captureSlideText ? Object.create(null) : undefined;
   const rawElements = parsePptxShapeTree({
     entries,
     shapeTree,
@@ -213,7 +216,28 @@ function parseSlide({ readMarkup, slideSize, addResource, commentAuthors, modern
     addResource,
     theme,
     inheritedTextStyles: placeholder => inheritedPlaceholderTextStyles(placeholder, layout, master, textStylesByPart, defaultTextStyle),
+    ...(textBoxes ? { captureTextBody(id, body, placeholder, inheritedListStyles) {
+      if (!id) return;
+      const sources = placeholder && placeholder.index !== 0xffffffff
+        ? findPlaceholderSources(placeholder, layout?.elements ?? [], master?.elements ?? []) : undefined;
+      textBoxes[id] = Object.freeze({
+        syntax: body && freezePptxTextMarkup(sourcePptxTextMarkup(body)),
+        inheritedListStyles: Object.freeze((inheritedListStyles ?? []).map(freezePptxTextMarkup)),
+        inheritedBoxProperties: Object.freeze({
+          ...sources?.master?.textBody?.properties,
+          ...sources?.layout?.textBody?.properties,
+        }),
+      });
+    } } : {}),
   });
+  if (textBoxes) captureSlideText(record.id, Object.freeze({
+    sourcePart: record.partPath,
+    rootName: Object.freeze({ ...slideRoot.name }),
+    scope: Object.freeze(slideRoot.attributes.filter(({ name }) =>
+      name.namespaceUri === OOXML_NAMESPACE.xmlns || name.namespaceUri === OOXML_NAMESPACE.markupCompatibility)
+      .map(attribute => Object.freeze({ ...attribute, name: Object.freeze({ ...attribute.name }) }))),
+    boxes: Object.freeze(textBoxes),
+  }));
   const timing = firstChildInNamespace(slideRoot, 'timing', profile.presentationml);
   const elements = attachMediaPlayback(
     resolveSlidePlaceholders(rawElements, layout?.elements ?? [], master?.elements ?? [], {
@@ -650,17 +674,21 @@ function presentationSectionList(rootElement) {
   return firstChildInNamespace(extension, 'sectionLst', OOXML_NAMESPACE.powerpoint2010);
 }
 
-function parseCustomShows(rootElement, slides) {
-  const list = firstChild(rootElement, 'custShowLst');
-  return Object.freeze(elementChildren(list, 'custShow').map((show) => {
-    const relationshipIds = elementDescendants(show, 'sld').map((item) => relationshipAttribute(item, 'id')).filter(Boolean);
+function parseCustomShows(rootElement, slides, profile) {
+  const namespace = profile.presentationml;
+  const list = firstChildInNamespace(rootElement, 'custShowLst', namespace);
+  const slideByRelationship = new Map(slides.map(slide => [slide.relationshipId, slide.id]));
+  return Object.freeze(elementChildrenInNamespace(list, 'custShow', namespace).map((show) => {
+    const roster = firstChildInNamespace(show, 'sldLst', namespace);
+    const relationshipIds = elementChildrenInNamespace(roster, 'sld', namespace)
+      .map(item => getOoxmlAttribute(item, profile.relationshipAttributes, 'id')).filter(Boolean);
     return Object.freeze({
-      id: attribute(show, 'id') ?? '',
-      name: attribute(show, 'name') ?? '',
+      id: getOoxmlAttribute(show, '', 'id') ?? '',
+      name: getOoxmlAttribute(show, '', 'name') ?? '',
       relationshipIds: Object.freeze(relationshipIds),
       slideIds: Object.freeze(relationshipIds.flatMap((relationshipId) => {
-        const slide = slides.find((candidate) => candidate.relationshipId === relationshipId);
-        return slide ? [slide.id] : [];
+        const id = slideByRelationship.get(relationshipId);
+        return id ? [id] : [];
       })),
     });
   }));

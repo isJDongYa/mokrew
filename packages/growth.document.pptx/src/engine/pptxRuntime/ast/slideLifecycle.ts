@@ -187,6 +187,9 @@ export function duplicatePptxAstSlide(ast, command) {
   return Object.freeze({
     ast: Object.freeze({
       ...ast,
+      ...(ast.textBodiesBySlide?.[source.id] ? {
+        textBodiesBySlide: Object.freeze({ ...ast.textBodiesBySlide, [slideId]: ast.textBodiesBySlide[source.id] }),
+      } : {}),
       meta: rootMeta,
       presentation: Object.freeze({
         ...ast.presentation,
@@ -249,6 +252,9 @@ export function deletePptxAstSlide(ast, command) {
   return Object.freeze({
     ast: Object.freeze({
       ...ast,
+      textBodiesBySlide: Object.freeze(Object.fromEntries(
+        Object.entries(ast.textBodiesBySlide ?? {}).filter(([id]) => id !== slide.id),
+      )),
       meta: rootMeta,
       presentation: Object.freeze({
         ...ast.presentation,

@@ -11,6 +11,7 @@ import { applyPptxAstSlideTransition } from '../ast/slideTransition.js';
 import { editPptxAstImageProperties } from './imageProperties.js';
 import { editPptxAstMediaProperties } from '../ast/mediaProperties.js';
 import { editPptxAstAnimation } from './interactiveAnimations.js';
+import { editPptxAstTextRange } from './textRange.js';
 import { editPptxAstShapeTreeStructure } from '../ast/shapeTreeStructure.js';
 import { arrangePptxAstShapes } from '../ast/shapeArrangement.js';
 import { editPptxAstTableStructure } from '../ast/tableStructure.js';
@@ -43,6 +44,8 @@ export function applyPptxAstCommand(ast, command, options = {}) {
   if (imageProperties) return imageProperties;
   const mediaProperties = editPptxAstMediaProperties(ast, command);
   if (mediaProperties) return mediaProperties;
+  const text = editPptxAstTextRange(ast, command, options.sourceEntries);
+  if (text) return text;
   const animation = editPptxAstAnimation(ast, command);
   if (animation) return animation;
   const shapeTreeStructure = editPptxAstShapeTreeStructure(ast, command);

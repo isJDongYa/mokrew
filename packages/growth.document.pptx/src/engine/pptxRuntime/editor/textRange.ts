@@ -1,22 +1,26 @@
 // @ts-nocheck
 import { createHash } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
-import { writeArchiveText } from '@mokrew/document/opc/opc/package';
-import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
-import { cloneOoxmlNode, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName, serializeOoxmlXml, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
+import { OOXML_NAMESPACE, SUPPORTED_PPTX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
+import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
+import { freezePptxTextMarkup } from '../ast/textBody.js';
+import { parsePptxTextBody } from '../presentation/drawingModel.js';
+import { cloneOoxmlNode, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import {
-  assertShapeUnlocked, attribute, bulletElement, elementChildren, elementText, firstChild, insertBeforeNamedChildren,
-  paragraphAlignment, referencedPptxRelationshipIds, requiredShape, setElementText, slideEditContext, textCharacterPropertiesElement, textElement,
+  attribute, bulletElement, createTextBody, elementChildren, elementText, firstChild, insertBeforeNamedChildren,
+  paragraphAlignment, referencedPptxRelationshipIds, replaceTextBodyCharacters, replaceTextBodyParagraphs, setElementText, textCharacterPropertiesElement, textElement,
   textOutlineElement, textPaintElement, textSpacingElement,
 } from '../presentation/editorXmlSupport.js';
-import { validatePptxPackageForSave } from '../presentation/validation.js';
 import { setPptxTextWarp } from '../presentation/textWarp.js';
 import { patchPptxTextEffect, patchPptxTextScene } from '../presentation/textAppearance.js';
-import { preparePptxTextRelationships, reconcilePptxTextRelationships } from '../presentation/editorTextTransition.js';
-import { parsePptxPresentationAst } from '../parser/presentation.js';
 
-export const pptxTextRangeCommands = new Set(['presentation.formatTextRange', 'presentation.insertTextToken',
+const pptxTextRangeCommands = new Set(['presentation.formatTextRange', 'presentation.insertTextToken',
   'presentation.clearTextFormatting', 'presentation.setTextBoxProperties', 'presentation.setParagraphProperties']);
+
+export function isPptxTextImageEdit(command) {
+  return command.kind === 'presentation.formatTextRange' && command.style?.textPaint?.kind === 'image';
+}
 const tokenNames = new Set(['r', 'fld', 'br']);
 const allowedStyles = new Set(['fontFamily', 'fontSize', 'bold', 'italic', 'underline', 'strike', 'baseline', 'spacing', 'highlight', 'color', 'textPaint', 'textOutline', 'textEffect']);
 const fillNames = ['noFill', 'solidFill', 'gradFill', 'blipFill', 'pattFill', 'grpFill'];
@@ -272,7 +276,7 @@ function setParagraphProperties(map, range, change, profile) {
     ? range.start >= start && range.start <= end : start < range.end && end >= range.start);
   let changed = false;
   for (const [index, { paragraph }] of selected.entries()) {
-    const before = serializeOoxmlXml(paragraph);
+    const before = cloneOoxmlNode(paragraph);
     let properties = firstOoxmlElement(paragraph, profile.drawingml, 'pPr');
     if (!properties) {
       properties = ooxmlElement(ooxmlName('a', 'pPr', profile.drawingml));
@@ -287,7 +291,7 @@ function setParagraphProperties(map, range, change, profile) {
       const next = bulletElement(index ? { ...bullet, startAt: undefined } : bullet, profile);
       replaceParagraphChoice(properties, next, bullets, afterBullet, profile);
     }
-    if (serializeOoxmlXml(paragraph) !== before) changed = true;
+    if (!isDeepStrictEqual(paragraph, before)) changed = true;
   }
   return changed;
 }
@@ -304,8 +308,9 @@ function textToken(command, context, template) {
   }
   const attributes = [];
   if (values.kind === 'date') {
-    const digest = createHash('sha256').update(serializeOoxmlXml(context.slideDocument))
-      .update(JSON.stringify([command.shapeId, command.range, values.text])).digest('hex').slice(0, 32);
+    const digest = createHash('sha256').update(JSON.stringify([
+      context.partPath, context.body, command.shapeId, command.range, values.text,
+    ])).digest('hex').slice(0, 32);
     const id = [digest.slice(0, 8), digest.slice(8, 12), digest.slice(12, 16), digest.slice(16, 20), digest.slice(20)].join('-').toUpperCase();
     attributes.push({ name: plain('id'), value: '{' + id + '}' }, { name: plain('type'), value: 'datetime1' });
   }
@@ -352,13 +357,122 @@ function insertToken(map, range, command, context) {
   return true;
 }
 
-export function editPptxTextRange(previous, ast, command) {
-  const entries = new Map(previous);
-  const context = slideEditContext(entries, command.slideId);
-  const shape = requiredShape(context.slideRoot, command.shapeId);
-  const body = firstChild(shape, 'txBody');
-  if (!body) throw new Error('PPTX object has no text body');
-  assertShapeUnlocked(shape, 'noTextEdit', 'text editing');
+export function editPptxAstTextRange(ast, command, resourceEntries) {
+  if (!pptxTextRangeCommands.has(command.kind) || isPptxTextImageEdit(command)) return undefined;
+  const slideIndex = ast.presentation.slides.findIndex(({ id }) => id === command.slideId);
+  if (slideIndex < 0) throw new Error(`PPTX slide was not found: ${command.slideId}`);
+  const slide = ast.presentation.slides[slideIndex];
+  const element = findTextShape(slide.elements, command.shapeId);
+  if (!element) throw new Error(`PPTX shape was not found: ${command.shapeId}`);
+  if (element.locks?.noTextEdit) throw new Error(`PPTX text editing is locked for shape ${element.id} (noTextEdit)`);
+  const nodeId = `pptx:shape:${slide.id}:${element.id}`;
+  const nativeSlide = ast.textBodiesBySlide?.[slide.id];
+  const native = nativeSlide?.boxes[element.id];
+  const pending = new Set(ast.dirtyFields[nodeId] ?? []);
+  const strict = ast.source.conformance === 'strict';
+  const profile = strict ? {
+    drawingml: OOXML_NAMESPACE.strictDrawingml, presentationml: OOXML_NAMESPACE.strictPresentationml,
+    relationshipAttributes: OOXML_NAMESPACE.strictRelationshipAttributes,
+  } : {
+    drawingml: OOXML_NAMESPACE.drawingml, presentationml: OOXML_NAMESPACE.presentationml,
+    relationshipAttributes: OOXML_NAMESPACE.relationshipAttributes,
+  };
+  if (!native?.syntax && !pending.has('textBody')) throw new Error('PPTX object has no text body');
+  const body = native?.syntax ? cloneOoxmlNode(native.syntax) : createTextBody([], profile);
+  if (pending.has('textBody')) replaceTextBodyParagraphs(body, element.textBody.paragraphs, profile);
+  else if (pending.has('textCharacters')) replaceTextBodyCharacters(body, element.textBody.paragraphs);
+  const beforeMarkup = cloneOoxmlNode(body);
+  const context = { inspection: { profile }, partPath: slide.partPath, body };
+  mutatePptxTextMarkup(body, context, command, command.style);
+  if (isDeepStrictEqual(body, beforeMarkup)) {
+    return Object.freeze({ ast, changed: false, changedNodeIds: Object.freeze([]) });
+  }
+
+  const effective = projectTextBodyMarkup(body, nativeSlide);
+  const relations = ast.source.relationshipSets.find(set => set.sourcePart === nativeSlide?.sourcePart)?.relationships ?? [];
+  const relationshipMap = new Map(relations.map(relation => [relation.id, relation]));
+  const addResource = path => path;
+  const direct = parsePptxTextBody(effective, slide.theme, relationshipMap, addResource, {
+    entries: resourceEntries ?? new Map(), relationshipMap, packageModel: { contentTypes: ast.source.contentTypes }, addResource,
+  }, native?.inheritedListStyles);
+  const boxChange = command.kind === 'presentation.setTextBoxProperties';
+  const textBody = Object.freeze({
+    ...direct,
+    ...(boxChange ? { paragraphs: element.textBody.paragraphs } : {}),
+    properties: Object.freeze({ ...native?.inheritedBoxProperties, ...direct.properties }),
+  });
+  const fields = new Set(pending);
+  fields.delete('textBody');
+  fields.delete('textCharacters');
+  fields.add('nativeTextBody');
+  const slides = [...ast.presentation.slides];
+  slides[slideIndex] = Object.freeze({
+    ...slide,
+    elements: updateTextShape(slide.elements, element.id, current => Object.freeze({
+      ...current, text: textBody.text, textBody, meta: dirtyMeta(current.meta),
+    })),
+    directElements: updateTextShape(slide.directElements, element.id, current => Object.freeze({
+      ...current, text: direct.text, textBody: direct,
+    })),
+  });
+  const meta = dirtyMeta(ast.meta);
+  const changedNodeIds = Object.freeze([nodeId]);
+  const property = boxChange ? 'textBody.properties'
+    : command.kind === 'presentation.setParagraphProperties' ? 'textBody.paragraphs' : 'textBody.runs';
+  const after = boxChange ? textBody.properties : textBody.paragraphs;
+  const before = boxChange ? element.textBody.properties : element.textBody.paragraphs;
+  const nextRelationships = referencedPptxRelationshipIds(body);
+  const textRelationshipsRemoved = [...referencedPptxRelationshipIds(beforeMarkup)].some(id => !nextRelationships.has(id));
+  const nextSource = Object.freeze({ ...native, syntax: freezePptxTextMarkup(body) });
+  return Object.freeze({
+    ast: Object.freeze({
+      ...ast, meta,
+      presentation: Object.freeze({ ...ast.presentation, meta, slides: Object.freeze(slides) }),
+      textBodiesBySlide: Object.freeze({ ...ast.textBodiesBySlide, [slide.id]: Object.freeze({
+        ...nativeSlide, boxes: Object.freeze({ ...nativeSlide?.boxes, [element.id]: nextSource }),
+      }) }),
+      dirtyNodeIds: Object.freeze([...new Set([...ast.dirtyNodeIds, nodeId])]),
+      dirtyFields: Object.freeze({ ...ast.dirtyFields, [nodeId]: Object.freeze([...fields]) }),
+    }),
+    changed: true,
+    changedParts: Object.freeze([slide.partPath]),
+    ...(textRelationshipsRemoved ? { textRelationshipsRemoved } : {}),
+    changedNodeIds,
+    structuralChanges: Object.freeze([Object.freeze({ kind: 'property', nodeId, property, before, after })]),
+    inverse: Object.freeze({ kind: 'pptx.internal.restore', commandKind: command.kind }),
+  });
+}
+
+function projectTextBodyMarkup(body, nativeSlide) {
+  if (!nativeSlide?.scope?.length) return body;
+  const root = ooxmlElement(nativeSlide.rootName, nativeSlide.scope, [body]);
+  const projected = processMarkupCompatibility({ kind: 'document', children: [root] }, SUPPORTED_PPTX_NAMESPACES);
+  return firstOoxmlElement(projected.children[0], body.name.namespaceUri, 'txBody');
+}
+
+function findTextShape(elements, id) {
+  for (const element of elements ?? []) {
+    if (element.id === id) return element;
+    const nested = findTextShape(element.children, id);
+    if (nested) return nested;
+  }
+}
+
+function updateTextShape(elements, id, update) {
+  if (!elements) return elements;
+  const next = elements.map(element => {
+    if (element.id === id) return update(element);
+    const children = updateTextShape(element.children, id, update);
+    return children === element.children ? element : Object.freeze({ ...element, children });
+  });
+  return next.every((element, index) => element === elements[index]) ? elements : Object.freeze(next);
+}
+
+function dirtyMeta(meta) {
+  return meta.dirtyState === 'modified' ? meta : createNodeMeta({ ...meta, dirtyState: 'modified' });
+}
+
+export function mutatePptxTextMarkup(body, context, command, formatting) {
   const { profile } = context.inspection;
   const boxChange = command.kind === 'presentation.setTextBoxProperties';
   const paragraphChange = command.kind === 'presentation.setParagraphProperties';
@@ -370,32 +484,9 @@ export function editPptxTextRange(previous, ast, command) {
   }
   const map = boxChange ? undefined : textMap(body, profile);
   const range = boxChange || (paragraphChange && command.range === undefined) ? undefined : checkedRange(command.range, map, insertion);
-  const previousRelationshipIds = boxChange || paragraphChange || insertion ? new Set() : referencedPptxRelationshipIds(body);
-  const relationshipPlan = command.style?.textPaint?.kind === 'image'
-    ? preparePptxTextRelationships(context, [{ runs: [command.style] }]) : undefined;
-  const formatting = relationshipPlan?.paragraphs[0].runs[0] ?? command.style;
-  const changed = boxChange ? setTextBoxProperties(body, command.properties, profile)
+  return boxChange ? setTextBoxProperties(body, command.properties, profile)
     : paragraphChange ? setParagraphProperties(map, range, command.properties, profile)
       : insertion ? insertToken(map, range, command, context)
         : command.kind === 'presentation.clearTextFormatting' ? clearFormatting(map, range, profile)
           : applyFormatting(map, range, formatting, profile);
-  if (!changed) return { entries: previous, ast, result: Object.freeze({ changed: false, changedNodeIds: [] }) };
-  writeArchiveText(entries, context.slide.partPath, serializeOoxmlXml(context.slideDocument));
-  if (previousRelationshipIds.size || relationshipPlan?.upsert.length) {
-    reconcilePptxTextRelationships(context, previousRelationshipIds, relationshipPlan?.upsert ?? []);
-  }
-  validatePptxPackageForSave(entries);
-  const next = parsePptxPresentationAst(entries);
-  const meta = createNodeMeta({ ...next.meta, dirtyState: 'modified' });
-  const nodeId = 'pptx:shape:' + command.slideId + ':' + command.shapeId;
-  const ids = Object.freeze([nodeId]);
-  return {
-    entries, ast: Object.freeze({ ...next, meta, dirtyNodeIds: ids, presentation: Object.freeze({ ...next.presentation, meta }) }),
-    result: Object.freeze({
-      changed: true, changedNodeIds: ids, changedParts: Object.freeze([...new Set([...previous.keys(), ...entries.keys()])]
-        .filter(part => previous.get(part) !== entries.get(part))),
-      structuralChanges: Object.freeze([Object.freeze({ kind: 'property', nodeId, property: 'textBody' })]),
-      inverse: Object.freeze({ kind: 'pptx.internal.restore', commandKind: command.kind }),
-    }),
-  };
 }

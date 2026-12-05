@@ -27,6 +27,7 @@ function assertMetadata(presentation) {
   }, 'PPTX-P083');
   assert.deepEqual(presentation.htmlPublication, {
     partPath: 'ppt/presProps.xml', title: 'Harbor maintenance notice', relationshipId: 'rId1',
+    showSpeakerNotes: false, outputProfile: undefined,
     location: { relationshipId: 'rId1', targetMode: 'External', target: 'https://planning.example.invalid/pub/harbor.html' },
   }, 'PPTX-P084');
   assert.equal(slideTags.partPath, 'ppt/tags/tag2.xml', 'PPTX-P085');

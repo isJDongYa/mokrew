@@ -2,7 +2,10 @@ import { assertPptxPresentationAst } from './model.js';
 import type { PptxPresentationSnapshot } from './model.js';
 
 type Fields = Readonly<Record<string, unknown>>;
-type TextBody = { readonly paragraphs: readonly (Fields & { readonly text?: string; readonly runs?: readonly Fields[] })[] };
+type TextBody = {
+  readonly properties?: Fields;
+  readonly paragraphs: readonly (Fields & { readonly text?: string; readonly runs?: readonly Fields[] })[];
+};
 type Cell = Fields & { readonly text?: string };
 type Shape = Fields & {
   readonly id: string;
@@ -162,8 +165,9 @@ export function readPptxAgentView(input: unknown, selector?: unknown, fallbackPa
   const shape = located.shape;
   const target = shapeSummary(slide, located);
   if (scope === 'text') {
-    return result({ slide: info, shape: target, paragraphs: window(shape.textBody?.paragraphs ?? [], offset, limit,
-      ({ id, text, runs, alignment, level }) => ({ id, alignment, level, ...excerpt(text, 2000),
+    return result({ slide: info, shape: target, properties: shape.textBody?.properties,
+      paragraphs: window(shape.textBody?.paragraphs ?? [], offset, limit,
+      ({ text, runs, ...format }) => ({ ...format, ...excerpt(text, 2000),
         runs: window(runs ?? [], 0, 100, run => ({ ...run, ...excerpt(typeof run.text === 'string' ? run.text : '', 1000) })) })) });
   }
   if (scope === 'table') {
@@ -184,7 +188,7 @@ export function readPptxAgentView(input: unknown, selector?: unknown, fallbackPa
   }
   return result({ slide: info, shape: { ...target,
     rotation: shape.rotation, flipHorizontal: shape.flipHorizontal, flipVertical: shape.flipVertical,
-    locks: shape.locks, placeholder: shape.placeholder, placeholderSources: shape.placeholderSources,
+    locks: shape.locks, placeholder: shape.placeholder, placeholderSources: shape.placeholderSources, fill: shape.fill,
     resourceId: shape.resourceId, relationshipId: shape.relationshipId, partPath: shape.partPath,
     media: shape.media, startConnection: shape.startConnection, endConnection: shape.endConnection,
     childCount: shape.children?.length ?? 0, paragraphCount: shape.textBody?.paragraphs.length ?? 0,

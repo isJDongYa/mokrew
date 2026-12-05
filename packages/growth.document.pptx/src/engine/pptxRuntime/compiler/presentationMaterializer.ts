@@ -36,8 +36,10 @@ import { applyPptxShapeTextCharacters } from '../presentation/editorTextTransiti
 import { writePptxDrawingObjectEffect } from '../presentation/pictureShapeEffects.js';
 import { retainPptxCompatibilityBranches } from '../presentation/compatibilityWriteback.js';
 import { writePptxTiming } from './timing.js';
+import { writePptxTextBody } from './textBody.js';
 import { materializePptxRetiredIdentities } from './identityMarkup.js';
 import { writePptxCustomProperties } from './customProperties.js';
+import { writePptxShapePictureFill } from './shapePictureFill.js';
 
 export function materializePptxPresentationAst(ast, sourceEntries) {
   assertAst(ast);
@@ -105,6 +107,9 @@ function materializeElement(entries, ast, slide, element, dirtyNodeIds) {
   const nodeId = `pptx:shape:${slide.id}:${element.id}`;
   if (!dirtyNodeIds.has(nodeId)) return;
   const fields = new Set(ast.dirtyFields?.[nodeId] ?? []);
+  if (fields.has('nativeTextBody')) {
+    writePptxTextBody(entries, slide.id, element.id, ast.textBodiesBySlide[slide.id].boxes[element.id].syntax);
+  }
   if (fields.has('textBody')) applyPptxShapeTextEdit(entries, {
     kind: 'presentation.setShapeText', slideId: slide.id, shapeId: element.id,
     paragraphs: element.textBody.paragraphs,
@@ -137,7 +142,9 @@ function materializeElement(entries, ast, slide, element, dirtyNodeIds) {
     bounds: element.bounds, rotation: element.rotation,
     flipHorizontal: element.flipHorizontal, flipVertical: element.flipVertical,
   }, { validateLocks: false });
-  if (fields.has('fill')) applyPptxShapeStyleEdit(entries, {
+  if (fields.has('pictureFill') && element.fill?.kind === 'image') {
+    writePptxShapePictureFill(entries, slide.id, element.id, element.fill, ast.pictureFillAssets?.[element.fill.partPath]);
+  } else if (fields.has('fill')) applyPptxShapeStyleEdit(entries, {
     kind: 'presentation.setShapeStyle', slideId: slide.id, shapeId: element.id, fill: element.fill,
   });
   if (fields.has('line')) applyPptxShapeStyleEdit(entries, {

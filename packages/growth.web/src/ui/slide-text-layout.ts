@@ -66,12 +66,13 @@ export function fitSlideTextBox(box: HTMLElement, shape: HTMLElement, layout: Fi
     column.dir = 'ltr';
     column.style.writingMode = configured.writingMode;
     column.style.textOrientation = configured.orientation;
-    box.append(column);
     return column;
   }) : [];
   let deferredColumns = columns.length > 0;
   function flowColumns() {
     if (!deferredColumns) return;
+    // Unassigned paragraphs would create implicit grid rows and change the column sizes.
+    if (columns[0]?.parentElement !== box) box.replaceChildren(...columns);
     let index = 0;
     for (const column of columns) column.replaceChildren();
     for (const paragraph of paragraphs) {

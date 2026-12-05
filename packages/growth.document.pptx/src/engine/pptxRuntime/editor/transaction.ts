@@ -4,6 +4,8 @@ import { removeOoxmlDigitalSignatures } from '@mokrew/document/opc/ooxml/digital
 import { editPptxCustomProperty } from './customProperties.js';
 import { applyPptxAstCommand } from './presentationMutations.js';
 import { retainPptxNodeIdentities } from '../ast/nodeIdentity.js';
+import { pruneUnusedPictureFillAssets } from '../ast/pictureFills.js';
+import { editPptxShapePictureFill } from './shapePictureFill.js';
 import { parsePptxPresentationAst } from '../parser/presentation.js';
 import { materializePptxPresentationAst } from '../compiler/presentationMaterializer.js';
 import { importPptxAstSlides } from './importSlides.js';
@@ -16,7 +18,8 @@ import { editPptxMergeShapes } from './mergeShapes.js';
 import { editPptxConnectorAnchors, isPptxConnectorAnchorEdit } from './connectorAnchors.js';
 import { editPptxShapeGeometry } from './shapeAdjustment.js';
 import { editPptxMath, pptxMathCommands } from './math.js';
-import { editPptxTextRange, pptxTextRangeCommands } from './textRange.js';
+import { isPptxTextImageEdit } from './textRange.js';
+import { editPptxTextImageRange } from './textImageRange.js';
 import { editPptxPictureResource, isPptxPictureResourceEdit } from './imageProperties.js';
 import { applyPptxTransitionSoundEdit } from '../presentation/editorTextTransition.js';
 import { applyPptxModernCommentEdit, pptxModernCommentCommands } from '../presentation/modernComments.js';
@@ -38,7 +41,7 @@ export function applyPptxTransaction(snapshot, command, options = {}, baseRevisi
   const results = [];
   for (const nested of commands) {
     const next = applyOne(working, nested, options);
-    working = { ...next, ast: retainPptxNodeIdentities(working.ast, next.ast) };
+    working = { ...next, ast: retainPptxNodeIdentities(working.ast, pruneUnusedPictureFillAssets(next.ast)) };
     results.push(working.result);
   }
   return Object.freeze({
@@ -50,6 +53,14 @@ export function applyPptxTransaction(snapshot, command, options = {}, baseRevisi
 }
 
 function applyOne(working, command, options) {
+  if (command.kind === 'presentation.setShapePictureFill') {
+    const edited = editPptxShapePictureFill(working.ast, command);
+    if (!edited) return { ...working, result: legacyChangeResult(command, []) };
+    const before = materializePptxPresentationAst(working.ast, working.sourceEntries);
+    const entries = materializePptxPresentationAst(edited.ast, working.sourceEntries);
+    validatePptxPackageForSave(entries);
+    return { ...working, ast: edited.ast, result: { ...edited, changedParts: changedArchiveParts(before, entries) } };
+  }
   if (command.kind === 'presentation.eraseInk') {
     const entries = materializePptxPresentationAst(working.ast, working.sourceEntries);
     const before = new Map(entries);
@@ -71,13 +82,13 @@ function applyOne(working, command, options) {
   }
   if (command.kind === 'presentation.importSlides' || pptxShapeClipboardCommands.has(command.kind)
       || pptxSlideDesignCommands.has(command.kind) || pptxGroupCommands.has(command.kind)
-      || isPptxDrawingInsertion(command.kind) || pptxTextRangeCommands.has(command.kind) || isPptxPictureResourceEdit(command.kind)
+      || isPptxDrawingInsertion(command.kind) || isPptxTextImageEdit(command) || isPptxPictureResourceEdit(command.kind)
       || pptxMathCommands.has(command.kind) || command.kind === 'presentation.setShapeAdjustment' || command.kind === 'presentation.setShapePathPoint' || command.kind === 'presentation.mergeShapes') {
     const edit = command.kind === 'presentation.importSlides' ? importPptxAstSlides
       : pptxShapeClipboardCommands.has(command.kind) ? pastePptxShapes
         : pptxGroupCommands.has(command.kind) ? editPptxShapeGroups
           : isPptxDrawingInsertion(command.kind) ? insertPptxDrawing
-            : pptxTextRangeCommands.has(command.kind) ? editPptxTextRange
+            : isPptxTextImageEdit(command) ? editPptxTextImageRange
               : isPptxPictureResourceEdit(command.kind) ? editPptxPictureResource
                 : pptxMathCommands.has(command.kind) ? editPptxMath
                   : command.kind === 'presentation.setShapeAdjustment' || command.kind === 'presentation.setShapePathPoint'
@@ -131,7 +142,7 @@ function applyOne(working, command, options) {
     };
   }
   let localEntries = working.sourceEntries;
-  let native = applyPptxAstCommand(working.ast, command, options);
+  let native = applyPptxAstCommand(working.ast, command, { ...options, sourceEntries: localEntries });
   if (!native && command.kind === 'presentation.duplicateSlide') {
     localEntries = materializePptxPresentationAst(working.ast, localEntries);
     native = applyPptxAstCommand(parsePptxPresentationAst(localEntries), command, options);
@@ -139,11 +150,17 @@ function applyOne(working, command, options) {
   if (native) {
     const validationEntries = materializePptxPresentationAst(native.ast, localEntries);
     validatePptxPackageForSave(validationEntries);
+    const result = native.textRelationshipsRemoved ? Object.freeze({
+      ...native,
+      changedParts: Object.freeze(changedArchiveParts(
+        materializePptxPresentationAst(working.ast, localEntries), validationEntries,
+      )),
+    }) : native;
     return {
       ast: native.ast,
       sourceEntries: localEntries,
       fallbackCount: working.fallbackCount,
-      result: native,
+      result,
     };
   }
   const entries = materializePptxPresentationAst(working.ast, working.sourceEntries);

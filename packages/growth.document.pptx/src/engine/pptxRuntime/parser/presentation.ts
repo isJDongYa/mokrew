@@ -12,13 +12,15 @@ export function parsePptxPresentationAst(entries: ReadonlyMap<string, Uint8Array
   const resourcePaths = new Set<string>();
   const resourceMimeTypes: Record<string, string> = {};
   const opaqueMarkup: PptxOpaqueMarkup[] = [];
+  const textBodiesBySlide = Object.create(null);
   const presentationModel = parsePptxPresentationModel(entries, (partPath: string, mimeType?: string) => {
     const normalized = normalizePartPath(partPath);
     if (!normalized) return '';
     resourcePaths.add(normalized);
     if (mimeType) resourceMimeTypes[normalized] = mimeType;
     return normalized;
-  }, inspection, partPath => readPptxMarkupPart(entries, partPath, item => opaqueMarkup.push(item)));
+  }, inspection, partPath => readPptxMarkupPart(entries, partPath, item => opaqueMarkup.push(item)),
+  (slideId, text) => { textBodiesBySlide[slideId] = text; });
   const slides = Object.freeze(presentationModel.slides.map((slide) => Object.freeze({
     ...slide,
     elements: decorateElements(slide.elements, slide),
@@ -49,6 +51,7 @@ export function parsePptxPresentationAst(entries: ReadonlyMap<string, Uint8Array
     kind: PPTX_PRESENTATION_AST_KIND,
     meta: presentation.meta,
     presentation,
+    textBodiesBySlide: Object.freeze(textBodiesBySlide),
     retiredIdentities: Object.freeze({
       slides: inspection.retiredSlideIds,
       shapes: Object.freeze(Object.fromEntries(inspection.parts.slides

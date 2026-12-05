@@ -129,10 +129,11 @@ export function parsePptxShapeTree({
   theme,
   inheritedTextStyles,
   placeholderListStyles,
+  captureTextBody,
 }) {
   if (!shapeTree) return Object.freeze([]);
   const relationshipMap = new Map(relationships.map((relationship) => [relationship.id, relationship]));
-  const context = { entries, relationshipMap, packageModel, addResource, theme, inheritedTextStyles, placeholderListStyles };
+  const context = { entries, relationshipMap, packageModel, addResource, theme, inheritedTextStyles, placeholderListStyles, captureTextBody };
   return Object.freeze(elementChildren(shapeTree).flatMap((node) => parseShapeTreeNode(node, context)));
 }
 
@@ -333,8 +334,9 @@ function parseShape(node, context) {
   const body = firstChild(node, 'txBody');
   const listStyle = firstChild(body, 'lstStyle');
   if (placeholder && listStyle) context.placeholderListStyles?.set(identity.id, listStyle);
-  const textBody = parsePptxTextBody(body, context.theme, context.relationshipMap, context.addResource, context,
-    context.inheritedTextStyles?.(placeholder));
+  const inheritedListStyles = context.inheritedTextStyles?.(placeholder);
+  context.captureTextBody?.(identity.id, body, placeholder, inheritedListStyles);
+  const textBody = parsePptxTextBody(body, context.theme, context.relationshipMap, context.addResource, context, inheritedListStyles);
   return Object.freeze({
     type: 'shape',
     ...identity,

@@ -499,9 +499,8 @@ function bulletElement(bullet, profile) {
 
 function textElement(value, profile) {
   const text = string(value, 'run text');
-  return ooxmlElement(ooxmlName('a', 't', profile.drawingml), text.startsWith(' ') || text.endsWith(' ')
-    ? [{ name: ooxmlName('xml', 'space', 'http://www.w3.org/XML/1998/namespace'), value: 'preserve' }]
-    : [], [{ kind: 'text', value: text }]);
+  // DrawingML a:t is xs:string, so its whitespace is preserved without an xml:space attribute.
+  return ooxmlElement(ooxmlName('a', 't', profile.drawingml), [], [{ kind: 'text', value: text }]);
 }
 
 function ensureTransform(shape, profile) {
@@ -691,7 +690,10 @@ export function replaceTextBodyCharacters(body, paragraphs) {
 function setElementText(element, value) {
   element.children = element.children.filter(({ kind }) => kind !== 'text' && kind !== 'cdata');
   element.children.unshift({ kind: 'text', value });
-  setOoxmlAttribute(element, ooxmlName('xml', 'space', 'http://www.w3.org/XML/1998/namespace'), value.startsWith(' ') || value.endsWith(' ') ? 'preserve' : undefined);
+  const drawingText = element.name.localName === 't'
+    && [OOXML_NAMESPACE.drawingml, OOXML_NAMESPACE.strictDrawingml].includes(element.name.namespaceUri);
+  setOoxmlAttribute(element, ooxmlName('xml', 'space', OOXML_NAMESPACE.xml),
+    !drawingText && (value.startsWith(' ') || value.endsWith(' ')) ? 'preserve' : undefined);
 }
 
 function validateParagraphs(value) {

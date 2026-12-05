@@ -6,7 +6,6 @@ import {
   applyPptxMediaPosterEdit, applyPptxReplaceAudioEdit, applyPptxReplaceImageEdit,
   applyPptxReplaceVideoEdit, applyPptxSvgPaintEdit,
 } from '../presentation/editorShapesMedia.js';
-import { applyPptxShapePictureFillEdit } from '../presentation/editorTextTransition.js';
 import { applyPptxDrawingObject3dEdit } from '../presentation/drawing3d.js';
 import { validatePptxPackageForSave } from '../presentation/validation.js';
 import { importPptxPictureSlides } from './pictureSlideImport.js';
@@ -16,7 +15,6 @@ const nativePictureEdits = new Map([
   ['presentation.addImage', applyPptxAddImageEdit],
   ['presentation.replaceImage', applyPptxReplaceImageEdit],
   ['presentation.setObject3d', applyPptxDrawingObject3dEdit],
-  ['presentation.setShapePictureFill', applyPptxShapePictureFillEdit],
   ['presentation.setSvgPaint', applyPptxSvgPaintEdit],
   ['presentation.setImageTransparency', applyPptxImageTransparencyEdit],
   ['presentation.setImageLuminance', applyPptxImageAppearanceEdit],
@@ -48,8 +46,7 @@ export function editPptxPictureResource(previous, ast, command) {
       : command.kind === 'presentation.setMediaPoster' ? 'posterResourceId'
         : command.kind === 'presentation.addMediaCaption' ? 'mediaCaptions'
       : command.kind === 'presentation.setSvgPaint' ? command.paint.channel
-          : command.kind === 'presentation.setShapePictureFill' ? 'fill'
-            : command.kind === 'presentation.setObject3d' ? 'appearance3d' : 'pictureEffects';
+          : command.kind === 'presentation.setObject3d' ? 'appearance3d' : 'pictureEffects';
   return {
     entries, ast: Object.freeze({ ...next, meta, dirtyNodeIds, presentation: Object.freeze({ ...next.presentation, meta }) }),
     result: Object.freeze({ changed: true, changedNodeIds: dirtyNodeIds, changedParts: Object.freeze(changedParts),

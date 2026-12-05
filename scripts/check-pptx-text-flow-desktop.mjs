@@ -1,9 +1,13 @@
 import assert from 'node:assert/strict';
-import { copyFileSync, mkdirSync, readFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { unzipSync } from 'fflate';
 
 const name = 'pptx-45-native-text-flow-and-fit.pptx';
+const expectedVerticalColumns = [
+  ['北岸観測記録', '南側連絡経路', '東岸設備庫', '西門仮通路'],
+  ['地下点検室', '観測区画甲', '遮断器室乙', '作業受付窓'],
+];
 export const pptxTextFlowFixtures = [name];
 
 export async function checkPptxTextFlowDesktop(context) {
@@ -18,6 +22,7 @@ export async function checkPptxTextFlowDesktop(context) {
   const editor = '.document-ribbon:not([hidden]) ';
   const filePath = join(project,name);
   const original = unzipSync(readFileSync(filePath));
+  const textFlowObservations = {};
   const exists = (selector,label) => until(() => evaluate('Boolean(' + ui(selector) + ')'),label);
   const ready = () => evaluate('document.fonts.ready.then(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true)))))');
   async function jump(index) {
@@ -86,24 +91,54 @@ export async function checkPptxTextFlowDesktop(context) {
     assert.equal(coordinates[0],'vertical-rl');
     assert.ok(coordinates[2].y > coordinates[1].y + 8 && Math.abs(coordinates[2].x - coordinates[1].x) < 3);
     assert.ok(coordinates[1].x > coordinates[3].x);
+    assert.equal(await evaluate(ui(shape(1,3) + ' .slide-text-overflow') + ' === null'),true);
+  }
+
+  async function verifyVerticalColumns(stage) {
     await exists(box(1,7) + ' .slide-text-column:nth-of-type(2) .slide-text-paragraph', 'vertical text reaches its second physical column');
     const columnLayout = await evaluate(`(() => {
       const body = ${ui(box(1,7))};
       const columns = [...body.querySelectorAll('.slide-text-column')];
       const char = ${characterRect};
-      const rects = columns.map(column => {
-        const text = column.querySelector('.slide-text-paragraph span').firstChild;
-        return { rect:column.getBoundingClientRect().toJSON(), mode:getComputedStyle(column).writingMode,
-          y:char(text,0).y, secondY:char(text,1).y };
-      });
-      return { order:getComputedStyle(body).direction, rects };
+      return {
+        order: getComputedStyle(body).direction, clipped: body.hasAttribute('data-slide-text-clipped'),
+        box: body.getBoundingClientRect().toJSON(),
+        columns: columns.map(column => ({
+          rect: column.getBoundingClientRect().toJSON(), mode: getComputedStyle(column).writingMode,
+          scrollWidth: column.scrollWidth, clientWidth: column.clientWidth,
+          paragraphs: Array.from(column.querySelectorAll('.slide-text-paragraph'), paragraph => {
+            const span = paragraph.querySelector('span');
+            const source = span.firstChild;
+            return {
+              text: source.data, size: getComputedStyle(span).fontSize,
+              rect: paragraph.getBoundingClientRect().toJSON(),
+              glyphs: Array.from({ length: source.length }, (_, index) => char(source, index).toJSON()),
+            };
+          }),
+        })),
+      };
     })()`);
+    textFlowObservations[stage] = columnLayout;
+    if (savedChecklistSamples) {
+      mkdirSync(savedChecklistSamples,{recursive:true});
+      writeFileSync(join(savedChecklistSamples, 'pptx-45-vertical-column-geometry.json'), JSON.stringify(textFlowObservations, null, 2) + '\n');
+    }
     assert.equal(columnLayout.order,'rtl');
-    const [right,left] = columnLayout.rects;
+    const [right,left] = columnLayout.columns;
     assert.ok(right.rect.x > left.rect.right + 20,JSON.stringify(columnLayout));
     assert.ok(right.rect.height > 150 && Math.abs(right.rect.height - left.rect.height) < 1);
-    assert.ok(columnLayout.rects.every(item => item.mode === 'vertical-rl' && item.secondY > item.y + 8));
-    assert.equal(await evaluate(ui(shape(1,3) + ' .slide-text-overflow') + ' === null'),true);
+    assert.deepEqual(columnLayout.columns.map(column => column.paragraphs.map(paragraph => paragraph.text)), expectedVerticalColumns, stage);
+    assert.equal(columnLayout.clipped, false, stage);
+    for (const column of columnLayout.columns) {
+      assert.equal(column.mode, 'vertical-rl');
+      for (const [index, paragraph] of column.paragraphs.entries()) {
+        const prior = column.paragraphs[index - 1];
+        if (prior) assert.ok(prior.glyphs[0].x > paragraph.glyphs[0].x, paragraph.text);
+        assert.ok(paragraph.glyphs.every((glyph, position) => glyph.left >= column.rect.left - 1 && glyph.right <= column.rect.right + 1
+          && glyph.top >= column.rect.top - 1 && glyph.bottom <= column.rect.bottom + 1
+          && (position === 0 || glyph.y > paragraph.glyphs[position - 1].y + 8)), paragraph.text);
+      }
+    }
   }
 
   await resize(1536,950);
@@ -111,7 +146,7 @@ export async function checkPptxTextFlowDesktop(context) {
   await single();
   await jump(1);
   await verifyNativeTextFlow();
-  await until(() => evaluate(ui(box(1,7) + '[data-slide-text-clipped]') + ' === null'), 'initial vertical columns fit their source frames');
+  await verifyVerticalColumns('open');
   await shot('checklist-pptx-45-cjk-bidi-and-vertical');
 
   await jump(2);
@@ -174,13 +209,11 @@ export async function checkPptxTextFlowDesktop(context) {
   await jump(1);
   await verifyNativeTextFlow();
   await shot('checklist-pptx-45-cjk-bidi-and-vertical-reopened');
-  const reopenedVerticalClipped = await evaluate('Boolean(' + ui(box(1,7) + '[data-slide-text-clipped]') + ')');
-  if (reopenedVerticalClipped) console.log('PPTX vertical multi-column layout reports clipping after reopen');
-  else passed('PPTX-R039');
+  await verifyVerticalColumns('reopen-and-navigate');
   if (savedChecklistSamples) {
     mkdirSync(savedChecklistSamples,{recursive:true});
     copyFileSync(filePath,join(savedChecklistSamples,'pptx-45-text-flow-desktop-reopened.pptx'));
   }
-  passed('PPTX-R037','PPTX-R038','PPTX-R040','PPTX-R041','PPTX-E161','PPTX-E163','PPTX-E164');
+  passed('PPTX-R037','PPTX-R038','PPTX-R039','PPTX-R040','PPTX-R041','PPTX-E161','PPTX-E163','PPTX-E164');
   await toggleMax(false);
 }

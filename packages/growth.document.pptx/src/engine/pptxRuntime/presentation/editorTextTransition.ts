@@ -31,6 +31,8 @@ import { replaceTextBodyCharacters } from './editorXmlSupport.js';
 import { setPaintElement, setShapePaint } from './editorXmlSupport.js';
 import { pptxNaturalPictureSize } from './pictureResources.js';
 import { normalizeSlideBackground } from './slideBackground.js';
+import { normalizePictureFillPlacement } from '../ast/pictureFills.js';
+import { writePictureFillPlacement } from './pictureFillMarkup.js';
 export function applyPptxShapeTextEdit(entries, command, options = {}) {
   const context = slideEditContext(entries, command.slideId);
   const shape = requiredShape(context.slideRoot, command.shapeId);
@@ -292,24 +294,6 @@ export function applyPptxShapeStyleEdit(entries, command) {
   if (previous) reconcilePptxTextRelationships(context, referencedPptxRelationshipIds(previous), []);
 }
 
-export function applyPptxShapePictureFillEdit(entries, command) {
-  const context = slideEditContext(entries, command.slideId);
-  const shape = requiredShape(context.slideRoot, command.shapeId);
-  if (shape.name.localName !== 'sp') throw new TypeError('PPTX picture fill requires a drawing shape');
-  assertShapeUnlocked(shape, 'noSelect', 'picture fill');
-  const { profile } = context.inspection;
-  const properties = ensureShapeProperties(shape, profile);
-  const previous = firstChildInNamespace(properties, 'blipFill', profile.drawingml);
-  setOoxmlAttribute(properties, ooxmlName('xmlns', 'a', OOXML_NAMESPACE.xmlns), profile.drawingml);
-  setOoxmlAttribute(properties, ooxmlName('xmlns', 'r', OOXML_NAMESPACE.xmlns), profile.relationshipAttributes);
-  const previousIds = previous ? referencedPptxRelationshipIds(previous) : new Set();
-  const relationships = [];
-  setPaintElement(properties, preparePicturePaint(context, previous, command.fill, relationships));
-  writeArchiveText(entries, context.slide.partPath, serializeOoxmlXml(context.slideDocument));
-  reconcilePptxTextRelationships(context, previousIds, relationships);
-  return shapeIdentity(shape);
-}
-
 export function applyPptxShapeMetadataEdit(entries, command) {
   const context = slideEditContext(entries, command.slideId);
   const shape = requiredShape(context.slideRoot, command.shapeId);
@@ -511,7 +495,7 @@ export function applyPptxSlideBackgroundEdit(entries, command) {
 }
 
 function preparePicturePaint(context, previous, fill, relationships) {
-  if (!fill || !['tile', 'stretch'].includes(fill.mode)) throw new TypeError('PPTX picture fill requires a tile or stretch mode');
+  const placement = normalizePictureFillPlacement(fill);
   const profile = context.inspection.profile;
   const drawing = (name, fields = {}, children = []) => ooxmlElement(ooxmlName('a', name, profile.drawingml),
     Object.entries(fields).map(([key, value]) => ({ name: ooxmlName('', key, ''), value: String(value) })), children);
@@ -533,28 +517,7 @@ function preparePicturePaint(context, previous, fill, relationships) {
     setOoxmlAttribute(blip, ooxmlName('r', 'embed', profile.relationshipAttributes), id);
     picture = drawing('blipFill', {}, [blip, drawing('srcRect')]);
   }
-  for (const mode of ['tile', 'stretch']) {
-    const old = firstChild(picture, mode);
-    if (old) removeNode(picture, old);
-  }
-  if (fill.mode === 'stretch') picture.children.push(drawing('stretch', {}, [drawing('fillRect')]));
-  else {
-    const scale = (value, axis) => {
-      const scale = value === undefined ? 100 : positiveFinite(value, 'picture tile scale ' + axis);
-      if (scale > 1000 || scale < 1) throw new RangeError('PPTX picture tile scales must be between 1 and 1000 percent');
-      return Math.round(scale * 1000);
-    };
-    const alignment = fill.tile?.alignment ?? 'tl';
-    if (!['tl', 't', 'tr', 'l', 'ctr', 'r', 'bl', 'b', 'br'].includes(alignment)) throw new TypeError('Invalid PPTX tile alignment');
-    const flip = fill.tile?.flip ?? 'none';
-    if (!['none', 'x', 'y', 'xy'].includes(flip)) throw new TypeError('Invalid PPTX tile flip mode');
-    picture.children.push(drawing('tile', {
-      sx: scale(fill.tile?.scaleX, 'x'), sy: scale(fill.tile?.scaleY, 'y'),
-      tx: textCoordinate32(finite(fill.tile?.offsetX ?? 0, 'picture tile offset') / 12_700, 'picture tile x'),
-      ty: textCoordinate32(finite(fill.tile?.offsetY ?? 0, 'picture tile offset') / 12_700, 'picture tile y'),
-      algn: alignment, flip,
-    }));
-  }
+  writePictureFillPlacement(picture, placement, profile);
   return picture;
 }
 
