@@ -8,7 +8,7 @@ import {
 import { copiedPptxCommentId } from '../presentation/modernCommentCopies.js';
 import { allocatePptxNativeId, PPTX_MAX_SLIDE_ID } from './nodeIdentity.js';
 import { copyPptxMediaSources } from './mediaResources.js';
-import { copyPptxModernCommentChanges } from './modernCommentChanges.js';
+import { copyPptxModernCommentAnchor, copyPptxModernCommentChanges } from './modernCommentChanges.js';
 
 const DEFAULT_BACKGROUND = Object.freeze({
   kind: 'properties',
@@ -157,7 +157,7 @@ export function duplicatePptxAstSlide(ast, command, copyTextBodies) {
       return Object.freeze({
         ...copy,
         id: commentId,
-        anchor: copy.anchor?.slideId === source.id ? Object.freeze({ ...copy.anchor, slideId }) : copy.anchor,
+        anchor: copyPptxModernCommentAnchor(copy.anchor, source.id, slideId),
         partPath: undefined,
         meta: createNodeMeta({ nodeId: `pptx:modern-comment:${slideId}:${commentId}`, dirtyState: 'created', extensionSlots: [] }),
         replies: Object.freeze(copy.replies.map(reply => {

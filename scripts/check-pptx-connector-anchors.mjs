@@ -33,7 +33,7 @@ function checkFinalConnections(session) {
   }
 }
 
-test('PPTX-E175 attaches a native connector to the selected shape site and keeps it seated while the target moves', () => {
+test('PPTX-A023 and E175 keep the native connector associated with its selected shape sites while a target moves', async () => {
   const session = open();
   try {
     const originalConnector = shape(session,'8');
@@ -43,12 +43,20 @@ test('PPTX-E175 attaches a native connector to the selected shape site and keeps
     assert.ok(session.serialize().equals(original));
     assert.equal(session.apply(connect).changed,true);
     checkFinalConnections(session);
+    const locate = id => session.preview({ view: 'pptx-agent-ast', selector: {
+      scope: 'shape', slideId: slide(session).id, shapeId: id,
+    }}).pptx.shape;
+    const association = locate('8');
+    assert.deepEqual(association.startConnection,{ shapeId:'6',index:1 });
+    assert.deepEqual(association.endConnection,{ shapeId:'5',index:1 });
+    const targetId = locate(association.startConnection.shapeId).nodeId;
     assert.equal(session.apply(connect).changed,false);
     const newBounds = { ...shape(session,'6').bounds, x: shape(session,'6').bounds.x + 380000 };
     const move = session.apply({ kind:'presentation.setShapeTransform',slideId:slide(session).id,shapeId:'6',bounds:newBounds });
     assert.equal(move.changed,true);
     assert.ok(move.changedNodeIds.some(id => id.endsWith(':8')));
     checkFinalConnections(session);
+    assert.equal(locate(locate('8').startConnection.shapeId).nodeId,targetId);
     assert.equal(session.state().legacyFallbackCount,0);
     const written = session.serialize();
     const updated = readOoxmlArchive(written);
@@ -59,6 +67,7 @@ test('PPTX-E175 attaches a native connector to the selected shape site and keeps
       checkFinalConnections(reopened);
       assert.deepEqual(shape(reopened,'8').line,originalConnector.line);
       assert.equal(shape(reopened,'8').geometry.preset,originalConnector.geometry.preset);
+      assert.equal((await reopened.validateSchema({})).invalidParts,0);
     } finally { reopened.close() }
     mkdirSync(output,{recursive:true});
     writeFileSync(join(output,'pptx-43-connector-anchors-native-reopened.pptx'),written);

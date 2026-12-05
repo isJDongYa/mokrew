@@ -50,6 +50,7 @@ import { sheetRibbon } from './office-sheet.js';
 import { openWorkbookPackageInspection } from './workbook-package-inspection.js';
 import { openPresentationPackageInspection } from './presentation-package-inspection.js';
 import { composeSlideComment, mountSlideComments } from './slide-comments.js';
+import type { SlideCommentTarget } from './slide-comments.js';
 import { openWorkbookSourceCompatibility } from './workbook-source-compatibility.js';
 import type { SheetAuditAction } from './office-sheet.js';
 import { slideNotes, slidesRibbon } from './office-slides.js';
@@ -2242,16 +2243,26 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     if (document?.mode === 'read') renderInspector();
   }
 
-  function locateSlideComment(key: string, page: number, shapeId?: string): void {
+  function locateSlideComment(key: string, page: number, { shapeId, range }: SlideCommentTarget): void {
     slideCommentSelection.active = key;
     openPage?.(page);
     const surface = documentRoot.querySelector<HTMLElement>(`.slide-surface[data-document-page="${page}"]`);
-    const target = shapeId ? surface?.querySelector<HTMLElement>(`[data-slide-shape="${CSS.escape(shapeId)}"]`) : undefined;
-    if (target) {
-      if (document?.mode === 'edit') selectSlideShape(target, undefined);
+    const id = shapeId && CSS.escape(shapeId);
+    const target = id ? surface?.querySelector<HTMLElement>(`[data-slide-text-object="slide:${id}"]`) : undefined;
+    if (target && shapeId) {
+      if (document?.mode === 'edit') {
+        selectSlideShape(target, undefined);
+        const slideId = text(currentSlide().id);
+        if (range && slideId) {
+          slideTextRange = { slideId, shapeId, ...range };
+          paintSlideTextRange();
+        }
+      }
       target.tabIndex = -1;
       target.focus({ preventScroll: true });
       target.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    } else if (document?.mode === 'edit' && surface) {
+      setSlideSelection([], surface);
     }
     renderInspector();
   }

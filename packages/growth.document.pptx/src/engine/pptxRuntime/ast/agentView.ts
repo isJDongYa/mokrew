@@ -147,7 +147,7 @@ function commentSummary(comment: Comment, textLimit: number) {
     anchor: comment.anchor, title: comment.title, startDate: comment.startDate, dueDate: comment.dueDate,
     assignedAuthorIds: comment.assignedAuthorIds, completionPercent: comment.completionPercent,
     replyCount: comment.replies?.length ?? 0, reactionCount: comment.reactions?.length ?? 0,
-    ...excerpt(comment.text, textLimit),
+    ...(comment.text === undefined ? {} : excerpt(comment.text, textLimit)),
   };
 }
 

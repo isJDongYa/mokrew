@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { duplicatePptxAstGroup } from './duplicateShape.js';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 import { pptxTableThemeColors } from '../presentation/drawingModel.js';
 import { normalizePptxTablePaint, pptxTablePaintRegion } from '../presentation/tablePaint.js';
@@ -37,6 +38,7 @@ export function applyPptxAstCommand(ast, command, options = {}) {
   if (command.kind === 'presentation.moveSlide') return moveSlide(ast, command);
   if (command.kind === 'presentation.addSlide') return addPptxAstSlide(ast, command);
   if (command.kind === 'presentation.duplicateSlide') return duplicatePptxAstSlide(ast, command, copyPptxTextBodies);
+  if (command.kind === 'presentation.duplicateShape') return duplicatePptxAstGroup(ast, command);
   if (command.kind === 'presentation.deleteSlide') return deletePptxAstSlide(ast, command);
   if (command.kind === 'presentation.setSlideLayout') return setPptxAstSlideLayout(ast, command);
   if (command.kind === 'presentation.setViewProperties') return setPptxAstViewProperties(ast, command);

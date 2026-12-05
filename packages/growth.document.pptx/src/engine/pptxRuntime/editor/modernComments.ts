@@ -119,6 +119,7 @@ function editThread(ast, slide, thread, command, clock) {
     const fields = normalizePptxModernCommentUpdate(command, slide, authors);
     if (Object.entries(fields).every(([key, value]) => JSON.stringify(node[key]) === JSON.stringify(value))) return;
     updated = { ...node, ...fields };
+    if (Object.hasOwn(fields, 'text') && fields.text === undefined) delete updated.text;
     if (fields.assignedAuthorIds) {
       updated.assignedAuthors = Object.freeze(fields.assignedAuthorIds.map((id) => authors.find((author) => author.id === id)));
     }

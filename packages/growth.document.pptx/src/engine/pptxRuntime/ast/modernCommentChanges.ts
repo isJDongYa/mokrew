@@ -1,10 +1,19 @@
 // @ts-nocheck
 import { copiedPptxCommentId } from '../presentation/modernCommentCopies.js';
 
+export function copyPptxModernCommentAnchor(anchor, sourceSlideId, copySlideId) {
+  if (anchor?.kind === 'multiple') return Object.freeze({
+    ...anchor,
+    targets: Object.freeze(anchor.targets.map(target => copyPptxModernCommentAnchor(target, sourceSlideId, copySlideId))),
+  });
+  return anchor?.slideId === sourceSlideId ? Object.freeze({ ...anchor, slideId: copySlideId }) : anchor;
+}
+
 export function copyPptxModernCommentChanges(changes, sourceSlideId, copySlideId) {
   const copyId = (value) => copiedPptxCommentId(value, copySlideId);
-  const copyAnchor = (fields) => fields.anchor?.slideId === sourceSlideId
-    ? { ...fields, anchor: Object.freeze({ ...fields.anchor, slideId: copySlideId }) } : fields;
+  const copyAnchor = (fields) => !fields.anchor ? fields : {
+    ...fields, anchor: copyPptxModernCommentAnchor(fields.anchor, sourceSlideId, copySlideId),
+  };
   return Object.freeze((changes ?? []).filter(({ slideId }) => slideId === sourceSlideId).map((change) => {
     const { kind, commentId, replyId, node, fields } = change;
     const copy = { ...change, slideId: copySlideId };

@@ -297,6 +297,7 @@ try {
       print: ['./check-pptx-print-desktop.mjs', 'pptxPrintFixtures', 'checkPptxPrintDesktop'],
       themes: ['./check-pptx-themes-desktop.mjs', 'pptxThemeFixtures', 'checkPptxThemesDesktop'],
       comments: ['./check-pptx-comments-desktop.mjs', 'pptxCommentsFixtures', 'checkPptxCommentsDesktop'],
+      commentMonikers: ['./check-pptx-comment-monikers-desktop.mjs', 'pptxCommentMonikersFixtures', 'checkPptxCommentMonikersDesktop'],
       catalog: ['./check-pptx-catalog-desktop.mjs', 'pptxCatalogFixtures', 'checkPptxCatalogDesktop'],
       embeddedFonts: ['./check-pptx-embedded-fonts-desktop.mjs', 'pptxEmbeddedFontFixtures', 'checkPptxEmbeddedFontsDesktop'],
       fontMtx: ['./check-pptx-font-mtx-desktop.mjs', 'pptxFontMtxFixtures', 'checkPptxFontMtxDesktop'],
@@ -308,6 +309,7 @@ try {
       astIO: ['./check-pptx-ast-io-desktop.mjs', 'pptxAstIoFixtures', 'checkPptxAstIoDesktop'],
       presentationGraph: ['./check-pptx-presentation-graph-desktop.mjs', 'pptxPresentationGraphFixtures', 'checkPptxPresentationGraphDesktop'],
       drawingTree: ['./check-pptx-drawing-tree-desktop.mjs', 'pptxDrawingTreeFixtures', 'checkPptxDrawingTreeDesktop'],
+      drawingOrder: ['./check-pptx-drawing-order-desktop.mjs', 'pptxDrawingOrderFixtures', 'checkPptxDrawingOrderDesktop'],
       oleFallback: ['./check-pptx-ole-fallback-desktop.mjs', 'pptxOleFallbackFixtures', 'checkPptxOleFallbackDesktop'],
       oleAttachments: ['./check-pptx-attachments-desktop.mjs', 'pptxAttachmentsFixtures', 'checkPptxAttachmentsDesktop'],
       diagrams: ['./check-pptx-diagrams-desktop.mjs', 'pptxDiagramFixtures', 'checkPptxDiagramsDesktop'],
@@ -325,7 +327,9 @@ try {
       diagramStyle: ['./check-pptx-diagram-style-desktop.mjs', 'pptxDiagramStyleFixtures', 'checkPptxDiagramStyleDesktop'],
       companionSorter: ['./check-pptx-companion-sorter-desktop.mjs', 'pptxCompanionSorterFixtures', 'checkPptxCompanionSorterDesktop'],
       slideRelationships: ['./check-pptx-slide-relationships-desktop.mjs', 'pptxSlideRelationshipFixtures', 'checkPptxSlideRelationshipsDesktop'],
+      slideJumps: ['./check-pptx-slide-jumps-desktop.mjs', 'pptxSlideJumpFixtures', 'checkPptxSlideJumpsDesktop'],
       dirtySlideCopy: ['./check-pptx-dirty-slide-copy-desktop.mjs', 'pptxDirtySlideCopyFixtures', 'checkPptxDirtySlideCopyDesktop'],
+      groupDuplication: ['./check-pptx-group-duplication-desktop.mjs', 'pptxGroupDuplicationFixtures', 'checkPptxGroupDuplicationDesktop'],
       imageOnly: ['./check-pptx-image-only-desktop.mjs', 'pptxImageOnlyFixtures', 'checkPptxImageOnlyDesktop'],
       largeGeometry: ['./check-pptx-large-geometry-desktop.mjs', 'pptxLargeGeometryFixtures', 'checkPptxLargeGeometryDesktop'],
       ink: ['./check-pptx-ink-desktop.mjs', 'pptxInkFixtures', 'checkPptxInkDesktop'],
@@ -801,6 +805,20 @@ try {
       socket.send(JSON.stringify({ id: request, method, params }));
     });
   };
+  const cdpEvent = method => new Promise((resolve, reject) => {
+    const receive = event => {
+      const message = JSON.parse(event.data);
+      if (message.method !== method) return;
+      clearTimeout(timeout);
+      socket.removeEventListener('message', receive);
+      resolve(message.params);
+    };
+    const timeout = setTimeout(() => {
+      socket.removeEventListener('message', receive);
+      reject(new Error('Missing Chromium event: ' + method));
+    }, 8000);
+    socket.addEventListener('message', receive);
+  });
   const evaluate = async expression => {
     const reply = await call('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
     if (reply.exceptionDetails) throw new Error(reply.exceptionDetails.exception?.description ?? reply.exceptionDetails.text);
@@ -1574,7 +1592,7 @@ try {
   for (const checkPptx of pptxScenarios) {
     await checkPptx({ openOffice, activeDocument, reopenSavedOffice, saveDocument, evaluate, until, shot, passed,
       hit, click, valueOf, toggleMax, resize, project, savedChecklistSamples, host, call, pressEnter, mouseClick, ui, mediaFixture,
-      waitForForm, readable, tree, desktopPid, referenceDraft, mousePoint });
+      waitForForm, readable, tree, desktopPid, referenceDraft, mousePoint, cdpEvent });
     if (await evaluate(`document.querySelectorAll('.dock').length === 1 && Boolean(${ui('[data-window=editor] .dock-nav-menu')})`)) {
       await toggleMax(false);
     }

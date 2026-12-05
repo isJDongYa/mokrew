@@ -374,7 +374,7 @@ function editableTextMarkup(native, element, pending, profile) {
   return body;
 }
 
-export function copyPptxTextBodies(ast, slide) {
+export function copyPptxTextBodies(ast, slide, elements = slide.elements) {
   const original = ast.textBodiesBySlide?.[slide.id];
   let boxes;
   const profile = textMarkupProfile(ast);
@@ -390,7 +390,7 @@ export function copyPptxTextBodies(ast, slide) {
       if (shape.children) visit(shape.children);
     }
   };
-  visit(slide.elements);
+  visit(elements);
   return boxes ? Object.freeze({ ...original, boxes: Object.freeze(boxes) }) : original;
 }
 

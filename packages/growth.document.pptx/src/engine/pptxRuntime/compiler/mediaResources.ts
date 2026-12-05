@@ -14,7 +14,7 @@ import {
 } from '../presentation/editorXmlSupport.js';
 import { appendPptxCaptionMarkup, createPptxMediaExtension, createPptxMediaPicture } from '../presentation/mediaMarkup.js';
 
-export function writePptxMediaResources(entries, ast) {
+export function writePptxMediaResources(entries, ast, phase) {
   for (const slide of ast.presentation.slides) {
     const changes = ast.mediaResourceChanges?.[slide.id];
     if (!changes) continue;
@@ -22,6 +22,7 @@ export function writePptxMediaResources(entries, ast) {
     collectMedia(slide.elements, media);
     const edits = Object.entries(changes).sort(([, a], [, b]) => (a.inserted ?? Infinity) - (b.inserted ?? Infinity));
     for (const [shapeId, edit] of edits) {
+      if (phase && (phase === 'inserted') !== (edit.inserted !== undefined)) continue;
       const element = media.get(shapeId);
       if (element) writeMediaShape(entries, slide.id, element, edit, ast.mediaAssets);
     }

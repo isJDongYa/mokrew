@@ -41,6 +41,7 @@ import { materializePptxRetiredIdentities } from './identityMarkup.js';
 import { writePptxCustomProperties } from './customProperties.js';
 import { writePptxShapePictureFill } from './shapePictureFill.js';
 import { discardUnreferencedPptxAssets, writePptxMediaResources } from './mediaResources.js';
+import { writePptxGroupCopy } from './duplicateShape.js';
 import { writePptxModernComments } from './modernComments.js';
 import { writePptxPrintProperties } from './printProperties.js';
 import { PPTX_PRINT_PROPERTIES_NODE } from '../ast/printProperties.js';
@@ -85,17 +86,43 @@ export function materializePptxPresentationAst(ast, sourceEntries) {
 }
 
 function materializeSlideChanges(entries, ast, dirtyNodeIds) {
-  writePptxMediaResources(entries, ast);
+  writePptxMediaResources(entries, ast, 'inserted');
   for (const edit of ast.shapeStructureEdits) {
     if (edit.kind === 'presentation.setConnectorConnections') applyPptxConnectorConnectionsEdit(entries, edit);
+    else if (edit.kind === 'presentation.duplicateShape' && edit.snapshot) materializeGroupCopy(entries, edit);
     else applyPptxShapeStructureEdit(entries, edit);
   }
+  writePptxMediaResources(entries, ast, 'existing');
   for (const edit of ast.tableEdits) materializeTableEdit(entries, edit);
   for (const edit of ast.commentEdits) materializeCommentEdit(entries, edit);
   for (const slide of ast.presentation.slides) materializeSlide(entries, ast, slide, dirtyNodeIds);
   writePptxModernComments(entries, ast);
   for (const edit of ast.chartDataEdits) applyPptxChartDataEdit(entries, edit);
   for (const edit of ast.drawingEffectEdits ?? []) writePptxDrawingObjectEffect(entries, edit);
+}
+
+function materializeGroupCopy(entries, edit) {
+  writePptxGroupCopy(entries, edit);
+  const { slideId, snapshot } = edit;
+  const dirtyFields = Object.fromEntries(Object.entries(snapshot.dirtyFields).map(([shapeId, fields]) =>
+    [`pptx:shape:${slideId}:${shapeId}`, fields]));
+  const dirtyIds = new Set(Object.keys(dirtyFields));
+  const properties = {
+    dirtyFields,
+    textBodiesBySlide: { [slideId]: { boxes: snapshot.boxes } },
+    textPictureAssets: Object.fromEntries(Object.entries(snapshot.textPictureAssets).map(([part, asset]) =>
+      [part, { ...asset, slideIds: [slideId] }])),
+    pictureFillAssets: snapshot.pictureFillAssets,
+  };
+  if (snapshot.mediaChanges) writePptxMediaResources(entries, {
+    presentation: { slides: [{ id: slideId, elements: [snapshot.copy] }] },
+    mediaResourceChanges: { [slideId]: snapshot.mediaChanges },
+    mediaAssets: snapshot.mediaAssets,
+  });
+  for (const change of snapshot.tableEdits) materializeTableEdit(entries, { ...change, slideId });
+  for (const element of flattenElements([snapshot.copy])) materializeElement(entries, properties, { id: slideId }, element, dirtyIds);
+  for (const change of snapshot.chartDataEdits) applyPptxChartDataEdit(entries, { ...change, slideId });
+  for (const change of snapshot.drawingEffectEdits) writePptxDrawingObjectEffect(entries, { ...change, slideId });
 }
 
 function materializeSlide(entries, ast, slide, dirtyNodeIds) {

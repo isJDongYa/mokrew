@@ -25,7 +25,7 @@ import { createPptxChart } from './chartCreation.js';
 import { CHART_WORKBOOK_TYPE } from '@mokrew/document/drawing/chart-creation';
 import { arrangeTopLevelPptxShapes } from './shapeArrangement.js';
 import { validatePptxTransitionEffect } from './transitionValidation.js';
-import { relativePptxShapePosition } from './shapeOrder.js';
+import { writePptxDrawingOrder } from './shapeOrderWriteback.js';
 import { PPTX_MEDIA_TRACK_RELATIONSHIP } from './editorConstants.js';
 import { SLIDE_CONTENT_TYPE, NOTES_CONTENT_TYPE, COMMENTS_CONTENT_TYPE, COMMENT_AUTHORS_CONTENT_TYPE, LEGACY_COMMENT_PRESENCE_EXTENSION_URI, CHART_CONTENT_TYPE, IMAGE_FORMATS, VIDEO_FORMATS, AUDIO_FORMATS, SLIDE_SIZE_TYPES, CATEGORY_VALUE_CHARTS, INSERTABLE_PRESET_SHAPES, INSERTABLE_CONNECTOR_PRESETS, BASIC_ENTRANCE_ANIMATIONS, ANIMATION_TRIGGER_NODE_TYPES, SAFE_PPTX_TEXT_ACTIONS, PPTX_RELATIVE_SHAPE_ACTIONS, SECTION_EXTENSION_URI, MEDIA_EXTENSION_URI, MEDIA_RELATIONSHIP_TYPE } from './editorConstants.js';
 import { slideEditContext, requiredSlide, requiredShape, drawingLockContext, setShapeLocks, directShapeIdentity, shapeLockEnabled, assertShapeUnlocked, explicitShapeTransform, assertShapeTransformUnlocked, selectedTopLevelShapes, assertShapeArrangementUnlocked, projectedArrangementBounds, allShapeNodes, shapeIdentity, placeholderType, ensureTextBody, createTextBody, replaceTextBodyParagraphs, paragraphElement, textCharacterPropertiesElement, tabStopListElement, highlightElement, runHyperlinkElement, textSpacingElement, bulletElement, textElement, ensureTransform, transformElement, ensureShapeProperties, setSolidFill, solidFillElement, setLine, removeFillChildren, replaceOrderedChildren, replaceString, distributeText, setElementText, validateParagraphs, validateBounds, allocateSlideId, allocateShapeId, allocateRelationshipId, allocateSiblingPart, allocatePart, relationshipPart, relativeTarget, deletePart, insertionPosition, existingPosition, insertElementAt, insertBeforeNamedChildren, ensureChild, findParent, removeNode, root, elementChildren, elementChildrenInNamespace, firstChildInNamespace, firstChild, allDescendants, descendants, firstDescendant, attribute, elementText, paragraphAlignment, validateColor, validatedId, nonemptyString, string, safeInteger, positiveSafeInteger, nonnegativeInteger, finite, textCoordinate32, positiveFinite, nonnegativeFinite, percentageNumber, requiredBoolean, xmlToken } from './editorXmlSupport.js';
@@ -152,27 +152,9 @@ export function applyPptxShapeStructureEdit(entries, command) {
     return;
   }
   if (command.kind === 'presentation.reorderShape') {
-    const target = requiredShape(context.slideRoot, command.shapeId);
-    const parent = findParent(context.slideRoot, target);
-    if (!parent || !['spTree', 'grpSp'].includes(parent.name?.localName)) {
-      throw new Error(`PPTX shape has no reorderable drawing parent: ${command.shapeId}`);
+    if (writePptxDrawingOrder(context.slideRoot, command)) {
+      writeArchiveText(entries, context.slide.partPath, serializeOoxmlXml(context.slideDocument));
     }
-    const siblings = topLevelShapeNodes(parent);
-    const current = siblings.indexOf(target);
-    const position = command.relativeToShapeId === undefined ? nonnegativeInteger(command.position, 'position')
-      : relativePptxShapePosition(current, siblings.indexOf(requiredShape(context.slideRoot, command.relativeToShapeId)), command.placement);
-    if (position >= siblings.length) throw new RangeError(`PPTX shape z-order position must be between 0 and ${siblings.length - 1}: ${position}`);
-    if (current !== position) {
-      removeNode(parent, target);
-      const remaining = topLevelShapeNodes(parent);
-      const successor = remaining[position];
-      if (successor) parent.children.splice(parent.children.indexOf(successor), 0, target);
-      else {
-        const predecessor = remaining.at(-1);
-        parent.children.splice(predecessor ? parent.children.indexOf(predecessor) + 1 : parent.children.length, 0, target);
-      }
-    }
-    writeArchiveText(entries, context.slide.partPath, serializeOoxmlXml(context.slideDocument));
     return;
   }
   if (command.kind === 'presentation.ungroupShape') {

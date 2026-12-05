@@ -975,6 +975,7 @@
 .slide-comment-controls .field, .slide-comment-controls select { width: 100%; min-inline-size: 0 }
 .slide-comment-actions { display: flex; gap: 3px }
 .slide-comment-card p { margin: 0 }
+.slide-comment-targets { display: grid; justify-items: start; gap: 3px; padding-inline-start: 6px }
 .slide-comment-empty { padding: 7px }
 .office-form-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px; align-items: end }
 .office-form-row .field { grid-column: 1 }
