@@ -110,12 +110,34 @@ async function bridge() {
 
 const exactQuery = expected => 'name=' + expected.attribute + ' parent=' + expected.owner + ' path=' + expected.path;
 
+function readAttributeValue(session, request, initial) {
+  if (initial.rawNextOffset === undefined && initial.valueNextOffset === undefined) return initial;
+  let page = initial;
+  let raw = page.raw;
+  let value = page.value;
+  while (page.rawNextOffset !== undefined || page.valueNextOffset !== undefined) {
+    const next = session.inspectPackage({ ...request, sourceRawOffset: page.rawNextOffset ?? page.rawLength,
+      sourceValueOffset: page.valueNextOffset ?? page.valueLength });
+    assert.equal(next.total, 1, request.query);
+    page = next.rows[0].detail;
+    assert.equal(page.rawOffset, raw.length, request.query);
+    assert.equal(page.valueOffset, value.length, request.query);
+    assert.ok(page.raw.length + page.value.length > 0, request.query);
+    raw += page.raw;
+    value += page.value;
+  }
+  assert.equal(raw.length, initial.rawLength, request.query);
+  assert.equal(value.length, initial.valueLength, request.query);
+  return { ...initial, raw, value, rawNextOffset: undefined, valueNextOffset: undefined, truncated: undefined };
+}
+
 function readWitness(session, expected, exactPaths) {
   const query = exactPaths ? exactQuery(expected) : 'name=' + expected.attribute + ' parent=' + expected.owner;
+  const request = { section: 'source-attributes', part: expected.part, query };
   let offset = 0;
   const records = [];
   while (true) {
-    const page = session.inspectPackage({ section: 'source-attributes', part: expected.part, query, offset });
+    const page = session.inspectPackage({ ...request, offset });
     records.push(...page.rows);
     offset += page.pageSize;
     if (offset >= page.total) break;
@@ -123,7 +145,7 @@ function readWitness(session, expected, exactPaths) {
   const found = records.filter(({ detail }) => detail.path === expected.path && detail.name === expected.attribute);
   assert.equal(found.length, 1, query);
   if (exactPaths) assert.equal(records.length, 1, 'The native query resolves one authored owner path: ' + query);
-  const { detail } = found[0];
+  const detail = exactPaths ? readAttributeValue(session, request, found[0].detail) : found[0].detail;
   assert.equal(detail.parent, expected.owner, query);
   assert.equal(detail.value, expected.value, query);
   assert.match(detail.quote, /^["']$/u);

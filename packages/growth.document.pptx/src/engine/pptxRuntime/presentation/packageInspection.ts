@@ -100,7 +100,8 @@ export function inspectPptxSourceEntries(entries: Entries, sourceName: string, p
   if (sourceView) {
     if (!xmlParts.includes(path)) throw new Error('请选择当前演示文稿中的 XML 部件。');
     return { section, part: path, xmlParts, offset, pageSize,
-      ...inspectPresentationXmlSource(entries.get(path)!, path, section, query, offset, pageSize, signal) };
+      ...inspectPresentationXmlSource(entries.get(path)!, path, section, query, offset, pageSize,
+        { raw: request.sourceRawOffset, decoded: request.sourceValueOffset }, signal) };
   }
   let rows: Row[] = [];
   if (section === 'overview') {

@@ -301,7 +301,6 @@ def analyze_vml(profile, envelope, known, source_envelope=None, source_mapping=N
         return {}, [{"path": "/xml[1]", "reason": "Unexpected envelope attributes or text"}], Counter(), []
     physical = xml_paths(envelope)
     raw_envelope = source_envelope if source_envelope is not None else envelope
-    projected_to_source = source_mapping or {}
     observations = {}
     failures = []
     unbound = Counter()
@@ -312,7 +311,7 @@ def analyze_vml(profile, envelope, known, source_envelope=None, source_mapping=N
         if not owner_schema.startswith("vml-") or (child.tail or "").strip():
             failures.append({"path": physical[child], "reason": "Unvalidated VML envelope content"})
             continue
-        mapping = {local: projected_to_source.get(physical[node], physical[node])
+        mapping = {local: physical[node] if source_mapping is None else source_mapping[physical[node]]
                    for node, local in xml_paths(child).items()}
         data, errors, outside, _ = analyze(profile, child, raw_envelope, mapping, known)
         failures.extend({"path": physical[child], "schemaPath": error["path"], "reason": error["reason"]} for error in errors)
@@ -373,7 +372,11 @@ def scan(root, known, extensions, profiles, bridge, paths, report_path):
                     native = read_xml(payload)
                     uri = namespace(native.tag)
                     profile = profiles["OPC"] if uri in profiles["OPC"].parts else package_profile
-                    if part in vml_parts:
+                    has_mce = uses_mce(native)
+                    if part in vml_parts and has_mce:
+                        records, failures, unbound = {}, [], Counter()
+                        status = "authored MCE VML envelope"
+                    elif part in vml_parts:
                         records, failures, unbound, _ = analyze_vml(profile, native, known)
                         status = "invalid VML payload XSD" if failures else "valid VML payload XSD"
                     else:
@@ -389,7 +392,7 @@ def scan(root, known, extensions, profiles, bridge, paths, report_path):
                     for key, event in records.items():
                         witnesses[key].setdefault("raw", dict(file=name, sha256=info["sha256"], part=part, **event))
 
-                    if part in vml_parts and uses_mce(native):
+                    if part in vml_parts and has_mce:
                         records, failures, unbound, _ = authored_vml(profile, native, known, bridge, part, payload)
                         status = "invalid MCE-effective VML payload XSD" if failures else "valid MCE-effective VML payload XSD"
                         unmatched.update(unbound)
@@ -398,7 +401,7 @@ def scan(root, known, extensions, profiles, bridge, paths, report_path):
                             issues.append({"file": name, "part": part, "lane": "mce-effective", "errors": failures[:5]})
                         for key, event in records.items():
                             witnesses[key].setdefault("mce-effective", dict(file=name, sha256=info["sha256"], part=part, **event))
-                    elif uses_mce(native):
+                    elif has_mce:
                         effective = bridge.ask(mode="effective", part=part, base64=b64encode(payload).decode(),
                                                supported=supported[label])
                         if "error" in effective:

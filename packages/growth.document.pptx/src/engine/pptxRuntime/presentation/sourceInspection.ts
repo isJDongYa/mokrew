@@ -8,9 +8,37 @@ type Span = { start: number; end: number };
 type AttributeSpan = { start: number; valueStart: number; valueEnd: number };
 type Value = string | number | boolean | undefined;
 type Result = { key: string; detail: Record<string, Value> };
+type SourceOffsets = { raw?: unknown; decoded?: unknown };
+type AttributeSelection = { name: string; path: string; offsets: SourceOffsets };
 
 const expanded = ({ namespaceUri, localName }: Name) => namespaceUri ? '{' + namespaceUri + '}' + localName : localName;
 const previewLimit = 768;
+const valuePageSize = 16_384;
+
+function textBoundary(value: string, index: number) {
+  return /[\uDC00-\uDFFF]/u.test(value.charAt(index)) ? index - 1 : index;
+}
+
+function valuePage(text: string, requested: unknown) {
+  const validOffset = typeof requested === 'number' && Number.isSafeInteger(requested) ? Math.max(0, requested) : 0;
+  const offset = textBoundary(text, Math.min(validOffset, text.length));
+  const end = textBoundary(text, Math.min(offset + valuePageSize, text.length));
+  return { text: text.slice(offset, end), offset, next: end < text.length ? end : undefined, length: text.length };
+}
+
+function attributeText(source: string, value: string, valueStart: number, valueEnd: number, offsets?: SourceOffsets) {
+  if (!offsets) {
+    const cut = textBoundary(source, Math.min(valueEnd, valueStart + previewLimit));
+    const decodedEnd = textBoundary(value, Math.min(value.length, previewLimit));
+    return { raw: source.slice(valueStart, cut), value: value.slice(0, decodedEnd),
+      truncated: cut < valueEnd || decodedEnd < value.length || undefined };
+  }
+  const raw = valuePage(source.slice(valueStart, valueEnd), offsets.raw);
+  const decoded = valuePage(value, offsets.decoded);
+  return { raw: raw.text, value: decoded.text, rawLength: raw.length, valueLength: decoded.length,
+    rawOffset: raw.offset, valueOffset: decoded.offset, rawNextOffset: raw.next, valueNextOffset: decoded.next,
+    truncated: raw.offset > 0 || decoded.offset > 0 || raw.next !== undefined || decoded.next !== undefined || undefined };
+}
 
 function coordinate(lines: readonly number[], start: number) {
   let low = 0, high = lines.length;
@@ -24,7 +52,7 @@ function coordinate(lines: readonly number[], start: number) {
 
 function* records(nodes: Child[], source: string, locations: WeakMap<Element, Span>,
   attributes: WeakMap<Attribute, AttributeSpan>, section: 'source-elements' | 'source-attributes',
-  part: string, path = '', parent?: string): Generator<Result> {
+  part: string, selection?: AttributeSelection, path = '', parent?: string): Generator<Result> {
   const occurrences = new Map<string, number>();
   for (const child of nodes) {
     if (child.kind !== 'element') continue;
@@ -42,20 +70,19 @@ function* records(nodes: Child[], source: string, locations: WeakMap<Element, Sp
         const range = attributes.get(attribute);
         if (!range) throw new Error('Cannot locate presentation XML attribute ' + attribute.name.qualifiedName);
         const { start, valueStart, valueEnd } = range;
-        const limit = Math.min(valueEnd, valueStart + previewLimit);
-        const cut = limit < valueEnd && /[\uDC00-\uDFFF]/u.test(source.charAt(limit)) ? limit - 1 : limit;
-        yield { key: '@' + attribute.name.qualifiedName, detail: { name: expanded(attribute.name), parent: name,
+        const attributeName = expanded(attribute.name);
+        const offsets = selection?.path === ownerPath && selection.name === attributeName ? selection.offsets : undefined;
+        yield { key: '@' + attribute.name.qualifiedName, detail: { name: attributeName, parent: name,
           path: ownerPath, part, position: start, end: valueEnd + 1, length: valueEnd - valueStart,
-          quote: source.charAt(valueStart - 1), raw: source.slice(valueStart, cut), truncated: cut < valueEnd || undefined,
-          value: attribute.value.slice(0, previewLimit) } };
+          quote: source.charAt(valueStart - 1), ...attributeText(source, attribute.value, valueStart, valueEnd, offsets) } };
       }
     }
-    yield* records(element.children, source, locations, attributes, section, part, ownerPath, name);
+    yield* records(element.children, source, locations, attributes, section, part, selection, ownerPath, name);
   }
 }
 
 export function inspectPresentationXmlSource(bytes: Uint8Array, part: string, section: 'source-elements' | 'source-attributes',
-  query: string, offset: number, pageSize: number, signal?: AbortSignal) {
+  query: string, offset: number, pageSize: number, sourceOffsets: SourceOffsets, signal?: AbortSignal) {
   const source = decodeOoxmlXmlSource(bytes);
   const locations = new WeakMap<Element, Span>();
   const attributes = new WeakMap<Attribute, AttributeSpan>();
@@ -66,9 +93,13 @@ export function inspectPresentationXmlSource(bytes: Uint8Array, part: string, se
     const exact = /^(name|path|parent)=(.+)$/u.exec(value);
     return exact ? { field: exact[1], value: exact[2]! } : { value: value.toLowerCase() };
   });
+  const selectedName = terms.find(term => term.field === 'name')?.value;
+  const selectedPath = terms.find(term => term.field === 'path')?.value;
+  const selection = section === 'source-attributes' && selectedName && selectedPath
+    ? { name: selectedName, path: selectedPath, offsets: sourceOffsets } : undefined;
   const rows: Result[] = [];
   let total = 0;
-  for (const row of records(parsed.children, source, locations, attributes, section, part)) {
+  for (const row of records(parsed.children, source, locations, attributes, section, part, selection)) {
     signal?.throwIfAborted();
     if (terms.length) {
       const fields = [row.key, ...Object.values(row.detail)].map(value => String(value ?? '').toLowerCase());

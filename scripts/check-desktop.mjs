@@ -399,6 +399,7 @@ try {
       renderRecovery: ['./check-pptx-render-recovery-desktop.mjs', 'pptxRenderRecoveryFixtures', 'checkPptxRenderRecoveryDesktop'],
       nativeModel3d: ['./check-pptx-native-model3d-desktop.mjs', 'pptxNativeModel3dFixtures', 'checkPptxNativeModel3dDesktop'],
       dependencyBundle: ['./check-pptx-dependency-bundle-desktop.mjs', 'pptxDependencyBundleFixtures', 'checkPptxDependencyBundleDesktop'],
+      vmlSourceValues: ['./check-pptx-vml-source-values-desktop.mjs', 'pptxVmlSourceValueFixtures', 'checkPptxVmlSourceValuesDesktop'],
       vmlGroupClip: ['./check-pptx-vml-group-clip-desktop.mjs', 'pptxVmlGroupClipFixtures', 'checkPptxVmlGroupClipDesktop'],
       powerPointMediaTiming: ['./check-pptx-powerpoint-media-timing-desktop.mjs', 'pptxPowerPointMediaTimingFixtures', 'checkPptxPowerPointMediaTimingDesktop'],
     };

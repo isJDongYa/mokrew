@@ -26,6 +26,8 @@ const details: Record<string, Caption> = {
   name: ['限定名称', 'Qualified name'], parent: ['所属元素', 'Owning element'], path: ['源路径', 'Source path'],
   line: ['源行', 'Source line'], column: ['源列', 'Source column'], end: ['源码末尾', 'Source end offset'],
   length: ['长度', 'Length'], quote: ['引号', 'Quote'], raw: ['未经解码的值', 'Raw value'], truncated: ['值预览截断', 'Value preview truncated'],
+  rawLength: ['原值总长度', 'Raw value length'], valueLength: ['解码值总长度', 'Decoded value length'],
+  rawOffset: ['原值读取位置', 'Raw value offset'], valueOffset: ['解码值读取位置', 'Decoded value offset'],
 };
 const values: Record<string, Caption> = {
   'integrity-valid': ['完整性通过，证书未验证', 'Integrity valid, certificate untrusted'],
@@ -46,6 +48,7 @@ type Result = {
   signatureState?: keyof typeof signatureStates;
 };
 type Section = keyof typeof sections;
+type SourceValueOffsets = { sourceRawOffset?: number; sourceValueOffset?: number };
 
 export function openPresentationPackageInspection(app: Workbench, scope: Fields, name: string, parent: AbortSignal,
   removeSignatures?: () => Promise<void>): void {
@@ -63,7 +66,6 @@ export function openPresentationPackageInspection(app: Workbench, scope: Fields,
   const body = element('section', 'pdf-signing-body');
   const filter = element('form', 'workbook-package-filter');
   const query = input(local(['筛选封装记录', 'Filter package records']), '', 'search');
-  query.maxLength = 512;
   const part = element('select');
   part.setAttribute('aria-label', local(['XML 部件', 'XML part']));
   filter.append(part, query, textButton(local(['查找', 'Find']), () => filter.requestSubmit(), 'search'));
@@ -110,6 +112,7 @@ export function openPresentationPackageInspection(app: Workbench, scope: Fields,
     const data = element('dl', 'pdf-certificate-details workbook-package-fields');
     for (const [key, value] of Object.entries(row.detail)) {
       if (value === undefined || value === null || value === '' && !['raw', 'value'].includes(key)) continue;
+      if (key === 'rawNextOffset' || key === 'valueNextOffset') continue;
       const caption = details[key];
       const label = caption ? local(caption) : key;
       const coded = typeof value === 'string' && Object.hasOwn(values, value) ? values[value] : undefined;
@@ -120,16 +123,37 @@ export function openPresentationPackageInspection(app: Workbench, scope: Fields,
       data.append(element('dt', 'muted', label), item);
     }
     card.append(element('code', 'workbook-package-key', row.key), data);
+    if (section === 'source-attributes' && row.detail.truncated) {
+      const { name, parent, path, rawLength, valueLength, rawOffset, valueOffset, rawNextOffset, valueNextOffset } = row.detail;
+      const valueActions = element('div', 'pdf-signing-actions');
+      if (rawLength === undefined && typeof path === 'string' && typeof name === 'string') {
+        valueActions.append(textButton(local(['查看属性值', 'Inspect attribute value']), () => {
+          query.value = `name=${name} parent=${parent} path=${path}`;
+          void load();
+        }, 'search'));
+      }
+      if (Number(rawOffset) > 0 || Number(valueOffset) > 0) {
+        valueActions.append(textButton(local(['回到值开头', 'Start of value']), () => void load(), 'chevrons-left'));
+      }
+      if (typeof rawNextOffset === 'number' || typeof valueNextOffset === 'number') {
+        valueActions.append(textButton(local(['读取值下一段', 'Next value segment']), () => void load(0, {
+          sourceRawOffset: Number(rawNextOffset ?? rawLength), sourceValueOffset: Number(valueNextOffset ?? valueLength),
+        }), 'chevron-right'));
+      }
+      card.append(valueActions);
+    }
     return card;
   }
 
-  async function load(offset = 0) {
+  async function load(offset = 0, sourceOffsets?: SourceValueOffsets) {
     pending?.abort();
     pending = new AbortController();
     const signal = AbortSignal.any([parent, lifetime.signal, pending.signal]);
     for (const tab of tabs) tab.setAttribute('aria-pressed', String(tab.dataset.presentationPackageSection === section));
     filter.hidden = paging.hidden = section === 'overview';
     const chooseXmlPart = section === 'compatibility' || section === 'source-elements' || section === 'source-attributes';
+    if (section === 'source-elements' || section === 'source-attributes') query.removeAttribute('maxlength');
+    else query.maxLength = 512;
     part.hidden = !chooseXmlPart;
     previous.disabled = next.disabled = true;
     status.textContent = local(['正在读取演示文稿封装…', 'Reading presentation package…']);
@@ -139,7 +163,7 @@ export function openPresentationPackageInspection(app: Workbench, scope: Fields,
     range.textContent = '';
     try {
       const { content } = await app.api<{ content: Result }>('document.preview', {
-        ...scope, view: 'presentation-package', section, query: query.value, offset,
+        ...scope, view: 'presentation-package', section, query: query.value, offset, ...sourceOffsets,
         ...(chooseXmlPart && part.value ? { part: part.value } : {}),
       }, signal);
       if (signal.aborted) return;
