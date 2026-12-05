@@ -5569,6 +5569,56 @@ test('PPTX-E189 releases only the replaced image part that no package owner stil
   });
 });
 
+test('PPTX-E187/E189 updates the live picture AST and preserves independent resources across a dirty slide copy', async () => {
+  const compliantSample = '__echoink_document_fixtures__/pptx/regressions/pptx-88-picture-anchors-and-shared-assets.pptx';
+  const session = open('pptx', compliantSample);
+  try {
+    const before = session.ast();
+    const [original, unaffected] = before.presentation.slides;
+    const png = revisionPicture23();
+    const jpeg = jpegPicture23();
+    const name = 'Staged pressure diagram';
+    const bounds = { x: 450_000, y: 500_000, width: 3_000_000, height: 2_000_000 };
+    const findPicture = (document, slideId) => document.ast().presentation.slides.find(slide => slide.id === slideId)
+      .elements.find(picture => picture.name === name);
+    assert.equal(session.apply({ kind: 'presentation.addImage', slideId: original.id, name, bounds, ...png }).changed, true);
+    const added = findPicture(session, original.id);
+    assert.strictEqual(session.ast().source, before.source);
+    assert.strictEqual(session.ast().presentation.slides[1], unaffected);
+    assert.deepEqual(session.readPreviewResource(added.resourceId).bytes, Buffer.from(png.dataBase64, 'base64'));
+    session.apply({ kind: 'presentation.duplicateSlide', slideId: original.id, name: 'Staged picture copy' });
+    const copyId = session.ast().presentation.slides.at(-1).id;
+    const copied = findPicture(session, copyId);
+    assert.equal(copied.resourceId, added.resourceId);
+    session.apply({ kind: 'presentation.replaceImage', slideId: copyId, shapeId: copied.id, ...jpeg });
+    const replaced = findPicture(session, copyId);
+    assert.notEqual(replaced.resourceId, added.resourceId);
+    assert.strictEqual(findPicture(session, original.id), added);
+    assert.strictEqual(session.ast().source, before.source);
+    assert.equal(session.state().legacyFallbackCount, 0);
+    const fromAgent = () => session.preview({ view: 'pptx-agent-ast', selector: { scope: 'shape', slideId: copyId, shapeId: copied.id } }).pptx.shape;
+    assert.equal(fromAgent().pictureSources.embedded.resourceId, replaced.resourceId);
+    assert.deepEqual(fromAgent().bounds, bounds);
+    assert.deepEqual(session.readPreviewResource(replaced.resourceId).bytes, Buffer.from(jpeg.dataBase64, 'base64'));
+    assert.equal(session.undo(), true);
+    assert.equal(fromAgent().resourceId, copied.resourceId);
+    assert.equal(session.redo(), true);
+    assert.equal(fromAgent().resourceId, replaced.resourceId);
+    const bytes = session.save();
+    const cold = createPptxDocumentSession('picture-copy.pptx', bytes);
+    try {
+      for (const [slideId, live, asset] of [[original.id, added, png], [copyId, replaced, jpeg]]) {
+        const picture = findPicture(cold, slideId);
+        assert.deepEqual(picture.bounds, bounds);
+        assert.deepEqual(picture.pictureSources, live.pictureSources);
+        assert.deepEqual(cold.readPreviewResource(picture.resourceId).bytes, Buffer.from(asset.dataBase64, 'base64'));
+      }
+      assert.equal((await cold.validateSchema({})).invalidParts, 0);
+      writeResult('pptx-88-staged-picture-slide-copy.pptx', bytes);
+    } finally { cold.close(); }
+  } finally { session.close(); }
+});
+
 const imageCrop23 = { left: 22, top: 12.75, right: 10, bottom: 4 };
 test('PPTX-E190 saves image crop percentages in srcRect without baking them into the image', () => {
   const baseline = open('pptx', pictureFixture);
@@ -6133,7 +6183,7 @@ test('Migrates legacy show properties and creates the native presProps relations
 });
 test('PPTX-E306 PPTX-E307 writes custom show sequences in arbitrary page order', () => {
   const source = slides(9);
-  const slideIds = [source.slides[4].id, source.slides[1].id, source.slides[0].id];
+  const slideIds = [source.slides[4].id, source.slides[1].id, source.slides[4].id, source.slides[0].id];
   const bytes = nativeChange('pptx', 9, { kind: 'presentation.addCustomShow', name: 'Commissioning', slideIds }, session => {
     const { customShows } = session.ast().presentation;
     assert.deepEqual(customShows.find(item => item.name === 'Commissioning').slideIds, slideIds);
@@ -6141,7 +6191,7 @@ test('PPTX-E306 PPTX-E307 writes custom show sequences in arbitrary page order',
   });
   const session = engine.pptx('new-show.pptx', bytes);
   const { id } = session.ast().presentation.customShows.find(item => item.name === 'Commissioning');
-  const updated = [slideIds[1], slideIds[0]];
+  const updated = [slideIds[1], slideIds[0], slideIds[1]];
   session.apply({ kind: 'presentation.updateCustomShow', customShowId: id, name: 'Updated commissioning', slideIds: updated });
   assert.equal(session.state().legacyFallbackCount, 0);
   session.apply({ kind: 'presentation.setShowProperties', selection: { kind: 'customShow', id } });
@@ -7232,6 +7282,22 @@ test('PPTX-E303 changes the external object link, screen tip, and native owning 
   assert.ok(rels.includes('https://example.org/qa?item=7&amp;lang=en'));
   assert.ok(!rels.includes(sourcePptxLink));
   writeResult('slide-object-link.pptx', bytes);
+});
+test('PPTX-E303 adds a relationship to a previously unlinked shape and preserves the existing link', () => {
+  const action = { kind: 'external', target: 'https://example.org/new?item=9&lang=en', tooltip: 'New checklist link' };
+  const shape = session => session.ast().presentation.slides[0].elements.find(item => item.id === '2');
+  const bytes = nativeChange('pptx', 6, session => {
+    assert.equal(shape(session).clickAction, undefined);
+    return { ...shapeLinkCommand(session, action), shapeId: shape(session).id };
+  }, session => {
+    assert.equal(shape(session).clickAction.target, action.target);
+    assert.equal(shape(session).clickAction.tooltip, action.tooltip);
+    assert.equal(linkShape(session).clickAction.target, sourcePptxLink);
+  });
+  const rels = packagePart(bytes, 'ppt/slides/_rels/slide1.xml.rels');
+  assert.ok(rels.includes('https://example.org/new?item=9&amp;lang=en'));
+  assert.ok(rels.includes(sourcePptxLink));
+  writeResult('slide-object-new-link.pptx', bytes);
 });
 test('PPTX-E302 stores a jump to another native slide part', () => {
   const bytes = nativeChange('pptx', 6, session => shapeLinkCommand(session, { kind: 'slide', targetSlideId: idOfSlideTwo(session) }),

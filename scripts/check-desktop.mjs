@@ -10,6 +10,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { unzipSync, zipSync } from 'fflate';
 import { createCanvas, loadImage } from '@napi-rs/canvas';
+import { checkPptxPicturesDesktop, checkPptxPictureResourcesDesktop, pptxPictureAstFixtures } from './check-pptx-picture-ast-desktop.mjs';
 
 const app = resolve(process.argv[2] ?? '.');
 const bundled = process.platform === 'darwin' && app.endsWith('.app');
@@ -312,6 +313,7 @@ try {
       drawingTree: ['./check-pptx-drawing-tree-desktop.mjs', 'pptxDrawingTreeFixtures', 'checkPptxDrawingTreeDesktop'],
       nativeTables: ['./check-pptx-native-tables-desktop.mjs', 'pptxNativeTableFixtures', 'checkPptxNativeTablesDesktop'],
       tableStyleLayers: ['./check-pptx-table-style-layers-desktop.mjs', 'pptxTableStyleLayersFixtures', 'checkPptxTableStyleLayersDesktop'],
+      tableStylePresence: ['./check-pptx-table-style-presence-desktop.mjs', 'pptxTableStylePresenceFixtures', 'checkPptxTableStylePresenceDesktop'],
       drawingInsertions: ['./check-pptx-drawing-insertions-desktop.mjs', 'pptxDrawingInsertionFixtures', 'checkPptxDrawingInsertionsDesktop'],
       drawingOrder: ['./check-pptx-drawing-order-desktop.mjs', 'pptxDrawingOrderFixtures', 'checkPptxDrawingOrderDesktop'],
       oleFallback: ['./check-pptx-ole-fallback-desktop.mjs', 'pptxOleFallbackFixtures', 'checkPptxOleFallbackDesktop'],
@@ -333,6 +335,8 @@ try {
       companionSorter: ['./check-pptx-companion-sorter-desktop.mjs', 'pptxCompanionSorterFixtures', 'checkPptxCompanionSorterDesktop'],
       slideRelationships: ['./check-pptx-slide-relationships-desktop.mjs', 'pptxSlideRelationshipFixtures', 'checkPptxSlideRelationshipsDesktop'],
       slideJumps: ['./check-pptx-slide-jumps-desktop.mjs', 'pptxSlideJumpFixtures', 'checkPptxSlideJumpsDesktop'],
+      shapeLink: ['./check-pptx-shape-link-desktop.mjs', 'pptxShapeLinkFixtures', 'checkPptxShapeLinkDesktop'],
+      customShows: ['./check-pptx-custom-shows-desktop.mjs', 'pptxCustomShowFixtures', 'checkPptxCustomShowsDesktop'],
       dirtySlideCopy: ['./check-pptx-dirty-slide-copy-desktop.mjs', 'pptxDirtySlideCopyFixtures', 'checkPptxDirtySlideCopyDesktop'],
       groupDuplication: ['./check-pptx-group-duplication-desktop.mjs', 'pptxGroupDuplicationFixtures', 'checkPptxGroupDuplicationDesktop'],
       imageOnly: ['./check-pptx-image-only-desktop.mjs', 'pptxImageOnlyFixtures', 'checkPptxImageOnlyDesktop'],
@@ -346,6 +350,8 @@ try {
       wordArt: ['./check-pptx-wordart-desktop.mjs', 'pptxWordArtFixtures', 'checkPptxWordArtDesktop'],
       shapeAppearance: ['./check-pptx-shape-appearance-desktop.mjs', 'pptxShapeAppearanceFixtures', 'checkPptxShapeAppearanceDesktop'],
       pictureCrop: ['./check-pptx-picture-crop-desktop.mjs', 'pptxPictureCropFixtures', 'checkPptxPictureCropDesktop'],
+      pictureAst: ['./check-pptx-picture-ast-desktop.mjs', 'pptxPictureAstFixtures', 'checkPptxPicturesDesktop'],
+      pictureResources: ['./check-pptx-picture-ast-desktop.mjs', 'pptxPictureResourcesFixtures', 'checkPptxPictureResourcesDesktop'],
       scene3d: ['./check-pptx-scene3d-desktop.mjs', 'pptxScene3dFixtures', 'checkPptxScene3dDesktop'],
       visualReference: ['./check-pptx-visual-reference-desktop.mjs', 'pptxVisualReferenceFixtures', 'checkPptxVisualReferenceDesktop'],
       slideLayoutAst: ['./check-pptx-layout-ast-desktop.mjs', 'pptxLayoutAstFixtures', 'checkPptxLayoutAstDesktop'],
@@ -593,7 +599,7 @@ try {
     ['pptx', 'pptx-20-object-painters-and-drawing.pptx'],
     ['pptx', 'pptx-21-text-ranges-symbols-and-fields.pptx'],
     ['pptx', 'pptx-22-paragraph-properties-and-lists.pptx'],
-    ['pptx', 'pptx-23-picture-editing-and-shared-assets.pptx'],
+    ...pptxPictureAstFixtures.map(name => ['pptx', name]),
     ['pptx', 'pptx-24-picture-colour-and-luminance.pptx'],
     ['pptx', 'pptx-25-picture-sources-and-vector-graphics.pptx'],
     ['pptx', 'pptx-26-icon-paint-and-shared-vector-resources.pptx'],
@@ -678,7 +684,7 @@ try {
   if (checklist || checkpoint35) {
     const fixtures = checklist ? [...checklistDocuments, ...checkpoint35Documents] : checkpoint35Documents;
     for (const [format, name] of fixtures) {
-      copyFileSync(join(mediaFixture, '__echoink_document_fixtures__', format, name), join(project, name));
+      copyFileSync(join(mediaFixture, '__echoink_document_fixtures__', format, name), join(project, basename(name)));
     }
     for (const id of ['e257', 'e258', 'e259']) {
       copyFileSync(join(project, 'pptx-35-picture-native-glow-shadow-reflection.pptx'), join(project, 'pptx-35-' + id + '.pptx'));
@@ -714,8 +720,6 @@ try {
     ] }));
     const vectorGraphic = 'pptx-25-replacement-route.svg';
     copyFileSync(join(mediaFixture, '__echoink_document_fixtures__', 'pptx', vectorGraphic), join(project, vectorGraphic));
-    const sourcePictureSlide = unzipSync(readFileSync(join(project, 'pptx-23-picture-editing-and-shared-assets.pptx')));
-    writeFileSync(join(project, 'replacement-pressure-diagram.png'), sourcePictureSlide['ppt/media/image5.png']);
     makeWrappedRowSample();
     copyFileSync(join(mediaFixture, '__echoink_document_fixtures__', 'pdf', 'pdf-17-field-import.xfdf'), join(project, 'pdf-17-field-import.xfdf'));
     copyFileSync(join(mediaFixture, '__echoink_document_fixtures__', 'pdf', 'pdf-19-review-exchange.xfdf'), join(project, 'pdf-19-review-exchange.xfdf'));
@@ -1592,10 +1596,12 @@ try {
     }
   }
 
+  const pptxDesktopContext = { openOffice, activeDocument, reopenSavedOffice, saveDocument, evaluate, until, shot, passed,
+    hit, click, valueOf, toggleMax, resize, project, savedChecklistSamples, host, call, pressEnter, mouseClick, ui, mediaFixture,
+    waitForForm, readable, tree, desktopPid, referenceDraft, mousePoint, cdpEvent,
+    pathPicker, pickerAddress, pickerRow, pickerButton, waitForFolder };
   for (const checkPptx of pptxScenarios) {
-    await checkPptx({ openOffice, activeDocument, reopenSavedOffice, saveDocument, evaluate, until, shot, passed,
-      hit, click, valueOf, toggleMax, resize, project, savedChecklistSamples, host, call, pressEnter, mouseClick, ui, mediaFixture,
-      waitForForm, readable, tree, desktopPid, referenceDraft, mousePoint, cdpEvent });
+    await checkPptx(pptxDesktopContext);
     if (await evaluate(`document.querySelectorAll('.dock').length === 1 && Boolean(${ui('[data-window=editor] .dock-nav-menu')})`)) {
       await toggleMax(false);
     }
@@ -8462,121 +8468,9 @@ try {
       await checkPptxTextRanges({ activeDocument, call, evaluate, hit, host, mouseClick, mousePoint, openOffice, passed, project,
         readable, reopenSavedOffice, resize, saveDocument, savedChecklistSamples, shot, toggleMax, ui, until, valueOf, waitForForm });
     }
-    // PPTX-PICTURES-BEGIN
-    {
-      const name = 'pptx-23-picture-editing-and-shared-assets.pptx';
-      const pictureFile = 'replacement-pressure-diagram.png';
-      const paper = page => '.document-body .slide-surface[data-document-page="' + page + '"]:not([hidden])';
-      const node = (page, id) => paper(page) + ' [data-slide-text-object="slide:' + id + '"]';
-      const image = (page, id) => node(page, id) + ' .slide-picture-frame > img';
-      const action = label => hit(label, 'button[aria-label=' + JSON.stringify(label) + ']:not(:disabled)');
-      const tab = label => hit(label, '[role=tab][aria-label=' + JSON.stringify(label) + ']');
-      await until(() => evaluate(`Boolean(${ui('.file-row[aria-label="' + name + '"]')})`), 'PPTX picture fixture with shared assets is listed');
-      await openOffice(name, paper(1));
-      const documentId = await activeDocument();
-      const deck = async () => (await host.runtime.dispatch('document.preview', { id: documentId, view: 'workbench' })).content.presentation;
-      const picture = async (page, name) => (await deck()).slides[page - 1].elements.find(item => item.name === name);
-      const installed = await picture(1, 'Gauge original');
-      const spare = await picture(1, 'Gauge spare');
-      const locked = await picture(1, 'Gauge locked');
-      const original = readFileSync(join(project, name));
-      const fullImage = (page, id, width) => evaluate(`Boolean(${ui(image(page, id))}?.naturalWidth === ${width})`);
-      await until(() => fullImage(1, installed.id, 576), 'reader paints the authored original image');
-      await action('编辑');
-      const selectPage = page => hit('select slide ' + page, '.office-nav [data-slide-number="' + page + '"]');
-      const chooseImage = async caption => {
-        await action(caption);
-        await waitForFolder(project);
-        const row = pickerRow(join(project, pictureFile));
-        await until(() => evaluate(`Boolean(${row})`), 'file selector lists the test1 image extracted from the sample');
-        await evaluate(`${row}.click(); ${pickerButton('确认')}.click()`);
-        await until(() => evaluate(`!${pathPicker}`), 'selected image loads into the presentation');
-      };
-      const submit = async (caption, values) => {
-        await action(caption);
-        await evaluate(`(() => {
-          const form = ${ui('.form-popover form')};
-          for (const [label, value] of Object.entries(${JSON.stringify(values)})) {
-            const field = [...form.elements].find(field => field.getAttribute('aria-label') === label);
-            if (!field) throw new Error('Missing picture form field: ' + label);
-            field.value = value;
-          }
-          form.requestSubmit();
-        })()`);
-        await waitForForm();
-      };
-      await selectPage(2);
-      await tab('插入');
-      await chooseImage('图片');
-      await until(async () => {
-        const inserted = await picture(2, pictureFile);
-        return inserted?.type === 'image' && Math.abs(inserted.bounds.width / inserted.bounds.height - 1.5) < .001
-          && await fullImage(2, inserted.id, 540);
-      }, 'insertion fits and embeds the original aspect ratio in the visible slide');
-      passed('PPTX-E187');
-
-      await selectPage(1);
-      await mouseClick(node(1, installed.id));
-      await tab('图片格式');
-      await chooseImage('替换图片');
-      await until(async () => {
-        const ready = await picture(1, 'Gauge original');
-        return ready.resourceId !== installed.resourceId && await fullImage(1, ready.id, 540) && await fullImage(1, spare.id, 576);
-      }, 'shared resource replacement changes only the chosen image on the canvas');
-      const replaced = await picture(1, 'Gauge original');
-      for (const key of ['id', 'bounds', 'crop', 'rotation', 'flipHorizontal', 'title', 'description', 'clickAction']) {
-        assert.deepEqual(replaced[key], installed[key], 'image replacement preserves ' + key);
-      }
-      passed('PPTX-E189');
-      await submit('裁剪', { '左 (%)': '22', '上 (%)': '12.75', '右 (%)': '10', '下 (%)': '4' });
-      await until(async () => (await picture(1, 'Gauge original')).crop.top === 12.75 && await evaluate(`(() => {
-        const picture = ${ui(image(1, installed.id))};
-        return Number.parseFloat(picture.style.width) > 146 && Number.parseFloat(picture.style.left) < -32
-          && getComputedStyle(picture.parentElement).overflow === 'hidden';
-      })()`), 'native crop percentages shift and clip the actual image inside its anchor');
-      passed('PPTX-E190');
-
-      await submit('图片边框', { '边框颜色': '#8a3260', '边框宽度（pt）': '5.25', '线型': 'dash' });
-      const outline = node(1, installed.id) + ' .slide-picture-outline';
-      await until(async () => (await picture(1, 'Gauge original')).line?.width === 5.25 && await evaluate(`(() => {
-        const node = ${ui(outline)};
-        const css = getComputedStyle(node);
-        return css.borderTopStyle === 'dashed' && css.borderTopColor === 'rgb(138, 50, 96)' && parseFloat(css.borderTopWidth) > 3;
-      })()`), 'the native picture border paints its color, geometric thickness and dashed style');
-      passed('PPTX-E197');
-      await submit('图片透明度', { '透明度 (%)': '37.5' });
-      await until(async () => (await picture(1, 'Gauge original')).transparency === 37.5 && await evaluate(`
-        getComputedStyle(${ui(image(1, installed.id))}).opacity === '0.625' && getComputedStyle(${ui(outline)}).opacity === '1'`),
-      'native opacity changes the image while its border stays solid');
-      passed('PPTX-E198');
-
-      const at = await mousePoint(node(1, spare.id));
-      await call('Input.dispatchMouseEvent', { type: 'mousePressed', ...at, button: 'left', buttons: 1, clickCount: 1, modifiers: 8 });
-      await call('Input.dispatchMouseEvent', { type: 'mouseReleased', ...at, button: 'left', clickCount: 1, modifiers: 8 });
-      await tab('图片格式');
-      await submit('批量裁剪', { '左 (%)': '28', '上 (%)': '6', '右 (%)': '14', '下 (%)': '5' });
-      await until(async () => {
-        const [a, b, c] = await Promise.all(['Gauge original', 'Gauge spare', 'Gauge locked'].map(name => picture(1, name)));
-        return a.crop.left === 28 && b.crop.left === 28 && c.crop.left === 0 && await evaluate(`
-          Number.parseFloat(${ui(image(1, a.id))}.style.width) > 171 && Number.parseFloat(${ui(image(1, b.id))}.style.width) > 171
-          && ${ui(image(1, locked.id))}.style.width === '100%'`);
-      }, 'only the two selected image frames receive the batch crop');
-      passed('PPTX-E191');
-      await saveDocument();
-      const saved = readFileSync(join(project, name));
-      const zip = unzipSync(saved);
-      const slideXml = Buffer.from(zip['ppt/slides/slide1.xml']).toString();
-      assert.equal([...slideXml.matchAll(/<a:srcRect\b[^>]*l="28000"/gu)].length, 2);
-      assert.match(slideXml, /<a:alphaModFix\b[^>]*amt="62500"/u);
-      assert.match(slideXml, /<a:ln\b[^>]*w="66675"/u);
-      assert.deepEqual(zip['ppt/media/image.png'], unzipSync(original)['ppt/media/image.png']);
-      if (process.env.MOKREW_TEST_SCREENSHOTS) writeFileSync(join(process.env.MOKREW_TEST_SCREENSHOTS, 'checklist-pptx-23-desktop-saved.pptx'), saved);
-      await shot('checklist-pptx-picture-editing');
-      await readable('read saved picture edits on the canvas');
-      await until(async () => await fullImage(1, installed.id, 540) && await fullImage(1, spare.id, 576), 'reader preserves both distinct image resources');
-      await toggleMax(false);
+    if (!pptxScenarios.includes(checkPptxPicturesDesktop)) {
+      await checkPptxPicturesDesktop(pptxDesktopContext);
     }
-    // PPTX-PICTURES-END
     // PPTX-PICTURE-APPEARANCE-BEGIN
     {
       const name = 'pptx-24-picture-colour-and-luminance.pptx';
@@ -8675,178 +8569,9 @@ try {
       await toggleMax(false);
     }
     // PPTX-PICTURE-APPEARANCE-END
-    // PPTX-PICTURE-RESOURCES-BEGIN
-    {
-      const name = 'pptx-25-picture-sources-and-vector-graphics.pptx';
-      const svg = 'pptx-25-replacement-route.svg';
-      const paper = page => '.document-body .slide-surface[data-document-page="' + page + '"]:not([hidden])';
-      const node = (page, id) => paper(page) + ' [data-slide-text-object="slide:' + id + '"]';
-      const image = (page, id) => node(page, id) + ' .slide-picture-frame > img';
-      const action = label => hit(label, 'button[aria-label=' + JSON.stringify(label) + ']:not(:disabled)');
-      const tab = label => hit(label, '[role=tab][aria-label=' + JSON.stringify(label) + ']');
-      const measure = (selector, axis) => evaluate(`${ui(selector)}?.getBoundingClientRect().${axis}`);
-      await resize(1660, 1000);
-      await until(() => evaluate(`Boolean(${ui('.file-row[aria-label="' + name + '"]')})`), 'PPTX picture resources sample is listed');
-      await openOffice(name, paper(1));
-      const documentId = await activeDocument();
-      const deck = async () => (await host.runtime.dispatch('document.preview', { id: documentId, view: 'workbench' })).content.presentation;
-      const picture = async (page, name) => (await deck()).slides[page - 1].elements.find(item => item.name === name);
-      const north = await picture(1, 'North marker');
-      const cached = await picture(1, 'Cached supplier image');
-      const missing = await picture(1, 'Pending supplier image');
-      const ellipse = await picture(1, 'Status seal');
-      const photo = await picture(2, 'Rendition plate');
-      const peer = await picture(2, 'Repeated north marker');
-      const svgLink = await picture(2, 'Linked SVG proof');
-      const title = await picture(1, 'Title');
-      const raster = async (page, id, mime) => until(() => evaluate(`(() => {
-        const bitmap = ${ui(image(page,id))};
-        return bitmap?.complete && bitmap.naturalWidth > 0 && bitmap.src.startsWith(${JSON.stringify('data:' + mime)});
-      })()`), 'the expected ' + mime + ' image paints for ' + id);
-      await raster(1, north.id, 'image/svg+xml');
-      await raster(1, cached.id, 'image/png');
-      assert.equal(await evaluate(`${ui(image(1,cached.id))}.title`), 'https://example.com/pump/record-17.png');
-      const placeholder = node(1, missing.id) + ' .office-slide-thumbnail-media';
-      await until(() => evaluate(`${ui(placeholder)}?.textContent === "链接图片"`), 'a linked-only image shows its readable placeholder');
-      assert.equal(await evaluate(`${ui(placeholder)}.title`), '../supplier/awaiting-proof.png');
-      assert.equal(await evaluate('performance.getEntriesByType("resource").some(item => /example\\.com\\/pump/u.test(item.name))'), false);
-      passed('PPTX-P172');
-      await valueOf('.slide-picker', '2');
-      await raster(2, peer.id, 'image/svg+xml');
-      await raster(2, svgLink.id, 'image/png');
-      passed('PPTX-P173');
-      await valueOf('.slide-picker', '1');
-      await action('编辑');
-      const selectPage = page => hit('select slide ' + page, '.office-nav [data-slide-number="' + page + '"]');
-      const select = async (page, item, ribbon) => {
-        const selector = node(page, item.id) + '[data-slide-shape]';
-        await until(() => evaluate(`Boolean(${ui(selector)})`), 'the object is selectable on the active page');
-        await evaluate(`${ui(selector)}.scrollIntoView({block:'nearest',inline:'nearest'})`);
-        const point = await until(() => mousePoint(selector), 'the selected picture is hit-testable after layout');
-        await call('Input.dispatchMouseEvent', { type: 'mousePressed', ...point, button: 'left', buttons: 1, clickCount: 1 });
-        await call('Input.dispatchMouseEvent', { type: 'mouseReleased', ...point, button: 'left', clickCount: 1 });
-        await tab(ribbon);
-      };
-      await evaluate(`(() => {
-        const click = HTMLAnchorElement.prototype.click;
-        const createObjectURL = URL.createObjectURL;
-        const captured = new Map();
-        window._slideDownloads = [];
-        URL.createObjectURL = function(blob) {
-          const url = createObjectURL.call(URL, blob);
-          if (blob.type.startsWith('image/')) captured.set(url, blob);
-          return url;
-        };
-        HTMLAnchorElement.prototype.click = function() {
-          const blob = captured.get(this.href);
-          if (!blob || !this.download) return click.call(this);
-          window._slideDownloads.push({ name: this.download, mime: blob.type, blob });
-        };
-        window._restoreSlideDownloads = () => { URL.createObjectURL = createObjectURL; HTMLAnchorElement.prototype.click = click };
-      })()`);
-      const download = async (label, index, filename) => {
-        await action(label);
-        await until(() => evaluate(`window._slideDownloads[${index}]?.name === ${JSON.stringify(filename)}`),
-          'the object command downloads ' + filename);
-      };
-      const exported = index => evaluate(`(async () => {
-        const item = window._slideDownloads[${index}];
-        const bmp = await createImageBitmap(item.blob);
-        const canvas = document.createElement('canvas');
-        canvas.width = bmp.width;
-        canvas.height = bmp.height;
-        const context = canvas.getContext('2d', { willReadFrequently: true });
-        context.drawImage(bmp,0,0);
-        const rgba = (x,y) => Array.from(context.getImageData(x,y,1,1).data);
-        const dark = context.getImageData(0,0,bmp.width,bmp.height).data.filter(
-          (value,index,bytes) => index%4 === 0 && value < 80 && bytes[index+3] > 128).length;
-        return { width:bmp.width, height:bmp.height, center:rgba(Math.floor(bmp.width/2),Math.floor(bmp.height/2)), edge:rgba(0,0), dark,
-          left:rgba(Math.round(bmp.width*.20), Math.round(bmp.height*.28)) };
-      })()`);
-      await select(1, north, '图片格式');
-      await raster(1, north.id, 'image/svg+xml');
-      await download('下载图片源文件', 0, 'North marker.svg');
-      assert.match(await evaluate('window._slideDownloads[0].blob.text()'), /width="240" height="120"/u);
-      await tab('对象格式');
-      await download('导出选中对象图片', 1, 'North marker.png');
-      const picturePng = await exported(1);
-      assert.ok(picturePng.width > 150 && picturePng.height > 90);
-      assert.ok(picturePng.left[1] >= 100 && picturePng.left[1] <= 130 && picturePng.left[2] < 125, JSON.stringify(picturePng));
-      assert.ok(picturePng.width / picturePng.height < 1.9, 'the PNG uses the cropped 350 × 195 object only');
-      await select(1, ellipse, '对象格式');
-      await download('导出选中对象图片', 2, 'Status seal.png');
-      const ellipsePng = await exported(2);
-      assert.ok(Math.abs(ellipsePng.width / ellipsePng.height - 1) < .04);
-      assert.deepEqual(ellipsePng.center, [223,171,80,255]);
-      assert.equal(ellipsePng.edge[3], 0, 'outside the ellipse remains transparent');
-      await select(1, title, '对象格式');
-      await download('导出选中对象图片', 3, 'Title.png');
-      const titlePng = await exported(3);
-      assert.ok(titlePng.dark > 100, 'native text is painted in the exported object');
-      await evaluate('window._restoreSlideDownloads()');
-      passed('PPTX-E200');
-
-      await select(1, north, '图片格式');
-      const prior = await measure(node(1, north.id), 'width');
-      await action('还原原始尺寸');
-      await until(async () => (await picture(1, north.name)).bounds.width === 2286000 && (await measure(node(1,north.id), 'width')) < prior * .80,
-        'restoring SVG size updates both native xfrm and canvas');
-      assert.deepEqual((await picture(1,north.name)).crop, north.crop);
-      await selectPage(2);
-      await select(2, photo, '图片格式');
-      await action('还原原始尺寸');
-      await until(async () => (await picture(2, photo.name)).bounds.width === photo.naturalSize.width, 'restore uses the photo layer DPI');
-      passed('PPTX-E199');
-
-      await select(2, peer, '图片格式');
-      assert.equal(await evaluate(`${ui('button[aria-label="还原原始尺寸"]')}?.disabled`), true, 'an authored aspect lock prevents changing its ratio');
-      const chooseVector = async label => {
-        await action(label);
-        await until(() => evaluate('Boolean(' + pickerAddress + ')'), 'SVG picker opens');
-        await evaluate(`(() => { const address = ${pickerAddress}; address.value = ${JSON.stringify(project)}; address.form.requestSubmit() })()`);
-        await waitForFolder(project);
-        const row = pickerRow(join(project, svg));
-        await until(() => evaluate('Boolean(' + row + ')'), 'picker lists the test1 SVG file');
-        await evaluate(`${row}.click(); ${pathPicker}.querySelector('.path-picker-accept').click()`);
-        await until(() => evaluate('!' + pathPicker), 'SVG chosen and native transaction completed');
-      };
-      await selectPage(1);
-      await select(1, north, '图片格式');
-      await chooseVector('替换矢量图形');
-      await until(async () => (await picture(1, north.name))?.pictureSources.vector.resourceId !== north.pictureSources.vector.resourceId,
-        'the same graphic has the replacement asset');
-      assert.deepEqual((await picture(1,north.name)).crop, north.crop);
-      passed('PPTX-E202');
-      await tab('插入');
-      await chooseVector('矢量图形');
-      const inserted = await until(() => picture(1, svg), 'the newly inserted native vector object appears');
-      await raster(1, inserted.id, 'image/svg+xml');
-      const savedSvg = readFileSync(join(project, svg));
-      await saveDocument();
-      const saved = readFileSync(join(project, name));
-      const zip = unzipSync(saved);
-      for (const edited of [await picture(1, north.name), inserted]) {
-        assert.deepEqual(Buffer.from(zip[edited.pictureSources.vector.resourceId]), savedSvg);
-        const png = await loadImage(Buffer.from(zip[edited.pictureSources.fallbackResourceId]));
-        const canvas = createCanvas(1, 1);
-        const context = canvas.getContext('2d');
-        context.drawImage(png, 30, 30, 1, 1, 0, 0, 1, 1);
-        assert.deepEqual([...context.getImageData(0, 0, 1, 1).data], [112,70,136,255]);
-      }
-      assert.deepEqual((await picture(2,peer.name)).pictureSources, peer.pictureSources);
-      const packedOriginal = unzipSync(readFileSync(join(mediaFixture, '__echoink_document_fixtures__', 'pptx', name)));
-      for (const part of [peer.resourceId, peer.pictureSources.vector.resourceId, photo.pictureSources.original.resourceId]) {
-        assert.deepEqual(zip[part], packedOriginal[part]);
-      }
-      assert.match(Buffer.from(zip['ppt/slides/_rels/slide1.xml.rels']).toString(), /TargetMode="External"/u);
-      assert.match(Buffer.from(zip['ppt/slides/slide2.xml']).toString(), /<a14:imgLayer r:embed="rIdOriginalBitmap">/u);
-      passed('PPTX-P177', 'PPTX-E201');
-      if (process.env.MOKREW_TEST_SCREENSHOTS) writeFileSync(join(process.env.MOKREW_TEST_SCREENSHOTS, 'checklist-pptx-25-desktop-saved.pptx'), saved);
-      await shot('checklist-pptx-picture-resources');
-      await toggleMax(false);
-      await resize(1280, 900);
+    if (!pptxScenarios.includes(checkPptxPictureResourcesDesktop)) {
+      await checkPptxPictureResourcesDesktop(pptxDesktopContext);
     }
-    // PPTX-PICTURE-RESOURCES-END
     // PPTX-VECTOR-PAINT-BEGIN
     {
       const name = 'pptx-26-icon-paint-and-shared-vector-resources.pptx';
