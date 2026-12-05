@@ -1,11 +1,11 @@
 import { openSheetRangeSharing, openSheetSurveyIntake } from './sheet-distribution.js';
 import { openSheetXmlMaps } from './sheet-xml-maps.js';
-import type { createSheetClipboard, SheetPasteMode } from './sheet-clipboard.js';
+import type { createSheetClipboard } from './sheet-clipboard.js';
 import { intersectsSheetMerge, sheetAddress, sheetAxes, sheetColumn, sheetRange } from '@mokrew/document/sheet-layout';
 import type { SheetLayout } from '@mokrew/document/sheet-layout';
 import { numeric, object, records, solidColor, stringValue } from './office-ribbon.js';
 import type { Caption, Fields, OfficeField, OfficeOption, OfficeTab } from './office-ribbon.js';
-import { alignments, fontSizes, officeViewTools, typefaces } from './office-workbench.js';
+import { alignments, officeViewTools } from './office-workbench.js';
 import type { OfficeView, SheetSelection, SheetSelectionEdit, SheetFillEdit } from './office-workbench.js';
 import type { SheetDataTool } from './sheet-data-tools.js';
 import { sheetAxisFit, sheetAxisVisibility } from './sheet-dimensions.js';
@@ -16,6 +16,7 @@ import { numericFilterCriteria } from './sheet-filter-tools.js';
 import { openSheetSort } from './sheet-sorting.js';
 import { openSheetNames } from './sheet-names.js';
 import { attachmentThumbnail } from './word-embedded-object.js';
+import { clearSheetSelection, sheetFontControls, sheetPasteItems } from './sheet-edit-controls.js';
 
 const numberFormats: readonly OfficeOption[] = [
   ['General', ['常规', 'General']], ['0', ['整数', 'Integer']], ['0.00', ['数值', 'Number']],
@@ -51,7 +52,6 @@ const themePalettes: { name: Caption; accent: string[] }[] = [
   { name: ['海岸', 'Coast'], accent: ['1F728A','914C4C','4D7E6B','D39C44','637EAD','8C5B88'] },
   { name: ['暖土', 'Clay'], accent: ['A55337','5A7564','917352','C68144','597385','885E74'] },
 ];
-const fontColor = (color: string) => ({ kind: 'rgb', rgb: 'FF' + color.slice(1).toUpperCase() });
 
 export type SheetAuditAction = 'precedents' | 'dependents' | 'errors' | 'clear';
 
@@ -65,7 +65,8 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
   revisionHistory: ((anchor: HTMLElement) => void) | undefined,
   annotations: { open(anchor: HTMLElement, mode: SheetReviewRequest): void; available: boolean },
   transformSelection: (edit: SheetSelectionEdit) => Promise<void>,
-  clipboard: ReturnType<typeof createSheetClipboard>, fillSelection: (edit: SheetFillEdit) => Promise<void>): OfficeTab[] {
+  clipboard: ReturnType<typeof createSheetClipboard>, fillSelection: (edit: SheetFillEdit) => Promise<void>,
+  painter: { active: boolean; toggle(selection: SheetSelection): void }, cropPicture: (() => void) | undefined): OfficeTab[] {
   const tools = view.tools;
   const reviewAction = (caption: Caption, icon: string, mode: SheetReviewRequest, disabled = false) =>
     tools.action(caption, icon, anchor => annotations.open(anchor, mode), { disabled });
@@ -187,16 +188,7 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
       })),values => tools.dispatch(command(kind,{...values,sheetId:selection.sheet,anchor:placement})));
     },{disabled:!sheetId || sheetProtected});
 
-  const font = tools.font(
-    tools.select(['字体', 'Font family'], stringValue(style.fontFamily), typefaces, sheetId ? value => dispatch(styleCommand({ font: { name: value, scheme: 'none' } })) : undefined),
-    tools.select(['字号', 'Font size'], stringValue(style.fontSize), fontSizes, sheetId ? value => dispatch(styleCommand({ font: { size: Number(value) } })) : undefined),
-    tools.command(['加粗', 'Bold'], 'bold', styleCommand({ font: { bold: !(style.bold || numeric(style.fontWeight) >= 600) } }), { pressed: Boolean(style.bold || numeric(style.fontWeight) >= 600), compact: true }),
-    tools.command(['斜体', 'Italic'], 'italic', styleCommand({ font: { italic: style.fontStyle !== 'italic' } }), { pressed: style.fontStyle === 'italic', compact: true }),
-    tools.command(['下划线', 'Underline'], 'underline', styleCommand({ font: { underline: stringValue(style.textDecoration).includes('underline') ? 'none' : 'single' } }), { pressed: stringValue(style.textDecoration).includes('underline'), compact: true }),
-    tools.command(['边框', 'Borders'], 'grid-2x2', styleCommand({ border: Object.fromEntries(['left', 'right', 'top', 'bottom'].map(side => [side, { style: 'thin', color: fontColor('#778496') }])) }), { compact: true }),
-    tools.color(['填充颜色', 'Fill color'], solidColor(style.backgroundColor), sheetId ? value => dispatch(styleCommand({ fill: { pattern: 'solid', foreground: fontColor(value) } })) : undefined),
-    tools.color(['字体颜色', 'Font color'], solidColor(style.color), sheetId ? value => dispatch(styleCommand({ font: { color: fontColor(value) } })) : undefined, 'type'),
-  );
+  const font = tools.font(...sheetFontControls(tools, style, styleCommand));
   const typography = tools.menu(['更多字体格式', 'More font formatting'], 'type', [
     tools.item(['删除线', 'Strikethrough'], styleCommand({ font: { strike: !stringValue(style.textDecoration).includes('line-through') } }), 'strikethrough'),
     tools.item(['上标', 'Superscript'], styleCommand({ font: { verticalAlignment: style.fontVerticalAlign === 'superscript' ? 'baseline' : 'superscript' } })),
@@ -212,21 +204,6 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
     return [name, [name, name]];
   });
   const sheetCommand = (kind: string, fields: Fields = {}) => sheetId ? { kind: 'workbook.' + kind, sheetId, ...fields } : undefined;
-  const safeClear = () => {
-    const rows = last.row - first.row + 1;
-    const columns = last.column - first.column + 1;
-    if (rows * columns > 20_000) throw new Error(tools.label(['请缩小清除范围', 'Select a smaller range to clear']));
-    return { kind: 'sheet.setRange', sheet: sheetId, startCell: rangePair[0], values: Array.from({ length: rows }, () => Array<null>(columns).fill(null)) };
-  };
-  const pasteModes: readonly [SheetPasteMode, Caption, string][] = [
-    ['all', ['全部', 'All'], 'clipboard-paste'],
-    ['values', ['仅数值', 'Values only'], 'hash'],
-    ['formulas', ['仅公式', 'Formulas only'], 'function-square'],
-    ['formats', ['仅格式', 'Formats only'], 'paintbrush'],
-    ['validation', ['仅数据验证', 'Validation only'], 'list-checks'],
-    ['column-widths', ['仅列宽', 'Column widths only'], 'columns-2'],
-    ['transpose', ['转置', 'Transpose'], 'arrow-down-up'],
-  ];
   const hiddenSheets = sheets.filter(entry => entry.state === 'hidden');
   const canHideSheet = sheets.filter(entry => entry.state !== 'hidden' && entry.state !== 'veryHidden').length > 1;
   const boundary = { row: first.row, column: first.column };
@@ -313,14 +290,11 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
         tools.action(['复制选区', 'Copy range'], 'copy', () => tools.app.act(clipboard.copy), { disabled: !sheetId }),
         tools.action(['剪切选区', 'Cut range'], 'scissors', () => tools.app.act(clipboard.cut), { disabled: !sheetId }),
         tools.action(['选择性粘贴', 'Paste special'], 'clipboard-list', anchor => tools.app.popups.menu(anchor,
-          pasteModes.map(([mode, caption, icon]) => ({ label:tools.label(caption),icon,run:() => tools.app.act(() => clipboard.paste(mode)) })),
+          sheetPasteItems(tools, clipboard),
         ), { disabled: !sheetId }),
         tools.action(['复制活动格', 'Copy active cell'], 'copy', () => tools.app.act(() => navigator.clipboard.writeText(target?.value ?? '')), { disabled: !sheetId }),
-        tools.form(['格式刷', 'Format painter'], 'paintbrush', [
-          field('source', ['源单元格', 'Source cell'], cell),
-          field('sheet', ['来源工作表', 'Source worksheet'], sheetId, 'text', sheets.filter(item => item.state !== 'veryHidden')
-            .map(item => [stringValue(item.id), [stringValue(item.name), stringValue(item.name)]])),
-        ], sheetId ? values => rangeCommand('setRangeStyle', { source: { sheetId: values.sheet, cell: values.source } }) : undefined)),
+        tools.action(['格式刷', 'Format painter'], 'paintbrush', () => { if (target) painter.toggle(target) },
+          { pressed: painter.active, disabled: !target || sheetProtected && sheetProtection.formatCells !== false })),
       tools.group(['字体', 'Font'], font, typography),
       tools.group(['对齐', 'Alignment'], tools.rows([
         ...alignments.slice(0, 3).map(([id, caption, icon]) => tools.command(caption, icon, styleCommand({ alignment: { horizontal: id } }), { compact: true, pressed: style.textAlign === id })),
@@ -424,7 +398,7 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
           ], values => transformSelection({operation:'insert-text',text:values.text ?? '',placement:values.placement ?? 'replace'})) },
         ]);
       },{disabled:!target}),
-        tools.action(['清除内容', 'Clear contents'], 'eraser', () => tools.app.act(() => tools.dispatch(safeClear())), { disabled: !sheetId }))),
+        tools.action(['清除内容', 'Clear contents'], 'eraser', () => { if (target) tools.app.act(() => clearSheetSelection(tools,target)) }, { disabled: !sheetId }))),
     tools.tab('insert', ['插入', 'Insert'],
       tools.group(['表格', 'Tables'], tools.form(['表格', 'Table'], 'table-2', [
         rangeField, field('name', ['表名', 'Table name'], 'Table' + (tables.length + 1)),
@@ -896,7 +870,8 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
       ...(picture ? [tools.action(['替换图片', 'Replace picture'], 'image', control =>
         view.file(['选择替换图片', 'Choose replacement picture'], control, ['png','jpeg','jpg','gif'], data =>
           tools.dispatch(command('replaceDrawingImage', { drawingId:id, mimeType:data.mime, dataBase64:data.base64 }))),
-        { disabled: sheetProtected })] : []),
+        { disabled: sheetProtected }),
+        tools.action(['裁剪图片','Crop picture'],'crop', () => cropPicture?.(), { disabled: sheetProtected || !cropPicture })] : []),
       tools.form(['替代文字', 'Alternative text'], 'type', [field('alt', ['描述', 'Description'], stringValue(drawing.alt))],
         sheetProtected ? undefined : values => command('setDrawingAlternativeText', { drawingId:id, alt:values.alt ?? '' })),
     ];

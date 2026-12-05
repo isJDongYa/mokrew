@@ -113,7 +113,7 @@ export async function checkXlsxSortFilter({openOffice,activeDocument,reopenSaved
   await show('Color gates','A7','Second clear');
   await gone(gridCell('A6'),'saved color filter still hides the amber row');
   await hit('open saved color column actions',filterButton('B'));
-  await change('clear only the color filter',()=>hit('clear the saved color filter',action('清除本列筛选')));
+  await change('clear only the color filter',()=>hit('clear the saved color filter',selector('.worksheet-filter-picker button','清除本列筛选')));
   await show('Color gates','A6','Amber review');
   await gone(gridCell('A5'),'clearing filter leaves the manually hidden row untouched');
   await shot('xlsx-89-manual-hide-after-clearing-color');

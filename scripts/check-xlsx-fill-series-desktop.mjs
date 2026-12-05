@@ -15,7 +15,7 @@ const selector = title => form+' [aria-label='+JSON.stringify(title)+']';
 const sheetTab = title => '.worksheet-tab[aria-label='+JSON.stringify(title)+']';
 
 export async function checkXlsxFillSeries({openOffice,reopenSavedOffice,saveDocument,activeDocument,evaluate,until,shot,hit,resize,project,
-  savedChecklistSamples,host,call,pressEnter,valueOf,ui,passed}) {
+  savedChecklistSamples,host,call,pressEnter,valueOf,ui,passed,mouseClick}) {
   const wait = (selector,caption) => until(()=>evaluate('Boolean('+ui(selector)+')'),caption);
   const shown = (ref,value) => until(()=>evaluate(ui(cell(ref))+'?.textContent.trim() === '+JSON.stringify(String(value))),ref+' renders '+value);
   const frame = () => evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true))))');
@@ -41,6 +41,20 @@ export async function checkXlsxFillSeries({openOffice,reopenSavedOffice,saveDocu
       x:a.x+(b.x-a.x)*i/4,y:a.y+(b.y-a.y)*i/4});
     await call('Input.dispatchMouseEvent',{type:'mouseReleased',...b,button:'left',clickCount:1});
   }
+  async function dragBetween(from,to,modifiers=0) {
+    await call('Input.dispatchMouseEvent',{type:'mousePressed',...from,button:'left',buttons:1,clickCount:1,modifiers});
+    await call('Input.dispatchMouseEvent',{type:'mouseMoved',...to,button:'left',buttons:1,modifiers});
+    await call('Input.dispatchMouseEvent',{type:'mouseReleased',...to,button:'left',clickCount:1,modifiers});
+  }
+  async function key(key,windowsVirtualKeyCode,character) {
+    await call('Input.dispatchKeyEvent',{type:'keyDown',key,windowsVirtualKeyCode,text:character});
+    await call('Input.dispatchKeyEvent',{type:'keyUp',key,windowsVirtualKeyCode});
+  }
+  async function rightClick(selector) {
+    const at = await point(selector);
+    await call('Input.dispatchMouseEvent',{type:'mousePressed',...at,button:'right',buttons:2,clickCount:1});
+    await call('Input.dispatchMouseEvent',{type:'mouseReleased',...at,button:'right',clickCount:1});
+  }
   async function series(range,mode,step,{unit='day',visibleOnly=false}={}) {
     await select(range);
     await hit('show native fill series controls',tool('填充序列'));
@@ -57,17 +71,33 @@ export async function checkXlsxFillSeries({openOffice,reopenSavedOffice,saveDocu
     return Object.fromEntries(data.content.rows.flatMap(row=>row.cells.map(cell=>[cell.ref,cell])));
   };
   const first='workbook:sheet:1', second='workbook:sheet:2';
+  const awaitRevision = () => until(async() => {
+    const status = await host.runtime.dispatch('document.status',{id:await activeDocument()});
+    return await evaluate(ui(grid)+'?.dataset.documentRevision') === String(status.revision);
+  },'the grid displays the current native revision');
 
   await resize(1710,1000);
   await openOffice(fixture,grid);
   await hit('edit the native series workbook','.document-mode[aria-label="编辑"]');
   await wait(name,'editing mode is ready');
   await drag('B2','B5');
+  await shown('B3',19);
+  await shown('B5',21);
+  await hit('open options at the filled selection','.worksheet-fill-options:not([hidden])');
+  await hit('switch the completed fill to copying','[role=menuitemradio][aria-label="复制单元格"]');
   await shown('B3',18);
   await shown('B5',18);
   assert.equal((await read(first)).B4.textKind,'number');
   passed('XLSX-E069');
 
+  await select('C2');
+  await wait(handle,'double-clickable fill handle on the numeric seed');
+  const seed = await point(handle);
+  for (const clicks of [1,2]) {
+    await call('Input.dispatchMouseEvent',{type:'mousePressed',...seed,button:'left',buttons:1,clickCount:clicks});
+    await call('Input.dispatchMouseEvent',{type:'mouseReleased',...seed,button:'left',clickCount:clicks});
+  }
+  await shown('C5',5);
   await series('C2:C5','linear',3);
   await shown('C3',5);
   await shown('C4',8);
@@ -93,9 +123,99 @@ export async function checkXlsxFillSeries({openOffice,reopenSavedOffice,saveDocu
   await shot('xlsx-57-formula-and-calendar-series');
   passed('XLSX-E073');
 
+  await dragBetween(await point(cell('B2')),await point(cell('C3')));
+  const quickBold = '.worksheet-quick-format button[aria-label="加粗"]';
+  await wait(quickBold,'mouse selection opens quick formatting');
+  await mouseClick(quickBold);
+  await until(async()=>Number((await read(first)).C3?.style?.fontWeight) >= 600,'quick formatting writes through the native style edit');
+  await awaitRevision();
+  await rightClick(cell('B2'));
+  await wait('[role=menuitem][aria-label="剪切"]','cell context offers native editing actions');
+  await wait('.menu-with-toolbar '+quickBold,'cell context has a formatting toolbar');
+  await shot('xlsx-direct-cell-menu');
+  await key('Escape',27);
+  await select('B2:C3');
+  const boundary = () => evaluate('(() => {const box='+ui(cell('B2'))+'.getBoundingClientRect(); return {x:box.left+2,y:box.top+box.height/2};})()');
+  await dragBetween(await boundary(),await point(cell('G6')),2);
+  await shown('G6',18);
+  await shown('H7',5);
+  await shown('B2',18);
+  await select('G6:H7');
+  const copyBorder = await evaluate('(() => {const box='+ui(cell('G6'))+'.getBoundingClientRect(); return {x:box.left+2,y:box.top+box.height/2};})()');
+  await dragBetween(copyBorder,await point(cell('G9')));
+  await shown('G9',18);
+  await shown('H10',5);
+  await shown('G6','');
+
+  await mouseClick(cell('H2'));
+  await key('7',55,'7');
+  await key('Tab',9);
+  await shown('H2',7);
+  await wait(cell('I2')+'.worksheet-active-cell','Tab advances to the next column');
+  await key('8',56,'8');
+  await key('Tab',9);
+  await shown('I2',8);
+  await wait(cell('J2')+'.worksheet-active-cell','continuous typing keeps grid focus');
+
+  const head = (axis,index) => grid+' [data-axis='+JSON.stringify(axis)+'][data-index='+JSON.stringify(String(index))+']';
+  const column = index => head('column',index);
+  const row = index => head('row',index);
+  const sizes = (first,second,dimension) => evaluate('['+ui(first)+'?.getBoundingClientRect().'+dimension+','+ui(second)+'?.getBoundingClientRect().'+dimension+']');
+  async function resizePair(first,second,dimension) {
+    await dragBetween(await point(first),await point(second));
+    const before = await sizes(first,second,dimension);
+    const start = await point(first+' .worksheet-heading-resize');
+    await dragBetween(start,{x:start.x+(dimension==='width'?25:0),y:start.y+(dimension==='height'?10:0)});
+    await until(async()=>{
+      const current = await sizes(first,second,dimension);
+      return current.every((size,index)=>size>before[index]+4) && Math.abs(current[0]-current[1])<2;
+    },'both selected headings resize in one gesture');
+  }
+  await resizePair(column(2),column(3),'width');
+  await resizePair(row(6),row(7),'height');
+  await rightClick(column(2));
+  for (const title of ['插入列','删除列','列宽','按内容调整列宽','隐藏列']) {
+    await wait('[role=menuitem][aria-label='+JSON.stringify(title)+']','column context action '+title);
+  }
+  await key('Escape',27);
+  await shot('xlsx-direct-grid-gestures');
+
   await hit('switch to the worksheet with a real filter',sheetTab('Visible service only'));
   await shown('A5','Return');
   assert.equal(await evaluate('!'+ui(cell('B4'))),true);
+  const filter = cell('C1')+' .worksheet-filter-button';
+  const openFilter = async (selector = filter) => {
+    await wait(selector,'the current grid has a filter control');
+    await mouseClick(selector);
+  };
+  const filterDialog = '.worksheet-filter-picker';
+  const search = filterDialog+' input[type=search]';
+  const choice = label => filterDialog+' .worksheet-filter-choice[title='+JSON.stringify(label)+'] input';
+  await openFilter();
+  await wait(choice('Ready'),'filter loads the real values in the column');
+  await shot('xlsx-direct-filter-values');
+  assert.equal(await evaluate(ui(choice('Ready'))+'.checked'),true);
+  assert.equal(await evaluate(ui(choice('Excluded'))+'.checked'),false);
+  await valueOf(search,'Excl');
+  await evaluate(ui(search)+'.dispatchEvent(new Event("input",{bubbles:true}))');
+  await wait(choice('Excluded'),'filter search finds matching values');
+  assert.equal(await evaluate('!'+ui(choice('Ready'))),true);
+  await mouseClick(choice('Excluded'));
+  await hit('apply the checked values in the filter',filterDialog+' button[aria-label="确定"]');
+  await until(()=>evaluate(ui(filter)+'?.dataset.filtered === "false"'),'selecting every value clears the active criterion');
+  assert.equal(await evaluate('!'+ui(cell('B4'))),true,'clearing an imported filter preserves rows with unknown visibility provenance');
+  await openFilter();
+  await wait(choice('Ready'),'open the actual values after clearing');
+  await mouseClick(choice('Ready'));
+  await hit('exclude the Ready records',filterDialog+' button[aria-label="确定"]');
+  await until(()=>evaluate('!'+ui(cell('A2'))),'unchecked values are filtered out');
+  await openFilter();
+  await wait(choice('Ready'),'filtered values stay available for selecting again');
+  await mouseClick(choice('Ready'));
+  await mouseClick(choice('Excluded'));
+  await hit('reapply the original selection of filter values',filterDialog+' button[aria-label="确定"]');
+  await shown('A2','Intake');
+  await until(()=>evaluate('!'+ui(cell('B4'))),'the excluded row stays hidden');
   await series('B2:B6','linear',5,{visibleOnly:true});
   await shown('B3',10);
   await shown('B5',15);
@@ -121,4 +241,10 @@ export async function checkXlsxFillSeries({openOffice,reopenSavedOffice,saveDocu
   assert.equal(Number((await read(second)).B4.rawValue),777);
   if (savedChecklistSamples) copyFileSync(path,join(savedChecklistSamples,'xlsx57-fill-series-reopened.xlsx'));
   await shot('xlsx-57-fill-series-reopened');
+  await hit('enter editing to sort directly from a filter header','.document-mode[aria-label="编辑"]');
+  await wait(name,'editing mode is restored');
+  await openFilter(cell('A1')+' .worksheet-filter-button');
+  await hit('sort the active filter range from its dropdown',filterDialog+' button[aria-label="降序"]');
+  await shown('A2','Return');
+  assert.equal(Number((await read(second)).B4.rawValue),777);
 }

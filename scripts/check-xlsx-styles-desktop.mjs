@@ -11,7 +11,7 @@ const command = caption => `.document-ribbon [data-office-command=${JSON.stringi
 const menu = caption => `[role=menuitem][aria-label=${JSON.stringify(caption)}]`;
 
 export async function checkXlsxStyles({ openOffice, activeDocument, reopenSavedOffice, saveDocument, evaluate, until, shot, passed,
-  hit, click, valueOf, resize, project, savedChecklistSamples, host, ui, waitForForm, pressEnter, tree }) {
+  hit, click, mouseClick, valueOf, resize, project, savedChecklistSamples, host, ui, waitForForm, pressEnter, tree }) {
   const { createXlsxDocumentSession } = await import(pathToFileURL(join(tree, 'node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/session.js')).href);
   const file = join(project, name);
   const reopen = () => createXlsxDocumentSession(file, readFileSync(file));
@@ -142,12 +142,11 @@ export async function checkXlsxStyles({ openOffice, activeDocument, reopenSavedO
   await selectCell('C4');
   await choose('填充颜色', '#ffeadc', async () => (await paint('C4')).image === 'none' && (await paint('C4')).background === 'rgb(255, 234, 220)');
 
-  await selectCell('D9');
+  await selectCell('B9');
   await mutate('the format painter copies only formatting from B9 to D9', async () => {
     await hit('format painter', command('格式刷'));
-    await valueOf('.form-popover [aria-label="源单元格"]', 'B9');
-    await evaluate(ui('.form-popover form') + '.requestSubmit()');
-    await waitForForm();
+    await until(()=>evaluate('Boolean('+ui('.worksheet-grid[data-format-painter]')+')'),'grid enters paint mode');
+    await mouseClick(address('D9'));
   }, async () => (await paint('D9')).background === 'rgb(237, 245, 230)' && (await paint('D9')).value === 'Top coat pending');
   await saveDocument();
   if (savedChecklistSamples) copyFileSync(file, join(savedChecklistSamples, 'xlsx-48-ui-format-painted.xlsx'));

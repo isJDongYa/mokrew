@@ -173,6 +173,48 @@ function filterValue(cell, sharedStrings) {
   return content.value ?? '';
 }
 
+export function xlsxFilterChoices(worksheet, columnId, sharedStrings, styles, display) {
+  const filter = worksheet?.autoFilter;
+  if (!filter?.reference) return { choices: [] };
+  const range = parseXlsxCellRangeReference(filter.reference);
+  if (!Number.isSafeInteger(columnId) || columnId < 0 || columnId > range.end.column-range.start.column) {
+    throw new RangeError('Invalid worksheet filter column');
+  }
+  const column = range.start.column + columnId;
+  const active = filter.columns.find(item => item.columnId === columnId);
+  const otherColumns = filter.columns.filter(item => item.columnId !== columnId);
+  const other = prepareFilter(worksheet,{ ...filter,columns:otherColumns },sharedStrings,styles);
+  const selected = active?.criteria && prepareFilter(worksheet,{ ...filter,columns:[active] },sharedStrings,styles);
+  let blanks = range.end.row-range.start.row;
+  if (other) {
+    blanks = 0;
+    for (let row=other.start;row<=other.end;row++) if (other.matches(row) !== false) blanks++;
+  }
+  const choices = new Map();
+  for (const cell of worksheet.cells) {
+    if (cell.column !== column || cell.row <= range.start.row || cell.row > range.end.row || other?.matches(cell.row) === false) continue;
+    const value = filterValue(cell,sharedStrings);
+    if (value === '') continue;
+    blanks--;
+    if (value === missingCache) continue;
+    const key = String(value);
+    const folded = key.toLocaleLowerCase('und');
+    const entry = choices.get(folded);
+    const checked = selected?.matches(cell.row) !== false;
+    if (entry) { entry.count++; entry.selected ||= checked }
+    else choices.set(folded,{ key,label:display(cell.row,column) || key,count:1,selected:checked });
+  }
+  if (active?.criteria?.kind === 'values') for (const key of active.criteria.values) {
+    const folded = key.toLocaleLowerCase('und');
+    if (key && !choices.has(folded)) choices.set(folded,{ key,label:key,count:0,selected:true });
+  }
+  const result = [...choices.values()].sort((a,b) => comparison.compare(a.label,b.label));
+  if (blanks > 0 || active?.criteria?.blank === true) result.push({
+    key:'',label:'',count:blanks,selected:!selected || active.criteria.kind === 'values' && active.criteria.blank === true,
+  });
+  return { choices:result };
+}
+
 export function xlsxFilterRgb(style, cellColor) {
   const fill = style?.fill;
   const color = cellColor

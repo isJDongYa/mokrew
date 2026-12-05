@@ -188,6 +188,38 @@ export function applyXlsxReplaceDrawingImageEdit(entries, edit) {
     parseXlsxWorksheetModel(entries, edit.sheetId);
 }
 
+export function applyXlsxSetDrawingCropEdit(entries, edit) {
+    const { target, drawing, object } = objectEditingContext(entries, edit);
+    const xdr = drawing.root.name.namespaceUri;
+    const a = xdr === strictSpreadsheetDrawing ? OOXML_NAMESPACE.strictDrawingml : OOXML_NAMESPACE.drawingml;
+    const fill = target.kind === 'image' && object.name.localName === 'pic' && firstOoxmlElement(object,xdr,'blipFill');
+    if (!fill) throw new Error('XLSX crop requires a selected floating picture');
+    const locks = findOoxmlElements(object,a,'picLocks')[0];
+    if (locks && ['1','true'].includes(getOoxmlAttribute(locks,'','noCrop'))) throw new Error('XLSX picture crop is locked');
+    const keys = { l:'left', t:'top', r:'right', b:'bottom' };
+    const crop = edit.crop;
+    if (!crop || Object.values(keys).some(side => !Number.isFinite(crop[side]) || crop[side] < -1 || crop[side] >= 1)) {
+        throw new RangeError('XLSX crop fractions are outside the picture');
+    }
+    const values = Object.fromEntries(Object.entries(keys).map(([key,side]) => [key,Math.round(crop[side]*100_000)]));
+    if (values.l + values.r >= 100_000 || values.t + values.b >= 100_000) throw new RangeError('XLSX crop must leave visible content');
+    const existing = firstOoxmlElement(fill,a,'srcRect');
+    if (Object.values(values).every(value => value === 0)) {
+        if (existing) fill.children.splice(fill.children.indexOf(existing),1);
+    } else {
+        const rectangle = existing ?? ooxmlElement(ooxmlName(ensureNamespace(drawing.root,'a',a),'srcRect',a));
+        for (const [side,value] of Object.entries(values)) setOoxmlAttribute(rectangle,ooxmlName('',side,''),value ? String(value) : undefined);
+        if (!existing) {
+            const fillMode = fill.children.findIndex(node => node.kind === 'element' && node.name.namespaceUri === a
+                && ['stretch','tile'].includes(node.name.localName));
+            fill.children.splice(fillMode < 0 ? fill.children.length : fillMode,0,rectangle);
+        }
+    }
+    writeXlsxPartTree(entries,drawing.partPath,drawing.document);
+    if (edit.anchor) applyXlsxSetDrawingAnchorEdit(entries,edit);
+    else parseXlsxWorksheetModel(entries,edit.sheetId);
+}
+
 export function applyXlsxSetDrawingAlternativeTextEdit(entries, edit) {
     validateText(edit.alt, 'drawing alternative text');
     const { drawing, object } = objectEditingContext(entries, edit);

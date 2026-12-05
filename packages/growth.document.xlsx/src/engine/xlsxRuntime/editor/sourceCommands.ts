@@ -164,9 +164,9 @@ export function xlsxSourceEdit(command, filePath, workbook, formulaEnvironment, 
     nodeId: `xlsx:worksheet:${command.sheetId}`, property: 'drawings',
     apply: entries => applyXlsxCommand(entries, command),
   };
-  if (['sheet.setDrawingAnchor','sheet.replaceDrawingImage','sheet.setDrawingAlternativeText'].includes(command.kind)) return {
+  if (['sheet.setDrawingAnchor','sheet.setDrawingCrop','sheet.replaceDrawingImage','sheet.setDrawingAlternativeText'].includes(command.kind)) return {
     nodeId: `xlsx:${command.drawingId}`, property: command.kind === 'sheet.setDrawingAnchor' ? 'anchor'
-      : command.kind === 'sheet.replaceDrawingImage' ? 'media' : 'alternativeText',
+      : command.kind === 'sheet.setDrawingCrop' ? 'crop' : command.kind === 'sheet.replaceDrawingImage' ? 'media' : 'alternativeText',
     apply: entries => applyXlsxCommand(entries, command),
   };
   if (['sheet.insertSparkline','sheet.setSparklineGroup','sheet.deleteSparklineGroup','sheet.setSparklineType'].includes(command.kind)) return {

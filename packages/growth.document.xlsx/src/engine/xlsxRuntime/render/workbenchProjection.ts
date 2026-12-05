@@ -20,7 +20,7 @@ import { searchXlsxWorkbook } from '../ast/searchView.js';
 import { planXlsxWorksheetSplit } from '../ast/selectionSplit.js';
 import { previewXlsxSmartFill } from '../ast/smartFill.js';
 import { copyXlsxSelection, planXlsxSelectionEdit, summarizeXlsxSelection } from '../ast/selectionView.js';
-import { xlsxFilterRgb, xlsxFilterVisibility } from '../ast/worksheetFilters.js';
+import { xlsxFilterChoices, xlsxFilterRgb, xlsxFilterVisibility } from '../ast/worksheetFilters.js';
 import { offlineFormulaSources } from '../spreadsheet/offlineFormulaSources.js';
 import { calculateXlsxModel, formulaText } from '../spreadsheet/formulaCalculation.js';
 import { formulaXlsxHyperlink } from '../spreadsheet/hyperlink.js';
@@ -381,6 +381,11 @@ export function readWorkbookView(ast: WorkbookAst, request: DocumentFields, metr
   if (request.view === 'search') return searchXlsxWorkbook(views, ast.worksheets, ast.sharedStrings ?? [], request);
   const view = typeof request.sheet === 'string' ? views.get(request.sheet) : undefined;
   if (!view) throw new Error('找不到工作表');
+  if (request.view === 'filter-values') return xlsxFilterChoices(ast.worksheets.get(String(request.sheet)),request.columnId,
+    ast.sharedStrings ?? [],ast.conditionalStyles,(row: number,column: number) => {
+      const value = view.byIndex.get(row)?.cells.find(cell => cell.column === column)?.value;
+      return typeof value === 'string' || typeof value === 'number' ? String(value) : undefined;
+    });
   if (request.view === 'selection-summary') return summarizeXlsxSelection(view.rows, request);
   if (request.view === 'selection-smart-fill') {
     const mayWrite = (row: number, column: number) => {
