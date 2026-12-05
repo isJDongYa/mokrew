@@ -6,6 +6,7 @@ import { getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { readPptxMarkupPart, sourcePptxPictureMarkup, sourcePptxSlideMarkup, sourcePptxTextMarkup, sourcePptxTimingMarkup } from '../parser/markup.js';
 import { parsePptxSlideTransition } from '../parser/transition.js';
 import { parsePptxMediaPlayback } from '../parser/media.js';
+import { createPptxMathFallbackIndex } from '../parser/mathMarkup.js';
 import { freezePptxTextMarkup } from '../ast/textBody.js';
 import {
   inspectPptxPackage,
@@ -223,6 +224,7 @@ function parseSlide({ readMarkup, slideSize, addResource, commentAuthors, modern
   const themeSource = slideThemeSource(record.relationships, slideRoot, readMarkup, record.theme?.partPath);
   const theme = projectPptxSlideTheme(themeSource, layout, master, record.theme && themes.get(record.theme.partPath));
   const textBoxes = captureSlideText ? Object.create(null) : undefined;
+  const mathFallbacks = textBoxes ? createPptxMathFallbackIndex(sourcePptxSlideMarkup(slideRoot), profile) : undefined;
   const rawElements = parsePptxShapeTree({
     entries,
     shapeTree,
@@ -236,8 +238,11 @@ function parseSlide({ readMarkup, slideSize, addResource, commentAuthors, modern
       if (!id) return;
       const sources = placeholder && placeholder.index !== 0xffffffff
         ? findPlaceholderSources(placeholder, layout?.elements ?? [], master?.elements ?? []) : undefined;
+      const syntax = body && sourcePptxTextMarkup(body);
+      const mathFallback = syntax && mathFallbacks?.get(syntax);
       textBoxes[id] = Object.freeze({
-        syntax: body && freezePptxTextMarkup(sourcePptxTextMarkup(body)),
+        syntax: syntax && freezePptxTextMarkup(syntax),
+        ...(mathFallback ? { mathFallback: freezePptxTextMarkup(mathFallback) } : {}),
         inheritedListStyles: Object.freeze((inheritedListStyles ?? []).map(freezePptxTextMarkup)),
         inheritedBoxProperties: Object.freeze({
           ...sources?.master?.textBody?.properties,

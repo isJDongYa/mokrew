@@ -1,114 +1,104 @@
-import { createNodeMeta } from '@mokrew/document/metadata/metadata';
-import { drawingShapeHandleAxes, readDrawingShapeGeometry } from '@mokrew/document/drawing/shape-geometry';
-import { writeArchiveText } from '@mokrew/document/opc/opc/package';
-import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
-import { getOoxmlAttribute, ooxmlName, serializeOoxmlXml, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
-import { assertShapeUnlocked, elementChildrenInNamespace, firstChildInNamespace, insertBeforeNamedChildren,
-  requiredShape, slideEditContext } from '../presentation/editorXmlSupport.js';
-import { validatePptxPackageForSave } from '../presentation/validation.js';
-import { parsePptxPresentationAst } from '../parser/presentation.js';
+import { drawingShapeHandleAxes, resolveDrawingShapeGeometry } from '@mokrew/document/drawing/shape-geometry';
+import type { DrawingGeometrySource, Guide } from '@mokrew/document/drawing/shape-geometry';
 
-type Element = { id: string; bounds: { width: number; height: number }; children?: Element[] };
-type Adjustment = { kind: 'presentation.setShapeAdjustment'; slideId: string; shapeId: string; handle: number; values: Record<string,number> };
-type PathPoint = { kind: 'presentation.setShapePathPoint'; slideId: string; shapeId: string;
-  path: number; step: number; point: number; x?: number; y?: number };
+type Shape = {
+  bounds: { width: number; height: number };
+  geometry?: DrawingGeometrySource;
+  locks?: Record<string, boolean>;
+};
+type Adjustment = { kind: 'presentation.setShapeAdjustment'; handle: number; values: Record<string, number> };
+type PathPoint = { kind: 'presentation.setShapePathPoint'; path: number; step: number; point: number; x?: number; y?: number };
 type Change = Adjustment | PathPoint;
-const editableSteps = new Set(['moveTo','lnTo','quadBezTo','cubicBezTo']);
-function shapeBounds(elements: Element[], id: string): Element['bounds'] | undefined {
-  for (const element of elements) {
-    if (element.id === id) return element.bounds;
-    const nested = element.children && shapeBounds(element.children,id);
-    if (nested) return nested;
-  }
+
+const editableSteps = new Set(['moveTo', 'lnTo', 'quadBezTo', 'cubicBezTo']);
+
+export function isPptxShapeGeometryEdit(kind: string): boolean {
+  return kind === 'presentation.setShapeAdjustment' || kind === 'presentation.setShapePathPoint';
 }
-const raw = (name: string) => ooxmlName('',name,'');
-function adjust(properties: Parameters<typeof readDrawingShapeGeometry>[0], bounds: Element['bounds'] | undefined,
-  a: string, command: Adjustment): boolean {
-  const geometry = bounds && readDrawingShapeGeometry(properties,bounds.width,bounds.height);
-  const handle = command.handle;
-  const values = command.values;
-  if (!geometry || !bounds || !Number.isSafeInteger(handle) || handle < 0
-    || !values || typeof values !== 'object' || Array.isArray(values)) throw new TypeError('Invalid shape adjustment');
-  const axes = drawingShapeHandleAxes(geometry,bounds.width,bounds.height,handle);
-  const proposed = Object.entries(values);
-  for (const [name,value] of proposed) {
-    if (!axes.some(axis => axis.name === name) || !Number.isSafeInteger(value)) throw new TypeError('Invalid native shape adjustment: ' + name);
+
+/** Change the authored geometry definitions and resolve the same data for the canvas. */
+export function editPptxShapeGeometry(shape: Shape, command: Change) {
+  const adjustment = command.kind === 'presentation.setShapeAdjustment';
+  const lock = adjustment ? 'noAdjustHandles' : 'noEditPoints';
+  if (shape.locks?.[lock]) throw new Error('PPTX shape geometry is locked (' + lock + ')');
+
+  if (!shape.geometry) {
+    if (adjustment) throw new TypeError('Invalid shape adjustment');
+    throw new Error('PPTX freeform path point was not found');
   }
-  const nextGeometry = { ...geometry, adjustments: [...geometry.adjustments,
-    ...proposed.map(([name,value]) => ({ name, formula: 'val ' + value }))] };
-  const constrained = drawingShapeHandleAxes(nextGeometry,bounds.width,bounds.height,handle);
-  const updates = proposed.filter(([name,value]) => {
+  const { width, height } = shape.bounds;
+  const authored = adjustment ? adjustedGeometry(shape.geometry, width, height, command)
+    : movedGeometryPoint(shape.geometry, command);
+  if (!authored) return;
+  return {
+    field: adjustment ? 'geometryAdjustments' : 'geometryPathPoints',
+    geometry: resolveDrawingShapeGeometry(authored, width, height),
+  };
+}
+
+function adjustedGeometry(geometry: DrawingGeometrySource, width: number, height: number, command: Adjustment) {
+  const { handle, values } = command;
+  if (!Number.isSafeInteger(handle) || handle < 0 || !values || typeof values !== 'object' || Array.isArray(values)) {
+    throw new TypeError('Invalid shape adjustment');
+  }
+  const axes = drawingShapeHandleAxes(geometry, width, height, handle);
+  const proposed = Object.entries(values);
+  for (const [name, value] of proposed) {
+    if (!axes.some(axis => axis.name === name) || !Number.isSafeInteger(value)) {
+      throw new TypeError('Invalid native shape adjustment: ' + name);
+    }
+  }
+  const guides = proposed.map(([name, value]) => Object.freeze({ name, formula: 'val ' + value }));
+  const constrained = drawingShapeHandleAxes(withAdjustments(geometry, guides), width, height, handle);
+  for (const [name, value] of proposed) {
     const axis = constrained.find(item => item.name === name);
     if (!axis || value < axis.min || value > axis.max) {
       throw new RangeError('Value is outside the native shape adjustment range: ' + name);
     }
-    return value !== axes.find(item => item.name === name)?.current;
-  });
-  if (!updates.length) return false;
-  const container = firstChildInNamespace(properties,'custGeom',a) ?? firstChildInNamespace(properties,'prstGeom',a);
-  if (!container) throw new Error('PPTX shape does not have native adjustable geometry');
-  const declare = { name: ooxmlName('xmlns','a',OOXML_NAMESPACE.xmlns), value: a };
-  let adjustmentList = firstChildInNamespace(container,'avLst',a);
-  if (!adjustmentList) {
-    adjustmentList = { kind:'element', name:ooxmlName('a','avLst',a), attributes:[declare], children:[] };
-    insertBeforeNamedChildren(container,adjustmentList,['gdLst','ahLst','cxnLst','rect','pathLst']);
   }
-  for (const [name,value] of updates) {
-    const existing = elementChildrenInNamespace(adjustmentList,'gd',a).find((node: Parameters<typeof getOoxmlAttribute>[0]) => getOoxmlAttribute(node,'','name') === name);
-    if (existing) setOoxmlAttribute(existing,raw('fmla'),'val ' + value);
-    else adjustmentList.children.push({ kind:'element', name:ooxmlName('a','gd',a), children:[],
-      attributes:[declare,{ name:raw('name'),value:name },{ name:raw('fmla'),value:'val ' + value }],
-    });
-  }
-  return true;
+  const updates = guides.filter(({ name }) => values[name] !== axes.find(axis => axis.name === name)?.current);
+  return updates.length ? withAdjustments(geometry, updates) : undefined;
 }
 
-function movePoint(properties: Parameters<typeof readDrawingShapeGeometry>[0], a: string, command: PathPoint): boolean {
-  if (![command.path,command.step,command.point].every(index => Number.isSafeInteger(index) && index >= 0)) {
+function withAdjustments(geometry: DrawingGeometrySource, updates: readonly Guide[]): DrawingGeometrySource {
+  const adjustments = [...geometry.adjustments];
+  for (const guide of updates) {
+    const index = adjustments.findIndex(({ name }) => name === guide.name);
+    if (index < 0) adjustments.push(guide);
+    else adjustments[index] = guide;
+  }
+  Object.freeze(adjustments);
+  const source = geometry.source && Object.freeze({ ...geometry.source, adjustments });
+  return { ...geometry, adjustments, ...(source ? { source } : {}) };
+}
+
+function movedGeometryPoint(geometry: DrawingGeometrySource, command: PathPoint): DrawingGeometrySource | undefined {
+  const { path: pathIndex, step, point: pointIndex } = command;
+  if (![pathIndex, step, pointIndex].every(index => Number.isSafeInteger(index) && index >= 0)) {
     throw new TypeError('Invalid native DrawingML path point');
   }
-  const geometry = firstChildInNamespace(properties,'custGeom',a);
-  const paths = elementChildrenInNamespace(firstChildInNamespace(geometry,'pathLst',a),'path',a);
-  const step = elementChildrenInNamespace(paths[command.path],undefined,a)[command.step];
-  const point = step && editableSteps.has(step.name.localName) ? elementChildrenInNamespace(step,'pt',a)[command.point] : undefined;
-  if (!point) throw new Error('PPTX freeform path point was not found');
-  const coordinates = [['x',command.x], ['y',command.y]] as const;
-  let changed = false;
-  for (const [axis,value] of coordinates) {
-    if (value === undefined) continue;
-    if (!Number.isSafeInteger(value) || Math.abs(value) > 27273042316900) throw new RangeError('PPTX path point is out of range');
-    const previous = getOoxmlAttribute(point,'',axis);
-    if (previous === String(value)) continue;
-    setOoxmlAttribute(point,raw(axis),String(value));
-    changed = true;
+  const source = geometry.source;
+  const path = source?.paths[pathIndex];
+  const sequence = path?.commands[step];
+  const point = sequence?.points[pointIndex];
+  if (geometry.kind !== 'custom' || !source || !path || !sequence || !point || !editableSteps.has(sequence.kind)) {
+    throw new Error('PPTX freeform path point was not found');
   }
-  return changed;
-}
-
-export function editPptxShapeGeometry(previous: Map<string, Uint8Array>, ast: ReturnType<typeof parsePptxPresentationAst>, command: Change) {
-  const entries = new Map(previous);
-  const context = slideEditContext(entries,command.slideId);
-  const shape = requiredShape(context.slideRoot,command.shapeId);
-  const adjustment = command.kind === 'presentation.setShapeAdjustment';
-  assertShapeUnlocked(shape,adjustment ? 'noAdjustHandles' : 'noEditPoints',adjustment ? 'shape adjustment' : 'path point editing');
-  const slide = ast.presentation.slides.find((item: { id: string; elements: Element[] }) => item.id === command.slideId);
-  const bounds = slide && shapeBounds(slide.elements,command.shapeId);
-  const { profile } = context.inspection;
-  const properties = firstChildInNamespace(shape,'spPr',profile.presentationml);
-  const changed = adjustment ? adjust(properties,bounds,profile.drawingml,command) : movePoint(properties,profile.drawingml,command);
-  if (!changed) return { entries: previous, ast, result: Object.freeze({ changed: false, changedNodeIds: [] }) };
-  writeArchiveText(entries,context.slide.partPath,serializeOoxmlXml(context.slideDocument));
-  validatePptxPackageForSave(entries);
-  const next = parsePptxPresentationAst(entries);
-  const meta = createNodeMeta({ ...next.meta, dirtyState: 'modified' });
-  const nodeId = 'pptx:shape:' + command.slideId + ':' + command.shapeId;
-  const ids = Object.freeze([nodeId]);
-  return {
-    entries, ast: Object.freeze({ ...next, meta, dirtyNodeIds: ids, presentation: Object.freeze({ ...next.presentation, meta }) }),
-    result: Object.freeze({
-      changed: true, changedNodeIds: ids, changedParts: Object.freeze([context.slide.partPath]),
-      structuralChanges: Object.freeze([Object.freeze({ kind: 'property', nodeId, property: 'geometry' })]),
-      inverse: Object.freeze({ kind: 'pptx.internal.restore', commandKind: command.kind }),
-    }),
+  const coordinate = (next: number | undefined, previous: string) => {
+    if (next === undefined) return previous;
+    if (!Number.isSafeInteger(next) || Math.abs(next) > 27273042316900) throw new RangeError('PPTX path point is out of range');
+    return String(next);
   };
+  const next = { x: coordinate(command.x, point.x), y: coordinate(command.y, point.y) };
+  if (next.x === point.x && next.y === point.y) return;
+  const points = [...sequence.points];
+  points[pointIndex] = Object.freeze(next);
+  const commands = [...path.commands];
+  commands[step] = Object.freeze({ ...sequence, points });
+  const paths = [...source.paths];
+  paths[pathIndex] = Object.freeze({ ...path, commands });
+  Object.freeze(points);
+  Object.freeze(commands);
+  Object.freeze(paths);
+  return { ...geometry, source: Object.freeze({ ...source, paths }) };
 }

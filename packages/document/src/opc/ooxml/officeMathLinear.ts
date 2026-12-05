@@ -336,7 +336,8 @@ export function createOfficeMath(namespaceUri: string, unicodeMath: string): Xml
   return root;
 }
 
-export function setOfficeMathSlot(root: XmlNode, address: unknown, expected: unknown, replacement: unknown): void {
+export function setOfficeMathSlot(root: XmlNode, address: unknown, expected: unknown, replacement: unknown,
+  nativeSources?: WeakMap<XmlNode, XmlNode>): void {
   if (typeof address !== 'string' || !/^[0-9]{1,6}(?:\.[0-9]{1,6}){0,63}$/u.test(address)
     || typeof expected !== 'string' || typeof replacement !== 'string' || replacement.length > 4096 || blockers.test(replacement)) {
     throw new TypeError('Expected a math slot and valid replacement text');
@@ -346,6 +347,10 @@ export function setOfficeMathSlot(root: XmlNode, address: unknown, expected: unk
     const next = elements(node)[Number(index)];
     if (!next || !isMath(next, root)) throw new Error('This native math slot no longer exists');
     node = next;
+  }
+  if (nativeSources) {
+    node = nativeSources.get(node) ?? node;
+    root = nativeSources.get(root) ?? root;
   }
   if (node.name.localName === 't' && !elements(node).length) {
     if (totalText(node) !== expected) throw new Error('The source math slot changed');

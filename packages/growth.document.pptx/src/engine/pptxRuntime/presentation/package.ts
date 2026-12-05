@@ -200,6 +200,7 @@ export function inspectPptxPackage(entries) {
       slides: Object.freeze(inspectedSlides),
       slideMasters: Object.freeze(discoveredMasters.map((master, index) => Object.freeze({
         ...master, layoutPartPaths: Object.freeze(masterDependencies[index].layouts.map(({ partPath }) => partPath)),
+        layoutDeclarations: masterDependencies[index].layouts,
       }))),
       slideLayouts: Object.freeze(discoveredLayouts),
       themes: Object.freeze([...themes, ...detachedThemes]),

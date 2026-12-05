@@ -9,6 +9,8 @@ import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 import { pptxTableThemeColors } from '../presentation/drawingModel.js';
 import { normalizePptxTablePaint, pptxTablePaintRegion } from '../presentation/tablePaint.js';
 import { setPptxAstSlideLayout } from './slideLayout.js';
+import { editPptxAstMasterDesign } from './masterDesign.js';
+import { pptxMasterDesignCommands } from '../ast/masterDesign.js';
 import { editPptxAuxiliaryPaper } from './auxiliaryPaper.js';
 import { capturePptxChartWorkbookCells, editPptxAstChartSeries, updatePptxNativeChartCache } from './chartSeries.js';
 import { canUsePptxLogScale, isPptxChartAppearanceCommand } from '../ast/chartAppearance.js';
@@ -29,6 +31,7 @@ import { PPTX_STANDARD_TRANSITION_TYPES, validatePptxTransitionEffect } from '..
 import { editPptxAstImageProperties } from './imageProperties.js';
 import { editPptxAstIconPaint } from './iconPaint.js';
 import { editPptxAstPictureSources } from './pictureSources.js';
+import { editPptxShapeGeometry, isPptxShapeGeometryEdit } from './shapeAdjustment.js';
 import { importPptxPictureSlides } from './pictureSlideImport.js';
 import { editPptxAstMediaProperties } from '../ast/mediaProperties.js';
 import { editPptxAstAnimation } from './interactiveAnimations.js';
@@ -60,6 +63,7 @@ export function applyPptxAstCommand(ast, command, options = {}) {
   if (command.kind === 'presentation.deleteShape' || command.kind === 'presentation.eraseInk') return deletePptxAstShape(ast, command);
   if (command.kind === 'presentation.deleteSlide') return deletePptxAstSlide(ast, command);
   if (command.kind === 'presentation.setSlideLayout') return setPptxAstSlideLayout(ast, command, options.sourceEntries);
+  if (pptxMasterDesignCommands.has(command.kind)) return editPptxAstMasterDesign(ast, command, options.sourceEntries);
   if (command.kind === 'presentation.setViewProperties') return setPptxAstViewProperties(ast, command);
   if (command.kind === 'presentation.setPrintProperties' || command.kind === 'presentation.setHandoutLayout') {
     return setPrintProperties(ast, command);
@@ -116,6 +120,7 @@ export function applyPptxAstCommand(ast, command, options = {}) {
   if (command.kind === 'presentation.setShapeAction') return setShapeAction(ast, command);
   if (command.kind === 'presentation.setShapeAltText') return setShapeAltText(ast, command);
   if (command.kind === 'presentation.setShapeTransform') return setShapeTransform(ast, command);
+  if (isPptxShapeGeometryEdit(command.kind)) return setShapeGeometry(ast, command);
   if (command.kind === 'presentation.restoreImageSize') {
     const { element } = shapeContext(ast, command.slideId, command.shapeId);
     if (element.type !== 'image' || !element.naturalSize) throw new Error('PPTX image has no available original size');
@@ -860,6 +865,25 @@ function updateChartDrawing(ast, target, drawing, edit, field, inverse) {
     ...result,
     ast: Object.freeze({ ...result.ast, chartDataEdits: Object.freeze([...ast.chartDataEdits, edit]) }),
   });
+}
+
+function setShapeGeometry(ast, command) {
+  const target = shapeContext(ast, command.slideId, command.shapeId);
+  const authored = findElement(target.slide.directElements ?? target.slide.elements, target.element.id);
+  const change = editPptxShapeGeometry({ ...target.element, geometry: authored?.geometry }, command);
+  if (!change) return noChange(ast);
+  const { field, geometry } = change;
+  const elements = updateElement(target.slide.elements, target.element.id,
+    element => Object.freeze({ ...element, geometry, meta: dirtyNodeMeta(element.meta) }));
+  const directElements = target.slide.directElements && updateElement(target.slide.directElements, target.element.id,
+    element => Object.freeze({ ...element, geometry }));
+  const slides = replaceSlide(ast.presentation.slides, target.slideIndex, { ...target.slide, elements, directElements });
+  const result = rootChange(ast, {
+    nodeId: target.nodeId, dirtyFields: [field], presentation: { ...ast.presentation, slides },
+    structuralChange: { kind: 'property', nodeId: target.nodeId, property: 'geometry', before: target.element.geometry, after: geometry },
+    inverse: { kind: 'pptx.internal.restore', commandKind: command.kind },
+  });
+  return { ...result, changedParts: Object.freeze([target.slide.partPath]) };
 }
 
 function setShapeTransform(ast, command) {

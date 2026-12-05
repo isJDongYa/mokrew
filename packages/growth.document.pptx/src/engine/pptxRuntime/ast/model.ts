@@ -5,6 +5,7 @@ export type PptxPresentationSnapshot<Presentation = unknown> = {
   readonly presentation: Presentation;
   readonly resourcePaths: readonly string[];
   readonly resourceMimeTypes?: Readonly<Record<string, string>>;
+  readonly signatureRemoval?: true;
 };
 
 export function assertPptxPresentationAst(ast: unknown): asserts ast is PptxPresentationSnapshot {

@@ -15,9 +15,11 @@ import {
 import { setPptxTextWarp } from '../presentation/textWarp.js';
 import { patchPptxTextEffect, patchPptxTextScene } from '../presentation/textAppearance.js';
 import { preparePptxTextPictures } from './textPictureAssets.js';
+import { editPptxMathSlot } from './math.js';
 
 const pptxTextRangeCommands = new Set(['presentation.formatTextRange', 'presentation.insertTextToken',
-  'presentation.clearTextFormatting', 'presentation.setTextBoxProperties', 'presentation.setParagraphProperties']);
+  'presentation.clearTextFormatting', 'presentation.setTextBoxProperties', 'presentation.setParagraphProperties',
+  'presentation.setMathSlot']);
 
 const tokenNames = new Set(['r', 'fld', 'br']);
 const allowedStyles = new Set(['fontFamily', 'fontSize', 'bold', 'italic', 'underline', 'strike', 'baseline', 'spacing', 'highlight', 'color', 'textPaint', 'textOutline', 'textEffect']);
@@ -413,7 +415,13 @@ export function editPptxAstTextRange(ast, command, resourceEntries) {
   const picture = preparePptxTextPictures(ast, slide, nativeSlide?.sourcePart ?? slide.partPath,
     resourceEntries, command.kind === 'presentation.formatTextRange' ? command.style?.textPaint : undefined, profile);
   const formatting = picture.prepared === command.style?.textPaint ? command.style : { ...command.style, textPaint: picture.prepared };
-  mutatePptxTextMarkup(body, context, command, formatting);
+  const mathEdit = command.kind === 'presentation.setMathSlot';
+  let mathFallback;
+  if (mathEdit) {
+    const sourceNodes = new WeakMap();
+    const effective = projectTextBodyMarkup(body, nativeSlide, sourceNodes);
+    mathFallback = editPptxMathSlot(effective, sourceNodes, native?.mathFallback, profile, command);
+  } else mutatePptxTextMarkup(body, context, command, formatting);
   if (isDeepStrictEqual(body, beforeMarkup)) {
     return Object.freeze({ ast, changed: false, changedNodeIds: Object.freeze([]) });
   }
@@ -434,6 +442,7 @@ export function editPptxAstTextRange(ast, command, resourceEntries) {
   fields.delete('textBody');
   fields.delete('textCharacters');
   fields.add('nativeTextBody');
+  if (mathFallback) fields.add('mathFallback');
   const slides = [...ast.presentation.slides];
   slides[slideIndex] = Object.freeze({
     ...slide,
@@ -447,12 +456,14 @@ export function editPptxAstTextRange(ast, command, resourceEntries) {
   const meta = dirtyMeta(ast.meta);
   const changedNodeIds = Object.freeze([nodeId]);
   const property = boxChange ? 'textBody.properties'
-    : command.kind === 'presentation.setParagraphProperties' ? 'textBody.paragraphs' : 'textBody.runs';
+    : mathEdit ? 'textBody.math' : command.kind === 'presentation.setParagraphProperties' ? 'textBody.paragraphs' : 'textBody.runs';
   const after = boxChange ? textBody.properties : textBody.paragraphs;
   const before = boxChange ? element.textBody.properties : element.textBody.paragraphs;
   const nextRelationships = referencedPptxRelationshipIds(body);
   const textRelationshipsRemoved = [...referencedPptxRelationshipIds(beforeMarkup)].some(id => !nextRelationships.has(id));
-  const nextSource = Object.freeze({ ...native, syntax: freezePptxTextMarkup(body) });
+  const nextSource = Object.freeze({ ...native, syntax: freezePptxTextMarkup(body),
+    ...(mathFallback ? { mathFallback: freezePptxTextMarkup(mathFallback) } : {}),
+  });
   const addedPicture = assets !== ast.textPictureAssets;
   return Object.freeze({
     ast: Object.freeze({
@@ -494,10 +505,11 @@ export function projectPptxLayoutMarkup(ast, slide, nativeSlide, theme, resource
   };
 }
 
-function projectTextBodyMarkup(body, nativeSlide) {
+function projectTextBodyMarkup(body, nativeSlide, sourceNodes) {
   if (!nativeSlide?.scope?.length) return body;
   const root = ooxmlElement(nativeSlide.rootName, nativeSlide.scope, [body]);
-  const projected = processMarkupCompatibility({ kind: 'document', children: [root] }, SUPPORTED_PPTX_NAMESPACES);
+  const projected = processMarkupCompatibility({ kind: 'document', children: [root] }, SUPPORTED_PPTX_NAMESPACES,
+    sourceNodes ? { onElement: (source, effective) => { sourceNodes.set(effective, source); } } : undefined);
   return firstOoxmlElement(projected.children[0], body.name.namespaceUri, 'txBody');
 }
 

@@ -65,6 +65,7 @@ export function deletePptxAstShape(ast, command) {
       drawingEffectEdits:filterEdits(ast.drawingEffectEdits ?? []),
       shapeStructureEdits: Object.freeze([...ast.shapeStructureEdits, Object.freeze({
         kind:'presentation.deleteShape', slideId:slide.id, shapeId:located.shape.id, ink:located.shape.type === 'ink',
+        ...(located.shape.textBody?.paragraphs.some(paragraph => paragraph.runs.some(run => run.math)) ? { math: true } : {}),
         removedShapeIds:Object.freeze([...removed]), ...(transientMedia ? { transientMedia } : {}),
       })]),
     }),

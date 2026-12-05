@@ -1,0 +1,42 @@
+import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
+import { createOfficeMath, officeMathLinearSource } from '@mokrew/document/opc/ooxml/office-math';
+import { cloneOoxmlNode, ooxmlName } from '@mokrew/document/opc/ooxml/xmlAst';
+import { firstChildInNamespace } from '../presentation/editorXmlSupport.js';
+import { createPptxTextShapeMarkup } from './drawingCreation.js';
+
+type Profile = Readonly<{ presentationml: string; drawingml: string; relationshipAttributes: string }>;
+type Bounds = Readonly<{ x: number; y: number; width: number; height: number }>;
+type Command = Readonly<{ text: string; name?: string; bounds: Bounds }>;
+const compatibility = OOXML_NAMESPACE.markupCompatibility;
+const drawing2010 = OOXML_NAMESPACE.drawing2010;
+const declare = (prefix: string, value: string) => ({ name: ooxmlName('xmlns', prefix, OOXML_NAMESPACE.xmlns), value });
+type Syntax = ReturnType<typeof createOfficeMath>;
+const element = (name: ReturnType<typeof ooxmlName>, attributes: ReturnType<typeof declare>[], children: Syntax[]): Syntax =>
+  ({ kind: 'element', name, attributes, children });
+
+/** Create one native math drawing and its existing-reader textual fallback with a shared shape identity. */
+export function createPptxMathDrawingMarkup(profile: Profile, shapeId: string, command: Command) {
+  const math = profile.presentationml === OOXML_NAMESPACE.strictPresentationml ? OOXML_NAMESPACE.strictMath : OOXML_NAMESPACE.math;
+  const equation = createOfficeMath(math, command.text);
+  const shape = createPptxTextShapeMarkup(profile, shapeId, {
+    ...command, name: command.name || 'Equation',
+    paragraphs: [{ alignment: 'center', runs: [{ text: officeMathLinearSource(equation) ?? command.text, fontSize: 24 }] }],
+  }) as Syntax;
+  const fallback = cloneOoxmlNode(shape);
+  const body = firstChildInNamespace(shape, 'txBody', profile.presentationml);
+  const paragraph = firstChildInNamespace(body, 'p', profile.drawingml);
+  const run = firstChildInNamespace(paragraph, 'r', profile.drawingml);
+  const defaults = cloneOoxmlNode(firstChildInNamespace(run, 'rPr', profile.drawingml));
+  const properties = firstChildInNamespace(paragraph, 'pPr', profile.drawingml);
+  if (properties && defaults) {
+    defaults.name = ooxmlName('a', 'defRPr', profile.drawingml);
+    properties.children.push(defaults);
+  }
+  const formula = element(ooxmlName('a14', 'm', drawing2010), [declare('m', math)], [equation]);
+  paragraph.children.splice(paragraph.children.indexOf(run), 1, formula);
+  const choice = element(ooxmlName('mc', 'Choice', compatibility), [declare('a14', drawing2010),
+    { name: ooxmlName('', 'Requires', ''), value: 'a14' }], [shape]);
+  return element(ooxmlName('mc', 'AlternateContent', compatibility), [declare('mc', compatibility)], [
+    choice, element(ooxmlName('mc', 'Fallback', compatibility), [], [fallback]),
+  ]);
+}

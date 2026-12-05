@@ -20,15 +20,19 @@ export function parsePptxPresentationAst(entries: ReadonlyMap<string, Uint8Array
   let textInheritance;
   const authoredShapeIdsBySlide = Object.create(null);
   const authoredGroupShapeIdsBySlide = Object.create(null);
+  const masterDesignIdentities = Object.create(null);
+  const layoutParts = new Set(inspection.parts.slideLayouts.map(({ partPath }) => partPath));
   const slideIdsByPart = new Map(inspection.parts.slides.map(({ id, partPath }) => [partPath, id]));
   const readMarkup = partPath => {
     const document = readPptxMarkupPart(entries, partPath, item => opaqueMarkup.push(item));
     const slideId = slideIdsByPart.get(partPath);
-    if (slideId !== undefined) {
+    if (slideId !== undefined || layoutParts.has(partPath)) {
       const root = document.children.find(node => node.kind === 'element');
       const identities = rawDrawingIdentities(sourcePptxSlideMarkup(root), inspection.profile.presentationml);
-      authoredShapeIdsBySlide[slideId] = identities.shapeIds;
-      authoredGroupShapeIdsBySlide[slideId] = identities.groups;
+      if (slideId !== undefined) {
+        authoredShapeIdsBySlide[slideId] = identities.shapeIds;
+        authoredGroupShapeIdsBySlide[slideId] = identities.groups;
+      } else masterDesignIdentities[partPath] = Object.freeze({ shapeIds: identities.shapeIds, indices: identities.placeholders });
     }
     return document;
   };
@@ -81,6 +85,7 @@ export function parsePptxPresentationAst(entries: ReadonlyMap<string, Uint8Array
     mediaSourcesBySlide: Object.freeze(mediaSourcesBySlide),
     authoredShapeIdsBySlide: Object.freeze(authoredShapeIdsBySlide),
     authoredGroupShapeIdsBySlide: Object.freeze(authoredGroupShapeIdsBySlide),
+    masterDesignIdentities: Object.freeze(masterDesignIdentities),
     retiredIdentities: Object.freeze({
       slides: inspection.retiredSlideIds,
       shapes: Object.freeze(Object.fromEntries(inspection.parts.slides
@@ -106,6 +111,7 @@ export function parsePptxPresentationAst(entries: ReadonlyMap<string, Uint8Array
 function rawDrawingIdentities(root, namespace) {
   const shapeIds = new Set<string>();
   const groups = new Map<string, Set<string>>();
+  const placeholders = new Set<number>();
   const readId = node => node?.attributes.find(({ name }) => name.namespaceUri === '' && name.localName === 'id')?.value;
   const valid = id => pptxNativeId(id, 1, PPTX_MAX_SHAPE_ID) !== undefined;
   visitOoxmlElements(root, node => {
@@ -113,6 +119,10 @@ function rawDrawingIdentities(root, namespace) {
     if (node.name.localName === 'cNvPr') {
       const id = readId(node);
       if (valid(id)) shapeIds.add(id);
+    }
+    if (node.name.localName === 'ph') {
+      const index = Number(node.attributes.find(({ name }) => name.namespaceUri === '' && name.localName === 'idx')?.value ?? 0);
+      if (Number.isSafeInteger(index) && index >= 0 && index <= 0xffffffff) placeholders.add(index);
     }
     if (node.name.localName === 'grpSp') {
       const identity = firstOoxmlElement(firstOoxmlElement(node, namespace, 'nvGrpSpPr'), namespace, 'cNvPr');
@@ -129,6 +139,7 @@ function rawDrawingIdentities(root, namespace) {
   });
   return {
     shapeIds: Object.freeze([...shapeIds]),
+    placeholders: Object.freeze([...placeholders]),
     groups: Object.freeze(Object.fromEntries([...groups].map(([id, members]) => [id, Object.freeze([...members])]))),
   };
 }

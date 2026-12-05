@@ -34,7 +34,7 @@ export function setPptxAstSlideLayout(ast, command, sourceEntries) {
   const resources = new Map();
   const addResource = (part, mime) => { resources.set(part, mime); return part; };
   const markup = projectPptxLayoutMarkup(ast, slide, native, theme, sourceEntries, addResource);
-  const text = refreshLayoutText(ast, slide, native, painted, layout, master, markup.text);
+  const text = refreshPptxLayoutText(ast, slide, native, painted, layout, master, markup.text);
   const inheritedBackground = layout.background ?? master?.background ?? DEFAULT_BACKGROUND;
   const inheritedBackgroundOrigin = layout.background ? 'layout' : master?.background ? 'master' : 'default';
   const nodeId = `pptx:slide:${slide.id}`;
@@ -103,7 +103,7 @@ function projectSlidePaint(shapes, slideId, dirtyFields, theme) {
   }));
 }
 
-function refreshLayoutText(ast, slide, native, elements, layout, master, projectText) {
+export function refreshPptxLayoutText(ast, slide, native, elements, layout, master, projectText) {
   if (!native) return { elements, dirtyFields: ast.dirtyFields };
   const boxes = { ...native.boxes };
   const dirtyFields = { ...ast.dirtyFields };

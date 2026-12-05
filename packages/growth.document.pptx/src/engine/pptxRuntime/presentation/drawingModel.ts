@@ -5,7 +5,7 @@ import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
 import { OOXML_NAMESPACE, SUPPORTED_PPTX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
 import { ooxmlContentTypeForPart } from '@mokrew/document/opc/ooxml/packageModel';
 import { parseInkMl } from '@mokrew/document/opc/ooxml/ink-ml';
-import { officeMathLinearSource, parseOfficeMathElement } from '@mokrew/document/opc/ooxml/office-math';
+import { officeMathLinearSource } from '@mokrew/document/opc/ooxml/office-math';
 import { parseOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
 import { sheetRange } from '@mokrew/document/sheet-layout';
 import { chartWorkbook } from '@mokrew/document/drawing/chart-workbook';
@@ -26,6 +26,7 @@ import { readPptxTableTrackId } from './tableTracks.js';
 import { PPTX_TABLE_CELL_LINES } from './tablePaint.js';
 import { parsePptxMediaPicture } from '../parser/media.js';
 import { parsePptxDrawingAction } from '../parser/drawingAction.js';
+import { pptxOfficeMathRoot, projectPptxOfficeMath } from '../parser/mathMarkup.js';
 import { PPTX_PHOTO_EXTENSION_URI, PPTX_SVG_EXTENSION_URI, PPTX_SVG_MIME, isPptxSvg, pptxNaturalPictureSize } from './pictureResources.js';
 import { readPptxPictureEffectMarkup, projectPptxPictureEffectMarkup } from '../ast/pictureEffectMarkup.js';
 
@@ -294,6 +295,14 @@ export function projectPptxThemeMarkup(root, partPath, baseTheme) {
     themeFormatNodes.set(theme, format);
   }
   return Object.freeze(theme);
+}
+
+export function copyPptxThemeProjection(theme, changes) {
+  const copied = Object.freeze({ ...theme, ...changes });
+  const format = themeFormatNodes.get(theme);
+  if (format) themeFormatNodes.set(copied, format.partPath === theme.partPath && copied.partPath !== theme.partPath
+    ? { ...format, partPath: copied.partPath } : format);
+  return copied;
 }
 
 function parseColorScheme(colorScheme) {
@@ -1089,12 +1098,6 @@ function applyColorTransforms(color, transforms) {
   return `#${[red, green, blue].map((channel) => Math.round(Math.max(0, Math.min(255, channel))).toString(16).padStart(2, '0')).join('').toUpperCase()}`;
 }
 
-export function pptxOfficeMathRoot(node) {
-  if (node?.name.localName !== 'm' || node.name.namespaceUri !== OOXML_NAMESPACE.drawing2010) return undefined;
-  return elementChildren(node).find(({ name }) => [OOXML_NAMESPACE.math, OOXML_NAMESPACE.strictMath].includes(name.namespaceUri)
-    && (name.localName === 'oMath' || name.localName === 'oMathPara'));
-}
-
 function parseParagraph(paragraph, theme, index, relationshipMap, addResource, inherited = [], sourceContext) {
   const properties = firstChild(paragraph, 'pPr');
   const cascades = [properties, ...inherited];
@@ -1114,7 +1117,7 @@ function parseParagraph(paragraph, theme, index, relationshipMap, addResource, i
       const id = `paragraph:${index}:math:${ordinal}`;
       const text = officeMathLinearSource(equation) ?? elementText(equation);
       runs.push(Object.freeze({ id, text, math: Object.freeze({
-        id, ordinal, display: equation.name.localName === 'oMathPara' ? 'block' : 'inline', ast: parseOfficeMathElement(equation, true),
+        id, ordinal, display: equation.name.localName === 'oMathPara' ? 'block' : 'inline', ast: projectPptxOfficeMath(equation),
       }) }));
     }
   }

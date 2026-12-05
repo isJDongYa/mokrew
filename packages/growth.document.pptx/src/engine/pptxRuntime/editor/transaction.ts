@@ -1,6 +1,5 @@
 // @ts-nocheck
 import { discoverOoxmlDigitalSignatureParts } from '@mokrew/document/opc/ooxml/packageModel';
-import { removeOoxmlDigitalSignatures } from '@mokrew/document/opc/ooxml/digitalSignatures';
 import { editPptxCustomProperty } from './customProperties.js';
 import { applyPptxAstCommand } from './presentationMutations.js';
 import { retainPptxNodeIdentities } from '../ast/nodeIdentity.js';
@@ -18,9 +17,8 @@ import { editPptxShapeGroups, pptxGroupCommands } from './groupShapes.js';
 import { pastePptxShapes, pptxShapeClipboardCommands } from './shapeClipboard.js';
 import { editPptxMergeShapes } from './mergeShapes.js';
 import { editPptxConnectorAnchors, isPptxConnectorAnchorEdit } from './connectorAnchors.js';
-import { editPptxShapeGeometry } from './shapeAdjustment.js';
+import { isPptxShapeGeometryEdit } from './shapeAdjustment.js';
 import { pptxShapeNudges } from './nudgeShapes.js';
-import { editPptxMath, pptxMathCommands } from './math.js';
 import { editPptxPictureResource, isPptxPictureResourceEdit } from './imageProperties.js';
 import { editPptxTransitionSound } from './transitionSound.js';
 import { applyPptxCommand } from '../presentation/commandProtocol.js';
@@ -31,7 +29,7 @@ export function applyPptxTransaction(snapshot, command, options = {}, baseRevisi
   if (baseRevision !== undefined && baseRevision !== snapshot.revision) {
     throw new Error('PPTX AST revision is stale; read the current document version before editing');
   }
-  if (command.kind !== 'document.removeDigitalSignatures'
+  if (command.kind !== 'document.removeDigitalSignatures' && !snapshot.ast.signatureRemoval
       && discoverOoxmlDigitalSignatureParts(snapshot.sourceEntries).length > 0) {
     throw new Error('This OOXML package is digitally signed and is read-only until its signatures are explicitly removed');
   }
@@ -96,13 +94,11 @@ function applyOne(working, command, options) {
   if (pptxShapeClipboardCommands.has(command.kind)
       || pptxSlideDesignCommands.has(command.kind) || pptxGroupCommands.has(command.kind)
       || isPptxPictureResourceEdit(command.kind)
-      || pptxMathCommands.has(command.kind) || command.kind === 'presentation.setShapeAdjustment' || command.kind === 'presentation.setShapePathPoint' || command.kind === 'presentation.mergeShapes') {
+      || command.kind === 'presentation.mergeShapes') {
     const edit = pptxShapeClipboardCommands.has(command.kind) ? pastePptxShapes
         : pptxGroupCommands.has(command.kind) ? editPptxShapeGroups
           : isPptxPictureResourceEdit(command.kind) ? editPptxPictureResource
-            : pptxMathCommands.has(command.kind) ? editPptxMath
-              : command.kind === 'presentation.setShapeAdjustment' || command.kind === 'presentation.setShapePathPoint'
-                ? editPptxShapeGeometry : command.kind === 'presentation.mergeShapes' ? editPptxMergeShapes : editPptxSlideDesign;
+            : command.kind === 'presentation.mergeShapes' ? editPptxMergeShapes : editPptxSlideDesign;
     const result = edit(materializePptxPresentationAst(working.ast, working.sourceEntries), working.ast, command);
     return {
       ast: result.ast,
@@ -123,16 +119,24 @@ function applyOne(working, command, options) {
     };
   }
   if (command.kind === 'document.removeDigitalSignatures') {
-    const entries = materializePptxPresentationAst(working.ast, working.sourceEntries);
-    const before = cloneEntries(entries);
-    removeOoxmlDigitalSignatures(entries);
+    const { ast, sourceEntries } = working;
+    if (ast.signatureRemoval) return { ...working, result: legacyChangeResult(command, []) };
+    const { presentation } = ast;
+    const pkg = presentation.package;
+    const next = Object.freeze({
+      ...ast, signatureRemoval: true,
+      presentation: Object.freeze({ ...presentation, package: Object.freeze({
+        ...pkg, specialParts: Object.freeze({ ...pkg.specialParts, signatures: Object.freeze([]) }),
+      }) }),
+    });
+    const before = materializePptxPresentationAst(ast, sourceEntries);
+    const entries = materializePptxPresentationAst(next, sourceEntries);
     const changedParts = changedArchiveParts(before, entries);
-    return {
-      ast: parsePptxPresentationAst(entries),
-      sourceEntries: entries,
-      fallbackCount: working.fallbackCount,
-      result: legacyChangeResult(command, changedParts),
-    };
+    const result = legacyChangeResult(command, changedParts);
+    if (!result.changed) return { ...working, result };
+    return { ...working, ast: removeDeletedResources(next, entries, changedParts), result: Object.freeze({
+      ...result, changedNodeIds: Object.freeze(['pptx:presentation:package-signatures']),
+    }) };
   }
   const localEntries = working.sourceEntries;
   const soundEdit = command.kind === 'presentation.setSlideTransitionSound';
@@ -140,6 +144,7 @@ function applyOne(working, command, options) {
     : applyPptxAstCommand(working.ast, command, { ...options, sourceEntries: localEntries });
   if (!native && soundEdit) return { ...working, result: legacyChangeResult(command, []) };
   if (native) {
+    if (isPptxShapeGeometryEdit(command.kind)) return { ...working, ast: native.ast, result: native };
     const validationEntries = materializePptxPresentationAst(native.ast, localEntries);
     validatePptxPackageForSave(validationEntries);
     const removedSlide = command.kind === 'presentation.deleteSlide';

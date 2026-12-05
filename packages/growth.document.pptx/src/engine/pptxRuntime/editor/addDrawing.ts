@@ -5,6 +5,8 @@ import {
   createPptxConnectorMarkup, createPptxPresetShapeMarkup, createPptxTextShapeMarkup, pptxDrawingMarkupProfile,
 } from '../ast/drawingCreation.js';
 import { freezePptxTextMarkup } from '../ast/textBody.js';
+import { createPptxMathDrawingMarkup } from '../ast/mathDrawing.js';
+import { activePptxMathDrawing, createPptxMathFallbackIndex } from '../parser/mathMarkup.js';
 import { parsePptxShapeTree } from '../presentation/drawingModel.js';
 import { nonnegativeInteger, validatedId } from '../presentation/editorXmlSupport.js';
 import { preparePptxTextPictures } from './textPictureAssets.js';
@@ -13,6 +15,7 @@ const constructors = new Map([
   ['presentation.addShape', createPptxPresetShapeMarkup],
   ['presentation.addTextShape', createPptxTextShapeMarkup],
   ['presentation.addConnector', createPptxConnectorMarkup],
+  ['presentation.insertMath', createPptxMathDrawingMarkup],
 ]);
 
 export function addPptxAstDrawing(ast, command, sourceEntries) {
@@ -23,10 +26,17 @@ export function addPptxAstDrawing(ast, command, sourceEntries) {
   const slide = ast.presentation.slides[slideIndex];
   const id = allocatePptxSlideShapeId(ast, slide, command.shapeId);
   const profile = pptxDrawingMarkupProfile(ast.source.conformance);
+  const isMath = command.kind === 'presentation.insertMath';
+  const { width, height } = ast.presentation.slideSize;
+  const drawingCommand = isMath && !command.bounds ? { ...command, bounds: {
+    x: Math.round(width * .25), y: Math.round(height * .4), width: Math.round(width * .5), height: Math.round(height * .25),
+  } } : command;
   const syntax = freezePptxTextMarkup(makeMarkup === createPptxConnectorMarkup
     ? makeMarkup(profile, id, command, validateConnection(slide, id, command.startConnection, 'startConnection'),
       validateConnection(slide, id, command.endConnection, 'endConnection'))
-    : makeMarkup(profile, id, command));
+    : makeMarkup(profile, id, drawingCommand));
+  const math = isMath ? activePptxMathDrawing(syntax) : undefined;
+  const fallbacks = math ? createPptxMathFallbackIndex(syntax, profile) : undefined;
   const authored = ast.textBodiesBySlide[slide.id];
   const sourcePart = authored?.sourcePart ?? slide.partPath;
   const { entries, relationshipMap, contentTypes } = preparePptxTextPictures(ast, slide, sourcePart, sourceEntries, undefined, profile);
@@ -34,7 +44,7 @@ export function addPptxAstDrawing(ast, command, sourceEntries) {
   const mimeTypes = { ...ast.resourceMimeTypes };
   let textBody;
   const [drawing] = parsePptxShapeTree({
-    entries, shapeTree: { children: [syntax] }, relationships: [...relationshipMap.values()],
+    entries, shapeTree: { children: [math?.shape ?? syntax] }, relationships: [...relationshipMap.values()],
     packageModel: { contentTypes }, theme: slide.theme,
     addResource(path, mime) {
       resources.add(path);
@@ -42,7 +52,12 @@ export function addPptxAstDrawing(ast, command, sourceEntries) {
       return path;
     },
     captureTextBody(_, body) {
-      textBody = Object.freeze({ syntax: body, inheritedListStyles: Object.freeze([]), inheritedBoxProperties: Object.freeze({}) });
+      const source = math?.textSources.get(body) ?? body;
+      const mathFallback = fallbacks?.get(source);
+      textBody = Object.freeze({ syntax: source,
+        ...(mathFallback ? { mathFallback } : {}),
+        inheritedListStyles: Object.freeze([]), inheritedBoxProperties: Object.freeze({}),
+      });
     },
   });
   if (drawing?.id !== id) throw new Error(`PPTX drawing markup did not preserve its allocated ID: ${id}`);

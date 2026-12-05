@@ -3,15 +3,15 @@ import { writeArchiveText } from '@mokrew/document/opc/opc/package';
 import { updateOoxmlContentTypes } from '@mokrew/document/opc/ooxml/contentTypes';
 import { ooxmlContentTypeForPart } from '@mokrew/document/opc/ooxml/packageModel';
 import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
-import { SUPPORTED_PPTX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
+import { OOXML_NAMESPACE, SUPPORTED_PPTX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
 import { cloneOoxmlNode, firstOoxmlElement, serializeOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
 import { reconcilePptxTextRelationships } from '../presentation/editorTextTransition.js';
 import {
-  findParent, insertBeforeNamedChildren, referencedPptxRelationshipIds, relativeTarget, requiredShape, slideEditContext,
+  findParent, insertBeforeNamedChildren, referencedPptxRelationshipIds, relativeTarget, requiredShape, shapeIdentity, slideEditContext,
 } from '../presentation/editorXmlSupport.js';
 
 /** Write the specific authored text subtree and preserve the rest of the source slide. */
-export function writePptxTextBody(entries, slideId, shapeId, syntax, pictures) {
+export function writePptxTextBody(entries, slideId, shapeId, syntax, pictures, mathFallback) {
   const context = slideEditContext(entries, slideId);
   const shape = requiredShape(context.slideRoot, shapeId);
   const namespace = context.inspection.profile.presentationml;
@@ -33,6 +33,7 @@ export function writePptxTextBody(entries, slideId, shapeId, syntax, pictures) {
   } else {
     insertBeforeNamedChildren(shape, written, ['extLst']);
   }
+  if (mathFallback) writeMathFallback(context.slideRoot, shape, namespace, mathFallback);
   writeArchiveText(entries, context.slide.partPath, serializeOoxmlXml(context.slideDocument));
   const nextRelationships = referencedPptxRelationshipIds(written);
   const additions = [];
@@ -58,4 +59,17 @@ export function writePptxTextBody(entries, slideId, shapeId, syntax, pictures) {
   if (additions.length || [...oldRelationships].some(id => !nextRelationships.has(id))) {
     reconcilePptxTextRelationships(context, oldRelationships, additions);
   }
+}
+
+function writeMathFallback(slideRoot, shape, namespace, syntax) {
+  const mc = OOXML_NAMESPACE.markupCompatibility;
+  const choice = findParent(slideRoot, shape);
+  const alternate = choice?.name.namespaceUri === mc && choice.name.localName === 'Choice' ? findParent(slideRoot, choice) : undefined;
+  const fallback = alternate?.name.namespaceUri === mc && alternate.name.localName === 'AlternateContent'
+    ? firstOoxmlElement(alternate, mc, 'Fallback') : undefined;
+  const fallbackShape = fallback && firstOoxmlElement(fallback, namespace, 'sp');
+  const previous = fallbackShape && shapeIdentity(fallbackShape) === shapeIdentity(shape)
+    ? firstOoxmlElement(fallbackShape, namespace, 'txBody') : undefined;
+  if (!previous) throw new Error('PPTX equation compatibility text source is missing');
+  fallbackShape.children.splice(fallbackShape.children.indexOf(previous), 1, cloneOoxmlNode(syntax));
 }

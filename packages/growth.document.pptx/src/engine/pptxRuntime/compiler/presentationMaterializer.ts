@@ -1,6 +1,7 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pptx/src/pptxRuntime/ast/presentationMaterializer.mjs
 import { updateOoxmlContentTypes } from '@mokrew/document/opc/ooxml/contentTypes';
+import { removeOoxmlDigitalSignatures } from '@mokrew/document/opc/ooxml/digitalSignatures';
 import { writePptxChartSeries } from './chartSeries.js';
 import { writePptxChartInsertion } from './chartInsertion.js';
 import { writePptxChartAppearance } from './chartAppearance.js';
@@ -49,7 +50,9 @@ import { reconcilePptxDeletedShapeResources, writePptxDeletedShape } from './del
 import { writePptxModernComments } from './modernComments.js';
 import { writePptxPrintProperties } from './printProperties.js';
 import { writePptxAuxiliaryPaper } from './auxiliaryPaper.js';
+import { isPptxMasterDesignDeletion, writePptxMasterDesign, writePptxPlaceholderTransformReset } from './slideDesign.js';
 import { writePptxDrawingInsertion } from './drawingInsertion.js';
+import { writePptxShapeGeometry } from './shapeGeometry.js';
 import { writePptxPictureSources } from './pictureSources.js';
 import { writePptxPictureEffects } from './pictureEffects.js';
 import { writePptxAttachmentInsertion } from './attachmentInsertion.js';
@@ -61,12 +64,16 @@ import { PPTX_PRINT_PROPERTIES_NODE } from '../ast/printProperties.js';
 
 export function materializePptxPresentationAst(ast, sourceEntries) {
   assertAst(ast);
-  const entries = cloneEntries(sourceEntries);
+  let entries = cloneEntries(sourceEntries);
   const dirtyNodeIds = new Set(ast.dirtyNodeIds);
   const copiedAssets = new Set(Object.keys(ast.transitionSoundAssets ?? {}));
   const retiredTransitionParts = new Set();
+  const retiredDesignParts = [];
   for (const edit of ast.structuralEdits) {
-    if (edit.kind === 'presentation.importSlides') {
+    if (edit.kind === 'pptx.masterDesign') {
+      if (isPptxMasterDesignDeletion(edit)) retiredDesignParts.push(edit);
+      else entries = writePptxMasterDesign(entries, ast, edit);
+    } else if (edit.kind === 'presentation.importSlides') {
       writePptxImportedSlides(entries, edit);
     } else if (edit.kind.startsWith('presentation.')
       && (edit.kind.endsWith('CustomShow') || edit.kind.endsWith('Section'))) {
@@ -98,6 +105,7 @@ export function materializePptxPresentationAst(ast, sourceEntries) {
     kind: 'presentation.writeSectionRoster', sections: ast.presentation.sections,
   });
   materializeSlideChanges(entries, ast, dirtyNodeIds, retiredTransitionParts);
+  for (const edit of retiredDesignParts) entries = writePptxMasterDesign(entries, ast, edit);
   materializePresentationProperties(entries, ast, dirtyNodeIds);
   writePptxAuxiliaryPaper(entries, ast.auxiliaryPaperEdits ?? []);
   writePptxCustomProperties(entries, ast);
@@ -105,6 +113,7 @@ export function materializePptxPresentationAst(ast, sourceEntries) {
   discardUnreferencedPptxAssets(entries, copiedAssets);
   discardUnreferencedPptxAssets(entries, retiredTransitionParts, { cleanupUnusedDefaults: true });
   retainPptxCompatibilityBranches(sourceEntries, entries);
+  if (ast.signatureRemoval) removeOoxmlDigitalSignatures(entries);
   return entries;
 }
 
@@ -210,7 +219,9 @@ function materializeElement(entries, ast, slide, element, dirtyNodeIds, direct) 
   if (!dirtyNodeIds.has(nodeId)) return;
   const fields = new Set(ast.dirtyFields?.[nodeId] ?? []);
   if (fields.has('nativeTextBody')) {
-    writePptxTextBody(entries, slide.id, element.id, ast.textBodiesBySlide[slide.id].boxes[element.id].syntax, ast.textPictureAssets);
+    const body = ast.textBodiesBySlide[slide.id].boxes[element.id];
+    writePptxTextBody(entries, slide.id, element.id, body.syntax, ast.textPictureAssets,
+      fields.has('mathFallback') ? body.mathFallback : undefined);
   }
   if (fields.has('textBody')) applyPptxShapeTextEdit(entries, {
     kind: 'presentation.setShapeText', slideId: slide.id, shapeId: element.id,
@@ -239,11 +250,17 @@ function materializeElement(entries, ast, slide, element, dirtyNodeIds, direct) 
       kind: 'presentation.setShapeAction', slideId: slide.id, shapeId: element.id, event, action: element[field] ?? null,
     });
   }
-  if (fields.has('transform')) applyPptxShapeTransformEdit(entries, {
+  if (fields.has('resetPlaceholderTransform') && !fields.has('transform')) {
+    writePptxPlaceholderTransformReset(entries, slide.id, element.id);
+  } else if (fields.has('transform')) applyPptxShapeTransformEdit(entries, {
     kind: 'presentation.setShapeTransform', slideId: slide.id, shapeId: element.id,
     bounds: element.bounds, rotation: element.rotation,
     flipHorizontal: element.flipHorizontal, flipVertical: element.flipVertical,
   }, { validateLocks: false });
+  if (fields.has('geometryAdjustments') || fields.has('geometryPathPoints')) {
+    writePptxShapeGeometry(entries, slide.id, element.id, element.geometry,
+      fields.has('geometryAdjustments'), fields.has('geometryPathPoints'));
+  }
   if (fields.has('pictureFill') && element.fill?.kind === 'image') {
     writePptxShapePictureFill(entries, slide.id, element.id, element.fill, ast.pictureFillAssets?.[element.fill.partPath]);
   } else if (fields.has('fill')) applyPptxShapeStyleEdit(entries, {

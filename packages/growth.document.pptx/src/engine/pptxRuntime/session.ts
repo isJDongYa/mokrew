@@ -37,6 +37,7 @@ export function createPptxDocumentSession(filePath, input, options = {}) {
   let legacyFallbackCount = 0;
   let digitalSignatureParts = discoverOoxmlDigitalSignatureParts(sourceEntries);
   const sourceSigned = digitalSignatureParts.length > 0;
+  const liveSignatureParts = () => documentAst.signatureRemoval ? Object.freeze([]) : discoverOoxmlDigitalSignatureParts(sourceEntries);
   let savedSigned = sourceSigned;
   let encryptedSource = options.encryptedSource === true;
   const sessionId = `pptx:${nextDocumentGuid()}`;
@@ -49,7 +50,7 @@ export function createPptxDocumentSession(filePath, input, options = {}) {
     documentAst = value.ast;
     sourceEntries = value.sourceEntries;
     legacyFallbackCount = value.legacyFallbackCount;
-    digitalSignatureParts = discoverOoxmlDigitalSignatureParts(sourceEntries);
+    digitalSignatureParts = liveSignatureParts();
   };
   const state = () => Object.freeze({
     id: sessionId,
@@ -83,7 +84,7 @@ export function createPptxDocumentSession(filePath, input, options = {}) {
     sourceEntries = candidate.sourceEntries;
     legacyFallbackCount = candidate.legacyFallbackCount;
     revision += 1;
-    digitalSignatureParts = discoverOoxmlDigitalSignatureParts(sourceEntries);
+    digitalSignatureParts = liveSignatureParts();
     if (!derived) {
       if (cleanCursor > cursor) cleanCursor = -1;
       history = history.slice(0, cursor);
