@@ -1,8 +1,10 @@
 import { basename } from 'node:path';
 import { getMimeTypeByPartPath, normalizePartPath } from '@mokrew/document/opc/projection/pathUtils';
 import { assertPptxPresentationAst, type PptxPresentationSnapshot } from '../ast/model.js';
+import { pptxGroupCompensationReason } from '../ast/groupCompensation.js';
 
-type ProjectableShape = { pictureEffectMarkup?: unknown; pictureFillMarkup?: unknown; diagramMarkup?: unknown;
+type ProjectableShape = Parameters<typeof pptxGroupCompensationReason>[0] & Parameters<typeof pptxGroupCompensationReason>[1] & {
+  pictureEffectMarkup?: unknown; pictureFillMarkup?: unknown; diagramMarkup?: unknown;
   diagramChangedSlots?: unknown; children?: readonly ProjectableShape[] };
 type ProjectableSlide = {
   timing?: unknown;
@@ -47,11 +49,13 @@ function renderShapes(shapes: readonly ProjectableShape[] | undefined): readonly
   if (!shapes) return undefined;
   const next = shapes.map(shape => {
     const children = renderShapes(shape.children);
+    const groupCompensation = shape.type === 'group' && children?.length === 1
+      ? pptxGroupCompensationReason(shape, children[0]!) : undefined;
     if (!('pictureEffectMarkup' in shape) && !('pictureFillMarkup' in shape)
-      && !('diagramMarkup' in shape) && children === shape.children) return shape;
+      && !('diagramMarkup' in shape) && !groupCompensation && children === shape.children) return shape;
     const { pictureEffectMarkup: _effects, pictureFillMarkup: _picture,
       diagramMarkup: _diagram, diagramChangedSlots: _diagramSlots, ...renderable } = shape;
-    return { ...renderable, ...(children ? { children } : {}) };
+    return { ...renderable, ...(children ? { children } : {}), ...(groupCompensation ? { groupCompensation } : {}) };
   });
   return next.every((shape, index) => shape === shapes[index]) ? shapes : next;
 }

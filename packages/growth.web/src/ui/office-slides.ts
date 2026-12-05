@@ -212,7 +212,8 @@ export function slidesRibbon(view: OfficeView, presentation: Fields, target: Sli
           ? shapeCommand('reorderShape', { position }) : undefined))),
       tools.command(['组合', 'Group'], 'group', keys.length >= 2 && sharedParent && target.shapes.every(item => !object(item.locks).noGrp)
         ? slideCommand('groupShapes', { shapeIds: keys }) : undefined),
-      tools.command(['取消组合', 'Ungroup'], 'ungroup', keys.length === 1 && shape?.type === 'group' && !object(shape.locks).noUngrp
+      tools.command(['取消组合', 'Ungroup'], 'ungroup', keys.length === 1 && shape?.type === 'group'
+        && !object(shape.locks).noUngrp && !shape.groupCompensation
         ? shapeCommand('ungroupShape') : undefined),
     ], [selectionPane(), tools.command(['复制对象', 'Duplicate object'], 'copy-plus', shapeCommand('duplicateShape')),
       tools.command(['删除对象', 'Delete object'], 'trash-2', shapeCommand('deleteShape'))]));
@@ -586,9 +587,11 @@ export function slidesRibbon(view: OfficeView, presentation: Fields, target: Sli
     tools.form(['渐变填充', 'Gradient fill'], 'palette', [
       field('startColor', ['起始颜色', 'Start color'], solidColor(shapeGradientStops[0] ?? authoredFill), 'color'),
       field('endColor', ['结束颜色', 'End color'], solidColor(shapeGradientStops.at(-1) ?? '#ffffff'), 'color'),
-      lengths('angle', ['渐变角度', 'Gradient angle'], authoredFill.angle),
-    ], canFillShape ? values => patchShape({ fill: { kind: 'gradient', angle: decimal(values.angle),
-      rotateWithShape: authoredFill.rotateWithShape !== false, scaled: authoredFill.scaled !== false,
+      ...(authoredFill.path ? [] : [lengths('angle', ['渐变角度', 'Gradient angle'], authoredFill.angle)]),
+    ], canFillShape ? values => patchShape({ fill: {
+      ...(authoredFill.kind === 'gradient' ? authoredFill : {}),
+      kind: 'gradient', ...(authoredFill.path ? {} : { angle: decimal(values.angle) }),
+      rotateWithShape: authoredFill.rotateWithShape !== false,
       stops: [
         { position: 0, ...shapeGradientStops[0], color: values.startColor },
         ...shapeGradientStops.slice(1, -1),

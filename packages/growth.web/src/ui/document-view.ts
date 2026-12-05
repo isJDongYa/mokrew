@@ -707,7 +707,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       const revision = data.direction || usesCommittedRange || usesCurrentGeometry || mutation.kind === 'pdf.setFormFieldValue'
         ? document.revision : expected;
       const beforeGroup = document.format === 'pptx' && mutation.kind === 'presentation.ungroupShape'
-        ? slideTargets(list(currentSlide().elements)).find(({ shape }) => shape.id === mutation.shapeId)?.shape
+        ? slideTargets(list(currentSlide().elements)).find(({ shape }) => shape.id === mutation.shapeId)
         : undefined;
       const addsDrawing = ['presentation.pasteShapes', 'presentation.addTextShape', 'presentation.addShape', 'presentation.addConnector',
         'presentation.addImage', 'presentation.addTable', 'presentation.addAttachment'].includes(text(mutation.kind))
@@ -841,7 +841,11 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           : undefined;
         if (grouped || beforeGroup || beforePaste) {
           const surface = documentRoot.querySelector('.slide-surface[data-document-page="' + (slide + 1) + '"]');
-          const after = grouped ? [text(grouped.id)] : beforeGroup ? list(beforeGroup.children).map(child => text(child.id))
+          const after = grouped ? [text(grouped.id)] : beforeGroup ? list(beforeGroup.shape.children).map(child => {
+            const target = shapes.find(({ shape }) => shape.id === child.id);
+            const parent = target?.parent;
+            return text(parent?.groupCompensation && parent.id !== beforeGroup.parent?.id ? parent.id : child.id);
+          })
             : list(currentSlide().elements).filter(shape => !beforePaste?.has(shape.id)).map(shape => text(shape.id));
           if (mutation.kind === 'presentation.addTable' && after.length === 1) {
             focusSlideTableCell(shapes.find(({ shape }) => shape.id === after[0])!.shape, surface, 0, 0);
@@ -6108,7 +6112,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     };
     const addShape = (shape: Fields, parent: HTMLElement, parentWidth: number, parentHeight: number,
       offsetX: number, offsetY: number, editable: boolean, source: 'slide' | 'inherited', announce = true,
-      inheritedFill: Fields = {}, axisRatio = 1) => {
+      inheritedFill: Fields = {}, axisRatio = 1, ancestorOrientation?: DOMMatrixReadOnly) => {
       const rect = obj(shape.bounds ?? shape.transform ?? shape);
       const node = element('div', 'slide-shape');
       const pointSize = (value: number) => value * 12700 / parentWidth * 100 + 'cqw';
@@ -6137,8 +6141,23 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       const stroke = color(obj(shape.line).color) || color(obj(obj(shape.line).fill).color);
       const solidThumbnailRect = item.paperThumbnail === true && preset === 'rect'
         && effectiveFill.kind === 'solid' && !stroke;
+      const rotation = number(shape.rotation);
+      let orientation = ancestorOrientation;
+      if (rotation || shape.flipHorizontal || shape.flipVertical) {
+        const x = shape.flipHorizontal ? -1 : 1, y = shape.flipVertical ? -1 : 1;
+        const angle = rotation * Math.PI / 180;
+        const cos = Math.cos(angle), sin = Math.sin(angle);
+        // Child positions already use the scaled frame. Conjugate the local rotation
+        // by that scale to preserve the DrawingML order under asymmetric group extents.
+        const matrix = new DOMMatrix([cos * x, sin * x / axisRatio, -sin * y * axisRatio, cos * y, 0, 0]);
+        node.style.transform = Math.abs(axisRatio - 1) < 1e-8
+          ? 'rotate(' + rotation + 'deg) scale(' + x + ',' + y + ')' : matrix.toString();
+        orientation = ancestorOrientation?.multiply(matrix) ?? matrix;
+      }
+      const gradientOrientation = [effectiveFill, obj(shape.line)].some(paint => paint.kind === 'gradient' && paint.rotateWithShape === false)
+        ? axisRatio === 1 ? orientation : (orientation ?? new DOMMatrix()).scale(axisRatio, 1) : undefined;
       const vector = !solidThumbnailRect && (shape.type === 'shape' || shape.type === 'connector')
-        ? slideShapeGeometry(shape, effectiveFill, pointSize, resourceUrl) : undefined;
+        ? slideShapeGeometry(shape, effectiveFill, pointSize, resourceUrl, gradientOrientation, work?.track) : undefined;
       if (vector) {
         node.classList.add('office-slide-vector-shape');
         if (shape.type === 'connector' || (preset !== 'rect' && effectiveFill.kind && effectiveFill.kind !== 'none')) {
@@ -6163,18 +6182,6 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       });
       if (shadows.length) node.style.boxShadow = shadows.join(', ');
       let threeDimensionalFront: HTMLElement | SVGSVGElement | undefined = vector;
-      const rotation = number(shape.rotation);
-      if (rotation || shape.flipHorizontal || shape.flipVertical) {
-        const x = shape.flipHorizontal ? -1 : 1, y = shape.flipVertical ? -1 : 1;
-        if (Math.abs(axisRatio - 1) < 1e-8) node.style.transform = 'rotate(' + rotation + 'deg) scale(' + x + ',' + y + ')';
-        else {
-          // Child positions already use the scaled frame. Conjugate the local rotation
-          // by that scale to preserve the DrawingML order under asymmetric group extents.
-          const angle = rotation * Math.PI / 180;
-          const cos = Math.cos(angle), sin = Math.sin(angle);
-          node.style.transform = 'matrix(' + [cos*x, sin*x / axisRatio, -sin*y * axisRatio, cos*y, 0, 0].join(',') + ')';
-        }
-      }
       const picture = shape.type === 'image' ? slidePictureResources(shape) : undefined;
       const resource = picture?.resource ?? text(shape.resourceId ?? shape.imageResourceId ?? obj(shape.image).resourceId ?? obj(shape.image).src);
       if (shape.type === 'embedded-object') {
@@ -6392,10 +6399,11 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         const nextAxisRatio = axisRatio * ((number(rect.width) || childWidth) / childWidth)
           / ((number(rect.height) || childHeight) / childHeight);
         node.classList.add('office-slide-group');
+        if (shape.groupCompensation) node.dataset.groupCompensation = text(shape.groupCompensation);
         for (const member of list(shape.children)) addShape(member, node,
           childWidth, childHeight,
           number(children.x), number(children.y), editable, source, accessible && !group,
-          directFill.kind ? effectiveFill : inheritedFill, nextAxisRatio);
+          directFill.kind ? effectiveFill : inheritedFill, nextAxisRatio, orientation);
       }
       const body = obj(shape.textBody);
       const paragraphs = list(shape.paragraphs ?? body.paragraphs ?? obj(shape.text).paragraphs);
@@ -6587,7 +6595,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
             slideId:item.id, shapeId:shape.id, startConnection,endConnection } }));
         if (request && vector) void mountSlideAdjustmentHandles(app, node, vector, shape, request.signal, (handle,values) =>
           command({ command: { kind: 'presentation.setShapeAdjustment', slideId: item.id, shapeId: shape.id, handle, values } }));
-        if (request) mountSlideResizeHandles(app, node, shape, request.signal, bounds => command({
+        if (request && !shape.groupCompensation) mountSlideResizeHandles(app, node, shape, request.signal, bounds => command({
           command: { kind: 'presentation.setShapeTransform', slideId: item.id, shapeId: shape.id, bounds },
         }));
       }
@@ -6726,9 +6734,12 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       return { x: snap(left, horizontalAnchors, 'vertical', 7 * scaleX), y: snap(top, verticalAnchors, 'horizontal', 7 * scaleY) };
     }
     node.addEventListener('pointerdown', event => {
+      const target = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-slide-shape]') : undefined;
+      const frameMember = shape.groupCompensation && target?.parentElement === node
+        && !shapeIds.includes(target.dataset.slideShape ?? '');
       if (slideBrush || event.button !== 0 || event.shiftKey || event.metaKey || event.ctrlKey || event.altKey || node.querySelector('textarea')
         || !(event.target instanceof Element) || event.target.closest('video, audio, button, [data-word-math-slot]')
-        || event.target.closest('[data-slide-shape]') !== node) return;
+        || target !== node && !frameMember) return;
       event.preventDefault();
       event.stopPropagation();
       if (node.tabIndex >= 0) node.focus({ preventScroll: true });

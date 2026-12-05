@@ -576,15 +576,39 @@ export function setShapePaint(container, fill, profile) {
     if (!Array.isArray(fill.stops) || fill.stops.length < 2 || fill.stops.length > 256) {
       throw new TypeError('PPTX gradient requires 2 to 256 color stops');
     }
-    const angle = finite(fill.angle ?? 0, 'angle');
-    const nativeAngle = (Math.round(angle * 60_000) % 21_600_000 + 21_600_000) % 21_600_000;
+    const strict = profile.drawingml === OOXML_NAMESPACE.strictDrawingml;
+    const relativeRectangle = (name, bounds) => node(name, Object.fromEntries(
+      ['l', 't', 'r', 'b'].flatMap(key => {
+        if (bounds[key] === undefined) return [];
+        const offset = Math.round(finite(bounds[key], key) * 1000);
+        if (offset < -2_147_483_648 || offset > 2_147_483_647) throw new RangeError('DrawingML rectangle offset is outside ST_Percentage');
+        return [[key, strict ? offset / 1000 + '%' : offset]];
+      }),
+    ));
     const stops = fill.stops.map(item => ({
       item, position: Math.round(percentageNumber(item.position, 'position') * 1000),
     })).sort((a, b) => a.position - b.position);
-    setPaintElement(container, node('gradFill', { rotWithShape: fill.rotateWithShape === false ? 0 : 1 }, [
-      node('gsLst', {}, stops.map(({ item, position }) => node('gs', { pos: position }, [color(item)]))),
-      node('lin', { ang: nativeAngle, scaled: fill.scaled === false ? 0 : 1 }),
-    ]));
+    const children = [
+      node('gsLst', {}, stops.map(({ item, position }) => node('gs', {
+        pos: strict ? Math.round(position / 10) / 100 + '%' : position,
+      }, [color(item)]))),
+    ];
+    if (fill.path) {
+      const type = fill.path.type;
+      if (type !== undefined && !['circle', 'rect', 'shape'].includes(type)) throw new TypeError('Unknown DrawingML path gradient');
+      children.push(node('path', type === undefined ? {} : { path: type },
+        fill.path.bounds ? [relativeRectangle('fillToRect', fill.path.bounds)] : []));
+    } else {
+      const angle = finite(fill.angle ?? 0, 'angle');
+      const nativeAngle = (Math.round(angle * 60_000) % 21_600_000 + 21_600_000) % 21_600_000;
+      children.push(node('lin', { ang: nativeAngle, scaled: fill.scaled === true ? 1 : 0 }));
+    }
+    if (fill.tileBounds) children.push(relativeRectangle('tileRect', fill.tileBounds));
+    const { flip } = fill;
+    if (flip !== undefined && !['none', 'x', 'y', 'xy'].includes(flip)) throw new TypeError('Unknown DrawingML gradient tile flip');
+    setPaintElement(container, node('gradFill', {
+      rotWithShape: fill.rotateWithShape === false ? 0 : 1, ...(flip === undefined ? {} : { flip }),
+    }, children));
   } else if (fill?.kind === 'pattern') {
     const preset = nonemptyString(fill.preset, 'pattern preset');
     if (!/^(?:pct(?:5|10|20|25|30|40|50|60|70|75|80|90)|(?:lt|dk|nar)(?:Horz|Vert)|(?:lt|dk|wd)(?:Up|Dn)Diag|horz|vert|cross|diagCross|upDiag|dnDiag|dashHorz|dashVert|dashUpDiag|dashDnDiag|smCheck|lgCheck|smGrid|lgGrid|dotGrid|smConfetti|lgConfetti|horzBrick|diagBrick|solidDmnd|openDmnd|dotDmnd|plaid|sphere|weave|divot|shingle|wave|trellis|zigZag)$/u.test(preset)) {
@@ -603,9 +627,11 @@ export function setShapePaint(container, fill, profile) {
 function solidFillElement(color, transparency, profile) {
   const srgbChildren = [];
   if (transparency !== undefined) {
-    const value = percentageNumber(transparency, 'transparency');
+    const value = 100 - percentageNumber(transparency, 'transparency');
+    const opacity = profile.drawingml === OOXML_NAMESPACE.strictDrawingml
+      ? Math.round(value * 100) / 100 + '%' : String(Math.round(value * 1000));
     srgbChildren.push(ooxmlElement(ooxmlName('a', 'alpha', profile.drawingml), [
-      { name: ooxmlName('', 'val', ''), value: String(Math.round((100 - value) * 1000)) },
+      { name: ooxmlName('', 'val', ''), value: opacity },
     ]));
   }
   return ooxmlElement(ooxmlName('a', 'solidFill', profile.drawingml), [], [

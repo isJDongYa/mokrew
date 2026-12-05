@@ -36,31 +36,39 @@ function group(root, parent, profile, { shapeId, name, bounds, memberIds, transf
   const take = new Set([...selected.values()].map(item => item.slot));
   const members = parent.children.filter(child => take.has(child));
   if (members.length !== memberIds.length) throw new Error('PPTX drawing group members no longer share the recorded parent');
-  const p = profile.presentationml, a = profile.drawingml;
-  const presentation = (key, attributes = [], children = []) => ooxmlElement(ooxmlName('p', key, p), attributes, children);
-  const drawing = (key, attributes) => ooxmlElement(ooxmlName('a', key, a), attributes);
-  const transform = transformElement(bounds, profile);
-  transform.children.push(drawing('chOff', [attr('x', bounds.x), attr('y', bounds.y)]),
-    drawing('chExt', [attr('cx', bounds.width), attr('cy', bounds.height)]));
-  const native = presentation('grpSp', [xmlns('p', p), xmlns('a', a)], [
-    presentation('nvGrpSpPr', [], [
-      presentation('cNvPr', [attr('id', shapeId), attr('name', name)]),
-      presentation('cNvGrpSpPr'), presentation('nvPr'),
-    ]),
-    presentation('grpSpPr', [], [transform]),
-    ...members,
-  ]);
+  const native = nativeGroup(profile, { id: shapeId, name, bounds, childBounds: bounds }, members);
   const last = members.at(-1);
   parent.children = parent.children.flatMap(child => child === last ? [native] : take.has(child) ? [] : [child]);
   return [];
 }
 
-function ungroup(root, parent, profile, { shapeId, transforms }) {
+function nativeGroup(profile, { id, name, bounds, childBounds, rotation, flipHorizontal, flipVertical }, members) {
+  const p = profile.presentationml, a = profile.drawingml;
+  const presentation = (key, attributes = [], children = []) => ooxmlElement(ooxmlName('p', key, p), attributes, children);
+  const drawing = (key, attributes) => ooxmlElement(ooxmlName('a', key, a), attributes);
+  const transform = transformElement(bounds, profile);
+  if (rotation) setOoxmlAttribute(transform, ooxmlName('', 'rot', ''), String(Math.round(rotation * 60_000)));
+  if (flipHorizontal) setOoxmlAttribute(transform, ooxmlName('', 'flipH', ''), '1');
+  if (flipVertical) setOoxmlAttribute(transform, ooxmlName('', 'flipV', ''), '1');
+  transform.children.push(drawing('chOff', [attr('x', childBounds.x), attr('y', childBounds.y)]),
+    drawing('chExt', [attr('cx', childBounds.width), attr('cy', childBounds.height)]));
+  return presentation('grpSp', [xmlns('p', p), xmlns('a', a)], [
+    presentation('nvGrpSpPr', [], [
+      presentation('cNvPr', [attr('id', id), attr('name', name)]),
+      presentation('cNvGrpSpPr'), presentation('nvPr'),
+    ]),
+    presentation('grpSpPr', [], [transform]),
+    ...members,
+  ]);
+}
+
+function ungroup(root, parent, profile, { shapeId, transforms, wrappers = [] }) {
   const group = requiredShape(root, shapeId);
   if (group.name.localName !== 'grpSp' || !parent.children.includes(group)) {
     throw new Error('PPTX group structure has no direct authored drawing parent');
   }
-  const moved = new Set();
+  assertUngroupableProperties(group, profile);
+  const moved = new Map();
   const relationships = relationshipReferences(group);
   const declarations = group.attributes.filter(({ name }) => name.namespaceUri === OOXML_NAMESPACE.xmlns);
   for (const transform of transforms) {
@@ -69,16 +77,37 @@ function ungroup(root, parent, profile, { shapeId, transforms }) {
     for (const { name, value } of declarations) {
       if (!slot.attributes.some(attribute => attribute.name.qualifiedName === name.qualifiedName)) setOoxmlAttribute(slot, name, value);
     }
-    moved.add(slot);
+    moved.set(slot, slot);
+  }
+  for (const wrapper of wrappers) {
+    const { slot } = drawingSlot(root, group, requiredShape(root, wrapper.memberId));
+    const replacement = nativeGroup(profile, wrapper, [slot]);
+    for (const { name, value } of declarations) {
+      if (!replacement.attributes.some(attribute => attribute.name.qualifiedName === name.qualifiedName)) setOoxmlAttribute(replacement, name, value);
+    }
+    moved.set(slot, replacement);
   }
   const groupProperties = new Set(['nvGrpSpPr', 'grpSpPr', 'extLst']);
   if (elementChildren(group).some(child => !moved.has(child)
       && (child.name.namespaceUri !== profile.presentationml || !groupProperties.has(child.name.localName)))) {
     throw new Error('PPTX group has an unsupported authored drawing that cannot be removed safely');
   }
-  const entries = group.children.filter(child => moved.has(child));
+  const entries = group.children.flatMap(child => moved.has(child) ? [moved.get(child)] : []);
+  if (entries.length !== transforms.length + wrappers.length) throw new Error('PPTX group members no longer match the AST');
   parent.children.splice(parent.children.indexOf(group), 1, ...entries);
   return relationships;
+}
+
+function assertUngroupableProperties(group, profile) {
+  const child = (node, name) => firstChildInNamespace(node, name, profile.presentationml);
+  const properties = child(group, 'grpSpPr');
+  const nonVisual = child(group, 'nvGrpSpPr');
+  const extraProperties = elementChildren(properties).some(node => node.name.localName !== 'xfrm'
+    || node.name.namespaceUri !== profile.drawingml);
+  const actions = elementChildren(child(nonVisual, 'cNvPr')).length || elementChildren(child(nonVisual, 'nvPr')).length;
+  if (extraProperties || actions || child(group, 'extLst') || group.attributes.some(({ name }) => name.namespaceUri === compatibility)) {
+    throw new Error('PPTX group cannot be ungrouped while it has collective styling, actions, or extensions');
+  }
 }
 
 function drawingSlot(root, parent, shape) {

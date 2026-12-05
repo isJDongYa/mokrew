@@ -862,18 +862,19 @@ function parseFill(container, theme, context) {
   const gradient = firstChild(container, 'gradFill');
   if (gradient) {
     const path = firstChild(gradient, 'path');
+    const stops = firstChild(gradient, 'gsLst');
     return Object.freeze({
       kind: 'gradient',
       rotateWithShape: boolean(attribute(gradient, 'rotWithShape'), true),
       flip: attribute(gradient, 'flip'),
-      stops: Object.freeze(elementDescendants(firstChild(gradient, 'gsLst'), 'gs').map((stop) => Object.freeze({
+      stops: Object.freeze(stops ? elementChildren(stops, 'gs').map((stop) => Object.freeze({
         position: percentage(attribute(stop, 'pos'), 0),
         ...parseTablePaintColor(elementChildren(stop)[0], theme, context?.tablePaint, true),
-      }))),
+      })) : [Object.freeze({ position: 0, color: '#000000' }), Object.freeze({ position: 100, color: '#ffffff' })]),
       angle: angle(attribute(firstChild(gradient, 'lin'), 'ang')),
       scaled: optionalBoolean(attribute(firstChild(gradient, 'lin'), 'scaled')),
       path: path ? Object.freeze({
-        type: attribute(path, 'path'), bounds: parseRelativeRectangle(firstChild(path, 'fillToRect')),
+        type: attribute(path, 'path'), bounds: parseRelativeRectangle(firstChild(path, 'fillToRect'), 50),
       }) : undefined,
       tileBounds: parseRelativeRectangle(firstChild(gradient, 'tileRect')),
     });
@@ -923,9 +924,9 @@ function parseFill(container, theme, context) {
   return undefined;
 }
 
-function parseRelativeRectangle(node) {
+function parseRelativeRectangle(node, fallback = 0) {
   if (!node) return undefined;
-  return Object.freeze(Object.fromEntries(['l', 't', 'r', 'b'].map(field => [field, percentage(attribute(node, field), 0)])));
+  return Object.freeze(Object.fromEntries(['l', 't', 'r', 'b'].map(field => [field, percentage(attribute(node, field), fallback)])));
 }
 
 function parseLine(shapeProperties, theme, localName = 'ln', context = undefined) {
