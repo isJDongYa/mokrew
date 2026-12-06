@@ -1,0 +1,284 @@
+// @ts-nocheck
+import path from 'node:path';
+import { OOXML_NAMESPACE, childOoxmlElements, decodeOoxmlXmlSource, getOoxmlAttribute, ooxmlName, parseOoxmlXml,
+    setOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
+import { effectiveWordStyleParent } from '../../styleInheritance.js';
+import { cloneOoxmlNode, findRelatedWordPart } from './wordDocumentEditor.part03.js';
+import { patchParagraphFormat } from './wordDocumentEditor.part05.js';
+import { directWordChild, ensureContentTypeOverride, ensureNamespace, ensurePartRelationship, ensureWordChild,
+    isWord, patchToggleChild, patchValChild, removeDirectWordChild, removeNode, wordAttribute, wordElement } from './wordDocumentEditor.part09.js';
+import { patchRunProperties, validateWordRunFormat } from './runFormatting.js';
+
+const styleCommands = new Set(['word.createStyle', 'word.updateStyle', 'word.deleteStyle']);
+const styleTypes = new Set(['paragraph', 'character', 'table', 'numbering']);
+const styleOrder = ['name', 'aliases', 'basedOn', 'next', 'link', 'autoRedefine', 'hidden', 'uiPriority', 'semiHidden',
+    'unhideWhenUsed', 'qFormat', 'locked', 'personal', 'personalCompose', 'personalReply', 'rsid', 'pPr', 'rPr', 'tblPr', 'trPr', 'tcPr', 'tblStylePr'];
+const runKeys = new Map([['fontFamily', ['rFonts']], ['fontSize', ['sz', 'szCs']], ['bold', ['b', 'bCs']],
+    ['italic', ['i', 'iCs']], ['color', ['color']], ['strike', ['strike', 'dstrike']],
+    ['underlineStyle', ['u']], ['characterSpacing', ['spacing']], ['highlightName', ['highlight']], ['verticalAlign', ['vertAlign']]]);
+const paragraphKeys = new Set(['alignment', 'spaceBefore', 'spaceAfter', 'lineSpacing', 'lineRule', 'leftIndent', 'rightIndent',
+    'firstLineIndent', 'hangingIndent', 'bidi', 'keepWithNext', 'keepLines', 'widowControl', 'pageBreakBefore', 'outlineLevel']);
+const references = new Set(['pStyle', 'rStyle', 'tblStyle', 'basedOn', 'next', 'link', 'styleLink', 'numStyleLink']);
+
+export const isWordStyleEdit = command => styleCommands.has(command.kind);
+
+export function editWordStyles(entries, context, command) {
+    const primary = openStyles(entries, context, false, command.kind === 'word.createStyle');
+    if (!primary) throw new Error('DOCX document has no style definitions');
+    const companion = openStyles(entries, context, true, false);
+    const parts = companion ? [primary, companion] : [primary];
+    const graph = new Map(primary.nodes);
+    const creating = command.kind === 'word.createStyle';
+    const name = command.name !== undefined || creating ? styleName(command.name) : undefined;
+    const id = validateId(command.styleId ?? (creating ? allocateStyleId(name, parts) : undefined));
+    const selected = graph.get(id);
+    if (creating && parts.some(part => part.nodes.has(id))) throw new Error(`DOCX style identifier already exists: ${id}`);
+    if (!creating && !selected) throw new Error(`DOCX style was not found: ${id}`);
+    if (command.kind === 'word.deleteStyle') {
+        if (parts.some(part => value(part.nodes.get(id), 'default') && !['0', 'false', 'off'].includes(value(part.nodes.get(id), 'default')))) {
+            throw new Error('The default DOCX style is in use');
+        }
+        guardStyleDeletion(entries, context.partChanges, parts, id, childValue(selected, 'name'));
+        for (const part of parts) {
+            const node = part.nodes.get(id);
+            if (node) { removeNode(part.root, node); commitStylePart(part) }
+        }
+        return;
+    }
+
+    const type = creating ? command.styleType ?? 'paragraph' : value(selected, 'type');
+    if (!styleTypes.has(type) || !creating && command.styleType !== undefined && command.styleType !== type) {
+        throw new TypeError('DOCX style types cannot be changed');
+    }
+    if (name !== undefined && [...graph].some(([other, node]) => other !== id && value(node, 'type') === type
+        && fold(childValue(node, 'name') ?? other) === fold(name))) throw new Error(`DOCX style name already exists: ${name}`);
+    const summaries = new Map([...graph].map(([id, node]) => [id, { type: value(node, 'type'), basedOn: childValue(node, 'basedOn') }]));
+    summaries.set(id, { type, basedOn: command.basedOn === undefined ? childValue(selected, 'basedOn') : command.basedOn ?? undefined });
+    checkRelations(graph, summaries, id, type, command);
+    validateFormat(type, command);
+
+    const linked = command.link === undefined ? undefined : childValue(selected, 'link');
+    for (const part of parts) {
+        const previous = part.nodes.get(id);
+        const source = previous ?? (creating ? wordElement(part.context, 'style', [wordAttribute(part.context, 'type', type),
+            wordAttribute(part.context, 'styleId', id), wordAttribute(part.context, 'customStyle', '1')]) : copyStyleInto(part, selected));
+        if (!previous && creating) { part.root.children.push(source); part.nodes.set(id, source) }
+        for (const reference of [command.basedOn, command.next, command.link]) {
+            if (typeof reference === 'string' && reference !== id && !part.nodes.has(reference)) copyStyleInto(part, graph.get(reference));
+        }
+        const original = JSON.stringify(source);
+        patchStyle(part.context, source, command, name);
+        if (linked && linked !== command.link) {
+            const partner = part.nodes.get(linked);
+            if (partner && childValue(partner, 'link') === id) patchStyleValue(part.context, partner, 'link', null);
+        }
+        if (typeof command.link === 'string') patchStyleValue(part.context, part.nodes.get(command.link), 'link', id);
+        if (!previous || JSON.stringify(source) !== original || command.link !== undefined) commitStylePart(part);
+    }
+}
+
+function openStyles(entries, context, companion, create) {
+    const changes = context.partChanges;
+    const relation = findRelatedWordPart(entries, context.partPath, companion ? /\/stylesWithEffects$/u : /\/styles$/u, changes);
+    const ordinary = path.posix.join(path.posix.dirname(context.partPath), 'styles.xml');
+    const partPath = relation ?? (companion || !create && !changes.has(ordinary) ? undefined : ordinary);
+    if (!partPath) return undefined;
+    const existing = changes.has(partPath);
+    if (!existing && !create) throw new Error(`DOCX style definitions part is missing: ${partPath}`);
+    const namespace = context.wordNamespace;
+    const document = existing ? changes.read(partPath) : parseOoxmlXml(`<w:styles xmlns:w="${namespace}"/>`, partPath);
+    const root = childOoxmlElements(document).find(node => node.name.namespaceUri === namespace && node.name.localName === 'styles');
+    if (!root) throw new Error(`Invalid DOCX style definitions part: ${partPath}`);
+    const nodes = new Map(childOoxmlElements(root).filter(node => isWord(node, 'style') && value(node, 'styleId')).map(node => [value(node, 'styleId'), node]));
+    if (!relation && !companion) {
+        const base = namespace === OOXML_NAMESPACE.strictWordprocessingml ? 'http://purl.oclc.org/ooxml/officeDocument/relationships'
+            : 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+        ensurePartRelationship(entries, context.partPath, `${base}/styles`, path.posix.relative(path.posix.dirname(context.partPath), partPath), undefined, changes);
+    }
+    if (!companion && (!relation || !existing)) {
+        ensureContentTypeOverride(entries, `/${partPath}`, 'application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml', changes);
+    }
+    return { root, nodes, document, partPath, context: { ...context, root, wordPrefix: root.name.prefix || 'w' } };
+}
+
+function commitStylePart(part) {
+    if (!part.root.name.prefix) ensureNamespace(part.root, part.context.wordPrefix, part.context.wordNamespace);
+    part.context.partChanges.write(part.partPath, part.document);
+}
+
+function value(node, name) { return getOoxmlAttribute(node, node?.name.namespaceUri, name) }
+function childValue(node, name) { return node ? value(directWordChild(node, name), 'val') : undefined }
+function fold(value) { return value.normalize('NFKC').toLowerCase() }
+
+function styleName(value) {
+    const name = typeof value === 'string' ? value.trim() : '';
+    if (!name || name.length > 253 || /[\u0000-\u001f\u007f]/u.test(name)) throw new TypeError('DOCX style name must contain 1 to 253 characters');
+    return name;
+}
+
+function validateId(value) {
+    if (typeof value !== 'string' || !value || value.length > 253 || /[\u0000-\u001f\u007f]/u.test(value)) throw new TypeError('Invalid DOCX style identifier');
+    return value;
+}
+
+function allocateStyleId(name, parts) {
+    const occupied = new Set(parts.flatMap(part => [...part.nodes.keys()].map(fold)));
+    const base = name.normalize('NFKC').replace(/[^\p{L}\p{N}_-]/gu, '').slice(0, 200) || 'Style';
+    let suffix = 1;
+    let id = base;
+    while (occupied.has(fold(id))) id = base + ++suffix;
+    return id;
+}
+
+function checkRelations(nodes, styles, id, type, command) {
+    if (command.basedOn !== undefined && command.basedOn !== null) {
+        if (!effectiveWordStyleParent(styles, id)) throw new TypeError('A DOCX parent style must have the same type');
+        const visited = new Set();
+        for (let cursor = id; cursor !== undefined; cursor = effectiveWordStyleParent(styles, cursor)) {
+            if (visited.has(cursor)) throw new Error('DOCX style inheritance cycle');
+            visited.add(cursor);
+        }
+    }
+    if (command.next !== undefined && command.next !== null && (type !== 'paragraph' || styles.get(command.next)?.type !== 'paragraph')) {
+        throw new TypeError('A DOCX following style must be a paragraph style');
+    }
+    if (command.link !== undefined && command.link !== null) {
+        const linked = nodes.get(command.link);
+        const other = type === 'paragraph' ? 'character' : type === 'character' ? 'paragraph' : undefined;
+        if (!other || value(linked, 'type') !== other) throw new TypeError('A DOCX linked style must pair a paragraph style with a character style');
+        const claimed = childValue(linked, 'link');
+        if (claimed && claimed !== id) throw new Error('The selected DOCX style is already linked');
+    }
+    for (const name of ['quickFormat', 'hidden', 'semiHidden']) if (command[name] !== undefined
+        && command[name] !== null && typeof command[name] !== 'boolean') throw new TypeError(`Invalid DOCX style property: ${name}`);
+}
+
+function validateFormat(type, command) {
+    if (command.paragraphFormat !== undefined) {
+        if (type === 'character' || !command.paragraphFormat || typeof command.paragraphFormat !== 'object' || Array.isArray(command.paragraphFormat)) {
+            throw new TypeError('DOCX style cannot define paragraph properties');
+        }
+        const booleans = new Set(['bidi', 'keepWithNext', 'keepLines', 'widowControl', 'pageBreakBefore']);
+        for (const [key, value] of Object.entries(command.paragraphFormat)) {
+            if (!paragraphKeys.has(key)) throw new TypeError(`Unsupported DOCX style paragraph property: ${key}`);
+            if (value === null) continue;
+            if (key === 'alignment' && ['left', 'right', 'center', 'justify', 'start', 'end'].includes(value)) continue;
+            if (key === 'lineRule' && ['auto', 'exact', 'atLeast'].includes(value)) continue;
+            if (key === 'outlineLevel') {
+                if (Number.isInteger(value) && value >= 0 && value <= 9) continue;
+                throw new TypeError('DOCX style outline level must be an integer from 0 to 9');
+            }
+            if (booleans.has(key) && typeof value === 'boolean') continue;
+            if (!booleans.has(key) && key !== 'alignment' && key !== 'lineRule' && Number.isFinite(value) && Math.abs(value) <= 1584) continue;
+            throw new TypeError(`Invalid DOCX style paragraph property: ${key}`);
+        }
+    }
+    if (command.runFormat !== undefined) {
+        if (!command.runFormat || typeof command.runFormat !== 'object' || Array.isArray(command.runFormat)) throw new TypeError('Invalid DOCX style font properties');
+        const direct = Object.fromEntries(Object.entries(command.runFormat).filter(([key, value]) => value !== null || !runKeys.has(key)));
+        if ('clear' in direct) throw new TypeError('DOCX named style changes require specific font properties');
+        if (Object.keys(direct).length) validateWordRunFormat(direct);
+    }
+}
+
+function patchStyle(context, style, command, name) {
+    patchStyleValue(context, style, 'name', name);
+    for (const key of ['basedOn', 'next', 'link']) patchStyleValue(context, style, key, command[key]);
+    for (const [key, name] of [['quickFormat', 'qFormat'], ['hidden', 'hidden'], ['semiHidden', 'semiHidden']]) {
+        if (command[key] !== undefined) {
+            const before = directWordChild(style, name);
+            patchToggleChild(context, style, name, command[key]);
+            if (!before) reorderStyleChild(style, name);
+        }
+    }
+    if (command.paragraphFormat && Object.keys(command.paragraphFormat).length) {
+        const exists = directWordChild(style, 'pPr');
+        if (!exists) ensureWordChild(context, style, 'pPr');
+        const { outlineLevel, ...format } = command.paragraphFormat;
+        patchParagraphFormat(context, style, format);
+        if (outlineLevel !== undefined) {
+            const properties = directWordChild(style, 'pPr') ?? ensureWordChild(context, style, 'pPr');
+            patchValChild(context, properties, 'outlineLvl', outlineLevel === null ? null : String(outlineLevel));
+        }
+        if (!exists) reorderStyleChild(style, 'pPr');
+    }
+    if (command.runFormat && Object.keys(command.runFormat).length) {
+        const previous = directWordChild(style, 'rPr');
+        const node = previous ?? ensureWordChild(context, style, 'rPr');
+        const filtered = {};
+        for (const [key, value] of Object.entries(command.runFormat)) {
+            if (value === null && runKeys.has(key)) for (const name of runKeys.get(key)) removeDirectWordChild(node, name);
+            else filtered[key] = value;
+        }
+        patchRunProperties(context, node, filtered);
+        if (!node.children.length && !node.attributes.length) removeNode(style, node);
+        else if (!previous) reorderStyleChild(style, 'rPr');
+    }
+}
+
+function patchStyleValue(context, style, name, value) {
+    if (value === undefined) return;
+    const existed = directWordChild(style, name);
+    patchValChild(context, style, name, value);
+    if (!existed) reorderStyleChild(style, name);
+}
+
+function reorderStyleChild(style, name) {
+    const node = directWordChild(style, name);
+    if (!node) return;
+    const following = style.children.find(candidate => candidate.kind === 'element' && candidate.name.namespaceUri === style.name.namespaceUri
+        && styleOrder.indexOf(candidate.name.localName) > styleOrder.indexOf(name));
+    if (!following) return;
+    removeNode(style, node);
+    style.children.splice(style.children.indexOf(following), 0, node);
+}
+
+function copyStyleInto(part, source) {
+    const id = value(source, 'styleId');
+    if (part.nodes.has(id)) return part.nodes.get(id);
+    const clone = cloneOoxmlNode(source);
+    const prefixes = new Map();
+    const collect = element => {
+        for (const name of [element.name, ...element.attributes.map(attribute => attribute.name)]) {
+            if (name.prefix && !['xml', 'xmlns'].includes(name.prefix)) prefixes.set(name.prefix, name.namespaceUri);
+        }
+        for (const child of childOoxmlElements(element)) collect(child);
+    };
+    collect(clone);
+    for (const [prefix, namespace] of prefixes) ensureNamespace(clone, prefix, namespace);
+    if (!clone.name.prefix) setOoxmlAttribute(clone, ooxmlName('', 'xmlns', OOXML_NAMESPACE.xmlns), clone.name.namespaceUri);
+    part.root.children.push(clone);
+    part.nodes.set(id, clone);
+    return clone;
+}
+
+function guardStyleDeletion(entries, changes, parts, id, name) {
+    const parsed = new Map(parts.map(part => [part.partPath, part]));
+    for (const partPath of changes.keys()) {
+        const current = parsed.get(partPath);
+        let document = current?.document ?? changes.peek(partPath);
+        if (!document) {
+            if (!/\.xml$/iu.test(partPath)) continue;
+            const source = decodeOoxmlXmlSource(entries.get(partPath));
+            if (!source.includes(OOXML_NAMESPACE.wordprocessingml) && !source.includes(OOXML_NAMESPACE.strictWordprocessingml)) continue;
+            document = changes.inspect(partPath);
+        }
+        const target = current?.nodes.get(id);
+        const pending = childOoxmlElements(document);
+        let instructions = '';
+        while (pending.length) {
+            const node = pending.pop();
+            if (node === target) continue;
+            if (isWord(node, node.name.localName)) {
+                if (references.has(node.name.localName) && value(node, 'val') === id) throw new Error(`DOCX style is in use: ${id}`);
+                if (isWord(node, 'fldSimple')) instructions += '\n' + (value(node, 'instr') ?? '');
+                if (isWord(node, 'instrText')) instructions += node.children.filter(child => child.kind === 'text').map(child => child.value).join('');
+            }
+            // Keep instruction runs in their original order for split field codes.
+            pending.push(...childOoxmlElements(node).reverse());
+        }
+        if (name && /\b(?:STYLEREF|TOC)\b/iu.test(instructions) && fold(instructions).includes(fold(name))) {
+            throw new Error(`DOCX style is referenced by a field: ${id}`);
+        }
+    }
+}

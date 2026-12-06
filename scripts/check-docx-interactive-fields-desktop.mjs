@@ -20,7 +20,16 @@ export async function checkDocxInteractiveFields({ openOffice, reopenSavedOffice
     + JSON.stringify(expected)), 'Word paints ' + expected);
 
   async function answer(prompt, value) {
-    await hit('open the native field prompt form', command('回答域提示'));
+    const fieldCommand = command('回答域提示');
+    await until(() => evaluate('Boolean(' + ui(fieldCommand) + ')'), 'the answer field command is available');
+    const group = await evaluate(ui(fieldCommand) + '?.closest("[data-office-group]")?.dataset.officeGroup');
+    if (group === 'hidden') {
+      await hit('open the ribbon overflow', '.office-group-overflow:not([hidden])');
+      await hit('open the Fields group', option('域'));
+    } else if (group === 'compact') {
+      await hit('open the compact Fields group', '.office-group-trigger[aria-label="域"]:not([inert])');
+    }
+    await hit('open the native field prompt form', (group === 'inline' ? '' : '.office-group-popup ') + fieldCommand);
     await until(() => evaluate('Boolean(' + form + ')'), 'the authoring prompt form is visible');
     await evaluate('(() => {const form = ' + form + ';const choices = form.querySelector(\'select[aria-label="域提示"]\');const option = '
       + '[...choices.options].find(item => item.text === ' + JSON.stringify(prompt) + ');if (!option) throw new Error("unknown native prompt");'

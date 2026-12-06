@@ -140,7 +140,10 @@ checks(ledger, [
     assert.ok(session.readPart('ledger/register.xml'));
   }],
   ['P012', 'locate the source of an unresolved internal target', session => {
-    assert.deepEqual(session.preview().wordPackage.missingTargets, [{ part: rel, id: 'rSlip', target: '../assets/dated-slip.xml' }]);
+    const [{ sourceSpan, ...reference }] = session.preview().wordPackage.missingTargets;
+    assert.deepEqual(reference, { part: rel, id: 'rSlip', target: '../assets/dated-slip.xml' });
+    const source = session.readPart(rel).toString();
+    assert.match(source.slice(sourceSpan.start, sourceSpan.end), /^<Relationship\b[^>]*\bId="rSlip"[^>]*Target="\.\.\/assets\/dated-slip\.xml"[^>]*\/>$/u);
   }],
   ['P014', 'classify Transitional separately from Strict', session => {
     assert.equal(session.preview().wordPackage.schemaFamily, 'transitional');
@@ -713,7 +716,7 @@ checks(infra, [
   }],
   ['P207', 'read name category and style of the related document building block', s => {
     const entry = word(s).glossary[0];
-    assert.deepEqual([entry.name, entry.category, entry.gallery, entry.styleId], ['mokrew reusable clause', 'mokrew', 'autoText', 'Normal']);
+    assert.deepEqual([entry.name, entry.category, entry.gallery, entry.styleId], ['Echo Ink reusable clause', 'Echo Ink', 'autoText', 'Normal']);
   }],
   ['P224', 'parse dynamic mail merge field mapping and physical column index', s => {
     assert.deepEqual(word(s).settings.mailMerge.odso.fieldMappings, [{ type: 'dbColumn', name: 'FirstName', mappedName: 'First_Name', column: 0, dynamicAddress: true }]);

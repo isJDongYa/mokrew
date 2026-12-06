@@ -1,4 +1,4 @@
-import { formatListCounter } from './preview/word.part04.js';
+import { formatListCounter } from './parser/word.part04.js';
 import { parseWordFieldInstruction } from './wordFieldSyntax.js';
 
 type ListLevel = {

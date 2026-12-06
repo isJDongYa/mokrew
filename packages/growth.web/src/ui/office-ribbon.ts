@@ -44,7 +44,7 @@ export class OfficeTools {
     return stack;
   }
 
-  font(family: HTMLSelectElement, size: HTMLSelectElement, ...formatting: HTMLElement[]): HTMLElement {
+  font(family: HTMLElement, size: HTMLElement, ...formatting: HTMLElement[]): HTMLElement {
     family.classList.add('office-font-family');
     size.classList.add('office-font-size');
     return this.rows([family, size], formatting);

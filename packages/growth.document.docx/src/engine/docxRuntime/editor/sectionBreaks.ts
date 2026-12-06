@@ -1,0 +1,77 @@
+// @ts-nocheck
+import { findParagraphLocation } from '../ast/documentTree.js';
+
+const sectionStarts = new Set(['continuous', 'nextPage', 'oddPage', 'evenPage']);
+
+export function prepareDocxBreakEdit(ast, command) {
+  if (command.kind === 'word.insertHardBreak') return prepareHardBreak(ast, command);
+  if (command.kind !== 'word.insertSectionBreak' && command.kind !== 'word.deleteSectionBreak') return;
+  const { sections, blocks } = ast.word;
+  if (command.kind === 'word.deleteSectionBreak') {
+    const index = sections.findIndex(section => section.id.toLowerCase() === command.sectionId?.toLowerCase());
+    if (index < 0 || index >= sections.length - 1) throw new Error('Select a removable DOCX section break');
+    return describeEdit(ast, command, 'remove', sections[index].meta.nodeId,
+      sections.slice(index).map(section => section.meta.nodeId));
+  }
+
+  if (!sectionStarts.has(command.sectionStart)) throw new TypeError('Invalid DOCX section start');
+  const paragraphId = command.paragraphId ?? command.afterParagraphId;
+  const paragraphIndex = blocks.findIndex(block => block.type === 'paragraph' && block.id.toLowerCase() === paragraphId?.toLowerCase());
+  if (paragraphIndex < 0) throw new Error('DOCX section breaks require a body paragraph');
+  const index = sections.findIndex(section => paragraphIndex >= section.startBlockIndex && paragraphIndex < section.endBlockIndex);
+  const section = sections[index];
+  const paragraph = blocks[paragraphIndex];
+  const { offset } = command;
+  if (offset !== undefined && (!Number.isSafeInteger(offset) || offset < 0 || offset > paragraph.text.length)) {
+    throw new RangeError('DOCX section break offset is outside the paragraph');
+  }
+  if (!section || index < sections.length - 1 && paragraphIndex + 1 === section.endBlockIndex
+    && (offset === undefined || offset === paragraph.text.length)) {
+    throw new Error('This paragraph already ends a DOCX section');
+  }
+  const nodeId = section.meta.nodeId;
+  if (offset !== undefined) {
+    return describeEdit(ast, { ...command, paragraphId: paragraph.id }, 'insert', nodeId, [paragraph.meta.nodeId, nodeId]);
+  }
+  return describeEdit(ast, command, 'insert', nodeId,
+    [...sections.slice(index).map(item => item.meta.nodeId), 'docx:word:section:' + sections.length],
+    { kind: 'word.deleteSectionBreak', sectionId: section.id });
+}
+
+function prepareHardBreak(ast, command) {
+  const location = typeof command.paragraphId === 'string' ? findParagraphLocation(ast.word.blocks, command.paragraphId) : undefined;
+  if (!location || location.container !== ast.word.blocks) throw new Error('DOCX page and column breaks require a body paragraph');
+  const { paragraph, index } = location;
+  const { offset } = command;
+  if (!Number.isSafeInteger(offset) || offset < 0 || offset > paragraph.text.length) {
+    throw new RangeError('DOCX break offset is outside the paragraph');
+  }
+  const breakType = command.breakType === 'blank' ? 'page' : command.breakType;
+  if (breakType !== 'page' && breakType !== 'column') throw new TypeError('Invalid DOCX hard break');
+  const count = command.breakType === 'blank' && (index < ast.word.blocks.length - 1 || offset < paragraph.text.length) ? 2 : 1;
+  let position = 0;
+  for (const run of paragraph.runs) {
+    const end = position + run.text.length;
+    if (offset < end) {
+      if (offset > position && (run.field || run.math || run.drawing || run.ruby || run.revision)) {
+        throw new Error('The break cannot split a protected DOCX inline object');
+      }
+      break;
+    }
+    position = end;
+  }
+  const nodeId = paragraph.meta.nodeId;
+  return describeEdit(ast, { ...command, paragraphId: paragraph.id, breakType, count }, 'insert', nodeId, [nodeId]);
+}
+
+function describeEdit(ast, writeCommand, kind, nodeId, changedNodeIds, inverse) {
+  const { offset } = writeCommand;
+  return Object.freeze({
+    ast,
+    changed: true,
+    writeCommand: Object.freeze(writeCommand),
+    changedNodeIds: Object.freeze(changedNodeIds),
+    structuralChanges: Object.freeze([Object.freeze({ kind, nodeId, ...(offset === undefined ? {} : { offset }) })]),
+    inverse: Object.freeze(inverse ?? { kind: 'docx.internal.restore', commandKind: writeCommand.kind }),
+  });
+}

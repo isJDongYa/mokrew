@@ -1,4 +1,6 @@
-export const fieldsFixtures = ['docx-40-field-register.docx'];
+export const fieldsFixtures = ['docx-40-field-register.docx', 'docx-16-character-formatting.docx'];
+export const bookmarkLink = 'https://example.org/calibration-register';
+export const addedBookmark = 'ShiftReview';
 
 export const fieldCases = [
   ['V024', 'Author', 'AUTHOR', 'Rina Patel'],

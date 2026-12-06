@@ -28,31 +28,6 @@ export function findParagraphLocation(blocks, paragraphId) {
   return undefined;
 }
 
-export function replaceBlockContainer(blocks, target, replacement) {
-  if (blocks === target) return replacement;
-  let changed = false;
-  const next = blocks.map((block) => {
-    if (block.type !== 'table') return block;
-    let tableChanged = false;
-    const rows = block.rows.map((row) => {
-      let rowChanged = false;
-      const cells = row.cells.map((cell) => {
-        const nested = replaceBlockContainer(cell.blocks, target, replacement);
-        if (nested === cell.blocks) return cell;
-        rowChanged = true;
-        return Object.freeze({ ...cell, blocks: nested });
-      });
-      if (!rowChanged) return row;
-      tableChanged = true;
-      return Object.freeze({ ...row, cells: Object.freeze(cells) });
-    });
-    if (!tableChanged) return block;
-    changed = true;
-    return Object.freeze({ ...block, rows: Object.freeze(rows) });
-  });
-  return changed ? Object.freeze(next) : blocks;
-}
-
 export function replaceParagraph(blocks, paragraphId, replacement) {
   const normalized = paragraphId.toLowerCase();
   return Object.freeze(blocks.map((block) => {

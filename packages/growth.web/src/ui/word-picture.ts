@@ -10,6 +10,14 @@ const cropLabels = {
 } as const;
 
 type FileData = { name: string; mime: string; base64: string };
+type CropSide = keyof typeof cropLabels;
+type PictureCrop = Record<CropSide, number>;
+export type WordPictureCropActions = {
+  active?: string;
+  start: (drawingId: string) => void;
+  apply: () => void;
+  cancel: () => void;
+};
 
 export function chooseWordPicture(view: OfficeView, anchor: HTMLElement, target: Fields, contentControl = false): void {
   const caption = contentControl ? ['图片内容控件', 'Picture content control'] as const : ['插入图片', 'Insert picture'] as const;
@@ -28,7 +36,8 @@ function fileValues({ name, mime, base64 }: FileData): Fields {
   return { fileName: name, mimeType: mime, base64 };
 }
 
-export function wordPictureRibbon(view: OfficeView, picture: Fields, readOnly: boolean, peers: readonly string[] = []): OfficeTab {
+export function wordPictureRibbon(view: OfficeView, picture: Fields, readOnly: boolean, peers: readonly string[] = [],
+  cropActions?: WordPictureCropActions): OfficeTab {
   const tools = view.tools;
   const drawingId = stringValue(picture.drawingId);
   const crop = object(picture.crop);
@@ -51,11 +60,18 @@ export function wordPictureRibbon(view: OfficeView, picture: Fields, readOnly: b
     if (readOnly || index < 0 || !peers[index + (direction === 'forward' ? 1 : -1)]) return undefined;
     return { kind: 'word.shiftImageLayer', drawingId, direction, peerIds: peers };
   };
+  if (cropActions?.active === drawingId && !readOnly) {
+    return { ...tools.tab('picture', ['图片格式', 'Picture format'], tools.group(['裁剪', 'Crop'],
+      tools.primary(tools.action(['应用裁剪', 'Apply crop'], 'check', cropActions.apply)),
+      tools.action(['取消裁剪', 'Cancel crop'], 'x', cropActions.cancel),
+    )), contextual: true };
+  }
   return { ...tools.tab('picture', ['图片格式', 'Picture format'],
     tools.group(['图片', 'Picture'],
       tools.action(['替换图片', 'Replace picture'], 'image-up', anchor => view.file(['替换图片', 'Replace picture'], anchor,
         pictureTypes, async file => tools.dispatch({ kind: 'word.replaceImage', drawingId, ...fileValues(file) })), { disabled: readOnly }),
-      tools.form(['裁剪图片', 'Crop picture'], 'crop', Object.entries(cropLabels).map(([id, label]) => ({
+      cropActions && tools.action(['裁剪图片', 'Crop picture'], 'crop', () => cropActions.start(drawingId), { disabled: readOnly }),
+      tools.form(cropActions ? ['裁剪数值', 'Crop values'] : ['裁剪图片', 'Crop picture'], 'ruler', Object.entries(cropLabels).map(([id, label]) => ({
         id, label, type: 'number', value: String(numeric(crop[id])),
       })), readOnly ? undefined : values => update({
         crop: Object.fromEntries(Object.keys(cropLabels).map(side => [side, Number(values[side])])),
@@ -75,6 +91,140 @@ export function wordPictureRibbon(view: OfficeView, picture: Fields, readOnly: b
       tools.command(['下移一层', 'Send backward'], 'layers', move('backward')))), contextual: true };
 }
 
+function pictureTransform(picture: Fields): string {
+  const flips = picture.flipH || picture.flipV ? ' scale(' + (picture.flipH ? -1 : 1) + ',' + (picture.flipV ? -1 : 1) + ')' : '';
+  return 'rotate(' + numeric(picture.rotation) + 'deg)' + flips;
+}
+
+const cropHandles = [
+  ['left', 'top', ['左上裁剪', 'Crop top left']], [null, 'top', ['向下裁剪', 'Crop top']],
+  ['right', 'top', ['右上裁剪', 'Crop top right']], ['right', null, ['向左裁剪', 'Crop right']],
+  ['right', 'bottom', ['右下裁剪', 'Crop bottom']], [null, 'bottom', ['向上裁剪', 'Crop bottom']],
+  ['left', 'bottom', ['左下裁剪', 'Crop bottom left']], ['left', null, ['向右裁剪', 'Crop left']],
+] as const;
+
+export function wordPictureCrop(frame: HTMLElement, picture: Fields, local: (caption: readonly [string, string]) => string) {
+  const original = frame.querySelector<HTMLImageElement>('.word-picture-surface > img');
+  if (!original) return;
+  const authored = object(picture.crop);
+  const initial: PictureCrop = { left: numeric(authored.left), top: numeric(authored.top),
+    right: numeric(authored.right), bottom: numeric(authored.bottom) };
+  const width = numeric(picture.width) || 144;
+  const height = numeric(picture.height) || 96;
+  const visible = (crop: PictureCrop) => ({ width: 100 - crop.left - crop.right, height: 100 - crop.top - crop.bottom });
+  const previous = visible(initial);
+  if (previous.width <= 0 || previous.height <= 0) return;
+
+  const origin = { x: Math.min(0, initial.left), y: Math.min(0, initial.top) };
+  const bounds = { width: 100 - Math.min(0, initial.right) - origin.x, height: 100 - Math.min(0, initial.bottom) - origin.y };
+  const stage = element('span', 'word-picture-crop-stage');
+  const ratios = { x: bounds.width / previous.width, y: bounds.height / previous.height };
+  const fit = Math.max(ratios.x, ratios.y);
+  const stageSize = { x: ratios.x / fit, y: ratios.y / fit };
+  Object.assign(stage.style, {
+    left: 50 * (1 - stageSize.x) + '%', top: 50 * (1 - stageSize.y) + '%',
+    width: 100 * stageSize.x + '%', height: 100 * stageSize.y + '%', transform: pictureTransform(picture),
+  });
+  const source = original.cloneNode() as HTMLImageElement;
+  source.alt = '';
+  Object.assign(source.style, { width: 10000 / bounds.width + '%', height: 10000 / bounds.height + '%',
+    left: -100 * origin.x / bounds.width + '%', top: -100 * origin.y / bounds.height + '%' });
+  const box = element('span', 'word-picture-crop-box');
+  stage.append(source, box);
+  frame.append(stage);
+  frame.dataset.wordCropping = '';
+  const plane = frame.closest<HTMLElement>('[data-word-float-plane="behind"]');
+  if (plane) plane.dataset.wordCropping = '';
+  let crop = { ...initial };
+  const paint = () => {
+    const extent = visible(crop);
+    Object.assign(box.style, { left: 100 * (crop.left - origin.x) / bounds.width + '%', top: 100 * (crop.top - origin.y) / bounds.height + '%',
+      width: 100 * extent.width / bounds.width + '%', height: 100 * extent.height / bounds.height + '%' });
+  };
+  paint();
+  const angle = numeric(picture.rotation) * Math.PI / 180;
+  const cosine = Math.cos(angle), sine = Math.sin(angle);
+  function adjust(horizontal: 'left' | 'right' | null, vertical: 'top' | 'bottom' | null,
+    base: PictureCrop, dx: number, dy: number, frameWidth: number, frameHeight: number): void {
+    const x = (cosine * dx + sine * dy) / (frameWidth * stageSize.x) * bounds.width * (picture.flipH ? -1 : 1);
+    const y = (-sine * dx + cosine * dy) / (frameHeight * stageSize.y) * bounds.height * (picture.flipV ? -1 : 1);
+    const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
+    if (horizontal) {
+      const opposite = horizontal === 'left' ? 'right' : 'left';
+      crop[horizontal] = clamp(base[horizontal] + (horizontal === 'left' ? x : -x), Math.min(0, initial[horizontal]),
+        Math.min(100, 100 - base[opposite] - Math.min(1, previous.width)));
+    }
+    if (vertical) {
+      const opposite = vertical === 'top' ? 'bottom' : 'top';
+      crop[vertical] = clamp(base[vertical] + (vertical === 'top' ? y : -y), Math.min(0, initial[vertical]),
+        Math.min(100, 100 - base[opposite] - Math.min(1, previous.height)));
+    }
+    paint();
+  }
+  for (const [horizontal, vertical, caption] of cropHandles) {
+    const handle = element('button', 'word-picture-crop-handle');
+    handle.type = 'button';
+    handle.dataset.wordCropHandle = [vertical, horizontal].filter(Boolean).join('-');
+    handle.setAttribute('aria-label', local(caption));
+    box.append(handle);
+    let drag: { id: number; x: number; y: number; crop: PictureCrop } | undefined;
+    handle.addEventListener('pointerdown', event => {
+      if (event.button !== 0) return;
+      event.preventDefault();
+      event.stopPropagation();
+      drag = { id: event.pointerId, x: event.clientX, y: event.clientY, crop: { ...crop } };
+      handle.setPointerCapture(event.pointerId);
+    });
+    const move = (event: PointerEvent) => {
+      if (drag?.id !== event.pointerId) return;
+      const geometry = frame.getBoundingClientRect();
+      if (geometry.width > 0 && geometry.height > 0) adjust(horizontal, vertical, drag.crop,
+        event.clientX - drag.x, event.clientY - drag.y, geometry.width, geometry.height);
+    };
+    handle.addEventListener('pointermove', move);
+    handle.addEventListener('pointerup', event => {
+      if (drag?.id !== event.pointerId) return;
+      event.stopPropagation();
+      move(event);
+      drag = undefined;
+    });
+    const cancel = () => {
+      if (!drag) return;
+      crop = drag.crop;
+      drag = undefined;
+      paint();
+    };
+    handle.addEventListener('pointercancel', cancel);
+    handle.addEventListener('lostpointercapture', cancel);
+    handle.addEventListener('keydown', event => {
+      const dx = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0;
+      const dy = event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0;
+      if (!dx && !dy) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const geometry = frame.getBoundingClientRect();
+      const step = event.shiftKey ? 10 : 2;
+      if (geometry.width > 0 && geometry.height > 0) adjust(horizontal, vertical, { ...crop }, dx * step, dy * step, geometry.width, geometry.height);
+    });
+  }
+  return {
+    close() {
+      stage.remove();
+      delete frame.dataset.wordCropping;
+      if (plane) delete plane.dataset.wordCropping;
+    },
+    change() {
+      const cropValues = Object.fromEntries(Object.entries(crop).map(([side, value]) => [side, Math.round(value * 1000) / 1000])) as PictureCrop;
+      if ((Object.keys(initial) as CropSide[]).every(side => Math.abs(initial[side] - cropValues[side]) < .001)) return;
+      const extent = visible(cropValues);
+      const nextWidth = width * extent.width / previous.width;
+      const nextHeight = height * extent.height / previous.height;
+      const scale = Math.min(1, 10_000 / Math.max(nextWidth, nextHeight));
+      return { crop: cropValues, width: nextWidth * scale, height: nextHeight * scale };
+    },
+  };
+}
+
 export function renderWordPicture(picture: Fields, image: HTMLImageElement, edit?: {
   label: string;
   resize: (width: number, height: number) => Promise<void>;
@@ -92,9 +242,7 @@ export function renderWordPicture(picture: Fields, image: HTMLImageElement, edit
   const baseline = numeric(picture.baseline);
   Object.assign(frame.style, { position: 'relative', display: 'inline-block', verticalAlign: baseline ? baseline + 'pt' : 'baseline' });
   size(width, height);
-  const flips = picture.flipH || picture.flipV ? ' scale(' + (picture.flipH ? -1 : 1) + ',' + (picture.flipV ? -1 : 1) + ')' : '';
-  Object.assign(surface.style, { position: 'absolute', inset: '0', overflow: 'hidden',
-    transform: 'rotate(' + numeric(picture.rotation) + 'deg)' + flips });
+  Object.assign(surface.style, { position: 'absolute', inset: '0', overflow: 'hidden', transform: pictureTransform(picture) });
   const crop = object(picture.crop);
   const left = numeric(crop.left);
   const top = numeric(crop.top);

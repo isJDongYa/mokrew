@@ -33,13 +33,21 @@ test('DOCX-V006 maps every official Annex F image to its proper Strict and Trans
 
 for (const family of schemaFamilies) test(`DOCX-V006 renders ${family} stock-art style values and preserves them in the native save/reopen`, async () => {
   const name = `docx-99-${family.toLowerCase()}-annex-f-art-borders.docx`;
-  const session = open(name, readFileSync(join(fixtures, name)));
+  const input = readFileSync(join(fixtures, name));
+  const session = open(name, input);
   const read = model => model.ast().word.sections.map(section => Object.values(section.pageLayout.pageBorders.edges).map(edge => edge.style));
   const before = read(session);
   assert.deepEqual(before, styles.map(style => Array(4).fill(style)));
   const p = session.ast().word.blocks.find(block => block.text === 'Art border apples');
   session.apply({ kind: 'word.setParagraph', paragraphId: p.id, runs: [{ text: 'Art border apples verified' }] });
-  const reopened = open(name, session.save());
+  const saved = session.save();
+  const originalParts = unzipSync(input);
+  const savedParts = unzipSync(saved);
+  const documentPart = session.ast().mainPart.path;
+  assert.deepEqual(Object.keys(savedParts).sort(), Object.keys(originalParts).sort());
+  const changed = Object.keys(savedParts).filter(path => !Buffer.from(savedParts[path]).equals(Buffer.from(originalParts[path])));
+  assert.deepEqual(changed, [documentPart]);
+  const reopened = open(name, saved);
   assert.equal(session.state().legacyFallbackCount, 0);
   assert.equal((await reopened.validateSchema()).issueCount, 0);
   assert.deepEqual(read(reopened), before);

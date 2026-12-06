@@ -127,3 +127,18 @@ test('DOCX-E212 builds the native INDEX with actual page locations for all match
     writeFileSync(join(savedRoot, 'reference-handbook-native-saved.docx'), saved);
   }
 });
+
+test('DOCX-P196 parses and retains both endpoints of a cross-paragraph bookmark', () => {
+  const session = open(path, bytes);
+  const begin = paragraph(session, 'Keep the permit application');
+  const end = paragraph(session, 'Keep the route packet');
+  const expected = { id: '9', name: 'PermitRange', startParagraphId: begin.id, startOffset: begin.text.length,
+    endParagraphId: end.id, endOffset: end.text.length };
+  assert.notEqual(begin.id, end.id);
+  assert.deepEqual(session.ast().word.bookmarks.find(item => item.name === 'PermitRange'), expected);
+  const index = field(session, 'Subject index', 'INDEX');
+  session.apply({ kind: 'word.refreshFields', fieldIds: [index.id], pagination: pagination(session) });
+  const reopened = open(path, session.save());
+  assert.deepEqual(reopened.ast().word.bookmarks.find(item => item.name === 'PermitRange'), expected);
+  assert.match(field(reopened, 'Subject index', 'INDEX').painted, /Permit requirements • 1 to 2/u);
+});

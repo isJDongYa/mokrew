@@ -114,3 +114,82 @@ export async function checkDocxDraftRecovery({ openOffice, reopenSavedOffice, ac
   await toggleMax(false);
   await resize(1280, 900);
 }
+
+export async function checkDocxSessionDraft({ openOffice, reopenSavedOffice, activeDocument, saveDocument, evaluate, until,
+  shot, passed, hit, click, toggleMax, resize, project, savedChecklistSamples, host, ui, waitForForm, valueOf, workspace }) {
+  const path = join(project, draftFile);
+  const before = readFileSync(path);
+  const first = await host.runtime.dispatch('session.new', { name: 'Word draft owner', workspace: workspace.id });
+  const second = await host.runtime.dispatch('session.new', { name: 'Independent Word reader', workspace: workspace.id });
+  const rail = view => '#activity [data-rail-view=' + JSON.stringify(view) + ']';
+  const panel = view => '[data-window=' + JSON.stringify(view) + ']';
+  const activate = async view => {
+    if (!(await evaluate('Boolean(' + ui(panel(view)) + ')'))) await hit('open the ' + view + ' panel', rail(view));
+    await until(() => evaluate('Boolean(' + ui(panel(view)) + ')'), 'the ' + view + ' panel opens');
+  };
+  const showChat = async session => {
+    await activate('sessions');
+    const collapsed = '[data-workspace=' + JSON.stringify(workspace.id) + '] .tree-label[aria-expanded=false]';
+    if (await evaluate('Boolean(' + ui(collapsed) + ')')) await click(collapsed);
+    const label = '[data-session=' + JSON.stringify(session.id) + '] .tree-label';
+    await hit('open ' + session.name, label);
+    await until(() => evaluate(ui('[data-window=session] .window-title') + '?.textContent === ' + JSON.stringify(session.name)),
+      session.name + ' owns the current editor');
+  };
+  const contains = (value, expected = true) => until(() => evaluate(
+    ui(paper) + '?.innerText.includes(' + JSON.stringify(value) + ') === ' + expected), value + (expected ? ' is rendered' : ' is absent'));
+  const dirty = id => host.runtime.dispatch('document.status', { id }).then(status => status.dirty);
+
+  await resize(1560, 960);
+  await showChat(first);
+  await activate('files');
+  await openOffice(draftFile, paper);
+  await contains(originalTitle);
+  const firstId = await activeDocument();
+  await hit('edit the first conversation’s native Word document', 'button.document-mode[aria-label="编辑"]');
+  await hit('activate Insert', '[role=tab][aria-label="插入"]');
+  await hit('insert a paragraph into the first conversation’s draft', '.document-ribbon button[aria-label="插入段落"]');
+  await until(() => evaluate('Boolean(' + ui('.form-popover textarea') + ')'), 'the Word paragraph editor opens');
+  await valueOf('.form-popover textarea', draft);
+  await click('.form-popover button[type=submit]');
+  await waitForForm();
+  await contains(draft);
+  assert.equal(await dirty(firstId), true);
+  assert.deepEqual(readFileSync(path), before);
+
+  await toggleMax(false);
+  await showChat(second);
+  await activate('files');
+  await openOffice(draftFile, paper);
+  const secondId = await activeDocument();
+  assert.notEqual(secondId, firstId);
+  await contains(originalTitle);
+  await contains(draft, false);
+  assert.equal(await dirty(secondId), false);
+  await shot('docx-84-second-conversation-original');
+
+  await toggleMax(false);
+  await showChat(first);
+  await activate('files');
+  await until(() => evaluate('Boolean(' + ui('.document-ribbon:not([hidden])') + ')'), 'the first editor returns to edit mode');
+  await contains(draft);
+  assert.equal(await activeDocument(), firstId);
+  assert.equal(await dirty(firstId), true);
+  assert.deepEqual(readFileSync(path), before);
+  await toggleMax(true);
+  await shot('docx-84-original-conversation-draft');
+  await saveDocument();
+  const xml = strFromU8(unzipSync(readFileSync(path))['word/document.xml']);
+  assert.ok(xml.includes(draft));
+  await reopenSavedOffice(draftFile, paper);
+  await contains(draft);
+  if (savedChecklistSamples) copyFileSync(path, join(savedChecklistSamples, 'docx-session-draft-reopened.docx'));
+  await shot('docx-84-conversation-draft-saved-reopened');
+  passed('DOCX-E024');
+
+  await toggleMax(false);
+  await activate('sessions');
+  await hit('restore the workspace home', '[data-workspace=' + JSON.stringify(workspace.id) + '] .tree-create');
+  await activate('files');
+  await resize(1280, 900);
+}

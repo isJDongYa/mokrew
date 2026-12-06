@@ -8,6 +8,8 @@ import { documentFormat } from '../dist/tree/node_modules/@mokrew/contracts/dist
 import { create } from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/format.js';
 import { createDocxDocumentSession as open, createDocxDocumentSessionWithPassword as unlock, inspectDocxContainer } from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/session.js';
 import { relationshipTransform } from '../dist/tree/node_modules/@mokrew/document/dist/opc/ooxml/digitalSignatures.js';
+import { readOoxmlArchive } from '../dist/tree/node_modules/@mokrew/document/dist/opc/opc/package.js';
+import { compileDocxArchive } from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/compiler/package.js';
 
 const source = resolve(process.argv[2] ?? '../../test_echo_code/test1');
 const output = resolve(process.argv[3] ?? 'dist/test-results/docx-package-native');
@@ -158,6 +160,24 @@ test('DOCX-P049 distinguishes a covered relationship from an unrelated relations
   assert.equal(signature(open(signed, changed)).coverage[1].status, 'mismatch');
   assert.equal(signature(open(signed, unrelated)).status, 'integrity-valid');
 });
+test('DOCX-C021 checks the emitted package against original signature coverage before writing', () => {
+  const source = load(signed);
+  const ast = source.ast();
+  const inputs = revise => readOoxmlArchive(variant(signed, revise));
+  const covered = inputs(parts => replace(parts, body, 'measured depth 42', 'measured depth 43'));
+  const changedRelationship = inputs(parts => replace(parts, relations, 'Target="styles.xml"', 'Target="stylesWithEffects.xml"'));
+  for (const resources of [covered, changedRelationship]) {
+    assert.throws(() => compileDocxArchive(ast, resources), /digital signature coverage or integrity would change/u);
+  }
+  const uncovered = inputs(parts => replace(parts, relations, '</Relationships>',
+    '<Relationship Id="rIdA41" Type="urn:echoink:fixture:provenance" Target="settings.xml"/></Relationships>'));
+  const saved = compileDocxArchive(ast, uncovered);
+  const reopened = open(signed, saved);
+  assert.deepEqual(pkg(reopened).signatures, pkg(source).signatures);
+  assert.equal(signature(reopened).status, 'integrity-valid');
+  assert.match(reopened.readPart(relations).toString(), /rIdA41/u);
+  writeFileSync(join(output, 'docx-41-uncovered-relationship.docx'), saved);
+});
 test('DOCX-P050 keeps unresolved certificate information and external X.509 bytes', () => {
   const session = load(signed);
   const [known, unknown] = signature(session).certificates;
@@ -185,13 +205,24 @@ test('DOCX-P055 diagnoses an invalid external URI at its exact relationship and 
 });
 test('DOCX-P057 preserves signature and certificate bytes until an explicit removal', () => {
   const session = load(signed);
+  const original = session.ast();
   assert.throws(() => session.apply(change), /digitally signed/u);
   assert.deepEqual(session.save(), fixture(signed));
   edit(session, { kind:'document.removeDigitalSignatures' });
   assert.equal(pkg(session).signatures.length, 0);
+  const unsigned = session.ast();
+  assert.equal(unsigned.mainPart, original.mainPart);
+  assert.equal(unsigned.xmlParts.find(part => part.path === '_rels/.rels')?.modified, true);
+  assert.equal(unsigned.xmlParts.find(part => part.path === '[Content_Types].xml')?.modified, true);
+  assert.deepEqual(unsigned.container.signatureInspection, { origins: [], signatures: [] });
+  const compiled = unzipSync(compileDocxArchive(unsigned, readOoxmlArchive(fixture(signed))));
+  assert.deepEqual(compiled, unzipSync(session.serialize()));
+  for (const part of [origin, seal, cert]) assert.equal(compiled[part], undefined, part);
   assert.ok(session.undo());
+  assert.equal(session.ast(), original);
   assert.deepEqual(session.serialize(), fixture(signed));
   assert.ok(session.redo());
+  assert.equal(session.ast(), unsigned);
   edit(session);
   const reopened = save(session, 'docx-41-explicitly-unsigned.docx');
   assert.equal(pkg(reopened).signatures.length, 0);
@@ -224,6 +255,8 @@ test('DOCX-V005 verifies the MCE source extension bytes across native editing', 
 });
 test('DOCX-V009 saves untouched files byte-for-byte', () => {
   for (const name of [base, pieces, aliases, signed, ...templates]) assert.deepEqual(load(name).save(), fixture(name), name);
+  assert.throws(() => compileDocxArchive(load(signed).ast(), readOoxmlArchive(fixture(signed)), 'full'),
+    /Remove digital signatures/u);
 });
 test('DOCX-V010 edits a single paragraph and preserves every other part byte-for-byte', () => {
   const original = load(base), session = load(base);

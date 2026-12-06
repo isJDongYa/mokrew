@@ -91,6 +91,14 @@ export interface MenuAction {
   children?: MenuAction[];
 }
 interface Layer { element: HTMLElement; passive: boolean; restore?: HTMLElement; cleanup: () => void }
+type PopupOptions = {
+  replace?: boolean;
+  modal?: boolean;
+  side?: 'top' | 'bottom' | 'right';
+  onClose?: () => void;
+  passive?: boolean;
+  preserveFocus?: boolean;
+};
 
 export class Popups {
   private readonly layers: Layer[] = [];
@@ -143,8 +151,13 @@ export class Popups {
     }, wait);
   }
   close(restore = false): void {
-    const layer = this.layers.pop();
-    if (!layer) return;
+    const layer = this.layers.at(-1);
+    if (layer) this.remove(layer, restore);
+  }
+  private remove(layer: Layer, restore = false): void {
+    const index = this.layers.indexOf(layer);
+    if (index < 0) return;
+    this.layers.splice(index, 1);
     layer.cleanup();
     layer.element.remove();
     if (restore && layer.restore?.isConnected) layer.restore.focus();
@@ -152,10 +165,18 @@ export class Popups {
   closeAll(): void { while (this.layers.length) this.close() }
   open(anchor: Anchor, body: HTMLElement, replace = true, modal = false,
     side: 'bottom' | 'right' = 'bottom', onClose?: () => void, passive = false): void {
+    this.present(anchor, body, { replace, modal, side, onClose, passive });
+  }
+  toolbar(anchor: () => Rect | undefined, body: HTMLElement, onClose?: () => void): () => void {
+    return this.present(anchor, body, { side: 'top', preserveFocus: true, onClose });
+  }
+  private present(anchor: Anchor | (() => Rect | undefined), body: HTMLElement, {
+    replace = true, modal = false, side = 'bottom', onClose, passive = false, preserveFocus = false,
+  }: PopupOptions): () => void {
     if (!passive) this.hideHint();
     if (replace) this.closeAll();
     const layer = element('div', 'overlay-layer');
-    if (!passive) {
+    if (!passive && !preserveFocus) {
       const frame = element('div', 'backdrop' + (modal ? ' modal' : ''));
       frame.addEventListener('pointerdown', () => this.close(false));
       layer.append(frame);
@@ -169,17 +190,17 @@ export class Popups {
         if (this.layers.at(-1)?.element === layer) this.close();
         return;
       }
-      const rect = anchor instanceof HTMLElement ? anchor.getBoundingClientRect() : anchor;
+      const rect = typeof anchor === 'function' ? anchor() : anchor instanceof HTMLElement ? anchor.getBoundingClientRect() : anchor;
       const view = window.visualViewport;
       const viewport = view ? { x: view.offsetLeft, y: view.offsetTop, width: view.width, height: view.height }
         : { x: 0, y: 0, width: innerWidth, height: innerHeight };
-      if (rect.x > viewport.x + viewport.width || rect.y > viewport.y + viewport.height
+      if (!rect || rect.x > viewport.x + viewport.width || rect.y > viewport.y + viewport.height
         || rect.x + rect.width < viewport.x || rect.y + rect.height < viewport.y) {
         if (this.layers.at(-1)?.element === layer) this.close();
         return;
       }
-      const area = menuRect(rect, { width: Math.max(passive ? 0 : 140, body.scrollWidth + 2), height: body.scrollHeight + 2 },
-        viewport, { point: !(anchor instanceof HTMLElement), gap: 4, padding: 6, side });
+      const area = menuRect(rect, { width: Math.max(passive || preserveFocus ? 0 : 140, body.scrollWidth + 2), height: body.scrollHeight + 2 },
+        viewport, { point: typeof anchor !== 'function' && !(anchor instanceof HTMLElement), gap: 4, padding: 6, side });
       body.style.left = area.x + 'px';
       body.style.top = area.y + 'px';
       body.style.maxWidth = area.width + 'px';
@@ -198,16 +219,23 @@ export class Popups {
     window.visualViewport?.addEventListener('resize', update);
     window.visualViewport?.addEventListener('scroll', update);
     document.addEventListener('scroll', update, true);
-    this.layers.push({
+    const outside = (event: PointerEvent) => {
+      if (event.target instanceof Node && !body.contains(event.target)) this.remove(entry);
+    };
+    const entry: Layer = {
       element: layer, passive, restore, cleanup: () => {
         observer.disconnect(); window.removeEventListener('resize', update); document.removeEventListener('scroll', update, true);
         window.visualViewport?.removeEventListener('resize', update);
         window.visualViewport?.removeEventListener('scroll', update);
+        if (preserveFocus) document.removeEventListener('pointerdown', outside, true);
         onClose?.();
       },
-    });
+    };
+    this.layers.push(entry);
+    if (preserveFocus) document.addEventListener('pointerdown', outside, true);
     update();
-    if (!passive) body.querySelector<HTMLElement>('input:not([type="hidden"]), textarea, button:not([disabled])')?.focus();
+    if (!passive && !preserveFocus) body.querySelector<HTMLElement>('input:not([type="hidden"]), textarea, button:not([disabled])')?.focus();
+    return () => this.remove(entry);
   }
   menu(anchor: Anchor, actions: MenuAction[], options: {
     caption?: string; session?: boolean; nested?: boolean;

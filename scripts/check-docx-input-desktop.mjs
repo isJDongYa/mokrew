@@ -104,7 +104,7 @@ export async function checkDocxInput({ openOffice, reopenSavedOffice, saveDocume
 
   const ribbonButton = label => editing + ' button[aria-label="' + label + '"]';
   const tunePaste = async label => {
-    await hit('Word clipboard paste options', ribbonButton('粘贴选项'));
+    await hit('Word clipboard paste options', ribbonButton('粘贴选项') + ':not(:disabled)');
     await hit(label, '[role=menuitem][aria-label="' + label + '"]');
   };
   const clip = (plain, html) => evaluate(`navigator.clipboard.write([new ClipboardItem({
@@ -159,8 +159,11 @@ export async function checkDocxInput({ openOffice, reopenSavedOffice, saveDocume
 
   await toggleMax(false);
   await openOffice(styleSource,paper(1));
-  await select(paragraph(21),0,'Cross-document label'.length);
   assert.equal(await evaluate(`(() => {
+    const paragraph = ${q(paragraph(21))};
+    const text = paragraph.firstElementChild.firstChild;
+    paragraph.focus({ preventScroll: true });
+    getSelection().setBaseAndExtent(text, 0, text, 'Cross-document label'.length);
     let copied;
     function capture(event) {copied=[event.isTrusted,event.clipboardData.getData('text/html')]}
     document.addEventListener('copy',capture,{once:true});
@@ -182,6 +185,27 @@ export async function checkDocxInput({ openOffice, reopenSavedOffice, saveDocume
   assert.equal(await textAt(paragraph(2)), 'Alpha Z charlie delta');
   assert.equal(await textAt(second), 'keep the bold witness');
   assert.equal(await textAt(paragraph(5)), 'Upper transferLower transfer');
+  assert.equal(await textAt(paragraph(7)), 'Discard from the log');
+  await observe(paragraph(4) + ' [data-word-soft-break]', 'soft Word break renders after the saved file reopens');
+  const reopenedRun = (selector, prefix) => evaluate(`(() => {
+    const run = [...${q(selector)}.querySelectorAll('span')].find(node => node.textContent.startsWith(${JSON.stringify(prefix)}));
+    return run && {
+      color: run.style.color,
+      bold: run.style.fontWeight,
+      italic: run.style.fontStyle,
+      size: run.style.getPropertyValue('--run-size'),
+    };
+  })()`);
+  const formatted = await reopenedRun(paragraph(8), 'Formatted source');
+  assert.equal(formatted.color, 'rgb(139, 18, 102)');
+  assert.equal(formatted.bold, 'bold');
+  const destination = await reopenedRun(paragraph(9), 'Match destination');
+  assert.equal(destination.color, 'rgb(35, 68, 31)');
+  assert.equal(destination.italic, 'italic');
+  assert.equal(destination.size, '15pt');
+  const plain = await reopenedRun(paragraph(10), 'Paste text');
+  assert.notEqual(plain.bold, 'bold');
+  assert.notEqual(plain.color, 'rgb(139, 18, 102)');
   const archive = unzipSync(readFileSync(join(project, source)));
   const xml = Buffer.from(archive['word/document.xml']).toString();
   const wordParagraph = id => [...xml.matchAll(/<w:p(?=[\s>])[^>]*>[\s\S]*?<\/w:p>/gu)].map(match=>match[0]).find(tag=>tag.startsWith('<w:p w14:paraId="'+id+'"'));
@@ -203,5 +227,7 @@ export async function checkDocxInput({ openOffice, reopenSavedOffice, saveDocume
   await until(() => evaluate(q(paragraph(11) + ' img[src]') + '?.naturalWidth === 68'), 'pasted PNG displays again from saved bytes');
 
   if (savedChecklistSamples) copyFileSync(join(project, source), join(savedChecklistSamples, 'docx-input-saved.docx'));
+  await shot('docx-46-input-reopened');
+  await toggleMax(false);
   passed('DOCX-E043','DOCX-E047','DOCX-E048','DOCX-E049','DOCX-E050','DOCX-E051','DOCX-E052','DOCX-E053','DOCX-E054','DOCX-E056','DOCX-E057');
 }

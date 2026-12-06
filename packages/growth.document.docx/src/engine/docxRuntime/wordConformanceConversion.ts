@@ -2,7 +2,7 @@ import type { WordConformance, WordConversion, WordConversionIssue } from '@mokr
 import { OOXML_NAMESPACE as ns } from '@mokrew/document/opc/ooxml/namespaces';
 import { childOoxmlElements, parseOoxmlXml, serializeOoxmlXml, visitOoxmlElements } from '@mokrew/document/opc/ooxml/xmlAst';
 import { readArchiveText, writeArchiveText } from '@mokrew/document/opc/opc/package';
-import { readWordPackage } from './wordPackage.js';
+import { readWordPackage } from './parser/wordPackage.js';
 import { validateWordSchema, wordSchemaConversion } from './wordSchemaValidation.js';
 
 type XmlName = { prefix: string; namespaceUri: string; localName: string; qualifiedName: string };

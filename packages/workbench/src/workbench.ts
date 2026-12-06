@@ -545,7 +545,7 @@ export function syncSessionTabs(layout: Layout, sessions: readonly Session[]): L
 }
 
 export function menuRect(anchor: Rect, size: { width: number; height: number }, viewport: Rect,
-  options: { point?: boolean; side?: 'bottom' | 'right'; gap?: number; padding?: number } = {}): Rect {
+  options: { point?: boolean; side?: 'top' | 'bottom' | 'right'; gap?: number; padding?: number } = {}): Rect {
   const padding = options.padding ?? 1;
   const gap = options.gap ?? 0;
   const left = viewport.x + padding;
@@ -558,7 +558,9 @@ export function menuRect(anchor: Rect, size: { width: number; height: number }, 
   const forwardSpace = (horizontal ? right : bottom) - next;
   const backwardSpace = back - (horizontal ? left : top);
   const desired = horizontal ? size.width : size.height;
-  const reverse = forwardSpace < desired && backwardSpace > forwardSpace;
+  const reverse = options.side === 'top'
+    ? backwardSpace >= desired || backwardSpace >= forwardSpace
+    : forwardSpace < desired && backwardSpace > forwardSpace;
   const capacity = Math.max(0, reverse ? backwardSpace : forwardSpace);
   const width = Math.max(0, Math.min(size.width, right - left, horizontal && capacity > 0 ? capacity : size.width));
   const height = Math.max(0, Math.min(size.height, bottom - top, !horizontal && capacity > 0 ? capacity : size.height));

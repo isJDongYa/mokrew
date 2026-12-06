@@ -23,7 +23,6 @@ type Block = {
 type Bookmark = { name: string; startParagraphId: string; endParagraphId?: string; startOffset: number; endOffset?: number };
 type FieldAst = {
   container: { documentPart: string; properties: { core: Record<string, unknown>; extended: Record<string, unknown>; custom: Array<{ name: string; value: unknown }> } };
-  preview: { path?: string };
   word: {
     fields: FieldRecord[]; blocks: Block[]; bookmarks: Bookmark[];
     glossary?: Array<{ name: string; blocks: Block[] }>;
@@ -39,6 +38,7 @@ type FieldAst = {
 type FieldPage = { label: string; section: number; sectionPages: number; physical?: number };
 type RefreshInput = {
   fieldIds?: string[];
+  filePath?: string;
   sourceByteLength?: number;
   userProfile?: unknown;
   mailMerge?: WordMergeRequest;
@@ -181,9 +181,9 @@ export function evaluateWordFieldResults(ast: FieldAst, options: RefreshInput): 
       return Object.hasOwn(namedProperties, name) ? readProperty(namedProperties[name]) : undefined;
     }
     if (command === 'DOCVARIABLE' && name) return variables.get(name);
-    if (command === 'FILENAME' && ast.preview.path) {
-      return switches.has('p') && /[\\/]/u.test(ast.preview.path) ? ast.preview.path
-        : switches.has('p') ? undefined : ast.preview.path.split(/[\\/]/u).at(-1);
+    if (command === 'FILENAME' && options.filePath) {
+      return switches.has('p') && /[\\/]/u.test(options.filePath) ? options.filePath
+        : switches.has('p') ? undefined : options.filePath.split(/[\\/]/u).at(-1);
     }
     if (command === 'TEMPLATE') {
       const target = ast.word.settings?.template?.target ?? scalar(properties.extended.Template);

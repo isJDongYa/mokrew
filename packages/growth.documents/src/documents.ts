@@ -31,6 +31,21 @@ const xrefCompanionLimit = 8;
 const xrefStorageId = /^xref-[a-f0-9-]{36}$/u;
 type NativeDocumentCommand = Fields & { kind: string };
 const commandKind = /^[a-z][a-z0-9]*(?:\.[A-Za-z][A-Za-z0-9]*)+$/u;
+const wordReadSelectorSchema = {
+  type: 'object',
+  description: 'DOCX 仅返回当前 AST 的所需范围。没有指定 word 时返回原有预览结构。',
+  required: ['scope'],
+  properties: {
+    scope: { type: 'string', enum: ['overview', 'outline', 'body', 'section', 'paragraph', 'table', 'cell', 'search', 'package', 'charts', 'controls', 'styles', 'diagrams', 'comments', 'fields'],
+      description: 'overview 列出各节及版式，outline 列出标题，body 列出正文块。section、paragraph、table、cell 按节点 ID 读取。search 在正文和表格内查找文字。package 列出文档标准和包内各部件，可指定部件路径查看保留的未知 XML 节点。charts、controls、styles、diagrams、comments、fields 分别列出正文图表、内容控件、命名样式、SmartArt、批注和字段，各支持传 ID 获取细节。' },
+    id: { type: 'string', description: '从此前读取结果取得的节点 ID。section、paragraph、table、cell 必填。package 可填写部件路径。图表、控件、样式、SmartArt、批注和字段可填。' },
+    query: { type: 'string', minLength: 1, maxLength: 512, description: 'search 需要的文字，按字面匹配，忽略大小写。' },
+    offset: { type: 'integer', minimum: 0, description: '分页起点，默认 0，续读使用上次返回的 nextOffset。paragraph 的单位为 UTF-16。' },
+    limit: { type: 'integer', minimum: 1, description: '本次最多返回的条数（最高 100）。paragraph 按 UTF-16 文字长度限制（最高 8000）。' },
+    column: { type: 'integer', minimum: 1, description: 'table 可选，只返回与指定网格列相交的单元格。第一列为 1。' },
+  },
+  additionalProperties: false,
+};
 const nativeDocumentCommandSchema = {
   type: 'object',
   required: ['kind'],
@@ -414,6 +429,9 @@ export class Documents {
   }
   async preview(id: string, request: Fields = {}, signal?: AbortSignal): Promise<unknown> {
     const entry = this.get(id);
+    if (request.view === 'word-agent-ast' && entry.format !== 'docx') {
+      throw new Error('Word AST 按需读取只支持 DOCX 文档');
+    }
     const officeConversion = request.view === 'pdf-pptx-conversion' ? 'pptx'
       : request.view === 'pdf-xlsx-conversion' ? 'xlsx' : request.view === 'pdf-docx-conversion' ? 'docx' : undefined;
     if (officeConversion) {
@@ -449,7 +467,11 @@ export class Documents {
       }
       return { document: this.view(entry), content };
     }
-    return { document: this.view(entry), content: await provider.project(id, request, signal) };
+    const content = await provider.project(id, request, signal);
+    if (request.view === 'word-agent-ast' && this.get(id).revision !== entry.revision) {
+      throw new Error('Word 文档版本在读取期间发生变化，请重新读取');
+    }
+    return { document: this.view(entry), content };
   }
 
   private async previewPdfOffice(entry:DocumentEntry,format:'pptx'|'xlsx'|'docx',pages:unknown,context:ToolContext) {
@@ -815,7 +837,17 @@ export class Documents {
     const extension = entry.format === 'pdf' ? '.pdf' : extname(entry.name).toLowerCase();
     if (path !== entry.path && extname(path).toLowerCase() !== extension)
       throw new Error('另存路径须使用相同格式');
-    const bytes = await this.serialized(id);
+    const engine = await this.engine(entry);
+    const assertSaveRevision = () => {
+      const latest = this.get(id);
+      if (latest.revision !== entry.revision || latest.path !== entry.path || latest.version !== entry.version
+        || this.engines.get(id)?.provider !== engine || this.formatEngine(entry.format) !== engine) {
+        throw new Error('当前文档已变更，请重新保存');
+      }
+    };
+    assertSaveRevision();
+    const bytes = Buffer.from(await engine.serialize(id, this.historyLength(entry) === 0));
+    assertSaveRevision();
     for (const companion of entry.pdfXrefCompanions ?? []) {
       if (dirname(path) !== dirname(companion.path)) {
         throw new Error('此 PDF 需要配套交叉引用文件，请保存到所选文件所在的目录。');
@@ -837,12 +869,7 @@ export class Documents {
         : found && versionOf(this.files.readFileSync(path)) === entry.version;
       if (!matches) throw externalChange();
     }
-    if (current && entry.cleanCursor === entry.cursor) {
-      const latest = this.get(id);
-      if (latest.revision !== entry.revision || latest.path !== entry.path || latest.version !== entry.version)
-        throw new Error('当前文档已变更，请重新保存');
-      return this.view(latest);
-    }
+    if (current && entry.cleanCursor === entry.cursor) return this.view(entry);
     if (path !== entry.path && found) throw new Error('另存目标已存在');
     const hash = versionOf(bytes);
     const wordBackup = current?.state === 'available' && current.file.version !== hash
@@ -869,7 +896,7 @@ export class Documents {
       throw error;
     }
     const result = this.get(id);
-    (await this.engine(result)).saved(id);
+    engine.saved(id);
     return this.view(result);
   }
   async saveProtectedOfficeCopy(id: string, target: string, password: string, revision: unknown, signal: AbortSignal) {
@@ -1135,14 +1162,16 @@ export class Documents {
         return { ok: true, text: JSON.stringify(value), value, views: [{ type: 'document', resource: value.id, name: value.name }] };
       });
     }, true));
-    this.tools.register(tool('document_read', '读取共享文档引擎的结构、当前文档 revision 和预览数据。', {
-      id: text, page: { type: 'integer' },
+    this.tools.register(tool('document_read', '读取当前文档的结构和 revision。DOCX 可用 word 指定要读取的 AST 范围。', {
+      id: text, page: { type: 'integer' }, word: wordReadSelectorSchema,
     }, ['id'], (args, context) => {
       const value = document(args, context);
       return { canRetry: true,
         execute: async () => {
-          const request = context.callId === undefined ? args : {};
-          const content = await this.preview(value.id, { ...request, page: args.page ?? 1 }, context.signal);
+          const request = args.word === undefined
+            ? { ...(context.callId === undefined ? args : {}), page: args.page ?? 1 }
+            : { view: 'word-agent-ast', selector: args.word };
+          const content = await this.preview(value.id, request, context.signal);
           return { ok: true, text: JSON.stringify(content) };
         },
       };
@@ -1156,7 +1185,7 @@ export class Documents {
         return { ok: true, text: image.name, resources: [image.id] };
       } };
     }, true));
-    this.tools.register(tool('document_edit', '执行文档格式支持的原生命令，和编辑器共享同一工作副本。', {
+    this.tools.register(tool('document_edit', '提交文档格式支持的编辑操作，和编辑器共享同一工作副本。', {
       id: text, command: nativeDocumentCommandSchema,
       revision: { type: 'integer', minimum: 0, description: '使用 document_read 返回的当前 revision，防止基于过期选区写入。' },
     }, ['id', 'command'], (args, context) => {

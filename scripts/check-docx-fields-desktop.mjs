@@ -2,12 +2,13 @@ import assert from 'node:assert/strict';
 import { copyFileSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { unzipSync } from 'fflate';
-import { fieldCases, fieldsFixtures } from './docx-field-cases.mjs';
+import { addedBookmark, bookmarkLink, fieldCases, fieldsFixtures } from './docx-field-cases.mjs';
 
 export { fieldsFixtures };
 
-export async function checkDocxFields({ openOffice, reopenSavedOffice, saveDocument, evaluate, until, shot, passed, hit, toggleMax,
-  resize, project, savedChecklistSamples, waitForForm, ui, call }) {
+export async function checkDocxFields(context) {
+  const { openOffice, reopenSavedOffice, saveDocument, evaluate, until, shot, passed, hit, toggleMax,
+  resize, project, savedChecklistSamples, waitForForm, ui, call } = context;
   const [name] = fieldsFixtures;
   const surface = '.office-page[data-document-page="1"]';
   await resize(1600, 1000);
@@ -61,13 +62,16 @@ export async function checkDocxFields({ openOffice, reopenSavedOffice, saveDocum
   await hit('recalculate the actual fields on all physical pages', command('更新所有正文域'));
 
   const fixedValues = fieldCases.filter(([,label]) => label !== 'Live date' && label !== 'Live time');
-  await until(() => evaluate(`(() => {
+  const waitForFixedValues = () => until(() => evaluate(`(() => {
     const nodes = [...document.querySelectorAll('.document-body .office-page [data-paragraph]')];
     return ${JSON.stringify(fixedValues.map(([,label,,value]) => (label + ': ' + value).trim()))}
       .every(value => nodes.some(node => node.innerText.trim() === value));
   })()`), 'all canonical field results paint in the actual document');
+  await waitForFixedValues();
   await until(() => evaluate(`${/Live date: \d{4}-\d{2}-\d{2}$/u}.test(${lineExpression('Live date')}?.innerText.trim() ?? '')
     && ${/Live time: \d{2}:\d{2}:\d{2}$/u}.test(${lineExpression('Live time')}?.innerText.trim() ?? '')`), 'dynamic date and time paint with the authored formats');
+  const savedDate = await line('Live date');
+  const savedTime = await line('Live time');
   await waitForValue('Locked author', 'Locked witness');
   await waitForValue('Missing variable', 'Historic value');
   const linkExpression = `${lineExpression('Calibration link')}?.querySelector('.office-word-link')`;
@@ -104,9 +108,10 @@ export async function checkDocxFields({ openOffice, reopenSavedOffice, saveDocum
     p.textContent.startsWith('Inspected by') && ${/\d{4}-\d{2}-\d{2}/u}.test(p.textContent))`), 'rendered native dynamic date in the edited signoff');
   await saveDocument();
   await reopenSavedOffice(name, surface);
-  await waitForValue('Author', 'Rina Patel');
-  await waitForValue('Conditional', 'Ready');
-  await waitForValue('Reserve page', '7');
+  await waitForFixedValues();
+  assert.equal(await line('Live date'), savedDate);
+  assert.equal(await line('Live time'), savedTime);
+  await waitForValue('Missing variable', 'Historic value');
   assert.equal(await evaluate(`${linkExpression}?.dataset.wordBookmarkRef`), 'ReserveRecord');
   const file = join(project, name);
   const parts = unzipSync(readFileSync(file));
@@ -115,7 +120,81 @@ export async function checkDocxFields({ openOffice, reopenSavedOffice, saveDocum
   assert.match(xml, /Inspected by[^<]*<\/w:t>[\s\S]{0,220}w:instr="DATE \\@ &quot;yyyy-MM-dd&quot;"/u);
   await shot('docx-37-field-results-on-reopen');
   if (savedChecklistSamples) copyFileSync(file, join(savedChecklistSamples, 'docx-40-fields-edited.docx'));
-  passed(...fieldCases.map(([id]) => 'DOCX-' + id), 'DOCX-E202', 'DOCX-E217');
+  passed(...fieldCases.map(([id]) => 'DOCX-' + id), 'DOCX-E202', 'DOCX-E217', 'DOCX-R060');
   await toggleMax(false);
+  await checkDocxBookmarkLinks(context, surface);
   await resize(1280, 900);
+}
+
+async function checkDocxBookmarkLinks({ openOffice, reopenSavedOffice, saveDocument, evaluate, until, shot, passed, hit, toggleMax,
+  project, savedChecklistSamples, waitForForm, ui }, surface) {
+  const command = (label, selector = 'button') => selector + '[aria-label=' + JSON.stringify(label) + ']:not(:disabled)';
+  const nameWithBookmark = fieldsFixtures[1];
+  const internalLink = 'a[data-word-bookmark-ref="CalibrationProcedure"]';
+  const externalLink = 'a.office-word-link[href=' + JSON.stringify(bookmarkLink) + ']';
+  await openOffice(nameWithBookmark, surface);
+  await hit('follow the existing internal document hyperlink', internalLink);
+  await until(() => evaluate('getSelection()?.toString() === "Gauge observation"'), 'the document link selects its bookmark');
+  await hit('edit bookmarks and links', command('编辑', 'button.document-mode'));
+  await hit('activate the insert ribbon', '[role=tab][aria-label="插入"]');
+  const select = (prefix, end) => evaluate(`new Promise(resolve => {
+    const paragraph = [...document.querySelectorAll('.document-body .office-page p[data-paragraph]')]
+      .find(item => item.textContent.startsWith(${JSON.stringify(prefix)}));
+    const node = paragraph.firstElementChild.firstChild;
+    const range = document.createRange();
+    range.setStart(node, 0);
+    range.setEnd(node, ${end});
+    const selection = getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+    paragraph.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
+    requestAnimationFrame(() => requestAnimationFrame(() => resolve(paragraph.classList.contains('office-active-object'))));
+  })`).then(active => assert.equal(active, true, 'the proper Word paragraph must own the selection'));
+  async function setInsertField(label, field, value) {
+    const selector = command(label);
+    await until(() => evaluate('Boolean(' + ui(selector) + ')'), label);
+    const group = await evaluate(ui(selector) + '?.closest("[data-office-group]")?.dataset.officeGroup');
+    if (group === 'hidden') {
+      await hit('open the ribbon overflow', '.office-group-overflow:not([hidden])');
+      await hit('open illustrations and links', '[role=menuitem][aria-label="插图与链接"]');
+    } else if (group === 'compact') {
+      await hit('open the compact illustrations and links group', '.office-group-trigger[aria-label="插图与链接"]:not([inert])');
+    }
+    await hit('open ' + label, (group === 'inline' ? '' : '.office-group-popup ') + selector);
+    const form = ui('.form-popover form');
+    await until(() => evaluate('Boolean(' + form + ')'), label + ' form');
+    await evaluate(`(() => {
+      const form = ${form};
+      form.querySelector(${JSON.stringify('[aria-label=' + JSON.stringify(field) + ']')}).value = ${JSON.stringify(value)};
+      form.requestSubmit();
+    })()`);
+    await waitForForm();
+  }
+  await select('Review the record', 0);
+  await setInsertField('书签', '书签名', addedBookmark);
+  await select('Record the transferred', 'Record'.length);
+  await setInsertField('链接', '网址', bookmarkLink);
+  await until(() => evaluate(ui(externalLink) + '?.textContent === "Record"'), 'external link paints over selected text');
+  await saveDocument();
+  await reopenSavedOffice(nameWithBookmark, surface);
+  await until(() => evaluate(ui(externalLink) + '?.textContent === "Record"'), 'the external link reopens at the selected text');
+  await hit('follow the internal link after reopening', internalLink);
+  await until(() => evaluate('getSelection()?.toString() === "Gauge observation"'), 'the original internal link still navigates');
+  await hit('open document navigation', 'button[aria-label="文档导航"][aria-pressed="false"]');
+  const bookmarkNavigation = '[data-word-bookmark=' + JSON.stringify(addedBookmark) + ']';
+  await hit('navigate to the newly saved bookmark', bookmarkNavigation);
+  if (savedChecklistSamples) copyFileSync(join(project, nameWithBookmark), join(savedChecklistSamples, 'docx-16-links-and-bookmark-edited.docx'));
+  await until(() => evaluate(`(() => {
+    const selection = getSelection();
+    const containing = selection.anchorNode instanceof Element ? selection.anchorNode : selection.anchorNode?.parentElement;
+    const paragraph = containing?.closest('p[data-paragraph]');
+    if (!selection.isCollapsed || !paragraph?.textContent.startsWith('Review the record')) return false;
+    const before = document.createRange();
+    before.selectNodeContents(paragraph);
+    before.setEnd(selection.anchorNode, selection.anchorOffset);
+    return before.toString() === '';
+  })()`), 'the bookmark reopens at the original caret');
+  await shot('docx-16-links-and-bookmark-reopened');
+  passed('DOCX-P197', 'DOCX-P198', 'DOCX-E200');
+  await toggleMax(false);
 }

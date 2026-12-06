@@ -1,0 +1,184 @@
+import { posix } from 'node:path';
+import { mimeOf } from '@mokrew/contracts/mime';
+import { readArchiveText } from '@mokrew/document/opc/opc/package';
+import { ooxmlContentTypeForPart, parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
+import { OOXML_NAMESPACE, SUPPORTED_DOCX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
+import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
+import { childOoxmlElements, getOoxmlAttribute, parseOoxmlXml, visitOoxmlElements } from '@mokrew/document/opc/ooxml/xmlAst';
+import { docxXmlPartLocations, type DocxArchiveReader, type DocxXmlPart } from '../ast/xmlPart.js';
+
+const { wordprocessingml, strictWordprocessingml, relationshipAttributes, strictRelationshipAttributes } = OOXML_NAMESPACE;
+const wordNamespaces = new Set<string>([wordprocessingml, strictWordprocessingml]);
+const characteristicNamespaces = new Set([
+  'http://schemas.openxmlformats.org/officeDocument/2006/characteristics',
+  'http://purl.oclc.org/ooxml/officeDocument/characteristics',
+  'http://schemas.openxmlformats.org/officeDocument/2006/additionalCharacteristics',
+]);
+const characteristicRelations = new Set(['ge', 'le', 'gt', 'lt', 'eq']);
+type Span = { start: number; end: number };
+type Element = {
+  kind: 'element';
+  name: { localName: string; namespaceUri: string };
+  children: Node[];
+};
+type Node = Element | { kind: 'text' | 'cdata' | 'processing-instruction' | 'comment' | 'doctype' };
+type Document = { children: Node[] };
+type Relationship = {
+  id: string; type: string; target: string; targetMode: 'Internal' | 'External'; resolvedTarget: string; diagnostic?: string;
+};
+type RelationshipSet = { sourcePart: string; relationshipPart: string; relationships: readonly Relationship[] };
+type ReferenceKind = 'subDocument' | 'frame' | 'hyperlink';
+type Reference = {
+  id?: string; part: string; sourceSpan?: Span; relationshipPart: string; target?: string; targetMode?: 'External';
+};
+type Diagnostic = Reference & { kind: ReferenceKind; reason: 'missing-relationship' | 'invalid-relationship' | 'invalid-external-uri' };
+type Frame = {
+  kind: 'frame'; name?: string; title?: string; size?: string; marginWidth?: string; marginHeight?: string;
+  scrollbar?: string; noResize?: boolean; linkedToFile?: boolean; reference?: Reference; description?: Reference;
+};
+type FrameSet = {
+  kind: 'frameset'; title?: string; size?: string; layout: string;
+  splitter?: { width?: string; color?: string; noBorder?: boolean; flatBorders?: boolean };
+  children: Array<Frame | FrameSet>;
+};
+const typeSuffix = (relationship: Relationship, role: string) =>
+  relationship.type === relationshipAttributes + '/' + role || relationship.type === strictRelationshipAttributes + '/' + role;
+const attr = (node: Element | undefined, name: string): string | undefined => getOoxmlAttribute(node, node?.name.namespaceUri, name);
+const children = (node: Element, name?: string): Element[] => childOoxmlElements(node, node.name.namespaceUri, name);
+const child = (node: Element, name: string): Element | undefined => children(node, name)[0];
+const value = (node: Element, name: string) => attr(child(node, name), 'val');
+function switchValue(node: Element, name: string): boolean | undefined {
+  const property = child(node, name);
+  return property && !['false', '0', 'off'].includes(attr(property, 'val') ?? '');
+}
+const relationshipId = (node: Element): string | undefined =>
+  getOoxmlAttribute(node, relationshipAttributes, 'id') ?? getOoxmlAttribute(node, strictRelationshipAttributes, 'id');
+
+export function readWordAuxiliary(entries: DocxArchiveReader, documentPart: string,
+  model: ReturnType<typeof parseOoxmlPackageModel>, mainPart?: DocxXmlPart) {
+  const relationshipSets: readonly RelationshipSet[] = model.relationshipSets;
+  const { contentTypes } = model;
+  const bySource = new Map(relationshipSets.map(set => [set.sourcePart, set]));
+  const main = bySource.get(documentPart)?.relationships ?? [];
+  const positions = new WeakMap<Element, Span>();
+  const diagnostics: Diagnostic[] = [];
+
+  function reference(part: string, node: Element, kind: ReferenceKind): Reference {
+    const set = bySource.get(part);
+    const id = relationshipId(node);
+    const linked = id && set?.relationships.find(item => item.id === id);
+    const relationshipPart = set?.relationshipPart ?? posix.join(posix.dirname(part), '_rels', posix.basename(part) + '.rels');
+    const result: Reference = { id, part, sourceSpan: positions.get(node), relationshipPart, target: linked ? linked.target : undefined };
+    if (!linked) diagnostics.push({ ...result, kind, reason: 'missing-relationship' });
+    else if (!typeSuffix(linked, kind) || linked.targetMode !== 'External') {
+      diagnostics.push({ ...result, kind, reason: 'invalid-relationship' });
+    } else if (linked.diagnostic) diagnostics.push({ ...result, kind, reason: 'invalid-external-uri' });
+    else result.targetMode = 'External';
+    return result;
+  }
+
+  function compatible(xml: string | undefined, part: string, native?: DocxXmlPart): Document {
+    const locations = native ? docxXmlPartLocations(native) : new WeakMap<Element, Span>();
+    const tree = native?.tree ?? parseOoxmlXml(xml, part, { locations });
+    return processMarkupCompatibility(tree, SUPPORTED_DOCX_NAMESPACES, {
+      onElement(source: Element, projected: Element) {
+        const span = locations?.get(source);
+        if (span) positions.set(projected, span);
+      },
+    });
+  }
+
+  const subdocuments: Reference[] = [];
+  const isSubdocument = (node: Element) => wordNamespaces.has(node.name.namespaceUri) && node.name.localName === 'subDoc';
+  const documentXml = mainPart ? undefined : readArchiveText(entries, documentPart);
+  let hasSubdocument = documentXml !== undefined && /\bsubDoc[\s/>]/u.test(documentXml);
+  if (mainPart) {
+    visitOoxmlElements(mainPart.tree, (node: Element) => { hasSubdocument ||= isSubdocument(node); });
+  }
+  if (hasSubdocument) {
+    visitOoxmlElements(compatible(documentXml, documentPart, mainPart), (node: Element) => {
+      if (isSubdocument(node)) {
+        subdocuments.push(reference(documentPart, node, 'subDocument'));
+      }
+    });
+  }
+
+  function frames(node: Element, part: string): FrameSet {
+    const splitter = child(node, 'framesetSplitbar');
+    return {
+      kind: 'frameset', title: value(node, 'title'), layout: value(node, 'frameLayout') ?? 'none', size: value(node, 'sz'),
+      splitter: splitter && { width: value(splitter, 'w'), color: value(splitter, 'color'),
+        noBorder: switchValue(splitter, 'noBorder'), flatBorders: switchValue(splitter, 'flatBorders') },
+      children: children(node).flatMap<Frame | FrameSet>(item => {
+        if (item.name.localName === 'frameset') return [frames(item, part)];
+        if (item.name.localName !== 'frame') return [];
+        const source = child(item, 'sourceFileName');
+        const description = child(item, 'longDesc');
+        return [{
+          kind: 'frame', name: value(item, 'name'), title: value(item, 'title'), size: value(item, 'sz'),
+          marginWidth: value(item, 'marW'), marginHeight: value(item, 'marH'), scrollbar: value(item, 'scrollbar'),
+          noResize: switchValue(item, 'noResizeAllowed'), linkedToFile: switchValue(item, 'linkedToFile'),
+          reference: source && reference(part, source, 'frame'),
+          description: description && reference(part, description, 'hyperlink'),
+        }];
+      }),
+    };
+  }
+  const web = main.find(rel => typeSuffix(rel, 'webSettings') && rel.targetMode === 'Internal');
+  let frameset: (FrameSet & { part: string }) | undefined;
+  if (web && entries.has(web.resolvedTarget)) {
+    const xml = readArchiveText(entries, web.resolvedTarget);
+    if (/\bframeset[\s/>]/u.test(xml)) {
+      const settings = compatible(xml, web.resolvedTarget).children.find((node): node is Element =>
+        node.kind === 'element' && wordNamespaces.has(node.name.namespaceUri) && node.name.localName === 'webSettings');
+      const node = settings && child(settings, 'frameset');
+      if (node) frameset = { part: web.resolvedTarget, ...frames(node, web.resolvedTarget) };
+    }
+  }
+
+  const characteristics: Array<{ part: string; key: string; value: string; relation: string; vocabulary?: string }> = [];
+  for (const relationship of main) {
+    if (relationship.targetMode !== 'Internal' || !typeSuffix(relationship, 'customXml') && !typeSuffix(relationship, 'customXmlData')) continue;
+    const part = relationship.resolvedTarget;
+    if (!entries.has(part)) continue;
+    let document: Document;
+    try {
+      const xml = readArchiveText(entries, part);
+      if (!/\badditionalCharacteristics[\s/>]/u.test(xml)) continue;
+      document = parseOoxmlXml(xml, part);
+    } catch { continue }
+    const root = document.children.find((node): node is Element => node.kind === 'element');
+    if (root?.name.localName !== 'additionalCharacteristics' || !characteristicNamespaces.has(root.name.namespaceUri)) continue;
+    for (const node of children(root, 'characteristic')) {
+      const key: string | undefined = getOoxmlAttribute(node, '', 'name');
+      const value: string | undefined = getOoxmlAttribute(node, '', 'val');
+      const relation: string | undefined = getOoxmlAttribute(node, '', 'relation');
+      if (key !== undefined && value !== undefined && relation && characteristicRelations.has(relation)) {
+        characteristics.push({ part, key, value, relation, vocabulary: getOoxmlAttribute(node, '', 'vocabulary') });
+      }
+    }
+  }
+
+  const attachments = relationshipSets.flatMap(set => set.relationships.flatMap(rel => {
+    const kind = typeSuffix(rel, 'package') ? 'package' : typeSuffix(rel, 'control') ? 'control' : typeSuffix(rel, 'oleObject') ? 'oleObject' : undefined;
+    if (!kind) return [];
+    const targetPart = rel.targetMode === 'Internal' ? rel.resolvedTarget.split(/[?#]/u, 1)[0] : undefined;
+    const contentType: string | undefined = targetPart ? ooxmlContentTypeForPart(contentTypes, targetPart)
+      : rel.diagnostic ? undefined : linkedContentType(rel.target);
+    return [{
+      kind, sourcePart: set.sourcePart, relationshipPart: set.relationshipPart, id: rel.id,
+      target: rel.target, targetMode: rel.targetMode, targetPart, contentType,
+      contentTypeSource: contentType ? targetPart ? 'package' : 'path' : undefined,
+      diagnostic: rel.diagnostic,
+    }];
+  }));
+  return { subdocuments, frameset, characteristics, attachments, diagnostics };
+}
+
+function linkedContentType(target: string): string | undefined {
+  try {
+    const uri = new URL(target, 'https://opc.invalid/');
+    const type = mimeOf(decodeURIComponent(uri.pathname));
+    return type !== 'application/octet-stream' ? type : undefined;
+  } catch { return undefined }
+}

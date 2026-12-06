@@ -8,7 +8,7 @@ export { controlDesignFixtures };
 
 export async function checkDocxControlDesign(context) {
   const { openOffice, reopenSavedOffice, saveDocument, evaluate, until, shot, passed, hit, click,
-    valueOf, toggleMax, resize, project, savedChecklistSamples, ui, waitForForm } = context;
+    valueOf, toggleMax, resize, project, savedChecklistSamples, ui, waitForForm, activeDocument, host } = context;
   const [mapping, protectedForm] = controlDesignFixtures;
   const q = JSON.stringify;
   const pane = '.office-page';
@@ -115,5 +115,50 @@ export async function checkDocxControlDesign(context) {
   await expectText('Fixed review record', 'The native locked supervisory control is preserved');
   await shot('docx-76-reopened-protected-form');
   await toggleMax(false);
+
+  const linkedRepeat = 'sample1-content-controls-e2e.docx';
+  await openOffice(linkedRepeat, pane);
+  await expectText('Book', 'Original linked order title appears on the page');
+  await expectText('Pen', 'The other linked order title appears on the page');
+  await openDesign();
+  const id = await activeDocument();
+  const controlsForFile = async () => (await host.runtime.dispatch('document.preview', { id })).content.word.contentControls;
+  const group = (await controlsForFile()).find(control => control.id === '8200');
+  await hit('Insert a repeat item with the actual Developer ribbon', 'button[aria-label="添加重复记录"]:not(:disabled)');
+  const position = '.form-popover [aria-label="在第几条记录后"]';
+  await until(() => evaluate('Boolean(' + ui(position) + ')'), 'The add-record dialog opens');
+  await valueOf(position, '1');
+  await evaluate(ui('.form-popover form') + '.requestSubmit()');
+  await waitForForm();
+  const inserted = (await controlsForFile()).find(control => control.title === '订单标题' && control.repeatingSectionItemIndex === 1);
+  assert.equal(inserted.dataBinding.value, '');
+  await host.runtime.dispatch('document.command', { id, command: { kind: 'word.updateContentControl',
+    contentControlId: inserted.contentControlId, value: 'Sensor clip' } });
+  await expectText('Sensor clip', 'The inserted record displays the current bound value');
+  await host.runtime.dispatch('document.command', { id, command: { kind: 'word.deleteRepeatingSectionItem',
+    contentControlId: group.contentControlId, itemIndex: 0 } });
+  const verifyRepeat = () => until(() => evaluate(`(() => {
+    const titles = [...document.querySelectorAll(${q(root + ' p[data-paragraph]')})]
+      .filter(p => ['Book', 'Pen', 'Sensor clip'].includes(p.innerText) && p.getBoundingClientRect().height > 0)
+      .map(p => p.innerText);
+    return titles.join('|') === 'Sensor clip|Pen';
+  })()`), 'The render shows exactly the two current bound records in source order');
+  await verifyRepeat();
+  await saveDocument();
+  const repeated = readFileSync(join(project, linkedRepeat));
+  const repeatEntries = unzipSync(repeated);
+  const data = Buffer.from(repeatEntries['customXml/item1.xml']).toString();
+  const repeatXml = Buffer.from(repeatEntries['word/document.xml']).toString();
+  assert.match(data, /<c:title>Sensor clip<\/c:title>/u);
+  assert.doesNotMatch(data, /<c:title>Book<\/c:title>/u);
+  assert.equal(repeatXml.match(/<w15:repeatingSectionItem\s*\/>/gu).length, 2);
+  copy('sample1-content-controls-saved-repeat.docx', repeated);
+  await reopenSavedOffice(linkedRepeat, pane);
+  await verifyRepeat();
+  await evaluate(`[...document.querySelectorAll(${q(root + ' p[data-paragraph]')})]
+    .find(p => p.innerText === 'Sensor clip').scrollIntoView({ block: 'center', behavior: 'instant' })`);
+  await shot('sample1-content-controls-reopened-repeat');
+  await toggleMax(false);
   passed('DOCX-E219', 'DOCX-E220', 'DOCX-E221', 'DOCX-E231');
+  passed('DOCX-E230', 'DOCX-P218');
 }

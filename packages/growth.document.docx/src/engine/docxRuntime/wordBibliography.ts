@@ -1,11 +1,11 @@
-import {
-  childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlName, parseOoxmlXml, serializeOoxmlXml, setOoxmlAttribute,
-} from '@mokrew/document/opc/ooxml/index';
-import { writeArchiveText } from '@mokrew/document/opc/opc/package';
-import { parseRelationships } from '@mokrew/document/opc/projection/xml';
-
+import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
+import type { DocxXmlPart } from './ast/xmlPart.js';
 import type { WordFieldElement as XmlElement } from './wordFieldNodes.js';
-type WordPackage = { readText(path: string): string | undefined };
+type WordPackage = {
+  hasPart(path: string): boolean;
+  readXmlPart(path: string): DocxXmlPart | undefined;
+  relationshipsBySource: ReadonlyMap<string, readonly { type: string; targetMode: string; resolvedTarget: string }[]>;
+};
 const bibliographyNamespaces = new Set([
   'http://schemas.openxmlformats.org/officeDocument/2006/bibliography',
   'http://purl.oclc.org/ooxml/officeDocument/bibliography',
@@ -14,8 +14,8 @@ const customXmlTypes = new Set([
   'http://schemas.openxmlformats.org/officeDocument/2006/relationships/customXml',
   'http://purl.oclc.org/ooxml/officeDocument/relationships/customXml',
 ]);
-const stylePaths = { APA: 'APA.XSL', MLA: 'MLA.XSL' } as const;
-export type WordBibliographyStyle = keyof typeof stylePaths;
+export const bibliographyStylePaths = { APA: 'APA.XSL', MLA: 'MLA.XSL' } as const;
+export type WordBibliographyStyle = keyof typeof bibliographyStylePaths;
 export type BibliographySource = {
   tag: string; partPath: string; title?: string; type?: string; year?: string; locale?: string;
   authors: Array<{ first?: string; middle?: string; last?: string }>;
@@ -30,14 +30,19 @@ export type WordBibliography = {
   style?: WordBibliographyStyle;
 };
 
-function readSourcesRoot(pkg: WordPackage, partPath: string) {
-  const xml = pkg.readText(partPath);
-  if (!xml) return undefined;
-  let document: ReturnType<typeof parseOoxmlXml>;
-  try { document = parseOoxmlXml(xml, partPath); } catch { return undefined; }
-  const root = (childOoxmlElements(document, undefined, undefined) as XmlElement[]).find(node => node.name.localName === 'Sources'
+export function bibliographySourcesRoot(document: DocxXmlPart['tree']) {
+  return (childOoxmlElements(document, undefined, undefined) as XmlElement[]).find(node => node.name.localName === 'Sources'
     && bibliographyNamespaces.has(node.name.namespaceUri));
-  return root && { document, root };
+}
+
+function readSourcesRoot(pkg: WordPackage, path: string) {
+  if (!pkg.hasPart(path)) return undefined;
+  try {
+    const part = pkg.readXmlPart(path);
+    return part && bibliographySourcesRoot(part.tree);
+  } catch {
+    return undefined;
+  }
 }
 
 function textOf(element: XmlElement | undefined): string | undefined {
@@ -82,13 +87,12 @@ export function parseWordBibliography(pkg: WordPackage, documentPart: string): W
   const sources: BibliographySource[] = [];
   const visited = new Set<string>();
   const tags = new Map<string, number>();
-  for (const relation of parseRelationships(pkg, documentPart).values()) {
-    if (relation.targetMode === 'External' || !customXmlTypes.has(relation.type) || visited.has(relation.target)) continue;
-    visited.add(relation.target);
-    const partPath: string = relation.target;
-    const parsed = readSourcesRoot(pkg, partPath);
-    if (!parsed) continue;
-    const { root } = parsed;
+  for (const relation of pkg.relationshipsBySource.get(documentPart) ?? []) {
+    const partPath = relation.resolvedTarget;
+    if (relation.targetMode === 'External' || !customXmlTypes.has(relation.type) || visited.has(partPath)) continue;
+    visited.add(partPath);
+    const root = readSourcesRoot(pkg, partPath);
+    if (!root) continue;
     stores.push({ partPath, styleName: getOoxmlAttribute(root, '', 'StyleName'),
       selectedStyle: getOoxmlAttribute(root, '', 'SelectedStyle'), styleUri: getOoxmlAttribute(root, '', 'URI') });
     for (const element of childOoxmlElements(root, root.name.namespaceUri, 'Source')) {
@@ -105,27 +109,5 @@ export function parseWordBibliography(pkg: WordPackage, documentPart: string): W
 }
 
 export function isWordBibliographyStyle(value: unknown): value is WordBibliographyStyle {
-  return typeof value === 'string' && Object.hasOwn(stylePaths, value);
-}
-
-export function writeWordBibliographyStyle(
-  entries: Map<string, Uint8Array>, pkg: WordPackage, documentPart: string, style: unknown,
-): boolean {
-  if (!isWordBibliographyStyle(style)) throw new Error('Unsupported DOCX bibliography style');
-  const model = parseWordBibliography(pkg, documentPart);
-  if (!model) throw new Error('DOCX bibliography source store is unavailable');
-  const path = '\\' + stylePaths[style];
-  const uri = 'http://schemas.openxmlformats.org/bibliographicStyle/' + style;
-  let changed = false;
-  for (const store of model.stores) {
-    if (store.styleName === style && store.selectedStyle === path && store.styleUri === uri) continue;
-    const parsed = readSourcesRoot(pkg, store.partPath);
-    if (!parsed) throw new Error('DOCX bibliography source store changed before editing');
-    for (const [name, value] of [['SelectedStyle', path], ['StyleName', style], ['URI', uri]] as const) {
-      setOoxmlAttribute(parsed.root, ooxmlName('', name, ''), value);
-    }
-    writeArchiveText(entries, store.partPath, serializeOoxmlXml(parsed.document));
-    changed = true;
-  }
-  return changed;
+  return typeof value === 'string' && Object.hasOwn(bibliographyStylePaths, value);
 }

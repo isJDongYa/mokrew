@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { unzipSync } from 'fflate';
-import { fieldCases, fieldsFixtures } from './docx-field-cases.mjs';
+import { addedBookmark, bookmarkLink, fieldCases, fieldsFixtures } from './docx-field-cases.mjs';
 import { createDocxDocumentSession as open } from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/session.js';
 
 const source = resolve(process.argv[2] ?? '../../test_echo_code/test1');
@@ -102,6 +102,48 @@ test('DOCX-E216 preserve native field codes beside rendered results in both simp
     assert.notEqual(field.instruction, field.result);
   }
 });
+test('DOCX-P199 P200 P201 P202 P203 P204 P205 P421 retain native field structure, instructions and results', () => {
+  const original = open(path, bytes);
+  for (const [session, author, conditional] of [[original, 'Pending', 'Pending'], [reopened, 'Rina Patel', 'Ready']]) {
+    const { field: simple } = namedField(session, 'Author', 'AUTHOR');
+    const { field: complex } = namedField(session, 'Conditional', 'IF');
+    const { field: locked } = namedField(session, 'Locked author', 'AUTHOR');
+    assert.equal(simple.representation, 'simple');
+    assert.equal(simple.instruction, 'AUTHOR');
+    assert.equal(simple.result, author);
+    assert.equal(simple.dirty, session === original || undefined);
+    assert.equal(locked.locked, true);
+    assert.equal(locked.dirty, true);
+    assert.equal(locked.instruction, 'AUTHOR \\* Upper');
+    assert.equal(complex.representation, 'complex');
+    assert.equal(complex.code, 'IF { DOCVARIABLE PressureStage } > 3 "Ready" "Wait"');
+    assert.equal(complex.result, conditional);
+    assert.deepEqual(complex.boundaries.map(boundary => boundary.kind), ['begin', 'separate', 'end']);
+    assert.ok(complex.boundaries.every(({ sourceSpan }) => sourceSpan.start < sourceSpan.end));
+    assert.equal(complex.nestedFieldIds.length, 1);
+    const word = session.ast().word;
+    const child = word.fields.find(field => field.id === complex.nestedFieldIds[0]);
+    assert.equal(child.instruction, 'DOCVARIABLE PressureStage');
+    assert.equal(child.hiddenByParent, true);
+    assert.deepEqual(child.boundaries.map(boundary => boundary.kind), ['begin', 'separate', 'end']);
+    assert.ok(complex.boundaries[0].ordinal < child.boundaries[0].ordinal);
+    assert.ok(child.boundaries[2].ordinal < complex.boundaries[1].ordinal);
+    assert.deepEqual(word.settings.documentVariables, [
+      { name: 'InspectionTag', value: 'WR-FD-908' },
+      { name: 'PressureStage', value: '7' },
+    ]);
+  }
+});
+test('DOCX-V037 FILENAME with the path switch round trips the opened file path', () => {
+  const session = open(input, bytes);
+  const { field } = namedField(session, 'Filename', 'FILENAME');
+  session.apply({ kind: 'word.updateField', fieldId: field.id, instruction: 'FILENAME \\p' });
+  refresh(session, [field.id]);
+  const loaded = open(input, session.save());
+  const { field: savedField } = namedField(loaded, 'Filename', 'FILENAME');
+  assert.equal(savedField.instruction, 'FILENAME \\p');
+  assert.equal(savedField.result, input);
+});
 test('DOCX-E217 locking an individual field persists and prevents native refresh and edits', () => {
   const session = open(path, bytes);
   const { field } = namedField(session, 'Author');
@@ -122,4 +164,33 @@ test('DOCX-E218 refreshing a selected field leaves other selected-document value
   assert.equal(namedField(loaded, 'Created').field.result, 'Pending');
   assert.equal(namedField(loaded, 'Locked author').field.result, 'Locked witness');
   assert.equal(namedField(loaded, 'Missing variable').field.result, 'Historic value');
+});
+
+test('DOCX-P197 P198 E200 preserve the internal target, new external relation and bookmark caret', () => {
+  const name = fieldsFixtures[1];
+  const fixture = join(source, '__echoink_document_fixtures__', 'docx', name);
+  const book = readFileSync(fixture);
+  const session = open(fixture, book);
+  const paragraph = session.ast().word.blocks.find(block => block.text?.startsWith('Record the transferred gauge'));
+  const review = session.ast().word.blocks.find(block => block.text?.startsWith('Review the record'));
+  const internal = session.ast().word.bookmarks.find(item => item.name === 'CalibrationProcedure');
+  const edit = session.apply({ kind: 'word.insertBookmark', name: addedBookmark,
+    startParagraphId: review.id, startOffset: 0, endParagraphId: review.id, endOffset: 0 });
+  assert.equal(edit.changed, true);
+  assert.deepEqual(edit.changedParts, ['word/document.xml']);
+  session.apply({ kind: 'word.setParagraph', paragraphId: paragraph.id,
+    runs: [{ text: 'Record', href: bookmarkLink }, { text: paragraph.text.slice('Record'.length) }] });
+  assert.equal(session.state().legacyFallbackCount, 0);
+  const after = open(fixture, session.save());
+  const word = after.ast().word;
+  assert.deepEqual(word.bookmarks.find(item => item.name === internal.name), internal);
+  const newBookmark = word.bookmarks.find(item => item.name === addedBookmark);
+  assert.deepEqual([newBookmark.startParagraphId, newBookmark.startOffset, newBookmark.endParagraphId, newBookmark.endOffset], [review.id, 0, review.id, 0]);
+  assert.equal(word.blocks.find(block => block.text.includes('alpha gauge omega')).runs.find(run => run.text === ' gauge ').href, '#CalibrationProcedure');
+  assert.equal(word.blocks.find(block => block.id === paragraph.id).runs[0].href, bookmarkLink);
+  const rels = after.readPart('word/_rels/document.xml.rels').toString();
+  const link = [...rels.matchAll(/<Relationship\b[^>]*>/gu)].find(([node]) => node.includes(bookmarkLink));
+  assert.match(link?.[0], /Type="[^"]+\/hyperlink"/u);
+  assert.match(link?.[0], /TargetMode="External"/u);
+  assert.deepEqual(readFileSync(fixture), book);
 });

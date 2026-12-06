@@ -8,6 +8,7 @@ import { unzipSync, zipSync } from 'fflate';
 import { createCanvas, loadImage } from '@napi-rs/canvas';
 import { RunningTree } from '../dist/tree/node_modules/@mokrew/tree/dist/startup.js';
 import { createDocxDocumentSession } from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/session.js';
+import { compileDocxArchive } from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/compiler/package.js';
 import { readUnicodeMath } from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/wordUnicodeMath.js';
 import { createXlsxDocumentSession } from '../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/session.js';
 import { inspectXlsxFormula, serializeXlsxFormula } from '../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/spreadsheet/formulaLanguage.js';
@@ -130,6 +131,30 @@ test('DOCX-P144 reads the explicit gridSpan for the horizontal merge', () => {
 test('DOCX-P145 reads a vertical merge start and its continuation', () => {
   const table = word(3).blocks.find(block => block.type === 'table');
   assert.deepEqual(table.rows.slice(2, 4).map(row => row.cells[1].verticalMerge), ['restart', 'continue']);
+});
+test('DOCX-V518 toggles and recompiles native repeating row properties while preserving the 119 logical rows', () => {
+  const firstTable = session => session.ast().word.blocks.find(block => block.type === 'table');
+  const command = (session, repeatHeader) => {
+    const table = firstTable(session);
+    return { kind: 'word.setTableRowProperties', tableId: table.id, rowId: table.rows[0].id, properties: { repeatHeader } };
+  };
+  const within = (session, repeatHeader) => {
+    const table = firstTable(session);
+    assert.equal(table.rows.length, 119);
+    assert.equal(table.rows[0].repeatHeader, repeatHeader);
+    assert.equal(table.rows[2].cells[1].verticalMerge, 'restart');
+    assert.equal(table.rows[3].cells[1].verticalMerge, 'continue');
+    assert.deepEqual(table.columnWidths, [122.4, 122.4, 122.4, 122.4]);
+  };
+  const off = nativeChange('docx', 3, session => command(session, false), session => within(session, false));
+  const session = engine.docx(basename(fixture('docx', 3)), off);
+  assert.equal(session.apply(command(session, true)).changed, true);
+  assert.equal(session.state().legacyFallbackCount, 0);
+  const on = session.save();
+  assert.match(packagePart(on, 'word/document.xml'), /<w:tblHeader(?:\s[^>]*)?\/>/u);
+  within(engine.docx(basename(fixture('docx', 3)), on), true);
+  writeResult('docx-03-native-headers-off.docx', off);
+  writeResult('docx-03-native-headers-on.docx', on);
 });
 test('DOCX-P155 retains next-page and odd-page section boundaries', () => {
   const { sections, blocks } = word(2);
@@ -327,6 +352,10 @@ test('DOCX-E200 saves a collapsed caret at its exact visible text offset and pre
   writeResult('bookmarked-at-caret.docx', bytes);
 });
 test('DOCX-P165 parses an explicitly restarted page number and preserves other sections', () => {
+  const authored = open('docx', 30).ast().word.sections.map(({ pageLayout }) => [
+    pageLayout.pageNumberStart, pageLayout.pageNumberFormat,
+  ]);
+  assert.deepEqual(authored, [[3, 'lowerRoman'], [21, 'decimal'], [105, 'decimal']]);
   const entries = unzipSync(readFileSync(fixture('docx', 2)));
   const part = 'word/document.xml';
   const xml = Buffer.from(entries[part]).toString();
@@ -386,13 +415,13 @@ for (const [id, property] of [['P120', 'widowControl'], ['P121', 'keepWithNext']
   });
 }
 test('DOCX-P138 resolves all four embedded font relationships to package parts', () => {
-  const item = word(14).fonts.find(font => font.name === 'mokrew Fixture Metric');
+  const item = word(14).fonts.find(font => font.name === 'Echo Ink Fixture Metric');
   assert.deepEqual(item.embeddings.map(font => [font.style, font.partPath, font.subsetted]),
     ['regular', 'bold', 'italic', 'boldItalic'].map((style, index) => [style, `word/fonts/gauge-${index + 1}.odttf`, false]));
 });
 test('DOCX-P139 decodes each font against an independently hashed OpenType original and leaves archive bytes intact', () => {
   const session = open('docx', 14);
-  const font = session.preview().word.fonts.find(font => font.name === 'mokrew Fixture Metric');
+  const font = session.preview().word.fonts.find(font => font.name === 'Echo Ink Fixture Metric');
   const hashes = ['f144137f557805c7327fc4b14d1d730f6e1822e0124170251ff1bcd723a693f1',
     'a937c8118b2271d090765fdb3575f659020cab8b2f40ffe630c49574d2733f44',
     '8529f2df1c810b80905a64ad3a1b6e48068bbd302a323a826e8fa65bb6743289',
@@ -831,7 +860,7 @@ test('DOCX-E174 preserves positioning, stacking and the authored polygon when ch
   assert.equal(session.state().legacyFallbackCount, 0);
 });
 
-test('DOCX-E175 moves the original drawing run to another paragraph with both native placement axes and surrounding text intact', () => {
+test('DOCX-E175 DOCX-E521 move the original drawing run to another paragraph with both native placement axes and surrounding text intact', () => {
   const source = open('docx', gantryFixture);
   const blue = gantryBlue(source);
   const originalParagraph = pictureParagraph(source, 'Original overlay anchor');
@@ -1381,7 +1410,7 @@ test('DOCX-E252 writes subsequent text edits to revision nodes after the native 
     assert.ok(valveReviewParagraphs(valveReviewState(session, 'final')).some(p => p.text === 'Log each verified reading daily.'));
     assert.ok(valveReviewParagraphs(valveReviewState(session, 'original')).some(p => p.text === 'Log each verified reading.'));
   });
-  assert.match(packagePart(bytes, 'word/settings.xml'), /<w:trackChanges\s*\/>/u);
+  assert.match(packagePart(bytes, 'word/settings.xml'), /<w:trackRevisions\s*\/>/u);
   assert.match(packagePart(bytes, 'word/document.xml'), /<w:ins\b[^>]*w:author="Dot Shaw"[^>]*>[\s\S]*?<w:t\b[^>]*> daily<\/w:t>/u);
   writeResult('docx-25-native-track.docx', bytes);
 });
@@ -1953,6 +1982,34 @@ test('DOCX-E111 restarts at the specified value using a cloned native instance a
   writeResult('operating-restart-saved.docx', bytes);
 });
 
+test('DOCX-C024 DOCX-E516 compiles numbering drafts and validates each visible list instance', () => {
+  const path = fixture('docx', pumpFixture);
+  const input = readFileSync(path);
+  const session = createDocxDocumentSession(basename(path), input);
+  const before = session.ast();
+  const commands = [pumpCommand(session, 'Draft note Alpha', 'set', { listType: 'bullet' }),
+    pumpCommand(session, 'Record the standby', 'restart', { start: 12 })];
+  assert.deepEqual(session.apply({ kind: 'document.batch', commands }).changedParts, ['word/document.xml', 'word/numbering.xml']);
+  const snapshot = session.ast();
+  const numbering = 'word/numbering.xml';
+  assert.equal(before.xmlParts.find(part => part.path === numbering)?.modified, false);
+  assert.equal(snapshot.xmlParts.find(part => part.path === numbering)?.modified, true);
+  const verify = document => {
+    const instances = new Set(document.word.numbering.instances.map(instance => instance.id));
+    for (const block of document.word.blocks) {
+      if (block.numberingId !== undefined && block.numberingId !== '0') assert.ok(instances.has(block.numberingId), block.id);
+    }
+    for (const id of ['201', '202', '203']) {
+      assert.deepEqual(document.word.numbering.instances.find(instance => instance.id === id),
+        before.word.numbering.instances.find(instance => instance.id === id));
+    }
+  };
+  verify(snapshot);
+  const compiled = compileDocxArchive(snapshot, new Map(Object.entries(unzipSync(input))));
+  assert.deepEqual(unzipSync(compiled), unzipSync(session.serialize()));
+  verify(createDocxDocumentSession(basename(path), compiled).ast());
+});
+
 const airflowParagraph = (session, prefix) => session.preview().word.blocks.find(block => block.text?.trimStart().startsWith(prefix));
 
 test('DOCX-P116 DOCX-P117 reads independent custom stops, authored leaders and the inherited ruler', () => {
@@ -2100,7 +2157,7 @@ test('DOCX-P171 parses the explicit continuation separator as its own footnote s
   const { noteSpecialStories } = word(specialWord('sample1-note-special-stories-e2e.docx'));
   const marker = noteSpecialStories.find(story => story.noteType === 'footnote' && story.kind === 'continuation-separator');
   assert.equal(marker.id, '1');
-  assert.equal(marker.text, 'mokrew footnote continuation separator E2E');
+  assert.equal(marker.text, 'Echo Ink footnote continuation separator E2E');
   assert.equal(marker.blocks[0].runs[0].noteSeparatorMark.kind, 'continuation-separator');
 });
 test('DOCX-P172 parses document and section note-numbering rules independently', () => {

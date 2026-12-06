@@ -7,7 +7,12 @@ const XMLNS = 'http://www.w3.org/2000/xmlns/';
 const CHART_TYPES = Object.freeze({ bar: 'barChart', line: 'lineChart', pie: 'pieChart' });
 const COLORS = ['4279B5', 'D27645', '408370', '8A63A1', 'B79C46', '6890A1'];
 
-export function createOfficeChart({ profile, workbookRelationshipId, chartType, title = '', series, explicitPaint = false }) {
+export function createOfficeChart(options) {
+  const { chart, workbook } = createOfficeChartParts(options);
+  return Object.freeze({ chartXml: serializeOoxmlXml(chart), workbook });
+}
+
+export function createOfficeChartParts({ profile, workbookRelationshipId, chartType, title = '', series, explicitPaint = false }) {
   const typeName = CHART_TYPES[chartType];
   if (!typeName) throw new TypeError(`Office chart type is unsupported: ${chartType}`);
   const values = validateSeries(series);
@@ -46,7 +51,7 @@ export function createOfficeChart({ profile, workbookRelationshipId, chartType, 
   ], [valueElement(c, 'autoUpdate', '0')])]);
 
   return Object.freeze({
-    chartXml: serializeOoxmlXml({ kind: 'document', declarations: [], children: [chartSpace] }),
+    chart: { kind: 'document', declarations: [], children: [chartSpace] },
     workbook: workbook.bytes,
   });
 }

@@ -20,7 +20,7 @@ function elementText(node) {
 export function parseInkMl(source, partPath) {
     if (!source)
         return undefined;
-    const document = parseOoxmlXml(source, partPath);
+    const document = typeof source === 'string' ? parseOoxmlXml(source, partPath) : source;
     const root = document.children.find((node) => node.kind === 'element' && node.name.namespaceUri === INKML_NAMESPACE && node.name.localName === 'ink');
     if (!root)
         return undefined;

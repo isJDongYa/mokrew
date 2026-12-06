@@ -1,0 +1,108 @@
+// @ts-nocheck
+import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
+import { childOoxmlElements, getOoxmlAttribute, findOoxmlElements } from '@mokrew/document/opc/ooxml/xmlAst';
+import { paint } from './wordDiagramDrawing.js';
+
+const wps = OOXML_NAMESPACE.wordprocessingShape;
+const word = new Set([OOXML_NAMESPACE.wordprocessingml, OOXML_NAMESPACE.strictWordprocessingml]);
+const drawing = new Set([OOXML_NAMESPACE.drawingml, OOXML_NAMESPACE.strictDrawingml]);
+const namespace = (node, families) => node && families.has(node.name.namespaceUri);
+const children = (node, name) => node ? childOoxmlElements(node, undefined, name) : [];
+const pick = (node, families, name) => children(node, name).find(item => namespace(item, families));
+const wsp = (node, name) => childOoxmlElements(node, wps, name)[0];
+const prop = (node, key) => getOoxmlAttribute(node, undefined, key);
+const point = (value, fallback) => Number.isFinite(Number(value)) && value !== undefined ? Number(value) / 12_700 : fallback;
+const unsignedShort = value => /^\d{1,5}$/u.test(value ?? '') && Number(value) <= 65_535 ? Number(value) : undefined;
+const text = node => node?.children?.filter(child => child.kind === 'text').map(child => child.value).join('') ?? '';
+
+function wordStoryParagraph(paragraph) {
+    const nativeId = getOoxmlAttribute(paragraph, OOXML_NAMESPACE.word2010, 'paraId');
+    const style = pick(paragraph, word, 'pPr');
+    const alignment = prop(pick(style, word, 'jc'), 'val');
+    const runs = childOoxmlElements(paragraph, undefined, 'r').filter(item => namespace(item, word)).map(run => {
+        const properties = pick(run, word, 'rPr');
+        const font = prop(pick(properties, word, 'sz'), 'val');
+        const fontFamily = prop(pick(properties, word, 'rFonts'), 'ascii');
+        const color = prop(pick(properties, word, 'color'), 'val');
+        const explicit = kind => {
+            const flag = pick(properties, word, kind);
+            return flag ? !['false', '0', 'off'].includes(prop(flag, 'val')) : undefined;
+        };
+        const contents = childOoxmlElements(run).map(child => {
+            if (!namespace(child, word)) return '';
+            if (child.name.localName === 't') return text(child);
+            if (child.name.localName === 'tab') return '\t';
+            if (['br', 'cr'].includes(child.name.localName)) return '\n';
+            return '';
+        }).join('');
+        return { text: contents, ...(font && Number(font) > 0 ? { fontSize: Number(font) / 2 } : {}),
+            ...(fontFamily ? { fontFamily } : {}),
+            ...(/^[0-9a-f]{6}$/iu.test(color ?? '') ? { color: '#' + color } : {}),
+            bold: explicit('b'), italic: explicit('i') };
+    });
+    return { runs, ...(nativeId ? { nativeId } : {}), ...(alignment ? { alignment } : {}), text: runs.map(run => run.text).join('') };
+}
+
+export const wordArtPresets = ['textArchUp', 'textArchDown', 'textWave1'];
+
+export function wordArtPreset(shape) {
+    const body = shape && wsp(shape, 'bodyPr');
+    const preset = prop(pick(body, drawing, 'prstTxWarp'), 'prst');
+    return wordArtPresets.includes(preset) ? preset : undefined;
+}
+
+export function wordArtTextNode(shape) {
+    if (!wordArtPreset(shape)) return undefined;
+    const initial = wsp(shape, 'txbx');
+    const contents = pick(initial, word, 'txbxContent');
+    const items = children(contents);
+    if (items.length !== 1 || !namespace(items[0], word) || items[0].name.localName !== 'p') return undefined;
+    const p = children(items[0]);
+    const [run, extra] = p.filter(item => item.name.localName === 'r' && namespace(item, word));
+    if (!run || extra || p.some(item => item !== run && (!namespace(item, word) || item.name.localName !== 'pPr'))) return undefined;
+    const runChildren = children(run);
+    const [stringNode, extraText] = runChildren.filter(item => item.name.localName === 't' && namespace(item, word));
+    return stringNode && !extraText && runChildren.every(item =>
+        item === stringNode || namespace(item, word) && item.name.localName === 'rPr') ? stringNode : undefined;
+}
+
+export function readWordTextBox(drawingElement, theme) {
+    if (!drawingElement) return;
+    const shapes = findOoxmlElements(drawingElement, wps, 'wsp');
+    if (shapes.length !== 1) return;
+    const shape = shapes[0];
+    const initial = wsp(shape, 'txbx');
+    const linked = wsp(shape, 'linkedTxbx');
+    if (!initial && !linked) return;
+    const story = unsignedShort(prop(initial ?? linked, 'id'));
+    const sequence = linked ? unsignedShort(prop(linked, 'seq')) : 0;
+    const contents = pick(initial, word, 'txbxContent');
+    const body = wsp(shape, 'bodyPr');
+    const preset = wordArtPreset(shape);
+    const surface = wsp(shape, 'spPr');
+    const line = pick(surface, drawing, 'ln');
+    const direction = prop(body, 'vert');
+    const rotatedLegacy = ['true', '1'].includes(prop(shape, 'normalEastAsianFlow'));
+    const paragraphs = children(contents, 'p').filter(node => namespace(node, word));
+    const simple = Boolean(initial && contents)
+        && childOoxmlElements(contents).every(item => paragraphs.includes(item))
+        && paragraphs.every(paragraph => childOoxmlElements(paragraph).every(run => namespace(run, word)
+            && run.name.localName === 'r' && childOoxmlElements(run).every(child => namespace(child, word) && ['t','tab','br','cr'].includes(child.name.localName))));
+    return {
+        ...(story !== undefined && sequence !== undefined && (!linked || sequence > 0) ? { story, sequence } : {}),
+        paragraphs: paragraphs.map(wordStoryParagraph),
+        simple: simple || Boolean(wordArtTextNode(shape)), continuation: Boolean(linked),
+        ...(preset ? { wordArtPreset: preset } : {}),
+        direction: rotatedLegacy ? 'eaVert' : direction ?? 'horz',
+        edge: prop(body, 'anchor') ?? 't',
+        insets: {
+            left: Math.max(0, point(prop(body, 'lIns'), 7.2)), right: Math.max(0, point(prop(body, 'rIns'), 7.2)),
+            top: Math.max(0, point(prop(body, 'tIns'), 3.6)), bottom: Math.max(0, point(prop(body, 'bIns'), 3.6)),
+        },
+        wrap: prop(body, 'wrap') !== 'none',
+        fill: paint(surface, theme),
+        border: paint(line, theme),
+        lineWidth: Math.max(0, point(prop(line, 'w'), 0.75)),
+        geometry: prop(pick(surface, drawing, 'prstGeom'), 'prst') ?? 'rect',
+    };
+}

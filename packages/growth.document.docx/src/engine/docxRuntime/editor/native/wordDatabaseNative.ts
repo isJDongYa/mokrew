@@ -1,0 +1,33 @@
+// @ts-nocheck
+import { findOoxmlElements, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
+import { readWordDatabaseInstruction, scanWordDatabaseFields } from '../../wordDatabaseFields.js';
+import { createRun, createTable } from './wordDocumentEditor.part06.js';
+import { directWordChild, isWord, wordElement, wordName } from './wordDocumentEditor.part09.js';
+
+export function writeWordDatabaseCache(context, command) {
+  const group = scanWordDatabaseFields(context.body)[command.ordinal];
+  const declaration = group && readWordDatabaseInstruction(group.instruction);
+  if (!declaration || group.locked || group.instruction !== command.instruction) throw new Error('The DOCX DATABASE field changed before refreshing');
+  if (group.table && ['bookmarkStart', 'bookmarkEnd', 'commentRangeStart', 'commentRangeEnd', 'sdt', 'drawing', 'object', 'fldChar']
+    .some(name => findOoxmlElements(group.table, context.wordNamespace, name).length)) {
+    throw new Error('The old DOCX DATABASE result contains annotated or embedded material');
+  }
+  const values = command.rows;
+  const table = createTable(context, values.length, values[0].length);
+  const originals = table.children.filter(node => node.kind === 'element' && isWord(node, 'tr'));
+  for (const [rowIndex, row] of originals.entries()) {
+    const cells = row.children.filter(node => node.kind === 'element' && isWord(node, 'tc'));
+    if (rowIndex === 0 && declaration.header) {
+      const header = wordElement(context, 'trPr', [], [wordElement(context, 'tblHeader')]);
+      row.children.unshift(header);
+    }
+    for (const [columnIndex, cell] of cells.entries()) {
+      const paragraph = directWordChild(cell, 'p');
+      paragraph.children = [createRun(context, { text: values[rowIndex][columnIndex], ...(declaration.header && rowIndex === 0 ? { bold: true } : {}) })];
+    }
+  }
+  const before = group.table ?? group.end;
+  const index = context.body.children.indexOf(before);
+  context.body.children.splice(index, group.table ? 1 : 0, table);
+  setOoxmlAttribute(group.flag, wordName(context, 'dirty'), undefined);
+}

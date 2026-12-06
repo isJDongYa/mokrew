@@ -22,6 +22,7 @@ const zh = [
 
 ### 原生文档
 用 document_open 获得文档会话 ID，用 document_read 读取与任务相关的原生结构和 revision。Word 使用段落、字符范围、表格或对象定位。Excel 使用工作表 ID 和单元格范围。PowerPoint 使用幻灯片、对象和对象内选区。PDF 使用页和原生内容定位。用 document_edit 传入对应格式的命令及刚读取的 revision。命令修改工作副本，document_save 写盘，document_export 生成交付资源。结构变化重读核对，版面按需用 document_render 核对，保存后重新打开验证交付内容。
+按需读取 DOCX 时，在 document_read 中用 word: {scope: "overview"} 列出各节，word: {scope: "outline"} 列出标题，或 word: {scope: "search", query: "目标文字"} 查找段落。读取指定节、段落、表格和单元格时，在 word 中填写相应的 scope 和工具返回的节点 id，例如 word: {scope: "paragraph", id: "段落 ID"}。charts、controls、styles、diagrams、comments、fields 分别列出正文图表、内容控件、命名样式、SmartArt、批注和字段。传入选中对象的 id 可读取系列、控件绑定、样式、图形节点、批注回复或嵌套字段。顶层 id 仍为文档会话 ID。使用返回的 nextOffset 续读。段落和搜索结果中的字符偏移以 UTF-16 为单位，终点不包含在内。提交编辑时使用同一次读取返回的文档 revision。
 
 ### 浏览器
 用 browser_list 确认可访问的标签页及其 ID，browser_open 创建所需页面。操作前用 browser_read 或 browser_screenshot 核对目标。导航使用已确认的网址，点击使用可靠的选择器或最新页面坐标，输入前确认焦点。链接下载使用已连接标签页，上传需核对本地文件和目标控件。导航、点击、输入或提交后重新观察结果。
@@ -65,6 +66,7 @@ Use terminal_query with its named query and the appropriate fields for supported
 
 ### Native documents
 Use document_open to get the document session ID and document_read for the relevant native structure and revision. Use paragraph and character ranges, table cells, or objects for Word. Use sheet IDs and cell ranges for Excel. Use slide IDs, objects, and ranges within objects for PowerPoint. Use page and content addresses for PDF. Pass the format-specific command and current revision to document_edit. Editing updates the working copy, document_save writes the file, and document_export produces a delivery resource. Reread structural changes, render visual changes when needed, and reopen saved deliverables to verify them.
+For a targeted DOCX read, pass word: {scope: "overview"} to list sections, word: {scope: "outline"} to list headings, or word: {scope: "search", query: "target text"} to find paragraphs. Read a specific section, paragraph, table, or cell by passing its scope and returned node ID inside word. Use charts, controls, styles, diagrams, comments, or fields to list those objects. Pass a returned object ID in the same scope to read details such as series, bindings, styles, diagram nodes, replies, or nested fields. The top-level id remains the document session ID. Pass nextOffset back as offset to continue. Paragraph and search ranges use UTF-16 offsets with an exclusive end. Use the revision from the same read when applying an edit.
 
 ### Browser
 Use browser_list to confirm accessible tab IDs, and browser_open when a new page is needed. Inspect the target using browser_read or browser_screenshot before acting. Navigate to confirmed URLs. Use a reliable selector or coordinates from the latest view to click, and confirm focus before typing. For uploads, verify the file and target control. For downloads, use the connected tab and verify the returned resource. Observe the outcome after navigation or interaction.

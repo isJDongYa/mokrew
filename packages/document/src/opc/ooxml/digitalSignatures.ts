@@ -8,10 +8,11 @@ import { ooxmlContentTypeForPart, parseOoxmlPackageModel } from './packageModel.
 import { updateOoxmlRelationships } from './relationships.js';
 import { processMarkupCompatibility } from './mce.js';
 import { childOoxmlElements, findOoxmlElements, getOoxmlAttribute, parseOoxmlXml } from './xmlAst.js';
+import type { OoxmlPartDrafts } from './xmlAst.js';
 
 const DIGITAL_SIGNATURE_RELATIONSHIP_PREFIX = 'http://schemas.openxmlformats.org/package/2006/relationships/digital-signature/';
 
-export function removeOoxmlDigitalSignatures(entries, model = parseOoxmlPackageModel(entries)) {
+export function removeOoxmlDigitalSignatures(entries, model = parseOoxmlPackageModel(entries), xmlParts?: OoxmlPartDrafts & { delete(path: string): boolean }) {
     const signatureTargets = new Set();
     const relationshipRemovals = [];
     for (const relationshipSet of model.relationshipSets) {
@@ -33,21 +34,22 @@ export function removeOoxmlDigitalSignatures(entries, model = parseOoxmlPackageM
     for (const { sourcePart, removeIds } of relationshipRemovals) {
         if (sourcePart && signatureTargets.has(sourcePart))
             continue;
-        const receipt = updateOoxmlRelationships(entries, sourcePart, { removeIds });
+        const receipt = updateOoxmlRelationships(entries, sourcePart, { removeIds }, xmlParts);
         for (const partPath of receipt.changedParts)
             changedParts.add(partPath);
     }
+    const current = xmlParts ?? entries;
     for (const partPath of signatureTargets) {
-        if (entries.delete(partPath))
+        if (current.delete(partPath))
             changedParts.add(partPath);
         const relationshipPart = relationshipPartForSource(partPath);
-        if (entries.delete(relationshipPart))
+        if (current.delete(relationshipPart))
             changedParts.add(relationshipPart);
     }
     const contentTypes = updateOoxmlContentTypes(entries, {
         cleanupOrphans: true,
         cleanupUnusedDefaults: true,
-    });
+    }, xmlParts);
     if (contentTypes.changed)
         changedParts.add('[Content_Types].xml');
     return Object.freeze({

@@ -1,14 +1,16 @@
 // @ts-nocheck
 import {
-  OOXML_NAMESPACE, cloneOoxmlNode, findOoxmlElements, getOoxmlAttribute, ooxmlName, serializeOoxmlXml, setOoxmlAttribute, visitOoxmlElements,
+  OOXML_NAMESPACE, cloneOoxmlNode, findOoxmlElements, getOoxmlAttribute, ooxmlName, setOoxmlAttribute, visitOoxmlElements,
 } from '@mokrew/document/opc/ooxml/index';
-import { readArchiveText, writeArchiveText, writeOoxmlArchive } from '@mokrew/document/opc/opc/package';
 import { zipSync } from 'fflate';
-import { parseDocxDocumentAst, projectDocxDocumentAst } from './ast/documentAst.js';
-import { parseWordAst } from './engine/wordDocumentEditor.part04.js';
-import { createRun } from './engine/wordDocumentEditor.part06.js';
+import { changedDocxXmlPart, createDocxXmlPartDraft } from './ast/xmlPart.js';
+import { compileDocxArchive } from './compiler/package.js';
+import { parseDocxDocumentAst } from './parser/document.js';
+import { projectDocxDocumentAst } from './render/projection.js';
+import { parseWordAst } from './editor/native/wordDocumentEditor.part04.js';
+import { createRun } from './editor/native/wordDocumentEditor.part06.js';
 import { deterministicWordIdentifier, directWordChild, isWord, wordAttribute, wordElement, wordName,
-  wordValElement } from './engine/wordDocumentEditor.part09.js';
+  wordValElement } from './editor/native/wordDocumentEditor.part09.js';
 import { documentBytesAfterMerge, flattenWordMailMergeRecord, individualWordMergeFiles, materializeWordMailMergeRecord, wordMergeFileName } from './wordMailMergeRuntime.js';
 
 const documentMime = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
@@ -28,10 +30,10 @@ export function exportWordMailMerge(ast, entries, filePath, request, clock, sign
     if (record.merge.skipped) throw new Error('The selected recipient is excluded by a DOCX mail merge rule');
     const lines = addressLines(source, record.merge.record);
     if (!lines.length) throw new Error('Map the recipient’s address fields before creating an envelope');
-    flattenWordMailMergeRecord(record, clock);
-    renderEnvelope(record.entries, ast.container.documentPart, lines, request.sender);
+    const flattened = flattenWordMailMergeRecord(record, filePath, clock);
+    const envelope = renderEnvelope(flattened, filePath, lines, request.sender);
     return { name: wordMergeFileName(filePath, 'envelope'), mime: documentMime,
-      base64: writeOoxmlArchive(record.entries).toString('base64') };
+      base64: compileDocxArchive(envelope, flattened.entries).toString('base64') };
   }
   if (request.destination === 'separate') {
     const files = Object.create(null);
@@ -46,31 +48,37 @@ export function exportWordMailMerge(ast, entries, filePath, request, clock, sign
       count: Object.keys(files).length, base64: Buffer.from(zipSync(files, { level: 1 })).toString('base64') };
   }
 
-  const joined = joinWordMergeRecipients(outputs, ast.container.documentPart, clock);
+  const joined = joinWordMergeRecipients(outputs, filePath, clock);
   if (request.destination === 'print') {
-    const projected = parseDocxDocumentAst(joined.entries, filePath);
-    return { ...projectDocxDocumentAst(projected, filePath, resources), recordCount: joined.count };
+    return { ...projectDocxDocumentAst(joined.ast, filePath, resources), recordCount: joined.count };
   }
-  const output = writeOoxmlArchive(joined.entries);
+  const output = compileDocxArchive(joined.ast, joined.entries);
   if (output.length > 24 * 1024 * 1024) throw new RangeError('The DOCX mail merge export exceeds 24 MiB');
   return { name: wordMergeFileName(filePath, 'merged'), mime: documentMime, count: joined.count, base64: output.toString('base64') };
 }
 
-function nativeBody(entries, path) {
-  return parseWordAst(readArchiveText(entries, path), path, entries);
+function parsedBody(record, editable) {
+  const main = record.ast.mainPart;
+  return parseWordAst(editable ? createDocxXmlPartDraft(main).tree : main.tree, main.path, record.entries);
 }
 
-function joinWordMergeRecipients(records, path, clock) {
+function refreshMergeBody(record, filePath, document) {
+  const main = record.ast.mainPart;
+  const xmlParts = record.ast.xmlParts.map(part => part.path === main.path ? changedDocxXmlPart(main.path, document) : part);
+  return parseDocxDocumentAst(record.entries, filePath, xmlParts, record.ast.sourceMissingTargets);
+}
+
+function joinWordMergeRecipients(records, filePath, clock) {
   let root;
   let output;
   let terminal;
   let count = 0;
   for (const record of records) {
-    flattenWordMailMergeRecord(record, clock);
-    const section = nativeBody(record.entries, path);
+    const flattened = flattenWordMailMergeRecord(record, filePath, clock);
+    const section = parsedBody(flattened, !root);
     const end = directWordChild(section.body, 'sectPr');
     if (!root) {
-      output = record.entries;
+      output = flattened;
       root = section;
       terminal = end;
       count++;
@@ -88,15 +96,14 @@ function joinWordMergeRecipients(records, path, clock) {
     }
     root.body.children.push(wordElement(root, 'p', [], [wordElement(root, 'pPr', [], [separator])]));
     const appended = { children: section.body.children.filter(node => node !== end).map(cloneOoxmlNode) };
-    reindexMergeRecipient(root, appended, count + 1, path);
+    reindexMergeRecipient(root, appended, count + 1, root.partPath);
     root.body.children.push(...appended.children);
     terminal = end ? cloneOoxmlNode(end) : undefined;
     if (terminal) root.body.children.push(terminal);
     count++;
   }
   if (!root) throw new Error('No selected DOCX recipients produced mail merge output');
-  writeArchiveText(output, path, serializeOoxmlXml(root.document));
-  return { entries: output, count };
+  return { ast: refreshMergeBody(output, filePath, root.document), entries: output.entries, count };
 }
 
 function reindexMergeRecipient(context, copy, number, path) {
@@ -171,10 +178,10 @@ function addressLines(source, row) {
   return [name, lookup('Company'), lookup('Address 1'), lookup('Address 2'), lookup('Address 3'), place, lookup('Country or Region')].filter(Boolean);
 }
 
-function renderEnvelope(entries, path, lines, returnAddress) {
+function renderEnvelope(record, filePath, lines, returnAddress) {
   if (returnAddress !== undefined && (typeof returnAddress !== 'string' || returnAddress.length > 2000
     || /[\u0000-\u0008\u000b-\u001f]/u.test(returnAddress.replace(/\r\n?/gu, '\n')))) throw new Error('Invalid DOCX return address');
-  const context = nativeBody(entries, path);
+  const context = parsedBody(record, true);
   const body = context.body;
   const address = (text, left, before) => wordElement(context, 'p', [], [
     wordElement(context, 'pPr', [], [
@@ -195,7 +202,7 @@ function renderEnvelope(entries, path, lines, returnAddress) {
       ]),
     ]),
   ];
-  writeArchiveText(entries, path, serializeOoxmlXml(context.document));
+  return refreshMergeBody(record, filePath, context.document);
 }
 
 function previewMergeEmails(records, source, subject, ast) {

@@ -3,7 +3,7 @@ import { object, stringValue } from './office-ribbon.js';
 import type { Fields } from './office-ribbon.js';
 import { wordFontFamily } from './word-typography.js';
 import type { WordTypography } from './word-typography.js';
-import { wordSourceOffset } from './word-paragraph-flow.js';
+import { wordSourceOffset } from './word/render/word-paragraph-flow.js';
 
 export type WordListRange = { startParagraphId: string; endParagraphId: string };
 

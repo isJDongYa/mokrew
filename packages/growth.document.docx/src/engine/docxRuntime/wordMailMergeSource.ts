@@ -1,7 +1,6 @@
 import { posix } from 'node:path';
 import { OOXML_NAMESPACE, firstOoxmlElement, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
-import { parseRelationships } from '@mokrew/document/opc/projection/xml';
-import { parseWordRecipientRules, wordExcludedRecipients, type WordRecipientRule } from './wordRecipientRules.js';
+import { parseWordRecipientRules, readWordMergeRelationship, wordExcludedRecipients, type WordMergePartReader, type WordRecipientRule } from './wordRecipientRules.js';
 
 export const maxWordMailMergeSourceBytes = 4 * 1024 * 1024;
 // Word reads its predefined data mappings by their position in w:odso.
@@ -17,7 +16,7 @@ type MergeMappings = Record<string, string>;
 export type WordMailMergeSource = { kind: 'missing' | 'external' | 'unsupported'; sourceName: string } | {
   kind: 'table'; sourceName: string; partPath: string; columns: string[]; records: string[][]; mappings: MergeMappings; recipientRules?: WordRecipientRule[]; excludedRecords?: number[];
 };
-type WordPackage = { readBuffer(path: string): Uint8Array | null; readText(path: string): string | undefined | null };
+type WordPackage = WordMergePartReader & { readBuffer(path: string): Uint8Array | null };
 type NativeMergeSettings = { odso?: { fieldMappings?: Array<{ name?: string; column?: number; mappedName?: string }> } };
 const relationshipAttrs = [OOXML_NAMESPACE.relationshipAttributes, OOXML_NAMESPACE.strictRelationshipAttributes];
 const knownRoles = new Set<string>([...wordRecipientRoles, 'Courtesy Title']);
@@ -131,7 +130,7 @@ export function parseWordMailMergeSource(pkg: WordPackage, settingsRoot: any, se
   const odso = firstOoxmlElement(merge, namespace, 'odso');
   const sources = [firstOoxmlElement(merge, namespace, 'dataSource'), odso && firstOoxmlElement(odso, namespace, 'src')];
   const id = sources.flatMap(node => relationshipAttrs.map(ns => getOoxmlAttribute(node, ns, 'id'))).find(Boolean);
-  const relation = id && parseRelationships(pkg, settingsPart).get(id);
+  const relation = id && readWordMergeRelationship(pkg, settingsPart, id);
   if (!relation || !relation.type.endsWith('/mailMergeSource')) return undefined;
   const partPath = relation.target as string;
   const sourceName = partPath.split(/[\\/]/u).at(-1)?.split(/[?#]/u, 1)[0] || 'Data source';
