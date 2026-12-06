@@ -160,7 +160,7 @@ function templateButton(app: Workbench, options: () => {
   const control = button(app.tr('chooseTemplate'), () => openTemplatePicker(app, { anchor: control, ...options() }),
     undefined, 'session-home-control session-template-button');
   const text = element('span');
-  control.replaceChildren(icon('file-text'), text, icon('chevron-down'));
+  control.replaceChildren(icon('file-text'), text, icon('chevron-right'));
   control.setAttribute('aria-haspopup', 'dialog');
   function update(name?: string): void {
     const label = name ?? app.tr('defaultSystemPrompt');
@@ -177,13 +177,17 @@ function createSessionHome(app: Workbench, host: HTMLElement): Panel {
   const wrapper = element('div', 'session session-home');
   const inner = element('div', 'session-home-inner');
   const heading = element('h1', 'session-home-title');
-  heading.append(element('span', 'session-home-mark', '响墨'), element('span', 'session-home-brand', 'mokrew'));
+  const mark = element('span', 'session-home-mark', '墨伴');
+  const brand = element('span', 'session-home-brand', 'Mokrew');
+  mark.lang = 'zh-CN';
+  brand.lang = 'en';
+  heading.append(mark, brand);
   const scope = element('div', 'session-home-scope');
   const workspace = element('select', 'session-workspace-select');
-  const association = element('label', 'session-home-control');
+  const association = element('label', 'session-home-control session-workspace-control');
   workspace.setAttribute('aria-label', app.tr('associateWorkspace'));
   workspace.addEventListener('change', () => app.newSession({ workspace: workspace.value || undefined }));
-  association.append(icon('folder'), workspace);
+  association.append(icon('folder'), workspace, icon('chevron-down'));
   const template = templateButton(app, () => {
     const draft = app.draft(key).value;
     return {
@@ -195,12 +199,12 @@ function createSessionHome(app: Workbench, host: HTMLElement): Panel {
     };
   });
   scope.append(association, template.control);
-  const header = element('div', 'tabrow window-header session-prompt-header');
-  header.append(element('h2', 'window-title', app.tr('sessionHome')), scope);
+  const header = element('div', 'tabrow window-header');
+  header.append(element('h2', 'window-title', app.tr('sessionHome')));
   const composer = createComposer(app, undefined, () => {}, active => wrapper.toggleAttribute('data-longform', active), home);
   const frame = element('div', 'composer-frame');
   frame.append(composer.feedback, composer.editor);
-  inner.append(heading, frame);
+  inner.append(heading, scope, frame);
   wrapper.append(inner);
   host.append(wrapper);
   let stamp = '';

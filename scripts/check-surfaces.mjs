@@ -288,6 +288,30 @@ try {
   await evaluate('document.querySelector(".login input").value = ' + entered + '; document.querySelector(".login").requestSubmit()');
   await until(() => evaluate('document.querySelectorAll(".dock").length === 2 && document.body.innerText.includes("Fixture Session")'), 'Web default Docks');
   assert.equal(await evaluate('document.querySelector(".session-workspace-select").value'), defaultId);
+  const homeLayout = `(() => {
+    const heading = document.querySelector('.session-home-title');
+    const scope = document.querySelector('.session-home-scope');
+    const composer = document.querySelector('.session-home .composer');
+    const title = heading.getBoundingClientRect();
+    const [mark, wordmark] = Array.from(heading.children, item => item.getBoundingClientRect());
+    const controls = scope.getBoundingClientRect();
+    const input = composer.getBoundingClientRect();
+    const controlStyles = Array.from(scope.querySelectorAll('.session-home-control, .session-workspace-select'),
+      control => getComputedStyle(control));
+    return {
+      brand: Array.from(heading.children, mark => mark.textContent).join(' '),
+      horizontal: mark.right < wordmark.left && Math.abs(mark.top + mark.bottom - wordmark.top - wordmark.bottom) <= 2,
+      aboveInput: controls.height > 0 && title.bottom <= controls.top && controls.bottom <= input.top,
+      aligned: Math.abs(controls.left - input.left) <= 1 && controls.right <= input.right + 1,
+      selectors: scope.matches(':has(.session-workspace-select):has(.session-template-button)'),
+      flatControls: controlStyles.every(style => style.borderWidth === '0px' && style.backgroundColor === 'rgba(0, 0, 0, 0)'),
+      header: Boolean(document.querySelector('.window-header .session-home-scope')),
+    };
+  })()`;
+  const expectedHomeLayout = {
+    brand: '墨伴 Mokrew', horizontal: true, aboveInput: true, aligned: true, selectors: true, flatControls: true, header: false,
+  };
+  assert.deepEqual(await evaluate(homeLayout), expectedHomeLayout, 'home controls sit between the title and composer');
   const browserSkill = join(runtime.store.paths.skills, 'web-reference');
   mkdirSync(browserSkill, { recursive: true });
   writeFileSync(join(browserSkill, 'SKILL.md'), '---\nname: Web reference fixture\ndescription: A browser reference check\n---\nRead the cited evidence.\n');
@@ -314,6 +338,13 @@ try {
   await until(async () => (await currentReferences()).length === 0, 'the Web draft clears both reference kinds');
   console.log('Web verified slash skills and managed file references in the home draft');
   await shot('chat-home-dark');
+  await resize(440, 695);
+  await until(() => evaluate('innerWidth === 440 && document.querySelectorAll(".dock").length === 1'), 'narrow home window');
+  if (!(await dockId('session'))) await rail('session');
+  assert.deepEqual(await evaluate(homeLayout), expectedHomeLayout, 'home controls stay aligned in a narrow window');
+  await shot('chat-home-narrow');
+  await resize(1280, 900);
+  await until(() => evaluate('innerWidth === 1280 && document.querySelectorAll(".dock").length === 2'), 'restored home window');
   const leftDock = await dockId('sessions');
   const centerDock = await dockId('session');
   const bounds = await evaluate('Array.from(document.querySelectorAll(".dock"), dock => dock.getBoundingClientRect().left)');
@@ -2180,8 +2211,8 @@ try {
   await openHome(secondaryGroup);
   assert.equal(await evaluate('document.querySelector(".session-workspace-select").value'), otherWorkspace.id);
   await evaluate('document.querySelector(".session-template-button").click()');
-  await until(() => evaluate(`Boolean(document.querySelector('[data-template-id="home-fixture"]'))`),
-    'chat home contains the template choice');
+  await until(() => evaluate(`Boolean(document.querySelector('.template-picker:modal [data-template-id="home-fixture"]'))`),
+    'chat home opens a modal template picker');
   await evaluate(`document.querySelector('[data-template-id="home-fixture"]').click()`);
   await fillComposer(homeInput);
   const homeAttachments = ['home-image.png', 'home-notes.txt'];
