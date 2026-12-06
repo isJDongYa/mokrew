@@ -10,6 +10,7 @@ const output = resolve(process.argv[3] ?? 'dist/test-results/pptx-scene3d');
 const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const load = module => import(pathToFileURL(join(tree,'node_modules/@mokrew',module)));
 const { createPptxDocumentSession } = await load('growth.document.pptx/dist/engine/pptxRuntime/session.js');
+const { compilePptxArchive } = await load('growth.document.pptx/dist/engine/pptxRuntime/compiler/package.js');
 const { readOoxmlArchive } = await load('document/dist/opc/opc/package.js');
 const file = join(fixtures,name);
 const original = readFileSync(file);
@@ -37,9 +38,11 @@ test('PPTX-P156/P157 parse the authored camera, light rig, material, bevel, and 
   } finally { session.close() }
 });
 
-test('PPTX-E185/E186/E260/E261 edit and reopen native 3D markup independently for the shape and still photo', () => {
+test('PPTX-E185/E186/E260/E261 edit and reopen native 3D markup independently for the shape and still photo', async () => {
   const session = open();
   try {
+    const initial = session.ast();
+    assert.equal((await session.validateSchema({})).invalidParts,0);
     const slideId = sceneSlide(session).id;
     const apply = (id,aspect,settings) => session.apply({kind:'presentation.setObject3d',slideId,shapeId:String(id),aspect,settings});
     assert.throws(() => apply(4,'format',{material:'custom'}),/3D material/u);
@@ -58,9 +61,19 @@ test('PPTX-E185/E186/E260/E261 edit and reopen native 3D markup independently fo
         bevelTop:{width:7,height:6,preset:'softRound'},bevelBottom:{width:2,height:2,preset:'relaxedInset'},
         extrusionColor:{color:'#37546A'},contourColor:{color:'#183245'},
       });
+      assert.deepEqual(session.preview({ view:'pptx-agent-ast',
+        selector:{ scope:'shape',page:3,shapeId:String(id),detail:true } }).pptx.shape.appearance3d,appearance);
+      const shapeNodeId = 'pptx:shape:' + slideId + ':' + id;
+      assert.deepEqual(session.ast().dirtyFields[shapeNodeId], ['drawing3dMarkup']);
     }
+    assert.strictEqual(session.ast().source,initial.source);
+    assert.strictEqual(session.ast().presentation.slides[0],initial.presentation.slides[0]);
+    assert.strictEqual(session.ast().presentation.slides[3],initial.presentation.slides[3]);
     assert.equal(session.state().legacyFallbackCount,0);
     const written = session.serialize();
+    const compiled = compilePptxArchive(session.ast(),archive);
+    assert.deepEqual(compiled.changedParts,['ppt/slides/slide3.xml']);
+    assert.deepEqual(Buffer.from(compiled.bytes),Buffer.from(written));
     const entries = readOoxmlArchive(written);
     for (const [part,data] of archive) if (part !== 'ppt/slides/slide3.xml') {
       assert.ok(Buffer.from(data).equals(Buffer.from(entries.get(part))),part);
@@ -76,6 +89,7 @@ test('PPTX-E185/E186/E260/E261 edit and reopen native 3D markup independently fo
         assert.deepEqual(target(reopened,id).appearance3d,target(session,id).appearance3d);
       }
       assert.equal(target(reopened,5).resourceId,target(session,5).resourceId);
+      assert.equal((await reopened.validateSchema({})).invalidParts,0);
     } finally { reopened.close() }
     mkdirSync(output,{recursive:true});
     writeFileSync(join(output,'pptx-73-native-scene3d-reopened.pptx'),written);

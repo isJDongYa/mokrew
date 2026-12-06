@@ -1,5 +1,6 @@
 import { numeric, object, records, stringValue } from './office-ribbon.js';
 import type { Fields } from './office-ribbon.js';
+import { slideGradientPaint } from './slide-gradient.js';
 
 const namespace = 'http://www.w3.org/2000/svg';
 const outlineWidths = { sm: 2, med: 3, lg: 5 };
@@ -81,32 +82,10 @@ export function slideBackgroundPattern(fill: Fields, width: number, height: numb
 }
 
 export function shapePaint(defs: SVGDefsElement, paint: Fields, width: number, height: number,
-  shapeRotation: number, resourceUrl: (resource: string) => Promise<string>, fallback = 'none', points = 12_700): string {
+  shapeRotation: number, resourceUrl: (resource: string) => Promise<string>, fallback = 'none', points = 12_700,
+  outlines: string[] = [], orientation?: DOMMatrixReadOnly, track?: (request: Promise<unknown>) => void): string {
   if (paint.kind === 'none') return 'none';
-  if (paint.kind === 'gradient') {
-    const stops = records(paint.stops).filter(stop => solid(stop));
-    if (!stops.length) return fallback;
-    const id = 'slide-gradient-' + ++nextPaint;
-    const angle = (numeric(paint.angle) - (paint.rotateWithShape === false ? shapeRotation : 0)) * Math.PI / 180;
-    const dx = Math.cos(angle), dy = Math.sin(angle);
-    const enclosing = (Math.abs(dx) + Math.abs(dy)) / 2;
-    const gradient = svg('linearGradient', { id,
-      x1: .5 - dx * enclosing, y1: .5 - dy * enclosing,
-      x2: .5 + dx * enclosing, y2: .5 + dy * enclosing });
-    if (paint.scaled === false) {
-      const length = (width * Math.abs(dx) + height * Math.abs(dy)) / 2;
-      gradient.setAttribute('gradientUnits', 'userSpaceOnUse');
-      gradient.setAttribute('x1', String(width / 2 - dx * length));
-      gradient.setAttribute('y1', String(height / 2 - dy * length));
-      gradient.setAttribute('x2', String(width / 2 + dx * length));
-      gradient.setAttribute('y2', String(height / 2 + dy * length));
-    }
-    for (const stop of [...stops].sort((a,b) => numeric(a.position) - numeric(b.position))) gradient.append(svg('stop', {
-      offset: numeric(stop.position) + '%', 'stop-color': solid(stop)!, 'stop-opacity': opacity(stop),
-    }));
-    defs.append(gradient);
-    return 'url(#' + id + ')';
-  }
+  if (paint.kind === 'gradient') return slideGradientPaint(defs, paint, width, height, shapeRotation, outlines, orientation, track) ?? fallback;
   if (paint.kind === 'pattern') return patternTile(defs, paint, points) ?? solid(object(paint.background)) ?? fallback;
   if (paint.kind === 'image' && typeof paint.resourceId === 'string') {
     const id = 'slide-image-fill-' + ++nextPaint;
@@ -142,7 +121,8 @@ function lineMarker(defs: SVGDefsElement, end: Fields, stroke: string) {
 }
 
 export function slideShapeGeometry(shape: Fields, effectiveFill: Fields, pointSize: (value: number) => string,
-  resourceUrl: (resource: string) => Promise<string>): SVGSVGElement | undefined {
+  resourceUrl: (resource: string) => Promise<string>, orientation?: DOMMatrixReadOnly,
+  track?: (request: Promise<unknown>) => void): SVGSVGElement | undefined {
   const geometry = object(shape.geometry);
   const view = object(geometry.view);
   const width = numeric(view.width), height = numeric(view.height);
@@ -156,8 +136,10 @@ export function slideShapeGeometry(shape: Fields, effectiveFill: Fields, pointSi
   vector.append(defs);
   const line = object(shape.line);
   const thickness = numeric(line.width) || (shape.type === 'connector' ? .75 : 0);
-  const fill = shapePaint(defs, effectiveFill, width, height, numeric(shape.rotation), resourceUrl);
-  const stroke = shapePaint(defs, line, width, height, numeric(shape.rotation), resourceUrl, shape.type === 'connector' ? '#4f6381' : 'none');
+  const outlines = effectiveFill.kind === 'gradient' || line.kind === 'gradient' ? paths.filter(path => path.fill !== 'none').map(path => stringValue(path.d)) : [];
+  const fill = shapePaint(defs, effectiveFill, width, height, numeric(shape.rotation), resourceUrl, 'none', 12_700, outlines, orientation, track);
+  const stroke = shapePaint(defs, line, width, height, numeric(shape.rotation),
+    resourceUrl, shape.type === 'connector' ? '#4f6381' : 'none', 12_700, outlines, orientation, track);
   const custom = records(line.dashPattern);
   const dash = custom.length ? custom.flatMap(segment => [numeric(segment.dash) / 100, numeric(segment.gap) / 100])
     : dashPresets[stringValue(line.dash)] ?? [];

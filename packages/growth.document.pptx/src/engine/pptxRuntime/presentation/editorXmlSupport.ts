@@ -17,9 +17,10 @@ import {
   setOoxmlAttribute,
 } from '@mokrew/document/opc/ooxml/xmlAst';
 import { inspectPptxPackage, pptxRelationshipsFor } from './package.js';
+import { allocatePptxNativeId, PPTX_MAX_SHAPE_ID, PPTX_MAX_SLIDE_ID } from '../ast/nodeIdentity.js';
+import { readPptxRetiredIds } from './identityMarkup.js';
 import { pptxAspectRatioMatches } from './aspectRatio.js';
 import { groupTopLevelPptxShapes, ungroupTopLevelPptxShape } from './shapeGrouping.js';
-import { createPptxTableGraphicFrame } from './tableCreation.js';
 import { createPptxChart } from './chartCreation.js';
 import { arrangeTopLevelPptxShapes } from './shapeArrangement.js';
 import { validatePptxTransitionEffect } from './transitionValidation.js';
@@ -274,11 +275,14 @@ function createTextBody(paragraphs, profile) {
   ]);
 }
 
-function replaceTextBodyParagraphs(textBody, paragraphs, profile) {
+function replaceTextBodyParagraphs(textBody, paragraphs, profile, paragraphOrigins) {
+  const authored = paragraphOrigins ? elementChildrenInNamespace(textBody, 'p', profile.drawingml) : [];
   textBody.children = textBody.children.filter((child) => child.kind !== 'element' || child.name.localName !== 'p');
   const extensionIndex = textBody.children.findIndex((child) => child.kind === 'element' && child.name.localName === 'extLst');
-  const insertion = paragraphs.map((paragraph) => {
-    const node = paragraphElement(paragraph, profile);
+  const insertion = paragraphs.map((paragraph, index) => {
+    const preserved = authored[paragraphOrigins?.[index]];
+    if (preserved) return preserved;
+    const node = paragraphElement(paragraph, profile, Boolean(paragraphOrigins));
     // Some producers declare the DrawingML namespace only on each authored paragraph.
     setOoxmlAttribute(node, ooxmlName('xmlns', 'a', OOXML_NAMESPACE.xmlns), profile.drawingml);
     return node;
@@ -287,7 +291,7 @@ function replaceTextBodyParagraphs(textBody, paragraphs, profile) {
   else textBody.children.splice(extensionIndex, 0, ...insertion);
 }
 
-function paragraphElement(paragraph, profile) {
+function paragraphElement(paragraph, profile, softBreaks = false) {
   const properties = [];
   if (paragraph.alignment !== undefined) properties.push({ name: ooxmlName('', 'algn', ''), value: paragraphAlignment(paragraph.alignment) });
   if (paragraph.level !== undefined) properties.push({ name: ooxmlName('', 'lvl', ''), value: String(nonnegativeInteger(paragraph.level, 'paragraph level')) });
@@ -321,6 +325,10 @@ function paragraphElement(paragraph, profile) {
   const children = [];
   if (properties.length > 0 || paragraphPropertyChildren.length > 0) children.push(ooxmlElement(ooxmlName('a', 'pPr', profile.drawingml), properties, paragraphPropertyChildren));
   for (const run of paragraph.runs) {
+    if (softBreaks && run.break === true) {
+      children.push(ooxmlElement(ooxmlName('a', 'br', profile.drawingml)));
+      continue;
+    }
     const runProperties = textCharacterPropertiesElement('rPr', run, profile, { hyperlink: true });
     children.push(ooxmlElement(ooxmlName('a', 'r', profile.drawingml), [], [
       ...(runProperties ? [runProperties] : []),
@@ -497,9 +505,8 @@ function bulletElement(bullet, profile) {
 
 function textElement(value, profile) {
   const text = string(value, 'run text');
-  return ooxmlElement(ooxmlName('a', 't', profile.drawingml), text.startsWith(' ') || text.endsWith(' ')
-    ? [{ name: ooxmlName('xml', 'space', 'http://www.w3.org/XML/1998/namespace'), value: 'preserve' }]
-    : [], [{ kind: 'text', value: text }]);
+  // DrawingML a:t is xs:string, so its whitespace is preserved without an xml:space attribute.
+  return ooxmlElement(ooxmlName('a', 't', profile.drawingml), [], [{ kind: 'text', value: text }]);
 }
 
 function ensureTransform(shape, profile) {
@@ -569,15 +576,39 @@ export function setShapePaint(container, fill, profile) {
     if (!Array.isArray(fill.stops) || fill.stops.length < 2 || fill.stops.length > 256) {
       throw new TypeError('PPTX gradient requires 2 to 256 color stops');
     }
-    const angle = finite(fill.angle ?? 0, 'angle');
-    const nativeAngle = (Math.round(angle * 60_000) % 21_600_000 + 21_600_000) % 21_600_000;
+    const strict = profile.drawingml === OOXML_NAMESPACE.strictDrawingml;
+    const relativeRectangle = (name, bounds) => node(name, Object.fromEntries(
+      ['l', 't', 'r', 'b'].flatMap(key => {
+        if (bounds[key] === undefined) return [];
+        const offset = Math.round(finite(bounds[key], key) * 1000);
+        if (offset < -2_147_483_648 || offset > 2_147_483_647) throw new RangeError('DrawingML rectangle offset is outside ST_Percentage');
+        return [[key, strict ? offset / 1000 + '%' : offset]];
+      }),
+    ));
     const stops = fill.stops.map(item => ({
       item, position: Math.round(percentageNumber(item.position, 'position') * 1000),
     })).sort((a, b) => a.position - b.position);
-    setPaintElement(container, node('gradFill', { rotWithShape: fill.rotateWithShape === false ? 0 : 1 }, [
-      node('gsLst', {}, stops.map(({ item, position }) => node('gs', { pos: position }, [color(item)]))),
-      node('lin', { ang: nativeAngle, scaled: fill.scaled === false ? 0 : 1 }),
-    ]));
+    const children = [
+      node('gsLst', {}, stops.map(({ item, position }) => node('gs', {
+        pos: strict ? Math.round(position / 10) / 100 + '%' : position,
+      }, [color(item)]))),
+    ];
+    if (fill.path) {
+      const type = fill.path.type;
+      if (type !== undefined && !['circle', 'rect', 'shape'].includes(type)) throw new TypeError('Unknown DrawingML path gradient');
+      children.push(node('path', type === undefined ? {} : { path: type },
+        fill.path.bounds ? [relativeRectangle('fillToRect', fill.path.bounds)] : []));
+    } else {
+      const angle = finite(fill.angle ?? 0, 'angle');
+      const nativeAngle = (Math.round(angle * 60_000) % 21_600_000 + 21_600_000) % 21_600_000;
+      children.push(node('lin', { ang: nativeAngle, scaled: fill.scaled === true ? 1 : 0 }));
+    }
+    if (fill.tileBounds) children.push(relativeRectangle('tileRect', fill.tileBounds));
+    const { flip } = fill;
+    if (flip !== undefined && !['none', 'x', 'y', 'xy'].includes(flip)) throw new TypeError('Unknown DrawingML gradient tile flip');
+    setPaintElement(container, node('gradFill', {
+      rotWithShape: fill.rotateWithShape === false ? 0 : 1, ...(flip === undefined ? {} : { flip }),
+    }, children));
   } else if (fill?.kind === 'pattern') {
     const preset = nonemptyString(fill.preset, 'pattern preset');
     if (!/^(?:pct(?:5|10|20|25|30|40|50|60|70|75|80|90)|(?:lt|dk|nar)(?:Horz|Vert)|(?:lt|dk|wd)(?:Up|Dn)Diag|horz|vert|cross|diagCross|upDiag|dnDiag|dashHorz|dashVert|dashUpDiag|dashDnDiag|smCheck|lgCheck|smGrid|lgGrid|dotGrid|smConfetti|lgConfetti|horzBrick|diagBrick|solidDmnd|openDmnd|dotDmnd|plaid|sphere|weave|divot|shingle|wave|trellis|zigZag)$/u.test(preset)) {
@@ -596,9 +627,11 @@ export function setShapePaint(container, fill, profile) {
 function solidFillElement(color, transparency, profile) {
   const srgbChildren = [];
   if (transparency !== undefined) {
-    const value = percentageNumber(transparency, 'transparency');
+    const value = 100 - percentageNumber(transparency, 'transparency');
+    const opacity = profile.drawingml === OOXML_NAMESPACE.strictDrawingml
+      ? Math.round(value * 100) / 100 + '%' : String(Math.round(value * 1000));
     srgbChildren.push(ooxmlElement(ooxmlName('a', 'alpha', profile.drawingml), [
-      { name: ooxmlName('', 'val', ''), value: String(Math.round((100 - value) * 1000)) },
+      { name: ooxmlName('', 'val', ''), value: opacity },
     ]));
   }
   return ooxmlElement(ooxmlName('a', 'solidFill', profile.drawingml), [], [
@@ -689,7 +722,10 @@ export function replaceTextBodyCharacters(body, paragraphs) {
 function setElementText(element, value) {
   element.children = element.children.filter(({ kind }) => kind !== 'text' && kind !== 'cdata');
   element.children.unshift({ kind: 'text', value });
-  setOoxmlAttribute(element, ooxmlName('xml', 'space', 'http://www.w3.org/XML/1998/namespace'), value.startsWith(' ') || value.endsWith(' ') ? 'preserve' : undefined);
+  const drawingText = element.name.localName === 't'
+    && [OOXML_NAMESPACE.drawingml, OOXML_NAMESPACE.strictDrawingml].includes(element.name.namespaceUri);
+  setOoxmlAttribute(element, ooxmlName('xml', 'space', OOXML_NAMESPACE.xml),
+    !drawingText && (value.startsWith(' ') || value.endsWith(' ')) ? 'preserve' : undefined);
 }
 
 function validateParagraphs(value) {
@@ -743,18 +779,14 @@ function validateBounds(value) {
   return Object.freeze(bounds);
 }
 
-function allocateSlideId(slides) {
-  const ids = slides.map(({ id }) => Number(id)).filter(Number.isSafeInteger);
-  let candidate = Math.max(255, ...ids) + 1;
-  while (slides.some(({ id }) => id === String(candidate))) candidate += 1;
-  return String(candidate);
+function allocateSlideId(slides, retired = [], preferred) {
+  return allocatePptxNativeId([...slides.map(({ id }) => id), ...retired], 256, PPTX_MAX_SLIDE_ID, preferred);
 }
 
-function allocateShapeId(slideRoot) {
-  const ids = allShapeNodes(slideRoot).map(shapeIdentity).map(Number).filter(Number.isSafeInteger);
-  let candidate = Math.max(1, ...ids) + 1;
-  while (ids.includes(candidate)) candidate += 1;
-  return String(candidate);
+function allocateShapeId(slideRoot, preferred = undefined) {
+  const ids = allShapeNodes(slideRoot).map(shapeIdentity);
+  ids.push('1', ...readPptxRetiredIds(slideRoot, 1, PPTX_MAX_SHAPE_ID));
+  return allocatePptxNativeId(ids, 1, PPTX_MAX_SHAPE_ID, preferred);
 }
 
 function allocateRelationshipId(relationships) {

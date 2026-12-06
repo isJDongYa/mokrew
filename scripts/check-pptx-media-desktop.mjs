@@ -93,7 +93,25 @@ export async function checkPptxMediaDesktop(context) {
   assert.deepEqual(saved['ppt/slides/slide3.xml'], original['ppt/slides/slide3.xml']);
 
   await reopenSavedOffice(name, canvas);
-  await until(() => exists(active(1) + ' .office-slide-media-frame img'), 'render the replacement poster on native reopen');
+  const reopenedPoster = active(1) + ' [data-slide-text-object="slide:90"] .office-slide-media-frame img';
+  await until(() => evaluate(ui(reopenedPoster) + '?.naturalWidth > 0'), 'decode the replacement poster on native reopen');
+  const posterBytes = readFileSync(join(project, posterName)).toString('base64');
+  assert.equal(await evaluate(`(async () => {
+    const actual = ${ui(reopenedPoster)};
+    const bytes = Uint8Array.from(atob(${JSON.stringify(posterBytes)}), character => character.charCodeAt(0));
+    const expected = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
+    if (actual.naturalWidth !== expected.width || actual.naturalHeight !== expected.height) return false;
+    const bounds = actual.getBoundingClientRect();
+    if (bounds.width <= 0 || bounds.height <= 0) return false;
+    const pixels = new OffscreenCanvas(expected.width, expected.height).getContext('2d', { willReadFrequently: true });
+    const draw = image => {
+      pixels.clearRect(0, 0, expected.width, expected.height);
+      pixels.drawImage(image, 0, 0);
+      return pixels.getImageData(0, 0, expected.width, expected.height).data;
+    };
+    const witness = draw(expected);
+    return draw(actual).every((channel, index) => channel === witness[index]);
+  })()`), true, 'the visible reopened poster matches the selected test1 image pixels');
   await shot('checklist-pptx-55-media-reopened-poster');
   assert.equal((await openedShape('90')).playback.startDelayMs, 220);
   assert.equal((await openedShape('91')).playback.startDelayMs, 120);
@@ -125,6 +143,23 @@ export async function checkPptxMediaDesktop(context) {
   })()`), 'the replacement video loads the newly associated subtitle');
   await shot('checklist-pptx-55-native-video-audio-captions');
   await hit('exit the slideshow', dialog + ' button[aria-label="关闭"]');
+
+  const insertions = (await read())[1].elements.filter(shape => shape.mimeType === 'video/webm' || shape.mimeType === 'audio/wav');
+  assert.deepEqual(insertions.map(shape => shape.type).sort(), ['audio', 'video']);
+  await navigate(2);
+  await mouseClick(command('从当前页放映'));
+  for (const shape of insertions) {
+    const object = dialog + ' [data-presentation-shape=' + JSON.stringify(shape.id) + ']';
+    await hit('start inserted ' + shape.type + ' on the reopened slide', object + ' button[aria-label="播放媒体"]');
+    const player = object + ' ' + shape.type;
+    await until(() => evaluate(`(() => {
+      const player = ${ui(player)};
+      return player && player.readyState >= 2 && player.currentTime > .05
+        && (player.tagName === 'AUDIO' || player.videoWidth > 0);
+    })()`), 'decode and play the actual inserted ' + shape.type + ' on the reopened slide');
+  }
+  await shot('checklist-pptx-55-inserted-media-reopened');
+  await hit('exit the slide with the inserted media', dialog + ' button[aria-label="关闭"]');
   if (savedChecklistSamples) {
     mkdirSync(savedChecklistSamples, { recursive: true });
     copyFileSync(join(project, name), join(savedChecklistSamples, 'pptx-55-media-desktop-reopened.pptx'));

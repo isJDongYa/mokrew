@@ -63,9 +63,15 @@ export async function checkPptxTransitionSoundDesktop(context) {
 
   await reopenSavedOffice(name, page);
   await edit();
-  await slide(2);
+  await slide(1);
   await hit('open Slide show tools', activeTab('放映'));
   await mouseClick(ribbon + ' button[aria-label="从当前页放映"]');
+  await contains('Breakwater sound cue');
+  await until(() => evaluate(`(() => {
+    const media = ${ui(audio)};
+    return media?.currentSrc.startsWith('blob:') && !media.loop && media.currentTime > .02;
+  })()`), 'play the original single-shot transition cue after cold reopen');
+  await hit('go to the new looping transition cue', next);
   await contains('Push transition');
   const playing = await until(() => evaluate(`(() => {
     const media = ${ui(audio)};
@@ -86,5 +92,5 @@ export async function checkPptxTransitionSoundDesktop(context) {
     copyFileSync(path, join(savedChecklistSamples, 'pptx-53-transition-sound-desktop-reopened.pptx'));
   }
   await toggleMax(false);
-  passed('PPTX-E273', 'PPTX-P226');
+  passed('PPTX-P202', 'PPTX-E273', 'PPTX-P226');
 }

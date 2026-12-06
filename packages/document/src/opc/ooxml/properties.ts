@@ -17,16 +17,22 @@ const CUSTOM_VALUE_NAMESPACE = 'http://schemas.openxmlformats.org/officeDocument
 const STRICT_CUSTOM_NAMESPACE = 'http://purl.oclc.org/ooxml/officeDocument/customProperties';
 const STRICT_CUSTOM_VALUE_NAMESPACE = 'http://purl.oclc.org/ooxml/officeDocument/docPropsVTypes';
 const XMLNS_NAMESPACE = 'http://www.w3.org/2000/xmlns/';
-const CUSTOM_PROPERTY_FORMAT_ID = '{D5CDD505-2E9C-101B-9397-08002B2CF9AE}';
+export const CUSTOM_PROPERTY_FORMAT_ID = '{D5CDD505-2E9C-101B-9397-08002B2CF9AE}';
 const customTextTypes = new Set(['lpwstr', 'lpstr', 'bstr']);
 
 type PropertyDraftOptions = { model?: ReturnType<typeof parseOoxmlPackageModel>; xmlParts?: OoxmlPartDrafts };
 
 export function applyOoxmlCustomPropertyCommand(entries, command: Record<string, unknown>, options?: PropertyDraftOptions) {
+    const { name, mutation } = normalizeOoxmlCustomPropertyCommand(command);
+    return updateOoxmlPackageProperties(entries, { custom: { [name]: mutation } }, options);
+}
+
+export function normalizeOoxmlCustomPropertyCommand(command: Record<string, unknown>) {
     const name = typeof command.name === 'string' ? command.name.trim() : '';
     if (!name || Array.from(name).length > 255) throw new TypeError('请输入 1 至 255 个字符的自定义属性名称');
     const mutation = command.remove === true ? null : editableCustomValue(command.valueType, command.value);
-    return updateOoxmlPackageProperties(entries, { custom: { [name]: mutation } }, options);
+    validateCustomPropertyName(name);
+    return { name, mutation };
 }
 
 function editableCustomValue(type: unknown, value: unknown): { type: string; value: string | number | boolean } {
@@ -43,17 +49,22 @@ function editableCustomValue(type: unknown, value: unknown): { type: string; val
 }
 
 export function updateOoxmlPackageProperties(entries, update, { model: currentModel, xmlParts }: PropertyDraftOptions = {}) {
-    validatePropertyUpdate(update);
+    const propertyEntries = {
+        core: Object.entries(update.core ?? {}),
+        extended: Object.entries(update.extended ?? {}),
+        custom: update.custom instanceof Map ? [...update.custom] : Object.entries(update.custom ?? {}),
+    };
+    validatePropertyUpdate(propertyEntries);
     const model = currentModel ?? parseOoxmlPackageModel(entries, { allowEquivalentDefaults: true });
     const changedParts = new Set();
-    const requestedKinds = ['core', 'extended', 'custom'].filter((kind) => Object.keys(update[kind] ?? {}).length > 0);
+    const requestedKinds = ['core', 'extended', 'custom'].filter((kind) => propertyEntries[kind].length > 0);
     const paths = { ...model.propertyParts };
     const relationshipMutations = [];
     const contentTypeOverrides = {};
     const usedRelationshipIds = new Set(model.relationshipSets.find(({ sourcePart }) => sourcePart === '')?.relationships.map(({ id }) => id) ?? []);
     const relationshipBase = officeDocumentRelationshipBase(model);
     for (const kind of requestedKinds) {
-        if (paths[kind] || Object.values(update[kind]).every(value => value === null))
+        if (paths[kind] || propertyEntries[kind].every(([, value]) => value === null))
             continue;
         const partPath = uniquePropertyPartPath(xmlParts ?? entries, kind);
         paths[kind] = partPath;
@@ -84,7 +95,7 @@ export function updateOoxmlPackageProperties(entries, update, { model: currentMo
     if (update.extended && paths.extended && editExtendedProperties(entries, paths.extended, update.extended, xmlParts)) {
         changedParts.add(paths.extended);
     }
-    if (update.custom && paths.custom && editCustomProperties(entries, paths.custom, update.custom, xmlParts))
+    if (propertyEntries.custom.length && paths.custom && editCustomProperties(entries, paths.custom, propertyEntries.custom, xmlParts))
         changedParts.add(paths.custom);
     return Object.freeze({
         changed: changedParts.size > 0,
@@ -172,8 +183,8 @@ function editCustomProperties(entries, partPath, update, xmlParts) {
         return prefix;
     };
     let changed = false;
-    for (const [name, mutation] of Object.entries(update)) {
-        const existing = byName.get(name);
+    for (const [name, mutation] of update) {
+        let existing = byName.get(name);
         if (mutation === null) {
             if (existing) {
                 removeElement(root, existing);
@@ -181,6 +192,13 @@ function editCustomProperties(entries, partPath, update, xmlParts) {
                 changed = true;
             }
             continue;
+        }
+        if (existing && mutation.propertyId !== undefined
+            && Number(getOoxmlAttribute(existing, undefined, 'pid')) !== mutation.propertyId) {
+            removeElement(root, existing);
+            byName.delete(name);
+            existing = undefined;
+            changed = true;
         }
         const text = customPropertyText(mutation);
         if (existing) {
@@ -194,10 +212,11 @@ function editCustomProperties(entries, partPath, update, xmlParts) {
             }
             continue;
         }
-        maxPropertyId += 1;
+        const propertyId = mutation.propertyId ?? maxPropertyId + 1;
+        maxPropertyId = Math.max(maxPropertyId, propertyId);
         const property = ooxmlElement(ooxmlName(root.name.prefix, 'property', namespace), [
             { name: ooxmlName('', 'fmtid', ''), value: CUSTOM_PROPERTY_FORMAT_ID },
-            { name: ooxmlName('', 'pid', ''), value: String(maxPropertyId) },
+            { name: ooxmlName('', 'pid', ''), value: String(propertyId) },
             { name: ooxmlName('', 'name', ''), value: name },
         ], [customValueElement(mutation.type, text, valueNamespace, valuePrefix())]);
         root.children.push(property);
@@ -215,12 +234,12 @@ function customValueElement(type, value, namespace, prefix) {
     return ooxmlElement(ooxmlName(prefix, type, namespace), [], [{ kind: 'text', value }]);
 }
 function validatePropertyUpdate(update) {
-    for (const [name, value] of Object.entries(update.core ?? {})) {
+    for (const [name, value] of update.core) {
         validatedPropertyName(name);
         if (value !== null && typeof value !== 'string')
             throw new TypeError(`OOXML core property must be a string: ${name}`);
     }
-    for (const [name, value] of Object.entries(update.extended ?? {})) {
+    for (const [name, value] of update.extended) {
         validatedPropertyName(name);
         if (value !== null && !['string', 'number', 'boolean'].includes(typeof value)) {
             throw new TypeError(`OOXML extended property has an invalid value: ${name}`);
@@ -228,12 +247,20 @@ function validatePropertyUpdate(update) {
         if (typeof value === 'number' && !Number.isFinite(value))
             throw new TypeError(`OOXML extended property number must be finite: ${name}`);
     }
-    for (const [name, mutation] of Object.entries(update.custom ?? {})) {
-        if (!name.trim() || Array.from(name).length > 255 || /[\x00-\x1f\x7f]/u.test(name)) {
-            throw new TypeError('OOXML custom property name is invalid: ' + name);
-        }
-        if (mutation)
+    for (const [name, mutation] of update.custom) {
+        validateCustomPropertyName(name);
+        if (mutation) {
+            if (mutation.propertyId !== undefined && (!Number.isInteger(mutation.propertyId)
+                || mutation.propertyId < 2 || mutation.propertyId > 2_147_483_647)) {
+                throw new RangeError('OOXML custom property ID must be in the signed 32-bit range starting from 2');
+            }
             customPropertyText(mutation);
+        }
+    }
+}
+function validateCustomPropertyName(name) {
+    if (!name.trim() || Array.from(name).length > 255 || /[\x00-\x1f\x7f]/u.test(name)) {
+        throw new TypeError('OOXML custom property name is invalid: ' + name);
     }
 }
 function validatedPropertyName(name) {

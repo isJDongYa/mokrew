@@ -5,26 +5,32 @@ import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
 import { OOXML_NAMESPACE, SUPPORTED_PPTX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
 import { ooxmlContentTypeForPart } from '@mokrew/document/opc/ooxml/packageModel';
 import { parseInkMl } from '@mokrew/document/opc/ooxml/ink-ml';
-import { officeMathLinearSource, parseOfficeMathElement } from '@mokrew/document/opc/ooxml/office-math';
+import { officeMathLinearSource } from '@mokrew/document/opc/ooxml/office-math';
 import { parseOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
 import { sheetRange } from '@mokrew/document/sheet-layout';
 import { chartWorkbook } from '@mokrew/document/drawing/chart-workbook';
 import { readDrawingShapeGeometry, readDrawingTextWarpProperties } from '@mokrew/document/drawing/shape-geometry';
 import { editablePptxPlotType } from './chartTypes.js';
 import { readPptxChartAppearance } from './chartAppearance.js';
+import { readPptxChartSeriesSources } from '../parser/chartSources.js';
 import {
   chartExtensionNamespace, readPptxChartAxes, readPptxChartExtension, readPptxChartStyleParts, readPptxTransitionalChartProperties,
 } from './chartSourceProperties.js';
 import { parsePptxCoordinate } from './coordinates.js';
-import { describePptxModel3d, pptxModel3dNamespace } from './model3d.js';
+import { describePptxModel3d, pptxModel3dNamespace } from '../parser/model3d.js';
+import { sourcePptxDrawing3dMarkup } from '../parser/markup.js';
+import { freezePptxTextMarkup } from '../ast/textBody.js';
 import { pptxRelationshipsFor } from './package.js';
-import { parsePptxDiagram } from './diagramModel.js';
+import { parsePptxDiagram, projectPptxDiagramMarkup } from './diagramModel.js';
 import { readPptxDecorativeObject } from './decorativeObjects.js';
 import { projectPptxTextScene } from './textAppearance.js';
 import { readPptxTableTrackId } from './tableTracks.js';
 import { PPTX_TABLE_CELL_LINES } from './tablePaint.js';
-import { PPTX_MEDIA_TRACK_RELATIONSHIP } from './editorConstants.js';
+import { parsePptxMediaPicture } from '../parser/media.js';
+import { parsePptxDrawingAction } from '../parser/drawingAction.js';
+import { pptxOfficeMathRoot, projectPptxOfficeMath } from '../parser/mathMarkup.js';
 import { PPTX_PHOTO_EXTENSION_URI, PPTX_SVG_EXTENSION_URI, PPTX_SVG_MIME, isPptxSvg, pptxNaturalPictureSize } from './pictureResources.js';
+import { readPptxPictureEffectMarkup, projectPptxPictureEffectMarkup } from '../ast/pictureEffectMarkup.js';
 
 const DEFAULT_BOUNDS = Object.freeze({ x: 0, y: 0, width: 0, height: 0 });
 const THEME_FONT_KEYS = Object.freeze({
@@ -49,11 +55,26 @@ export function pptxTableThemeColors(theme) {
     .map(([role, key]) => [role, colors[key]])) });
 }
 
-export function parsePptxTableStyleCatalog(entries, part, themes) {
+export function pptxTableStyleThemeKey(theme) {
+  if (!theme?.partPath) return 'default';
+  const roles = Object.entries(PPTX_STANDARD_COLOR_MAP);
+  const mapping = roles.map(([role, fallback]) => theme.colorMap?.[role] ?? fallback);
+  return theme.overridePartPath || roles.some(([, fallback], index) => fallback !== mapping[index])
+    ? JSON.stringify([theme.partPath, theme.overridePartPath ?? '', mapping]) : theme.partPath;
+}
+
+export function parsePptxTableStyleCatalog(entries, part, themes, packageModel, addResource) {
   const root = part && rootElement(processMarkupCompatibility(
     parseOoxmlXml(readArchiveText(entries, part.partPath), part.partPath), SUPPORTED_PPTX_NAMESPACES,
   ));
+  const source = part && root ? Object.freeze({ partPath: part.partPath, root: freezePptxTextMarkup(root) }) : undefined;
+  return projectPptxTableStyleCatalog(source, themes, { entries, packageModel, addResource });
+}
+
+export function projectPptxTableStyleCatalog(source, themes, resources) {
+  const root = source?.root;
   const nodes = elementChildren(root, 'tblStyle');
+  const context = source && withPptxPartRelationships(resources, source.partPath);
   const definitions = new Map(nodes.filter(node => /^\{[A-F0-9]{8}(?:-[A-F0-9]{4}){3}-[A-F0-9]{12}\}$/iu.test(attribute(node, 'styleId') ?? ''))
     .map(node => [attribute(node, 'styleId').toUpperCase(), node]));
   const choices = new Map([[BUILTIN_MEDIUM_TABLE, 'Medium Style 2 – Accent 1'], [BUILTIN_GRID_TABLE, 'No Style, Table Grid']]);
@@ -61,9 +82,10 @@ export function parsePptxTableStyleCatalog(entries, part, themes) {
   const resolve = theme => Object.freeze({
     [BUILTIN_MEDIUM_TABLE]: builtinTableStyle(theme, true),
     [BUILTIN_GRID_TABLE]: builtinTableStyle(theme, false),
-    ...Object.fromEntries([...definitions].map(([id, node]) => [id, parseTableStyleRegions(node, theme)])),
+    ...Object.fromEntries([...definitions].map(([id, node]) => [id, parseTableStyleRegions(node, theme, context)])),
   });
   return Object.freeze({
+    ...(source ? { source } : {}),
     defaultId: attribute(root, 'def')?.toUpperCase(),
     choices: Object.freeze([...choices].map(([id, name]) => Object.freeze({ id, name }))),
     themes: Object.freeze(Object.fromEntries([...themes, ['default', undefined]].map(([path, theme]) => [path, resolve(theme)]))),
@@ -88,32 +110,126 @@ function builtinTableStyle(theme, medium) {
   });
 }
 
-function parseTableStyleRegions(style, theme) {
-  const themeWithAliases = { ...theme, colors: pptxTableThemeColors(theme) };
-  return Object.freeze(Object.fromEntries(TABLE_STYLE_REGIONS.flatMap(region => {
+function parseTableStyleRegions(style, theme, context) {
+  const themeWithAliases = tableReferenceTheme(theme);
+  const tableContext = { ...context, tablePaint: true };
+  const background = firstChild(style, 'tblBg');
+  const regions = TABLE_STYLE_REGIONS.flatMap(region => {
     const node = firstChild(style, region);
     if (!node) return [];
     const properties = firstChild(node, 'tcStyle');
     const rawBorders = firstChild(properties, 'tcBdr');
     const borders = Object.fromEntries(Object.entries(TABLE_STYLE_LINE_NAMES).flatMap(([side, localName]) => {
-      const line = parseLine(firstChild(rawBorders, localName), themeWithAliases);
-      return line ? [[side, line]] : [];
-    }));
-    const rawText = firstChild(node, 'tcTxStyle');
-    const paint = parseColorNode(elementChildren(rawText).find(isColorNode), themeWithAliases);
-    const fontRef = attribute(firstChild(rawText, 'fontRef'), 'idx');
-    const text = rawText && Object.freeze(compact({
-      ...paint,
-      bold: tableStyleSwitch(attribute(rawText, 'b')),
-      italic: tableStyleSwitch(attribute(rawText, 'i')),
-      fontFamily: fontRef === 'major' ? theme?.fonts?.majorLatin : fontRef === 'minor' ? theme?.fonts?.minorLatin : undefined,
+      const wrapper = firstChild(rawBorders, localName);
+      const direct = parseLine(wrapper, themeWithAliases, 'ln', tableContext);
+      const reference = readTableStyleReference(wrapper, 'lnRef', themeWithAliases);
+      const format = themeFormatNodes.get(themeWithAliases);
+      const indexed = reference?.index > 0 ? elementChildren(firstChild(format?.node, 'lnStyleLst'))[reference.index - 1] : undefined;
+      const resolved = indexed && parseLine({ children:[indexed] },
+        { ...themeWithAliases, placeholderColor:reference }, 'ln', withPptxPartRelationships(tableContext, format.partPath));
+      if (direct) return [[side, direct]];
+      if (!reference) return [];
+      return [[side, Object.freeze({ ...(resolved ?? (reference.index === 0 ? { kind:'none' } : {})), lineReference:reference })]];
     }));
     return [[region, Object.freeze(compact({
-      fill: parseFill(firstChild(properties, 'fill'), themeWithAliases),
+      ...parseTableStyleFill(properties, themeWithAliases, tableContext),
       borders: Object.keys(borders).length ? Object.freeze(borders) : undefined,
-      text,
+      text: parseTableTextStyle(firstChild(node, 'tcTxStyle'), themeWithAliases),
+      cell3D: tablePaintMarkup(firstChild(properties, 'cell3D')),
     }))]];
-  })));
+  });
+  if (background) regions.unshift(['tblBg', Object.freeze(compact({
+    ...parseTableStyleFill(background, themeWithAliases, tableContext),
+    ...parseTableStyleEffects(background, themeWithAliases),
+  }))]);
+  return Object.freeze(Object.fromEntries(regions));
+}
+
+function tableReferenceTheme(theme) {
+  const effective = { ...theme, colors:pptxTableThemeColors(theme) };
+  const source = themeFormatNodes.get(theme);
+  if (source) themeFormatNodes.set(effective, source);
+  return effective;
+}
+
+function withPptxPartRelationships(context, partPath) {
+  if (!context || !partPath || !context.packageModel) return context;
+  const relationships = pptxRelationshipsFor(context.packageModel, partPath);
+  return { ...context, relationshipMap: new Map(relationships.map(relationship => [relationship.id, relationship])) };
+}
+
+function readTableStyleReference(container, key, theme) {
+  const node = firstChild(container, key);
+  if (!node) return undefined;
+  const color = elementChildren(node).find(isColorNode);
+  return Object.freeze({ index: integer(attribute(node, 'idx'), 0), ...parseTablePaintColor(color, theme, true) });
+}
+
+function tableThemeFillStyle(theme, index) {
+  const format = themeFormatNodes.get(theme);
+  if (!format || index < 1 || index === 1000) return undefined;
+  const styles = index >= 1001 ? 'bgFillStyleLst' : 'fillStyleLst';
+  const style = elementChildren(firstChild(format.node, styles))[index >= 1001 ? index - 1001 : index - 1];
+  return style ? { style, partPath:format.partPath } : undefined;
+}
+
+function parseTableStyleFill(container, theme, context) {
+  const direct = parseFill(firstChild(container, 'fill'), theme, context);
+  if (direct) return { fill: direct };
+  const fillReference = readTableStyleReference(container, 'fillRef', theme);
+  if (!fillReference) return {};
+  const { index } = fillReference;
+  if (index === 0 || index === 1000) return { fill:Object.freeze({ kind:'none' }), fillReference };
+  const resolved = tableThemeFillStyle(theme, index);
+  const fill = resolved && parseFill({ children:[resolved.style] }, { ...theme, placeholderColor:fillReference },
+    withPptxPartRelationships(context, resolved.partPath));
+  return { fill, fillReference };
+}
+
+function parseTableStyleEffects(container, theme) {
+  const effectReference = readTableStyleReference(container, 'effectRef', theme);
+  const format = themeFormatNodes.get(theme);
+  const referenced = effectReference?.index > 0
+    ? elementChildren(firstChild(format?.node, 'effectStyleLst'))[effectReference.index - 1] : undefined;
+  const direct = firstChild(container, 'effectLst') || firstChild(container, 'effectDag');
+  const effectSource = direct ? container : referenced;
+  if (!effectSource) return { effectReference };
+  const effectTheme = referenced && !direct ? { ...theme, placeholderColor:effectReference } : theme;
+  return { effectReference, effects:parseEffects(effectSource, effectTheme),
+    effectGraph:tablePaintMarkup(firstChild(effectSource, 'effectDag')) };
+}
+
+function parseTableTextStyle(node, theme) {
+  if (!node) return undefined;
+  const inlineFont = firstChild(node, 'font');
+  const referenceNode = firstChild(node, 'fontRef');
+  const index = attribute(referenceNode, 'idx');
+  const referencedPaint = parseTablePaintColor(elementChildren(referenceNode).find(isColorNode), theme, true);
+  const directPaint = elementChildren(node).find(isColorNode);
+  const fontReference = referenceNode ? Object.freeze({ index, ...referencedPaint }) : undefined;
+  const themeFont = family => ['major','minor'].includes(index) ? theme.fonts?.[index + family] : undefined;
+  const inline = (script, family) => attribute(firstChild(inlineFont, script), 'typeface') || themeFont(family);
+  return Object.freeze(compact({
+    ...(directPaint ? parseTablePaintColor(directPaint, theme, true) : referencedPaint),
+    bold: tableStyleSwitch(attribute(node, 'b')),
+    italic: tableStyleSwitch(attribute(node, 'i')),
+    fontFamily: inline('latin', 'Latin'),
+    eastAsianFont: inline('ea', 'EastAsian'),
+    complexScriptFont: inline('cs', 'ComplexScript'),
+    fontReference,
+    fontCollection: tablePaintMarkup(inlineFont),
+  }));
+}
+
+function tablePaintMarkup(node) {
+  if (!node) return undefined;
+  return Object.freeze({
+    kind:node.name.localName,
+    ...(node.attributes.length ? { attributes:Object.freeze(node.attributes.map(({ name, value }) =>
+      Object.freeze({ name:name.qualifiedName, namespace:name.namespaceUri, value }))) } : {}),
+    ...(node.children.length ? { children:Object.freeze(node.children.flatMap(child => child.kind === 'element'
+      ? [tablePaintMarkup(child)] : child.kind === 'text' ? [child.value] : [])) } : {}),
+  });
 }
 
 function tableStyleSwitch(value) {
@@ -129,10 +245,12 @@ export function parsePptxShapeTree({
   theme,
   inheritedTextStyles,
   placeholderListStyles,
+  captureTextBody,
+  pictureMarkupSource,
 }) {
   if (!shapeTree) return Object.freeze([]);
   const relationshipMap = new Map(relationships.map((relationship) => [relationship.id, relationship]));
-  const context = { entries, relationshipMap, packageModel, addResource, theme, inheritedTextStyles, placeholderListStyles };
+  const context = { entries, relationshipMap, packageModel, addResource, theme, inheritedTextStyles, placeholderListStyles, captureTextBody, pictureMarkupSource };
   return Object.freeze(elementChildren(shapeTree).flatMap((node) => parseShapeTreeNode(node, context)));
 }
 
@@ -142,7 +260,10 @@ export function parsePptxTheme(entries, partPath, baseTheme) {
     parseOoxmlXml(readArchiveText(entries, partPath), partPath),
     SUPPORTED_PPTX_NAMESPACES,
   );
-  const root = rootElement(document);
+  return projectPptxThemeMarkup(rootElement(document), partPath, baseTheme);
+}
+
+export function projectPptxThemeMarkup(root, partPath, baseTheme) {
   if (!root || !['theme', 'themeOverride'].includes(root.name.localName)) return baseTheme ?? emptyTheme();
   const styles = root.name.localName === 'theme' ? firstChild(root, 'themeElements') : root;
   const colorScheme = firstChild(styles, 'clrScheme');
@@ -183,6 +304,14 @@ export function parsePptxTheme(entries, partPath, baseTheme) {
     themeFormatNodes.set(theme, format);
   }
   return Object.freeze(theme);
+}
+
+export function copyPptxThemeProjection(theme, changes) {
+  const copied = Object.freeze({ ...theme, ...changes });
+  const format = themeFormatNodes.get(theme);
+  if (format) themeFormatNodes.set(copied, format.partPath === theme.partPath && copied.partPath !== theme.partPath
+    ? { ...format, partPath: copied.partPath } : format);
+  return copied;
 }
 
 function parseColorScheme(colorScheme) {
@@ -333,19 +462,16 @@ function parseShape(node, context) {
   const body = firstChild(node, 'txBody');
   const listStyle = firstChild(body, 'lstStyle');
   if (placeholder && listStyle) context.placeholderListStyles?.set(identity.id, listStyle);
-  const textBody = parsePptxTextBody(body, context.theme, context.relationshipMap, context.addResource, context,
-    context.inheritedTextStyles?.(placeholder));
+  const inheritedListStyles = context.inheritedTextStyles?.(placeholder);
+  context.captureTextBody?.(identity.id, body, placeholder, inheritedListStyles);
+  const textBody = parsePptxTextBody(body, context.theme, context.relationshipMap, context.addResource, context, inheritedListStyles);
   return Object.freeze({
     type: 'shape',
     ...identity,
     locks: parseDrawingLocks(node),
     ...transform,
     geometry: readDrawingShapeGeometry(shapeProperties, transform.bounds.width, transform.bounds.height, 'rect'),
-    fill: parseFill(shapeProperties, context.theme, context),
-    line: parseLine(shapeProperties, context.theme),
-    effects: parseEffects(shapeProperties, context.theme),
-    appearance3d: parseDrawing3d(shapeProperties,context.theme,node),
-    canEditShapeEffects: Boolean(shapeProperties && !firstChild(shapeProperties,'effectDag')),
+    ...projectPptxDrawingFormat(shapeProperties, firstChild(node, 'style'), context),
     text: textBody.text,
     textBody,
     placeholder,
@@ -353,57 +479,44 @@ function parseShape(node, context) {
   });
 }
 
+export function projectPptxDrawingFormat(properties, style, context, { group = false, picture = false } = {}) {
+  const { theme } = context;
+  const fill = group || !picture ? parseFill(properties, theme, context) ?? parseTableStyleFill(style, theme, context).fill : undefined;
+  const directLine = !group && parseLine(properties, theme, 'ln', context);
+  const lineReference = !group && !directLine && readTableStyleReference(style, 'lnRef', theme);
+  const format = themeFormatNodes.get(theme);
+  const themeLine = lineReference?.index > 0 && elementChildren(firstChild(format?.node, 'lnStyleLst'))[lineReference.index - 1];
+  const line = !group ? directLine || (themeLine ? parseLine({ children: [themeLine] },
+    { ...theme, placeholderColor: lineReference }, 'ln', withPptxPartRelationships(context, format.partPath)) : undefined) : undefined;
+  const directEffect = firstChild(properties, 'effectLst') ?? firstChild(properties, 'effectDag');
+  const effectReference = !directEffect && readTableStyleReference(style, 'effectRef', theme);
+  const themeEffect = effectReference?.index > 0 && elementChildren(firstChild(format?.node, 'effectStyleLst'))[effectReference.index - 1];
+  const effects = themeEffect ? parseEffects(themeEffect, { ...theme, placeholderColor: effectReference }) : parseEffects(properties, theme);
+  const threeDimensional = readObject3d(properties, theme, { children: style ? [style] : [] });
+  return { fill, line, effects, appearance3d: threeDimensional.appearance3d,
+    drawing3dMarkup: threeDimensional.drawing3dMarkup,
+    canEditShapeEffects: Boolean(properties && !firstChild(themeEffect || properties, 'effectDag')) };
+}
+
 function parsePicture(node, context) {
   const identity = parseIdentity(node, context);
   const properties = firstChild(node, 'spPr');
   const transform = parseTransform(node);
   const appearance = {
-    line: parseLine(properties, context.theme),
-    effects: parseEffects(properties, context.theme),
+    ...projectPptxDrawingFormat(properties, firstChild(node, 'style'), context, { picture: true }),
   };
-  const nonVisualProperties = firstChild(firstChild(node, 'nvPicPr'), 'nvPr');
-  const powerpointMedia = allDescendants(nonVisualProperties)
-    .find((element) => element.name.localName === 'media' && element.name.namespaceUri === OOXML_NAMESPACE.powerpoint2010);
-  const mediaElement = ['videoFile', 'quickTimeFile', 'audioFile']
-    .map((localName) => firstDescendant(nonVisualProperties, localName))
-    .find(Boolean)
-    ?? powerpointMedia
-    ?? firstDescendant(nonVisualProperties, 'media');
-  const mediaRelationshipId = relationshipAttribute(mediaElement, 'link')
-    ?? relationshipAttribute(mediaElement, 'embed');
-  const mediaRelationship = mediaRelationshipId ? context.relationshipMap.get(mediaRelationshipId) : undefined;
   const blipFill = firstChild(node, 'blipFill');
   const blip = firstDescendant(blipFill, 'blip');
   const posterRelationshipId = relationshipAttribute(blip, 'embed') ?? relationshipAttribute(blip, 'link');
-  const posterRelationship = posterRelationshipId ? context.relationshipMap.get(posterRelationshipId) : undefined;
-  const posterResourceId = posterRelationship?.targetMode === 'Internal'
-    ? context.addResource(posterRelationship.resolvedTarget)
-    : undefined;
   const crop = firstChild(blipFill, 'srcRect');
-  if (mediaElement || ['audio', 'video', 'media'].some((kind) => mediaRelationship?.type.endsWith(`/${kind}`))) {
-    const relationshipKind = mediaRelationship?.type.slice(mediaRelationship.type.lastIndexOf('/') + 1);
-    const type = mediaElement?.name.localName === 'audioFile' || relationshipKind === 'audio' ? 'audio' : 'video';
-    const mediaPart = mediaRelationship?.targetMode === 'Internal' && context.entries.has(mediaRelationship.resolvedTarget)
-      ? mediaRelationship.resolvedTarget : undefined;
-    const mimeType = mediaPart && (ooxmlContentTypeForPart(context.packageModel.contentTypes, mediaPart) ?? mimeTypeForPath(mediaPart));
-    const resourceId = mediaPart ? context.addResource(mediaPart,mimeType) : undefined;
+  const media = parsePptxMediaPicture(node, blip, context);
+  if (media) {
     return Object.freeze(compact({
-      type,
+      ...media,
       ...identity,
       ...appearance,
       locks: parseDrawingLocks(node),
       ...transform,
-      relationshipId: mediaRelationshipId,
-      resourceId,
-      externalSource: mediaRelationship?.targetMode === 'External' ? mediaRelationship.target : undefined,
-      mimeType,
-      posterRelationshipId,
-      posterResourceId,
-      posterExternalSource: posterRelationship?.targetMode === 'External' ? posterRelationship.target : undefined,
-      posterMimeType: posterResourceId ? mimeTypeForPath(posterResourceId) : undefined,
-      mediaTrim: parseMediaTrim(powerpointMedia),
-      mediaBookmarks: parseMediaBookmarks(powerpointMedia),
-      mediaCaptions: parseMediaCaptions(powerpointMedia, context),
       crop: Object.freeze({
         left: percentage(attribute(crop, 'l'), 0),
         top: percentage(attribute(crop, 't'), 0),
@@ -421,6 +534,10 @@ function parsePicture(node, context) {
     const size = pptxNaturalPictureSize(context.entries.get(source.resourceId), source.mimeType);
     return size ? [size] : [];
   })[0];
+  const effects = parsePictureEffects(blip, context.theme);
+  const pictureEffectMarkup = blip && context.pictureMarkupSource
+    ? readPptxPictureEffectMarkup(blip, effects, context.pictureMarkupSource) : undefined;
+  const pictureFillSyntax = blipFill && (context.pictureMarkupSource?.(blipFill) ?? blipFill);
   return Object.freeze(compact({
     type: 'image',
     ...identity,
@@ -433,6 +550,10 @@ function parsePicture(node, context) {
     externalSource: sources.link?.targetMode === 'External' ? sources.link.target : undefined,
     mimeType: display?.mimeType,
     pictureSources: sources,
+    pictureFillMarkup: pictureFillSyntax && Object.freeze({
+      syntax: freezePptxTextMarkup(pictureFillSyntax),
+      relationships: Object.freeze(allRelationshipAttributes(pictureFillSyntax).flatMap(id => context.relationshipMap.get(id) ?? [])),
+    }),
     naturalSize,
     crop: Object.freeze({
       left: percentage(attribute(crop, 'l'), 0),
@@ -441,32 +562,11 @@ function parsePicture(node, context) {
       bottom: percentage(attribute(crop, 'b'), 0),
     }),
     fillMode: firstChild(blipFill, 'tile') ? 'tile' : 'stretch',
-    transparency: pictureTransparency(blip),
-    pictureEffects: parsePictureEffects(blip, context.theme),
-    appearance3d: parseDrawing3d(properties,context.theme,node),
+    ...projectPptxPictureEffectMarkup(effects.map(({ value }) => value)),
+    pictureEffectMarkup,
+    ...readObject3d(properties, context.theme, node),
     canEditPictureEffects: Boolean(properties && !firstChild(properties,'effectDag')),
     placeholder: parsePlaceholder(node),
-  }));
-}
-
-function parseMediaCaptions(media, context) {
-  const namespace = OOXML_NAMESPACE.powerpoint2017MediaTracks;
-  const tracks = allDescendants(media).find(element =>
-    element.name.namespaceUri === namespace && element.name.localName === 'tracksInfo');
-  if (!tracks) return undefined;
-  const displayLocation = attribute(tracks, 'displayLoc');
-  const list = elementChildren(tracks, 'trackLst').find(element => element.name.namespaceUri === namespace);
-  return Object.freeze(elementChildren(list, 'track').filter(element => element.name.namespaceUri === namespace).map(track => {
-    const relationshipId = relationshipAttribute(track, 'link') ?? relationshipAttribute(track, 'embed');
-    const relationship = context.relationshipMap.get(relationshipId);
-    const known = relationship?.type === PPTX_MEDIA_TRACK_RELATIONSHIP;
-    const resourceId = known && relationship.targetMode === 'Internal'
-      ? context.addResource(relationship.resolvedTarget, 'text/vtt') : undefined;
-    return Object.freeze(compact({
-      id: attribute(track, 'id'), label: attribute(track, 'label'), language: attribute(track, 'lang'),
-      relationshipId, displayLocation, resourceId,
-      externalSource: known && relationship.targetMode === 'External' ? relationship.target : undefined,
-    }));
   }));
 }
 
@@ -505,7 +605,7 @@ function parsePictureEffects(blip, theme) {
     const parsed = parseColorNode(elementChildren(parent).find(isColorNode), theme);
     return Object.freeze(parsed);
   };
-  const effects = elementChildren(blip).flatMap(node => {
+  return elementChildren(blip).flatMap(node => {
     if (node.name.namespaceUri !== blip.name.namespaceUri) return [];
     const percent = (key, fallback = 0) => percentage(attribute(node, key), fallback);
     const kind = node.name.localName;
@@ -525,45 +625,18 @@ function parsePictureEffects(blip, theme) {
       case 'fillOverlay': parsed = { blend: attribute(node, 'blend'), fill: parseFill(node, theme) }; break;
       default: return [];
     }
-    return [Object.freeze(compact({ kind, ...parsed }))];
+    return [{ node, value: Object.freeze(compact({ kind, ...parsed })) }];
   });
-  return effects.length ? Object.freeze(effects) : undefined;
-}
-
-function pictureTransparency(blip) {
-  const alpha = elementChildren(blip, 'alphaModFix');
-  if (!alpha.length) return undefined;
-  return round(100 - 100 * alpha.reduce((opacity, effect) => opacity * Math.min(100, Math.max(0, percentage(attribute(effect, 'amt'), 100))) / 100, 1));
-}
-
-function parseMediaTrim(media) {
-  const trim = firstChild(media, 'trim');
-  if (!trim) return undefined;
-  return Object.freeze({
-    startMs: mediaTimeOffset(attribute(trim, 'st')),
-    endMs: mediaTimeOffset(attribute(trim, 'end')),
-  });
-}
-
-function parseMediaBookmarks(media) {
-  if (!media) return undefined;
-  const list = firstChild(media, 'bmkLst');
-  if (!list) return Object.freeze([]);
-  return Object.freeze(elementChildren(list, 'bmk').map((bookmark) => Object.freeze({
-    name: attribute(bookmark, 'name') ?? '',
-    timeMs: mediaTimeOffset(attribute(bookmark, 'time')),
-  })));
-}
-
-function mediaTimeOffset(value) {
-  if (value === undefined) return 0;
-  const parsed = Number(value);
-  return Number.isFinite(parsed) && parsed >= 0 ? parsed : 0;
 }
 
 function parseGraphicFrame(node, context) {
   const identity = parseIdentity(node, context);
-  const graphicData = firstDescendant(node, 'graphicData');
+  const childrenIn = (parent, localName, namespace) => elementChildren(parent, localName)
+    .find(child => child.name.namespaceUri === namespace);
+  const strict = node.name.namespaceUri === OOXML_NAMESPACE.strictPresentationml;
+  const drawingNamespace = strict ? OOXML_NAMESPACE.strictDrawingml : OOXML_NAMESPACE.drawingml;
+  const graphic = childrenIn(node, 'graphic', drawingNamespace);
+  const graphicData = childrenIn(graphic, 'graphicData', drawingNamespace);
   const uri = attribute(graphicData, 'uri') ?? '';
   const common = { ...identity, locks: parseDrawingLocks(node), ...parseTransform(node), graphicUri: uri };
   const ole = elementChildren(graphicData).find(child => child.name.localName === 'oleObj'
@@ -597,18 +670,23 @@ function parseGraphicFrame(node, context) {
       })),
     });
   }
-  if (firstDescendant(graphicData, 'tbl')) {
-    const table = parseTable(firstDescendant(graphicData, 'tbl'), context.theme, identity.id, context.relationshipMap, context.addResource, context);
+  const tableNamespace = strict ? 'http://purl.oclc.org/ooxml/drawingml/table' : 'http://schemas.openxmlformats.org/drawingml/2006/table';
+  const tableNode = uri === tableNamespace || uri === 'http://schemas.openxmlformats.org/drawingml/2006/table'
+    ? childrenIn(graphicData, 'tbl', drawingNamespace) : undefined;
+  if (tableNode) {
+    const table = parseTable(tableNode, context.theme, identity.id, context.relationshipMap, context.addResource, context);
     return Object.freeze({ type: 'table', ...common, ...table });
   }
   const model = elementChildren(graphicData).find(child => child.name.namespaceUri === pptxModel3dNamespace && child.name.localName === 'model3d');
   if (model && uri === pptxModel3dNamespace) {
-    const native = describePptxModel3d(model, { entries: context.entries, relationships: [...context.relationshipMap.values()],
+    const native = describePptxModel3d(model, { entries: context.entries, relationshipMap: context.relationshipMap,
       contentTypes: context.packageModel.contentTypes, addResource: context.addResource, relationshipNamespace: node.name.namespaceUri === OOXML_NAMESPACE.strictPresentationml
         ? OOXML_NAMESPACE.strictRelationshipAttributes : OOXML_NAMESPACE.relationshipAttributes });
     return Object.freeze({ ...common, type: 'image', resourceId: native.raster?.resourceId, mimeType: native.raster?.mimeType });
   }
-  const chartReference = firstDescendant(graphicData, 'chart');
+  const chartNamespace = strict ? OOXML_NAMESPACE.strictChart : OOXML_NAMESPACE.chart;
+  const chartReference = uri === chartExtensionNamespace ? childrenIn(graphicData, 'chart', chartExtensionNamespace)
+    : uri === chartNamespace || uri === OOXML_NAMESPACE.chart ? childrenIn(graphicData, 'chart', chartNamespace) : undefined;
   if (chartReference) {
     const relationshipId = relationshipAttribute(chartReference, 'id');
     const relationship = relationshipId ? context.relationshipMap.get(relationshipId) : undefined;
@@ -621,16 +699,24 @@ function parseGraphicFrame(node, context) {
       ...chart,
     }));
   }
-  const diagram = uri.endsWith('/diagram') ? parsePptxDiagram(graphicData, context, (tree, relationshipMap) =>
-    elementChildren(tree).flatMap(child => parseShapeTreeNode(child, { ...context, relationshipMap }))) : undefined;
+  const diagram = uri.endsWith('/diagram') ? parsePptxDiagram(graphicData, context,
+    (tree, relationshipMap) => projectDiagramDrawing(tree, relationshipMap, context)) : undefined;
   const relationshipIds = allRelationshipAttributes(graphicData);
   return Object.freeze({
     type: uri.includes('diagram') ? 'diagram' : 'graphic',
     ...common,
-    ...(diagram ? { diagram } : {}),
+    ...diagram,
     relationshipIds: Object.freeze(relationshipIds),
     text: elementText(graphicData).trim(),
   });
+}
+
+export function projectPptxDiagramDrawingMarkup(markup, context) {
+  return projectPptxDiagramMarkup(markup, (tree, relationships) => projectDiagramDrawing(tree, relationships, context));
+}
+
+function projectDiagramDrawing(tree, relationshipMap, context) {
+  return elementChildren(tree).flatMap(child => parseShapeTreeNode(child, { ...context, relationshipMap, captureTextBody: undefined }));
 }
 
 function parseGroup(node, context) {
@@ -645,8 +731,7 @@ function parseGroup(node, context) {
     ...identity,
     locks: parseDrawingLocks(node),
     ...parseTransform(node),
-    fill: parseFill(groupProperties, context.theme, context),
-    effects: parseEffects(groupProperties, context.theme),
+    ...projectPptxDrawingFormat(groupProperties, undefined, context, { group: true }),
     childBounds: Object.freeze({
       x: parsePptxCoordinate(attribute(childOffset, 'x')) ?? 0,
       y: parsePptxCoordinate(attribute(childOffset, 'y')) ?? 0,
@@ -670,8 +755,7 @@ function parseConnector(node, context) {
     locks: parseDrawingLocks(node),
     ...transform,
     geometry: readDrawingShapeGeometry(shapeProperties, transform.bounds.width, transform.bounds.height, 'line'),
-    line: parseLine(shapeProperties, context.theme),
-    effects: parseEffects(shapeProperties, context.theme),
+    ...projectPptxDrawingFormat(shapeProperties, firstChild(node, 'style'), context, { picture: true }),
     startConnection: start ? Object.freeze({ shapeId: attribute(start, 'id') ?? '', index: integer(attribute(start, 'idx'), 0) }) : undefined,
     endConnection: end ? Object.freeze({ shapeId: attribute(end, 'id') ?? '', index: integer(attribute(end, 'idx'), 0) }) : undefined,
   });
@@ -681,7 +765,8 @@ function parseContentPart(node, context) {
   const relationshipId = relationshipAttribute(node, 'id');
   const relationship = relationshipId ? context.relationshipMap.get(relationshipId) : undefined;
   const partPath = relationship?.targetMode === 'Internal' ? relationship.resolvedTarget : undefined;
-  const identity = parseIdentity(node, context);
+  const sourceIdentity = parseIdentity(node, context);
+  const identity = { ...sourceIdentity, id: sourceIdentity.id || relationshipId || '', name: sourceIdentity.name || 'Content part' };
   if (partPath && context.entries.has(partPath)
     && ooxmlContentTypeForPart(context.packageModel.contentTypes, partPath) === 'application/inkml+xml') {
     let ink;
@@ -690,8 +775,7 @@ function parseContentPart(node, context) {
   }
   return Object.freeze(compact({
     type: 'content-part',
-    id: relationshipId ?? '',
-    name: 'Content part',
+    ...identity,
     bounds: DEFAULT_BOUNDS,
     relationshipId,
     partPath,
@@ -699,41 +783,19 @@ function parseContentPart(node, context) {
   }));
 }
 
-function parseShapeAction(hyperlink, context) {
-  if (!hyperlink) return;
-  const relationshipId = relationshipAttribute(hyperlink, 'id');
-  const relationship = relationshipId ? context?.relationshipMap?.get(relationshipId) : undefined;
-  const rawAction = attribute(hyperlink, 'action');
-  const relativeJump = rawAction?.match(/^ppaction:\/\/hlinkshowjump\?jump=(nextslide|previousslide|firstslide|lastslide|endshow)$/u)?.[1];
-  const jumpNames = {
-    nextslide: 'nextSlide', previousslide: 'previousSlide', firstslide: 'firstSlide',
-    lastslide: 'lastSlide', endshow: 'endShow',
-  };
-  return Object.freeze(compact({
-    kind: relationship?.targetMode === 'External' ? 'external'
-      : rawAction === 'ppaction://hlinksldjump' && relationship?.targetMode === 'Internal' ? 'slide'
-        : relativeJump ? 'relative' : 'unresolved',
-    relationshipId,
-    target: relationship?.targetMode === 'Internal' ? relationship.resolvedTarget : relationship?.target,
-    jump: relativeJump ? jumpNames[relativeJump] : undefined,
-    rawAction: !relativeJump && rawAction !== 'ppaction://hlinksldjump' ? rawAction : undefined,
-    tooltip: attribute(hyperlink, 'tooltip'),
-  }));
-}
-
 function parseIdentity(node, context) {
   const container = DRAWING_LOCK_PATHS[node?.name?.localName]?.[0];
   const properties = container ? firstChild(firstChild(node, container), 'cNvPr') : firstDescendant(node, 'cNvPr');
+  const drawing = node.name.namespaceUri === OOXML_NAMESPACE.strictPresentationml ? OOXML_NAMESPACE.strictDrawingml : OOXML_NAMESPACE.drawingml;
   return compact({
     id: attribute(properties, 'id') ?? '',
     name: attribute(properties, 'name') ?? '',
     title: attribute(properties, 'title'),
     description: attribute(properties, 'descr'),
     hidden: optionalBoolean(attribute(properties, 'hidden')),
-    decorative: readPptxDecorativeObject(properties, node.name.namespaceUri === OOXML_NAMESPACE.strictPresentationml
-      ? OOXML_NAMESPACE.strictDrawingml : OOXML_NAMESPACE.drawingml),
-    clickAction: parseShapeAction(firstChild(properties, 'hlinkClick'), context),
-    hoverAction: parseShapeAction(firstChild(properties, 'hlinkHover'), context),
+    decorative: readPptxDecorativeObject(properties, drawing),
+    clickAction: parsePptxDrawingAction(elementChildren(properties, 'hlinkClick').find(node => node.name.namespaceUri === drawing), context),
+    hoverAction: parsePptxDrawingAction(elementChildren(properties, 'hlinkHover').find(node => node.name.namespaceUri === drawing), context),
   });
 }
 
@@ -796,22 +858,23 @@ function parseFill(container, theme, context) {
   if (!container) return undefined;
   if (firstChild(container, 'noFill')) return Object.freeze({ kind: 'none' });
   const solid = firstChild(container, 'solidFill');
-  if (solid) return Object.freeze({ kind: 'solid', ...parseColorNode(elementChildren(solid)[0], theme) });
+  if (solid) return Object.freeze({ kind: 'solid', ...parseTablePaintColor(elementChildren(solid)[0], theme, context?.tablePaint) });
   const gradient = firstChild(container, 'gradFill');
   if (gradient) {
     const path = firstChild(gradient, 'path');
+    const stops = firstChild(gradient, 'gsLst');
     return Object.freeze({
       kind: 'gradient',
       rotateWithShape: boolean(attribute(gradient, 'rotWithShape'), true),
       flip: attribute(gradient, 'flip'),
-      stops: Object.freeze(elementDescendants(firstChild(gradient, 'gsLst'), 'gs').map((stop) => Object.freeze({
+      stops: Object.freeze(stops ? elementChildren(stops, 'gs').map((stop) => Object.freeze({
         position: percentage(attribute(stop, 'pos'), 0),
-        ...parseColorNode(elementChildren(stop)[0], theme),
-      }))),
+        ...parseTablePaintColor(elementChildren(stop)[0], theme, context?.tablePaint, true),
+      })) : [Object.freeze({ position: 0, color: '#000000' }), Object.freeze({ position: 100, color: '#ffffff' })]),
       angle: angle(attribute(firstChild(gradient, 'lin'), 'ang')),
       scaled: optionalBoolean(attribute(firstChild(gradient, 'lin'), 'scaled')),
       path: path ? Object.freeze({
-        type: attribute(path, 'path'), bounds: parseRelativeRectangle(firstChild(path, 'fillToRect')),
+        type: attribute(path, 'path'), bounds: parseRelativeRectangle(firstChild(path, 'fillToRect'), 50),
       }) : undefined,
       tileBounds: parseRelativeRectangle(firstChild(gradient, 'tileRect')),
     });
@@ -819,14 +882,14 @@ function parseFill(container, theme, context) {
   const pattern = firstChild(container, 'pattFill');
   if (pattern) return Object.freeze({
     kind: 'pattern', preset: attribute(pattern, 'prst') ?? '',
-    foreground: parseColorNode(elementChildren(firstChild(pattern, 'fgClr'))[0], theme),
-    background: parseColorNode(elementChildren(firstChild(pattern, 'bgClr'))[0], theme),
+    foreground: parseTablePaintColor(elementChildren(firstChild(pattern, 'fgClr'))[0], theme, context?.tablePaint),
+    background: parseTablePaintColor(elementChildren(firstChild(pattern, 'bgClr'))[0], theme, context?.tablePaint),
   });
   const blip = firstChild(container, 'blipFill');
   if (blip) {
     const source = firstChild(blip, 'blip');
     const relationshipId = relationshipAttribute(source, 'embed') ?? relationshipAttribute(source, 'link');
-    const relationship = context?.relationshipMap.get(relationshipId);
+    const relationship = context?.relationshipMap?.get(relationshipId);
     const partPath = relationship?.targetMode === 'Internal' ? relationship.resolvedTarget : undefined;
     const bytes = partPath ? context.entries.get(partPath) : undefined;
     const mime = partPath ? ooxmlContentTypeForPart(context.packageModel.contentTypes, partPath) ?? mimeTypeForPath(partPath) : undefined;
@@ -839,6 +902,12 @@ function parseFill(container, theme, context) {
       mode: tile ? 'tile' : 'stretch',
       dpi: optionalInteger(attribute(blip, 'dpi')),
       rotateWithShape: optionalBoolean(attribute(blip, 'rotWithShape')),
+      ...(context?.tablePaint ? compact({
+        compression:attribute(source, 'cstate'),
+        embeddedRelationshipId:relationshipAttribute(source, 'embed'),
+        linkedRelationshipId:relationshipAttribute(source, 'link'),
+        blipEffects: elementChildren(source).length ? Object.freeze(elementChildren(source).map(tablePaintMarkup)) : undefined,
+      }) : {}),
       sourceBounds: parseRelativeRectangle(firstChild(blip, 'srcRect')),
       stretchBounds: parseRelativeRectangle(firstChild(firstChild(blip, 'stretch'), 'fillRect')),
       tile: tile ? Object.freeze(compact({
@@ -855,12 +924,12 @@ function parseFill(container, theme, context) {
   return undefined;
 }
 
-function parseRelativeRectangle(node) {
+function parseRelativeRectangle(node, fallback = 0) {
   if (!node) return undefined;
-  return Object.freeze(Object.fromEntries(['l', 't', 'r', 'b'].map(field => [field, percentage(attribute(node, field), 0)])));
+  return Object.freeze(Object.fromEntries(['l', 't', 'r', 'b'].map(field => [field, percentage(attribute(node, field), fallback)])));
 }
 
-function parseLine(shapeProperties, theme, localName = 'ln') {
+function parseLine(shapeProperties, theme, localName = 'ln', context = undefined) {
   const line = firstChild(shapeProperties, localName);
   if (!line) return undefined;
   const dash = firstChild(line, 'prstDash');
@@ -878,7 +947,7 @@ function parseLine(shapeProperties, theme, localName = 'ln') {
     }))) : undefined,
     join: join?.name.localName,
     miterLimit: join?.name.localName === 'miter' ? percentage(attribute(join, 'lim'), 800) : undefined,
-    ...parseFill(line, theme),
+    ...parseFill(line, theme, context),
     headEnd: parseLineEnd(firstChild(line, 'headEnd')),
     tailEnd: parseLineEnd(firstChild(line, 'tailEnd')),
   }));
@@ -889,9 +958,22 @@ function parseLineEnd(node) {
   return Object.freeze(compact({ type: attribute(node, 'type'), width: attribute(node, 'w'), length: attribute(node, 'len') }));
 }
 
-function parseDrawing3d(properties, theme, owner) {
+function readObject3d(properties, theme, owner) {
   const effectRef = firstChild(firstChild(owner,'style'),'effectRef');
   const styleIndex = integer(attribute(effectRef,'idx'),0);
+  const nativeScene = firstChild(properties, 'scene3d');
+  const nativeFormat = firstChild(properties, 'sp3d');
+  return compact({
+    appearance3d: parseDrawing3d(properties, theme, styleIndex),
+    drawing3dMarkup: properties && (nativeScene || nativeFormat || styleIndex) ? Object.freeze(compact({
+      scene: nativeScene && freezePptxTextMarkup(sourcePptxDrawing3dMarkup(nativeScene)),
+      format: nativeFormat && freezePptxTextMarkup(sourcePptxDrawing3dMarkup(nativeFormat)),
+      ...(styleIndex ? { styleIndex } : {}),
+    })) : undefined,
+  });
+}
+
+export function parseDrawing3d(properties, theme, styleIndex = 0) {
   const inherited = styleIndex ? theme?.effectStyles?.[styleIndex-1]?.appearance3d : undefined;
   const nativeScene = firstChild(properties,'scene3d');
   const nativeFormat = firstChild(properties,'sp3d');
@@ -947,8 +1029,9 @@ function parseEffects(shapeProperties, theme) {
   if (!list) return Object.freeze([]);
   return Object.freeze(elementChildren(list).map((effect) => Object.freeze(compact({
     type: effect.name.localName,
-    radius: emuPoints(attribute(effect, ['softEdge','glow','blur'].includes(effect.name.localName) ? 'rad' : 'blurRad')),
-    grow: effect.name.localName === 'blur' ? optionalBoolean(attribute(effect, 'grow')) : undefined,
+    radius: emuPoints(attribute(effect, ['softEdge','glow','blur'].includes(effect.name.localName) ? 'rad' : 'blurRad'))
+      ?? (effect.name.localName === 'blur' ? 0 : undefined),
+    grow: effect.name.localName === 'blur' ? boolean(attribute(effect, 'grow'), true) : undefined,
     distance: emuPoints(attribute(effect, 'dist')),
     direction: angle(attribute(effect, 'dir')),
     ...(effect.name.localName === 'reflection' ? {
@@ -981,40 +1064,86 @@ function parseColorNode(node, theme) {
   const parentTransparency = attribute(node, 'val') === 'phClr' ? theme?.placeholderColor?.transparency : undefined;
   const alpha = parentTransparency === undefined ? parseAlpha(node)
     : (parseAlpha(node) ?? 100) * (100 - parentTransparency) / 100;
+  const transforms = elementChildren(node).flatMap(transform => {
+    const type = transform.name.localName;
+    return ['tint', 'shade', 'lumMod', 'lumOff'].includes(type)
+      ? [Object.freeze({ type, amount: percentage(attribute(transform, 'val'), 0) / 100 })] : [];
+  });
+  const scheme = node.name.localName === 'schemeClr' ? attribute(node, 'val') : undefined;
   return compact({
-    color: applyColorTransforms(raw, node),
-    scheme: node.name.localName === 'schemeClr' ? attribute(node, 'val') : undefined,
+    color: applyColorTransforms(raw, transforms),
+    scheme,
+    ...(scheme && transforms.length ? { schemeTransforms: Object.freeze(transforms) } : {}),
     transparency: alpha === undefined ? undefined : round(100 - alpha),
   });
 }
+
+function parseTablePaintColor(node, theme, rich, alwaysRecord) {
+  const result = parseColorNode(node, theme);
+  if (!node || !rich) return result;
+  if (!alwaysRecord && node.name.localName === 'srgbClr' && !elementChildren(node).length) return result;
+  const referenceAlpha = attribute(node, 'val') === 'phClr' ? theme?.placeholderColor?.transparency : undefined;
+  let alpha = 100;
+  for (const transform of elementChildren(node)) {
+    const { localName } = transform.name;
+    const value = percentage(attribute(transform,'val'),0);
+    if (localName === 'alpha') alpha = value;
+    else if (localName === 'alphaMod') alpha *= value / 100;
+    else if (localName === 'alphaOff') alpha += value;
+    alpha = Math.max(0, Math.min(100, alpha));
+  }
+  if (referenceAlpha !== undefined) alpha *= (100 - referenceAlpha) / 100;
+  return Object.freeze({
+    ...result,
+    ...(alpha !== 100 || result.transparency !== undefined ? { transparency:round(100 - alpha) } : {}),
+    colorSource:tablePaintMarkup(node),
+  });
+}
+
+/** Theme changes resolve authored scheme references again without altering their native values. */
+export function projectPptxSchemeColors(value, theme) {
+  if (!value || typeof value !== 'object') return value;
+  if (Array.isArray(value)) {
+    const next = value.map(item => projectPptxSchemeColors(item, theme));
+    return next.some((item, index) => item !== value[index]) ? Object.freeze(next) : value;
+  }
+  if (Object.getPrototypeOf(value) !== Object.prototype) return value;
+  const next = {};
+  let changed = false;
+  for (const [key, child] of Object.entries(value)) {
+    next[key] = projectPptxSchemeColors(child, theme);
+    changed ||= next[key] !== child;
+  }
+  const scheme = value.scheme;
+  if (typeof scheme === 'string' && scheme !== 'phClr') {
+    const base = theme?.colors?.[(theme?.colorMap ?? PPTX_STANDARD_COLOR_MAP)[scheme] ?? scheme];
+    if (base) {
+      next.color = applyColorTransforms(base, value.schemeTransforms ?? []);
+      changed ||= next.color !== value.color;
+    }
+  }
+  return changed ? Object.freeze(next) : value;
+}
+
 
 function parseAlpha(node) {
   const alpha = firstDescendant(node, 'alpha');
   return alpha ? percentage(attribute(alpha, 'val'), 100) : undefined;
 }
 
-function applyColorTransforms(color, node) {
+function applyColorTransforms(color, transforms) {
   if (!color) return undefined;
   let [red, green, blue] = hexChannels(color);
-  for (const transform of elementChildren(node)) {
-    const value = percentage(attribute(transform, 'val'), 0) / 100;
-    if (transform.name.localName === 'tint') {
-      red += (255 - red) * value; green += (255 - green) * value; blue += (255 - blue) * value;
-    } else if (transform.name.localName === 'shade') {
-      red *= value; green *= value; blue *= value;
-    } else if (transform.name.localName === 'lumMod') {
-      red *= value; green *= value; blue *= value;
-    } else if (transform.name.localName === 'lumOff') {
-      red += 255 * value; green += 255 * value; blue += 255 * value;
+  for (const { type, amount } of transforms) {
+    if (type === 'tint') {
+      red += (255 - red) * amount; green += (255 - green) * amount; blue += (255 - blue) * amount;
+    } else if (type === 'shade' || type === 'lumMod') {
+      red *= amount; green *= amount; blue *= amount;
+    } else if (type === 'lumOff') {
+      red += 255 * amount; green += 255 * amount; blue += 255 * amount;
     }
   }
   return `#${[red, green, blue].map((channel) => Math.round(Math.max(0, Math.min(255, channel))).toString(16).padStart(2, '0')).join('').toUpperCase()}`;
-}
-
-export function pptxOfficeMathRoot(node) {
-  if (node?.name.localName !== 'm' || node.name.namespaceUri !== OOXML_NAMESPACE.drawing2010) return undefined;
-  return elementChildren(node).find(({ name }) => [OOXML_NAMESPACE.math, OOXML_NAMESPACE.strictMath].includes(name.namespaceUri)
-    && (name.localName === 'oMath' || name.localName === 'oMathPara'));
 }
 
 function parseParagraph(paragraph, theme, index, relationshipMap, addResource, inherited = [], sourceContext) {
@@ -1036,7 +1165,7 @@ function parseParagraph(paragraph, theme, index, relationshipMap, addResource, i
       const id = `paragraph:${index}:math:${ordinal}`;
       const text = officeMathLinearSource(equation) ?? elementText(equation);
       runs.push(Object.freeze({ id, text, math: Object.freeze({
-        id, ordinal, display: equation.name.localName === 'oMathPara' ? 'block' : 'inline', ast: parseOfficeMathElement(equation, true),
+        id, ordinal, display: equation.name.localName === 'oMathPara' ? 'block' : 'inline', ast: projectPptxOfficeMath(equation),
       }) }));
     }
   }
@@ -1059,7 +1188,7 @@ function parseParagraph(paragraph, theme, index, relationshipMap, addResource, i
     latinLineBreak: optionalBoolean(value('latinLnBrk')),
     hangingPunctuation: optionalBoolean(value('hangingPunct')),
     tabStops: parseTabStops(childProperty('tabLst')),
-    defaultRunProperties: runDefaults.length ? Object.freeze(Object.assign({}, ...runDefaults)) : undefined,
+    defaultRunProperties: mergeTextCharacterDefaults(runDefaults, theme),
     endParagraphRunProperties: firstChild(paragraph, 'endParaRPr')
       ? parseTextCharacterProperties(firstChild(paragraph, 'endParaRPr'), theme, relationshipMap, sourceContext)
       : undefined,
@@ -1068,6 +1197,20 @@ function parseParagraph(paragraph, theme, index, relationshipMap, addResource, i
     spaceBefore: parseTextSpacing(childProperty('spcBef')),
     spaceAfter: parseTextSpacing(childProperty('spcAft')),
   }));
+}
+
+function mergeTextCharacterDefaults(defaults, theme) {
+  if (!defaults.length) return undefined;
+  const merged = Object.assign({}, ...defaults);
+  const roles = Object.assign({}, ...defaults.map(style => style.fontRoles));
+  if (Object.keys(roles).length) {
+    merged.fontRoles = Object.freeze(roles);
+    merged.fontFamily = roles.latin ?? roles.eastAsian ?? roles.complexScript;
+    const resolved = theme?.fonts?.[THEME_FONT_KEYS[merged.fontFamily]];
+    if (resolved) merged.resolvedFontFamily = resolved;
+    else delete merged.resolvedFontFamily;
+  }
+  return Object.freeze(merged);
 }
 
 function parseTabStops(tabList) {
@@ -1095,9 +1238,9 @@ function parseRun(run, theme, index, relationshipMap, sourceContext) {
 function parseTextCharacterProperties(properties, theme, relationshipMap, sourceContext) {
   const fill = parseFill(properties, theme, sourceContext);
   const highlight = parseColorNode(elementChildren(firstChild(properties, 'highlight'))[0], theme);
-  const hyperlink = firstChild(properties, 'hlinkClick');
-  const hyperlinkRelationshipId = relationshipAttribute(hyperlink, 'id');
-  const hyperlinkRelationship = hyperlinkRelationshipId ? relationshipMap.get(hyperlinkRelationshipId) : undefined;
+  const actionContext = { ...sourceContext, relationshipMap };
+  const clickAction = parsePptxDrawingAction(firstChild(properties, 'hlinkClick'), actionContext);
+  const hoverAction = parsePptxDrawingAction(firstChild(properties, 'hlinkMouseOver'), actionContext);
   const fontRoles = compact({
     latin: attribute(firstChild(properties, 'latin'), 'typeface'),
     eastAsian: attribute(firstChild(properties, 'ea'), 'typeface'),
@@ -1128,16 +1271,15 @@ function parseTextCharacterProperties(properties, theme, relationshipMap, source
     textOutline: parseLine(properties, theme),
     textEffects: firstChild(properties, 'effectLst') ? parseEffects(properties, theme) : undefined,
     highlight: highlight.color,
-    hyperlink: hyperlinkRelationshipId ? Object.freeze(compact({
-      kind: hyperlinkRelationship?.targetMode === 'External' ? 'external'
-        : hyperlinkRelationship?.targetMode === 'Internal' ? 'internal' : 'unresolved',
-      relationshipId: hyperlinkRelationshipId,
-      target: hyperlinkRelationship?.targetMode === 'Internal'
-        ? hyperlinkRelationship.resolvedTarget
-        : hyperlinkRelationship?.target,
-    })) : undefined,
-    action: attribute(hyperlink, 'action'),
-    tooltip: attribute(hyperlink, 'tooltip'),
+    hyperlink: clickAction?.kind === 'external' || clickAction?.kind === 'slide' ? Object.freeze({
+      kind: clickAction.kind === 'slide' ? 'internal' : 'external',
+      relationshipId: clickAction.relationshipId,
+      target: clickAction.target,
+    }) : undefined,
+    action: clickAction?.rawAction,
+    tooltip: clickAction?.tooltip,
+    clickAction,
+    hoverAction,
   }));
 }
 
@@ -1176,7 +1318,8 @@ function parseTextSpacing(node) {
 
 function parseTable(table, theme, shapeId, relationshipMap, addResource, sourceContext) {
   const properties = firstChild(table, 'tblPr');
-  const tableTheme = { ...theme, colors: pptxTableThemeColors(theme) };
+  const tableTheme = tableReferenceTheme(theme);
+  const tableContext = { ...sourceContext, tablePaint:true };
   const inlineStyle = firstChild(properties, 'tableStyle');
   const grid = firstChild(table, 'tblGrid');
   const columns = elementChildren(grid, 'gridCol').map((column, index) => Object.freeze(compact({
@@ -1192,7 +1335,7 @@ function parseTable(table, theme, shapeId, relationshipMap, addResource, sourceC
       const textBody = parsePptxTextBody(firstChild(cell, 'txBody'), theme, relationshipMap, addResource, sourceContext);
       const cellProperties = firstChild(cell, 'tcPr');
       const borders = Object.fromEntries(Object.entries(PPTX_TABLE_CELL_LINES).flatMap(([side, localName]) => {
-        const line = parseLine(cellProperties, tableTheme, localName);
+        const line = parseLine(cellProperties, tableTheme, localName, tableContext);
         return line ? [[side, line]] : [];
       }));
       return Object.freeze(compact({
@@ -1216,7 +1359,7 @@ function parseTable(table, theme, shapeId, relationshipMap, addResource, sourceC
           horz: 'horizontal', vert: 'vertical', vert270: 'vertical270', eaVert: 'eastAsianVertical',
           mongolianVert: 'mongolianVertical', wordArtVert: 'wordArtVertical', wordArtVertRtl: 'wordArtVerticalRtl',
         }),
-        fill: parseFill(cellProperties, tableTheme),
+        fill: parseFill(cellProperties, tableTheme, tableContext),
         borders: Object.keys(borders).length ? Object.freeze(borders) : undefined,
       }));
     })),
@@ -1225,7 +1368,12 @@ function parseTable(table, theme, shapeId, relationshipMap, addResource, sourceC
     rows: Object.freeze(rows),
     columns: Object.freeze(columns),
     styleId: elementText(firstChild(properties, 'tableStyleId')).trim() || undefined,
-    inlineTableStyle: inlineStyle ? parseTableStyleRegions(inlineStyle, theme) : undefined,
+    inlineTableStyle: inlineStyle ? parseTableStyleRegions(inlineStyle, theme, tableContext) : undefined,
+    ...compact({
+      tableFill: parseFill(properties, tableTheme, tableContext),
+      tableEffects: firstChild(properties, 'effectLst') ? parseEffects(properties, tableTheme) : undefined,
+      tableEffectGraph: tablePaintMarkup(firstChild(properties, 'effectDag')),
+    }),
     firstRow: boolean(attribute(properties, 'firstRow'), false),
     firstColumn: boolean(attribute(properties, 'firstCol'), false),
     lastRow: boolean(attribute(properties, 'lastRow'), false),
@@ -1246,24 +1394,29 @@ function parseChart(entries, partPath, packageModel) {
   const chartNode = plotsSource[0];
   const chartType = chartTypeName(chartNode?.name.localName);
   const workbook = chartWorkbook(root, packageModel ? pptxRelationshipsFor(packageModel, partPath) : []);
-  const formula = (source) => elementText(firstDescendant(firstChild(source, 'strRef') ?? firstChild(source, 'numRef'), 'f')).trim() || undefined;
-  const seriesFor = (plot) => Object.freeze(elementChildren(plot, 'ser').map((seriesNode, index) => Object.freeze({
+  const seriesFor = (plot) => Object.freeze(elementChildren(plot, 'ser').map((seriesNode, index) => {
+    const sources = readPptxChartSeriesSources(seriesNode);
+    return Object.freeze({
     index: integer(attribute(firstChild(seriesNode, 'idx'), 'val'), index),
     order: integer(attribute(firstChild(seriesNode, 'order'), 'val'), index),
     name: chartText(firstChild(seriesNode, 'tx')),
     categories: Object.freeze(chartValues(firstChild(seriesNode, 'cat')).map(String)),
     values: Object.freeze(chartValues(firstChild(seriesNode, 'val')).map((value) => numericOrText(value))),
     bubbleSizes: Object.freeze(chartValues(firstChild(seriesNode, 'bubbleSize')).map((value) => numericOrText(value))),
-    nameFormula: formula(firstChild(seriesNode, 'tx')),
-    categoryFormula: formula(firstChild(seriesNode, 'cat')),
-    valueFormula: formula(firstChild(seriesNode, 'val')),
-  })));
+    nameFormula: sources.name?.formula?.trim() || undefined,
+    categoryFormula: sources.categories?.formula?.trim() || undefined,
+    valueFormula: sources.values?.formula?.trim() || undefined,
+    sources,
+    });
+  }));
   const series = seriesFor(chartNode);
   const plots = plotsSource.map((plot, index) => Object.freeze({
     type: chartTypeName(plot.name.localName), axisIds: Object.freeze(elementChildren(plot, 'axId').map(node => attribute(node, 'val')).filter(Boolean)),
     series: index === 0 ? series : seriesFor(plot),
   }));
   const axes = readPptxChartAxes(plotArea);
+  const titleNode = firstDescendant(firstDescendant(root, 'chart'), 'title');
+  const titleFormula = elementText(firstDescendant(firstChild(firstChild(titleNode, 'tx'), 'strRef'), 'f')).trim() || undefined;
   const compatibility = packageModel && readPptxTransitionalChartProperties(entries, packageModel, partPath, root);
   const editableWorkbook = workbook?.kind === 'embedded' && /\.xlsx$/iu.test(workbook.partPath) && entries.has(workbook.partPath)
     && series.every(item => item.categoryFormula && item.valueFormula && [item.nameFormula, item.categoryFormula, item.valueFormula]
@@ -1279,7 +1432,8 @@ function parseChart(entries, partPath, packageModel) {
     ...(axes.length ? { axes } : {}),
     ...(plots.length > 1 ? { plots: Object.freeze(plots) } : {}),
     canChangeChartType: Boolean(editablePptxPlotType(plotArea)),
-    title: chartText(firstDescendant(firstDescendant(root, 'chart'), 'title')),
+    title: chartText(titleNode),
+    ...(titleFormula ? { titleFormula } : {}),
     ...(workbook ? { sourceWorkbook: workbook } : {}),
     editableData: (!workbook || editableWorkbook)
       && ['bar', 'bar-3d', 'line', 'line-3d', 'pie', 'pie-3d', 'doughnut', 'area', 'area-3d', 'radar', 'stock', 'surface', 'surface-3d', 'of-pie'].includes(chartType),
@@ -1321,8 +1475,7 @@ function allRelationshipAttributes(node) {
   const ids = [];
   for (const element of [node, ...allDescendants(node)]) {
     for (const item of element?.attributes ?? []) {
-      if ((item.name.localName === 'id' || item.name.localName === 'embed' || item.name.localName === 'link')
-        && item.name.namespaceUri.includes('/relationships')) ids.push(item.value);
+      if (item.value && item.name.namespaceUri.includes('/relationships')) ids.push(item.value);
     }
   }
   return [...new Set(ids)];

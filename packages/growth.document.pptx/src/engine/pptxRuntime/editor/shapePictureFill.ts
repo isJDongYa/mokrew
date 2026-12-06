@@ -1,0 +1,178 @@
+import { posix } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
+import { createNodeMeta } from '@mokrew/document/metadata/metadata';
+import { sha256Hex } from '@mokrew/document/metadata/sha256';
+import {
+  emptyPictureFillBounds, normalizePictureFillPlacement, type PictureFillAsset,
+  type ShapePictureFill,
+} from '../ast/pictureFills.js';
+import { IMAGE_FORMATS } from '../presentation/editorConstants.js';
+import { imageBytes } from '../presentation/editorSlideLifecycle.js';
+import { pptxNaturalPictureSize } from '../presentation/pictureResources.js';
+
+type NodeMeta = ReturnType<typeof createNodeMeta>;
+type Shape = Readonly<{
+  id: string;
+  type: string;
+  fill?: { readonly kind: string; readonly resourceId?: string } | null;
+  children?: readonly Shape[];
+  locks?: { readonly noSelect?: boolean };
+  meta?: NodeMeta;
+}>;
+type Slide = Readonly<{ id: string; partPath: string; elements: readonly Shape[]; directElements?: readonly Shape[] }>;
+type Snapshot = {
+  readonly meta: NodeMeta;
+  readonly presentation: { readonly partPath: string; readonly meta: NodeMeta; readonly slides: readonly Slide[] };
+  readonly source: {
+    readonly parts: readonly { readonly partPath: string }[];
+    readonly relationshipSets: readonly {
+      readonly sourcePart: string;
+      readonly relationships: readonly { readonly id: string }[];
+    }[];
+  };
+  readonly resourcePaths: readonly string[];
+  readonly resourceMimeTypes?: Readonly<Record<string, string>>;
+  readonly pictureFillAssets?: Readonly<Record<string, PictureFillAsset>>;
+  readonly dirtyNodeIds: readonly string[];
+  readonly dirtyFields: Readonly<Record<string, readonly string[]>>;
+};
+type Command = {
+  readonly slideId: string;
+  readonly shapeId: string;
+  readonly fill?: { readonly mimeType?: unknown; readonly dataBase64?: unknown };
+};
+
+export function editPptxShapePictureFill<T extends Snapshot>(ast: T, command: Command) {
+  const placement = normalizePictureFillPlacement(command.fill);
+  const slide = ast.presentation.slides.find(item => item.id === command.slideId);
+  if (!slide) throw new Error('PPTX slide was not found: ' + command.slideId);
+  const shape = findShape(slide.elements, command.shapeId);
+  if (!shape) throw new Error('PPTX shape was not found: ' + command.shapeId);
+  if (shape.type !== 'shape') throw new TypeError('PPTX picture fill requires a drawing shape');
+  if (shape.locks?.noSelect) throw new Error('PPTX picture fill is locked (noSelect): ' + shape.id);
+
+  const previous = shape.fill?.kind === 'image' ? shape.fill as ShapePictureFill : undefined;
+  const input = command.fill!;
+  if (input.dataBase64 === undefined) {
+    const direct = findShape(slide.directElements ?? slide.elements, shape.id)?.fill;
+    if (!previous || direct?.kind !== 'image') throw new Error('PPTX object has no picture fill to update');
+  }
+  const { fill: nextFill, asset } = stagePptxPictureFill(ast, slide, previous, input, {
+    placement, partStem: 'mokrew-fill-' + slide.id + '-' + shape.id,
+    relationshipStem: 'rIdMokrewPictureFill' + shape.id,
+  });
+  if (isDeepStrictEqual(previous, nextFill)) return undefined;
+
+  const nodeId = 'pptx:shape:' + slide.id + ':' + shape.id;
+  const meta = createNodeMeta({ ...ast.meta, dirtyState: 'modified' });
+  const targetMeta = createNodeMeta({
+    nodeId, ...shape.meta, dirtyState: shape.meta?.dirtyState === 'created' ? 'created' : 'modified',
+  });
+  const slideWithFill = Object.freeze({
+    ...slide,
+    elements: setShapeFill(slide.elements, shape.id, nextFill, targetMeta),
+    ...(slide.directElements ? { directElements: setShapeFill(slide.directElements, shape.id, nextFill) } : {}),
+  });
+  const partPath = nextFill.partPath;
+  const result = Object.freeze({
+    ...ast, meta,
+    presentation: Object.freeze({
+      ...ast.presentation, meta, slides: Object.freeze(ast.presentation.slides.map(item => item === slide ? slideWithFill : item)),
+    }),
+    dirtyNodeIds: Object.freeze([...new Set([...ast.dirtyNodeIds, nodeId])]),
+    dirtyFields: Object.freeze({
+      ...ast.dirtyFields,
+      [nodeId]: Object.freeze([...new Set([...(ast.dirtyFields[nodeId] ?? []), 'pictureFill'])]),
+    }),
+    ...(asset && partPath ? {
+      pictureFillAssets: Object.freeze({ ...ast.pictureFillAssets, [partPath]: asset }),
+      resourcePaths: Object.freeze([...new Set([...ast.resourcePaths, partPath])].sort()),
+      resourceMimeTypes: Object.freeze({ ...ast.resourceMimeTypes, [partPath]: asset.mimeType }),
+    } : {}),
+  });
+  return Object.freeze({
+    ast: result,
+    changed: true,
+    changedNodeIds: Object.freeze([nodeId]),
+    structuralChanges: Object.freeze([Object.freeze({ kind: 'property', nodeId, property: 'fill', before: shape.fill, after: nextFill })]),
+    inverse: Object.freeze({ kind: 'pptx.internal.restore', commandKind: 'presentation.setShapePictureFill' }),
+  });
+}
+
+function findShape(elements: readonly Shape[], id: string): Shape | undefined {
+  for (const element of elements) {
+    if (element.id === id) return element;
+    const nested = element.children && findShape(element.children, id);
+    if (nested) return nested;
+  }
+}
+
+function setShapeFill(elements: readonly Shape[], id: string, fill: ShapePictureFill, meta?: NodeMeta): readonly Shape[] {
+  let changed = false;
+  const items = elements.map(element => {
+    if (element.id === id) {
+      changed = true;
+      return Object.freeze({ ...element, fill, ...(meta ? { meta } : {}) });
+    }
+    const children = element.children && setShapeFill(element.children, id, fill, meta);
+    if (children === element.children) return element;
+    changed = true;
+    return Object.freeze({ ...element, children });
+  });
+  return changed ? Object.freeze(items) : elements;
+}
+
+export function stagePptxPictureFill(ast: Snapshot, slide: Slide, previous: ShapePictureFill | undefined,
+  input: NonNullable<Command['fill']>, options: {
+    placement: ReturnType<typeof normalizePictureFillPlacement>;
+    partStem: string;
+    relationshipStem: string;
+  }): { fill: ShapePictureFill; asset?: PictureFillAsset } {
+  if (input.dataBase64 === undefined) {
+    if (!previous) throw new Error('PPTX object has no picture fill to update');
+    const liveFill = { ...previous } as Partial<ShapePictureFill> & { tile?: unknown; stretchBounds?: unknown };
+    delete liveFill.tile;
+    delete liveFill.stretchBounds;
+    return { fill: Object.freeze({ ...liveFill, ...options.placement }) as ShapePictureFill };
+  }
+  const bytes = imageBytes(input);
+  const mimeType = input.mimeType as keyof typeof IMAGE_FORMATS;
+  const size = pptxNaturalPictureSize(bytes, mimeType);
+  if (!size) throw new TypeError('PPTX fill picture cannot be decoded');
+  const dataBase64 = Buffer.from(bytes).toString('base64');
+  const priorPath = previous?.partPath;
+  const staged = priorPath ? ast.pictureFillAssets?.[priorPath] : undefined;
+  const sameAsset = priorPath && staged?.mimeType === mimeType && staged.dataBase64 === dataBase64;
+  const partPath = sameAsset ? priorPath
+    : picturePartPath(ast, options.partStem, sha256Hex(bytes), IMAGE_FORMATS[mimeType]);
+  const relationshipId = sameAsset && previous.relationshipId
+    ? previous.relationshipId : pictureRelationshipId(ast, slide, options.relationshipStem);
+  return {
+    fill: Object.freeze({
+      kind: 'image', relationshipId, resourceId: partPath, partPath,
+      ...size, sourceBounds: emptyPictureFillBounds, ...options.placement,
+    }),
+    asset: Object.freeze({ mimeType, dataBase64 }),
+  };
+}
+
+function picturePartPath(ast: Snapshot, prefix: string, digest: string, extension: string): string {
+  const directory = posix.join(posix.dirname(ast.presentation.partPath), 'media');
+  const stem = prefix + '-' + digest.slice(0, 24);
+  const occupied = new Set([...ast.source.parts.map(part => part.partPath), ...Object.keys(ast.pictureFillAssets ?? {})]);
+  let index = 0;
+  let candidate: string;
+  do {
+    candidate = posix.join(directory, stem + (index === 0 ? '' : '-' + index) + '.' + extension);
+    index += 1;
+  } while (occupied.has(candidate));
+  return candidate;
+}
+
+function pictureRelationshipId(ast: Snapshot, slide: Slide, base: string): string {
+  const source = ast.source.relationshipSets.find(set => set.sourcePart === slide.partPath);
+  const occupied = new Set(source?.relationships.map(item => item.id) ?? []);
+  let candidate = base;
+  for (let index = 1; occupied.has(candidate); index += 1) candidate = base + '_' + index;
+  return candidate;
+}

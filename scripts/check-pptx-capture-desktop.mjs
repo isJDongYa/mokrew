@@ -40,6 +40,15 @@ export async function checkPptxCaptureDesktop(context) {
   const redCount = () => px(`context.getImageData(0,0,drawing.width,drawing.height).data.reduce((total,value,index,data)=>
     index % 4 === 0 && value === 201 && data[index + 1] === 38 && data[index + 2] === 69 ? total + 1 : total,0)`);
   const pixel = (x,y) => px(`Array.from(context.getImageData(Math.floor(drawing.width*${x}), Math.floor(drawing.height*${y}),1,1).data)`);
+  const appendCorrection = async (selector, correction) => {
+    await evaluate(`(() => {
+      const field = ${ui(selector)};
+      field.focus();
+      field.setSelectionRange(field.value.length, field.value.length);
+    })()`);
+    await call('Input.insertText', { text: '\n' + correction });
+    assert.ok(await evaluate(ui(selector) + '?.value.endsWith(' + JSON.stringify(correction) + ')'));
+  };
 
   await resize(1550, 960);
   await openOffice(name, page);
@@ -67,22 +76,22 @@ export async function checkPptxCaptureDesktop(context) {
   await drag([[.45,.60],[.49,.64],[.53,.56],[.57,.60]]);
   const afterPen = await until(async () => { const value = await redCount(); return value > oldRed + 30 && value }, 'paint a freehand path');
   const beforePixelate = await px('drawing.toDataURL()');
+  const outsideBefore = await pixel(.08,.17);
   await toolbar('截图像素化');
   const roi = [[.15,.10],[.31,.23]];
   await drag(roi);
   await until(async () => await px('drawing.toDataURL()') !== beforePixelate, 'apply pixelation to only the dragged rectangle');
-  const left = await pixel(.08,.17);
+  assert.deepEqual(await pixel(.08,.17), outsideBefore, 'pixelation leaves a different part of the original capture intact');
   await toolbar('撤销截图标注');
   assert.equal(await px('drawing.toDataURL()'), beforePixelate, 'undo restores the exact previous capture image');
   assert.equal(await redCount(), afterPen, 'undo preserves all previous annotations');
-  assert.deepEqual(await pixel(.08,.17), left);
+  assert.deepEqual(await pixel(.08,.17), outsideBefore);
   await drag([[.74,.57],[.88,.73]]);
 
   await toolbar('识别截图文字');
   const availableText = modal + ' textarea:not([hidden])';
   await until(() => evaluate(ui(availableText) + '?.value.toLowerCase().includes(' + JSON.stringify(title) + ')'), 'recognize the source slide lettering from the PNG');
-  await evaluate(ui(availableText) + '.value += "\\nField verified"');
-  assert.ok(await evaluate(ui(availableText) + '.value.endsWith("Field verified")'), 'recognition results can be proofread in a real editable control');
+  await appendCorrection(availableText, 'Field verified');
   await shot('checklist-pptx-58-screenshot-annotations');
   await call('Page.setDownloadBehavior', { behavior: 'allow', downloadPath: output });
   let downloaded;
@@ -112,8 +121,11 @@ export async function checkPptxCaptureDesktop(context) {
   await hit('recognize text from the selected native picture', ribbon + ' button[aria-label="识别图片文字"]');
   const pictureOcr = '.office-slide-ocr[open] textarea';
   await until(() => evaluate(ui(pictureOcr) + '?.value.toLowerCase().includes(' + JSON.stringify(title) + ')'), 'recognize text from the actual reopened native picture');
+  await appendCorrection(pictureOcr, 'Reopened image verified');
+  await shot('checklist-pptx-58-reopened-picture-ocr-correction');
   await hit('close the editable OCR result', '.office-slide-ocr[open] button[aria-label="关闭"]');
   if (savedChecklistSamples) copyFileSync(join(project, name), join(output, 'pptx-58-annotated-capture-desktop-reopened.pptx'));
   await toggleMax(false);
-  passed('PPTX-E209','PPTX-E262','PPTX-E315–E322');
+  passed('PPTX-E209', 'PPTX-E262', 'PPTX-E315', 'PPTX-E316', 'PPTX-E317', 'PPTX-E318', 'PPTX-E319',
+    'PPTX-E320', 'PPTX-E321', 'PPTX-E322');
 }

@@ -18,11 +18,14 @@ const diagram = (session, index) => session.ast().presentation.slides[index].ele
 const node = (diagram, label) => diagram.hierarchy.find(item => item.title === label);
 const card = (diagram, label) => diagram.drawing.find(item => item.text === label);
 const level = (diagram, label) => node(diagram, label).depth;
+const agent = (session, page, selector) => session.preview({ view:'pptx-agent-ast',
+  selector:{ scope:'diagram',page,shapeId:'31',...selector } }).pptx;
 
 test('PPTX-E214 inserts beside a selected node and rewrites ordered semantic, render and geometry links', () => {
   const session = open(original);
   let saved;
   try {
+    const initial = session.ast();
     const starting = diagram(session, 0);
     assert.equal(starting.canInsert, true);
     const location = starting.nodes.find(node => node.text === 'Compare sensors').id;
@@ -34,6 +37,9 @@ test('PPTX-E214 inserts beside a selected node and rewrites ordered semantic, re
     const x = outcome.labels.map(label => card(outcome, label).bounds.x);
     assert.deepEqual(x, [...new Set(x)].sort((a, b) => a - b));
     assert.equal(outcome.canInsert, true);
+    assert.strictEqual(session.ast().source,initial.source);
+    assert.strictEqual(session.ast().presentation.slides[1],initial.presentation.slides[1]);
+    assert.deepEqual(agent(session,1,{limit:1,offset:1}).nodes.items.map(value=>value.text),['Recheck pressure']);
     assert.equal(session.state().legacyFallbackCount, 0);
     saved = session.serialize();
   } finally { session.close(); }
@@ -66,6 +72,8 @@ test('PPTX-E215 PPTX-E216 promote and demote different hierarchy nodes while ret
     assert.equal(node(current, 'Gauge log').parentId, node(current, 'Flow check').id);
     assert.equal(level(current, 'Gauge audit'), 4);
     assert.equal(level(current, 'Gauge log'), 5);
+    assert.deepEqual(agent(session,2,{nodeId:gauge.id}).nodes.items[0].hierarchy,
+      {depth:4,parentId:node(current,'Intake').id,canPromote:true,canDemote:true});
     assert.ok(card(current, 'Gauge audit').bounds.y < begin.gauge);
     assert.ok(card(current, 'Gauge log').bounds.y > begin.log);
     assert.equal(current.drawing.length, starting.drawing.length);

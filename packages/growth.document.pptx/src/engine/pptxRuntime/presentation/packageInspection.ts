@@ -29,6 +29,7 @@ type Signature = {
 const sections = ['overview', 'parts', 'relationships', 'zip', 'compatibility', 'source-elements', 'source-attributes', 'signatures'] as const;
 type Section = typeof sections[number];
 const pageSize = 40;
+const vmlDrawingContentType = 'application/vnd.openxmlformats-officedocument.vmldrawing';
 
 function inspectCompatibility(bytes: Uint8Array, part: string): Row[] {
   const rows: Row[] = [];
@@ -89,14 +90,18 @@ export function inspectPptxSourceEntries(entries: Entries, sourceName: string, p
   const path = typeof request.part === 'string' ? request.part : main;
   const contentTypeFor = (part: string) => ooxmlContentTypeForPart(packageModel.contentTypes, part) as string | undefined;
   const sourceView = section === 'source-elements' || section === 'source-attributes';
-  const xmlParts = section === 'compatibility' || sourceView ? [...entries.keys()].filter(part =>
-    /\.(?:xml|rels)$/iu.test(part) || /(?:\+|\/)xml$/iu.test(contentTypeFor(part) ?? '')).sort() : [];
-  const query = typeof request.query === 'string' ? request.query.slice(0, 512).trim() : '';
+  const xmlParts = section === 'compatibility' || sourceView ? [...entries.keys()].filter(part => {
+    const contentType = contentTypeFor(part)?.toLowerCase() ?? '';
+    return /\.(?:xml|rels|vml)$/iu.test(part) || /(?:\+|\/)xml$/u.test(contentType) || contentType === vmlDrawingContentType;
+  }).sort() : [];
+  const query = typeof request.query === 'string'
+    ? (sourceView ? request.query : request.query.slice(0, 512)).trim() : '';
   const offset = typeof request.offset === 'number' && Number.isSafeInteger(request.offset) ? Math.max(0, request.offset) : 0;
   if (sourceView) {
     if (!xmlParts.includes(path)) throw new Error('请选择当前演示文稿中的 XML 部件。');
     return { section, part: path, xmlParts, offset, pageSize,
-      ...inspectPresentationXmlSource(entries.get(path)!, path, section, query, offset, pageSize, signal) };
+      ...inspectPresentationXmlSource(entries.get(path)!, path, section, query, offset, pageSize,
+        { raw: request.sourceRawOffset, decoded: request.sourceValueOffset }, signal) };
   }
   let rows: Row[] = [];
   if (section === 'overview') {

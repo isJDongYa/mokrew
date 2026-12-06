@@ -39,9 +39,13 @@ test('PPTX-P122 recognizes explicitly declared text boxes', () => {
   assert.equal(textBox.textBox, true);
 });
 test('PPTX-P123 resolves the shape-tree content part to its original InkML XML', () => {
-  const part = text.elements.find(element => element.type === 'content-part');
+  const part = text.elements.find(element => element.type === 'ink' && element.relationshipId === 'rIdGeometryInk');
+  assert.ok(part);
+  assert.equal(part.id, 'rIdGeometryInk');
+  assert.equal(part.meta.nodeId, 'pptx:shape:257:rIdGeometryInk');
   assert.equal(part.relationshipId, 'rIdGeometryInk');
   assert.equal(part.partPath, 'ppt/ink/geometry-review.xml');
+  assert.deepEqual(part.ink.traces[0].points, [{ x: 0, y: 0 }, { x: 8, y: 3 }, { x: 15, y: 9 }]);
   assert.match(textOf(source.get(part.partPath)), /<trace>0 0, 8 3, 15 9<\/trace>/u);
 });
 test('PPTX-P127 applies authored shape lock flags and rejects a prohibited resize', () => {
@@ -153,6 +157,7 @@ test('PPTX-P150 reads shadow radius, distance, direction and opacity', () => {
   const [effect] = shape(drawing, "17").effects;
   assert.equal(effect.type, 'outerShdw');
   assert.ok(Math.abs(effect.radius - 66000/12700) < .001);
+  assert.ok(Math.abs(effect.distance - 49000/12700) < .001);
   assert.equal(effect.direction, 45);
   assert.equal(effect.transparency, 57);
 });

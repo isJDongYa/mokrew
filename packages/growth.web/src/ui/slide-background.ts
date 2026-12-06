@@ -1,7 +1,6 @@
-import { numeric, object, stringValue } from './office-ribbon.js';
+import { numeric, object, records, solidColor, stringValue } from './office-ribbon.js';
 import type { Fields } from './office-ribbon.js';
 import { slideBackgroundPattern } from './slide-shape-geometry.js';
-import { slidePaintCss } from './slide-table-appearance.js';
 
 type SlideSize = Readonly<{ width: number; height: number }>;
 type ResourceUrl = (id: string) => Promise<string>;
@@ -59,26 +58,51 @@ function ordinaryBackground(fill: Fields, size: SlideSize): string {
   return fill.kind === 'pattern' ? slideBackgroundPattern(fill, size.width, size.height) : slidePaintCss(fill);
 }
 
-export function paintSlideBackground(surface: HTMLElement, fill: Fields, size: SlideSize, resourceUrl: ResourceUrl): void {
+export function slidePaintCss(fill: Fields): string {
+  const transparentColor = (paint: Fields): string => {
+    const color = solidColor(paint);
+    const opacity = Math.min(100, Math.max(0, 100 - numeric(paint.transparency)));
+    return color && opacity < 100 ? `color-mix(in srgb, ${color} ${opacity}%, transparent)` : color;
+  };
+  if (fill.kind === 'none') return 'transparent';
+  if (fill.kind === 'gradient') {
+    const stops = records(fill.stops).flatMap(stop => {
+      const color = transparentColor(stop);
+      return color ? [`${color} ${numeric(stop.position)}%`] : [];
+    });
+    if (stops.length >= 2) return `linear-gradient(${numeric(fill.angle) + 90}deg, ${stops.join(', ')})`;
+    return stops[0]?.replace(/\s[-.\d]+%$/u, '') ?? '';
+  }
+  return transparentColor(fill);
+}
+
+export function paintDrawingBackground(surface: HTMLElement, fill: Fields, size: SlideSize, resourceUrl: ResourceUrl,
+  signal?: AbortSignal): Promise<void> | undefined {
   if (fill.kind === 'image') {
     const ready = imageBackground(fill, size, resourceUrl).then(async css => {
-      if (!css) return;
+      if (!css || signal?.aborted) return;
       surface.style.background = css;
-      surface.dataset.slideBackground = stringValue(fill.mode);
       const image = new Image();
       image.src = css.split('"')[1] ?? '';
       await image.decode();
     }).catch(() => {});
     pendingBackgrounds.set(surface, ready);
-  } else {
-    const css = ordinaryBackground(fill, size);
-    if (css) surface.style.background = css;
-    if (fill.kind === 'pattern') surface.dataset.slideBackground = stringValue(fill.preset);
+    return ready;
   }
+  const css = ordinaryBackground(fill, size);
+  if (css) surface.style.background = css;
+}
+
+export function paintSlideBackground(surface: HTMLElement, fill: Fields, size: SlideSize, resourceUrl: ResourceUrl, signal?: AbortSignal): void {
+  const ready = paintDrawingBackground(surface, fill, size, resourceUrl, signal);
+  if (fill.kind === 'image') void ready?.then(() => {
+    if (!signal?.aborted && surface.style.background) surface.dataset.slideBackground = stringValue(fill.mode);
+  });
+  if (fill.kind === 'pattern') surface.dataset.slideBackground = stringValue(fill.preset);
 }
 
 export async function waitForSlideBackgrounds(root: HTMLElement): Promise<void> {
-  const surfaces = root.classList.contains('slide-surface') ? [root] : [...root.querySelectorAll<HTMLElement>('.slide-surface')];
+  const surfaces = [root, ...root.querySelectorAll<HTMLElement>('.slide-surface, .slide-table-frame, .office-slide-table td')];
   await Promise.all(surfaces.map(surface => pendingBackgrounds.get(surface)));
 }
 

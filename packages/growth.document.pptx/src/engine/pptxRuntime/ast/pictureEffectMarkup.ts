@@ -1,0 +1,80 @@
+import { freezePptxTextMarkup } from './textBody.js';
+
+type Name = Readonly<{ namespaceUri: string; localName: string }>;
+type Syntax = Readonly<{
+  kind: string;
+  name?: Name;
+  attributes?: readonly Readonly<{ name: Name; value: string }>[];
+  children?: readonly Syntax[];
+}>;
+export type PictureEffect = Readonly<{
+  kind: string;
+  amount?: number;
+  brightness?: number;
+  contrast?: number;
+  useAlpha?: boolean;
+  to?: Readonly<{ color?: string; transparency?: number }>;
+}>;
+type EffectNode = Readonly<{ node: Syntax; value: PictureEffect }>;
+export type PictureEffectMarkup = Readonly<{
+  namespace: string;
+  children: readonly Syntax[];
+  effects: readonly EffectNode[];
+}>;
+
+export function isPictureBlipExtension(node: Syntax, namespace: string) {
+  return node.kind === 'element' && node.name?.namespaceUri === namespace && node.name.localName === 'extLst';
+}
+
+export function readPptxPictureEffectMarkup(blip: Syntax, effects: readonly EffectNode[], source: (node: Syntax) => Syntax): PictureEffectMarkup {
+  const raw = source(blip);
+  const namespace = raw.name!.namespaceUri;
+  // The extension list owns resources and is maintained by the picture source compiler.
+  // Keep its position while preserving the authored effect and compatibility markup around it.
+  const children = raw.children!.map(node => isPictureBlipExtension(node, namespace)
+    ? Object.freeze({ kind: 'element', name: node.name }) : freezePptxTextMarkup(node));
+  return Object.freeze({ namespace, children: Object.freeze(children),
+    effects: Object.freeze(effects.map(({ node, value }) => Object.freeze({ node: source(node), value }))) });
+}
+
+export function projectPptxPictureEffectMarkup(values: readonly PictureEffect[]) {
+  const alpha = values.filter(effect => effect.kind === 'alphaModFix');
+  const opacity = alpha.reduce((current, effect) => current * Math.min(100, Math.max(0, effect.amount ?? 100)) / 100, 100);
+  return {
+    pictureEffects: values.length ? Object.freeze(values) : undefined,
+    transparency: alpha.length ? Math.round((100 - opacity) * 10_000) / 10_000 : undefined,
+  };
+}
+
+export function snapshotPptxPictureEffect(node: Syntax, value: PictureEffect): EffectNode {
+  return Object.freeze({ node: freezePptxTextMarkup(node), value: Object.freeze(value) });
+}
+
+export function updatePptxPictureEffectMarkup(markup: PictureEffectMarkup,
+  replacements: ReadonlyMap<Syntax, EffectNode | undefined>, addition?: EffectNode, prepend = false): PictureEffectMarkup {
+  const patch = (nodes: readonly Syntax[]): readonly Syntax[] => {
+    const next = nodes.flatMap(node => {
+      if (replacements.has(node)) {
+        const replacement = replacements.get(node);
+        return replacement ? [replacement.node] : [];
+      }
+      if (!node.children?.length) return [node];
+      const children = patch(node.children);
+      return [children === node.children ? node : Object.freeze({ ...node, children })];
+    });
+    return next.length === nodes.length && next.every((node, index) => node === nodes[index]) ? nodes : Object.freeze(next);
+  };
+  const children = [...patch(markup.children)];
+  const effects = markup.effects.flatMap(effect => {
+    if (!replacements.has(effect.node)) return [effect];
+    const replacement = replacements.get(effect.node);
+    return replacement ? [replacement] : [];
+  });
+  if (addition) {
+    const extension = children.findIndex(node => isPictureBlipExtension(node, markup.namespace));
+    children.splice(prepend ? 0 : extension === -1 ? children.length : extension, 0, addition.node);
+    if (prepend) effects.unshift(addition);
+    else effects.push(addition);
+  }
+  return Object.freeze({ namespace: markup.namespace, children: Object.freeze(children), effects: Object.freeze(effects) });
+}

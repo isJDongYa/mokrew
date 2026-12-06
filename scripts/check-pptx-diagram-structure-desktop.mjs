@@ -82,11 +82,13 @@ export async function checkPptxDiagramStructureDesktop(context) {
   await select(1);
   await until(() => layoutPoint(1, 'Recheck pressure'), 'edited process card appears after reopening from disk');
   assert.deepEqual((await model(1)).labels, expected);
+  await shot('checklist-pptx-65-process-insert-cold');
   await select(2);
   await until(() => layoutPoint(2, 'Gauge log'), 'edited hierarchy data reappears after reopening from disk');
   const hierarchy = (await model(2)).hierarchy;
   assert.equal(hierarchy.find(item => item.id === gauge.id).parentId, intake.id);
   assert.equal(hierarchy.find(item => item.id === log.id).parentId, flow.id);
+  await shot('checklist-pptx-65-hierarchy-levels-cold');
   if (savedChecklistSamples) {
     mkdirSync(savedChecklistSamples, { recursive: true });
     copyFileSync(file, join(savedChecklistSamples, 'pptx-65-diagram-structure-desktop-reopened.pptx'));

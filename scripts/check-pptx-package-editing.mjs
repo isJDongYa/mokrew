@@ -11,6 +11,9 @@ const artifacts = resolve(process.argv[3] ?? 'dist/test-results/pptx-package-edi
 const packageModule = (name, file) => import(pathToFileURL(join(tree, 'node_modules/@mokrew', name, 'dist', file)));
 const { RunningTree } = await packageModule('tree', 'startup.js');
 const { createPptxDocumentSession } = await packageModule('growth.document.pptx', 'engine/pptxRuntime/session.js');
+const { compilePptxArchive } = await packageModule('growth.document.pptx', 'engine/pptxRuntime/compiler/package.js');
+const { applyPptxAstCommand } = await packageModule('growth.document.pptx', 'engine/pptxRuntime/editor/presentationMutations.js');
+const { editPptxCustomProperty } = await packageModule('growth.document.pptx', 'engine/pptxRuntime/editor/customProperties.js');
 const { readOoxmlArchive, readArchiveText } = await packageModule('document', 'opc/opc/package.js');
 const { ooxmlContentTypeForPart, parseOoxmlPackageModel } = await packageModule('document', 'opc/ooxml/packageModel.js');
 const { OOXML_NAMESPACE: namespaces } = await packageModule('document', 'opc/ooxml/namespaces.js');
@@ -34,6 +37,54 @@ function branch(source, start = '<mc:Fallback>', end = '</mc:Fallback>') {
   assert.ok(last > first);
   return Buffer.from(source.slice(first, last + end.length));
 }
+
+test('PPTX-C021 evaluates source signature coverage before emitting the compiled package', () => {
+  const original = readFileSync(join(fixtures, signed));
+  const source = readOoxmlArchive(original);
+  const session = native(signed, original);
+  try {
+    const initial = session.ast();
+    assert.equal(compilePptxArchive(initial, source).signatureState, 'unchanged');
+    const untouchedCoverage = editPptxCustomProperty(initial, {
+      kind: 'presentation.setCustomProperty', name: 'Inspection docket', valueType: 'i4', value: 8,
+    });
+    const preserved = compilePptxArchive(untouchedCoverage.ast, source);
+    assert.equal(preserved.signatureState, 'preserved');
+    assert.ok(!preserved.changedParts.includes(slidePart));
+    const retained = native(signed, preserved.bytes);
+    try {
+      const report = retained.inspectPackage({ section: 'signatures' });
+      assert.ok(report.rows.some(row => row.detail.status === 'integrity-valid'));
+      assert.ok(report.rows.some(row => row.key === slidePart && row.detail.status === 'match'));
+      assert.equal(retained.ast().presentation.package.properties.custom.find(row => row.name === 'Inspection docket').value, 8);
+    } finally { retained.close(); }
+
+    const covered = applyPptxAstCommand(initial, revise(title, edited), { sourceEntries: source });
+    assert.ok(covered.changed);
+    assert.throws(() => compilePptxArchive(covered.ast, source), /original signature coverage/u);
+    assert.deepEqual(session.serialize(), original);
+    assert.throws(() => session.apply(revise(title, edited)), /digitally signed/u);
+
+    const result = session.apply({ kind: 'document.removeDigitalSignatures' });
+    assert.deepEqual(result.changedNodeIds, ['pptx:presentation:package-signatures']);
+    assert.equal(session.ast().source, initial.source);
+    assert.equal(session.ast().presentation.slides, initial.presentation.slides);
+    assert.deepEqual(session.ast().presentation.package.specialParts.signatures, []);
+    assert.equal(session.inspectPackage({ section: 'signatures' }).signatureState, 'removal-pending');
+    assert.equal(session.apply({ kind: 'document.removeDigitalSignatures' }).changed, false);
+    assert.equal(session.apply(revise(title, edited)).changed, true);
+    const unsigned = compilePptxArchive(session.ast(), source);
+    assert.equal(unsigned.signatureState, 'removed');
+    assert.deepEqual(unsigned.bytes, session.serialize());
+    const reopened = native(signed, unsigned.bytes);
+    try {
+      assert.equal(reopened.ast().presentation.slides[0].elements.find(element => element.id === '2').text, edited);
+      assert.deepEqual(reopened.inspectPackage({ section: 'signatures' }).rows, []);
+    } finally { reopened.close(); }
+    artifact('pptx-39-compiler-signature-preserved.pptx', preserved.bytes);
+    artifact('pptx-39-compiler-signature-removal.pptx', unsigned.bytes);
+  } finally { session.close(); }
+});
 
 test('PPTX-V017 retains exact opaque fallback bytes after an edit to the active branch of the same slide part', () => {
   const original = readFileSync(join(fixtures, opaque));
@@ -71,6 +122,8 @@ test('PPTX-E337 creates, updates and removes native typed custom properties with
   const custom = session => session.ast().presentation.package.properties.custom;
   const property = (name, valueType, value) => ({ kind: 'presentation.setCustomProperty', name, valueType, value });
   try {
+    const initialAst = opened.ast();
+    const revision = opened.state().revision;
     const original = readFileSync(join(fixtures, strict));
     for (const [name, type, value] of [['Dispatch reference', 'lpwstr', 'Blue station'],
       ['Checks complete', 'bool', true], ['Reviewed rows', 'i4', 18],
@@ -82,7 +135,11 @@ test('PPTX-E337 creates, updates and removes native typed custom properties with
       ['Dispatch reference', 'lpwstr', 'Blue station'], ['Checks complete', 'bool', true],
       ['Reviewed rows', 'i4', 18], ['Mean flow', 'r8', 12.25], ['Verified at', 'filetime', '2026-03-18T04:52:00.000Z'],
     ]);
+    assert.equal(opened.ast().source, initialAst.source, 'property edits retain the parser source snapshot');
+    assert.equal(opened.ast().presentation.slides, initialAst.presentation.slides, 'AST property edits retain unaffected slides');
+    assert.equal(opened.preview().presentation.package.properties.custom, register, 'live view reads current AST');
     const id = register.find(item => item.name === 'Reviewed rows').propertyId;
+    assert.throws(() => opened.apply(property('Reviewed rows', 'i4', 20), { baseRevision: revision }), /revision is stale/u);
     assert.equal(opened.apply(property('Reviewed rows', 'i4', 21)).changed, true);
     assert.equal(opened.apply(property('Reviewed rows', 'i4', 21)).changed, false);
     assert.throws(() => opened.apply(property('Reviewed rows', 'i4', 2 ** 31)), /值与选定类型不匹配/u);
@@ -104,12 +161,45 @@ test('PPTX-E337 creates, updates and removes native typed custom properties with
     assert.match(xml, /purl\.oclc\.org\/ooxml\/officeDocument\/docPropsVTypes/u);
     assert.match(xml, /<vt:i4>21<\/vt:i4>/u);
     const reopened = native(strict, file);
-    assert.equal(custom(reopened).length, 4);
+    assert.deepEqual(custom(reopened), custom(opened));
     assert.equal(custom(reopened).find(item => item.name === 'Reviewed rows').propertyId, id);
     assert.equal(custom(reopened).find(item => item.name === 'Reviewed rows').value, 21);
     const schema = await reopened.validateSchema({});
     assert.deepEqual([schema.family, schema.invalidParts], ['strict', 0]);
     reopened.close();
+  } finally { opened.close() }
+});
+
+test('PPTX custom property compilation follows the current AST after deletion, recreation and undo', () => {
+  const property = (name, value) => ({ kind: 'presentation.setCustomProperty', name, valueType: 'lpwstr', value });
+  const source = native(strict);
+  source.apply(property('Label', 'initial'));
+  const authored = source.serialize();
+  source.close();
+  const opened = native(strict, authored);
+  const custom = session => session.ast().presentation.package.properties.custom;
+  try {
+    const previous = custom(opened)[0];
+    const command = { kind: 'document.batch', commands: [
+      { kind: 'presentation.setCustomProperty', name: 'Label', remove: true },
+      property('3', 'inserted before label'),
+      property('Label', 'replacement'),
+      property('1', 'inserted after label'),
+    ] };
+    const result = opened.apply(command);
+    assert.equal(result.changed, true);
+    assert.deepEqual(result.changedParts, ['docProps/custom.xml']);
+    assert.deepEqual(custom(opened).map(item => item.name), ['3', 'Label', '1']);
+    assert.notEqual(custom(opened)[1].propertyId, previous.propertyId);
+    const saved = opened.serialize();
+    const reopened = native(strict, saved);
+    try {
+      assert.deepEqual(custom(reopened), custom(opened));
+    } finally { reopened.close() }
+    assert.ok(opened.undo());
+    assert.deepEqual(opened.serialize(), authored);
+    assert.ok(opened.redo());
+    assert.deepEqual(opened.serialize(), saved);
   } finally { opened.close() }
 });
 

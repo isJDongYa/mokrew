@@ -1,0 +1,52 @@
+type ImageReference = { readonly textPaint?: { readonly resourceId?: string }; };
+type TextShape = { readonly children?: readonly TextShape[]; readonly textBody?: {
+  readonly paragraphs: readonly {
+    readonly runs: readonly ImageReference[];
+    readonly defaultRunProperties?: ImageReference;
+    readonly endParagraphRunProperties?: ImageReference;
+  }[];
+}; };
+
+export type PptxTextPictureAsset = Readonly<{
+  slideIds: readonly string[];
+  relationshipId: string;
+  mimeType: string;
+  dataBase64: string;
+}>;
+
+type TextAssetSnapshot = {
+  readonly textPictureAssets?: Readonly<Record<string, PptxTextPictureAsset>>;
+  readonly presentation: { readonly slides: readonly { readonly elements: readonly TextShape[] }[] };
+  readonly resourcePaths: readonly string[];
+  readonly resourceMimeTypes?: Readonly<Record<string, string>>;
+};
+
+export function pruneUnusedPptxTextPictures<T extends TextAssetSnapshot>(ast: T): T {
+  const assets = ast.textPictureAssets;
+  if (!assets) return ast;
+  const used = new Set<string>();
+  const add = (reference?: ImageReference) => {
+    const id = reference?.textPaint?.resourceId;
+    if (id && Object.hasOwn(assets, id)) used.add(id);
+  };
+  const visit = (elements: readonly TextShape[]) => {
+    for (const shape of elements) {
+      for (const paragraph of shape.textBody?.paragraphs ?? []) {
+        for (const run of paragraph.runs) add(run);
+        add(paragraph.defaultRunProperties);
+        add(paragraph.endParagraphRunProperties);
+      }
+      if (shape.children) visit(shape.children);
+    }
+  };
+  for (const slide of ast.presentation.slides) visit(slide.elements);
+  const paths = Object.keys(assets);
+  if (used.size === paths.length) return ast;
+  const removed = new Set(paths.filter(id => !used.has(id)));
+  return Object.freeze({
+    ...ast,
+    textPictureAssets: used.size ? Object.freeze(Object.fromEntries([...used].map(id => [id, assets[id]]))) : undefined,
+    resourcePaths: Object.freeze(ast.resourcePaths.filter(id => !removed.has(id))),
+    resourceMimeTypes: Object.freeze(Object.fromEntries(Object.entries(ast.resourceMimeTypes ?? {}).filter(([id]) => !removed.has(id)))),
+  });
+}

@@ -5,8 +5,6 @@ import type { FileEnvironment, ProcessEnvironment } from '@mokrew/contracts/envi
 import { officePasswordRequiredCode } from '@mokrew/contracts/document-engine';
 import { inspectOfficeCompoundContainer } from '@mokrew/document/opc/ooxml/encryption';
 import { hasOoxmlZipSignature } from '@mokrew/document/opc/opc/package';
-import { searchPptxPresentation } from './engine/pptxRuntime/presentation/search.js';
-import type { SearchablePresentation } from './engine/pptxRuntime/presentation/search.js';
 
 type PresentationSession = NativeSession & {
   inspectPackage(request: Record<string, unknown>, signal?: AbortSignal): unknown;
@@ -36,9 +34,12 @@ export function create(files?: Pick<FileEnvironment, 'existsSync'>, processes?: 
     },
     projection({ native }, request, signal) {
       const presentation = native as PresentationSession | undefined;
+      if (request.view === 'pptx-agent-ast') return native?.preview?.(request);
+      if (request.view === 'presentation-export-pictures') return native?.preview?.(request);
       if (request.view === 'presentation-package') return presentation?.inspectPackage(request, signal);
       if (request.view === 'presentation-schema-validation') return presentation?.validateSchema(request, signal);
       if (request.view === 'presentation-timing-structure') return native?.preview?.(request);
+      if (request.view === 'presentation-revision' || request.view === 'search') return native?.preview?.(request);
       if (request.view === 'screenshot-ocr') {
         if (!ocr) throw new Error('Local image recognition is unavailable');
         const base64 = request.pngBase64;
@@ -48,11 +49,7 @@ export function create(files?: Pick<FileEnvironment, 'existsSync'>, processes?: 
         return ocr.recognize(png, request.languages ?? [], [0, 0, 1, 1], signal).then(lines => ({ lines }));
       }
       if (typeof request.view === 'string' && ['shape-clipboard','svg-paint','presentation-dependencies','presentation-dependency-bundle'].includes(request.view)) return native?.preview?.(request);
-      if (request.view !== 'search') return native?.preview?.({ resourceUrlBuilder: resourceUrl });
-      const ast = native?.ast?.() as { presentation?: SearchablePresentation } | undefined;
-      const query = typeof request.query === 'string' ? request.query.trim() : '';
-      const page = typeof request.page === 'number' ? request.page : undefined;
-      return { matches: ast?.presentation ? searchPptxPresentation(ast.presentation, query, page) : [] };
+      return native?.preview?.({ resourceUrlBuilder: resourceUrl });
     },
   });
 }

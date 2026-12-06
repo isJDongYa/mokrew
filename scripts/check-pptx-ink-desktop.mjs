@@ -67,6 +67,8 @@ export async function checkPptxInkDesktop(context) {
   await reopenSavedOffice(name, canvas);
   assert.deepEqual((await nativeInk()).map(shape => shape.id), ['70']);
   assert.deepEqual(unzipSync(readFileSync(join(project, name)))['ppt/ink/oldInk.xml'], base['ppt/ink/oldInk.xml']);
+  assert.equal(await count(legacy + ' polyline'), 2);
+  await capture('pptx-68-ink-erased-desktop-reopened.pptx');
 
   await edit();
   await ribbonTab('放映');
@@ -76,11 +78,14 @@ export async function checkPptxInkDesktop(context) {
   await hit('enable the slideshow ink pen', show + ' button[aria-label="放映墨迹笔"]');
   await drag(stage, [[.15,.7],[.3,.74],[.4,.64]]);
   await until(async () => await tally() === 1, 'draw temporary ink on the actual slideshow canvas');
+  const temporaryPoints = await evaluate(ui(path) + '.getAttribute("points")');
   assert.equal((await nativeInk()).length, 1, 'temporary show ink has not modified the draft');
   await hit('hide temporary presentation ink', show + ' button[aria-label="隐藏放映墨迹"]');
   await until(() => evaluate('getComputedStyle(' + ui(path) + ').visibility === "hidden"'), 'remove display of temporary marks');
+  assert.equal(await count(stage + ' .office-slide-ink polyline'), 2);
   await hit('restore temporary presentation ink', show + ' button[aria-label="恢复放映墨迹"]');
   await until(() => evaluate('getComputedStyle(' + ui(path) + ').visibility === "visible"'), 'restore the identical marks');
+  assert.equal(await evaluate(ui(path) + '.getAttribute("points")'), temporaryPoints);
   await hit('enter the presentation pointer tool', show + ' button[aria-label="放映焦点工具"]');
   const marker = stage + ' .office-slide-focus-marker:not([hidden])';
   const pointer = await evaluate(`(() => { const b = ${ui(stage)}.getBoundingClientRect(); return { x:b.x+b.width*.5, y:b.y+b.height*.48 }; })()`);

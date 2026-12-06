@@ -9,12 +9,31 @@ export const pptxVmlFixtures = [name];
 
 export async function checkPptxVmlDesktop(context) {
   const { openOffice, activeDocument, reopenSavedOffice, saveDocument, evaluate, until, hit,
-    ui, call, resize, shot, waitForForm, project, savedChecklistSamples, host, passed } = context;
+    ui, call, resize, shot, waitForForm, project, savedChecklistSamples, host, passed, valueOf } = context;
   const file = join(project, name);
   const original = unzipSync(readFileSync(file));
   const paper = '.document-body .slide-surface[data-document-page="1"]:not([hidden])';
   const fallback = paper + ' [data-legacy-vml] img';
   const title = paper + ' [data-slide-text-object="slide:2"]';
+  const enterEditor = () => hit('open native editor', 'button.document-mode[aria-label="编辑"]');
+  const vmlPart = 'ppt/drawings/legacyIndicator1.vml';
+  const inspect = async phase => {
+    const panel = '.presentation-package-dialog[open]';
+    const part = panel + ' select[aria-label="XML 部件"]';
+    await hit('open presentation File actions', '.document-ribbon:not([hidden]) .office-file-menu');
+    await hit('inspect the presentation package', '[role=menuitem][aria-label="检查演示文稿封装"]');
+    await hit('open the source attribute inspector', panel + ' [data-presentation-package-section="source-attributes"]');
+    await until(() => evaluate(`Array.from(${ui(part)}?.options ?? []).some(option => option.value === ${JSON.stringify(vmlPart)})`),
+      'list the source of the actual native VML drawing');
+    await valueOf(part, vmlPart);
+    await valueOf(panel + ' input[type=search]', 'name={urn:schemas-microsoft-com:office:office}title parent={urn:schemas-microsoft-com:vml}imagedata');
+    await hit('filter the VML source by attribute and owner', panel + ' button[aria-label="查找"]');
+    await until(() => evaluate(ui(panel + ' [data-package-field="raw"]') + '?.textContent === "Intake status lamp"'),
+      'display the original VML attribute source value');
+    assert.match(await evaluate(ui(panel + ' [data-package-field="path"]') + '.textContent'), /^\/xml\[1\].*imagedata\[1\]$/u);
+    await shot('pptx-63-vml-source-inspector-' + phase);
+    await hit('close the presentation package inspector', panel + ' button[aria-label="关闭"]');
+  };
   const read = async () => (await host.runtime.dispatch('document.preview', { id: await activeDocument() })).content.presentation.slides[0].legacy;
   const ready = () => until(() => evaluate(`(() => {
     const image = ${ui(fallback)};
@@ -51,7 +70,8 @@ export async function checkPptxVmlDesktop(context) {
   assert.deepEqual(legacy.controls[0].persistence.properties.at(-1), { name: 'Status', value: 'Ready & sealed' });
   await shot('checklist-pptx-63-vml-static-fallback');
 
-  await hit('open native editor', 'button.document-mode[aria-label="编辑"]');
+  await enterEditor();
+  await inspect('source');
   await hit('open native replace', '.document-ribbon:not([hidden]) button[aria-label="替换文字"]');
   await evaluate(`(() => {
     const form = ${ui('.form-popover form')};
@@ -69,6 +89,9 @@ export async function checkPptxVmlDesktop(context) {
   await ready();
   assert.deepEqual(await read(), legacy);
   await shot('checklist-pptx-63-vml-native-reopened');
+  await enterEditor();
+  await inspect('reopened');
+  console.log('PPTX VML source inspector verified authored XML before native save and after cold reopen');
   if (savedChecklistSamples) {
     mkdirSync(savedChecklistSamples, { recursive: true });
     copyFileSync(file, join(savedChecklistSamples, 'pptx-63-legacy-vml-desktop-reopened.pptx'));

@@ -1,0 +1,604 @@
+// @ts-nocheck
+import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
+import { ooxmlElement, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
+import { ANIMATION_TRIGGER_NODE_TYPES, PPTX_EDITABLE_ANIMATIONS } from '../presentation/editorConstants.js';
+import { validatePptxAnimationSettings } from '../presentation/animationSettings.js';
+import {
+  allDescendants, attribute, descendants, elementChildren, elementText, findParent,
+  firstChild, firstDescendant, insertBeforeNamedChildren, nonemptyString,
+  nonnegativeInteger, removeNode, validatedId,
+} from '../presentation/editorXmlSupport.js';
+
+export function applyPptxTimingTreeEdit(context, command, previous) {
+  if (command.kind === 'presentation.removeAnimation') {
+    removeAnimationById(context.slideRoot, validatedId(command.animationId, 'animationId'));
+  } else if (command.kind === 'presentation.updateAnimation') {
+    updateAnimation(context, command, previous);
+  } else if (command.kind === 'presentation.moveAnimation') {
+    moveAnimation(context, command);
+  } else if (command.kind === 'presentation.addAnimation') {
+    const shapeId = validatedId(command.shapeId, 'shapeId');
+    context.requireShape(shapeId);
+    const preset = nonemptyString(command.preset, 'preset');
+    const definition = PPTX_EDITABLE_ANIMATIONS[preset];
+    if (!definition) throw new TypeError(`PPTX animation preset is unsupported: ${preset}`);
+    const delayMs = command.delayMs === undefined ? 0 : nonnegativeInteger(command.delayMs, 'delayMs');
+    const durationMs = command.durationMs === undefined ? 500 : nonnegativeInteger(command.durationMs, 'durationMs');
+    const trigger = animationTrigger(command.trigger);
+    const mediaBookmarkTrigger = validateAnimationMediaBookmarkTrigger(context, command, trigger);
+    const triggerShapeId = animationTriggerShape(context, trigger, command.triggerShapeId);
+    const effectSettings = validatePptxAnimationSettings({
+      ...(definition.effect === 'color' ? { color: '#D97634' } : {}),
+      ...(definition.effect === 'path' ? { motionPath: 'M 0 0 L 0.25 0 E' } : {}),
+      ...command,
+    }, preset);
+    const addedId = addNativeAnimation(context, {
+      shapeId, delayMs, durationMs, trigger, mediaBookmarkTrigger,
+      triggerShapeId, effectSettings,
+      animationId: command.animationId,
+      behaviorTimeNodeId: command.behaviorTimeNodeId,
+      ...definition,
+    });
+    if (command.position !== undefined) moveAnimation(context, {
+      animationId: addedId,
+      position: command.position,
+    });
+  } else throw new Error(`Unsupported PPTX animation command: ${command.kind}`);
+}
+
+export function ensureTimingRoot(context) {
+  const p = context.inspection.profile.presentationml;
+  let timing = firstChild(context.slideRoot, 'timing');
+  if (!timing) {
+    timing = ooxmlElement(ooxmlName(context.slideRoot.name.prefix, 'timing', p), [], [
+      ooxmlElement(ooxmlName(context.slideRoot.name.prefix, 'tnLst', p), [], [
+        ooxmlElement(ooxmlName(context.slideRoot.name.prefix, 'par', p), [], [
+          ooxmlElement(ooxmlName(context.slideRoot.name.prefix, 'cTn', p), [
+            { name: ooxmlName('', 'id', ''), value: '1' },
+            { name: ooxmlName('', 'dur', ''), value: 'indefinite' },
+            { name: ooxmlName('', 'restart', ''), value: 'never' },
+            { name: ooxmlName('', 'nodeType', ''), value: 'tmRoot' },
+          ], [ooxmlElement(ooxmlName(context.slideRoot.name.prefix, 'childTnLst', p))]),
+        ]),
+      ]),
+    ]);
+    insertBeforeNamedChildren(context.slideRoot, timing, ['extLst']);
+  }
+  const rootChildren = firstDescendant(timing, 'childTnLst');
+  if (!rootChildren) throw new Error('PPTX timing tree has no root child time-node list');
+  return { timing, rootChildren };
+}
+
+function addNativeAnimation(context, animation) {
+  const p = context.inspection.profile.presentationml;
+  const { timing, rootChildren } = ensureTimingRoot(context);
+  const explicitIds = animation.animationId !== undefined || animation.behaviorTimeNodeId !== undefined;
+  if (explicitIds && (animation.animationId === undefined || animation.behaviorTimeNodeId === undefined)) {
+    throw new TypeError('PPTX animation restoration requires both timing node identities');
+  }
+  const firstId = explicitIds ? validatedId(animation.animationId, 'animationId') : allocateTimeNodeId(timing);
+  const behaviorId = explicitIds ? validatedId(animation.behaviorTimeNodeId, 'behaviorTimeNodeId') : String(Number(firstId) + 1);
+  const usedIds = new Set(descendants(timing, 'cTn').map((node) => attribute(node, 'id')));
+  if (firstId === behaviorId || usedIds.has(firstId) || usedIds.has(behaviorId)) {
+    throw new Error(`PPTX animation timing node identity already exists: ${firstId}/${behaviorId}`);
+  }
+  const target = () => ooxmlElement(ooxmlName(context.slideRoot.name.prefix, 'tgtEl', p), [], [
+    ooxmlElement(ooxmlName(context.slideRoot.name.prefix, 'spTgt', p), [
+      { name: ooxmlName('', 'spid', ''), value: animation.shapeId },
+    ]),
+  ]);
+  const behaviorTime = () => ooxmlElement(ooxmlName(context.slideRoot.name.prefix, 'cTn', p), [
+    { name: ooxmlName('', 'id', ''), value: behaviorId },
+    { name: ooxmlName('', 'dur', ''), value: String(animation.durationMs) },
+    { name: ooxmlName('', 'fill', ''), value: 'hold' },
+  ]);
+  const behavior = animation.effect === 'fade'
+    ? ooxmlElement(ooxmlName(context.slideRoot.name.prefix, 'animEffect', p), [
+      { name: ooxmlName('', 'transition', ''), value: animation.presetClass === 'exit' ? 'out' : 'in' },
+      { name: ooxmlName('', 'filter', ''), value: 'fade' },
+    ], [ooxmlElement(ooxmlName(context.slideRoot.name.prefix, 'cBhvr', p), [], [behaviorTime(), target()])])
+    : animation.effect === 'color' || animation.effect === 'path'
+      ? createSpecialAnimation(context, animation, behaviorTime(), target())
+      : ooxmlElement(ooxmlName(context.slideRoot.name.prefix, 'set', p), [], [
+      ooxmlElement(ooxmlName(context.slideRoot.name.prefix, 'cBhvr', p), [], [
+        behaviorTime(),
+        target(),
+        ooxmlElement(ooxmlName(context.slideRoot.name.prefix, 'attrNameLst', p), [], [
+          ooxmlElement(ooxmlName(context.slideRoot.name.prefix, 'attrName', p), [], [{ kind: 'text', value: 'style.visibility' }]),
+        ]),
+      ]),
+      ooxmlElement(ooxmlName(context.slideRoot.name.prefix, 'to', p), [], [
+        ooxmlElement(ooxmlName(context.slideRoot.name.prefix, 'strVal', p), [{ name: ooxmlName('', 'val', ''), value: 'visible' }]),
+      ]),
+    ]);
+  const effect = ooxmlElement(ooxmlName(context.slideRoot.name.prefix, 'cTn', p), [
+      { name: ooxmlName('', 'id', ''), value: firstId },
+      { name: ooxmlName('', 'dur', ''), value: String(animation.durationMs) },
+      { name: ooxmlName('', 'fill', ''), value: 'hold' },
+      { name: ooxmlName('', 'presetID', ''), value: String(animation.presetId) },
+      { name: ooxmlName('', 'presetClass', ''), value: animation.presetClass },
+      { name: ooxmlName('', 'presetSubtype', ''), value: '0' },
+      { name: ooxmlName('', 'nodeType', ''), value: ANIMATION_TRIGGER_NODE_TYPES[animation.trigger] },
+    ], [
+      ooxmlElement(ooxmlName(context.slideRoot.name.prefix, 'stCondLst', p), [], [
+        ooxmlElement(ooxmlName(context.slideRoot.name.prefix, 'cond', p), [
+          { name: ooxmlName('', 'delay', ''), value: String(animation.delayMs) },
+        ], animation.mediaBookmarkTrigger ? [createAnimationMediaBookmarkTarget(context, animation.mediaBookmarkTrigger)] : []),
+      ]),
+      ooxmlElement(ooxmlName(context.slideRoot.name.prefix, 'childTnLst', p), [], [behavior]),
+    ]);
+  setAnimationPacing(effect, animation.effectSettings);
+  setAnimationTextBuild(context, timing, effect, animation.shapeId, animation.effectSettings.paragraphBuild);
+  rootChildren.children.push(ooxmlElement(ooxmlName(context.slideRoot.name.prefix, 'par', p), [], [effect]));
+  if (animation.triggerShapeId) setInteractiveAnimationGate(context,timing,effect,animation.triggerShapeId);
+  return firstId;
+}
+
+function createSpecialAnimation(context, animation, time, target) {
+  const p = context.inspection.profile.presentationml;
+  const name = local => ooxmlName(context.slideRoot.name.prefix, local, p);
+  const attrs = fields => Object.entries(fields).map(([field, value]) => ({ name: ooxmlName('', field, ''), value }));
+  const children = [time, target];
+  if (animation.effect === 'path') {
+    return ooxmlElement(name('animMotion'), attrs({ origin: 'layout', pathEditMode: 'relative', path: animation.effectSettings.motionPath }), [
+      ooxmlElement(name('cBhvr'), [], children),
+    ]);
+  }
+  children.push(ooxmlElement(name('attrNameLst'), [], [
+    ooxmlElement(name('attrName'), [], [{ kind: 'text', value: 'fillcolor' }]),
+  ]));
+  return ooxmlElement(name('animClr'), attrs({ clrSpc: 'rgb', dir: 'cw' }), [
+    ooxmlElement(name('cBhvr'), [], children),
+    ooxmlElement(name('to'), [], [animationColor(context, animation.effectSettings.color)]),
+  ]);
+}
+
+function animationColor(context, rgb) {
+  const drawing = context.inspection.profile.drawingml;
+  return ooxmlElement(ooxmlName('a', 'srgbClr', drawing), [
+    { name: ooxmlName('xmlns', 'a', OOXML_NAMESPACE.xmlns), value: drawing },
+    { name: ooxmlName('', 'val', ''), value: rgb.slice(1) },
+  ]);
+}
+
+function setAnimationPacing(node, settings) {
+  for (const [field, attributeName] of [['repeatTimes', 'repeatCount'], ['accelerate', 'accel'], ['decelerate', 'decel']]) {
+    const value = settings[field];
+    if (value === undefined) continue;
+    setOoxmlAttribute(node, ooxmlName('', attributeName, ''), value === null ? undefined : String(Math.round(value * 1000)));
+  }
+}
+
+function setAnimationTextBuild(context, timing, effect, shapeId, build) {
+  if (build === undefined) return;
+  const p = context.inspection.profile.presentationml;
+  const id = attribute(effect, 'grpId') ?? attribute(effect, 'id');
+  let buildList = firstChild(timing, 'bldLst');
+  const previous = elementChildren(buildList, 'bldP').find(node => attribute(node, 'spid') === shapeId && attribute(node, 'grpId') === id);
+  if (build === null) {
+    if (previous) removeNode(buildList, previous);
+    if (buildList && !elementChildren(buildList).length) removeNode(timing, buildList);
+    setOoxmlAttribute(effect, ooxmlName('', 'grpId', ''), undefined);
+    return;
+  }
+  if (!context.hasTextShape(shapeId)) throw new TypeError('PPTX paragraph build requires an animated text shape');
+  if (!buildList) {
+    buildList = ooxmlElement(ooxmlName(context.slideRoot.name.prefix, 'bldLst', p));
+    timing.children.push(buildList);
+  }
+  const paragraph = previous ?? ooxmlElement(ooxmlName(context.slideRoot.name.prefix, 'bldP', p), [
+    { name: ooxmlName('', 'spid', ''), value: shapeId },
+    { name: ooxmlName('', 'grpId', ''), value: id },
+  ]);
+  setOoxmlAttribute(paragraph, ooxmlName('', 'build', ''), build);
+  setOoxmlAttribute(effect, ooxmlName('', 'grpId', ''), id);
+  if (!previous) buildList.children.push(paragraph);
+}
+
+function updateAnimation(context, command, previous) {
+  const timing = firstChild(context.slideRoot, 'timing');
+  const animationId = validatedId(command.animationId, 'animationId');
+  const animation = animationById(timing, animationId);
+  if (!animation) throw new Error(`PPTX animation was not found: ${animationId}`);
+  if (!['trigger', 'triggerShapeId', 'delayMs', 'durationMs', 'repeatTimes', 'accelerate', 'decelerate', 'paragraphBuild', 'motionPath', 'color', 'mediaShapeId', 'bookmarkName']
+    .some(field => command[field] !== undefined)) throw new TypeError('PPTX animation update requires timing, trigger, or effect fields');
+  if (previous && (command.accelerate !== undefined || command.decelerate !== undefined)) {
+    validatePptxAnimationSettings({
+      accelerate: previous.accelerate,
+      decelerate: previous.decelerate,
+      ...command,
+    }, previous.preset);
+  }
+  if (command.trigger !== undefined || command.triggerShapeId !== undefined) {
+    const condition = ensureAnimationStartCondition(context,animation);
+    const currentLocalTrigger = animationClickTarget(animation);
+    const activeGate = interactiveAnimationGate(timing,animation);
+    const existingShapeTrigger = currentLocalTrigger ?? animationClickTarget(activeGate);
+    const trigger = animationTrigger(command.trigger ?? (existingShapeTrigger ? 'shapeClick' : 'onClick'));
+    const mediaBookmarkTrigger = validateAnimationMediaBookmarkTrigger(context,command,trigger);
+    const triggerShapeId = animationTriggerShape(context,trigger,command.triggerShapeId ?? (trigger === 'shapeClick' ? existingShapeTrigger : undefined));
+    if (!activeGate || !triggerShapeId || existingShapeTrigger !== triggerShapeId) {
+      setOoxmlAttribute(animation,ooxmlName('','nodeType',''),ANIMATION_TRIGGER_NODE_TYPES[trigger]);
+    }
+    removeAnimationMediaBookmarkTargets(condition);
+    if (currentLocalTrigger) {
+      for (const target of elementChildren(condition,'tgtEl')) if (firstDescendant(target,'spTgt')) removeNode(condition,target);
+      setOoxmlAttribute(condition,ooxmlName('','evt',''),undefined);
+    }
+    setInteractiveAnimationGate(context,timing,animation,triggerShapeId);
+    if (mediaBookmarkTrigger) condition.children.push(createAnimationMediaBookmarkTarget(context,mediaBookmarkTrigger));
+  } else if (command.mediaShapeId !== undefined || command.bookmarkName !== undefined) {
+    throw new TypeError('PPTX animation mediaShapeId and bookmarkName require trigger mediaBookmark');
+  }
+  const gate = interactiveAnimationGate(timing, animation);
+  const triggerShapeId = animationClickTarget(gate);
+  if (triggerShapeId) ensureInteractiveSequenceControls(context, timing, gate, triggerShapeId);
+  if (command.delayMs !== undefined) {
+    const condition = ensureAnimationStartCondition(context, animation);
+    setOoxmlAttribute(condition, ooxmlName('', 'delay', ''), String(nonnegativeInteger(command.delayMs, 'delayMs')));
+  }
+  if (command.durationMs !== undefined) {
+    const durationMs = nonnegativeInteger(command.durationMs, 'durationMs');
+    const filter = firstChild(firstChild(animation, 'childTnLst'), 'animEffect');
+    const timed = attribute(filter,'filter') === 'fade' && attribute(filter,'transition') === 'in' ? filter : animation;
+    if (timed === animation || attribute(animation,'dur') !== undefined) {
+      setOoxmlAttribute(animation, ooxmlName('', 'dur', ''), String(durationMs));
+    }
+    const behaviorTime = firstDescendant(firstDescendant(timed, 'cBhvr'), 'cTn');
+    if (behaviorTime) setOoxmlAttribute(behaviorTime, ooxmlName('', 'dur', ''), String(durationMs));
+  }
+  const colorBehavior = firstDescendant(animation, 'animClr');
+  const motionBehavior = firstDescendant(animation, 'animMotion');
+  const settings = validatePptxAnimationSettings(command, colorBehavior ? 'change-fill-color' : motionBehavior ? 'motion-path' : '');
+  setAnimationPacing(animation, settings);
+  setAnimationTextBuild(context, timing, animation, attribute(firstDescendant(firstDescendant(animation, 'cBhvr'), 'spTgt'), 'spid'), settings.paragraphBuild);
+  if (settings.motionPath) setOoxmlAttribute(motionBehavior, ooxmlName('', 'path', ''), settings.motionPath);
+  if (settings.color) {
+    const paint = firstChild(colorBehavior, 'to') ?? ooxmlElement(ooxmlName(context.slideRoot.name.prefix, 'to', context.inspection.profile.presentationml));
+    for (const child of elementChildren(paint)) removeNode(paint, child);
+    paint.children.push(animationColor(context, settings.color));
+    if (!firstChild(colorBehavior, 'to')) colorBehavior.children.push(paint);
+  }
+}
+
+function animationTriggerShape(context, trigger, requestedShapeId) {
+  if (trigger !== 'shapeClick') {
+    if (requestedShapeId != null) throw new TypeError('PPTX shape trigger requires the shapeClick start');
+    return undefined;
+  }
+  const id = validatedId(requestedShapeId, 'triggerShapeId');
+  context.requireShape(id, 'trigger shape');
+  return id;
+}
+
+function createAnimationShapeTarget(context, id) {
+  const p = context.inspection.profile.presentationml;
+  return ooxmlElement(ooxmlName(context.slideRoot.name.prefix, 'tgtEl', p), [], [ooxmlElement(ooxmlName(context.slideRoot.name.prefix, 'spTgt', p), [
+    { name: ooxmlName('', 'spid', ''), value: id },
+  ])]);
+}
+
+function animationClickTarget(time) {
+  const condition = elementChildren(firstChild(time,'stCondLst'),'cond').find(node =>
+    attribute(node,'evt') === 'onClick' && firstDescendant(node,'spTgt'));
+  return attribute(firstDescendant(condition,'spTgt'),'spid');
+}
+
+function interactiveClickCondition(context, shapeId) {
+  return ooxmlElement(ooxmlName(context.slideRoot.name.prefix, 'cond', context.inspection.profile.presentationml), [
+    { name:ooxmlName('', 'evt', ''), value:'onClick' },
+    { name:ooxmlName('', 'delay', ''), value:'0' },
+  ], [createAnimationShapeTarget(context, shapeId)]);
+}
+
+function ensureInteractiveSequenceControls(context, timing, gate, triggerShapeId) {
+  const sequence = findParent(timing, gate);
+  if (sequence?.name.localName !== 'seq') return;
+  const name = local => ooxmlName(context.slideRoot.name.prefix, local, context.inspection.profile.presentationml);
+  const attr = (key, value) => ({ name:ooxmlName('', key, ''), value });
+  // PowerPoint consumes the shape click in an interactive sequence only with this filter (MS-OI29500 2.1.1157m).
+  setOoxmlAttribute(gate, ooxmlName('', 'evtFilter', ''), 'cancelBubble');
+  if (!firstChild(gate, 'endSync')) {
+    const end = ooxmlElement(name('endSync'), [attr('evt','end'), attr('delay','0')], [
+      ooxmlElement(name('rtn'), [attr('val','all')]),
+    ]);
+    insertBeforeNamedChildren(gate, end, ['iterate','childTnLst','subTnLst']);
+  }
+  if (!firstChild(sequence, 'nextCondLst')) {
+    sequence.children.push(ooxmlElement(name('nextCondLst'), [], [interactiveClickCondition(context, triggerShapeId)]));
+  }
+  // PowerPoint serializes the click and its effect group as separate immediate time nodes.
+  const children = firstChild(gate, 'childTnLst');
+  for (const branch of elementChildren(children, 'par')) {
+    if (attribute(firstChild(branch, 'cTn'), 'presetID') === undefined) continue;
+    const outerId = allocateTimeNodeId(timing);
+    const innerId = allocateTimeNodeId(timing, [outerId]);
+    const holdGroup = (id, child) => ooxmlElement(name('par'), [], [
+      ooxmlElement(name('cTn'), [attr('id',id), attr('fill','hold')], [
+        ooxmlElement(name('stCondLst'), [], [ooxmlElement(name('cond'), [attr('delay','0')])]),
+        ooxmlElement(name('childTnLst'), [], [child]),
+      ]),
+    ]);
+    children.children.splice(children.children.indexOf(branch),1,holdGroup(outerId,holdGroup(innerId,branch)));
+  }
+  for (const effect of descendants(gate,'cTn')) ensureInteractiveFadeVisibility(context,timing,effect);
+}
+
+function ensureInteractiveFadeVisibility(context, timing, effect) {
+  if (attribute(effect,'presetClass') !== 'entr') return;
+  const children = firstChild(effect,'childTnLst');
+  const fade = firstChild(children,'animEffect');
+  if (attribute(fade,'filter') !== 'fade' || attribute(fade,'transition') !== 'in') return;
+  const shapeId = attribute(firstDescendant(fade,'spTgt'),'spid');
+  if (!shapeId || elementChildren(children,'set').some(item =>
+    attribute(firstDescendant(item,'spTgt'),'spid') === shapeId
+    && elementText(firstDescendant(item,'attrName')) === 'style.visibility'
+    && attribute(firstDescendant(item,'strVal'),'val') === 'visible')) return;
+  const name = local => ooxmlName(context.slideRoot.name.prefix,local,context.inspection.profile.presentationml);
+  const attr = (key,value) => ({ name:ooxmlName('',key,''),value });
+  // PowerPoint initially hides the entrance target. Reveal it as its filter begins.
+  const reveal = ooxmlElement(name('set'),[],[
+    ooxmlElement(name('cBhvr'),[],[
+      ooxmlElement(name('cTn'),[attr('id',allocateTimeNodeId(timing)),attr('dur','1'),attr('fill','hold')],[
+        ooxmlElement(name('stCondLst'),[],[ooxmlElement(name('cond'),[attr('delay','0')])]),
+      ]),
+      createAnimationShapeTarget(context,shapeId),
+      ooxmlElement(name('attrNameLst'),[],[
+        ooxmlElement(name('attrName'),[],[{kind:'text',value:'style.visibility'}]),
+      ]),
+    ]),
+    ooxmlElement(name('to'),[],[ooxmlElement(name('strVal'),[attr('val','visible')])]),
+  ]);
+  children.children.splice(children.children.indexOf(fade),0,reveal);
+}
+
+function interactiveAnimationGate(timing,animation) {
+  for (let ancestor = findParent(timing,animation); ancestor; ancestor=findParent(timing,ancestor)) {
+    if (ancestor.name.localName === 'cTn' && attribute(ancestor,'nodeType') === 'interactiveSeq') return ancestor;
+  }
+}
+
+function removeEmptyInteractiveGate(timing,gate) {
+  if (!gate) return;
+  const references = new Set(descendants(timing,'tn').map(node => attribute(node,'val')));
+  const pruneEmptyGroups = list => {
+    for (const branch of elementChildren(list,'par')) {
+      const time = firstChild(branch,'cTn');
+      if (!time || elementChildren(branch).length !== 1 || references.has(attribute(time,'id'))
+        || attribute(time,'fill') !== 'hold' || time.attributes.some(item => !['fill','id'].includes(item.name.localName))) continue;
+      const conditions = firstChild(time,'stCondLst');
+      const condition = firstChild(conditions,'cond');
+      if (elementChildren(conditions).length !== 1 || condition.attributes.length !== 1
+        || attribute(condition,'delay') !== '0' || elementChildren(condition).length) continue;
+      const children = firstChild(time,'childTnLst');
+      if (!children || elementChildren(time).length !== 2) continue;
+      pruneEmptyGroups(children);
+      if (!elementChildren(children).length) removeNode(list,branch);
+    }
+  };
+  const groups = firstChild(gate,'childTnLst');
+  pruneEmptyGroups(groups);
+  if (elementChildren(groups).length || elementChildren(firstChild(gate,'subTnLst')).length) return;
+  const gateId = attribute(gate,'id');
+  if (references.has(gateId)) return;
+  const sequence = findParent(timing,gate);
+  const parent = sequence?.name.localName === 'seq' ? findParent(timing,sequence) : undefined;
+  if (parent) removeNode(parent,sequence);
+}
+
+function setInteractiveAnimationGate(context,timing,animation,triggerShapeId) {
+  const gate = interactiveAnimationGate(timing,animation);
+  if ((!gate && !triggerShapeId) || (gate && triggerShapeId && animationClickTarget(gate) === triggerShapeId)) return;
+  const parent = findParent(timing,animation);
+  const wrapped = parent?.name.localName === 'par';
+  const list = wrapped ? findParent(timing,parent) : parent;
+  if (!list || !parent) throw new Error('PPTX animation has no native time-node list');
+  const root = firstDescendant(timing,'childTnLst');
+  if (!root) throw new Error('PPTX timing tree has no root child time-node list');
+  const p = context.inspection.profile.presentationml;
+  const attr = (name,value) => ({ name:ooxmlName('',name,''),value });
+  const node = (local,attrs=[],children=[]) => ooxmlElement(ooxmlName(context.slideRoot.name.prefix,local,p),attrs,children);
+  const previous = wrapped ? parent : animation;
+  const wrapper = wrapped ? parent : node('par',[],[animation]);
+  const container = elementChildren(root).find(child => child === previous || allDescendants(child).includes(animation));
+  const index = root.children.indexOf(container);
+  removeNode(list,previous);
+  removeEmptyInteractiveGate(timing,gate);
+  const remaining = root.children.indexOf(container);
+  const insert = index < 0 ? root.children.length : remaining >= 0 ? remaining + 1 : index;
+  if (!triggerShapeId) {
+    root.children.splice(insert,0,wrapper);
+    return;
+  }
+  // A shape click starts an interactive sequence. The effect retains its delay within that sequence.
+  const start = node('stCondLst',[],[interactiveClickCondition(context,triggerShapeId)]);
+  const children = node('childTnLst',[],[wrapper]);
+  const gateId = allocateTimeNodeId(timing,[attribute(animation,'id'),...descendants(animation,'cTn').map(item => attribute(item,'id'))]);
+  const interactive = node('cTn',[attr('id',gateId),attr('nodeType','interactiveSeq'),attr('restart','whenNotActive'),attr('fill','hold')],[
+    start,children,
+  ]);
+  root.children.splice(insert,0,node('seq',[attr('concurrent','1'),attr('nextAc','seek')],[interactive]));
+  ensureInteractiveSequenceControls(context, timing, interactive, triggerShapeId);
+}
+
+function moveAnimation(context, command) {
+  const timing = firstChild(context.slideRoot, 'timing');
+  const animationId = validatedId(command.animationId, 'animationId');
+  const animation = animationById(timing, animationId);
+  if (!animation) throw new Error(`PPTX animation was not found: ${animationId}`);
+  const position = nonnegativeInteger(command.position, 'position');
+  const effects = animationNodes(timing);
+  const sourceIndex = effects.indexOf(animation);
+  if (position >= effects.length) throw new RangeError(`PPTX animation position is out of range: ${position}`);
+  if (position === sourceIndex) return;
+  const destination = effects[position];
+  const sourcePath = branchPath(timing, animation);
+  const destinationPath = branchPath(timing, destination);
+  const common = sourcePath.find(({ list, branch }) =>
+    destinationPath.some(target => target.list === list && target.branch !== branch));
+  const destinationBranch = destinationPath.find(branch => branch.list === common?.list)?.branch;
+  if (!common || !destinationBranch) {
+    throw new Error(`PPTX animations have no common time-node list: ${animationId}`);
+  }
+  const branches = elementChildren(common.list).filter(branch => animationNodes(branch).length > 0);
+  const shifted = branches.filter(branch => branch !== common.branch);
+  shifted.splice(shifted.indexOf(destinationBranch) + (position > sourceIndex ? 1 : 0), 0, common.branch);
+  const effectOrder = [...effects];
+  effectOrder.splice(sourceIndex, 1);
+  effectOrder.splice(position, 0, animation);
+  const slots = common.list.children.flatMap((child, index) => branches.includes(child) ? [index] : []);
+  for (const [index, slot] of slots.entries()) common.list.children[slot] = shifted[index];
+  const actualOrder = animationNodes(timing);
+  if (effectOrder.some((effect, index) => actualOrder[index] !== effect)) {
+    throw new Error(`PPTX animation cannot be moved independently across native time-node groups: ${animationId}`);
+  }
+  const gate = interactiveAnimationGate(timing, animation);
+  const triggerShapeId = animationClickTarget(gate);
+  if (triggerShapeId) ensureInteractiveSequenceControls(context, timing, gate, triggerShapeId);
+}
+
+function animationNodes(root) {
+  return descendants(root, 'cTn').filter(node => attribute(node, 'presetID') !== undefined);
+}
+
+function branchPath(root, effect) {
+  const branches = [];
+  for (let branch = effect, list = findParent(root, branch); list; branch = list, list = findParent(root, branch)) {
+    if (['tnLst', 'childTnLst', 'subTnLst'].includes(list.name.localName)) branches.push({ list, branch });
+  }
+  return branches;
+}
+
+function animationById(timing, animationId) {
+  const matches = descendants(timing, 'cTn').filter(node =>
+    attribute(node, 'id') === animationId && attribute(node, 'presetID') !== undefined);
+  if (matches.length > 1) throw new Error(`PPTX animation timing node identity is ambiguous: ${animationId}`);
+  return matches[0];
+}
+
+function animationTrigger(value = 'onClick') {
+  const trigger = nonemptyString(value, 'trigger');
+  if (!ANIMATION_TRIGGER_NODE_TYPES[trigger]) throw new TypeError(`PPTX animation trigger is unsupported: ${trigger}`);
+  return trigger;
+}
+
+function validateAnimationMediaBookmarkTrigger(context, command, trigger) {
+  const hasMediaShapeId = command.mediaShapeId !== undefined;
+  const hasBookmarkName = command.bookmarkName !== undefined;
+  if (trigger !== 'mediaBookmark') {
+    if (hasMediaShapeId || hasBookmarkName) {
+      throw new TypeError('PPTX animation mediaShapeId and bookmarkName require trigger mediaBookmark');
+    }
+    return undefined;
+  }
+  if (!hasMediaShapeId || !hasBookmarkName) {
+    throw new TypeError('PPTX mediaBookmark animation trigger requires mediaShapeId and bookmarkName');
+  }
+  const mediaShapeId = validatedId(command.mediaShapeId, 'mediaShapeId');
+  const bookmarkName = nonemptyString(command.bookmarkName, 'bookmarkName');
+  context.requireMediaBookmark(mediaShapeId, bookmarkName);
+  return Object.freeze({ mediaShapeId, bookmarkName });
+}
+
+function ensureAnimationStartCondition(context, animation) {
+  const p = context.inspection.profile.presentationml;
+  const conditionList = firstChild(animation, 'stCondLst')
+    ?? ooxmlElement(ooxmlName(context.slideRoot.name.prefix, 'stCondLst', p));
+  if (!firstChild(animation, 'stCondLst')) animation.children.unshift(conditionList);
+  const condition = firstChild(conditionList, 'cond')
+    ?? ooxmlElement(ooxmlName(context.slideRoot.name.prefix, 'cond', p));
+  if (!firstChild(conditionList, 'cond')) conditionList.children.push(condition);
+  return condition;
+}
+
+function createAnimationMediaBookmarkTarget(context, trigger) {
+  const p = context.inspection.profile.presentationml;
+  return ooxmlElement(ooxmlName(context.slideRoot.name.prefix, 'tgtEl', p), [
+    { name: ooxmlName('xmlns', 'p14', OOXML_NAMESPACE.xmlns), value: OOXML_NAMESPACE.powerpoint2010 },
+  ], [
+    ooxmlElement(ooxmlName('p14', 'bmkTgt', OOXML_NAMESPACE.powerpoint2010), [
+      { name: ooxmlName('', 'spid', ''), value: trigger.mediaShapeId },
+      { name: ooxmlName('', 'bmkName', ''), value: trigger.bookmarkName },
+    ]),
+  ]);
+}
+
+function removeAnimationMediaBookmarkTargets(condition) {
+  for (const target of elementChildren(condition, 'tgtEl')) {
+    const bookmarkTarget = allDescendants(target)
+      .find(({ name }) => name.localName === 'bmkTgt' && name.namespaceUri === OOXML_NAMESPACE.powerpoint2010);
+    if (bookmarkTarget) removeNode(condition, target);
+  }
+}
+
+export function allocateTimeNodeId(timing, reserved = []) {
+  const ids = [...descendants(timing,'cTn').map(node => attribute(node,'id')),...reserved];
+  const maximum = ids.reduce((current,id) => {
+    const value = Number(id);
+    return Number.isSafeInteger(value) && value >= 0 ? Math.max(current, value) : current;
+  }, 0);
+  if (maximum > Number.MAX_SAFE_INTEGER - 2) throw new RangeError('PPTX timing node id space is exhausted');
+  return String(maximum + 1);
+}
+
+function removeAnimationById(slideRoot, animationId) {
+  const timing = firstChild(slideRoot, 'timing');
+  const animation = animationById(timing, animationId);
+  if (!animation) throw new Error(`PPTX animation was not found: ${animationId}`);
+  removeAnimationNode(timing, animation);
+  removeEmptyTiming(slideRoot, timing);
+}
+
+export function removeAnimationsForShape(slideRoot, shapeId) {
+  const timing = firstChild(slideRoot, 'timing');
+  if (!timing) return;
+  const mediaNodes = allDescendants(timing).filter((node) => ['audio', 'video'].includes(node.name.localName)
+    && attribute(firstDescendant(node, 'spTgt'), 'spid') === shapeId);
+  for (const mediaNode of mediaNodes) {
+    const parent = findParent(timing, mediaNode);
+    if (parent) removeNode(parent, mediaNode);
+  }
+  const animations = descendants(timing, 'cTn').filter((node) => (
+    attribute(node, 'presetID') !== undefined
+      && (attribute(firstDescendant(firstDescendant(node,'cBhvr'),'spTgt'),'spid') === shapeId
+        || animationClickTarget(node) === shapeId
+        || animationClickTarget(interactiveAnimationGate(timing,node)) === shapeId
+        || allDescendants(firstChild(node, 'stCondLst')).some((candidate) => (
+          candidate.name.localName === 'bmkTgt'
+            && candidate.name.namespaceUri === OOXML_NAMESPACE.powerpoint2010
+            && attribute(candidate, 'spid') === shapeId
+        )))
+  ));
+  for (const animation of animations) removeAnimationNode(timing, animation);
+  removeEmptyTiming(slideRoot, timing);
+}
+
+function removeAnimationNode(timing, animation) {
+  const gate = interactiveAnimationGate(timing,animation);
+  const wrapper = findParent(timing, animation);
+  if (!wrapper) throw new Error('PPTX animation parent was not found');
+  const parent = wrapper.name?.localName === 'par' && elementChildren(wrapper).length === 1
+    ? findParent(timing, wrapper) : undefined;
+  removeNode(parent ?? wrapper, parent ? wrapper : animation);
+  removeEmptyInteractiveGate(timing,gate);
+  const groupId = attribute(animation, 'grpId');
+  if (!groupId) return;
+  const shapeId = attribute(firstDescendant(firstDescendant(animation, 'cBhvr'), 'spTgt'), 'spid');
+  const buildList = firstChild(timing, 'bldLst');
+  if (allDescendants(timing).some(node => node.name.localName === 'cTn' && attribute(node, 'grpId') === groupId)) return;
+  for (const build of elementChildren(buildList, 'bldP')) {
+    if (attribute(build, 'grpId') === groupId && attribute(build, 'spid') === shapeId) removeNode(buildList, build);
+  }
+  if (buildList && !elementChildren(buildList).length) removeNode(timing, buildList);
+}
+
+function removeEmptyTiming(slideRoot, timing) {
+  const rootChildren = firstDescendant(timing, 'childTnLst');
+  if (elementChildren(rootChildren).length || elementChildren(timing).some(node => node.name.localName !== 'tnLst')) return;
+  const timeList = firstChild(timing, 'tnLst');
+  const rootGroup = elementChildren(timeList);
+  const rootTime = firstChild(rootGroup[0], 'cTn');
+  if (rootGroup.length !== 1 || attribute(rootTime, 'nodeType') !== 'tmRoot'
+    || !rootChildren || elementChildren(rootTime).some(node => node !== rootChildren)) return;
+  removeNode(slideRoot, timing);
+}

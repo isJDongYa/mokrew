@@ -10,6 +10,7 @@ const output = resolve(process.argv[3] ?? 'dist/test-results/pptx-text-flow');
 const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const load = module => import(pathToFileURL(join(tree, 'node_modules/@mokrew', module)));
 const { createPptxDocumentSession } = await load('growth.document.pptx/dist/engine/pptxRuntime/session.js');
+const { readPptxAgentView } = await load('growth.document.pptx/dist/engine/pptxRuntime/ast/agentView.js');
 const { readOoxmlArchive } = await load('document/dist/opc/opc/package.js');
 const { childOoxmlElements, getOoxmlAttribute, parseOoxmlXml } = await load('document/dist/opc/ooxml/xmlAst.js');
 const path = join(fixtures, name);
@@ -34,6 +35,16 @@ test('PPTX-P166 reads vertical text, column count, spacing and right-to-left flo
   } finally { session.close() }
 });
 
+test('PPTX-P167 distinguishes the three authored DrawingML autofit strategies in the text AST', () => {
+  const session = open();
+  try {
+    const properties = ['4','5','6'].map(id => shape(session,2,id).textBody.properties);
+    assert.deepEqual(properties.map(layout => layout.overflow), ['none','text-autofit','shape-autofit']);
+    assert.equal(properties[1].fontScale,80);
+    assert.deepEqual(readPptxAgentView(session.ast(), { scope: 'text', page: 2, shapeId: '5' }).pptx.properties, properties[1]);
+  } finally { session.close() }
+});
+
 test('native PPTX keeps authored CJK break choices and bidirectional run language metadata', () => {
   const session = open();
   try {
@@ -49,24 +60,48 @@ test('native PPTX keeps authored CJK break choices and bidirectional run languag
   } finally { session.close() }
 });
 
-test('PPTX-E161 PPTX-E163 PPTX-E164 writes text layout choices into native body properties and reopens', () => {
+test('PPTX-E161 PPTX-E163 PPTX-E164 edits live text layout AST and compiles only the changed slide', () => {
   const session = open();
   const original = readOoxmlArchive(data);
   const originalText = shape(session,2,'4').textBody.text;
+  const initial = session.ast();
+  const paragraphSnapshot = shape(session,2,'4').textBody.paragraphs;
+  const otherBoxes = initial.textBodiesBySlide[initial.presentation.slides[1].id].boxes;
   try {
     for (const bad of [
       { columns: 0 }, { columns: 17 }, { columnSpacing: -1 }, { rightToLeftColumns: 'true' },
       { overflow: 'none', fontScale: 65 }, { overflow: 'text-autofit', fontScale: 101 }, { vertical: 'sideways-lr' },
     ]) assert.throws(() => edit(session,2,'4',bad), /PPTX/u);
     assert.equal(session.state().dirty,false);
-    assert.equal(edit(session,2,'4',{ overflow: 'text-autofit' }).changed,true);
+    const fit = edit(session,2,'4',{ overflow: 'text-autofit' });
+    assert.deepEqual(fit.changedParts, ['ppt/slides/slide2.xml']);
+    assert.equal(fit.structuralChanges[0].property, 'textBody.properties');
+    assert.equal(fit.structuralChanges[0].after.overflow, 'text-autofit');
     assert.equal(edit(session,2,'4',{ fontScale: 71.5, lineSpaceReduction: 8 }).changed,true);
+    assert.strictEqual(session.ast().source, initial.source);
+    assert.strictEqual(session.ast().presentation.slides[0], initial.presentation.slides[0]);
+    assert.strictEqual(shape(session,2,'4').textBody.paragraphs, paragraphSnapshot);
+    assert.strictEqual(session.ast().textBodiesBySlide[initial.presentation.slides[1].id].boxes['8'], otherBoxes['8']);
+    assert.ok(Object.isFrozen(session.ast().textBodiesBySlide[initial.presentation.slides[1].id].boxes['4'].syntax));
     assert.equal(edit(session,2,'4',{ fontScale: 71.5 }).changed,false);
     assert.equal(edit(session,2,'5',{ overflow: 'shape-autofit' }).changed,true);
     assert.equal(edit(session,2,'5',{ overflow: 'none' }).changed,true);
     assert.equal(edit(session,2,'7',{ columns: 2, columnSpacing: 14.5, rightToLeftColumns: true }).changed,true);
     assert.equal(edit(session,2,'8',{ vertical: 'east-asian-vertical' }).changed,true);
     assert.equal(session.state().legacyFallbackCount,0);
+    assert.deepEqual(readFileSync(path), data);
+    assert.equal(session.preview().presentation.slides[1].elements.find(item => item.id === '8').textBody.properties.vertical,
+      'east-asian-vertical');
+    const selection = readPptxAgentView(session.ast(), { scope: 'text', page: 2, shapeId: '7', limit: 2 }).pptx;
+    assert.equal(selection.properties.columns, 2);
+    assert.equal(selection.properties.columnSpacing, 14.5);
+    assert.equal(selection.properties.rightToLeftColumns, true);
+    assert.equal(selection.paragraphs.items.length, 2);
+    const noChange = session.ast();
+    const revision = session.state().revision;
+    assert.equal(edit(session,2,'7',{ columns: 2, columnSpacing: 14.5, rightToLeftColumns: true }).changed,false);
+    assert.strictEqual(session.ast(), noChange);
+    assert.equal(session.state().revision, revision);
     session.undo();
     assert.equal(shape(session,2,'8').textBody.properties.vertical,undefined);
     session.redo();
@@ -102,5 +137,50 @@ test('PPTX-E161 PPTX-E163 PPTX-E164 writes text layout choices into native body 
     } finally { reopened.close() }
     mkdirSync(output,{recursive:true});
     writeFileSync(join(output,'pptx-45-text-flow-native-reopened.pptx'),written);
+  } finally { session.close() }
+});
+
+test('PPTX-E504 PPTX-E505 compose a native text range with replacement, layout and undo in one session', async () => {
+  const session = open();
+  try {
+    const original = session.ast();
+    const schema = await session.validateSchema({});
+    const initialIssues = new Set(schema.issues.map(({ part, detail, xpath }) => JSON.stringify([part, detail, xpath])));
+    const slide = original.presentation.slides[1];
+    const shapeId = '8';
+    const commands = [
+      { kind: 'presentation.setShapeText', slideId: slide.id, shapeId, paragraphs: [{ runs: [{ text: 'Port status' }] }] },
+      { kind: 'presentation.formatTextRange', slideId: slide.id, shapeId, range: { start: 0, end: 4 }, style: { bold: true } },
+      { kind: 'presentation.setTextBoxProperties', slideId: slide.id, shapeId, properties: { columns: 2, columnSpacing: 12 } },
+      { kind: 'presentation.replaceText', slideId: slide.id, search: 'status', replacement: 'ready' },
+      { kind: 'presentation.setParagraphProperties', slideId: slide.id, shapeId, properties: { alignment: 'right' } },
+    ];
+    const apply = nested => session.apply({ kind: 'document.batch', commands: nested });
+    assert.throws(() => apply([...commands, { ...commands[2], properties: { columns: 0 } }]), /columns/u);
+    assert.strictEqual(session.ast(), original);
+    assert.deepEqual(session.serialize(), data);
+    const receipt = apply(commands);
+    assert.equal(receipt.changed, true);
+    assert.strictEqual(session.ast().source, original.source);
+    const edited = shape(session,2,shapeId).textBody;
+    assert.equal(edited.text, 'Port ready');
+    assert.deepEqual(edited.paragraphs[0].runs.map(run => [run.text, run.bold]), [['Port', true], [' ready', undefined]]);
+    assert.equal(edited.properties.columns, 2);
+    assert.equal(edited.paragraphs[0].alignment, 'right');
+    assert.equal(session.state().legacyFallbackCount,0);
+    const editedSchema = await session.validateSchema({});
+    const introduced = editedSchema.issues.filter(({ part, detail, xpath }) => !initialIssues.has(JSON.stringify([part, detail, xpath])));
+    assert.deepEqual(introduced, [], 'existing compatibility diagnostics are preserved without adding a schema error');
+    const bytes = session.serialize();
+    const restored = open(bytes);
+    try { assert.deepEqual(shape(restored,2,shapeId).textBody, edited); }
+    finally { restored.close(); }
+    assert.ok(session.undo());
+    assert.strictEqual(session.ast(), original);
+    assert.ok(session.redo());
+    assert.strictEqual(shape(session,2,shapeId).textBody, edited);
+    assert.deepEqual(readFileSync(path), data);
+    mkdirSync(output,{recursive:true});
+    writeFileSync(join(output,'pptx-45-mixed-text-transaction-reopened.pptx'),bytes);
   } finally { session.close() }
 });

@@ -1,7 +1,8 @@
 import { basename, extname } from 'node:path';
 import { sha256Hex } from '@mokrew/document/metadata/sha256';
 import { writeOoxmlArchive } from '@mokrew/document/opc/opc/package';
-import { parsePptxPresentationAst, projectPptxPresentationAst } from '../ast/presentationAst.js';
+import { parsePptxPresentationAst } from '../parser/presentation.js';
+import { projectPptxPresentationAst } from '../render/presentationProjection.js';
 import { readPptxEmbeddedFont } from './embeddedFonts.js';
 
 type AssetStatus = 'confirm-rights' | 'font-document-only' | 'font-subset' | 'font-unsupported' | 'missing';
@@ -145,7 +146,7 @@ function packDependencies(sourceName: string, items: Candidate[], request: Reque
 
 export function previewPptxDependencies(entries: Map<string,Uint8Array>, filePath: string, request: Request) {
   const ast = parsePptxPresentationAst(entries);
-  const { resources } = projectPptxPresentationAst({ ast,entries,filePath,resourceUrlBuilder:() => '' });
+  const { resources } = projectPptxPresentationAst({ ast,filePath,resourceUrlBuilder:() => '' });
   const items: Candidate[] = [];
   const parts = new Set<string>();
   for (const family of ast.presentation.embeddedFonts as FontFamily[]) {

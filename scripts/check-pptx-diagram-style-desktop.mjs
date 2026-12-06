@@ -82,6 +82,7 @@ export async function checkPptxDiagramStyleDesktop(context) {
   await reopenSavedOffice(name, slide);
   await until(yOrder, 'vertical SmartArt appears after save and reopen');
   await paint([155,187,89]);
+  await shot('checklist-pptx-67-diagram-vertical-accent3-cold');
   await edit();
   await hit('reset selected SmartArt style', action('重置图示样式'));
   await until(async () => {
@@ -96,6 +97,8 @@ export async function checkPptxDiagramStyleDesktop(context) {
   await reopenSavedOffice(name, slide);
   await paint([178,62,53]);
   assert.equal((await model()).styleName, 'Simple');
+  await until(yOrder, 'reset native style retains the vertical layout after cold reopen');
+  await shot('checklist-pptx-67-diagram-style-reset-cold');
   const reset = unzipSync(readFileSync(file));
   assert.match(Buffer.from(reset['ppt/diagrams/quickStyle1.xml']).toString(), /uniqueId="[^"]+\/quickstyle\/simple1"/u);
   assert.doesNotMatch(Buffer.from(reset['ppt/diagrams/drawing1.xml']).toString(), /<a:outerShdw/u);

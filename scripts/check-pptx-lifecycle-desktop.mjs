@@ -100,6 +100,55 @@ export async function checkPptxLifecycleDesktop(context) {
   await openOffice(source, first);
   await seen(first, title);
   const id = await activeDocument();
+  if (process.env.MOKREW_PPTX_LIFECYCLE_CASE === 'saveRevision') {
+    const rpc = (action, args = {}) => host.runtime.dispatch(action, {
+      workspace: workspace.id, session: originalSession, id, ...args,
+    });
+    await edit();
+    await replace(title, initialDraft);
+    const documents = host.runtime.tree.startById('mokrew.documents');
+    const files = documents.files;
+    const savedFirst = 'concurrent-first-persisted.pptx';
+    let queued;
+    try {
+      documents.files = {
+        ...files,
+        atomicWrite(destination, bytes, mode) {
+          files.atomicWrite(destination, bytes, mode);
+          if (destination === path && !queued) {
+            queued = documents.command(id, command(id, initialDraft, revisedDraft));
+          }
+        },
+      };
+      const checkpoint = await rpc('document.save');
+      assert.ok(queued);
+      const live = await queued;
+      assert.equal(live.cleanCursor, checkpoint.cursor);
+      assert.equal(live.dirty, true);
+      copyFileSync(path, join(project, savedFirst));
+    } finally {
+      documents.files = files;
+    }
+    await toggleMax(false);
+    await showFiles();
+    await openOffice(savedFirst, first);
+    await seen(first, initialDraft);
+    await shot('checklist-pptx-lifecycle-concurrent-first-save');
+    await activate(path);
+    await seen(first, revisedDraft);
+    await rpc('document.save');
+    await reopenSavedOffice(source, first);
+    await seen(first, revisedDraft);
+    await shot('checklist-pptx-lifecycle-concurrent-second-save');
+    if (savedChecklistSamples) {
+      mkdirSync(savedChecklistSamples, { recursive: true });
+      copyFileSync(join(project, savedFirst), join(savedChecklistSamples, 'pptx-36-first-concurrent-save.pptx'));
+      copyFileSync(path, join(savedChecklistSamples, 'pptx-36-second-concurrent-save.pptx'));
+    }
+    await toggleMax(false);
+    passed('PPTX-C010');
+    return;
+  }
   const initial = await status(id);
   await replace(title, initialDraft);
   await readable('switch to the real read-only preview while the draft remains unsaved');
@@ -249,19 +298,24 @@ export async function checkPptxLifecycleDesktop(context) {
   await seen(first, revisedDraft);
   await edit();
   const savedId = await activeDocument();
-  const read = data => host.runtime.dispatch('tool.invoke', {
-    session: originalSession, workspace: workspace.id, name: 'document_read', input: { id: savedId }, ...data,
-  });
-  let result = await read();
-  if (result.detailResource) result = JSON.parse(host.runtime.resources.bytes(result.detailResource).toString());
-  assert.equal(result.ok, true);
-  const model = JSON.parse(result.text);
+  const read = async pptx => {
+    let result = await host.runtime.dispatch('tool.invoke', {
+      session: originalSession, workspace: workspace.id, name: 'document_read', input: { id: savedId, pptx },
+    });
+    if (result.detailResource) result = JSON.parse(host.runtime.resources.bytes(result.detailResource).toString());
+    assert.equal(result.ok, true);
+    const reply = JSON.parse(result.text);
+    assert.equal(reply.content.kind, 'pptx.ast-selection');
+    return reply;
+  };
+  const [model, page] = await Promise.all([read({ scope: 'slides' }), read({ scope: 'slide', page: 1 })]);
   assert.equal(model.document.id, savedId);
-  assert.ok(model.content.presentation.slides[0].elements.some(element => element.text === revisedDraft));
-  const slides = model.content.presentation.slides;
-  const newSlide = String(Math.max(...slides.map(slide => Number(slide.id))) + 1);
+  assert.equal(page.document.revision, model.document.revision);
+  assert.ok(page.content.pptx.shapes.items.some(element => element.text === revisedDraft));
+  const { items: slides, total } = model.content.pptx.slides;
+  const newSlide = String(Math.max(...slides.map(slide => Number(slide.slideId))) + 1);
   const input = { id: savedId, revision: model.document.revision, command: { kind: 'document.batch', commands: [
-    { kind: 'presentation.addSlide', position: slides.length, name: 'Dispatch native sign-off' },
+    { kind: 'presentation.addSlide', position: total, name: 'Dispatch native sign-off' },
     { kind: 'presentation.setSlideBackground', slideId: newSlide, background: { color: '#B9D4E3' } },
   ] } };
   const written = await host.runtime.dispatch('tool.invoke', {
@@ -269,7 +323,7 @@ export async function checkPptxLifecycleDesktop(context) {
   });
   assert.equal(written.ok, true, JSON.stringify(written));
   assert.equal(written.value.revision, model.document.revision + 1);
-  const last = slides.length + 1;
+  const last = total + 1;
   await hit('select the new native page from the Agent’s typed transaction', '.office-nav [data-slide-number=' + JSON.stringify(String(last)) + ']');
   const verifyColor = () => until(() =>
     evaluate(`Boolean(${ui(surface(last))} && getComputedStyle(${ui(surface(last))}).backgroundColor === "rgb(185, 212, 227)")`),

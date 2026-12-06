@@ -3,6 +3,7 @@ import type { Fields } from './office-ribbon.js';
 
 const SVG = 'http://www.w3.org/2000/svg';
 let softEdgeNumber = 0;
+let blurNumber = 0;
 
 function svgElement(name: string, attrs: Record<string,string>) {
   const node = document.createElementNS(SVG,name);
@@ -24,6 +25,25 @@ function softEdge(host: HTMLElement, pointRadius: number, rect: Fields): string 
     svgElement('feGaussianBlur',{ stdDeviation:`${rx*.30} ${ry*.30}`,result:'picture-edge' }),
     svgElement('feComposite',{ in:'SourceGraphic',in2:'picture-edge',operator:'in' }),
   );
+  defs.append(filter);
+  definition.append(defs);
+  host.append(definition);
+  return 'url(#' + id + ')';
+}
+
+function drawingBlur(host: HTMLElement, blur: Fields, rect: Fields): string | undefined {
+  const radius = numeric(blur.radius) * 12700;
+  const width = numeric(rect.width), height = numeric(rect.height);
+  if (radius <= 0 || width <= 0 || height <= 0) return;
+  const sigmaX = radius / width / 2, sigmaY = radius / height / 2;
+  const marginX = blur.grow === false ? 0 : 2 * sigmaX;
+  const marginY = blur.grow === false ? 0 : 2 * sigmaY;
+  const id = 'pptx-shape-blur-' + ++blurNumber;
+  const definition = svgElement('svg',{ width:'0',height:'0','aria-hidden':'true',style:'position:absolute;pointer-events:none' });
+  const filter = svgElement('filter',{ id,filterUnits:'objectBoundingBox',primitiveUnits:'objectBoundingBox',
+    x:String(-marginX),y:String(-marginY),width:String(1 + 2 * marginX),height:String(1 + 2 * marginY) });
+  filter.append(svgElement('feGaussianBlur',{ in:'SourceGraphic',stdDeviation:`${sigmaX} ${sigmaY}` }));
+  const defs = svgElement('defs',{});
   defs.append(filter);
   definition.append(defs);
   host.append(definition);
@@ -138,8 +158,12 @@ export function mountPptxDrawingShapeEffects(
   const soft = find('softEdge');
   const feather = soft && softEdge(host,numeric(soft.radius),rect);
   if (feather) vector.dataset.shapeSoftEdge = 'true';
+  const blur = find('blur');
+  const blurred = blur && drawingBlur(host,blur,rect);
+  if (blurred) vector.dataset.shapeBlur = 'true';
   const filters = shadowAndGlow(vector,find('outerShdw'),find('glow'),length,'shape');
   if (feather) filters.unshift(feather);
+  if (blurred) filters.unshift(blurred);
   if (filters.length) vector.style.filter = filters.join(' ');
   const reflection = find('reflection');
   if (reflection) addReflection(host,vector,reflection,length);

@@ -10,12 +10,13 @@ import {
   visitOoxmlElements,
 } from '@mokrew/document/opc/ooxml/xmlAst';
 import { inspectPptxPackage } from './package.js';
+import { PptxParseError } from '../parser/diagnostics.js';
+import { pptxLocalReferenceId, pptxTimingNodeReference, pptxTimingTargetReference } from '../ast/timingReferences.js';
 
-export function validatePptxPackageForSave(entries) {
-  const inspection = inspectPptxPackage(entries);
+export function validatePptxPackageForSave(entries, inspection = inspectPptxPackage(entries)) {
   validateRelationshipTargets(entries, inspection);
   validateSlideDeclarations(inspection);
-  for (const slide of inspection.parts.slides) validateShapeIds(entries, slide.partPath, inspection.profile.presentationml);
+  for (const slide of inspection.parts.slides) validateLocalDrawingReferences(entries, slide.partPath, inspection.profile);
   return Object.freeze({
     conformance: inspection.profile.conformance,
     presentationPart: inspection.parts.presentation,
@@ -29,7 +30,11 @@ function validateRelationshipTargets(entries, inspection) {
       if (relationship.targetMode !== 'Internal') continue;
       const target = relationship.resolvedTarget.replace(/[?#].*$/u, '');
       if (!entries.has(target)) {
-        throw new Error(`PPTX relationship target is missing from ${set.sourcePart || '<package>'}: ${target}`);
+        throw new PptxParseError({
+          code: 'broken-relationship',
+          message: `PPTX relationship target is missing from ${set.sourcePart || '<package>'}: ${target}`,
+          location: { partPath: set.relationshipPart, relationshipId: relationship.id, target: relationship.target },
+        });
       }
       if (!ooxmlContentTypeForPart(inspection.packageModel.contentTypes, target)) {
         throw new Error(`PPTX relationship target has no content type: ${target}`);
@@ -52,15 +57,37 @@ function validateSlideDeclarations(inspection) {
   }
 }
 
-function validateShapeIds(entries, partPath, presentationNamespace) {
+function validateLocalDrawingReferences(entries, partPath, profile) {
   const raw = parseOoxmlXml(readArchiveText(entries, partPath), partPath);
-  const document = processMarkupCompatibility(raw, SUPPORTED_PPTX_NAMESPACES, { validateOrder: true, ignorePreservation: true });
-  const ids = new Set();
-  visitOoxmlElements(document, (element) => {
-    if (element.name.namespaceUri !== presentationNamespace || element.name.localName !== 'cNvPr') return;
-    const id = getOoxmlAttribute(element, undefined, 'id');
-    if (!id) throw new Error(`PPTX non-visual shape properties have no Id in ${partPath}`);
-    if (ids.has(id)) throw new Error(`PPTX slide has duplicate shape Id ${id}: ${partPath}`);
-    ids.add(id);
+  const document = processMarkupCompatibility(raw, SUPPORTED_PPTX_NAMESPACES, { validateOrder:true, ignorePreservation:true });
+  const shapeIds = new Set();
+  const timeIds = new Set();
+  const references = [];
+  const attribute = (element, field) => pptxLocalReferenceId(getOoxmlAttribute(element, undefined, field));
+  visitOoxmlElements(document, element => {
+    const { namespaceUri, localName } = element.name;
+    if (namespaceUri === profile.presentationml && localName === 'cNvPr') {
+      const id = attribute(element, 'id');
+      if (!id) throw new Error(`PPTX non-visual shape properties have no Id in ${partPath}`);
+      if (shapeIds.has(id)) throw new Error(`PPTX slide has duplicate shape Id ${id}: ${partPath}`);
+      shapeIds.add(id);
+    }
+    if (namespaceUri === profile.presentationml && localName === 'cTn') {
+      const id = attribute(element, 'id');
+      if (id) timeIds.add(id);
+    }
+    const shapeId = namespaceUri === profile.drawingml && ['stCxn', 'endCxn'].includes(localName)
+      ? attribute(element, 'id') : pptxTimingTargetReference(element, profile.presentationml);
+    const timeId = pptxTimingNodeReference(element, profile.presentationml);
+    if (shapeId) references.push({ id:shapeId, valid:shapeIds, role:'shape', element:element.name.qualifiedName });
+    if (timeId) references.push({ id:timeId, valid:timeIds, role:'time node', element:element.name.qualifiedName });
   });
+  for (const reference of references) {
+    if (reference.valid.has(reference.id)) continue;
+    throw new PptxParseError({
+      code:'broken-relationship',
+      message:`PPTX ${reference.element} references a missing local ${reference.role} ${reference.id}: ${partPath}`,
+      location:{ partPath, target:reference.id, element:reference.element },
+    });
+  }
 }

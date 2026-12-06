@@ -5,7 +5,18 @@ export class OoxmlZipDirectoryError extends Error {
   }
 }
 
-export function zipChecksums(input: Uint8Array): number[] {
+type ZipEntry = {
+  checksum: number;
+  flags: number;
+  compression: number;
+  compressedSize: number;
+  localOffset: number;
+  nameOffset: number;
+  nameLength: number;
+  directoryOffset: number;
+};
+
+export function zipDirectory(input: Uint8Array): ZipEntry[] {
   const data = Buffer.from(input.buffer, input.byteOffset, input.byteLength);
   function invalid(offset: number): never {
     throw new OoxmlZipDirectoryError(Math.max(0, Math.min(offset, data.length)));
@@ -41,14 +52,31 @@ export function zipChecksums(input: Uint8Array): number[] {
   }
   if (position + length > limit || count > Math.floor(length / 46)) return invalid(position);
   const directoryEnd = position + length;
-  const checksums: number[] = [];
+  const entries: ZipEntry[] = [];
+  const directoryOffset = position;
   for (let index = 0; index < count; index++) {
     if (position + 46 > directoryEnd || number(position) !== 0x02014b50 || word(position + 34)) return invalid(position);
     const flags = word(position + 8);
     if (flags & 1) throw new Error('Encrypted ZIP entries are not supported in OOXML packages');
-    checksums.push(number(position + 16));
-    position += 46 + word(position + 28) + word(position + 30) + word(position + 32);
+    const nameLength = word(position + 28);
+    entries.push({ checksum: number(position + 16), flags, compression: word(position + 10),
+      compressedSize: number(position + 20), localOffset: number(position + 42),
+      nameOffset: position + 46, nameLength, directoryOffset });
+    position += 46 + nameLength + word(position + 30) + word(position + 32);
     if (position > directoryEnd) return invalid(directoryEnd);
   }
-  return checksums;
+  return entries;
+}
+
+export function zipCompressedPayload(input: Uint8Array, entry: ZipEntry): Uint8Array | undefined {
+  const { localOffset, directoryOffset, nameOffset, nameLength, compressedSize, compression, flags } = entry;
+  if (localOffset + 30 > directoryOffset || (compression !== 0 && compression !== 8) || (flags & ~0x080e)) return;
+  const data = Buffer.from(input.buffer, input.byteOffset, input.byteLength);
+  if (data.readUInt32LE(localOffset) !== 0x04034b50 || data.readUInt16LE(localOffset + 6) !== flags
+    || data.readUInt16LE(localOffset + 8) !== compression || data.readUInt16LE(localOffset + 26) !== nameLength) return;
+  const localName = localOffset + 30;
+  const start = localName + nameLength + data.readUInt16LE(localOffset + 28);
+  if (start + compressedSize > directoryOffset
+    || !data.subarray(localName, localName + nameLength).equals(data.subarray(nameOffset, nameOffset + nameLength))) return;
+  return input.subarray(start, start + compressedSize);
 }

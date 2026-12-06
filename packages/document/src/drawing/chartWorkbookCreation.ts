@@ -2,13 +2,14 @@ import { OOXML_NAMESPACE } from '../opc/ooxml/namespaces.js';
 import { ooxmlName, serializeOoxmlXml } from '../opc/ooxml/xmlAst.js';
 import { writeArchiveText, writeOoxmlArchive } from '../opc/opc/package.js';
 import { sheetColumn } from '../sheet-layout.js';
+import type { ChartSourceSheet } from './chartWorkbook.js';
 
 export const CHART_WORKBOOK_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 const WORKSHEET_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml';
 const WORKBOOK_TYPE = CHART_WORKBOOK_TYPE + '.main+xml';
 const RELATIONSHIPS_TYPE = 'application/vnd.openxmlformats-package.relationships+xml';
 const SHEET = 'Sheet1';
-type Series = { name: string; categories: string[]; values: number[] };
+export type OfficeChartSeriesData = Readonly<{ name: string; categories: readonly string[]; values: readonly number[] }>;
 type Attribute = { name: ReturnType<typeof ooxmlName>; value: string };
 type Text = { kind: 'text'; value: string };
 type Element = { kind: 'element'; name: Attribute['name']; attributes: Attribute[]; children: (Element | Text)[] };
@@ -20,7 +21,32 @@ const contents = (value: string | number) => [{ kind: 'text' as const, value: St
 const element = (name: string, uri: string, attributes: Attribute[] = [], children: (Element | Text)[] = []): Element =>
   ({ kind: 'element', name: ooxmlName('', name, uri), attributes, children });
 
-export function createChartWorkbook(series: Series[], strict: boolean) {
+export function officeChartSeriesReferences(index: number, pointCount: number) {
+  const labels = sheetColumn(index * 2 + 1);
+  const measures = sheetColumn(index * 2 + 2);
+  const last = pointCount + 1;
+  return {
+    name: SHEET + '!$' + measures + '$1',
+    categories: SHEET + '!$' + labels + '$2:$' + labels + '$' + last,
+    values: SHEET + '!$' + measures + '$2:$' + measures + '$' + last,
+  };
+}
+
+export function stagedOfficeChartWorksheet(series: readonly OfficeChartSeriesData[]): ChartSourceSheet {
+  return name => {
+    if (name.toLowerCase() !== SHEET.toLowerCase()) throw new Error('Cannot find the chart worksheet: ' + name);
+    return (row, column, edited) => {
+      const item = series[Math.floor((column - 1) / 2)];
+      if (!item) return undefined;
+      const categories = column % 2 === 1;
+      if (row === 1) return { value: edited ?? (categories ? 'Category' : item.name) };
+      const value = (categories ? item.categories : item.values)[row - 2];
+      return value === undefined ? undefined : { value: edited ?? value };
+    };
+  };
+}
+
+export function createChartWorkbook(series: readonly OfficeChartSeriesData[], strict: boolean) {
   if (series.length * 2 > 16_384 || series.some(item => item.values.length > 1_048_575)) {
     throw new RangeError('Office chart data does not fit an embedded worksheet');
   }
@@ -49,12 +75,7 @@ export function createChartWorkbook(series: Series[], strict: boolean) {
       addCell(labels, offset + 2, label);
       addCell(measures, offset + 2, item.values[offset]!);
     }
-    const last = item.values.length + 1;
-    return {
-      name: SHEET + '!$' + measures + '$1',
-      categories: SHEET + '!$' + labels + '$2:$' + labels + '$' + last,
-      values: SHEET + '!$' + measures + '$2:$' + measures + '$' + last,
-    };
+    return officeChartSeriesReferences(index, item.values.length);
   });
   const entries = new Map<string, Uint8Array>();
   const write = (path: string, root: Element) => writeArchiveText(entries, path,

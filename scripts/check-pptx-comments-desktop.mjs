@@ -51,7 +51,11 @@ export async function checkPptxCommentsDesktop(context) {
     mkdirSync(savedChecklistSamples, { recursive: true });
     copyFileSync(join(project, fixture), join(savedChecklistSamples, name));
   };
-  const chooseSlide = (index) => hit('go to slide ' + index, '.office-nav [data-slide-number=' + JSON.stringify(String(index)) + ']');
+  const chooseSlide = async (index) => {
+    const row = '.office-nav [data-slide-number=' + JSON.stringify(String(index)) + ']';
+    await hit('go to slide ' + index, row);
+    await until(() => evaluate('Boolean(' + ui(row + '[aria-current="page"]') + ')'), 'select slide ' + index);
+  };
   const activeObject = second + ' [data-slide-shape="2"].office-active-object';
   const currentModel = async () => ((await host.runtime.dispatch('document.preview', { id: await activeDocument() })).content).presentation;
 
@@ -89,7 +93,9 @@ export async function checkPptxCommentsDesktop(context) {
 
   await chooseSlide(1);
   await comment(pane + ' button[aria-label="新建页批注"]:not(:disabled)', pageComment, 'anchor a comment to the requested slide');
-  await cardFor(pageComment);
+  const newPage = await cardFor(pageComment);
+  const newPageKey = await evaluate(ui(newPage) + '.dataset.slideComment');
+  assert.match(newPageKey, /^256:modern:/u, 'the current slide must be used even before the sidebar refreshes');
   await chooseSlide(2);
   const shape = second + ' [data-slide-shape="2"]';
   await hit('select the real presentation title shape', shape);
@@ -106,6 +112,12 @@ export async function checkPptxCommentsDesktop(context) {
   const resolved = await cardFor(objectComment);
   await until(() => evaluate(ui(resolved) + '?.dataset.slideCommentStatus === "resolved"'), 'reopen the file with the resolved status');
   await seen(resolved + ' .word-comment-reply', response);
+  const reopenedPage = (await currentModel()).slides[0].modernComments.find(item => item.text === pageComment);
+  assert.equal(reopenedPage.id, newPageKey.split(':').at(-1));
+  assert.deepEqual(reopenedPage.anchor, { kind: 'slide', slideId: '256' });
+  await shot('checklist-pptx-52-saved-page-anchor');
+  await evaluate(ui(resolved) + '.scrollIntoView({block:"nearest"})');
+  await seen(resolved + ' .word-comment-resolved', '已解决');
   await shot('checklist-pptx-52-saved-resolved-thread');
   savedCopy('pptx-52-mokrew-resolved-thread.pptx');
   await hit('reopen the resolved thread', resolved + ' button[aria-label="重新打开批注"]');

@@ -1,0 +1,98 @@
+// @ts-nocheck
+import { writeArchiveText } from '@mokrew/document/opc/opc/package';
+import { cloneOoxmlNode, ooxmlName, serializeOoxmlXml, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
+import { clearTableCell, tableCellMatrix, writePptxMergedCellParagraphs } from '../presentation/editorImagesTables.js';
+import { attribute, elementChildren, firstChild, firstDescendant, removeNode, requiredShape, slideEditContext } from '../presentation/editorXmlSupport.js';
+import { preparePptxTableTrackClone } from '../presentation/tableTracks.js';
+
+export function writePptxTableGrid(entries, edit) {
+  const { slideId, shapeId, table, gridChange, mergedText, promotions, clearedCells, mergeChanged, frameHeight } = edit;
+  const context = slideEditContext(entries, slideId);
+  const frame = requiredShape(context.slideRoot, shapeId);
+  const native = firstDescendant(frame, 'tbl');
+  if (frame.name.localName !== 'graphicFrame' || !native) throw new Error(`PPTX shape is not a table: ${shapeId}`);
+  const { profile } = context.inspection;
+  const grid = firstChild(native, 'tblGrid');
+  if (gridChange) changeTrackMarkup(native, grid, gridChange, promotions, profile);
+  const rows = elementChildren(native, 'tr');
+  const columns = elementChildren(grid, 'gridCol');
+  if (rows.length !== table.rows.length || columns.length !== table.columns.length) {
+    throw new Error(`PPTX table grid does not match its AST: ${shapeId}`);
+  }
+  for (const [index, row] of rows.entries()) writeSize(row, 'h', table.rows[index].height);
+  for (const [index, column] of columns.entries()) writeSize(column, 'w', table.columns[index].width);
+
+  if (mergeChanged) {
+    const matrix = tableCellMatrix(native);
+    if (mergedText) writePptxMergedCellParagraphs(native, matrix, mergedText, profile);
+    for (const { row, column } of clearedCells) {
+      const cell = matrix[row][column];
+      if (firstChild(cell, 'txBody')) clearTableCell(cell, profile);
+    }
+    for (const row of table.rows) for (const cell of row.cells) writeMerge(matrix[cell.row][cell.column], cell);
+  }
+  if (frameHeight !== undefined) {
+    const extent = firstChild(firstChild(frame, 'xfrm'), 'ext');
+    if (!extent) throw new Error('PPTX table has no frame extent');
+    writeSize(extent, 'cy', frameHeight);
+  }
+  writeArchiveText(entries, context.slide.partPath, serializeOoxmlXml(context.slideDocument));
+}
+
+function changeTrackMarkup(table, grid, change, promotions, profile) {
+  const previousRows = elementChildren(table, 'tr');
+  const previousCells = tableCellMatrix(table);
+  const { collection, kind, position, template, nativeTrackId } = change;
+  const rowChange = collection === 'rows';
+  const container = rowChange ? table : grid;
+  const tracks = rowChange ? previousRows : elementChildren(grid, 'gridCol');
+  if (kind === 'insert') {
+    const clone = cloneOoxmlNode(tracks[template]);
+    preparePptxTableTrackClone(clone, tracks, rowChange ? 'row' : 'column', nativeTrackId);
+    insertAt(container, tracks, position, clone);
+    if (rowChange) {
+      for (const cell of elementChildren(clone, 'tc')) clearTableCell(cell, profile);
+    } else {
+      for (const [row, cells] of previousCells.entries()) {
+        const cell = cloneOoxmlNode(cells[template]);
+        clearTableCell(cell, profile);
+        insertAt(previousRows[row], cells, position, cell);
+      }
+    }
+    return;
+  }
+
+  removeNode(container, tracks[position]);
+  if (!rowChange) {
+    for (const [row, cells] of previousCells.entries()) removeNode(previousRows[row], cells[position]);
+  }
+  const rows = elementChildren(table, 'tr');
+  const cells = tableCellMatrix(table);
+  for (const { row, column, fromRow, fromColumn } of promotions) {
+    const target = cells[row][column];
+    rows[row].children.splice(rows[row].children.indexOf(target), 1, cloneOoxmlNode(previousCells[fromRow][fromColumn]));
+  }
+}
+
+function insertAt(container, siblings, position, node) {
+  const insertion = position === siblings.length
+    ? container.children.indexOf(siblings[position - 1]) + 1
+    : container.children.indexOf(siblings[position]);
+  container.children.splice(insertion, 0, node);
+}
+
+function writeSize(node, name, value) {
+  if (Number(attribute(node, name)) !== value) setOoxmlAttribute(node, ooxmlName('', name, ''), String(value));
+}
+
+function writeMerge(markup, cell) {
+  for (const [name, value] of [['rowSpan', cell.rowSpan ?? 1], ['gridSpan', cell.columnSpan ?? 1]]) {
+    if (Number(attribute(markup, name) ?? 1) !== value) {
+      setOoxmlAttribute(markup, ooxmlName('', name, ''), value > 1 ? String(value) : undefined);
+    }
+  }
+  for (const [name, merged] of [['hMerge', cell.horizontalMerge === true], ['vMerge', cell.verticalMerge === true]]) {
+    const current = ['1', 'true'].includes(attribute(markup, name));
+    if (current !== merged) setOoxmlAttribute(markup, ooxmlName('', name, ''), merged ? '1' : undefined);
+  }
+}

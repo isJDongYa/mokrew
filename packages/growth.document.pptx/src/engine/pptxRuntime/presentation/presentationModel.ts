@@ -1,9 +1,13 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pptx/src/pptxRuntime/presentation/presentationModel.mjs
-import { readArchiveText } from '@mokrew/document/opc/opc/package';
-import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
-import { OOXML_NAMESPACE, SUPPORTED_PPTX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
-import { getOoxmlAttribute, parseOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
+import { capturePptxTiming } from '../ast/timingModel.js';
+import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
+import { getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
+import { readPptxMarkupPart, sourcePptxPictureMarkup, sourcePptxSlideMarkup, sourcePptxTextMarkup, sourcePptxTimingMarkup } from '../parser/markup.js';
+import { parsePptxSlideTransition } from '../parser/transition.js';
+import { parsePptxMediaPlayback } from '../parser/media.js';
+import { createPptxMathFallbackIndex } from '../parser/mathMarkup.js';
+import { freezePptxTextMarkup } from '../ast/textBody.js';
 import {
   inspectPptxPackage,
   pptxRelationshipsFor,
@@ -12,15 +16,16 @@ import {
   parsePptxBackground,
   parsePptxColorMap,
   parsePptxShapeTree,
-  parsePptxTableStyleCatalog,
+  parsePptxTableStyleCatalog, pptxTableStyleThemeKey,
   parsePptxTextBody,
   parsePptxTheme,
   pptxThemeWithColorMap,
+  projectPptxThemeMarkup,
   PPTX_STANDARD_COLOR_MAP,
 } from './drawingModel.js';
 import { parsePptxViewProperties } from './viewProperties.js';
 import { readPptxSlideChartExtensions } from './chartSourceProperties.js';
-import { readPptxSlideModels } from './model3d.js';
+import { readPptxSlideModels } from '../parser/model3d.js';
 import {
   parsePptxModernCommentAuthors,
   parsePptxModernCommentsForSlide,
@@ -29,25 +34,25 @@ import { parsePptxChangesInfo, parsePptxRevisionInfo } from './collaborationMeta
 import { readPptxEmbeddedFont } from './embeddedFonts.js';
 import { readLegacyPptx } from './legacyVml.js';
 import { readPptxAttachedMetadata, readPptxHtmlPublication, readPptxLegacyWebProperties } from './legacyMetadata.js';
+import { DEFAULT_PPTX_PRINT_PROPERTIES, pptxHandoutPrintLayout } from '../ast/printProperties.js';
 
 const DEFAULT_SLIDE_SIZE = Object.freeze({ width: 9_144_000, height: 5_143_500 });
 const DEFAULT_NOTES_SIZE = Object.freeze({ width: 6_858_000, height: 9_144_000 });
 const SECTION_EXTENSION_URI = '{521415D9-36F7-43E2-AB2F-B90AF26B5E84}';
 const LEGACY_COMMENT_PRESENCE_EXTENSION_URI = '{19B8F6BF-5375-455C-9EA6-DF929625EA0E}';
-export const PPTX_HANDOUT_COUNTS = Object.freeze([1, 2, 3, 4, 6, 9]);
 
-export function parsePptxPresentationModel(entries, addResource = () => '') {
-  const inspection = inspectPptxPackage(entries);
+export function parsePptxPresentationModel(entries, addResource = () => '', inspection = inspectPptxPackage(entries),
+  readMarkup = partPath => readPptxMarkupPart(entries, partPath), captureSlideText, captureSlideMedia, captureTextInheritance,
+  selectedSlideIds) {
   const { packageModel, parts, profile } = inspection;
-  const presentationRoot = root(parse(entries, parts.presentation));
+  const presentationRoot = root(readMarkup(parts.presentation));
   const defaultTextStyle = firstChild(presentationRoot, 'defaultTextStyle');
   const textStylesByPart = new Map();
-  const settingsRoot = parts.presentationProperties && root(parse(entries, parts.presentationProperties.partPath));
+  const settingsRoot = parts.presentationProperties && root(readMarkup(parts.presentationProperties.partPath));
   const slideSizeNode = firstChild(presentationRoot, 'sldSz');
   const notesSizeNode = firstChild(presentationRoot, 'notesSz');
   const themes = new Map(parts.themes.map(({ partPath }) => [partPath, parsePptxTheme(entries, partPath)]));
-  const tableStyles = parsePptxTableStyleCatalog(entries, parts.tableStyles, themes);
-  const commentAuthors = parseCommentAuthors(entries, parts.commentAuthors);
+  const commentAuthors = parseLegacyCommentAuthors(entries, readMarkup, parts.commentAuthors);
   const modernCommentAuthors = parsePptxModernCommentAuthors(entries, packageModel, parts.presentation);
   const revisionInfo = parsePptxRevisionInfo(entries, packageModel, parts.presentation);
   const changesInfo = parsePptxChangesInfo(entries, packageModel, parts.presentation);
@@ -56,6 +61,7 @@ export function parsePptxPresentationModel(entries, addResource = () => '') {
     ? readPptxHtmlPublication(packageModel, profile, parts.presentationProperties.partPath, settingsRoot) : undefined;
   const legacyWebProperties = profile.conformance === 'transitional' ? readPptxLegacyWebProperties(profile, settingsRoot) : undefined;
   const notesMasters = parts.notesMasters.map((record) => parseInheritedPart({
+    readMarkup,
     addResource,
     entries,
     packageModel,
@@ -67,19 +73,18 @@ export function parsePptxPresentationModel(entries, addResource = () => '') {
   const notesMastersByPart = new Map(notesMasters.map((master) => [master.partPath, master]));
   const printPropertiesNode = firstChild(settingsRoot, 'prnPr');
   const printProperties = printPropertiesNode ? parsePrintProperties(printPropertiesNode) : undefined;
-  const handoutCount = Number(printProperties?.printWhat?.match(/^handouts([1-9])$/u)?.[1]);
   const handoutMasters = parts.handoutMasters.map((record) => Object.freeze({
     ...parseInheritedPart({
+      readMarkup,
       addResource, entries, packageModel, profile, record, rootName: 'handoutMaster',
       theme: record.theme ? themes.get(record.theme.partPath) : undefined,
     }),
-    printLayout: Object.freeze(PPTX_HANDOUT_COUNTS.includes(handoutCount) ? {
-      count: handoutCount, partPath: parts.presentationProperties.partPath,
-    } : { count: 6 }),
+    printLayout: pptxHandoutPrintLayout(printProperties, parts.presentationProperties?.partPath),
   }));
   const masters = parts.slideMasters.map((record) => {
     const themeRecord = relatedRecord(packageModel, record.partPath, 'theme', parts.themes);
     return parseInheritedPart({
+      readMarkup,
       addResource,
       entries,
       packageModel,
@@ -96,6 +101,7 @@ export function parsePptxPresentationModel(entries, addResource = () => '') {
     const masterRecord = relatedRecord(packageModel, record.partPath, 'slideMaster', parts.slideMasters);
     const master = masterRecord ? mastersByPart.get(masterRecord.partPath) : undefined;
     const parsed = parseInheritedPart({
+      readMarkup,
       addResource,
       entries,
       packageModel,
@@ -117,12 +123,23 @@ export function parsePptxPresentationModel(entries, addResource = () => '') {
       } : {}),
     });
   });
+  if (captureTextInheritance) {
+    const freeze = node => node && freezePptxTextMarkup(sourcePptxTextMarkup(node));
+    captureTextInheritance(Object.freeze({
+      defaults: freeze(defaultTextStyle),
+      parts: Object.freeze(Object.fromEntries([...textStylesByPart].map(([part, { defaults, placeholders }]) => [part,
+        Object.freeze({ defaults: freeze(defaults), placeholders: Object.freeze(Object.fromEntries(
+          [...placeholders].map(([id, node]) => [id, freeze(node)]),
+        )) })]))),
+    }));
+  }
   const layoutsByPart = new Map(layouts.map((layout) => [layout.partPath, layout]));
   const slideSize = Object.freeze({
     width: positiveNumber(attribute(slideSizeNode, 'cx'), DEFAULT_SLIDE_SIZE.width),
     height: positiveNumber(attribute(slideSizeNode, 'cy'), DEFAULT_SLIDE_SIZE.height),
   });
-  const slides = parts.slides.map((record, index) => parseSlide({
+  const slides = parts.slides.flatMap((record, index) => selectedSlideIds && !selectedSlideIds.has(record.id) ? [] : [parseSlide({
+    readMarkup,
     slideSize,
     addResource,
     commentAuthors,
@@ -138,7 +155,14 @@ export function parsePptxPresentationModel(entries, addResource = () => '') {
     mastersByPart,
     textStylesByPart,
     defaultTextStyle,
-  }));
+    captureSlideText,
+    captureSlideMedia,
+  })]);
+  const tableThemes = new Map(themes);
+  for (const drawing of [...masters, ...layouts, ...slides]) if (drawing.theme) {
+    tableThemes.set(pptxTableStyleThemeKey(drawing.theme), drawing.theme);
+  }
+  const tableStyles = parsePptxTableStyleCatalog(entries, parts.tableStyles, tableThemes, packageModel, addResource);
   return Object.freeze({
     conformance: profile.conformance,
     partPath: parts.presentation,
@@ -157,7 +181,7 @@ export function parsePptxPresentationModel(entries, addResource = () => '') {
     themes: Object.freeze([...themes.values()]),
     tableStyles,
     sections: parseSections(presentationRoot),
-    customShows: parseCustomShows(presentationRoot, slides),
+    customShows: parseCustomShows(presentationRoot, slides, profile),
     showProperties: parseShowProperties(firstChild(settingsRoot, 'showPr') ?? firstChild(presentationRoot, 'showPr')),
     ...(printProperties ? { printProperties } : {}),
     viewProperties: parsePptxViewProperties(entries, parts.viewProperties, profile),
@@ -189,17 +213,18 @@ export function parsePptxPresentationModel(entries, addResource = () => '') {
   });
 }
 
-function parseSlide({ slideSize, addResource, commentAuthors, modernCommentAuthors, entries, index, packageModel, profile, record, themes,
-  notesMastersByPart, layoutsByPart, mastersByPart, textStylesByPart, defaultTextStyle }) {
-  const document = parse(entries, record.partPath);
+function parseSlide({ readMarkup, slideSize, addResource, commentAuthors, modernCommentAuthors, entries, index, packageModel, profile, record, themes,
+  notesMastersByPart, layoutsByPart, mastersByPart, textStylesByPart, defaultTextStyle, captureSlideText, captureSlideMedia }) {
+  const document = readMarkup(record.partPath);
   const slideRoot = root(document);
   const commonSlide = firstChild(slideRoot, 'cSld');
   const shapeTree = firstChild(commonSlide, 'spTree');
   const layout = record.layout ? layoutsByPart.get(record.layout.partPath) : undefined;
   const master = record.master ? mastersByPart.get(record.master.partPath) : undefined;
-  const theme = effectivePartTheme(entries, record.relationships, slideRoot,
-    layout?.theme ?? master?.theme ?? (record.theme ? themes.get(record.theme.partPath) : undefined),
-    master?.theme?.colorMap);
+  const themeSource = slideThemeSource(record.relationships, slideRoot, readMarkup, record.theme?.partPath);
+  const theme = projectPptxSlideTheme(themeSource, layout, master, record.theme && themes.get(record.theme.partPath));
+  const textBoxes = captureSlideText ? Object.create(null) : undefined;
+  const mathFallbacks = textBoxes ? createPptxMathFallbackIndex(sourcePptxSlideMarkup(slideRoot), profile) : undefined;
   const rawElements = parsePptxShapeTree({
     entries,
     shapeTree,
@@ -207,23 +232,64 @@ function parseSlide({ slideSize, addResource, commentAuthors, modernCommentAutho
     packageModel,
     addResource,
     theme,
+    pictureMarkupSource: sourcePptxPictureMarkup,
     inheritedTextStyles: placeholder => inheritedPlaceholderTextStyles(placeholder, layout, master, textStylesByPart, defaultTextStyle),
+    ...(textBoxes ? { captureTextBody(id, body, placeholder, inheritedListStyles) {
+      if (!id) return;
+      const sources = placeholder && placeholder.index !== 0xffffffff
+        ? findPlaceholderSources(placeholder, layout?.elements ?? [], master?.elements ?? []) : undefined;
+      const syntax = body && sourcePptxTextMarkup(body);
+      const mathFallback = syntax && mathFallbacks?.get(syntax);
+      textBoxes[id] = Object.freeze({
+        syntax: syntax && freezePptxTextMarkup(syntax),
+        ...(mathFallback ? { mathFallback: freezePptxTextMarkup(mathFallback) } : {}),
+        inheritedListStyles: Object.freeze((inheritedListStyles ?? []).map(freezePptxTextMarkup)),
+        inheritedBoxProperties: Object.freeze({
+          ...sources?.master?.textBody?.properties,
+          ...sources?.layout?.textBody?.properties,
+        }),
+      });
+    } } : {}),
   });
-  const timing = firstChild(slideRoot, 'timing');
+  if (textBoxes) captureSlideText(record.id, Object.freeze({
+    sourcePart: record.partPath,
+    rootName: Object.freeze({ ...slideRoot.name }),
+    scope: Object.freeze(slideRoot.attributes.filter(({ name }) =>
+      name.namespaceUri === OOXML_NAMESPACE.xmlns || name.namespaceUri === OOXML_NAMESPACE.markupCompatibility)
+      .map(attribute => Object.freeze({ ...attribute, name: Object.freeze({ ...attribute.name }) }))),
+    boxes: Object.freeze(textBoxes),
+  }));
+  if (captureSlideMedia && record.relationships.some(relationship => /\/(?:video|audio|media)$/u.test(relationship.type))) {
+    const source = sourcePptxSlideMarkup(slideRoot);
+    const ids = new Set(record.relationships.filter(relationship => /\/(?:video|audio|media)$/u.test(relationship.type))
+      .map(relationship => relationship.id));
+    const references = Object.create(null);
+    for (const node of [source, ...allDescendants(source)]) {
+      for (const { name, value } of node.attributes) {
+        if (name.namespaceUri === profile.relationshipAttributes && ids.has(value)
+          && ['id', 'embed', 'link'].includes(name.localName)) references[value] = (references[value] ?? 0) + 1;
+      }
+    }
+    captureSlideMedia(record.id, Object.freeze({
+      relationships: record.relationships, references: Object.freeze(references),
+    }));
+  }
+  const timing = firstChildInNamespace(slideRoot, 'timing', profile.presentationml);
   const elements = attachMediaPlayback(
     resolveSlidePlaceholders(rawElements, layout?.elements ?? [], master?.elements ?? [], {
       directPartPath: record.partPath, layoutPartPath: layout?.partPath, masterPartPath: master?.partPath,
     }),
-    parseMediaPlayback(timing),
+    parsePptxMediaPlayback(timing),
   );
   const inheritedElements = inheritedSlideElements(layout, master, boolean(attribute(slideRoot, 'showMasterSp'), true));
   const legacy = profile.conformance === 'transitional' ? readLegacyPptx({ entries, relationships: record.relationships, packageModel, addResource },
     commonSlide, slideSize, picture => parsePptxShapeTree({ entries, shapeTree: { children: [picture] },
       relationships: record.relationships, packageModel, addResource, theme })[0]) : undefined;
-  const notes = parseNotes(entries, packageModel, record, profile, addResource, theme, notesMastersByPart);
-  const comments = parseComments(entries, packageModel, record, profile, commentAuthors);
+  const notes = parseNotes(entries, readMarkup, packageModel, record, profile, addResource, theme, notesMastersByPart);
+  const comments = parseLegacyComments(entries, readMarkup, record, profile, commentAuthors);
   const chartExtensions = readPptxSlideChartExtensions(entries, record.relationships);
-  const models3d = readPptxSlideModels(record.partPath, profile.presentationml, { entries, relationships: record.relationships,
+  const models3d = readPptxSlideModels(sourcePptxSlideMarkup(slideRoot), profile.presentationml, { entries,
+    relationshipMap: new Map(record.relationships.map(relation => [relation.id, relation])),
     contentTypes: packageModel.contentTypes, relationshipNamespace: profile.relationshipAttributes, addResource });
   const modernComments = parsePptxModernCommentsForSlide(entries, packageModel, record, modernCommentAuthors, elements);
   const attachedMetadata = readPptxAttachedMetadata(entries, packageModel, profile, record.partPath, slideRoot, commonSlide);
@@ -252,17 +318,24 @@ function parseSlide({ slideSize, addResource, commentAuthors, modernCommentAutho
     ...(legacy ? { legacy } : {}),
     ...(layout ? { layout: partReference(layout) } : {}),
     ...(master ? { master: partReference(master) } : {}),
-    ...(theme ? { theme } : {}),
+    ...(theme ? { theme, tableStyleThemeKey:pptxTableStyleThemeKey(theme) } : {}),
+    themeSource,
     notes,
     comments,
     modernComments,
     ...(chartExtensions.length ? { chartExtensions } : {}),
     ...(models3d.length ? { models3d } : {}),
     ...(attachedMetadata ? { attachedMetadata } : {}),
-    transition: parseTransition(firstChild(slideRoot, 'transition'), record.relationships, addResource),
-    animations: parseAnimations(timing),
-    timingNodeIds: Object.freeze(elementDescendants(timing, 'cTn')
-      .map((node) => attribute(node, 'id')).filter(Boolean)),
+    ...parsePptxSlideTransition(slideRoot, record.partPath, record.relationships, addResource),
+    ...(timing ? {
+      timingPrefix: slideRoot.name.prefix,
+      timingAttributes: Object.freeze(slideRoot.attributes.filter(({ name }) =>
+        name.namespaceUri === OOXML_NAMESPACE.xmlns || name.namespaceUri === OOXML_NAMESPACE.markupCompatibility).map(attribute => {
+        Object.freeze(attribute.name);
+        return Object.freeze(attribute);
+      })),
+    } : {}),
+    ...capturePptxTiming(timing && sourcePptxTimingMarkup(timing), timing),
     customerData: parseRelationshipReferences(firstChild(slideRoot, 'custDataLst')),
     tags: parseRelationshipReferences(firstChild(commonSlide, 'tags')),
   });
@@ -274,44 +347,6 @@ function attachMediaPlayback(elements, playbackByShapeId) {
     const playback = playbackByShapeId.get(element.id);
     return playback ? Object.freeze({ ...element, playback }) : element;
   }));
-}
-
-function parseMediaPlayback(timing) {
-  const output = new Map();
-  if (!timing) return output;
-  for (const mediaNode of allDescendants(timing).filter(({ name }) => ['audio', 'video'].includes(name.localName))) {
-    const common = firstChild(mediaNode, 'cMediaNode');
-    const shapeId = attribute(firstDescendant(common, 'spTgt'), 'spid');
-    if (!common || !shapeId || output.has(shapeId)) continue;
-    const timeNode = firstChild(common, 'cTn');
-    const repeatCount = attribute(timeNode, 'repeatCount');
-    const starts = elementChildren(firstChild(timeNode, 'stCondLst'), 'cond');
-    const simpleStart = starts.length === 1 ? starts[0] : undefined;
-    const delay = optionalInteger(attribute(simpleStart, 'delay'));
-    const canStartOnLoad = simpleStart && !attribute(simpleStart, 'evt') && !elementChildren(simpleStart).length && delay !== undefined;
-    const startsOnClick = attribute(simpleStart, 'evt') === 'onClick'
-      && attribute(firstDescendant(simpleStart, 'spTgt'), 'spid') === shapeId;
-    output.set(shapeId, Object.freeze(compact({
-      volume: fixedPercentage(attribute(common, 'vol'), 50),
-      muted: boolean(attribute(common, 'mute'), false),
-      playAcrossSlides: integer(attribute(common, 'numSld'), 1),
-      showWhenStopped: boolean(attribute(common, 'showWhenStopped'), true),
-      loop: repeatCount === 'indefinite' || (Number.isFinite(Number(repeatCount)) && Number(repeatCount) > 1000),
-      rewind: attribute(timeNode, 'fill') === 'remove',
-      autoplay: canStartOnLoad ? true : startsOnClick ? false : undefined,
-      startDelayMs: canStartOnLoad ? delay : undefined,
-      ...(mediaNode.name.localName === 'video' ? { fullScreen: boolean(attribute(mediaNode, 'fullScrn'), false) } : {}),
-      ...(mediaNode.name.localName === 'audio' ? { narration: boolean(attribute(mediaNode, 'isNarration'), false) } : {}),
-    })));
-  }
-  return output;
-}
-
-function fixedPercentage(value, fallback) {
-  if (value === undefined) return fallback;
-  const parsed = value.endsWith('%') ? Number(value.slice(0, -1)) : Number(value) / 1000;
-  if (!Number.isFinite(parsed)) return fallback;
-  return Math.max(0, Math.min(100, Math.round(parsed * 1000) / 1000));
 }
 
 function masterPlaceholderType(type) {
@@ -405,8 +440,34 @@ function mergePlaceholder(base, direct) {
   };
 }
 
-export function resolvePptxSlidePlaceholders(elements, layoutElements, masterElements) {
-  return resolveSlidePlaceholders(elements, layoutElements, masterElements);
+export function resolvePptxSlidePlaceholders(elements, layoutElements, masterElements, source) {
+  return resolveSlidePlaceholders(elements, layoutElements, masterElements, source);
+}
+
+export function projectPptxNotesDrawing(directElements, master, partPath, showMasterShapes) {
+  return {
+    elements: resolveSlidePlaceholders(directElements, [], master?.elements ?? [], {
+      directPartPath: partPath, masterPartPath: master?.partPath,
+    }),
+    inheritedElements: inheritedSlideElements(undefined, master, showMasterShapes),
+  };
+}
+
+export function pptxSlideTextInheritance(placeholder, layout, master, inheritance) {
+  if (!placeholder || placeholder.index === 0xffffffff || !inheritance) return { styles: Object.freeze([]) };
+  const sources = findPlaceholderSources(placeholder, layout?.elements ?? [], master?.elements ?? []);
+  const layoutStyles = inheritance.parts[layout?.partPath];
+  const masterStyles = inheritance.parts[master?.partPath];
+  const type = masterPlaceholderType(sources.type);
+  const role = type === 'title' ? 'titleStyle' : type === 'body' || type === 'subTitle' ? 'bodyStyle' : 'otherStyle';
+  return {
+    styles: Object.freeze([layoutStyles?.placeholders[sources.layout?.id], masterStyles?.placeholders[sources.master?.id],
+      firstChild(masterStyles?.defaults, role), inheritance.defaults].filter(Boolean)),
+    properties: Object.freeze({
+      ...sources.master?.textBody?.properties,
+      ...sources.layout?.textBody?.properties,
+    }),
+  };
 }
 
 export function inheritedPptxSlideElements(layout, master, showMasterShapes) {
@@ -417,9 +478,9 @@ export function pptxPartReference(part) {
   return partReference(part);
 }
 
-function parseInheritedPart({ addResource, entries, packageModel, record, rootName, theme: baseTheme, masterColorMap, textStylesByPart,
+function parseInheritedPart({ readMarkup, addResource, entries, packageModel, record, rootName, theme: baseTheme, masterColorMap, textStylesByPart,
   master, defaultTextStyle }) {
-  const document = parse(entries, record.partPath);
+  const document = readMarkup(record.partPath);
   const partRoot = root(document);
   const commonSlide = firstChild(partRoot, 'cSld');
   const relationships = pptxRelationshipsFor(packageModel, record.partPath);
@@ -431,6 +492,7 @@ function parseInheritedPart({ addResource, entries, packageModel, record, rootNa
   return Object.freeze({
     ...record,
     ...(theme ? { theme } : {}),
+    themeSource: slideThemeSource(relationships, partRoot, readMarkup, baseTheme?.partPath),
     name: attribute(commonSlide, 'name') ?? ({
       sldLayout: 'Layout', notesMaster: 'Notes Master', handoutMaster: 'Handout Master',
     }[rootName] ?? 'Master'),
@@ -458,6 +520,33 @@ function parseInheritedPart({ addResource, entries, packageModel, record, rootNa
   });
 }
 
+function slideThemeSource(relationships, slideRoot, readMarkup, fallbackPart) {
+  const override = firstChild(slideRoot, 'clrMapOvr');
+  const mapping = firstChild(slideRoot, 'clrMap') ?? firstChild(override, 'overrideClrMapping');
+  const themeOverride = relationships.find(({ type, targetMode }) =>
+    type.endsWith('/themeOverride') && targetMode === 'Internal');
+  const background = firstChild(firstChild(slideRoot, 'cSld'), 'bg');
+  const ownThemeRoot = themeOverride && root(readMarkup(themeOverride.resolvedTarget));
+  return Object.freeze({
+    ...(mapping ? { mapping: freezePptxTextMarkup(sourcePptxTextMarkup(mapping)) } : {}),
+    useMasterMapping: Boolean(firstChild(override, 'masterClrMapping')),
+    ...(fallbackPart ? { fallbackPart } : {}),
+    ...(background ? { background: freezePptxTextMarkup(background) } : {}),
+    ...(ownThemeRoot ? {
+      override: freezePptxTextMarkup(sourcePptxTextMarkup(ownThemeRoot)), overridePart: themeOverride.resolvedTarget,
+    } : {}),
+  });
+}
+
+export function projectPptxSlideTheme(source = {}, layout, master, fallback) {
+  const theme = layout?.theme ?? master?.theme ?? fallback;
+  const masterColorMap = master?.theme?.colorMap ?? PPTX_STANDARD_COLOR_MAP;
+  const colorMap = source.mapping ? parsePptxColorMap(source.mapping, masterColorMap)
+    : source.useMasterMapping ? masterColorMap : theme?.colorMap ?? masterColorMap;
+  const variant = source.override ? projectPptxThemeMarkup(source.override, source.overridePart, theme) : theme;
+  return pptxThemeWithColorMap(variant, colorMap);
+}
+
 function effectivePartTheme(entries, relationships, root, theme, masterColorMap = PPTX_STANDARD_COLOR_MAP) {
   const override = firstChild(root, 'clrMapOvr');
   const mapping = firstChild(root, 'clrMap') ?? firstChild(override, 'overrideClrMapping');
@@ -470,12 +559,12 @@ function effectivePartTheme(entries, relationships, root, theme, masterColorMap 
   return pptxThemeWithColorMap(variant, colorMap);
 }
 
-function parseNotes(entries, packageModel, slideRecord, profile, addResource, slideTheme, notesMastersByPart) {
+function parseNotes(entries, readMarkup, packageModel, slideRecord, profile, addResource, slideTheme, notesMastersByPart) {
   const relation = slideRecord.relationships.find(({ type }) => type === `${profile.documentRelationships}/notesSlide`);
   if (!relation || relation.targetMode !== 'Internal' || !entries.has(relation.resolvedTarget)) {
     return Object.freeze({ partPath: undefined, text: '', elements: Object.freeze([]), inheritedElements: Object.freeze([]) });
   }
-  const document = parse(entries, relation.resolvedTarget);
+  const document = readMarkup(relation.resolvedTarget);
   const notesRoot = root(document);
   const commonSlide = firstChild(notesRoot, 'cSld');
   const relationships = pptxRelationshipsFor(packageModel, relation.resolvedTarget);
@@ -492,11 +581,9 @@ function parseNotes(entries, packageModel, slideRecord, profile, addResource, sl
     addResource,
     theme,
   });
-  const elements = resolveSlidePlaceholders(rawElements, [], master?.elements ?? [], {
-    directPartPath: relation.resolvedTarget, masterPartPath: master?.partPath,
-  });
   const showMasterShapes = boolean(attribute(notesRoot, 'showMasterSp'), true);
-  const inheritedElements = inheritedSlideElements(undefined, master, showMasterShapes);
+  const drawing = projectPptxNotesDrawing(rawElements, master, relation.resolvedTarget, showMasterShapes);
+  const { elements } = drawing;
   const bodyElements = elements.filter(({ placeholder }) => placeholder?.type === 'body');
   const text = (bodyElements.length > 0 ? bodyElements : elements)
     .map((element) => element.text ?? '')
@@ -505,8 +592,8 @@ function parseNotes(entries, packageModel, slideRecord, profile, addResource, sl
   return Object.freeze({
     partPath: relation.resolvedTarget,
     text,
-    elements,
-    inheritedElements,
+    ...drawing,
+    directElements: rawElements,
     showMasterShapes,
     showMasterPlaceholderAnimations: boolean(attribute(notesRoot, 'showMasterPhAnim'), true),
     background: parsePptxBackground(commonSlide, theme, {
@@ -519,12 +606,12 @@ function parseNotes(entries, packageModel, slideRecord, profile, addResource, sl
   });
 }
 
-function parseComments(entries, packageModel, slideRecord, profile, commentAuthors) {
+function parseLegacyComments(entries, readMarkup, slideRecord, profile, commentAuthors) {
   const relationships = slideRecord.relationships.filter(({ type }) =>
     type === `${profile.documentRelationships}/comments`);
   return Object.freeze(relationships.flatMap((relation) => {
     if (relation.targetMode !== 'Internal' || !entries.has(relation.resolvedTarget)) return [];
-    const document = parse(entries, relation.resolvedTarget);
+    const document = readMarkup(relation.resolvedTarget);
     const commentRoot = root(document);
     return elementDescendants(commentRoot, 'cm').map((comment) => {
       const position = firstChild(comment, 'pos');
@@ -548,9 +635,9 @@ function parseComments(entries, packageModel, slideRecord, profile, commentAutho
   }));
 }
 
-function parseCommentAuthors(entries, part) {
+function parseLegacyCommentAuthors(entries, readMarkup, part) {
   if (!part?.partPath || !entries.has(part.partPath)) return new Map();
-  const document = parse(entries, part.partPath);
+  const document = readMarkup(part.partPath);
   return new Map(elementDescendants(root(document), 'cmAuthor').map((author) => {
     const id = attribute(author, 'id');
     const presence = parseLegacyCommentAuthorPresence(author);
@@ -580,130 +667,6 @@ function parseLegacyCommentAuthorPresence(author) {
   return { userId, providerId };
 }
 
-function parseTransition(node, relationships = [], addResource = () => '') {
-  if (!node) return undefined;
-  const transition = elementChildren(node).find(({ name }) => name.localName !== 'sndAc' && name.localName !== 'extLst');
-  const soundAction = firstChild(node, 'sndAc');
-  const startSound = firstDescendant(soundAction, 'stSnd');
-  const embeddedSound = firstDescendant(startSound, 'snd');
-  const soundRelationshipId = relationshipAttribute(embeddedSound, 'embed');
-  const soundName = attribute(embeddedSound, 'name');
-  const soundRelationship = relationships.find(({ id }) => id === soundRelationshipId);
-  const soundResourceId = soundRelationship?.targetMode === 'Internal'
-    && soundRelationship.type.endsWith('/audio')
-    && soundRelationship.resolvedTarget
-    ? addResource(soundRelationship.resolvedTarget)
-    : undefined;
-  return Object.freeze(compact({
-    type: transition?.name.localName ?? 'none',
-    morphOption: transition?.name.namespaceUri === OOXML_NAMESPACE.powerpoint2015Morph
-      ? attribute(transition, 'option') : undefined,
-    direction: transition ? attribute(transition, 'dir') : undefined,
-    orientation: transition ? attribute(transition, 'orient') : undefined,
-    throughBlack: transition ? optionalBoolean(attribute(transition, 'thruBlk')) : undefined,
-    spokes: transition ? optionalInteger(attribute(transition, 'spokes')) : undefined,
-    advanceAfterMs: optionalInteger(attribute(node, 'advTm')),
-    advanceOnClick: boolean(attribute(node, 'advClick'), true),
-    durationMs: optionalInteger(getOoxmlAttribute(node, OOXML_NAMESPACE.powerpoint2010, 'dur')),
-    speed: attribute(node, 'spd') ?? 'fast',
-    sound: startSound ? Object.freeze({
-      relationshipId: soundRelationshipId,
-      ...(soundResourceId ? { resourceId: soundResourceId } : {}),
-      ...(soundName ? { name: soundName } : {}),
-      loop: boolean(attribute(startSound, 'loop'), false),
-    }) : undefined,
-    stopSound: firstDescendant(soundAction, 'endSnd') ? true : undefined,
-  }));
-}
-
-function parseAnimations(timing) {
-  if (!timing) return Object.freeze([]);
-  const output = [];
-  const builds = new Map(elementChildren(firstChild(timing, 'bldLst'), 'bldP').map(entry =>
-    [attribute(entry, 'spid') + ':' + attribute(entry, 'grpId'), entry]));
-  const clickTrigger = node => {
-    const start = firstChild(node, 'stCondLst');
-    const condition = elementChildren(start, 'cond').find(item => attribute(item, 'evt') === 'onClick' && firstDescendant(item, 'spTgt'));
-    return attribute(firstDescendant(condition, 'spTgt'), 'spid');
-  };
-  const walk = (node, inheritedTrigger) => {
-    const isTimeNode = node.name.localName === 'cTn';
-    const shapeTrigger = isTimeNode ? clickTrigger(node) ?? inheritedTrigger : inheritedTrigger;
-    const presetId = isTimeNode ? attribute(node, 'presetID') : undefined;
-    if (presetId) readEffect(node, presetId, shapeTrigger);
-    for (const child of elementChildren(node)) walk(child, shapeTrigger);
-  };
-  const readEffect = (node, presetId, shapeTrigger) => {
-    const filter = firstChild(firstChild(node, 'childTnLst'), 'animEffect');
-    const timed = attribute(filter,'filter') === 'fade' && attribute(filter,'transition') === 'in' ? filter : node;
-    const behavior = firstDescendant(timed, 'cBhvr');
-    const target = firstDescendant(behavior ?? node, 'spTgt');
-    const condition = firstDescendant(firstChild(node, 'stCondLst'), 'cond');
-    const bookmarkTarget = elementDescendants(condition, 'bmkTgt')
-      .find(({ name }) => name.namespaceUri === OOXML_NAMESPACE.powerpoint2010);
-    const behaviorTimeNode = firstDescendant(behavior, 'cTn');
-    const repeated = attribute(node, 'repeatCount');
-    const color = attribute(firstDescendant(firstChild(firstDescendant(node, 'animClr'), 'to'), 'srgbClr'), 'val');
-    const build = builds.get(attribute(target, 'spid') + ':' + attribute(node, 'grpId'));
-    const paragraphRange = firstDescendant(target, 'pRg');
-    output.push(Object.freeze(compact({
-      id: attribute(node, 'id') ?? '',
-      behaviorTimeNodeId: attribute(behaviorTimeNode, 'id'),
-      presetId: integer(presetId, 0),
-      presetClass: attribute(node, 'presetClass'),
-      presetSubtype: optionalInteger(attribute(node, 'presetSubtype')),
-      preset: animationPreset(attribute(node, 'presetClass'), integer(presetId, 0)),
-      trigger: bookmarkTarget ? 'mediaBookmark' : shapeTrigger ? 'shapeClick' : animationTrigger(attribute(node, 'nodeType')),
-      triggerShapeId: bookmarkTarget ? undefined : shapeTrigger,
-      sequenceTrigger: shapeTrigger ? animationTrigger(attribute(node, 'nodeType')) : undefined,
-      mediaBookmarkTrigger: bookmarkTarget ? Object.freeze({
-        mediaShapeId: attribute(bookmarkTarget, 'spid') ?? '',
-        bookmarkName: attribute(bookmarkTarget, 'bmkName') ?? '',
-      }) : undefined,
-      targetShapeId: attribute(target, 'spid'),
-      delayMs: duration(attribute(condition, 'delay')),
-      durationMs: duration(attribute(node, 'dur') ?? (timed !== node ? attribute(behaviorTimeNode, 'dur') : undefined)),
-      repeatCount: repeated,
-      repeatTimes: animationPercentage(repeated),
-      accelerate: animationPercentage(attribute(node, 'accel')),
-      decelerate: animationPercentage(attribute(node, 'decel')),
-      color: /^[0-9a-f]{6}$/iu.test(color ?? '') ? '#' + color.toUpperCase() : undefined,
-      motionPath: attribute(firstDescendant(node, 'animMotion'), 'path'),
-      paragraphBuild: attribute(build, 'build'),
-      paragraphStart: optionalInteger(attribute(paragraphRange, 'st')),
-      paragraphEnd: optionalInteger(attribute(paragraphRange, 'end')),
-      autoReverse: optionalBoolean(attribute(node, 'autoRev')),
-      fill: attribute(node, 'fill'),
-      restart: attribute(node, 'restart'),
-    })));
-  };
-  walk(timing);
-  return Object.freeze(output);
-}
-
-function animationPercentage(value) {
-  if (value === undefined || value === 'indefinite') return undefined;
-  const number = value.endsWith('%') ? Number.parseFloat(value) : Number(value) / 1000;
-  return Number.isFinite(number) ? number : undefined;
-}
-
-function animationTrigger(nodeType) {
-  return ({
-    clickEffect: 'onClick',
-    withEffect: 'withPrevious',
-    afterEffect: 'afterPrevious',
-  })[nodeType] ?? 'onClick';
-}
-
-function animationPreset(presetClass, presetId) {
-  const common = {
-    'entr:1': 'appear', 'entr:2': 'fly-in', 'entr:10': 'fade',
-    'exit:1': 'disappear', 'exit:2': 'fly-out', 'exit:10': 'fade-out',
-    'emph:1': 'change-fill-color', 'path:1': 'motion-path',
-  };
-  return common[`${presetClass}:${presetId}`] ?? `preset-${presetClass ?? 'unknown'}-${presetId}`;
-}
-
 function parseSections(rootElement) {
   const list = presentationSectionList(rootElement);
   return Object.freeze(elementChildrenInNamespace(list, 'section', OOXML_NAMESPACE.powerpoint2010).map((section) => Object.freeze({
@@ -725,17 +688,21 @@ function presentationSectionList(rootElement) {
   return firstChildInNamespace(extension, 'sectionLst', OOXML_NAMESPACE.powerpoint2010);
 }
 
-function parseCustomShows(rootElement, slides) {
-  const list = firstChild(rootElement, 'custShowLst');
-  return Object.freeze(elementChildren(list, 'custShow').map((show) => {
-    const relationshipIds = elementDescendants(show, 'sld').map((item) => relationshipAttribute(item, 'id')).filter(Boolean);
+function parseCustomShows(rootElement, slides, profile) {
+  const namespace = profile.presentationml;
+  const list = firstChildInNamespace(rootElement, 'custShowLst', namespace);
+  const slideByRelationship = new Map(slides.map(slide => [slide.relationshipId, slide.id]));
+  return Object.freeze(elementChildrenInNamespace(list, 'custShow', namespace).map((show) => {
+    const roster = firstChildInNamespace(show, 'sldLst', namespace);
+    const relationshipIds = elementChildrenInNamespace(roster, 'sld', namespace)
+      .map(item => getOoxmlAttribute(item, profile.relationshipAttributes, 'id')).filter(Boolean);
     return Object.freeze({
-      id: attribute(show, 'id') ?? '',
-      name: attribute(show, 'name') ?? '',
+      id: getOoxmlAttribute(show, '', 'id') ?? '',
+      name: getOoxmlAttribute(show, '', 'name') ?? '',
       relationshipIds: Object.freeze(relationshipIds),
       slideIds: Object.freeze(relationshipIds.flatMap((relationshipId) => {
-        const slide = slides.find((candidate) => candidate.relationshipId === relationshipId);
-        return slide ? [slide.id] : [];
+        const id = slideByRelationship.get(relationshipId);
+        return id ? [id] : [];
       })),
     });
   }));
@@ -771,12 +738,13 @@ function parseShowProperties(show) {
 }
 
 function parsePrintProperties(element) {
+  const defaults = DEFAULT_PPTX_PRINT_PROPERTIES;
   return Object.freeze({
-    printWhat: attribute(element, 'prnWhat') ?? 'slides',
-    colorMode: attribute(element, 'clrMode') ?? 'clr',
-    frameSlides: boolean(attribute(element, 'frameSlides'), false),
-    printHiddenSlides: boolean(attribute(element, 'hiddenSlides'), false),
-    scaleToFitPaper: boolean(attribute(element, 'scaleToFitPaper'), false),
+    printWhat: attribute(element, 'prnWhat') ?? defaults.printWhat,
+    colorMode: attribute(element, 'clrMode') ?? defaults.colorMode,
+    frameSlides: boolean(attribute(element, 'frameSlides'), defaults.frameSlides),
+    printHiddenSlides: boolean(attribute(element, 'hiddenSlides'), defaults.printHiddenSlides),
+    scaleToFitPaper: boolean(attribute(element, 'scaleToFitPaper'), defaults.scaleToFitPaper),
   });
 }
 
@@ -819,13 +787,6 @@ function relatedRecord(packageModel, sourcePart, relationshipKind, records) {
 
 function partReference(part) {
   return Object.freeze(compact({ id: part.id, relationshipId: part.relationshipId, partPath: part.partPath, name: part.name, type: part.type }));
-}
-
-function parse(entries, partPath) {
-  return processMarkupCompatibility(
-    parseOoxmlXml(readArchiveText(entries, partPath), partPath),
-    SUPPORTED_PPTX_NAMESPACES,
-  );
 }
 
 function root(document) {

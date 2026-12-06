@@ -1,0 +1,117 @@
+// @ts-nocheck
+import { createNodeMeta } from '@mokrew/document/metadata/metadata';
+import { removePptxShapeTiming } from './removeShapeTiming.js';
+
+export function deletePptxAstShape(ast, command) {
+  const slide = ast.presentation.slides.find(candidate => candidate.id === command.slideId);
+  if (!slide) throw new Error(`PPTX slide was not found: ${command.slideId}`);
+  const located = locate(slide.elements, command.shapeId);
+  if (!located) throw new Error(`PPTX shape was not found: ${command.shapeId}`);
+  if (command.kind === 'presentation.eraseInk' && located.shape.type !== 'ink') throw new TypeError('PPTX eraser target is not ink');
+  const removed = new Set();
+  function collect(element) {
+    if (element.id) removed.add(element.id);
+    for (const child of element.children ?? []) collect(child);
+  }
+  collect(located.shape);
+  const connectorChanges = new Map();
+  const patchedElements = removeDrawings(slide.elements, removed, connectorChanges);
+  const directElements = slide.directElements && removeDrawings(slide.directElements, removed);
+  const timing = removePptxShapeTiming(slide, removed);
+  const slideKey = `pptx:slide:${slide.id}`;
+  const shapeKey = id => `pptx:shape:${slide.id}:${id}`;
+  const removedKeys = new Set([...removed].map(shapeKey));
+  const dirtyFields = Object.fromEntries(Object.entries(ast.dirtyFields).filter(([id]) => !removedKeys.has(id)));
+  const authoredGroups = ast.authoredGroupShapeIdsBySlide?.[slide.id];
+  const remainingGroups = authoredGroups && Object.freeze(Object.fromEntries(Object.entries(authoredGroups)
+    .filter(([id]) => !removed.has(id))
+    .map(([id, members]) => [id, Object.freeze(members.filter(member => !removed.has(member)))])));
+  dirtyFields[slideKey] = Object.freeze([...new Set([
+    ...(dirtyFields[slideKey] ?? []), 'shapeTree', ...(timing ? ['animations'] : []),
+  ])]);
+  const boxes = ast.textBodiesBySlide[slide.id];
+  const filterEdits = edits => Object.freeze(edits.filter(edit =>
+    edit.slideId !== slide.id || !removed.has(edit.shapeId)));
+  const root = modified(ast.meta);
+  const survivors = [...connectorChanges.keys()].map(shapeKey);
+  const changedNodeIds = Object.freeze([slideKey, ...removedKeys, ...survivors]);
+  const survivingAnimationIds = new Set(timing?.animations.map(item => item.id));
+  const pendingMedia = ast.mediaResourceChanges?.[slide.id]?.[located.shape.id];
+  const transientMedia = pendingMedia?.inserted !== undefined ? Object.freeze({
+    shape:located.shape,
+    changes:pendingMedia,
+    assets:Object.freeze(Object.fromEntries([pendingMedia.source, pendingMedia.poster, ...(pendingMedia.captions ?? [])]
+      .filter(Boolean).map(item => [item.resourceId, ast.mediaAssets[item.resourceId]]))),
+  }) : undefined;
+  const structuralChanges = [
+    { kind:'delete', nodeId:shapeKey(located.shape.id), parentNodeId:located.parentId ? shapeKey(located.parentId) : slideKey, position:located.index },
+    ...[...connectorChanges].map(([id, changed]) => ({
+      kind:'property', nodeId:shapeKey(id), property:'connections', ...changed,
+    })),
+    ...(timing ? slide.animations.flatMap((animation, position) => survivingAnimationIds.has(animation.id) ? [] : [{
+      kind:'delete', nodeId:`pptx:animation:${slide.id}:${animation.id}`, parentNodeId:slideKey + ':animations', position,
+    }]) : []),
+  ];
+  return Object.freeze({
+    ast: Object.freeze({
+      ...ast, meta:root,
+      presentation: Object.freeze({
+        ...ast.presentation, meta:root, slides:Object.freeze(ast.presentation.slides.map(item => item !== slide ? item
+          : Object.freeze({ ...slide, ...timing, elements:patchedElements, directElements, meta:modified(slide.meta) }))),
+      }),
+      dirtyNodeIds: Object.freeze([...new Set([...ast.dirtyNodeIds.filter(id => !removedKeys.has(id)), slideKey, ...survivors])]),
+      dirtyFields: Object.freeze(dirtyFields),
+      ...(remainingGroups ? { authoredGroupShapeIdsBySlide: Object.freeze({ ...ast.authoredGroupShapeIdsBySlide,
+        [slide.id]: remainingGroups }) } : {}),
+      ...(boxes ? { textBodiesBySlide:Object.freeze({ ...ast.textBodiesBySlide,
+        [slide.id]:Object.freeze({ ...boxes, boxes:Object.freeze(Object.fromEntries(Object.entries(boxes.boxes)
+          .filter(([id]) => !removed.has(id)))) }),
+      }) } : {}),
+      tableEdits:filterEdits(ast.tableEdits), chartDataEdits:filterEdits(ast.chartDataEdits),
+      drawingEffectEdits:filterEdits(ast.drawingEffectEdits ?? []),
+      shapeStructureEdits: Object.freeze([...ast.shapeStructureEdits, Object.freeze({
+        kind:'presentation.deleteShape', slideId:slide.id, shapeId:located.shape.id, ink:located.shape.type === 'ink',
+        ...(located.shape.textBody?.paragraphs.some(paragraph => paragraph.runs.some(run => run.math)) ? { math: true } : {}),
+        removedShapeIds:Object.freeze([...removed]), ...(transientMedia ? { transientMedia } : {}),
+      })]),
+    }),
+    changed:true,
+    changedNodeIds,
+    reportChangedParts:true,
+    structuralChanges:Object.freeze(structuralChanges.map(Object.freeze)),
+    inverse:Object.freeze({ kind:'pptx.internal.restore', commandKind:command.kind }),
+  });
+}
+
+function locate(elements, id, parentId) {
+  for (const [index, shape] of elements.entries()) {
+    if (shape.id === id) return { shape, index, parentId };
+    if (shape.children) {
+      const nested = locate(shape.children, id, shape.id);
+      if (nested) return nested;
+    }
+  }
+}
+
+export function removeDrawings(elements, removed, connectorChanges) {
+  const next = elements.flatMap(element => {
+    if (removed.has(element.id)) return [];
+    const children = element.children && removeDrawings(element.children, removed, connectorChanges);
+    const startConnection = removed.has(element.startConnection?.shapeId) ? undefined : element.startConnection;
+    const endConnection = removed.has(element.endConnection?.shapeId) ? undefined : element.endConnection;
+    const detached = startConnection !== element.startConnection || endConnection !== element.endConnection;
+    if (!detached && children === element.children) return [element];
+    if (detached) connectorChanges?.set(element.id, {
+      before:Object.freeze({ startConnection:element.startConnection, endConnection:element.endConnection }),
+      after:Object.freeze({ startConnection, endConnection }),
+    });
+    return [Object.freeze({ ...element, ...(children ? { children } : {}),
+      ...(detached ? { startConnection, endConnection } : {}), ...(element.meta ? { meta:modified(element.meta) } : {}),
+    })];
+  });
+  return next.length === elements.length && next.every((item, index) => item === elements[index]) ? elements : Object.freeze(next);
+}
+
+function modified(meta) {
+  return meta.dirtyState === 'modified' ? meta : createNodeMeta({ ...meta, dirtyState:'modified' });
+}

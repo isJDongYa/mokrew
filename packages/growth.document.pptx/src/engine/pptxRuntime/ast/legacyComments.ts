@@ -60,7 +60,7 @@ function addComment(ast, command, options, slideIndex, slide) {
     comments: Object.freeze([...slide.comments, comment]),
     meta: dirtyMeta(slide.meta),
   }));
-  const edit = Object.freeze({ ...command, createdAt });
+  const edit = Object.freeze({ ...command, createdAt, nativeIdentity: Object.freeze({ authorId, index }) });
   const next = changeAst(ast, slides, authors, edit, [
     nodeId,
     `pptx:comment-author:${authorId}`,

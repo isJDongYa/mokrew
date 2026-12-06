@@ -1,0 +1,75 @@
+// @ts-nocheck
+import { writeArchiveText } from '@mokrew/document/opc/opc/package';
+import { updateOoxmlContentTypes } from '@mokrew/document/opc/ooxml/contentTypes';
+import { ooxmlContentTypeForPart } from '@mokrew/document/opc/ooxml/packageModel';
+import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
+import { OOXML_NAMESPACE, SUPPORTED_PPTX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
+import { cloneOoxmlNode, firstOoxmlElement, serializeOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
+import { reconcilePptxTextRelationships } from '../presentation/editorTextTransition.js';
+import {
+  findParent, insertBeforeNamedChildren, referencedPptxRelationshipIds, relativeTarget, requiredShape, shapeIdentity, slideEditContext,
+} from '../presentation/editorXmlSupport.js';
+
+/** Write the specific authored text subtree and preserve the rest of the source slide. */
+export function writePptxTextBody(entries, slideId, shapeId, syntax, pictures, mathFallback) {
+  const context = slideEditContext(entries, slideId);
+  const shape = requiredShape(context.slideRoot, shapeId);
+  const namespace = context.inspection.profile.presentationml;
+  let previous = firstOoxmlElement(shape, namespace, 'txBody');
+  if (!previous) {
+    const sources = new WeakMap();
+    processMarkupCompatibility(context.slideDocument, SUPPORTED_PPTX_NAMESPACES, {
+      onElement(source, effective) {
+        if (source === shape) previous = sources.get(firstOoxmlElement(effective, namespace, 'txBody'));
+        else if (effective.name.namespaceUri === namespace && effective.name.localName === 'txBody') sources.set(effective, source);
+      },
+    });
+  }
+  const written = cloneOoxmlNode(syntax);
+  const oldRelationships = previous ? referencedPptxRelationshipIds(previous) : new Set();
+  if (previous) {
+    const parent = findParent(shape, previous);
+    parent.children.splice(parent.children.indexOf(previous), 1, written);
+  } else {
+    insertBeforeNamedChildren(shape, written, ['extLst']);
+  }
+  if (mathFallback) writeMathFallback(context.slideRoot, shape, namespace, mathFallback);
+  writeArchiveText(entries, context.slide.partPath, serializeOoxmlXml(context.slideDocument));
+  const nextRelationships = referencedPptxRelationshipIds(written);
+  const additions = [];
+  const overrides = {};
+  const type = context.inspection.profile.documentRelationships + '/image';
+  for (const [part, asset] of Object.entries(pictures ?? {})) {
+    const id = asset.relationshipId;
+    if (!asset.slideIds.includes(slideId) || !nextRelationships.has(id)) continue;
+    const previous = context.slide.relationships.find(relationship => relationship.id === id);
+    if (previous && (previous.type !== type || previous.targetMode !== 'Internal' || previous.resolvedTarget !== part)) {
+      throw new Error('PPTX text image relationship conflicts with an existing relationship: ' + id);
+    }
+    const bytes = Buffer.from(asset.dataBase64, 'base64');
+    const current = entries.get(part);
+    if (current && !bytes.equals(current)) throw new Error('PPTX text image conflicts with an existing part: ' + part);
+    if (!current) entries.set(part, bytes);
+    if (ooxmlContentTypeForPart(context.inspection.packageModel.contentTypes, part) !== asset.mimeType) {
+      overrides[part] = asset.mimeType;
+    }
+    if (!previous) additions.push({ id, type, target: relativeTarget(context.slide.partPath, part), targetMode: 'Internal' });
+  }
+  if (Object.keys(overrides).length) updateOoxmlContentTypes(entries, { overrides });
+  if (additions.length || [...oldRelationships].some(id => !nextRelationships.has(id))) {
+    reconcilePptxTextRelationships(context, oldRelationships, additions);
+  }
+}
+
+function writeMathFallback(slideRoot, shape, namespace, syntax) {
+  const mc = OOXML_NAMESPACE.markupCompatibility;
+  const choice = findParent(slideRoot, shape);
+  const alternate = choice?.name.namespaceUri === mc && choice.name.localName === 'Choice' ? findParent(slideRoot, choice) : undefined;
+  const fallback = alternate?.name.namespaceUri === mc && alternate.name.localName === 'AlternateContent'
+    ? firstOoxmlElement(alternate, mc, 'Fallback') : undefined;
+  const fallbackShape = fallback && firstOoxmlElement(fallback, namespace, 'sp');
+  const previous = fallbackShape && shapeIdentity(fallbackShape) === shapeIdentity(shape)
+    ? firstOoxmlElement(fallbackShape, namespace, 'txBody') : undefined;
+  if (!previous) throw new Error('PPTX equation compatibility text source is missing');
+  fallbackShape.children.splice(fallbackShape.children.indexOf(previous), 1, cloneOoxmlNode(syntax));
+}

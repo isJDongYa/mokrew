@@ -22,6 +22,7 @@ test('PPTX-E221 replaces native SmartArt with native editable shapes and remaps 
   const source = open(original);
   let grouped;
   try {
+    const initial=source.ast();
     assert.equal(group(source).diagram.canSplit, true);
     const before = group(source).diagram.drawing.find(item => item.fill?.resourceId === image);
     assert.ok(before);
@@ -35,6 +36,9 @@ test('PPTX-E221 replaces native SmartArt with native editable shapes and remaps 
     assert.ok(item.children.some(shape => shape.text === 'Pressure log'));
     assert.ok(item.children.some(shape => shape.geometry.preset === 'rightArrow'));
     assert.equal(source.state().legacyFallbackCount, 0);
+    assert.strictEqual(source.ast().source,initial.source);
+    assert.strictEqual(source.ast().presentation.slides[1],initial.presentation.slides[1]);
+    assert.equal(source.ast().shapeStructureEdits.at(-1).kind,'splitDiagram');
     grouped = source.serialize();
   } finally { source.close(); }
 
@@ -44,7 +48,7 @@ test('PPTX-E221 replaces native SmartArt with native editable shapes and remaps 
   }
   const xml = Buffer.from(after['ppt/slides/slide1.xml']).toString();
   const relations = Buffer.from(after['ppt/slides/_rels/slide1.xml.rels']).toString();
-  assert.match(xml, /<p:grpSp><p:nvGrpSpPr><p:cNvPr id="31"/u);
+  assert.match(xml, /<p:grpSp\b[^>]*><p:nvGrpSpPr><p:cNvPr id="31"/u);
   assert.doesNotMatch(xml, /<a:graphicData/u);
   assert.match(relations, /Target="..\/media\/diagramIntakeCard.png"/u);
   const reopened = open(grouped);
@@ -67,4 +71,29 @@ test('PPTX-E221 replaces native SmartArt with native editable shapes and remaps 
   } finally { final.close(); }
   mkdirSync(output, { recursive: true });
   writeFileSync(join(output, 'pptx-66-native-split-then-edited.pptx'), bytes);
+});
+
+test('PPTX-E221 splits an unsaved SmartArt revision and edits its ordinary shape in the same AST', async () => {
+  const session = open(original);
+  let saved;
+  try {
+    const nodeId=group(session).diagram.nodes.find(node=>node.text==='Pressure log').id;
+    session.apply({ kind:'presentation.setDiagramNodeText',slideId:'256',shapeId:'31',nodeId,text:'Live diagram text' });
+    session.apply({ kind:'presentation.splitDiagramShapes',slideId:'256',shapeId:'31' });
+    const child=group(session).children.find(shape=>shape.text==='Live diagram text');
+    assert.ok(child);
+    const read=() => session.preview({ view:'pptx-agent-ast',selector:{ scope:'text',page:1,shapeId:child.id } }).pptx;
+    assert.equal(read().paragraphs.items[0].text,'Live diagram text');
+    assert.equal(session.apply({ kind:'presentation.setShapeText',slideId:'256',shapeId:child.id,
+      paragraphs:[{ runs:[{ text:'Live ordinary DrawingML text' }] }] }).changed,true);
+    assert.equal(read().paragraphs.items[0].text,'Live ordinary DrawingML text');
+    saved=session.serialize();
+  } finally { session.close(); }
+  const cold=open(saved);
+  try {
+    assert.ok(group(cold).children.some(shape=>shape.text==='Live ordinary DrawingML text'));
+    assert.ok(group(cold).children.some(shape=>shape.fill?.resourceId===image));
+    assert.equal((await cold.validateSchema({})).invalidParts,0);
+  } finally { cold.close(); }
+  writeFileSync(join(output,'pptx-66-split-current-ast-reopened.pptx'),saved);
 });

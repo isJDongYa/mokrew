@@ -1,4 +1,5 @@
 import type { Fields } from './office-ribbon.js';
+import type { SlideTabLayout } from './slide-tabs.js';
 
 const textWritingModes: Record<string, [string, string]> = {
   horizontal: ['horizontal-tb','mixed'],
@@ -9,16 +10,21 @@ const textWritingModes: Record<string, [string, string]> = {
   'word-art-vertical': ['vertical-lr','upright'],
   'word-art-vertical-rtl': ['vertical-rl','upright'],
 };
+const bodyAnchors: Record<string, string> = {
+  bottom: 'safe end', middle: 'safe center', justified: 'space-between', distributed: 'space-evenly',
+};
 
 export function configureSlideTextBox(box: HTMLElement, layout: Fields, pointSize: (value: number) => string) {
   const direction = typeof layout.vertical === 'string' && Object.hasOwn(textWritingModes,layout.vertical) ? layout.vertical : 'horizontal';
   const [writingMode, orientation] = textWritingModes[direction]!;
   const columns = typeof layout.columns === 'number' && Number.isInteger(layout.columns) ? Math.max(1, Math.min(16, layout.columns)) : 1;
   const verticalColumns = columns > 1 && direction !== 'horizontal';
+  const anchor = typeof layout.anchor === 'string' ? bodyAnchors[layout.anchor] : undefined;
   box.dataset.slideTextDirection = direction;
   box.dataset.slideTextFit = typeof layout.overflow === 'string' ? layout.overflow : 'none';
   box.style.writingMode = verticalColumns ? 'horizontal-tb' : writingMode;
   box.style.textOrientation = orientation;
+  if (anchor && !verticalColumns) box.style.justifyContent = anchor;
   if (columns > 1) {
     box.style.columnGap = pointSize(typeof layout.columnSpacing === 'number' ? layout.columnSpacing : 0);
     box.dir = layout.rightToLeftColumns === true ? 'rtl' : 'ltr';
@@ -48,12 +54,14 @@ export function configureSlideTextBox(box: HTMLElement, layout: Fields, pointSiz
     verticalColumns,
     writingMode,
     orientation,
+    anchor,
     fontSize: (value: number) => `calc(${pointSize(value)} * var(--slide-text-scale, 1))`,
   };
 }
 
 export function fitSlideTextBox(box: HTMLElement, shape: HTMLElement, layout: Fields,
-  configured: ReturnType<typeof configureSlideTextBox>, indicator?: HTMLElement, signal?: AbortSignal): void {
+  configured: ReturnType<typeof configureSlideTextBox>, indicator?: HTMLElement, signal?: AbortSignal,
+  paragraphTabs: ReadonlyMap<Element, SlideTabLayout> = new Map()): void {
   const horizontal = configured.direction === 'horizontal';
   const blockMinimum = horizontal ? 'minHeight' : 'minWidth';
   const sizing = layout.overflow === 'shape-autofit';
@@ -66,26 +74,31 @@ export function fitSlideTextBox(box: HTMLElement, shape: HTMLElement, layout: Fi
     column.dir = 'ltr';
     column.style.writingMode = configured.writingMode;
     column.style.textOrientation = configured.orientation;
-    box.append(column);
+    if (configured.anchor) column.style.justifyContent = configured.anchor;
     return column;
   }) : [];
   let deferredColumns = columns.length > 0;
   function flowColumns() {
     if (!deferredColumns) return;
+    // Unassigned paragraphs would create implicit grid rows and change the column sizes.
+    if (columns[0]?.parentElement !== box) box.replaceChildren(...columns);
     let index = 0;
     for (const column of columns) column.replaceChildren();
     for (const paragraph of paragraphs) {
       const current = columns[index]!;
       current.append(paragraph);
+      const arrangeTabs = paragraphTabs.get(paragraph);
+      arrangeTabs?.();
       if (current.scrollWidth > current.clientWidth + 1 && index + 1 < columns.length && current.childElementCount > 1) {
         columns[++index]!.append(paragraph);
+        arrangeTabs?.();
       }
     }
     deferredColumns = false;
   }
-  let pending = 0;
   const geometry = () => {
     flowColumns();
+    if (!columns.length) for (const arrangeTabs of paragraphTabs.values()) arrangeTabs();
     return {
       x: Math.max(box.scrollWidth - box.clientWidth, ...columns.map(column => column.scrollWidth - column.clientWidth)),
       y: Math.max(box.scrollHeight - box.clientHeight, ...columns.map(column => column.scrollHeight - column.clientHeight)),
@@ -97,8 +110,6 @@ export function fitSlideTextBox(box: HTMLElement, shape: HTMLElement, layout: Fi
     deferredColumns = columns.length > 0;
   };
   const check = () => {
-    pending = 0;
-    if (!box.isConnected || signal?.aborted) { observer.disconnect(); return }
     if (!box.clientWidth || !box.clientHeight) return;
     deferredColumns = columns.length > 0;
     if (shrinking) {
@@ -132,11 +143,21 @@ export function fitSlideTextBox(box: HTMLElement, shape: HTMLElement, layout: Fi
     box.toggleAttribute('data-slide-text-clipped', clipped);
     if (indicator) indicator.hidden = !clipped;
   };
-  const schedule = () => { if (!pending) pending = requestAnimationFrame(check) };
+  observeSlideTextLayout(box, check, signal, sizing ? shape.parentElement : undefined);
+}
+
+export function observeSlideTextLayout(root: HTMLElement, check: () => void, signal?: AbortSignal, parent?: HTMLElement | null): void {
+  let pending = 0;
+  const update = () => {
+    pending = 0;
+    if (!root.isConnected || signal?.aborted) { observer.disconnect(); return }
+    check();
+  };
+  const schedule = () => { if (!pending && !signal?.aborted) pending = requestAnimationFrame(update) };
   const observer = new ResizeObserver(schedule);
-  observer.observe(box);
-  if (sizing && shape.parentElement) observer.observe(shape.parentElement);
-  void box.ownerDocument.fonts.ready.then(schedule);
+  observer.observe(root);
+  if (parent) observer.observe(parent);
+  void root.ownerDocument.fonts.ready.then(schedule);
   signal?.addEventListener('abort', () => { observer.disconnect(); cancelAnimationFrame(pending) }, { once: true });
   schedule();
 }

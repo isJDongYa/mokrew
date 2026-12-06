@@ -10,12 +10,18 @@ const output = resolve(process.argv[3] ?? 'dist/test-results/pptx-diagrams');
 const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const { createPptxDocumentSession } = await import(pathToFileURL(join(tree,
   'node_modules/@mokrew/growth.document.pptx/dist/engine/pptxRuntime/session.js')).href);
+const { compilePptxArchive } = await import(pathToFileURL(join(tree,
+  'node_modules/@mokrew/growth.document.pptx/dist/engine/pptxRuntime/compiler/package.js')).href);
+const { readOoxmlArchive } = await import(pathToFileURL(join(tree,
+  'node_modules/@mokrew/document/dist/opc/opc/package.js')).href);
 const fixture = join(fixtures, 'pptx-60-smartart-process-and-hierarchy.pptx');
 const original = readFileSync(fixture);
 const open = bytes => createPptxDocumentSession(fixture, bytes);
 const diagramAt = (session, index) => session.ast().presentation.slides[index].elements.find(shape => shape.type === 'diagram');
 const native = index => 'ppt/diagrams/' + index + '.xml';
 const revised = 'Gate handover & review';
+const readDiagram = (session, page, selector) => session.preview({ view:'pptx-agent-ast',
+  selector:{ scope:'diagram', page, shapeId:diagramAt(session,page-1).id, ...selector } });
 
 function algorithms(layout) {
   return [...layout.algorithms.map(item => item.type), ...layout.children.flatMap(algorithms)];
@@ -49,6 +55,7 @@ test('PPTX-E213 edits the matched DrawingML semantic and cached label and preser
   const session = open(original);
   let edited;
   try {
+    const starting = session.ast();
     const slide = session.ast().presentation.slides[0];
     const shape = diagramAt(session, 0);
     const node = shape.diagram.nodes.find(node => node.text === 'Gate review');
@@ -58,9 +65,22 @@ test('PPTX-E213 edits the matched DrawingML semantic and cached label and preser
     const result = session.apply(command);
     assert.equal(result.changed, true);
     assert.deepEqual(result.changedParts, [native('data1'), native('drawing1')]);
+    assert.strictEqual(session.ast().source,starting.source);
+    assert.strictEqual(session.ast().presentation.slides[1],starting.presentation.slides[1]);
+    assert.deepEqual(session.ast().dirtyFields[shape.meta.nodeId],['diagramMarkup']);
+    assert.strictEqual(diagramAt(session,0).diagramMarkup.layout,shape.diagramMarkup.layout);
+    assert.notStrictEqual(diagramAt(session,0).diagramMarkup.data,shape.diagramMarkup.data);
+    assert.equal(shape.diagram.nodes.find(item => item.id === node.id).text,'Gate review');
+    const current = readDiagram(session,1,{ limit:1,offset:1,detail:true });
+    assert.equal(current.pptx.nodes.items[0].text,revised);
+    assert.equal(current.pptx.nodes.nextOffset,2);
+    assert.equal(current.pptx.connections.items.length,1);
+    assert.deepEqual(readDiagram(session,1,{ nodeId:node.id }).pptx.nodes.items,current.pptx.nodes.items);
+    assert.throws(() => readDiagram(session,1,{ nodeId:'not-present' }),/不存在/u);
     assert.equal(session.apply(command).changed, false);
     assert.equal(session.state().legacyFallbackCount, 0);
     edited = session.serialize();
+    assert.deepEqual(Buffer.from(compilePptxArchive(session.ast(),readOoxmlArchive(original)).bytes),Buffer.from(edited));
   } finally { session.close(); }
 
   const before = unzipSync(original), after = unzipSync(edited);
@@ -77,6 +97,29 @@ test('PPTX-E213 edits the matched DrawingML semantic and cached label and preser
   } finally { reopened.close(); }
   mkdirSync(output, { recursive: true });
   writeFileSync(join(output, 'pptx-60-smartart-text-native-reopened.pptx'), edited);
+});
+
+test('PPTX-E213 duplicate snapshots keep their diagram edits when the original changes again', () => {
+  const session = open(original);
+  let saved;
+  try {
+    const slideId = session.ast().presentation.slides[0].id;
+    const shape = diagramAt(session,0);
+    const nodeId = shape.diagram.nodes.find(node=>node.text==='Gate review').id;
+    const update = text => session.apply({ kind:'presentation.setDiagramNodeText', slideId, shapeId:shape.id, nodeId, text });
+    assert.equal(update('Captured before duplicate').changed,true);
+    assert.equal(session.apply({ kind:'presentation.duplicateSlide',slideId,position:1 }).changed,true);
+    assert.equal(update('Original after duplicate').changed,true);
+    assert.equal(readDiagram(session,1,{nodeId}).pptx.nodes.items[0].text,'Original after duplicate');
+    assert.equal(readDiagram(session,2,{nodeId}).pptx.nodes.items[0].text,'Captured before duplicate');
+    saved=session.serialize();
+  } finally { session.close(); }
+  const cold=open(saved);
+  try {
+    assert.equal(readDiagram(cold,1,{}).pptx.nodes.items[1].text,'Original after duplicate');
+    assert.equal(readDiagram(cold,2,{}).pptx.nodes.items[1].text,'Captured before duplicate');
+    assert.notEqual(diagramAt(cold,0).diagram.parts.data,diagramAt(cold,1).diagram.parts.data);
+  } finally { cold.close(); }
 });
 
 test('PPTX-E213 forks a shared native model and cache before changing only the selected SmartArt', () => {
@@ -119,4 +162,35 @@ test('PPTX-E213 forks a shared native model and cache before changing only the s
   } finally { reopened.close(); }
   mkdirSync(output, { recursive: true });
   writeFileSync(join(output, 'pptx-60-shared-diagram-after-native-edit.pptx'), bytes);
+});
+
+test('PPTX-E213 forks a graph whose drawing relationship belongs to the shared data part', async () => {
+  const source = readFileSync(join(fixtures,'regressions/pptx-108-smartart-data-owned-cache.pptx'));
+  const session = open(source);
+  let saved;
+  try {
+    const before = session.ast();
+    const shape = diagramAt(session,0);
+    const peer = diagramAt(session,2);
+    assert.deepEqual(shape.diagram.parts,peer.diagram.parts);
+    assert.equal(shape.diagram.parts.drawing,native('drawing1'));
+    const node = shape.diagram.nodes.find(node=>node.text==='Gate review');
+    const change = session.apply({kind:'presentation.setDiagramNodeText',slideId:before.presentation.slides[0].id,
+      shapeId:shape.id,nodeId:node.id,text:'Local drawing relationship'});
+    assert.equal(change.changed,true);
+    assert.strictEqual(diagramAt(session,2),peer);
+    saved=session.serialize();
+  } finally { session.close(); }
+  const cold = open(saved);
+  try {
+    const selected=diagramAt(cold,0).diagram, peer=diagramAt(cold,2).diagram;
+    assert.equal(selected.labels[1],'Local drawing relationship');
+    assert.equal(peer.labels[1],'Gate review');
+    assert.notEqual(selected.parts.data,peer.parts.data);
+    assert.notEqual(selected.parts.drawing,peer.parts.drawing);
+    const dependencies=cold.ast().source.relationshipSets.find(set=>set.sourcePart===selected.parts.data).relationships;
+    assert.equal(dependencies.find(relation=>relation.id==='rId9').resolvedTarget,selected.parts.drawing);
+    assert.equal((await cold.validateSchema({})).invalidParts,0);
+  } finally { cold.close(); }
+  writeFileSync(join(output,'pptx-108-smartart-data-owned-cache-reopened.pptx'),saved);
 });

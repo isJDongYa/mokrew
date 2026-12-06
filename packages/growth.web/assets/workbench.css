@@ -618,3 +618,9 @@ svg, .icon { display: inline-block; inline-size: 16px; block-size: 16px; flex: n
 [data-word-fill-control]:focus-visible {
   outline: 1px solid var(--accent);
 }
+
+.menu-with-toolbar {
+  position: absolute; display: grid; justify-items: start; gap: 4px; max-inline-size: calc(100vw - 12px);
+  overflow: auto; pointer-events: auto;
+}
+.menu-with-toolbar > .menu { position: static }

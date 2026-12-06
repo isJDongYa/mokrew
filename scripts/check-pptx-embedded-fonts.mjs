@@ -20,7 +20,7 @@ test('PPTX-P088 reads four native faces and their relationship/preview resources
   const session = open();
   try {
     const [record] = session.ast().presentation.embeddedFonts;
-    assert.equal(record.typeface, 'mokrew Fixture Metric');
+    assert.equal(record.typeface, 'Echo Ink Fixture Metric');
     assert.deepEqual(Object.keys(record.variants), ['regular','bold','italic','boldItalic']);
     assert.deepEqual(Object.values(record.variants).map(value => value.encoding), ['sfnt','eot','sfnt','eot']);
     for (const [kind,variant] of Object.entries(record.variants)) {
@@ -54,7 +54,7 @@ test('Native PPTX save/reopen preserves four font resources and the original mis
     try {
       assert.deepEqual(reopened.ast().presentation.embeddedFonts,before);
       assert.equal(reopened.ast().presentation.slides[1].elements.find(shape => shape.id === '4').textBody.paragraphs[1].runs[0].fontFamily,
-        'mokrew Absent Slide Typeface 64');
+        'Echo Ink Absent Slide Typeface 64');
       assert.match(reopened.ast().presentation.slides[0].elements.find(shape => shape.id === '2').text,/type review/u);
     } finally { reopened.close() }
     mkdirSync(output,{recursive:true});

@@ -2,12 +2,10 @@
 // Ported from Echo Ink Studio echoink.growth.document.pptx/src/pptxRuntime/presentation/commandProtocol.mjs
 import { applyPptxPictureShapeEffectEdit } from './pictureShapeEffects.js';
 import { applyPptxAddInkEdit, applyPptxEraseInkEdit } from './slideInk.js';
-import { pptxChartAppearanceCommands } from './chartAppearance.js';
 import {
   applyPptxAddTextShapeEdit,
   applyPptxAddShapeEdit,
   applyPptxAddTableEdit,
-  applyPptxAddChartEdit,
   applyPptxAddConnectorEdit,
   applyPptxAddImageEdit,
   applyPptxAddVideoEdit,
@@ -16,7 +14,6 @@ import {
   applyPptxCommentAuthorEdit,
   applyPptxCommentEdit,
   applyPptxChartDataEdit,
-  applyPptxChartSourceEdit,
   applyPptxConnectorConnectionsEdit,
   applyPptxDeleteShapeEdit,
   applyPptxShapeStructureEdit,
@@ -53,9 +50,8 @@ import {
   applyPptxShowOrganizationEdit,
   applyPptxAnimationEdit,
   applyPptxMediaPlaybackEdit,
-} from './editor.js';
+} from '../compiler/partWriters.js';
 import { applyPptxViewPropertiesEdit } from './viewProperties.js';
-import { applyPptxModernCommentEdit } from './modernComments.js';
 
 const handlers = new Map();
 const descriptors = [];
@@ -96,10 +92,6 @@ for (const kind of [
   'presentation.distributeTableColumns',
 ]) register(kind, 'table-structure', applyPptxTableStructureEdit);
 register('presentation.setChartData', 'chart', applyPptxChartDataEdit);
-register('presentation.setChartType', 'chart', applyPptxChartSourceEdit);
-register('presentation.setChartSeriesSource', 'chart', applyPptxChartSourceEdit);
-register('presentation.addChartSeries', 'chart', applyPptxChartSourceEdit);
-for (const kind of pptxChartAppearanceCommands) register(kind, 'chart', applyPptxChartSourceEdit);
 register('presentation.setConnectorConnections', 'shape', applyPptxConnectorConnectionsEdit);
 register('presentation.setSlideSize', 'presentation', applyPptxSlideSizeEdit);
 register('presentation.setViewProperties', 'presentation', applyPptxViewPropertiesEdit);
@@ -115,7 +107,6 @@ for (const kind of [
 register('presentation.addTextShape', 'shape', applyPptxAddTextShapeEdit);
 register('presentation.addShape', 'shape', applyPptxAddShapeEdit);
 register('presentation.addTable', 'table-structure', applyPptxAddTableEdit);
-register('presentation.addChart', 'chart', applyPptxAddChartEdit);
 register('presentation.addConnector', 'shape', applyPptxAddConnectorEdit);
 register('presentation.duplicateShape', 'shape', applyPptxShapeStructureEdit);
 register('presentation.reorderShape', 'shape', applyPptxShapeStructureEdit);
@@ -156,12 +147,12 @@ register('presentation.addComment', 'comment', applyPptxAddCommentEdit);
 register('presentation.updateCommentAuthor', 'comment-author', applyPptxCommentAuthorEdit);
 register('presentation.updateComment', 'comment', applyPptxCommentEdit);
 register('presentation.deleteComment', 'comment', applyPptxCommentEdit);
-register('presentation.addModernComment', 'modern-comment', applyPptxModernCommentEdit);
-register('presentation.replyModernComment', 'modern-comment', applyPptxModernCommentEdit);
-register('presentation.addModernCommentReaction', 'modern-comment-reaction', applyPptxModernCommentEdit);
-register('presentation.deleteModernCommentReaction', 'modern-comment-reaction', applyPptxModernCommentEdit);
-register('presentation.updateModernComment', 'modern-comment', applyPptxModernCommentEdit);
-register('presentation.deleteModernComment', 'modern-comment', applyPptxModernCommentEdit);
+register('presentation.addModernComment', 'modern-comment');
+register('presentation.replyModernComment', 'modern-comment');
+register('presentation.addModernCommentReaction', 'modern-comment-reaction');
+register('presentation.deleteModernCommentReaction', 'modern-comment-reaction');
+register('presentation.updateModernComment', 'modern-comment');
+register('presentation.deleteModernComment', 'modern-comment');
 for (const kind of [
   'presentation.addSlide',
   'presentation.duplicateSlide',

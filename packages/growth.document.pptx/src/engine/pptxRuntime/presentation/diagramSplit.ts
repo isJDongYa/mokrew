@@ -1,12 +1,7 @@
 // @ts-nocheck
-import { writeArchiveText } from '@mokrew/document/opc/opc/package';
-import { updateOoxmlRelationships } from '@mokrew/document/opc/ooxml/relationships';
-import { cloneOoxmlNode, ooxmlElement, ooxmlName, serializeOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
-import {
-  allocateRelationshipId, allDescendants, allShapeNodes, attribute, elementChildren, elementText, findParent, firstChild,
-  firstDescendant, referencedPptxRelationshipIds, relativeTarget, shapeIdentity,
-} from './editorXmlSupport.js';
-import { pptxRelationshipsFor } from './package.js';
+import { cloneOoxmlNode, ooxmlElement, ooxmlName } from '@mokrew/document/opc/ooxml/xmlAst';
+import { allocateRelationshipId, allDescendants, attribute, elementChildren, elementText, firstChild, firstDescendant,
+  referencedPptxRelationshipIds, relativeTarget, transformElement } from './editorXmlSupport.js';
 
 const cacheNamespace = 'http://schemas.microsoft.com/office/drawing/2008/diagram';
 const cacheTypes = new Set(['sp', 'grpSp', 'pic', 'cxnSp']);
@@ -28,12 +23,10 @@ export function canSplitPptxDiagram(cache) {
   return members.length > 0 && safeTree(tree) && members.every(valid);
 }
 
-export function splitPptxDiagram(context, frame, source, viewport) {
-  const cache = source.element;
+export function makePptxDiagramSplitGroup(cache, shape, viewport, profile, next) {
   if (!canSplitPptxDiagram(cache) || !viewport || !(viewport.width > 0 && viewport.height > 0)) {
     throw new Error('PPTX diagram drawing has no compatible shapes to split');
   }
-  const profile = context.inspection.profile;
   const p = (name, attributes = [], children = []) => ooxmlElement(ooxmlName('p', name, profile.presentationml), attributes, children);
   const a = (name, attributes = [], children = []) => ooxmlElement(ooxmlName('a', name, profile.drawingml), attributes, children);
   const plain = (name, value) => ({ name: ooxmlName('', name, ''), value: String(value) });
@@ -45,11 +38,6 @@ export function splitPptxDiagram(context, frame, source, viewport) {
   const caption = (node, kind) => elementText(firstDescendant(firstChild(node, 'txBody'), 't')).trim()
     || attribute(firstDescendant(node, 'cNvPr'), 'name') || kind;
   const each = nodes => nodes.filter(Boolean);
-  let nextId = Math.max(0, ...allShapeNodes(context.slideRoot).map(item => Number(shapeIdentity(item))).filter(Number.isSafeInteger)) + 1;
-  const next = () => {
-    if (nextId > 4_294_967_295) throw new RangeError('PPTX drawing IDs are exhausted');
-    return nextId++;
-  };
   const nonVisual = (container, detail, identity, name, textBox = false) => p(container, [], [
     p('cNvPr', [plain('id', identity), plain('name', name)]),
     p(detail, textBox ? [plain('txBox', '1')] : []), p('nvPr'),
@@ -85,7 +73,10 @@ export function splitPptxDiagram(context, frame, source, viewport) {
     return [shape, textShape];
   }
 
-  const frameTransform = firstChild(frame, 'xfrm');
+  const frameTransform = transformElement(shape.bounds, profile, 'p', profile.presentationml);
+  if (shape.rotation) frameTransform.attributes.push(plain('rot', Math.round(shape.rotation * 60_000)));
+  if (shape.flipHorizontal) frameTransform.attributes.push(plain('flipH', 1));
+  if (shape.flipVertical) frameTransform.attributes.push(plain('flipV', 1));
   const off = firstChild(frameTransform, 'off'), ext = firstChild(frameTransform, 'ext');
   if (!off || !ext) throw new Error('PPTX diagram has no native frame position');
   const coordinates = [plain('x', viewport.x), plain('y', viewport.y)];
@@ -93,39 +84,35 @@ export function splitPptxDiagram(context, frame, source, viewport) {
   const transform = a('xfrm', cloneOoxmlNode(frameTransform).attributes, [
     retype(off, 'off', 'a'), retype(ext, 'ext', 'a'), a('chOff', coordinates), a('chExt', dimensions),
   ]);
-  const id = cloneOoxmlNode(firstDescendant(frame, 'cNvPr'));
+  const id = p('cNvPr', [plain('id', shape.id), plain('name', shape.name ?? 'SmartArt')]);
   const group = p('grpSp', [], [
     p('nvGrpSpPr', [], [id, p('cNvGrpSpPr'), p('nvPr')]),
     p('grpSpPr', [], [transform]), ...cacheMembers(firstChild(cache, 'spTree')).flatMap(convert),
   ]);
-  copyCacheRelationships(context, source.partPath, group);
-  const parent = findParent(context.slideRoot, frame);
-  if (!parent) throw new Error('PPTX diagram shape tree is missing');
-  parent.children.splice(parent.children.indexOf(frame), 1, group);
-  writeArchiveText(context.entries, context.slide.partPath, serializeOoxmlXml(context.slideDocument));
+  return group;
 }
 
-function copyCacheRelationships(context, drawingPart, group) {
-  const owner = context.slide.partPath;
-  const packageModel = context.inspection.packageModel;
-  const current = [...context.slide.relationships];
-  const available = pptxRelationshipsFor(packageModel, drawingPart);
+export function rebasePptxDiagramSplitRelationships(group, available, ownerRelationships, ownerPart) {
+  const current = [...ownerRelationships];
   const map = new Map();
   const added = [];
+  const dependencies = new Map();
   for (const key of referencedPptxRelationshipIds(group)) {
     const source = available.find(relation => relation.id === key);
     if (!source) {
-      if (current.some(relation => relation.id === key)) continue;
+      const original = current.find(relation => relation.id === key);
+      if (original) { dependencies.set(original.id, original); continue; }
       throw new Error('PPTX split diagram has a missing drawing relationship ' + key);
     }
     const existing = current.find(relation => relation.type === source.type && relation.targetMode === source.targetMode
       && (source.targetMode === 'Internal' ? relation.resolvedTarget === source.resolvedTarget : relation.target === source.target));
-    if (existing) { map.set(key, existing.id); continue }
+    if (existing) { map.set(key, existing.id); dependencies.set(existing.id, existing); continue; }
     const id = allocateRelationshipId(current);
-    const target = source.targetMode === 'External' ? source.target : relativeTarget(owner, source.resolvedTarget);
+    const target = source.targetMode === 'External' ? source.target : relativeTarget(ownerPart, source.resolvedTarget);
     const copied = { ...source, id, target };
     current.push(copied);
     added.push(copied);
+    dependencies.set(id, copied);
     map.set(key, id);
   }
   for (const node of allDescendants(group)) {
@@ -133,5 +120,5 @@ function copyCacheRelationships(context, drawingPart, group) {
       if (property.name.namespaceUri.endsWith('/relationships') && map.has(property.value)) property.value = map.get(property.value);
     }
   }
-  if (added.length) updateOoxmlRelationships(context.entries, owner, { upsert: added });
+  return { added, dependencies: [...dependencies.values()] };
 }

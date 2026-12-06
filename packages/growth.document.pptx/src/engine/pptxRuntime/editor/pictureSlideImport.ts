@@ -1,0 +1,45 @@
+import { addPptxAstSlide } from '../ast/slideLifecycle.js';
+import type { parsePptxPresentationAst } from '../parser/presentation.js';
+import { editPptxAstPictureSources } from './pictureSources.js';
+
+type Asset = { name:string; mimeType:string; dataBase64:string };
+type Command = { kind:string; slideId:string; images:Asset[] };
+type Ast = ReturnType<typeof parsePptxPresentationAst>;
+const maxImages = 16;
+const maxPayload = 80 * 1024 * 1024;
+const mimeTypes = new Set(['image/png','image/jpeg','image/gif']);
+
+function validateAsset(image: Asset): void {
+  if (!image || typeof image.name !== 'string' || !image.name.trim() || image.name.length > 200 ||
+    /[\x00-\x1f\x7f]/u.test(image.name) || !mimeTypes.has(image.mimeType) ||
+    typeof image.dataBase64 !== 'string' || !image.dataBase64.length) {
+    throw new TypeError('Send a named JPEG, PNG, or GIF for each new slide');
+  }
+}
+
+export function importPptxPictureSlides(ast: Ast, command: Command, sourceEntries: ReadonlyMap<string, Uint8Array>) {
+  const { images } = command;
+  if (!Array.isArray(images) || !images.length || images.length > maxImages) throw new RangeError('Select 1 to 16 pictures');
+  images.forEach(validateAsset);
+  if (images.reduce((size,image) => size + image.dataBase64.length,0) > maxPayload) {
+    throw new RangeError('The selected pictures exceed the presentation import limit');
+  }
+  const at = ast.presentation.slides.findIndex((slide: { id: string }) => slide.id === command.slideId);
+  if (at < 0) throw new Error('Choose an existing slide after which to insert pictures');
+  const { width,height } = ast.presentation.slideSize;
+  const layout = ast.presentation.layouts.find((candidate: { type?:string }) => candidate.type === 'blank');
+  const bounds = { x:0,y:0,width,height };
+  let current = ast;
+  const steps = images.flatMap(({ name, mimeType, dataBase64 }, index) => {
+    const slide = addPptxAstSlide(current, { position: at + 1 + index, name, layoutPartPath: layout?.partPath });
+    const picture = editPptxAstPictureSources(slide.ast, { kind: 'presentation.addImage', slideId: slide.inverse.slideId,
+      name, mimeType, dataBase64, bounds, fitImage: true }, sourceEntries)!;
+    current = picture.ast;
+    return [slide, picture];
+  });
+  return Object.freeze({ ast: current, changed: true, reportChangedParts: true,
+    changedNodeIds: Object.freeze([...new Set(steps.flatMap(step => step.changedNodeIds))]),
+    structuralChanges: Object.freeze(steps.flatMap(step => step.structuralChanges)),
+    inverse: Object.freeze({ kind: 'pptx.internal.restore', commandKind: command.kind }),
+  });
+}

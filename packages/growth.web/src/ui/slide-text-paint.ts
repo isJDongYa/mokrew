@@ -1,7 +1,7 @@
 import { numeric, object, stringValue } from './office-ribbon.js';
 import type { Fields } from './office-ribbon.js';
 import { slideBackgroundPattern } from './slide-shape-geometry.js';
-import { slidePaintCss } from './slide-table-appearance.js';
+import { slidePaintCss } from './slide-background.js';
 
 const pending = new WeakMap<HTMLElement, Promise<void>>();
 export function paintSlideText(segment: HTMLElement, style: Fields, pointSize: (points: number) => string,

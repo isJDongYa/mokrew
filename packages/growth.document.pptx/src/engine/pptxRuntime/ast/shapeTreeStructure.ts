@@ -19,6 +19,7 @@ export function editPptxAstShapeTreeStructure(ast, command) {
   slides[slideIndex] = Object.freeze({
     ...slide,
     elements: reordered.elements,
+    directElements: reflectDrawingOrder(slide.directElements ?? slide.elements, reordered.elements),
     meta: dirtyNodeMeta(slide.meta),
   });
   const rootMeta = dirtyNodeMeta(ast.meta);
@@ -29,7 +30,10 @@ export function editPptxAstShapeTreeStructure(ast, command) {
       presentation: Object.freeze({ ...ast.presentation, meta: rootMeta, slides: Object.freeze(slides) }),
       dirtyNodeIds: Object.freeze([...new Set([...ast.dirtyNodeIds, slideNodeId, shapeNodeId])]),
       dirtyFields: addDirtyFields(ast.dirtyFields, slideNodeId, ['shapeOrder']),
-      shapeStructureEdits: Object.freeze([...ast.shapeStructureEdits, Object.freeze({ ...command })]),
+      shapeStructureEdits: Object.freeze([...ast.shapeStructureEdits, Object.freeze({
+        kind: command.kind, slideId: slide.id, shapeId: command.shapeId,
+        siblingOrder: reordered.siblingOrder,
+      })]),
     }),
     changed: true,
     changedNodeIds: Object.freeze([slideNodeId, shapeNodeId]),
@@ -125,7 +129,8 @@ function reorderShape(elements, command) {
     const output = [...elements];
     const [target] = output.splice(current, 1);
     output.splice(position, 0, target);
-    return { found: true, previousPosition: current, position, elements: Object.freeze(output) };
+    return { found: true, previousPosition: current, position, elements: Object.freeze(output),
+      siblingOrder: Object.freeze(output.map(({ id }) => id)) };
   }
   for (let index = 0; index < elements.length; index += 1) {
     const element = elements[index];
@@ -138,6 +143,18 @@ function reorderShape(elements, command) {
     return { ...nested, elements: Object.freeze(output) };
   }
   return { found: false };
+}
+
+function reflectDrawingOrder(direct, effective) {
+  const authored = new Map(direct.map(element => [element.id, element]));
+  const ordered = effective.map(element => {
+    const origin = authored.get(element.id) ?? element;
+    if (!element.children) return origin;
+    const children = reflectDrawingOrder(origin.children ?? [], element.children);
+    return children === origin.children ? origin : Object.freeze({ ...origin, children });
+  });
+  return ordered.length === direct.length && ordered.every((element, index) => element === direct[index])
+    ? direct : Object.freeze(ordered);
 }
 
 function findElement(elements, shapeId) {

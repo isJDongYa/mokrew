@@ -15,6 +15,12 @@ export async function checkPptxDiagramsDesktop(context) {
   const button = caption => '.document-ribbon:not([hidden]) button[aria-label=' + JSON.stringify(caption) + ']:not(:disabled)';
   const active = () => hit('enter native diagram editing', 'button.document-mode[aria-label="编辑"]');
   const deck = async () => (await host.runtime.dispatch('document.preview', { id: await activeDocument() })).content.presentation;
+  const readDiagram = async nodeId => {
+    const response = await host.runtime.dispatch('document.preview',{ id:await activeDocument(),view:'pptx-agent-ast',
+      selector:{scope:'diagram',page:1,shapeId:'31',nodeId,limit:1,detail:true} });
+    assert.equal(response.content.revision,response.document.astRevision);
+    return response.content.pptx;
+  };
   const visibleText = (page, value) => until(() => evaluate(`${ui(diagram(page))}?.textContent.includes(${JSON.stringify(value)})`),
     'the authored SmartArt drawing displays ' + value);
 
@@ -49,6 +55,7 @@ export async function checkPptxDiagramsDesktop(context) {
   await hit('contextual SmartArt ribbon', '[role=tab][aria-label="图示设计"]');
   await hit('edit semantic diagram label', button('编辑图示文字'));
   const selected = cached.nodes.find(node => node.text === 'Gate review');
+  assert.equal((await readDiagram(selected.id)).nodes.items[0].text,'Gate review');
   const edit = 'Gate handover & review';
   await evaluate(`(() => {
     const form = document.querySelector('.form-popover form');
@@ -58,6 +65,8 @@ export async function checkPptxDiagramsDesktop(context) {
   })()`);
   await waitForForm();
   await visibleText(1, edit);
+  assert.equal((await readDiagram(selected.id)).nodes.items[0].text,edit);
+  await shot('checklist-pptx-60-current-smartart-node-edit');
   await evaluate(`navigator.clipboard.writeText = async value => { window.testDiagramClipboard = value };`);
   await hit('extract text from selected SmartArt', button('提取图示文字'));
   await until(() => evaluate(`window.testDiagramClipboard === ${JSON.stringify('Intake check\n' + edit + '\nDispatch')}`),
@@ -69,6 +78,8 @@ export async function checkPptxDiagramsDesktop(context) {
   for (const part of ['data1', 'drawing1']) assert.match(Buffer.from(zip['ppt/diagrams/' + part + '.xml']).toString(), /Gate handover &amp; review/u);
   await reopenSavedOffice(name, paper(1));
   await visibleText(1, edit);
+  assert.equal((await readDiagram(selected.id)).nodes.items[0].text,edit);
+  await shot('checklist-pptx-60-smartart-node-edit-cold');
   await active();
   await hit('select the hierarchy slide', '.office-nav [data-slide-number="2"]');
   await visibleText(2, 'Gauge audit');

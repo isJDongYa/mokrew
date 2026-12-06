@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { copyFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { unzipSync } from 'fflate';
+import { createCanvas, loadImage } from '@napi-rs/canvas';
 
 const name = 'pptx-47-transition-directions-and-morph.pptx';
 export const pptxTransitionFixtures = [name];
@@ -51,6 +52,18 @@ export async function checkPptxTransitionsDesktop(context) {
     await hit('start from the current slide', control('从当前页放映'));
   };
   const stop = () => hit('close the slide show', show + ' button[aria-label="关闭"]');
+  const paintSample = async page => {
+    const clip = await evaluate(`(() => {
+      const box = ${ui(surface(page))}.getBoundingClientRect();
+      return { x: Math.round(box.left + box.width / 4), y: Math.round(box.top + box.height / 4), width: 2, height: 2, scale: 1 };
+    })()`);
+    const { data } = await call('Page.captureScreenshot', { format: 'png', clip });
+    const bitmap = await loadImage(Buffer.from(data, 'base64'));
+    const canvas = createCanvas(bitmap.width, bitmap.height);
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(bitmap, 0, 0);
+    return [...ctx.getImageData(0, 0, 1, 1).data];
+  };
 
   await resize(1536, 944);
   await openOffice(name, surface(1));
@@ -110,7 +123,8 @@ export async function checkPptxTransitionsDesktop(context) {
   await saveDocument();
   const saved = unzipSync(readFileSync(file));
   assert.deepEqual(saved['ppt/media/harbor-cue.wav'], original['ppt/media/harbor-cue.wav']);
-  assert.match(entry(saved, 'ppt/slides/slide1.xml'), /advClick="1"[^>]*advTm="1600"[^>]*:dur="1250"[^>]*><p:wipe dir="d"/u);
+  assert.match(entry(saved, 'ppt/slides/slide1.xml'),
+    /<p:transition(?=[^>]*advClick="1")(?=[^>]*advTm="1600")(?=[^>]*:dur="1250")[^>]*><p:wipe dir="d"/u);
   assert.match(entry(saved, 'ppt/slides/slide1.xml'), /<p:snd r:embed="rIdHarborCue" name="harbor-cue.wav"/u);
   assert.deepEqual(saved['ppt/slides/slide2.xml'], original['ppt/slides/slide2.xml']);
   assert.match(entry(saved, 'ppt/slides/slide3.xml'), /<mc:Choice Requires="p159">[\s\S]+?<p159:morph option="byWord"\s*\/>[\s\S]+?<mc:Fallback>[\s\S]+?<p:fade thruBlk="1"/u);
@@ -130,17 +144,36 @@ export async function checkPptxTransitionsDesktop(context) {
   await start();
   await content(stage, 'Breakwater sound cue');
   await content(stage, 'Push transition');
+  await content(stage, 'Mooring plan morph');
   await stop();
   await navigate(3);
   await transitions();
   await select(picker, 'morph');
   await content(surface(3), 'Mooring plan morph');
   await shot('checklist-pptx-47-reopened-morph');
+  const beforeFallback = await paintSample(3);
+  assert.ok(beforeFallback.slice(0, 3).some(channel => channel > 64));
+  const fallbackDuration = await evaluate(`(() => {
+    ${ui(control('预览切换'))}.click();
+    const animation = ${ui(surface(3))}.getAnimations()[0];
+    if (!animation) return null;
+    const duration = animation.effect.getTiming().duration;
+    animation.pause();
+    animation.currentTime = duration / 2;
+    return duration;
+  })()`);
+  assert.equal(fallbackDuration, 1000, 'the authored fallback uses its own slow duration');
+  await until(async () => (await paintSample(3)).slice(0, 3).every(channel => channel <= 4),
+    'the actual rendered Morph fallback fades through black');
+  await shot('checklist-pptx-47-reopened-morph-fallback-black');
+  await evaluate(ui(surface(3)) + '.getAnimations().forEach(animation => animation.finish())');
+  await until(async () => (await paintSample(3)).every((channel, index) => channel === beforeFallback[index]),
+    'the transition returns to the same rendered slide');
   if (savedChecklistSamples) {
     mkdirSync(savedChecklistSamples, { recursive: true });
     copyFileSync(file, join(savedChecklistSamples, 'pptx-47-desktop-reopened.pptx'));
   }
   await toggleMax(false);
-  passed('PPTX-P200', 'PPTX-P201', 'PPTX-P202', 'PPTX-P203', 'PPTX-P205',
+  passed('PPTX-P200', 'PPTX-P201', 'PPTX-P202', 'PPTX-P203', 'PPTX-P204', 'PPTX-P205',
     'PPTX-E270', 'PPTX-E271', 'PPTX-E272', 'PPTX-E274', 'PPTX-E275', 'PPTX-E276', 'PPTX-E277');
 }

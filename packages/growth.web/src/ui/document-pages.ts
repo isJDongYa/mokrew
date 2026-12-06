@@ -4,6 +4,8 @@ import { officeLabel } from './office-ribbon.js';
 
 export type PageMode = 'continuous' | 'single';
 
+const continuousPageInset = 20;
+
 export function pageMode(key: string, initial: PageMode = 'continuous'): PageMode {
   const value = localStorage.getItem(key);
   return value === 'single' || value === 'continuous' ? value : initial;
@@ -75,7 +77,18 @@ type PageListOptions = {
   papers?: readonly { width: number; height: number; label?: string }[];
   populate?: (index: number, signal: AbortSignal) => void | Promise<void>;
   cancelObsoletePages?: boolean;
+  rememberSlideViewport?: boolean;
 };
+
+type SlideViewport = { slideId: string; x: number; y: number };
+
+function storedSlideViewport(key: string | undefined): SlideViewport | undefined {
+  if (!key) return;
+  try {
+    const anchor = JSON.parse(localStorage.getItem(key) ?? 'null') as SlideViewport | null;
+    if (anchor && typeof anchor.slideId === 'string' && Number.isFinite(anchor.x) && Number.isFinite(anchor.y)) return anchor;
+  } catch { /* Use the initial page for a damaged view preference. */ }
+}
 
 export function mountZoomControls(app: Workbench, toolbar: HTMLElement, storage: string, apply: (scale: number) => void) {
   let scale = Math.min(300, Math.max(25, Number(localStorage.getItem(storage)) || 100));
@@ -163,7 +176,12 @@ export function mountDocumentPages(app: Workbench, viewport: HTMLElement, toolba
   pages: readonly HTMLElement[], options: PageListOptions) {
   const stack = element('div', 'document-pages');
   const count = pages.length;
-  let current = pageNumber(options.initial, count);
+  const viewportKey = options.rememberSlideViewport ? options.modeKey + ':viewport' : undefined;
+  let storedViewport = storedSlideViewport(viewportKey);
+  const restoredIndex = storedViewport ? pages.findIndex(page => page.dataset.slideId === storedViewport?.slideId) : -1;
+  let restoreViewport = restoredIndex >= 0 ? storedViewport : undefined;
+  let positionedSlides = false;
+  let current = pageNumber(restoredIndex >= 0 ? restoredIndex + 1 : options.initial, count);
   let mode: PageMode | 'spread' = options.papers && localStorage.getItem(options.modeKey) === 'spread'
     ? 'spread' : pageMode(options.modeKey, options.defaultMode);
   const coverKey = options.modeKey + ':cover';
@@ -176,39 +194,47 @@ export function mountDocumentPages(app: Workbench, viewport: HTMLElement, toolba
   let scrollTarget: number | undefined;
   for (const [index, page] of pages.entries()) page.dataset.documentPage = String(index + 1);
   if (options.papers) stack.dataset.wordPages = '';
-  arrange();
-  viewport.append(stack);
+  if (options.slideSize) stack.dataset.slidePages = '';
 
   const pending = new Set(options.populate ? pages : []);
-  const rendering = new Map<HTMLElement, AbortController>();
+  const renders = new Map<HTMLElement, { controller: AbortController; running: boolean }>();
   const observer = options.populate ? new IntersectionObserver(entries => {
     for (const entry of entries) if (entry.target instanceof HTMLElement) {
       const index = Number(entry.target.dataset.documentPage);
+      if (!stack.contains(entry.target) || (options.slideSize && mode === 'single' && index !== current)) continue;
       if (entry.isIntersecting && !entry.target.hidden) populate(index);
       else if (options.cancelObsoletePages && index !== current) cancel(entry.target);
     }
   }, { root: viewport, rootMargin: '160px 0px' }) : undefined;
-  for (const page of pending) observer?.observe(page);
+  arrange();
+  viewport.append(stack);
   options.signal.addEventListener('abort', () => observer?.disconnect(), { once: true });
   function populate(index: number): void {
     const page = pages[index - 1];
-    if (!page || !options.populate || options.signal.aborted || !pending.delete(page)) return;
+    if (!page || !stack.contains(page) || !options.populate || options.signal.aborted || !pending.delete(page)) return;
     const controller = new AbortController();
-    rendering.set(page, controller);
+    const render = { controller, running: true };
+    renders.set(page, render);
     const signal = AbortSignal.any([options.signal, controller.signal]);
     const settled = () => {
-      if (rendering.get(page) !== controller) return;
-      rendering.delete(page);
+      if (renders.get(page) !== render) return;
+      render.running = false;
+      if (!options.slideSize) renders.delete(page);
       observer?.unobserve(page);
     };
     void Promise.resolve(options.populate(index, signal)).then(settled, settled);
   }
-  function cancel(page: HTMLElement): void {
-    const controller = rendering.get(page);
-    if (!controller) return;
-    rendering.delete(page);
-    controller.abort();
+  function cancel(page: HTMLElement, unmount = false): void {
+    const render = renders.get(page);
+    if (!render || (!unmount && !render.running)) return;
+    renders.delete(page);
+    render.controller.abort();
     page.replaceChildren();
+    if (options.slideSize) {
+      page.style.removeProperty('background');
+      delete page.dataset.slideBackground;
+      delete page.dataset.documentRevision;
+    }
     pending.add(page);
   }
   function update(): void {
@@ -225,9 +251,9 @@ export function mountDocumentPages(app: Workbench, viewport: HTMLElement, toolba
       detail.setAttribute('aria-label', title('文档编号 ', 'Document page label ') + label);
     }
     options.select(current);
-    if (options.cancelObsoletePages) for (const page of rendering.keys()) {
+    if (options.cancelObsoletePages) for (const [page, render] of renders) {
       const distance = Math.abs(Number(page.dataset.documentPage) - current);
-      if (distance > (mode === 'single' ? 0 : 2)) cancel(page);
+      if (render.running && distance > (mode === 'single' ? 0 : 2)) cancel(page);
     }
     populate(current);
   }
@@ -237,10 +263,37 @@ export function mountDocumentPages(app: Workbench, viewport: HTMLElement, toolba
   function atEnd(): boolean {
     return viewport.scrollHeight > viewport.clientHeight && viewport.scrollTop + viewport.clientHeight >= viewport.scrollHeight - 1;
   }
+  function observeMountedPages(): void {
+    for (const page of pending) if (stack.contains(page)) observer?.observe(page);
+  }
+  function arrangeSlides(): void {
+    const active = pages[current - 1];
+    if (mode === 'single') {
+      for (const mounted of Array.from(stack.children)) {
+        if (mounted === active || !(mounted instanceof HTMLElement)) continue;
+        if (mounted.contains(viewport.ownerDocument.activeElement)) viewport.focus({ preventScroll: true });
+        observer?.unobserve(mounted);
+        cancel(mounted, true);
+        mounted.remove();
+      }
+      if (active && active.parentElement !== stack) stack.append(active);
+      if (active && pending.has(active)) observer?.observe(active);
+      return;
+    }
+    if (stack.childElementCount !== count) {
+      if (active?.parentElement === stack) {
+        stack.prepend(...pages.slice(0, current - 1));
+        stack.append(...pages.slice(current));
+      } else stack.replaceChildren(...pages);
+    }
+    observeMountedPages();
+  }
   function arrange(): void {
     spreadRows = [];
+    if (options.slideSize) { arrangeSlides(); return }
     if (mode !== 'spread' || !options.papers) {
       stack.replaceChildren(...pages);
+      observeMountedPages();
       return;
     }
     const fragment = document.createDocumentFragment();
@@ -260,6 +313,7 @@ export function mountDocumentPages(app: Workbench, viewport: HTMLElement, toolba
       index = end;
     }
     stack.replaceChildren(fragment);
+    observeMountedPages();
   }
   function turn(page: number, step: number): number {
     if (mode !== 'spread') return page + step;
@@ -270,7 +324,7 @@ export function mountDocumentPages(app: Workbench, viewport: HTMLElement, toolba
     if (atEnd()) return count;
     let low = 0;
     let high = count - 1;
-    const edge = viewport.getBoundingClientRect().top + 20;
+    const edge = viewport.getBoundingClientRect().top + continuousPageInset;
     while (low < high) {
       const middle = Math.ceil((low + high) / 2);
       if (pages[middle]!.getBoundingClientRect().top <= edge) low = middle;
@@ -296,25 +350,56 @@ export function mountDocumentPages(app: Workbench, viewport: HTMLElement, toolba
     scrollTarget = viewport.scrollTop;
     update();
   }
+  function viewportPoint(): { x: number; y: number } {
+    const frame = viewport.getBoundingClientRect();
+    return {
+      x: frame.left + viewport.clientLeft + viewport.clientWidth / 2,
+      y: viewportKey && mode === 'continuous' ? frame.top + continuousPageInset
+        : frame.top + viewport.clientTop + viewport.clientHeight / 2,
+    };
+  }
+  function rememberViewport(): void {
+    if (!viewportKey || !positionedSlides || !viewport.clientWidth || !viewport.clientHeight) return;
+    const page = pages[current - 1];
+    const slideId = page?.dataset.slideId;
+    const bounds = page?.getBoundingClientRect();
+    if (!slideId || !bounds?.width || !bounds.height) return;
+    const point = viewportPoint();
+    const anchor = { slideId, x: (point.x - bounds.left) / bounds.width, y: (point.y - bounds.top) / bounds.height };
+    if (anchor.slideId === storedViewport?.slideId && anchor.x === storedViewport.x && anchor.y === storedViewport.y) return;
+    storedViewport = anchor;
+    localStorage.setItem(viewportKey, JSON.stringify(anchor));
+  }
   function resizeSlide(scale: number): void {
     const slide = pages[current - 1];
-    const frame = viewport.getBoundingClientRect();
-    const x = frame.left + viewport.clientWidth / 2;
-    const y = frame.top + viewport.clientHeight / 2;
+    const beforePoint = viewportPoint();
     const before = slide?.getBoundingClientRect();
-    const fraction = (offset: number, size: number) => Math.min(1, Math.max(0, offset / Math.max(size, 1)));
+    const fraction = (offset: number, size: number) => {
+      const ratio = offset / Math.max(size, 1);
+      // At the end of continuous view, the reference point can sit before the last slide.
+      return viewportKey && positionedSlides ? ratio : Math.min(1, Math.max(0, ratio));
+    };
     for (const page of pages) page.style.inlineSize = options.slideSize!.width * scale + 'px';
     if (slide && before) {
       const after = slide.getBoundingClientRect();
-      viewport.scrollLeft += after.left + fraction(x - before.left, before.width) * after.width - x;
-      viewport.scrollTop += after.top + fraction(y - before.top, before.height) * after.height - y;
+      const afterPoint = viewportPoint();
+      const saved = restoreViewport?.slideId === slide.dataset.slideId ? restoreViewport : undefined;
+      const x = saved?.x ?? fraction(beforePoint.x - before.left, before.width);
+      const y = saved?.y ?? fraction(beforePoint.y - before.top, before.height);
+      viewport.scrollLeft += after.left + x * after.width - afterPoint.x;
+      if (saved || positionedSlides) viewport.scrollTop += after.top + y * after.height - afterPoint.y;
+      else viewport.scrollTop = mode === 'continuous' ? position(slide) - 8 : 0;
     }
+    positionedSlides = true;
+    restoreViewport = undefined;
     scrollTarget = viewport.scrollTop;
     update();
+    rememberViewport();
   }
   function jump(page: number, offset = 0): void {
     current = pageNumber(page, count);
-    if (mode === 'spread') for (const row of spreadRows) {
+    if (options.slideSize && mode === 'single') arrangeSlides();
+    else if (mode === 'spread') for (const row of spreadRows) {
       const shown = current >= row.start && current <= row.end;
       row.node.hidden = !shown;
       for (const page of pages.slice(row.start - 1, row.end)) page.hidden = !shown;
@@ -326,6 +411,7 @@ export function mountDocumentPages(app: Workbench, viewport: HTMLElement, toolba
       ? position(target) - 8 + target.getBoundingClientRect().height * offset : 0;
     scrollTarget = viewport.scrollTop;
     update();
+    rememberViewport();
   }
   function setMode(next: PageMode | 'spread', nextCover = cover): void {
     if (mode === next && cover === nextCover) return;
@@ -334,7 +420,7 @@ export function mountDocumentPages(app: Workbench, viewport: HTMLElement, toolba
       ? { anchor: selection.anchorNode, anchorOffset: selection.anchorOffset, focus: selection.focusNode, focusOffset: selection.focusOffset }
       : undefined;
     const selected = pages[current - 1];
-    const offset = options.papers && selected ? Math.max(0, (viewport.scrollTop - position(selected) + 8)
+    const offset = (options.papers || options.slideSize) && selected ? Math.max(0, (viewport.scrollTop - position(selected) + 8)
       / Math.max(1, selected.getBoundingClientRect().height)) : 0;
     const index = current;
     mode = next;
@@ -358,9 +444,7 @@ export function mountDocumentPages(app: Workbench, viewport: HTMLElement, toolba
   jump(current);
   const zoomKey = options.modeKey.replace(/:edit-mode$/u, ':mode');
   if (options.slideSize) {
-    stack.dataset.slidePages = '';
     mountPageZoom(app, viewport, toolbar, zoomKey + ':slide-zoom', () => options.slideSize!, resizeSlide, options.signal);
-    jump(current);
   } else if (options.papers) {
     const papers = options.papers;
     const widest = papers.reduce((maximum, paper) => Math.max(maximum, paper.width), 1);
@@ -380,20 +464,21 @@ export function mountDocumentPages(app: Workbench, viewport: HTMLElement, toolba
     });
   }
   viewport.addEventListener('scroll', () => {
-    if (mode !== 'continuous' || pendingScroll || !count) return;
+    if ((mode !== 'continuous' && !viewportKey) || pendingScroll || !count) return;
     pendingScroll = requestAnimationFrame(() => {
       pendingScroll = 0;
-      if (mode !== 'continuous') return;
-      if (scrollTarget !== undefined) {
-        const atTarget = Math.abs(viewport.scrollTop - scrollTarget) < 1;
+      if (mode === 'continuous') {
+        const atTarget = scrollTarget !== undefined && Math.abs(viewport.scrollTop - scrollTarget) < 1;
         scrollTarget = undefined;
-        if (atTarget) return;
+        if (!atTarget) {
+          current = pageAtViewport();
+          update();
+        }
       }
-      current = pageAtViewport();
-      update();
+      rememberViewport();
     });
   }, { signal: options.signal, passive: true });
   options.signal.addEventListener('abort', () => cancelAnimationFrame(pendingScroll), { once: true });
   bindPageKeys(viewport, () => current, count, jump, options.signal, turn, !!options.slideSize);
-  return { jump, relayout };
+  return { jump, relayout, rememberViewport };
 }

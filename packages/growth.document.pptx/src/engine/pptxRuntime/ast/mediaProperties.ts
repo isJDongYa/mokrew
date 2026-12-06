@@ -1,6 +1,7 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pptx/src/pptxRuntime/ast/mediaProperties.mjs
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
+import { pptxMediaPlaybackDefaults } from './mediaPlayback.js';
 
 export function editPptxAstMediaProperties(ast, command) {
   if (!['presentation.setMediaTrim', 'presentation.setMediaBookmarks', 'presentation.setMediaPlayback'].includes(command.kind)) return undefined;
@@ -120,15 +121,7 @@ function validatedPlayback(command, media) {
   if (input.narration !== undefined && media.type !== 'audio') {
     throw new TypeError('PPTX narration applies only to audio');
   }
-  const base = media.playback ?? {
-    volume: 50,
-    muted: false,
-    playAcrossSlides: 1,
-    showWhenStopped: true,
-    loop: false,
-    rewind: false,
-    ...(media.type === 'video' ? { fullScreen: false } : { narration: false }),
-  };
+  const base = media.playback ?? pptxMediaPlaybackDefaults(media.type);
   const value = { ...base };
   for (const field of touched) {
     const candidate = input[field];
@@ -150,6 +143,12 @@ function validatedPlayback(command, media) {
   if (input.startDelayMs !== undefined && input.autoplay === undefined) value.autoplay = true;
   if (value.autoplay === true) value.startDelayMs ??= 0;
   if (value.autoplay === false) delete value.startDelayMs;
+  if (input.loop !== undefined && input.loop !== base.loop) {
+    delete value.repeatTimes;
+    delete value.repeatCountIndefinite;
+    delete value.repeatDurationMs;
+    delete value.repeatDurationIndefinite;
+  }
   return Object.freeze(value);
 }
 

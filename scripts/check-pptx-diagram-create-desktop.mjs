@@ -20,6 +20,12 @@ export async function checkPptxDiagramCreateDesktop(context) {
   const tab = label => hit(label, '[role=tab][aria-label=' + JSON.stringify(label) + ']');
   const edit = () => hit('enter editable presentation mode', 'button.document-mode[aria-label="编辑"]');
   const model = async () => (await host.runtime.dispatch('document.preview', { id: await activeDocument() })).content.presentation;
+  const readDiagram = async (page,shapeId,selector = {}) => {
+    const result=await host.runtime.dispatch('document.preview',{ id:await activeDocument(),view:'pptx-agent-ast',
+      selector:{scope:'diagram',page,shapeId:String(shapeId),...selector} });
+    assert.equal(result.content.revision,result.document.astRevision);
+    return result.content.pptx;
+  };
   const expected = (source, labels) => until(() => evaluate(`(() => {
     const graphic = ${ui(source)};
     return graphic && ${JSON.stringify(labels)}.every(text => graphic.textContent.includes(text));
@@ -65,6 +71,7 @@ export async function checkPptxDiagramCreateDesktop(context) {
   await tab('插入');
   await hit('convert the selected list to editable SmartArt', button('将列表转换为图示'));
   await expected(diagram(1, 71), list);
+  assert.deepEqual((await readDiagram(1,71,{limit:2})).nodes.items.map(item=>item.text),list.slice(0,2));
   const rows = await evaluate(`Array.from(${ui(diagram(1, 71))}.querySelectorAll('[data-shape-preset="roundRect"]'),
     node => node.getBoundingClientRect().left)`);
   assert.ok(rows[0] < rows[1] && rows[1] < rows[2]);
@@ -77,6 +84,7 @@ export async function checkPptxDiagramCreateDesktop(context) {
   await tab('插入');
   await hit('convert both captioned pictures to native SmartArt', button('将带说明的图片转换为图示'));
   await expected(diagram(2, 72), captions);
+  assert.deepEqual((await readDiagram(2,72)).nodes.items.map(item=>item.text),captions);
   await rasterize();
   assert.equal((await model()).slides[1].elements.length, 1);
   await shot('checklist-pptx-72-native-pictures-with-captions');
@@ -93,9 +101,13 @@ export async function checkPptxDiagramCreateDesktop(context) {
   await fitReader();
   await readerPage(1);
   await expected(diagram(1, 71), list);
+  assert.deepEqual((await readDiagram(1,71)).nodes.items.map(item=>item.text),list);
+  await shot('checklist-pptx-72-native-list-smartart-cold');
   await readerPage(2);
   await expected(diagram(2, 72), captions);
   await rasterize();
+  assert.deepEqual((await readDiagram(2,72)).nodes.items.map(item=>item.text),captions);
+  await shot('checklist-pptx-72-native-pictures-smartart-cold');
   const native = (await model()).slides[1].elements[0].diagram;
   assert.deepEqual(native.drawing.filter(item => item.fill?.kind === 'image').map(item => item.fill.resourceId), images);
 
@@ -113,12 +125,15 @@ export async function checkPptxDiagramCreateDesktop(context) {
   })()`);
   await waitForForm();
   await expected(diagram(2, 72), ['Outlet runner verified']);
+  assert.equal((await readDiagram(2,72,{nodeId:caption.id})).nodes.items[0].text,'Outlet runner verified');
   await saveDocument();
   await reopenSavedOffice(name, '.slide-surface');
   await fitReader();
   await readerPage(2);
   await expected(diagram(2, 72), ['Outlet runner verified']);
   await rasterize();
+  assert.equal((await readDiagram(2,72,{nodeId:caption.id})).nodes.items[0].text,'Outlet runner verified');
+  await shot('checklist-pptx-72-native-picture-caption-edited-cold');
   if (savedChecklistSamples) {
     mkdirSync(savedChecklistSamples, { recursive: true });
     copyFileSync(file, join(savedChecklistSamples, 'pptx-72-native-new-smartart-desktop-reopened.pptx'));

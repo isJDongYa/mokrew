@@ -10,6 +10,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { unzipSync, zipSync } from 'fflate';
 import { createCanvas, loadImage } from '@napi-rs/canvas';
+import { checkPptxPictureAppearanceDesktop, checkPptxPicturesDesktop, checkPptxPictureResourcesDesktop,
+  pptxPictureAstFixtures } from './check-pptx-picture-ast-desktop.mjs';
 
 const app = resolve(process.argv[2] ?? '.');
 const bundled = process.platform === 'darwin' && app.endsWith('.app');
@@ -313,31 +315,63 @@ try {
     const modules = {
       package: ['./check-pptx-package-desktop.mjs', 'pptxPackageFixtures', 'checkPptxPackageDesktop'],
       masters: ['./check-pptx-masters-desktop.mjs', 'pptxMastersFixtures', 'checkPptxMastersDesktop'],
+      masterDesign: ['./check-pptx-master-design-desktop.mjs', 'pptxMasterDesignFixtures', 'checkPptxMasterDesignDesktop'],
       objects: ['./check-pptx-objects-desktop.mjs', 'pptxObjectsFixtures', 'checkPptxObjectsDesktop'],
       transitions: ['./check-pptx-transitions-desktop.mjs', 'pptxTransitionFixtures', 'checkPptxTransitionsDesktop'],
+      transitionCompatibility: ['./check-pptx-transition-compatibility-desktop.mjs',
+        'pptxTransitionCompatibilityFixtures', 'checkPptxTransitionCompatibilityDesktop'],
       transitionSound: ['./check-pptx-transition-sound-desktop.mjs', 'pptxTransitionSoundFixtures', 'checkPptxTransitionSoundDesktop'],
       timing: ['./check-pptx-timing-desktop.mjs', 'pptxTimingFixtures', 'checkPptxTimingDesktop'],
+      strictTiming: ['./check-pptx-strict-timing-desktop.mjs', 'pptxStrictTimingFixtures', 'checkPptxStrictTimingDesktop'],
+      modifyVerifierLifecycle: ['./check-pptx-modify-verifier-lifecycle-desktop.mjs',
+        'pptxModifyVerifierLifecycleFixtures', 'checkPptxModifyVerifierLifecycleDesktop'],
       auxiliaryMasters: ['./check-pptx-auxiliary-masters-desktop.mjs', 'pptxAuxiliaryMastersFixtures', 'checkPptxAuxiliaryMastersDesktop'],
       packageEditing: ['./check-pptx-package-editing-desktop.mjs', 'pptxPackageEditingFixtures', 'checkPptxPackageEditingDesktop'],
       textFlow: ['./check-pptx-text-flow-desktop.mjs', 'pptxTextFlowFixtures', 'checkPptxTextFlowDesktop'],
+      slideTabs: ['./check-pptx-slide-tabs-desktop.mjs', 'pptxSlideTabFixtures', 'checkPptxSlideTabsDesktop'],
+      textRanges: ['./check-pptx-text-ranges-desktop.mjs', 'pptxTextRangeFixtures', 'checkPptxTextRanges'],
+      textSearch: ['./check-pptx-text-search-desktop.mjs', 'pptxTextSearchFixtures', 'checkPptxTextSearchDesktop'],
       media: ['./check-pptx-media-desktop.mjs', 'pptxMediaFixtures', 'checkPptxMediaDesktop'],
+      mediaFidelity: ['./check-pptx-media-fidelity-desktop.mjs', 'pptxMediaFidelityFixtures', 'checkPptxMediaFidelityDesktop'],
+      mediaReplacement: ['./check-pptx-media-replacement-desktop.mjs', 'pptxMediaReplacementFixtures', 'checkPptxMediaReplacementDesktop'],
+      mediaTrim: ['./check-pptx-media-trim-desktop.mjs', 'pptxMediaTrimFixtures', 'checkPptxMediaTrimDesktop'],
       metadata: ['./check-pptx-metadata-desktop.mjs', 'pptxMetadataFixtures', 'checkPptxMetadataDesktop'],
       print: ['./check-pptx-print-desktop.mjs', 'pptxPrintFixtures', 'checkPptxPrintDesktop'],
       themes: ['./check-pptx-themes-desktop.mjs', 'pptxThemeFixtures', 'checkPptxThemesDesktop'],
       comments: ['./check-pptx-comments-desktop.mjs', 'pptxCommentsFixtures', 'checkPptxCommentsDesktop'],
+      commentMonikers: ['./check-pptx-comment-monikers-desktop.mjs', 'pptxCommentMonikersFixtures', 'checkPptxCommentMonikersDesktop'],
       catalog: ['./check-pptx-catalog-desktop.mjs', 'pptxCatalogFixtures', 'checkPptxCatalogDesktop'],
+      relationshipCoverage: ['./check-pptx-relationships-desktop.mjs', 'pptxRelationshipFixtures', 'checkPptxRelationshipsDesktop'],
       embeddedFonts: ['./check-pptx-embedded-fonts-desktop.mjs', 'pptxEmbeddedFontFixtures', 'checkPptxEmbeddedFontsDesktop'],
       fontMtx: ['./check-pptx-font-mtx-desktop.mjs', 'pptxFontMtxFixtures', 'checkPptxFontMtxDesktop'],
       officeMath: ['./check-pptx-office-math-desktop.mjs', 'pptxOfficeMathFixtures', 'checkPptxOfficeMathDesktop'],
       backgrounds: ['./check-pptx-backgrounds-desktop.mjs', 'pptxBackgroundFixtures', 'checkPptxBackgroundsDesktop'],
       paper: ['./check-pptx-paper-fields-desktop.mjs', 'pptxPaperFixtures', 'checkPptxPaperFieldsDesktop'],
+      notesPage: ['./check-pptx-notes-page-desktop.mjs', 'pptxNotesPageFixtures', 'checkPptxNotesPageDesktop'],
       lifecycle: ['./check-pptx-lifecycle-desktop.mjs', 'pptxLifecycleFixtures', 'checkPptxLifecycleDesktop'],
+      slideRoster: ['./check-pptx-slide-roster-desktop.mjs', 'pptxSlideRosterFixtures', 'checkPptxSlideRosterDesktop'],
+      astRender: ['./check-pptx-ast-render-desktop.mjs', 'pptxAstRenderFixtures', 'checkPptxAstRenderDesktop'],
+      astIO: ['./check-pptx-ast-io-desktop.mjs', 'pptxAstIoFixtures', 'checkPptxAstIoDesktop'],
+      compilerModes: ['./check-pptx-compiler-modes-desktop.mjs', 'pptxCompilerModeFixtures', 'checkPptxCompilerModesDesktop'],
+      presentationGraph: ['./check-pptx-presentation-graph-desktop.mjs', 'pptxPresentationGraphFixtures', 'checkPptxPresentationGraphDesktop'],
+      drawingTree: ['./check-pptx-drawing-tree-desktop.mjs', 'pptxDrawingTreeFixtures', 'checkPptxDrawingTreeDesktop'],
+      nativeTables: ['./check-pptx-native-tables-desktop.mjs', 'pptxNativeTableFixtures', 'checkPptxNativeTablesDesktop'],
+      tableStyleLayers: ['./check-pptx-table-style-layers-desktop.mjs', 'pptxTableStyleLayersFixtures', 'checkPptxTableStyleLayersDesktop'],
+      tableStylePresence: ['./check-pptx-table-style-presence-desktop.mjs', 'pptxTableStylePresenceFixtures', 'checkPptxTableStylePresenceDesktop'],
+      drawingInsertions: ['./check-pptx-drawing-insertions-desktop.mjs', 'pptxDrawingInsertionFixtures', 'checkPptxDrawingInsertionsDesktop'],
+      directEditing: ['./check-pptx-direct-editing-desktop.mjs', 'pptxDirectEditingFixtures', 'checkPptxDirectEditingDesktop'],
+      drawingOrder: ['./check-pptx-drawing-order-desktop.mjs', 'pptxDrawingOrderFixtures', 'checkPptxDrawingOrderDesktop'],
       oleFallback: ['./check-pptx-ole-fallback-desktop.mjs', 'pptxOleFallbackFixtures', 'checkPptxOleFallbackDesktop'],
       oleAttachments: ['./check-pptx-attachments-desktop.mjs', 'pptxAttachmentsFixtures', 'checkPptxAttachmentsDesktop'],
+      svgPaint: ['./check-pptx-svg-paint-desktop.mjs', 'pptxSvgPaintFixtures', 'checkPptxSvgPaintDesktop'],
+      slideNotes: ['./check-pptx-slide-notes-desktop.mjs', 'pptxSlideNotesFixtures', 'checkPptxSlideNotesDesktop'],
       diagrams: ['./check-pptx-diagrams-desktop.mjs', 'pptxDiagramFixtures', 'checkPptxDiagramsDesktop'],
       animationEdit: ['./check-pptx-animation-edit-desktop.mjs', 'pptxAnimationEditFixtures', 'checkPptxAnimationEditDesktop'],
+      deleteShapeTiming: ['./check-pptx-delete-shape-timing-desktop.mjs', 'pptxDeleteShapeTimingFixtures', 'checkPptxDeleteShapeTimingDesktop'],
       legacyVml: ['./check-pptx-vml-desktop.mjs', 'pptxVmlFixtures', 'checkPptxVmlDesktop'],
       editorControls: ['./check-pptx-editor-controls-desktop.mjs', 'pptxEditorControlFixtures', 'checkPptxEditorControlsDesktop'],
+      macIme: ['./check-pptx-macos-ime-desktop.mjs', 'pptxMacImeFixtures', 'checkPptxMacImeDesktop'],
+      workbench: ['./check-pptx-workbench-desktop.mjs', 'pptxWorkbenchFixtures', 'checkPptxWorkbenchDesktop'],
       newAndView: ['./check-pptx-new-and-view-desktop.mjs', 'pptxNewViewFixtures', 'checkPptxNewAndViewDesktop'],
       shapeAdjustments: ['./check-pptx-shape-adjustments-desktop.mjs', 'pptxShapeAdjustmentsFixtures', 'checkPptxShapeAdjustmentsDesktop'],
       mediaFallback: ['./check-pptx-media-fallback-desktop.mjs', 'pptxMediaFallbackFixtures', 'checkPptxMediaFallbackDesktop'],
@@ -348,30 +382,57 @@ try {
       diagramSplit: ['./check-pptx-diagram-split-desktop.mjs', 'pptxDiagramSplitFixtures', 'checkPptxDiagramSplitDesktop'],
       diagramStyle: ['./check-pptx-diagram-style-desktop.mjs', 'pptxDiagramStyleFixtures', 'checkPptxDiagramStyleDesktop'],
       companionSorter: ['./check-pptx-companion-sorter-desktop.mjs', 'pptxCompanionSorterFixtures', 'checkPptxCompanionSorterDesktop'],
+      sorterSections: ['./check-pptx-sorter-sections-desktop.mjs', 'pptxSorterSectionFixtures', 'checkPptxSorterSectionsDesktop'],
+      slideViewing: ['./check-pptx-slide-viewing-desktop.mjs', 'pptxSlideViewingFixtures', 'checkPptxSlideViewingDesktop'],
+      canvasPosition: ['./check-pptx-canvas-position-desktop.mjs', 'pptxCanvasPositionFixtures', 'checkPptxCanvasPositionDesktop'],
+      shapeEditing: ['./check-pptx-shape-editing-desktop.mjs', 'pptxShapeEditingFixtures', 'checkPptxShapeEditingDesktop'],
+      slideViewport: ['./check-pptx-slide-viewport-desktop.mjs', 'pptxSlideViewportFixtures', 'checkPptxSlideViewportDesktop'],
       slideRelationships: ['./check-pptx-slide-relationships-desktop.mjs', 'pptxSlideRelationshipFixtures', 'checkPptxSlideRelationshipsDesktop'],
+      slideJumps: ['./check-pptx-slide-jumps-desktop.mjs', 'pptxSlideJumpFixtures', 'checkPptxSlideJumpsDesktop'],
+      shapeLink: ['./check-pptx-shape-link-desktop.mjs', 'pptxShapeLinkFixtures', 'checkPptxShapeLinkDesktop'],
+      drawingActions: ['./check-pptx-drawing-actions-desktop.mjs', 'pptxDrawingActionFixtures', 'checkPptxDrawingActionsDesktop'],
+      customShows: ['./check-pptx-custom-shows-desktop.mjs', 'pptxCustomShowFixtures', 'checkPptxCustomShowsDesktop'],
+      dirtySlideCopy: ['./check-pptx-dirty-slide-copy-desktop.mjs', 'pptxDirtySlideCopyFixtures', 'checkPptxDirtySlideCopyDesktop'],
+      groupDuplication: ['./check-pptx-group-duplication-desktop.mjs', 'pptxGroupDuplicationFixtures', 'checkPptxGroupDuplicationDesktop'],
       imageOnly: ['./check-pptx-image-only-desktop.mjs', 'pptxImageOnlyFixtures', 'checkPptxImageOnlyDesktop'],
       largeGeometry: ['./check-pptx-large-geometry-desktop.mjs', 'pptxLargeGeometryFixtures', 'checkPptxLargeGeometryDesktop'],
       ink: ['./check-pptx-ink-desktop.mjs', 'pptxInkFixtures', 'checkPptxInkDesktop'],
       diagramCreate: ['./check-pptx-diagram-create-desktop.mjs', 'pptxDiagramCreateFixtures', 'checkPptxDiagramCreateDesktop'],
       capture: ['./check-pptx-capture-desktop.mjs', 'pptxCaptureFixtures', 'checkPptxCaptureDesktop'],
       connectorAnchors: ['./check-pptx-connector-anchors-desktop.mjs', 'pptxConnectorAnchorsFixtures', 'checkPptxConnectorAnchorsDesktop'],
+      crossGroupConnectors: ['./check-pptx-cross-group-connectors-desktop.mjs', 'pptxCrossGroupConnectorFixtures', 'checkPptxCrossGroupConnectorsDesktop'],
       transitionalCompatibility: ['./check-pptx-transitional-compatibility-desktop.mjs', 'pptxTransitionalCompatibilityFixtures', 'checkPptxTransitionalCompatibilityDesktop'],
       wordArt: ['./check-pptx-wordart-desktop.mjs', 'pptxWordArtFixtures', 'checkPptxWordArtDesktop'],
       shapeAppearance: ['./check-pptx-shape-appearance-desktop.mjs', 'pptxShapeAppearanceFixtures', 'checkPptxShapeAppearanceDesktop'],
+      pictureCrop: ['./check-pptx-picture-crop-desktop.mjs', 'pptxPictureCropFixtures', 'checkPptxPictureCropDesktop'],
+      pictureAst: ['./check-pptx-picture-ast-desktop.mjs', 'pptxPictureAstFixtures', 'checkPptxPicturesDesktop'],
+      pictureResources: ['./check-pptx-picture-ast-desktop.mjs', 'pptxPictureResourcesFixtures', 'checkPptxPictureResourcesDesktop'],
+      slideImport: ['./check-pptx-import-slides-desktop.mjs', 'pptxSlideImportFixtures', 'checkPptxImportSlidesDesktop'],
+      pictureAppearance: ['./check-pptx-picture-ast-desktop.mjs', 'pptxPictureAppearanceFixtures', 'checkPptxPictureAppearanceDesktop'],
+      pictureAuthorProperties: ['./check-pptx-picture-author-properties-desktop.mjs', 'pptxPictureAuthorPropertiesFixtures', 'checkPptxPictureAuthorPropertiesDesktop'],
+      pictureColourEffects: ['./check-pptx-picture-colour-effects-desktop.mjs', 'pptxPictureColourEffectsFixtures', 'checkPptxPictureColourEffectsDesktop'],
       scene3d: ['./check-pptx-scene3d-desktop.mjs', 'pptxScene3dFixtures', 'checkPptxScene3dDesktop'],
       visualReference: ['./check-pptx-visual-reference-desktop.mjs', 'pptxVisualReferenceFixtures', 'checkPptxVisualReferenceDesktop'],
+      slideLayoutAst: ['./check-pptx-layout-ast-desktop.mjs', 'pptxLayoutAstFixtures', 'checkPptxLayoutAstDesktop'],
       reviewActions: ['./check-pptx-review-actions-desktop.mjs', 'pptxReviewActionsFixtures', 'checkPptxReviewActionsDesktop'],
       characterPaint: ['./check-pptx-text-paint-desktop.mjs', 'pptxTextPaintFixtures', 'checkPptxTextPaintDesktop'],
       chartCompatibility: ['./check-pptx-chart-compatibility-desktop.mjs', 'pptxChartCompatibilityFixtures', 'checkPptxChartCompatibilityDesktop'],
+      chartSeries: ['./check-pptx-native-chart-series-desktop.mjs', 'pptxNativeChartSeriesFixtures', 'checkPptxNativeChartSeriesDesktop'],
+      chartAppearance: ['./check-pptx-native-chart-appearance-desktop.mjs', 'pptxNativeChartAppearanceFixtures', 'checkPptxNativeChartAppearanceDesktop'],
+      chartEditing: ['./check-pptx-native-chart-editing-desktop.mjs', 'pptxNativeChartEditingFixtures', 'checkPptxNativeChartEditingDesktop'],
+      chartOwnership: ['./check-pptx-chart-ownership-desktop.mjs', 'pptxChartOwnershipFixtures', 'checkPptxChartOwnershipDesktop'],
       narrationVideo: ['./check-pptx-narration-video-desktop.mjs', 'pptxNarrationVideoFixtures', 'checkPptxNarrationVideoDesktop'],
       qrExport: ['./check-pptx-qr-export-desktop.mjs', 'pptxQrExportFixtures', 'checkPptxQrExportDesktop'],
       pictureProcessing: ['./check-pptx-picture-processing-desktop.mjs', 'pptxPictureProcessingFixtures', 'checkPptxPictureProcessingDesktop'],
+      pictureBatch: ['./check-pptx-picture-batch-desktop.mjs', 'pptxPictureBatchFixtures', 'checkPptxPictureBatchDesktop'],
       characterEffects: ['./check-pptx-text-effects-desktop.mjs', 'pptxTextEffectsFixtures', 'checkPptxTextEffectsDesktop'],
       annexH: ['./check-pptx-annex-h-desktop.mjs', 'pptxAnnexHFixtures', 'checkPptxAnnexHDesktop'],
       voiceOver: ['./check-pptx-voiceover-desktop.mjs', 'pptxVoiceOverFixtures', 'checkPptxVoiceOverDesktop'],
+      vendorInterop: ['./check-pptx-vendor-interop-desktop.mjs', 'pptxVendorInteropFixtures', 'checkPptxVendorInteropDesktop'],
       renderRecovery: ['./check-pptx-render-recovery-desktop.mjs', 'pptxRenderRecoveryFixtures', 'checkPptxRenderRecoveryDesktop'],
       nativeModel3d: ['./check-pptx-native-model3d-desktop.mjs', 'pptxNativeModel3dFixtures', 'checkPptxNativeModel3dDesktop'],
       dependencyBundle: ['./check-pptx-dependency-bundle-desktop.mjs', 'pptxDependencyBundleFixtures', 'checkPptxDependencyBundleDesktop'],
+      vmlSourceValues: ['./check-pptx-vml-source-values-desktop.mjs', 'pptxVmlSourceValueFixtures', 'checkPptxVmlSourceValuesDesktop'],
       vmlGroupClip: ['./check-pptx-vml-group-clip-desktop.mjs', 'pptxVmlGroupClipFixtures', 'checkPptxVmlGroupClipDesktop'],
       powerPointMediaTiming: ['./check-pptx-powerpoint-media-timing-desktop.mjs', 'pptxPowerPointMediaTimingFixtures', 'checkPptxPowerPointMediaTimingDesktop'],
     };
@@ -510,9 +571,6 @@ try {
     }
   }
   const savedReadingOrderFixture = 'pptx-27-saved-reading-order.pptx';
-  const nativeTableCreatedFixture = 'pptx-28-create-table.pptx';
-  const nativeTableOpenedFixture = 'pptx-28-reopened-table.pptx';
-  const tableRangeReopened = 'pptx-29-reopened-range.pptx';
   const checklistDocuments = [
     ['docx', 'docx-03-repeated-table-headers.docx'],
     ['docx', 'docx-07-fields-drawing-math.docx'],
@@ -609,10 +667,10 @@ try {
     ['pptx', 'pptx-20-object-painters-and-drawing.pptx'],
     ['pptx', 'pptx-21-text-ranges-symbols-and-fields.pptx'],
     ['pptx', 'pptx-22-paragraph-properties-and-lists.pptx'],
-    ['pptx', 'pptx-23-picture-editing-and-shared-assets.pptx'],
+    ...pptxPictureAstFixtures.map(name => ['pptx', name]),
     ['pptx', 'pptx-24-picture-colour-and-luminance.pptx'],
     ['pptx', 'pptx-25-picture-sources-and-vector-graphics.pptx'],
-    ['pptx', 'pptx-26-icon-paint-and-shared-vector-resources.pptx'],
+    ['pptx', 'regressions/pptx-90-icon-paint-and-shared-vector-resources.pptx'],
     ['pptx', 'pptx-27-decorative-reading-order-and-group-layers.pptx'],
     ['pptx', 'pptx-28-native-table-valve-handover.pptx'],
     ['pptx', 'pptx-29-native-table-selection-and-margins.pptx'],
@@ -694,7 +752,7 @@ try {
   if (checklist || checkpoint35) {
     const fixtures = checklist ? [...checklistDocuments, ...checkpoint35Documents] : checkpoint35Documents;
     for (const [format, name] of fixtures) {
-      copyFileSync(join(mediaFixture, '__echoink_document_fixtures__', format, name), join(project, name));
+      copyFileSync(join(mediaFixture, '__echoink_document_fixtures__', format, name), join(project, basename(name)));
     }
     for (const id of ['e257', 'e258', 'e259']) {
       copyFileSync(join(project, 'pptx-35-picture-native-glow-shadow-reflection.pptx'), join(project, 'pptx-35-' + id + '.pptx'));
@@ -704,13 +762,20 @@ try {
       if (format === 'pdf') copyFileSync(join(mediaFixture, '__echoink_document_fixtures__', format, name), join(project, name));
     }
   }
+  if (checklist || process.env.MOKREW_PPTX_SCENARIO?.split(',').includes('nativeTables')) {
+    const { preparePptxNativeTableCopies } = await import('./check-pptx-native-tables-desktop.mjs');
+    preparePptxNativeTableCopies(project);
+  }
+  if (process.env.MOKREW_PPTX_SCENARIO?.split(',').includes('slideImport')) {
+    const { preparePptxSlideImportCopies } = await import('./check-pptx-import-slides-desktop.mjs');
+    preparePptxSlideImportCopies(project);
+  }
+  if (process.env.MOKREW_PPTX_SCENARIO?.split(',').includes('pictureBatch')) {
+    const { preparePptxPictureBatchCopies } = await import('./check-pptx-picture-batch-desktop.mjs');
+    preparePptxPictureBatchCopies(project);
+  }
   if (checklist) {
     copyFileSync(join(project, 'pptx-27-decorative-reading-order-and-group-layers.pptx'), join(project, savedReadingOrderFixture));
-    for (const name of [nativeTableCreatedFixture,nativeTableOpenedFixture]) {
-      copyFileSync(join(project, 'pptx-28-native-table-valve-handover.pptx'), join(project, name));
-    }
-    copyFileSync(join(project, 'pptx-29-native-table-selection-and-margins.pptx'), join(project, tableRangeReopened));
-    copyFileSync(join(project, 'pptx-30-native-table-borders-fills-and-style-presets.pptx'), join(project, 'pptx-30-rounded-trip.pptx'));
     copyFileSync(join(project, 'pptx-31-native-chart-workbooks-and-series-ranges.pptx'), join(project, 'pptx-31-round-trip.pptx'));
     copyFileSync(join(project, 'pptx-32-native-chart-layout-style-and-labels.pptx'), join(project, 'pptx-32-round-trip.pptx'));
     copyFileSync(join(project, 'pptx-33-native-chart-series-axes-and-data-table.pptx'), join(project, 'pptx-33-round-trip.pptx'));
@@ -790,11 +855,10 @@ try {
   const secondChat = await host.runtime.dispatch('session.new', { name: 'Desktop second session', workspace: workspace.id });
   const nativeVoiceOver = process.env.MOKREW_VOICEOVER_SIGNAL_DIR && (docxBatch === '46' && process.env.MOKREW_DOCX_SCENARIO === 'voiceOver'
     || process.env.MOKREW_PPTX_SCENARIO === 'voiceOver' || process.env.MOKREW_PDF_SCENARIO === 'pdfVoiceOver');
-  const manualPdfVoiceOver = nativeVoiceOver && process.env.MOKREW_PDF_SCENARIO === 'pdfVoiceOver'
-    && process.env.MOKREW_VOICEOVER_PAUSE_READY === '1';
   const nativeAudience = process.env.MOKREW_PPTX_SCENARIO === 'presenter' && process.env.MOKREW_PPTX_AUDIENCE_DISPLAY;
   const nativeIme = process.env.MOKREW_PDF_SCENARIO?.split(',').includes('macIme');
-  const args = [...(nativeVoiceOver || nativeAudience || nativeIme ? [] : ['--headless']), '--disable-gpu', '--remote-debugging-port=0', '--user-data-dir=' + profile];
+  const nativePptxIme = process.env.MOKREW_PPTX_SCENARIO === 'macIme';
+  const args = [...(nativeVoiceOver || nativeAudience || nativeIme || nativePptxIme ? [] : ['--headless']), '--disable-gpu', '--remote-debugging-port=0', '--user-data-dir=' + profile];
   if (!bundled) args.push(app);
   const launchServices = bundled && (nativeVoiceOver || nativeIme) && process.env.MOKREW_TEST_LAUNCH_SERVICES === '1';
   if (launchServices) {
@@ -837,12 +901,27 @@ try {
       socket.send(JSON.stringify({ id: request, method, params }));
     });
   };
+  const cdpEvent = method => new Promise((resolve, reject) => {
+    const receive = event => {
+      const message = JSON.parse(event.data);
+      if (message.method !== method) return;
+      clearTimeout(timeout);
+      socket.removeEventListener('message', receive);
+      resolve(message.params);
+    };
+    const timeout = setTimeout(() => {
+      socket.removeEventListener('message', receive);
+      reject(new Error('Missing Chromium event: ' + method));
+    }, 8000);
+    socket.addEventListener('message', receive);
+  });
   const evaluate = async expression => {
     const reply = await call('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
     if (reply.exceptionDetails) throw new Error(reply.exceptionDetails.exception?.description ?? reply.exceptionDetails.text);
     return reply.result.value;
   };
-  if (nativeVoiceOver && !manualPdfVoiceOver || nativeIme && !process.env.MOKREW_PDF_MACOS_IME_FOCUS_DIR) {
+  const autoFocusVoiceOver = nativeVoiceOver && process.env.MOKREW_VOICEOVER_PAUSE_READY !== '1';
+  if (autoFocusVoiceOver || nativeIme && !process.env.MOKREW_PDF_MACOS_IME_FOCUS_DIR) {
     await call('Page.bringToFront');
     await promisify(execFile)('/usr/bin/osascript', [
       '-e', 'tell application id "com.apple.systemevents" to set frontmost of (first application process whose unix id is ' + desktopPid + ') to true',
@@ -960,12 +1039,13 @@ try {
     || docxBatch === '37' && process.env.MOKREW_DOCX_SCENARIO === 'quickEditing';
   const directPdfEditor = process.env.MOKREW_PDF_SCENARIO === 'pdfDirectEdit'
     || process.env.MOKREW_PDF_SCENARIO_ONLY === '1' && pdfScenarios.length > 0;
-  if (focusedDocx || directPdfEditor || nativeIme || nativePptxVoiceOver || nativeVoiceOver && process.env.MOKREW_PDF_SCENARIO === 'pdfVoiceOver') {
+  const nativePptxScenario = nativePptxIme || nativePptxVoiceOver || nativeAudience;
+  if (focusedDocx || directPdfEditor || nativeIme || nativePptxScenario || nativeVoiceOver && process.env.MOKREW_PDF_SCENARIO === 'pdfVoiceOver') {
     await hit('open the isolated fixture file tree', '#activity [data-rail-view="files"]');
-    const focused = focusedDocx ? docxScenarios : nativePptxVoiceOver ? pptxScenarios : pdfScenarios;
+    const focused = focusedDocx ? docxScenarios : nativePptxScenario ? pptxScenarios : pdfScenarios;
     for (const checkNative of focused) await checkNative({openOffice, activeDocument, reopenSavedOffice, saveDocument,
       evaluate, until, shot, passed, hit, click, valueOf, toggleMax, resize, project, savedChecklistSamples, host, call,
-      pressEnter, mouseClick, ui, mediaFixture, waitForForm, readable, gridValue, tree, desktopPid });
+      pressEnter, mouseClick, ui, mediaFixture, waitForForm, readable, gridValue, tree, desktopPid, debugHttp: http });
   } else {
   const centerDock = await evaluate('document.querySelector("[data-view=session]").dataset.dock');
   assert.equal(await evaluate('document.querySelector("#connection").hidden'), true);
@@ -1636,10 +1716,12 @@ try {
     }
   }
 
+  const pptxDesktopContext = { openOffice, activeDocument, reopenSavedOffice, saveDocument, evaluate, until, shot, passed,
+    hit, click, valueOf, toggleMax, resize, project, savedChecklistSamples, host, call, pressEnter, mouseClick, ui, mediaFixture,
+    waitForForm, readable, tree, desktopPid, referenceDraft, mousePoint, cdpEvent, debugHttp: http,
+    pathPicker, pickerAddress, pickerRow, pickerButton, waitForFolder };
   for (const checkPptx of pptxScenarios) {
-    await checkPptx({ openOffice, activeDocument, reopenSavedOffice, saveDocument, evaluate, until, shot, passed,
-      hit, click, valueOf, toggleMax, resize, project, savedChecklistSamples, host, call, pressEnter, mouseClick, ui, mediaFixture,
-      waitForForm, readable, tree, desktopPid });
+    await checkPptx(pptxDesktopContext);
     if (await evaluate(`document.querySelectorAll('.dock').length === 1 && Boolean(${ui('[data-window=editor] .dock-nav-menu')})`)) {
       await toggleMax(false);
     }
@@ -5218,6 +5300,12 @@ try {
       await click('button[aria-label="显示讲者备注"]');
       const editor = '.office-notes:not([hidden]) textarea[aria-label="讲者备注"]';
       await until(() => evaluate(`${ui(editor)}?.readOnly && ${ui(editor)}.value.startsWith('Speaker note 4 / Report the observation.')`), 'notes pane follows selected native notes part');
+      await hit('select the second native note paragraph', '.office-notes:not([hidden]) [data-note-paragraph="2"]');
+      await until(() => evaluate(`(() => {
+        const note = ${ui(editor)};
+        return document.activeElement === note && note.value.slice(note.selectionStart, note.selectionEnd) ===
+          'Use the station identifier to confirm the handoff.';
+      })()`), 'notes pane focuses the selected native paragraph');
       passed('PPTX-R007');
       await evaluate(`${ui('.document-body')}.focus(); ${ui('.document-body')}.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageUp', bubbles: true }));`);
       await until(() => active(3), 'Page Up selects the previous slide');
@@ -5240,7 +5328,9 @@ try {
       assert.ok(await evaluate(`${ui(row(4))}.textContent.includes('Report the observation') && !${ui(row(4) + ' .slide-surface')}`));
       passed('PPTX-E033');
       const updated = 'Handoff verified from the editor.\nNext visit at 14:00.';
-      await valueOf(editor, updated);
+      await evaluate(`${ui(editor)}.focus(); ${ui(editor)}.select()`);
+      await call('Input.insertText', { text: updated });
+      await evaluate(`${ui(editor)}.blur()`);
       await saveDocument();
       const saved = Buffer.from(unzipSync(readFileSync(join(project, name)))['ppt/notesSlides/notesSlide4.xml']).toString();
       assert.match(saved, /Handoff verified from the editor\.[\s\S]*Next visit at 14:00\./u);
@@ -5406,92 +5496,10 @@ try {
     await readable('the zoomed slide goes back to the reader');
     await toggleMax(false);
 
-    await openOffice('pptx-12-native-text-search.pptx', '[data-document-page="1"] [data-slide-text-object]');
-    const slideFindText = '.document-reading-controls input[type=search]';
-    const slideFindButton = 'button[aria-label="全稿查找"]';
-    const groupResult = '[role=menuitem][aria-label="Grouped calibration note"]';
-    const tableResult = '[role=menuitem][aria-label="Hidden appendix results"]';
-    const slideSearchQuery = 'calibration Ω-17';
-    await valueOf(slideFindText, slideSearchQuery);
-    assert.equal(await evaluate(`document.querySelectorAll('.document-pages :is([data-document-page="16"],[data-document-page="18"]) [data-slide-text-object]').length`), 0);
-    await click(slideFindButton);
-    await until(() => evaluate(`document.querySelectorAll(${JSON.stringify(groupResult)}).length === 2 && Boolean(${ui(tableResult)})`),
-      'results include both occurrences on unloaded slide 16 and the unloaded hidden appendix');
-    assert.equal(await evaluate(`document.querySelectorAll('.document-pages [data-document-page="16"] [data-slide-text-object]').length`), 0);
-    passed('PPTX-R016');
-    const focusedSlideMatch = () => evaluate(`(() => {
-      const selection = getSelection();
-      const node = document.activeElement;
-      return { page: node.closest('[data-document-page]')?.dataset.documentPage, cell: node.dataset.slideCell,
-        text: selection.toString(), start: selection.anchorNode?.textContent, end: selection.focusNode?.textContent };
-    })()`);
-    await hit('click the first match across two differently formatted runs', groupResult);
-    const located = await focusedSlideMatch();
-    assert.deepEqual(located, { page: '16', text: 'Calibration Ω-17', start: 'Cali', end: 'bration Ω-17' });
-    await click(slideFindButton);
-    await until(() => evaluate(`document.querySelectorAll(${JSON.stringify(groupResult)}).length === 2`), 'show the presentation results again');
-    await evaluate(`document.querySelectorAll(${JSON.stringify(groupResult)})[1].click()`);
-    assert.deepEqual(await focusedSlideMatch(), { page: '16', text: 'Calibration Ω-17', start: ' / Calibration Ω-17', end: ' / Calibration Ω-17' });
-    await click(slideFindButton);
-    await hit('click the hidden slide table result', tableResult);
-    const locatedCell = await focusedSlideMatch();
-    assert.equal(locatedCell.page, '18');
-    assert.match(locatedCell.cell, /:cell:1:1$/u);
-    assert.equal(locatedCell.text, 'CALIBRATION Ω-17');
-    assert.ok(await evaluate('document.activeElement.closest(".slide-surface").hasAttribute("data-hidden-slide")'));
-    passed('PPTX-R017', 'PPTX-R020');
-    await shot('checklist-pptx-native-search');
-    await click('button.document-mode[aria-label="编辑"]');
-    await hit('show editing find controls', '[role=tab][aria-label="开始"]');
-    await hit('search from the selected slide in edit mode', 'button[aria-label="查找"]');
-    await evaluate(`(() => {
-      const form = ${ui('.form-popover form')};
-      form.querySelector('input').value = ${JSON.stringify(slideSearchQuery)};
-      form.requestSubmit();
-    })()`);
-    await until(() => evaluate(`Boolean(${ui(tableResult)}) && !${ui(groupResult)}`), 'current slide scope excludes other slides');
-    await click(tableResult);
-    assert.equal((await focusedSlideMatch()).page, '18');
-    assert.ok(await evaluate('document.activeElement.getAttribute("aria-selected") === "true"'));
-    passed('PPTX-E132');
-    await readable('return from native slide search editing');
-    await toggleMax(false);
-
-    const replacementDeck = 'pptx-13-native-text-replacement.pptx';
-    await openOffice(replacementDeck, '[data-document-page="1"] [data-slide-text-object]');
-    const untouchedReplacements = unzipSync(readFileSync(join(project, replacementDeck)));
-    await click('button.document-mode[aria-label="编辑"]');
-    await hit('show slide text editing', '[role=tab][aria-label="开始"]');
-    await hit('open the replace command', 'button[aria-label="替换文字"]');
-    await evaluate(`(() => {
-      const form = ${ui('.form-popover form')};
-      const [search, replacement] = form.querySelectorAll('input');
-      search.value = 'calibration';
-      replacement.value = 'Verification';
-      form.requestSubmit();
-    })()`);
-    await waitForForm();
-    const replaceDoc = await activeDocument();
-    const replacedContent = async () => (await host.runtime.dispatch('document.preview', { id: replaceDoc })).content.presentation.slides;
-    await until(async () => (await replacedContent())[2].elements.find(shape => shape.type === 'table').rows[1].cells[1].text === 'Verification accepted',
-      'the edit covers both slides and table content');
-    const editedSlides = await replacedContent();
-    assert.equal(editedSlides[1].elements.find(shape => shape.type === 'group').children[0].text, 'Verification worksheet');
-    assert.equal(editedSlides[0].elements.find(shape => shape.name === 'Reference label with text lock').text, 'Calibration controlled label');
-    await saveDocument();
-    const replacedPackage = unzipSync(readFileSync(join(project, replacementDeck)));
-    const slide1Part = 'ppt/slides/slide1.xml';
-    const slide1Rels = 'ppt/slides/_rels/slide1.xml.rels';
-    const properties = bytes => Buffer.from(bytes).toString().match(/<a:rPr\b[^>]*(?:\/>|>[\s\S]*?<\/a:rPr>)/gu);
-    assert.deepEqual(properties(replacedPackage[slide1Part]), properties(untouchedReplacements[slide1Part]));
-    assert.equal(Buffer.from(replacedPackage[slide1Rels]).toString(), Buffer.from(untouchedReplacements[slide1Rels]).toString());
-    passed('PPTX-E133', 'PPTX-E134');
-    await shot('checklist-pptx-replace-text');
-    await readable('open the new package revision in preview');
-    await valueOf('.slide-picker', '3');
-    await until(() => evaluate(ui('.slide-surface[data-document-page="3"] .office-slide-table') + '?.textContent.includes("Verification accepted")'),
-      'the written table replacement renders');
-    await toggleMax(false);
+    const { checkPptxTextSearchDesktop } = await import('./check-pptx-text-search-desktop.mjs');
+    if (!pptxScenarios.includes(checkPptxTextSearchDesktop)) {
+      await checkPptxTextSearchDesktop(pptxDesktopContext);
+    }
 
     await openOffice('pptx-07-tables-and-charts.pptx', '.slide-picker');
     await valueOf('.slide-picker', '2');
@@ -5502,10 +5510,10 @@ try {
     await hit('edit the embedded chart source', 'button[aria-label="编辑图表数据"]:not(:disabled)');
     await evaluate(`(() => {
       const form = ${ui('.form-popover form')};
-      const name = form.querySelector('input[aria-label="系列 1 名称"]');
-      const numbers = form.querySelector('textarea[aria-label^="系列 1 数值"]');
+      const name = form.querySelector('input[aria-label="系列 1 · 名称"]');
+      const firstValue = form.querySelector('input[aria-label="系列 1 · 数值 · 1"]');
       name.value = 'Desktop readings';
-      numbers.value = '137\\n38\\n50';
+      firstValue.value = '137';
       form.requestSubmit();
     })()`);
     const chartId = await activeDocument();
@@ -5619,8 +5627,10 @@ try {
       await hit('insert the layout chosen from the source package', '[role=menuitem][aria-label="Title Only"]');
       const rowSix = '.office-nav .office-nav-item[data-slide-number="6"]';
       await hit('select the inserted blank slide', rowSix + ':not([aria-label="Release the station"])');
-      const layout = 'select[aria-label="版式"]';
-      await until(() => evaluate(`${ui(layout)}?.selectedOptions[0]?.label === 'Title Only' && ${ui(rowSix)}?.getAttribute('aria-current') === 'page'`), 'new slide actually uses the chosen layout');
+      const layout = 'button[aria-label="版式"]';
+      await hit('inspect the layout of the added slide', layout);
+      await until(() => evaluate(`Boolean(${ui('.office-slide-layout-current[aria-label="Title Only"]')}) && ${ui(rowSix)}?.getAttribute('aria-current') === 'page'`), 'new slide actually uses the chosen layout');
+      await click('.office-slide-layout-current');
       await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
       passed('PPTX-E045');
       await hit('remove the selected slide', 'button[aria-label="删除幻灯片"]:not(:disabled)');
@@ -5807,7 +5817,8 @@ try {
       }, 'the authored direct transform is gone while the slide title persists');
       passed('PPTX-E074');
       const choice = before.layouts.find(layout => layout.name === 'Title and Content' && layout.master.name === 'Dispatch master');
-      await valueOf('select[aria-label="版式"]', choice.partPath);
+      await hit('open the layout gallery', 'button[aria-label="版式"]');
+      await hit('choose the Dispatch master layout thumbnail', '.office-slide-layout-option[data-layout-part=' + JSON.stringify(choice.partPath) + ']');
       await until(async () => {
         const deck = await previewDeck();
         return deck.slides[0].layout.partPath === choice.partPath && deck.slides[0].elements[0].text === 'Arrival checks';
@@ -6215,7 +6226,7 @@ try {
       await drag(.76, .68, .49, .83);
       const line = await until(async () => {
         const item = (await slide(2)).elements.find(item => item.type === 'connector');
-        return item && await visible(node(2, item.id) + ' svg.office-slide-connector line') && item;
+        return item && await visible(node(2, item.id) + ' svg.office-slide-connector > path[d]') && item;
       }, 'the native connector renders with its endpoint direction');
       assert.deepEqual([line.flipHorizontal, line.flipVertical], [true, false]);
       assert.ok(Math.abs(line.bounds.width / size.width - .27) < .003);
@@ -6225,741 +6236,24 @@ try {
       await toggleMax(false);
     }
     // PPTX-PAINTERS-END
-    // PPTX-TEXT-RANGES-BEGIN
-    {
-      const name = 'pptx-21-text-ranges-symbols-and-fields.pptx';
-      const paper = '.document-body .slide-surface[data-document-page="1"]:not([hidden])';
-      const node = id => paper + ' [data-slide-shape="' + id + '"]';
-      const control = label => 'button[aria-label="' + label + '"]:not(:disabled)';
-      const tab = label => hit(label, '[role=tab][aria-label="' + label + '"]');
-      const action = label => hit(label, control(label));
-      const visible = selector => evaluate(`Boolean(${ui(selector)})`);
-      await until(() => visible('.file-row[aria-label="' + name + '"]'), 'PPTX text fixture in explorer');
-      await openOffice(name, paper);
-      await action('编辑');
-      const documentId = await activeDocument();
-      const deck = async () => (await host.runtime.dispatch('document.preview', { id: documentId, view: 'workbench' })).content.presentation;
-      const source = async title => (await deck()).slides[0].elements.find(item => item.name === title);
-      const note = await source('Working note');
-      const stamp = await source('Evidence stamp');
-      await until(() => visible(node(note.id)), 'the native mixed-script working note loads');
-      await tab('开始');
-      const runEditor = node(note.id) + ' textarea.document-inline-input';
-      const at = await mousePoint(node(note.id));
-      for (const clickCount of [1, 2]) {
-        await call('Input.dispatchMouseEvent', { type: 'mousePressed', ...at, button: 'left', buttons: 1, clickCount });
-        await call('Input.dispatchMouseEvent', { type: 'mouseReleased', ...at, button: 'left', clickCount });
-      }
-      await until(() => visible(runEditor), 'the inline text is available for real pointer selection');
-      const points = await evaluate(`(() => {
-        const input = ${ui(runEditor)};
-        const style = getComputedStyle(input);
-        const box = input.getBoundingClientRect();
-        const context = document.createElement('canvas').getContext('2d');
-        context.font = style.font;
-        const left = box.left + parseFloat(style.borderLeftWidth) + parseFloat(style.paddingLeft);
-        const y = box.top + parseFloat(style.borderTopWidth) + parseFloat(style.paddingTop) + parseFloat(style.fontSize) / 2;
-        return [6, 8].map(index => ({ x: left + context.measureText(input.value.slice(0, index)).width, y }));
-      })()`);
-      await call('Input.dispatchMouseEvent', { type: 'mousePressed', ...points[0], button: 'left', buttons: 1, clickCount: 1 });
-      await call('Input.dispatchMouseEvent', { type: 'mouseMoved', ...points[1], button: 'left', buttons: 1 });
-      await call('Input.dispatchMouseEvent', { type: 'mouseReleased', ...points[1], button: 'left', clickCount: 1 });
-      await until(() => evaluate(`${ui(runEditor)}?.selectionStart === 6 && ${ui(runEditor)}?.selectionEnd === 8`),
-        'a mouse drag selects only AF across the native run boundary');
-      passed('PPTX-E131');
-      await shot('checklist-pptx-inline-mouse-selection');
-      const segment = node(note.id) + ' [data-slide-text-offset="6"]';
-      const rendered = (query, expected) => evaluate(`Boolean(${ui(segment)}) &&
-        (${query.replaceAll('$span', ui(segment))}) === ${JSON.stringify(expected)}`);
-      const styled = async (id, field, expected, run, css, cssExpected) => {
-        await run();
-        await until(async () => {
-          const view = await source('Working note');
-          const rows = view.textBody.paragraphs[0].runs;
-          const selected = rows.filter(item => item.text === 'A' || item.text === 'F');
-          return selected.length === 2 && selected.every(item => item[field] === expected) &&
-            rows.find(item => item.text === 'S')?.[field] !== expected && rows.find(item => item.text === 'E')?.[field] !== expected &&
-            await rendered(css, cssExpected);
-        }, 'the selected native characters render ' + field + ' while the neighboring letters keep their style');
-        passed('PPTX-E' + id);
-      };
-      await styled(135, 'fontFamily', 'Georgia', () => valueOf('select[aria-label="字体"]', 'Georgia'),
-        "$span.style.fontFamily.includes('Georgia')", true);
-      await until(() => evaluate("CSS.highlights.get('office-slide-selection')?.size === 2"), 'selection follows the exact offsets after reload');
-      await styled(136, 'fontSize', 32, () => valueOf('select[aria-label="字号"]', '32'),
-        "parseFloat($span.style.fontSize) > 3.3", true);
-      await styled(137, 'bold', true, () => action('加粗'), '$span.style.fontWeight', 'bold');
-      await styled(138, 'italic', true, () => action('斜体'), '$span.style.fontStyle', 'italic');
-      await styled(139, 'underline', 'single', () => action('下划线'), "$span.style.textDecorationLine.includes('underline')", true);
-      await styled(140, 'strike', 'sngStrike', () => action('删除线'), "$span.style.textDecorationLine.includes('line-through')", true);
-      await styled(141, 'baseline', 30, () => action('上标'), '$span.style.verticalAlign', '30%');
-      await styled(142, 'baseline', -25, () => action('下标'), '$span.style.verticalAlign', '-25%');
-      await styled(143, 'spacing', 2.25, async () => {
-        await action('字距');
-        await evaluate(`(() => { const input = ${ui('.form-popover input[aria-label="字距（pt）"]')};
-          input.value = '2.25'; input.form.requestSubmit(); })()`);
-        await waitForForm();
-      }, "parseFloat($span.style.letterSpacing) > 0", true);
-      await styled(144, 'highlight', '#FFE188', () => valueOf('input[aria-label="文字高亮"]', '#ffe188'),
-        '$span.style.backgroundColor', 'rgb(255, 225, 136)');
-      await styled(145, 'color', '#623D88', () => valueOf('input[aria-label="文字颜色"]', '#623d88'),
-        '$span.style.color', 'rgb(98, 61, 136)');
-      assert.equal((await source('Working note')).text, note.text);
-
-      await mouseClick(node(stamp.id));
-      await tab('插入');
-      await action('符号');
-      await evaluate(`${ui('.form-popover input[aria-label="符号字符"]')}.form.requestSubmit()`);
-      await waitForForm();
-      await until(async () => (await source('Evidence stamp')).text.endsWith('Ω')
-        && await evaluate(`${ui(node(stamp.id))}.textContent.endsWith('Ω')`), 'the Insert Symbol character is saved and rendered');
-      passed('PPTX-E127');
-      await action('日期字段');
-      const field = node(stamp.id) + ' [data-slide-field="datetime1"]';
-      await until(async () => await visible(field) && (await source('Evidence stamp')).textBody.paragraphs[0].runs.some(run =>
-        run.fieldType === 'datetime1' && run.fieldId && /\d/u.test(run.text)), 'a native date field appears in the selected shape');
-      await saveDocument();
-      const saved = unzipSync(readFileSync(join(project, name)));
-      assert.match(Buffer.from(saved['ppt/slides/slide1.xml']).toString(), /<a:fld\b[^>]*\btype="datetime1"/u);
-      passed('PPTX-E128');
-      await shot('checklist-pptx-rich-text-and-date-fields');
-      await toggleMax(false);
+    const { checkPptxTextRanges } = await import('./check-pptx-text-ranges-desktop.mjs');
+    if (!pptxScenarios.includes(checkPptxTextRanges)) {
+      await checkPptxTextRanges({ activeDocument, call, evaluate, hit, host, mouseClick, mousePoint, openOffice, passed, project,
+        readable, reopenSavedOffice, resize, saveDocument, savedChecklistSamples, shot, toggleMax, ui, until, valueOf, waitForForm });
     }
-    // PPTX-TEXT-RANGES-END
-    // PPTX-PARAGRAPHS-BEGIN
-    {
-      const name = 'pptx-22-paragraph-properties-and-lists.pptx';
-      const paper = '.document-body .slide-surface[data-document-page="1"]:not([hidden])';
-      const node = id => paper + ' [data-slide-text-object="slide:' + id + '"]';
-      const control = label => 'button[aria-label="' + label + '"]:not(:disabled)';
-      const action = label => hit(label, control(label));
-      await until(() => evaluate('Boolean(' + ui('.file-row[aria-label="' + name + '"]') + ')'), 'PPTX paragraph fixture in the explorer');
-      await openOffice(name, paper);
-      const documentId = await activeDocument();
-      const model = async title => (await host.runtime.dispatch('document.preview', { id: documentId, view: 'workbench' }))
-        .content.presentation.slides[0].elements.find(item => item.name === title);
-      const note = await model('Flow note');
-      const steps = await model('Decision steps');
-      const layout = node(note.id) + ' .slide-text-box';
-      const paragraphs = id => node(id) + ' .slide-text-paragraph';
-      const line = (id, index = 0) => paragraphs(id) + '[data-slide-paragraph="' + index + '"]';
-      const markers = () => evaluate(`Array.from(${ui(node(steps.id))}?.querySelectorAll('.slide-paragraph-marker') || [], marker => marker.textContent)`);
-      await until(async () => (await markers()).join(' ') === '3. 4. 7.', 'reader paints the authored numbering, continuation and restart');
-      await action('编辑');
-      await hit('powerpoint home ribbon', '[role=tab][aria-label="开始"]');
-      const submit = async (name, values) => {
-        await action(name);
-        await evaluate(`(() => {
-          const form = ${ui('.form-popover form')};
-          for (const [label, value] of Object.entries(${JSON.stringify(values)})) {
-            const control = [...form.elements].find(item => item.getAttribute('aria-label') === label);
-            if (!control) throw new Error('Missing form field: ' + label);
-            control.value = value;
-          }
-          form.requestSubmit();
-        })()`);
-        await waitForForm();
-      };
-      const selectText = async (id, start, end = start) => {
-        await mouseClick(node(id));
-        await evaluate(`(() => {
-          const node = ${ui(node(id))}; node.focus({ preventScroll: true });
-          node.dispatchEvent(new KeyboardEvent('keydown', { key: 'F2', bubbles: true }));
-          const input = node.querySelector('textarea');
-          if (!input) throw new Error('No inline slide text editor');
-          input.setSelectionRange(${start}, ${end});
-          input.dispatchEvent(new Event('select', { bubbles: true }));
-          input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
-        })()`);
-        await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
-      };
-      await mouseClick(node(note.id));
-      await submit('文本框边距', { '上边距（pt）': '18', '右边距（pt）': '21', '下边距（pt）': '11', '左边距（pt）': '23' });
-      await until(async () => (await model('Flow note')).textBody.properties.leftInset === 23 && await evaluate(`(() => {
-        const box = ${ui(layout)};
-        const style = getComputedStyle(box);
-        return parseFloat(style.paddingLeft) > parseFloat(style.paddingRight) &&
-          parseFloat(style.paddingTop) > parseFloat(style.paddingBottom);
-      })()`), 'asymmetric native insets affect the actual text layout');
-      passed('PPTX-E157');
-      const offsetTop = () => evaluate(`${ui(line(note.id))}.getBoundingClientRect().top - ${ui(layout)}.getBoundingClientRect().top`);
-      const top = await offsetTop();
-      await valueOf('select[aria-label="文字垂直对齐"]', 'bottom');
-      await until(async () => (await model('Flow note')).textBody.properties.anchor === 'bottom' && (await offsetTop()) > top + 15,
-        'vertical anchor moves the first paragraph down within the box');
-      passed('PPTX-E158');
-      await selectText(note.id, 8);
-      await action('右对齐');
-      await until(async () => (await model('Flow note')).textBody.paragraphs.map(item => item.alignment).join(' ') === 'right left' &&
-        await evaluate(`getComputedStyle(${ui(line(note.id))}).textAlign === 'right'`), 'the active paragraph aligns right and its neighbor stays left');
-      passed('PPTX-E159');
-      await submit('段落缩进', { '左缩进（pt）': '34', '首行缩进（pt）': '-14' });
-      await until(async () => (await model('Flow note')).textBody.paragraphs[0].indent === -14 && await evaluate(`(() => {
-        const left = getComputedStyle(${ui(line(note.id))});
-        return parseFloat(left.marginInlineStart) > 10 && parseFloat(left.textIndent) < -4;
-      })()`), 'a hanging indent displays visibly in the selected paragraph');
-      passed('PPTX-E160');
-      await submit('行距', { '单位': 'points', '行距数值': '26.75' });
-      await until(async () => (await model('Flow note')).textBody.paragraphs[0].lineSpacing?.value === 26.75 && await evaluate(`(() => {
-        const height = getComputedStyle(${ui(line(note.id))}).lineHeight;
-        return height.endsWith('px') && parseFloat(height) > 15;
-      })()`), 'exact point spacing is applied to the selected paragraph lines');
-      passed('PPTX-E162');
-      await selectText(note.id, 5, note.text.indexOf('\nKeep the evening'));
-      await action('清除文字格式');
-      await until(async () => {
-        const [prefix, range, , lineBreak, stamp] = (await model('Flow note')).textBody.paragraphs[0].runs;
-        const selected = line(note.id) + ' [data-slide-text-offset="5"]';
-        return prefix?.bold && range?.text === 'quay labels' && range.bold === undefined && range.hyperlink?.target === 'https://example.com/routes/18'
-          && lineBreak.break && stamp.fieldType === 'datetime1' && await evaluate(`Boolean(${ui(selected)}) &&
-          getComputedStyle(${ui(selected)}).fontWeight === '400' && getComputedStyle(${ui(selected)}).fontFamily.includes('Arial')`);
-      }, 'cleared text returns to inherited styles while the link and the date field stay native');
-      passed('PPTX-E167');
-      await selectText(steps.id, 0, 'Verify manifest\nCheck trailer seal'.length);
-      await submit('编号', { '编号样式': 'romanUcPeriod', '起始编号（留空续编）': '5' });
-      await until(async () => (await markers()).join(' ') === 'V. VI. 7.', 'edited numbering continues across two selected paragraphs with an untouched restart below');
-      passed('PPTX-E165');
-      await selectText(steps.id, 36);
-      await submit('项目符号', { '符号字符': '◆' });
-      await until(async () => (await markers()).join(' ') === 'V. VI. ◆' &&
-        (await model('Decision steps')).textBody.paragraphs[2].bullet.character === '◆' && await evaluate(`
-        [...${ui(node(steps.id))}.querySelectorAll('.slide-text-paragraph')].every(paragraph => {
-          const marker = paragraph.querySelector('.slide-paragraph-marker');
-          const text = paragraph.querySelector('[data-slide-text-offset]');
-          return text.getBoundingClientRect().left - marker.getBoundingClientRect().right >= 4;
-        })`), 'the selected paragraph paints the authored character bullet and each marker leaves room for the text');
-      passed('PPTX-E166');
-      await saveDocument();
-      const saved = readFileSync(join(project, name));
-      const xml = Buffer.from(unzipSync(saved)['ppt/slides/slide1.xml']).toString();
-      assert.match(xml, /<a:buAutoNum\b[^>]*type="romanUcPeriod" startAt="5"/u);
-      assert.match(xml, /<a:buChar\b[^>]*char="◆"/u);
-      assert.match(xml, /<a:fld\b[^>]*type="datetime1"/u);
-      if (process.env.MOKREW_TEST_SCREENSHOTS) writeFileSync(join(process.env.MOKREW_TEST_SCREENSHOTS, 'checklist-pptx-22-desktop-saved.pptx'), saved);
-      await shot('checklist-pptx-paragraph-edit');
-      await readable('read-only slide after native paragraph edits');
-      await until(async () => (await markers()).join(' ') === 'V. VI. ◆', 'the continuous reader reflects the saved native list');
-      await hit('switch to the single-page slide reader', '.document-reading-controls button[aria-label="单页查看"]');
-      await until(async () => (await markers()).join(' ') === 'V. VI. ◆', 'the single-page reader reflects the saved native list');
-      await shot('checklist-pptx-paragraph-properties-and-lists');
-      await toggleMax(false);
+    if (!pptxScenarios.includes(checkPptxPicturesDesktop)) {
+      await checkPptxPicturesDesktop(pptxDesktopContext);
     }
-    // PPTX-PARAGRAPHS-END
-    // PPTX-PICTURES-BEGIN
-    {
-      const name = 'pptx-23-picture-editing-and-shared-assets.pptx';
-      const pictureFile = 'replacement-pressure-diagram.png';
-      const paper = page => '.document-body .slide-surface[data-document-page="' + page + '"]:not([hidden])';
-      const node = (page, id) => paper(page) + ' [data-slide-text-object="slide:' + id + '"]';
-      const image = (page, id) => node(page, id) + ' .slide-picture-frame > img';
-      const action = label => hit(label, 'button[aria-label=' + JSON.stringify(label) + ']:not(:disabled)');
-      const tab = label => hit(label, '[role=tab][aria-label=' + JSON.stringify(label) + ']');
-      await until(() => evaluate(`Boolean(${ui('.file-row[aria-label="' + name + '"]')})`), 'PPTX picture fixture with shared assets is listed');
-      await openOffice(name, paper(1));
-      const documentId = await activeDocument();
-      const deck = async () => (await host.runtime.dispatch('document.preview', { id: documentId, view: 'workbench' })).content.presentation;
-      const picture = async (page, name) => (await deck()).slides[page - 1].elements.find(item => item.name === name);
-      const installed = await picture(1, 'Gauge original');
-      const spare = await picture(1, 'Gauge spare');
-      const locked = await picture(1, 'Gauge locked');
-      const original = readFileSync(join(project, name));
-      const fullImage = (page, id, width) => evaluate(`Boolean(${ui(image(page, id))}?.naturalWidth === ${width})`);
-      await until(() => fullImage(1, installed.id, 576), 'reader paints the authored original image');
-      await action('编辑');
-      const selectPage = page => hit('select slide ' + page, '.office-nav [data-slide-number="' + page + '"]');
-      const chooseImage = async caption => {
-        await action(caption);
-        await waitForFolder(project);
-        const row = pickerRow(join(project, pictureFile));
-        await until(() => evaluate(`Boolean(${row})`), 'file selector lists the test1 image extracted from the sample');
-        await evaluate(`${row}.click(); ${pickerButton('确认')}.click()`);
-        await until(() => evaluate(`!${pathPicker}`), 'selected image loads into the presentation');
-      };
-      const submit = async (caption, values) => {
-        await action(caption);
-        await evaluate(`(() => {
-          const form = ${ui('.form-popover form')};
-          for (const [label, value] of Object.entries(${JSON.stringify(values)})) {
-            const field = [...form.elements].find(field => field.getAttribute('aria-label') === label);
-            if (!field) throw new Error('Missing picture form field: ' + label);
-            field.value = value;
-          }
-          form.requestSubmit();
-        })()`);
-        await waitForForm();
-      };
-      await selectPage(2);
-      await tab('插入');
-      await chooseImage('图片');
-      await until(async () => {
-        const inserted = await picture(2, pictureFile);
-        return inserted?.type === 'image' && Math.abs(inserted.bounds.width / inserted.bounds.height - 1.5) < .001
-          && await fullImage(2, inserted.id, 540);
-      }, 'insertion fits and embeds the original aspect ratio in the visible slide');
-      passed('PPTX-E187');
-
-      await selectPage(1);
-      await mouseClick(node(1, installed.id));
-      await tab('图片格式');
-      await chooseImage('替换图片');
-      await until(async () => {
-        const ready = await picture(1, 'Gauge original');
-        return ready.resourceId !== installed.resourceId && await fullImage(1, ready.id, 540) && await fullImage(1, spare.id, 576);
-      }, 'shared resource replacement changes only the chosen image on the canvas');
-      const replaced = await picture(1, 'Gauge original');
-      for (const key of ['id', 'bounds', 'crop', 'rotation', 'flipHorizontal', 'title', 'description', 'clickAction']) {
-        assert.deepEqual(replaced[key], installed[key], 'image replacement preserves ' + key);
-      }
-      passed('PPTX-E189');
-      await submit('裁剪', { '左 (%)': '22', '上 (%)': '12.75', '右 (%)': '10', '下 (%)': '4' });
-      await until(async () => (await picture(1, 'Gauge original')).crop.top === 12.75 && await evaluate(`(() => {
-        const picture = ${ui(image(1, installed.id))};
-        return Number.parseFloat(picture.style.width) > 146 && Number.parseFloat(picture.style.left) < -32
-          && getComputedStyle(picture.parentElement).overflow === 'hidden';
-      })()`), 'native crop percentages shift and clip the actual image inside its anchor');
-      passed('PPTX-E190');
-
-      await submit('图片边框', { '边框颜色': '#8a3260', '边框宽度（pt）': '5.25', '线型': 'dash' });
-      const outline = node(1, installed.id) + ' .slide-picture-outline';
-      await until(async () => (await picture(1, 'Gauge original')).line?.width === 5.25 && await evaluate(`(() => {
-        const node = ${ui(outline)};
-        const css = getComputedStyle(node);
-        return css.borderTopStyle === 'dashed' && css.borderTopColor === 'rgb(138, 50, 96)' && parseFloat(css.borderTopWidth) > 3;
-      })()`), 'the native picture border paints its color, geometric thickness and dashed style');
-      passed('PPTX-E197');
-      await submit('图片透明度', { '透明度 (%)': '37.5' });
-      await until(async () => (await picture(1, 'Gauge original')).transparency === 37.5 && await evaluate(`
-        getComputedStyle(${ui(image(1, installed.id))}).opacity === '0.625' && getComputedStyle(${ui(outline)}).opacity === '1'`),
-      'native opacity changes the image while its border stays solid');
-      passed('PPTX-E198');
-
-      const at = await mousePoint(node(1, spare.id));
-      await call('Input.dispatchMouseEvent', { type: 'mousePressed', ...at, button: 'left', buttons: 1, clickCount: 1, modifiers: 8 });
-      await call('Input.dispatchMouseEvent', { type: 'mouseReleased', ...at, button: 'left', clickCount: 1, modifiers: 8 });
-      await tab('图片格式');
-      await submit('批量裁剪', { '左 (%)': '28', '上 (%)': '6', '右 (%)': '14', '下 (%)': '5' });
-      await until(async () => {
-        const [a, b, c] = await Promise.all(['Gauge original', 'Gauge spare', 'Gauge locked'].map(name => picture(1, name)));
-        return a.crop.left === 28 && b.crop.left === 28 && c.crop.left === 0 && await evaluate(`
-          Number.parseFloat(${ui(image(1, a.id))}.style.width) > 171 && Number.parseFloat(${ui(image(1, b.id))}.style.width) > 171
-          && ${ui(image(1, locked.id))}.style.width === '100%'`);
-      }, 'only the two selected image frames receive the batch crop');
-      passed('PPTX-E191');
-      await saveDocument();
-      const saved = readFileSync(join(project, name));
-      const zip = unzipSync(saved);
-      const slideXml = Buffer.from(zip['ppt/slides/slide1.xml']).toString();
-      assert.equal([...slideXml.matchAll(/<a:srcRect\b[^>]*l="28000"/gu)].length, 2);
-      assert.match(slideXml, /<a:alphaModFix\b[^>]*amt="62500"/u);
-      assert.match(slideXml, /<a:ln\b[^>]*w="66675"/u);
-      assert.deepEqual(zip['ppt/media/image.png'], unzipSync(original)['ppt/media/image.png']);
-      if (process.env.MOKREW_TEST_SCREENSHOTS) writeFileSync(join(process.env.MOKREW_TEST_SCREENSHOTS, 'checklist-pptx-23-desktop-saved.pptx'), saved);
-      await shot('checklist-pptx-picture-editing');
-      await readable('read saved picture edits on the canvas');
-      await until(async () => await fullImage(1, installed.id, 540) && await fullImage(1, spare.id, 576), 'reader preserves both distinct image resources');
-      await toggleMax(false);
+    if (!pptxScenarios.includes(checkPptxPictureAppearanceDesktop)) {
+      await checkPptxPictureAppearanceDesktop(pptxDesktopContext);
     }
-    // PPTX-PICTURES-END
-    // PPTX-PICTURE-APPEARANCE-BEGIN
-    {
-      const name = 'pptx-24-picture-colour-and-luminance.pptx';
-      const paper = page => '.document-body .slide-surface[data-document-page="' + page + '"]:not([hidden])';
-      const node = (page, id) => paper(page) + ' [data-slide-text-object="slide:' + id + '"]';
-      const image = (page, id) => node(page, id) + ' .slide-picture-frame > img';
-      const action = label => hit(label, 'button[aria-label=' + JSON.stringify(label) + ']:not(:disabled)');
-      const tab = label => hit(label, '[role=tab][aria-label=' + JSON.stringify(label) + ']');
-      await until(() => evaluate(`Boolean(${ui('.file-row[aria-label="' + name + '"]')})`), 'PPTX colour sample is listed');
-      await openOffice(name, paper(1));
-      const documentId = await activeDocument();
-      const deck = async () => (await host.runtime.dispatch('document.preview', { id: documentId, view: 'workbench' })).content.presentation;
-      const picture = async (page, name) => (await deck()).slides[page - 1].elements.find(item => item.name === name);
-      const working = await picture(1, 'Working plate');
-      const reference = await picture(1, 'Local control');
-      assert.equal(working.resourceId, reference.resourceId);
-      const original = readFileSync(join(project, name));
-      const pixels = (page, id, locations) => evaluate(`(() => {
-        const bitmap = ${ui(image(page, id))};
-        if (!bitmap?.complete || bitmap.naturalWidth !== 480) return [];
-        const canvas = document.createElement('canvas');
-        canvas.width = bitmap.naturalWidth; canvas.height = bitmap.naturalHeight;
-        const context = canvas.getContext('2d');
-        context.drawImage(bitmap, 0, 0);
-        return ${JSON.stringify(locations)}.map(([x,y]) => Array.from(context.getImageData(x,y,1,1).data));
-      })()`);
-      const baseline = await until(async () => {
-        const samples = await pixels(1, working.id, [[20, 20], [140, 20], [260, 20], [20, 180]]);
-        return samples.length === 4 && samples;
-      }, 'the source effect swatches are visible');
-      assert.deepEqual(baseline[0], [255, 0, 255, 255]);
-      assert.ok(baseline[1][3] > 120 && baseline[1][3] < 135);
-      const submit = async (caption, values) => {
-        await action(caption);
-        await evaluate(`(() => {
-          const form = ${ui('.form-popover form')};
-          for (const [label, value] of Object.entries(${JSON.stringify(values)})) {
-            const control = [...form.elements].find(item => item.getAttribute('aria-label') === label);
-            if (!control) throw new Error('Missing image appearance control: ' + label);
-            control.value = value;
-          }
-          form.requestSubmit();
-        })()`);
-        await waitForForm();
-      };
-      await action('编辑');
-      const selectable = node(1, working.id) + '[data-slide-shape]';
-      await until(() => evaluate(`Boolean(${ui(selectable)})`), 'the picture is selectable in edit mode');
-      await mouseClick(selectable);
-      await tab('图片格式');
-      await submit('设置透明色', { '目标颜色': '#ff00ff', '匹配不透明度 (%)': '100' });
-      await until(async () => {
-        const sample = await pixels(1, working.id, [[20, 20], [140, 20], [260, 20]]);
-        const peer = await pixels(1, reference.id, [[20, 20]]);
-        return sample[0]?.[3] === 0 && sample[1]?.join() === baseline[1].join()
-          && sample[2]?.join() === baseline[2].join() && peer[0]?.join() === baseline[0].join();
-      }, 'the opaque key is transparent while the same RGB at a different alpha and the shared peer stay visible');
-      await submit('设置透明色', { '目标颜色': '#ff00ff', '匹配不透明度 (%)': String(baseline[1][3] * 100 / 255) });
-      await until(async () => {
-        const sample = await pixels(1, working.id, [[20, 20], [140, 20]]);
-        return sample[0]?.[3] === 255 && sample[1]?.[3] === 0;
-      }, 'an explicit translucent key matches only that alpha and replaces the previous key');
-      await submit('设置透明色', { '目标颜色': '#ff00ff', '匹配不透明度 (%)': '100' });
-      passed('PPTX-E192');
-      await submit('图片亮度', { '亮度 (%)': '20' });
-      const neutral = [[20, 180], [140, 180], [260, 180], [380, 180]];
-      const measured = async () => (await pixels(1, working.id, neutral)).map(value => value[0]);
-      await until(async () => (await measured()).join() === '83,147,211,255', 'brightness visibly shifts the original grayscale pixels');
-      passed('PPTX-E193');
-      await submit('图片对比度', { '对比度 (%)': '30' });
-      await until(async () => (await measured()).join() === '53,144,235,255', 'combined contrast and brightness regenerate the visible pixels in the Office order');
-      const rendered = await picture(1, 'Working plate');
-      assert.deepEqual(rendered.pictureEffects.find(effect => effect.kind === 'lum'), { kind: 'lum', brightness: 20, contrast: 30 });
-      passed('PPTX-E194');
-      await saveDocument();
-      const saved = readFileSync(join(project, name));
-      const zip = unzipSync(saved);
-      const xml = Buffer.from(zip['ppt/slides/slide1.xml']).toString();
-      assert.match(xml, /<a:clrChange\b[^>]*useA="1"/u);
-      assert.match(xml, /<a:lum\b[^>]*bright="20000" contrast="30000"/u);
-      assert.deepEqual(zip['ppt/media/image.png'], unzipSync(original)['ppt/media/image.png']);
-      if (process.env.MOKREW_TEST_SCREENSHOTS) writeFileSync(join(process.env.MOKREW_TEST_SCREENSHOTS, 'checklist-pptx-24-desktop-saved.pptx'), saved);
-      await shot('checklist-pptx-picture-colour');
-      await readable('read the saved picture appearance');
-      await until(async () => (await measured()).join() === '53,144,235,255', 'the reader uses the same saved adjusted pixels');
-      await valueOf('.slide-picker', '2');
-      const imported = await picture(2, 'Imported luminance plate');
-      await until(async () => {
-        const sample = await pixels(2, imported.id, [[20, 20], [140, 20]]);
-        const crop = await evaluate(`parseFloat(${ui(image(2, imported.id))}?.style.left) > 8`);
-        return crop && sample[0]?.[3] === 153 && Math.abs(sample[1]?.[3] - 77) <= 1
-          && [85, 207, 194].every((channel, index) => Math.abs(sample[0][index] - channel) <= 1);
-      }, 'an independently authored image shows signed source crop and both native opacity steps');
-      passed('PPTX-P174', 'PPTX-P175');
-      await shot('checklist-pptx-imported-picture-effects');
-      await toggleMax(false);
+    if (!pptxScenarios.includes(checkPptxPictureResourcesDesktop)) {
+      await checkPptxPictureResourcesDesktop(pptxDesktopContext);
     }
-    // PPTX-PICTURE-APPEARANCE-END
-    // PPTX-PICTURE-RESOURCES-BEGIN
-    {
-      const name = 'pptx-25-picture-sources-and-vector-graphics.pptx';
-      const svg = 'pptx-25-replacement-route.svg';
-      const paper = page => '.document-body .slide-surface[data-document-page="' + page + '"]:not([hidden])';
-      const node = (page, id) => paper(page) + ' [data-slide-text-object="slide:' + id + '"]';
-      const image = (page, id) => node(page, id) + ' .slide-picture-frame > img';
-      const action = label => hit(label, 'button[aria-label=' + JSON.stringify(label) + ']:not(:disabled)');
-      const tab = label => hit(label, '[role=tab][aria-label=' + JSON.stringify(label) + ']');
-      const measure = (selector, axis) => evaluate(`${ui(selector)}?.getBoundingClientRect().${axis}`);
-      await resize(1660, 1000);
-      await until(() => evaluate(`Boolean(${ui('.file-row[aria-label="' + name + '"]')})`), 'PPTX picture resources sample is listed');
-      await openOffice(name, paper(1));
-      const documentId = await activeDocument();
-      const deck = async () => (await host.runtime.dispatch('document.preview', { id: documentId, view: 'workbench' })).content.presentation;
-      const picture = async (page, name) => (await deck()).slides[page - 1].elements.find(item => item.name === name);
-      const north = await picture(1, 'North marker');
-      const cached = await picture(1, 'Cached supplier image');
-      const missing = await picture(1, 'Pending supplier image');
-      const ellipse = await picture(1, 'Status seal');
-      const photo = await picture(2, 'Rendition plate');
-      const peer = await picture(2, 'Repeated north marker');
-      const svgLink = await picture(2, 'Linked SVG proof');
-      const title = await picture(1, 'Title');
-      const raster = async (page, id, mime) => until(() => evaluate(`(() => {
-        const bitmap = ${ui(image(page,id))};
-        return bitmap?.complete && bitmap.naturalWidth > 0 && bitmap.src.startsWith(${JSON.stringify('data:' + mime)});
-      })()`), 'the expected ' + mime + ' image paints for ' + id);
-      await raster(1, north.id, 'image/svg+xml');
-      await raster(1, cached.id, 'image/png');
-      assert.equal(await evaluate(`${ui(image(1,cached.id))}.title`), 'https://example.com/pump/record-17.png');
-      const placeholder = node(1, missing.id) + ' .office-slide-thumbnail-media';
-      await until(() => evaluate(`${ui(placeholder)}?.textContent === "链接图片"`), 'a linked-only image shows its readable placeholder');
-      assert.equal(await evaluate(`${ui(placeholder)}.title`), '../supplier/awaiting-proof.png');
-      assert.equal(await evaluate('performance.getEntriesByType("resource").some(item => /example\\.com\\/pump/u.test(item.name))'), false);
-      passed('PPTX-P172');
-      await valueOf('.slide-picker', '2');
-      await raster(2, peer.id, 'image/svg+xml');
-      await raster(2, svgLink.id, 'image/png');
-      passed('PPTX-P173');
-      await valueOf('.slide-picker', '1');
-      await action('编辑');
-      const selectPage = page => hit('select slide ' + page, '.office-nav [data-slide-number="' + page + '"]');
-      const select = async (page, item, ribbon) => {
-        const selector = node(page, item.id) + '[data-slide-shape]';
-        await until(() => evaluate(`Boolean(${ui(selector)})`), 'the object is selectable on the active page');
-        await evaluate(`${ui(selector)}.scrollIntoView({block:'nearest',inline:'nearest'})`);
-        const point = await until(() => mousePoint(selector), 'the selected picture is hit-testable after layout');
-        await call('Input.dispatchMouseEvent', { type: 'mousePressed', ...point, button: 'left', buttons: 1, clickCount: 1 });
-        await call('Input.dispatchMouseEvent', { type: 'mouseReleased', ...point, button: 'left', clickCount: 1 });
-        await tab(ribbon);
-      };
-      await evaluate(`(() => {
-        const click = HTMLAnchorElement.prototype.click;
-        const createObjectURL = URL.createObjectURL;
-        const captured = new Map();
-        window._slideDownloads = [];
-        URL.createObjectURL = function(blob) {
-          const url = createObjectURL.call(URL, blob);
-          if (blob.type.startsWith('image/')) captured.set(url, blob);
-          return url;
-        };
-        HTMLAnchorElement.prototype.click = function() {
-          const blob = captured.get(this.href);
-          if (!blob || !this.download) return click.call(this);
-          window._slideDownloads.push({ name: this.download, mime: blob.type, blob });
-        };
-        window._restoreSlideDownloads = () => { URL.createObjectURL = createObjectURL; HTMLAnchorElement.prototype.click = click };
-      })()`);
-      const download = async (label, index, filename) => {
-        await action(label);
-        await until(() => evaluate(`window._slideDownloads[${index}]?.name === ${JSON.stringify(filename)}`),
-          'the object command downloads ' + filename);
-      };
-      const exported = index => evaluate(`(async () => {
-        const item = window._slideDownloads[${index}];
-        const bmp = await createImageBitmap(item.blob);
-        const canvas = document.createElement('canvas');
-        canvas.width = bmp.width;
-        canvas.height = bmp.height;
-        const context = canvas.getContext('2d', { willReadFrequently: true });
-        context.drawImage(bmp,0,0);
-        const rgba = (x,y) => Array.from(context.getImageData(x,y,1,1).data);
-        const dark = context.getImageData(0,0,bmp.width,bmp.height).data.filter(
-          (value,index,bytes) => index%4 === 0 && value < 80 && bytes[index+3] > 128).length;
-        return { width:bmp.width, height:bmp.height, center:rgba(Math.floor(bmp.width/2),Math.floor(bmp.height/2)), edge:rgba(0,0), dark,
-          left:rgba(Math.round(bmp.width*.20), Math.round(bmp.height*.28)) };
-      })()`);
-      await select(1, north, '图片格式');
-      await raster(1, north.id, 'image/svg+xml');
-      await download('下载图片源文件', 0, 'North marker.svg');
-      assert.match(await evaluate('window._slideDownloads[0].blob.text()'), /width="240" height="120"/u);
-      await tab('对象格式');
-      await download('导出选中对象图片', 1, 'North marker.png');
-      const picturePng = await exported(1);
-      assert.ok(picturePng.width > 150 && picturePng.height > 90);
-      assert.ok(picturePng.left[1] >= 100 && picturePng.left[1] <= 130 && picturePng.left[2] < 125, JSON.stringify(picturePng));
-      assert.ok(picturePng.width / picturePng.height < 1.9, 'the PNG uses the cropped 350 × 195 object only');
-      await select(1, ellipse, '对象格式');
-      await download('导出选中对象图片', 2, 'Status seal.png');
-      const ellipsePng = await exported(2);
-      assert.ok(Math.abs(ellipsePng.width / ellipsePng.height - 1) < .04);
-      assert.deepEqual(ellipsePng.center, [223,171,80,255]);
-      assert.equal(ellipsePng.edge[3], 0, 'outside the ellipse remains transparent');
-      await select(1, title, '对象格式');
-      await download('导出选中对象图片', 3, 'Title.png');
-      const titlePng = await exported(3);
-      assert.ok(titlePng.dark > 100, 'native text is painted in the exported object');
-      await evaluate('window._restoreSlideDownloads()');
-      passed('PPTX-E200');
-
-      await select(1, north, '图片格式');
-      const prior = await measure(node(1, north.id), 'width');
-      await action('还原原始尺寸');
-      await until(async () => (await picture(1, north.name)).bounds.width === 2286000 && (await measure(node(1,north.id), 'width')) < prior * .80,
-        'restoring SVG size updates both native xfrm and canvas');
-      assert.deepEqual((await picture(1,north.name)).crop, north.crop);
-      await selectPage(2);
-      await select(2, photo, '图片格式');
-      await action('还原原始尺寸');
-      await until(async () => (await picture(2, photo.name)).bounds.width === photo.naturalSize.width, 'restore uses the photo layer DPI');
-      passed('PPTX-E199');
-
-      await select(2, peer, '图片格式');
-      assert.equal(await evaluate(`${ui('button[aria-label="还原原始尺寸"]')}?.disabled`), true, 'an authored aspect lock prevents changing its ratio');
-      const chooseVector = async label => {
-        await action(label);
-        await until(() => evaluate('Boolean(' + pickerAddress + ')'), 'SVG picker opens');
-        await evaluate(`(() => { const address = ${pickerAddress}; address.value = ${JSON.stringify(project)}; address.form.requestSubmit() })()`);
-        await waitForFolder(project);
-        const row = pickerRow(join(project, svg));
-        await until(() => evaluate('Boolean(' + row + ')'), 'picker lists the test1 SVG file');
-        await evaluate(`${row}.click(); ${pathPicker}.querySelector('.path-picker-accept').click()`);
-        await until(() => evaluate('!' + pathPicker), 'SVG chosen and native transaction completed');
-      };
-      await selectPage(1);
-      await select(1, north, '图片格式');
-      await chooseVector('替换矢量图形');
-      await until(async () => (await picture(1, north.name))?.pictureSources.vector.resourceId !== north.pictureSources.vector.resourceId,
-        'the same graphic has the replacement asset');
-      assert.deepEqual((await picture(1,north.name)).crop, north.crop);
-      passed('PPTX-E202');
-      await tab('插入');
-      await chooseVector('矢量图形');
-      const inserted = await until(() => picture(1, svg), 'the newly inserted native vector object appears');
-      await raster(1, inserted.id, 'image/svg+xml');
-      const savedSvg = readFileSync(join(project, svg));
-      await saveDocument();
-      const saved = readFileSync(join(project, name));
-      const zip = unzipSync(saved);
-      for (const edited of [await picture(1, north.name), inserted]) {
-        assert.deepEqual(Buffer.from(zip[edited.pictureSources.vector.resourceId]), savedSvg);
-        const png = await loadImage(Buffer.from(zip[edited.pictureSources.fallbackResourceId]));
-        const canvas = createCanvas(1, 1);
-        const context = canvas.getContext('2d');
-        context.drawImage(png, 30, 30, 1, 1, 0, 0, 1, 1);
-        assert.deepEqual([...context.getImageData(0, 0, 1, 1).data], [112,70,136,255]);
-      }
-      assert.deepEqual((await picture(2,peer.name)).pictureSources, peer.pictureSources);
-      const packedOriginal = unzipSync(readFileSync(join(mediaFixture, '__echoink_document_fixtures__', 'pptx', name)));
-      for (const part of [peer.resourceId, peer.pictureSources.vector.resourceId, photo.pictureSources.original.resourceId]) {
-        assert.deepEqual(zip[part], packedOriginal[part]);
-      }
-      assert.match(Buffer.from(zip['ppt/slides/_rels/slide1.xml.rels']).toString(), /TargetMode="External"/u);
-      assert.match(Buffer.from(zip['ppt/slides/slide2.xml']).toString(), /<a14:imgLayer r:embed="rIdOriginalBitmap">/u);
-      passed('PPTX-P177', 'PPTX-E201');
-      if (process.env.MOKREW_TEST_SCREENSHOTS) writeFileSync(join(process.env.MOKREW_TEST_SCREENSHOTS, 'checklist-pptx-25-desktop-saved.pptx'), saved);
-      await shot('checklist-pptx-picture-resources');
-      await toggleMax(false);
-      await resize(1280, 900);
+    const { checkPptxSvgPaintDesktop } = await import('./check-pptx-svg-paint-desktop.mjs');
+    if (!pptxScenarios.includes(checkPptxSvgPaintDesktop)) {
+      await checkPptxSvgPaintDesktop(pptxDesktopContext);
     }
-    // PPTX-PICTURE-RESOURCES-END
-    // PPTX-VECTOR-PAINT-BEGIN
-    {
-      const name = 'pptx-26-icon-paint-and-shared-vector-resources.pptx';
-      const paper = page => '.document-body .slide-surface[data-document-page="' + page + '"]:not([hidden])';
-      const node = (page, id) => paper(page) + ' [data-slide-text-object="slide:' + id + '"]';
-      const image = (page, id) => node(page, id) + ' .slide-picture-frame > img';
-      const button = caption => 'button[aria-label=' + JSON.stringify(caption) + ']:not(:disabled)';
-      await resize(1780, 1000);
-      await openOffice(name, paper(1));
-      const documentId = await activeDocument();
-      const deck = async () => (await host.runtime.dispatch('document.preview', { id: documentId, view: 'workbench' })).content.presentation;
-      const picture = async (page, name) => (await deck()).slides[page - 1].elements.find(item => item.name === name);
-      const working = await picture(1, 'Working gate icon');
-      const same = await picture(1, 'Same slide peer');
-      const theme = await picture(1, 'Theme outline peer');
-      const peer = await picture(2, 'Cross slide peer');
-      const initial = readFileSync(join(project, name));
-      const originalArchive = unzipSync(initial);
-      const readPixel = (selector, x, y) => evaluate(`(() => {
-        const source = ${ui(selector)};
-        if (!source?.complete || !source.naturalWidth) return [];
-        const canvas = document.createElement('canvas');
-        canvas.width = 288;
-        canvas.height = 176;
-        const context = canvas.getContext('2d', { willReadFrequently: true });
-        context.drawImage(source, 0, 0, canvas.width, canvas.height);
-        return Array.from(context.getImageData(${x}, ${y}, 1, 1).data);
-      })()`);
-      const expectedPixel = async (shape, xy, rgba, label) => until(async () => {
-        const result = await readPixel(image(1, shape.id), ...xy);
-        return result.length === 4 && rgba.every((channel, index) => Math.abs(result[index] - channel) <= 2);
-      }, label);
-
-      const fillBefore = [233, 221, 200, 255];
-      const fillAfter = [224, 92, 79, 255];
-      const strokeBefore = [55, 103, 124, 255];
-      const strokeAfter = [100, 62, 137, 255];
-      const body = [65, 94], route = [58, 127];
-      await expectedPixel(working, body, fillBefore, 'authored CSS provides the input shape fill');
-      await expectedPixel(working, route, strokeBefore, 'currentColor supplies the authored dashed stroke');
-      await hit('open SVG paint editing', 'button.document-mode[aria-label="编辑"]');
-      const tab = '[role=tab][aria-label="图片格式"]';
-      const selectGraphic = async () => {
-        const selector = node(1, working.id) + '[data-slide-shape]';
-        await until(() => evaluate(`Boolean(${ui(selector)})`), 'the SVG picture enters edit mode before selection');
-        const point = await until(() => mousePoint(selector), 'native graphic can be hit after its page mounts');
-        await call('Input.dispatchMouseEvent', { type: 'mousePressed', ...point, button: 'left', buttons: 1, clickCount: 1 });
-        await call('Input.dispatchMouseEvent', { type: 'mouseReleased', ...point, button: 'left', clickCount: 1 });
-        await hit('open the picture format ribbon', tab);
-      };
-      const change = async (title, values) => {
-        await hit(title, button(title));
-        await until(() => evaluate('Boolean(' + ui('.form-popover form') + ')'), 'open the SVG paint form');
-        await evaluate(`(() => {
-          const form = document.querySelector('.form-popover form');
-          for (const [name, value] of Object.entries(${JSON.stringify(values)})) form.querySelector('[aria-label="' + name + '"]').value = value;
-          form.requestSubmit();
-        })()`);
-      };
-      await selectGraphic();
-      await change('图标填充', { '填充颜色': '#e05c4f' });
-      await expectedPixel(working, body, fillAfter, 'native SVG fill takes precedence over authored class color');
-      await expectedPixel(working, [101, 67], fillAfter, 'the graphic fill recolors a painted gradient without losing its definition');
-      await expectedPixel(working, [228, 55], fillAfter, 'inherited currentColor uses the edited fill');
-      await expectedPixel(working, route, strokeBefore, 'filling the graphic leaves its stroke unchanged');
-      await expectedPixel(same, body, fillBefore, 'same-slide picture with shared source retains its original fill');
-      const filled = await picture(1, working.name);
-      assert.notDeepEqual(filled.pictureSources, working.pictureSources);
-      assert.deepEqual(filled.crop, working.crop);
-      assert.deepEqual(filled.bounds, working.bounds);
-      assert.deepEqual(filled.clickAction, working.clickAction);
-      await hit('undo SVG fill', button('撤销'));
-      await expectedPixel(working, body, fillBefore, 'undo restores the authored graphic');
-      await hit('redo SVG fill', button('重做'));
-      await expectedPixel(working, body, fillAfter, 'redo restores the same saved SVG appearance');
-      await saveDocument();
-      const filledFile = readFileSync(join(project, name));
-      passed('PPTX-E203');
-
-      await selectGraphic();
-      await change('图标描边', { '描边颜色': '#643e89', '描边宽度（SVG 单位）': '8' });
-      await expectedPixel(working, route, strokeAfter, 'SVG outline recolors the existing open dashed path');
-      await expectedPixel(working, [101, 67], fillAfter, 'stroke width mutation keeps the previously edited fill');
-      await expectedPixel(same, route, strokeBefore, 'other pictures retain their original outline');
-      const stroked = await picture(1, working.name);
-      for (const [page, previous] of [[1, same], [1, theme], [2, peer]]) {
-        assert.deepEqual(await picture(page, previous.name), previous, previous.name);
-      }
-      assert.deepEqual(stroked.crop, working.crop);
-      assert.deepEqual(stroked.bounds, working.bounds);
-      assert.deepEqual(stroked.clickAction, working.clickAction);
-      await saveDocument();
-      const final = readFileSync(join(project, name));
-      const packed = unzipSync(final);
-      const originalVector = working.pictureSources.vector.resourceId;
-      const originalFallback = working.pictureSources.fallbackResourceId;
-      for (const part of [originalVector, originalFallback, 'ppt/slides/slide2.xml', 'ppt/slides/slide3.xml',
-        'ppt/slides/_rels/slide2.xml.rels', 'ppt/slides/_rels/slide3.xml.rels']) {
-        assert.deepEqual(packed[part], originalArchive[part], part);
-      }
-      const afterVector = Buffer.from(packed[stroked.pictureSources.vector.resourceId]).toString();
-      assert.match(afterVector, /id="upper-bolt"[^>]*fill:#e05c4f !important/u);
-      assert.match(afterVector, /id="route"[^>]*stroke:#643e89 !important;stroke-width:8 !important/u);
-      assert.doesNotMatch(afterVector, /id="(?:clip-geometry|latch-mask-hole)"[^>]* !important/u);
-      assert.match(afterVector, /id="meter"[^>]*fill="url\(#display\) #438f80"/u);
-      assert.match(afterVector, /stroke-dasharray="11 6"/u);
-      const png = await loadImage(Buffer.from(packed[stroked.pictureSources.fallbackResourceId]));
-      const canvas = createCanvas(288, 176);
-      const context = canvas.getContext('2d');
-      context.drawImage(png, 0, 0, 288, 176);
-      const rgba = ([x, y]) => [...context.getImageData(x, y, 1, 1).data];
-      assert.deepEqual(rgba([101, 67]), fillAfter, 'the synchronized compatibility raster has the selected fill');
-      assert.deepEqual(rgba(route), strokeAfter, 'the compatibility raster has the selected stroke');
-      const reopenedPath = join(project, 'pptx-26-saved-check.pptx');
-      writeFileSync(reopenedPath, final);
-      const reopened = await host.runtime.dispatch('document.open', { workspace: workspace.id, path: reopenedPath });
-      const savedDeck = (await host.runtime.dispatch('document.preview', { id: reopened.id, view: 'workbench' })).content.presentation;
-      const reopenedGraphic = savedDeck.slides[0].elements.find(item => item.name === working.name);
-      assert.deepEqual(reopenedGraphic.pictureSources, stroked.pictureSources);
-      assert.deepEqual(reopenedGraphic.bounds, working.bounds);
-      if (process.env.MOKREW_TEST_SCREENSHOTS) {
-        writeFileSync(join(process.env.MOKREW_TEST_SCREENSHOTS, 'checklist-pptx-26-desktop-fill.pptx'), filledFile);
-        writeFileSync(join(process.env.MOKREW_TEST_SCREENSHOTS, 'checklist-pptx-26-desktop-styled.pptx'), final);
-      }
-      await shot('checklist-pptx-26-graphic-paint');
-      passed('PPTX-E204');
-      await toggleMax(false);
-      await resize(1280, 900);
-    }
-    // PPTX-VECTOR-PAINT-END
     // PPTX-READING-ORDER-BEGIN
     {
       const name = 'pptx-27-decorative-reading-order-and-group-layers.pptx';
@@ -7111,420 +6405,11 @@ try {
       await resize(1280, 900);
     }
     // PPTX-READING-ORDER-END
-    // PPTX-NATIVE-TABLE-BEGIN
-    {
-      const name = 'pptx-28-native-table-valve-handover.pptx';
-      const paper = page => '.document-body .slide-surface[data-document-page="' + page + '"]:not([hidden])';
-      const table = page => paper(page) + ' .office-slide-table';
-      const caption = label => 'button[aria-label=' + JSON.stringify(label) + ']';
-      const ribbonTab = label => hit(label, '[role=tab][aria-label=' + JSON.stringify(label) + ']');
-      const ready = async (page, rows, columns) => until(() => evaluate(`(() => {
-        const table = ${ui(table(page))};
-        return table?.rows.length === ${rows} && table?.querySelectorAll('col').length === ${columns};
-      })()`), 'the current slide displays a ' + rows + '×' + columns + ' native table');
-      const edit = async () => {
-        await hit('enter editable presentation', caption('编辑') + '.document-mode');
-        await until(() => evaluate('Boolean(' + ui('.document-body [data-slide-shape]') + ')'), 'the presentation edit surface is ready');
-      };
-      const page = async index => {
-        const nav = '.office-nav [data-slide-number="' + index + '"]';
-        await hit('select slide ' + index, nav);
-        await until(() => evaluate('Boolean(' + ui(nav + '[aria-current="page"]') + ' && ' + ui(paper(index)) + ')'),
-          'slide ' + index + ' is the active editor page');
-        await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
-      };
-      const cell = async (row, column, id = 6, pageNumber = 1) => hit('select table cell in row ' + (row + 1),
-        paper(pageNumber) + ' [data-slide-cell="' + id + ':cell:' + row + ':' + column + '"]');
-      const archive = path => unzipSync(readFileSync(path));
-      const originalPath = join(project, name);
-      const source = archive(originalPath);
-      const assertChanges = (path, part) => {
-        const edited = archive(path);
-        assert.deepEqual(Object.keys(edited).sort(), Object.keys(source).sort());
-        assert.deepEqual(Object.keys(edited).filter(key => !Buffer.from(edited[key]).equals(Buffer.from(source[key]))), [part]);
-        return Buffer.from(edited[part]).toString();
-      };
-      const capture = (file, path) => {
-        if (process.env.MOKREW_TEST_SCREENSHOTS) copyFileSync(path, join(process.env.MOKREW_TEST_SCREENSHOTS, file));
-      };
-      await resize(1690, 1050);
-      await openOffice(nativeTableCreatedFixture, paper(1));
-      await edit();
-      await page(2);
-      await ribbonTab('插入');
-      await hit('open original native table insertion dialog', caption('表格'));
-      await evaluate(`(() => {
-        const rows = ${ui('.form-popover input[aria-label="行数"]')};
-        rows.value = '3'; rows.form.querySelector('[aria-label="列数"]').value = '4'; rows.form.requestSubmit()
-      })()`);
-      await ready(2,3,4);
-      await until(() => evaluate('document.activeElement.matches("td[data-slide-cell$=\\":0:0\\"]")'), 'new table focuses its first blank cell');
-      await saveDocument();
-      const createdPath = join(project, nativeTableCreatedFixture);
-      assert.match(assertChanges(createdPath, 'ppt/slides/slide2.xml'), /<a:graphicData uri="http:\/\/schemas\.openxmlformats\.org\/drawingml\/2006\/table"><a:tbl>/u);
-      capture('pptx-28-ui-e223.pptx', createdPath);
-      await hit('select the first saved table cell', table(2) + ' td');
-      await evaluate(`(() => {
-        const cell = ${ui(table(2) + ' td')};
-        cell.focus(); cell.dispatchEvent(new KeyboardEvent('keydown',{ key:'F2', bubbles:true }));
-        const inline = cell.querySelector('textarea.document-inline-input');
-        inline.value = 'Witness recorded';
-        inline.dispatchEvent(new KeyboardEvent('keydown',{ key:'Enter', bubbles:true, cancelable:true }));
-      })()`);
-      await until(() => evaluate(ui(table(2) + ' td') + '?.textContent === "Witness recorded"'), 'native inserted table cell supports editing');
-      await saveDocument();
-      assert.match(assertChanges(createdPath, 'ppt/slides/slide2.xml'), /<a:t>Witness recorded<\/a:t>/u);
-      passed('PPTX-E223');
-      await shot('checklist-pptx-28-create-table');
-      await toggleMax(false);
-      await openOffice(name, paper(1));
-      await edit();
-      await ready(1,5,5);
-      const editUi = async (row, col, label) => {
-        await cell(row,col);
-        await ribbonTab('表格工具');
-        await hit(label, caption(label) + ':not(:disabled)');
-      };
-      const undoTrack = (rows, cols) => hit('undo native grid change', '.office-quick-actions ' + caption('撤销') + ':not(:disabled)')
-        .then(() => ready(1,rows,cols));
-      const focus = (row,col) => until(() => evaluate(`document.activeElement.dataset.slideCell === "6:cell:${row}:${col}"`),
-        'focus follows the new logical table track');
-      const anchor = () => evaluate('Array.from(' + ui('[data-slide-cell="6:cell:1:1"]')
-        + '?.children ?? [], paragraph => paragraph.textContent).join("\\n")');
-      await editUi(1,3,'向下插入行');
-      await ready(1,6,5);
-      await focus(2,3);
-      assert.equal(await evaluate(ui('[data-slide-cell="6:cell:1:1"]') + '.rowSpan'),3);
-      await undoTrack(5,5);
-      await hit('redo native row edit', '.office-quick-actions ' + caption('重做') + ':not(:disabled)');
-      await ready(1,6,5);
-      await saveDocument();
-      assert.match(assertChanges(originalPath, 'ppt/slides/slide1.xml'), /<a:ext cx="7686675" cy="3867150"\/>/u);
-      capture('pptx-28-ui-e224.pptx', originalPath);
-      passed('PPTX-E224');
-      await shot('checklist-pptx-28-row-through-merge');
-      await undoTrack(5,5);
-      await editUi(3,1,'向右插入列');
-      await ready(1,5,6);
-      await focus(3,2);
-      assert.equal(await evaluate(ui('[data-slide-cell="6:cell:1:1"]') + '.colSpan'),3);
-      await saveDocument();
-      assert.match(assertChanges(originalPath, 'ppt/slides/slide1.xml'), /<a:gridCol w="809625">/u);
-      capture('pptx-28-ui-e225.pptx', originalPath);
-      passed('PPTX-E225');
-      await undoTrack(5,5);
-      await editUi(1,3,'删除行');
-      await ready(1,4,5);
-      assert.match(await anchor(), /WEST BAY\s+Pressure isolated/u);
-      assert.equal(await evaluate(ui('[data-slide-cell="6:cell:1:1"]') + '.colSpan'), 2);
-      await saveDocument();
-      const deletedRow = assertChanges(originalPath, 'ppt/slides/slide1.xml');
-      assert.match(deletedRow, /<a:ext cx="7686675" cy="2457450"\/>/u);
-      assert.doesNotMatch(deletedRow, /<a:t>N\. Chen<\/a:t>/u);
-      capture('pptx-28-ui-e226.pptx', originalPath);
-      passed('PPTX-E226');
-      await undoTrack(5,5);
-      await editUi(3,1,'删除列');
-      await ready(1,5,4);
-      assert.match(await anchor(), /WEST BAY\s+Pressure isolated/u);
-      assert.equal(await evaluate(ui('[data-slide-cell="6:cell:1:1"]') + '.rowSpan'),2);
-      await saveDocument();
-      const deletedColumn = assertChanges(originalPath, 'ppt/slides/slide1.xml');
-      assert.doesNotMatch(deletedColumn, /<a:t>Tag set<\/a:t>/u);
-      assert.match(deletedColumn, /<a:gridCol w="3295650">/u);
-      capture('pptx-28-ui-e227.pptx', originalPath);
-      copyFileSync(originalPath, join(project,nativeTableOpenedFixture));
-      await toggleMax(false);
-      await openOffice(nativeTableOpenedFixture, paper(1));
-      await ready(1,5,4);
-      await edit();
-      await page(3);
-      await cell(0,0,6,3);
-      await ribbonTab('表格工具');
-      assert.equal(await evaluate(ui(caption('删除行')) + '.disabled && ' + ui(caption('删除列')) + '.disabled'),true);
-      await cell(0,0,7,3);
-      assert.equal(await evaluate(ui(caption('向上插入行')) + '.disabled || ' + ui(caption('向左插入列')) + '.disabled'),false);
-      await readable('edited native table deck returns to read mode');
-      passed('PPTX-E227');
-      await toggleMax(false);
-      await resize(1280, 900);
+    const { checkPptxNativeTablesDesktop } = await import('./check-pptx-native-tables-desktop.mjs');
+    if (!pptxScenarios.includes(checkPptxNativeTablesDesktop)) {
+      await checkPptxNativeTablesDesktop({ activeDocument, evaluate, hit, host, openOffice, passed, project, readable, reopenSavedOffice,
+        resize, saveDocument, shot, toggleMax, ui, until, valueOf });
     }
-    // PPTX-NATIVE-TABLE-END
-    // PPTX-TABLE-RANGE-BEGIN
-    {
-      const name = 'pptx-29-native-table-selection-and-margins.pptx';
-      const paper = page => '.document-body .slide-surface[data-document-page="' + page + '"]:not([hidden])';
-      const cell = (page,row,col) => paper(page) + ' [data-slide-cell="6:cell:' + row + ':' + col + '"]';
-      const caption = label => 'button[aria-label=' + JSON.stringify(label) + ']';
-      const tab = () => hit('table tools ribbon', '[role=tab][aria-label="表格工具"]');
-      const page = async index => {
-        const nav = '.office-nav [data-slide-number="' + index + '"]';
-        await hit('select slide ' + index, nav);
-        await until(() => evaluate('Boolean(' + ui(nav + '[aria-current="page"]') + ' && ' + ui(paper(index)) + ')'),
-          'slide ' + index + ' is the active editor page');
-        await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
-      };
-      const set = async (label, fields) => {
-        await hit(label, caption(label) + ':not(:disabled)');
-        await evaluate(`(() => {
-          const values = ${JSON.stringify(fields)};
-          const form = document.querySelector('.form-popover form') || document.querySelector('form.form-popover');
-          for (const [label,value] of Object.entries(values)) form.querySelector('[aria-label=' + JSON.stringify(label) + ']').value = value;
-          form.requestSubmit();
-        })()`);
-      };
-      const undoGrid = async predicate => {
-        await hit('undo native table edit', '.office-quick-actions ' + caption('撤销') + ':not(:disabled)');
-        await until(() => evaluate(predicate), 'table returns to its authored grid');
-      };
-      const path = join(project,name);
-      const old = unzipSync(readFileSync(path));
-      const save = async (code, slide) => {
-        await saveDocument();
-        const bytes = readFileSync(path);
-        const changed = unzipSync(bytes);
-        assert.deepEqual(Object.keys(changed).sort(), Object.keys(old).sort());
-        assert.deepEqual(Object.keys(old).filter(key => !Buffer.from(changed[key]).equals(Buffer.from(old[key]))),
-          ['ppt/slides/slide' + slide + '.xml']);
-        if (process.env.MOKREW_TEST_SCREENSHOTS) writeFileSync(join(process.env.MOKREW_TEST_SCREENSHOTS, 'pptx-29-ui-e' + code + '.pptx'), bytes);
-      };
-      await resize(1690,1050);
-      await openOffice(name,paper(1));
-      await hit('enter editable presentation',caption('编辑') + '.document-mode');
-      await until(() => evaluate('Boolean(' + ui(paper(1) + ' [data-slide-shape="6"]') + ')'), 'native table edit surface is mounted');
-      await hit('select bottom-right merge corner',cell(1,2,3));
-      await tab();
-      await set('合并到单元格',{'目标行 × 列':'6:cell:1:1'});
-      const merged = ui(cell(1,1,1));
-      await until(() => evaluate(merged + '?.rowSpan === 2 && ' + merged + '?.colSpan === 3'), 'reverse-corner merge spans two rows and three columns');
-      const contents = ['Pressure stable','Seal verified','WO record','Barrier fitted','Rotor isolated','Mate confirmed'];
-      const appearance = await evaluate(`(() => {
-        const lines = Array.from(${merged}.querySelectorAll(':scope > .slide-table-paragraph'));
-        return lines.map(line => {
-          const style = getComputedStyle(line.firstElementChild);
-          return { text:line.textContent, weight:style.fontWeight, color:style.color, top:line.getBoundingClientRect().top };
-        });
-      })()`);
-      assert.deepEqual(appearance.map(line => line.text), contents);
-      assert.deepEqual(appearance.map(line => line.weight), ['700','400','400','400','400','700']);
-      assert.equal(appearance[5].color, 'rgb(155, 74, 50)');
-      assert.ok(appearance.slice(1).every((line,index) => line.top > appearance[index].top));
-      assert.deepEqual(await evaluate(`(() => {
-        const cell = ${merged};
-        const link = cell.querySelector('a');
-        const click = new MouseEvent('click',{ bubbles:true, cancelable:true, detail:1 });
-        link.dispatchEvent(click);
-        return [link.href, link.target, link.rel, click.defaultPrevented, cell.getAttribute('aria-selected')];
-      })()`), ['https://example.org/intake/work-order-2917','_blank','noopener noreferrer',true,'true']);
-      assert.deepEqual(await evaluate(`(() => {
-        const cell = ${merged};
-        cell.dispatchEvent(new KeyboardEvent('keydown',{ key:'F2', bubbles:true }));
-        const inline = cell.querySelector('textarea.document-inline-input');
-        const state = [inline.readOnly, inline.value.split('\\n')];
-        inline.dispatchEvent(new KeyboardEvent('keydown',{ key:'Escape', bubbles:true, cancelable:true }));
-        return state;
-      })()`), [true,contents]);
-      await save(228,1);
-      await shot('checklist-pptx-29-merge-rich-cells');
-      passed('PPTX-E228');
-      await undoGrid(merged + '?.rowSpan === 1');
-      await page(2);
-      await hit('select native two-by-three merge root',cell(2,1,1));
-      await tab();
-      await hit('split the native merged area',caption('拆分合并单元格') + ':not(:disabled)');
-      const peer = ui(cell(2,2,3));
-      await until(() => evaluate('Boolean(' + peer + ')'), 'the old covered cell becomes selectable');
-      assert.equal(await evaluate(ui(cell(2,3,0)) + '.rowSpan'), 2);
-      await save(229,2);
-      passed('PPTX-E229');
-      await undoGrid('!(' + peer + ')');
-      const id = await activeDocument();
-      const table = async () => (await host.runtime.dispatch('document.preview',{ id,view:'workbench' })).content.presentation.slides[1].elements.find(shape => shape.type === 'table');
-      await hit('select the table','' + cell(2,2,5));
-      await tab();
-      await set('分布行高',{'起点':'6:row:1','终点':'6:row:3'});
-      await until(async () => (await table()).rows[1].height === 1003301, 'selected row heights share the exact native total');
-      await save(230,2);
-      passed('PPTX-E230');
-      await hit('undo selected row distribution','.office-quick-actions ' + caption('撤销') + ':not(:disabled)');
-      await until(async () => (await table()).rows[1].height === 1038225, 'row height roundtrip through undo');
-      await hit('select the table again',cell(2,2,5));
-      await tab();
-      await set('分布列宽',{'起点':'6:column:3','终点':'6:column:1'});
-      await until(async () => (await table()).columns[1].width === 1504951, 'selected columns share the exact native total');
-      await save(231,2);
-      passed('PPTX-E231');
-      await hit('undo selected column distribution','.office-quick-actions ' + caption('撤销') + ':not(:disabled)');
-      await until(async () => (await table()).columns[1].width === 1447800, 'column width roundtrip through undo');
-      await hit('select witness cell',cell(2,2,5));
-      await tab();
-      await set('单元格边距',{'左（pt）':'0','右（pt）':'18.75','上（pt）':'13.5','下（pt）':'0'});
-      const padding = () => evaluate(`(() => { const node = ${ui(cell(2,2,5))}; const style=getComputedStyle(node);
-        return [style.paddingLeft,style.paddingBottom,parseFloat(style.paddingTop)] })()`);
-      await until(async () => (await padding())[0] === '0px', 'the native zero left margin is visible on the canvas');
-      assert.equal((await padding())[1],'0px');
-      assert.ok((await padding())[2] > 10);
-      await save(232,2);
-      copyFileSync(path,join(project,tableRangeReopened));
-      await toggleMax(false);
-      await openOffice(tableRangeReopened,paper(1));
-      await until(() => evaluate('Boolean(' + ui(cell(2,2,5)) + ')'), 'reopened canvas exposes the saved witness cell');
-      assert.equal((await padding())[0],'0px');
-      await shot('checklist-pptx-29-cell-margins');
-      passed('PPTX-E232');
-      await toggleMax(false);
-      await resize(1280,900);
-    }
-    // PPTX-TABLE-RANGE-END
-    // PPTX-TABLE-PAINT-BEGIN
-    {
-      const name = 'pptx-30-native-table-borders-fills-and-style-presets.pptx';
-      const style = '{4979EA45-A50F-4C83-9EFB-151D836DB509}';
-      const paper = page => '.document-body .slide-surface[data-document-page="' + page + '"]:not([hidden])';
-      const cell = (page,row,col,shape = 6) => paper(page) + ' [data-slide-cell="' + shape + ':cell:' + row + ':' + col + '"]';
-      const caption = label => 'button[aria-label=' + JSON.stringify(label) + ']';
-      const properties = (page,label) => paper(page) + ' [data-slide-shape="6"] [data-slide-table-border="' + label + '"]';
-      const mode = async () => {
-        await hit('enter editable presentation',caption('编辑') + '.document-mode');
-        await until(() => evaluate('Boolean(' + ui('.document-body [data-slide-shape="6"]') + ')'), 'editable native table is mounted');
-      };
-      const tab = () => hit('table tools ribbon', '[role=tab][aria-label="表格工具"]');
-      const brightness = (page,row,col,shape) => evaluate('getComputedStyle(' + ui(cell(page,row,col,shape)) + ').backgroundColor');
-      const waitColor = (page,row,col,color) => until(async () => await brightness(page,row,col) === color, 'selected table displays ' + color);
-      const page = async index => {
-        const nav = '.office-nav [data-slide-number="' + index + '"]';
-        await hit('select slide ' + index, nav);
-        await until(() => evaluate('Boolean(' + ui(nav + '[aria-current="page"]') + ' && ' + ui(paper(index)) + ')'),
-          'slide ' + index + ' is active');
-      };
-      const set = async (label, fields) => {
-        await hit(label, caption(label) + ':not(:disabled)');
-        await evaluate(`(() => {
-          const form = document.querySelector('.form-popover form') || document.querySelector('form.form-popover');
-          for (const [label,value] of Object.entries(${JSON.stringify(fields)})) {
-            const input = form.querySelector('[aria-label=' + JSON.stringify(label) + ']');
-            input.value = value;
-          }
-          form.requestSubmit();
-        })()`);
-      };
-      const selectPreset = id => evaluate(`(() => {
-        const choices = document.querySelector('select[aria-label="预设表格样式"]');
-        choices.value = ${JSON.stringify(id)};
-        choices.dispatchEvent(new Event('change',{bubbles:true}));
-      })()`);
-      const undo = () => hit('undo native paint edit', '.office-quick-actions ' + caption('撤销') + ':not(:disabled)');
-      const path = join(project,name);
-      const original = unzipSync(readFileSync(path));
-      const save = async (code,pageNumber) => {
-        await saveDocument();
-        const bytes = readFileSync(path);
-        const changed = unzipSync(bytes);
-        assert.deepEqual(Object.keys(changed).sort(), Object.keys(original).sort());
-        assert.deepEqual(Object.keys(original).filter(key => !Buffer.from(changed[key]).equals(Buffer.from(original[key]))),
-          ['ppt/slides/slide' + pageNumber + '.xml']);
-        if (process.env.MOKREW_TEST_SCREENSHOTS) writeFileSync(join(process.env.MOKREW_TEST_SCREENSHOTS, 'pptx-30-ui-' + code + '.pptx'), bytes);
-      };
-      await resize(1690,1050);
-      await openOffice(name,paper(1));
-      await mode();
-      await hit('select merged isolation record',cell(1,1,1));
-      await tab();
-      await waitColor(1,1,1,'rgb(221, 233, 243)');
-      await set('单元格边框',{'边框位置':'outside','线型':'dash','线宽（pt）':'2.5','边框颜色':'#aa3056'});
-      const outline = () => evaluate(`Array.from(document.querySelectorAll(${JSON.stringify(paper(1) + ' [data-slide-table-border][stroke="#AA3056"]')}), node => ({
-        edge:node.dataset.slideTableBorder,dash:getComputedStyle(node).strokeDasharray,width:parseFloat(getComputedStyle(node).strokeWidth)
-      }))`);
-      await until(async () => (await outline()).length === 8, 'all four native merged sides show two dashed segments');
-      const borderEdges = (await outline()).map(segment => segment.edge);
-      assert.deepEqual(borderEdges.sort(),['h:1:1','h:1:2','h:3:1','h:3:2','v:1:1','v:1:3','v:2:1','v:2:3']);
-      assert.ok((await outline()).every(segment => segment.dash !== 'none' && segment.width > 2.5));
-      assert.equal(await evaluate(ui(properties(1,'h:2:1')) + ' === null'),true);
-      await save('e233',1);
-      await shot('checklist-pptx-30-merged-outline');
-      passed('PPTX-E233');
-      await undo();
-      await until(async () => (await outline()).length === 0, 'undo removes dashed merged border');
-      await hit('select merged cell after the undo',cell(1,1,1));
-      await tab();
-      await set('单元格边框',{'边框位置':'outside','线型':'none'});
-      await until(() => evaluate(ui(properties(1,'v:1:1')) + ' === null'), 'an explicit no-border suppresses the inherited line');
-      await save('e233-none',1);
-      await undo();
-      await until(() => evaluate('Boolean(' + ui(properties(1,'v:1:1')) + ')'), 'undo restores the inherited border');
-      await hit('select fill target',cell(1,1,1));
-      await tab();
-      await set('单元格填充',{'填充方式':'theme','主题色':'accent4'});
-      await waitColor(1,1,1,'rgb(169, 220, 232)');
-      await save('e234',1);
-      await shot('checklist-pptx-30-theme-fill');
-      passed('PPTX-E234');
-      await undo();
-      await waitColor(1,1,1,'rgb(221, 233, 243)');
-      await hit('select no-fill target',cell(1,1,1));
-      await tab();
-      await set('单元格填充',{'填充方式':'none'});
-      await waitColor(1,1,1,'rgba(0, 0, 0, 0)');
-      await save('e234-none',1);
-      await undo();
-      await waitColor(1,1,1,'rgb(221, 233, 243)');
-      await hit('select a custom fill target',cell(1,1,1));
-      await tab();
-      await set('单元格填充',{'填充方式':'rgb','颜色':'#a9dce8'});
-      await waitColor(1,1,1,'rgb(169, 220, 232)');
-      await save('e234-rgb',1);
-      await undo();
-      await waitColor(1,1,1,'rgb(221, 233, 243)');
-      await page(2);
-      await hit('select the main native table',cell(2,1,1));
-      await tab();
-      await waitColor(2,0,0,'rgb(35, 111, 120)');
-      assert.equal(await brightness(2,2,3), 'rgb(246, 220, 171)');
-      assert.equal(await evaluate('Array.from(document.querySelectorAll("select[aria-label=预设表格样式] option")).find(o => o.value === ' + JSON.stringify(style) + ').textContent'), 'Outage review');
-      await selectPreset(style);
-      await waitColor(2,0,0,'rgb(115, 80, 155)');
-      assert.equal(await brightness(2,1,1), 'rgb(215, 230, 201)');
-      assert.equal(await brightness(2,2,3), 'rgb(246, 220, 171)');
-      const header = await evaluate('getComputedStyle(' + ui(cell(2,0,1) + ' .slide-table-paragraph > span') + ').color');
-      assert.equal(header,'rgb(255, 255, 255)');
-      await save('e235',2);
-      await shot('checklist-pptx-30-style-preset');
-      passed('PPTX-E235');
-      await undo();
-      await waitColor(2,0,0,'rgb(35, 111, 120)');
-      await page(3);
-      await hit('select the painted witness register',cell(3,1,1));
-      await tab();
-      await waitColor(3,1,1,'rgb(246, 220, 171)');
-      assert.match(await evaluate('getComputedStyle(' + ui(cell(3,3,2)) + ').backgroundImage'), /repeating-linear-gradient/u);
-      assert.equal(await evaluate('Boolean(' + ui(properties(3,'diag-down:3:3')) + ')'),true);
-      const witness = ui(cell(3,3,3));
-      const rich = () => evaluate(`(() => {
-        const cell = ${witness};
-        return [getComputedStyle(cell).paddingLeft, getComputedStyle(cell).verticalAlign, getComputedStyle(cell.querySelector('span')).fontStyle,
-           ${ui(cell(3,4,1) + ' a')}.href, getComputedStyle(${ui(cell(3,1,0,8))}).backgroundColor];
-      })()`);
-      const controls = ['0px','bottom','italic','https://example.org/permits/382','rgb(246, 220, 171)'];
-      assert.deepEqual(await rich(), controls);
-      await hit('clear native table paint',caption('清除直接样式') + ':not(:disabled)');
-      await waitColor(3,1,1,'rgb(221, 233, 243)');
-      assert.equal(await brightness(3,2,3),'rgb(255, 255, 255)');
-      assert.equal(await evaluate('getComputedStyle(' + ui(cell(3,3,2)) + ').backgroundImage'),'none');
-      assert.equal(await evaluate('Boolean(' + ui(properties(3,'diag-down:3:3')) + ')'),false);
-      assert.deepEqual(await rich(),controls);
-      await save('e236',3);
-      await shot('checklist-pptx-30-clear-paint');
-      passed('PPTX-E236');
-      const reopened = 'pptx-30-rounded-trip.pptx';
-      copyFileSync(path,join(project,reopened));
-      await toggleMax(false);
-      await openOffice(reopened,paper(1));
-      await page(3);
-      await waitColor(3,1,1,'rgb(221, 233, 243)');
-      await toggleMax(false);
-      await resize(1280,900);
-    }
-    // PPTX-TABLE-PAINT-END
     // PPTX-CHART-SOURCE-BEGIN
     {
       const name = 'pptx-31-native-chart-workbooks-and-series-ranges.pptx';
@@ -7577,7 +6462,7 @@ try {
       await save('e237');
       await shot('checklist-pptx-31-insert-chart');
       await choose(1);
-      await action('编辑图表数据',{'系列 1 数值（每行一项）':'37\n27\n41'});
+      await action('编辑图表数据',{'系列 1 · 数值 · 1':'37'});
       await until(async () => (await nativeChart(1)).series[0].values[0] === 37,'editable inserted chart data updates');
       await save('e237-edited');
       passed('PPTX-E237');

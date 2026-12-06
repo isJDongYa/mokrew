@@ -1,6 +1,7 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pptx/src/pptxRuntime/ast/tableRange.mjs
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
+import { withPptxSlideTable } from './tableStructure.js';
 
 export function pastePptxAstTableRange(ast, command) {
   const slideIndex = ast.presentation.slides.findIndex(({ id }) => id === command.slideId);
@@ -40,13 +41,9 @@ export function pastePptxAstTableRange(ast, command) {
     })),
   })));
   const nodeId = `pptx:shape:${slide.id}:${table.id}`;
-  const elements = updateElement(slide.elements, table.id, (element) => Object.freeze({
-    ...element,
-    rows,
-    meta: dirtyNodeMeta(element.meta),
-  }));
   const slides = [...ast.presentation.slides];
-  slides[slideIndex] = Object.freeze({ ...slide, elements, meta: dirtyNodeMeta(slide.meta) });
+  const nextTable = Object.freeze({ ...table, rows, meta: dirtyNodeMeta(table.meta) });
+  slides[slideIndex] = Object.freeze({ ...withPptxSlideTable(slide, nextTable), meta: dirtyNodeMeta(slide.meta) });
   const fields = targets.map(({ cell }) => `tableCell:${cell.id}`);
   const rootMeta = dirtyNodeMeta(ast.meta);
   const previousValues = values.map((row, rowOffset) => row.map((_, columnOffset) =>
@@ -151,15 +148,6 @@ function findElement(elements, shapeId) {
     if (nested) return nested;
   }
   return undefined;
-}
-
-function updateElement(elements, shapeId, update) {
-  return Object.freeze(elements.map((element) => {
-    if (element.id === shapeId) return update(element);
-    if (!element.children) return element;
-    const children = updateElement(element.children, shapeId, update);
-    return Object.freeze({ ...element, children });
-  }));
 }
 
 function addDirtyFields(current, nodeId, fields) {

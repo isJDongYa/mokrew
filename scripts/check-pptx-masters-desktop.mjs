@@ -89,6 +89,7 @@ export async function checkPptxMastersDesktop(context) {
   })()`);
   await waitForForm();
   await gradient(1);
+  const resizedTitleOffset = await offset(1);
   await shot('checklist-pptx-40-native-gradient-and-standard-canvas');
   await select(2);
   await until(() => evaluate(`${ui(background)}?.value === '#cbe9f2'`), 'solid editor displays slide two’s inherited background');
@@ -106,6 +107,10 @@ export async function checkPptxMastersDesktop(context) {
   await select(1);
   await wide(1);
   await gradient(1);
+  await visible(shape(1, 'inherited:910'));
+  await visible(shape(1, 'inherited:911'));
+  assert.ok(Math.abs(await offset(1) - resizedTitleOffset) < .002);
+  await shot('checklist-pptx-40-inherited-design-reopened');
   await select(2);
   await wide(2);
   await view(page(2), 'backgroundColor', 'rgb(213, 229, 213)');
@@ -115,5 +120,5 @@ export async function checkPptxMastersDesktop(context) {
     mkdirSync(savedChecklistSamples, { recursive: true });
     copyFileSync(join(project, name), join(savedChecklistSamples, 'pptx-40-master-design-desktop-reopened.pptx'));
   }
-  passed('PPTX-R026', 'PPTX-R027', 'PPTX-E077', 'PPTX-E082', 'PPTX-E083');
+  passed('PPTX-R024', 'PPTX-R025', 'PPTX-R026', 'PPTX-R027', 'PPTX-R414', 'PPTX-E077', 'PPTX-E082', 'PPTX-E083');
 }

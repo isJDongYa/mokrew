@@ -100,7 +100,7 @@ function writeResult(name, bytes) {
   if (output) writeFileSync(join(output, name), bytes);
 }
 function nativeChange(format, sample, command, verify) {
-  const path = fixture(format, sample);
+  const path = typeof sample === 'number' ? fixture(format, sample) : join(source, sample);
   const input = readFileSync(path);
   const session = engine[format](basename(path), input);
   const getCommand = typeof command === 'function' ? command(session) : command;
@@ -5048,9 +5048,11 @@ test('PPTX-E092 edits the existing shape text body and preserves its native name
   });
 });
 test('PPTX-E093 nudges an existing drawing one point in the native transform', () => {
-  const original = canvasObject(slides(canvasSample).slides[0]).bounds;
-  nativeChange('pptx', canvasSample, canvasTransform({ x: original.x + 12700 }),
-    canvasAssertBounds({ ...original, x: original.x + 12700 }));
+  const page = slides(canvasSample).slides[0];
+  const object = canvasObject(page);
+  nativeChange('pptx', canvasSample, { kind: 'presentation.nudgeShapes', slideId: page.id,
+    shapeIds: [object.id], dx: 12700, dy: 0 },
+  canvasAssertBounds({ ...object.bounds, x: object.bounds.x + 12700 }));
 });
 test('PPTX-E094 stores the precise position independently of dimensions', () => {
   const placement = { x: 12700 * 92.5, y: 12700 * 139.25 };
@@ -5636,6 +5638,56 @@ test('PPTX-E189 releases only the replaced image part that no package owner stil
   });
 });
 
+test('PPTX-E187/E189 updates the live picture AST and preserves independent resources across a dirty slide copy', async () => {
+  const compliantSample = '__echoink_document_fixtures__/pptx/regressions/pptx-88-picture-anchors-and-shared-assets.pptx';
+  const session = open('pptx', compliantSample);
+  try {
+    const before = session.ast();
+    const [original, unaffected] = before.presentation.slides;
+    const png = revisionPicture23();
+    const jpeg = jpegPicture23();
+    const name = 'Staged pressure diagram';
+    const bounds = { x: 450_000, y: 500_000, width: 3_000_000, height: 2_000_000 };
+    const findPicture = (document, slideId) => document.ast().presentation.slides.find(slide => slide.id === slideId)
+      .elements.find(picture => picture.name === name);
+    assert.equal(session.apply({ kind: 'presentation.addImage', slideId: original.id, name, bounds, ...png }).changed, true);
+    const added = findPicture(session, original.id);
+    assert.strictEqual(session.ast().source, before.source);
+    assert.strictEqual(session.ast().presentation.slides[1], unaffected);
+    assert.deepEqual(session.readPreviewResource(added.resourceId).bytes, Buffer.from(png.dataBase64, 'base64'));
+    session.apply({ kind: 'presentation.duplicateSlide', slideId: original.id, name: 'Staged picture copy' });
+    const copyId = session.ast().presentation.slides.at(-1).id;
+    const copied = findPicture(session, copyId);
+    assert.equal(copied.resourceId, added.resourceId);
+    session.apply({ kind: 'presentation.replaceImage', slideId: copyId, shapeId: copied.id, ...jpeg });
+    const replaced = findPicture(session, copyId);
+    assert.notEqual(replaced.resourceId, added.resourceId);
+    assert.strictEqual(findPicture(session, original.id), added);
+    assert.strictEqual(session.ast().source, before.source);
+    assert.equal(session.state().legacyFallbackCount, 0);
+    const fromAgent = () => session.preview({ view: 'pptx-agent-ast', selector: { scope: 'shape', slideId: copyId, shapeId: copied.id } }).pptx.shape;
+    assert.equal(fromAgent().pictureSources.embedded.resourceId, replaced.resourceId);
+    assert.deepEqual(fromAgent().bounds, bounds);
+    assert.deepEqual(session.readPreviewResource(replaced.resourceId).bytes, Buffer.from(jpeg.dataBase64, 'base64'));
+    assert.equal(session.undo(), true);
+    assert.equal(fromAgent().resourceId, copied.resourceId);
+    assert.equal(session.redo(), true);
+    assert.equal(fromAgent().resourceId, replaced.resourceId);
+    const bytes = session.save();
+    const cold = createPptxDocumentSession('picture-copy.pptx', bytes);
+    try {
+      for (const [slideId, live, asset] of [[original.id, added, png], [copyId, replaced, jpeg]]) {
+        const picture = findPicture(cold, slideId);
+        assert.deepEqual(picture.bounds, bounds);
+        assert.deepEqual(picture.pictureSources, live.pictureSources);
+        assert.deepEqual(cold.readPreviewResource(picture.resourceId).bytes, Buffer.from(asset.dataBase64, 'base64'));
+      }
+      assert.equal((await cold.validateSchema({})).invalidParts, 0);
+      writeResult('pptx-88-staged-picture-slide-copy.pptx', bytes);
+    } finally { cold.close(); }
+  } finally { session.close(); }
+});
+
 const imageCrop23 = { left: 22, top: 12.75, right: 10, bottom: 4 };
 test('PPTX-E190 saves image crop percentages in srcRect without baking them into the image', () => {
   const baseline = open('pptx', pictureFixture);
@@ -5864,9 +5916,9 @@ test('PPTX-E201 rejects a mismatched SVG or a non-PNG fallback transactionally',
 });
 
 
-const paintFixture26 = 26;
-const paintIcon26 = (session, page = 0, name = 'Working gate icon') => picture25(session, name, page);
-function svgNodes26(xml) {
+const iconPaintFixture = '__echoink_document_fixtures__/pptx/regressions/pptx-90-icon-paint-and-shared-vector-resources.pptx';
+const paintIcon = (session, page = 0, name = 'Working gate icon') => picture25(session, name, page);
+function paintedSvgNodes(xml) {
   const elements = node => node.children.filter(child => child.kind === 'element');
   const document = parseOoxmlXml(xml, 'fixture SVG');
   const root = elements(document)[0];
@@ -5880,11 +5932,11 @@ function svgNodes26(xml) {
   return { root, ids, nodes };
 }
 
-const preparePaint26 = async (session, paint, names, icon = paintIcon26(session), slide = 0) => {
+const prepareIconPaint = async (session, paint, names, icon = paintIcon(session), slide = 0) => {
   const resourceId = icon.pictureSources.vector.resourceId;
   const vector = session.readPart(resourceId);
   const sourceHash = createHash('sha256').update(vector).digest('hex');
-  const { ids } = svgNodes26(vector.toString());
+  const { ids } = paintedSvgNodes(vector.toString());
   const spec = { slideId: session.ast().presentation.slides[slide].id, shapeId: icon.id,
     resourceId, sourceHash, paint, targets: names.map(name => ids.get(name).ordinal) };
   const prepared = session.preview({ view: 'svg-paint', ...spec });
@@ -5894,26 +5946,49 @@ const preparePaint26 = async (session, paint, names, icon = paintIcon26(session)
   return { kind: 'presentation.setSvgPaint', ...spec, paintedHash: prepared.hash, mimeType: 'image/png', dataBase64: output.toBuffer('image/png').toString('base64') };
 };
 
+function assertAstIconPaint(session, command) {
+  const before = session.ast();
+  const applied = session.apply(command);
+  const live = session.ast();
+  const slideIndex = live.presentation.slides.findIndex(({ id }) => id === command.slideId);
+  const icon = live.presentation.slides[slideIndex].elements.find(({ id }) => id === command.shapeId);
+  const nodeId = `pptx:shape:${command.slideId}:${command.shapeId}`;
+  assert.strictEqual(live.source, before.source, 'icon paint retains the authored package source');
+  assert.strictEqual(live.presentation.slides.find((slide, index) => index !== slideIndex),
+    before.presentation.slides.find((slide, index) => index !== slideIndex));
+  assert.equal(session.state().legacyFallbackCount, 0);
+  assert.deepEqual(applied.changedNodeIds, [nodeId]);
+  assert.ok(applied.structuralChanges.some(change => change.nodeId === nodeId && change.property === command.paint.channel));
+  assert.equal(live.shapeStructureEdits.at(-1).kind, 'paintPicture');
+  assert.equal(createHash('sha256').update(session.readPreviewResource(icon.pictureSources.vector.resourceId).bytes).digest('hex'), command.paintedHash);
+  assert.deepEqual(session.readPreviewResource(icon.pictureSources.fallbackResourceId).bytes, Buffer.from(command.dataBase64, 'base64'));
+  const query = session.preview({ view: 'pptx-agent-ast', selector: { scope: 'shape', slideId: command.slideId, shapeId: command.shapeId } });
+  assert.deepEqual(query.pptx.shape.pictureSources, icon.pictureSources);
+  return icon;
+}
+
 test('PPTX-E203 edits only native fill declarations, keeps masking and references and isolates same-slide and cross-slide sharing', async () => {
-  const sourceSession = open('pptx', paintFixture26);
-  const original = paintIcon26(sourceSession);
-  const peers = [paintIcon26(sourceSession, 0, 'Same slide peer'), paintIcon26(sourceSession, 0, 'Theme outline peer'),
-    paintIcon26(sourceSession, 1, 'Cross slide peer')];
+  const sourceSession = open('pptx', iconPaintFixture);
+  const original = paintIcon(sourceSession);
+  const peers = [paintIcon(sourceSession, 0, 'Same slide peer'), paintIcon(sourceSession, 0, 'Theme outline peer'),
+    paintIcon(sourceSession, 1, 'Cross slide peer')];
   const oldVector = sourceSession.readPart(original.pictureSources.vector.resourceId);
   const oldRaster = sourceSession.readPart(original.pictureSources.fallbackResourceId);
   const targets = ['case', 'meter', 'ready', 'latch', 'upper-bolt', 'lower-bolt'];
-  const command = await preparePaint26(sourceSession, { channel: 'fill', color: '#e05c4f' }, targets);
+  const command = await prepareIconPaint(sourceSession, { channel: 'fill', color: '#e05c4f' }, targets);
   assert.equal(sourceSession.state().revision, 0, 'paint preparation never mutates the session');
-  const saved = nativeChange('pptx', paintFixture26, command, (session, bytes, reopened) => {
-    const icon = paintIcon26(session);
+  const live = assertAstIconPaint(sourceSession, command);
+  const saved = nativeChange('pptx', iconPaintFixture, command, (session, bytes, reopened) => {
+    const icon = paintIcon(session);
+    assert.deepEqual(icon.pictureSources, live.pictureSources);
     assert.notEqual(icon.pictureSources.vector.resourceId, original.pictureSources.vector.resourceId);
     assert.notEqual(icon.pictureSources.fallbackResourceId, original.pictureSources.fallbackResourceId);
     for (const key of ['id', 'bounds', 'crop', 'rotation', 'clickAction']) assert.deepEqual(icon[key], original[key], key);
-    for (const [index, peer] of peers.entries()) assert.deepEqual(paintIcon26(session, index === 2 ? 1 : 0, peer.name), peer);
+    for (const [index, peer] of peers.entries()) assert.deepEqual(paintIcon(session, index === 2 ? 1 : 0, peer.name), peer);
     assert.deepEqual(session.readPart(original.pictureSources.vector.resourceId), oldVector);
     assert.deepEqual(session.readPart(original.pictureSources.fallbackResourceId), oldRaster);
-    const updated = svgNodes26(session.readPart(icon.pictureSources.vector.resourceId).toString());
-    const artifact = svgNodes26(oldVector.toString());
+    const updated = paintedSvgNodes(session.readPart(icon.pictureSources.vector.resourceId).toString());
+    const artifact = paintedSvgNodes(oldVector.toString());
     for (const [name, before] of artifact.ids) {
       const after = updated.ids.get(name);
       assert.equal(after.ordinal, before.ordinal);
@@ -5930,17 +6005,20 @@ test('PPTX-E203 edits only native fill declarations, keeps masking and reference
       for (const slide of [2, 3]) assert.equal(packagePart(bytes, `ppt/slides/slide${slide}.xml`), sourceSession.readPart(`ppt/slides/slide${slide}.xml`).toString());
     }
   });
-  writeResult('pptx-26-native-icon-fill.pptx', saved);
+  assert.equal((await sourceSession.validateSchema({})).invalidParts, 0);
+  writeResult('pptx-90-native-icon-fill.pptx', saved);
 });
 
 test('PPTX-E204 independently edits stroke color and native width without painting the interior of a stroke-only icon', async () => {
-  const sourceSession = open('pptx', paintFixture26);
-  const original = paintIcon26(sourceSession, 1, 'Stroke-only bore sight');
+  const sourceSession = open('pptx', iconPaintFixture);
+  const original = paintIcon(sourceSession, 1, 'Stroke-only bore sight');
   assert.ok(original, 'the fixture contains an outline-only SVG');
-  const command = await preparePaint26(sourceSession, { channel: 'stroke', color: '#643e89', width: 6 }, ['bracket', 'ring', 'ticks'], original, 1);
-  const saved = nativeChange('pptx', paintFixture26, command, (session, bytes, reopened) => {
-    const icon = paintIcon26(session, 1, original.name);
-    const updated = svgNodes26(session.readPart(icon.pictureSources.vector.resourceId).toString());
+  const command = await prepareIconPaint(sourceSession, { channel: 'stroke', color: '#643e89', width: 6 }, ['bracket', 'ring', 'ticks'], original, 1);
+  const live = assertAstIconPaint(sourceSession, command);
+  const saved = nativeChange('pptx', iconPaintFixture, command, (session, bytes, reopened) => {
+    const icon = paintIcon(session, 1, original.name);
+    assert.deepEqual(icon.pictureSources, live.pictureSources);
+    const updated = paintedSvgNodes(session.readPart(icon.pictureSources.vector.resourceId).toString());
     assert.equal(updated.root.attributes.find(item => item.name.localName === 'fill').value, 'none');
     for (const name of ['bracket', 'ring', 'ticks']) assert.match(updated.ids.get(name).fields.style, /stroke:#643e89 !important;stroke-width:6 !important;$/u);
     assert.equal(updated.ids.get('ring').fields['stroke-dasharray'], '15 10');
@@ -5948,23 +6026,94 @@ test('PPTX-E204 independently edits stroke color and native width without painti
     assert.equal(updated.ids.get('ticks').fields.style.split('fill:none').length, 2);
     if (reopened) assert.deepEqual(session.readPart('ppt/slides/slide1.xml'), sourceSession.readPart('ppt/slides/slide1.xml'));
   });
-  writeResult('pptx-26-native-icon-outline.pptx', saved);
+  assert.equal((await sourceSession.validateSchema({})).invalidParts, 0);
+  writeResult('pptx-90-native-icon-outline.pptx', saved);
 });
 
 test('PPTX-E203/E204 reject stale, resource-internal or mismatched fallback edits transactionally', async () => {
-  const session = open('pptx', paintFixture26);
-  const command = await preparePaint26(session, { channel: 'fill', color: '#e05c4f' }, ['case', 'meter']);
+  const session = open('pptx', iconPaintFixture);
+  const command = await prepareIconPaint(session, { channel: 'fill', color: '#e05c4f' }, ['case', 'meter']);
   const baseline = session.serialize();
-  const { ids } = svgNodes26(session.readPart(command.resourceId).toString());
+  const { ids } = paintedSvgNodes(session.readPart(command.resourceId).toString());
   assert.throws(() => session.apply({ ...command, sourceHash: '0'.repeat(64) }), /source changed/u);
   assert.throws(() => session.apply({ ...command, targets: [ids.get('clip-geometry').ordinal] }), /nonpaintable/u);
   assert.throws(() => session.apply({ ...command, targets: [ids.get('latch-mask-hole').ordinal] }), /nonpaintable/u);
   assert.throws(() => session.apply({ ...command, paintedHash: '1'.repeat(64) }), /Fallback|fallback/u);
   const malformed = createCanvas(288, 22).toBuffer('image/png').toString('base64');
   assert.throws(() => session.apply({ ...command, dataBase64: malformed }), /aspect ratio/u);
+  const ast = session.ast();
+  assert.throws(() => session.apply({ kind: 'document.batch', commands: [command, { ...command, paintedHash: '1'.repeat(64) }] }),
+    /current embedded SVG/u);
+  assert.strictEqual(session.ast(), ast);
   assert.equal(session.state().revision, 0);
   assert.equal(session.state().legacyFallbackCount, 0);
   assert.deepEqual(session.serialize(), baseline);
+});
+
+test('PPTX-E203/E204 retain a copied icon at the staged fill revision while the source receives an independent stroke', async () => {
+  const session = open('pptx', iconPaintFixture);
+  const original = paintIcon(session);
+  const first = session.ast().presentation.slides[0];
+  const fill = await prepareIconPaint(session, { channel: 'fill', color: '#e05c4f' }, ['case', 'meter']);
+  const filled = assertAstIconPaint(session, fill);
+  session.apply({ kind: 'presentation.duplicateSlide', slideId: first.id, position: 1, name: 'Channels before outline' });
+  const copy = session.ast().presentation.slides[1];
+  const stroke = await prepareIconPaint(session, { channel: 'stroke', color: '#643e89', width: 8 }, ['route'], filled);
+  const combined = assertAstIconPaint(session, stroke);
+  assert.notEqual(combined.pictureSources.vector.resourceId, filled.pictureSources.vector.resourceId);
+  const content = session.save();
+  const reopened = engine.pptx('pptx-90-icon-copy-reopened.pptx', content);
+  try {
+    assert.equal(reopened.ast().presentation.slides[1].id, copy.id);
+    const coldSource = paintIcon(reopened);
+    const coldCopy = paintIcon(reopened, 1);
+    assert.deepEqual(coldSource.pictureSources, combined.pictureSources);
+    assert.deepEqual(coldCopy.pictureSources, filled.pictureSources);
+    for (const [icon, outlined] of [[coldSource, true], [coldCopy, false]]) {
+      const vector = reopened.readPreviewResource(icon.pictureSources.vector.resourceId).bytes.toString();
+      const { ids } = paintedSvgNodes(vector);
+      assert.match(ids.get('case').fields.style, /fill:#e05c4f !important/u);
+      assert.equal((ids.get('route').fields.style ?? '').includes('stroke-width:8 !important'), outlined);
+    }
+    assert.deepEqual(reopened.readPreviewResource(original.pictureSources.vector.resourceId).bytes,
+      session.readPreviewResource(original.pictureSources.vector.resourceId).bytes);
+    assert.equal((await reopened.validateSchema({})).invalidParts, 0);
+    writeResult('pptx-90-icon-copy-reopened.pptx', content);
+  } finally { reopened.close(); session.close() }
+});
+
+test('PPTX-E203 edits the active compatibility icon without changing the inactive raster branch', async () => {
+  const fixture = '__echoink_document_fixtures__/pptx/regressions/pptx-92-icon-paint-retains-compatibility-fallback.pptx';
+  const session = open('pptx', fixture);
+  try {
+    const slide = session.ast().presentation.slides[0];
+    const icon = paintIcon(session);
+    const { vector, embedded } = icon.pictureSources;
+    const original = session.readPreviewResource(vector.resourceId).bytes;
+    const fallback = session.readPreviewResource(embedded.resourceId).bytes;
+    const fallbackMarkup = xml => xml.match(/<mc:Fallback>.*?<\/mc:Fallback>/gu);
+    const prior = fallbackMarkup(session.readPart(slide.partPath).toString());
+    assert.ok(prior?.some(markup => markup.includes(embedded.relationshipId)));
+    const findFallback = ast => ast.source.relationshipSets.find(set => set.sourcePart === slide.partPath)
+      .relationships.find(relation => relation.id === embedded.relationshipId);
+    const link = findFallback(session.ast());
+    assert.equal((await session.validateSchema({})).invalidParts, 0);
+    const command = await prepareIconPaint(session, { channel: 'fill', color: '#e05c4f' }, ['case']);
+    const updated = assertAstIconPaint(session, command);
+    assert.notEqual(updated.pictureSources.vector.resourceId, vector.resourceId);
+    assert.notEqual(updated.pictureSources.embedded.resourceId, embedded.resourceId);
+    const bytes = session.save();
+    const reopened = engine.pptx('pptx-92-icon-fallback-branch-reopened.pptx', bytes);
+    try {
+      assert.deepEqual(paintIcon(reopened).pictureSources, updated.pictureSources);
+      assert.deepEqual(fallbackMarkup(reopened.readPart(slide.partPath).toString()), prior);
+      assert.deepEqual(findFallback(reopened.ast()), link);
+      assert.deepEqual(reopened.readPreviewResource(vector.resourceId).bytes, original);
+      assert.deepEqual(reopened.readPreviewResource(embedded.resourceId).bytes, fallback);
+      assert.equal((await reopened.validateSchema({})).invalidParts, 0);
+      writeResult('pptx-92-icon-fallback-branch-reopened.pptx', bytes);
+    } finally { reopened.close() }
+  } finally { session.close() }
 });
 
 test('PPTX-P174 reads the authored signed source crop separately from the picture frame', () => {
@@ -5975,6 +6124,9 @@ test('PPTX-P174 reads the authored signed source crop separately from the pictur
   assert.deepEqual(shared.crop, { left: 0, top: 0, right: 0, bottom: 0 });
   assert.equal(cropped.resourceId, shared.resourceId);
   assert.deepEqual([cropped.bounds.width, cropped.bounds.height], [shared.bounds.width, shared.bounds.height]);
+  const view = session.preview({ view:'pptx-agent-ast', selector:{ scope:'shape', page:2, shapeId:cropped.id } }).pptx.shape;
+  assert.deepEqual(view.crop, cropped.crop);
+  assert.deepEqual(view.bounds, cropped.bounds);
 });
 
 test('PPTX-P175 reads authored opacity steps and their product without merging image identities', () => {
@@ -5983,6 +6135,9 @@ test('PPTX-P175 reads authored opacity steps and their product without merging i
   assert.deepEqual(plate.pictureEffects.filter(effect => effect.kind === 'alphaModFix').map(effect => effect.amount), [80, 75]);
   assert.equal(plate.transparency, 40);
   assert.equal(effectPicture(session, 'Archive control', 1).transparency, undefined);
+  const read = shapeId => session.preview({ view:'pptx-agent-ast', selector:{ scope:'shape', page:2, shapeId } }).pptx.shape;
+  assert.equal(read(plate.id).transparency, 40);
+  assert.equal(read(effectPicture(session, 'Archive control', 1).id).transparency, undefined);
 });
 
 test('PPTX-P176 reads ordered authored colour and luminance effects with signed fields, per-colour alpha, and blend modes', () => {
@@ -5999,6 +6154,9 @@ test('PPTX-P176 reads ordered authored colour and luminance effects with signed 
     { kind: 'biLevel', threshold: 65 }, { kind: 'clrRepl', to: { color: '#35667F' } },
     { kind: 'fillOverlay', blend: 'mult', fill: { kind: 'solid', color: '#F0DDB2', transparency: 15 } },
   ]);
+  const plate = effectPicture(session, 'Imported colour modes', 1);
+  const view = session.preview({ view:'pptx-agent-ast', selector:{ scope:'shape', page:2, shapeId:plate.id, offset:3, limit:2 } }).pptx.shape;
+  assert.deepEqual(view.pictureEffects, { total:7, offset:3, nextOffset:5, items:plate.pictureEffects.slice(3, 5) });
 });
 
 test('PPTX-E192 keeps a native alpha-sensitive colour key on the selected drawing without rewriting any shared picture data', () => {
@@ -6059,7 +6217,7 @@ test('PPTX-E194 reopens an independent contrast adjustment alongside the native 
       assert.deepEqual(effectPicture(session).pictureEffects, [{ kind: 'lum', brightness: 20, contrast: 30 }]);
       if (reopened) {
         const part = textRangeSlide(session).partPath;
-        assert.match(packagePart(archive, part), /<a:lum\b[^>]*bright="20000" contrast="30000"/u);
+        assert.match(packagePart(archive, part), /<a:lum\b(?=[^>]*\bbright="20000")(?=[^>]*\bcontrast="30000")/u);
         appearanceParts(archive, part);
       }
     });
@@ -6200,7 +6358,7 @@ test('Migrates legacy show properties and creates the native presProps relations
 });
 test('PPTX-E306 PPTX-E307 writes custom show sequences in arbitrary page order', () => {
   const source = slides(9);
-  const slideIds = [source.slides[4].id, source.slides[1].id, source.slides[0].id];
+  const slideIds = [source.slides[4].id, source.slides[1].id, source.slides[4].id, source.slides[0].id];
   const bytes = nativeChange('pptx', 9, { kind: 'presentation.addCustomShow', name: 'Commissioning', slideIds }, session => {
     const { customShows } = session.ast().presentation;
     assert.deepEqual(customShows.find(item => item.name === 'Commissioning').slideIds, slideIds);
@@ -6208,7 +6366,7 @@ test('PPTX-E306 PPTX-E307 writes custom show sequences in arbitrary page order',
   });
   const session = engine.pptx('new-show.pptx', bytes);
   const { id } = session.ast().presentation.customShows.find(item => item.name === 'Commissioning');
-  const updated = [slideIds[1], slideIds[0]];
+  const updated = [slideIds[1], slideIds[0], slideIds[1]];
   session.apply({ kind: 'presentation.updateCustomShow', customShowId: id, name: 'Updated commissioning', slideIds: updated });
   assert.equal(session.state().legacyFallbackCount, 0);
   session.apply({ kind: 'presentation.setShowProperties', selection: { kind: 'customShow', id } });
@@ -6361,6 +6519,36 @@ test('PPTX-R016 searches the native slide tree for individual matches across run
   assert.equal(matches[2].cell, matches[2].shape + ':cell:1:1');
   assert.deepEqual((await read({ view: 'search', query, page: 18 })).matches, [matches[2]]);
   assert.deepEqual((await read({ view: 'search', query, page: 1 })).matches, []);
+});
+
+test('PPTX-P235/P236 retains native object order and writes a decorative marker from the live AST', async () => {
+  const sample = 52;
+  const session = open('pptx', sample);
+  try {
+    const before = session.ast();
+    const slide = before.presentation.slides[0];
+    const ids = ['7', '2', '3', '4', '5', '6'];
+    assert.deepEqual(slide.elements.map(shape => shape.id), ids);
+    const target = slide.elements.find(shape => shape.id === '2');
+    const result = session.apply({ kind: 'presentation.setShapeDecorative', slideId: slide.id, shapeId: target.id, decorative: true });
+    assert.ok(result.changed);
+    assert.strictEqual(session.ast().source, before.source);
+    assert.strictEqual(session.ast().presentation.slides[1], before.presentation.slides[1]);
+    assert.equal(session.ast().presentation.slides[0].elements[1].decorative, true);
+    const bytes = session.save();
+    const reopened = createPptxDocumentSession('review-order-and-decoration.pptx', bytes);
+    try {
+      const page = reopened.ast().presentation.slides[0];
+      assert.deepEqual(page.elements.map(shape => shape.id), ids);
+      assert.equal(page.elements[1].decorative, true);
+      assert.match(packagePart(bytes, slide.partPath), /<adec:decorative\b[^>]+val="1"/u);
+      const original = unzipSync(readFileSync(fixture('pptx', sample)));
+      const written = unzipSync(bytes);
+      assert.deepEqual(Object.keys(written).filter(part => !Buffer.from(written[part]).equals(original[part])), [slide.partPath]);
+      assert.equal((await reopened.validateSchema({})).invalidParts, 0);
+      writeResult('pptx-52-native-reading-order-and-decoration-reopened.pptx', bytes);
+    } finally { reopened.close(); }
+  } finally { session.close(); }
 });
 
 test('PPTX-E133 PPTX-E134 replaces every authored occurrence while preserving original run attributes and relationships', () => {
@@ -6542,6 +6730,27 @@ function pptx28MergeSummary(table) {
 }
 test('PPTX-E223 inserts a native standalone table with the interoperable table graphic URI', () => {
   const original = readFileSync(fixture('pptx', 28));
+  const staging = open('pptx', 28);
+  const authored = staging.ast();
+  const slideId = accessSlides(staging)[1].id;
+  const change = { kind: 'presentation.addTable', slideId, rows: 2, columns: 2,
+    bounds: { x: 1828800, y: 1234440, width: 4000001, height: 2606041 },
+    cells: [[' Valve ', 'Flow'], [' P17 ', '']] };
+  assert.throws(() => staging.apply({ ...change, cells: [['incomplete']] }), /exactly 2 rows/u);
+  staging.apply(change);
+  assert.equal(staging.ast().source, authored.source, 'Table insertion must preserve the authored AST source');
+  assert.equal(accessSlides(staging)[0], authored.presentation.slides[0]);
+  const staged = pptx28Table(staging, 1);
+  assert.equal(staged.meta.dirtyState, 'created');
+  assert.deepEqual(staged.columns.map(column => column.width), [2000001, 2000000]);
+  assert.deepEqual(staged.rows.map(row => row.height), [1303021, 1303020]);
+  staging.apply({ kind: 'presentation.setTableCellText', slideId, shapeId: staged.id,
+    cellId: staged.rows[1].cells[1].id, paragraphs: [{ runs: [{ text: 'Verified' }] }] });
+  assert.equal(accessSlides(staging)[1].directElements.find(shape => shape.id === staged.id), pptx28Table(staging, 1));
+  const stagedArchive = staging.serialize();
+  assert.match(packagePart(stagedArchive, accessPart(2)), /<a:t> Valve <\/a:t>/u);
+  assert.deepEqual(pptx28Table(engine.pptx('staged-table.pptx', stagedArchive), 1).rows.map(row => row.cells.map(cell => cell.text)),
+    [[' Valve ', 'Flow'], [' P17 ', 'Verified']]);
   const inserted = nativeChange('pptx', 28, session => ({
     kind: 'presentation.addTable', slideId: accessSlides(session)[1].id, rows: 3, columns: 4,
     bounds: { x: 1828800, y: 1234440, width: 7559040, height: 2606040 },
@@ -6561,6 +6770,45 @@ test('PPTX-E223 inserts a native standalone table with the interoperable table g
   reopened.apply({ kind: 'presentation.setTableCellText', slideId: accessSlides(reopened)[1].id, shapeId: table.id,
     cellId: table.rows[0].cells[0].id, paragraphs: [{ runs: [{ text: 'Witness recorded' }] }] });
   assert.equal(pptx28Table(engine.pptx('native-table.pptx', reopened.serialize()), 1).rows[0].cells[0].text, 'Witness recorded');
+});
+test('PPTX-E223 inserts into a slide whose existing drawings declare their namespaces locally', () => {
+  const source = open('pptx', 36);
+  const slideId = accessSlides(source)[1].id;
+  const authored = source.ast();
+  source.apply({ kind: 'presentation.addTable', slideId, rows: 1, columns: 2,
+    bounds: { x: 1200000, y: 1700000, width: 3400000, height: 1200000 },
+    cells: [['North', 'Station']] });
+  assert.equal(source.ast().source, authored.source);
+  const bytes = source.serialize();
+  assert.match(packagePart(bytes, accessPart(2)), /<p:graphicFrame[^>]+xmlns:a=/u);
+  assert.deepEqual(pptx28Table(engine.pptx('local-namespaces.pptx', bytes), 1).rows[0].cells.map(cell => cell.text),
+    ['North', 'Station']);
+});
+test('PPTX-E224/E225 edit a copied group table using the copied track identities', () => {
+  const source = open('pptx', 28);
+  const slide = () => accessSlides(source)[0];
+  const { id: slideId } = slide();
+  const apply = (kind, fields) => source.apply({ kind: `presentation.${kind}`, slideId, ...fields });
+  const second = slide().elements.find(shape => shape.type === 'shape' && !shape.locks?.noGrp);
+  apply('addTable', { shapeId: '90', rows: 3, columns: 3,
+    bounds: { x: 1200000, y: 1700000, width: 3400000, height: 1200000 } });
+  const originalTable = slide().elements.find(shape => shape.id === '90');
+  apply('groupShapes', { shapeIds: [originalTable.id, second.id], name: 'Valve handover group' });
+  const group = slide().elements.find(shape => shape.name === 'Valve handover group');
+  apply('duplicateShape', { shapeId: group.id, name: 'Copied valve handover group' });
+  const copy = slide().elements.find(shape => shape.name === 'Copied valve handover group');
+  const copiedTable = copy.children.find(shape => shape.type === 'table');
+  assert.equal(copiedTable.rows[1].id, `${copiedTable.id}:row:1`);
+  assert.equal(copiedTable.columns[1].id, `${copiedTable.id}:column:1`);
+  apply('insertTableRow', { shapeId: copiedTable.id, referenceRowId: copiedTable.rows[1].id, position: 'after' });
+  apply('insertTableColumn', { shapeId: copiedTable.id, referenceColumnId: copiedTable.columns[1].id, position: 'after' });
+  const updated = slide().elements.find(shape => shape.id === copy.id).children.find(shape => shape.id === copiedTable.id);
+  assert.equal(slide().directElements.find(shape => shape.id === copy.id).children.find(shape => shape.id === copiedTable.id), updated);
+  const cold = accessSlides(engine.pptx('copied-table-tracks.pptx', source.serialize()))[0];
+  const reopened = cold.elements.find(shape => shape.id === copy.id).children.find(shape => shape.id === copiedTable.id);
+  const unchanged = cold.elements.find(shape => shape.id === group.id).children.find(shape => shape.id === originalTable.id);
+  assert.deepEqual([reopened.rows.length, reopened.columns.length, unchanged.rows.length, unchanged.columns.length], [4, 4, 3, 3]);
+  assert.deepEqual(pptx28MergeSummary(reopened), pptx28MergeSummary(updated));
 });
 test('PPTX-E224 inserts a blank row through a merged region and persists one fresh native row identity', () => {
   const original = readFileSync(fixture('pptx', 28));
@@ -6938,7 +7186,8 @@ test('PPTX-E228/E229/E230/E231/E232 reject unsafe ranges, keep equal tracks clea
     });
     edit('e244-point',2,'setChartPointLabel',{ seriesIndex:0,pointIndex:2,text:'Witness check' },({ series,labels }) => {
       assert.deepEqual(series[0].points.map(({ index,text,position }) => [index,text,position]),[[2,'Witness check','outEnd']]);
-      assert.deepEqual(series[0].labels,labels);
+      assert.deepEqual(series[0].labels,{});
+      assert.equal(labels.position,'ctr');
     });
   });
   test('PPTX-E240/E241/E244 reject invalid chart edits and allow resetting automatic layout', () => {
@@ -7239,6 +7488,22 @@ test('PPTX-E303 changes the external object link, screen tip, and native owning 
   assert.ok(rels.includes('https://example.org/qa?item=7&amp;lang=en'));
   assert.ok(!rels.includes(sourcePptxLink));
   writeResult('slide-object-link.pptx', bytes);
+});
+test('PPTX-E303 adds a relationship to a previously unlinked shape and preserves the existing link', () => {
+  const action = { kind: 'external', target: 'https://example.org/new?item=9&lang=en', tooltip: 'New checklist link' };
+  const shape = session => session.ast().presentation.slides[0].elements.find(item => item.id === '2');
+  const bytes = nativeChange('pptx', 6, session => {
+    assert.equal(shape(session).clickAction, undefined);
+    return { ...shapeLinkCommand(session, action), shapeId: shape(session).id };
+  }, session => {
+    assert.equal(shape(session).clickAction.target, action.target);
+    assert.equal(shape(session).clickAction.tooltip, action.tooltip);
+    assert.equal(linkShape(session).clickAction.target, sourcePptxLink);
+  });
+  const rels = packagePart(bytes, 'ppt/slides/_rels/slide1.xml.rels');
+  assert.ok(rels.includes('https://example.org/new?item=9&amp;lang=en'));
+  assert.ok(rels.includes(sourcePptxLink));
+  writeResult('slide-object-new-link.pptx', bytes);
 });
 test('PPTX-E302 stores a jump to another native slide part', () => {
   const bytes = nativeChange('pptx', 6, session => shapeLinkCommand(session, { kind: 'slide', targetSlideId: idOfSlideTwo(session) }),

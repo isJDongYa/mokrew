@@ -1,5 +1,6 @@
 import { officePasswordRequiredCode, pdfAccessPermissions, pdfCertificateRequiredCode, pdfPasswordRequiredCode } from '@mokrew/contracts/pdf-protection';
 import type { PdfAccessPermission } from '@mokrew/contracts/pdf-protection';
+import { pptxModifyPasswordRequiredCode } from '@mokrew/contracts/presentation-protection';
 import type { PdfReadAccess } from '@mokrew/contracts/document-engine';
 import { button, element, field, input, textButton } from './dom.js';
 import { officeLabel } from './office-ribbon.js';
@@ -39,16 +40,20 @@ export function requestPdfPassword<T>(app: Workbench, name: string, open: (passw
 }
 
 export function requestDocumentPassword<T>(app: Workbench, name: string, code: string,
-  open: (password: string, signal: AbortSignal) => Promise<T>): Promise<T | undefined> {
+  open: (password: string, signal: AbortSignal) => Promise<T>, parent?: AbortSignal): Promise<T | undefined> {
+  if (parent?.aborted) return Promise.resolve(undefined);
   const local: Captioner = label => officeLabel(app, label);
+  const modifyPresentation = code === pptxModifyPasswordRequiredCode;
   const workbook = /\.(?:xlsx|xlsm|xltx|xltm)$/iu.test(name);
   const presentation = /\.(?:pptx|pptm|potx|potm|ppsx|ppsm)$/iu.test(name);
-  const { dialog, body } = code === officePasswordRequiredCode
+  const { dialog, body } = modifyPresentation
+    ? protectionDialog(local, 'presentation-modify-unlock-dialog', ['解锁演示文稿编辑', 'Unlock presentation editing'], name)
+    : code === officePasswordRequiredCode
     ? workbook ? protectionDialog(local, 'workbook-unlock-dialog', ['打开受保护的工作簿', 'Open protected workbook'], name)
       : presentation ? protectionDialog(local, 'presentation-unlock-dialog', ['打开受保护的演示文稿', 'Open protected presentation'], name)
       : protectionDialog(local, 'word-unlock-dialog', ['打开受保护的 Word 文档', 'Open protected Word document'], name)
     : protectionDialog(local, 'pdf-unlock-dialog', ['打开受保护的 PDF', 'Open protected PDF'], name);
-  const label = local(['打开密码', 'Open password']);
+  const label = local(modifyPresentation ? ['修改密码', 'Modify password'] : ['打开密码', 'Open password']);
   const password = secret(label);
   const status = element('p', 'muted');
   status.setAttribute('role', 'status');
@@ -65,6 +70,7 @@ export function requestDocumentPassword<T>(app: Workbench, name: string, code: s
       submit.disabled = true;
       status.textContent = '';
       void open(password.value, controller.signal).then(result => {
+        if (controller.signal.aborted) return;
         unlocked = result;
         dialog.close();
       }).catch(error => {
@@ -80,6 +86,10 @@ export function requestDocumentPassword<T>(app: Workbench, name: string, code: s
       dialog.remove();
       resolve(unlocked);
     }, { once: true });
+    parent?.addEventListener('abort', () => {
+      controller.abort();
+      dialog.close();
+    }, { once: true, signal: controller.signal });
     document.body.append(dialog);
     dialog.showModal();
     password.focus();

@@ -1,0 +1,376 @@
+// @ts-nocheck
+// Ported from Echo Ink Studio echoink.growth.document.pptx/src/pptxRuntime/ast/presentationMaterializer.mjs
+import { updateOoxmlContentTypes } from '@mokrew/document/opc/ooxml/contentTypes';
+import { removeOoxmlDigitalSignatures } from '@mokrew/document/opc/ooxml/digitalSignatures';
+import { writePptxChartSeries } from './chartSeries.js';
+import { writePptxChartInsertion } from './chartInsertion.js';
+import { writePptxChartAppearance } from './chartAppearance.js';
+import { isPptxChartAppearanceEdit } from '../ast/chartAppearance.js';
+import {
+  applyPptxAddCommentEdit,
+  applyPptxChartDataEdit,
+  applyPptxConnectorConnectionsEdit,
+  applyPptxCommentAuthorEdit,
+  applyPptxCommentEdit,
+  applyPptxImageCropEdit,
+  applyPptxImageFillModeEdit,
+  applyPptxMediaBookmarksEdit,
+  applyPptxMediaPlaybackEdit,
+  applyPptxMediaTrimEdit,
+  applyPptxNotesTextEdit,
+  applyPptxShapeActionEdit,
+  applyPptxShapeMetadataEdit,
+  applyPptxShapeStructureEdit,
+  applyPptxShapeStyleEdit,
+  applyPptxShapeTextEdit,
+  applyPptxShapeTransformEdit,
+  applyPptxShowOrganizationEdit,
+  applyPptxShowPropertiesEdit,
+  applyPptxSlideSizeEdit,
+  applyPptxSlideStructureEdit,
+  applyPptxTableCellStyleEdit,
+  applyPptxTableCellTextEdit,
+  applyPptxTableRangeEdit,
+  applyPptxTableStyleEdit,
+} from './partWriters.js';
+import { applyPptxViewPropertiesEdit } from '../presentation/viewProperties.js';
+import { applyPptxShapeTextCharacters } from '../presentation/editorTextTransition.js';
+import { writePptxDrawingObjectEffect } from '../presentation/pictureShapeEffects.js';
+import { retainPptxCompatibilityBranches } from '../presentation/compatibilityWriteback.js';
+import { writePptxTiming } from './timing.js';
+import { writePptxSlideTransition } from './slideTransition.js';
+import { writePptxTextBody } from './textBody.js';
+import { materializePptxRetiredIdentities } from './identityMarkup.js';
+import { writePptxCustomProperties } from './customProperties.js';
+import { writePptxShapePictureFill, writePptxSlideBackground } from './shapePictureFill.js';
+import { discardUnreferencedPptxAssets, writePptxMediaInsertion, writePptxMediaResources } from './mediaResources.js';
+import { writePptxGroupCopy } from './duplicateShape.js';
+import { reconcilePptxDeletedShapeResources, writePptxDeletedShape } from './deletedShape.js';
+import { writePptxMergedShapeGeometry } from './mergeShapes.js';
+import { writePptxModernComments } from './modernComments.js';
+import { writePptxPrintProperties } from './printProperties.js';
+import { writePptxAuxiliaryPaper } from './auxiliaryPaper.js';
+import { isPptxMasterDesignDeletion, writePptxMasterDesign, writePptxPlaceholderTransformReset, writePptxThemeDesign } from './slideDesign.js';
+import { writePptxDrawingInsertion } from './drawingInsertion.js';
+import { writePptxShapeGeometry } from './shapeGeometry.js';
+import { writePptxClipboardDrawings } from './clipboardPaste.js';
+import { writePptxClipboardFormat } from './shapeFormatBrush.js';
+import { writePptxDrawing3d } from './drawing3d.js';
+import { writePptxDiagram, writePptxDiagramCreation, writePptxDiagramSplit } from './diagram.js';
+import { writePptxDrawingGroup } from './groupShapes.js';
+import { writePptxPictureSources } from './pictureSources.js';
+import { writePptxPictureEffects } from './pictureEffects.js';
+import { writePptxAttachmentInsertion } from './attachmentInsertion.js';
+import { writePptxInkInsertion } from './ink.js';
+import { writePptxTableGrid } from './tableGrid.js';
+import { writePptxImportedSlides } from './importSlides.js';
+import { writePptxTableCellPaint } from '../presentation/editorImagesTables.js';
+import { PPTX_PRINT_PROPERTIES_NODE } from '../ast/printProperties.js';
+
+export function materializePptxPresentationAst(ast, sourceEntries) {
+  assertAst(ast);
+  let entries = cloneEntries(sourceEntries);
+  const dirtyNodeIds = new Set(ast.dirtyNodeIds);
+  const copiedAssets = new Set(Object.keys(ast.transitionSoundAssets ?? {}));
+  const retiredTransitionParts = new Set();
+  const retiredDesignParts = [];
+  for (const edit of ast.structuralEdits) {
+    if (edit.kind === 'pptx.masterDesign') {
+      if (isPptxMasterDesignDeletion(edit)) retiredDesignParts.push(edit);
+      else entries = writePptxMasterDesign(entries, ast, edit);
+    } else if (edit.kind === 'pptx.themeDesign') {
+      entries = writePptxThemeDesign(entries, ast, edit);
+    } else if (edit.kind === 'presentation.importSlides') {
+      writePptxImportedSlides(entries, edit);
+    } else if (edit.kind.startsWith('presentation.')
+      && (edit.kind.endsWith('CustomShow') || edit.kind.endsWith('Section'))) {
+      applyPptxShowOrganizationEdit(entries, edit);
+    } else {
+      applyPptxSlideStructureEdit(entries, edit);
+      if (edit.kind === 'presentation.duplicateSlide' && edit.snapshot) {
+        const { snapshot } = edit;
+        materializeSlideChanges(entries, snapshot, new Set(snapshot.dirtyNodeIds), retiredTransitionParts);
+        for (const assets of [snapshot.mediaAssets, snapshot.textPictureAssets, snapshot.pictureFillAssets, snapshot.transitionSoundAssets]) {
+          for (const part of Object.keys(assets ?? {})) if (!sourceEntries.has(part)) copiedAssets.add(part);
+        }
+        for (const shapeEdit of snapshot.shapeStructureEdits) {
+          const sources = ['insertAttachment', 'insertInk'].includes(shapeEdit.kind) ? [shapeEdit.source, shapeEdit.thumbnail]
+            : ['insertPicture', 'replacePicture', 'paintPicture'].includes(shapeEdit.kind) ? shapeEdit.sources : [];
+          for (const { partPath } of sources) if (!sourceEntries.has(partPath)) copiedAssets.add(partPath);
+        }
+      }
+    }
+  }
+  if (ast.slideOrderDirty) {
+    for (const [position, slide] of ast.presentation.slides.entries()) {
+      applyPptxSlideStructureEdit(entries, {
+        kind: 'presentation.moveSlide', slideId: slide.id, position,
+      });
+    }
+  }
+  if (dirtyNodeIds.has('pptx:presentation:sections')) applyPptxShowOrganizationEdit(entries, {
+    kind: 'presentation.writeSectionRoster', sections: ast.presentation.sections,
+  });
+  materializeSlideChanges(entries, ast, dirtyNodeIds, retiredTransitionParts);
+  for (const edit of retiredDesignParts) entries = writePptxMasterDesign(entries, ast, edit);
+  materializePresentationProperties(entries, ast, dirtyNodeIds);
+  writePptxAuxiliaryPaper(entries, ast.auxiliaryPaperEdits ?? []);
+  writePptxCustomProperties(entries, ast);
+  materializePptxRetiredIdentities(entries, ast.retiredIdentities);
+  discardUnreferencedPptxAssets(entries, copiedAssets);
+  discardUnreferencedPptxAssets(entries, retiredTransitionParts, { cleanupUnusedDefaults: true });
+  retainPptxCompatibilityBranches(sourceEntries, entries);
+  if (ast.signatureRemoval) removeOoxmlDigitalSignatures(entries);
+  return entries;
+}
+
+function materializeSlideChanges(entries, ast, dirtyNodeIds, retiredTransitionParts) {
+  const overrides = {};
+  for (const asset of Object.values(ast.transitionSoundAssets ?? {})) {
+    if (entries.has(asset.partPath)) continue;
+    entries.set(asset.partPath, Buffer.from(asset.dataBase64, 'base64'));
+    overrides[asset.partPath] = asset.mimeType;
+  }
+  if (Object.keys(overrides).length) updateOoxmlContentTypes(entries, { overrides });
+  const removedMedia = new Map(ast.shapeStructureEdits.flatMap(({ slideId, transientMedia }) =>
+    transientMedia ? [[slideId + ':' + transientMedia.shape.id, transientMedia]] : []));
+  const deletionResources = new Map();
+  for (const edit of ast.shapeStructureEdits) {
+    if (edit.kind === 'insertTable' || edit.kind === 'insertDrawing') writePptxDrawingInsertion(entries, edit);
+    else if (edit.kind === 'insertClipboardShapes') writePptxClipboardDrawings(entries, edit);
+    else if (edit.kind === 'paintClipboardFormat') {
+      const removed = writePptxClipboardFormat(entries, edit);
+      if (removed.length) {
+        const ids = deletionResources.get(edit.slideId) ?? new Set();
+        for (const id of removed) ids.add(id);
+        deletionResources.set(edit.slideId, ids);
+      }
+    }
+    else if (edit.kind === 'insertChart') writePptxChartInsertion(entries, edit);
+    else if (['insertPicture', 'replacePicture', 'paintPicture'].includes(edit.kind)) {
+      const ids = deletionResources.get(edit.slideId) ?? new Set();
+      for (const id of writePptxPictureSources(entries, edit)) ids.add(id);
+      if (ids.size) deletionResources.set(edit.slideId, ids);
+    }
+    else if (edit.kind === 'insertAttachment') writePptxAttachmentInsertion(entries, edit);
+    else if (edit.kind === 'insertInk') writePptxInkInsertion(entries, edit);
+    else if (edit.kind === 'mergeShapeGeometry') writePptxMergedShapeGeometry(entries, edit);
+    else if (edit.kind === 'splitDiagram') writePptxDiagramSplit(entries, edit);
+    else if (edit.kind === 'insertDiagram') {
+      const ids = deletionResources.get(edit.slideId) ?? new Set();
+      for (const id of writePptxDiagramCreation(entries, edit)) ids.add(id);
+      if (ids.size) deletionResources.set(edit.slideId, ids);
+    }
+    else if (edit.kind === 'insertMedia') writePptxMediaInsertion(entries, ast, edit, removedMedia.get(edit.slideId + ':' + edit.shapeId));
+    else if (edit.kind === 'presentation.setConnectorConnections') applyPptxConnectorConnectionsEdit(entries, edit);
+    else if (edit.kind === 'groupDrawing' || edit.kind === 'ungroupDrawing') {
+      const removed = writePptxDrawingGroup(entries, edit);
+      if (removed.length) {
+        const ids = deletionResources.get(edit.slideId) ?? new Set();
+        for (const id of removed) ids.add(id);
+        deletionResources.set(edit.slideId, ids);
+      }
+    }
+    else if (edit.kind === 'presentation.duplicateShape' && edit.snapshot) materializeGroupCopy(entries, edit);
+    else if (edit.kind === 'presentation.deleteShape') {
+      const ids = deletionResources.get(edit.slideId) ?? new Set();
+      for (const id of writePptxDeletedShape(entries, edit)) ids.add(id);
+      deletionResources.set(edit.slideId, ids);
+    } else applyPptxShapeStructureEdit(entries, edit);
+  }
+  writePptxMediaResources(entries, ast);
+  for (const edit of ast.tableEdits) materializeTableEdit(entries, edit);
+  for (const edit of ast.commentEdits) materializeCommentEdit(entries, edit);
+  for (const slide of ast.presentation.slides) materializeSlide(entries, ast, slide, dirtyNodeIds, retiredTransitionParts);
+  writePptxModernComments(entries, ast);
+  for (const edit of ast.chartDataEdits) materializeChartEdit(entries, edit);
+  for (const edit of ast.drawingEffectEdits ?? []) writePptxDrawingObjectEffect(entries, edit);
+  for (const [slideId, ids] of deletionResources) reconcilePptxDeletedShapeResources(entries, slideId, ids);
+}
+
+function materializeGroupCopy(entries, edit) {
+  writePptxGroupCopy(entries, edit);
+  const { slideId, snapshot } = edit;
+  const dirtyFields = Object.fromEntries(Object.entries(snapshot.dirtyFields).map(([shapeId, fields]) =>
+    [`pptx:shape:${slideId}:${shapeId}`, fields]));
+  const dirtyIds = new Set(Object.keys(dirtyFields));
+  const properties = {
+    dirtyFields,
+    textBodiesBySlide: { [slideId]: { boxes: snapshot.boxes } },
+    textPictureAssets: Object.fromEntries(Object.entries(snapshot.textPictureAssets).map(([part, asset]) =>
+      [part, { ...asset, slideIds: [slideId] }])),
+    pictureFillAssets: snapshot.pictureFillAssets,
+  };
+  if (snapshot.mediaChanges) writePptxMediaResources(entries, {
+    presentation: { slides: [{ id: slideId, elements: [snapshot.copy] }] },
+    mediaResourceChanges: { [slideId]: snapshot.mediaChanges },
+    mediaAssets: snapshot.mediaAssets,
+  });
+  for (const change of snapshot.tableEdits) materializeTableEdit(entries, { ...change, slideId });
+  const direct = new Map(flattenElements([snapshot.directCopy]).map(element => [element.id, element]));
+  for (const element of flattenElements([snapshot.copy])) {
+    materializeElement(entries, properties, { id: slideId }, element, dirtyIds, direct.get(element.id) ?? element);
+  }
+  for (const change of snapshot.chartDataEdits) materializeChartEdit(entries, { ...change, slideId });
+  for (const change of snapshot.drawingEffectEdits) writePptxDrawingObjectEffect(entries, { ...change, slideId });
+}
+
+function materializeChartEdit(entries, edit) {
+  if (edit.kind === 'presentation.setChartData') applyPptxChartDataEdit(entries, edit);
+  else if (isPptxChartAppearanceEdit(edit.kind)) writePptxChartAppearance(entries, edit);
+  else writePptxChartSeries(entries, edit);
+}
+
+function materializeSlide(entries, ast, slide, dirtyNodeIds, retiredTransitionParts) {
+  const slideNodeId = `pptx:slide:${slide.id}`;
+  const fields = new Set(ast.dirtyFields?.[slideNodeId] ?? []);
+  if (dirtyNodeIds.has(slideNodeId) && fields.has('hidden')) applyPptxSlideStructureEdit(entries, {
+    kind: 'presentation.setSlideHidden', slideId: slide.id, hidden: slide.hidden,
+  });
+  if (dirtyNodeIds.has(slideNodeId) && fields.has('layout')) applyPptxSlideStructureEdit(entries, {
+    kind: 'presentation.setSlideLayout', slideId: slide.id, layoutPartPath: slide.layout.partPath,
+  });
+  if (dirtyNodeIds.has(slideNodeId) && fields.has('notes')) applyPptxNotesTextEdit(entries, {
+    kind: 'presentation.setNotesText', slideId: slide.id, paragraphs: slide.notes.paragraphs, paragraphOrigins: slide.notes.paragraphOrigins,
+  });
+  if (dirtyNodeIds.has(slideNodeId) && fields.has('background')) writePptxSlideBackground(entries, slide, ast.pictureFillAssets);
+  if (dirtyNodeIds.has(slideNodeId) && fields.has('transition')) writePptxSlideTransition(entries, slide, retiredTransitionParts);
+  if (fields.has('animations')) writePptxTiming(entries, slide);
+  const direct = new Map(flattenElements(slide.directElements ?? []).map(element => [element.id, element]));
+  for (const element of flattenElements(slide.elements)) {
+    materializeElement(entries, ast, slide, element, dirtyNodeIds, direct.get(element.id) ?? element);
+  }
+}
+
+function materializeElement(entries, ast, slide, element, dirtyNodeIds, direct) {
+  const nodeId = `pptx:shape:${slide.id}:${element.id}`;
+  if (!dirtyNodeIds.has(nodeId)) return;
+  const fields = new Set(ast.dirtyFields?.[nodeId] ?? []);
+  if (fields.has('nativeTextBody')) {
+    const body = ast.textBodiesBySlide[slide.id].boxes[element.id];
+    writePptxTextBody(entries, slide.id, element.id, body.syntax, ast.textPictureAssets,
+      fields.has('mathFallback') ? body.mathFallback : undefined);
+  }
+  if (fields.has('textBody')) applyPptxShapeTextEdit(entries, {
+    kind: 'presentation.setShapeText', slideId: slide.id, shapeId: element.id,
+    paragraphs: element.textBody.paragraphs,
+  }, { validateLocks: false });
+  else if (fields.has('textCharacters')) applyPptxShapeTextCharacters(entries, {
+    slideId: slide.id, shapeId: element.id, paragraphs: element.textBody.paragraphs,
+  });
+  if (fields.has('name')) applyPptxShapeMetadataEdit(entries, {
+    kind: 'presentation.setShapeName', slideId: slide.id, shapeId: element.id, name: element.name,
+  });
+  if (fields.has('hidden')) applyPptxShapeMetadataEdit(entries, {
+    kind: 'presentation.setShapeHidden', slideId: slide.id, shapeId: element.id, hidden: element.hidden === true,
+  });
+  if (fields.has('title') || fields.has('description')) applyPptxShapeMetadataEdit(entries, {
+    kind: 'presentation.setShapeAltText', slideId: slide.id, shapeId: element.id,
+    ...(fields.has('title') ? { title: element.title ?? null } : {}),
+    ...(fields.has('description') ? { description: element.description ?? null } : {}),
+  });
+  if (fields.has('decorative')) applyPptxShapeMetadataEdit(entries, {
+    kind: 'presentation.setShapeDecorative', slideId: slide.id, shapeId: element.id, decorative: element.decorative,
+  });
+  for (const event of ['click', 'hover']) {
+    const field = event + 'Action';
+    if (fields.has(field)) applyPptxShapeActionEdit(entries, {
+      kind: 'presentation.setShapeAction', slideId: slide.id, shapeId: element.id, event, action: element[field] ?? null,
+    });
+  }
+  if (fields.has('resetPlaceholderTransform') && !fields.has('transform')) {
+    writePptxPlaceholderTransformReset(entries, slide.id, element.id);
+  } else if (fields.has('transform')) applyPptxShapeTransformEdit(entries, {
+    kind: 'presentation.setShapeTransform', slideId: slide.id, shapeId: element.id,
+    bounds: element.bounds, rotation: element.rotation,
+    flipHorizontal: element.flipHorizontal, flipVertical: element.flipVertical,
+  }, { validateLocks: false });
+  if (fields.has('geometryAdjustments') || fields.has('geometryPathPoints')) {
+    writePptxShapeGeometry(entries, slide.id, element.id, element.geometry,
+      fields.has('geometryAdjustments'), fields.has('geometryPathPoints'));
+  }
+  if (fields.has('drawing3dMarkup')) writePptxDrawing3d(entries, slide.id, element.id, direct.drawing3dMarkup);
+  if (fields.has('diagramMarkup') && direct.diagramMarkup) writePptxDiagram(entries, slide.id, element.id, direct.diagramMarkup, direct.diagramChangedSlots);
+  if (fields.has('pictureFill') && element.fill?.kind === 'image') {
+    writePptxShapePictureFill(entries, slide.id, element.id, element.fill, ast.pictureFillAssets?.[element.fill.partPath]);
+  } else if (fields.has('fill')) applyPptxShapeStyleEdit(entries, {
+    kind: 'presentation.setShapeStyle', slideId: slide.id, shapeId: element.id, fill: direct.fill,
+  });
+  if (fields.has('line')) applyPptxShapeStyleEdit(entries, {
+    kind: 'presentation.setShapeStyle', slideId: slide.id, shapeId: element.id, line: direct.line,
+  });
+  if (fields.has('locks')) applyPptxShapeMetadataEdit(entries, {
+    kind: 'presentation.setShapeLocks', slideId: slide.id, shapeId: element.id, locks: element.locks,
+  });
+  if (fields.has('crop')) applyPptxImageCropEdit(entries, {
+    kind: 'presentation.setImageCrop', slideId: slide.id, shapeId: element.id, crop: element.crop,
+  });
+  if (fields.has('fillMode')) applyPptxImageFillModeEdit(entries, {
+    kind: 'presentation.setImageFillMode', slideId: slide.id, shapeId: element.id, fillMode: element.fillMode,
+  });
+  if (fields.has('pictureEffectMarkup')) writePptxPictureEffects(entries, slide.id, element.id, element.pictureEffectMarkup);
+  if (fields.has('mediaTrim')) applyPptxMediaTrimEdit(entries, {
+    kind: 'presentation.setMediaTrim', slideId: slide.id, shapeId: element.id, trim: element.mediaTrim ?? null,
+  });
+  if (fields.has('mediaBookmarks')) applyPptxMediaBookmarksEdit(entries, {
+    kind: 'presentation.setMediaBookmarks', slideId: slide.id, shapeId: element.id,
+    bookmarks: element.mediaBookmarks ?? [],
+  });
+  if (fields.has('playback')) applyPptxMediaPlaybackEdit(entries, {
+    kind: 'presentation.setMediaPlayback', slideId: slide.id, shapeId: element.id,
+    playback: element.playback ?? null,
+  });
+}
+
+function materializeTableEdit(entries, edit) {
+  if (edit.kind === 'writeTableGrid') writePptxTableGrid(entries, edit);
+  else if (edit.kind === 'writeTableCellPaint') writePptxTableCellPaint(entries, edit);
+  else if (edit.kind === 'presentation.setTableCellText' || edit.kind === 'presentation.setTableCellCharacters') applyPptxTableCellTextEdit(entries, edit);
+  else if (edit.kind === 'writeTableCellStyle') applyPptxTableCellStyleEdit(entries, edit);
+  else if (edit.kind === 'presentation.pasteTableRange') applyPptxTableRangeEdit(entries, edit);
+  else if (edit.kind === 'writeTableStyle') applyPptxTableStyleEdit(entries, edit);
+  else throw new Error(`Unknown PPTX table writeback: ${edit.kind}`);
+}
+
+function materializeCommentEdit(entries, edit) {
+  if (edit.kind === 'presentation.addComment') applyPptxAddCommentEdit(entries, edit, {
+    nativeIdentity: edit.nativeIdentity, authorOnly: edit.authorOnly,
+  });
+  else if (edit.kind === 'presentation.updateCommentAuthor') applyPptxCommentAuthorEdit(entries, edit);
+  else applyPptxCommentEdit(entries, edit);
+}
+
+function materializePresentationProperties(entries, ast, dirtyNodeIds) {
+  if (dirtyNodeIds.has('pptx:presentation:slide-size')) applyPptxSlideSizeEdit(entries, {
+    kind: 'presentation.setSlideSize', width: ast.presentation.slideSize.width,
+    height: ast.presentation.slideSize.height, type: ast.presentation.slideSizeType,
+  });
+  const showPropertiesId = 'pptx:presentation:show-properties';
+  if (dirtyNodeIds.has(showPropertiesId)) {
+    const { penColor, ...settings } = ast.presentation.showProperties;
+    applyPptxShowPropertiesEdit(entries, {
+      kind: 'presentation.setShowProperties', ...settings,
+      ...(ast.dirtyFields?.[showPropertiesId]?.includes('penColor') ? { penColor } : {}),
+    });
+  }
+  if (dirtyNodeIds.has('pptx:presentation:view-properties')) applyPptxViewPropertiesEdit(entries, {
+    kind: 'presentation.setViewProperties', ...ast.presentation.viewProperties,
+  });
+  if (dirtyNodeIds.has(PPTX_PRINT_PROPERTIES_NODE)) {
+    writePptxPrintProperties(entries, ast.presentation.printProperties, ast.dirtyFields[PPTX_PRINT_PROPERTIES_NODE]);
+  }
+}
+
+function flattenElements(elements) {
+  return elements.flatMap((element) => [element, ...flattenElements(element.children ?? [])]);
+}
+
+function cloneEntries(entries) {
+  return new Map([...entries].map(([partPath, bytes]) => [partPath, Buffer.from(bytes)]));
+}
+
+function assertAst(ast) {
+  if (!ast || ast.kind !== 'pptx.presentation-ast' || !ast.presentation) {
+    throw new TypeError('PPTX presentation AST is invalid');
+  }
+}

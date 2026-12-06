@@ -1,77 +1,15 @@
 // @ts-nocheck
-import { randomUUID } from 'node:crypto';
-import { posix as path } from 'node:path';
 import { processDiagramLayout } from '@mokrew/document/drawing/process-diagram';
-import { writeArchiveText } from '@mokrew/document/opc/opc/package';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
-import { updateOoxmlContentTypes } from '@mokrew/document/opc/ooxml/contentTypes';
-import { updateOoxmlRelationships } from '@mokrew/document/opc/ooxml/relationships';
-import { removeAnimationsForShape } from './editorAnimationComments.js';
-import { cloneOoxmlNode, ooxmlElement, ooxmlName, serializeOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
-import {
-  allocatePart, allocateRelationshipId, allDescendants, elementChildren, firstChild, firstDescendant,
-  relativeTarget, removeNode, shapeIdentity, slideEditContext, textElement, transformElement,
-} from './editorXmlSupport.js';
+import { cloneOoxmlNode, ooxmlElement, ooxmlName } from '@mokrew/document/opc/ooxml/xmlAst';
+import { allDescendants, textElement, transformElement } from './editorXmlSupport.js';
 
 const cacheNamespace = 'http://schemas.microsoft.com/office/drawing/2008/diagram';
-const cacheRelation = 'http://schemas.microsoft.com/office/2007/relationships/diagramDrawing';
 const simpleStyle = 'urn:microsoft.com/office/officeart/2005/8/quickstyle/simple1';
 const basePalette = 'urn:microsoft.com/office/officeart/2005/8/colors/accent1_2';
 const pictureLayout = 'urn:echoink:drawingml:layout/picture-caption-list/1';
-const newId = () => '{' + randomUUID().toUpperCase() + '}';
-const formats = {
-  data: ['dm', 'diagramData', 'diagramData'],
-  layout: ['lo', 'diagramLayout', 'diagramLayout'],
-  quickStyle: ['qs', 'diagramQuickStyle', 'diagramStyle'],
-  colors: ['cs', 'diagramColors', 'diagramColors'],
-  drawing: [undefined, 'diagramDrawing', 'diagramDrawing'],
-};
 
-const clean = value => Array.from(String(value ?? '').replace(/[\u0000-\u001f\ufffe\uffff]/gu, ' ').trim()).slice(0, 280).join('');
-
-function selectedSources(ast, command, context) {
-  const picture = command.kind === 'presentation.convertPicturesToDiagram';
-  const ids = picture ? command.shapeIds : [command.shapeId];
-  if (!Array.isArray(ids) || ids.length < (picture ? 2 : 1) || ids.length > 12 || new Set(ids).size !== ids.length) {
-    throw new Error('Select a text list or between two and twelve embedded pictures');
-  }
-  const list = ast.presentation.slides.find(item => item.id === command.slideId)?.elements ?? [];
-  const tree = firstChild(firstChild(context.slideRoot, 'cSld'), 'spTree');
-  const selected = ids.map(id => ({ original: elementChildren(tree).find(item => shapeIdentity(item) === id), source: list.find(item => item.id === id) }));
-  if (selected.some(({ original, source }) => !original || !source || source.placeholder
-    || !['sp', 'pic'].includes(original.name.localName) || source.type !== (picture ? 'image' : 'shape')
-    || source.bounds.width <= 0 || source.bounds.height <= 0)) throw new Error('SmartArt conversion requires editable top-level objects with native bounds');
-  const sorted = selected.sort((before, after) => elementChildren(tree).indexOf(before.original) - elementChildren(tree).indexOf(after.original));
-  let cards;
-  if (picture) {
-    cards = sorted.map(({ source, original }) => {
-      const picture = firstChild(original, 'blipFill');
-      const blip = firstChild(picture, 'blip');
-      const id = blip?.attributes.find(item => item.name.localName === 'embed'
-        && item.name.namespaceUri === context.inspection.profile.relationshipAttributes)?.value;
-      const asset = context.slide.relationships.find(r => r.id === id && r.type.endsWith('/image')
-        && r.targetMode === 'Internal' && context.entries.has(r.resolvedTarget));
-      if (!asset) throw new Error('Each selected SmartArt picture requires an embedded image');
-      return { label: clean(source.description || source.title || source.name), picture, size: source.bounds };
-    });
-  } else {
-    const source = sorted[0].source;
-    cards = (source.textBody?.paragraphs ?? []).map(paragraph => clean(paragraph.text)).filter(Boolean).map(label => ({ label }));
-    if (cards.length < 2 || cards.length > 12) throw new Error('Select a text shape with two to twelve items');
-  }
-  const bounds = sorted.map(({ source }) => source.bounds);
-  const x = Math.min(...bounds.map(item => item.x)), y = Math.min(...bounds.map(item => item.y));
-  const width = Math.max(...bounds.map(item => item.x + item.width)) - x;
-  const height = Math.max(...bounds.map(item => item.y + item.height)) - y;
-  return { picture, cards, tree, selected: sorted, bounds: { x, y, width, height } };
-}
-
-export function createPptxDiagramFromSelection(entries, ast, command) {
-  const context = slideEditContext(entries, command.slideId);
-  const { profile } = context.inspection;
-  const selection = selectedSources(ast, command, context);
-  const owner = context.slide.partPath;
-  const folders = path.join(path.dirname(context.inspection.parts.presentation), 'diagrams');
+export function createPptxDiagramNodes({ profile, selection, identity, ids, newId }) {
   const p = makeElements('p', profile.presentationml);
   const a = makeElements('a', profile.drawingml);
   const diagramNamespace = profile.drawingml.replace(/\/main$/u, '/diagram');
@@ -82,51 +20,18 @@ export function createPptxDiagramFromSelection(entries, ast, command) {
     name: ooxmlName('xmlns', prefix, OOXML_NAMESPACE.xmlns), value,
   }));
   const r = (name, value) => ({ name: ooxmlName('r', name, profile.relationshipAttributes), value });
-  const parts = {};
-  const relations = [...context.slide.relationships];
-  const upsert = [];
-  const overrides = {};
-  for (const [key, [reference, kind, format]] of Object.entries(formats)) {
-    const target = allocatePart(entries, folders, key, '.xml');
-    entries.set(target, new Uint8Array());
-    const id = allocateRelationshipId(relations);
-    const type = key === 'drawing' ? cacheRelation : profile.documentRelationships + '/' + kind;
-    const link = { id, type, target: relativeTarget(owner, target), targetMode: 'Internal' };
-    relations.push(link);
-    upsert.push(link);
-    parts[key] = { target, id, reference };
-    overrides[target] = key === 'drawing' ? 'application/vnd.ms-office.drawingml.diagramDrawing+xml'
-      : 'application/vnd.openxmlformats-officedocument.drawingml.' + format + '+xml';
-  }
-  const filled = makeDiagramParts({ profile, a, d, s }, selection, parts.drawing.id, context.slide.relationships);
-  for (const [slot, element] of Object.entries(filled.documents)) {
-    const part = parts[slot].target;
-    element.attributes.unshift(...declarations);
-    writeArchiveText(entries, part, serializeOoxmlXml({ kind: 'document', children: [element] }));
-    if ((slot === 'data' || slot === 'drawing') && filled.images.length) updateOoxmlRelationships(entries, part, { upsert: filled.images.map(asset => ({
-      id: asset.id, type: asset.relation.type, targetMode: asset.relation.targetMode,
-      target: asset.relation.targetMode === 'External' ? asset.relation.target : relativeTarget(part, asset.relation.resolvedTarget),
-    })) });
-  }
-  updateOoxmlContentTypes(entries, { overrides });
-  updateOoxmlRelationships(entries, owner, { upsert });
-  const source = selection.selected[0].original;
-  const identity = cloneOoxmlNode(firstDescendant(source, 'cNvPr'));
   const graphic = p('graphicFrame', {}, [
-    p('nvGraphicFramePr', {}, [identity, p('cNvGraphicFramePr'), p('nvPr')]),
+    p('nvGraphicFramePr', {}, [p('cNvPr', identity), p('cNvGraphicFramePr'), p('nvPr')]),
     transformElement(selection.bounds, profile, 'p', profile.presentationml),
-    a('graphic', {}, [a('graphicData', { uri: profile.drawingml.replace(/\/main$/u, '/diagram') }, [
-      d('relIds', {}, [], Object.values(parts).filter(part => part.reference).map(part => r(part.reference, part.id))),
+    a('graphic', {}, [a('graphicData', { uri: diagramNamespace }, [
+      d('relIds', {}, [], [['dm','data'], ['lo','layout'], ['qs','quickStyle'], ['cs','colors']]
+        .map(([key,slot]) => r(key, ids[slot]))),
     ])]),
   ]);
-  graphic.attributes.unshift(...declarations);
-  selection.tree.children.splice(selection.tree.children.indexOf(source), 1, graphic);
-  for (const item of selection.selected.slice(1)) {
-    removeAnimationsForShape(context.slideRoot, item.source.id);
-    removeNode(selection.tree, item.original);
-  }
-  writeArchiveText(entries, owner, serializeOoxmlXml(context.slideDocument));
-  return shapeIdentity(graphic);
+  graphic.attributes.push(...declarations);
+  const { documents, images } = makeDiagramParts({ profile, a, d, s }, selection, ids.drawing, newId);
+  for (const part of Object.values(documents)) part.attributes.unshift(...declarations);
+  return { graphic, documents, images };
 }
 
 function makeElements(prefix, namespace) {
@@ -134,7 +39,7 @@ function makeElements(prefix, namespace) {
     [...Object.entries(attrs).map(([key, value]) => ({ name: ooxmlName('', key, ''), value: String(value) })), ...references], children);
 }
 
-function makeDiagramParts({ profile, a, d, s }, selection, drawingId, relationships) {
+function makeDiagramParts({ profile, a, d, s }, selection, drawingId, newId) {
   const picture = selection.picture;
   const title = picture ? 'Captioned pictures' : 'Horizontal process';
   const layoutId = picture ? pictureLayout : processDiagramLayout;
@@ -186,15 +91,15 @@ function makeDiagramParts({ profile, a, d, s }, selection, drawingId, relationsh
       const original = cloneOoxmlNode(card.picture);
       for (const item of allDescendants(original)) {
         for (const property of item.attributes.filter(item => item.name.namespaceUri === profile.relationshipAttributes)) {
-          const relation = relationships.find(candidate => candidate.id === property.value && candidate.type.endsWith('/image'));
+          const relation = card.relationships.get(property.value);
           if (!relation) throw new Error('The selected picture contains a missing native image dependency');
-          const key = relation.targetMode === 'External' ? relation.target : relation.resolvedTarget;
+          const key = JSON.stringify([relation.type, relation.targetMode, relation.resolvedTarget ?? relation.target]);
           const asset = images.get(key) ?? { id: 'rId' + (images.size + 1), relation };
           images.set(key, asset);
           property.value = asset.id;
         }
       }
-      const paint = a('blipFill', {}, original.children);
+      const paint = ooxmlElement(ooxmlName('a', 'blipFill', profile.drawingml), original.attributes, original.children);
       const ratio = Math.min(cardWidth / card.size.width, height * .61 / card.size.height);
       const w = Math.max(1, Math.round(card.size.width * ratio)), h = Math.max(1, Math.round(card.size.height * ratio));
       const imageBounds = { x: x + Math.round((cardWidth - w) / 2), y: Math.round(height * .06), width: w, height: h };

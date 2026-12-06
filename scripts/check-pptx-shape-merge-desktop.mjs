@@ -8,7 +8,7 @@ export const pptxShapeMergeFixtures = [name];
 
 export async function checkPptxShapeMergeDesktop(context) {
   const { openOffice, reopenSavedOffice, saveDocument, evaluate, until, shot, passed, hit, valueOf, call,
-    resize, project, savedChecklistSamples, ui, toggleMax } = context;
+    resize, project, savedChecklistSamples, ui, toggleMax, activeDocument, host } = context;
   const surface = '.document-body .slide-surface';
   const page = index => surface + '[data-document-page="' + index + '"]:not([hidden])';
   const shape = (index,id) => page(index) + ' [data-slide-text-object="slide:' + id + '"]';
@@ -22,9 +22,18 @@ export async function checkPptxShapeMergeDesktop(context) {
     { page:3, ids:[4,5], label:'相减', mode:'subtract', fill:'rgb(35, 126, 114)', at:[[.1,.5],[.5,.5]] },
   ];
   const exists = (selector,label) => until(() => evaluate('Boolean(' + ui(selector) + ')'),label);
+  const read = async () => (await host.runtime.dispatch('document.preview', {
+    id: await activeDocument(), view: 'workbench',
+  })).content.presentation;
+  const readOutline = async (slideId, shapeId) => (await host.runtime.dispatch('document.preview', {
+    id: await activeDocument(), view: 'pptx-agent-ast',
+    selector: { scope: 'shape', slideId, shapeId, pathIndex: 0, limit: 2 },
+  })).content.pptx.shape;
   async function jump(index, editable) {
     if (editable) {
-      await hit('jump with native slide thumbnails','[data-slide-number="' + index + '"]');
+      const row = '[data-slide-number="' + index + '"]';
+      await hit('jump with native slide thumbnails', row);
+      await exists(row + '[aria-current="page"]', 'the current playback and editing page match');
     } else {
       await exists('.slide-picker','slide selector in read mode');
       await valueOf('.slide-picker',String(index));
@@ -43,7 +52,7 @@ export async function checkPptxShapeMergeDesktop(context) {
     await call('Input.dispatchMouseEvent',{type:'mouseReleased',...at,button:'left',modifiers,clickCount:1});
     await exists(shape(index,id) + '.office-active-object','selected shape has native canvas selection');
   }
-  async function pathState(entry) {
+  async function pathState(entry, expectedOrder) {
     const selector = native(entry.page,entry.ids[0]);
     await exists(selector + ' > path','combined native freeform draws in document');
     const data = await evaluate(`(() => {
@@ -61,6 +70,9 @@ export async function checkPptxShapeMergeDesktop(context) {
     assert.ok(data.width > 130 && data.height > 95,JSON.stringify(data));
     assert.match(data.d,/[CQ]/u);
     assert.equal(await evaluate(ui(shape(entry.page,entry.ids[1])) + ' === null'),true);
+    const actualOrder = await evaluate(`Array.from(${ui(page(entry.page))}.querySelectorAll('[data-slide-text-object^="slide:"]'),
+      node => node.dataset.slideTextObject.slice(6))`);
+    assert.deepEqual(actualOrder, expectedOrder, 'the actual drawing tree retains the native sibling order');
     return [data.d,data.fill,data.interior,data.left];
   }
 
@@ -68,6 +80,8 @@ export async function checkPptxShapeMergeDesktop(context) {
   await openOffice(name,surface);
   await hit('enter editable native geometry',caption('编辑') + '.document-mode');
   const measured = [];
+  const unedited = await read();
+  const orders = cases.map(entry => unedited.slides[entry.page - 1].elements.filter(item => item.id !== String(entry.ids[1])).map(item => item.id));
   for (const entry of cases) {
     await jump(entry.page,true);
     if (entry.page === 1) {
@@ -88,7 +102,12 @@ export async function checkPptxShapeMergeDesktop(context) {
     await hit('shape format for native merge',ribbon + '[role=tab][data-office-tab=shape]');
     await hit('open Merge Shapes menu',ribbon + caption('合并形状'));
     await hit('merge using ' + entry.mode,'[role=menuitem][aria-label=' + JSON.stringify(entry.label) + ']:not([aria-disabled=true])');
-    measured.push(await pathState(entry));
+    const live = await pathState(entry, orders[entry.page - 1]);
+    const ast = await readOutline(unedited.slides[entry.page - 1].id, String(entry.ids[0]));
+    assert.equal(ast.geometry.kind, 'custom');
+    assert.equal(ast.geometry.path.steps.items[0].kind, 'moveTo');
+    assert.equal(ast.geometry.path.steps.nextOffset, 2);
+    measured.push(live);
     await shot('checklist-pptx-64-' + entry.mode);
   }
   await saveDocument();
@@ -106,13 +125,13 @@ export async function checkPptxShapeMergeDesktop(context) {
   await hit('single slide mode for readback','.document-reading-controls:not([hidden]) .page-mode-controls button:nth-of-type(2)');
   for (const [index,entry] of cases.entries()) {
     await jump(entry.page,false);
-    assert.deepEqual(await pathState(entry),measured[index]);
+    assert.deepEqual(await pathState(entry, orders[index]),measured[index]);
     await shot('checklist-pptx-64-' + entry.mode + '-saved-reopened');
   }
   if (savedChecklistSamples) {
     mkdirSync(savedChecklistSamples,{recursive:true});
     copyFileSync(join(project,name),join(savedChecklistSamples,'pptx-64-shape-merges-desktop-reopened.pptx'));
   }
-  passed('PPTX-E171','PPTX-E172','PPTX-E173');
+  passed('PPTX-E171','PPTX-E172','PPTX-E173','PPTX-C023');
   await toggleMax(false);
 }

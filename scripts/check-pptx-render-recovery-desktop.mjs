@@ -25,7 +25,7 @@ export async function checkPptxRenderRecoveryDesktop(context) {
     if ((await evaluate(ui(selector) + '?.getAttribute("aria-pressed")')) !== 'true') {
       await hit('use the single page native view',selector);
     }
-    await exact(ui(page(2)) + '?.hidden === true','display no main render on page two');
+    await exact('!' + ui(page(2)), 'leave the second canvas unmounted in single-page mode');
   };
   const navigation = async open => {
     const value = await evaluate(ui(nav) + '?.getAttribute("aria-pressed")');
@@ -34,9 +34,19 @@ export async function checkPptxRenderRecoveryDesktop(context) {
   };
   const capture = async mode => evaluate(`(() => {
     const original=window.fetch;
+    const previousKeySuffix = ':document-slide:' + ${JSON.stringify(await activeDocument())};
+    const previousKey = Object.keys(localStorage).find(key => key.endsWith(previousKeySuffix));
+    if (!previousKey) throw new Error('Source reader has no saved slide state');
+    const treeKey = previousKey.slice(0, -previousKeySuffix.length);
     const state=window.mokrewPptxRecovery={count:0,held:false,aborted:false,released:false,signals:[],restore(){window.fetch=original}};
     window.fetch=async (url,init) => {
       const args=url==='/api/action' && typeof init?.body==='string' && JSON.parse(init.body);
+      if (args?.action==='document.open' && args.args.path?.endsWith('/' + ${JSON.stringify(file)})) {
+        const response = await original(url,init);
+        const id = (await response.clone().json()).result?.id;
+        if (id) localStorage.setItem(treeKey + ':document-slide:' + id + ':mode', 'single');
+        return response;
+      }
       if (args?.action!=='document.resource' || args.args.resource!==${JSON.stringify(image2)}) return original(url,init);
       ++state.count;
       const justOnce=state.count===1;
@@ -96,7 +106,7 @@ export async function checkPptxRenderRecoveryDesktop(context) {
     await exact('window.mokrewPptxRecovery.aborted','abort only the out-of-date page render request when rapidly navigating');
     await evaluate('window.mokrewPptxRecovery.release()');
     await image(active(1)+' img','keep page one painted after an old response arrives');
-    assert.equal(await evaluate(ui(page(2))+'?.querySelector("img[src]") ?? null'),null);
+    assert.equal(await evaluate('Boolean(' + ui(page(2)) + ')'), false);
     await pick(2);
     await image(active(2)+' img','start a fresh resource request while revisiting page two');
     assert.equal(await evaluate('window.mokrewPptxRecovery.count'),2);

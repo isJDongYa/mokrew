@@ -4,8 +4,7 @@ import * as path from 'node:path';
 
 import { readArchiveText, writeArchiveText } from '@mokrew/document/opc/opc/package';
 import { updateOoxmlContentTypes } from '@mokrew/document/opc/ooxml/contentTypes';
-import { OOXML_NAMESPACE, SUPPORTED_PPTX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
-import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
+import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { ooxmlContentTypeForPart } from '@mokrew/document/opc/ooxml/packageModel';
 import { updateOoxmlRelationships } from '@mokrew/document/opc/ooxml/relationships';
 import {
@@ -16,7 +15,7 @@ import {
   setOoxmlAttribute,
 } from '@mokrew/document/opc/ooxml/xmlAst';
 import { parsePptxUniversalMeasure } from './coordinates.js';
-import { parsePptxShapeTree, parsePptxTextBody } from './drawingModel.js';
+import { parsePptxTextBody } from './drawingModel.js';
 import { inspectPptxPackage, pptxRelationshipsFor } from './package.js';
 
 export const PPTX_MODERN_COMMENTS_NAMESPACE = OOXML_NAMESPACE.powerpoint2018Comments;
@@ -102,115 +101,140 @@ export function parsePptxModernCommentsForSlide(entries, packageModel, slideReco
     .map((comment) => parseModernComment(comment, authors, target.partPath, seenIds, slideRecord, elements)));
 }
 
-export function applyPptxModernCommentEdit(entries, command, options = {}) {
-  const context = modernEditContext(entries, command.slideId);
-  if (command.kind === 'presentation.addModernComment') {
-    const author = ensureModernAuthor(entries, context, command);
+/** Writes the accepted semantic change while retaining unrelated native markup in touched parts. */
+export function writePptxModernCommentChange(entries, change) {
+  const context = modernEditContext(entries, change.slideId);
+  if (change.kind === 'insertThread') {
+    ensureModernAuthor(entries, context, change.author);
     const target = ensureModernCommentPart(entries, context);
-    const id = allocateModernGuid(entries);
-    target.root.children.push(createModernComment(context.inspection.profile, {
-      id,
-      authorId: author.id,
-      createdAt: commentTimestamp(command.createdAt, options.clock),
-      status: 'active',
-      text: nonemptyString(command.text, 'modern comment text'),
-      position: optionalPosition(command),
-      anchor: normalizedAnchorCommand(command.anchor, context.slide, editableSlideElements(entries, context)),
-    }));
+    target.root.children.push(createModernComment(change.node));
     writeArchiveText(entries, target.partPath, serializeOoxmlXml(target.document));
     return;
   }
 
   const target = modernCommentPartForSlide(entries, context.inspection.packageModel, context.slide, { required: true });
-  const commentId = standardGuid(command.commentId, 'modern comment id');
   const comment = elementChildrenInNamespace(target.root, 'cm', PPTX_MODERN_COMMENTS_NAMESPACE)
-    .find((element) => attribute(element, 'id') === commentId);
-  if (!comment) throw new Error(`PPTX modern comment was not found: ${commentId}`);
-
-  if (command.kind === 'presentation.addModernCommentReaction') {
-    const node = command.replyId === undefined
-      ? comment
-      : modernReply(comment, standardGuid(command.replyId, 'modern comment reply id'));
-    const author = ensureModernAuthor(entries, context, command);
-    addModernCommentReaction(node, {
-      type: reactionType(command.reactionType),
-      authorId: author.id,
-      createdAt: commentTimestamp(command.createdAt, options.clock),
-    }, context.inspection.profile);
-    writeArchiveText(entries, target.partPath, serializeOoxmlXml(target.document));
-    return;
-  }
-  if (command.kind === 'presentation.deleteModernCommentReaction') {
-    const node = command.replyId === undefined
-      ? comment
-      : modernReply(comment, standardGuid(command.replyId, 'modern comment reply id'));
-    const authorId = standardGuid(command.authorId, 'modern comment reaction author id');
-    const authors = parsePptxModernCommentAuthors(
-      entries,
-      context.inspection.packageModel,
-      context.inspection.parts.presentation,
-    );
-    if (!authors.has(authorId)) throw new Error(`PPTX modern comment reaction references an unknown author: ${authorId}`);
-    deleteModernCommentReaction(node, reactionType(command.reactionType), authorId);
-    writeArchiveText(entries, target.partPath, serializeOoxmlXml(target.document));
-    pruneUnusedModernAuthors(entries);
-    return;
-  }
-
-  if (command.kind === 'presentation.replyModernComment') {
-    if (ROOT_COMMENT_FIELDS.some((field) => command[field] !== undefined)) {
-      if (command.anchor !== undefined) throw new TypeError('PPTX modern comment reply cannot contain an anchor');
-      throw new TypeError('PPTX modern comment reply cannot contain position or task properties');
-    }
-    const author = ensureModernAuthor(entries, context, command);
+    .find((element) => attribute(element, 'id')?.toUpperCase() === change.commentId);
+  if (!comment) throw new Error(`PPTX modern comment was not found: ${change.commentId}`);
+  const node = change.replyId === undefined ? comment : modernReply(comment, change.replyId);
+  if (change.kind === 'insertReply') {
+    ensureModernAuthor(entries, context, change.author);
     let replyList = firstChildInNamespace(comment, 'replyLst', PPTX_MODERN_COMMENTS_NAMESPACE);
     if (!replyList) {
       replyList = ooxmlElement(ooxmlName('p188', 'replyLst', PPTX_MODERN_COMMENTS_NAMESPACE));
       insertBeforeNamedChildren(comment, replyList, ['txBody', 'extLst']);
     }
-    replyList.children.push(createModernReply(context.inspection.profile, {
-      id: allocateModernGuid(entries),
-      authorId: author.id,
-      createdAt: commentTimestamp(command.createdAt, options.clock),
-      status: 'active',
-      text: nonemptyString(command.text, 'modern comment reply text'),
-    }));
+    replyList.children.push(createModernReply(change.node));
+  } else if (change.kind === 'update') {
+    writeModernCommentFields(node, change.fields);
+  } else if (change.kind === 'delete') {
+    if (change.replyId === undefined) removeNode(target.root, comment);
+    else {
+      const replyList = firstChildInNamespace(comment, 'replyLst', PPTX_MODERN_COMMENTS_NAMESPACE);
+      removeNode(replyList, node);
+      if (elementChildrenInNamespace(replyList, 'reply', PPTX_MODERN_COMMENTS_NAMESPACE).length === 0) removeNode(comment, replyList);
+    }
+  } else if (change.kind === 'insertReaction') {
+    ensureModernAuthor(entries, context, change.author);
+    addModernCommentReaction(node, change.node);
+  } else if (change.kind === 'deleteReaction') {
+    deleteModernCommentReaction(node, change.type, change.authorId);
   } else {
-    const replyId = command.replyId === undefined ? undefined : standardGuid(command.replyId, 'modern comment reply id');
-    if (replyId !== undefined && ROOT_COMMENT_FIELDS.some((field) => command[field] !== undefined)) {
-      if (command.anchor !== undefined) throw new TypeError('PPTX modern comment reply cannot contain an anchor');
-      throw new TypeError('PPTX modern comment reply cannot contain position or task properties');
-    }
-    const node = replyId === undefined ? comment : modernReply(comment, replyId);
-    if (command.kind === 'presentation.updateModernComment') {
-      const authors = parsePptxModernCommentAuthors(
-        entries,
-        context.inspection.packageModel,
-        context.inspection.parts.presentation,
-      );
-      updateModernCommentNode(node, command, authors, context);
-    }
-    else if (command.kind === 'presentation.deleteModernComment') {
-      if (replyId === undefined) removeNode(target.root, comment);
-      else {
-        const replyList = firstChildInNamespace(comment, 'replyLst', PPTX_MODERN_COMMENTS_NAMESPACE);
-        removeNode(replyList, node);
-        if (elementChildrenInNamespace(replyList, 'reply', PPTX_MODERN_COMMENTS_NAMESPACE).length === 0) removeNode(comment, replyList);
-      }
-    } else throw new Error(`Unsupported PPTX modern comment edit: ${command.kind}`);
+    throw new Error(`Unsupported PPTX modern comment change: ${change.kind}`);
   }
   writeArchiveText(entries, target.partPath, serializeOoxmlXml(target.document));
-  if (command.kind === 'presentation.deleteModernComment'
+  if (change.kind === 'delete'
     && elementChildrenInNamespace(target.root, 'cm', PPTX_MODERN_COMMENTS_NAMESPACE).length === 0) {
     removeModernCommentPart(entries, context, target);
   }
-  if (command.kind === 'presentation.deleteModernComment') pruneUnusedModernAuthors(entries);
+  if (change.kind === 'delete' || change.kind === 'deleteReaction') pruneUnusedModernAuthors(entries);
 }
+
+export function normalizePptxModernCommentAuthor(command) {
+  return compact({
+    name: nonemptyString(command.authorName, 'modern comment author name'),
+    initials: command.authorInitials === undefined ? undefined : string(command.authorInitials, 'modern comment author initials'),
+    userId: nonemptyString(command.authorUserId, 'modern comment author userId'),
+    providerId: nonemptyString(command.authorProviderId, 'modern comment author providerId'),
+  });
+}
+
+export function normalizePptxModernCommentContent(command, clock, reply = false) {
+  return {
+    createdAt: commentTimestamp(command.createdAt, clock),
+    ...(command.text === undefined ? {} : {
+      text: nonemptyString(command.text, reply ? 'modern comment reply text' : 'modern comment text'),
+    }),
+    status: 'active',
+  };
+}
+
+export function normalizePptxModernCommentThread(command, slide) {
+  return compact({
+    position: optionalPosition(command),
+    anchor: normalizedAnchorCommand(command.anchor, slide, slide.elements),
+  });
+}
+
+export function assertPptxModernCommentReplyFields(command) {
+  if (ROOT_COMMENT_FIELDS.some((field) => command[field] !== undefined)) {
+    if (command.anchor !== undefined) throw new TypeError('PPTX modern comment reply cannot contain an anchor');
+    throw new TypeError('PPTX modern comment reply cannot contain position or task properties');
+  }
+}
+
+export function normalizePptxModernCommentUpdate(command, slide, authors) {
+  const fields = {};
+  if (command.text !== undefined) fields.text = command.text === null ? undefined : string(command.text, 'modern comment text');
+  if (command.status !== undefined) {
+    const status = string(command.status, 'modern comment status');
+    if (!COMMENT_STATUSES.has(status)) throw new TypeError(`PPTX modern comment status is invalid: ${status}`);
+    fields.status = status;
+  }
+  if (command.createdAt !== undefined) fields.createdAt = commentTimestamp(command.createdAt);
+  if (command.anchor !== undefined) fields.anchor = normalizedAnchorCommand(command.anchor, slide, slide.elements);
+  if (command.x !== undefined || command.y !== undefined) {
+    if (command.x === undefined || command.y === undefined) throw new TypeError('PPTX modern comment position requires both x and y');
+    if ((command.x === null) !== (command.y === null)) {
+      throw new TypeError('PPTX modern comment position requires both coordinates or neither');
+    }
+    fields.position = command.x === null ? undefined : optionalPosition(command);
+  }
+  if (command.title !== undefined) fields.title = string(command.title, 'modern comment title');
+  for (const field of ['startDate', 'dueDate']) {
+    if (command[field] === undefined) continue;
+    fields[field] = command[field] === null ? undefined : normalizedDateTime(command[field], `modern comment ${field}`);
+  }
+  if (command.assignedAuthorIds !== undefined) {
+    if (!Array.isArray(command.assignedAuthorIds)) throw new TypeError('PPTX modern comment assignedAuthorIds must be an array');
+    const assignedAuthorIds = command.assignedAuthorIds.map((value) => standardGuid(value, 'modern comment assigned author id'));
+    for (const authorId of assignedAuthorIds) {
+      if (!authors.some(({ id }) => id === authorId)) throw new Error(`PPTX modern comment task references an unknown author: ${authorId}`);
+    }
+    fields.assignedAuthorIds = Object.freeze(assignedAuthorIds);
+  }
+  if (command.completionPercent !== undefined) {
+    const completion = command.completionPercent;
+    if (typeof completion !== 'number' || !Number.isFinite(completion) || completion < 0 || completion > 100) {
+      throw new TypeError('PPTX modern comment completionPercent must be between 0 and 100');
+    }
+    if (Math.abs(completion * 100 - Math.round(completion * 100)) > Number.EPSILON * 100) {
+      throw new TypeError('PPTX modern comment completionPercent must have no more than two decimal places');
+    }
+    fields.completionPercent = completion;
+  }
+  if (Object.keys(fields).length === 0) {
+    throw new TypeError('PPTX modern comment update must change text, status, createdAt, position, or task properties');
+  }
+  return Object.freeze(fields);
+}
+
+export { commentTimestamp as pptxModernCommentTimestamp, standardGuid as pptxModernCommentId,
+  reactionType as pptxModernCommentReactionType };
 
 function parseModernComment(comment, authors, partPath, seenIds, slideRecord, elements) {
   const base = parseModernCommentProperties(comment, authors, seenIds, 'modern comment');
-  const anchorNodes = elementChildren(comment).filter(isModernCommentAnchor);
-  if (anchorNodes.length !== 1) throw new Error(`PPTX modern comment must have exactly one anchor: ${base.id}`);
+  const anchor = parseModernCommentAnchors(elementChildren(comment).filter(isModernCommentAnchor), slideRecord, elements);
   const position = firstChildInNamespace(comment, 'pos', PPTX_MODERN_COMMENTS_NAMESPACE);
   const replyList = firstChildInNamespace(comment, 'replyLst', PPTX_MODERN_COMMENTS_NAMESPACE);
   const assignedAuthorIds = modernAuthorIdList(attribute(comment, 'assignedTo'), authors);
@@ -227,7 +251,7 @@ function parseModernComment(comment, authors, partPath, seenIds, slideRecord, el
       x: parsedCoordinate(attribute(position, 'x'), 'modern comment x'),
       y: parsedCoordinate(attribute(position, 'y'), 'modern comment y'),
     }) : undefined,
-    anchor: parseModernCommentAnchor(anchorNodes[0], slideRecord, elements),
+    anchor,
     replies: Object.freeze((replyList
       ? elementChildrenInNamespace(replyList, 'reply', PPTX_MODERN_COMMENTS_NAMESPACE)
       : []).map((reply) => parseModernCommentProperties(reply, authors, seenIds, 'modern comment reply'))),
@@ -246,7 +270,6 @@ function parseModernCommentProperties(node, authors, seenIds, label) {
   if (!COMMENT_STATUSES.has(status)) throw new Error(`PPTX ${label} status is invalid: ${status}`);
   const createdAt = validDateTime(attribute(node, 'created'), `${label} created`);
   const textBody = firstChildInNamespace(node, 'txBody', PPTX_MODERN_COMMENTS_NAMESPACE);
-  if (!textBody) throw new Error(`PPTX ${label} has no txBody: ${id}`);
   return Object.freeze(compact({
     id,
     authorId,
@@ -256,7 +279,7 @@ function parseModernCommentProperties(node, authors, seenIds, label) {
     authorProviderId: author.providerId,
     status,
     createdAt,
-    text: parsePptxTextBody(textBody)?.text ?? '',
+    text: textBody ? parsePptxTextBody(textBody)?.text ?? '' : undefined,
     reactions: parseModernCommentReactions(node, authors, label),
   }));
 }
@@ -285,18 +308,18 @@ function parseModernCommentReactions(node, authors, label) {
   return Object.freeze(result);
 }
 
-function addModernCommentReaction(node, value, profile) {
+function addModernCommentReaction(node, value) {
   const duplicate = modernReactionRoots(node).some((reactions) => (
     elementChildrenInNamespace(reactions, 'rxn', PPTX_MODERN_REACTIONS_NAMESPACE).some((reaction) => (
       attribute(reaction, 'type') === value.type
       && elementChildrenInNamespace(reaction, 'instance', PPTX_MODERN_REACTIONS_NAMESPACE)
-        .some((instance) => attribute(instance, 'authorId') === value.authorId)
+        .some((instance) => attribute(instance, 'authorId')?.toUpperCase() === value.authorId)
     ))
   ));
   if (duplicate) throw new Error(`PPTX modern comment author ${value.authorId} already reacted with ${value.type}`);
 
   let roots = modernReactionRoots(node);
-  if (roots.length === 0) roots = [createModernReactionRoot(node, profile)];
+  if (roots.length === 0) roots = [createModernReactionRoot(node)];
   let reaction = roots.flatMap((rootNode) => elementChildrenInNamespace(
     rootNode,
     'rxn',
@@ -314,13 +337,13 @@ function addModernCommentReaction(node, value, profile) {
   ]));
 }
 
-function createModernReactionRoot(node, profile) {
+function createModernReactionRoot(node) {
   let extensionList = firstChildInNamespace(node, 'extLst', PPTX_MODERN_COMMENTS_NAMESPACE);
   if (!extensionList) {
     extensionList = ooxmlElement(ooxmlName('p188', 'extLst', PPTX_MODERN_COMMENTS_NAMESPACE));
     node.children.push(extensionList);
   }
-  const presentationNamespace = profile.presentationml ?? OOXML_NAMESPACE.presentationml;
+  const presentationNamespace = OOXML_NAMESPACE.presentationml;
   const extension = ooxmlElement(ooxmlName('p', 'ext', presentationNamespace), [
     { name: ooxmlName('xmlns', 'p', OOXML_NAMESPACE.xmlns), value: presentationNamespace },
   ]);
@@ -340,7 +363,7 @@ function deleteModernCommentReaction(node, type, authorId) {
       for (const reaction of elementChildrenInNamespace(reactions, 'rxn', PPTX_MODERN_REACTIONS_NAMESPACE)) {
         if (attribute(reaction, 'type') !== type) continue;
         for (const instance of [...elementChildrenInNamespace(reaction, 'instance', PPTX_MODERN_REACTIONS_NAMESPACE)]) {
-          if (attribute(instance, 'authorId') !== authorId) continue;
+          if (attribute(instance, 'authorId')?.toUpperCase() !== authorId) continue;
           removeNode(reaction, instance);
           removed = true;
         }
@@ -379,21 +402,6 @@ function modernEditContext(entries, slideId) {
   return { entries, inspection, slide };
 }
 
-function editableSlideElements(entries, context) {
-  const slideDocument = processMarkupCompatibility(parseOoxmlXml(readArchiveText(entries, context.slide.partPath), context.slide.partPath),
-    SUPPORTED_PPTX_NAMESPACES);
-  const slideRoot = root(slideDocument);
-  const shapeTree = firstChild(firstChild(slideRoot, 'cSld'), 'spTree');
-  return parsePptxShapeTree({
-    entries,
-    shapeTree,
-    relationships: context.slide.relationships,
-    packageModel: context.inspection.packageModel,
-    addResource: () => '',
-    theme: undefined,
-  });
-}
-
 function modernCommentPartForSlide(entries, packageModel, slideRecord, { required }) {
   const slideDocument = parseOoxmlXml(readArchiveText(entries, slideRecord.partPath), slideRecord.partPath);
   const slideRoot = root(slideDocument);
@@ -422,16 +430,11 @@ function modernCommentPartForSlide(entries, packageModel, slideRecord, { require
   return { relationship, extension: extension[0], partPath, document, root: partRoot, slideDocument, slideRoot };
 }
 
-function ensureModernAuthor(entries, context, command) {
-  const name = nonemptyString(command.authorName, 'modern comment author name');
-  const initials = command.authorInitials === undefined ? undefined : string(command.authorInitials, 'modern comment author initials');
-  const userId = nonemptyString(command.authorUserId, 'modern comment author userId');
-  const providerId = nonemptyString(command.authorProviderId, 'modern comment author providerId');
+function ensureModernAuthor(entries, context, { id, name, initials, userId, providerId }) {
   const target = ensureModernAuthorPart(entries, context);
   const existing = elementChildrenInNamespace(target.root, 'author', PPTX_MODERN_COMMENTS_NAMESPACE)
-    .find((author) => attribute(author, 'userId') === userId && attribute(author, 'providerId') === providerId);
-  if (existing) return { id: standardGuid(attribute(existing, 'id'), 'modern comment author id'), element: existing };
-  const id = allocateModernGuid(entries);
+    .find((author) => attribute(author, 'id')?.toUpperCase() === id);
+  if (existing) return;
   const attributes = [
     { name: ooxmlName('', 'id', ''), value: id },
     { name: ooxmlName('', 'name', ''), value: name },
@@ -442,7 +445,6 @@ function ensureModernAuthor(entries, context, command) {
   const element = ooxmlElement(ooxmlName('p188', 'author', PPTX_MODERN_COMMENTS_NAMESPACE), attributes);
   target.root.children.push(element);
   writeArchiveText(entries, target.partPath, serializeOoxmlXml(target.document));
-  return { id, element };
 }
 
 function ensureModernAuthorPart(entries, context) {
@@ -499,29 +501,30 @@ function ensureModernCommentPart(entries, context) {
   ], [
     ooxmlElement(ooxmlName('p188', 'commentRel', PPTX_MODERN_COMMENTS_NAMESPACE), [
       { name: ooxmlName('xmlns', 'p188', OOXML_NAMESPACE.xmlns), value: PPTX_MODERN_COMMENTS_NAMESPACE },
-      { name: ooxmlName('r', 'id', context.inspection.profile.relationshipAttributes), value: relationshipId },
+      { name: ooxmlName('xmlns', 'r', OOXML_NAMESPACE.xmlns), value: OOXML_NAMESPACE.relationshipAttributes },
+      { name: ooxmlName('r', 'id', OOXML_NAMESPACE.relationshipAttributes), value: relationshipId },
     ]),
   ]));
   writeArchiveText(entries, context.slide.partPath, serializeOoxmlXml(slideDocument));
   return { partPath, document, root: root(document) };
 }
 
-function createModernComment(profile, value) {
+function createModernComment(value) {
   const children = [
-    modernCommentAnchorElement(value.anchor),
+    ...modernCommentAnchorElements(value.anchor),
     ...(value.position ? [ooxmlElement(ooxmlName('p188', 'pos', PPTX_MODERN_COMMENTS_NAMESPACE), [
       { name: ooxmlName('', 'x', ''), value: String(value.position.x) },
       { name: ooxmlName('', 'y', ''), value: String(value.position.y) },
     ])] : []),
-    modernTextBody(profile, value.text),
+    ...(value.text === undefined ? [] : [modernTextBody(value.text)]),
   ];
   return ooxmlElement(ooxmlName('p188', 'cm', PPTX_MODERN_COMMENTS_NAMESPACE), modernCommentAttributes(value), children);
 }
 
-function createModernReply(profile, value) {
-  return ooxmlElement(ooxmlName('p188', 'reply', PPTX_MODERN_COMMENTS_NAMESPACE), modernCommentAttributes(value), [
-    modernTextBody(profile, value.text),
-  ]);
+function createModernReply(value) {
+  return ooxmlElement(ooxmlName('p188', 'reply', PPTX_MODERN_COMMENTS_NAMESPACE), modernCommentAttributes(value),
+    value.text === undefined ? [] : [modernTextBody(value.text)]);
+
 }
 
 function modernCommentAttributes(value) {
@@ -533,100 +536,71 @@ function modernCommentAttributes(value) {
   ];
 }
 
-function modernTextBody(profile, text) {
+function modernTextBody(text) {
+  // The p188 extension imports the Transitional DrawingML schema for its own text body.
+  const drawingml = OOXML_NAMESPACE.drawingml;
   return ooxmlElement(ooxmlName('p188', 'txBody', PPTX_MODERN_COMMENTS_NAMESPACE), [], [
-    ooxmlElement(ooxmlName('a', 'bodyPr', profile.drawingml)),
-    ooxmlElement(ooxmlName('a', 'lstStyle', profile.drawingml)),
-    ooxmlElement(ooxmlName('a', 'p', profile.drawingml), [], [
-      ooxmlElement(ooxmlName('a', 'r', profile.drawingml), [], [
-        ooxmlElement(ooxmlName('a', 't', profile.drawingml), [], [{ kind: 'text', value: text }]),
+    ooxmlElement(ooxmlName('a', 'bodyPr', drawingml)),
+    ooxmlElement(ooxmlName('a', 'lstStyle', drawingml)),
+    ooxmlElement(ooxmlName('a', 'p', drawingml), [], [
+      ooxmlElement(ooxmlName('a', 'r', drawingml), [], [
+        ooxmlElement(ooxmlName('a', 't', drawingml), [], [{ kind: 'text', value: text }]),
       ]),
     ]),
   ]);
 }
 
-function updateModernCommentNode(node, command, authors, context) {
-  const changes = command.text !== undefined || command.status !== undefined || command.createdAt !== undefined
-    || ROOT_COMMENT_FIELDS.some((field) => command[field] !== undefined);
-  if (!changes) throw new TypeError('PPTX modern comment update must change text, status, createdAt, position, or task properties');
-  if (command.text !== undefined) {
-    const textBody = modernTextBody({ drawingml: OOXML_NAMESPACE.drawingml }, string(command.text, 'modern comment text'));
+function writeModernCommentFields(node, fields) {
+  if (Object.hasOwn(fields, 'text')) {
     const existing = firstChildInNamespace(node, 'txBody', PPTX_MODERN_COMMENTS_NAMESPACE);
-    if (existing) node.children[node.children.indexOf(existing)] = textBody;
-    else insertBeforeNamedChildren(node, textBody, ['extLst']);
-  }
-  if (command.status !== undefined) {
-    const status = string(command.status, 'modern comment status');
-    if (!COMMENT_STATUSES.has(status)) throw new TypeError(`PPTX modern comment status is invalid: ${status}`);
-    setOoxmlAttribute(node, ooxmlName('', 'status', ''), status);
-  }
-  if (command.createdAt !== undefined) {
-    setOoxmlAttribute(node, ooxmlName('', 'created', ''), commentTimestamp(command.createdAt));
-  }
-  updateModernCommentAnchor(node, command, context);
-  updateModernCommentPosition(node, command);
-  if (command.title !== undefined) {
-    const title = string(command.title, 'modern comment title');
-    setOoxmlAttribute(node, ooxmlName('', 'title', ''), title || undefined);
-  }
-  for (const field of ['startDate', 'dueDate']) {
-    if (command[field] === undefined) continue;
-    const value = command[field] === null ? undefined : normalizedDateTime(command[field], `modern comment ${field}`);
-    setOoxmlAttribute(node, ooxmlName('', field, ''), value);
-  }
-  if (command.assignedAuthorIds !== undefined) {
-    if (!Array.isArray(command.assignedAuthorIds)) throw new TypeError('PPTX modern comment assignedAuthorIds must be an array');
-    const assignedAuthorIds = command.assignedAuthorIds.map((value) => standardGuid(value, 'modern comment assigned author id'));
-    for (const authorId of assignedAuthorIds) {
-      if (!authors.has(authorId)) throw new Error(`PPTX modern comment task references an unknown author: ${authorId}`);
+    if (fields.text === undefined) {
+      if (existing) removeNode(node, existing);
+    } else {
+      const textBody = modernTextBody(fields.text);
+      if (existing) node.children[node.children.indexOf(existing)] = textBody;
+      else insertBeforeNamedChildren(node, textBody, ['extLst']);
     }
-    setOoxmlAttribute(node, ooxmlName('', 'assignedTo', ''), assignedAuthorIds.length > 0 ? assignedAuthorIds.join(' ') : undefined);
   }
-  if (command.completionPercent !== undefined) {
-    const completion = command.completionPercent;
-    if (typeof completion !== 'number' || !Number.isFinite(completion) || completion < 0 || completion > 100) {
-      throw new TypeError('PPTX modern comment completionPercent must be between 0 and 100');
-    }
-    if (Math.abs(completion * 100 - Math.round(completion * 100)) > Number.EPSILON * 100) {
-      throw new TypeError('PPTX modern comment completionPercent must have no more than two decimal places');
-    }
+  for (const [field, attributeName] of [
+    ['status', 'status'], ['createdAt', 'created'], ['title', 'title'],
+    ['startDate', 'startDate'], ['dueDate', 'dueDate'],
+  ]) {
+    if (Object.hasOwn(fields, field)) setOoxmlAttribute(node, ooxmlName('', attributeName, ''), fields[field] || undefined);
+  }
+  if (Object.hasOwn(fields, 'assignedAuthorIds')) {
+    setOoxmlAttribute(node, ooxmlName('', 'assignedTo', ''), fields.assignedAuthorIds.join(' ') || undefined);
+  }
+  if (Object.hasOwn(fields, 'completionPercent')) {
+    const completion = fields.completionPercent;
     setOoxmlAttribute(node, ooxmlName('', 'complete', ''), completion === 0 ? undefined : `${completion}%`);
   }
-}
-
-function updateModernCommentAnchor(node, command, context) {
-  if (command.anchor === undefined) return;
-  const anchors = elementChildren(node).filter(isModernCommentAnchor);
-  if (anchors.length !== 1) throw new Error('PPTX modern comment must have exactly one anchor before editing');
-  const anchor = normalizedAnchorCommand(command.anchor, context.slide, editableSlideElements(context.entries, context));
-  const index = node.children.indexOf(anchors[0]);
-  node.children[index] = modernCommentAnchorElement(anchor);
-}
-
-function updateModernCommentPosition(node, command) {
-  if (command.x === undefined && command.y === undefined) return;
-  if (command.x === undefined || command.y === undefined) {
-    throw new TypeError('PPTX modern comment position requires both x and y');
-  }
-  const existing = firstChildInNamespace(node, 'pos', PPTX_MODERN_COMMENTS_NAMESPACE);
-  if (command.x === null || command.y === null) {
-    if (command.x !== null || command.y !== null) {
-      throw new TypeError('PPTX modern comment position requires both coordinates or neither');
+  if (Object.hasOwn(fields, 'anchor')) {
+    const anchors = elementChildren(node).filter(isModernCommentAnchor);
+    const replacement = modernCommentAnchorElements(fields.anchor);
+    if (anchors.length > 0) {
+      const index = node.children.indexOf(anchors[0]);
+      for (const anchor of anchors) removeNode(node, anchor);
+      node.children.splice(index, 0, ...replacement);
+    } else {
+      for (const anchor of replacement) insertBeforeNamedChildren(node, anchor, ['pos', 'replyLst', 'txBody', 'extLst']);
     }
-    if (existing) removeNode(node, existing);
-    return;
   }
-  const x = coordinate(command.x, 'modern comment x');
-  const y = coordinate(command.y, 'modern comment y');
-  const position = existing ?? ooxmlElement(ooxmlName('p188', 'pos', PPTX_MODERN_COMMENTS_NAMESPACE));
-  setOoxmlAttribute(position, ooxmlName('', 'x', ''), String(x));
-  setOoxmlAttribute(position, ooxmlName('', 'y', ''), String(y));
-  if (!existing) insertBeforeNamedChildren(node, position, ['replyLst', 'txBody', 'extLst']);
+  if (Object.hasOwn(fields, 'position')) {
+    const existing = firstChildInNamespace(node, 'pos', PPTX_MODERN_COMMENTS_NAMESPACE);
+    if (!fields.position) {
+      if (existing) removeNode(node, existing);
+    } else {
+      const position = existing ?? ooxmlElement(ooxmlName('p188', 'pos', PPTX_MODERN_COMMENTS_NAMESPACE));
+      setOoxmlAttribute(position, ooxmlName('', 'x', ''), String(fields.position.x));
+      setOoxmlAttribute(position, ooxmlName('', 'y', ''), String(fields.position.y));
+      if (!existing) insertBeforeNamedChildren(node, position, ['replyLst', 'txBody', 'extLst']);
+    }
+  }
 }
 
 function modernReply(comment, replyId) {
   const reply = descendantsInNamespace(comment, 'reply', PPTX_MODERN_COMMENTS_NAMESPACE)
-    .find((element) => attribute(element, 'id') === replyId);
+    .find((element) => attribute(element, 'id')?.toUpperCase() === replyId);
   if (!reply) throw new Error(`PPTX modern comment reply was not found: ${replyId}`);
   return reply;
 }
@@ -736,20 +710,6 @@ function requiredInternalPart(entries, relationship, label) {
   return relationship.resolvedTarget;
 }
 
-function allocateModernGuid(entries) {
-  const ids = new Set();
-  for (const [partPath, bytes] of entries) {
-    if (!partPath.endsWith('.xml')) continue;
-    const source = new TextDecoder().decode(bytes);
-    for (const match of source.matchAll(/\{[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}\}/gu)) ids.add(match[0].toUpperCase());
-  }
-  for (let value = 1; value <= Number.MAX_SAFE_INTEGER; value += 1) {
-    const candidate = `{00000000-0000-4000-8000-${value.toString(16).toUpperCase().padStart(12, '0')}}`;
-    if (!ids.has(candidate)) return candidate;
-  }
-  throw new RangeError('PPTX modern comment GUID space is exhausted');
-}
-
 function allocatePart(entries, directory, stem, extension) {
   for (let index = 1; index <= Number.MAX_SAFE_INTEGER; index += 1) {
     const candidate = path.posix.join(directory, `${stem}${index}${extension}`);
@@ -840,6 +800,20 @@ function isModernCommentAnchor(node) {
   return ANCHOR_NAMESPACE_BY_LOCAL_NAME[node?.name?.localName] === node?.name?.namespaceUri;
 }
 
+function parseModernCommentAnchors(nodes, slideRecord, elements) {
+  if (nodes.length === 0) return Object.freeze({ kind: 'omitted' });
+  if (nodes.length === 1) return parseModernCommentAnchor(nodes[0], slideRecord, elements);
+  const localName = nodes[0].name.localName;
+  if (!['deMkLst', 'txMkLst'].includes(localName) || nodes.some(node => node.name.localName !== localName)) {
+    throw new Error('PPTX modern comment anchor has more than one kind of moniker list');
+  }
+  // The p188 choice allows repeated lists in the drawing or text branch. Their order is significant.
+  return Object.freeze({
+    kind: 'multiple',
+    targets: Object.freeze(nodes.map(node => parseModernCommentAnchor(node, slideRecord, elements))),
+  });
+}
+
 function parseModernCommentAnchor(node, slideRecord, elements) {
   if (node.name.localName === 'unknownAnchor') {
     if (elementChildren(node).length > 0) throw new Error('PPTX modern comment unknown anchor must be empty');
@@ -882,15 +856,18 @@ function parseTextCommentAnchor(node, slideRecord, elements) {
     const shapeId = drawingElementId(attribute(moniker, 'id'), 'modern comment text anchor shape id');
     const element = uniqueTextAnchorElement(elements, shapeId);
     const text = officeArtPlainText(element);
-    return Object.freeze({
+    const creationId = attribute(moniker, 'creationId');
+    return Object.freeze(compact({
       kind: 'text',
       ...slide,
       shapeId,
+      wholeShape: true,
+      creationId: creationId === undefined ? undefined : standardGuid(creationId, 'modern comment text shape creationId'),
       start: 0,
       length: text.length,
       contextLength: text.length,
       contextHash: officeArtTextHash(text),
-    });
+    }));
   }
   if (moniker.name.localName !== 'txMk') {
     throw new Error('PPTX modern comment text anchor has an invalid moniker sequence');
@@ -907,11 +884,7 @@ function parseTextCommentAnchor(node, slideRecord, elements) {
   if (!context) return Object.freeze({ kind: 'text', ...slide, start, length });
   const contextLength = unsignedInteger(attribute(context, 'len') ?? '0', 'modern comment text anchor context length');
   const contextHash = unsignedInteger(attribute(context, 'hash'), 'modern comment text anchor context hash');
-  const matches = allSlideElements(elements).filter((element) => {
-    if (!element.textBody) return false;
-    const text = officeArtPlainText(element);
-    return (contextLength === 0 || text.length === contextLength) && officeArtTextHash(text) === contextHash;
-  });
+  const matches = textAnchorMatches(elements, contextLength, contextHash);
   if (matches.length === 0) {
     throw new Error(`PPTX modern comment text anchor context hash does not match slide text: ${contextHash}`);
   }
@@ -958,7 +931,19 @@ function normalizedAnchorCommand(value, slideRecord, elements) {
     throw new TypeError('PPTX modern comment anchor must be an object');
   }
   const kind = string(value.kind, 'modern comment anchor kind');
-  if (kind === 'unknown' || kind === 'slide') {
+  if (kind === 'multiple') {
+    const { targets } = value;
+    const firstKind = targets?.[0]?.kind;
+    if (!Array.isArray(targets) || targets.length < 2 || !['drawing', 'text'].includes(firstKind)
+      || targets.some(target => target?.kind !== firstKind)) {
+      throw new TypeError('PPTX multiple modern comment anchors must contain at least two drawing anchors or at least two text anchors');
+    }
+    return Object.freeze({
+      kind,
+      targets: Object.freeze(targets.map(target => normalizedAnchorCommand(target, slideRecord, elements))),
+    });
+  }
+  if (kind === 'unknown' || kind === 'omitted' || kind === 'slide') {
     if (value.shapeId !== undefined) throw new TypeError(`PPTX modern comment ${kind} anchor must not contain shapeId`);
     return Object.freeze(kind === 'slide'
       ? { kind, slideId: String(slideRecord.id) }
@@ -967,10 +952,21 @@ function normalizedAnchorCommand(value, slideRecord, elements) {
   if (kind === 'text') {
     const shapeId = drawingElementId(value.shapeId, 'modern comment text anchor shapeId', TypeError);
     const element = uniqueTextAnchorElement(elements, shapeId, TypeError);
+    const text = officeArtPlainText(element);
+    if (value.wholeShape === true) {
+      if (element.type !== 'shape') throw new TypeError('PPTX whole-shape text anchors require an ordinary shape');
+      return Object.freeze({
+        kind, slideId: String(slideRecord.id), shapeId, wholeShape: true,
+        start: 0, length: text.length, contextLength: text.length, contextHash: officeArtTextHash(text),
+      });
+    }
     const start = textRangeCommandInteger(value.start, 'modern comment text anchor start');
     const length = textRangeCommandInteger(value.length, 'modern comment text anchor length');
-    const text = officeArtPlainText(element);
     assertTextAnchorRange(start, length, text.length, TypeError);
+    const contextHash = officeArtTextHash(text);
+    if (textAnchorMatches(elements, text.length, contextHash).length > 1) {
+      throw new Error(`PPTX modern comment text anchor context hash is ambiguous: ${contextHash}`);
+    }
     return Object.freeze({
       kind,
       slideId: String(slideRecord.id),
@@ -978,11 +974,11 @@ function normalizedAnchorCommand(value, slideRecord, elements) {
       start,
       length,
       contextLength: text.length,
-      contextHash: officeArtTextHash(text),
+      contextHash,
     });
   }
   if (kind !== 'drawing') {
-    throw new TypeError('PPTX modern comment anchor kind must be unknown, slide, drawing, or text');
+    throw new TypeError('PPTX modern comment anchor kind must be omitted, unknown, slide, drawing, text, or multiple');
   }
   const shapeId = drawingElementId(value.shapeId, 'modern comment drawing anchor shapeId', TypeError);
   const matches = allSlideElements(elements).filter(({ id }) => String(id) === shapeId);
@@ -998,6 +994,12 @@ function normalizedAnchorCommand(value, slideRecord, elements) {
   });
 }
 
+function modernCommentAnchorElements(anchor) {
+  if (anchor.kind === 'omitted') return [];
+  if (anchor.kind === 'multiple') return anchor.targets.map(modernCommentAnchorElement);
+  return [modernCommentAnchorElement(anchor)];
+}
+
 function modernCommentAnchorElement(anchor) {
   if (anchor.kind === 'unknown') {
     return ooxmlElement(ooxmlName('p188', 'unknownAnchor', PPTX_MODERN_COMMENTS_NAMESPACE));
@@ -1006,39 +1008,44 @@ function modernCommentAnchorElement(anchor) {
     ooxmlElement(ooxmlName('pc', 'docMk', OOXML_NAMESPACE.powerpoint2013Command)),
     ooxmlElement(ooxmlName('pc', 'sldMk', OOXML_NAMESPACE.powerpoint2013Command), [
       { name: ooxmlName('', 'sldId', ''), value: anchor.slideId },
+      ...(anchor.slideCreationId === undefined ? [] : [
+        { name: ooxmlName('', 'cId', ''), value: String(anchor.slideCreationId) },
+      ]),
     ]),
   ];
+  const pcDeclaration = { name: ooxmlName('xmlns', 'pc', OOXML_NAMESPACE.xmlns), value: OOXML_NAMESPACE.powerpoint2013Command };
   if (anchor.kind === 'slide') {
-    return ooxmlElement(ooxmlName('pc', 'sldMkLst', OOXML_NAMESPACE.powerpoint2013Command), [
-      { name: ooxmlName('xmlns', 'pc', OOXML_NAMESPACE.xmlns), value: OOXML_NAMESPACE.powerpoint2013Command },
-    ], slideMonikers);
+    return ooxmlElement(ooxmlName('pc', 'sldMkLst', OOXML_NAMESPACE.powerpoint2013Command), [pcDeclaration], slideMonikers);
   }
-  if (anchor.kind === 'text') {
-    return ooxmlElement(ooxmlName('ac', 'txMkLst', OOXML_NAMESPACE.drawing2013Command), [
-      { name: ooxmlName('xmlns', 'ac', OOXML_NAMESPACE.xmlns), value: OOXML_NAMESPACE.drawing2013Command },
-      { name: ooxmlName('xmlns', 'pc', OOXML_NAMESPACE.xmlns), value: OOXML_NAMESPACE.powerpoint2013Command },
-    ], [
-      ...slideMonikers,
-      ooxmlElement(ooxmlName('ac', 'txMk', OOXML_NAMESPACE.drawing2013Command), [
-        { name: ooxmlName('', 'cp', ''), value: String(anchor.start) },
-        { name: ooxmlName('', 'len', ''), value: String(anchor.length) },
-      ], [
-        ooxmlElement(ooxmlName('ac', 'context', OOXML_NAMESPACE.drawing2013Command), [
-          { name: ooxmlName('', 'len', ''), value: String(anchor.contextLength) },
-          { name: ooxmlName('', 'hash', ''), value: String(anchor.contextHash) },
-        ]),
-      ]),
-    ]);
-  }
-  const moniker = Object.entries(DRAWING_MONIKER_TYPES).find(([, type]) => type === anchor.objectType)?.[0];
-  if (!moniker) throw new TypeError(`PPTX modern comment drawing anchor type is invalid: ${anchor.objectType}`);
-  return ooxmlElement(ooxmlName('ac', 'deMkLst', OOXML_NAMESPACE.drawing2013Command), [
+  const name = anchor.kind === 'text' ? 'txMkLst' : 'deMkLst';
+  return ooxmlElement(ooxmlName('ac', name, OOXML_NAMESPACE.drawing2013Command), [
     { name: ooxmlName('xmlns', 'ac', OOXML_NAMESPACE.xmlns), value: OOXML_NAMESPACE.drawing2013Command },
-    { name: ooxmlName('xmlns', 'pc', OOXML_NAMESPACE.xmlns), value: OOXML_NAMESPACE.powerpoint2013Command },
-  ], [
-    ...slideMonikers,
-    ooxmlElement(ooxmlName('ac', moniker, OOXML_NAMESPACE.drawing2013Command), [
-      { name: ooxmlName('', 'id', ''), value: anchor.shapeId },
+    pcDeclaration,
+  ], [...slideMonikers, commentDrawingMoniker(anchor)]);
+}
+
+function commentDrawingMoniker(anchor) {
+  if (anchor.kind === 'text' && !anchor.wholeShape) {
+    const context = anchor.contextHash === undefined ? [] : [
+      ooxmlElement(ooxmlName('ac', 'context', OOXML_NAMESPACE.drawing2013Command), [
+        ...(anchor.contextLength === undefined ? [] : [
+          { name: ooxmlName('', 'len', ''), value: String(anchor.contextLength) },
+        ]),
+        { name: ooxmlName('', 'hash', ''), value: String(anchor.contextHash) },
+      ]),
+    ];
+    return ooxmlElement(ooxmlName('ac', 'txMk', OOXML_NAMESPACE.drawing2013Command), [
+      { name: ooxmlName('', 'cp', ''), value: String(anchor.start) },
+      { name: ooxmlName('', 'len', ''), value: String(anchor.length) },
+    ], context);
+  }
+  const moniker = anchor.wholeShape ? 'spMk'
+    : Object.entries(DRAWING_MONIKER_TYPES).find(([, type]) => type === anchor.objectType)?.[0];
+  if (!moniker) throw new TypeError(`PPTX modern comment drawing anchor type is invalid: ${anchor.objectType}`);
+  return ooxmlElement(ooxmlName('ac', moniker, OOXML_NAMESPACE.drawing2013Command), [
+    { name: ooxmlName('', 'id', ''), value: anchor.shapeId },
+    ...(anchor.creationId === undefined ? [] : [
+      { name: ooxmlName('', 'creationId', ''), value: anchor.creationId },
     ]),
   ]);
 }
@@ -1053,6 +1060,14 @@ function uniqueTextAnchorElement(elements, shapeId, ErrorType = Error) {
   if (matches.length > 1) throw new ErrorType(`PPTX modern comment text anchor shape is ambiguous: ${shapeId}`);
   if (!matches[0].textBody) throw new ErrorType(`PPTX modern comment text anchor shape ${shapeId} has no text body`);
   return matches[0];
+}
+
+function textAnchorMatches(elements, contextLength, contextHash) {
+  return allSlideElements(elements).filter((element) => {
+    if (!element.textBody) return false;
+    const text = officeArtPlainText(element);
+    return (contextLength === 0 || text.length === contextLength) && officeArtTextHash(text) === contextHash;
+  });
 }
 
 function officeArtPlainText(element) {

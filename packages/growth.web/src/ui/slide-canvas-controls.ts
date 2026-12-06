@@ -59,6 +59,17 @@ export function slideTargets(items: Fields[], parent?: Fields, depth = 0): Targe
   return items.flatMap(shape => [{ shape, parent, depth }, ...slideTargets(records(shape.children), shape, depth + 1)]);
 }
 
+export function slideSelectionRoots(shapes: Fields[], ids: readonly string[]): string[] {
+  const selected = new Set(ids);
+  const parents = new Map(slideTargets(shapes).map(item => [stringValue(item.shape.id), item.parent]));
+  return ids.filter(id => {
+    for (let parent = parents.get(id); parent; parent = parents.get(stringValue(parent.id))) {
+      if (selected.has(stringValue(parent.id))) return false;
+    }
+    return true;
+  });
+}
+
 export function slideShapeBounds(shape: Fields): Bounds {
   const rect = object(shape.bounds ?? shape.transform);
   return { x: numeric(rect.x), y: numeric(rect.y), width: numeric(rect.width), height: numeric(rect.height) };
@@ -66,18 +77,30 @@ export function slideShapeBounds(shape: Fields): Bounds {
 
 export function trackPointer(start: PointerEvent, signal: AbortSignal, move: (event: PointerEvent) => void,
   finish: (event: PointerEvent | undefined) => void): void {
+  if (signal.aborted) return;
   const controller = new AbortController();
-  const options = { capture: true, signal: AbortSignal.any([controller.signal, signal]) };
-  window.addEventListener('pointermove', event => {
-    if (event.pointerId === start.pointerId) move(event);
-  }, options);
-  const stop = (event: PointerEvent) => {
-    if (event.pointerId !== start.pointerId) return;
+  const options = { capture: true, signal: controller.signal };
+  function stop(event?: PointerEvent): void {
     controller.abort();
-    finish(event.type === 'pointerup' ? event : undefined);
-  };
-  window.addEventListener('pointerup', stop, options);
-  window.addEventListener('pointercancel', stop, options);
+    finish(event);
+  }
+  window.addEventListener('pointermove', event => {
+    if (event.pointerId === start.pointerId && event.buttons & 1) move(event);
+  }, options);
+  window.addEventListener('pointerup', event => {
+    if (event.pointerId === start.pointerId) stop(event);
+  }, options);
+  window.addEventListener('pointercancel', event => {
+    if (event.pointerId === start.pointerId) stop();
+  }, options);
+  window.addEventListener('blur', () => stop(), options);
+  window.addEventListener('keydown', event => {
+    if (event.key !== 'Escape') return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    stop();
+  }, options);
+  signal.addEventListener('abort', () => stop(), { once: true, signal: controller.signal });
 }
 
 export function mountSlideCanvasSelection(paper: HTMLElement, slide: Fields, signal: AbortSignal, active: () => boolean,
@@ -126,15 +149,7 @@ export function mountSlideCanvasSelection(paper: HTMLElement, slide: Fields, sig
     event.preventDefault();
     event.stopPropagation();
     const unit = emuPerPoint * (event.shiftKey ? 10 : 1);
-    const shapes = slideTargets(records(slide.elements)).filter(({ shape, parent }) => ids.has(String(shape.id))
-      && !ids.has(String(parent?.id)) && !object(shape.locks).noMove);
-    const commands = shapes.flatMap(({ shape }) => {
-      const bounds = slideShapeBounds(shape);
-      if (!(bounds.width > 0 && bounds.height > 0)) return [];
-      return [{ kind: 'presentation.setShapeTransform', slideId: slide.id, shapeId: shape.id,
-        bounds: { ...bounds, x: bounds.x + arrow[0] * unit, y: bounds.y + arrow[1] * unit } }];
-    });
-    if (commands.length) command({ kind: 'document.batch', commands });
+    command({ kind: 'presentation.nudgeShapes', slideId: slide.id, shapeIds: [...ids], dx: arrow[0] * unit, dy: arrow[1] * unit });
   }, { signal });
 }
 
@@ -386,18 +401,32 @@ export function mountSlideGeometry(app: Workbench, target: HTMLElement, slide: F
   const local = (caption: Caption) => officeLabel(app, caption);
   const locks = object(shape.locks);
   const group = element('div', 'office-slide-geometry-fields');
-  group.setAttribute('aria-label', local(['对象位置和尺寸', 'Object position and size']));
-  const labels: [keyof Bounds, Caption][] = [
-    ['x', ['左（pt）', 'Left (pt)']], ['y', ['上（pt）', 'Top (pt)']],
-    ['width', ['宽（pt）', 'Width (pt)']], ['height', ['高（pt）', 'Height (pt)']],
+  function section(caption: Caption) {
+    const panel = element('div', 'office-slide-geometry-group');
+    panel.setAttribute('role', 'group');
+    panel.setAttribute('aria-label', local(caption));
+    const heading = element('div', 'office-slide-geometry-heading');
+    heading.append(element('span', '', local(caption)));
+    const fields = element('div', 'office-slide-geometry-inputs');
+    panel.append(heading, fields);
+    group.append(panel);
+    return { heading, fields };
+  }
+  const position = section(['位置（pt）', 'Position (pt)']);
+  const size = section(['尺寸（pt）', 'Size (pt)']);
+  const labels: [keyof Bounds, Caption, Caption][] = [
+    ['x', ['左', 'Left'], ['左（pt）', 'Left (pt)']],
+    ['y', ['上', 'Top'], ['上（pt）', 'Top (pt)']],
+    ['width', ['宽', 'Width'], ['宽（pt）', 'Width (pt)']],
+    ['height', ['高', 'Height'], ['高（pt）', 'Height (pt)']],
   ];
-  for (const [key, label] of labels) {
+  for (const [key, label, accessibleLabel] of labels) {
     const control = element('input');
     control.type = 'number';
     control.step = 'any';
     const current = String(Number((bounds[key] / emuPerPoint).toFixed(5)));
     control.value = current;
-    control.setAttribute('aria-label', local(label));
+    control.setAttribute('aria-label', local(accessibleLabel));
     const side = key === 'width' || key === 'height';
     control.disabled = Boolean(side ? locks.noResize : locks.noMove);
     if (side) control.min = String(1 / emuPerPoint);
@@ -415,15 +444,13 @@ export function mountSlideGeometry(app: Workbench, target: HTMLElement, slide: F
     control.addEventListener('keydown', event => {
       if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); control.blur() }
     });
-    group.append(field(local(label), control));
+    (side ? size.fields : position.fields).append(field(local(label), control));
   }
   const locked = locks.noChangeAspect === true;
   const ratio = button(local(['锁定宽高比', 'Lock aspect ratio']), () => command({
     kind: 'presentation.setShapeLocks', slideId: slide.id, shapeId: shape.id, locks: { noChangeAspect: !locked },
   }), locked ? 'lock' : 'lock-open');
   ratio.setAttribute('aria-pressed', String(locked));
-  const row = element('div', 'office-slide-geometry-row');
-  row.append(element('span', '', local(['锁定宽高比', 'Lock aspect ratio'])), ratio);
-  group.append(row);
+  size.heading.append(ratio);
   target.append(group);
 }

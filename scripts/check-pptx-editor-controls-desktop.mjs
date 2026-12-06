@@ -88,6 +88,13 @@ export async function checkPptxEditorControlsDesktop(context) {
   await focus(home);
   await key('ArrowRight');
   await wait(tab('插入', true), 'keyboard arrow selects the next enabled native ribbon tab');
+  await until(() => evaluate(`(() => {
+    const insert = ${ui(command('幻灯片页码'))};
+    const deck = ${ui(page(1))};
+    return insert?.closest('[role="group"]')?.getClientRects().length && deck?.getClientRects().length;
+  })()`), 'show the Insert command group alongside the live page in the wide Dock');
+  await shot('checklist-pptx-workbench-wide-insert-and-slide');
+  passed('PPTX-E005', 'PPTX-V120');
   assert.equal(await evaluate('document.activeElement === ' + ui(tab('插入'))), true);
   await key('End');
   await wait(ribbon + ' [role=tab][tabindex="0"][aria-selected="true"]', 'keyboard End moves to the last available ribbon tab');
@@ -106,7 +113,7 @@ export async function checkPptxEditorControlsDesktop(context) {
   await hit('reach replace text through the hidden group', popup + ' button[aria-label="替换文字"]');
   await replaceInOpenForm(originalTitle, overflowTitle);
   await shot('checklist-pptx-workbench-narrow-native-command');
-  passed('PPTX-E007');
+  passed('PPTX-E007', 'PPTX-V121');
 
   await resize(1580, 975);
   await hit('find existing presentation commands', command('查找命令'));
@@ -207,6 +214,46 @@ export async function checkPptxEditorControlsDesktop(context) {
     && (await rect('.document-body')).width <= oldCanvas.width - 60, 'real divider drag expands the slide inspector and reduces available canvas width');
   await shot('checklist-pptx-workbench-independent-pane-width');
   passed('PPTX-E009');
+  const checkBottomInspector = sideBySide => until(() => evaluate(`(() => {
+    const inspector = ${ui(properties)};
+    const pane = inspector.getBoundingClientRect();
+    const canvas = document.querySelector('.office-center').getBoundingClientRect();
+    const title = inspector.querySelector('.office-side-title').getBoundingClientRect();
+    const content = inspector.querySelector('.office-side-content').getBoundingClientRect();
+    const groups = [...inspector.querySelectorAll('.office-slide-geometry-group')].map(group => group.getBoundingClientRect());
+    if (groups.length !== 2) return false;
+    const [position, size] = groups;
+    const controls = [...inspector.querySelectorAll('.office-slide-geometry-fields input, .office-slide-geometry-fields button, .slide-property-details summary')];
+    const aligned = ${sideBySide} ? Math.abs(position.top - size.top) < 1 && position.right <= size.left
+      : Math.abs(position.left - size.left) < 1 && position.bottom <= size.top;
+    return pane.width > canvas.width && pane.top >= canvas.bottom - 1 && aligned
+      && pane.height <= title.height + content.height + 2 && controls.length === 6
+      && controls.every(control => {
+        const box = control.getBoundingClientRect();
+        const target = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+        return control.contains(target) && box.top >= title.bottom - 1 && box.bottom <= pane.bottom;
+      });
+  })()`), 'show both groups and the aspect lock without scrolling the compact inspector');
+  await resize(510, 900);
+  await checkBottomInspector(true);
+  await shot('checklist-pptx-workbench-bottom-properties');
+  await resize(329, 720);
+  await checkBottomInspector(false);
+  await shot('checklist-pptx-workbench-narrow-bottom-properties');
+  await resize(510, 900);
+  await checkBottomInspector(true);
+  await wait(activate(2, picture), 'keep the active image while the inspector reflows');
+  await hit('open compact editor view controls', '.slide-status-tools button[aria-label="页面与缩放"]');
+  await wait('.slide-view-overflow .slide-zoom-controls input[data-zoom]', 'keep the editor zoom field accessible in the compact status bar');
+  await key('Escape');
+  await gone('.slide-view-overflow', 'close the compact editor view options');
+  assert.ok(await evaluate(`(() => {
+    const status = document.querySelector('.document-pane .editor-status');
+    return status.scrollWidth <= status.clientWidth + 1;
+  })()`), 'keep the format and save status visible in the narrow editor');
+  await resize(1580, 975);
+  await until(async () => Math.abs((await rect(properties)).width - oldPane.width - 80) <= 3,
+    'restore the chosen inspector width on returning to the wide Dock');
   await hit('close the slide inspector with an image still selected', properties + ' button[aria-label="关闭窗格"]');
   await gone(properties, 'close only the slide properties sidebar');
   await wait(activate(2, picture), 'preserve the target native image after closing the properties sidebar');

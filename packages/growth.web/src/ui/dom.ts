@@ -98,6 +98,7 @@ type PopupOptions = {
   onClose?: () => void;
   passive?: boolean;
   preserveFocus?: boolean;
+  owner?: HTMLElement;
 };
 
 export class Popups {
@@ -164,14 +165,14 @@ export class Popups {
   }
   closeAll(): void { while (this.layers.length) this.close() }
   open(anchor: Anchor, body: HTMLElement, replace = true, modal = false,
-    side: 'bottom' | 'right' = 'bottom', onClose?: () => void, passive = false): void {
-    this.present(anchor, body, { replace, modal, side, onClose, passive });
+    side: 'bottom' | 'right' = 'bottom', onClose?: () => void, passive = false): () => void {
+    return this.present(anchor, body, { replace, modal, side, onClose, passive });
   }
-  toolbar(anchor: () => Rect | undefined, body: HTMLElement, onClose?: () => void): () => void {
-    return this.present(anchor, body, { side: 'top', preserveFocus: true, onClose });
+  toolbar(anchor: () => Rect | undefined, body: HTMLElement, onClose?: () => void, owner?: HTMLElement): () => void {
+    return this.present(anchor, body, { side: 'top', preserveFocus: true, onClose, owner });
   }
   private present(anchor: Anchor | (() => Rect | undefined), body: HTMLElement, {
-    replace = true, modal = false, side = 'bottom', onClose, passive = false, preserveFocus = false,
+    replace = true, modal = false, side = 'bottom', onClose, passive = false, preserveFocus = false, owner,
   }: PopupOptions): () => void {
     if (!passive) this.hideHint();
     if (replace) this.closeAll();
@@ -220,7 +221,7 @@ export class Popups {
     window.visualViewport?.addEventListener('scroll', update);
     document.addEventListener('scroll', update, true);
     const outside = (event: PointerEvent) => {
-      if (event.target instanceof Node && !body.contains(event.target)) this.remove(entry);
+      if (event.target instanceof Node && !body.contains(event.target) && !owner?.contains(event.target)) this.remove(entry);
     };
     const entry: Layer = {
       element: layer, passive, restore, cleanup: () => {
@@ -238,7 +239,7 @@ export class Popups {
     return () => this.remove(entry);
   }
   menu(anchor: Anchor, actions: MenuAction[], options: {
-    caption?: string; session?: boolean; nested?: boolean;
+    caption?: string; session?: boolean; nested?: boolean; toolbar?: HTMLElement;
   } = {}): void {
     const panel = element('div', 'menu' + (options.session ? ' menu--session' : ''));
     panel.setAttribute('role', 'menu');
@@ -282,7 +283,10 @@ export class Popups {
       entries[next]?.focus();
       entries[next]?.scrollIntoView({ block: 'nearest' });
     });
-    this.open(anchor, panel, !options.nested, false, options.nested ? 'right' : 'bottom');
+    const body = options.toolbar ? element('div', 'menu-with-toolbar') : panel;
+    if (options.toolbar) body.append(options.toolbar,panel);
+    this.open(anchor, body, !options.nested, false, options.nested ? 'right' : 'bottom');
+    if (options.toolbar) panel.querySelector<HTMLElement>('button:not(:disabled)')?.focus({ preventScroll: true });
   }
 }
 

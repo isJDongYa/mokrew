@@ -12,6 +12,7 @@ const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const load = module => import(pathToFileURL(join(tree, 'node_modules/@mokrew', module)));
 const { createPptxDocumentSession } = await load('growth.document.pptx/dist/engine/pptxRuntime/session.js');
 const { readOoxmlArchive } = await load('document/dist/opc/opc/package.js');
+const { parseOoxmlPackageModel } = await load('document/dist/opc/ooxml/packageModel.js');
 const path = join(fixtures,name);
 const bytes = readFileSync(path);
 const archive = readOoxmlArchive(bytes);
@@ -31,7 +32,11 @@ test('PPTX-R048 and V018 retain source relationships and the authored poster for
     assert.equal(Buffer.from(archive.get(avi.resourceId)).toString('ascii',8,12),'AVI ');
     assert.ok(Buffer.from(archive.get(mp4v.resourceId)).includes(Buffer.from('mp4v')));
     assert.equal(missing.resourceId,undefined);
-    assert.equal(missing.externalSource,'file:///Users/Shared/MokrewFixtureSourceWasRemoved.webm');
+    const sourceRelationships = parseOoxmlPackageModel(archive).relationshipSets
+      .find(set => set.sourcePart === page(session).partPath).relationships;
+    const source = sourceRelationships.find(relationship => relationship.id === missing.relationshipId);
+    assert.equal(source.targetMode, 'External');
+    assert.equal(missing.externalSource, source.target);
     assert.equal(existsSync(new URL(missing.externalSource)),false);
     for (const shape of [avi,mp4v,missing]) {
       assert.equal(shape.posterResourceId,'ppt/media/inspection-original.png');

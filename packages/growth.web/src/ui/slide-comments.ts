@@ -6,9 +6,10 @@ import { readWordFieldProfile } from './word-field-profile.js';
 
 type Review = { key: string; page: number; slideId: string; comment: Fields; modern: boolean };
 export type SlideCommentSelection = { author: string; active: string };
+export type SlideCommentTarget = { shapeId?: string; range?: { start: number; end: number } };
 type Actions = {
   filter: (author: string) => void;
-  locate: (key: string, page: number, shapeId?: string) => void;
+  locate: (key: string, page: number, target: SlideCommentTarget) => void;
   write: (command: Fields) => Promise<void>;
 };
 
@@ -36,6 +37,23 @@ export function composeSlideComment(app: Workbench, anchor: HTMLElement, slideId
       : { ...common, kind: 'presentation.addModernComment',
         anchor: target.shapeId ? { kind: 'drawing', shapeId: target.shapeId } : { kind: 'slide' } });
   }, local(target.commentId ? ['发送回复', 'Send reply'] : ['添加批注', 'Add comment']));
+}
+
+function commentTarget(anchor: Fields): SlideCommentTarget {
+  const shapeId = stringValue(anchor.shapeId) || undefined;
+  const start = anchor.start;
+  const length = anchor.length;
+  if (anchor.kind !== 'text' || !shapeId || typeof start !== 'number' || typeof length !== 'number') return { shapeId };
+  return { shapeId, range: { start, end: start + length } };
+}
+
+function slideShapeName(shapes: readonly Fields[], id: string): string {
+  for (const shape of shapes) {
+    if (shape.id === id) return stringValue(shape.name);
+    const nested = slideShapeName(records(shape.children), id);
+    if (nested) return nested;
+  }
+  return '';
 }
 
 export function mountSlideComments(app: Workbench, root: HTMLElement, slides: readonly Fields[], selected: SlideCommentSelection,
@@ -78,8 +96,8 @@ export function mountSlideComments(app: Workbench, root: HTMLElement, slides: re
     const anchor = object(comment.anchor);
     const status = stringValue(comment.status) || 'active';
     const resolved = status === 'resolved' || status === 'closed';
-    const shapeId = stringValue(anchor.shapeId);
-    const choose = () => actions.locate(key, page, shapeId || undefined);
+    const targets = anchor.kind === 'multiple' ? records(anchor.targets) : [anchor];
+    const choose = (target: Fields) => actions.locate(key, page, commentTarget(target));
     const card = element('article', 'word-comment-card slide-comment-card');
     card.dataset.slideComment = key;
     card.dataset.slideCommentStatus = status;
@@ -88,15 +106,37 @@ export function mountSlideComments(app: Workbench, root: HTMLElement, slides: re
     const header = element('div', 'word-comment-card-heading');
     header.append(element('strong', '', name(comment)),
       element('span', 'muted', local(['第 ' + page + ' 页', 'Slide ' + page])));
-    const body = element('p', 'word-comment-text', stringValue(comment.text));
-    const locate = button(local(['定位批注', 'Locate comment']), choose, 'locate-fixed');
+    const bodyLabel = local(['无批注正文', 'No comment text']);
+    const body = typeof comment.text === 'string'
+      ? element('p', 'word-comment-text', comment.text)
+      : element('p', 'muted word-comment-text', stringValue(comment.title) || bodyLabel);
+    const locate = button(local(['定位批注', 'Locate comment']), () => choose(targets[0] ?? {}), 'locate-fixed');
     header.append(locate);
     card.append(header, body);
+    if (targets.length > 1) {
+      const list = element('div', 'slide-comment-targets');
+      const shapes = records(slides[page - 1]?.elements);
+      for (const [index, target] of targets.entries()) {
+        const { shapeId, range } = commentTarget(target);
+        const fallback = local(['目标 ' + (index + 1), 'Target ' + (index + 1)]);
+        const name = shapeId && slideShapeName(shapes, shapeId) || fallback;
+        const label = range && target.wholeShape !== true ? name + ' · ' + local([
+          '字符 ' + (range.start + 1) + '–' + Math.max(range.start + 1, range.end),
+          'characters ' + (range.start + 1) + '–' + Math.max(range.start + 1, range.end),
+        ]) : name;
+        const link = button(label, () => choose(target), undefined, 'word-comment-locate');
+        link.dataset.slideCommentTarget = String(index);
+        list.append(link);
+      }
+      card.append(list);
+    }
     if (resolved) card.append(element('span', 'word-comment-resolved', local(['已解决', 'Resolved'])));
     for (const reply of records(comment.replies)) {
       const row = element('div', 'word-comment-reply');
       row.dataset.slideCommentReply = stringValue(reply.id);
-      row.append(element('strong', '', name(reply)), element('p', 'word-comment-text', stringValue(reply.text)));
+      row.append(element('strong', '', name(reply)), element('p',
+        typeof reply.text === 'string' ? 'word-comment-text' : 'muted word-comment-text',
+        typeof reply.text === 'string' ? reply.text : local(['无回复正文', 'No reply text'])));
       card.append(row);
     }
     if (editable) {

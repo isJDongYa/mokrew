@@ -1,8 +1,11 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pptx/src/pptxRuntime/presentation/package.mjs
 import { readArchiveText } from '@mokrew/document/opc/opc/package';
-import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
-import { OOXML_NAMESPACE, SUPPORTED_PPTX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
+import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
+import { PptxParseError, pptxParseFailure } from '../parser/diagnostics.js';
+import { processPptxMarkup } from '../parser/markup.js';
+import { PPTX_MAX_SHAPE_ID, PPTX_MAX_SLIDE_ID } from '../ast/nodeIdentity.js';
+import { readPptxRetiredIds } from './identityMarkup.js';
 import {
   ooxmlContentTypeForPart,
   parseOoxmlPackageModel,
@@ -64,7 +67,7 @@ export function inspectPptxPackage(entries) {
   const rawRoot = documentRoot(presentationDocument, 'presentation', presentationPart);
   const profile = profileForPresentation(rawRoot, presentationPart);
   const root = documentRoot(
-    processMarkupCompatibility(presentationDocument, SUPPORTED_PPTX_NAMESPACES),
+    processPptxMarkup(presentationDocument, presentationPart),
     'presentation',
     presentationPart,
   );
@@ -81,6 +84,7 @@ export function inspectPptxPackage(entries) {
       expectedKind: 'slide',
       profile,
       relationships: presentationRelationships,
+      sourcePart: presentationPart,
       rootLocalName: 'sld',
     }));
 
@@ -94,6 +98,7 @@ export function inspectPptxPackage(entries) {
       expectedKind: 'slideMaster',
       profile,
       relationships: presentationRelationships,
+      sourcePart: presentationPart,
       rootLocalName: 'sldMaster',
     }));
 
@@ -107,6 +112,7 @@ export function inspectPptxPackage(entries) {
       expectedKind: 'notesMaster',
       profile,
       relationships: presentationRelationships,
+      sourcePart: presentationPart,
       rootLocalName: 'notesMaster',
     }));
 
@@ -120,6 +126,7 @@ export function inspectPptxPackage(entries) {
       expectedKind: 'handoutMaster',
       profile,
       relationships: presentationRelationships,
+      sourcePart: presentationPart,
       rootLocalName: 'handoutMaster',
     }));
 
@@ -146,7 +153,7 @@ export function inspectPptxPackage(entries) {
   const auxiliaryMasters = (declared, kind) => {
     if (declared.length) return declared;
     const related = optionalRelationshipPart({
-      entries, profile, relationships: presentationRelationships, kind, label: kind, rootLocalName: kind,
+      entries, profile, relationships: presentationRelationships, sourcePart: presentationPart, kind, label: kind, rootLocalName: kind,
     });
     return related ? [related] : [];
   };
@@ -184,6 +191,7 @@ export function inspectPptxPackage(entries) {
     profile,
     contentType,
     identity: MAIN_CONTENT_TYPES[contentType],
+    retiredSlideIds: readPptxRetiredIds(rawRoot, 256, PPTX_MAX_SLIDE_ID),
     documents: Object.freeze({
       presentation: presentationDocument,
     }),
@@ -192,12 +200,13 @@ export function inspectPptxPackage(entries) {
       slides: Object.freeze(inspectedSlides),
       slideMasters: Object.freeze(discoveredMasters.map((master, index) => Object.freeze({
         ...master, layoutPartPaths: Object.freeze(masterDependencies[index].layouts.map(({ partPath }) => partPath)),
+        layoutDeclarations: masterDependencies[index].layouts,
       }))),
       slideLayouts: Object.freeze(discoveredLayouts),
       themes: Object.freeze([...themes, ...detachedThemes]),
       notesMasters: Object.freeze(inspectedNotesMasters),
       handoutMasters: Object.freeze(inspectedHandoutMasters),
-      ...optionalSingletonParts(entries, presentationRelationships, profile),
+      ...optionalSingletonParts(entries, presentationRelationships, profile, presentationPart),
     }),
   });
 }
@@ -208,6 +217,7 @@ function inspectAuxiliaryMasterDependencies(entries, packageModel, master, profi
   const theme = optionalRelationshipPart({
     entries,
     relationships,
+    sourcePart: master.partPath,
     profile,
     kind: 'theme',
     label: `theme for ${master.partPath}`,
@@ -227,11 +237,11 @@ function inspectMasterDependencies(entries, packageModel, master, profile) {
   const layouts = relationships
     .filter(({ type }) => type === `${profile.documentRelationships}/slideLayout`)
     .map((relationship) => {
-      const partPath = requiredInternalPart(entries, relationship, `slide layout for ${master.partPath}`);
+      const partPath = requiredInternalPart(entries, relationship, `slide layout for ${master.partPath}`, master.partPath);
       assertPartRoot(entries, partPath, 'sldLayout', profile.presentationml);
       return Object.freeze({ relationshipId: relationship.id, partPath });
     });
-  const masterRoot = documentRoot(processMarkupCompatibility(parsePart(entries, master.partPath), SUPPORTED_PPTX_NAMESPACES), 'sldMaster', master.partPath);
+  const masterRoot = documentRoot(processPptxMarkup(parsePart(entries, master.partPath), master.partPath), 'sldMaster', master.partPath);
   const declarations = childOoxmlElements(firstOoxmlElement(masterRoot, profile.presentationml, 'sldLayoutIdLst') ?? masterRoot,
     profile.presentationml, 'sldLayoutId');
   const orderedLayouts = new Map(layouts.map(layout => [layout.relationshipId, layout]));
@@ -245,6 +255,7 @@ function inspectMasterDependencies(entries, packageModel, master, profile) {
   const theme = optionalRelationshipPart({
     entries,
     relationships,
+    sourcePart: master.partPath,
     profile,
     kind: 'theme',
     label: `theme for ${master.partPath}`,
@@ -260,6 +271,7 @@ function inspectSlideDependencies(entries, packageModel, slide, profile) {
   const layout = optionalRelationshipPart({
     entries,
     relationships,
+    sourcePart: slide.partPath,
     profile,
     kind: 'slideLayout',
     label: `slide layout for ${slide.partPath}`,
@@ -273,6 +285,7 @@ function inspectSlideDependencies(entries, packageModel, slide, profile) {
     master = optionalRelationshipPart({
       entries,
       relationships: layoutRelationships,
+      sourcePart: layout.partPath,
       profile,
       kind: 'slideMaster',
       label: `slide master for ${layout.partPath}`,
@@ -284,6 +297,7 @@ function inspectSlideDependencies(entries, packageModel, slide, profile) {
       theme = optionalRelationshipPart({
         entries,
         relationships: masterRelationships,
+        sourcePart: master.partPath,
         profile,
         kind: 'theme',
         label: `theme for ${master.partPath}`,
@@ -309,24 +323,30 @@ function declaredPresentationPart({
   expectedKind,
   profile,
   relationships,
+  sourcePart,
   rootLocalName,
 }) {
   const id = getOoxmlAttribute(element, '', 'id') ?? String(index + 1);
   const relationshipId = getOoxmlAttribute(element, profile.relationshipAttributes, 'id') ?? '';
   if (!relationshipId) throw new Error(`PPTX ${label} declaration has no relationship Id`);
   const matches = relationships.filter(({ id: candidate }) => candidate === relationshipId);
-  if (matches.length !== 1) throw new Error(`PPTX ${label} relationship is missing or duplicated: ${relationshipId}`);
+  if (matches.length !== 1) throw new PptxParseError({
+    code: 'broken-relationship',
+    message: `PPTX ${label} relationship is missing or duplicated: ${relationshipId}`,
+    location: { partPath: sourcePart, relationshipId },
+  });
   const relationship = matches[0];
   const expectedType = `${profile.documentRelationships}/${expectedKind}`;
   if (relationship.type !== expectedType) {
     throw new Error(`PPTX ${label} relationship type is invalid: ${relationship.type}`);
   }
-  const partPath = requiredInternalPart(entries, relationship, label);
-  assertPartRoot(entries, partPath, rootLocalName, profile.presentationml);
-  return Object.freeze({ id, relationshipId, partPath });
+  const partPath = requiredInternalPart(entries, relationship, label, sourcePart);
+  const raw = assertPartRoot(entries, partPath, rootLocalName, profile.presentationml);
+  return Object.freeze({ id, relationshipId, partPath, ...(expectedKind === 'slide'
+    ? { retiredShapeIds: readPptxRetiredIds(raw, 1, PPTX_MAX_SHAPE_ID) } : {}) });
 }
 
-function optionalSingletonParts(entries, relationships, profile) {
+function optionalSingletonParts(entries, relationships, profile, sourcePart) {
   const descriptors = [
     ['presentationProperties', 'presProps', 'presentationPr', profile.presentationml],
     ['viewProperties', 'viewProps', 'viewPr', profile.presentationml],
@@ -334,18 +354,18 @@ function optionalSingletonParts(entries, relationships, profile) {
     ['commentAuthors', 'commentAuthors', 'cmAuthorLst', profile.presentationml],
   ];
   return Object.fromEntries(descriptors.flatMap(([property, kind, rootLocalName, rootNamespace]) => {
-    const part = optionalRelationshipPart({ entries, relationships, profile, kind, label: property, rootLocalName, rootNamespace });
+    const part = optionalRelationshipPart({ entries, relationships, profile, sourcePart, kind, label: property, rootLocalName, rootNamespace });
     return part ? [[property, part]] : [];
   }));
 }
 
-function optionalRelationshipPart({ entries, relationships, profile, kind, label, rootLocalName, rootNamespace = profile.presentationml }) {
+function optionalRelationshipPart({ entries, relationships, profile, sourcePart, kind, label, rootLocalName, rootNamespace = profile.presentationml }) {
   const type = `${profile.documentRelationships}/${kind}`;
   const matches = relationships.filter((relationship) => relationship.type === type);
   if (matches.length > 1) throw new Error(`PPTX has multiple ${label} relationships`);
   if (matches.length === 0) return undefined;
   const relationship = matches[0];
-  const partPath = requiredInternalPart(entries, relationship, label);
+  const partPath = requiredInternalPart(entries, relationship, label, sourcePart);
   assertPartRoot(entries, partPath, rootLocalName, rootNamespace);
   return Object.freeze({ relationshipId: relationship.id, partPath });
 }
@@ -375,24 +395,26 @@ function assertRelationshipFamily(relationships, profile, sourcePart) {
   }
 }
 
-function requiredInternalPart(entries, relationship, label) {
+function requiredInternalPart(entries, relationship, label, sourcePart) {
   if (relationship.targetMode !== 'Internal') throw new Error(`PPTX ${label} relationship must be internal`);
   if (!entries.has(relationship.resolvedTarget)) {
-    throw new Error(`PPTX ${label} relationship target is missing: ${relationship.resolvedTarget}`);
+    throw new PptxParseError({
+      code: 'broken-relationship',
+      message: `PPTX ${label} relationship target is missing: ${relationship.resolvedTarget}`,
+      location: { partPath: sourcePart, relationshipId: relationship.id, target: relationship.target },
+    });
   }
   return relationship.resolvedTarget;
 }
 
 function assertPartRoot(entries, partPath, localName, namespaceUri) {
-  const raw = documentRoot(parsePart(entries, partPath), localName, partPath);
-  const semantic = documentRoot(
-    processMarkupCompatibility(parsePart(entries, partPath), SUPPORTED_PPTX_NAMESPACES),
-    localName,
-    partPath,
-  );
+  const document = parsePart(entries, partPath);
+  const raw = documentRoot(document, localName, partPath);
+  const semantic = documentRoot(processPptxMarkup(document, partPath), localName, partPath);
   if (raw.name.namespaceUri !== namespaceUri || semantic.name.namespaceUri !== namespaceUri) {
     throw new Error(`PPTX ${localName} namespace does not match the presentation in ${partPath}`);
   }
+  return raw;
 }
 
 export function pptxRelationshipsFor(packageModel, sourcePart) {
@@ -408,7 +430,11 @@ export function parsePptxPart(entries, partPath) {
 }
 
 function parsePart(entries, partPath) {
-  return parseOoxmlXml(readArchiveText(entries, partPath), partPath);
+  try {
+    return parseOoxmlXml(readArchiveText(entries, partPath), partPath);
+  } catch (cause) {
+    throw pptxParseFailure('invalid-markup', cause, { partPath });
+  }
 }
 
 export function pptxDocumentRoot(document, localName, partPath) {

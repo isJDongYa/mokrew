@@ -29,7 +29,7 @@ async function inWorkspace(run) {
     const call = (action, data, scope = {}) => runtime.dispatch(action, { workspace: workspaceId, ...scope, ...data });
     const { id } = await call('document.open', { path });
     await call('document.mode', { id, edit: true });
-    await run({ call, id, path, workspace, workspaceId });
+    await run({ call, id, path, workspace, workspaceId, runtime });
   } finally {
     await runtime.close();
     if (previous === undefined) delete process.env.MOKREW_DEFAULT_WORKSPACE_DIR;
@@ -136,4 +136,74 @@ test('PPTX-E027 one typed transaction creates and styles a page and rolls it bac
   const saved = (await call('document.preview', { id: reopened })).content.presentation.slides.at(-1);
   assert.deepEqual([saved.id, saved.name, saved.background.fill.color], [next, create.name, fill.background.color]);
   evidence('pptx-36-draft-native-transaction.pptx', readFileSync(path));
+}));
+
+test('PPTX-C010 acknowledges the persisted revision while subsequent edits remain dirty', () => inWorkspace(async ({ call, id, path, runtime }) => {
+  const documents = runtime.tree.startById('mokrew.documents');
+  const provider = runtime.tree.startById('mokrew.document.pptx');
+  const native = provider.get(id).native;
+  const writeFiles = documents.files;
+  const base = await call('document.command', revision(id, originalTitle, proposal));
+  let editDuringWrite;
+  documents.files = {
+    ...writeFiles,
+    atomicWrite(target, bytes, mode) {
+      writeFiles.atomicWrite(target, bytes, mode);
+      if (target === path && !editDuringWrite) {
+        editDuringWrite = documents.command(id, revision(id, proposal, other));
+      }
+    },
+  };
+  try {
+    const saved = await call('document.save', { id });
+    assert.ok(editDuringWrite, 'second edit was requested before the save acknowledged its native version');
+    await editDuringWrite;
+    assert.equal(saved.cleanCursor, base.cursor);
+    assert.equal((await call('document.status', { id })).dirty, true);
+    assert.equal(native.state().dirty, true, 'later native edit must not be acknowledged as saved');
+    assert.equal(await title(call, id), other);
+    const firstSave = readFileSync(path);
+    const first = (await call('document.open', { path }, { session: (await call('session.new', { name: 'Cold save witness' })).id })).id;
+    const firstNative = provider.get(first).native;
+    assert.equal(firstNative.ast().presentation.slides[0].elements.find(item => item.id === '2').text, proposal);
+    evidence('pptx-36-first-concurrent-save.pptx', firstSave);
+    await call('document.save', { id });
+    assert.equal(native.state().dirty, false);
+    await call('document.discard', { id });
+    const { id: reopened } = await call('document.open', { path });
+    assert.equal(await title(call, reopened), other);
+    evidence('pptx-36-second-concurrent-save.pptx', readFileSync(path));
+  } finally {
+    documents.files = writeFiles;
+  }
+}));
+
+test('PPTX-C010 rejects a compiled snapshot superseded before the disk write', () => inWorkspace(async ({ call, id, path, runtime }) => {
+  const documents = runtime.tree.startById('mokrew.documents');
+  const getEngine = documents.engine;
+  const original = readFileSync(path);
+  await call('document.command', revision(id, originalTitle, proposal));
+  documents.engine = async function (...args) {
+    const native = await getEngine.apply(this, args);
+    return Object.create(native, { serialize: { value: async (...serializeArgs) => {
+      const result = await native.serialize(...serializeArgs);
+      await call('document.command', revision(id, proposal, other));
+      return result;
+    } } });
+  };
+  try {
+    await assert.rejects(call('document.save', { id }), /文档已被另一个操作修改/u);
+  } finally {
+    documents.engine = getEngine;
+  }
+  assert.deepEqual(readFileSync(path), original);
+  assert.equal(await title(call, id), other);
+  assert.equal((await call('document.status', { id })).dirty, true);
+  await call('document.save', { id });
+  const finalized = readFileSync(path);
+  assert.notDeepEqual(finalized, original);
+  await call('document.discard', { id });
+  const { id: reopened } = await call('document.open', { path });
+  assert.equal(await title(call, reopened), other);
+  evidence('pptx-36-retried-stale-compiled-save.pptx', finalized);
 }));

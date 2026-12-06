@@ -24,6 +24,10 @@ export function parseInkMl(source, partPath) {
     const root = document.children.find((node) => node.kind === 'element' && node.name.namespaceUri === INKML_NAMESPACE && node.name.localName === 'ink');
     if (!root)
         return undefined;
+    return projectInkMl(root, partPath);
+}
+
+export function projectInkMl(root, partPath) {
     const traceFormats = allElements(root)
         .filter((element) => element.name.namespaceUri === INKML_NAMESPACE && element.name.localName === 'traceFormat')
         .map((format) => ({

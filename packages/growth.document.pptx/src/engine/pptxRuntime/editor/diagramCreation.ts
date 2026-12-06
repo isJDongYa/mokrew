@@ -1,0 +1,138 @@
+// @ts-nocheck
+import { randomUUID } from 'node:crypto';
+import { createNodeMeta } from '@mokrew/document/metadata/metadata';
+import { allocatePptxDiagramParts, pptxDiagramCreationSlots } from '../ast/diagramCreation.js';
+import { pptxDrawingMarkupProfile } from '../ast/drawingCreation.js';
+import { freezePptxTextMarkup } from '../ast/textBody.js';
+import { createPptxDiagramNodes } from '../presentation/diagramCreation.js';
+import { relativeTarget } from '../presentation/editorXmlSupport.js';
+import { removeDrawings } from './deleteShape.js';
+import { projectCurrentPptxDiagram } from './diagram.js';
+import { currentPptxDiagramPicture } from './diagramPicture.js';
+import { removePptxShapeTiming } from './removeShapeTiming.js';
+
+const label = value => Array.from(String(value ?? '').replace(/[\u0000-\u001f\ufffe\uffff]/gu,' ').trim()).slice(0,280).join('');
+const editableMetadata = new Set(['clickAction','hoverAction','hidden','decorative']);
+
+export function createPptxAstDiagram(ast, command, sourceEntries) {
+  const slide = ast.presentation.slides.find(item => item.id === command.slideId);
+  if (!slide) throw new Error('PPTX slide was not found: ' + command.slideId);
+  const direct = slide.directElements ?? slide.elements;
+  const directIds = new Set(direct.map(shape => shape.id));
+  const picture = command.kind === 'presentation.convertPicturesToDiagram';
+  const ids = picture ? command.shapeIds : [command.shapeId];
+  if (!Array.isArray(ids) || ids.length < (picture ? 2 : 1) || ids.length > 12 || new Set(ids).size !== ids.length) {
+    throw new Error('Select a text list or between two and twelve embedded pictures');
+  }
+  const selected = slide.elements.filter(shape => ids.includes(shape.id));
+  if (selected.length !== ids.length || selected.some(shape => !directIds.has(shape.id) || shape.placeholder
+    || shape.locks?.noSelect || shape.type !== (picture ? 'image' : 'shape')
+    || shape.bounds.width <= 0 || shape.bounds.height <= 0)) {
+    throw new Error('SmartArt conversion requires editable top-level objects with native bounds');
+  }
+  const anchor = selected[0];
+  const profile = pptxDrawingMarkupProfile(ast.source.conformance);
+  const cards = picture ? selected.map(shape => ({
+    label:label(shape.description || shape.title || shape.name), size:shape.bounds,
+    ...currentPptxDiagramPicture(ast,slide,shape,profile,sourceEntries),
+  })) : (anchor.textBody?.paragraphs ?? []).map(item => label(item.text)).filter(Boolean).map(text => ({ label:text }));
+  if (cards.length < 2 || cards.length > 12) throw new Error('Select a text shape with two to twelve items');
+  const bounds = unionBounds(selected);
+  const parts = allocatePptxDiagramParts(ast.source,slide.id,anchor.id);
+  const relationshipIds = allocateDiagramRelationshipIds(ast,slide.id,anchor.id);
+  const identity = Object.freeze({
+    id:anchor.id,name:anchor.name ?? 'SmartArt',
+    ...(anchor.title === undefined ? {} : {title:anchor.title}),
+    ...(anchor.description === undefined ? {} : {descr:anchor.description}),
+  });
+  const { graphic, documents, images } = createPptxDiagramNodes({
+    profile,selection:{ picture,cards,bounds },identity,ids:relationshipIds,
+    newId:() => '{' + randomUUID().toUpperCase() + '}',
+  });
+  const markup = Object.freeze(Object.fromEntries(Object.entries(documents).map(([slot, element]) => {
+    const relationships = ['data','drawing'].includes(slot) ? images.map(({ id,relation }) => Object.freeze({
+      ...relation,id,target:relation.targetMode === 'External' ? relation.target : relativeTarget(parts[slot],relation.resolvedTarget),
+    })) : [];
+    if (slot === 'data') relationships.push(Object.freeze({
+      id:relationshipIds.drawing,type:pptxDiagramCreationSlots.drawing.type,targetMode:'Internal',
+      resolvedTarget:parts.drawing,target:relativeTarget(parts.data,parts.drawing),
+    }));
+    return [slot, Object.freeze({
+      partPath:parts[slot], syntax:freezePptxTextMarkup({kind:'document',children:[element]}),
+      relationships:Object.freeze(relationships),
+    })];
+  })));
+  const diagram = projectCurrentPptxDiagram(ast,slide,markup,sourceEntries);
+  const shapeKey = id => 'pptx:shape:' + slide.id + ':' + id;
+  const slideKey = 'pptx:slide:' + slide.id;
+  const shape = Object.freeze({
+    type:'diagram',id:anchor.id,name:identity.name,title:anchor.title,description:anchor.description,
+    decorative:anchor.decorative,hidden:anchor.hidden,clickAction:anchor.clickAction,hoverAction:anchor.hoverAction,
+    bounds,rotation:0,flipHorizontal:false,flipVertical:false,transformExplicit:true,locks:Object.freeze({}),
+    graphicUri:profile.drawingml.replace(/\/main$/u,'/diagram'),
+    relationshipIds:Object.freeze(Object.entries(relationshipIds).filter(([slot])=>slot!=='drawing').map(([,id])=>id)),
+    text:'',diagram,diagramMarkup:markup,meta:modified(anchor.meta),
+  });
+  const removed = new Set(selected.slice(1).map(item=>item.id));
+  const changed = new Map();
+  const replace = (elements, changes) => Object.freeze(removeDrawings(elements,removed,changes)
+    .map(item=>item.id===anchor.id ? shape : item));
+  const timing = removed.size ? removePptxShapeTiming(slide,removed) : undefined;
+  const slides = Object.freeze(ast.presentation.slides.map(item=>item===slide ? Object.freeze({
+    ...slide,...timing,elements:replace(slide.elements,changed),directElements:replace(direct),meta:modified(slide.meta),
+  }) : item));
+  const removedKeys = new Set([...removed].map(shapeKey));
+  const anchorKey = shapeKey(anchor.id);
+  const dirtyFields = Object.fromEntries(Object.entries(ast.dirtyFields).filter(([id])=>!removedKeys.has(id)));
+  dirtyFields[anchorKey] = Object.freeze((dirtyFields[anchorKey] ?? []).filter(field=>editableMetadata.has(field)));
+  dirtyFields[slideKey] = Object.freeze([...new Set([...(dirtyFields[slideKey] ?? []),'shapeTree',...(timing ? ['animations'] : [])])]);
+  const edits = Object.freeze({
+    kind:'insertDiagram',slideId:slide.id,shapeId:anchor.id,sourceIds:Object.freeze(selected.map(item=>item.id)),
+    identity, syntax:freezePptxTextMarkup(graphic), markup, relationshipIds,
+  });
+  const text = ast.textBodiesBySlide[slide.id];
+  const meta = modified(ast.meta);
+  const changedNodeIds = Object.freeze([anchorKey,slideKey,...removedKeys,...[...changed.keys()].map(shapeKey)]);
+  return Object.freeze({
+    ast:Object.freeze({...ast,meta,presentation:Object.freeze({...ast.presentation,meta,slides}),
+      ...(text ? { textBodiesBySlide:Object.freeze({...ast.textBodiesBySlide,[slide.id]:Object.freeze({...text,
+        boxes:Object.freeze(Object.fromEntries(Object.entries(text.boxes).filter(([id])=>!ids.includes(id)))),
+      })}) } : {}),
+      dirtyNodeIds:Object.freeze([...new Set([...ast.dirtyNodeIds.filter(id=>!removedKeys.has(id)),...changedNodeIds])]),
+      dirtyFields:Object.freeze(dirtyFields),
+      shapeStructureEdits:Object.freeze([...ast.shapeStructureEdits,edits]),
+    }),
+    changed:true,changedNodeIds,reportChangedParts:true,
+    structuralChanges:Object.freeze([
+      Object.freeze({kind:'replace',nodeId:anchorKey,property:'drawingType',after:'diagram'}),
+      ...[...removed].map(id=>Object.freeze({kind:'delete',nodeId:shapeKey(id),parentNodeId:slideKey})),
+    ]),
+    inverse:Object.freeze({kind:'pptx.internal.restore',commandKind:command.kind}),
+  });
+}
+
+function modified(meta) {
+  return meta.dirtyState === 'created' || meta.dirtyState === 'modified' ? meta : createNodeMeta({...meta,dirtyState:'modified'});
+}
+
+function unionBounds(shapes) {
+  const boxes = shapes.map(shape=>shape.bounds);
+  const x = Math.min(...boxes.map(box=>box.x)), y = Math.min(...boxes.map(box=>box.y));
+  const width = Math.max(...boxes.map(box=>box.x+box.width)) - x;
+  const height = Math.max(...boxes.map(box=>box.y+box.height)) - y;
+  return Object.freeze({x,y,width,height});
+}
+
+function allocateDiagramRelationshipIds(ast, slideId, shapeId) {
+  const used = new Set(ast.source.relationshipSets.flatMap(set=>set.relationships.map(relation=>relation.id)));
+  for (const edit of ast.shapeStructureEdits) {
+    if (edit.kind === 'insertDiagram') for (const id of Object.values(edit.relationshipIds)) used.add(id);
+  }
+  return Object.freeze(Object.fromEntries(Object.keys(pptxDiagramCreationSlots).map(slot => {
+    const base = 'rIdMokrewDiagram' + slideId + '_' + shapeId + '_' + slot;
+    let id = base;
+    for (let index=1; used.has(id); index++) id = base + '_' + index;
+    used.add(id);
+    return [slot,id];
+  })));
+}

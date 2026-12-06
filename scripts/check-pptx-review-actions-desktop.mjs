@@ -36,7 +36,9 @@ export async function checkPptxReviewActionsDesktop(context) {
   const source = first.elements.find(item => item.id === '2');
   const menuNotes = '.office-notes:not([hidden]) textarea';
   await until(() => evaluate('Boolean(' + ui(menuNotes) + ')'), 'show the separate speaker note editor');
-  await evaluate(`(() => {const input = ${ui(menuNotes)}; input.value=${JSON.stringify(notesText)}; input.dispatchEvent(new Event('change',{bubbles:true}));})()`);
+  await evaluate(`(() => { const input = ${ui(menuNotes)}; input.focus(); input.select() })()`);
+  await call('Input.insertText', { text: notesText });
+  await evaluate(ui(menuNotes) + '.blur()');
   await until(async () => (await native()).slides[0].notes?.text === notesText, 'write native notes independent of comments and slide text');
   await hit('select the native title object', titleShape);
   await tab('对象格式');
@@ -77,11 +79,17 @@ export async function checkPptxReviewActionsDesktop(context) {
   await until(() => evaluate(ui(menuNotes) + '?.value === ' + JSON.stringify(notesText) + ' && Boolean(' + ui('.office-properties:not([hidden]) .slide-comment-card') + ')'), 'render notes and comments in their independent reader panes');
   assert.equal(await evaluate(ui(canvas) + '?.textContent.includes(' + JSON.stringify(notesText) + ')'), false);
   await evaluate(`Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async value=>window.pptxCopiedNativeForTest=value}})`);
-  await hit('copy read-only slide text in native accessible order', '.document-reading-controls button[aria-label="按阅读顺序复制"]');
+  const copyOrdered = '.document-reading-controls button[aria-label="按阅读顺序复制"]';
+  await until(() => evaluate('Boolean(' + ui(copyOrdered) + ')'), 'show the reader copy action');
+  await mouseClick(copyOrdered);
   const clipboard = await until(() => evaluate('window.pptxCopiedNativeForTest'), 'provide ordered page text on the clipboard');
   await evaluate('delete navigator.clipboard');
-  assert.ok(!clipboard.includes(source.text));
-  assert.ok(clipboard.includes('The chart image is embedded'));
+  assert.equal(clipboard, [
+    'NORTH BAY FIELD TEST',
+    'The chart image is embedded as a native picture with an alternative description',
+    'Echo Ink QA   /   01',
+    'Reference link',
+  ].join('\n'));
   await shot('checklist-pptx-review-reader-separated-panes');
 
   await edit();

@@ -21,6 +21,7 @@ export function chartWorkbook(root: ChartNode | undefined, relationships: readon
 }
 
 type CellChange = { sheet: string; cell: string; value: string | number };
+export type ChartWorkbookCellValues = Readonly<Record<string, CellChange['value']>>;
 function readChartWorkbook(bytes: Uint8Array) {
   const entries = readOoxmlArchive(bytes);
   const model = parseOoxmlPackageModel(entries);
@@ -57,62 +58,86 @@ function chartSheet(source: ReturnType<typeof readChartWorkbook>, name: string) 
 
 type ChartWorkbook = ReturnType<typeof readChartWorkbook>;
 
-function readChartWorkbookName(source: ChartWorkbook, formula: string): string {
+type ChartSourceCell = Readonly<{ value?: string | number }>;
+export type ChartSourceSheet = (name: string) =>
+  (row: number, column: number, edited?: string | number) => ChartSourceCell | undefined;
+type ChartWorkbookSource = Uint8Array | ChartSourceSheet;
+
+function workbookSourceSheet(source: ChartWorkbook): ChartSourceSheet {
+  const { namespace, relations, entries } = source;
+  const text = (node: XmlElement | undefined) => node?.children.map(item => item.value ?? '').join('') ?? '';
+  const richText = (item: XmlElement | undefined) => item ? childOoxmlElements(item, namespace, undefined)
+    .map((child: XmlElement) => child.name.localName === 't' ? text(child)
+      : child.name.localName === 'r' ? text(firstOoxmlElement(child, namespace, 't')) : '').join('') : '';
+  return name => {
+    const { cells } = chartSheet(source, name);
+    return (row, column, edited) => {
+      const cell = cells.get(sheetColumn(column) + row);
+      if (!cell) return undefined;
+      if (edited !== undefined) return { value: edited };
+      const type = getOoxmlAttribute(cell, undefined, 't');
+      const value = text(firstOoxmlElement(cell, namespace, 'v'));
+      if (type === 'inlineStr') return { value: richText(firstOoxmlElement(cell, namespace, 'is')) };
+      if (type === 'str') return { value };
+      if (type === 's' && /^\d+$/u.test(value)) {
+        const part = relations.find(item => item.targetMode === 'Internal' && item.type.endsWith('/sharedStrings'))?.resolvedTarget;
+        if (part && entries.has(part)) {
+          const table = parseOoxmlXml(readArchiveText(entries, part), part).children.find((node: XmlChild) => node.kind === 'element');
+          if (table) return { value: richText(childOoxmlElements(table, namespace, 'si')[Number(value)]) };
+        }
+      }
+      if ((!type || type === 'n') && /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/iu.test(value) && Number.isFinite(Number(value))) {
+        return { value: Number(value) };
+      }
+      return {};
+    };
+  };
+}
+
+function readChartSourceName(sheet: ChartSourceSheet, formula: string, pending: ChartWorkbookCellValues): string {
   const range = sheetRange(formula);
   if (!range?.sheet || range.start.column !== range.end.column || range.start.row !== range.end.row) {
     throw new Error('The chart series name requires a single local cell');
   }
-  const { namespace, relations, entries } = source;
-  const address = sheetColumn(range.start.column) + range.start.row;
-  const cell = chartSheet(source, range.sheet).cells.get(address);
-  const error = 'The chart series requires a saved text name at ' + address;
-  if (!cell) throw new Error(error);
-  const text = (node: XmlElement | undefined) => node?.children.map((item: XmlChild) => item.value ?? '').join('') ?? '';
-  const richText = (item: XmlElement | undefined) => item ? childOoxmlElements(item, namespace, undefined)
-    .map((child: XmlElement) => child.name.localName === 't' ? text(child)
-      : child.name.localName === 'r' ? text(firstOoxmlElement(child,namespace,'t')) : '').join('') : '';
-  const type = getOoxmlAttribute(cell,undefined,'t');
-  const value = text(firstOoxmlElement(cell,namespace,'v'));
-  let name = type === 'inlineStr' ? richText(firstOoxmlElement(cell,namespace,'is')) : type === 'str' ? value : '';
-  if (type === 's' && /^\d+$/u.test(value)) {
-    const part = relations.find(item => item.targetMode === 'Internal' && item.type.endsWith('/sharedStrings'))?.resolvedTarget;
-    if (part && entries.has(part)) {
-      const table = parseOoxmlXml(readArchiveText(entries,part),part).children.find((node: XmlChild) => node.kind === 'element');
-      if (table) name = richText(childOoxmlElements(table,namespace,'si')[Number(value)]);
-    }
+  const { row, column } = range.start;
+  const address = sheetColumn(column) + row;
+  const value = sheet(range.sheet)(row, column, pending[range.sheet.toLowerCase() + '!' + address])?.value;
+  if (typeof value !== 'string' || !value.trim() || value.length > 512) {
+    throw new Error('The chart series requires a saved text name at ' + address);
   }
-  if (!name.trim() || name.length > 512) throw new Error(error);
-  return name;
+  return value;
 }
 
-export function readChartWorkbookSeries(bytes: Uint8Array, nameFormula: string, valueFormula: string, expected: number) {
-  const source = readChartWorkbook(bytes);
-  return { name:readChartWorkbookName(source,nameFormula), values:chartWorkbookValues(source,valueFormula,expected) };
+export function readChartWorkbookSeries(source: ChartWorkbookSource, nameFormula: string, valueFormula: string, expected: number,
+  pending: ChartWorkbookCellValues = {}) {
+  const sheet = typeof source === 'function' ? source : workbookSourceSheet(readChartWorkbook(source));
+  return { name: readChartSourceName(sheet, nameFormula, pending), values: readChartSourceValues(sheet, valueFormula, expected, pending) };
 }
 
-export function readChartWorkbookValues(bytes: Uint8Array, formula: string, expected: number): number[] {
-  return chartWorkbookValues(readChartWorkbook(bytes),formula,expected);
+export function readChartWorkbookValues(source: ChartWorkbookSource, formula: string, expected: number, pending: ChartWorkbookCellValues = {}): number[] {
+  const sheet = typeof source === 'function' ? source : workbookSourceSheet(readChartWorkbook(source));
+  return readChartSourceValues(sheet, formula, expected, pending);
 }
 
-function chartWorkbookValues(source: ChartWorkbook, formula: string, expected: number): number[] {
+function readChartSourceValues(sheet: ChartSourceSheet, formula: string, expected: number, pending: ChartWorkbookCellValues): number[] {
   const range = sheetRange(formula);
   if (!range?.sheet) throw new Error('The chart workbook source must be a local cell range');
+  const sheetName = range.sheet.toLowerCase();
   const rows = range.end.row - range.start.row;
   const cols = range.end.column - range.start.column;
   if (!Number.isSafeInteger(expected) || expected < 1 || rows + cols + 1 !== expected || rows > 0 && cols > 0) {
     throw new Error('The chart source values must match the existing category count in one row or column');
   }
-  const { cells } = chartSheet(source, range.sheet);
+  const getCell = sheet(range.sheet);
   return Array.from({ length: expected }, (_, offset) => {
-    const address = sheetColumn(range.start.column + (cols ? offset : 0)) + (range.start.row + (rows ? offset : 0));
-    const cell = cells.get(address);
-    const storageType = getOoxmlAttribute(cell, undefined, 't');
-    const value = cell ? firstOoxmlElement(cell, source.namespace, 'v')?.children.map((item: XmlChild) => item.value ?? '').join('') ?? '' : '';
-    if (!cell || storageType && storageType !== 'n'
-      || !/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/iu.test(value) || !Number.isFinite(Number(value))) {
+    const column = range.start.column + (cols ? offset : 0);
+    const row = range.start.row + (rows ? offset : 0);
+    const address = sheetColumn(column) + row;
+    const value = getCell(row, column, pending[sheetName + '!' + address])?.value;
+    if (typeof value !== 'number' || !Number.isFinite(value)) {
       throw new Error('The chart source requires a saved numeric value at ' + address);
     }
-    return Number(value);
+    return value;
   });
 }
 

@@ -1,0 +1,138 @@
+// @ts-nocheck
+import { createNodeMeta } from '@mokrew/document/metadata/metadata';
+import { pptxAuthoredElementsForLayout } from '../ast/slideLayout.js';
+import {
+  inheritedPptxSlideElements, pptxPartReference, pptxSlideTextInheritance, projectPptxSlideTheme,
+  resolvePptxSlidePlaceholders,
+} from '../presentation/presentationModel.js';
+import { pptxTableStyleThemeKey, projectPptxSchemeColors } from '../presentation/drawingModel.js';
+import { copyPptxTextBodies, projectPptxLayoutMarkup } from './textRange.js';
+
+const DEFAULT_BACKGROUND = Object.freeze({ kind: 'properties', fill: Object.freeze({ kind: 'solid', color: '#FFFFFF' }) });
+
+export function setPptxAstSlideLayout(ast, command, sourceEntries) {
+  if (typeof command.slideId !== 'string' || command.slideId.length === 0) throw new TypeError('slideId must be non-empty text');
+  if (typeof command.layoutPartPath !== 'string' || command.layoutPartPath.length === 0) {
+    throw new TypeError('layoutPartPath must be non-empty text');
+  }
+  const { slides, layouts, masters } = ast.presentation;
+  const index = slides.findIndex(({ id }) => id === command.slideId);
+  if (index < 0) throw new Error(`PPTX slide was not found: ${command.slideId}`);
+  const slide = slides[index];
+  const layout = layouts.find(({ partPath }) => partPath === command.layoutPartPath);
+  if (!layout) throw new Error(`PPTX slide layout was not found: ${command.layoutPartPath}`);
+  if (slide.layout?.partPath === layout.partPath) return Object.freeze({ ast, changed: false, changedNodeIds: Object.freeze([]) });
+
+  const master = masters.find(({ partPath }) => partPath === layout.master?.partPath);
+  const previousLayout = layouts.find(({ partPath }) => partPath === slide.layout?.partPath);
+  const previousMaster = masters.find(({ partPath }) => partPath === slide.master?.partPath);
+  const { nextSlide, text, resources } = projectPptxSlideDesign(ast, slide, layout, master, previousLayout, previousMaster, sourceEntries);
+  const nodeId = `pptx:slide:${slide.id}`;
+  const rootMeta = modified(ast.meta);
+  return Object.freeze({
+    ast: Object.freeze({
+      ...ast,
+      meta: rootMeta,
+      presentation: Object.freeze({
+        ...ast.presentation,
+        meta: rootMeta,
+        slides: Object.freeze(slides.map((previous, position) => position === index
+          ? Object.freeze({ ...nextSlide, meta: modified(slide.meta) }) : previous)),
+      }),
+      ...(text.native ? { textBodiesBySlide: Object.freeze({ ...ast.textBodiesBySlide, [slide.id]: text.native }) } : {}),
+      ...(resources.size ? {
+        resourcePaths: Object.freeze([...new Set([...ast.resourcePaths, ...resources.keys()])].sort()),
+        resourceMimeTypes: Object.freeze({ ...ast.resourceMimeTypes,
+          ...Object.fromEntries([...resources].filter(([, mime]) => mime)) }),
+      } : {}),
+      dirtyNodeIds: Object.freeze([...new Set([...ast.dirtyNodeIds, nodeId])]),
+      dirtyFields: Object.freeze({
+        ...text.dirtyFields,
+        [nodeId]: Object.freeze([...new Set([...(text.dirtyFields[nodeId] ?? []), 'layout'])]),
+      }),
+    }),
+    changed: true,
+    changedNodeIds: Object.freeze([nodeId]),
+    structuralChanges: Object.freeze([Object.freeze({
+      kind: 'property', nodeId, property: 'layout', before: slide.layout, after: nextSlide.layout,
+    })]),
+    reportChangedParts: true,
+    inverse: Object.freeze({ kind: 'presentation.setSlideLayout', slideId: slide.id, layoutPartPath: slide.layout?.partPath }),
+  });
+}
+
+export function projectPptxSlideDesign(ast, slide, layout, master, previousLayout, previousMaster, sourceEntries) {
+  const { themes } = ast.presentation;
+  const fallbackTheme = slide.themeSource?.fallbackPart && themes.find(({ partPath }) => partPath === slide.themeSource.fallbackPart);
+  const theme = projectPptxSlideTheme(slide.themeSource, layout, master, fallbackTheme);
+  const authored = pptxAuthoredElementsForLayout(slide, previousLayout, previousMaster, ast.dirtyFields);
+  const painted = projectSlidePaint(authored, slide.id, ast.dirtyFields, theme);
+  const native = copyPptxTextBodies(ast, slide);
+  const resources = new Map();
+  const addResource = (part, mime) => { resources.set(part, mime); return part; };
+  const markup = projectPptxLayoutMarkup(ast, slide, native, theme, sourceEntries, addResource);
+  const text = refreshPptxLayoutText(ast, slide, native, painted, layout, master, markup.text);
+  const inheritedBackground = layout?.background ?? master?.background ?? DEFAULT_BACKGROUND;
+  const inheritedBackgroundOrigin = layout?.background ? 'layout' : master?.background ? 'master' : 'default';
+  const nodeId = `pptx:slide:${slide.id}`;
+  const directBackground = !ast.dirtyFields[nodeId]?.includes('background') && slide.themeSource?.background
+    ? markup.background(slide.themeSource.background) : slide.directBackground;
+  const layoutReference = layout && pptxPartReference(layout);
+  const nextSlide = Object.freeze({
+    ...slide,
+    layout: layoutReference,
+    master: master && pptxPartReference(master),
+    theme,
+    tableStyleThemeKey: pptxTableStyleThemeKey(theme),
+    directElements: text.elements,
+    elements: resolvePptxSlidePlaceholders(text.elements, layout?.elements ?? [], master?.elements ?? [], {
+      directPartPath: slide.partPath, layoutPartPath: layout?.partPath, masterPartPath: master?.partPath,
+    }),
+    inheritedElements: inheritedPptxSlideElements(layout, master, slide.showMasterShapes),
+    inheritedBackground,
+    inheritedBackgroundOrigin,
+    directBackground,
+    background: directBackground ?? inheritedBackground,
+    backgroundOrigin: directBackground ? 'slide' : inheritedBackgroundOrigin,
+  });
+  return { nextSlide, text, resources };
+}
+
+function projectSlidePaint(shapes, slideId, dirtyFields, theme) {
+  return Object.freeze(shapes.map(shape => {
+    const fields = dirtyFields[`pptx:shape:${slideId}:${shape.id}`] ?? [];
+    const next = { ...shape };
+    for (const key of ['fill', 'line', 'effects', 'appearance3d']) {
+      if (!fields.includes(key) && shape[key]) next[key] = projectPptxSchemeColors(shape[key], theme);
+    }
+    if (shape.children) next.children = projectSlidePaint(shape.children, slideId, dirtyFields, theme);
+    return Object.freeze(next);
+  }));
+}
+
+export function refreshPptxLayoutText(ast, slide, native, elements, layout, master, projectText) {
+  if (!native) return { elements, dirtyFields: ast.dirtyFields };
+  const boxes = { ...native.boxes };
+  const dirtyFields = { ...ast.dirtyFields };
+  const visit = shapes => Object.freeze(shapes.map(shape => {
+    const childState = shape.children ? { children: visit(shape.children) } : {};
+    const box = boxes[shape.id];
+    if (!box?.syntax) return Object.keys(childState).length ? Object.freeze({ ...shape, ...childState }) : shape;
+    const inheritance = pptxSlideTextInheritance(shape.placeholder, layout, master, ast.textInheritance);
+    const textBody = projectText(box.syntax, inheritance.styles);
+    boxes[shape.id] = Object.freeze({
+      ...box, inheritedListStyles: inheritance.styles, inheritedBoxProperties: inheritance.properties,
+    });
+    const nodeId = `pptx:shape:${slide.id}:${shape.id}`;
+    const fields = dirtyFields[nodeId] ?? [];
+    if (fields.includes('textBody') || fields.includes('textCharacters')) {
+      dirtyFields[nodeId] = Object.freeze([...fields.filter(field => !['textBody', 'textCharacters'].includes(field)), 'nativeTextBody']);
+    }
+    return Object.freeze({ ...shape, ...childState, text: textBody.text, textBody });
+  }));
+  return { elements: visit(elements), native: Object.freeze({ ...native, boxes: Object.freeze(boxes) }), dirtyFields };
+}
+
+function modified(meta) {
+  return meta.dirtyState === 'clean' ? createNodeMeta({ ...meta, dirtyState: 'modified' }) : meta;
+}

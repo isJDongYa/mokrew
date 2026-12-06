@@ -40,6 +40,51 @@ function checkSchema(bytes, pages) {
   return files;
 }
 
+test('PPTX-E149 stages an image in the live text AST, preserves source parts, and discards the unused asset', () => {
+  const session = open(original);
+  try {
+    const originalAst = session.ast();
+    const slide = originalAst.presentation.slides[2];
+    const shapeId = slide.elements[0].id;
+    const input = { kind: 'image', mimeType: 'image/png', dataBase64: media.toString('base64') };
+    const command = { kind: 'presentation.formatTextRange', slideId: slide.id, shapeId, style: { textPaint: input } };
+    assert.throws(() => session.apply({ kind: 'document.batch', commands: [command, {
+      ...command, range: { start: -1, end: 1 },
+    }] }), /selection is out of range/u);
+    assert.equal(session.ast(), originalAst);
+    assert.deepEqual(session.serialize(), original);
+
+    const result = session.apply(command);
+    assert.equal(session.ast().source, originalAst.source);
+    assert.equal(session.ast().presentation.slides[0], originalAst.presentation.slides[0]);
+    assert.equal(result.changedNodeIds[0], 'pptx:shape:' + slide.id + ':' + shapeId);
+    const fill = runs(session, 3)[0].textPaint;
+    assert.ok(result.changedParts.includes(fill.partPath));
+    assert.ok(result.changedParts.includes('ppt/slides/_rels/slide3.xml.rels'));
+    assert.ok(!originalAst.source.parts.some(part => part.partPath === fill.partPath));
+    assert.deepEqual(session.readPreviewResource(fill.resourceId).bytes, media);
+    const selected = session.preview({ view: 'pptx-agent-ast', selector: { scope: 'text', slideId: slide.id, shapeId } });
+    assert.equal(selected.pptx.paragraphs.items[0].runs.items[0].textPaint.resourceId, fill.resourceId);
+    assert.equal(session.apply(command).changed, false);
+
+    const authored = shape(session, 3).textBody.paragraphs;
+    session.apply({ kind: 'presentation.setShapeText', slideId: slide.id, shapeId,
+      paragraphs: authored.map(paragraph => ({ ...paragraph, runs: paragraph.runs.map(run => ({ ...run, text: 'TRANSFER 86' })) })),
+    });
+    const reopened = open(session.serialize());
+    try {
+      assert.equal(runs(reopened, 3)[0].text, 'TRANSFER 86');
+      assert.equal(runs(reopened, 3)[0].textPaint.resourceId, fill.resourceId);
+      assert.deepEqual(reopened.readPreviewResource(fill.resourceId).bytes, media);
+    } finally { reopened.close(); }
+    const cleared = session.apply({ ...command, style: { color: '#293B57' } });
+    assert.ok(cleared.changedParts.includes(fill.partPath));
+    assert.throws(() => session.readPreviewResource(fill.resourceId), /preview resource was not found/u);
+    assert.equal(unzipSync(session.serialize())[fill.partPath], undefined);
+    assert.deepEqual(Buffer.from(unzipSync(session.serialize())[images]), media);
+  } finally { session.close(); }
+});
+
 test('PPTX-E147/E148/E149/E150 amend only native DrawingML character styling with durable embedded resources', () => {
   const session = open(original);
   let bytes, part;
@@ -58,7 +103,7 @@ test('PPTX-E147/E148/E149/E150 amend only native DrawingML character styling wit
   } finally { session.close(); }
   const files = checkSchema(bytes, [1,2,3,4]);
   assert.deepEqual(Buffer.from(files[part]), media);
-  assert.match(Buffer.from(files['ppt/slides/slide3.xml']).toString(), /<a:blip[^>]+r:embed="rId\d+"/u);
+  assert.match(Buffer.from(files['ppt/slides/slide3.xml']).toString(), /<a:blip[^>]+r:embed="rIdMokrewText[0-9a-f]{24}"/u);
   const reopened = open(bytes);
   try {
     const painted = runs(reopened, 1);
