@@ -29,6 +29,10 @@ export async function checkXlsxPaginationParity({ openOffice, activeDocument, re
   const totals = native.readWorkbookView({view:'print',sheet:dailyTotals.id,page:1});
   assert.equal(report(1).count,5);
   assert.equal(totals.count,1);
+  const fieldSource = native.ast().worksheets.get(fieldReport.id);
+  assert.deepEqual(fieldSource.rowBreaks.breaks.map(item => [item.position, item.manual]), [[9, true]]);
+  assert.deepEqual(fieldSource.columnBreaks.breaks.map(item => [item.position, item.manual]), [[4, true]]);
+  assert.equal(fieldSource.pageSetup.pageOrder, 'overThenDown');
   assert.deepEqual([1,2,3,4,5].map(page => report(page).gridStart),[
     {row:1,column:1},{row:1,column:5},{row:10,column:1},{row:10,column:5},{row:19,column:1},
   ]);
@@ -67,6 +71,15 @@ export async function checkXlsxPaginationParity({ openOffice, activeDocument, re
   assert.deepEqual([...new Set(fifth.cells.map(([ref]) => Number(ref.match(/\d+$/u)?.[0])))],[1,19,20,21,22,23,24,25,26]);
   assert.ok(fifth.cells.some(([ref,value]) => ref==='B24' && value==='Upper sump'));
   assert.ok(fifth.cells.every(([ref]) => ref!=='B17' && ref!=='B18'));
+  const second = await paint(2);
+  const secondColumns = [...new Set(second.cells.map(([ref]) => ref.match(/^[A-Z]+/u)?.[0]))];
+  assert.deepEqual(secondColumns, ['A', 'E', 'F', 'G', 'H']);
+  const repeatedTitle = page => page.cells.find(([ref]) => ref === 'A1')?.[1];
+  assert.ok(repeatedTitle(second));
+  assert.equal(repeatedTitle(second), repeatedTitle(fifth));
+  assert.equal(await evaluate(ui(paper + '[data-document-page="2"]') + '?.dataset.cell'), 'E1');
+  await shot('xlsx-82-title-repeat-after-manual-break');
+  passed('XLSX-R072', 'XLSX-R074', 'XLSX-R075', 'XLSX-R076');
   await hit('back to the edit grid',toolbar(printTools,'定位到该页网格')+':not(:disabled)');
   await hit('edit the workbook','button.document-mode[aria-label="编辑"]');
   await until(() => evaluate('Boolean(' + ui('.worksheet-formula-editing') + ')'),'native editor exists');
@@ -89,6 +102,10 @@ export async function checkXlsxPaginationParity({ openOffice, activeDocument, re
   await hit('open actual print command','.document-ribbon:not([hidden]) .office-file-menu');
   await hit('print saved workbook','[role=menuitem][aria-label="打印"]:not(:disabled)');
   await until(() => evaluate('Boolean(' + ui(toolbar(modal,'导出 PDF')+':not(:disabled)') + ')'),'active worksheet print plan is loaded');
+  assert.equal(await evaluate('document.querySelectorAll(' + JSON.stringify(modalPage) + ').length'), 1);
+  assert.equal(await evaluate(ui(modalPage + ' .sheet-paper-surface') + '?.dataset.sheet'), 'Daily totals');
+  assert.equal(await evaluate(ui(modalPage + ' td[title="B4"]') + '?.textContent.trim()'), '30');
+  passed('XLSX-R069');
   await valueOf(modal+' select[aria-label="打印范围"]','workbook');
   await until(() => evaluate('document.querySelectorAll('+JSON.stringify(modalPage)+').length===6 && Boolean('+
     ui(toolbar(modal,'导出 PDF')+':not(:disabled)')+')'),'all six mixed-format papers in native print stack');

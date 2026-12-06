@@ -1,10 +1,11 @@
-import { readArchiveText, writeArchiveText } from '@mokrew/document/opc/opc/package';
-import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlName, parseOoxmlXml, serializeOoxmlXml,
+import { diffXlsxPartState, readXlsxPartTree, snapshotXlsxPartState, writeXlsxPartTree } from '../opc/partTrees.js';
+import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlName, serializeOoxmlXml,
   setOoxmlAttribute, visitOoxmlElements } from '@mokrew/document/opc/ooxml/xmlAst';
 import { formatXlsxCellReference, parseXlsxCellRangeReference, parseXlsxCellReference } from './cellReference.js';
 import { applyXlsxMoveCellEdit } from './cellTransferEditor.js';
 import { rewriteXlsxMovedFormulaReferences } from './formulaReferences.js';
-import { moveXlsxRangeRules, retargetXlsxRuleDependencies } from './rangeMoveRules.js';
+import { moveXlsxRangeRules, retainXlsxRuleIdentities, retargetXlsxRuleDependencies } from './rangeMoveRules.js';
+import { newXlsxObjectIdentity } from './objectIdentity.js';
 import { inspectXlsxPackage } from './package.js';
 import { parseXlsxWorkbookModel } from './workbookModel.js';
 import { parseXlsxWorksheetModel } from './worksheetModel.js';
@@ -42,7 +43,7 @@ export function applyXlsxRangeMove(entries: Map<string, Uint8Array>, command: Re
   const rowDelta = destination.start.row - source.start.row;
   const columnDelta = destination.start.column - source.start.column;
   if (sameSheet && !rowDelta && !columnDelta) return [];
-  const before = new Map(entries);
+  const before = snapshotXlsxPartState(entries);
   const sheets: (typeof workbook.sheets[number])[] = [];
   for (const [id, bounds] of [[sourceSheetId, source], [destinationSheetId, destination]] as const) {
     const entry = workbook.sheets.find((sheet: { id: string }) => sheet.id === id);
@@ -79,17 +80,19 @@ export function applyXlsxRangeMove(entries: Map<string, Uint8Array>, command: Re
   const parts = new Map<string, string>(workbook.sheets.filter((sheet: { kind: string }) => sheet.kind === 'worksheet')
     .map((sheet: { partPath: string; name: string }) => [sheet.partPath, sheet.name]));
   const open = (part: string) => {
-    const original = readArchiveText(entries, part);
-    const xml = parseOoxmlXml(original, part);
+    const xml = readXlsxPartTree(entries, part);
     return { part,xml };
   };
   const affected = new Map([...new Set([sourceSheet.partPath,destinationSheet.partPath])].map(part=>[part,open(part)]));
   const sheetsForRules = [...affected.values()].flatMap(({ part,xml }) => {
     const name = parts.get(part);
     const root = name && firstOoxmlElement(xml,namespace,'worksheet');
-    return name && root ? [{ name,root }] : [];
+    const sheet = [sourceSheet, destinationSheet].find(sheet => sheet.partPath === part);
+    if (!name || !root || !sheet) return [];
+    retainXlsxRuleIdentities(root, parseXlsxWorksheetModel(entries, sheet.id, undefined));
+    return [{ name,root }];
   });
-  const changedRules = moveXlsxRangeRules(sheetsForRules,movement);
+  const changedRules = moveXlsxRangeRules(sheetsForRules,movement,() => newXlsxObjectIdentity(entries));
   for (const part of [workbook.partPath,...parts.keys()]) {
     const { xml } = affected.get(part) ?? open(part);
     const sheetName = parts.get(part);
@@ -144,10 +147,10 @@ export function applyXlsxRangeMove(entries: Map<string, Uint8Array>, command: Re
         rewrite(element,index===undefined ? undefined : workbook.sheets[Number(index)]?.name);
       }
     });
-    if (changed) writeArchiveText(entries,part,serializeOoxmlXml(xml));
+    if (changed) writeXlsxPartTree(entries, part, xml);
   }
   const chartSheets=workbook.sheets.filter((sheet:{kind:string})=>sheet.kind==='chartSheet')
     .map((sheet:{partPath:string;name:string})=>[sheet.partPath,sheet.name] as const);
   rewriteMovedXlsxPackageFormulas(entries,new Map([...parts,...chartSheets]),namespace,movement);
-  return [...new Set([...before.keys(), ...entries.keys()])].filter(part => before.get(part) !== entries.get(part));
+  return diffXlsxPartState(before, entries);
 }

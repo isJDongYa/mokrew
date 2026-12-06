@@ -1,5 +1,6 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/sparkline.mjs
+import { importedXlsxObjectIdentity } from './objectIdentity.js';
 import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
 import { parseXlsxCellRangeReference, parseXlsxSequenceOfReferences } from './cellReference.js';
 import { XLSX_DATA_VALIDATION_X14_NAMESPACE as XLSX_SPARKLINE_NAMESPACE, XLSX_DATA_VALIDATION_XM_NAMESPACE as XLSX_SPARKLINE_FORMULA_NAMESPACE, } from './dataValidation.js';
@@ -45,9 +46,8 @@ export function parseXlsxWorksheetSparklines(root, stableSheetId, spreadsheetNam
             uids.add(uid.toUpperCase());
             uidCount += 1;
         }
-        const groupId = uid
-            ? `${stableSheetId}:sparkline-group:${uid}`
-            : `${stableSheetId}:sparkline-group:${groupIndex}`;
+        const identity = uid?.toUpperCase() ?? importedXlsxObjectIdentity(`${stableSheetId}:sparkline-group:${groupIndex}`);
+        const groupId = `${stableSheetId}:sparkline-group:${identity}`;
         const type = enumAttribute(element, 'type', TYPES, 'line');
         const displayEmptyCellsAs = enumAttribute(element, 'displayEmptyCellsAs', EMPTY_CELL_MODES, 'zero');
         const minAxisType = enumAttribute(element, 'minAxisType', AXIS_TYPES, 'individual');
@@ -104,7 +104,7 @@ export function parseXlsxWorksheetSparklines(root, stableSheetId, spreadsheetNam
         groups.push(Object.freeze({
             id: groupId,
             index: groupIndex,
-            ...(uid !== undefined ? { uid } : {}),
+            uid: identity,
             type,
             ...(manualMax !== undefined ? { manualMax } : {}),
             ...(manualMin !== undefined ? { manualMin } : {}),

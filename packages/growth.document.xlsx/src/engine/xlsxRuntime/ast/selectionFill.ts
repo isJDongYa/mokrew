@@ -4,7 +4,8 @@ import { xlsxDateTimeToSerial, xlsxSerialToDateTime } from '../spreadsheet/dateS
 
 type Address = { row: number; column: number };
 type Range = NonNullable<ReturnType<typeof sheetRange>>;
-type Cell = Address & { textKind?: string; rawValue?: unknown; style?: DocumentFields };
+type Cell = Address & { textKind?: string; rawValue?: unknown; formula?: string; formulaBarValue?: string;
+  occupied?: boolean; style?: DocumentFields; temporal?: { kind: string } };
 type Row = { index: number; cells: Cell[] };
 type Axis = { size(index: number): number };
 type Layout = { rows: Axis; columns: Axis };
@@ -35,9 +36,84 @@ function dateValue(seed: number, dateSystem: '1900'|'1904', step: number, unit: 
   return xlsxDateTimeToSerial({year,month,day:Math.min(date.day,monthDays[month-1]!)},dateSystem) + seed%1;
 }
 
+function cellAt(rows: ReadonlyMap<number, Row>, point: Address): Cell | undefined {
+  return rows.get(point.row)?.cells.find(cell => cell.column === point.column);
+}
+
+function hasValue(cell: Cell | undefined): boolean {
+  return Boolean(cell?.occupied || cell?.formula || cell?.rawValue !== undefined && cell.rawValue !== null && cell.rawValue !== '');
+}
+
+function downTo(rows: ReadonlyMap<number, Row>, source: Range): Range {
+  const neighbors = [source.start.column-1,source.end.column+1].filter(column => column > 0);
+  for (let row=source.end.row+1; row<=1_048_576; row++) {
+    if (!neighbors.some(column => hasValue(cellAt(rows,{row,column})))) return { ...source,end:{ ...source.end,row:row-1 } };
+    if (rows.get(row)?.cells.some(cell => cell.column >= source.start.column && cell.column <= source.end.column && hasValue(cell))) {
+      return { ...source,end:{ ...source.end,row:row-1 } };
+    }
+  }
+  return { ...source,end:{ ...source.end,row:1_048_576 } };
+}
+
+function sequence(seeds: (Cell | undefined)[]): ((index: number) => number | string) | undefined {
+  if (seeds.some(cell => !cell || cell.formula || cell.formulaBarValue?.startsWith('='))) return;
+  const raw = seeds.map(cell => cell?.textKind === 'number' ? Number(cell.rawValue) : cell?.rawValue);
+  if (raw.every(value => typeof value === 'number' && Number.isFinite(value))) {
+    const values = raw as number[];
+    const first = values[0]!;
+    if (values.length === 1 && seeds[0]?.temporal?.kind === 'time') return;
+    const step = values.length > 1 ? values[1]!-first : 1;
+    if (values.every((value,index) => Math.abs(value-(first+index*step)) <= 1e-10*Math.max(1,Math.abs(value)))) {
+      return index => Number((first+step*index).toPrecision(15));
+    }
+  }
+  if (raw.every(value => typeof value === 'string')) {
+    const matches = raw.map(value => /^(.*?)(\d+)$/u.exec(String(value)));
+    const first = matches[0];
+    if (!first || matches.some(match => !match || match[1] !== first[1])) return;
+    const values = matches.map(match => Number(match![2]));
+    const initial = values[0]!;
+    const step = values.length > 1 ? values[1]!-initial : 1;
+    if (values.every((value,index) => Number.isSafeInteger(value) && value === initial+index*step)) return index => {
+      const value = initial+index*step;
+      return first[1]! + (value < 0 ? '-' : '') + String(Math.abs(value)).padStart(first[2]!.length,'0');
+    };
+  }
+}
+
+function planGestureFill(rows: ReadonlyMap<number,Row>, sheet: string, source: Range, target: Range,
+  visible: (row: number,column: number) => boolean, series: boolean): DocumentFields[] {
+  if (!covers(target,source.start) || !covers(target,source.end)) throw new RangeError('The original cells must be inside the fill range');
+  const height = source.end.row-source.start.row+1;
+  const width = source.end.column-source.start.column+1;
+  const vertical = target.start.column === source.start.column && target.end.column === source.end.column;
+  const seedAxis = vertical ? 'row' : 'column';
+  const functions = new Map<number,ReturnType<typeof sequence>>();
+  if (series) {
+    for (let lane = source.start[vertical ? 'column' : 'row']; lane <= source.end[vertical ? 'column' : 'row']; lane++) {
+      const seeds = Array.from({ length:vertical ? height : width }, (_,index) =>
+        cellAt(rows,vertical ? {row:source.start.row+index,column:lane} : {row:lane,column:source.start.column+index}));
+      functions.set(lane,sequence(seeds));
+    }
+  }
+  const commands: DocumentFields[] = [];
+  for (let row=target.start.row; row<=target.end.row; row++) for (let column=target.start.column; column<=target.end.column; column++) {
+    const destination = {row,column};
+    if (covers(source,destination) || !visible(row,column)) continue;
+    const origin = {row:repeat(row,source.start.row,height),column:repeat(column,source.start.column,width)};
+    const cell = ref(destination);
+    commands.push({ kind:'sheet.copyCell',sourceSheetId:sheet,destinationSheetId:sheet,sourceCell:ref(origin),destinationCell:cell,paste:'all' });
+    const value = functions.get(vertical ? column : row)?.(destination[seedAxis]-source.start[seedAxis]);
+    if (typeof value === 'number' && !Number.isFinite(value)) throw new RangeError('The filled value exceeds the numeric range');
+    if (value !== undefined && value !== cellAt(rows,origin)?.rawValue) commands.push({ kind:'sheet.setCell',sheet,cell,value });
+    if (commands.length > 1_000) throw new RangeError('Worksheet fill exceeds the native transaction size');
+  }
+  return commands;
+}
+
 export function planXlsxFill(rows: ReadonlyMap<number, Row>, axes: Layout, dateSystem: '1900'|'1904', request: DocumentFields) {
-  const target = rangeOf(request.range);
   const source = rangeOf(request.source ?? request.range);
+  const target = request.doubleClick === true ? downTo(rows,source) : rangeOf(request.range);
   const sheet = request.sheet;
   if (typeof sheet !== 'string') throw new RangeError('Invalid worksheet');
   if (members(target)>1_000) throw new RangeError('Worksheet fill exceeds 1,000 cells');
@@ -45,18 +121,9 @@ export function planXlsxFill(rows: ReadonlyMap<number, Row>, axes: Layout, dateS
     || axes.rows.size(row)>0 && axes.columns.size(column)>0;
   const commands: DocumentFields[] = [];
   const mode = request.mode;
-  if (mode === 'repeat') {
-    if (!covers(target,source.start) || !covers(target,source.end)) throw new RangeError('The original cells must be inside the fill range');
-    const height = source.end.row-source.start.row+1;
-    const width = source.end.column-source.start.column+1;
-    for (let row=target.start.row;row<=target.end.row;row++) for(let column=target.start.column;column<=target.end.column;column++){
-      const destination = {row,column};
-      if (covers(source,destination) || !visible(row,column)) continue;
-      const origin = {row:repeat(row,source.start.row,height),column:repeat(column,source.start.column,width)};
-      commands.push({kind:'sheet.copyCell',sourceSheetId:sheet,destinationSheetId:sheet,sourceCell:ref(origin),destinationCell:ref(destination),paste:'all'});
-    }
-    return {commands};
-  }
+  if (mode === 'repeat' || mode === 'series') return {
+    range:ref(target.start)+':'+ref(target.end),commands:planGestureFill(rows,sheet,source,target,visible,mode === 'series'),
+  };
   if (!['linear','growth','date'].includes(String(mode))) throw new RangeError('Invalid worksheet series mode');
   if (target.start.row !== target.end.row && target.start.column !== target.end.column) throw new RangeError('Select a single row or column for a series');
   const seed = rows.get(target.start.row)?.cells.find(cell=>cell.column===target.start.column);

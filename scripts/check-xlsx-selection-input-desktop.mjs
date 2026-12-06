@@ -34,7 +34,7 @@ export async function checkXlsxSelectionInput({openOffice,reopenSavedOffice,save
     await shown(ref,display);
   };
   const key = async key => {
-    const codes = {ArrowLeft:37,ArrowUp:38,ArrowRight:39,ArrowDown:40};
+    const codes = {ArrowLeft:37,ArrowUp:38,ArrowRight:39,ArrowDown:40,F2:113,Escape:27,Enter:13};
     await call('Input.dispatchKeyEvent',{type:'keyDown',key,code:key,windowsVirtualKeyCode:codes[key]});
     await call('Input.dispatchKeyEvent',{type:'keyUp',key,code:key,windowsVirtualKeyCode:codes[key]});
   };
@@ -50,6 +50,37 @@ export async function checkXlsxSelectionInput({openOffice,reopenSavedOffice,save
   await hit('edit the locale test workbook','.document-mode[aria-label="编辑"]');
   await wait(nameBox,'editing mode has loaded before interacting with the worksheet headers');
   await shown('B2','00125');
+  await mouseClick(cell('B2'));
+  await wait(active('B2'),'click selects one real worksheet cell');
+  assert.equal(await name(),'B2');
+  assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll(${JSON.stringify(grid + ' td[aria-selected="true"]')}),
+    cell => cell.dataset.cell)`),['B2']);
+  passed('XLSX-E043');
+
+  const status = async () => host.runtime.dispatch('document.status',{id:await activeDocument()});
+  const before = (await status()).revision;
+  const inlineEditor = ref => cell(ref) + ' input';
+  await key('F2');
+  await wait(inlineEditor('B2'),'F2 mounts the editor inside the active cell');
+  assert.equal(await evaluate(ui(inlineEditor('B2')) + '.value'),'00125');
+  await evaluate(ui(inlineEditor('B2')) + '.value = "Discard this draft"');
+  await key('Escape');
+  await until(() => evaluate('!' + ui(inlineEditor('B2'))),'Escape closes the uncommitted cell editor');
+  await shown('B2','00125');
+  assert.equal((await status()).revision,before);
+  passed('XLSX-E050','XLSX-E051');
+
+  await mouseClick(cell('E10'));
+  await wait(active('E10'),'select the empty cell for input');
+  await key('F2');
+  await wait(inlineEditor('E10'),'the empty cell is ready for in-place input');
+  await evaluate(ui(inlineEditor('E10')) + `.value = "'00087"`);
+  await key('Enter');
+  await shown('E10','00087');
+  assert.equal(await evaluate('Boolean(' + ui(inlineEditor('E10')) + ')'),false);
+  assert.equal(await name(),'E11');
+  assert.deepEqual([(await read()).E10.textKind,(await read()).E10.value],['text','00087']);
+  await shot('xlsx-57-keyboard-entry-explicit-text');
   await mouseClick(roleRow(2));
   await until(async () => await name() === 'A2:XFD2','row heading selects the complete logical row');
   assert.equal(await evaluate(ui(cell('F2'))+'.getAttribute("aria-selected")'),'true');
@@ -145,6 +176,9 @@ export async function checkXlsxSelectionInput({openOffice,reopenSavedOffice,save
   assert.equal(reopened.D5.textKind,'number');
   assert.equal(Number(reopened.D5.rawValue),serial(7,23));
   assert.equal(reopened.B4.textKind,'number');
+  await shown('E10','00087');
+  assert.deepEqual([reopened.E10.textKind,reopened.E10.value],['text','00087']);
+  passed('XLSX-E052','XLSX-E053');
   if (savedChecklistSamples) copyFileSync(path,join(savedChecklistSamples,'xlsx57-native-selection-input-reopened.xlsx'));
   await shot('xlsx-57-localized-native-input-reopened');
 }

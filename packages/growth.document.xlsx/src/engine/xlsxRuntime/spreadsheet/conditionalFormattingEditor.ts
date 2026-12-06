@@ -1,8 +1,8 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/conditionalFormattingEditor.mjs
-import { readArchiveText, writeArchiveText } from '@mokrew/document/opc/opc/package';
+import { diffXlsxPartState, readXlsxPartTree, snapshotXlsxPartState, writeXlsxPartTree } from '../opc/partTrees.js';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
-import { childOoxmlElements, getOoxmlAttribute, ooxmlElement, ooxmlName, parseOoxmlXml, serializeOoxmlXml, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
+import { childOoxmlElements, getOoxmlAttribute, ooxmlElement, ooxmlName, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
 import { parseXlsxWorksheetConditionalFormatting, validateXlsxConditionalFormattingRule } from './conditionalFormatting.js';
 import { parseXlsxSequenceOfReferences } from './cellReference.js';
 import { inspectXlsxPackage } from './package.js';
@@ -10,20 +10,22 @@ import { parseXlsxWorkbookModel } from './workbookModel.js';
 import { parseXlsxWorksheetModel } from './worksheetModel.js';
 import { xlsxWorksheetChildOrder } from './worksheetSchema.js';
 import { appendXlsxConditionalStyle } from './styleEditor.js';
-export function applyXlsxSetConditionalFormattingRuleEdit(entries, edit, newStyle) {
-    const before = new Map(entries);
+import { newXlsxObjectIdentity, readXlsxConditionalRuleIdentity, writeXlsxConditionalRuleIdentity } from './objectIdentity.js';
+export function applyXlsxSetConditionalFormattingRuleEdit(entries, edit, newStyle, plannedUid = undefined) {
+    const before = snapshotXlsxPartState(entries);
     if (newStyle) appendXlsxConditionalStyle(entries, edit.dxfId, newStyle);
     const context = resolveContext(entries, edit.sheetId);
     const worksheet = openWorksheet(entries, context.sheet.partPath, context.spreadsheetNamespace);
-    updateRuleTree(worksheet.root, context.spreadsheetNamespace, context.model, edit);
-    writeArchiveText(entries, context.sheet.partPath, serializeOoxmlXml(worksheet.document));
+    updateRuleTree(worksheet.root, context.spreadsheetNamespace, context.model, edit,
+        () => plannedUid ?? newXlsxObjectIdentity(entries));
+    writeXlsxPartTree(entries, context.sheet.partPath, worksheet.document);
     parseXlsxWorksheetModel(entries, edit.sheetId);
-    return Object.freeze(changedArchiveParts(before, entries));
+    return Object.freeze(diffXlsxPartState(before, entries));
 }
 export function applyXlsxDeleteConditionalFormattingRuleEdit(entries, edit) {
     return applyXlsxSetConditionalFormattingRuleEdit(entries, { ...edit, kind: 'sheet.deleteConditionalFormattingRule' });
 }
-export function planXlsxConditionalFormattingEdit(sheet, edit) {
+export function planXlsxConditionalFormattingEdit(sheet, edit, allocateObjectIdentity = newXlsxObjectIdentity) {
     const ns = OOXML_NAMESPACE.spreadsheetml;
     const root = ooxmlElement(ooxmlName('', 'worksheet', ns));
     const byId = new Map(sheet.conditionalFormattingRules.map(rule => [rule.id, rule]));
@@ -31,12 +33,13 @@ export function planXlsxConditionalFormattingEdit(sheet, edit) {
         const element = createConditionalFormattingContainer(root, ns, group.ranges, group.pivot);
         element.children.push(...group.ruleIds.map(id => createRuleElement('', ns, byId.get(id))));
     }
-    updateRuleTree(root, ns, sheet, edit);
-    return parseXlsxWorksheetConditionalFormatting(root, sheet.id, ns);
+    const uid = updateRuleTree(root, ns, sheet, edit, allocateObjectIdentity);
+    return { ...parseXlsxWorksheetConditionalFormatting(root, sheet.id, ns), uid };
 }
-function updateRuleTree(root, ns, model, edit) {
+function updateRuleTree(root, ns, model, edit, allocateObjectIdentity) {
     const existing = edit.ruleId === undefined ? undefined : model.conditionalFormattingRules.find(rule => rule.id === edit.ruleId);
     if (edit.ruleId !== undefined && !existing) throw new Error(`XLSX conditional formatting rule was not found: ${edit.ruleId}`);
+    retainXlsxConditionalRuleIdentities(root, ns, model.conditionalFormattingRules);
     const target = existing ? resolveRuleElement(root, ns, existing.formattingIndex, existing.index) : undefined;
     const deletion = edit.kind === 'sheet.deleteConditionalFormattingRule';
     if (deletion) {
@@ -62,6 +65,8 @@ function updateRuleTree(root, ns, model, edit) {
     }
     const rule = createRuleElement(container.name.prefix, ns, edit);
     if (target) rule.children.push(...childOoxmlElements(target.rule, ns, 'extLst'));
+    const uid = existing?.uid ?? allocateObjectIdentity();
+    writeXlsxConditionalRuleIdentity(rule, uid);
     if (retainGroup) container.children[container.children.indexOf(target.rule)] = rule;
     else {
         const extension = childOoxmlElements(container, ns, 'extLst')[0];
@@ -70,6 +75,13 @@ function updateRuleTree(root, ns, model, edit) {
     }
     cleanupEmptyContainers(root, ns);
     reorderPriorities(root, ns, rule, edit.priority);
+    return uid;
+}
+export function retainXlsxConditionalRuleIdentities(root, namespace, rules) {
+    for (const { formattingIndex, index, uid } of rules) {
+        const { rule } = resolveRuleElement(root, namespace, formattingIndex, index);
+        if (!readXlsxConditionalRuleIdentity(rule)) writeXlsxConditionalRuleIdentity(rule, uid);
+    }
 }
 function resolveContext(entries, sheetId) {
     if (!sheetId)
@@ -87,7 +99,7 @@ function resolveContext(entries, sheetId) {
     };
 }
 function openWorksheet(entries, partPath, namespaceUri) {
-    const document = parseOoxmlXml(readArchiveText(entries, partPath), partPath);
+    const document = readXlsxPartTree(entries, partPath);
     const roots = document.children.filter((node) => node.kind === 'element');
     if (roots.length !== 1 || roots[0].name.namespaceUri !== namespaceUri || roots[0].name.localName !== 'worksheet') {
         throw new Error(`XLSX worksheet root is invalid: ${partPath}`);
@@ -225,18 +237,4 @@ function setNullableAttribute(element, name, value) {
 }
 function setNullableNumber(element, name, value) {
     setOoxmlAttribute(element, ooxmlName('', name, ''), value === null || value === undefined ? undefined : String(value));
-}
-function changedArchiveParts(before, after) {
-    const paths = new Set([...before.keys(), ...after.keys()]);
-    return [...paths].filter((partPath) => !sameBytes(before.get(partPath), after.get(partPath))).sort();
-}
-function sameBytes(left, right) {
-    if (left === right)
-        return true;
-    if (!left || !right || left.byteLength !== right.byteLength)
-        return false;
-    for (let index = 0; index < left.byteLength; index += 1)
-        if (left[index] !== right[index])
-            return false;
-    return true;
 }

@@ -41,6 +41,7 @@ export async function checkXlsxPivotRendering({ openOffice, reopenSavedOffice, s
       return { width: box.width, x: anchor && box.left - anchor.left, y: anchor && box.top - anchor.top };
     })()`);
     assert.ok(geometry.width >= 180 && Math.abs(geometry.x - 8) < 2 && Math.abs(geometry.y) < 2, JSON.stringify(geometry));
+    await until(() => evaluate('Boolean(' + ui(chart) + '?.width)'), 'the visible native chart canvas is painted');
     const bars = await evaluate(`(() => {
       const plot = ${ui(chart)}, context = plot.getContext('2d');
       return [Math.round(plot.width * .31), Math.round(plot.width * .746)].map(column =>
@@ -65,16 +66,16 @@ export async function checkXlsxPivotRendering({ openOffice, reopenSavedOffice, s
   await valueOf('.form-popover input[aria-label="起始列"]', '6');
   await hit('write the native chart anchor', '.form-popover button[type=submit]');
   await waitForForm();
-  await position('F4', 0);
+  await position('F4', 8);
   await saveDocument();
-  assertSavedPivotRendering(original, readFileSync(native));
+  assertSavedPivotRendering(original, readFileSync(native), 76_200);
   if (savedChecklistSamples) {
     mkdirSync(savedChecklistSamples, { recursive: true });
     copyFileSync(native, join(savedChecklistSamples, pivotRenderingFixture));
   }
   await reopenSavedOffice(pivotRenderingFixture, grid);
   await verify('reopened');
-  await position('F4', 0);
+  await position('F4', 8);
   await toggleMax(false);
   await resize(1280, 900);
   passed('XLSX-R051', 'XLSX-R052', 'XLSX-R053', 'XLSX-R057', 'XLSX-R058');

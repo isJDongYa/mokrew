@@ -1,6 +1,6 @@
 // @ts-nocheck
-import { readArchiveText, writeArchiveText } from '@mokrew/document/opc/opc/package';
-import { firstOoxmlElement, getOoxmlAttribute, parseOoxmlXml, serializeOoxmlXml, visitOoxmlElements } from '@mokrew/document/opc/ooxml/xmlAst';
+import { readXlsxPartTree, writeXlsxPartTree } from '../opc/partTrees.js';
+import { firstOoxmlElement, getOoxmlAttribute, visitOoxmlElements } from '@mokrew/document/opc/ooxml/xmlAst';
 import { formatXlsxCellReference, parseXlsxCellRangeReference, parseXlsxCellReference } from './cellReference.js';
 import { parseXlsxFormula, tokenizeXlsxFormula } from './formulaLanguage.js';
 import { createXlsxReferenceContext, resolveXlsxReference } from './formulaAreas.js';
@@ -236,8 +236,7 @@ function rewriteStructured(source, table, implicit, transform) {
 }
 function rewriteWorkbookTables(entries,workbook,sheet,table,range,handler) {
     const rewritePart=(part,rewriteElement)=>{
-        const xml=readArchiveText(entries,part);
-        const doc=parseOoxmlXml(xml,part);
+        const doc=readXlsxPartTree(entries, part);
         let changed=false;
         visitOoxmlElements(doc,element=>{
             const target=rewriteElement(element);
@@ -249,7 +248,7 @@ function rewriteWorkbookTables(entries,workbook,sheet,table,range,handler) {
                 if (next!==child.value) { child.value=next;changed=true; }
             }
         });
-        if (changed) writeArchiveText(entries,part,serializeOoxmlXml(doc));
+        if (changed) writeXlsxPartTree(entries, part, doc);
     };
     const within=cell=>cell && cell.row>=range.start.row && cell.row<=range.end.row
         && cell.column>=range.start.column && cell.column<=range.end.column;

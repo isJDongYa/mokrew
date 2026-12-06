@@ -70,6 +70,8 @@ const nativeDocumentCommandSchema = {
     paragraphId: { type: 'string', description: 'Word 段落 ID，从 document_read 的正文块中读取。' },
     startOffset: { type: 'integer', minimum: 0, description: 'Word 正文选区起点，使用 UTF-16 偏移。' },
     endOffset: { type: 'integer', minimum: 0, description: 'Word 正文选区终点，不含该位置。' },
+    sheet: { type: 'string', description: 'XLSX 工作表节点 ID，取 document_read 的工作表摘要 id。' },
+    cell: { type: 'string', description: 'sheet.setCell 的 A1 单元格地址，取 document_read 的 reference。' },
     format: { type: 'object', description: '用于 word.setRunFormat 的修改选项，仅提交需要改变的属性。',
       properties: { bold: { type: 'boolean' }, italic: { type: 'boolean' }, fontSize: { type: 'number' }, fontFamily: { type: 'string' } },
       additionalProperties: true },
@@ -111,6 +113,24 @@ const pptxReadSelectorSchema = {
     cacheLevel: { type: 'integer', minimum: 0, description: 'chart 范围可选。多级分类缓存的层级序号，从 0 开始。' },
   },
   additionalProperties: false,
+};
+
+const xlsxAgentSelectorSchema = {
+  type: 'object',
+  required: ['scope'],
+  additionalProperties: false,
+  description: '读取 XLSX 当前工作副本。先读 overview 获取工作表节点 ID，再指定工作表、区域或搜索条件。',
+  properties: {
+    scope: { type: 'string', enum: ['overview', 'sheet', 'range', 'cell', 'search', 'names', 'tables', 'objects', 'extensions', 'package'] },
+    sheetId: { type: 'string', maxLength: 128, description: '工作表节点 ID，例如 workbook:sheet:1。' },
+    range: { type: 'string', maxLength: 48, description: 'range 范围的 A1 或 A1:B6 地址。' },
+    cell: { type: 'string', maxLength: 48, description: 'cell 范围的单个 A1 地址。' },
+    query: { type: 'string', maxLength: 512, description: 'search 需要的字面文本，或 names 的可选名称筛选。' },
+    target: { type: 'string', enum: ['value', 'formula', 'both'], description: 'search 查找单元格值、公式文本或两者。' },
+    part: { type: 'string', maxLength: 2048, description: 'package 范围中的部件路径，取上一级索引项的 path。' },
+    offset: { type: 'integer', minimum: 0, description: '读取下一页时传入上次返回的 nextOffset。' },
+    limit: { type: 'integer', minimum: 1, maximum: 100, description: '每页返回的项目数。' },
+  },
 };
 
 function nativeDocumentCommand(value: unknown): NativeDocumentCommand {
@@ -499,6 +519,8 @@ export class Documents {
     const pdfAst = request.view === 'pdf-agent-ast';
     if (pdfAst && entry.format !== 'pdf') throw new Error('PDF AST 读取只支持 PDF 文档');
     if (request.view === 'pptx-agent-ast' && entry.format !== 'pptx') throw new Error('请选择要读取 AST 的 PPTX 演示文稿。');
+    const xlsxAst = request.view === 'xlsx-agent-ast';
+    if (xlsxAst && entry.format !== 'xlsx') throw new Error('请选择要读取 AST 的 XLSX 工作簿');
     const officeConversion = request.view === 'pdf-pptx-conversion' ? 'pptx'
       : request.view === 'pdf-xlsx-conversion' ? 'xlsx' : request.view === 'pdf-docx-conversion' ? 'docx' : undefined;
     if (officeConversion) {
@@ -541,6 +563,7 @@ export class Documents {
     if ((wordAst || pdfAst) && this.get(id).revision !== entry.revision) {
       throw new Error((wordAst ? 'Word' : 'PDF') + ' 文档版本在读取期间发生变化，请重新读取');
     }
+    if (xlsxAst && this.get(id).revision !== entry.revision) throw new Error('工作簿版本已更改，请重新读取');
     return { document: this.view(entry), content };
   }
 
@@ -823,9 +846,11 @@ export class Documents {
     const verb = args.direction;
     let clean = entry.cleanCursor;
     if (verb === 'undo') {
-      if (native.undo(id)) cursor -= 1;
+      if (!native.undo(id)) return this.view(entry);
+      cursor -= 1;
     } else if (verb === 'redo') {
-      if (native.redo(id)) cursor += 1;
+      if (!native.redo(id)) return this.view(entry);
+      cursor += 1;
     } else {
       const change = pdfEditor ? record(args.edit, 'PDF 编辑操作') : await this.legacyEdit(entry, args.command);
       if (pdfEditor && (typeof change.operation !== 'string' || Object.hasOwn(change, 'kind'))) {
@@ -834,7 +859,7 @@ export class Documents {
       if (this.get(id).revision !== entry.revision) throw new Error('文档版本已更改');
       const result = native.apply(id, change);
       if (result && typeof result === 'object' && 'changed' in result && result.changed === false) return this.view(entry);
-      const replay = entry.format === 'pdf' && result && typeof result === 'object' && 'replayCommand' in result
+      const replay = result && typeof result === 'object' && 'replayCommand' in result
         ? nativeDocumentCommand(result.replayCommand) : change;
       if (clean > cursor) clean = -1;
       history.splice(cursor, history.length - cursor, replay);
@@ -1035,7 +1060,8 @@ export class Documents {
     }
     const result = this.get(id);
     // Acknowledge the compiled cursor before a queued edit can advance the live AST.
-    engine.saved(id);
+    // XLSX saved to a new path reopens from the persisted cursor on the next access.
+    if (entry.format !== 'xlsx' || result.path === entry.path) engine.saved(id);
     return this.view(result);
   }
   async saveProtectedOfficeCopy(id: string, target: string, password: string, revision: unknown, signal: AbortSignal) {
@@ -1306,19 +1332,24 @@ export class Documents {
         return { ok: true, text: JSON.stringify(value), value, views: [{ type: 'document', resource: value.id, name: value.name }] };
       });
     }, true));
-    this.tools.register(tool('document_read', '读取当前文档的结构和 revision。用 word、pdf 或 pptx 指定对应文档的 AST 范围。', {
-      id: text, page: { type: 'integer' }, word: wordReadSelectorSchema, pdf: pdfReadSelectorSchema, pptx: pptxReadSelectorSchema,
+    this.tools.register(tool('document_read', '读取当前文档的结构和 revision。用 word、pdf、pptx 或 xlsx 指定对应文档的 AST 范围。', {
+      id: text, page: { type: 'integer' }, word: wordReadSelectorSchema, pdf: pdfReadSelectorSchema,
+      pptx: pptxReadSelectorSchema, xlsx: xlsxAgentSelectorSchema,
     }, ['id'], (args, context) => {
       const value = document(args, context);
       return { canRetry: true,
         execute: async () => {
           const request = context.callId === undefined ? args : {};
-          const pptx = args.pptx !== undefined || value.format === 'pptx' && request.view === undefined;
-          const view = args.word !== undefined ? { view: 'word-agent-ast', selector: args.word }
-            : args.pdf !== undefined ? { view: 'pdf-agent-ast', selector: args.pdf }
-              : pptx ? { view: 'pptx-agent-ast', selector: args.pptx, page: args.page }
-                : { ...request, page: args.page ?? 1 };
-          const content = await this.preview(value.id, view, context.signal);
+          const officeDefault = request.view === undefined && (value.format === 'pptx'
+            || value.format === 'xlsx' && request.sheet === undefined);
+          const kind = ['word', 'pdf', 'pptx', 'xlsx'].find(key => args[key] !== undefined)
+            ?? (officeDefault ? value.format : undefined);
+          const read = kind ? {
+            view: kind + '-agent-ast',
+            selector: kind === 'xlsx' && args.xlsx === undefined ? { scope: 'overview' } : args[kind],
+            ...(kind === 'pptx' ? { page: args.page } : {}),
+          } : { ...request, page: args.page ?? 1 };
+          const content = await this.preview(value.id, read, context.signal);
           return { ok: true, text: JSON.stringify(content) };
         },
       };

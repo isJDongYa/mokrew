@@ -1,12 +1,13 @@
+import { readXlsxPackageGraph, readXlsxPartTree, writeXlsxPartTree, xlsxPartDrafts } from '../opc/partTrees.js';
 import { isAbsolute, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { readArchiveText, readOoxmlArchive, writeArchiveText } from '@mokrew/document/opc/opc/package';
+import { readOoxmlArchive } from '@mokrew/document/opc/opc/package';
 import { parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
 import { updateOoxmlRelationships } from '@mokrew/document/opc/ooxml/relationships';
 import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName,
   parseOoxmlXml,serializeOoxmlXml,setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { parseXlsxCellReference } from '@mokrew/document/xlsx/cell-reference';
-import { parseXlsxWorkbookAst } from '../ast/workbookAst.js';
+import { parseXlsxWorkbookAst } from '../parser/workbook.js';
 import { inspectXlsxPackage } from './package.js';
 import { applyXlsxUpdateTableEdit } from './tableEditor.js';
 
@@ -135,10 +136,10 @@ export function editLinkedWorkbook(entries: EntryMap, workbook: CurrentWorkbook,
   const part = command.part;
   if (typeof part!=='string'||!workbook.workbook.externalReferences.some(item=>item.partPath===part))
     throw new Error('The external workbook link is not registered in this workbook');
-  const pkg = parseOoxmlPackageModel(entries);
+  const pkg = readXlsxPackageGraph(entries);
   const {profile} = inspectXlsxPackage(entries,pkg);
   const ns = profile.spreadsheetml as string;
-  const document = parseOoxmlXml(readArchiveText(entries,part),part);
+  const document = readXlsxPartTree(entries, part);
   const root = firstOoxmlElement(document,ns,'externalLink') as XmlElement|undefined;
   const book = first(root,ns,'externalBook');
   const id = attr(book,'id',profile.relationshipAttributes);
@@ -148,7 +149,7 @@ export function editLinkedWorkbook(entries: EntryMap, workbook: CurrentWorkbook,
   const upstream = accessibleWorkbook(command,destinationPath);
   if (command.kind==='workbook.replaceLinkedWorkbook') {
     const target = pathToFileURL(upstream.path).href;
-    updateOoxmlRelationships(entries,part,{upsert:[{ id,type,target,targetMode:'External' }]});
+    updateOoxmlRelationships(entries,part,{upsert:[{ id,type,target,targetMode:'External' }]}, xlsxPartDrafts(entries));
     return;
   }
   const url = isAbsolute(relationship.target) ? pathToFileURL(relationship.target)
@@ -156,14 +157,14 @@ export function editLinkedWorkbook(entries: EntryMap, workbook: CurrentWorkbook,
   if (url.protocol!=='file:' || !sameFile(fileURLToPath(url),upstream.path))
     throw new Error('Select the current local link target, or replace the source first');
   const rendered = parseXlsxWorkbookAst(upstream.entries,upstream.path) as SourceWorkbook;
-  if (refreshWorkbookCache(book,rendered,profile.conformance==='strict')) writeArchiveText(entries,part,serializeOoxmlXml(document));
+  if (refreshWorkbookCache(book,rendered,profile.conformance==='strict')) writeXlsxPartTree(entries, part, document);
 }
 
 export function editLinkedQueryRange(entries: EntryMap, workbook: CurrentWorkbook, command: Record<string,unknown>) {
   const {sheetId,part,range} = command;
   if (typeof sheetId!=='string'||typeof part!=='string'||typeof range!=='string') throw new Error('Select a valid query table range');
   const sheet = workbook.worksheets.get(sheetId);
-  const pkg = parseOoxmlPackageModel(entries);
+  const pkg = readXlsxPackageGraph(entries);
   const {profile} = inspectXlsxPackage(entries,pkg);
   const table = sheet?.tables?.find(table => links(pkg.relationshipSets,table.partPath).some(link =>
     link.type===profile.documentRelationships+'/queryTable' && link.targetMode==='Internal' && link.resolvedTarget===part));

@@ -7,7 +7,7 @@ import { shapeAlt, shapeName, siblingName, targetAlt, targetName, verifyWorkshee
 export const worksheetImageFixtures = [worksheetImageFixture,...worksheetImageFiles];
 
 export async function checkXlsxWorksheetImages({openOffice,reopenSavedOffice,saveDocument,activeDocument,host,evaluate,until,
-  shot,passed,hit,pressEnter,toggleMax,resize,project,savedChecklistSamples,ui,valueOf,waitForForm}) {
+  shot,passed,hit,pressEnter,toggleMax,resize,project,savedChecklistSamples,ui,valueOf,waitForForm,call,mouseClick}) {
   const grid = '.worksheet-grid:not([hidden])';
   const cell = ref => grid + ' td[data-cell=' + JSON.stringify(ref) + ']';
   const cellPicture = ref => cell(ref) + ' img.worksheet-cell-image';
@@ -163,6 +163,48 @@ export async function checkXlsxWorksheetImages({openOffice,reopenSavedOffice,sav
     mkdirSync(savedChecklistSamples,{recursive:true});
     copyFileSync(file,join(savedChecklistSamples,worksheetImageFixture));
   }
+  await hit('return to edit mode for direct picture editing','button.document-mode[aria-label="编辑"]');
+  await ready('.worksheet-formula-editing','the new worksheet is editable');
+  await bitmap(picture(targetName),rgb.replacement,targetAlt);
+  async function dragPicturePart(selector,dx,dy) {
+    await ready(selector,'the picture drag handle is available');
+    const from = await evaluate('(() => {const target='+ui(selector)+'; const box=target.getBoundingClientRect();'
+      +'const x=box.left+box.width/2,y=box.top+box.height/2;'
+      +'if(!target.contains(document.elementFromPoint(x,y))) throw Error("Picture pointer is obscured"); return {x,y};})()');
+    const to = {x:from.x+dx,y:from.y+dy};
+    await call('Input.dispatchMouseEvent',{type:'mousePressed',...from,button:'left',buttons:1,clickCount:1});
+    await call('Input.dispatchMouseEvent',{type:'mouseMoved',...to,button:'left',buttons:1});
+    await call('Input.dispatchMouseEvent',{type:'mouseReleased',...to,button:'left',clickCount:1});
+  }
+  const selectedModel = async () => worksheetDrawing(await projection(),targetName);
+  const currentGrid = () => until(async () => {
+    const state = await host.runtime.dispatch('document.status',{ id:await activeDocument() });
+    return await evaluate(ui(grid)+'?.dataset.documentRevision') === String(state.revision);
+  },'pointer input targets the committed revision');
+  await dragPicturePart(object(targetName),32,14);
+  await until(async()=> (await selectedModel()).anchorSource.from.columnOffsetEmu > selected.anchorSource.from.columnOffsetEmu,
+    'dragging the picture rewrites its anchor');
+  const moved = await selectedModel();
+  await currentGrid();
+  await until(()=>evaluate(ui(object(targetName)+'.office-active-object')+'?.querySelectorAll(".worksheet-drawing-handle").length === 8'),
+    'the selected object exposes all resize handles');
+  await dragPicturePart(object(targetName)+' .worksheet-drawing-handle[data-x="right"][data-y="bottom"]',34,18);
+  await until(async()=> (await selectedModel()).anchor.width > moved.anchor.width+10,'corner dragging resizes the picture');
+  await currentGrid();
+  await mouseClick(button('裁剪图片'));
+  await dragPicturePart(object(targetName)+' .worksheet-crop-frame [data-x="left"][data-y="center"]',18,0);
+  await hit('apply crop from the shared floating controls','.worksheet-crop-actions button[aria-label="应用裁剪"]');
+  await until(async()=> (await selectedModel()).crop?.left > 0,'authored crop enters the native drawing model');
+  const cropped = await selectedModel();
+  assert.ok(cropped.anchor.width < moved.anchor.width+34);
+  assert.equal(cropped.anchorSource.printsWithSheet,false);
+  await saveDocument();
+  await reopenSavedOffice(worksheetImageFixture,grid);
+  await ready(object(targetName)+' .sheet-drawing-crop','saved picture renders through its native crop viewport');
+  assert.deepEqual((await selectedModel()).crop,cropped.crop);
+  assert.deepEqual((await selectedModel()).anchor,cropped.anchor);
+  assert.deepEqual(worksheetDrawing(await projection(),siblingName),worksheetDrawing(after,siblingName));
+  await shot('xlsx-direct-picture-crop-reopened');
   await toggleMax(false);
   await resize(1280,900);
   passed('XLSX-E233','XLSX-E234','XLSX-E235','XLSX-E236','XLSX-E237','XLSX-R062');

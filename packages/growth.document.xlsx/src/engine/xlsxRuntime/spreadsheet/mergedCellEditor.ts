@@ -1,7 +1,7 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/mergedCellEditor.mjs
-import { readArchiveText, writeArchiveText } from '@mokrew/document/opc/opc/package';
-import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName, parseOoxmlXml, serializeOoxmlXml, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
+import { diffXlsxPartState, readXlsxPartTree, snapshotXlsxPartState, writeXlsxPartTree } from '../opc/partTrees.js';
+import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
 import { formatXlsxCellReference, parseXlsxCellRangeReference, } from './cellReference.js';
 import { inspectXlsxPackage } from './package.js';
 import { parseXlsxWorkbookModel } from './workbookModel.js';
@@ -13,7 +13,7 @@ import { parseXlsxMetadataModel, xlsxMetadataBlock, } from './metadata.js';
 import { compactXlsxValueMetadata } from './richValueEditor.js';
 const MAX_MERGED_RANGE_CELLS = 100_000;
 export function applyXlsxMergeCellsEdit(entries, edit, nativeMetadata) {
-    const before = new Map(entries);
+    const before = snapshotXlsxPartState(entries);
     const context = resolveEditContext(entries, edit.sheetId);
     const range = validateMergedRange(edit.range);
     const overlap = context.model.mergedRanges.find((candidate) => rangesOverlap(parseXlsxCellRangeReference(candidate.reference), range));
@@ -45,13 +45,13 @@ export function applyXlsxMergeCellsEdit(entries, edit, nativeMetadata) {
     sortMergeCells(mergeCells, context.inspection.profile.spreadsheetml);
     setOoxmlAttribute(mergeCells, ooxmlName('', 'count', ''), String(childOoxmlElements(mergeCells, context.inspection.profile.spreadsheetml, 'mergeCell').length));
     updateXlsxWorksheetDimension(worksheet.root, sheetData, context.inspection.profile.spreadsheetml);
-    writeArchiveText(entries, context.sheet.partPath, serializeOoxmlXml(worksheet.document));
+    writeXlsxPartTree(entries, context.sheet.partPath, worksheet.document);
     if (!nativeMetadata) compactMetadata(entries);
     parseXlsxWorksheetModel(entries, edit.sheetId);
-    return Object.freeze(changedArchiveParts(before, entries));
+    return Object.freeze(diffXlsxPartState(before, entries));
 }
 export function applyXlsxUnmergeCellsEdit(entries, edit, nativeMetadata) {
-    const before = new Map(entries);
+    const before = snapshotXlsxPartState(entries);
     const context = resolveEditContext(entries, edit.sheetId);
     const range = validateMergedRange(edit.range);
     if (!context.model.mergedRanges.some(({ reference }) => reference === range.reference)) {
@@ -71,10 +71,10 @@ export function applyXlsxUnmergeCellsEdit(entries, edit, nativeMetadata) {
     else
         setOoxmlAttribute(mergeCells, ooxmlName('', 'count', ''), String(remaining.length));
     updateXlsxWorksheetDimension(worksheet.root, sheetData, context.inspection.profile.spreadsheetml);
-    writeArchiveText(entries, context.sheet.partPath, serializeOoxmlXml(worksheet.document));
+    writeXlsxPartTree(entries, context.sheet.partPath, worksheet.document);
     if (!nativeMetadata) compactMetadata(entries);
     parseXlsxWorksheetModel(entries, edit.sheetId);
-    return Object.freeze(changedArchiveParts(before, entries));
+    return Object.freeze(diffXlsxPartState(before, entries));
 }
 function resolveEditContext(entries, sheetId) {
     if (!sheetId)
@@ -126,7 +126,7 @@ function applyMergeMetadata(entries, worksheet, sheetData, range, namespaceUri) 
     const opened = openMetadata(entries, metadata, namespaceUri);
     filterMetadataAttribute(topLeft, 'cm', 'cellMetadata', metadata.cellMetadata, opened.root, ({ type }) => type.behaviors.merge);
     filterMetadataAttribute(topLeft, 'vm', 'valueMetadata', metadata.valueMetadata, opened.root, ({ type }) => type.behaviors.merge);
-    writeArchiveText(entries, metadata.partPath, serializeOoxmlXml(opened.document));
+    writeXlsxPartTree(entries, metadata.partPath, opened.document);
 }
 function applySplitMetadata(entries, worksheet, sheetData, range, namespaceUri) {
     const metadata = parseXlsxMetadataModel(entries);
@@ -159,7 +159,7 @@ function applySplitMetadata(entries, worksheet, sheetData, range, namespaceUri) 
             ]);
         });
     }
-    writeArchiveText(entries, metadata.partPath, serializeOoxmlXml(opened.document));
+    writeXlsxPartTree(entries, metadata.partPath, opened.document);
 }
 function filterMetadataAttribute(cell, attribute, container, blocks, root, predicate) {
     setMetadataAttribute(cell, attribute, container, blocks, root, recordsForCell(cell, attribute, container, blocks).filter(predicate));
@@ -185,11 +185,11 @@ function compactMetadata(entries) {
         compactXlsxValueMetadata(entries, metadata);
 }
 function openWorksheet(entries, partPath, namespaceUri) {
-    const document = parseOoxmlXml(readArchiveText(entries, partPath), partPath);
+    const document = readXlsxPartTree(entries, partPath);
     return { document, root: requiredRoot(document, namespaceUri, 'worksheet', partPath) };
 }
 function openMetadata(entries, metadata, namespaceUri) {
-    const document = parseOoxmlXml(readArchiveText(entries, metadata.partPath), metadata.partPath);
+    const document = readXlsxPartTree(entries, metadata.partPath);
     return { document, root: requiredRoot(document, namespaceUri, 'metadata', metadata.partPath) };
 }
 function requiredRoot(document, namespaceUri, localName, partPath) {
@@ -253,18 +253,4 @@ function cellInsideRange(row, column, range) {
 function rangesOverlap(left, right) {
     return left.start.column <= right.end.column && left.end.column >= right.start.column
         && left.start.row <= right.end.row && left.end.row >= right.start.row;
-}
-function changedArchiveParts(before, after) {
-    const paths = new Set([...before.keys(), ...after.keys()]);
-    return [...paths].filter((partPath) => !sameBytes(before.get(partPath), after.get(partPath))).sort();
-}
-function sameBytes(left, right) {
-    if (left === right)
-        return true;
-    if (!left || !right || left.byteLength !== right.byteLength)
-        return false;
-    for (let index = 0; index < left.byteLength; index += 1)
-        if (left[index] !== right[index])
-            return false;
-    return true;
 }

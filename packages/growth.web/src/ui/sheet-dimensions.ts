@@ -18,14 +18,25 @@ export function sheetAxisVisibility(sheetId: string, axis: SheetAxis, min: numbe
   })) };
 }
 
-export function sheetDimensionDrag(grid: HTMLElement, signal: AbortSignal, commit: (command: Fields) => void) {
+export type SheetAxisSpan = { min: number; max: number };
+
+export function sheetAxisSizes(sheetId: string, axis: SheetAxis, spans: readonly SheetAxisSpan[], size: number): Fields {
+  const count = spans.reduce((total, span) => total + span.max - span.min + 1, 0);
+  if (axis === 'row' && count > 1_000) throw new RangeError('一次最多调整 1000 行 / Select up to 1000 rows at a time');
+  const commands = spans.flatMap<Fields>(({min,max}) => axis === 'column'
+    ? [{ kind: 'sheet.setColumnProperties', sheetId, min, max, width: size, bestFit: false }]
+    : Array.from({ length:max-min+1 }, (_, offset) => ({ kind:'sheet.setRowProperties', sheetId, row:min+offset, height:size })));
+  return commands.length === 1 ? commands[0]! : { kind:'document.batch', commands };
+}
+
+export function sheetDimensionDrag(grid: HTMLElement, signal: AbortSignal, commit: (command: () => Fields) => void) {
   const guide = element('div', 'worksheet-resize-guide');
   guide.hidden = true;
   guide.setAttribute('aria-hidden', 'true');
   grid.append(guide);
 
   type Resize = { sheetId: string; axis: SheetAxis; index: number; initialSize: number; digitWidth: number;
-    pointer: number; point: number; zoom: number; boundary: number; direction: number; size: number; fit: () => void };
+    pointer: number; point: number; zoom: number; boundary: number; direction: number; size: number; fit: () => void; spans: readonly SheetAxisSpan[] };
   let drag: Resize | undefined;
   let previousClick: { axis: SheetAxis; index: number; sheetId: string; time: number } | undefined;
   function update(event: PointerEvent): void {
@@ -59,10 +70,8 @@ export function sheetDimensionDrag(grid: HTMLElement, signal: AbortSignal, commi
       return;
     }
     previousClick = undefined;
-    const command = axis === 'column'
-      ? { kind: 'sheet.setColumnProperties', sheetId, min: index, max: index, width: sheetColumnWidth(size, digitWidth), bestFit: false }
-      : { kind: 'sheet.setRowProperties', sheetId, row: index, height: sheetRowPoints(size) };
-    commit(command);
+    commit(() => sheetAxisSizes(sheetId, axis, finished.spans,
+      axis === 'column' ? sheetColumnWidth(size, digitWidth) : sheetRowPoints(size)));
   }, { signal });
   const cancel = (event: PointerEvent) => { if (event.pointerId === drag?.pointer) clear() };
   grid.addEventListener('pointercancel', cancel, { signal });
@@ -77,7 +86,7 @@ export function sheetDimensionDrag(grid: HTMLElement, signal: AbortSignal, commi
   signal.addEventListener('abort', clear, { once: true });
 
   return function grip(label: string, header: HTMLElement, sheetId: string, axis: SheetAxis, index: number,
-    initialSize: number, digitWidth: number, fit: () => void): HTMLElement {
+    initialSize: number, digitWidth: number, fit: () => void, spans: () => readonly SheetAxisSpan[]): HTMLElement {
     const handle = element('span', 'worksheet-heading-resize');
     handle.setAttribute('role', 'separator');
     handle.setAttribute('aria-orientation', axis === 'column' ? 'vertical' : 'horizontal');
@@ -86,14 +95,14 @@ export function sheetDimensionDrag(grid: HTMLElement, signal: AbortSignal, commi
       if (event.button !== 0 || drag) return;
       event.preventDefault();
       event.stopPropagation();
-      const zoom = Number(grid.style.zoom) || 1;
+      const zoom = header.getBoundingClientRect()[axis === 'column' ? 'width' : 'height'] / Math.max(1, initialSize) || 1;
       const horizontal = axis === 'column';
       const direction = horizontal && grid.dir === 'rtl' ? -1 : 1;
       const box = header.getBoundingClientRect();
       const origin = grid.getBoundingClientRect();
       const boundary = (horizontal ? (direction < 0 ? box.left : box.right) - origin.left : box.bottom - origin.top) / zoom;
       drag = { sheetId, axis, index, initialSize, digitWidth, fit, pointer: event.pointerId, direction,
-        point: horizontal ? event.clientX : event.clientY, zoom, boundary, size: initialSize };
+        point: horizontal ? event.clientX : event.clientY, zoom, boundary, size: initialSize, spans: spans() };
       guide.dataset.axis = axis;
       guide.hidden = false;
       update(event);

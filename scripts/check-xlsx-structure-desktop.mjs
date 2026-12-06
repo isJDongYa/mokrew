@@ -26,15 +26,18 @@ export async function checkXlsxStructure({ openOffice,reopenSavedOffice,saveDocu
     return ${JSON.stringify(contents)}.every(value=>pane?.innerText.includes(value));
   })()`), 'workbook properties are displayed');
   const chartValues = async () => (await current()).sheets[1].drawings[0].chart.plots[0].series[0].values.map(Number);
-  const chartPainted = () => until(() => evaluate(`(() => {
+  const chartSeries = () => evaluate(`(() => {
     const canvas = ${ui(plot)};
-    if (canvas?.getAttribute('aria-label') !== 'Reservoir capacity by valve' || !canvas.clientWidth) return false;
-    const {data} = canvas.getContext('2d').getImageData(0,0,canvas.width,canvas.height);
-    for (let index=0; index<data.length; index+=4) {
-      if (data[index]===66 && data[index+1]===121 && data[index+2]===181 && data[index+3]===255) return true;
+    if (canvas?.getAttribute('aria-label') !== 'Reservoir capacity by valve' || !canvas.clientWidth) return;
+    const { width, height } = canvas;
+    const { data } = canvas.getContext('2d').getImageData(0, 0, width, height);
+    let pixels = 0;
+    for (let index = 0; index < data.length; index += 4) {
+      if (data[index] === 66 && data[index + 1] === 121 && data[index + 2] === 181 && data[index + 3] === 255) pixels++;
     }
-    return false;
-  })()`),'the standalone chart canvas paints the native capacity series');
+    return pixels > 0 ? { width, height, pixels } : undefined;
+  })()`);
+  const chartPainted = () => until(chartSeries, 'the standalone chart canvas paints the native capacity series');
   async function openProps() {
     await hit('open workbook File menu',fileMenu);
     await hit('view workbook properties','[role=menuitem][aria-label="文档属性"]');
@@ -59,7 +62,7 @@ export async function checkXlsxStructure({ openOffice,reopenSavedOffice,saveDocu
   assert.deepEqual(initial.sheets[0].paneOrigins.map(({row,column})=>[row,column]), [[2,2],[2,6],[8,2],[8,6]]);
   assert.equal(await evaluate('document.querySelectorAll(".worksheet-pane").length'),4);
   await hit('open standalone native chart sheet',tab('Capacity chart'));
-  await chartPainted();
+  const originalBars = await chartPainted();
   assert.ok(await evaluate(`${ui('.worksheet-grid')}.hidden && ${ui('.worksheet-formula')}.hidden`));
   assert.deepEqual(await chartValues(),[76,42,91]);
   await shot('xlsx-44-native-capacity-chartsheet');
@@ -89,8 +92,13 @@ export async function checkXlsxStructure({ openOffice,reopenSavedOffice,saveDocu
   assert.deepEqual(reopened.sheets[0].customProperties,initial.sheets[0].customProperties);
   assert.deepEqual(reopened.sheets[0].paneOrigins,initial.sheets[0].paneOrigins);
   await hit('reopen saved native chart sheet',tab('Capacity chart'));
-  await chartPainted();
+  const revisedBars = await chartPainted();
   assert.deepEqual(await chartValues(),[81,42,91]);
+  assert.deepEqual([revisedBars.width, revisedBars.height], [originalBars.width, originalBars.height]);
+  assert.ok(revisedBars.pixels > originalBars.pixels,
+    'the first source value increases the area of its genuinely painted chart series');
+  await shot('xlsx-44-reopened-capacity-chartsheet');
+  passed('XLSX-R415', 'XLSX-C019');
   if (savedChecklistSamples) copyFileSync(join(project,source),join(savedChecklistSamples,'xlsx44-structure-reopened.xlsx'));
   passed('XLSX-P065','XLSX-P071','XLSX-P072','XLSX-P073','XLSX-P074','XLSX-P076','XLSX-P077','XLSX-P079','XLSX-R002');
 

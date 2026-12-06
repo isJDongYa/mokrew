@@ -1,7 +1,7 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/editor.mjs
-import { readArchiveText, writeArchiveText } from '@mokrew/document/opc/opc/package';
-import { childOoxmlElements, findOoxmlElements, firstOoxmlElement, ooxmlElement, ooxmlName, parseOoxmlXml, serializeOoxmlXml, } from '@mokrew/document/opc/ooxml/xmlAst';
+import { readXlsxPartTree, writeXlsxPartTree } from '../opc/partTrees.js';
+import { childOoxmlElements, findOoxmlElements, firstOoxmlElement, ooxmlElement, ooxmlName, } from '@mokrew/document/opc/ooxml/xmlAst';
 import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
 import { OOXML_NAMESPACE, SUPPORTED_XLSX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
 import { inspectXlsxPackage } from './package.js';
@@ -34,8 +34,7 @@ export function applyXlsxWorksheetEdit(entries, edit, nativeMetadata, validated 
     for (const mutation of mutations) {
         validateXlsxTypedCellContent(mutation.content, mutation.formula, sharedStringCount, workbook.properties.dateSystem, formatXlsxCellReference(mutation.reference));
     }
-    const source = readArchiveText(entries, worksheet.partPath);
-    const document = parseOoxmlXml(source, worksheet.partPath);
+    const document = readXlsxPartTree(entries, worksheet.partPath);
     const root = document.children.find((node) => node.kind === 'element');
     if (!root
         || root.name.namespaceUri !== inspection.profile.spreadsheetml
@@ -43,18 +42,19 @@ export function applyXlsxWorksheetEdit(entries, edit, nativeMetadata, validated 
         throw new Error(`XLSX worksheet root is invalid: ${worksheet.partPath}`);
     }
     const namespace = inspection.profile.spreadsheetml;
-    const compatible = source.includes(OOXML_NAMESPACE.markupCompatibility) && /AlternateContent|ProcessContent/u.test(source);
+    const compatible = usesAlternateGrid(root);
     const active = compatible ? activeGrid(root, namespace) : undefined;
     const sheetData = active?.originalData ?? ensureSheetData(root, namespace);
+    let changedCoordinates = false;
     for (const mutation of mutations) {
-        applyCellMutation(sheetData, namespace, mutation, workbook.properties.dateSystem, active);
+        if (applyCellMutation(sheetData, namespace, mutation, workbook.properties.dateSystem, active)) changedCoordinates = true;
     }
     if (nativeMetadata) writeXlsxPlannedMetadata(entries, sheetData, namespace, nativeMetadata);
-    updateXlsxWorksheetDimension(root, sheetData, namespace, compatible ? activeGrid(root, namespace, false) : undefined);
-    const serialized = serializeOoxmlXml(document);
+    if (changedCoordinates || nativeMetadata?.patches.length) {
+        updateXlsxWorksheetDimension(root, sheetData, namespace, compatible ? activeGrid(root, namespace, false) : undefined);
+    }
     const changed = new Set();
-    if (serialized !== source) {
-        writeArchiveText(entries, worksheet.partPath, serialized);
+    if (writeXlsxPartTree(entries, worksheet.partPath, document)) {
         changed.add(worksheet.partPath);
     }
     if (nativeMetadata) return Object.freeze([...changed].sort());
@@ -78,6 +78,12 @@ export function applyXlsxWorksheetEdit(entries, edit, nativeMetadata, validated 
             changed.add(partPath);
     }
     return Object.freeze([...changed].sort());
+}
+function usesAlternateGrid(node) {
+    const namespace = OOXML_NAMESPACE.markupCompatibility;
+    return node.name.namespaceUri === namespace && node.name.localName === 'AlternateContent'
+        || node.attributes.some(({ name }) => name.namespaceUri === namespace && name.localName === 'ProcessContent')
+        || node.children.some(child => child.kind === 'element' && usesAlternateGrid(child));
 }
 function worksheetMutations(edit) {
     if (edit.kind === 'setCell') {
@@ -177,9 +183,12 @@ function ensureSheetData(root, namespaceUri) {
 function applyCellMutation(sheetData, namespace, mutation, dateSystem, active) {
     const reference = formatXlsxCellReference(mutation.reference);
     const row = active?.rows.get(mutation.reference.row) ?? ensureXlsxRow(sheetData, namespace, mutation.reference.row);
-    const cell = active?.cells.get(reference) ?? ensureXlsxCell(row, namespace, mutation.reference);
+    const existing = active?.cells.get(reference)
+        ?? resolveXlsxCells(row, mutation.reference.row, namespace).find(({ address }) => address === reference)?.element;
+    const cell = existing ?? ensureXlsxCell(row, namespace, mutation.reference);
     writeXlsxTypedCellContent(cell, namespace, mutation.content, mutation.formula, dateSystem, reference);
-    if (xlsxCellHasNoSemanticContent(cell)) {
+    const remove = xlsxCellHasNoSemanticContent(cell);
+    if (remove) {
         const parent = active?.parents.get(cell) ?? row;
         parent.children.splice(parent.children.indexOf(cell), 1);
         active?.cells.delete(reference);
@@ -189,4 +198,5 @@ function applyCellMutation(sheetData, namespace, mutation, dateSystem, active) {
         parent.children.splice(parent.children.indexOf(row), 1);
         active?.rows.delete(mutation.reference.row);
     }
+    return existing ? remove : !remove;
 }

@@ -19,6 +19,9 @@ export async function checkXlsxPivotDateGroups(context) {
     savedChecklistSamples,passed,resize,toggleMax,pressEnter,valueOf}=context;
   const filePath=join(project,file);
   const original=unzipSync(readFileSync(filePath));
+  const cache=Object.keys(original).find(part=>/^xl\/pivotCache\/[^/]+\.xml$/u.test(part)
+    && /<(?:\w+:)?pivotCacheDefinition\b/u.test(Buffer.from(original[part]).toString()));
+  assert.ok(cache, 'locate the authored PivotTable cache definition');
   const present=(selector,desc)=>until(()=>evaluate('Boolean('+ui(selector)+')'),desc);
   const edit=()=>hit('enable PivotTable editing tools','.document-mode[aria-label="编辑"]');
   const value=(selector,expected)=>until(()=>evaluate(ui(selector)+'?.value === '+JSON.stringify(expected)),'show selection '+expected);
@@ -62,7 +65,7 @@ export async function checkXlsxPivotDateGroups(context) {
   const saved=unzipSync(readFileSync(filePath));
   for(const part of ['xl/worksheets/sheet1.xml','xl/worksheets/sheet3.xml','xl/styles.xml',
       ...Object.keys(original).filter(name=>name.endsWith('.rels'))]) assert.deepEqual(saved[part],original[part],part);
-  const xml=Buffer.from(saved['xl/pivotCache/mokrewCache1.xml']).toString();
+  const xml=Buffer.from(saved[cache]).toString();
   assert.match(xml,/<fieldGroup base="4"><rangePr groupBy="months" startDate="2025-12-02T00:00:00" endDate="2026-04-20T00:00:00"\/>/u);
   assert.match(xml,/<d v="2026-04-20T00:00:00"\/>/u);
   await reopenSavedOffice(file,grid);

@@ -6,6 +6,7 @@ import { test } from 'node:test';
 import { strFromU8, unzipSync } from 'fflate';
 
 export const miniChartFixture = 'xlsx-102-sparklines-and-native-chart-caches.xlsx';
+export const vendorSparklineFixture = 'xlsx-131-excel-authored-sparklines.xlsx';
 export const xlsxChartPart = 'xl/charts/chart1.xml';
 const worksheet = 'xl/worksheets/sheet1.xml';
 const changedParts = (before, after) => [...new Set([...Object.keys(before),...Object.keys(after)])]
@@ -39,6 +40,25 @@ export function assertMiniChartPackage(source, reopened) {
   ]);
   assert.match(refreshed,/<c:formatCode>0\.00<\/c:formatCode>/u);
   assert.deepEqual(unpack('numCache',refreshed),[{count:4,points:[[0,'3'],[1,'-1'],[3,'7']]}]);
+}
+
+export function assertVendorSparklinePackage(source, saved) {
+  const before = unzipSync(source), after = unzipSync(saved);
+  const bookPart = 'xl/workbook.xml';
+  assert.deepEqual(changedParts(before, after), [bookPart,worksheet]);
+  const withoutCalculation = bytes => strFromU8(bytes).replace(/\r\n/gu,'\n').replace(/<calcPr\b[^>]*\/>/u,'').replace(/\s+\/>/gu,'/>');
+  assert.ok(withoutCalculation(after[bookPart])===withoutCalculation(before[bookPart]), 'only the calculation properties change in the workbook XML');
+  assert.match(strFromU8(after[bookPart]),/<calcPr\b[^>]*\bfullCalcOnLoad="1"/u);
+  const dimension = bytes => /<dimension\b[^>]*\bref="([^"]+)"/u.exec(strFromU8(bytes))?.[1];
+  assert.equal(dimension(before[worksheet]), 'B1:M3');
+  assert.equal(dimension(after[worksheet]), dimension(before[worksheet]));
+  function authoredGroups(bytes) {
+    const extension = /<x14:sparklineGroups\b[^>]*>[\s\S]*?<\/x14:sparklineGroups>/u.exec(strFromU8(bytes))?.[0];
+    assert.ok(extension, 'the authored worksheet has native Excel sparkline groups');
+    assert.equal([...extension.matchAll(/<x14:sparklineGroup\b/gu)].length, 2);
+    return extension.replace(/\s+\/>/gu, '/>');
+  }
+  assert.equal(authoredGroups(after[worksheet]), authoredGroups(before[worksheet]));
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
@@ -98,6 +118,28 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     assert.deepEqual(series.categories,['Before','Transfer','','Final']);
     assert.deepEqual(series.values,[3,-1,undefined,7]);
     assert.equal(series.numberFormat,'0.00');
+  });
+  test('XLSX-P252/P253/V516 reads authentic Excel sparkline groups and preserves them while their live data changes', () => {
+    const excelPath = join(dir,vendorSparklineFixture);
+    const authored = readFileSync(excelPath);
+    const excel = open(excelPath,authored);
+    const first = current(excel);
+    const values = [4,2,7,-2,-5,4,3,6,-2,0,-3,1];
+    assert.deepEqual(first.sparklines.map(item => [item.targetCell, item.dataFormula, item.group.type, item.values]), [
+      ['A2','Sheet1!B1:M1','line',values], ['A3','Sheet1!B1:M1','column',values],
+    ]);
+    assert.equal(first.sparklines[0].group.uid, '{1C5C5DE0-3C09-4CB3-A3EC-9E763301EC82}');
+    assert.equal(first.sparklines[1].group.uid, '{08587BFA-7A8C-43D9-9030-520BAE0834C0}');
+    assert.equal(excel.apply({kind:'sheet.setCell',sheet:first.id,cell:'B1',value:20}).changed,true);
+    const expected = [20,...values.slice(1)];
+    assert.deepEqual(current(excel).sparklines.map(item=>item.values), [expected,expected]);
+    const compiled = excel.save();
+    assertVendorSparklinePackage(authored,compiled);
+    const reopened = open(excelPath,compiled);
+    assert.deepEqual(current(reopened).sparklines.map(item => item.values), [expected,expected]);
+    assert.deepEqual(current(reopened).sparklines.map(item => item.group), first.sparklines.map(item=>item.group));
+    mkdirSync(out,{recursive:true});
+    writeFileSync(join(out,vendorSparklineFixture),compiled);
   });
   mkdirSync(out,{recursive:true});
   writeFileSync(join(out,miniChartFixture),saved);

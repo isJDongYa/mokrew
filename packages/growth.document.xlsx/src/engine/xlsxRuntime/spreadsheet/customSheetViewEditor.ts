@@ -1,7 +1,7 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/customSheetViewEditor.mjs
-import { readArchiveText, writeArchiveText } from '@mokrew/document/opc/opc/package';
-import { childOoxmlElements, firstOoxmlElement, ooxmlElement, ooxmlName, parseOoxmlXml, serializeOoxmlXml, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
+import { readXlsxPartTree, writeXlsxPartTree } from '../opc/partTrees.js';
+import { childOoxmlElements, firstOoxmlElement, ooxmlElement, ooxmlName, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
 import { formatXlsxCellReference, parseXlsxCellReference, parseXlsxSequenceOfReferences } from './cellReference.js';
 import { parseXlsxCustomSheetViews } from './customSheetView.js';
 import { buildXlsxAutoFilterElement } from './filterEditor.js';
@@ -24,8 +24,7 @@ export function applyXlsxSetCustomSheetViewsEdit(entries, edit) {
     if (sheet.kind !== 'worksheet')
         throw new Error(`XLSX ${sheet.kind} does not expose custom sheet views: ${sheet.name}`);
     parseXlsxWorksheetModel(entries, edit.sheetId);
-    const source = readArchiveText(entries, sheet.partPath);
-    const document = parseOoxmlXml(source, sheet.partPath);
+    const document = readXlsxPartTree(entries, sheet.partPath);
     const root = document.children.find((node) => node.kind === 'element');
     if (!root || root.name.namespaceUri !== inspection.profile.spreadsheetml || root.name.localName !== 'worksheet') {
         throw new Error(`XLSX worksheet root is invalid: ${sheet.partPath}`);
@@ -61,10 +60,8 @@ export function applyXlsxSetCustomSheetViewsEdit(entries, edit) {
         });
         insertWorksheetElement(root, inspection.profile.spreadsheetml, container);
     }
-    const serialized = serializeOoxmlXml(document);
-    if (serialized === source)
+    if (!writeXlsxPartTree(entries, sheet.partPath, document))
         return Object.freeze([]);
-    writeArchiveText(entries, sheet.partPath, serialized);
     return Object.freeze([sheet.partPath]);
 }
 function buildCustomView(entries, edit, context) {

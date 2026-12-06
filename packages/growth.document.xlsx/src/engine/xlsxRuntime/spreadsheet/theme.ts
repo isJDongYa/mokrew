@@ -1,12 +1,12 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/theme.mjs
+import { readXlsxPackageGraph, readXlsxPartTree, writeXlsxPartTree, writeXlsxTemplatePart, xlsxPartDrafts } from '../opc/partTrees.js';
 import { posix } from 'node:path';
-import { readArchiveText, writeArchiveText } from '@mokrew/document/opc/opc/package';
 import { updateOoxmlContentTypes } from '@mokrew/document/opc/ooxml/contentTypes';
 import { parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
 import { updateOoxmlRelationships } from '@mokrew/document/opc/ooxml/relationships';
 import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName,
-    parseOoxmlXml, serializeOoxmlXml, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
+    setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { inspectXlsxPackage } from './package.js';
 
 const COLOR_ROLES = Object.freeze([
@@ -34,7 +34,7 @@ export function parseXlsxThemeModel(entries) {
     const partPath = inspection.parts.theme;
     if (!partPath)
         return undefined;
-    const document = parseOoxmlXml(readArchiveText(entries, partPath), partPath);
+    const document = readXlsxPartTree(entries, partPath);
     const root = document.children.find((node) => node.kind === 'element');
     if (!root || root.name.namespaceUri !== inspection.profile.drawingml || root.name.localName !== 'theme')
         throw new Error(`XLSX theme root is invalid: ${partPath}`);
@@ -100,8 +100,7 @@ export function applyXlsxThemeColors(entries, command) {
     const inspection = inspectXlsxPackage(entries);
     const ns = inspection.profile.drawingml;
     const partPath = inspection.parts.theme ?? createThemePart(entries, inspection);
-    const source = readArchiveText(entries, partPath);
-    const document = parseOoxmlXml(source, partPath);
+    const document = readXlsxPartTree(entries, partPath);
     const root = document.children.find(node => node.kind === 'element');
     if (root?.name.namespaceUri !== ns || root.name.localName !== 'theme') throw new Error('The workbook theme has no DrawingML root');
     const elements = requiredSingleChild(root, ns, 'themeElements', 'theme');
@@ -122,7 +121,7 @@ export function applyXlsxThemeColors(entries, command) {
         setOoxmlAttribute(scheme, ooxmlName('', 'name', ''), command.name.trim());
         changed = true;
     }
-    if (changed) writeArchiveText(entries, partPath, serializeOoxmlXml(document));
+    if (changed) writeXlsxPartTree(entries, partPath, document);
 }
 
 function createThemePart(entries, inspection) {
@@ -137,17 +136,17 @@ function createThemePart(entries, inspection) {
     const fill = '<a:solidFill><a:schemeClr val="phClr"/></a:solidFill>';
     const lines = [6350, 12700, 19050].map(width => `<a:ln w="${width}">${fill}</a:ln>`).join('');
     const effects = '<a:effectStyle><a:effectLst/></a:effectStyle>'.repeat(3);
-    writeArchiveText(entries, path, `<a:theme xmlns:a="${ns}" name="Office"><a:themeElements>`
+    writeXlsxTemplatePart(entries, path, `<a:theme xmlns:a="${ns}" name="Office"><a:themeElements>`
         + `<a:clrScheme name="Office">${colors}</a:clrScheme><a:fontScheme name="Office">${fonts}</a:fontScheme>`
         + `<a:fmtScheme name="Office"><a:fillStyleLst>${fill.repeat(3)}</a:fillStyleLst><a:lnStyleLst>${lines}</a:lnStyleLst>`
         + `<a:effectStyleLst>${effects}</a:effectStyleLst><a:bgFillStyleLst>${fill.repeat(3)}</a:bgFillStyleLst></a:fmtScheme></a:themeElements></a:theme>`);
-    updateOoxmlContentTypes(entries, { overrides: { [path]: 'application/vnd.openxmlformats-officedocument.theme+xml' } });
-    const sourceRelations = parseOoxmlPackageModel(entries).relationshipSets.find(set => set.sourcePart === workbook)?.relationships ?? [];
+    updateOoxmlContentTypes(entries, { overrides: { [path]: 'application/vnd.openxmlformats-officedocument.theme+xml' } }, xlsxPartDrafts(entries));
+    const sourceRelations = readXlsxPackageGraph(entries).relationshipSets.find(set => set.sourcePart === workbook)?.relationships ?? [];
     const ids = new Set(sourceRelations.map(item => item.id));
     let id = 'rTheme';
     for (let index = 1; ids.has(id); index += 1) id = `rTheme${index}`;
     updateOoxmlRelationships(entries, workbook, { upsert: [{ id, type: `${inspection.profile.documentRelationships}/theme`,
-        target: posix.relative(directory, path), targetMode: 'Internal' }] });
+        target: posix.relative(directory, path), targetMode: 'Internal' }] }, xlsxPartDrafts(entries));
     return path;
 }
 

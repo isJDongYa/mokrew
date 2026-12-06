@@ -1,17 +1,21 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/spreadsheetDrawing.mjs
-import { officePackageFromArchive, readArchiveText } from '@mokrew/document/opc/opc/package';
+import { inspectXlsxPartTree, readXlsxPackageGraph } from '../opc/partTrees.js';
+import { officePackageFromArchive } from '@mokrew/document/opc/opc/package';
+import { getMimeTypeByPartPath } from '@mokrew/document/opc/projection/pathUtils';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
-import { childOoxmlElements, findOoxmlElements, firstOoxmlElement, getOoxmlAttribute, parseOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
+import { childOoxmlElements, findOoxmlElements, firstOoxmlElement, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { parseWordChartContent } from '../preview/wordDrawing.js';
 import { slicerDrawingNamespace,timelineDrawingNamespace } from './pivotLinkedParts.js';
 import { drawingObjectProperties, readWorksheetAnchorSource, readWorksheetCrop, readWorksheetShapeTree, worksheetDrawingObject } from './worksheetDrawingSource.js';
 import { readXlsxChartStyles } from './chartSourceStyles.js';
 import { readXlsxWorksheetControls } from './worksheetFormControls.js';
 import { readWorksheetCamera } from './cameraDrawing.js';
+import { readXlsxDrawingIdentity } from './objectIdentity.js';
 
 const EMU_PER_PIXEL = 9_525;
+const displayImageTypes = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/bmp', 'image/webp', 'image/svg+xml']);
 
 export function parseXlsxWorksheetDrawings(entries, worksheetRoot, context) {
     const references = childOoxmlElements(worksheetRoot, context.spreadsheetNamespace, 'drawing');
@@ -22,7 +26,7 @@ export function parseXlsxWorksheetDrawings(entries, worksheetRoot, context) {
     const relationshipId = getOoxmlAttribute(references[0], context.relationshipAttributeNamespace, 'id');
     if (!relationshipId)
         throw new Error('XLSX worksheet drawing relationship id is required');
-    const packageModel = parseOoxmlPackageModel(entries);
+    const packageModel = readXlsxPackageGraph(entries);
     const relationship = relationshipById(packageModel, context.worksheetPart, relationshipId);
     // A number of producers leave an unresolved drawing reference in otherwise
     // readable worksheet XML. It remains package-owned opaque content until a
@@ -33,7 +37,7 @@ export function parseXlsxWorksheetDrawings(entries, worksheetRoot, context) {
         || relationship.type !== `${context.documentRelationshipNamespace}/drawing`)
         throw new Error(`XLSX worksheet drawing relationship is invalid: ${relationshipId}`);
     const partPath = relationship.resolvedTarget;
-    const document = parseOoxmlXml(readArchiveText(entries, partPath), partPath);
+    const document = inspectXlsxPartTree(entries, partPath);
     const root = document.children.find((node) => node.kind === 'element');
     if (!root || !isSpreadsheetDrawing(root.name.namespaceUri) || root.name.localName !== 'wsDr')
         throw new Error(`XLSX spreadsheet drawing root is invalid: ${partPath}`);
@@ -51,6 +55,9 @@ export function parseXlsxWorksheetDrawings(entries, worksheetRoot, context) {
     }));
     const pkg = officePackageFromArchive(entries);
     const ids = new Set();
+    const identities = new Set();
+    const identityNamespace = root.name.namespaceUri === OOXML_NAMESPACE.spreadsheetDrawing
+        ? OOXML_NAMESPACE.drawingml : OOXML_NAMESPACE.strictDrawingml;
     const anchors = childOoxmlElements(root).map((anchor, index) => {
         if (!isSpreadsheetDrawing(anchor.name.namespaceUri)
             || !['twoCellAnchor', 'oneCellAnchor', 'absoluteAnchor'].includes(anchor.name.localName))
@@ -63,9 +70,13 @@ export function parseXlsxWorksheetDrawings(entries, worksheetRoot, context) {
         if (ids.has(numericId))
             throw new Error(`Duplicate XLSX drawing id: ${numericId}`);
         ids.add(numericId);
+        const identity = readXlsxDrawingIdentity(properties, identityNamespace);
+        const id = `${context.stableSheetId}:drawing:${identity ?? `${partPath}:${numericId}`}`;
+        if (identities.has(id)) throw new Error(`Duplicate XLSX drawing identity: ${id}`);
+        identities.add(id);
         const name = getOoxmlAttribute(properties, undefined, 'name') ?? `Drawing ${numericId}`;
         const common = {
-            id: `${context.stableSheetId}:drawing:${partPath}:${numericId}`,
+            id,
             numericId,
             name,
             ...(getOoxmlAttribute(properties, undefined, 'descr') ? { alt: getOoxmlAttribute(properties, undefined, 'descr') } : {}),
@@ -85,20 +96,21 @@ export function parseXlsxWorksheetDrawings(entries, worksheetRoot, context) {
             const imageRelationshipId = getOoxmlAttribute(blip, context.relationshipAttributeNamespace, 'embed')
                 ?? getOoxmlAttribute(blip, context.relationshipAttributeNamespace, 'link');
             const imageRelationship = drawingRelationships.find(({ id }) => id === imageRelationshipId);
-            if (!imageRelationship)
-                throw new Error(`XLSX drawing image relationship is missing: ${imageRelationshipId}`);
             const crop = readWorksheetCrop(top);
             const camera = top?.name.localName === 'pic' ? readWorksheetCamera(top) : undefined;
             const attachmentPartPath = attachments.get(String(numericId));
+            const resourcePartPath = imageRelationship?.targetMode === 'Internal' ? imageRelationship.resolvedTarget : undefined;
+            const mimeType = resourcePartPath ? getMimeTypeByPartPath(resourcePartPath) : undefined;
+            const resourceDiagnostic = imageResourceIssue(entries, imageRelationship, imageRelationshipId,
+                context.documentRelationshipNamespace + '/image', resourcePartPath, mimeType);
             return Object.freeze({
                 ...common, kind: attachmentPartPath ? 'attachment' : camera ? 'camera' : 'image', relationshipId: imageRelationshipId,
                 ...(attachmentPartPath ? { attachmentPartPath } : {}),
                 ...(camera ? { camera } : {}),
                 ...(crop ? { crop } : {}),
-                external: imageRelationship.targetMode === 'External',
-                ...(imageRelationship.targetMode === 'External'
-                    ? { target: imageRelationship.target }
-                    : { resourcePartPath: imageRelationship.resolvedTarget, mimeType: imageMimeType(imageRelationship.resolvedTarget) }),
+                external: imageRelationship?.targetMode === 'External',
+                ...(resourcePartPath ? { resourcePartPath, mimeType } : {}),
+                ...(resourceDiagnostic ? { resourceDiagnostic } : imageRelationship?.targetMode === 'External' ? { target: imageRelationship.target } : {}),
             });
         }
         if (chart) {
@@ -186,8 +198,15 @@ function elementText(element) {
     return element?.children.map((node) => node.kind === 'text' || node.kind === 'cdata' ? node.value : '').join('') ?? '';
 }
 function emuPixels(value) { return Math.round(value / EMU_PER_PIXEL * 1000) / 1000; }
-function imageMimeType(partPath) {
-    const extension = partPath.split('.').pop()?.toLowerCase();
-    return extension === 'png' ? 'image/png' : extension === 'jpg' || extension === 'jpeg' ? 'image/jpeg'
-        : extension === 'gif' ? 'image/gif' : extension === 'svg' ? 'image/svg+xml' : 'application/octet-stream';
+function resourceIssue(code, message, relationshipId, partPath) {
+    return Object.freeze({ code, message, ...(relationshipId ? { relationshipId } : {}), ...(partPath ? { partPath } : {}) });
+}
+
+function imageResourceIssue(entries, relationship, id, expectedType, path, mimeType) {
+    if (!relationship) return resourceIssue('missing-relationship', 'The drawing image relationship is missing.', id);
+    if (relationship.type !== expectedType) return resourceIssue('invalid-relationship', 'The drawing relationship does not target an image.', id, path);
+    if (!path) return undefined;
+    if (!entries.has(path)) return resourceIssue('missing-part', 'The drawing image part is missing.', id, path);
+    if (!displayImageTypes.has(mimeType)) return resourceIssue('unsupported-image-type', 'The drawing image format is not supported for preview.', id, path);
+    return undefined;
 }

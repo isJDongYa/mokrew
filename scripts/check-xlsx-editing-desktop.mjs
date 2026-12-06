@@ -207,8 +207,14 @@ export async function checkXlsxEditing({openOffice,reopenSavedOffice,saveDocumen
   assert.match(Buffer.from(unzipSync(readFileSync(saved))['xl/worksheets/sheet1.xml']).toString(),/校验完毕/u);
   if (savedChecklistSamples) copyFileSync(saved,join(savedChecklistSamples,'xlsx47-safe-source-draft.xlsx'));
   await toggleMax(false);
-  await hit('close the clean saved-as editor session',tab(draftFixture)+' ~ .tab-close');
-  await hidden(tab(draftFixture),'saved-as source tab closed');
+  const activeTab = '[data-view=document] .tab[data-active=true]';
+  const savedKey = await evaluate(ui(activeTab) + '.dataset.tabKey');
+  assert.deepEqual(JSON.parse(savedKey).slice(0, 2), ['document', id]);
+  const savedTab = '[data-view=document] .tab[data-tab-key=' + JSON.stringify(savedKey) + ']';
+  await until(() => evaluate(ui(savedTab + ' .tab-name') + '?.textContent === ' + JSON.stringify(preserved)),
+    'the active workbook tab takes the saved copy name');
+  await hit('close the clean saved-as editor session', savedTab + ' .tab-close');
+  await hidden(savedTab, 'saved copy tab closed');
   await host.runtime.dispatch('document.discard',{id});
   await showFiles();
   await openOffice(preserved,grid);
@@ -227,16 +233,17 @@ export async function checkXlsxEditing({openOffice,reopenSavedOffice,saveDocumen
   const owner = {workspace:entry.workspaceId, ...(entry.homeWorkspaceId ? {homeWorkspace:entry.homeWorkspaceId} : {}),
     ...(entry.sessionId ? {session:entry.sessionId} : {})};
   const invoke = (name, input) => host.runtime.dispatch('tool.invoke', { ...owner, name, input });
-  const read = async () => {
-    let result = await invoke('document_read',{id:native});
+  const read = async (id, xlsx) => {
+    let result = await invoke('document_read', { id, xlsx });
     if (result.detailResource) result = JSON.parse(host.runtime.resources.bytes(result.detailResource).toString());
     assert.equal(result.ok,true);
     return JSON.parse(result.text);
   };
-  const sourceView = await read();
+  const sourceView = await read(native, { scope: 'cell', sheetId: sheet, cell: 'B4' });
   assert.equal(sourceView.document.id,native);
-  const cells = sourceView.content.workbook.sheets[0].rows.flatMap(row=>row.cells);
-  assert.equal(cells.find(cell=>cell.ref==='B4').value,'Calibrated from GUI');
+  assert.equal(sourceView.content.kind, 'xlsx.ast-selection');
+  assert.equal(sourceView.content.xlsx.cell.value, 'Calibrated from GUI');
+  assert.equal(sourceView.content.xlsx.sheet.id, sheet);
   const edit = {id:native,revision:sourceView.document.revision,command:{
     kind:'document.batch',commands:[
       {kind:'sheet.insertRows',sheetId:sheet,beforeRow:3,count:1},
@@ -280,6 +287,12 @@ export async function checkXlsxEditing({openOffice,reopenSavedOffice,saveDocumen
   await reopenSavedOffice(preserved,grid);
   await cellValue('B3','Typed Agent calibration');
   await cellValue('B5','Calibrated from GUI');
+  const freshDocument = await activeDocument();
+  assert.notEqual(freshDocument, native);
+  const reopenedView = await read(freshDocument, { scope: 'range', sheetId: sheet, range: 'B3:B5' });
+  assert.equal(reopenedView.document.id, freshDocument);
+  assert.equal(reopenedView.content.xlsx.items.find(item => item.reference === 'B3').value, 'Typed Agent calibration');
+  assert.equal(reopenedView.content.xlsx.items.find(item => item.reference === 'B5').value, 'Calibrated from GUI');
   if (process.platform !== 'win32' && process.getuid?.() !== 0) passed('XLSX-V407');
   const archived = Buffer.from(unzipSync(readFileSync(saved))['xl/worksheets/sheet1.xml']).toString();
   assert.match(archived,/Typed Agent calibration/u);

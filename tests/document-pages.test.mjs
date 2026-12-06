@@ -33,6 +33,23 @@ test('worksheet offsets find the last address without allocating the full grid',
   assert.equal(sheetAddress('XFE1'), undefined);
 });
 
+test('worksheet fractionally positioned rows round-trip at their exact boundaries', () => {
+  const { rows } = sheetAxes({
+    defaultRowHeight: 15,
+    rows: [
+      { row: 1, height: 32 }, { row: 2, height: 15 }, { row: 3, height: 23 }, { row: 4, height: 15 }, { row: 5, height: 15 },
+      { row: 31, hidden: true }, { row: 32, hidden: true },
+    ],
+  });
+  for (const index of [4, 25, 26, 27, 28, 29, 30, 500, 1_048_576]) {
+    const start = rows.offset(index);
+    assert.equal(rows.at(start), index, 'exact row boundary for row ' + index);
+    assert.equal(rows.at(start - .001), index - 1, 'just before row ' + index);
+  }
+  assert.equal(rows.at(rows.offset(31)), 33);
+  assert.equal(rows.at(rows.offset(31) - .001), 30);
+});
+
 test('worksheet print layout respects the print area, manual bands, labels and repeated visible headers', () => {
   const source = {
     name: 'Plan, Q',

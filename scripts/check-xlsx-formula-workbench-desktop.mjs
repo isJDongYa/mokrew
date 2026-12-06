@@ -4,7 +4,8 @@ import {join} from 'node:path';
 import {unzipSync} from 'fflate';
 
 const fixture='xlsx-79-native-formula-workbench.xlsx';
-export const xlsxFormulaWorkbenchFixtures=[fixture];
+const calculationFixture='xlsx-05-formula-references-and-errors.xlsx';
+export const xlsxFormulaWorkbenchFixtures=[fixture,calculationFixture];
 const grid='.worksheet-grid:not([hidden])';
 const names='.worksheet-formula-editing > input:first-child';
 const input='.worksheet-formula-editing > input:last-child';
@@ -13,7 +14,13 @@ const syntax='.worksheet-formula-reference-text:not([hidden])';
 const cell=ref=>grid+' td[data-cell='+JSON.stringify(ref)+']';
 const formula='=IF(A2>0,ROUND((A2+B2)/3,3),0)';
 
-export async function checkXlsxFormulaWorkbench({openOffice,reopenSavedOffice,saveDocument,activeDocument,evaluate,until,shot,hit,resize,call,
+export async function checkXlsxFormulaWorkbench(context) {
+  await checkFormulaEntry(context);
+  await context.toggleMax(false);
+  await checkCalculation(context);
+}
+
+async function checkFormulaEntry({openOffice,reopenSavedOffice,saveDocument,activeDocument,evaluate,until,shot,hit,resize,call,
   project,savedChecklistSamples,host,pressEnter,mouseClick,ui,passed}) {
   const wait=(selector,caption)=>until(()=>evaluate('Boolean('+ui(selector)+')'),caption);
   const present=(ref,value)=>until(()=>evaluate(ui(cell(ref))+'?.textContent.trim() === '+JSON.stringify(value)),ref+' renders '+value);
@@ -123,4 +130,73 @@ export async function checkXlsxFormulaWorkbench({openOffice,reopenSavedOffice,sa
   await until(()=>evaluate(ui(firstColumn)+'?.textContent.trim() === "A"'),'A1 restores lettered columns');
   await value(input,'=ROUND((A3+B3)/4,2)+$A$2');
   passed('XLSX-E148','XLSX-E149','XLSX-E152');
+}
+
+async function checkCalculation({openOffice,reopenSavedOffice,saveDocument,activeDocument,evaluate,until,shot,hit,
+  toggleMax,project,savedChecklistSamples,host,pressEnter,gridValue,valueOf,ui,passed}) {
+  const mode = 'select[aria-label="计算方式"]';
+  const formulas = '.document-ribbon [role=tab][aria-label="公式"]';
+  const control = label => '.document-ribbon button[aria-label=' + JSON.stringify(label) + ']';
+  const pick = async (address) => {
+    await until(async () => {
+      if (!await evaluate('Boolean('+ui(cell(address)+'.worksheet-active-cell')+')')) {
+        await pressEnter(names,address);
+      }
+      return evaluate('Boolean('+ui(cell(address)+'.worksheet-active-cell')+')');
+    },'select input '+address);
+  };
+  const edited = (address,value) => gridValue('Inputs',address,value);
+  const result = (value) => gridValue('Calculations','C4',value);
+  await openOffice(calculationFixture,grid);
+  await result('55');
+  await hit('edit the workbook calculation settings','.document-mode[aria-label="编辑"]');
+  await hit('open the formula ribbon',formulas);
+  const id = await activeDocument();
+  const selectMode = async (target) => {
+    await until(() => evaluate('Boolean('+ui(mode)+')'),'find calculation mode');
+    await valueOf(mode,target);
+    await until(async () => (await host.runtime.dispatch('document.preview',{ id,view:'workbench' }))
+      .content.workbook.calculation?.mode === target,'set '+target+' calculation mode in the workbook AST');
+  };
+  await selectMode('manual');
+  await edited('B5','28');
+  await pick('B5');
+  await pressEnter(input,'50');
+  await edited('B5','50');
+  await result('55');
+  await hit('recalculate only the visible worksheet',control('重算当前工作表'));
+  await result('77');
+  await edited('B5','50');
+  await pick('B5');
+  await pressEnter(input,'61');
+  await edited('B5','61');
+  await pick('E4');
+  await pressEnter(input,'=1/(B5-25)');
+  await result('77');
+  await hit('recalculate all worksheets',control('重新计算'));
+  await result('88');
+  await selectMode('auto');
+  await edited('B5','61');
+  await pick('B5');
+  await pressEnter(input,'25');
+  await edited('B5','25');
+  await edited('E4','#DIV/0!');
+  await result('52');
+  await hit('display the authored worksheet formulas',control('显示公式'));
+  await until(()=>evaluate(ui(cell('C4'))+'?.textContent.includes("SUM(Inputs!B4:B6)")'),'show authored formula in its grid cell');
+  await shot('xlsx-05-show-formulas-numeric-cache');
+  await hit('switch back to grid values',control('显示公式'));
+  await result('52');
+  await saveDocument();
+  const path=join(project,calculationFixture);
+  const packageParts=unzipSync(readFileSync(path));
+  assert.match(Buffer.from(packageParts['xl/worksheets/sheet2.xml']).toString(),/<(?:x:)?v>#DIV\/0!<\/(?:x:)?v>/u);
+  await reopenSavedOffice(calculationFixture,grid);
+  await result('52');
+  await edited('B5','25');
+  await edited('E4','#DIV/0!');
+  if(savedChecklistSamples) copyFileSync(path,join(savedChecklistSamples,'xlsx05-calculated-formulas-reopened.xlsx'));
+  await shot('xlsx-05-authored-calculation-and-error-reopened');
+  await toggleMax(false);
+  passed('XLSX-E162','XLSX-E163','XLSX-E164','XLSX-E165','XLSX-E170','XLSX-E171');
 }

@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { unzipSync } from 'fflate';
 
 const filename = 'xlsx-70-harbor-external-data-cache.xlsx';
+const cachedProvider = 'EchoInk.SampleSoundings';
 const dialog = '.workbook-package-dialog[open]';
 const records = dialog + ' .workbook-package-records';
 const row = kind => records + ' [data-workbook-data-source="' + kind + '"]';
@@ -59,9 +60,9 @@ export async function checkXlsxExternalData(context) {
   await shot('checklist-xlsx-70-dde-cache');
   await find('Calibration gate preview');
   for (const term of ['ArchiveLedger.Preview','Calibration gate preview','file:///fixture/absent/Calibration%20Gate.ole']) await display(row('ole-link'),term);
-  await find('Mokrew.SampleSoundings');
+  await find(cachedProvider);
   await until(()=>evaluate('document.querySelectorAll('+JSON.stringify(row('volatile'))+').length === 2'),'show both volatile cache records');
-  for (const term of ['Mokrew.SampleSoundings','realTimeData','1:A11','North gauge checked at 06:20','1:B5','14'])
+  for (const term of [cachedProvider,'realTimeData','1:A11','North gauge checked at 06:20','1:B5','14'])
     await display(records,term);
   await shot('checklist-xlsx-70-volatile-source');
   await close();

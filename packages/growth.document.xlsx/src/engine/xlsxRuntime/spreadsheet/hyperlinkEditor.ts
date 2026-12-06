@@ -1,11 +1,11 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/hyperlinkEditor.mjs
+import { diffXlsxPartState, readXlsxPackageGraph, readXlsxPartTree, snapshotXlsxPartState, writeXlsxPartTree, xlsxPartDrafts } from '../opc/partTrees.js';
 import * as path from 'node:path';
-import { readArchiveText, writeArchiveText } from '@mokrew/document/opc/opc/package';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
 import { updateOoxmlRelationships } from '@mokrew/document/opc/ooxml/relationships';
-import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName, parseOoxmlXml, serializeOoxmlXml, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
+import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
 import { parseXlsxCellRangeReference } from './cellReference.js';
 import { classifyXlsxHyperlinkTarget } from './hyperlink.js';
 import { inspectXlsxPackage } from './package.js';
@@ -13,7 +13,7 @@ import { parseXlsxWorkbookModel } from './workbookModel.js';
 import { parseXlsxWorksheetModel } from './worksheetModel.js';
 import { xlsxWorksheetChildOrder } from './worksheetSchema.js';
 export function applyXlsxSetHyperlinkEdit(entries, edit) {
-    const before = new Map(entries);
+    const before = snapshotXlsxPartState(entries);
     const context = resolveHyperlinkContext(entries, edit.sheetId);
     const range = parseXlsxCellRangeReference(edit.range);
     const target = normalizedOptionalLinkText(edit.target, 'target');
@@ -29,7 +29,7 @@ export function applyXlsxSetHyperlinkEdit(entries, edit) {
         && rangesOverlap(parseXlsxCellRangeReference(reference), range));
     if (overlap)
         throw new Error(`XLSX hyperlink range overlaps ${overlap.reference}: ${range.reference}`);
-    const packageModel = parseOoxmlPackageModel(entries);
+    const packageModel = readXlsxPackageGraph(entries);
     const relationships = packageModel.relationshipSets.find(({ sourcePart }) => sourcePart === context.sheet.partPath)?.relationships ?? [];
     const relationshipType = `${context.inspection.profile.documentRelationships}/hyperlink`;
     let relationshipId;
@@ -38,8 +38,7 @@ export function applyXlsxSetHyperlinkEdit(entries, edit) {
             && relationship.targetMode === 'External' && relationship.target === target)?.id;
         relationshipId ??= allocateRelationshipId(relationships.map(({ id }) => id));
     }
-    const source = readArchiveText(entries, context.sheet.partPath);
-    const document = parseOoxmlXml(source, context.sheet.partPath);
+    const document = readXlsxPartTree(entries, context.sheet.partPath);
     const root = requiredWorksheetRoot(document, context.inspection.profile.spreadsheetml, context.sheet.partPath);
     const hyperlinks = ensureWorksheetChild(root, context.inspection.profile.spreadsheetml, 'hyperlinks');
     let element = childOoxmlElements(hyperlinks, context.inspection.profile.spreadsheetml, 'hyperlink')
@@ -60,7 +59,7 @@ export function applyXlsxSetHyperlinkEdit(entries, edit) {
         setOoxmlAttribute(element, ooxmlName(prefix, 'id', context.inspection.profile.relationshipAttributes), relationshipId);
     }
     sortHyperlinks(hyperlinks, context.inspection.profile.spreadsheetml);
-    writeArchiveText(entries, context.sheet.partPath, serializeOoxmlXml(document));
+    writeXlsxPartTree(entries, context.sheet.partPath, document);
     const used = usedRelationshipIds(hyperlinks, context.inspection.profile.spreadsheetml, context.inspection.profile.relationshipAttributes);
     const removeIds = existing?.relationshipId && !used.has(existing.relationshipId)
         ? [existing.relationshipId]
@@ -70,20 +69,19 @@ export function applyXlsxSetHyperlinkEdit(entries, edit) {
             upsert: [{ id: relationshipId, type: relationshipType, target: target, targetMode: 'External' }],
         } : {}),
         ...(removeIds.length > 0 ? { removeIds } : {}),
-    });
+    }, xlsxPartDrafts(entries));
     removeEmptyRelationshipPart(entries, context.sheet.partPath);
     parseXlsxWorksheetModel(entries, edit.sheetId);
-    return Object.freeze(changedArchiveParts(before, entries));
+    return Object.freeze(diffXlsxPartState(before, entries));
 }
 export function applyXlsxDeleteHyperlinkEdit(entries, edit) {
-    const before = new Map(entries);
+    const before = snapshotXlsxPartState(entries);
     const context = resolveHyperlinkContext(entries, edit.sheetId);
     const range = parseXlsxCellRangeReference(edit.range);
     const existing = context.model.hyperlinks.find(({ reference }) => reference === range.reference);
     if (!existing)
         return Object.freeze([]);
-    const source = readArchiveText(entries, context.sheet.partPath);
-    const document = parseOoxmlXml(source, context.sheet.partPath);
+    const document = readXlsxPartTree(entries, context.sheet.partPath);
     const root = requiredWorksheetRoot(document, context.inspection.profile.spreadsheetml, context.sheet.partPath);
     const hyperlinks = firstOoxmlElement(root, context.inspection.profile.spreadsheetml, 'hyperlinks');
     const element = childOoxmlElements(hyperlinks, context.inspection.profile.spreadsheetml, 'hyperlink')
@@ -92,13 +90,13 @@ export function applyXlsxDeleteHyperlinkEdit(entries, edit) {
     const remaining = childOoxmlElements(hyperlinks, context.inspection.profile.spreadsheetml, 'hyperlink');
     if (remaining.length === 0)
         root.children.splice(root.children.indexOf(hyperlinks), 1);
-    writeArchiveText(entries, context.sheet.partPath, serializeOoxmlXml(document));
+    writeXlsxPartTree(entries, context.sheet.partPath, document);
     if (existing.relationshipId && !usedRelationshipIds(hyperlinks, context.inspection.profile.spreadsheetml, context.inspection.profile.relationshipAttributes).has(existing.relationshipId)) {
-        updateOoxmlRelationships(entries, context.sheet.partPath, { removeIds: [existing.relationshipId] });
+        updateOoxmlRelationships(entries, context.sheet.partPath, { removeIds: [existing.relationshipId] }, xlsxPartDrafts(entries));
     }
     removeEmptyRelationshipPart(entries, context.sheet.partPath);
     parseXlsxWorksheetModel(entries, edit.sheetId);
-    return Object.freeze(changedArchiveParts(before, entries));
+    return Object.freeze(diffXlsxPartState(before, entries));
 }
 function resolveHyperlinkContext(entries, sheetId) {
     if (!sheetId)
@@ -193,25 +191,11 @@ function removeEmptyRelationshipPart(entries, sourcePart) {
     const relationshipPart = path.posix.join(path.posix.dirname(sourcePart), '_rels', `${path.posix.basename(sourcePart)}.rels`);
     if (!entries.has(relationshipPart))
         return;
-    const set = parseOoxmlPackageModel(entries).relationshipSets.find(({ relationshipPart: candidate }) => candidate === relationshipPart);
+    const set = readXlsxPackageGraph(entries).relationshipSets.find(({ relationshipPart: candidate }) => candidate === relationshipPart);
     if (set && set.relationships.length === 0)
         entries.delete(relationshipPart);
 }
 function rangesOverlap(left, right) {
     return left.start.column <= right.end.column && left.end.column >= right.start.column
         && left.start.row <= right.end.row && left.end.row >= right.start.row;
-}
-function changedArchiveParts(before, after) {
-    const paths = new Set([...before.keys(), ...after.keys()]);
-    return [...paths].filter((partPath) => !sameBytes(before.get(partPath), after.get(partPath))).sort();
-}
-function sameBytes(left, right) {
-    if (left === right)
-        return true;
-    if (!left || !right || left.byteLength !== right.byteLength)
-        return false;
-    for (let index = 0; index < left.byteLength; index += 1)
-        if (left[index] !== right[index])
-            return false;
-    return true;
 }

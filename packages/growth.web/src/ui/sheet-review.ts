@@ -8,7 +8,7 @@ import { object, records, stringValue } from './office-ribbon.js';
 export type SheetReviewRequest = 'view' | 'newThread' | 'newNote' | 'previous' | 'next';
 type Target = { sheet: string; cell: string };
 type Author = { displayName: string; userId: string; providerId: string };
-type Note = { text: string; author: string };
+type Note = { id?: string; text: string; author: string };
 type Message = { id: string; text: string; author: string; parent?: string; time?: string };
 type Thread = { done: boolean; root: string; messages: Message[] };
 type Entry = {
@@ -39,7 +39,7 @@ function annotations(sheets: Fields[]): Entry[] {
     }
     for (const note of records(review.classicComments)) {
       const current = entry(stringValue(note.ref));
-      if (current) current.note = { text: stringValue(note.text), author: stringValue(note.author) };
+      if (current) current.note = { id: stringValue(note.id) || undefined, text: stringValue(note.text), author: stringValue(note.author) };
     }
     for (const thread of records(review.conversations)) {
       const current = entry(stringValue(thread.reference));
@@ -134,7 +134,7 @@ export function openSheetReview(app: Workbench, anchor: Anchor, initial: Target,
       const author = options.author();
       app.act(() => type === 'note'
         ? write({ kind: 'sheet.setComment', sheetId: target.sheet, cell: target.cell, author: note?.author ?? author.displayName,
-          text: { kind: 'plain', text: value } })
+          ...(note?.id ? { noteId: note.id } : {}), text: { kind: 'plain', text: value } })
         : write({ kind: 'sheet.addThreadedComment', sheetId: target.sheet, cell: target.cell, text: value, author,
           createdAt: new Date().toISOString(), ...(type === 'reply' && thread ? { parentId: thread.root } : {}) }));
     });

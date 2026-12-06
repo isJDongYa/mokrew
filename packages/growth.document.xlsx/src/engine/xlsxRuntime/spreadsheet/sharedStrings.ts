@@ -1,13 +1,13 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/sharedStrings.mjs
+import { diffXlsxPartState, readXlsxPackageGraph, readXlsxPartTree, snapshotXlsxPartState, writeXlsxPartTree, writeXlsxTemplatePart, xlsxPartDrafts } from '../opc/partTrees.js';
 import * as path from 'node:path';
-import { readArchiveText, writeArchiveText } from '@mokrew/document/opc/opc/package';
 import { updateOoxmlContentTypes } from '@mokrew/document/opc/ooxml/contentTypes';
 import { SUPPORTED_XLSX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
 import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
 import { parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
 import { updateOoxmlRelationships } from '@mokrew/document/opc/ooxml/relationships';
-import { childOoxmlElements, cloneOoxmlNode, findOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlName, parseOoxmlXml, serializeOoxmlXml, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
+import { childOoxmlElements, cloneOoxmlNode, findOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlName, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
 import { inspectXlsxPackage } from './package.js';
 import { createXlsxRichStringElement, parseXlsxRichString, validateXlsxRichStringEdit, xlsxRichStringSemanticKey, } from './richText.js';
 import { parseXlsxWorkbookModel } from './workbookModel.js';
@@ -46,7 +46,7 @@ export function applyXlsxSharedStringCellEdit(entries, edit) {
     if (!edit.sheetId)
         throw new TypeError('XLSX worksheet sheetId must not be empty');
     validateXlsxRichStringEdit(edit.item);
-    const before = new Map(entries);
+    const before = snapshotXlsxPartState(entries);
     const workbook = parseXlsxWorkbookModel(entries);
     const sheet = workbook.sheets.find(({ id }) => id === edit.sheetId);
     if (!sheet)
@@ -67,7 +67,7 @@ export function applyXlsxSharedStringCellEdit(entries, edit) {
         index = parsed.items.length;
         insertSharedStringItem(raw.root, candidate, inspection.profile.spreadsheetml);
         setOoxmlAttribute(raw.root, ooxmlName('', 'uniqueCount', ''), String(index + 1));
-        writeArchiveText(entries, partPath, serializeOoxmlXml(raw.document));
+        writeXlsxPartTree(entries, partPath, raw.document);
     }
     applyXlsxWorksheetTypedCellEdit(entries, {
         sheetId: edit.sheetId,
@@ -75,10 +75,10 @@ export function applyXlsxSharedStringCellEdit(entries, edit) {
         content: { kind: 'sharedString', index },
     });
     synchronizeSharedStringCounts(entries);
-    return Object.freeze(changedArchiveParts(before, entries));
+    return Object.freeze(diffXlsxPartState(before, entries));
 }
 export function compactXlsxSharedStrings(entries) {
-    const before = new Map(entries);
+    const before = snapshotXlsxPartState(entries);
     const inspection = inspectXlsxPackage(entries);
     const partPath = inspection.parts.sharedStrings;
     if (!partPath) {
@@ -111,17 +111,17 @@ export function compactXlsxSharedStrings(entries) {
     rewriteSharedStringCellIndexes(entries, inspection, mapping);
     if (retainedElements.length === 0 && canDeleteSharedStringPart(entries, partPath, raw.root, inspection.profile.spreadsheetml)) {
         deleteSharedStringPart(entries, inspection, partPath);
-        return Object.freeze(changedArchiveParts(before, entries));
+        return Object.freeze(diffXlsxPartState(before, entries));
     }
     replaceDirectSharedStringItems(raw.root, inspection.profile.spreadsheetml, retainedElements);
     setOoxmlAttribute(raw.root, ooxmlName('', 'count', ''), String(allReferences.total));
     setOoxmlAttribute(raw.root, ooxmlName('', 'uniqueCount', ''), String(retainedElements.length));
-    writeArchiveText(entries, partPath, serializeOoxmlXml(raw.document));
+    writeXlsxPartTree(entries, partPath, raw.document);
     synchronizeSharedStringCounts(entries);
-    return Object.freeze(changedArchiveParts(before, entries));
+    return Object.freeze(diffXlsxPartState(before, entries));
 }
 function parseSharedStringPart(entries, partPath, namespaceUri) {
-    const document = processMarkupCompatibility(parseOoxmlXml(readArchiveText(entries, partPath), partPath), SUPPORTED_XLSX_NAMESPACES);
+    const document = processMarkupCompatibility(readXlsxPartTree(entries, partPath), SUPPORTED_XLSX_NAMESPACES);
     const root = document.children.find((node) => node.kind === 'element');
     if (!root || root.name.namespaceUri !== namespaceUri || root.name.localName !== 'sst') {
         throw new Error(`XLSX shared string table root is invalid: ${partPath}`);
@@ -160,7 +160,7 @@ function scanSharedStringReferences(entries, inspection, itemCount, semantic) {
     for (const sheet of inspection.parts.sheets) {
         if (sheet.kind !== 'worksheet')
             continue;
-        const rawDocument = parseOoxmlXml(readArchiveText(entries, sheet.partPath), sheet.partPath);
+        const rawDocument = readXlsxPartTree(entries, sheet.partPath);
         const document = semantic
             ? processMarkupCompatibility(rawDocument, SUPPORTED_XLSX_NAMESPACES)
             : rawDocument;
@@ -190,9 +190,9 @@ function scanSharedStringReferences(entries, inspection, itemCount, semantic) {
 }
 function createSharedStringPart(entries, inspection) {
     const partPath = allocateSharedStringPartPath(entries, inspection.parts.workbook);
-    writeArchiveText(entries, partPath, `<sst xmlns="${inspection.profile.spreadsheetml}" count="0" uniqueCount="0"/>`);
-    updateOoxmlContentTypes(entries, { overrides: { [partPath]: SHARED_STRINGS_CONTENT_TYPE } });
-    const packageModel = parseOoxmlPackageModel(entries);
+    writeXlsxTemplatePart(entries, partPath, `<sst xmlns="${inspection.profile.spreadsheetml}" count="0" uniqueCount="0"/>`);
+    updateOoxmlContentTypes(entries, { overrides: { [partPath]: SHARED_STRINGS_CONTENT_TYPE } }, xlsxPartDrafts(entries));
+    const packageModel = readXlsxPackageGraph(entries);
     const sourceRelationships = packageModel.relationshipSets
         .find(({ sourcePart }) => sourcePart === inspection.parts.workbook)?.relationships ?? [];
     updateOoxmlRelationships(entries, inspection.parts.workbook, {
@@ -202,7 +202,7 @@ function createSharedStringPart(entries, inspection) {
                 target: path.posix.relative(path.posix.dirname(inspection.parts.workbook), partPath),
                 targetMode: 'Internal',
             }],
-    });
+    }, xlsxPartDrafts(entries));
     return partPath;
 }
 function synchronizeSharedStringCounts(entries) {
@@ -215,16 +215,13 @@ function synchronizeSharedStringCounts(entries) {
     const raw = rawSharedStringPart(entries, partPath, inspection.profile.spreadsheetml);
     setOoxmlAttribute(raw.root, ooxmlName('', 'count', ''), String(references.total));
     setOoxmlAttribute(raw.root, ooxmlName('', 'uniqueCount', ''), String(part.items.length));
-    const serialized = serializeOoxmlXml(raw.document);
-    if (serialized !== raw.source)
-        writeArchiveText(entries, partPath, serialized);
+    writeXlsxPartTree(entries, partPath, raw.document);
 }
 function rewriteSharedStringCellIndexes(entries, inspection, mapping) {
     for (const sheet of inspection.parts.sheets) {
         if (sheet.kind !== 'worksheet')
             continue;
-        const source = readArchiveText(entries, sheet.partPath);
-        const document = parseOoxmlXml(source, sheet.partPath);
+        const document = readXlsxPartTree(entries, sheet.partPath);
         let changed = false;
         for (const cell of findOoxmlElements(document, inspection.profile.spreadsheetml, 'c')) {
             if (getOoxmlAttribute(cell, undefined, 't') !== 's')
@@ -242,17 +239,17 @@ function rewriteSharedStringCellIndexes(entries, inspection, mapping) {
             changed = true;
         }
         if (changed)
-            writeArchiveText(entries, sheet.partPath, serializeOoxmlXml(document));
+            writeXlsxPartTree(entries, sheet.partPath, document);
     }
 }
 function deleteSharedStringPart(entries, inspection, partPath) {
-    const packageModel = parseOoxmlPackageModel(entries);
+    const packageModel = readXlsxPackageGraph(entries);
     const relationship = packageModel.relationshipSets
         .find(({ sourcePart }) => sourcePart === inspection.parts.workbook)?.relationships
         .find(({ type }) => type === `${inspection.profile.documentRelationships}/sharedStrings`);
     if (!relationship)
         throw new Error('XLSX shared string relationship is missing during deletion');
-    updateOoxmlRelationships(entries, inspection.parts.workbook, { removeIds: [relationship.id] });
+    updateOoxmlRelationships(entries, inspection.parts.workbook, { removeIds: [relationship.id] }, xlsxPartDrafts(entries));
     entries.delete(partPath);
     const relationshipPart = relationshipPartForSource(partPath);
     const relationshipSet = packageModel.relationshipSets.find(({ sourcePart }) => sourcePart === partPath);
@@ -262,24 +259,22 @@ function deleteSharedStringPart(entries, inspection, partPath) {
         overrides: { [partPath]: null },
         cleanupOrphans: true,
         cleanupUnusedDefaults: true,
-    });
+    }, xlsxPartDrafts(entries));
 }
 function canDeleteSharedStringPart(entries, partPath, root, namespaceUri) {
     if (childOoxmlElements(root).some(({ name }) => name.namespaceUri !== namespaceUri || name.localName !== 'si'))
         return false;
-    const packageModel = parseOoxmlPackageModel(entries);
+    const packageModel = readXlsxPackageGraph(entries);
     const relationshipSet = packageModel.relationshipSets.find(({ sourcePart }) => sourcePart === partPath);
     return !relationshipSet || relationshipSet.relationships.length === 0;
 }
 function rawSharedStringPart(entries, partPath, namespaceUri) {
-    const source = readArchiveText(entries, partPath);
-    const document = parseOoxmlXml(source, partPath);
+    const document = readXlsxPartTree(entries, partPath);
     const root = document.children.find((node) => node.kind === 'element');
     if (!root || root.name.namespaceUri !== namespaceUri || root.name.localName !== 'sst') {
         throw new Error(`XLSX shared string table root is invalid: ${partPath}`);
     }
     return Object.freeze({
-        source,
         document,
         root,
         directItems: Object.freeze(childOoxmlElements(root, namespaceUri, 'si')),
@@ -343,19 +338,4 @@ function allocateRelationshipId(existingIds, base) {
 }
 function relationshipPartForSource(sourcePart) {
     return path.posix.join(path.posix.dirname(sourcePart), '_rels', `${path.posix.basename(sourcePart)}.rels`);
-}
-function changedArchiveParts(before, after) {
-    const paths = new Set([...before.keys(), ...after.keys()]);
-    return [...paths].filter((partPath) => !sameBytes(before.get(partPath), after.get(partPath))).sort();
-}
-function sameBytes(left, right) {
-    if (left === right)
-        return true;
-    if (!left || !right || left.byteLength !== right.byteLength)
-        return false;
-    for (let index = 0; index < left.byteLength; index += 1) {
-        if (left[index] !== right[index])
-            return false;
-    }
-    return true;
 }

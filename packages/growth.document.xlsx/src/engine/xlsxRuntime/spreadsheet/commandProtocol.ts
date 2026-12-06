@@ -40,7 +40,7 @@ import { applyXlsxAddTableEdit, applyXlsxDeleteTableEdit, applyXlsxUpdateTableEd
 import { applyXlsxAddAttachmentEdit, applyXlsxAddCameraEdit, applyXlsxAddChartEdit, applyXlsxAddCheckboxEdit, applyXlsxAddImageEdit, applyXlsxChartPresentationEdit, applyXlsxCreatePivotChartEdit, applyXlsxDeleteDrawingEdit, applyXlsxMoveChartToSheetEdit,
     applyXlsxSetChartCategoryAxisEdit, applyXlsxSetChartTrendlineEdit, applyXlsxSetChartTypeEdit, applyXlsxSetDrawingAnchorEdit,
     applyXlsxUpdateChartSeriesEdit, applyXlsxInsertDrawingShapeEdit, applyXlsxRefreshChartCachesEdit, applyXlsxRefreshWorksheetChartsEdit,
-    applyXlsxReplaceDrawingImageEdit, applyXlsxSetDrawingAlternativeTextEdit } from './spreadsheetDrawingEditor.js';
+    applyXlsxReplaceDrawingImageEdit, applyXlsxSetDrawingAlternativeTextEdit, applyXlsxSetDrawingCropEdit } from './spreadsheetDrawingEditor.js';
 import { applyXlsxAddThreadedCommentEdit, applyXlsxDeleteThreadedCommentEdit, applyXlsxSetThreadedCommentDoneEdit } from './threadedCommentEditor.js';
 import { disableXlsxExternalRefresh } from './advancedDataEditor.js';
 import { applyXlsxAutoFitColumnsEdit, applyXlsxAutoFitRowsEdit } from './layoutMetrics.js';
@@ -231,6 +231,7 @@ register('sheet.setChartTrendline', direct(applyXlsxSetChartTrendlineEdit));
 for (const kind of ['sheet.setChartSecondaryAxis', 'sheet.setChartAxisScale', 'sheet.setChartLegend',
     'sheet.setChartDataLabels', 'sheet.setChartErrorBars']) register(kind, direct(applyXlsxChartPresentationEdit));
 register('sheet.setDrawingAnchor', direct(applyXlsxSetDrawingAnchorEdit));
+register('sheet.setDrawingCrop', direct(applyXlsxSetDrawingCropEdit));
 register('sheet.deleteDrawing', direct(applyXlsxDeleteDrawingEdit));
 register('sheet.addThreadedComment', direct(applyXlsxAddThreadedCommentEdit));
 register('sheet.deleteThreadedComment', direct(applyXlsxDeleteThreadedCommentEdit));

@@ -6,13 +6,14 @@ import { test } from 'node:test';
 import { strFromU8, unzipSync } from 'fflate';
 
 export const pivotRenderingFixture = 'xlsx-71-pivot-display-state.xlsx';
-export function assertSavedPivotRendering(beforeBytes, afterBytes) {
+export function assertSavedPivotRendering(beforeBytes, afterBytes, columnOffset = 0) {
   const before = unzipSync(beforeBytes), after = unzipSync(afterBytes);
   for (const path of Object.keys(before).filter(path => /^xl\/(?:charts|pivotCache|pivotTables|slicers|slicerCaches|timelines|timelineCaches)\//u.test(path))) {
     assert.deepEqual(after[path], before[path], path);
   }
   const drawing = strFromU8(after['xl/drawings/drawing1.xml']);
-  assert.match(drawing, /<xdr:from><xdr:col>5<\/xdr:col><xdr:colOff>0<\/xdr:colOff><xdr:row>3<\/xdr:row>/u);
+  const from = drawing.match(/<xdr:from><xdr:col>(\d+)<\/xdr:col><xdr:colOff>(\d+)<\/xdr:colOff><xdr:row>(\d+)<\/xdr:row>/u);
+  assert.deepEqual(from?.slice(1).map(Number), [5, columnOffset, 3]);
   assert.match(drawing, /control:slicer name="DepartmentSelector"/u);
   assert.notDeepEqual(after['xl/drawings/drawing1.xml'], before['xl/drawings/drawing1.xml']);
 }

@@ -1,7 +1,7 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/styles.mjs
+import { inspectXlsxPartTree } from '../opc/partTrees.js';
 import { readFileSync } from 'node:fs';
-import { readArchiveText } from '@mokrew/document/opc/opc/package';
 import { SUPPORTED_XLSX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
 import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
 import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, parseOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
@@ -39,7 +39,7 @@ export function parseXlsxStylesModel(entries) {
     const partPath = inspection.parts.styles;
     if (!partPath)
         return undefined;
-    const sourceDocument = parseOoxmlXml(readArchiveText(entries, partPath), partPath);
+    const sourceDocument = inspectXlsxPartTree(entries, partPath);
     const document = processMarkupCompatibility(sourceDocument, SUPPORTED_XLSX_NAMESPACES);
     const root = document.children.find((node) => node.kind === 'element');
     const namespaceUri = inspection.profile.spreadsheetml;

@@ -1,7 +1,6 @@
 // @ts-nocheck
-// Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/ast/workbookMaterializer.mjs
 import { applyXlsxCommand } from '../spreadsheet/commandProtocol.js';
-import { xlsxWorkbookPropertiesCommand } from './workbookProperties.js';
+import { xlsxWorkbookPropertiesCommand } from '../ast/workbookProperties.js';
 import { compactXlsxNativeRows } from '../spreadsheet/dataCompactionEditor.js';
 import { appendXlsxNativeRecordGrid } from '../spreadsheet/recordFormEditor.js';
 import { applyXlsxNativeReportCellWrites } from '../spreadsheet/analysisReportEditor.js';
@@ -16,6 +15,7 @@ import { writeXlsxFormulaCaches } from '../spreadsheet/calculationEditor.js';
 import { serializeXlsxNumberFormat } from '../spreadsheet/numberFormat.js';
 import { applyXlsxAutoFilterColumnEdits } from '../spreadsheet/filterEditor.js';
 import { applyXlsxWorksheetRowPropertiesEdits } from '../spreadsheet/worksheetDimensionEditor.js';
+import { writeXlsxRowVisibilitySource } from '../spreadsheet/rowVisibilitySource.js';
 import { applyXlsxDefinedNameEdit } from '../spreadsheet/definedNameEditor.js';
 import { appendXlsxConditionalStyle } from '../spreadsheet/styleEditor.js';
 import { applyXlsxSetConditionalFormattingRuleEdit } from '../spreadsheet/conditionalFormattingEditor.js';
@@ -32,14 +32,13 @@ const NULLABLE_CALCULATION_FIELDS = new Set([
   'calculationId', 'concurrentManualCount',
 ]);
 
-export function materializeXlsxWorkbookAst(ast, sourceEntries, options = {}, keepMetadataIndexBase = false) {
+export function writeXlsxWorkbookChanges(entries, ast, options = {}, keepMetadataIndexBase = false) {
   assertAst(ast);
-  const entries = cloneEntries(sourceEntries);
   const metadataIndexBase = ast.metadataCatalog?.indexBase;
   setXlsxMetadataIndexBaseHint(entries, metadataIndexBase);
   for (const edit of ast.gridEdits) applyXlsxMaterializedGridEdit(entries, edit, options);
   for (const { index, style } of ast.differentialStyleEdits) appendXlsxConditionalStyle(entries,index,style);
-  for (const { edit } of ast.conditionalEdits) applyXlsxSetConditionalFormattingRuleEdit(entries, edit);
+  for (const { edit, uid } of ast.conditionalEdits) applyXlsxSetConditionalFormattingRuleEdit(entries, edit, undefined, uid);
   for (const { edit, uid } of ast.validationEdits) {
     if (edit.kind === 'sheet.setDataValidation') applyXlsxSetDataValidationEdit(entries, edit, uid);
     else applyXlsxDeleteDataValidationEdit(entries, edit);
@@ -51,6 +50,14 @@ export function materializeXlsxWorkbookAst(ast, sourceEntries, options = {}, kee
   }
   for (const edits of Map.groupBy(ast.rowEdits, edit => edit.sheetId).values()) {
     applyXlsxWorksheetRowPropertiesEdits(entries, edits);
+  }
+  const visibilityEdits = new Set([
+    ...ast.filterEdits.map(edit => edit.sheetId),
+    ...ast.rowEdits.filter(edit => 'hidden' in edit).map(edit => edit.sheetId),
+  ]);
+  for (const sheetId of visibilityEdits) {
+    const worksheet = ast.worksheets.get(sheetId);
+    if (worksheet?.filterVisibility) writeXlsxRowVisibilitySource(entries, worksheet);
   }
   materializeWorksheetProperties(entries, ast, options);
   materializeWorksheetViews(entries, ast, options);
@@ -208,10 +215,6 @@ function columnRangeCommand(sheetId, min, max, range) {
   }
   if (range.outlineLevel > 0) command.outlineLevel = range.outlineLevel;
   return command;
-}
-
-function cloneEntries(entries) {
-  return new Map([...entries].map(([partPath, bytes]) => [partPath, Buffer.from(bytes)]));
 }
 
 function assertAst(ast) {

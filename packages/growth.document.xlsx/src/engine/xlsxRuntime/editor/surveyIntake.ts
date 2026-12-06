@@ -3,8 +3,8 @@ import type { DocumentFields } from '@mokrew/contracts/document-engine';
 import { readOoxmlArchive } from '@mokrew/document/opc/opc/package';
 import { parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
 import { childOoxmlElements, decodeOoxmlXmlSource, firstOoxmlElement, getOoxmlAttribute, parseOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
-import { parseXlsxWorkbookAst } from './workbookAst.js';
-import { planXlsxRecordForm } from './recordForm.js';
+import { parseXlsxWorkbookAst } from '../parser/workbook.js';
+import { planXlsxRecordForm } from '../ast/recordForm.js';
 
 type Entries = ReadonlyMap<string,Uint8Array>;
 type Link = {type:string;targetMode:'Internal'|'External';resolvedTarget:string};

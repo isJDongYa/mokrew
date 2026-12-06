@@ -1,3 +1,4 @@
+import { diffXlsxPartState, readXlsxPackageGraph, readXlsxPartTree, snapshotXlsxPartState, writeXlsxPartTree } from '../opc/partTrees.js';
 import { posix as path } from 'node:path';
 import type { DocumentFields } from '@mokrew/contracts/document-engine';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
@@ -66,7 +67,7 @@ export function exportXlsxWorksheetCopy(entries:Map<string,Uint8Array>,ast:Sourc
   if (!selected || selected.kind!=='worksheet' || ast.worksheets.get(selected.id)?.opaqueSource) throw new Error('请选择可解析的普通工作表。');
   if (ast.workbook.security?.protection?.lockStructure) throw new Error('当前来源工作簿的结构受保护。');
   const sheet=selected;
-  const pack=parseOoxmlPackageModel(entries);
+  const pack=readXlsxPackageGraph(entries);
   const inspection=inspectXlsxPackage(entries,pack);
   const ns=inspection.profile.spreadsheetml;
   const sourceDateSystem=ast.workbook.properties.dateSystem;
@@ -74,10 +75,10 @@ export function exportXlsxWorksheetCopy(entries:Map<string,Uint8Array>,ast:Sourc
   const sourceStyle=ast.textResources?.styles;
   const theme=ast.textResources?.theme;
   const worksheet= parseXlsxWorksheetModel(entries,sheet.id,undefined);
-  const styleRoot=inspection.parts.styles ? root(parseOoxmlXml(readArchiveText(entries,inspection.parts.styles),inspection.parts.styles)) : undefined;
+  const styleRoot=inspection.parts.styles ? root(readXlsxPartTree(entries, inspection.parts.styles)) : undefined;
   const sourceDxfs=children(children(styleRoot,ns,'dxfs')[0],ns,'dxf');
   const strings=inspection.parts.sharedStrings
-    ? root(parseOoxmlXml(readArchiveText(entries,inspection.parts.sharedStrings),inspection.parts.sharedStrings)) : undefined;
+    ? root(readXlsxPartTree(entries, inspection.parts.sharedStrings)) : undefined;
   const sharedStrings=children(strings,ns,'si');
   const styles:Record<string,DocumentFields>={};
   const differentials:Record<string,string>={};
@@ -116,7 +117,7 @@ export function exportXlsxWorksheetCopy(entries:Map<string,Uint8Array>,ast:Sourc
     const part:TransferPart={name,contentType,base64:'',relationships:[]};
     parts.set(name,part);
     if (name.endsWith('.xml')) {
-      const document=parseOoxmlXml(readArchiveText(entries,name),name);
+      const document=readXlsxPartTree(entries, name);
       visitOoxmlElements(document,(element:Tree)=>{
         if (formulaNodes.has(element.name.localName)) inspectFormula(text(element));
         const location=getOoxmlAttribute(element,undefined,'location');
@@ -191,7 +192,7 @@ export function importXlsxWorksheetCopy(entries:Map<string,Uint8Array>,command:D
   const transfer=command.transfer as WorksheetTransfer | undefined;
   if (!transfer || !Array.isArray(transfer.parts) || !transfer.parts.length || transfer.parts.length>limits.parts
       || typeof transfer.name!=='string' || !['1900','1904'].includes(transfer.sourceDateSystem)) throw new Error('缺少有效的原生工作表复制内容。');
-  const before=new Map(entries);
+  const before = snapshotXlsxPartState(entries);
   const workbook=inspectXlsxPackage(entries);
   if (workbook.profile.spreadsheetml!==transfer.namespace) throw new Error('请将两个工作簿另存为相同的 OOXML 一致性格式后再复制工作表。');
   let bytes=0;
@@ -209,7 +210,7 @@ export function importXlsxWorksheetCopy(entries:Map<string,Uint8Array>,command:D
   const created=applyXlsxWorksheetTransferParts(entries,transfer,preferred);
   for (const name of created.parts as Set<string>) {
     if (!name.endsWith('.xml')) continue;
-    const document=parseOoxmlXml(readArchiveText(entries,name),name);
+    const document=readXlsxPartTree(entries, name);
     visitOoxmlElements(document,(element:Tree)=>{
       if (element.name.namespaceUri===transfer.namespace && name===created.partPath) {
         const attr=cellStyleAttributes[element.name.localName];
@@ -236,14 +237,14 @@ export function importXlsxWorksheetCopy(entries:Map<string,Uint8Array>,command:D
       const location=getOoxmlAttribute(element,undefined,'location');
       if (element.name.localName==='hyperlink' && location) setOoxmlAttribute(element,rawAttr('location'),rewriteXlsxFormulaSheetReference(location,transfer.name,created.name));
     });
-    writeArchiveText(entries,name,serializeOoxmlXml(document));
+    writeXlsxPartTree(entries, name, document);
   }
   parseXlsxWorksheetModel(entries,created.sheetId,undefined);
-  return [...new Set([...before.keys(),...entries.keys()])].filter(path=>before.get(path)!==entries.get(path));
+  return diffXlsxPartState(before, entries);
 }
 
 function workbookDateSystem(entries:Map<string,Uint8Array>,part:string,namespace:string):DateSystem {
-  const xml=parseOoxmlXml(readArchiveText(entries,part),part);
+  const xml=readXlsxPartTree(entries, part);
   const properties=firstOoxmlElement(root(xml),namespace,'workbookPr');
   return ['1','true'].includes(getOoxmlAttribute(properties,undefined,'date1904')) ? '1904' : '1900';
 }

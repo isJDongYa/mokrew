@@ -1,5 +1,6 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/hyperlink.mjs
+import { readXlsxPackageGraph } from '../opc/partTrees.js';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { getOoxmlAttribute, childOoxmlElements } from '@mokrew/document/opc/ooxml/xmlAst';
@@ -23,7 +24,7 @@ export function parseXlsxWorksheetHyperlinks(entries, container, context) {
         || element.name.localName !== 'hyperlink')) {
         throw new Error('XLSX hyperlinks contains an unsupported child element');
     }
-    const relationships = parseOoxmlPackageModel(entries).relationshipSets
+    const relationships = readXlsxPackageGraph(entries).relationshipSets
         .find(({ sourcePart }) => sourcePart === context.worksheetPart)?.relationships ?? [];
     const output = [];
     for (const element of elements) {

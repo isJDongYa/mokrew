@@ -98,8 +98,15 @@ export async function checkXlsxEditorIsolation({activeDocument,evaluate,until,hi
   const value=(book,id,ref)=>book.ast().worksheets.get(id).cells.find(item=>item.reference===ref)?.content?.value?.text;
   assert.equal(value(keyboardSaved,firstSheet,'F8'),'Keyboard round trip');
   keyboardSaved.close();
+  await shot('xlsx-keyboard-native-save');
+  passed('XLSX-V404');
 
   await location('E6');
+  await until(()=>evaluate(`new Promise(resolve=>{
+    const start=${ui(formulaField + ':not([readonly])')};
+    requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(Boolean(start?.isConnected
+      && start===${ui(formulaField + ':not([readonly])')}))));
+  })`),'the formula bar has accepted the saved workbook revision');
   await pressEnter(formulaField,'First file draft only');
   await gridValue(firstName,'E6','First file draft only');
   await valueOf(zoom,'125%');
@@ -186,5 +193,5 @@ export async function checkXlsxEditorIsolation({activeDocument,evaluate,until,hi
   if(savedChecklistSamples) for (const [index,path] of paths.entries()) {
     copyFileSync(path,join(savedChecklistSamples,'xlsx-isolated-'+(index+1)+'-reopened.xlsx'));
   }
-  passed('XLSX-V404','XLSX-V405','XLSX-V406');
+  passed('XLSX-V405','XLSX-V406');
 }

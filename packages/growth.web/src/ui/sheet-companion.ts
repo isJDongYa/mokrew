@@ -4,7 +4,8 @@ import { mountSheetView } from './sheet-view.js';
 import type { Workbench } from './web.js';
 
 type Mode = 'new' | 'compare';
-type Source = Pick<Parameters<typeof mountSheetView>[3], 'sheets' | 'definedNames' | 'referenceMode' | 'customViews' | 'read' | 'picture' | 'pictureUrl' | 'signal'>;
+type Source = Pick<Parameters<typeof mountSheetView>[3], 'sheets' | 'definedNames' | 'referenceMode' | 'customViews'
+  | 'read' | 'picture' | 'pictureUrl' | 'signal' | 'revision'>;
 type Choices = Source & { current: () => number; comparisonChanged: () => void };
 
 export function createSheetCompanion(app: Workbench, center: HTMLElement, key: string, options: Choices) {
@@ -58,7 +59,7 @@ export function createSheetCompanion(app: Workbench, center: HTMLElement, key: s
     comparingIndex = kind === 'compare' ? index : undefined;
     view = mountSheetView(app,content,tools,{
       sheets:options.sheets, definedNames:options.definedNames, customViews:options.customViews, referenceMode:options.referenceMode,
-      signal:abort.signal, initial:index, statusTools, editable:false, storage:key + ':view',
+      signal:abort.signal, revision:options.revision, initial:index, statusTools, editable:false, storage:key + ':view',
       select: selected => {
         localStorage.setItem(key + ':index',String(selected));
         if (kind !== 'compare') return;

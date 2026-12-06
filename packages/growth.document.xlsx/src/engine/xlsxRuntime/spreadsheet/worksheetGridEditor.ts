@@ -1,7 +1,7 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/worksheetGridEditor.mjs
-import { readArchiveText, writeArchiveText } from '@mokrew/document/opc/opc/package';
-import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName, parseOoxmlXml, serializeOoxmlXml, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
+import { diffXlsxPartState, readXlsxPartTree, snapshotXlsxPartState, writeXlsxPartTree } from '../opc/partTrees.js';
+import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
 import { formatXlsxCellReference, parseXlsxCellRangeReference, parseXlsxCellReference, } from './cellReference.js';
 import { inspectXlsxPackage } from './package.js';
 import { parseXlsxWorkbookModel } from './workbookModel.js';
@@ -29,8 +29,7 @@ export function applyXlsxWorksheetCellPropertiesEdit(entries, edit) {
     const metadata = parseXlsxMetadataModel(entries);
     validateMetadataReference(edit.cellMetadataIndex, metadata?.cellMetadata.length ?? 0, 'cellMetadataIndex');
     validateMetadataReference(edit.valueMetadataIndex, metadata?.valueMetadata.length ?? 0, 'valueMetadataIndex');
-    const source = readArchiveText(entries, sheet.partPath);
-    const document = parseOoxmlXml(source, sheet.partPath);
+    const document = readXlsxPartTree(entries, sheet.partPath);
     const root = document.children.find((node) => node.kind === 'element');
     if (!root || root.name.namespaceUri !== inspection.profile.spreadsheetml || root.name.localName !== 'worksheet') {
         throw new Error(`XLSX worksheet root is invalid: ${sheet.partPath}`);
@@ -48,14 +47,12 @@ export function applyXlsxWorksheetCellPropertiesEdit(entries, edit) {
     if (xlsxRowHasNoSemanticContent(row))
         sheetData.children.splice(sheetData.children.indexOf(row), 1);
     updateXlsxWorksheetDimension(root, sheetData, inspection.profile.spreadsheetml);
-    const serialized = serializeOoxmlXml(document);
-    if (serialized === source)
+    if (!writeXlsxPartTree(entries, sheet.partPath, document))
         return Object.freeze([]);
-    writeArchiveText(entries, sheet.partPath, serialized);
     return Object.freeze([sheet.partPath]);
 }
 export function applyXlsxWorksheetTypedCellEdit(entries, edit, nativeMetadata) {
-    const before = new Map(entries);
+    const before = snapshotXlsxPartState(entries);
     if (!edit.sheetId)
         throw new TypeError('XLSX worksheet sheetId must not be empty');
     const reference = parseXlsxCellReference(edit.cell);
@@ -69,8 +66,7 @@ export function applyXlsxWorksheetTypedCellEdit(entries, edit, nativeMetadata) {
     if (sheet.kind !== 'worksheet')
         throw new Error(`XLSX ${sheet.kind} does not expose editable cells: ${sheet.name}`);
     const existingModel = parseXlsxWorksheetModel(entries, edit.sheetId);
-    const source = readArchiveText(entries, sheet.partPath);
-    const document = parseOoxmlXml(source, sheet.partPath);
+    const document = readXlsxPartTree(entries, sheet.partPath);
     const root = document.children.find((node) => node.kind === 'element');
     if (!root || root.name.namespaceUri !== inspection.profile.spreadsheetml || root.name.localName !== 'worksheet') {
         throw new Error(`XLSX worksheet root is invalid: ${sheet.partPath}`);
@@ -118,9 +114,7 @@ export function applyXlsxWorksheetTypedCellEdit(entries, edit, nativeMetadata) {
     if (xlsxRowHasNoSemanticContent(row))
         sheetData.children.splice(sheetData.children.indexOf(row), 1);
     updateXlsxWorksheetDimension(root, sheetData, inspection.profile.spreadsheetml);
-    const serialized = serializeOoxmlXml(document);
-    if (serialized !== source)
-        writeArchiveText(entries, sheet.partPath, serialized);
+    writeXlsxPartTree(entries, sheet.partPath, document);
     if (!nativeMetadata) applyXlsxMetadataCellOperation(entries, sheet.partPath, [edit.cell], edit.content.kind === 'blank' ? 'clearContents' : 'edit', edit.formula?.kind === 'dynamicArray' ? ['vm'] : ['cm', 'vm']);
     if (!nativeMetadata && edit.formula?.kind === 'normal') {
         applyXlsxFormulaMetadataAssignment(entries, {
@@ -134,7 +128,7 @@ export function applyXlsxWorksheetTypedCellEdit(entries, edit, nativeMetadata) {
         cleanupUnusedXlsxDynamicArrayMetadata(entries, inspection);
     }
     parseXlsxWorksheetModel(entries, edit.sheetId);
-    return Object.freeze(changedArchiveParts(before, entries));
+    return Object.freeze(diffXlsxPartState(before, entries));
 }
 const MAX_FORMULA_GROUP_CELLS = 100_000;
 function synchronizeSharedFormulaFollowers(sheetData, namespaceUri, masterCell, sharedIndex, rawRange) {
@@ -195,21 +189,6 @@ function removeFormulaElement(cell, namespaceUri) {
 function removeCellChildren(cell, namespaceUri, names) {
     cell.children = cell.children.filter((node) => !(node.kind === 'element'
         && node.name.namespaceUri === namespaceUri && names.has(node.name.localName)));
-}
-function changedArchiveParts(before, after) {
-    const paths = new Set([...before.keys(), ...after.keys()]);
-    return [...paths].filter((partPath) => !sameBytes(before.get(partPath), after.get(partPath))).sort();
-}
-function sameBytes(left, right) {
-    if (left === right)
-        return true;
-    if (!left || !right || left.byteLength !== right.byteLength)
-        return false;
-    for (let index = 0; index < left.byteLength; index += 1) {
-        if (left[index] !== right[index])
-            return false;
-    }
-    return true;
 }
 function validateCellPropertiesEdit(edit) {
     if (!edit.sheetId)

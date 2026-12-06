@@ -1,9 +1,9 @@
+import { readXlsxPackageGraph, readXlsxPartTree, writeXlsxPartTree, xlsxPartDrafts } from '../opc/partTrees.js';
 import { posix } from 'node:path';
-import { readArchiveText, writeArchiveText } from '@mokrew/document/opc/opc/package';
 import { updateOoxmlContentTypes } from '@mokrew/document/opc/ooxml/contentTypes';
 import { parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
 import { updateOoxmlRelationships } from '@mokrew/document/opc/ooxml/relationships';
-import { firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName, parseOoxmlXml, serializeOoxmlXml, setOoxmlAttribute,
+import { firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName, setOoxmlAttribute,
   visitOoxmlElements } from '@mokrew/document/opc/ooxml/xmlAst';
 import { inspectXlsxPackage } from './package.js';
 import { parseXlsxWorkbookModel } from './workbookModel.js';
@@ -22,13 +22,12 @@ export function applyXlsxWorksheetBackground(entries: Map<string,Uint8Array>, co
   if (!sheet || sheet.kind !== 'worksheet') throw new Error('只有普通工作表可以设置背景图。');
   const namespace = pack.profile.spreadsheetml;
   const relationshipNamespace = pack.profile.relationshipAttributes;
-  const source = readArchiveText(entries,sheet.partPath);
-  const xml = parseOoxmlXml(source,sheet.partPath);
+  const xml = readXlsxPartTree(entries, sheet.partPath);
   const root = (xml.children as XmlNode[]).find((item):item is XmlElement=>item.kind==='element');
   if (!root || root.name.localName!=='worksheet' || root.name.namespaceUri!==namespace) throw new Error('Invalid worksheet root');
   const previous = firstOoxmlElement(root,namespace,'picture');
   if (!previous && image===null) return;
-  const packageModel = parseOoxmlPackageModel(entries);
+  const packageModel = readXlsxPackageGraph(entries);
   const relationships: readonly Link[] = packageModel.relationshipSets.find(set=>set.sourcePart===sheet.partPath)?.relationships ?? [];
   const previousId = previous && getOoxmlAttribute(previous,relationshipNamespace,'id');
   const resource = relationships.find(entry=>entry.id===previousId && entry.type.endsWith('/image'));
@@ -56,7 +55,7 @@ export function applyXlsxWorksheetBackground(entries: Map<string,Uint8Array>, co
     while (entries.has(path())) suffix++;
     const imagePart = path();
     entries.set(imagePart,bytes);
-    updateOoxmlContentTypes(entries,{overrides:{[imagePart]:media.mimeType!}});
+    updateOoxmlContentTypes(entries,{overrides:{[imagePart]:media.mimeType!}}, xlsxPartDrafts(entries));
     let next = 1;
     const used = new Set(relationships.map(entry=>entry.id));
     while (used.has('rIdSheetBackground'+next)) next++;
@@ -70,11 +69,11 @@ export function applyXlsxWorksheetBackground(entries: Map<string,Uint8Array>, co
       child.kind==='element' && child.name?.namespaceUri===namespace && (xlsxWorksheetChildOrder(child.name.localName) ?? -1)>index);
     root.children.splice(nextChild<0?root.children.length:nextChild,0,background);
   }
-  writeArchiveText(entries,sheet.partPath,serializeOoxmlXml(xml));
-  if (removeIds.length || links.length) updateOoxmlRelationships(entries,sheet.partPath,{removeIds,upsert:links});
-  if (resource?.targetMode==='Internal' && removeIds.length && !parseOoxmlPackageModel(entries).relationshipSets
+  writeXlsxPartTree(entries, sheet.partPath, xml);
+  if (removeIds.length || links.length) updateOoxmlRelationships(entries,sheet.partPath,{removeIds,upsert:links}, xlsxPartDrafts(entries));
+  if (resource?.targetMode==='Internal' && removeIds.length && !readXlsxPackageGraph(entries).relationshipSets
       .some(set=>set.relationships.some((entry:Link)=>entry.targetMode==='Internal' && entry.resolvedTarget===resource.resolvedTarget))) {
     entries.delete(resource.resolvedTarget);
-    updateOoxmlContentTypes(entries,{cleanupOrphans:true});
+    updateOoxmlContentTypes(entries,{cleanupOrphans:true}, xlsxPartDrafts(entries));
   }
 }

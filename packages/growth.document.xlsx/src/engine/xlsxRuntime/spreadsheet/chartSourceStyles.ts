@@ -1,6 +1,6 @@
+import { inspectXlsxPartTree } from '../opc/partTrees.js';
 import { ooxmlContentTypeForPart, type parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
-import { readArchiveText } from '@mokrew/document/opc/opc/package';
-import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, parseOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
+import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 
 const styleNamespace = 'http://schemas.microsoft.com/office/drawing/2012/chartStyle';
 const relationPrefix = 'http://schemas.microsoft.com/office/2012/relationships/';
@@ -12,7 +12,7 @@ type Package = ReturnType<typeof parseOoxmlPackageModel>;
 
 function root(entries: Map<string, Uint8Array>, part: string): Element | undefined {
   if (!entries.has(part)) return;
-  try { return parseOoxmlXml(readArchiveText(entries, part), part).children.find((node: { kind: string }) => node.kind === 'element') as Element | undefined }
+  try { return inspectXlsxPartTree(entries, part).children.find((node: { kind: string }) => node.kind === 'element') as Element | undefined }
   catch { return undefined }
 }
 function attr(element: Element | undefined, name: string): string | undefined { return getOoxmlAttribute(element, '', name) }

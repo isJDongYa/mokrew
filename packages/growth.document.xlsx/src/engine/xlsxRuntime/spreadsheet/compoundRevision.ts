@@ -1,9 +1,9 @@
+import { readXlsxPartTree, writeXlsxPartTree, xlsxPartDrafts } from '../opc/partTrees.js';
 import { posix as path } from 'node:path';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
-import { readArchiveText,writeArchiveText } from '@mokrew/document/opc/opc/package';
 import { updateOoxmlContentTypes } from '@mokrew/document/opc/ooxml/contentTypes';
 import { updateOoxmlRelationships } from '@mokrew/document/opc/ooxml/relationships';
-import { firstOoxmlElement,getOoxmlAttribute,ooxmlName,parseOoxmlXml,serializeOoxmlXml,setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
+import { firstOoxmlElement,getOoxmlAttribute,ooxmlName,setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { inspectXlsxPackage } from './package.js';
 import type { XlsxWorkbookRevisionHistory } from './revisionHistory.js';
 
@@ -68,7 +68,7 @@ export function appendXlsxCompoundRevision(entries:Map<string,Uint8Array>,before
   const { profile }=inspectXlsxPackage(entries);
   const ns=profile.spreadsheetml;
   const headerPart=previous.partPath;
-  const document=parseOoxmlXml(readArchiveText(entries,headerPart),headerPart);
+  const document=readXlsxPartTree(entries, headerPart);
   const root=firstOoxmlElement(document,ns,'headers');
   if (!root) throw new Error('无法读取原生工作簿修订表。');
   const node=(name:string,attributes:Record<string,string>={},children:unknown[]=[])=>({kind:'element',
@@ -107,10 +107,10 @@ export function appendXlsxCompoundRevision(entries:Map<string,Uint8Array>,before
   setOoxmlAttribute(root,key('version'),String(previous.version+1));
   setOoxmlAttribute(root,key('revisionId'),String(last));
   setOoxmlAttribute(root,key('diskRevisions'),'1');
-  writeArchiveText(entries,headerPart,serializeOoxmlXml(document));
-  writeArchiveText(entries,logPart,serializeOoxmlXml({children:[log]}));
-  updateOoxmlRelationships(entries,headerPart,{upsert:[{id:rId,type:profile.documentRelationships+'/revisionLog',target:logName,targetMode:'Internal'}]});
-  updateOoxmlContentTypes(entries,{overrides:{[logPart]:reviewLogContentType}});
+  writeXlsxPartTree(entries, headerPart, document);
+  writeXlsxPartTree(entries, logPart, {children:[log]});
+  updateOoxmlRelationships(entries,headerPart,{upsert:[{id:rId,type:profile.documentRelationships+'/revisionLog',target:logName,targetMode:'Internal'}]}, xlsxPartDrafts(entries));
+  updateOoxmlContentTypes(entries,{overrides:{[logPart]:reviewLogContentType}}, xlsxPartDrafts(entries));
   const relation=path.join(path.dirname(headerPart),'_rels',path.basename(headerPart)+'.rels');
   return ['[Content_Types].xml',headerPart,logPart,relation];
 }

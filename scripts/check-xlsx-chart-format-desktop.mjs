@@ -6,7 +6,7 @@ import { chartFormatFixture, dualChartTitle, elementsChartTitle, verifyChartForm
 export const chartFormatFixtures = [chartFormatFixture];
 
 export async function checkXlsxChartFormat({ openOffice, reopenSavedOffice, saveDocument, evaluate, ui, until, shot, hit,
-  resize, toggleMax, valueOf, waitForForm, gridValue, project, savedChecklistSamples, passed }) {
+  resize, toggleMax, valueOf, waitForForm, gridValue, project, savedChecklistSamples, passed, call, mouseClick }) {
   const native = join(project, chartFormatFixture);
   const grid = '.worksheet-grid';
   const plot = title => '.worksheet-drawing canvas[aria-label=' + JSON.stringify(title) + ']';
@@ -106,6 +106,22 @@ export async function checkXlsxChartFormat({ openOffice, reopenSavedOffice, save
   assert.deepEqual(reopened,bounds);
   await gridValue('Series controls','A1');
   await elementState('reopened');
+  await hit('edit the saved chart through its drawing handles','button.document-mode[aria-label="编辑"]');
+  const chart = object(elementsChartTitle);
+  await until(()=>evaluate('Boolean('+ui(chart+' canvas')+')'),'the chart is selectable in edit mode');
+  await mouseClick(chart);
+  const grip = chart+' .worksheet-drawing-handle[data-x="right"][data-y="center"]';
+  const beforeChart = await evaluate(ui(chart)+'.getBoundingClientRect().width');
+  const from = await evaluate('(() => {const box='+ui(grip)+'.getBoundingClientRect();return { x:box.left+box.width/2,y:box.top+box.height/2 };})()');
+  const to = {x:from.x+40,y:from.y};
+  await call('Input.dispatchMouseEvent',{type:'mousePressed',...from,button:'left',buttons:1,clickCount:1});
+  await call('Input.dispatchMouseEvent',{type:'mouseMoved',...to,button:'left',buttons:1});
+  await call('Input.dispatchMouseEvent',{type:'mouseReleased',...to,button:'left',clickCount:1});
+  await saveDocument();
+  await reopenSavedOffice(chartFormatFixture,grid);
+  await gridValue('Series controls','A1');
+  await until(()=>evaluate(ui(plot(elementsChartTitle))+'?.getBoundingClientRect().width > '+(beforeChart+20)),
+    'the chart edge was resized and retained after save');
   await toggleMax(false);
   await resize(1280,900);
   passed('XLSX-E258','XLSX-E259','XLSX-E261','XLSX-E262','XLSX-E263');

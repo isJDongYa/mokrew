@@ -1,7 +1,7 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/formulaReferences.mjs
-import { readArchiveText, writeArchiveText } from '@mokrew/document/opc/opc/package';
-import { ooxmlName, parseOoxmlXml, serializeOoxmlXml, setOoxmlAttribute, visitOoxmlElements, } from '@mokrew/document/opc/ooxml/xmlAst';
+import { readXlsxPartTree, writeXlsxPartTree } from '../opc/partTrees.js';
+import { ooxmlName, setOoxmlAttribute, visitOoxmlElements, } from '@mokrew/document/opc/ooxml/xmlAst';
 import { formatXlsxCellReference, parseXlsxCellReference, MAX_XLSX_COLUMN, MAX_XLSX_ROW } from './cellReference.js';
 import { transformXlsxGridCoordinate, transformXlsxGridInterval, validateXlsxGridMutation } from './referenceTransform.js';
 const FORMULA_ELEMENT_NAMES = new Set([
@@ -442,8 +442,7 @@ export function rewriteXlsxSheetReferences(entries, oldName, newName, partPaths)
             continue;
         if (!partPath.endsWith('.xml') || partPath === '[Content_Types].xml')
             continue;
-        const source = readArchiveText(entries, partPath);
-        const document = parseOoxmlXml(source, partPath);
+        const document = readXlsxPartTree(entries, partPath);
         let changed = false;
         visitOoxmlElements(document, (element) => {
             if (FORMULA_ELEMENT_NAMES.has(element.name.localName)) {
@@ -461,7 +460,7 @@ export function rewriteXlsxSheetReferences(entries, oldName, newName, partPaths)
         });
         if (!changed)
             continue;
-        writeArchiveText(entries, partPath, serializeOoxmlXml(document));
+        writeXlsxPartTree(entries, partPath, document);
         changedParts.push(partPath);
     }
     return Object.freeze(changedParts);
@@ -474,8 +473,7 @@ export function rewriteXlsxExternalReferenceIndexes(entries, removedOneBasedInde
     for (const partPath of [...entries.keys()].sort()) {
         if (!partPath.endsWith('.xml') || partPath === '[Content_Types].xml')
             continue;
-        const source = readArchiveText(entries, partPath);
-        const document = parseOoxmlXml(source, partPath);
+        const document = readXlsxPartTree(entries, partPath);
         let changed = false;
         visitOoxmlElements(document, (element) => {
             if (FORMULA_ELEMENT_NAMES.has(element.name.localName)) {
@@ -501,7 +499,7 @@ export function rewriteXlsxExternalReferenceIndexes(entries, removedOneBasedInde
         });
         if (!changed)
             continue;
-        writeArchiveText(entries, partPath, serializeOoxmlXml(document));
+        writeXlsxPartTree(entries, partPath, document);
         changedParts.push(partPath);
     }
     return Object.freeze(changedParts);

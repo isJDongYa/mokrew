@@ -4,14 +4,15 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { arrayExpression,arrayResults,formulaGroupFixture,sharedExpression,sharedResults,verifyFormulaGroups } from './check-xlsx-formula-groups.mjs';
 
-export const xlsxFormulaGroupFixtures=[formulaGroupFixture];
+const formulaAuditFixture = 'xlsx-10-formula-auditing.xlsx';
+export const xlsxFormulaGroupFixtures=[formulaGroupFixture, formulaAuditFixture];
 const grid='.worksheet-grid:not([hidden])';
 const ribbon='.document-ribbon:not([hidden])';
 const panel='.sheet-formula-group[role=dialog]';
 const sheet='Grouped formulas';
 const sel=(part,label)=>part+'[aria-label='+JSON.stringify(label)+']';
 export async function checkXlsxFormulaGroups({openOffice,reopenSavedOffice,saveDocument,evaluate,until,activeDocument,host,
-  tree,project,gridValue,pressEnter,hit,ui,valueOf,resize,shot,passed,savedChecklistSamples}) {
+  tree,project,gridValue,pressEnter,hit,ui,valueOf,resize,shot,passed,savedChecklistSamples,toggleMax,mouseClick}) {
   const {createXlsxDocumentSession:open}=await import(pathToFileURL(join(tree,'node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/session.js')).href);
   const path=join(project,formulaGroupFixture);
   const select=(ref)=>pressEnter('.worksheet-formula > input:first-child',ref);
@@ -75,4 +76,72 @@ export async function checkXlsxFormulaGroups({openOffice,reopenSavedOffice,saveD
   await hit('close formula editor',sel(panel+' button','关闭'));
   if(savedChecklistSamples) copyFileSync(path,join(savedChecklistSamples,'xlsx-109-desktop-groups-reopened.xlsx'));
   passed('XLSX-E166','XLSX-E167','XLSX-V017');
+
+  const auditPath = join(project, formulaAuditFixture);
+  const auditName = 'Reference audit';
+  const auditId = 'workbook:sheet:1';
+  const audit = async (cell, sheetId = auditId) => (await host.runtime.dispatch('document.preview', {
+    id: await activeDocument(), view: 'formulaAudit', sheet: sheetId, cell, direction: 'precedents',
+  })).content;
+  await toggleMax(false);
+  await openOffice(formulaAuditFixture,grid);
+  assert.deepEqual((await audit('B7')).targets.map(target => target.name), ['Q1 data','Q2 data','Q3 data']);
+  assert.deepEqual((await audit('B10')).targets.map(target => [target.start, target.end]), [['C5','C5']]);
+  assert.deepEqual((await audit('B17')).syntax.expression.arguments.map(value => value.kind), ['boolean','missing','text']);
+  await edit();
+  await until(() => evaluate('Boolean(' + ui('.worksheet-formula-editing') + ')'), 'editable reference audit workbook');
+  await formulas();
+  const mixed = 'IFERROR(INDEX({TRUE,"cargo";#N/A,-1.25E+1},2,1),"blocked")';
+  await select('B25');
+  await until(() => evaluate(ui('td.worksheet-active-cell') + '?.dataset.cell === "B25"'), 'select the literal array sample cell');
+  await pressEnter('.worksheet-formula-editing > input:last-child', '=' + mixed);
+  await until(async () => (await audit('B25')).formula === mixed, 'commit the literal array source to the native AST');
+  const recalculate = ribbon + ' button[aria-label="重新计算"]:not(:disabled)';
+  await until(() => evaluate('Boolean(' + ui(recalculate) + ')'), 'the workbook recalculation button is ready');
+  const beforeCalculation = await revision();
+  await mouseClick(recalculate);
+  await until(async () => await revision() > beforeCalculation, 'workbook recalculation commits its native revision');
+  const rendered = async (sheetName, ref, expected) => {
+    const tab = sel('.worksheet-tab', sheetName);
+    if (await evaluate(ui(tab) + '?.getAttribute("aria-selected") !== "true"')) {
+      await hit('show worksheet ' + sheetName, tab);
+      await until(() => evaluate(ui(tab) + '?.getAttribute("aria-selected") === "true"'), 'paint worksheet ' + sheetName);
+    }
+    await select(ref);
+    const active = ui(grid + ' td.worksheet-active-cell[data-cell=' + JSON.stringify(ref) + ']');
+    await until(() => evaluate('Boolean(' + active + ')'), 'bring ' + ref + ' into the grid window');
+    let observed;
+    try {
+      await until(async () => {
+        observed = await evaluate(active + '?.textContent.trim()');
+        return observed === expected;
+      }, sheetName + '!' + ref + ' displays the calculated text ' + expected);
+    } catch (error) {
+      await shot('xlsx-10-reference-audit-value-mismatch');
+      throw new Error(error.message + ', observed ' + JSON.stringify(observed), { cause: error });
+    }
+  };
+  for (const [ref, expected] of [['B5','20'],['B7','91'],['B9','10'],['B10','5'],['B14','52'],['B18','4'],['B23','25'],['B25','blocked']]) {
+    await rendered(auditName,ref,expected);
+  }
+  await rendered('Q3 data','F5','58');
+  await rendered('Q3 data','H4','14');
+  await rendered('Q3 data','J5','87');
+  await rendered('Q3 data','M5','93');
+  await saveDocument();
+  const savedAudit = open(auditPath,readFileSync(auditPath));
+  const [auditSheet,,, groupSheet] = [...savedAudit.ast().worksheets.values()];
+  const sourceOf = (sheet, ref) => sheet.cells.find(cell => cell.reference === ref)?.formula;
+  assert.equal(sourceOf(auditSheet,'B25').text,mixed);
+  assert.equal(sourceOf(groupSheet,'F5').masterCell,'F4');
+  assert.equal(sourceOf(groupSheet,'H4').range.reference,'H4:H5');
+  assert.equal(sourceOf(groupSheet,'J4').inputCell1,'B4');
+  assert.equal(sourceOf(groupSheet,'L4').inputCell2,'C4');
+  savedAudit.close();
+  await reopenSavedOffice(formulaAuditFixture,grid);
+  await rendered(auditName,'B7','91');
+  await rendered(auditName,'B25','blocked');
+  await shot('xlsx-10-reference-audit-and-literal-arrays-reopened');
+  if(savedChecklistSamples) copyFileSync(auditPath,join(savedChecklistSamples,'xlsx-10-reference-audit-reopened.xlsx'));
+  passed(...Array.from({length:24},(_,index) => 'XLSX-P' + (175 + index)));
 }

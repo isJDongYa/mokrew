@@ -1,34 +1,34 @@
 import type { DocumentFields } from '@mokrew/contracts/document-engine';
 import type { SheetLayout, SheetMerge, SheetProtectionRanges, SheetView } from '@mokrew/document/sheet-layout';
 import { intersectsSheetMerge, sheetAddress, sheetAxes, sheetCellWritable, sheetColumn, sheetLimits, sheetRange, sheetSplitPanes } from '@mokrew/document/sheet-layout';
-import { createSheetPrintLayout, createSheetSelectionImage } from './printLayout.js';
+import { createSheetPrintLayout, createSheetSelectionImage } from '../ast/printLayout.js';
 import { cameraSourceRange } from '../spreadsheet/cameraDrawing.js';
 import { availableXlsxCellStyles } from '../spreadsheet/styles.js';
-import { projectXlsxMerges } from './mergedRanges.js';
+import { projectXlsxMerges } from '../ast/mergedRanges.js';
 import { projectXlsxWorksheetOutline } from '../spreadsheet/worksheetOutline.js';
-import { readXlsxFormulaAudit } from './formulaAudit.js';
-import { projectXlsxNumberFormatRows, readXlsxNumberFormatPreview, sheetNumberFormatRanges, xlsxNumberFormatSource } from './numberFormatView.js';
+import { readXlsxFormulaAudit } from '../ast/formulaAudit.js';
+import { projectXlsxNumberFormatRows, readXlsxNumberFormatPreview, sheetNumberFormatRanges, xlsxNumberFormatSource } from '../ast/numberFormatView.js';
 import { projectImplicitXlsxRowHeights } from '../spreadsheet/layoutMetrics.js';
-import { projectXlsxConditionalRows } from './conditionalView.js';
-import { planXlsxFill } from './selectionFill.js';
-import { readXlsxSpelling } from './spellingView.js';
-import { planXlsxFormulaFreeze } from './formulaFreeze.js';
-import { readXlsxSolver } from './solverView.js';
-import { readXlsxWhatIf } from './whatIfAnalysis.js';
+import { projectXlsxConditionalRows } from '../ast/conditionalView.js';
+import { planXlsxFill } from '../ast/selectionFill.js';
+import { readXlsxSpelling } from '../ast/spellingView.js';
+import { planXlsxFormulaFreeze } from '../ast/formulaFreeze.js';
+import { readXlsxSolver } from '../ast/solverView.js';
+import { readXlsxWhatIf } from '../ast/whatIfAnalysis.js';
 import { readXlsxFormulaGroup } from '../spreadsheet/formulaGroupEditor.js';
-import { searchXlsxWorkbook } from './searchView.js';
-import { planXlsxWorksheetSplit } from './selectionSplit.js';
-import { previewXlsxSmartFill } from './smartFill.js';
-import { copyXlsxSelection, planXlsxSelectionEdit, summarizeXlsxSelection } from './selectionView.js';
-import { xlsxFilterRgb, xlsxFilterVisibility } from './worksheetFilters.js';
+import { searchXlsxWorkbook } from '../ast/searchView.js';
+import { planXlsxWorksheetSplit } from '../ast/selectionSplit.js';
+import { previewXlsxSmartFill } from '../ast/smartFill.js';
+import { copyXlsxSelection, planXlsxSelectionEdit, summarizeXlsxSelection } from '../ast/selectionView.js';
+import { xlsxFilterChoices, xlsxFilterRgb, xlsxFilterVisibility } from '../ast/worksheetFilters.js';
 import { offlineFormulaSources } from '../spreadsheet/offlineFormulaSources.js';
 import { calculateXlsxModel, formulaText } from '../spreadsheet/formulaCalculation.js';
 import { formulaXlsxHyperlink } from '../spreadsheet/hyperlink.js';
 import type { XlsxFormulaEnvironment } from '../spreadsheet/formulaInformation.js';
-import { readXlsxRevisionHistory, xlsxRevisionSummary } from './revisionHistoryView.js';
-import { readXlsxPivotMetadata, readXlsxSlicerDrawing, readXlsxTimelineDrawing, xlsxPivotOutline } from './pivotMetadataView.js';
-import type { XlsxPivotMetadata } from './pivotMetadataView.js';
-import { xlsxPivotPresentation } from './pivotPresentation.js';
+import { readXlsxRevisionHistory, xlsxRevisionSummary } from '../ast/revisionHistoryView.js';
+import { readXlsxPivotMetadata, readXlsxSlicerDrawing, readXlsxTimelineDrawing, xlsxPivotOutline } from '../ast/pivotMetadataView.js';
+import type { XlsxPivotMetadata } from '../ast/pivotMetadataView.js';
+import { xlsxPivotPresentation } from '../ast/pivotPresentation.js';
 import type { XlsxWorkbookRevisionHistory } from '../spreadsheet/revisionHistory.js';
 
 type FormulaCacheState = { state:'cached'|'pending'; sources: string[] };
@@ -84,6 +84,7 @@ interface WorkbookAst {
     cells: { reference: string; row: number; column: number; formula?: { kind: string }; formulaMembership?: unknown; content?: {kind:string;value?:unknown} }[];
     cellPresentations?: Map<string,{ effectiveStyleIndex:number; resolvedStyle?:{protection?:{locked?:boolean}} }>; format?: SheetLayout; views?: SheetView[];
     autoFilter?: DocumentFields & {reference?: string; columns: readonly {criteria?: {kind: string; differentialFormatId?: number; cellColor?: boolean}}[]};
+    filterVisibility?: { manual: ReadonlySet<number>; excluded: ReadonlySet<number>; unattributed: ReadonlySet<number> };
     sortState?: DocumentFields; conditionalFormattingRules?: unknown[]; dataValidations?: unknown[]; dataValidationCollections?: DocumentFields; opaqueSource?: boolean;
     customProperties?: DocumentFields[]; customViews?: DocumentFields[]; protection?: DocumentFields; protectedRanges?: SheetProtectionRanges;
     mergedRanges?: { reference: string; topLeftCell: string; rowCount: number; columnCount: number }[] }>;
@@ -199,8 +200,8 @@ function sheetView(ast: WorkbookAst, sheet: Sheet, metrics: unknown, formula: Re
   const maxRow = merges.reduce((last, merge) => Math.max(last, merge.endRow), Math.max(sparkLimits.row, preview?.maxRow ?? 0, rows.at(-1)?.index ?? 0));
   const lastColumn = rows.reduce((last, row) => Math.max(last, row.cells.at(-1)?.column ?? 0), Math.max(1, preview?.maxColumn ?? 0));
   const maxColumn = merges.reduce((last, merge) => Math.max(last, merge.endColumn), Math.max(lastColumn, sparkLimits.column));
-  const manualHiddenRows = model?.autoFilter?.reference
-    ? [...xlsxFilterVisibility(model, ast.sharedStrings ?? [], ast.conditionalStyles).manual] : undefined;
+  const filterVisibility = model && (model.autoFilter || model.filterVisibility) ? xlsxFilterVisibility(model) : undefined;
+  const manualHiddenRows = filterVisibility ? [...filterVisibility.manual] : undefined;
   const autoFilter = model?.autoFilter && { ...model.autoFilter, columns:model.autoFilter.columns.map(column => {
     const { criteria } = column;
     const color = criteria?.kind === 'color' && criteria.differentialFormatId !== undefined
@@ -212,20 +213,23 @@ function sheetView(ast: WorkbookAst, sheet: Sheet, metrics: unknown, formula: Re
     { row: Math.max(1, rows.at(-1)?.index ?? 0), column: rows.reduce((last, row) => Math.max(last, row.cells.at(-1)?.column ?? 0), 1) });
   const axes = sheetAxes(layout);
   const view = model?.views?.[0];
+  const byIndex = new Map(rows.map(row => [row.index, row]));
   const outline = { ...sheet, layout, maxRow, maxColumn, usedCell, merges, tables: preview?.tables ?? [],
     tabColor: preview?.tabColor, tabColorRgb: preview?.tabColorRgb, backgroundResourceId: preview?.backgroundResourceId,
     customProperties: model?.customProperties, customViews: model?.customViews,
     drawings: sheetDrawings(ast, sheet, preview?.drawings ?? []), sparklines, review: preview?.review,
     spills: model?.cells.flatMap(cell => {
       const formula = cell.formula as { kind: string; range?: { reference: string } } | undefined;
-      return formula?.kind === 'dynamicArray' && formula.range ? [{ anchor: cell.reference, range: formula.range.reference }] : [];
+      if (formula?.kind !== 'dynamicArray' || !formula.range) return [];
+      const anchor = byIndex.get(cell.row)?.cells.find(item => item.ref === cell.reference);
+      return [{ anchor: cell.reference, range: formula.range.reference, blocked: anchor?.textKind === 'error' && anchor.value === '#SPILL!' }];
     }),
     protection: model?.protection, protectedRanges: model?.protectedRanges, printSettings: preview?.printSettings, view, autoFilter, sortState:model?.sortState,
     paneOrigins: view?.pane?.state === 'split' ? sheetSplitPanes(view, axes).panes : undefined,
-    manualHiddenRows, outlineGroups: projectXlsxWorksheetOutline(model), dataValidations: model?.dataValidations, dataValidationCollections: model?.dataValidationCollections,
+    manualHiddenRows, unattributedHiddenRows: filterVisibility ? [...filterVisibility.unattributed] : undefined,
+    outlineGroups: projectXlsxWorksheetOutline(model), dataValidations: model?.dataValidations, dataValidationCollections: model?.dataValidationCollections,
     conditionalFormattingRules: model?.conditionalFormattingRules, pivotReports: xlsxPivotOutline(ast.workbook.advancedData, sheet.partPath),
     pivotPresentation: xlsxPivotPresentation(ast.workbook.advancedData, sheet.partPath) };
-  const byIndex = new Map(rows.map(row => [row.index, row]));
   const names = ast.workbook.definedNames?.filter(value => value.scope.sheetId === sheet.id) ?? [];
   const area = names.find(value => value.type === 'printArea')?.formula;
   const titles = names.find(value => value.type === 'printTitles')?.formula;
@@ -298,7 +302,7 @@ export function readWorkbookView(ast: WorkbookAst, request: DocumentFields, metr
     return {reference,expression,steps:formulaTrace.steps,limited:formulaTrace.limit};
   }
   if (request.view === 'formulaAudit') {
-    const audit = readXlsxFormulaAudit(ast,request);
+    const audit = readXlsxFormulaAudit(ast,request,formulaEnvironment);
     if (request.direction!=='precedents') return audit;
     const key = String(request.sheet)+'!'+String(request.cell).replaceAll('$','').toUpperCase();
     const offlineFormula = workbookFormulaProjection(ast,formulaEnvironment)?.offline.get(key);
@@ -377,6 +381,11 @@ export function readWorkbookView(ast: WorkbookAst, request: DocumentFields, metr
   if (request.view === 'search') return searchXlsxWorkbook(views, ast.worksheets, ast.sharedStrings ?? [], request);
   const view = typeof request.sheet === 'string' ? views.get(request.sheet) : undefined;
   if (!view) throw new Error('找不到工作表');
+  if (request.view === 'filter-values') return xlsxFilterChoices(ast.worksheets.get(String(request.sheet)),request.columnId,
+    ast.sharedStrings ?? [],ast.conditionalStyles,(row: number,column: number) => {
+      const value = view.byIndex.get(row)?.cells.find(cell => cell.column === column)?.value;
+      return typeof value === 'string' || typeof value === 'number' ? String(value) : undefined;
+    });
   if (request.view === 'selection-summary') return summarizeXlsxSelection(view.rows, request);
   if (request.view === 'selection-smart-fill') {
     const mayWrite = (row: number, column: number) => {

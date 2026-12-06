@@ -1,8 +1,8 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/cellTransferEditor.mjs
-import { readArchiveText, writeArchiveText } from '@mokrew/document/opc/opc/package';
+import { diffXlsxPartState, readXlsxPartTree, snapshotXlsxPartState, writeXlsxPartTree } from '../opc/partTrees.js';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
-import { childOoxmlElements, cloneOoxmlNode, firstOoxmlElement, getOoxmlAttribute, ooxmlName, parseOoxmlXml, serializeOoxmlXml, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
+import { childOoxmlElements, cloneOoxmlNode, firstOoxmlElement, getOoxmlAttribute, ooxmlName, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
 import { formatXlsxCellReference, parseXlsxCellRangeReference, parseXlsxCellReference, } from './cellReference.js';
 import { translateXlsxFormulaA1References } from './formulaReferences.js';
 import { compactXlsxCellMetadata, copyXlsxCellMetadataAttributes, } from './metadataEditor.js';
@@ -27,7 +27,7 @@ export function applyXlsxMoveCellEdit(entries, edit, options = {}) {
     return applyXlsxCellTransfer(entries, { ...edit, kind: 'move' }, options);
 }
 function applyXlsxCellTransfer(entries, edit, options = {}) {
-    const before = new Map(entries);
+    const before = snapshotXlsxPartState(entries);
     validateTransfer(edit);
     if (edit.sourceSheetId === edit.destinationSheetId && edit.sourceCell === edit.destinationCell) {
         return Object.freeze([]);
@@ -44,7 +44,7 @@ function applyXlsxCellTransfer(entries, edit, options = {}) {
     const destinationCellModel = destinationModel.cells.find(({ reference }) => reference === edit.destinationCell);
     if (edit.kind === 'copy' && edit.paste === 'validation') {
         applyAssociatedDataValidationTransfer(entries, edit, sourceModel, destinationModel);
-        return Object.freeze(changedArchiveParts(before, entries));
+        return Object.freeze(diffXlsxPartState(before, entries));
     }
     assertFormulaGroupSafety(edit, sourceCellModel, destinationCellModel);
     if (edit.kind === 'move')
@@ -75,13 +75,10 @@ function applyXlsxCellTransfer(entries, edit, options = {}) {
         applyCopiedPayload(destinationElement, sourceSnapshot, edit.paste, sourceReference, destinationReference, inspection.profile.spreadsheetml);
         const metadata = parseXlsxMetadataModel(entries);
         if (metadata) {
-            const metadataSource = readArchiveText(entries, metadata.partPath);
-            const metadataDocument = parseOoxmlXml(metadataSource, metadata.partPath);
+            const metadataDocument = readXlsxPartTree(entries, metadata.partPath);
             const metadataRoot = requiredRoot(metadataDocument, inspection.profile.spreadsheetml, 'metadata', metadata.partPath);
             copyXlsxCellMetadataAttributes(sourceSnapshot, destinationSnapshot, destinationElement, metadata, metadataRoot, edit.paste);
-            const serialized = serializeOoxmlXml(metadataDocument);
-            if (serialized !== metadataSource)
-                writeArchiveText(entries, metadata.partPath, serialized);
+            writeXlsxPartTree(entries, metadata.partPath, metadataDocument);
         }
     }
     if (sourceSnapshot && sourceContext !== destinationContext && (edit.kind === 'move' || edit.paste !== 'formats')) {
@@ -90,9 +87,7 @@ function applyXlsxCellTransfer(entries, edit, options = {}) {
     for (const context of contexts.values()) {
         pruneEmptyCellsAndRows(context.sheetData, inspection.profile.spreadsheetml);
         updateXlsxWorksheetDimension(context.root, context.sheetData, inspection.profile.spreadsheetml);
-        const serialized = serializeOoxmlXml(context.document);
-        if (serialized !== context.source)
-            writeArchiveText(entries, context.sheet.partPath, serialized);
+        writeXlsxPartTree(entries, context.sheet.partPath, context.document);
     }
     if (parseXlsxMetadataModel(entries)) {
         compactXlsxCellMetadata(entries);
@@ -113,7 +108,7 @@ function applyXlsxCellTransfer(entries, edit, options = {}) {
     }
     if (destinationSheet.id !== sourceSheet.id)
         parseXlsxWorksheetModel(entries, destinationSheet.id);
-    return Object.freeze(changedArchiveParts(before, entries));
+    return Object.freeze(diffXlsxPartState(before, entries));
 }
 function retainTransferredNamespaces(source, reference, destination, destinationRow, destinationCell) {
     const row = resolveXlsxRows(source.sheetData, source.root.name.namespaceUri).find(item => item.index === reference.row)?.element;
@@ -647,13 +642,12 @@ function assertMetadataAdjustmentSafety(entries, cell, address) {
     }
 }
 function worksheetContext(entries, sheet, namespaceUri) {
-    const source = readArchiveText(entries, sheet.partPath);
-    const document = parseOoxmlXml(source, sheet.partPath);
+    const document = readXlsxPartTree(entries, sheet.partPath);
     const root = requiredRoot(document, namespaceUri, 'worksheet', sheet.partPath);
     const sheetData = firstOoxmlElement(root, namespaceUri, 'sheetData');
     if (!sheetData)
         throw new Error(`XLSX worksheet has no sheetData: ${sheet.partPath}`);
-    return { sheet, source, document, root, sheetData };
+    return { sheet, document, root, sheetData };
 }
 function findCell(context, reference) {
     const row = resolveXlsxRows(context.sheetData, context.root.name.namespaceUri)
@@ -740,18 +734,4 @@ function requiredRoot(document, namespaceUri, localName, partPath) {
         throw new Error(`XLSX ${localName} root is invalid: ${partPath}`);
     }
     return roots[0];
-}
-function changedArchiveParts(before, after) {
-    const paths = new Set([...before.keys(), ...after.keys()]);
-    return [...paths].filter((partPath) => !sameBytes(before.get(partPath), after.get(partPath))).sort();
-}
-function sameBytes(left, right) {
-    if (left === right)
-        return true;
-    if (!left || !right || left.byteLength !== right.byteLength)
-        return false;
-    for (let index = 0; index < left.byteLength; index += 1)
-        if (left[index] !== right[index])
-            return false;
-    return true;
 }

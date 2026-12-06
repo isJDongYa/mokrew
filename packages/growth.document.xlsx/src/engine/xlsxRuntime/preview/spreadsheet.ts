@@ -18,15 +18,15 @@ import { firstOoxmlElement, parseOoxmlXml } from '@mokrew/document/opc/ooxml/xml
 import { parseXlsxWorksheetDrawings } from '../spreadsheet/spreadsheetDrawing.js';
 import { parsePositiveInteger } from '@mokrew/document/opc/projection/pathUtils';
 import { findDescendant, getAttribute, getChild, getChildren, getRelationshipId, localName, parseRelationships, projectOoxmlXmlDocument, textContent } from '@mokrew/document/opc/projection/xml';
-export function parseWorkbookPreview(entries, addResource = () => '') {
+export function parseWorkbookPreview(entries, addResource = () => '', parsed = {}) {
     const pkg = officePackageFromArchive(entries);
     const inspection = inspectXlsxPackage(entries);
     const workbookPart = inspection.parts.workbook;
-    const workbookDocument = parseXlsxSemanticPart(pkg, workbookPart);
+    const workbookDocument = parseXlsxSemanticPart(pkg, workbookPart, parsed.readXmlPart);
     const workbookRelationships = parseRelationships(pkg, workbookPart);
-    const sharedStrings = parseXlsxSharedStringTable(entries)?.items ?? [];
-    const textResources = xlsxTextResources(entries);
-    const workbookModel = parseXlsxWorkbookModel(entries);
+    const sharedStrings = parsed.sharedStrings ?? parseXlsxSharedStringTable(entries)?.items ?? [];
+    const textResources = parsed.textResources ?? xlsxTextResources(entries);
+    const workbookModel = parsed.workbookModel ?? parseXlsxWorkbookModel(entries, parsed);
     const sheetNodes = getChildren(findDescendant(workbookDocument, 'sheets'), 'sheet');
     const sheets = sheetNodes.flatMap((sheetNode, position) => {
         const relationshipId = getRelationshipId(sheetNode) ?? '';
@@ -36,11 +36,19 @@ export function parseWorkbookPreview(entries, addResource = () => '') {
         }
         const workbookSheet = workbookModel.sheets.find(({ partPath }) => partPath === relationship.target);
         const worksheetModel = workbookSheet?.kind === 'worksheet'
-            ? parseXlsxWorksheetModel(entries, workbookSheet.id)
+            ? parsed.worksheets?.get(workbookSheet.id) ?? parseXlsxWorksheetModel(entries, workbookSheet.id, undefined, {
+                workbook: workbookModel, readXmlPart: parsed.readXmlPart,
+            })
             : undefined;
+        if (worksheetModel?.opaqueSource) {
+            return [{ ...workbookSheet, maxRow: 0, maxColumn: 0, rows: [],
+                diagnostics: ['The worksheet source is preserved as opaque content.'] }];
+        }
         const namespace = inspection.profile.spreadsheetml;
-        const source = workbookSheet?.kind === 'macroSheet' ? undefined : processMarkupCompatibility(
-            parseOoxmlXml(readArchiveText(entries, relationship.target), relationship.target), SUPPORTED_XLSX_NAMESPACES).children.find(node => node.kind === 'element');
+        const readSheet = () => parsed.readXmlPart?.(relationship.target)
+            ?? parseOoxmlXml(readArchiveText(entries, relationship.target), relationship.target);
+        const source = workbookSheet?.kind === 'macroSheet' || worksheetModel ? undefined
+            : processMarkupCompatibility(readSheet(), SUPPORTED_XLSX_NAMESPACES).children.find(node => node.kind === 'element');
         const sheetProperties = source && firstOoxmlElement(source, namespace, 'sheetPr');
         const colorNode = sheetProperties && firstOoxmlElement(sheetProperties, namespace, 'tabColor');
         const tabColor = worksheetModel?.properties.tabColor ?? (colorNode ? parseXlsxStyleColor(colorNode, 'sheet tab color') : undefined);
@@ -62,6 +70,7 @@ export function parseWorkbookPreview(entries, addResource = () => '') {
                 kind: workbookSheet?.kind,
                 tabColor,
                 addResource,
+                readXmlPart: parsed.readXmlPart,
                 advancedData: workbookModel.advancedData,
             })];
     });
@@ -80,7 +89,7 @@ export function parseWorkbookPreview(entries, addResource = () => '') {
     };
 }
 function parseWorksheet(pkg, worksheetPartPath, options) {
-    const worksheetDocument = parseXlsxSemanticPart(pkg, worksheetPartPath);
+    const worksheetDocument = parseXlsxSemanticPart(pkg, worksheetPartPath, options.readXmlPart);
     const paperImages = readSpreadsheetPaperImages(pkg, worksheetPartPath, worksheetDocument, options.addResource);
     const backgroundReference = getRelationshipId(findDescendant(worksheetDocument, 'picture'));
     const background = parseRelationships(pkg,worksheetPartPath).get(backgroundReference);
@@ -113,6 +122,7 @@ function parseWorksheet(pkg, worksheetPartPath, options) {
         .map(conversation => conversation.messages[0].id.toUpperCase()));
     const comments = (options.worksheetModel?.comments ?? [])
         .filter(comment => !threadIds.has(xlsxThreadPlaceholderId(comment.author.name))).map((comment) => ({
+        id: comment.id,
         ref: comment.reference,
         author: comment.author.name,
         text: comment.text.text,
@@ -343,7 +353,8 @@ function parseWorksheet(pkg, worksheetPartPath, options) {
             ...(drawing.attachmentPartPath ? { attachment: { name:drawing.name,kind:'embedded-package' } } : {}),
             ...(drawing.camera ? { camera:drawing.camera } : {}),
             ...(drawing.mimeType ? { mimeType: drawing.mimeType } : {}),
-            ...(drawing.resourcePartPath ? { resourceId: options.addResource(drawing.resourcePartPath) } : {}),
+            ...(drawing.resourceDiagnostic ? { resourceDiagnostic: drawing.resourceDiagnostic }
+                : drawing.resourcePartPath ? { resourceId: options.addResource(drawing.resourcePartPath) } : {}),
             ...(drawing.target ? { target: drawing.target } : {}),
             ...(drawing.chart ? { chart: drawing.chart } : {}),
             ...(drawing.slicerName ? { slicerName: drawing.slicerName } : {}),
@@ -691,11 +702,9 @@ function round(value, digits = 2) {
     const factor = 10 ** digits;
     return Math.round(value * factor) / factor;
 }
-function parseXlsxSemanticPart(pkg, partPath) {
-    const source = pkg.readText(partPath);
-    if (!source)
-        return null;
-    const document = parseOoxmlXml(source, partPath);
+function parseXlsxSemanticPart(pkg, partPath, readXmlPart) {
+    if (!pkg.hasPart(partPath)) return null;
+    const document = readXmlPart?.(partPath) ?? parseOoxmlXml(pkg.readText(partPath), partPath);
     return projectOoxmlXmlDocument(processMarkupCompatibility(document, SUPPORTED_XLSX_NAMESPACES));
 }
 function parseSpreadsheetCell(cellNode, options, fallbackRow, semanticCell, cellPresentation, showDataTypeIcons) {

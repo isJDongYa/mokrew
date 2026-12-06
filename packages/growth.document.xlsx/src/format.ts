@@ -7,6 +7,7 @@ import type { NativeSession } from '@mokrew/document/native';
 import { officePasswordRequiredCode } from '@mokrew/contracts/document-engine';
 import type { CanvasEnvironment } from '@mokrew/contracts/environment';
 import { sheetTextFont } from '@mokrew/document/xlsx/text-layout';
+import { readXlsxAgentView } from './engine/xlsxRuntime/ast/agentView.js';
 
 const release = (JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string }).version;
 
@@ -55,6 +56,7 @@ export function create(drawing?: CanvasEnvironment) {
       } } as unknown as NativeSession;
     },
     projection(value, request, signal) {
+      if (request.view === 'xlsx-agent-ast') return readXlsxAgentView(value.native?.ast?.(), request.selector);
       if (request.view === 'rtd-feed') return value.native?.readWorkbookView?.(request);
       if (request.view === 'sheet-copy-package') return value.native?.readWorkbookView?.(request);
       if (request.view === 'workbook-schema-validation') {
@@ -65,7 +67,7 @@ export function create(drawing?: CanvasEnvironment) {
         const sheet = value.native as (NativeSession & { inspectPackage(request: Record<string, unknown>, signal?: AbortSignal): WorkbookPackageView | WorkbookSourceView }) | undefined;
         return sheet?.inspectPackage(request, signal);
       }
-      if (['workbench', 'grid', 'print', 'camera', 'worksheet-attachment', 'search', 'solver', 'what-if', 'formula-group', 'selection-summary', 'selection-spelling', 'selection-copy', 'selection-edit', 'selection-fill', 'selection-smart-fill', 'selection-split', 'foreign-clipboard', 'foreign-paste', 'spillBlockers', 'formulaAudit', 'revisionHistory', 'number-format', 'formula-steps', 'validateInput', 'validationOptions', 'textToColumns', 'duplicateRows', 'duplicateCells', 'recordForm', 'categorizedSubtotal', 'xmlMap', 'shareRange', 'surveyIntake', 'consolidateRanges', 'cleanupPreview', 'pivotSource', 'pivotPlan', 'pivotDetails', 'pivotRevision', 'pivotSlicerOptions'].includes(String(request.view))) {
+      if (['workbench', 'grid', 'print', 'camera', 'worksheet-attachment', 'search', 'solver', 'what-if', 'formula-group', 'selection-summary', 'filter-values', 'selection-spelling', 'selection-copy', 'selection-edit', 'selection-fill', 'selection-smart-fill', 'selection-split', 'foreign-clipboard', 'foreign-paste', 'spillBlockers', 'formulaAudit', 'revisionHistory', 'number-format', 'formula-steps', 'validateInput', 'validationOptions', 'textToColumns', 'duplicateRows', 'duplicateCells', 'recordForm', 'categorizedSubtotal', 'xmlMap', 'shareRange', 'surveyIntake', 'consolidateRanges', 'cleanupPreview', 'pivotSource', 'pivotPlan', 'pivotDetails', 'pivotRevision', 'pivotSlicerOptions'].includes(String(request.view))) {
         return value.native?.readWorkbookView?.(request);
       }
       const page = request.sheet ? value.native?.readWorkbookPage?.({

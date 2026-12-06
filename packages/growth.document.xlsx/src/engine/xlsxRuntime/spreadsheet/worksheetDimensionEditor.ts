@@ -1,8 +1,8 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/worksheetDimensionEditor.mjs
-import { readArchiveText, writeArchiveText } from '@mokrew/document/opc/opc/package';
+import { readXlsxPartTree, writeXlsxPartTree } from '../opc/partTrees.js';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
-import { childOoxmlElements, cloneOoxmlNode, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName, parseOoxmlXml, serializeOoxmlXml, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
+import { childOoxmlElements, cloneOoxmlNode, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
 import { MAX_XLSX_COLUMN, MAX_XLSX_ROW } from './cellReference.js';
 import { inspectXlsxPackage } from './package.js';
 import { parseXlsxWorkbookModel } from './workbookModel.js';
@@ -16,8 +16,7 @@ export function applyXlsxWorksheetFormatPropertiesEdit(entries, edit) {
     const model = parseXlsxWorksheetModel(entries, edit.sheetId);
     if (!hasDefinedEdit(edit, ['sheetId']))
         return Object.freeze([]);
-    const source = readArchiveText(entries, target.partPath);
-    const { document, root } = worksheetDocument(source, target.partPath, target.namespaceUri);
+    const { document, root } = worksheetDocument(entries, target.partPath, target.namespaceUri);
     const format = ensureSheetFormat(root, target.namespaceUri, model.format?.defaultRowHeight ?? 15);
     setNullableAttribute(format, 'baseColWidth', edit.baseColumnWidth);
     setNullableAttribute(format, 'defaultColWidth', edit.defaultColumnWidth);
@@ -27,7 +26,7 @@ export function applyXlsxWorksheetFormatPropertiesEdit(entries, edit) {
     setNullableBoolean(format, 'thickTop', edit.thickTop);
     setNullableBoolean(format, 'thickBottom', edit.thickBottom);
     setNamespacedNumber(root, format, 'dyDescent', edit.dyDescent);
-    return writeIfChanged(entries, target.partPath, source, serializeOoxmlXml(document));
+    return Object.freeze(writeXlsxPartTree(entries, target.partPath, document) ? [target.partPath] : []);
 }
 export function applyXlsxWorksheetColumnPropertiesEdit(entries, edit) {
     return applyXlsxWorksheetColumnPropertiesEdits(entries, [edit]);
@@ -42,8 +41,7 @@ export function applyXlsxWorksheetColumnPropertiesEdits(entries, edits) {
         throw new Error('XLSX batched column property edits must target one worksheet');
     const target = worksheetTarget(entries, sheetId);
     const model = parseXlsxWorksheetModel(entries, sheetId);
-    const source = readArchiveText(entries, target.partPath);
-    const { document, root } = worksheetDocument(source, target.partPath, target.namespaceUri);
+    const { document, root } = worksheetDocument(entries, target.partPath, target.namespaceUri);
     const columns = ensureWorksheetChild(root, target.namespaceUri, 'cols');
     const existing = childOoxmlElements(columns, target.namespaceUri, 'col');
     const effective = new Array(MAX_XLSX_COLUMN + 1);
@@ -68,7 +66,7 @@ export function applyXlsxWorksheetColumnPropertiesEdits(entries, edits) {
         root.children.splice(root.children.indexOf(columns), 1);
     }
     updateOutlineCaches(root, target.namespaceUri, model.format?.defaultRowHeight ?? 15);
-    return writeIfChanged(entries, target.partPath, source, serializeOoxmlXml(document));
+    return Object.freeze(writeXlsxPartTree(entries, target.partPath, document) ? [target.partPath] : []);
 }
 export function applyXlsxWorksheetRowPropertiesEdit(entries, edit) {
     return applyXlsxWorksheetRowPropertiesEdits(entries, [edit]);
@@ -83,8 +81,7 @@ export function applyXlsxWorksheetRowPropertiesEdits(entries, edits) {
         throw new Error('XLSX batched row property edits must target one worksheet');
     const target = worksheetTarget(entries, sheetId);
     const model = parseXlsxWorksheetModel(entries, sheetId);
-    const source = readArchiveText(entries, target.partPath);
-    const { document, root } = worksheetDocument(source, target.partPath, target.namespaceUri);
+    const { document, root } = worksheetDocument(entries, target.partPath, target.namespaceUri);
     const sheetData = firstOoxmlElement(root, target.namespaceUri, 'sheetData');
     const originalRows = resolveXlsxRows(sheetData, target.namespaceUri);
     const rowsByIndex = new Map(originalRows.map(({ index, element }) => [index, element]));
@@ -111,7 +108,7 @@ export function applyXlsxWorksheetRowPropertiesEdits(entries, edits) {
     }
     updateRowChildren(sheetData, originalRows, rowsByIndex, target.namespaceUri);
     updateOutlineCaches(root, target.namespaceUri, model.format?.defaultRowHeight ?? 15);
-    return writeIfChanged(entries, target.partPath, source, serializeOoxmlXml(document));
+    return Object.freeze(writeXlsxPartTree(entries, target.partPath, document) ? [target.partPath] : []);
 }
 function validateFormatEdit(edit) {
     validateSheetId(edit.sheetId);
@@ -258,8 +255,8 @@ function worksheetTarget(entries, sheetId) {
         throw new Error(`XLSX ${sheet.kind} does not expose row or column dimensions: ${sheet.name}`);
     return { partPath: sheet.partPath, namespaceUri: inspection.profile.spreadsheetml };
 }
-function worksheetDocument(source, partPath, namespaceUri) {
-    const document = parseOoxmlXml(source, partPath);
+function worksheetDocument(entries, partPath, namespaceUri) {
+    const document = readXlsxPartTree(entries, partPath);
     const root = document.children.find((node) => node.kind === 'element');
     if (!root || root.name.namespaceUri !== namespaceUri || root.name.localName !== 'worksheet') {
         throw new Error(`XLSX worksheet root is invalid: ${partPath}`);
@@ -383,10 +380,4 @@ function hasDefinedEdit(edit, ignored) {
 }
 function isTrue(value) {
     return value === '1' || value === 'true' || value === 'on';
-}
-function writeIfChanged(entries, partPath, source, serialized) {
-    if (source === serialized)
-        return Object.freeze([]);
-    writeArchiveText(entries, partPath, serialized);
-    return Object.freeze([partPath]);
 }

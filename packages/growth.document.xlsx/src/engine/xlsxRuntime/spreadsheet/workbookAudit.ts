@@ -1,5 +1,6 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/workbookAudit.mjs
+import { readXlsxPackageGraph } from '../opc/partTrees.js';
 import { sha256Hex } from '@mokrew/document/metadata/sha256';
 import { readOoxmlArchive, writeOoxmlArchive } from '@mokrew/document/opc/opc/package';
 import { parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
@@ -20,7 +21,7 @@ const DEFAULT_AUDIT_BUDGETS = Object.freeze({
 
 export function auditXlsxWorkbook(entries, options = {}) {
     const limits = auditBudgets(options.budgets);
-    const packageModel = parseOoxmlPackageModel(entries);
+    const packageModel = readXlsxPackageGraph(entries);
     const workbook = parseXlsxWorkbookModel(entries);
     const worksheets = workbook.sheets.filter(({ kind }) => kind === 'worksheet').map(({ id }) => parseXlsxWorksheetModel(entries, id));
     const styles = parseXlsxStylesModel(entries);

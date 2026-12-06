@@ -1,6 +1,7 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/extensions.mjs
-import { ooxmlContentTypeForPart, parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
+import { readXlsxPackageGraph } from '../opc/partTrees.js';
+import { ooxmlContentTypeForPart } from '@mokrew/document/opc/ooxml/packageModel';
 import { decodeOoxmlXmlSource, parseOoxmlXml, visitOoxmlElements } from '@mokrew/document/opc/ooxml/xmlAst';
 export const XLSX_EXTENSION_NAMESPACE_REGISTRY = Object.freeze([
     extension('http://schemas.microsoft.com/office/excel/2006/main', 2006, 'excel-legacy-extension'),
@@ -21,7 +22,7 @@ export const XLSX_EXTENSION_NAMESPACE_REGISTRY = Object.freeze([
     extension('http://schemas.microsoft.com/office/spreadsheetml/2023/python', 2023, 'python', 'blocked-never-execute'),
 ]);
 export function inspectXlsxExtensions(entries) {
-    const packageModel = parseOoxmlPackageModel(entries);
+    const packageModel = readXlsxPackageGraph(entries);
     const namespaces = new Set();
     for (const partPath of [...entries.keys()].sort()) {
         if (!partPath.endsWith('.xml') || partPath === '[Content_Types].xml')

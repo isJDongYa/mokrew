@@ -1,6 +1,6 @@
 // @ts-nocheck
-import { readArchiveText, writeArchiveText } from '@mokrew/document/opc/opc/package';
-import { firstOoxmlElement, parseOoxmlXml, serializeOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
+import { readXlsxPartTree, writeXlsxPartTree } from '../opc/partTrees.js';
+import { firstOoxmlElement } from '@mokrew/document/opc/ooxml/xmlAst';
 import { parseXlsxCellReference } from './cellReference.js';
 import { validateXlsxTypedCellContent, writeXlsxTypedCellContent } from './cellContent.js';
 import { inspectXlsxPackage } from './package.js';
@@ -13,8 +13,7 @@ export function applyXlsxNativeReportCellWrites(entries,edit) {
   const workbook=parseXlsxWorkbookModel(entries);
   const sheet=workbook.sheets.find(item=>item.id===edit.sheetId && item.kind==='worksheet');
   if(!sheet) throw new Error('XLSX report worksheet is unavailable');
-  const source=readArchiveText(entries,sheet.partPath);
-  const document=parseOoxmlXml(source,sheet.partPath);
+  const document=readXlsxPartTree(entries, sheet.partPath);
   const root=document.children.find(node=>node.kind==='element');
   const sheetData=firstOoxmlElement(root,ns,'sheetData');
   const rows=new Map(resolveXlsxRows(sheetData,ns).map(({element,index})=>[index,element]));
@@ -32,6 +31,5 @@ export function applyXlsxNativeReportCellWrites(entries,edit) {
   }
   for(const row of touched) if(xlsxRowHasNoSemanticContent(row)) sheetData.children.splice(sheetData.children.indexOf(row),1);
   updateXlsxWorksheetDimension(root,sheetData,ns);
-  const changed=serializeOoxmlXml(document);
-  if(changed!==source) writeArchiveText(entries,sheet.partPath,changed);
+  writeXlsxPartTree(entries, sheet.partPath, document);
 }

@@ -1,9 +1,10 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/table.mjs
-import { readArchiveText } from '@mokrew/document/opc/opc/package';
+import { inspectXlsxPartTree, readXlsxPackageGraph } from '../opc/partTrees.js';
 import { parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
-import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, parseOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
+import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { parseXlsxCellRangeReference } from './cellReference.js';
+import { readXlsxTableIdentity } from './objectIdentity.js';
 
 export function parseXlsxWorksheetTables(entries, worksheetRoot, context) {
     const containers = childOoxmlElements(worksheetRoot, context.namespaceUri, 'tableParts');
@@ -17,7 +18,7 @@ export function parseXlsxWorksheetTables(entries, worksheetRoot, context) {
     const rawCount = getOoxmlAttribute(containers[0], undefined, 'count');
     if (rawCount !== undefined && (!/^\d+$/u.test(rawCount) || Number(rawCount) !== elements.length))
         throw new Error(`XLSX tableParts count does not match its children: ${rawCount}`);
-    const relationships = parseOoxmlPackageModel(entries).relationshipSets
+    const relationships = readXlsxPackageGraph(entries).relationshipSets
         .find(({ sourcePart }) => sourcePart === context.worksheetPart)?.relationships ?? [];
     const seenNames = new Set();
     return Object.freeze(elements.map((element, index) => {
@@ -35,7 +36,7 @@ export function parseXlsxWorksheetTables(entries, worksheetRoot, context) {
 }
 
 function parseTablePart(entries, partPath, context) {
-    const document = parseOoxmlXml(readArchiveText(entries, partPath), partPath);
+    const document = inspectXlsxPartTree(entries, partPath);
     const root = document.children.find((node) => node.kind === 'element');
     if (!root || root.name.namespaceUri !== context.namespaceUri || root.name.localName !== 'table')
         throw new Error(`XLSX table root is invalid: ${partPath}`);
@@ -93,7 +94,7 @@ function parseTablePart(entries, partPath, context) {
     if (autoFilter && headerRowCount === 0)
         throw new Error(`XLSX table autoFilter requires a header row: ${name}`);
     return Object.freeze({
-        id: `${context.stableSheetId}:table:${partPath}`,
+        id: `${context.stableSheetId}:table:${readXlsxTableIdentity(root) ?? partPath}`,
         numericId,
         name,
         displayName,

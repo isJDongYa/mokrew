@@ -941,7 +941,9 @@ try {
       await openRibbon('开始');
       await openRibbon('插入');
       await evaluate(docView('button[aria-label="表格"]') + '.click()');
-      await evaluate('document.querySelector(".form-popover form").requestSubmit()');
+      const tableSize = `document.querySelector('.office-slide-table-grid [data-rows="3"][data-columns="3"]')`;
+      await until(() => evaluate('Boolean(' + tableSize + ')'), 'PowerPoint offers a 3 by 3 table');
+      await evaluate(tableSize + '.click()');
       const slideTable = docView('.document-pages .slide-surface:not([hidden]) .office-slide-table');
       await until(() => evaluate(slideTable + '?.rows.length === 3'), 'PowerPoint Insert creates a native table');
       await evaluate(slideTable + '.querySelector("td").click()');

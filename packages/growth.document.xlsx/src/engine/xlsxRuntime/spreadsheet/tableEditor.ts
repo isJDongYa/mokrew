@@ -1,12 +1,13 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/tableEditor.mjs
+import { diffXlsxPartState, readXlsxPackageGraph, readXlsxPartTree, snapshotXlsxPartState, writeXlsxPartTree, xlsxPartDrafts } from '../opc/partTrees.js';
+import { identifyXlsxTable } from './objectIdentity.js';
 import * as path from 'node:path';
-import { readArchiveText, writeArchiveText } from '@mokrew/document/opc/opc/package';
 import { updateOoxmlContentTypes } from '@mokrew/document/opc/ooxml/contentTypes';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
 import { updateOoxmlRelationships } from '@mokrew/document/opc/ooxml/relationships';
-import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName, parseOoxmlXml, serializeOoxmlXml, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
+import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { formatXlsxCellReference, parseXlsxCellRangeReference } from './cellReference.js';
 import { inspectXlsxPackage } from './package.js';
 import { parseXlsxWorkbookModel } from './workbookModel.js';
@@ -19,7 +20,7 @@ const TOTALS_ROW_FUNCTIONS = new Set([
 ]);
 
 export function applyXlsxAddTableEdit(entries, edit) {
-    const before = new Map(entries);
+    const before = snapshotXlsxPartState(entries);
     const context = tableContext(entries, edit.sheetId);
     validateTableName(edit.name);
     const range = parseXlsxCellRangeReference(edit.range);
@@ -43,15 +44,17 @@ export function applyXlsxAddTableEdit(entries, edit) {
     const numericId = Math.max(0, ...allTables.map(({ numericId }) => numericId)) + 1;
     const tablePart = allocateTablePart(entries, context.inspection.parts.workbook);
     const relationshipId = allocateRelationshipId(context.relationships);
-    writeArchiveText(entries, tablePart, serializeTable(context, { ...edit, columns, ...rowSettings }, range, numericId));
-    updateOoxmlContentTypes(entries, { overrides: { [tablePart]: TABLE_CONTENT_TYPE } });
+    const tableTree = tableDocument(context, { ...edit, columns, ...rowSettings }, range, numericId);
+    identifyXlsxTable(entries, tableTree.children[0]);
+    writeXlsxPartTree(entries, tablePart, tableTree);
+    updateOoxmlContentTypes(entries, { overrides: { [tablePart]: TABLE_CONTENT_TYPE } }, xlsxPartDrafts(entries));
     updateOoxmlRelationships(entries, context.sheet.partPath, { upsert: [{
         id: relationshipId,
         type: `${context.inspection.profile.documentRelationships}/table`,
         target: path.posix.relative(path.posix.dirname(context.sheet.partPath), tablePart),
         targetMode: 'Internal',
-    }] });
-    const document = parseOoxmlXml(context.source, context.sheet.partPath);
+    }] }, xlsxPartDrafts(entries));
+    const document = readXlsxPartTree(entries, context.sheet.partPath);
     const root = requiredWorksheetRoot(document, context);
     const container = ensureWorksheetChild(root, context.inspection.profile.spreadsheetml, 'tableParts');
     const relationshipPrefix = ensureNamespace(root, 'r', context.inspection.profile.relationshipAttributes);
@@ -59,19 +62,19 @@ export function applyXlsxAddTableEdit(entries, edit) {
         { name: ooxmlName(relationshipPrefix, 'id', context.inspection.profile.relationshipAttributes), value: relationshipId },
     ]));
     setOoxmlAttribute(container, ooxmlName('', 'count', ''), String(childOoxmlElements(container, context.inspection.profile.spreadsheetml, 'tablePart').length));
-    writeArchiveText(entries, context.sheet.partPath, serializeOoxmlXml(document));
+    writeXlsxPartTree(entries, context.sheet.partPath, document);
     parseXlsxWorksheetModel(entries, edit.sheetId);
-    return Object.freeze(changedParts(before, entries));
+    return Object.freeze(diffXlsxPartState(before, entries));
 }
 
 export function applyXlsxDeleteTableEdit(entries, edit) {
-    const before = new Map(entries);
+    const before = snapshotXlsxPartState(entries);
     const context = tableContext(entries, edit.sheetId);
     const model = parseXlsxWorksheetModel(entries, edit.sheetId);
     const table = model.tables.find(({ id }) => id === edit.tableId);
     if (!table)
         throw new Error(`XLSX table was not found: ${edit.tableId}`);
-    const document = parseOoxmlXml(context.source, context.sheet.partPath);
+    const document = readXlsxPartTree(entries, context.sheet.partPath);
     const root = requiredWorksheetRoot(document, context);
     const container = firstOoxmlElement(root, context.inspection.profile.spreadsheetml, 'tableParts');
     const element = childOoxmlElements(container, context.inspection.profile.spreadsheetml, 'tablePart')
@@ -84,16 +87,16 @@ export function applyXlsxDeleteTableEdit(entries, edit) {
         root.children.splice(root.children.indexOf(container), 1);
     else
         setOoxmlAttribute(container, ooxmlName('', 'count', ''), String(remaining.length));
-    writeArchiveText(entries, context.sheet.partPath, serializeOoxmlXml(document));
-    updateOoxmlRelationships(entries, context.sheet.partPath, { removeIds: [table.relationshipId] });
+    writeXlsxPartTree(entries, context.sheet.partPath, document);
+    updateOoxmlRelationships(entries, context.sheet.partPath, { removeIds: [table.relationshipId] }, xlsxPartDrafts(entries));
     entries.delete(table.partPath);
-    updateOoxmlContentTypes(entries, { overrides: { [table.partPath]: null }, cleanupOrphans: true });
+    updateOoxmlContentTypes(entries, { overrides: { [table.partPath]: null }, cleanupOrphans: true }, xlsxPartDrafts(entries));
     parseXlsxWorksheetModel(entries, edit.sheetId);
-    return Object.freeze(changedParts(before, entries));
+    return Object.freeze(diffXlsxPartState(before, entries));
 }
 
 export function applyXlsxUpdateTableEdit(entries, edit) {
-    const before = new Map(entries);
+    const before = snapshotXlsxPartState(entries);
     const context = tableContext(entries, edit.sheetId);
     const tables = workbookTables(entries, context.workbook);
     const table = tables.find(({ id }) => id === edit.tableId);
@@ -127,7 +130,7 @@ export function applyXlsxUpdateTableEdit(entries, edit) {
     if (edit.autoFilter !== undefined && typeof edit.autoFilter !== 'boolean')
         throw new TypeError('XLSX table autoFilter must be boolean');
 
-    const document = parseOoxmlXml(readArchiveText(entries, table.partPath), table.partPath);
+    const document = readXlsxPartTree(entries, table.partPath);
     const root = requiredTableRoot(document, context, table.partPath);
     setOoxmlAttribute(root, ooxmlName('', 'name', ''), name);
     setOoxmlAttribute(root, ooxmlName('', 'displayName', ''), name);
@@ -137,9 +140,9 @@ export function applyXlsxUpdateTableEdit(entries, edit) {
         updateTableColumns(root, context.inspection.profile.spreadsheetml, columns);
     updateTableAutoFilter(root, context.inspection.profile.spreadsheetml, edit.autoFilter, tableFilterReference(range, rowSettings));
     updateTableStyle(root, context.inspection.profile.spreadsheetml, edit.style);
-    writeArchiveText(entries, table.partPath, serializeOoxmlXml(document));
+    writeXlsxPartTree(entries, table.partPath, document);
     parseXlsxWorksheetModel(entries, edit.sheetId);
-    return Object.freeze(changedParts(before, entries));
+    return Object.freeze(diffXlsxPartState(before, entries));
 }
 
 function tableContext(entries, sheetId) {
@@ -149,15 +152,15 @@ function tableContext(entries, sheetId) {
     const sheet = workbook.sheets.find(({ id }) => id === sheetId);
     if (!sheet || sheet.kind !== 'worksheet')
         throw new Error(`XLSX editable worksheet was not found: ${sheetId}`);
-    const relationships = parseOoxmlPackageModel(entries).relationshipSets
+    const relationships = readXlsxPackageGraph(entries).relationshipSets
         .find(({ sourcePart }) => sourcePart === sheet.partPath)?.relationships ?? [];
-    return { inspection, workbook, sheet, relationships, source: readArchiveText(entries, sheet.partPath) };
+    return { inspection, workbook, sheet, relationships };
 }
 function workbookTables(entries, workbook) {
     return workbook.sheets.flatMap((sheet) => sheet.kind === 'worksheet'
         ? parseXlsxWorksheetModel(entries, sheet.id).tables : []);
 }
-function serializeTable(context, edit, range, numericId) {
+function tableDocument(context, edit, range, numericId) {
     const namespaceUri = context.inspection.profile.spreadsheetml;
     const root = ooxmlElement(ooxmlName('', 'table', namespaceUri), [
         { name: ooxmlName('', 'xmlns', OOXML_NAMESPACE.xmlns), value: namespaceUri },
@@ -183,7 +186,7 @@ function serializeTable(context, edit, range, numericId) {
             { name: ooxmlName('', 'showColumnStripes', ''), value: edit.style.showColumnStripes ? '1' : '0' },
         ]));
     }
-    return serializeOoxmlXml({ kind: 'document', declarations: [], children: [root] });
+    return { kind: 'document', children: [root] };
 }
 function serializeTableColumn(namespaceUri, column, id) {
     const element = ooxmlElement(ooxmlName('', 'tableColumn', namespaceUri), [
@@ -443,13 +446,4 @@ function ensureNamespace(root, preferred, namespaceUri) {
         prefix = `${preferred}${suffix++}`;
     root.attributes.push({ name: ooxmlName('xmlns', prefix, OOXML_NAMESPACE.xmlns), value: namespaceUri });
     return prefix;
-}
-function changedParts(before, after) {
-    const paths = new Set([...before.keys(), ...after.keys()]);
-    return [...paths].filter((partPath) => !same(before.get(partPath), after.get(partPath))).sort();
-}
-function same(left, right) {
-    if (left === right) return true;
-    if (!left || !right || left.byteLength !== right.byteLength) return false;
-    return left.every((value, index) => value === right[index]);
 }

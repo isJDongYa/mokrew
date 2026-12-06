@@ -370,7 +370,7 @@ function formatDecimal(value, section) {
     const integerPattern = decimalIndex < 0 ? pattern : pattern.slice(0, decimalIndex);
     const minimumIntegerDigits = Math.max(1, [...integerPattern].filter((character) => character === '0').length);
     const grouping = integerPattern.includes(',');
-    let formatted = Math.abs(value).toLocaleString('en-US', {
+    let formatted = Math.abs(spreadsheetDisplayNumber(value)).toLocaleString('en-US', {
         useGrouping: grouping,
         minimumIntegerDigits,
         minimumFractionDigits: minimumDecimals,
@@ -616,7 +616,14 @@ function countUnescaped(value, character) {
 }
 
 function generalNumber(value) {
-    return Number.isInteger(value) ? String(value) : Number(value.toPrecision(15)).toString();
+    return spreadsheetDisplayNumber(value).toString();
+}
+
+function spreadsheetDisplayNumber(value) {
+    // Match the 15 significant digits of SpreadsheetML's reference applications in the
+    // visible decimal value. The parsed number and its serialized lexical stay intact.
+    const rounded = Number(value.toPrecision(15));
+    return Number.isFinite(rounded) ? rounded : value;
 }
 
 function greatestCommonDivisor(left, right) {

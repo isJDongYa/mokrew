@@ -1,13 +1,13 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/workbookResources.mjs
-import { readArchiveText } from '@mokrew/document/opc/opc/package';
+import { inspectXlsxPartTree, readXlsxPackageGraph } from '../opc/partTrees.js';
 import { SUPPORTED_XLSX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
 import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
 import { parseXlsxLocalCubeDefinitions } from './localCubeModel.js';
 import { parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
-import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, parseOoxmlXml, } from '@mokrew/document/opc/ooxml/xmlAst';
+import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
 export function parseXlsxWorkbookResourceCatalog(entries, inspection, workbookRoot) {
-    const packageModel = parseOoxmlPackageModel(entries);
+    const packageModel = readXlsxPackageGraph(entries);
     const relationships = packageModel.relationshipSets
         .find(({ sourcePart }) => sourcePart === inspection.parts.workbook)?.relationships ?? [];
     const externalReferencesElement = firstOoxmlElement(workbookRoot, inspection.profile.spreadsheetml, 'externalReferences');
@@ -167,7 +167,7 @@ function parseCustomWorkbookView(element) {
     });
 }
 function semanticPartRoot(entries, partPath, inspection, localName) {
-    const document = processMarkupCompatibility(parseOoxmlXml(readArchiveText(entries, partPath), partPath), SUPPORTED_XLSX_NAMESPACES);
+    const document = processMarkupCompatibility(inspectXlsxPartTree(entries, partPath), SUPPORTED_XLSX_NAMESPACES);
     const root = document.children.find((node) => node.kind === 'element');
     if (!root || root.name.namespaceUri !== inspection.profile.spreadsheetml || root.name.localName !== localName) {
         throw new Error(`XLSX ${localName} root is invalid: ${partPath}`);

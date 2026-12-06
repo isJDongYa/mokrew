@@ -108,7 +108,19 @@ export async function checkXlsxSheetOps({openOffice,reopenSavedOffice,saveDocume
   await fillForm('Daily notes');
   await wait(tab('Daily notes'),'new native worksheet tab appears');
 
-  await openContext(initial);
+  const tabPoint = (name,offset=.5) => evaluate('(() => {const box='+ui(tab(name))
+    +'.getBoundingClientRect();return {x:box.left+box.width*'+offset+',y:box.top+box.height/2};})()');
+  const labelPoint = await tabPoint(initial);
+  for (const clicks of [1,2]) {
+    await call('Input.dispatchMouseEvent',{type:'mousePressed',...labelPoint,button:'left',buttons:1,clickCount:clicks});
+    await call('Input.dispatchMouseEvent',{type:'mouseReleased',...labelPoint,button:'left',clickCount:clicks});
+  }
+  const inlineName = '.worksheet-tab-name';
+  await wait(inlineName,'double-click edits the worksheet label in place');
+  await pressEnter(inlineName,'Station readings');
+  await wait(tab('Station readings'),'inline rename updates the workbook label');
+  assert.equal((await gridSource(summary)).A2.formula,"'Station readings'!B5");
+  await openContext('Station readings');
   await clickReady(item('重命名'),'rename worksheet menu item');
   await fillForm(renamed);
   await wait(tab(renamed),'renamed worksheet tab appears');
@@ -124,9 +136,15 @@ export async function checkXlsxSheetOps({openOffice,reopenSavedOffice,saveDocume
   assert.equal((await gridSource(copy.id)).H2.formula,'SUM(ValveReadings_2[Flow])');
 
   await showSheet(renamed);
-  await openContext(renamed);
-  await clickReady(item('向右移动工作表'),'move worksheet right menu item');
+  const sourceTab = await tabPoint(renamed);
+  const afterSummary = await tabPoint('Linked summary',.9);
+  await call('Input.dispatchMouseEvent',{type:'mousePressed',...sourceTab,button:'left',buttons:1,clickCount:1});
+  await call('Input.dispatchMouseEvent',{type:'mouseMoved',...afterSummary,button:'left',buttons:1});
+  await call('Input.dispatchMouseEvent',{type:'mouseReleased',...afterSummary,button:'left',clickCount:1});
   await until(async()=>(await snapshot()).sheets[0].name==='Linked summary','worksheet tab order changed on the native model');
+  await until(()=>evaluate(`Array.from(document.querySelectorAll('.worksheet-tabs .worksheet-tab'))
+    .map(tab=>tab.getAttribute('aria-label')).slice(0,2).join('|') === ${JSON.stringify('Linked summary|' + renamed)}`),
+    'the tab strip has painted the new worksheet order');
   await isActive(renamed);
   await openContext(renamed);
   await clickReady(item('工作表标签颜色'),'worksheet tab color menu item');

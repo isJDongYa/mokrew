@@ -77,6 +77,43 @@ export async function checkXlsxPrintNavigation({ openOffice, activeDocument, reo
     return paper;
   };
   await hit('open worksheet paper again', selector('.worksheet-grid-controls', '打印预览'));
+  const pageAt = page => until(() => evaluate(
+    ui(addressField) + '?.value === ' + JSON.stringify(String(page))
+      + ' && Boolean(' + ui(papers + '[data-document-page="' + page + '"] .sheet-paper-surface') + ')',
+  ), 'visible sheet paper ' + page);
+  await openPaperPage(1);
+  assert.equal(await evaluate(ui(addressField) + '.max'), String(view({ page: 1 }).count));
+  assert.equal(await evaluate(ui(tabs + ' .pdf-total') + '?.textContent.trim()'), '/ 5');
+  assert.equal(await evaluate(ui(selector(tabs, '上一页')) + '.disabled'), true);
+  await hit('next page from the printed sheet toolbar', selector(tabs, '下一页') + ':not(:disabled)');
+  await pageAt(2);
+  await hit('previous page from the printed sheet toolbar', selector(tabs, '上一页') + ':not(:disabled)');
+  await pageAt(1);
+  await shot('xlsx-60-paper-toolbar-page-and-total');
+  passed('XLSX-R064', 'XLSX-U002', 'XLSX-U003', 'XLSX-U006');
+
+  await hit('use continuous printed worksheet viewing', selector(tabs, '连续查看'));
+  assert.equal(await evaluate(ui(selector(tabs, '连续查看')) + '.getAttribute("aria-pressed")'), 'true');
+  await pageAt(1);
+  const firstCell = await evaluate(ui(papers + '[data-document-page="1"] td[title]') + '?.title');
+  assert.ok(firstCell);
+  await until(() => evaluate('!' + ui(papers + '[data-document-page="5"]')), 'offscreen sheet paper five remains unpainted');
+  await evaluate(`(() => { const pane = ${ui(viewport)}; pane.scrollTop = pane.scrollHeight; })()`);
+  await pageAt(5);
+  assert.equal(await evaluate(ui(selector(tabs, '下一页')) + '.disabled'), true);
+  const lastCells = await evaluate(`Array.from(document.querySelectorAll(${JSON.stringify(papers + '[data-document-page="5"] td[title]')}), cell => cell.title)`);
+  const lastRow = view({ page: 5 }).rows.at(-1).index;
+  assert.ok(lastCells.some(reference => Number(reference.match(/[0-9]+$/u)?.[0]) === lastRow));
+  await shot('xlsx-60-continuous-last-page-virtualized');
+  passed('XLSX-R063', 'XLSX-R084');
+  await hit('use single-page printed worksheet viewing', selector(tabs, '单页查看'));
+  await openPaperPage(1);
+  await openPaperPage(5);
+  assert.equal(await evaluate(ui(selector(tabs, '单页查看')) + '.getAttribute("aria-pressed")'), 'true');
+  assert.equal(await evaluate('document.querySelectorAll(' + JSON.stringify(papers) + ').length'), 1);
+  await shot('xlsx-60-last-page-address-single');
+  passed('XLSX-U005', 'XLSX-V410');
+  await hit('return to continuous printed worksheet viewing', selector(tabs, '连续查看'));
   await openPaperPage(1);
   const pixel = image => evaluate(`(() => {
     const image = ${ui(image)};
@@ -151,23 +188,44 @@ export async function checkXlsxPrintNavigation({ openOffice, activeDocument, reo
   const before = (await host.runtime.dispatch('document.status', { id })).revision;
   await pressEnter('.worksheet-formula > input:last-child', '417');
   await until(async () => (await host.runtime.dispatch('document.status', { id })).revision > before, 'native cell update');
+  await host.runtime.dispatch('document.command', { id, command: { kind: 'document.batch', commands: [
+    { kind: 'sheet.setRowProperties', sheetId: sheet.id, row: 4, hidden: true },
+    { kind: 'sheet.setColumnProperties', sheetId: sheet.id, min: 2, max: 2, hidden: true },
+  ] } });
   await saveDocument();
   const writtenBytes = readFileSync(path);
   const written = createXlsxDocumentSession(path, writtenBytes);
   assert.deepEqual(written.ast().parseDiagnostics, []);
   assert.deepEqual(written.preview().workbook.sheets[0].printSettings.paperImages, images);
   assert.equal(written.ast().worksheets.get(sheet.id).cellPresentations.get('C3').displayValue, '417');
+  assert.equal(written.ast().worksheets.get(sheet.id).rows.find(item => item.index === 4).hidden, true);
+  assert.equal(written.ast().worksheets.get(sheet.id).columnRanges.find(item => item.min <= 2 && item.max >= 2).hidden, true);
   const a = unzipSync(source);
   const b = unzipSync(writtenBytes);
   for (const name of Object.keys(a).filter(name => /^(xl\/(drawings|media)\/|xl\/worksheets\/_rels\/)/u.test(name))) {
     assert.deepEqual(b[name], a[name], name);
   }
-  await reopenSavedOffice(name, grid('B3'));
+  await reopenSavedOffice(name, grid('C3'));
   await gridValue('Field report', 'C3', '417');
+  const reopened = await activeDocument();
+  const gridRevision = (await host.runtime.dispatch('document.status', { id: reopened })).revision;
   await hit('read media from the reopened workbook', selector('.worksheet-grid-controls', '打印预览'));
-  await openPaperPage(1);
+  const page = await openPaperPage(1);
+  await until(() => evaluate(ui(page + ' td[title="C3"]') + '?.textContent.trim() === "417"'),
+    'the actual printed paper agrees with the active native grid');
+  const scene = await evaluate(`Array.from(${ui(page)}.querySelectorAll('td[title]'), cell => ({
+    reference: cell.title, left: cell.getBoundingClientRect().left, right: cell.getBoundingClientRect().right,
+    top: cell.getBoundingClientRect().top, bottom: cell.getBoundingClientRect().bottom
+  }))`);
+  assert.ok(scene.every(cell => !/^B\d+$/u.test(cell.reference) && !/^[A-Z]+4$/u.test(cell.reference)));
+  const byRef = ref => scene.find(cell => cell.reference === ref);
+  assert.ok(Math.abs(byRef('A3').right - byRef('C3').left) < 1, 'hidden column B takes no printed width');
+  assert.ok(Math.abs(byRef('C3').bottom - byRef('C5').top) < 1, 'hidden row 4 takes no printed height');
+  assert.equal((await host.runtime.dispatch('document.status', { id: reopened })).revision, gridRevision);
   await until(async () => Boolean(await pixel(firstMark)), 'reopened first-page VML graphic');
   assert.deepEqual(await pixel(firstMark), [19,110,125,255]);
+  await shot('xlsx-60-reopened-grid-and-paper-snapshot');
+  passed('XLSX-R065', 'XLSX-R071', 'XLSX-R413', 'XLSX-V409');
   if (savedChecklistSamples) {
     copyFileSync(path, join(savedChecklistSamples, 'xlsx-60-native-print-navigation-reopened.xlsx'));
     copyFileSync(png, join(savedChecklistSamples, 'xlsx-60-rendered-selection.png'));

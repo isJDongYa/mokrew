@@ -42,7 +42,7 @@ export function deriveUncachedXlsxSpillErrors(ast) {
   for (const [sheetId, errors] of spills) {
     const sheet = worksheets.get(sheetId);
     worksheets.set(sheetId, Object.freeze({ ...sheet, cells: Object.freeze(sheet.cells.map(cell => errors.has(cell.reference)
-      ? Object.freeze({ ...cell, content: errors.get(cell.reference) }) : cell)) }));
+      ? Object.freeze({ ...cell, content: errors.get(cell.reference), formulaResultSource: 'derived-on-open' }) : cell)) }));
   }
   const workbook = ast.preview.workbook;
   const sheets = workbook.sheets.map(sheet => {
@@ -134,7 +134,8 @@ export function recalculateXlsxAst(ast, selection, options) {
         const range = ranges.get(cell.reference);
         const formula = range ? Object.freeze({ ...cell.formula, range }) : cell.formula;
         const storageType = { text: 'str', error: 'e', boolean: 'b' }[value.kind];
-        return Object.freeze({ ...cell, content, storageType, ...(formula ? { formula } : {}) });
+        return Object.freeze({ ...cell, content, storageType, formulaResultSource: 'calculated',
+          ...(formula ? { formula } : {}) });
       })),
     }));
   }

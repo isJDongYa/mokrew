@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import { copyFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { assertMiniChartPackage, miniChartFixture } from './check-xlsx-mini-charts.mjs';
+import { assertMiniChartPackage, assertVendorSparklinePackage, miniChartFixture, vendorSparklineFixture } from './check-xlsx-mini-charts.mjs';
 
-export const miniChartFixtures = [miniChartFixture];
+export const miniChartFixtures = [miniChartFixture,vendorSparklineFixture];
 
 export async function checkXlsxMiniCharts({openOffice,reopenSavedOffice,saveDocument,evaluate,ui,until,shot,hit,
-  resize,toggleMax,valueOf,waitForForm,pressEnter,project,savedChecklistSamples,passed}) {
+  resize,toggleMax,valueOf,waitForForm,pressEnter,project,savedChecklistSamples,passed,gridValue}) {
   const path = join(project,miniChartFixture);
   const original = readFileSync(path);
   const grid = '.worksheet-grid:not([hidden])';
@@ -109,6 +109,49 @@ export async function checkXlsxMiniCharts({openOffice,reopenSavedOffice,saveDocu
     copyFileSync(path,join(savedChecklistSamples,miniChartFixture));
   }
   await toggleMax(false);
-  await resize(1280,900);
   passed('XLSX-E266','XLSX-E267','XLSX-E268');
+
+  const vendorPath = join(project,vendorSparklineFixture);
+  const authored = readFileSync(vendorPath);
+  const vendorCharts = [spark('A2','line'),spark('A3','column')];
+  async function vendorPixels() {
+    return evaluate(`(${JSON.stringify(vendorCharts)}).map(selector=>{
+      const canvas=document.querySelector(selector);
+      if(!canvas || canvas.getAttribute('aria-label')!=='Sheet1!B1:M1') return null;
+      const dimensions=canvas.getBoundingClientRect(), owner=canvas.closest('td').getBoundingClientRect();
+      if(!dimensions.width || !dimensions.height || dimensions.left<owner.left || dimensions.right>owner.right
+        || dimensions.top<owner.top || dimensions.bottom>owner.bottom) return null;
+      const pixels=canvas.getContext('2d').getImageData(0,0,canvas.width,canvas.height).data;
+      let ink=0, hash=2166136261;
+      for(let index=0;index<pixels.length;index++){
+        if(index%4===3 && pixels[index]>100) ink++;
+        hash=Math.imul(hash^pixels[index],16777619)>>>0;
+      }
+      return ink>10 ? hash : null;
+    })`);
+  }
+  await openOffice(vendorSparklineFixture,grid);
+  await gridValue('Sheet1','B1','4');
+  let painted;
+  await until(async()=> (painted=await vendorPixels()).every(value=>value!==null), 'paint the original Excel line and column extensions in A2 and A3');
+  await shot('xlsx-131-excel-vendor-chart-opened');
+  await hit('edit the Excel sparkline input','button.document-mode[aria-label="编辑"]');
+  await ready('.worksheet-formula-editing','render editable Excel workbook');
+  await active('B1');
+  await pressEnter('.worksheet-formula-editing input:last-child','20');
+  await gridValue('Sheet1','B1','20');
+  let updated;
+  await until(async()=> (updated=await vendorPixels()).every((value,index)=>value!==null && value!==painted[index]),
+    'the native Excel extension paints its new values after editing B1');
+  await saveDocument();
+  assertVendorSparklinePackage(authored,readFileSync(vendorPath));
+  await reopenSavedOffice(vendorSparklineFixture,grid);
+  await gridValue('Sheet1','B1','20');
+  await until(async()=> (await vendorPixels()).every((value,index)=>value===updated[index]),
+    'the reopened Excel extension paints both edited sparklines at their original cells');
+  await shot('xlsx-131-excel-vendor-chart-reopened');
+  if (savedChecklistSamples) copyFileSync(vendorPath,join(savedChecklistSamples,vendorSparklineFixture));
+  await toggleMax(false);
+  await resize(1280,900);
+  passed('XLSX-P252','XLSX-P253','XLSX-R061','XLSX-V516');
 }

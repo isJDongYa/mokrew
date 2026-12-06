@@ -62,6 +62,7 @@ export async function checkXlsxFindReplace({openOffice,reopenSavedOffice,saveDoc
   await wait(names,'worksheet formula tools are ready');
   await present('A2','Valve Cedar');
   await select('A2');
+  assert.equal(await evaluate('Boolean(' + ui(cell('A860')) + ')'), false);
   await open(false);
   await set('查找内容','Valve Cedar');
   await set('范围','workbook');
@@ -70,8 +71,12 @@ export async function checkXlsxFindReplace({openOffice,reopenSavedOffice,saveDoc
   await click('查找匹配项');
   await results(4);
   await wait(entry('A860',other),'offscreen second-sheet value found from the editor');
+  assert.equal(await evaluate('Boolean(' + ui(cell('A860')) + ')'), false);
   await mouseClick(entry('A860',other));
   await present('A860','Valve Cedar');
+  await wait(cell('A860') + '.worksheet-active-cell','search selects the native offscreen address');
+  assert.equal(await evaluate(ui(names) + '.value'), 'A860');
+  await shot('xlsx-72-find-offscreen-cross-sheet');
   await click('关闭');
   await mouseClick('.worksheet-tab[aria-label="Valve register"]');
   await wait(cell('A2'),'return to first worksheet');
@@ -84,6 +89,8 @@ export async function checkXlsxFindReplace({openOffice,reopenSavedOffice,saveDoc
   await click('查找匹配项');
   await results(1);
   await wait(entry('C3'),'match formula syntax instead of numeric result');
+  assert.equal(await evaluate(ui(entry('C3') + ' .sheet-find-before') + '.textContent'), '=SUM(B3,2)');
+  await shot('xlsx-72-find-formula-source');
   await set('查找对象','value');
   await set('查找内容','');
   await clickFlag('匹配示例格式');
@@ -155,5 +162,6 @@ export async function checkXlsxFindReplace({openOffice,reopenSavedOffice,saveDoc
   assert.equal((await native(other)).C2.formula,'SUM(B2,2)');
   if(savedChecklistSamples) copyFileSync(saved,join(savedChecklistSamples,'xlsx72-native-find-replace-reopened.xlsx'));
   await shot('xlsx-72-saved-replacements-reopened');
-  passed('XLSX-E101','XLSX-E102','XLSX-E103','XLSX-E104','XLSX-E105','XLSX-E106');
+  passed('XLSX-E101','XLSX-E102','XLSX-E103','XLSX-E104','XLSX-E105','XLSX-E106',
+    'XLSX-R021','XLSX-R023','XLSX-R024');
 }

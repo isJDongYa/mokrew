@@ -1,0 +1,115 @@
+import type { WorkbookPackageRelationship, WorkbookZipEntry } from '@mokrew/contracts/spreadsheet-package';
+import { createNodeMeta } from '@mokrew/document/metadata/metadata';
+import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
+import { ooxmlContentTypeForPart, parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
+import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
+import { opcPartComparisonKey, readOoxmlArchive } from '@mokrew/document/opc/opc/package';
+import type { XlsxPackageSource, XlsxPartRepresentation, XlsxSourceRelationship, XlsxWorkbookSourceRoot } from '../ast/packageSource.js';
+import { readonlyXlsxXmlParts, xlsxXmlPartLocations, type XlsxSourceSpan, type XlsxXmlPart } from '../ast/xmlPart.js';
+import { readXlsxXmlPart } from './xmlPart.js';
+
+export function openXlsxPackage(input: Uint8Array) {
+  const physicalEntries: WorkbookZipEntry[] = [];
+  const entries = readOoxmlArchive(input, {}, (entry: WorkbookZipEntry) => physicalEntries.push(Object.freeze(entry))) as Map<string, Uint8Array>;
+  return { entries, physicalEntries: Object.freeze(physicalEntries) };
+}
+
+export function readXlsxPackageSource(entries: ReadonlyMap<string, Uint8Array>, workbook: XlsxWorkbookSourceRoot,
+  parsedParts: ReadonlyMap<string, XlsxXmlPart> = new Map()): XlsxPackageSource {
+  const xmlParts = new Map(parsedParts);
+  const read = (path: string) => {
+    let part = xmlParts.get(path);
+    if (!part) {
+      part = readXlsxXmlPart(path, entries);
+      xmlParts.set(path, part);
+    }
+    return part;
+  };
+  const model = parseOoxmlPackageModel(entries, { readXmlPart: (path: string) => read(path).tree });
+  read(workbook.partPath);
+  const relationships: XlsxSourceRelationship[] = [];
+  const incoming = new Map<string, number>();
+  for (const set of model.relationshipSets) {
+    const path = set.relationshipPart as string;
+    const part = read(path);
+    const spans = relationshipSpans(part);
+    for (const row of set.relationships) {
+      let issue: WorkbookPackageRelationship['issue'];
+      if (row.targetMode === 'Internal') {
+        const target = relationshipPath(row.resolvedTarget);
+        if (entries.has(target)) incoming.set(target, (incoming.get(target) ?? 0) + 1);
+        else issue = 'missing-target';
+      } else if (row.diagnostic === 'invalid-external-uri') {
+        issue = 'invalid-uri';
+      }
+      if (!issue && set.sourcePart && !entries.has(set.sourcePart)) issue = 'missing-source';
+      const sourceSpan = spans.get(row.id);
+      relationships.push(Object.freeze({ source: set.sourcePart, part: path, id: row.id, type: row.type,
+        mode: row.targetMode, target: row.target, resolved: row.resolvedTarget,
+        ...(issue ? { issue } : {}), ...(sourceSpan ? { sourceSpan } : {}) }));
+    }
+  }
+  const parts = [...entries.keys()].sort().map(path => {
+    const contentType = ooxmlContentTypeForPart(model.contentTypes, path) as string | undefined;
+    const declaration = path === '[Content_Types].xml' ? 'container' : model.contentTypes.overrideKeys.has(opcPartComparisonKey(path))
+      ? 'Override' : contentType ? 'Default' : 'missing';
+    return Object.freeze({
+      path,
+      contentType,
+      declaration,
+      incoming: incoming.get(path) ?? 0,
+      representation: representationOf(path, contentType, xmlParts.has(path)),
+      meta: createNodeMeta({
+        nodeId: 'xlsx:part:' + path,
+        dirtyState: xmlParts.get(path)?.modified ? 'modified' : 'clean',
+        sourceAnchor: { containerId: 'xlsx-package', locator: path },
+      }),
+    });
+  });
+  const family = workbook.conformance;
+  return Object.freeze({
+    family,
+    identity: workbook.identity,
+    workbookPart: workbook.partPath,
+    standard: Object.freeze({
+      name: 'ECMA-376' as const,
+      profile: family,
+      // Each part has its own publication, as listed by Ecma International.
+      editions: Object.freeze({ part1: '2016-12', part2: '2021-12', part3: '2015-12',
+        ...(family === 'transitional' ? { part4: '2016-12' } : {}) }),
+    }),
+    parts: Object.freeze(parts),
+    relationships: Object.freeze(relationships),
+    diagnostics: Object.freeze(relationships.filter(({ issue }) => issue !== undefined)),
+    signatureParts: Object.freeze(model.specialParts.signatures as string[]),
+    xmlParts: readonlyXlsxXmlParts(xmlParts),
+  });
+}
+
+function relationshipSpans(part: XlsxXmlPart) {
+  const spans = new Map<string, XlsxSourceSpan>();
+  const locations = xlsxXmlPartLocations(part);
+  const root = firstOoxmlElement(part.tree, OOXML_NAMESPACE.relationships, 'Relationships');
+  if (locations && root) {
+    for (const node of childOoxmlElements(root, OOXML_NAMESPACE.relationships, 'Relationship')) {
+      const id = getOoxmlAttribute(node, undefined, 'Id')?.trim();
+      const span = locations.get(node);
+      if (id && span) spans.set(id, Object.freeze({ ...span }));
+    }
+  }
+  return spans;
+}
+
+function relationshipPath(target: string): string {
+  return target.split(/[?#]/u, 1)[0]!;
+}
+
+function representationOf(path: string, contentType: string | undefined, parsed: boolean): XlsxPartRepresentation {
+  if (parsed) return 'xml-ast';
+  if (contentType && /^(?:image|audio|video|font)\//u.test(contentType)) return 'deferred-resource';
+  if (contentType && (/\+xml$/u.test(contentType) || /\/(?:xml|vnd\.openxmlformats-officedocument\.vmlDrawing)$/u.test(contentType))) {
+    return 'xml-source';
+  }
+  if (/\.(?:xml|vml)$/iu.test(path) && contentType === undefined) return 'xml-source';
+  return 'opaque';
+}

@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { readXlsxPackageGraph, readXlsxPartTree, writeXlsxPartTree, xlsxPartDrafts } from '../opc/partTrees.js';
 import { posix as path } from 'node:path';
 import { readArchiveText,writeArchiveText } from '@mokrew/document/opc/opc/package';
 import { updateOoxmlRelationships } from '@mokrew/document/opc/ooxml/relationships';
@@ -6,7 +7,7 @@ import { parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel'
 import { updateOoxmlContentTypes } from '@mokrew/document/opc/ooxml/contentTypes';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName,
-  parseOoxmlXml, serializeOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
+  serializeOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
 import { sheetAddress, sheetRange } from '@mokrew/document/sheet-layout';
 import { inspectXlsxPackage } from './package.js';
 import { addNativeSlicerDrawing } from './spreadsheetDrawingEditor.js';
@@ -55,11 +56,11 @@ export function readXlsxPivotSlicerOptions(ast,request) {
 }
 
 function updatePart(entries,part,edit) {
-  const document=parseOoxmlXml(readArchiveText(entries,part),part);
+  const document=readXlsxPartTree(entries, part);
   const root=document.children.find(node=>node.kind==='element');
   if(!root) throw new Error('Missing XLSX XML root '+part);
   edit(root);
-  writeArchiveText(entries,part,serializeOoxmlXml(document));
+  writeXlsxPartTree(entries, part, document);
 }
 
 function extensions(root,uri) {
@@ -102,7 +103,7 @@ export function insertXlsxPivotSlicer(entries,ast,command) {
   if(index>=100_000) throw new Error('Workbook slicer part limit exceeded');
   const name='MokrewSlicer'+index;
   const filter='MokrewFilter'+index;
-  const model=parseOoxmlPackageModel(entries);
+  const model=readXlsxPackageGraph(entries);
   const attach=(source,part,type)=>{
     const ids=new Set(model.relationshipSets.find(set=>set.sourcePart===source)?.relationships.map(item=>item.id));
     let next=1;
@@ -110,7 +111,7 @@ export function insertXlsxPivotSlicer(entries,ast,command) {
     const id='rIdMokrewSlicer'+next;
     updateOoxmlRelationships(entries,source,{upsert:[{
       id,target:path.relative(path.dirname(source),part),type:relationship+type,targetMode:'Internal',
-    }]});
+    }]}, xlsxPartDrafts(entries));
     return id;
   };
   const workbookId=attach(ast.workbook.partPath,filterPart,'slicerCache');
@@ -124,21 +125,21 @@ export function insertXlsxPivotSlicer(entries,ast,command) {
     workbookId,profile.relationshipAttributes));
   updatePart(entries,sheet.partPath,root=>addReference(root,sheetExtension,'slicerList','slicer',sheetId,profile.relationshipAttributes));
 
-  const doc=node=>serializeOoxmlXml({kind:'document',children:[node]});
+  const doc = node => ({ kind: 'document', children: [node] });
   const binding=xml14('pivotTable',[attr('tabId',owner.sheetId),attr('name',pivot.name)]);
   const itemList=xml14('items',[attr('count',field.sharedItems.length)],field.sharedItems.map((_,item)=>
     xml14('i',[attr('x',item),attr('s',1)])));
   const data=xml14('data',[],[xml14('tabular',[attr('pivotCacheId',internalId)],[itemList])]);
-  writeArchiveText(entries,filterPart,doc(xml14('slicerCacheDefinition',[namespace('x14',x14),attr('name',filter),attr('sourceName',field.name)],[
+  writeXlsxPartTree(entries, filterPart, doc(xml14('slicerCacheDefinition',[namespace('x14',x14),attr('name',filter),attr('sourceName',field.name)],[
     xml14('pivotTables',[],[binding]),data,
   ])));
   const title=typeof command.caption==='string'&&command.caption.trim()?command.caption.trim():field.name;
   if(title.length>100) throw new Error('A slicer caption can contain at most 100 characters');
   const view=xml14('slicer',[attr('name',name),attr('cache',filter),attr('caption',title),attr('rowHeight',219075),
     attr('style','SlicerStyleLight2')]);
-  writeArchiveText(entries,viewPart,doc(xml14('slicers',[namespace('x14',x14)],[view])));
+  writeXlsxPartTree(entries, viewPart, doc(xml14('slicers',[namespace('x14',x14)],[view])));
   updateOoxmlContentTypes(entries,{overrides:{[filterPart]:'application/vnd.ms-excel.slicerCache+xml',
-    [viewPart]:'application/vnd.ms-excel.slicer+xml'}});
+    [viewPart]:'application/vnd.ms-excel.slicer+xml'}}, xlsxPartDrafts(entries));
   addNativeSlicerDrawing(entries,{sheetId:sheet.id,name,caption:title,anchor:{kind:'oneCell',from:point,
     width:204,height:Math.min(255,Math.max(120,(field.sharedItems.length+1)*25))}});
 }

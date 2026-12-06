@@ -1,7 +1,7 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/conformanceEditor.mjs
-import { readArchiveText, writeArchiveText } from '@mokrew/document/opc/opc/package';
-import { parseOoxmlXml, serializeOoxmlXml, visitOoxmlElements } from '@mokrew/document/opc/ooxml/xmlAst';
+import { readXlsxPartTree, writeXlsxPartTree } from '../opc/partTrees.js';
+import { visitOoxmlElements } from '@mokrew/document/opc/ooxml/xmlAst';
 import { inspectXlsxPackage } from './package.js';
 
 const STRICT_DOCUMENT_RELATIONSHIPS = 'http://purl.oclc.org/ooxml/officeDocument/relationships';
@@ -45,8 +45,7 @@ export function convertXlsxConformance(entries, targetConformance) {
     for (const partPath of [...entries.keys()].sort()) {
         if (!isXmlPart(partPath))
             continue;
-        const source = readArchiveText(entries, partPath);
-        const document = parseOoxmlXml(source, partPath);
+        const document = readXlsxPartTree(entries, partPath);
         let changed = false;
         visitOoxmlElements(document, (element) => {
             changed = rewriteNamespaceName(element.name) || changed;
@@ -65,7 +64,7 @@ export function convertXlsxConformance(entries, targetConformance) {
         });
         if (!changed)
             continue;
-        writeArchiveText(entries, partPath, serializeOoxmlXml(document));
+        writeXlsxPartTree(entries, partPath, document);
         changedParts.push(partPath);
     }
     const converted = inspectXlsxPackage(entries).profile.conformance;
