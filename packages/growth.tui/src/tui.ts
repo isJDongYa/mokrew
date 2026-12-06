@@ -8,7 +8,7 @@ import { StringDecoder } from 'node:string_decoder';
 import { setTimeout as delay } from 'node:timers/promises';
 import { changeLayout, docksBelowThreshold, extent, initialLayout, menuRect, sessionDraftKey, sessionTreeRows, showSession, syncSessionTabs, tabKey, validLayout, visibleDocks } from '@mokrew/workbench/workbench';
 import type { Direction, DockAction, Layout, Rect, SessionHome, SessionTreeRow, Tab } from '@mokrew/workbench/workbench';
-import { availableViews, languages, paletteCandidates, runPalette, say, tabLabel, viewTab } from '@mokrew/workbench/workbench-ui';
+import { availableViews, languages, paletteCandidates, runPalette, say, tabLabel, thinkingChoices, viewTab } from '@mokrew/workbench/workbench-ui';
 import type { Label, Language, Snapshot, WorkbenchActions } from '@mokrew/workbench/workbench-ui';
 import { clientFor, storagePaths } from '@mokrew/tree/transport';
 import type { Client } from '@mokrew/tree/transport';
@@ -16,7 +16,7 @@ import { newerThan } from '@mokrew/contracts/entries';
 import type { EventCursor } from '@mokrew/contracts/entries';
 import { atomicWrite } from '@mokrew/storage';
 import { palettes, terminalColor } from '@mokrew/workbench/theme/theme';
-import { canAssociateWorkspace, errorText, providerModels, sessionPermissionMode } from '@mokrew/contracts/schema';
+import { canAssociateWorkspace, errorText, providerModels, selectedModel, selectedProviderId, sessionPermissionMode } from '@mokrew/contracts/schema';
 import type { ApprovalTarget, Model, PermissionMode, Resource, ResultView, Session, Thinking, ToolResult, WorkbenchRecord } from '@mokrew/contracts/schema';
 import type { ProviderCatalog, ProviderPreset } from '@mokrew/contracts/model-providers';
 
@@ -269,45 +269,39 @@ class Tui implements WorkbenchActions {
   }
   private modelMenu(): void {
     const session = this.currentSession();
-    this.menu(this.data.providers.flatMap(provider => [
-      ...providerModels(provider).map(model => ({
-        label: model.label + ' · ' + provider.name,
-        use: () => this.modelThinking(provider.id, model, session),
-      })),
-      { label: this.tr('manualModel') + ' · ' + provider.name, use: () => this.ask(this.tr('modelId'), async modelId => {
-        const model = await this.call<Model>('model.show', { provider: provider.id, id: modelId });
-        await this.modelThinking(provider.id, model, session);
-      }) },
-    ]));
+    const provider = this.data.providers.find(item => item.id === selectedProviderId(this.data));
+    if (!provider) { this.connectedProviderMenu(); return }
+    this.menu(providerModels(provider).map(model => ({
+      label: model.label, use: () => this.modelThinking(provider.id, model, session),
+    })), { caption: provider.name });
   }
   private async modelThinking(provider: string, model: Model, session?: string): Promise<void> {
-    const capability = model.thinking;
-    const saved = (session ? this.data.sessions.find(item => item.id === session)?.model : undefined) ?? this.data.defaultModel;
+    const saved = selectedModel(this.data, this.data.sessions.find(item => item.id === session)?.model);
     const current = saved?.providerId === provider && saved.modelId === model.id ? saved.thinking : undefined;
-    const apply = (thinking?: Thinking) => this.call('model.use', { provider, modelId: model.id, session, thinking });
+    const apply = (thinking?: Thinking) => this.call('model.use', { provider, modelId: model.id, session, thinking, currentProvider: true });
     await apply(current);
-    if (capability.reasoning === false || capability.adjustable === false) return;
-    const fields: Choice[] = [{ label: this.tr('defaultThinking'), use: () => apply() }];
-    fields.push(...(capability.levels ?? []).map(level => ({ label: this.tr('thinkingLevel') + ' · ' + level,
-      use: () => apply({ ...current, level }) })));
-    fields.push(...(capability.modes ?? []).map(mode => ({ label: this.tr('thinkingMode') + ' · ' + mode,
-      use: () => apply({ ...current, mode }) })));
-    if (capability.budget) fields.push({ label: this.tr('thinkingBudget'), use: () => this.ask(this.tr('thinkingBudget'),
-      value => apply({ ...current, budget: Number(value) }), current?.budget?.toString() ?? '') });
-    if (capability.adjustable === undefined) fields.push({ label: this.tr('manualThinking'), use: () => this.ask(this.tr('commandJson'),
-      value => apply(JSON.parse(value) as Thinking), JSON.stringify(current ?? {})) });
-    if (fields.length > 1) this.menu(fields);
+    const options = thinkingChoices(model.thinking);
+    if (options.length > 1) this.menu(options.map(option => ({ label: option.label, use: () => apply(option.thinking) })));
+  }
+  private connectedProviderMenu(): void {
+    const active = selectedProviderId(this.data);
+    const entries = this.data.providers.map(provider => ({
+      label: provider.name + (provider.id === active ? ' · ' + this.tr('activeProvider') : ''),
+      use: () => this.call('provider.use', { id: provider.id }),
+    }));
+    this.menu(entries, { caption: this.tr('connectedProviders') });
   }
   private async builtinProviderMenu(): Promise<void> {
     const { presets } = await this.call<ProviderCatalog>('provider.catalog', {});
-    this.menu(presets.map(preset => ({ label: preset.name, use: () => this.configureBuiltin(preset) })),
-      { caption: this.tr('chooseProvider') });
+    const connected = new Set(this.data.providers.map(provider => provider.presetId));
+    this.menu(presets.filter(preset => !connected.has(preset.id))
+      .map(preset => ({ label: preset.name, use: () => this.configureBuiltin(preset) })), { caption: this.tr('unconnectedProviders') });
   }
   private configureBuiltin(preset: ProviderPreset): void {
     const configure = (url?: string) => {
       const save = (modelId?: string) => this.ask(this.tr('apiKey') + ' · ' + this.tr('keyOptional'),
-        key => this.call('provider.set', { presetId: preset.id, url, modelId, key, refreshModels: false }), '', true);
-      if (preset.modelIds.length) save();
+        key => this.call('provider.set', { presetId: preset.id, url, modelId, key }), '', true);
+      if (preset.models.length) save();
       else this.ask(this.tr('modelId'), save);
     };
     if (preset.url) configure();
@@ -318,7 +312,7 @@ class Tui implements WorkbenchActions {
     this.ask(this.tr('name'), name => this.menu(protocols.map(({ id, name: protocolName }) => ({
       label: protocolName, use: () => this.ask(this.tr('apiUrl'), url => this.ask(this.tr('modelId'), modelId =>
         this.ask(this.tr('apiKey') + ' · ' + this.tr('keyOptional'), key =>
-          this.call('provider.set', { name, protocol: id, url, modelId, key, refreshModels: false }), '', true))),
+          this.call('provider.set', { name, protocol: id, url, modelId, key }), '', true))),
     })), { caption: this.tr('chooseProtocol') }));
   }
   private draftKey(tab = this.tab()): string { return tab?.resource ?? sessionDraftKey(this.home(), this.data.defaultWorkspaceId) }
@@ -468,9 +462,12 @@ class Tui implements WorkbenchActions {
       { label: this.tr('language'), use: () => this.menu(languages().map(item => ({
         label: item.name, use: () => { this.preference.lang = item.code; this.save() },
       }))) },
-      { label: this.tr('addBuiltinProvider'), use: () => this.builtinProviderMenu() },
+      { label: this.tr('connectedProviders'), use: () => this.connectedProviderMenu() },
+      { label: this.tr('unconnectedProviders'), use: () => this.builtinProviderMenu() },
       { label: this.tr('addCustomProvider'), use: () => this.configureCustomProvider() },
       { label: this.tr('chooseModel'), use: () => this.modelMenu() },
+      { label: this.tr('manualModel'), disabled: !selectedProviderId(this.data), use: () => this.ask(this.tr('modelId'), modelId =>
+        this.call('model.add', { provider: selectedProviderId(this.data), modelId })) },
       { label: this.tr('template'), use: () => this.open(viewTab('templates', this.language())) },
       { label: this.tr('skills'), use: () => this.open(viewTab('skills', this.language())) },
       ...(this.data.extensions.entries.length ? [{ label: this.tr('extensions'), use: () => this.menu(
@@ -828,7 +825,7 @@ class Tui implements WorkbenchActions {
     const waiting = this.waitingTurn(session);
     const composer = wrap('› ' + (draft?.text ?? ''), Math.max(5, width)).slice(-Math.max(1, Math.floor(height / 3)))
       .map(text => ({ text, tone: waiting ? 'muted' as const : this.editing ? 'active' as const : undefined }));
-    const model = (session?.model ?? this.data.defaultModel)?.modelId ?? this.tr('chooseModel');
+    const model = selectedModel(this.data, session?.model)?.modelId ?? this.tr('chooseModel');
     const footer: Row[] = [{ text: model + ' · F5 ' + (waiting ? this.tr('approvalWaiting') : this.permissionLabel(this.composerPermission(tab))), tone: 'muted' }];
     if (!tab.resource) {
       const project = this.data.workspaces.find(item => item.id === this.home().workspace);

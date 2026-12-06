@@ -4,7 +4,8 @@ import iconv from 'iconv-lite';
 import { fileKind } from '../dist/tree/node_modules/@mokrew/contracts/dist/file-format.js';
 import { decoded, encoded } from '../dist/tree/node_modules/@mokrew/contracts/dist/file-text.js';
 import { complete, requestFor } from '../dist/tree/node_modules/@mokrew/growth.models.providers/dist/model-wire.js';
-import { catalogUrl, discover, normalizeModel, validateSelection } from '../dist/tree/node_modules/@mokrew/growth.models.providers/dist/providers.js';
+import { catalogModels, modelRequestPath, providerCatalog } from '../dist/tree/node_modules/@mokrew/growth.models.providers/dist/catalog.js';
+import { validateSelection } from '../dist/tree/node_modules/@mokrew/growth.models.providers/dist/providers.js';
 import { changeLayout, extent, initialLayout, menuRect, sessionTreeRows, showSession, syncSessionTabs, tabKey, validLayout, visibleDocks, withDefaultDocks } from '../dist/tree/node_modules/@mokrew/workbench/dist/workbench.js';
 import { changeWindowLayout, displayedDocks, dockNumbers, importWindowLayout, initialWindowLayout,
   occupiedDocks, upgradeWindowLayout, validWindowLayout } from '../dist/tree/node_modules/@mokrew/workbench/dist/window-layout.js';
@@ -334,24 +335,31 @@ test('a native endpoint rejecting the optional reasoning summary still returns t
   assert.equal(requests[1].reasoning, undefined);
 });
 
-test('discovery filters explicit protocol metadata and keeps the actual available thinking controls', async () => {
-  const config = provider('openai-chat');
-  const models = await discover(config, 'key', async url => {
-    assert.equal(url.pathname, '/v1/models');
-    return Response.json({ data: [
-      { id: 'fixed', supports_reasoning: false, supports_vision: false, supported_endpoints: ['chat/completions'] },
-      { id: 'reasoner', effort: { supported_levels: ['low', 'high'], default_level: 'low' }, supported_endpoints: ['chat/completions'] },
-      { id: 'elsewhere', supported_protocols: ['anthropic-messages'] },
-    ] });
-  });
-  assert.deepEqual(models.map(entry => entry.id), ['fixed', 'reasoner']);
-  assert.equal(models[0].vision, false);
-  assert.deepEqual(models[1].thinking.levels, ['low', 'high']);
-  assert.throws(() => validateSelection({ ...config, models }, { ...selection, modelId: 'fixed', thinking: { level: 'high' } }), /没有可调/);
+test('the built-in catalog defines provider endpoints, models and exact protocol options together', () => {
+  const catalog = providerCatalog;
+  assert.equal(new Set(catalog.presets.map(preset => preset.id)).size, catalog.presets.length);
+  assert.ok(catalog.presets.every(preset => {
+    const protocol = catalog.protocols.find(item => item.id === preset.protocol);
+    return protocol?.requestPath.startsWith('/') && (preset.url || preset.urlExample)
+      && new Set(preset.models.map(model => model.id)).size === preset.models.length
+      && preset.models.every(model => model.id && model.thinking);
+  }));
+
+  const config = provider('openai-chat', 'https://api.deepseek.com');
+  const models = catalogModels(config);
+  assert.deepEqual(models.map(entry => entry.id), ['deepseek-flash', 'deepseek-v4-pro']);
+  assert.deepEqual(models[0].thinking.levels, ['none', 'low', 'high', 'max']);
+  assert.equal(catalogModels({ ...config, protocol: 'openai-responses' }).length, 0);
+  assert.equal(catalogModels({ ...config, url: 'http://127.0.0.1:9000/v1', presetId: 'deepseek' })[0].id, 'deepseek-flash');
+  assert.throws(() => validateSelection({ ...config, models }, { ...selection, modelId: 'deepseek-flash', thinking: { level: 'medium' } }), /deepseek-flash.*medium/);
   assert.equal(requestFor(config, model, { ...base, select: { ...selection, thinking: { level: 'high' } } }).body.reasoning_effort, 'high');
-  const gemini = provider('gemini-generate', 'https://generativelanguage.googleapis.com/v1beta');
-  assert.equal(catalogUrl(gemini).pathname, '/v1beta/models');
-  assert.equal(normalizeModel({ name: 'models/embed', supportedGenerationMethods: ['embedContent'] }, gemini), undefined);
+  assert.equal(modelRequestPath('gemini-generate', 'models/gemini-3.1-flash-lite'), '/models/gemini-3.1-flash-lite:streamGenerateContent');
+
+  const router = provider('openai-chat', 'https://openrouter.ai/api/v1');
+  const manual = { ...selection, modelId: 'custom/model', thinking: { level: 'high' } };
+  const resolved = validateSelection(router, manual);
+  assert.equal(resolved.thinking.levels, undefined);
+  assert.deepEqual(requestFor(router, resolved, { ...base, select: manual }).body.reasoning, { effort: 'high' });
 });
 
 test('Dock presets preserve tabs, resize segmented edges, and fold and restore eight regions', () => {
@@ -478,22 +486,15 @@ test('opening a default view at capacity uses a visible Dock until its region ca
   assert.ok(validLayout(state));
 });
 
-test('Bedrock regional discovery obtains foundation and inference profile IDs through the control endpoint', async () => {
-  const native = provider('openai-chat', 'https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1');
-  const paths = [];
-  const models = await discover(native, 'fixture-token', async (url, options) => {
-    assert.equal(url.hostname, 'bedrock.us-east-1.amazonaws.com');
-    assert.equal(options.headers.get('authorization'), 'Bearer fixture-token');
-    paths.push(url.pathname);
-    if (url.pathname === '/foundation-models') {
-      return Response.json({ modelSummaries: [{ modelId: 'foundation-id', modelName: 'Foundation', inputModalities: ['TEXT', 'IMAGE'] }] });
-    }
-    return Response.json({ inferenceProfileSummaries: [{ inferenceProfileId: 'profile-id', inferenceProfileName: 'Profile',
-      status: 'ACTIVE', models: [{ modelArn: 'arn:aws:bedrock:region::foundation-model/foundation-id' }] }] });
-  });
-  assert.deepEqual(paths.sort(), ['/foundation-models', '/inference-profiles']);
-  assert.deepEqual(models.map(model => model.id), ['foundation-id', 'profile-id']);
-  assert.ok(models.every(model => model.vision === true));
+test('Bedrock uses the configured deployment URL and model ID without a directory lookup', () => {
+  const preset = providerCatalog.presets.find(item => item.id === 'bedrock');
+  const native = provider(preset.protocol, preset.urlExample);
+  assert.deepEqual(catalogModels({ ...native, presetId: 'bedrock' }), []);
+  const configured = { ...model, id: 'custom-profile-id' };
+  const { url, body } = requestFor(native, configured, base);
+  assert.equal(url.hostname, 'bedrock-runtime.us-east-1.amazonaws.com');
+  assert.equal(url.pathname, '/openai/v1/chat/completions');
+  assert.equal(body.model, 'custom-profile-id');
 });
 
 test('Dock closes or folds across a pinwheel gap and can open from an empty workbench', () => {
@@ -661,9 +662,13 @@ test('TUI command candidates keep the selected resource identity and dispatch wo
   const { paletteCandidates, runPalette, tokens, viewTab, views } = await import('../dist/tree/node_modules/@mokrew/workbench/dist/workbench-ui.js');
   const state = {
     selectedWorkspaceId: 'ws-a',
+    activeProviderId: 'native',
     workspaces: [{ id: 'ws-a', name: 'Same name' }, { id: 'ws-b', name: 'Same name' }],
     sessions: [{ id: 'ss-a', name: 'Same name', workspaceId: 'ws-a' }],
-    providers: [{ id: 'native', name: 'Native provider', models: [{ ...model, id: 'my custom/model', label: 'Model Name' }], manualModels: [] }],
+    providers: [
+      { id: 'native', name: 'Native provider', models: [{ ...model, id: 'my custom/model', label: 'Model Name' }], manualModels: [] },
+      { id: 'other', name: 'Other provider', models: [{ ...model, id: 'other-model', label: 'Other Name' }], manualModels: [] },
+    ],
   };
   const verified = [];
   const surface = {
@@ -684,6 +689,7 @@ test('TUI command candidates keep the selected resource identity and dispatch wo
     views.map(view => viewTab(view.id, 'en-US').name));
   assert.deepEqual(paletteCandidates('workspace select same', surface).map(item => item.value), ['ws-a', 'ws-b']);
   const [candidate] = paletteCandidates('model select name', surface);
+  assert.equal(paletteCandidates('model select name', surface).length, 1);
   assert.deepEqual(tokens(candidate.insert), ['model', 'select', 'native/my custom/model']);
   await runPalette(candidate.insert, surface);
   assert.deepEqual(verified.at(-1), {
@@ -702,4 +708,16 @@ test('TUI command candidates keep the selected resource identity and dispatch wo
   assert.deepEqual(verified.at(-1), { action: 'focus', args: { id: 'ss-a' } });
   assert.deepEqual(await runPalette('session list', surface), ['Same name  ss-a']);
   await assert.rejects(runPalette('session open', surface), /argument is required/);
+});
+
+test('the thinking picker reads model-specific catalog options and shows a sole default when appropriate', async () => {
+  const { thinkingChoices } = await import('../dist/tree/node_modules/@mokrew/workbench/dist/workbench-ui.js');
+  const deepseek = providerCatalog.presets.find(item => item.id === 'deepseek').models;
+  assert.deepEqual(thinkingChoices(deepseek[0].thinking).map(option => option.label), ['default', 'none', 'low', 'high', 'max']);
+  const openAI = providerCatalog.presets.find(item => item.id === 'openai').models;
+  const options = id => thinkingChoices(openAI.find(model => model.id === id).thinking).map(option => option.label);
+  assert.deepEqual(options('gpt-5.5'), ['default', 'none', 'low', 'medium', 'high', 'xhigh']);
+  assert.deepEqual(options('gpt-6.2-sol'), ['default', 'low', 'medium', 'high', 'xhigh', 'max']);
+  assert.deepEqual(options('gpt-4.1-mini'), ['default']);
+  assert.deepEqual(thinkingChoices({}), [{ label: 'default' }]);
 });

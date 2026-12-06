@@ -337,8 +337,39 @@ try {
   await evaluate('document.querySelector(".composer button[aria-label=配置模型]").click()');
   assert.equal(await dockId('session'), centerDock);
   assert.equal(await evaluate('document.querySelector("#workbench").inert'), true);
-  assert.ok(await evaluate('document.querySelector("button[aria-label=添加内置提供商]").getClientRects().length > 0'
-    + ' && document.querySelector("button[aria-label=新增自定义提供商]").getClientRects().length > 0'));
+  const builtinProvider = 'section[aria-label=未连接] [data-preset-id=deepseek]';
+  await until(() => evaluate('Boolean(document.querySelector(' + JSON.stringify(builtinProvider) + '))'),
+    'provider settings list built-in connections');
+  assert.ok(await evaluate('Boolean(document.querySelector("section[aria-label=已连接]") && document.querySelector("button[aria-label=新增自定义提供商]"))'));
+  await management(builtinProvider);
+  const keyDialogLayout = `(() => {
+    const dialog = document.querySelector('.provider-form:modal');
+    const key = dialog.querySelector('input[type=password]');
+    const panel = dialog.getBoundingClientRect();
+    const field = key.getBoundingClientRect();
+    return {
+      centered: Math.abs(panel.left + panel.right - innerWidth) <= 1 && Math.abs(panel.top + panel.bottom - innerHeight) <= 1,
+      inside: panel.left >= 12 && panel.right <= innerWidth - 12 && panel.top >= 12 && panel.bottom <= innerHeight - 12,
+      width: panel.width, keyWidth: field.width, keyHeight: field.height,
+      focused: key === document.activeElement,
+    };
+  })()`;
+  const wideKeyDialog = await evaluate(keyDialogLayout);
+  assert.ok(wideKeyDialog.centered && wideKeyDialog.inside && wideKeyDialog.focused && wideKeyDialog.width >= 560
+    && wideKeyDialog.keyWidth >= 500 && wideKeyDialog.keyHeight >= 44, JSON.stringify(wideKeyDialog));
+  await shot('provider-key-dark');
+  await resize(440, 695);
+  await until(() => evaluate('innerWidth === 440 && innerHeight === 695'), 'narrow provider settings window');
+  const narrowKeyDialog = await evaluate(keyDialogLayout);
+  assert.ok(narrowKeyDialog.centered && narrowKeyDialog.inside && narrowKeyDialog.focused
+    && narrowKeyDialog.keyWidth >= 360 && narrowKeyDialog.keyHeight >= 44, JSON.stringify(narrowKeyDialog));
+  await shot('provider-key-narrow');
+  await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', windowsVirtualKeyCode: 27 });
+  await call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', windowsVirtualKeyCode: 27 });
+  await until(() => evaluate('!document.querySelector(".provider-form") && document.activeElement.dataset.presetId === "deepseek"'),
+    'Escape closes the key dialog and restores provider focus');
+  await resize(1280, 900);
+  await until(() => evaluate('innerWidth === 1280 && innerHeight === 900'), 'restored provider settings window');
   await backManagement();
   await shot('management-dark');
   await management('.management-home button[aria-label="MCP 服务"]');
@@ -1372,21 +1403,33 @@ try {
     else process.env[chromeVariable] = previousChromeVariable;
   }
   let sideEffectsPage;
+  let modelDirectoryLookups = 0;
+  const rejectedModelInput = 'Send with an outdated model ID';
+  const rejectedEffortInput = 'Send with an outdated thinking effort';
+  const rejectedModelMessage = 'Model deepseek-flash has been removed from this endpoint.';
+  const rejectedEffortMessage = 'The reasoning_effort value max is unsupported for deepseek-flash.';
   site = createServer(async (req, res) => {
     if (req.url === '/v1/models') {
-      res.writeHead(200, { 'content-type': 'application/json' });
-      res.end(JSON.stringify({ data: [
-        { id: 'surface-model', display_name: 'Workspace Review · Full Context',
-          context_window: 65536, reasoning: { supported_efforts: ['low', 'medium', 'high'], adjustable: true } },
-        { id: 'quick-model', display_name: 'Quick model', supports_reasoning: false },
-      ] }));
+      modelDirectoryLookups += 1;
+      res.writeHead(500);
+      res.end('This fixture has no remote model directory.');
       return;
     }
     if (req.url === '/v1/chat/completions') {
       const chunks = [];
       for await (const chunk of req) chunks.push(chunk);
-      const { messages } = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+      const { messages, model, reasoning_effort } = JSON.parse(Buffer.concat(chunks).toString('utf8'));
       const latest = messages.at(-1);
+      if (latest.content === rejectedModelInput && model === 'deepseek-flash') {
+        res.writeHead(404, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ error: { code: 'model_not_found', message: rejectedModelMessage } }));
+        return;
+      }
+      if (latest.content === rejectedEffortInput && model === 'deepseek-flash' && reasoning_effort === 'max') {
+        res.writeHead(200, { 'content-type': 'text/event-stream' });
+        res.end('data: ' + JSON.stringify({ error: { message: rejectedEffortMessage } }) + '\n\n');
+        return;
+      }
       if (messages[0].content.startsWith('根据第一条消息生成会话标题。')) {
         res.writeHead(200, { 'content-type': 'text/event-stream' });
         res.end('data: ' + JSON.stringify({ choices: [{
@@ -1629,6 +1672,13 @@ try {
   assert.match((await runtime.dispatch('browser.read', { id: managed.id })).text, /managed-browser fixture\.ts/);
   await runtime.dispatch('browser.click', { id: managed.id, selector: '#field' });
   await runtime.dispatch('provider.set', { id: 'surface-fixture', url: fixture + '/v1', protocol: 'openai-chat' });
+  runtime.store.write(state => {
+    state.providers.find(item => item.id === 'surface-fixture').manualModels = [
+      { id: 'surface-model', label: 'Workspace Review · Full Context', contextWindow: 65536,
+        thinking: { reasoning: true, adjustable: true, levels: ['low', 'medium', 'high'] } },
+      { id: 'quick-model', label: 'Quick model', thinking: { reasoning: false } },
+    ];
+  });
   await runtime.dispatch('model.use', { modelId: 'surface-model' });
   await runtime.dispatch('session.permissionMode', { id: first.id, mode: 'full' });
   const initial = await runtime.dispatch('message.send', { text: 'Make a visible change', session: first.id });
@@ -1639,6 +1689,33 @@ try {
   await management('#activity [data-rail-view=settings]');
   await management('.management-home button[aria-label=Settings]');
   await setting('Model providers');
+  await until(() => evaluate('Boolean(document.querySelector("section[aria-label=Unconnected] [data-preset-id=deepseek]"))'),
+    'provider catalog group has loaded');
+  const azurePreset = 'section[aria-label=Unconnected] [data-preset-id=azure]';
+  await evaluate('document.querySelector(' + JSON.stringify(azurePreset) + ').scrollIntoView({block:"center"})');
+  await management(azurePreset);
+  await until(() => evaluate('Boolean(document.querySelector(".provider-form:modal form"))'), 'open the preset connection dialog');
+  await evaluate(`(() => {
+    const form = document.querySelector('.provider-form form');
+    form.querySelector('input[type=url]').value = ${JSON.stringify(fixture + '/v1')};
+    form.querySelector('input[type=text]').value = 'team-model';
+    form.requestSubmit();
+  })()`);
+  const secondProvider = () => runtime.snapshot().providers.find(item => item.presetId === 'azure');
+  await until(async () => secondProvider() && await evaluate('Boolean(document.querySelector(".management-provider"))'),
+    'connect a built-in provider from the unconnected group');
+  assert.equal(secondProvider().hasKey, false);
+  await backManagement();
+  assert.equal(await evaluate('Boolean(document.querySelector("section[aria-label=Unconnected] [data-preset-id=azure]"))'), false);
+  const azureChoice = '.provider-connection-row:has(button[aria-label="Azure OpenAI"]) .provider-use';
+  await management(azureChoice);
+  await until(async () => runtime.snapshot().activeProviderId === secondProvider().id
+    && await evaluate('Boolean(document.querySelector(' + JSON.stringify(azureChoice + '[aria-pressed=true]') + '))'),
+    'select another connected provider');
+  await until(() => evaluate('[...document.querySelectorAll(".composer-model-name")].some(item => item.textContent === "team-model")'),
+    'the input model follows the provider selected in settings');
+  await management('.provider-connection-row:has(button[aria-label=surface-fixture]) .provider-use');
+  await until(() => runtime.snapshot().activeProviderId === 'surface-fixture', 'restore the first connected provider');
   await evaluate(`(() => {
     const filter = document.querySelector('.management-controls input[type=search]');
     filter.value = 'surface-fixture';
@@ -1777,15 +1854,19 @@ try {
     await evaluate(`(${matches}).click()`);
   };
   await evaluate(`document.querySelector('.composer-thinking').click()`);
-  await evaluate(`document.querySelector(${JSON.stringify(menuAction('Thinking effort'))}).click()`);
+  assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('[role=menuitem]'), item => item.textContent)`),
+    ['default', 'low', 'medium', 'high']);
   await evaluate(`document.querySelector(${JSON.stringify(menuAction('high'))}).click()`);
   await until(async () => (await runtime.dispatch('session.show', { id: initial.sessionId })).model?.thinking?.level === 'high'
     && await evaluate(`document.querySelector('.composer-thinking').textContent.includes('high')`),
     'thinking effort set through its own menu');
   await showModels();
+  assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('[role=menuitem]'), item => item.getAttribute('aria-label'))`),
+    ['Workspace Review · Full Context', 'Quick model']);
   await chooseModel('Quick model');
   await until(() => evaluate(`${modelLabel}.startsWith('Quick model')`), 'alternate model selected');
-  assert.ok(await evaluate(`document.querySelector('.composer-thinking').hidden`));
+  assert.ok(await evaluate(`(() => { const button = document.querySelector('.composer-thinking');
+    return !button.hidden && button.disabled && button.textContent === 'default'; })()`));
   await showModels();
   await chooseModel('Workspace Review · Full Context');
   await until(() => evaluate(`${modelLabel}.includes('Workspace Review')`), 'original model selected');
@@ -2166,6 +2247,92 @@ try {
   await openHome(defaultGroup);
   assert.deepEqual(await draftContents(), { text: 'Default workspace draft', attachments: [] });
   console.log('Workspace homes keep separate text, image and file drafts across switching, failure and reload, and only send creates an Agent chat');
+
+  await management('#activity [data-rail-view=settings]');
+  await management('.management-home button[aria-label=Settings]');
+  await setting('Model providers');
+  await management('.management-controls button[aria-label="Add custom provider"]');
+  await until(() => evaluate('Boolean(document.querySelector(".provider-form:modal .provider-model-edit-row"))'), 'open custom model fields');
+  await evaluate(`(() => {
+    const form = document.querySelector('.provider-form form');
+    form.querySelector('input[type=text]').value = 'Team model fixture';
+    form.querySelector('select').value = 'openai-chat';
+    form.querySelector('input[type=url]').value = ${JSON.stringify(fixture + '/v1')};
+    const add = form.querySelector('button[aria-label="Add model"]');
+    add.click();
+    add.click();
+    const rows = form.querySelectorAll('.provider-model-edit-row');
+    for (const [index, id, levels] of [[0, 'team-review', ' careful, Deep-Review, '],
+      [1, 'team-speed', 'quick,long'], [2, 'team-default', '']]) {
+      rows[index].querySelector('input').value = id;
+      rows[index].querySelector('input[name=levels]').value = levels;
+    }
+  })()`);
+  await shot('provider-custom-models');
+  await evaluate('document.querySelector(".provider-form form").requestSubmit()');
+  const customProvider = () => runtime.snapshot().providers.find(provider => provider.name === 'Team model fixture');
+  await until(async () => customProvider()?.manualModels.length === 3 && await evaluate('Boolean(document.querySelector(".management-provider"))'),
+    'save the custom provider with three models');
+  await management('.management-controls button[aria-label="Edit models"]');
+  assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('.provider-model-edit-row input[name=levels]'), field => field.value)`),
+    ['careful, Deep-Review', 'quick, long', '']);
+  await evaluate(`(() => {
+    const form = document.querySelector('.provider-form form');
+    form.querySelectorAll('.provider-model-edit-row input[name=levels]')[1].value = 'fast-lane, extended';
+    form.requestSubmit();
+  })()`);
+  await until(async () => customProvider()?.manualModels[1]?.thinking.levels?.[0] === 'fast-lane'
+    && await evaluate('!document.querySelector(".provider-form[open]")'), 'edit only the second model’s levels');
+  await management('.provider-selection .provider-use');
+  await until(() => runtime.snapshot().activeProviderId === customProvider().id, 'activate the custom provider');
+  await closeManagement();
+  await until(() => evaluate(`${modelLabel} === 'team-review' && document.querySelector('.composer-thinking').textContent === 'careful'`),
+    'the first configured model and level appear in the composer');
+  const showEffort = () => evaluate(`document.querySelector('.composer-thinking').click()`);
+  const effortLabels = () => evaluate(`Array.from(document.querySelectorAll('[role=menuitem]'), item => item.textContent)`);
+  await showEffort();
+  assert.deepEqual(await effortLabels(), ['careful', 'Deep-Review']);
+  await evaluate(`document.querySelector(${JSON.stringify(menuAction('Deep-Review'))}).click()`);
+  await until(() => evaluate(`document.querySelector('.composer-thinking').textContent === 'Deep-Review'`), 'choose an arbitrary custom level');
+  await showModels();
+  await chooseModel('team-speed');
+  await until(() => evaluate(`${modelLabel} === 'team-speed' && document.querySelector('.composer-thinking').textContent === 'fast-lane'`),
+    'switching models selects its first configured level');
+  await showEffort();
+  assert.deepEqual(await effortLabels(), ['fast-lane', 'extended']);
+  await showModels();
+  await chooseModel('team-default');
+  await until(() => evaluate(`${modelLabel} === 'team-default' && document.querySelector('.composer-thinking').disabled
+    && document.querySelector('.composer-thinking').textContent === 'default'`), 'a model without levels uses only default');
+  console.log('Custom provider model IDs and levels can be created, edited, and selected independently');
+
+  const outdated = await runtime.dispatch('provider.set', { presetId: 'deepseek', url: fixture + '/v1' });
+  await runtime.dispatch('provider.use', { id: outdated.id });
+  const errorChat = await runtime.dispatch('session.new', { name: 'Outdated model catalog' });
+  await openChat(errorChat.id);
+  await until(() => evaluate(`${modelLabel} === 'deepseek-flash'`), 'the built-in default model is shown');
+  const sendFromComposer = async input => {
+    await fillComposer(input);
+    await evaluate('document.querySelector(".composer-primary").click()');
+  };
+  const errorsInConversation = () => evaluate(`Array.from(document.querySelectorAll('.turn-error[role="alert"]'), item => item.textContent)`);
+  await sendFromComposer(rejectedModelInput);
+  await until(async () => (await errorsInConversation()).some(text => text.includes(rejectedModelMessage)),
+    'the conversation shows the model rejection from the HTTP response');
+  await evaluate(`document.querySelector('.composer-thinking').click()`);
+  assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('[role=menuitem]'), item => item.textContent)`),
+    ['default', 'none', 'low', 'high', 'max']);
+  await evaluate(`document.querySelector(${JSON.stringify(menuAction('max'))}).click()`);
+  await until(() => evaluate(`document.querySelector('.composer-thinking').textContent === 'max'`), 'the catalog effort is selected');
+  await sendFromComposer(rejectedEffortInput);
+  await until(async () => (await errorsInConversation()).includes(rejectedEffortMessage),
+    'the conversation shows the thinking rejection from the streaming response');
+  await call('Page.reload', {});
+  await until(() => evaluate('Boolean(document.querySelector("#activity [data-rail-view=sessions]"))'), 'the reloaded workbench is ready');
+  await openChat(errorChat.id);
+  await until(async () => (await errorsInConversation()).length === 2, 'both exact errors are preserved on reload');
+  assert.equal(modelDirectoryLookups, 0);
+  console.log('Local provider catalog, model-specific effort, and persisted provider errors verified without remote directory requests');
 
   const other = await fetch(root + '/json/new?about%3Ablank', { method: 'PUT' }).then(result => result.json());
   await runtime.dispatch('browser.close', { id: attached.id });

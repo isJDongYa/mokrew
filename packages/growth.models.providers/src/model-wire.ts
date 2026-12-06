@@ -3,7 +3,8 @@ import { randomUUID } from 'node:crypto';
 import type { ProviderEndpoint } from '@mokrew/contracts/model-providers';
 import type { ContextOptions, Model, ModelCall, ModelMessage, ModelReply, Thinking, ToolResult, Usage } from '@mokrew/contracts/schema';
 import { joinReasoning, reasoningFromContinuation, reasoningParts } from '@mokrew/contracts/model-reasoning';
-import { endpoint, headersFor, requestFailure, serviceOf } from './providers.js';
+import { modelRequestPath } from './catalog.js';
+import { endpoint, headersFor, providerErrorMessage, requestFailure, serviceOf } from './providers.js';
 import { array, integer, obj, str } from '@mokrew/contracts/json-values';
 import type { Obj } from '@mokrew/contracts/json-values';
 
@@ -158,29 +159,24 @@ export function requestFor(provider: ProviderEndpoint, model: Model, options: Co
   const max = options.budget;
   const { system, messages, tools } = options;
   let body: Obj;
-  let suffix: string;
   switch (provider.protocol) {
     case 'openai-chat':
-      suffix = '/chat/completions';
       body = { model: model.id, stream: true,
         messages: [{ role: 'system', content: system }, ...messages.map(chatMessage)],
         tools: tools.length ? tools.map(tool => ({ type: 'function', function: tool })) : undefined };
       break;
     case 'openai-responses':
-      suffix = '/responses';
       body = { model: model.id, stream: true, store: false, include: ['reasoning.encrypted_content'],
         instructions: system, max_output_tokens: max, input: messages.flatMap(responsesItems),
         tools: tools.length ? tools.map(tool => ({ type: 'function', ...tool })) : undefined };
       break;
     case 'anthropic-messages':
-      suffix = '/messages';
       body = { model: model.id, stream: true, max_tokens: max ?? 4096, system,
         messages: anthropicMessages(messages), tools: tools.length ? tools.map(tool => ({
           name: tool.name, description: tool.description, input_schema: tool.parameters,
         })) : undefined };
       break;
     case 'gemini-generate':
-      suffix = '/models/' + encodeURIComponent(model.id.replace(/^models\//u, '')) + ':streamGenerateContent';
       body = { systemInstruction: { parts: [{ text: system }] }, contents: geminiContents(messages),
         generationConfig: max ? { maxOutputTokens: max } : undefined,
         tools: tools.length ? [{ functionDeclarations: tools.map(tool => ({
@@ -189,7 +185,7 @@ export function requestFor(provider: ProviderEndpoint, model: Model, options: Co
       break;
   }
   applyThinking(body, provider, model, options.select.thinking);
-  const url = endpoint(provider, suffix);
+  const url = endpoint(provider, modelRequestPath(provider.protocol, model.id));
   const service = serviceOf(url);
   if (provider.protocol === 'openai-chat' && max !== undefined) {
     body[['openai', 'azure', 'compatible'].includes(service) ? 'max_completion_tokens' : 'max_tokens'] = max;
@@ -294,9 +290,7 @@ export async function complete(provider: ProviderEndpoint, key: string | undefin
   for await (const frame of jsonFrames(response)) {
     const type = str(frame.type);
     if (frame.error || type === 'error' || type === 'response.failed') {
-      let reason = str(obj(frame.error ?? obj(frame.response).error).message) ?? '模型服务返回错误';
-      if (key) reason = reason.replaceAll(key, '[已隐藏]');
-      throw new Error(reason.slice(0, 500));
+      throw new Error(providerErrorMessage(frame, key) || '模型服务返回错误');
     }
 
     switch (provider.protocol) {

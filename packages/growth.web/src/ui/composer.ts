@@ -1,8 +1,9 @@
-import type { Input, PermissionMode, Receipt, Resource, Session, ThinkingCapability, Turn } from '@mokrew/contracts/schema';
+import type { Input, PermissionMode, Receipt, Resource, Session, Thinking, ThinkingCapability, Turn } from '@mokrew/contracts/schema';
 import type { ConversationReference } from '@mokrew/contracts/references';
 import { parseReferences, referenceKey, referenceLabel } from '@mokrew/contracts/references';
 import { openSkillReferencePicker, referenceTransfer } from './reference-picker.js';
-import { providerModels, sessionPermissionMode } from '@mokrew/contracts/schema';
+import { providerModels, selectedModel, selectedProviderId, sessionPermissionMode } from '@mokrew/contracts/schema';
+import { thinkingChoices } from '@mokrew/workbench/workbench-ui';
 import type { Label } from '@mokrew/workbench/workbench-ui';
 import type { SessionHome } from '@mokrew/workbench/workbench';
 import { button, cursor, element, icon, resourceIcon, updateIconButton } from './dom.js';
@@ -88,6 +89,7 @@ export function createComposer(app: Workbench, id: string | undefined, accepted:
 
   const modelName = element('span', 'composer-model-name');
   const effort = element('span', 'composer-effort');
+  const effortArrow = icon('chevron-down');
   const models = button(app.tr('chooseModel'), () => showModels(), undefined, 'composer-model');
   models.replaceChildren(modelName, icon('chevron-down'));
   models.setAttribute('aria-haspopup', 'menu');
@@ -95,7 +97,7 @@ export function createComposer(app: Workbench, id: string | undefined, accepted:
     const choice = selectedChoice();
     if (choice) app.popups.menu(thinking, thinkingActions(choice), { session: true });
   }, undefined, 'composer-model composer-thinking');
-  thinking.replaceChildren(effort, icon('chevron-down'));
+  thinking.replaceChildren(effort, effortArrow);
   thinking.setAttribute('aria-haspopup', 'menu');
   const configure = button(app.tr('configureModel'), () => {
     app.openManagement('settings', 'providers');
@@ -130,7 +132,7 @@ export function createComposer(app: Workbench, id: string | undefined, accepted:
   const currentSession = () => id ? app.session(id) : undefined;
   const activeTurn = (session?: Session) => session?.turns.find(turn => turn.id === session.activeTurnId);
   const awaitingApproval = (session = currentSession()) => activeTurn(session)?.status === 'waiting';
-  const selection = () => currentSession()?.model ?? app.state?.defaultModel;
+  const selection = () => app.state && selectedProviderId(app.state) ? selectedModel(app.state, currentSession()?.model) : undefined;
   const hasDraft = () => Boolean(draft.value.text.trim() || draft.value.references.length);
   function selectedPermission(session = currentSession()): PermissionMode {
     if (session) return sessionPermissionMode(session);
@@ -456,43 +458,27 @@ export function createComposer(app: Workbench, id: string | undefined, accepted:
     ], { session: true });
   }
 
-  const canTune = (capability?: ThinkingCapability): boolean => Boolean(capability && capability.reasoning !== false && capability.adjustable !== false
-    && (capability.levels?.length || capability.modes?.length || capability.budget || capability.adjustable === undefined));
   let choices: { providerId: string; modelId: string; label: string; thinking: ThinkingCapability }[] = [];
   let controlsVersion = '';
-  async function setModel(choice: { providerId: string; modelId: string }, thinking?: Record<string, unknown>): Promise<void> {
-    await app.api('model.use', { provider: choice.providerId, modelId: choice.modelId, session: id, thinking });
+  async function setModel(choice: { providerId: string; modelId: string }, thinking?: Thinking): Promise<void> {
+    await app.api('model.use', { provider: choice.providerId, modelId: choice.modelId, session: id, thinking, currentProvider: true });
     await app.refresh();
   }
 
+  function currentThinking(options: ReturnType<typeof thinkingChoices>, current = selection()?.thinking) {
+    return options.find(({ thinking }) => thinking && (thinking.level !== undefined
+      ? thinking.level === current?.level : thinking.mode === current?.mode)) ?? options[0]!;
+  }
+
   function thinkingActions(choice: typeof choices[number]): MenuAction[] {
-    const current = selection()?.thinking;
-    const capability = choice.thinking;
-    const items: MenuAction[] = [];
-    for (const { name, values, field } of [
-      { name: 'thinkingLevel', values: capability.levels, field: 'level' },
-      { name: 'thinkingMode', values: capability.modes, field: 'mode' },
-    ] as const) {
-      if (!values?.length) continue;
-      const choose = (value?: string) => {
+    const options = thinkingChoices(choice.thinking);
+    const current = currentThinking(options);
+    return options.map(option => ({ label: option.label, icon: current === option ? 'check' : undefined,
+      run: () => {
         thinking.focus({ preventScroll: true });
-        app.act(() => setModel(choice, { ...current, [field]: value }));
-      };
-      items.push({ label: app.tr(name), icon: 'sliders-horizontal', run: () => {}, children: [
-        { label: app.tr('defaultThinking'), run: () => choose(), icon: current?.[field] === undefined ? 'check' : undefined },
-        ...values.map(value => ({ label: value, run: () => choose(value), icon: current?.[field] === value ? 'check' : undefined })),
-      ] });
-    }
-    if (capability.budget) items.push({ label: app.tr('thinkingBudget'), run: () => app.form(thinking,
-      [{ id: 'budget', label: app.tr('thinkingBudget'), type: 'number', value: current?.budget?.toString() }],
-      config => setModel(choice, { ...current, budget: config.budget ? Number(config.budget) : undefined })) });
-    if (capability.adjustable === undefined) items.push({ label: app.tr('manualThinking'), run: () => app.form(thinking, [
-      { id: 'level', label: app.tr('thinkingLevel'), value: current?.level },
-      { id: 'mode', label: app.tr('thinkingMode'), value: current?.mode },
-      { id: 'budget', label: app.tr('thinkingBudget'), value: current?.budget?.toString() },
-    ], config => setModel(choice, { level: config.level || undefined, mode: config.mode || undefined,
-      budget: config.budget ? Number(config.budget) : undefined })) });
-    return items;
+        app.act(() => setModel(choice, option.thinking));
+      },
+    }));
   }
 
   const selectedChoice = () => {
@@ -512,24 +498,28 @@ export function createComposer(app: Workbench, id: string | undefined, accepted:
   }
 
   function updateModels(): void {
-    const providers = app.state?.providers ?? [];
+    const state = app.state;
+    const provider = state?.providers.find(item => item.id === selectedProviderId(state));
     const model = selection();
-    const stamp = JSON.stringify([providers, model]);
+    const stamp = JSON.stringify([provider, model]);
     if (controlsVersion === stamp) return;
     controlsVersion = stamp;
-    choices = providers.flatMap(provider => providerModels(provider).map(value => ({
+    choices = provider ? providerModels(provider).map(value => ({
       providerId: provider.id, modelId: value.id, thinking: value.thinking,
-      label: value.label + (providers.length > 1 ? ' · ' + provider.name : ''),
-    })));
+      label: value.label,
+    })) : [];
     const current = selectedChoice();
     const label = current?.label ?? app.tr('chooseModel');
     modelName.textContent = label;
-    const settings = canTune(current?.thinking) ? [
-      model?.thinking?.level ?? current?.thinking.defaultLevel, model?.thinking?.mode, model?.thinking?.budget,
-    ].filter(value => value !== undefined).join(' · ') : '';
-    effort.textContent = settings || app.tr('defaultThinking');
-    thinking.hidden = !canTune(current?.thinking);
+    const options = current ? thinkingChoices(current.thinking) : [];
+    effort.textContent = options.length ? currentThinking(options, model?.thinking).label : 'default';
+    thinking.hidden = !current;
+    thinking.disabled = options.length < 2;
+    effortArrow.toggleAttribute('hidden', thinking.disabled);
+    if (thinking.disabled) thinking.removeAttribute('aria-haspopup');
+    else thinking.setAttribute('aria-haspopup', 'menu');
     thinking.dataset.hint = app.tr('thinkingOptions') + ' · ' + effort.textContent;
+    thinking.setAttribute('aria-label', thinking.dataset.hint);
     models.dataset.hint = label;
     models.setAttribute('aria-label', label);
     models.hidden = !choices.length;

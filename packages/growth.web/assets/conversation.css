@@ -120,6 +120,7 @@
 .messages, .composer-frame { inline-size: 100%; max-inline-size: var(--thread-width); margin-inline: auto }
 .messages { display: flex; flex-direction: column; gap: 20px; font-family: var(--markdown-prose) }
 .turn { display: flex; flex-direction: column; min-inline-size: 0; gap: 8px }
+.turn-error { white-space: pre-wrap; overflow-wrap: anywhere }
 .assistant-author {
   margin-block-end: -2px;
   color: light-dark(var(--focus), rgb(243 164 59 / .82));

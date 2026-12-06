@@ -91,6 +91,7 @@
           "provider.catalog",
           "provider.show",
           "provider.set",
+          "provider.use",
           "provider.test",
           "provider.check",
           "model.list",

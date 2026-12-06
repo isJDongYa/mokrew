@@ -44,10 +44,10 @@ export interface Provider {
   url: string;
   protocol: Protocol;
   presetId?: string;
+  modelSource?: 'custom';
   secret?: string;
   models: Model[];
   manualModels: Model[];
-  discovery?: { time: string; error?: string };
 }
 export interface ModelSelection {
   providerId: string;
@@ -55,8 +55,15 @@ export interface ModelSelection {
   thinking?: Thinking;
 }
 
+export function withDefaultThinking(selection: ModelSelection, model: Model): ModelSelection {
+  const level = model.thinking.defaultLevel;
+  return selection.thinking || !level ? selection : { ...selection, thinking: { level } };
+}
+
 export function providerModels(provider: Pick<Provider, 'models' | 'manualModels'>): Model[] {
-  return [...new Map([...provider.manualModels, ...provider.models].map(model => [model.id, model])).values()];
+  const models = new Map(provider.models.map(model => [model.id, model]));
+  for (const model of provider.manualModels) if (!models.has(model.id)) models.set(model.id, model);
+  return [...models.values()];
 }
 export interface Workspace {
   id: string;
@@ -278,7 +285,39 @@ export interface State {
   defaultWorkspace?: { id: string; directory: string };
   selectedWorkspaceId?: string;
   workspaceAliases?: Record<string, string>;
+  activeProviderId?: string;
   defaultModel?: ModelSelection;
+}
+
+type ModelPreferences = Pick<State, 'activeProviderId' | 'defaultModel'> & {
+  providers?: readonly Pick<Provider, 'id' | 'modelSource' | 'manualModels'>[];
+};
+
+export function selectedProviderId(preferences: ModelPreferences): string | undefined {
+  return preferences.activeProviderId ?? preferences.defaultModel?.providerId;
+}
+
+export function selectedModel(preferences: ModelPreferences, sessionModel?: ModelSelection): ModelSelection | undefined {
+  const providerId = selectedProviderId(preferences);
+  if (!providerId) return sessionModel;
+  const preferred = preferences.defaultModel?.providerId === providerId ? preferences.defaultModel : undefined;
+  const session = sessionModel?.providerId === providerId ? sessionModel : undefined;
+  const provider = preferences.providers?.find(item => item.id === providerId && item.modelSource === 'custom');
+  if (!provider) return session ?? preferred;
+
+  for (const selection of [session, preferred]) {
+    if (!selection) continue;
+    const model = provider.manualModels.find(item => item.id === selection.modelId);
+    if (!model) continue;
+    const { thinking } = selection;
+    if (thinking && (model.thinking.adjustable === false
+      || (thinking.level !== undefined && model.thinking.levels?.includes(thinking.level) === false))) {
+      return withDefaultThinking({ providerId, modelId: model.id }, model);
+    }
+    return withDefaultThinking(selection, model);
+  }
+  const first = provider.manualModels[0];
+  return first && withDefaultThinking({ providerId, modelId: first.id }, first);
 }
 
 export function workspaceByReference(state: Pick<State, 'workspaces' | 'workspaceAliases'>, reference: string): Workspace {

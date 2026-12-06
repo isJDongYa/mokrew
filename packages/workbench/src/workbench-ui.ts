@@ -1,9 +1,21 @@
 import type { RunningTree } from '@mokrew/tree/startup';
 import type { Client } from '@mokrew/tree/transport';
 import type { Tab } from './workbench.js';
-import { providerModels } from '@mokrew/contracts/schema';
+import { providerModels, selectedProviderId } from '@mokrew/contracts/schema';
+import type { Thinking, ThinkingCapability } from '@mokrew/contracts/schema';
 export type Snapshot = ReturnType<RunningTree['snapshot']>;
 export type Language = string;
+
+export function thinkingChoices(capability: ThinkingCapability): { label: string; thinking?: Thinking }[] {
+  const defaults = [{ label: 'default' }];
+  if (capability.reasoning === false || capability.adjustable === false) return defaults;
+  const levels = [...new Set(capability.levels)].filter(level => level && level !== 'default');
+  if (levels.length) {
+    const choices = levels.map(level => ({ label: level, thinking: { level } }));
+    return capability.defaultLevel && levels.includes(capability.defaultLevel) ? choices : [...defaults, ...choices];
+  }
+  return [...defaults, ...[...new Set(capability.modes)].map(mode => ({ label: mode, thinking: { mode } }))];
+}
 
 export const views = [
   { id: 'sessions', zh: '会话树', en: 'Sessions', icon: 'message-square' },
@@ -177,7 +189,7 @@ export const words = {
   inputEstimate: ['估算输入', 'Estimated input'], inputBudget: ['输入预算', 'Input budget'],
   providerInput: ['服务输入', 'Provider input'], providerTotal: ['服务总用量', 'Provider total'],
   thinkingLevel: ['思考档位', 'Thinking effort'], thinkingMode: ['思考模式', 'Thinking mode'], thinkingBudget: ['思考预算', 'Thinking budget'],
-  thinkingOptions: ['思考设置', 'Thinking settings'],
+  thinkingOptions: ['思考强度', 'Thinking effort'],
   readFile: ['读取文件', 'Read file'], writeFile: ['写入文件', 'Write file'], listFiles: ['列出文件', 'List files'],
   runCommand: ['运行命令', 'Run command'], openPage: ['打开网页', 'Open webpage'],
   sessionUnavailable: ['会话不可访问', 'Conversation unavailable'], openDockFirst: ['请先打开 Dock', 'Open a Dock first'],
@@ -264,8 +276,14 @@ export const words = {
   restoreDefaults: ['恢复默认', 'Restore defaults'], preferencesSaved: ['已保存界面偏好', 'Preferences saved'],
   filterProviders: ['搜索模型提供商', 'Search model providers'], testConnection: ['测试连接', 'Test connection'],
   connectionTested: ['连接成功', 'Connection succeeded'], providerModels: ['模型列表', 'Models'],
+  connectedProviders: ['已连接', 'Connected'], unconnectedProviders: ['未连接', 'Unconnected'],
+  connectProvider: ['连接', 'Connect'], activeProvider: ['当前使用', 'Current provider'],
+  useProvider: ['设为当前', 'Use provider'],
   addBuiltinProvider: ['添加内置提供商', 'Add built-in provider'],
   addCustomProvider: ['新增自定义提供商', 'Add custom provider'],
+  addProviderModel: ['添加模型', 'Add model'], editProviderModels: ['编辑模型', 'Edit models'],
+  removeProviderModel: ['移除模型', 'Remove model'],
+  customThinkingHint: ['思考档位用英文逗号分隔，留空使用 default。', 'Separate thinking levels with commas. Leave blank to use default.'],
   chooseProvider: ['选择提供商', 'Choose a provider'], chooseProtocol: ['选择协议', 'Choose a protocol'],
   domesticProviders: ['国内', 'China'], internationalProviders: ['海外', 'International'], localProviders: ['本机', 'Local'],
   unauthenticated: ['无认证', 'No authentication'], keyOptional: ['留空则无认证', 'Leave blank for no authentication'],
@@ -386,8 +404,9 @@ function argumentList(group: string, verb: string, surface: WorkbenchActions): {
   if (group === 'dock' && verb === 'split') return ['left', 'right', 'up', 'down'].map(value => ({ value, label: say(language, value as Label) }));
   if (group === 'workspace' && verb === 'select') return state.workspaces.map(item => ({ value: item.id, label: item.name + ' · ' + item.id }));
   if (group === 'model' && verb === 'select') {
-    return state.providers.flatMap(provider => providerModels(provider)
-      .map(model => ({ value: provider.id + '/' + model.id, label: model.label + ' · ' + provider.name + ' · ' + model.id })));
+    const provider = state.providers.find(item => item.id === selectedProviderId(state));
+    return provider ? providerModels(provider).map(model => ({ value: provider.id + '/' + model.id,
+      label: model.label + ' · ' + model.id })) : [];
   }
   return [];
 }

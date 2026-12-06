@@ -12,6 +12,7 @@
         "provider.catalog",
         "provider.show",
         "provider.set",
+        "provider.use",
         "provider.test",
         "provider.check",
         "model.list",
@@ -39,7 +40,7 @@
         "id": "mokrew.model.providers",
         "version": 1,
         "interaction": "mixed",
-        "operations": ["catalog", "normalizeUrl", "resolveModel", "discover", "request"]
+        "operations": ["catalog", "normalizeUrl", "catalogModels", "resolveModel", "request"]
       }
     },
     {
@@ -80,6 +81,7 @@
     "provider.catalog",
     "provider.show",
     "provider.set",
+    "provider.use",
     "provider.test",
     "provider.check",
     "model.list",

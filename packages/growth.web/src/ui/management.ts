@@ -1,5 +1,6 @@
 import { errorText, providerModels } from '@mokrew/contracts/schema';
-import type { ProviderCatalog } from '@mokrew/contracts/model-providers';
+import type { Model } from '@mokrew/contracts/schema';
+import type { CustomModelConfig, ProviderCatalog, ProviderPreset } from '@mokrew/contracts/model-providers';
 import { browserSearchEngines } from '@mokrew/contracts/browser-search';
 import { languages } from '@mokrew/workbench/workbench-ui';
 import type { Label } from '@mokrew/workbench/workbench-ui';
@@ -53,6 +54,7 @@ export function createManagement(app: Workbench, dismiss: () => void) {
   let section: SettingsSection = sections.find(item => item.id === remembered)?.id ?? 'general';
   let providerId = '';
   let providerFilter = '';
+  let providerCatalog: ProviderCatalog | undefined;
   let preference = app.preferences();
   let savedMessage = '';
   let update: (() => void) | undefined;
@@ -60,6 +62,7 @@ export function createManagement(app: Workbench, dismiss: () => void) {
   const mcpResults = new Map<string, { key: string; content: string; failed?: boolean }>();
   const updatePage = () => update?.();
   root.addEventListener('keydown', event => {
+    if (event.target instanceof Element && event.target.closest('.provider-form')) return;
     if (event.key === 'Escape' && !event.defaultPrevented) { event.preventDefault(); dismiss(); return }
     if (event.key !== 'Tab') return;
     const range = Array.from(root.querySelectorAll<HTMLElement>('button, input, select, [tabindex="0"]'))
@@ -274,30 +277,42 @@ export function createManagement(app: Workbench, dismiss: () => void) {
       providerFeedback(feedback, app.tr('connectionTested') + ' · ' + reply.modelId);
     } catch (error) { providerFeedback(feedback, errorText(error), true) }
   }
-  function providerForm(anchor: Anchor, title: string, fields: HTMLElement[], values: () => Record<string, unknown>): void {
+  function providerForm(anchor: HTMLElement, title: string, fields: HTMLElement[], values: () => Record<string, unknown>, accept: Label = 'save'): void {
+    if (body.querySelector('.provider-form[open]')) return;
+    app.popups.closeAll();
     const formId = crypto.randomUUID();
+    const panel = element('dialog', 'provider-form');
+    const heading = element('h3', 'provider-form-title', title);
+    heading.id = 'provider-form-' + formId;
+    panel.setAttribute('aria-labelledby', heading.id);
+    panel.setAttribute('closedby', 'any');
     const form = element('form');
     const connected = element('fieldset', 'provider-form-fields');
     connected.append(...fields);
     const feedback = element('p', 'provider-feedback');
     providerFeedback(feedback);
     const test = button(app.tr('testConnection'), () => { void submit(true) }, undefined, 'flat-button');
-    const go = element('button', 'primary-button', app.tr('save'));
+    const go = element('button', 'primary-button', app.tr(accept));
     go.type = 'submit';
     const actions = element('div', 'provider-form-actions');
-    actions.append(button(app.tr('cancel'), () => app.popups.close(true), undefined, 'flat-button'), test, go);
+    actions.append(button(app.tr('cancel'), () => panel.close(), undefined, 'flat-button'), test, go);
     form.append(connected, feedback, actions);
-    const panel = element('div', 'menu form-popover provider-form');
-    panel.setAttribute('role', 'dialog');
-    panel.setAttribute('aria-label', title);
-    panel.append(form);
-    app.popups.open(anchor, panel);
-    connected.querySelector<HTMLElement>('label:not([hidden]) > :is(input, select)')?.focus({ preventScroll: true });
+    panel.append(heading, form);
+    panel.addEventListener('close', () => {
+      if (!panel.isConnected) return;
+      panel.remove();
+      if (anchor.isConnected) anchor.focus({ preventScroll: true });
+      else focus();
+    }, { once: true });
     form.addEventListener('input', () => providerFeedback(feedback));
     form.addEventListener('submit', event => {
       event.preventDefault();
       void submit(false);
     });
+    const firstField = connected.querySelector<HTMLElement>('label:not([hidden]) > :is(input, select)');
+    if (firstField) firstField.autofocus = true;
+    body.append(panel);
+    panel.showModal();
     async function submit(testing: boolean): Promise<void> {
       if (go.disabled || !form.reportValidity()) return;
       const fields = values();
@@ -307,9 +322,13 @@ export function createManagement(app: Workbench, dismiss: () => void) {
       try {
         if (testing) await testProvider(draft, feedback);
         else {
-          const result = await app.api<Provider>('provider.set', { ...draft, refreshModels: false });
+          const result = await app.api<Provider>('provider.set', draft);
           await app.refresh();
-          if (panel.isConnected) { providerId = result.id; show('provider') }
+          if (panel.open && panel.isConnected) {
+            panel.close();
+            providerId = result.id;
+            show('provider');
+          }
         }
       } catch (error) { providerFeedback(feedback, errorText(error), true) }
       finally { connected.disabled = go.disabled = test.disabled = false }
@@ -321,7 +340,50 @@ export function createManagement(app: Workbench, dismiss: () => void) {
     key.removeAttribute('aria-label');
     return key;
   }
-  function editProvider(anchor: Anchor, catalog: ProviderCatalog, initial?: Provider): void {
+  function providerModelEditor(initial: readonly Model[] = []) {
+    const editor = element('div', 'provider-model-editor');
+    const header = element('div', 'provider-model-editor-header');
+    const list = element('div', 'provider-model-edit-list');
+    const rows: { id: HTMLInputElement; levels: HTMLInputElement; remove: HTMLButtonElement }[] = [];
+    const add = textButton(app.tr('addProviderModel'), () => {
+      appendRow().focus();
+      updateRemoveButtons();
+    }, 'plus', 'flat-button');
+    header.append(element('h4', '', app.tr('providerModels')), add);
+    editor.append(header, element('p', 'provider-model-hint', app.tr('customThinkingHint')), list);
+    function updateRemoveButtons(): void {
+      for (const row of rows) row.remove.disabled = rows.length === 1;
+    }
+    function appendRow(model?: Model): HTMLInputElement {
+      const row = element('div', 'provider-model-edit-row');
+      const id = input('', model?.id);
+      id.required = true;
+      id.spellcheck = false;
+      id.autocomplete = 'off';
+      id.removeAttribute('aria-label');
+      const levels = input('low, high', model?.thinking.levels?.join(', '));
+      levels.name = 'levels';
+      levels.removeAttribute('aria-label');
+      levels.spellcheck = false;
+      levels.autocomplete = 'off';
+      const remove = button(app.tr('removeProviderModel'), () => {
+        const index = rows.findIndex(entry => entry.id === id);
+        rows.splice(index, 1);
+        row.remove();
+        updateRemoveButtons();
+        (rows[index]?.id ?? add).focus();
+      }, 'x', 'provider-model-remove');
+      rows.push({ id, levels, remove });
+      row.append(field(app.tr('modelId'), id), field(app.tr('thinkingLevel'), levels), remove);
+      list.append(row);
+      return id;
+    }
+    for (const model of initial) appendRow(model);
+    if (!rows.length) appendRow();
+    updateRemoveButtons();
+    return { editor, values: (): CustomModelConfig[] => rows.map(row => ({ id: row.id.value, levels: row.levels.value.split(',') })) };
+  }
+  function editProvider(anchor: HTMLElement, catalog: ProviderCatalog, initial?: Provider): void {
     const name = input('', initial?.name);
     name.required = true;
     const url = input('', initial?.url, 'url');
@@ -332,11 +394,10 @@ export function createManagement(app: Workbench, dismiss: () => void) {
     for (const option of catalog.protocols) protocol.add(new Option(option.name, option.id));
     protocol.value = initial?.protocol ?? '';
     const key = keyField();
-    const modelId = input('');
-    modelId.required = true;
+    const models = initial ? undefined : providerModelEditor();
     const credentials = field(app.tr('apiKey'), key);
-    const layout = [field(app.tr('name'), name), field(app.tr('protocol'), protocol), field(app.tr('apiUrl'), url), credentials];
-    if (!initial) layout.push(field(app.tr('modelId'), modelId));
+    const layout: HTMLElement[] = [field(app.tr('name'), name), field(app.tr('protocol'), protocol), field(app.tr('apiUrl'), url), credentials];
+    if (models) layout.push(models.editor);
     function showKey() {
       credentials.hidden = Boolean(initial && url.value.trim() === initial.url && protocol.value === initial.protocol);
     }
@@ -345,77 +406,102 @@ export function createManagement(app: Workbench, dismiss: () => void) {
     showKey();
     providerForm(anchor, app.tr(initial ? 'edit' : 'addCustomProvider'), layout, () => ({
       id: initial?.id, name: name.value, url: url.value, protocol: protocol.value,
-      key: credentials.hidden ? undefined : key.value, modelId: initial ? undefined : modelId.value,
-    }));
+      key: credentials.hidden ? undefined : key.value, customModels: models?.values(),
+    }), initial ? 'save' : 'connectProvider');
   }
-  function addBuiltinProvider(anchor: Anchor, catalog: ProviderCatalog): void {
-    const provider = element('select');
-    provider.required = true;
-    provider.add(new Option(app.tr('chooseProvider'), ''));
-    for (const [group, label] of [['domestic', 'domesticProviders'], ['international', 'internationalProviders'], ['local', 'localProviders']] as const) {
-      const choices = element('optgroup');
-      choices.label = app.tr(label);
-      for (const item of catalog.presets.filter(item => item.group === group)) choices.append(new Option(item.name, item.id));
-      if (choices.children.length) provider.append(choices);
-    }
+  function connectBuiltin(anchor: HTMLElement, preset: ProviderPreset): void {
     const url = input('', '', 'url');
     const key = keyField();
     const modelId = input('');
-    const address = field(app.tr('apiUrl'), url);
-    const credentials = field(app.tr('apiKey'), key);
-    const model = field(app.tr('modelId'), modelId);
-    function sync() {
-      const preset = catalog.presets.find(item => item.id === provider.value);
-      url.disabled = address.hidden = !preset || Boolean(preset.url);
-      url.required = !url.disabled;
-      url.placeholder = preset?.urlExample ?? '';
-      url.value = key.value = modelId.value = '';
-      credentials.hidden = !preset;
-      modelId.disabled = model.hidden = !preset || Boolean(preset.modelIds.length);
-      modelId.required = !modelId.disabled;
+    const fields = [];
+    if (!preset.url) {
+      url.required = true;
+      url.placeholder = preset.urlExample ?? '';
+      fields.push(field(app.tr('apiUrl'), url));
     }
-    provider.addEventListener('input', sync);
-    sync();
-    providerForm(anchor, app.tr('addBuiltinProvider'), [field(app.tr('chooseProvider'), provider), address, credentials, model], () => ({
-      presetId: provider.value, url: url.disabled ? undefined : url.value, key: key.value,
-      modelId: modelId.disabled ? undefined : modelId.value,
-    }));
+    fields.push(field(app.tr('apiKey'), key));
+    if (!preset.models.length) {
+      modelId.required = true;
+      fields.push(field(app.tr('modelId'), modelId));
+    }
+    providerForm(anchor, preset.name + ' · ' + app.tr('connectProvider'), fields, () => ({
+      presetId: preset.id, url: preset.url ? undefined : url.value, key: key.value,
+      modelId: preset.models.length ? undefined : modelId.value,
+    }), 'connectProvider');
   }
-  function withProviderCatalog(anchor: HTMLElement, open: (anchor: Anchor, catalog: ProviderCatalog) => void): void {
+  async function loadProviderCatalog(): Promise<ProviderCatalog> {
+    return providerCatalog ??= await app.api<ProviderCatalog>('provider.catalog', {});
+  }
+  function withProviderCatalog(anchor: HTMLElement, open: (anchor: HTMLElement, catalog: ProviderCatalog) => void): void {
     app.act(async () => {
-      const catalog = await app.api<ProviderCatalog>('provider.catalog', {});
+      const catalog = await loadProviderCatalog();
       if (anchor.isConnected) open(anchor, catalog);
     });
+  }
+  function chooseProvider(item: Provider): HTMLButtonElement {
+    const active = item.id === app.state?.activeProviderId;
+    const select = button(app.tr(active ? 'activeProvider' : 'useProvider'), () => {
+      if (!active) app.act(async () => { await app.api('provider.use', { id: item.id }); await app.refresh() });
+    }, undefined, 'flat-button provider-use');
+    select.dataset.managementFocus = 'use-provider-' + item.id;
+    select.setAttribute('aria-pressed', String(active));
+    return select;
   }
   function providers(pane: HTMLElement): void {
     const search = input(app.tr('filterProviders'), providerFilter, 'search');
     search.autocomplete = 'off';
     const controls = element('div', 'management-controls');
     controls.append(search,
-      textButton(app.tr('addBuiltinProvider'), event => withProviderCatalog(event.currentTarget as HTMLElement, addBuiltinProvider), 'plus', 'flat-button'),
       textButton(app.tr('addCustomProvider'), event => withProviderCatalog(event.currentTarget as HTMLElement, editProvider), 'plus', 'flat-button'));
-    const rows = element('div', 'management-list');
-    pane.append(controls, rows);
+    const connected = element('section', 'provider-list-group');
+    const unconnected = element('section', 'provider-list-group');
+    const configuredRows = element('div', 'management-list');
+    const presetRows = element('div', 'management-list');
+    connected.setAttribute('aria-label', app.tr('connectedProviders'));
+    unconnected.setAttribute('aria-label', app.tr('unconnectedProviders'));
+    connected.append(element('h3', 'management-section-title', app.tr('connectedProviders')), configuredRows);
+    unconnected.append(element('h3', 'management-section-title', app.tr('unconnectedProviders')), presetRows);
+    pane.append(controls, connected, unconnected);
     let stamp = '';
     function draw() {
       const items = app.state?.providers ?? [];
-      const next = JSON.stringify([items, providerFilter]);
+      const active = app.state?.activeProviderId;
+      const next = JSON.stringify([items, active, providerFilter, providerCatalog]);
       if (next === stamp) return;
       stamp = next;
       const match = providerFilter.trim().toLowerCase();
       const filtered = items.filter(item => [item.id, item.name, item.protocol, item.url].some(value => value.toLowerCase().includes(match)));
-      rows.replaceChildren(...filtered.map(item => {
-        const row = button(item.name, () => { providerId = item.id; show('provider') }, undefined, 'management-list-link');
-        row.dataset.managementFocus = 'provider-' + item.id;
-        if (item.id === providerId) row.setAttribute('aria-current', 'true');
+      const focusId = document.activeElement instanceof HTMLElement && configuredRows.contains(document.activeElement)
+        ? document.activeElement.dataset.managementFocus : undefined;
+      configuredRows.replaceChildren(...filtered.map(item => {
+        const row = element('div', 'provider-connection-row');
+        const detail = button(item.name, () => { providerId = item.id; show('provider') }, undefined, 'management-list-link');
+        detail.dataset.managementFocus = 'provider-' + item.id;
         const count = element('span', 'provider-model-count', app.tr('modelCount', { count: providerModels(item).length }));
-        row.replaceChildren(element('strong', '', item.name), count);
+        detail.replaceChildren(element('strong', '', item.name), count);
+        row.append(detail, chooseProvider(item));
         return row;
       }));
-      if (!filtered.length) rows.append(element('p', 'setting-empty', app.tr(items.length ? 'noMatch' : 'noProviders')));
+      if (!filtered.length) configuredRows.append(element('p', 'setting-empty', app.tr(match ? 'noMatch' : 'noProviders')));
+
+      const used = new Set(items.map(item => item.presetId));
+      const urls = new Set(items.map(item => item.protocol + ' ' + item.url));
+      const presets = (providerCatalog?.presets ?? []).filter(preset => !used.has(preset.id)
+        && !(preset.url && urls.has(preset.protocol + ' ' + new URL(preset.url).href))
+        && [preset.name, preset.id, preset.url ?? ''].some(value => value.toLowerCase().includes(match)));
+      presetRows.replaceChildren(...presets.map(preset => {
+        const row = button(preset.name + ' · ' + app.tr('connectProvider'), event => connectBuiltin(event.currentTarget as HTMLElement, preset),
+          undefined, 'management-list-link provider-preset');
+        row.dataset.presetId = preset.id;
+        row.replaceChildren(element('strong', '', preset.name), element('span', 'setting-detail', app.tr('connectProvider')));
+        return row;
+      }));
+      if (providerCatalog && !presets.length) presetRows.append(element('p', 'setting-empty', app.tr(match ? 'noMatch' : 'none')));
+      if (focusId) focus(focusId);
     }
     search.addEventListener('input', () => { providerFilter = search.value; draw() });
     update = draw;
+    if (!providerCatalog) app.act(async () => { await loadProviderCatalog(); if (pane.isConnected) draw() });
   }
   function providerDetail(): void {
     const info = element('dl', 'provider-facts');
@@ -439,24 +525,36 @@ export function createManagement(app: Workbench, dismiss: () => void) {
       const key = keyField();
       providerForm(event.currentTarget as HTMLElement, app.tr('replaceKey'), [field(app.tr('apiKey'), key)], () => ({ id, key: key.value }));
     }, undefined, 'flat-button');
-    header.append(credential, edit, replaceKey, test);
+    const selection = element('div', 'provider-selection');
+    header.append(credential, edit, replaceKey, test, selection);
     const models = element('div', 'management-list provider-models');
     const controls = element('div', 'management-controls');
-    controls.append(element('h3', 'management-section-title spacer', app.tr('providerModels')),
-      textButton(app.tr('manualModel'), event => app.form(event.currentTarget as HTMLElement, [{ id: 'modelId', label: app.tr('modelId') }],
-        async values => { await app.api('model.add', { provider: providerId, modelId: values.modelId }); await app.refresh() }),
-      'plus', 'flat-button'));
+    const manual = textButton(app.tr('manualModel'), event => app.form(event.currentTarget as HTMLElement, [{ id: 'modelId', label: app.tr('modelId') }],
+      async values => { await app.api('model.add', { provider: providerId, modelId: values.modelId }); await app.refresh() }),
+    'plus', 'flat-button');
+    const editModels = textButton(app.tr('editProviderModels'), event => {
+      const current = app.state?.providers.find(item => item.id === providerId);
+      if (!current) return;
+      const editor = providerModelEditor(providerModels(current));
+      providerForm(event.currentTarget as HTMLElement, app.tr('editProviderModels'), [editor.editor],
+        () => ({ id: current.id, customModels: editor.values() }));
+    }, 'pencil-line', 'flat-button');
+    controls.append(element('h3', 'management-section-title spacer', app.tr('providerModels')), manual, editModels);
     body.append(header, feedback, info, controls, models);
     let stamp = '';
     update = () => {
       const value = app.state?.providers.find(item => item.id === providerId);
       const selected = app.state?.defaultModel;
-      const next = JSON.stringify([value, selected]);
+      const active = app.state?.activeProviderId === providerId;
+      const next = JSON.stringify([value, selected, active]);
       if (!value || next === stamp) return;
       stamp = next;
       title.textContent = value.name;
+      manual.hidden = !value.presetId;
+      editModels.hidden = Boolean(value.presetId);
       masked.textContent = value.hasKey ? '••••••••' : app.tr('unauthenticated');
       masked.title = value.hasKey ? app.tr('configured') : '';
+      selection.replaceChildren(chooseProvider(value));
       info.replaceChildren();
       for (const [label, text] of [[app.tr('protocol'), value.protocol], [app.tr('apiUrl'), value.url]] as const) {
         const row = element('div', 'setting-row');
@@ -468,13 +566,17 @@ export function createManagement(app: Workbench, dismiss: () => void) {
         const row = element('div', 'setting-row setting-entry');
         const label = element('span', '', model.label);
         if (model.label !== model.id) label.append(element('small', 'provider-model-id', model.id));
-        const action = selected?.providerId === value.id && selected.modelId === model.id
+        if (value.modelSource === 'custom') {
+          label.append(element('small', 'provider-model-id', model.thinking.levels?.join(' · ') || 'default'));
+        }
+        const action = !active ? undefined : selected?.providerId === value.id && selected.modelId === model.id
           ? element('span', 'setting-detail', app.tr('globalDefaultModel'))
           : button(app.tr('setDefaultModel'), () => app.act(async () => {
-            await app.api('model.use', { provider: value.id, modelId: model.id });
+            await app.api('model.use', { provider: value.id, modelId: model.id, currentProvider: true });
             await app.refresh();
           }), undefined, 'flat-button');
-        row.append(label, action);
+        row.append(label);
+        if (action) row.append(action);
         return row;
       }));
       if (!items.length) models.append(element('p', 'setting-empty', app.tr('none')));

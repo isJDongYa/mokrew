@@ -583,7 +583,11 @@ export function createSessionView(app: Workbench, tab: Tab, host: HTMLElement): 
           if (stream.reasoning?.trim()) showThought(turn.steps.length, stream.reasoning, turn.status === 'running');
           if (stream.text) reply(turn.steps.length, stream.text, true);
         }
-        if (turn.error) rows.push(element('div', 'danger', turn.error));
+        if (turn.error) {
+          const error = element('div', 'turn-error danger', turn.error);
+          error.setAttribute('role', 'alert');
+          rows.push(error);
+        }
         const actions = turnActions(app, session, turn);
         if (actions) rows.push(actions);
         syncChildren(group, rows);

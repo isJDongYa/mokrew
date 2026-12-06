@@ -1,3 +1,4 @@
+import { selectedModel } from '@mokrew/contracts/schema';
 import { button, element, textButton } from './dom.js';
 import { officeLabel } from './office-ribbon.js';
 import type { Fields } from './office-ribbon.js';
@@ -59,7 +60,7 @@ export function createWordReviewAssistance(app: Workbench, session: string | und
     results.replaceChildren();
   }
   function update(): void {
-    const selection = (session && app.state?.sessions.find(item => item.id === session)?.model) || app.state?.defaultModel;
+    const selection = app.state && selectedModel(app.state, app.state.sessions.find(item => item.id === session)?.model);
     const provider = selection && app.state?.providers.find(item => item.id === selection.providerId);
     model.textContent = selection ? (provider?.name || selection.providerId) + ' · ' + selection.modelId
       : label('请先配置模型', 'Configure a model to request suggestions');

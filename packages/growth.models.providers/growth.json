@@ -7,7 +7,7 @@
       "id": "mokrew.model.providers",
       "version": 1,
       "interaction": "mixed",
-      "operations": ["catalog", "normalizeUrl", "resolveModel", "discover", "request"]
+      "operations": ["catalog", "normalizeUrl", "catalogModels", "resolveModel", "request"]
     }
   ],
   "needs": [],

@@ -280,14 +280,15 @@ const commands: Command[] = [
   rpc('workspace delete', '<id>', '移除工作区登记', [], byId('工作区')),
   rpc('provider list', '', '列出已配置 Provider', []),
   rpc('provider catalog', '', '列出内置提供商和可选协议', []),
-  rpc('provider show', '<id>', '查看 Provider 和模型目录状态', [], byId('Provider')),
-  rpc('provider test', '<id>', '重新探查模型目录以检查连接', [], byId('Provider')),
+  rpc('provider show', '<id>', '查看 Provider 和本地模型目录', [], byId('Provider')),
+  rpc('provider use', '<id>', '设置当前提供商', [], byId('提供商')),
+  rpc('provider test', '<id>', '发送一条测试消息', [option('model', '用于测试的模型 ID', 'id')],
+    input => ({ id: required(input, 0, 'Provider'), modelId: value(input, 'model') })),
   rpc('provider check', '<id>', '发送一条测试消息', [option('model', '用于测试的模型 ID', 'id')],
     input => ({ id: required(input, 0, 'Provider'), modelId: value(input, 'model') })),
   rpc('provider set', '<id>', '保存连接配置', [...providerOptions, option('preset', '内置提供商 ID', 'id'),
     option('model', '手填模型 ID', 'id')], input => ({
     id: required(input), ...config(input), presetId: value(input, 'preset'), modelId: value(input, 'model'),
-    refreshModels: !(enabled(input, 'preset') || enabled(input, 'model')),
   })),
   rpc('model list', '', '列出模型', [provider], input => ({ provider: value(input, 'provider') })),
   rpc('model add', '<model>', '在指定提供商下添加模型', [provider],
@@ -507,11 +508,10 @@ function output(value: unknown, structured: boolean): void {
   const text = structured ? JSON.stringify(value ?? null) : concise(value);
   if (text) process.stdout.write(text + '\n');
 }
-function outcomeCode(value: unknown, command: Command): number {
+function outcomeCode(value: unknown): number {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return 0;
   const data = record(value);
   if (data.receipt && record(data.receipt).state === 'failed') return 1;
-  if (command.path.join(' ') === 'provider test' && data.discovery && record(data.discovery).error) return 1;
   return 0;
 }
 
@@ -558,7 +558,7 @@ async function main(args: string[]): Promise<number> {
     try {
       const result = await command.run(client, input, controller.signal);
       output(result, structured);
-      return outcomeCode(result, command);
+      return outcomeCode(result);
     } finally { await client.close() }
   } finally {
     process.removeListener('SIGINT', interrupt);

@@ -4,6 +4,11 @@ import type { ContextOptions, Model, ModelReply, ModelSelection, Protocol, Provi
 export type ProviderEndpoint = Pick<Provider, 'url' | 'protocol'>;
 export type ProviderModels = ProviderEndpoint & Pick<Provider, 'models' | 'manualModels'>;
 
+export interface CustomModelConfig {
+  id: string;
+  levels: string[];
+}
+
 export interface ProviderPreset {
   id: string;
   name: string;
@@ -11,21 +16,21 @@ export interface ProviderPreset {
   protocol: Protocol;
   url?: string;
   urlExample?: string;
-  modelIds: readonly string[];
+  models: readonly Model[];
 }
 
 export interface ProviderCatalog {
   presets: readonly ProviderPreset[];
-  protocols: readonly { id: Protocol; name: string }[];
+  protocols: readonly { id: Protocol; name: string; requestPath: string }[];
 }
 
 export interface ModelProviders {
   catalog(): ProviderCatalog;
   normalizeUrl(input: string): string;
   resolveModel(provider: ProviderModels, selection: ModelSelection): Model;
-  discover(provider: ProviderEndpoint, key?: string, signal?: AbortSignal): Promise<Model[]>;
+  catalogModels(provider: ProviderEndpoint & Pick<Provider, 'presetId'>): readonly Model[];
   request(provider: ProviderEndpoint, key: string | undefined, model: Model, options: ContextOptions): Promise<ModelReply>;
 }
 
 export const modelProviders = trait<ModelProviders>('mokrew.model.providers', 'mixed',
-  'catalog', 'normalizeUrl', 'resolveModel', 'discover', 'request');
+  'catalog', 'normalizeUrl', 'catalogModels', 'resolveModel', 'request');

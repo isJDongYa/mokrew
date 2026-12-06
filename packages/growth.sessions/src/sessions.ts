@@ -6,7 +6,7 @@ import { mimeOf } from '@mokrew/contracts/mime';
 import { reasoningFromContinuation } from '@mokrew/contracts/model-reasoning';
 import type { Resources } from '@mokrew/growth.resources/resources';
 import type { AssistantStep, Input, ModelSelection, PermissionMode, Receipt, Session, Source, State, ToolCall, ToolResult, Turn } from '@mokrew/contracts/schema';
-import { canAssociateWorkspace, errorText, named, now, optionalString, record, sessionPermissionMode, string, workspaceByReference } from '@mokrew/contracts/schema';
+import { canAssociateWorkspace, errorText, named, now, optionalString, record, selectedModel, sessionPermissionMode, string, workspaceByReference } from '@mokrew/contracts/schema';
 import { referenceLabel, resourceReferenceIds } from '@mokrew/contracts/references';
 import type { Template } from '@mokrew/contracts/schema';
 import type { Store } from '@mokrew/storage';
@@ -76,7 +76,7 @@ function freshTurn(session: Session, input: Input, next: State): Turn {
   return {
     id: randomUUID(), input, stage: 'model', status: 'running',
     steps: [], supplements: [], cancelledSupplements: [], children: [],
-    model: session.model ?? next.defaultModel, startedAt: instant,
+    model: selectedModel(next, session.model), startedAt: instant,
   };
 }
 function receipt(next: State, requestId: string): Receipt | undefined {
@@ -421,7 +421,7 @@ export class Sessions {
           || draft.version !== submitted.version || draft.submission?.requestId !== requestId);
       }
       if (delegation) originating!.children.push({ sessionId: session.id, requestId });
-      const selection = session.model ?? next.defaultModel;
+      const selection = selectedModel(next, session.model);
       return { receipt: queued, title: nameFromFirstInput && selection
         ? { selection, fallback: session.name, text: Array.from(titleText).slice(0, 2000).join('') } : undefined };
     });
