@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { copyFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-const pdf='pdf-57-canal-shared-image-occurrences.pdf';
-export const pdfImageTransformFixtures=[pdf];
+const pdf='pdf-57-image-transform-input.pdf';
+export const pdfImageTransformFixtures=[['pdf-57-canal-shared-image-occurrences.pdf',pdf]];
 const canvas='.pdf-stage[data-page="1"] canvas.pdf-page';
 const matrix=[126,0,0,76,50,180];
 

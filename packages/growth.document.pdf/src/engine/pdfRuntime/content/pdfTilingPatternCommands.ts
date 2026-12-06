@@ -5,12 +5,11 @@ import { invertPdfMatrix, isIdentityPdfMatrix, multiplyPdfMatrix } from '../geom
 import { resolvePdfTilingPattern } from '../graphics/pdfPatterns.js';
 import { pdfDictFromValue as dictFromValue, pdfDictValue as dictValue, resolvePdfValue as resolveValue, } from '../syntax/pdfValueAccessors.js';
 import { isPdfName, isPdfRef } from '../syntax/pdfValues.js';
-import { parsePdfContentStreamAst } from './pdfContentStream.js';
 import { applyPdfColorOperator, refreshPdfManagedColors } from './pdfColorOperations.js';
 import { applyPdfExtGState } from './pdfExtGstateOperations.js';
 import { applyPdfGraphicsStateParameterOperator, applyPdfGraphicsStateStackOperator, createInitialPdfGraphicsState, } from './pdfGraphicsStateOperations.js';
 import { applyPdfPathOperator, initialPdfPathState } from './pdfPathOperations.js';
-import { decodePdfStream, createPdfColorContext } from './pdfStreamContexts.js';
+import { createPdfColorContext } from './pdfStreamContexts.js';
 import { applyPdfMarkedContentVisibility, } from './pdfOptionalContentVisibility.js';
 import { appendPdfInlineImage, applyPdfXObjectOperator, } from './pdfXobjectOperations.js';
 import { initialPdfTextOperationState } from './pdfTextOperations.js';
@@ -29,7 +28,7 @@ function resolvePatternValue(objects, value) {
 function uncoloredPatternBaseColor(context, activeColorSpace, operands) {
     return colorFromOperandsForColorSpace(createPdfColorContext(context.objects,context.environmentBonds,context.renderingIntent), context.resources, activeColorSpace, operands);
 }
-function interpretPdfTilingPatternCommands(context, patternResources, contentText, baseColor, patternScope) {
+function interpretPdfTilingPatternCommands(context, patternResources, stream, reference, baseColor, patternScope) {
     const renderOps = [];
     const graphicsStack = [];
     const resourceStack = [patternResources];
@@ -44,10 +43,12 @@ function interpretPdfTilingPatternCommands(context, patternResources, contentTex
     }
     const currentResources = () => resourceStack[resourceStack.length - 1] ?? patternResources;
     let resourceScope = [patternScope];
-    const processContent = (nestedContentText, _source, nestedScope) => {
+    const processContent = (content, _source, nestedScope, contentRef) => {
         const previousScope = resourceScope;
         if (nestedScope) resourceScope = [...resourceScope, nestedScope];
-        for (const operation of parsePdfContentStreamAst(nestedContentText).nodes) {
+        const contentAst = context.readContentAst(content, contentRef);
+        context.observeContent?.(contentAst);
+        for (const operation of contentAst.nodes) {
             context.observeOperation?.(operation, currentResources(), resourceScope);
             if (operation.operandError || !operation.supported) continue;
             if (operation.operator === 'BI' && operation.inlineImage) {
@@ -119,7 +120,7 @@ function interpretPdfTilingPatternCommands(context, patternResources, contentTex
         }
         resourceScope = previousScope;
     };
-    processContent(contentText);
+    processContent(stream, undefined, undefined, reference);
     return renderOps.filter((command) => !(command.type === 'transform'
         && command.matrix.length >= 6
         && isIdentityPdfMatrix(command.matrix.slice(0, 6))));
@@ -165,7 +166,8 @@ export function appendPdfTilingPatternCommand(context, activeColorSpace, isStrok
         yStep: metadata.yStep,
         matrix: placement,
         ...(baseColor ? { baseColor } : {}),
-        commands: interpretPdfTilingPatternCommands(context, patternResources, decodePdfStream(metadata.stream, context.objects).toString('latin1'), baseColor, patternScope),
+        commands: interpretPdfTilingPatternCommands(context, patternResources, metadata.stream,
+            isPdfRef(patternValue) ? patternValue : undefined, baseColor, patternScope),
     };
     context.renderOps.push({ type: isStroke ? 'setStrokeTilingPattern' : 'setFillTilingPattern', pattern });
     return true;

@@ -39,7 +39,15 @@ export async function checkPdfPrinterDesktop(context) {
   await until(() => existsSync(bravo), 'second virtual printer receives native PDF print bytes', 25000);
   assert.equal(existsSync(alpha), false, 'the first queue did not receive the job');
   await until(() => evaluate(`!${ui('.pdf-print-export')} && Boolean(${ui(btn('打印'))})`), 'native printing completed and cleared its rendering surface');
-  assert.match(execFileSync('pdfinfo', [bravo], { encoding:'utf8' }), /^Pages:\s+1$/m);
+  const python = process.env.MOKREW_PDF_PYTHON;
+  if (python) {
+    const pageCount = execFileSync(python, ['-c',
+      'from pypdf import PdfReader; import sys; print(len(PdfReader(sys.argv[1], strict=True).pages))', bravo],
+    { encoding:'utf8' });
+    assert.equal(Number(pageCount.trim()), 1);
+  } else {
+    assert.match(execFileSync('pdfinfo', [bravo], { encoding:'utf8' }), /^Pages:\s+1$/m);
+  }
   const raster = execFileSync('pdftoppm', ['-r','72','-singlefile',bravo], { maxBuffer: 8 * 1024 * 1024 });
   const data = raster.indexOf(10, raster.indexOf(10, raster.indexOf(10) + 1) + 1) + 1;
   let painted = 0;

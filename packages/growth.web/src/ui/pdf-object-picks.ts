@@ -39,7 +39,10 @@ function sourceKey(kind: 'path' | 'form', source: Fields): string {
 
 export function pdfObjectKey(kind: PdfObjectPick['kind'], source: Fields | undefined): string | undefined {
   if (!source) return;
-  return kind === 'image' ? typeof source.resourceId === 'string' ? 'image:' + source.resourceId : undefined : sourceKey(kind, source);
+  if (kind !== 'image') return sourceKey(kind, source);
+  // One image resource can be drawn by several independent content operations.
+  if (typeof source.occurrenceId === 'string') return 'image:' + source.occurrenceId;
+  return typeof source.resourceId === 'string' ? 'image:' + source.resourceId : undefined;
 }
 
 export function pdfObjectPicks(content: Fields, shapes: PdfHitShape[], width: number, height: number): PdfObjectPick[] {

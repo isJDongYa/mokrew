@@ -3,6 +3,7 @@
 import { createHash } from 'node:crypto';
 import { isPdfDict, isPdfName, isPdfRef, isPdfStream, } from '../syntax/pdfValues.js';
 import { encodePdfTextStringHex } from '../syntax/pdfTextString.js';
+import { serializePdfNumber } from '../syntax/pdfNumberSyntax.js';
 import { effectivePdfVersion } from './pdfDocumentHeader.js';
 import type { createPdfProtectedIncrementalUpdate } from './pdfProtectedIncrementalUpdate.js';
 function escapePdfString(value) {
@@ -16,21 +17,7 @@ function escapePdfString(value) {
 function serializePdfName(value) {
     return `/${value.replace(/[^A-Za-z0-9_.-]/g, (char) => `#${char.charCodeAt(0).toString(16).toUpperCase().padStart(2, '0')}`)}`;
 }
-export function serializePdfNumber(value) {
-    if (!Number.isFinite(value)) throw new RangeError('PDF numbers must be finite');
-    const source = String(value);
-    if (!source.includes('e')) return source;
-    const [mantissa, power] = source.split('e');
-    const negative = mantissa[0] === '-';
-    const unsigned = negative ? mantissa.slice(1) : mantissa;
-    const [integer, fraction = ''] = unsigned.split('.');
-    const digits = integer + fraction;
-    const pivot = integer.length + Number(power);
-    const magnitude = pivot <= 0 ? '0.' + '0'.repeat(-pivot) + digits
-        : pivot >= digits.length ? digits + '0'.repeat(pivot - digits.length)
-            : digits.slice(0,pivot) + '.' + digits.slice(pivot);
-    return (negative ? '-' : '') + magnitude;
-}
+export { serializePdfNumber } from '../syntax/pdfNumberSyntax.js';
 function serializePdfValue(value) {
     if (value === null)
         return 'null';

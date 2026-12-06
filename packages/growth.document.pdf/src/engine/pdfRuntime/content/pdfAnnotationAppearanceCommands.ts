@@ -2,7 +2,6 @@
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/content/pdfAnnotationAppearanceCommands.mjs
 import { restorePdfGraphicsState, snapshotPdfGraphicsState, } from './pdfGraphicsStateOperations.js';
 import { clearPdfPathState } from './pdfPathOperations.js';
-import { decodePdfStream } from './pdfStreamContexts.js';
 import { pdfAnnotationAppearanceStream, pdfAnnotationIsVisible, } from '../document/pdfAnnotationAppearanceResolver.js';
 import {pdfModelMarkupIsVisible} from '../model3d/pdfModelViewDetails.js';
 import { pdfAnnotationAppearancePlacement } from '../geometry/pdfAnnotationGeometry.js';
@@ -141,7 +140,7 @@ export function appendPdfAnnotationAppearanceCommands(context) {
         context.graphicsState.ctm = multiplyPdfMatrix(context.graphicsState.ctm, matrix);
         clearPdfPathState(context.pathState);
         try {
-            context.processContent(decodePdfStream(appearance, document.objects).toString('latin1'), undefined, {
+            context.processContent(appearance, undefined, {
                 kind: 'annotation-appearance',
             });
         }

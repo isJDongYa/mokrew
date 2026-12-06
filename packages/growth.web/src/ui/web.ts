@@ -578,17 +578,7 @@ export class Workbench {
     const window = windowKind(tab.type);
     if (!window) throw new Error(this.tr('viewUnavailable'));
     if (window === 'session' && tab.resource) { this.openSession(tab.resource); return }
-    if (editorTab(tab)) {
-      const owner = this.requireToolOwner(toolOwnerKey(tab) ? tab : undefined);
-      const ownerKey = toolOwnerKey(owner)!;
-      const file = { ...tab, ...owner };
-      const editor = this.content.editors[ownerKey] ??= { files: [] };
-      const key = tabKey(file);
-      if (!editor.files.some(item => tabKey(item) === key)) editor.files.push(file);
-      editor.activeFile = key;
-      this.saveContent();
-      if (toolOwnerKey(this.toolOwner) !== ownerKey) return;
-    }
+    if (editorTab(tab)) { this.act(() => this.openEditorTab(tab)); return }
     if (window === 'browser' && tab.resource) {
       this.act(() => this.revealBrowserPage(tab));
       return;
@@ -596,6 +586,21 @@ export class Workbench {
     if (window === 'growth') { this.content.extension = tab; this.saveContent() }
     this.mutate({ type: 'show', window });
     if (window === 'editor') this.windows.get('editor')?.panel.reveal?.();
+  }
+  private async openEditorTab(tab: Tab): Promise<void> {
+    const owner = this.requireToolOwner(toolOwnerKey(tab) ? tab : undefined);
+    const ownerKey = toolOwnerKey(owner)!;
+    const file = { ...tab, ...owner };
+    const key = tabKey(file);
+    const current = this.windows.get('editor')?.panel;
+    if (toolOwnerKey(this.toolOwner) === ownerKey && current?.key !== key) await current?.flushEdits?.();
+    const editor = this.content.editors[ownerKey] ??= { files: [] };
+    if (!editor.files.some(item => tabKey(item) === key)) editor.files.push(file);
+    editor.activeFile = key;
+    this.saveContent();
+    if (toolOwnerKey(this.toolOwner) !== ownerKey) return;
+    this.mutate({ type: 'show', window: 'editor' });
+    this.windows.get('editor')?.panel.reveal?.();
   }
   private async revealBrowserPage(tab: Tab): Promise<void> {
     const id = tab.resource!;
@@ -623,7 +628,19 @@ export class Workbench {
       this.windows.delete(window);
     }
   }
+  private afterEditorEdits(next: () => void): void {
+    const editor = this.windows.get('editor')?.panel;
+    if (!editor?.flushEdits) { next(); return }
+    this.act(async () => {
+      await editor.flushEdits?.();
+      next();
+    });
+  }
   openSession(id: string): void {
+    if (this.selectedSession !== id) this.afterEditorEdits(() => this.showSession(id));
+    else this.showSession(id);
+  }
+  private showSession(id: string): void {
     const session = this.session(id);
     if (!session || session.archive) throw new Error(this.tr('sessionUnavailable'));
     if (this.selectedSession !== id) this.releaseSessionWindows();
@@ -645,12 +662,17 @@ export class Workbench {
     const owner = this.toolOwner;
     const current = this.activeSession()?.workspaceId ?? owner.homeWorkspaceId;
     const target = this.sessionHome({ ...home, workspace: home.workspace ?? current });
-    if (owner.sessionId || owner.homeWorkspaceId !== target.workspace) this.releaseSessionWindows();
-    delete this.content.session;
-    this.content.home = target;
-    this.saveContent();
-    this.mutate({ type: 'show', window: 'session' });
-    board.querySelector<HTMLTextAreaElement>('.session-home textarea')?.focus({ preventScroll: true });
+    const show = () => {
+      const active = this.toolOwner;
+      if (active.sessionId || active.homeWorkspaceId !== target.workspace) this.releaseSessionWindows();
+      delete this.content.session;
+      this.content.home = target;
+      this.saveContent();
+      this.mutate({ type: 'show', window: 'session' });
+      board.querySelector<HTMLTextAreaElement>('.session-home textarea')?.focus({ preventScroll: true });
+    };
+    if (owner.sessionId || owner.homeWorkspaceId !== target.workspace) this.afterEditorEdits(show);
+    else show();
   }
   async openSentSession(id: string, draftKey: string): Promise<void> {
     await this.refresh();
@@ -660,8 +682,9 @@ export class Workbench {
     const workspaceRevealed = this.folds.delete('workspace:' + (session.workspaceId ?? ''));
     const parentRevealed = session.parentId && this.folds.delete(session.parentId);
     if (workspaceRevealed || parentRevealed) this.saveFolds();
-    if (!this.content.session && this.homeDraftKey() === draftKey
-      && displayedDocks(this.layout, this.compact).some(dock => dock.window === 'session')) this.openSession(id);
+    const shouldOpen = () => !this.content.session && this.homeDraftKey() === draftKey
+      && displayedDocks(this.layout, this.compact).some(dock => dock.window === 'session');
+    if (shouldOpen()) this.afterEditorEdits(() => { if (shouldOpen()) this.showSession(id); });
     else if (workspaceRevealed || parentRevealed) this.windows.get('sessions')?.panel.update?.();
   }
   private pickPdfExternalXref(file: string, workspace?: string): Promise<string | undefined> {
@@ -723,11 +746,11 @@ export class Workbench {
     if (documentFormats.test(path)) {
       const value = await this.requestDocument(path.split(/[\\/]/).at(-1) || path, { path, workspace: workspaceId, ...toolOwnerArgs(owner) });
       if (!value) return;
-      this.open({ type: 'document', name: value.name, resource: value.id, path, workspaceId, readOnly, ...owner });
+      await this.openEditorTab({ type: 'document', name: value.name, resource: value.id, path, workspaceId, readOnly, ...owner });
     } else {
       const tab = { type: 'editor', name: path.split(/[\\/]/).at(-1) || path, resource: path, workspaceId, readOnly, ...owner };
       if (location) this.editorLocations.set(tabKey(tab), location);
-      this.open(tab);
+      await this.openEditorTab(tab);
     }
   }
   async openDetectedDocument(tab: Tab, active: () => boolean): Promise<void> {
@@ -744,12 +767,14 @@ export class Workbench {
     if (editor.files.some(file => tabKey(file) === nextKey)) editor.files = editor.files.filter(file => tabKey(file) !== key);
     else editor.files = editor.files.map(file => tabKey(file) === key ? document : file);
     this.editorLocations.delete(key);
-    this.open(document);
+    await this.openEditorTab(document);
   }
   async openResult(view: ResultView, workspaceId?: string, sessionId?: string): Promise<void> {
     if (view.type === 'file') { await this.openPath(view.resource, workspaceId, undefined, sessionId ? { sessionId } : undefined); return }
     if (view.type === 'webpage') { await this.revealBrowserPage({ ...view, workspaceId, sessionId }); return }
-    this.open({ ...view, workspaceId, sessionId });
+    const tab = { ...view, workspaceId, sessionId };
+    if (editorTab(tab)) await this.openEditorTab(tab);
+    else this.open(tab);
   }
   private readonly documentReferences = new Map<string, Extract<ConversationReference, { kind: 'document' }>>();
   private directoryReference?: Extract<ConversationReference, { kind: 'directory' | 'file' }>;
@@ -808,7 +833,7 @@ export class Workbench {
         return;
       }
       this.documentReferences.set(value.documentId, value);
-      this.open({ type: 'document', name: status.name, path: value.path, resource: value.documentId, workspaceId: value.workspaceId, ...owner });
+      await this.openEditorTab({ type: 'document', name: status.name, path: value.path, resource: value.documentId, workspaceId: value.workspaceId, ...owner });
       this.windows.get('editor')?.panel.update?.();
       return;
     }
@@ -825,9 +850,9 @@ export class Workbench {
         resource: id, workspace: session?.workspaceId, ...toolOwnerArgs(owner),
       });
       if (!value) return;
-      this.open({ type: 'document', name: value.name, resource: value.id, workspaceId: session?.workspaceId, ...owner });
+      await this.openEditorTab({ type: 'document', name: value.name, resource: value.id, workspaceId: session?.workspaceId, ...owner });
     } else if (resource.mime.startsWith('image/')) {
-      this.open({ type: 'image', name: resource.name, resource: id, mime: resource.mime, ...requestedOwner });
+      await this.openEditorTab({ type: 'image', name: resource.name, resource: id, mime: resource.mime, ...requestedOwner });
     } else {
       const url = await this.objectUrl(id);
       const entry = element('a');
@@ -1051,6 +1076,8 @@ export class Workbench {
     if (!tabs.length) return;
     if (!tabs.some(tab => tab.type === 'editor' || tab.type === 'document')) { this.removeTabs(tabs, false); return }
     this.act(async () => {
+      const panel = this.windows.get('editor')?.panel;
+      if (panel && tabs.some(tab => tabKey(tab) === panel.key)) await panel.flushEdits?.();
       const items = await Promise.all(tabs.map(async tab => {
         const scope = { id: tab.resource, workspace: tab.workspaceId, ...toolOwnerArgs(tab) };
         const document = tab.type === 'document' ? await this.api<{ dirty: boolean; path?: string }>('document.status', scope) : undefined;
@@ -1253,12 +1280,15 @@ export class Workbench {
     row.setAttribute('data-editor-tabs', '');
     this.windowHandle(row, dock);
     const tabs = element('div', 'tabs');
-    const select = (file: Tab) => {
-      editor.activeFile = tabKey(file);
+    const select = (file: Tab) => this.act(async () => {
+      const key = tabKey(file);
+      if (editor.activeFile !== key) await this.windows.get('editor')?.panel.flushEdits?.();
+      if (this.editorTabs() !== editor || !editor.files.includes(file)) return;
+      editor.activeFile = key;
       this.saveContent();
       this.popups.closeAll();
       this.render();
-    };
+    });
     for (const file of editor.files) {
       const key = tabKey(file);
       const active = key === editor.activeFile;

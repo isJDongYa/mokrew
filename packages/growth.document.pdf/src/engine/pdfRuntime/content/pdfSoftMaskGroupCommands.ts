@@ -4,7 +4,6 @@ import { multiplyPdfMatrix as multiplyMatrix, } from '../geometry/pdfGeometry.js
 import { pdfDictFromValue as dictFromValue, pdfDictValue as dictValue, pdfNumberArray as numberArray, } from '../syntax/pdfValueAccessors.js';
 import { restorePdfGraphicsState, snapshotPdfGraphicsState, } from './pdfGraphicsStateOperations.js';
 import { clearPdfPathState, } from './pdfPathOperations.js';
-import { decodePdfStream } from './pdfStreamContexts.js';
 export function interpretPdfSoftMaskGroupCommands(context, stream) {
     if (context.resourceStack.length > 16) {
         return [];
@@ -41,7 +40,7 @@ export function interpretPdfSoftMaskGroupCommands(context, stream) {
             const sourceResources = ownResources ?? context.currentResources();
             context.resourceStack.push(sourceResources);
             clearPdfPathState(context.pathState);
-            context.processContent(decodePdfStream(stream, context.document.objects).toString('latin1'), undefined, {
+            context.processContent(stream, undefined, {
                 kind: 'soft-mask',
                 ownsResources: Boolean(ownResources),
             });

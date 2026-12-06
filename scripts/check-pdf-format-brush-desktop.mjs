@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { copyFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 
-const pdf='pdf-87-native-replacement-font.pdf';
-export const pdfFormatBrushFixtures=[pdf];
+const pdf='pdf-87-format-brush-input.pdf';
+export const pdfFormatBrushFixtures=[['pdf-87-native-replacement-font.pdf',pdf]];
 export async function checkPdfFormatBrushDesktop(context) {
   const {activeDocument,evaluate,hit,host,openOffice,passed,project,reopenSavedOffice,resize,saveDocument,savedChecklistSamples,
     shot,ui,until,valueOf,waitForForm}=context;

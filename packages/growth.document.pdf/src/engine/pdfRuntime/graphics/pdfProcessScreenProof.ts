@@ -1,5 +1,6 @@
 import type { PdfDocumentModel } from '../document/pdfDocumentModel.js';
 import { effectivePdfVersion } from '../document/pdfDocumentHeader.js';
+import { readEditedPdfContentStreams } from '../document/pdfDocumentContentAst.js';
 import { parsePdfContentStreamAst } from '../content/pdfContentStream.js';
 import { decodePdfEmbeddedStreamData } from '../filters/pdfEmbeddedStreamData.js';
 import { evaluatePdfFunctionValue } from '../functions/pdfFunctions.js';
@@ -144,13 +145,16 @@ function readPlate(model: PdfDocumentModel, pageNumber: number, channel: Process
   const stack: Graphics[] = [];
   let current: Graphics = { fill: [0, 0, 0, 1], matrix: [1, 1, 0, 0], origin: [0, 0] };
   let rect: [number, number, number, number] | undefined;
+  const editedStreams = new Map([...readEditedPdfContentStreams(model)].map(([key, ast]) => [model.objects.get(key)?.value, ast]));
   for (const stream of contents) {
     signal?.throwIfAborted();
-    const bytes = decodePdfEmbeddedStreamData(model.objects, stream, { limits: { maxDecodedBytes: 1024 * 1024 } });
-    const ast = parsePdfContentStreamAst(bytes);
+    const ast = editedStreams.get(stream) ?? parsePdfContentStreamAst(
+      decodePdfEmbeddedStreamData(model.objects, stream, { limits: { maxDecodedBytes: 1024 * 1024 } }),
+    );
     if (ast.trailingOperandCount || ast.nodes.length > 4096) unsupported();
     for (const { operator, operands, operandError } of ast.nodes) {
       if (operandError) unsupported();
+      const numbers = operands as readonly number[];
       switch (operator) {
         case 'q':
           if (stack.length >= 64) unsupported();
@@ -161,15 +165,17 @@ function readPlate(model: PdfDocumentModel, pageNumber: number, channel: Process
           current = stack.pop()!;
           break;
         case 'cm': {
-          const [a, b, c, d, x, y] = operands;
-          if (rect || b !== 0 || c !== 0 || !a || !d || !operands.every(supportedCoordinate)) unsupported();
+          const [a, b, c, d, x, y] = numbers as readonly [number, number, number, number, number, number];
+          if (rect || b !== 0 || c !== 0 || !a || !d || !numbers.every(supportedCoordinate)) unsupported();
           const [sx, sy, tx, ty] = current.matrix;
           current.matrix = [sx * a, sy * d, tx + sx * x, ty + sy * y];
           if (!current.matrix.every(supportedCoordinate)) unsupported();
           break;
         }
         case 'gs': {
-          const resource = operands[0].value as string;
+          const name = operands[0];
+          if (!isPdfName(name)) unsupported();
+          const resource = name.value as string;
           let state = parameters.get(resource);
           if (!state) {
             state = processScreenState(model, pageNumber, resource, channel);
@@ -189,13 +195,13 @@ function readPlate(model: PdfDocumentModel, pageNumber: number, channel: Process
           break;
         }
         case 'g': case 'k': case 'rg':
-          if (operands.some(component => !Number.isFinite(component) || component < 0 || component > 1)) unsupported();
-          current.fill = operator === 'g' ? [0, 0, 0, 1 - operands[0]] : operands as Ink | RGB;
+          if (numbers.some(component => !Number.isFinite(component) || component < 0 || component > 1)) unsupported();
+          current.fill = operator === 'g' ? [0, 0, 0, 1 - numbers[0]!] : [...numbers] as Ink | RGB;
           break;
         case 're': {
-          if (rect || !operands.every(supportedCoordinate)) unsupported();
+          if (rect || !numbers.every(supportedCoordinate)) unsupported();
           const [sx, sy, tx, ty] = current.matrix;
-          const [x, y, width, height] = operands as [number, number, number, number];
+          const [x, y, width, height] = numbers as readonly [number, number, number, number];
           rect = [tx + sx * x, ty + sy * y, sx * width, sy * height];
           if (!rect.every(supportedCoordinate)) unsupported();
           break;

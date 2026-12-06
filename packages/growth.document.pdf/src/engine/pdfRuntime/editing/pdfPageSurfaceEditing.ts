@@ -2,7 +2,8 @@
 import { isPdfName, isPdfStream } from '../syntax/pdfValues.js';
 import { validateRgb } from './pdfEditingValidation.js';
 import { addPdfImageObjects, pdfImportedImage } from './pdfImageReplacement.js';
-import { pdfDict, pdfName, pdfStream } from './pdfSessionMutationValues.js';
+import { pdfAuthoredContentDraft } from './pdfAuthoredContentDraft.js';
+import { pdfDict, pdfName } from './pdfSessionMutationValues.js';
 
 const backgroundKey = 'EchoInkBackground';
 const watermarkKey = 'EchoInkWatermark';
@@ -40,7 +41,7 @@ export function writePdfPageSurfaces({ page, entries, background, watermarks, im
     const xObjects = { ...resolveDictionary(resourceEntries.XObject)?.entries };
     const makeStream = (program, metadata) => {
         const reference = nextRef();
-        addObject(reference, pdfStream(Buffer.from(program + '\n', 'ascii'), metadata));
+        addObject(reference, pdfAuthoredContentDraft(program, metadata));
         return reference;
     };
     const imageFrom = command => {
@@ -83,7 +84,7 @@ export function writePdfPageSurfaces({ page, entries, background, watermarks, im
             const w = image.width * scale, h = image.height * scale;
             const key = reserveName(xObjects, watermarkKey);
             const form = nextRef();
-            addObject(form, pdfStream(Buffer.from(`q\n/Opacity gs\n${matrix([w,0,0,h,0,0])}\n/Mark Do\nQ\n`, 'ascii'), {
+            addObject(form, pdfAuthoredContentDraft(`q\n/Opacity gs\n${matrix([w,0,0,h,0,0])}\n/Mark Do\nQ\n`, {
                 Type: pdfName('XObject'), Subtype: pdfName('Form'), BBox: [0,0,w,h],
                 Resources: pdfDict({ XObject: pdfDict({ Mark: image.ref }), ExtGState: pdfDict({
                     Opacity: pdfDict({ Type: pdfName('ExtGState'), ca: command.opacity, CA: command.opacity }),

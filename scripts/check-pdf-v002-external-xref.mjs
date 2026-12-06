@@ -139,7 +139,7 @@ async function checkBackend(grant) {
         writeFileSync(sidecar, backup);
         await app.documents.save(entry.id, join(workspace, 'adjacent-copy.pdf'));
         await app.documents.discard(entry.id);
-        assert.ok(!readdirSync(join(app.store.directory, 'documents')).some(name => name.startsWith('xref-')));
+        assert.ok(!readdirSync(app.store.paths.documents).some(name => name.startsWith('xref-')));
     } finally {
         if (app) await stop(app);
         rmSync(workspace, { recursive: true, force: true });

@@ -7,7 +7,8 @@ function sameOptionalNumber(left, right) {
 }
 function canMergeTextItems(left, right) {
     if (left.semanticTag || right.semanticTag || left.actualText !== undefined || right.actualText !== undefined
-        || left.sourceCodes || right.sourceCodes || left.editTarget || right.editTarget || left.source === 'ocr' || right.source === 'ocr'
+        || left.sourceCodes || right.sourceCodes || left.editTarget || right.editTarget
+        || left.astSelection || right.astSelection || left.source === 'ocr' || right.source === 'ocr'
         || left.text.length === 0
         || right.text.length === 0
         || left.fontName !== right.fontName

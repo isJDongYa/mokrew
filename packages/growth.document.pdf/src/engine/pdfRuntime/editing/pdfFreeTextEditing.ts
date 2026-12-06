@@ -1,5 +1,6 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/editing/pdfFreeTextEditing.mjs
+import { pdfAuthoredContentDraft } from './pdfAuthoredContentDraft.js';
 export function validatePdfFreeTextCommand(command, { update = false } = {}) {
     const geometry = ['x', 'y', 'width', 'height'];
     const hasGeometry = geometry.some((key) => command[key] !== undefined);
@@ -65,7 +66,7 @@ export function createPdfFreeTextAppearanceStream(style) {
         commands.push(`1 0 0 1 4 ${formatNumber(startY - index * lineHeight)} Tm`, `(${escapeLiteralString(line)}) Tj`);
     }
     commands.push('ET', 'Q');
-    return stream(Buffer.from(commands.join('\n'), 'latin1'), {
+    return pdfAuthoredContentDraft(commands.join('\n'), {
         Type: name('XObject'), Subtype: name('Form'), FormType: 1,
         BBox: [0, 0, width, height],
         Resources: dict({
@@ -103,5 +104,4 @@ function escapeLiteralString(value) {
 
 function name(value) { return { kind: 'name', value }; }
 function dict(entries) { return { kind: 'dict', entries }; }
-function stream(data, entries) { return { kind: 'stream', dict: dict(entries), data }; }
 function formatNumber(value) { return Number.isInteger(value) ? String(value) : String(Number(value.toFixed(6))); }

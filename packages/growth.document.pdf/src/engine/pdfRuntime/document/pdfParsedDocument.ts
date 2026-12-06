@@ -4,6 +4,7 @@ import { analyzePdfDocumentCapabilities, } from './capabilities/pdfCapabilities.
 import { parsePdfDocumentModel } from './pdfDocumentModel.js';
 import { extractPdfDocumentStructure, } from './pdfDocumentStructure.js';
 import { effectivePdfVersion } from './pdfDocumentHeader.js';
+import { readPdfDocumentContentStreamAst } from './pdfDocumentContentAst.js';
 export function createParsedPdfDocument(buffer, options = {}) {
     const document = parsePdfDocumentModel(buffer, options);
     return createParsedPdfDocumentFromModel(document);
@@ -19,6 +20,8 @@ export function createParsedPdfDocumentFromModel(document) {
         objects: document.objects,
         objectSources: document.objectSources,
         objectReferences: document.objectReferences,
+        readContentStreamAst: (stream, ref, compatibilityDepth) =>
+            readPdfDocumentContentStreamAst(document, stream, { ref, compatibilityDepth }),
         catalog: document.catalog,
         capabilities: analyzePdfDocumentCapabilities(document),
         structure: extractPdfDocumentStructure(document),

@@ -16,6 +16,8 @@ const revision = checkout?.status===0 ? checkout.stdout.trim() : process.env.MOK
 const runtime=resolve(process.env.MOKREW_PDF_RUNTIME ?? 'dist/tree/node_modules/@mokrew/growth.document.pdf/dist/engine/pdfRuntime');
 const load=path=>import(pathToFileURL(join(runtime,path)).href);
 const { parsePdfDocumentModel }=await load('document/pdfDocumentModel.js');
+const requireAst=process.env.MOKREW_ARLINGTON_REQUIRE_AST==='1';
+const documentAst=requireAst ? await load('document/pdfDocumentAst.js') : undefined;
 const { loadCertificateProtectedPdf, loadProtectedPdfForReading }=await load('document/pdfDocumentAccess.js');
 const { isPdfRef, isPdfDict, isPdfStream, isPdfName }=await load('syntax/pdfValues.js');
 const { extractPdfAcroFormFields }=await load('document/pdfAcroformStructure.js');
@@ -1019,15 +1021,28 @@ for (const input of inputs) for (const file of pdfFiles(input)) {
   const sample={path,source:file,sha256:createHash('sha256').update(bytes).digest('hex')};
   try {
     const credential=Object.hasOwn(credentials,sample.sha256) ? credentials[sample.sha256] : undefined;
-    let document,sourceDocument;
+    let document,sourceDocument,ast;
     if (typeof credential==='string') document=loadProtectedPdfForReading(bytes,credential);
     else if (credential?.certificate && typeof credential.password==='string') {
       const bundle=readFileSync(resolve(dirname(resolve(credentialFile)),credential.certificate));
       try { document=await loadCertificateProtectedPdf(bytes,{bundle,password:credential.password}) }
       finally { bundle.fill(0) }
-    } else if (credential?.externalXrefFiles) {
-      document=parsePdfDocumentModel(bytes,{ externalXrefFiles:grantedXrefFiles(credential.externalXrefFiles) });
-    } else document=parsePdfDocumentModel(bytes);
+    } else {
+      const parserOptions=credential?.externalXrefFiles
+        ? { externalXrefFiles:grantedXrefFiles(credential.externalXrefFiles) } : {};
+      if (documentAst) {
+        ast=documentAst.parsePdfDocumentAst(bytes,{...parserOptions,repairPageTree:false});
+        document=ast.model;
+      } else document=parsePdfDocumentModel(bytes,parserOptions);
+    }
+    if (documentAst) {
+      ast ??= documentAst.createPdfDocumentAst(document,{repairPageTree:false});
+      for (const [key,object] of document.objects) {
+        if (ast.objectNodes.get(key)?.value!==object.value) throw new Error('Missing PDF AST object '+key);
+      }
+      document=ast.model;
+      sample.ast={documentId:ast.documentId, revision:ast.revision, objects:ast.objectNodes.size, pages:ast.pages.length};
+    }
     if (document.security.decryption.status==='authenticated') {
       sample.authenticated=true;
       sourceDocument=parsePdfDocumentModel(bytes);
@@ -1053,6 +1068,7 @@ const bundleLock=resolve(runtime,'../../../../../..','tree-lock.json');
 const bundleLockSha256=existsSync(bundleLock) ? createHash('sha256').update(readFileSync(bundleLock)).digest('hex') : undefined;
 const census={arlingtonRevision:revision, arlingtonSchemaSha256:grammarHash.digest('hex'), inputs:samples.length, parsedInputs:samples.filter(item=>item.parsed).length,
   bundleLockSha256,standardsCorrections,
+  ...(requireAst ? { astInputs:samples.filter(item=>item.parsed && item.ast).length } : {}),
   totalDefinitions:tables.length, dictionaryOrStreamDefinitions:dictionaryCases.length,
   definitionsWithSample:cases.filter(item=>item.witnesses.length).length,
   dictionaryOrStreamDefinitionsWithSample:dictionaryCases.filter(item=>item.witnesses.length).length,

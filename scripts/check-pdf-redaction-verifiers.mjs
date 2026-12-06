@@ -14,8 +14,11 @@ const moduleRequire=createRequire(join(runtime,'pdfEngine.js'));
 const load=file=>import(pathToFileURL(join(runtime,file)).href);
 const {parsePdfDocumentModel}=await load('document/pdfDocumentModel.js');
 const {createPdf2DocumentSession}=await load('editing/pdfDocumentSession.js');
-const {createPdfContentRedactedCopy, createPdfTextRedactedCopy, pdfTextRedactionOptions}=await load('editing/pdfRedactedCopy.js');
+const {createPdfContentRedactedCopy, createPdfTextRedactedCopy, pdfTextRedactionOptions, planPdfContentRedaction}=await load('editing/pdfRedactedCopy.js');
 const {createPdfCleanCopy,pdfCleanCopyOptions}=await load('editing/pdfCleanCopy.js');
+const {createPdfDocumentAst,readPdfAstContentStream}=await load('document/pdfDocumentAst.js');
+const {createPdfPreviewDocumentSourceFromAst}=await load('pdfEngine.js');
+const {renderPdfPageToCanvas}=await load('../../../../document/dist/canvas/pdfCanvasDevice.js');
 const canvas=moduleRequire('@napi-rs/canvas');
 const environment = {requireById: id=>({
   'mokrew.trait.environment.filesystem':fs,
@@ -55,6 +58,46 @@ const packed=redact('comparison-29-shared-form-jpeg-and-packed-samples.pdf','sel
 assert.deepEqual([text.glyphs,ocr.glyphs,ocr.ocrBlocks,vector.paths,curved.paths,bitmaps.images,bitmaps.imageMasks,packed.images],[31,31,2,4,7,2,1,4]);
 
 const revision=open('pdf-26-native-removal-and-revisions.pdf');
+const originalAst=createPdfDocumentAst(revision.model);
+const textMarkIds=pdfTextRedactionOptions(revision.model).marks.slice(0,2).map(mark=>mark.id);
+const plan=planPdfContentRedaction(originalAst,{markIds:textMarkIds},environment);
+assert.ok(plan.report.glyphs>0);
+assert.equal(plan.ast.documentId,originalAst.documentId);
+assert.notEqual(plan.ast.revision,originalAst.revision);
+
+function textOperations(ast) {
+  const raw=ast.pages[0].dict.entries.Contents;
+  const resolved=ast.model.resolve(raw);
+  const streams=Array.isArray(resolved)?resolved:[raw];
+  return streams.flatMap(ref=>readPdfAstContentStream(ast,ref)?.nodes ?? [])
+    .filter(node=>['Tj','TJ',"'",'"'].includes(node.operator))
+    .flatMap(node=>node.operands.flat().filter(operand=>typeof operand==='string')).join(' ');
+}
+assert.match(textOperations(originalAst),/SECRET MID-26/u);
+assert.doesNotMatch(textOperations(plan.ast),/SECRET MID-26|ARRAY SENSITIVE-26/u);
+assert.match(textOperations(plan.ast),/LEFT SURVIVES/u);
+assert.deepEqual(readFileSync(revision.path),revision.source);
+
+async function paintVersion(file,ast,stem) {
+  const reader=createPdfPreviewDocumentSourceFromAst(file,ast,{environmentBonds:environment});
+  const snapshot=await reader.createPreviewSnapshot(undefined,{pageLimit:1});
+  assert.equal(snapshot.astRevision.revision,ast.revision);
+  const target=canvas.createCanvas(1,1);
+  await renderPdfPageToCanvas({canvas:target,page:snapshot.pages[0],renderResources:snapshot.renderResources,scale:1,
+    browserRuntime:{window:{Image:canvas.Image,DOMMatrix:canvas.DOMMatrix,DOMException},document:{createElement:()=>canvas.createCanvas(1,1)}}});
+  const png=target.toBuffer('image/png');
+  writeFileSync(join(output,stem+'.png'),png);
+  return png;
+}
+
+const originalPicture=await paintVersion(revision.path,originalAst,'current-ast-before-redaction');
+const pendingPicture=await paintVersion(revision.path,plan.ast,'current-ast-pending-redaction');
+assert.notDeepEqual(pendingPicture,originalPicture);
+const redactedFile=join(output,'selected-text.pdf');
+const redactedAst=createPdfDocumentAst(parsePdfDocumentModel(readFileSync(redactedFile)));
+assert.doesNotMatch(textOperations(redactedAst),/SECRET MID-26|ARRAY SENSITIVE-26/u);
+assert.deepEqual(await paintVersion(redactedFile,redactedAst,'current-ast-reopened-redaction'),pendingPicture);
+console.log('PDF-E520 PDF-R416 remove actual text operators and paint the pending AST before compiling, preserving the original file');
 const options=pdfCleanCopyOptions(revision.model);
 const attachment=options.attachments.find(item=>item.names.includes('inspection-private.txt'));
 assert.ok(attachment);

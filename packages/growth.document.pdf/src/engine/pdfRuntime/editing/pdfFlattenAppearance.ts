@@ -3,10 +3,12 @@ import { rgbColor } from '../content/pdfAnnotationAppearanceCommands.js';
 import { normalPdfAnnotationAppearanceValue, pdfAnnotationBorderWidth, pdfAnnotationIsVisible, pdfAnnotationRequiresPaintedAppearance } from '../document/pdfAnnotationAppearanceResolver.js';
 import { pdfAppearancePlacement } from '../geometry/pdfAnnotationGeometry.js';
 import { pdfNameValue, pdfNumberArray } from '../syntax/pdfValueAccessors.js';
-import { isPdfRef, isPdfStream } from '../syntax/pdfValues.js';
+import { isPdfRef, isPdfStream, objectKey } from '../syntax/pdfValues.js';
+import { createPdfAuthoredContentStreamAst, readEditedPdfContentStreams } from '../document/pdfDocumentContentAst.js';
+import { copyPdfContentDraft } from './pdfAuthoredContentDraft.js';
 import { createPdfShapeAnnotationAppearanceStream, pdfShapeAnnotationStyle } from './pdfShapeAnnotationEditing.js';
 import { createFormTextAppearanceStream, formTextAppearancePlan } from './pdfTextAppearanceEditing.js';
-import { pdfDict, pdfName, pdfStream } from './pdfSessionMutationValues.js';
+import { pdfName, pdfStream } from './pdfSessionMutationValues.js';
 
 export function planPdfFlattenAppearance(model, annotation, field, snapshot) {
     const read = key => model.resolve(annotation.entries[key]);
@@ -40,7 +42,7 @@ export function planPdfFlattenAppearance(model, annotation, field, snapshot) {
         optionalContent: annotation.entries.OC, ...(tagged ? { structParent } : {}) };
 }
 
-export function flattenAppearanceObject(model, placement, addObject, nextRef) {
+export function flattenAppearanceObject(model, placement, addObject, addContentStream, nextRef) {
     const { ref, stream, structParent } = placement;
     if (ref && structParent === undefined && pdfNameValue(model.resolve(stream.dict.entries.Subtype)) === 'Form') return ref;
     const copy = nextRef();
@@ -49,7 +51,9 @@ export function flattenAppearanceObject(model, placement, addObject, nextRef) {
         delete entries.StructParents;
         entries.StructParent = structParent;
     }
-    addObject(copy, { ...stream, dict: pdfDict(entries) });
+    addObject(copy, copyPdfContentDraft(stream, entries));
+    const content = ref && readEditedPdfContentStreams(model).get(objectKey(ref.objectNumber, ref.generationNumber));
+    if (content) addContentStream(copy, createPdfAuthoredContentStreamAst(model, copy, content.nodes, content));
     return copy;
 }
 

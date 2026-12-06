@@ -97,7 +97,7 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
   const total = numeric(snapshot.pageCount) || records(snapshot.pageSizes).length;
   const movePosition = { id: 'position', label: ['移到页码', 'Move to page'] as Caption, value: String(target.page), type: 'number' };
   const movePage = tools.form(['移动页', 'Move page'], 'move', [movePosition], total > 1 ? values => ({
-    kind: 'pdf.movePage', pageNumber: target.page, position: Number(values.position),
+    operation: 'movePage', pageNumber: target.page, position: Number(values.position),
   }) : undefined);
   if (snapshot.pdfLegacyPageReorderOnly === true) {
     return [tools.tab('page', ['页面', 'Pages'],
@@ -120,12 +120,12 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
       id: 'relationship', label: tools.label(['关系', 'Relationship']), value: stringValue(attachment.association) || 'Unspecified',
       options: [...choices.map(value => ({ value, label: value })),
         ...(documentLevel ? [{ value: 'detach', label: tools.label(['移除文档关联', 'Remove document association']) }] : [])],
-    }], values => tools.dispatch({ kind: 'pdf.updateAttachment', attachmentId: attachment.id,
+    }], values => tools.dispatch({ operation: 'updateAttachment', attachmentId: attachment.id,
       association: values.relationship === 'detach' ? null : values.relationship }));
   });
   const replaceAttachment = attachedFiles(['替换附件内容', 'Replace attachment contents'], 'file-up', (attachment, anchor) => {
     view.file(['替换附件内容', 'Replace attachment contents'], anchor, [], data => tools.dispatch({
-      kind: 'pdf.updateAttachment', attachmentId: attachment.id, contentType: data.mime, dataBase64: data.base64,
+      operation: 'updateAttachment', attachmentId: attachment.id, contentType: data.mime, dataBase64: data.base64,
     }));
   });
   const collectionFiles = attachments.filter(attachment=>records(attachment.collectionFields).some(field=>field.editable===true));
@@ -134,7 +134,7 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
   const collectionFolderValues=folders.filter(folder=>folder.canEditThumbnail===true
     && records(folder.collectionFields).some(field=>field.editable===true));
   const collectionFolderThumbnails=folders.filter(folder=>folder.canEditThumbnail===true);
-  const fieldsEditor = (entry: Fields, anchor: HTMLElement, target: Record<string,unknown>, kind: string) => {
+  const fieldsEditor = (entry: Fields, anchor: HTMLElement, target: Record<string,unknown>, operation: string) => {
     const values = records(entry.collectionFields).filter(field=>field.editable===true);
     const specs = values.map(value => {
       const raw = String(value.value ?? '');
@@ -149,28 +149,28 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
         if (value===undefined || value===spec.value) return [];
         return [{ key:spec.id, value:value==='' ? null : values[index]?.type==='N' ? Number(value) : value }];
       });
-      if (changed.length) await tools.dispatch({kind,...target,values:changed});
+      if (changed.length) await tools.dispatch({operation,...target,values:changed});
     });
   };
   const collectionValues=attachedFiles(['集合字段','Collection fields'],'list-checks',(attachment,anchor)=>
-    fieldsEditor(attachment,anchor,{attachmentId:attachment.id},'pdf.setAttachmentCollectionValues'),collectionFiles);
+    fieldsEditor(attachment,anchor,{attachmentId:attachment.id},'setAttachmentCollectionValues'),collectionFiles);
   const folderValues=attachedFiles(['文件夹字段','Folder fields'],'list-checks',(folder,anchor)=>
-    fieldsEditor(folder,anchor,{folderId:folder.id},'pdf.setCollectionFolderValues'),collectionFolderValues);
-  const thumbnailEditor=(entry: Fields,anchor: HTMLElement,target: Record<string,unknown>,kind: string)=>{
+    fieldsEditor(folder,anchor,{folderId:folder.id},'setCollectionFolderValues'),collectionFolderValues);
+  const thumbnailEditor=(entry: Fields,anchor: HTMLElement,target: Record<string,unknown>,operation: string)=>{
     const choose: Caption = ['选择 PNG 缩略图','Choose PNG thumbnail'];
     tools.app.popups.menu(anchor.getBoundingClientRect(), [
       { label:tools.label(choose),run:()=>view.file(choose,anchor,['png'],data=>tools.dispatch({
-        kind,...target,dataBase64:data.base64,
+        operation,...target,dataBase64:data.base64,
       })) },
       ...(entry.thumbnailResourceId ? [tools.item(['移除缩略图','Remove thumbnail'],{
-        kind,...target,dataBase64:null,
+        operation,...target,dataBase64:null,
       },'trash-2')] : []),
     ]);
   };
   const thumbnail=attachedFiles(['附件缩略图','Attachment thumbnail'],'image',(attachment,anchor)=>
-    thumbnailEditor(attachment,anchor,{attachmentId:attachment.id},'pdf.setAttachmentThumbnail'),thumbnailFiles);
+    thumbnailEditor(attachment,anchor,{attachmentId:attachment.id},'setAttachmentThumbnail'),thumbnailFiles);
   const folderThumbnail=attachedFiles(['文件夹缩略图','Folder thumbnail'],'image',(folder,anchor)=>
-    thumbnailEditor(folder,anchor,{folderId:folder.id},'pdf.setCollectionFolderThumbnail'),collectionFolderThumbnails);
+    thumbnailEditor(folder,anchor,{folderId:folder.id},'setCollectionFolderThumbnail'),collectionFolderThumbnails);
   const structureControls = pdfStructureControls(tools, snapshot.logicalStructure);
   const documentParts = object(snapshot.documentParts);
   const partLeaves = records(documentParts.nodes).filter(node => typeof node.pageStart === 'number' && typeof node.pageEnd === 'number');
@@ -183,7 +183,7 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
   const defaultPoint = target.point ?? { x: cropBox[0]! + 28, y: cropBox[3]! - 44 };
   const box = target.box ?? { ...defaultPoint, width: 128, height: 30 };
   const field = (id: string, label: Caption, value = '', type = 'text', options?: readonly OfficeOption[]) => ({ id, label, value, type, options });
-  const action = (kind: string, details: Fields = {}) => ({ kind: 'pdf.' + kind, pageNumber, ...details });
+  const action = (operation: string, details: Fields = {}) => ({ operation, pageNumber, ...details });
   const vectorWidth = Math.min(80, cropBox[2]! - cropBox[0]!);
   const vectorHeight = Math.min(48, cropBox[3]! - cropBox[1]!);
   const vectorRegion = target.selectedArea && target.box ? target.box : {
@@ -269,7 +269,7 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
         const opacity = Number(values.opacity) / 100;
         if (watermark && (!Number.isFinite(opacity) || opacity <= 0 || opacity > 1)) throw new RangeError(tools.label(['不透明度应大于 0，且最多为 100%', 'Opacity must be greater than 0 and at most 100%']));
         view.file(caption, anchor, ['png', 'jpeg', 'jpg'], data => tools.dispatch({
-          kind: watermark ? 'pdf.addImageWatermark' : 'pdf.setPageBackground', ...range,
+          operation: watermark ? 'addImageWatermark' : 'setPageBackground', ...range,
           mimeType: data.mime, dataBase64: data.base64, ...(watermark ? { opacity } : {}),
         }));
       });
@@ -279,8 +279,8 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
   const editableText = stringValue(target.text?.text);
   const textRange = target.textRange;
   const canReplace = Object.keys(selection).length > 0 && typeof target.text?.text === 'string' && Boolean(textRange || !target.selectedText);
-  const replacement = (value: string) => action('replaceText', { target: selection, text: textRange
-    ? editableText.slice(0, textRange.start) + value + editableText.slice(textRange.end) : value });
+  const replacement = (value: string) => action('replaceText', { target: selection, ...(textRange
+    ? {replacements:[{...textRange,text:value}]} : {text:value}) });
   const ocrBlock = object(target.text?.ocrBlock);
   const ocrRef = stringValue(ocrBlock.ref);
   const image = object(target.image?.editTarget ?? target.image?.target);
@@ -400,9 +400,9 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
     if (review?.copyTextStyle) tools.app.act(()=>review.copyTextStyle!(textSelection));
   },{disabled:!canStyle || !review?.copyTextStyle,pressed:Boolean(review?.textBrush)});
   const applyStyle=tools.command(['刷入所选文字','Apply captured text formatting'],'paint-roller',
-    canStyle && review?.textBrush ? {kind:'pdf.setTextStyle',...textSelection,style:review.textBrush} : undefined);
+    canStyle && review?.textBrush ? {operation:'setTextStyle',...textSelection,style:review.textBrush} : undefined);
   const clearStyle=tools.command(['清除文字直接式样','Clear direct text formatting'],'eraser',
-    canStyle ? {kind:'pdf.clearTextStyle',...textSelection} : undefined);
+    canStyle ? {operation:'clearTextStyle',...textSelection} : undefined);
   const styleChoices: readonly OfficeOption[] = [['', ['保持', 'Keep']], ['true', ['开启', 'On']], ['false', ['关闭', 'Off']]];
   const textStyle = tools.form(['所选文字格式', 'Selected text formatting'], 'baseline', [
     field('family',['字体','Font family'],'','text',[['',['保持','Keep']],['Helvetica',['Helvetica','Helvetica']],
@@ -443,7 +443,7 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
             throw new RangeError(tools.label(['请输入有效的来源页码','Enter a valid source page range']));
           }
           const destination=replace ? {replacePage:pageNumber} : {position:Number(values.position)};
-          await tools.dispatch({kind:'pdf.importPages',dataBase64:data.base64,...destination,...(pageNumbers?{pageNumbers}:{})});
+          await tools.dispatch({operation:'importPages',dataBase64:data.base64,...destination,...(pageNumbers?{pageNumbers}:{})});
         });
       });
     });
@@ -451,8 +451,8 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
   const mergePdf: Caption = ['合并 PDF 文件', 'Merge PDF files'];
   const mergeFiles = tools.action(mergePdf,'combine',()=>view.files(mergePdf,['pdf'],async sources=>{
     if (!sources.length) return;
-    const commands=sources.map(source=>({kind:'pdf.importPages',dataBase64:source.base64}));
-    await tools.dispatch({kind:'document.batch',commands});
+    const commands=sources.map(source=>({operation:'importPages',dataBase64:source.base64}));
+    await tools.dispatch({operation:'batch',edits:commands});
   }));
   const splitPage = tools.form(['分割当前页面', 'Split current page'], 'split', [
     field('columns',['列数','Columns'],'2','number'), field('rows',['行数','Rows'],'1','number'),
@@ -472,16 +472,16 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
     const regions=Array.from({length:count},(_,index)=>{
       const column=index%columns, row=Math.floor(index/columns);
       const a=point(column/columns,row/rows),b=point((column+1)/columns,(row+1)/rows);
-      return {kind:'pdf.setPageGeometry',pageNumber:pageNumber+index,
+      return {operation:'setPageGeometry',pageNumber:pageNumber+index,
         cropBox:[Math.min(a[0],b[0]),Math.min(a[1],b[1]),Math.max(a[0],b[0]),Math.max(a[1],b[1])]};
     });
-    return {kind:'document.batch',commands:[...copies,...regions]};
+    return {operation:'batch',edits:[...copies,...regions]};
   });
   const viewerPreferences = object(snapshot.viewerPreferences);
   const initialView = tools.form(['打开时的页面排列', 'Page layout on opening'], 'book-open', [
     field('layout', ['页面排列', 'Page layout'], stringValue(viewerPreferences.pageLayout) || 'SinglePage', 'text', pageLayouts),
     field('direction', ['阅读方向', 'Reading direction'], stringValue(viewerPreferences.direction) || 'L2R', 'text', readingDirections),
-  ], values => ({ kind: 'pdf.setViewerPreferences', pageLayout: values.layout, direction: values.direction }));
+  ], values => ({ operation: 'setViewerPreferences', pageLayout: values.layout, direction: values.direction }));
   const savedPresentation = object(size.presentation);
   const pageDuration = tools.form(['设置页停留时间', 'Set page duration'], 'timer', [
     field('duration', ['停留秒数（留空时手动翻页）', 'Seconds on page (blank to advance manually)'],
@@ -510,7 +510,7 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
     { ...tools.item(['清除切换效果', 'Clear transition'], savedPresentation.transition ? action('setPagePresentation', { transition: null }) : undefined), separated: true },
   ]));
   const saveOpenView = tools.action(['保存当前缩放为打开视图', 'Save current zoom as opening view'], 'scan',
-    () => { if (openView) tools.app.act(() => tools.dispatch({ kind: 'pdf.setOpenView', ...openView() })) }, { disabled: !openView });
+    () => { if (openView) tools.app.act(() => tools.dispatch({ operation: 'setOpenView', ...openView() })) }, { disabled: !openView });
   const imageFile = (caption: Caption, glyph: string, kind: string, fields: Fields, enabled = true) => tools.action(caption, glyph,
     anchor => view.file(caption, anchor, ['png', 'jpeg', 'jpg'], data => tools.dispatch(action(kind, { ...fields, mimeType: data.mime, dataBase64: data.base64 }))), { disabled: !enabled });
   const mediaFile = (caption: Caption, glyph: string, mediaKind: 'audio' | 'video', extensions: string[]) => tools.action(caption, glyph,
@@ -526,7 +526,7 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
     const caption: Caption = ['选择签名外观图片', 'Choose signature appearance image'];
     tools.app.popups.menu(anchor, signatureWidgets.map(({ field, widget }) => ({
       label: [stringValue(field.alternateName ?? field.name), numeric(widget.pageNumber) || undefined].filter(Boolean).join(' · '),
-      run: () => view.file(caption, anchor, ['png', 'jpeg', 'jpg'], data => tools.dispatch({ kind: 'pdf.setSignatureAppearance',
+      run: () => view.file(caption, anchor, ['png', 'jpeg', 'jpg'], data => tools.dispatch({ operation: 'setSignatureAppearance',
         fieldId: field.id, widgetId: widget.id, mimeType: data.mime, dataBase64: data.base64 })),
     })));
   }, { disabled: !signatureWidgets.length });
@@ -563,16 +563,16 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
       tools.group(['文档信息', 'Document information'], tools.form(['文档属性', 'Document properties'], 'info', [
         field('Title', ['标题', 'Title'], stringValue(documentInfo.Title)), field('Author', ['作者', 'Author'], stringValue(documentInfo.Author)),
         field('Subject', ['主题', 'Subject'], stringValue(documentInfo.Subject)),
-      ], values => ({ kind: 'pdf.setMetadata', values })),
+      ], values => ({ operation: 'setMetadata', values })),
       tools.form(['XMP 属性', 'XMP properties'], 'file-text', [
         field('title', ['标题', 'Title'], stringValue(xmp.title)), field('author', ['作者', 'Author'], stringValue(xmp.author)),
         field('description', ['说明', 'Description'], stringValue(xmp.description), 'textarea'),
         field('keywords', ['关键词', 'Keywords'], stringValue(xmp.keywords)),
-      ], xmp.invalidXml !== true ? values => ({ kind: 'pdf.setCatalogMetadata', xmp: Object.fromEntries(
+      ], xmp.invalidXml !== true ? values => ({ operation: 'setCatalogMetadata', xmp: Object.fromEntries(
         Object.entries(values).map(([key, value]) => [key, value === '' ? null : value])) }) : undefined),
       tools.form(['文档语言', 'Document language'], 'languages', [
         field('language', ['语言标记', 'Language tag'], stringValue(snapshot.documentLanguage)),
-      ], values => ({ kind: 'pdf.setCatalogMetadata', language: values.language?.trim() || null })),
+      ], values => ({ operation: 'setCatalogMetadata', language: values.language?.trim() || null })),
       tools.action(['格式声明与输出意图', 'Format declarations and output intents'], 'list-checks',
         () => showPdfCatalogDetails(tools.app, snapshot,review?.readThumbnail,view.navigate,review?.readAlternatePresentation)),
       tools.action(['检查 PDF 配置', 'Inspect PDF profile'], 'badge-check',
@@ -587,13 +587,13 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
         return [field(index + '.start', ['起始页 · ' + title, 'Start page · ' + title], stringValue(part.pageStart), 'number'),
           field(index + '.end', ['结束页 · ' + title, 'End page · ' + title], stringValue(part.pageEnd), 'number')];
       }), Array.isArray(documentParts.issues) && documentParts.issues.length === 0
-        ? values => ({ kind: 'pdf.setDocumentPartRanges', ranges: partLeaves.map((part, index) => ({ id: part.id,
+        ? values => ({ operation: 'setDocumentPartRanges', ranges: partLeaves.map((part, index) => ({ id: part.id,
           start: Number(values[index + '.start']), end: Number(values[index + '.end']),
         })) }) : undefined) : undefined),
       ...(structureControls.length || tagTarget ? [tools.group(['结构标签', 'Structure tags'], ...structureControls, tagContent, markArtifact)] : [])),
     tools.tab('page', ['页面', 'Pages'],
       tools.group(['插入与组织', 'Insert and organize'], tools.command(['插入空白页', 'Insert blank page'], 'file-plus',
-        { kind: 'pdf.insertBlankPage', position: pageNumber + 1, width: pageWidth, height: pageHeight }),
+        { operation: 'insertBlankPage', position: pageNumber + 1, width: pageWidth, height: pageHeight }),
       tools.command(['复制页', 'Duplicate page'], 'copy-plus', action('duplicatePage', { position: pageNumber + 1 })),
       movePage,
       tools.command(['删除页', 'Delete page'], 'trash-2', total > 1 ? action('deletePage') : undefined),splitPage),
@@ -625,10 +625,10 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
       ])),
       tools.group(['背景与水印', 'Background and watermark'], tools.rows([
         tools.form(['背景颜色', 'Background color'], 'paint-bucket', [...pageBoundsFields, field('color', ['颜色', 'Color'], '#ffffff', 'color')],
-          values => ({ kind: 'pdf.setPageBackground', ...pageBounds(values), color: rgb(values.color ?? '#ffffff') })),
+          values => ({ operation: 'setPageBackground', ...pageBounds(values), color: rgb(values.color ?? '#ffffff') })),
         surfaceImage(false), surfaceImage(true),
       ], [tools.form(['移除背景', 'Remove background'], 'eraser', pageBoundsFields,
-        values => ({ kind: 'pdf.setPageBackground', ...pageBounds(values), color: null }))]))),
+        values => ({ operation: 'setPageBackground', ...pageBounds(values), color: null }))]))),
     tools.tab('comment', ['批注', 'Comment'],
       tools.group(['文字符号', 'Text markup'], ...([
         ['Highlight', ['高亮', 'Highlight'], 'highlighter'], ['Underline', ['下划线', 'Underline'], 'underline'],
@@ -660,7 +660,7 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
       tools.group(['放映', 'Presentation'], pageDuration, pageTransition, saveOpenView),
       tools.group(['比对', 'Comparison'], tools.action(['比对 PDF', 'Compare PDFs'], 'files', () => review?.compare(), { disabled: !review })),
       tools.group(['资源', 'Resources'], tools.action(['添加附件', 'Add attachment'], 'paperclip', anchor => view.file(['添加附件', 'Add attachment'], anchor, [],
-        data => tools.dispatch({ kind: 'pdf.addAttachment', filename: data.name, contentType: data.mime, dataBase64: data.base64 }))),
+        data => tools.dispatch({ operation: 'addAttachment', filename: data.name, contentType: data.mime, dataBase64: data.base64 }))),
       ...(attachments.length ? [attachmentRelation, replaceAttachment] : []),
       ...(collectionFiles.length ? [collectionValues] : []),
       ...(thumbnailFiles.length ? [thumbnail] : []),
@@ -669,13 +669,13 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
     tools.tab('forms', ['填写并签名', 'Fill and sign'],
       tools.group(['现有表单', 'Existing form'], tools.action(['填写字段', 'Fill a field'], 'list-checks',
         () => { if (review) review.openForm(); else if (!view.show('properties')) view.toggle('properties') }, { disabled: !forms.length }),
-      tools.command(['重置表单', 'Reset form'], 'rotate-ccw', forms.length ? { kind: 'pdf.resetForm' } : undefined), ...officeViewTools(view, ['properties'])),
+      tools.command(['重置表单', 'Reset form'], 'rotate-ccw', forms.length ? { operation: 'resetForm' } : undefined), ...officeViewTools(view, ['properties'])),
       tools.group(['导航顺序', 'Tab navigation'], sortFields, manualFields),
       tools.group(['字段设计', 'Field design'], tools.primary(fieldTools.addField), tools.rows(
         [fieldTools.rename, fieldTools.description], [fieldTools.defaultValue, fieldTools.resize])),
       tools.group(['表单数据', 'Form data'], tools.rows([
         tools.action(['导入表单数据', 'Import form data'], 'upload', anchor => view.file(['导入表单数据', 'Import form data'], anchor, ['fdf','xfdf'],
-          data => tools.dispatch({ kind: 'pdf.importFormData', dataBase64: data.base64 })), { disabled: !forms.length }),
+          data => tools.dispatch({ operation: 'importFormData', dataBase64: data.base64 })), { disabled: !forms.length }),
         tools.action(['导出表单数据', 'Export form data'], 'download', () => tools.app.act(() => output('form-data')), { disabled: !allFields.length }),
       ], [fieldTools.configure, flattenFields])),
       tools.group(['签名', 'Signatures'], imageFile(['放置签名图片', 'Place a signature image'], 'signature', 'addImage', { ...defaultPoint, width: 110, height: 40 }),

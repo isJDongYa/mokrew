@@ -3,7 +3,6 @@
 import { multiplyPdfMatrix as multiplyMatrix, } from '../geometry/pdfGeometry.js';
 import { restorePdfGraphicsState, snapshotPdfGraphicsState, } from './pdfGraphicsStateOperations.js';
 import { clearPdfPathState, } from './pdfPathOperations.js';
-import { decodePdfStream } from './pdfStreamContexts.js';
 import { type3PdfGlyphHit } from './pdfGlyphHitGeometry.js';
 const paintingCommands = new Set(['fill', 'stroke', 'fillStroke', 'drawImage', 'drawImageMask', 'drawInlineImage', 'paintShading']);
 function paintsGlyph(command) {
@@ -64,12 +63,12 @@ export function appendPdfType3Glyphs(context, font, decoded, glyphHits) {
             context.activeType3Glyphs.add(glyphStream);
             try {
                 const firstGlyphCommand = context.renderOps.length;
-                context.processContent(decodePdfStream(glyphStream, context.objects).toString('latin1'), undefined, {
+                context.processContent(glyphStream, undefined, {
                     kind: 'type3-glyph',
                     name: glyph.glyphName,
                     ownsResources: Boolean(font.type3Resources),
                     ...(reference ? { objectNumber: reference.objectNumber, generationNumber: reference.generationNumber } : {}),
-                });
+                }, reference);
                 const commands=context.renderOps.slice(firstGlyphCommand);
                 const paints=commands.some(paintsGlyph);
                 painted ||= paints;

@@ -24,6 +24,7 @@
         "document.resource",
         "document.mode",
         "document.command",
+        "document.pdfEdit",
         "document.save",
         "document.download",
         "document.discard"
@@ -293,6 +294,7 @@
     "document_read",
     "document_render",
     "document_edit",
+    "document_pdf_edit",
     "document_save",
     "document_export"
   ],
@@ -313,6 +315,7 @@
     "document.resource",
     "document.mode",
     "document.command",
+    "document.pdfEdit",
     "document.save",
     "document.download",
     "document.discard"

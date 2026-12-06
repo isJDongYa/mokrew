@@ -76,7 +76,7 @@ function layerGraph(model,snapshot,refs,changed){
   const defaultConfig=snapshot.optionalContent.defaultConfig;
   assert.deepEqual(defaultConfig.locked,[ocg(refs.baseline)]);
   const raw=model.resolve(model.catalog.entries.OCProperties).entries.D.entries;
-  assert.equal(raw.Creator,'mokrew survey archive');
+  assert.equal(raw.Creator,'Echo Ink survey archive');
   assert.equal(raw.Intent.value,'View');
   const expression=object(model,refs.ve).entries;
   assert.equal(expression.P.value,'AnyOn');

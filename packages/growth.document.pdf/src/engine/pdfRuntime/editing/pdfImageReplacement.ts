@@ -1,6 +1,7 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/editing/pdfImageReplacement.mjs
 import { parsePdfImageResourceId, sanitizePdfResourceToken } from '../document/pdfResourceIds.js';
+import { createPdfAuthoredContentStreamAst } from '../document/pdfDocumentAst.js';
 import { isPdfDict, isPdfName, isPdfRef, isPdfStream } from '../syntax/pdfValues.js';
 import { appendPdfPageContent, pdfDict, pdfName, pdfStream, samePdfRef } from './pdfSessionMutationValues.js';
 import { decodePdfImportedPng } from './pdfPngImport.js';
@@ -129,14 +130,14 @@ export function pdfAddedImagePlan(command) {
     return Object.freeze({ x, y, width, height, intrinsic });
 }
 
-export function serializePdfAddedImage(command, imageName) {
+function pdfAddedImageOperations(command, imageName) {
     const { x, y, width, height } = pdfAddedImagePlan(command);
     return [
-        'q',
-        `${formatNumber(width)} 0 0 ${formatNumber(height)} ${formatNumber(x)} ${formatNumber(y)} cm`,
-        `/${imageName} Do`,
-        'Q',
-    ].join('\n');
+        { operator: 'q', operands: [] },
+        { operator: 'cm', operands: [width, 0, 0, height, x, y].map(value => Number(value.toFixed(6))) },
+        { operator: 'Do', operands: [pdfName(imageName)] },
+        { operator: 'Q', operands: [] },
+    ];
 }
 
 export function applyPdfPageImageCommand({ command, page, nextRef, addObject, resolveDictionary }) {
@@ -202,13 +203,12 @@ export function addPdfImageObjects(image, nextRef, addObject) {
     return imageRef;
 }
 
-export function appendPdfPageImageContent({ model, entries, additions, nextRef, addObject }) {
+export function appendPdfPageImageContent({ model, entries, additions, nextRef, addObject, addContentStream }) {
     if (additions.length === 0) return;
     const contentRef = nextRef();
-    addObject(contentRef, pdfStream(Buffer.from(
-        additions.map(({ command, imageName }) => serializePdfAddedImage(command, imageName)).join('\n'),
-        'latin1',
-    )));
+    addObject(contentRef, pdfStream(Buffer.alloc(0)));
+    addContentStream(contentRef, createPdfAuthoredContentStreamAst(model, contentRef,
+        additions.flatMap(({ command, imageName }) => pdfAddedImageOperations(command, imageName))));
     entries.Contents = appendPdfPageContent(model, entries.Contents, contentRef);
 }
 
@@ -224,10 +224,6 @@ function positiveDimension(value, property) {
         throw new RangeError(`PDF inserted image ${property} must be positive and at most 10000000`);
     }
     return value;
-}
-
-function formatNumber(value) {
-    return Number.isInteger(value) ? String(value) : String(Number(value.toFixed(6)));
 }
 
 function allocatePdfImageResourceName(entries) {

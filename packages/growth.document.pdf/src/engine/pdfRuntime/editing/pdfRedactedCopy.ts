@@ -1,14 +1,14 @@
 // @ts-nocheck
 import { interpretPdfPage } from '../content/pdfPageInterpreter.js';
-import { parsePdfContentStreamAst, serializePdfContentStreamAst } from '../content/pdfContentStream.js';
-import { decodePdfStream } from '../content/pdfStreamContexts.js';
-import { applyPdfMutationToDocumentModel } from '../document/pdfDocumentModel.js';
+import { applyPdfDocumentAstMutation, createPdfAuthoredContentStreamAst, createPdfDocumentAst, readPdfAstContentStream,
+    replacePdfContentStreamAstNodes, PDF_DOCUMENT_AST_KIND } from '../document/pdfDocumentAst.js';
+import { materializePdfDocumentAst } from '../document/pdfDocumentCompiler.js';
 import { createParsedPdfDocumentFromModel } from '../document/pdfParsedDocument.js';
 import { pdfStructureRefKey } from '../document/pdfDocumentStructureHelpers.js';
 import { omitPdfValue, rewritePdfDocument } from '../document/pdfFullRewrite.js';
 import { multiplyPdfMatrix } from '../geometry/pdfGeometry.js';
 import { pdfPageUserSpaceTransform } from '../geometry/pdfPageGeometry.js';
-import { pdfRedactionPath, pdfRedactionPolygons } from '../geometry/pdfRedactionGeometry.js';
+import { pdfRedactionPolygons } from '../geometry/pdfRedactionGeometry.js';
 import { pdfNameValue } from '../syntax/pdfValueAccessors.js';
 import { isPdfDict, isPdfName, isPdfRef, isPdfStream, objectKey } from '../syntax/pdfValues.js';
 import { verifyNativePdfOcrBounds } from './pdfRedactionOcr.js';
@@ -119,7 +119,7 @@ function rewriteText(node, replacements) {
     if (!Array.isArray(input) || !['Tj','TJ',"'",'"'].includes(node.operator)) throw new Error(failure);
     let index = 0;
     const entries = input.flatMap(value => typeof value === 'string' ? (replacements.get(index++) ?? [value]) : [value]);
-    const show = operation('TJ',[entries]);
+    const show = { ...node, operator: 'TJ', operands: [entries] };
     if (node.operator === "'") return [operation('T*'),show];
     if (node.operator === '"') {
         const [wordSpacing, charSpacing] = node.operands;
@@ -129,9 +129,9 @@ function rewriteText(node, replacements) {
     return [show];
 }
 
-function rewriteStream(stream, text, aliasIndexes, paths) {
-    const content = decodePdfStream(stream).toString('latin1');
-    const { nodes } = parsePdfContentStreamAst(content);
+function rewriteStream(ast, text, aliasIndexes, paths) {
+    if (!ast || ast.opaque) throw new Error(failure);
+    const nodes = [...ast.nodes];
     const edits = [...paths];
     for (const index of new Set([...text.keys(),...aliasIndexes])) {
         const node = nodes[index];
@@ -139,19 +139,17 @@ function rewriteStream(stream, text, aliasIndexes, paths) {
         const nodesToWrite = text.has(index) ? rewriteText(node,text.get(index)) : [];
         if (aliasIndexes.has(index)) {
             if (node.operator !== 'BDC' || !isPdfDict(node.operands[1])) throw new Error(failure);
-            nodesToWrite.push(operation('BDC',[node.operands[0],pdfDict(withoutAliases(node.operands[1].entries))]));
+            nodesToWrite.push({ ...node, operands: [node.operands[0], pdfDict(withoutAliases(node.operands[1].entries))] });
         }
-        edits.push({ ...node.sourceSpan, replacement:serializePdfContentStreamAst({ nodes:nodesToWrite }) });
+        edits.push({ first: index, index, replacement: nodesToWrite });
     }
-    let rewritten = content;
-    let previous = content.length;
-    for (const { start,end,replacement } of edits.sort((a,b) => b.start-a.start)) {
-        if (start < 0 || start >= end || end > previous) throw new Error(failure);
-        rewritten = rewritten.slice(0,start) + '\n' + replacement + '\n' + rewritten.slice(end);
-        previous = start;
+    let previous = ast.nodes.length;
+    for (const { first, index, replacement } of edits.sort((a,b) => b.first-a.first)) {
+        if (first < 0 || first > index || index >= previous) throw new Error(failure);
+        nodes.splice(first, index - first + 1, ...replacement);
+        previous = first;
     }
-    const { Length, Filter, DecodeParms, ...entries } = stream.dict.entries;
-    return pdfStream(Buffer.from(rewritten,'latin1'),entries);
+    return replacePdfContentStreamAstNodes(ast, nodes);
 }
 
 function structureAliases(model, targets) {
@@ -182,6 +180,31 @@ function structureAliases(model, targets) {
     const root = model.resolve(model.catalog.entries.StructTreeRoot);
     visit(root?.entries?.K,'');
     return affected;
+}
+
+function scrubStructureAliases(value, aliases) {
+    if (Array.isArray(value)) {
+        const entries = value.map(entry => scrubStructureAliases(entry, aliases));
+        return entries.every((entry, index) => entry === value[index]) ? value : entries;
+    }
+    if (isPdfStream(value)) {
+        const dict = scrubStructureAliases(value.dict, aliases);
+        return dict === value.dict ? value : { ...value, dict };
+    }
+    if (!isPdfDict(value)) return value;
+    const remove = aliases.has(value);
+    const entries = {};
+    let changed = false;
+    for (const [key, field] of Object.entries(value.entries)) {
+        if (remove && textAliases.has(key)) {
+            changed = true;
+            continue;
+        }
+        const entry = scrubStructureAliases(field, aliases);
+        Object.defineProperty(entries, key, { value:entry, enumerable:true, writable:true, configurable:true });
+        if (entry !== field) changed = true;
+    }
+    return changed ? pdfDict(entries) : value;
 }
 
 function analyzePage(model, document, page, marks, environmentBonds, canvas, imagePlan) {
@@ -222,7 +245,7 @@ function analyzePage(model, document, page, marks, environmentBonds, canvas, ima
     let glyphs = 0;
     let paths = 0;
     let textOpen = false;
-    const planner = createPdfPathRedactionPlanner(groups,canvas,nodes=>serializePdfContentStreamAst({ nodes }));
+    const planner = createPdfPathRedactionPlanner(groups,canvas);
     const verifiedPaints = new Set();
     const noteTaggedContent = () => {
         for (const tag of tags) {
@@ -326,7 +349,9 @@ export function createPdfTextRedactedCopy(model, request, environmentBonds) {
     return createPdfContentRedactedCopy(model,request,environmentBonds);
 }
 
-export function createPdfContentRedactedCopy(model, request, environmentBonds, canvas) {
+export function planPdfContentRedaction(source, request, environmentBonds, canvas) {
+    const ast = source.kind === PDF_DOCUMENT_AST_KIND ? source : createPdfDocumentAst(source, { repairPageTree: false });
+    const { model } = ast;
     assertWritable(model);
     const known = new Map(listMarks(model).map(mark => [mark.id,mark]));
     if (!Array.isArray(request.markIds) || !request.markIds.length || request.markIds.length > 250
@@ -345,14 +370,16 @@ export function createPdfContentRedactedCopy(model, request, environmentBonds, c
     const imagePlan = canvas && preparePdfImageRedaction(model,document.pages,new Map([...byPage].map(([number,marks])=>[number,
         marks.map(mark=>({ id:mark.id,polygons:pdfRedactionPolygons(mark.rect,model.resolve(mark.annotation.entries.QuadPoints)) }))])));
     const changes = [...imagePlan?.changes ?? []];
+    const contentStreams = [];
     const markedMcids = new Map();
     let sequence = maxPdfObjectNumber(model);
     let glyphs = 0;
     let paths = 0;
     let ocrBlocks = 0;
-    const add = value => {
+    const addContent = operations => {
         const ref = pdfRef(++sequence);
-        changes.push({ ref,value });
+        changes.push({ ref, value: pdfStream(Buffer.alloc(0)) });
+        contentStreams.push({ ref, ast: createPdfAuthoredContentStreamAst(model, ref, operations) });
         return ref;
     };
     for (const [pageNumber,marks] of byPage) {
@@ -363,14 +390,18 @@ export function createPdfContentRedactedCopy(model, request, environmentBonds, c
         ocrBlocks += result.removedOcr.size;
         if (result.changedMcids.size) markedMcids.set(refKey(page.pageRef),result.changedMcids);
         for (const change of result.targetStreams.values()) {
-            changes.push({ ref:change.stream,value:rewriteStream(model.resolve(change.stream),change.edits,change.aliases,change.paths) });
+            const source = readPdfAstContentStream(ast, change.stream);
+            contentStreams.push({ ref: change.stream, ast: rewriteStream(source, change.edits, change.aliases, change.paths) });
         }
         const contents = contentsOf(model,page).filter(value => !result.removedOcr.has(refKey(value)));
-        const fill = result.groups.filter(group => group.fill).map(group => group.fill.join(' ') + ' rg\n'
-            + group.polygons.map(polygon => pdfRedactionPath(polygon,0,0)).join('\n') + '\nf\n').join('');
-        if (fill) {
-            contents.unshift(add(pdfStream(Buffer.from('q\n','ascii'))));
-            contents.push(add(pdfStream(Buffer.from('Q\nq\n' + fill + 'Q\n','ascii'))));
+        const fill = result.groups.filter(group => group.fill).flatMap(group => [
+            operation('rg', group.fill), ...group.polygons.flatMap(polygon => [
+                operation('m', polygon[0]), ...polygon.slice(1).map(point => operation('l', point)), operation('h'),
+            ]), operation('f'),
+        ]);
+        if (fill.length) {
+            contents.unshift(addContent([operation('q')]));
+            contents.push(addContent([operation('Q'), operation('q'), ...fill, operation('Q')]));
         }
         const removed = new Set(marks.map(mark => refKey(mark.ref)));
         const entries = { ...page.dict.entries, Contents:contents,
@@ -390,12 +421,27 @@ export function createPdfContentRedactedCopy(model, request, environmentBonds, c
         changes.push({ ref:page.pageRef,value:pdfDict(entries) });
     }
     const aliases = structureAliases(model,markedMcids);
-    const scratch = applyPdfMutationToDocumentModel(model,{ objects:changes });
+    const objects = new Map(changes.map(change => [refKey(change.ref), change]));
+    if (aliases.size) {
+        for (const { objectNumber, generationNumber, value } of model.objects.values()) {
+            const key = objectKey(objectNumber, generationNumber);
+            const pending = objects.get(key);
+            const current = pending?.value ?? value;
+            const scrubbed = scrubStructureAliases(current, aliases);
+            if (scrubbed !== current) objects.set(key, {
+                ref: { kind:'ref', objectNumber, generationNumber }, value:scrubbed,
+            });
+        }
+    }
     const removedMarks = new Set(request.markIds.map(id => known.get(id).annotation));
-    const output = rewritePdfDocument(scratch, value => {
-        if (removedMarks.has(value)) return omitPdfValue;
-        if (aliases.has(value)) return pdfDict(withoutAliases(value.entries));
-        return undefined;
-    });
-    return { ...output, glyphs, ocrBlocks, paths, images:imagePlan?.images ?? 0, imageMasks:imagePlan?.masks ?? 0, marks:request.markIds.length };
+    const filter = value => removedMarks.has(value) ? omitPdfValue : undefined;
+    return {
+        ast: applyPdfDocumentAstMutation(ast, { objects: [...objects.values()], contentStreams }), filter,
+        report: { glyphs, ocrBlocks, paths, images: imagePlan?.images ?? 0, imageMasks: imagePlan?.masks ?? 0, marks: request.markIds.length },
+    };
+}
+
+export function createPdfContentRedactedCopy(source, request, environmentBonds, canvas) {
+    const { ast, filter, report } = planPdfContentRedaction(source, request, environmentBonds, canvas);
+    return { ...rewritePdfDocument(materializePdfDocumentAst(ast), filter), ...report };
 }

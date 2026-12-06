@@ -5,7 +5,8 @@ import { pdfStructureRefKey, pdfStructureStringValue } from '../document/pdfDocu
 import { pdfNameValue } from '../syntax/pdfValueAccessors.js';
 import { isPdfDict, isPdfRef, isPdfStream, objectKey } from '../syntax/pdfValues.js';
 import { flattenAppearanceObject, planPdfFlattenAppearance } from './pdfFlattenAppearance.js';
-import { pdfDict as dict, pdfStream as stream, resolvePdfArray as array, resolvedPdfDict as dictionary } from './pdfSessionMutationValues.js';
+import { pdfAuthoredContentDraft } from './pdfAuthoredContentDraft.js';
+import { pdfDict as dict, resolvePdfArray as array, resolvedPdfDict as dictionary } from './pdfSessionMutationValues.js';
 
 export function isPdfFlattenCommand(kind) { return kind === 'pdf.flattenFields' || kind === 'pdf.flattenAnnotations'; }
 
@@ -133,7 +134,7 @@ function updateReferences(model, source, tags, removed, fieldRefs, fieldNames) {
     return visit(source, 0);
 }
 
-export function writePdfFlatten(model, command, addObject, nextRef) {
+export function writePdfFlatten(model, command, addObject, addContentStream, nextRef) {
     const plan = planPdfFlatten(model, command);
     const edits = new Map();
     const put = (ref, value) => {
@@ -155,7 +156,7 @@ export function writePdfFlatten(model, command, addObject, nextRef) {
         let count = 0;
         for (const { value, placement } of selected.values()) {
             if (!placement) continue;
-            const ref = flattenAppearanceObject(model, placement, put, nextRef);
+            const ref = flattenAppearanceObject(model, placement, put, addContentStream, nextRef);
             if (placement.structParent !== undefined && isPdfRef(value)) tags.set(pdfStructureRefKey(value), ref);
             let alias;
             do { alias = 'MokrewFlatten' + ++count; } while (alias in xobjects || alias in properties);
@@ -176,9 +177,9 @@ export function writePdfFlatten(model, command, addObject, nextRef) {
                 const ref = nextRef(); put(ref, value); return ref;
             });
             const contentRef = nextRef();
-            put(contentRef, stream(Buffer.from([...(previous.length ? ['Q'] : []), ...operations].join('\n') + '\n', 'ascii')));
+            put(contentRef, pdfAuthoredContentDraft([...(previous.length ? ['Q'] : []), ...operations].join('\n')));
             if (previous.length) {
-                const start = nextRef(); put(start, stream(Buffer.from('q\n', 'ascii')));
+                const start = nextRef(); put(start, pdfAuthoredContentDraft('q'));
                 entries.Contents = [start, ...previous, contentRef];
             } else entries.Contents = contentRef;
         }

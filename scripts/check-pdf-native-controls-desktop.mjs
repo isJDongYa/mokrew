@@ -80,6 +80,7 @@ export async function checkPdfNativeControlsDesktop(context) {
   await selectRange(updatedLine,11,16);
   await hit('delete the exact selected glyph range',command('删除选中文字'));
   await until(() => nativeText(finalLine),'remove the chosen glyphs and leave surrounding text');
+  await until(() => evaluate('Boolean(' + getRun(finalLine) + ')'), 'refresh the rendered text and ribbon after deletion');
   // The moved title and target text use independent content streams and xref objects.
   await populate('添加文字',[['文字','Native PDF insertion']]);
   await until(() => nativeText('Native PDF insertion'),'show the native insertion in the projected PDF');

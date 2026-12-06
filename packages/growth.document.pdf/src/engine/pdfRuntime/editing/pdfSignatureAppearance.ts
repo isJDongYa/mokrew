@@ -1,9 +1,10 @@
 import { extractPdfAcroFormFields } from '../document/pdfAcroformStructure.js';
 import type { PdfDocumentModel } from '../document/pdfDocumentModel.js';
 import { isPdfDict, objectKey } from '../syntax/pdfValues.js';
+import { pdfAuthoredContentDraft } from './pdfAuthoredContentDraft.js';
 import { addPdfImageObjects, pdfImportedImage } from './pdfImageReplacement.js';
 import { parseRefSnapshot } from './pdfEditingValidation.js';
-import { pdfDict, pdfName, pdfStream, resolvedPdfDict } from './pdfSessionMutationValues.js';
+import { pdfDict, pdfName, resolvedPdfDict } from './pdfSessionMutationValues.js';
 
 type Command = { fieldId: string; widgetId: string; mimeType: string; dataBase64: string };
 type Ref = { kind: 'ref'; objectNumber: number; generationNumber: number };
@@ -36,10 +37,13 @@ export function writePdfSignatureAppearance(
   const scaledWidth = image.width * scale;
   const scaledHeight = image.height * scale;
   const matrix = [scaledWidth, 0, 0, scaledHeight, (width - scaledWidth) / 2, (height - scaledHeight) / 2];
-  const number = (value: number) => value.toFixed(8).replace(/\.?0+$/, '') || '0';
-  const program = Buffer.from('q\n' + matrix.map(number).join(' ') + ' cm\n/MokrewSignature Do\nQ', 'ascii');
   const appearance = nextRef();
-  addObject(appearance, pdfStream(program, {
+  addObject(appearance, pdfAuthoredContentDraft([
+    { operator: 'q', operands: [] },
+    { operator: 'cm', operands: matrix.map(value => Number(value.toFixed(8))) },
+    { operator: 'Do', operands: [pdfName('MokrewSignature')] },
+    { operator: 'Q', operands: [] },
+  ], {
     Type: pdfName('XObject'), Subtype: pdfName('Form'), FormType: 1, BBox: [0, 0, width, height],
     Resources: pdfDict({ XObject: pdfDict({ MokrewSignature: resource }) }),
   }));

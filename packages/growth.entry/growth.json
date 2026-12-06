@@ -150,6 +150,7 @@
           "document.resource",
           "document.mode",
           "document.command",
+          "document.pdfEdit",
           "document.save",
           "document.download",
           "document.discard"

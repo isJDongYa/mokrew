@@ -1,0 +1,391 @@
+import { isDeepStrictEqual } from 'node:util';
+import { createNodeMeta } from '@mokrew/document/metadata/metadata';
+import { createPdfContentOperator, parsePdfContentStreamAst, serializePdfContentAstNode, validatePdfContentStreamAst } from '../content/pdfContentStream.js';
+import { decodePdfEmbeddedStreamData } from '../filters/pdfEmbeddedStreamData.js';
+import { isPdfStream, objectKey } from '../syntax/pdfValues.js';
+
+type PdfRef = Readonly<{ kind: 'ref'; objectNumber: number; generationNumber: number }>;
+type PdfRefNumbers = Pick<PdfRef, 'objectNumber' | 'generationNumber'>;
+type PdfStream = { kind: 'stream'; data: Buffer; dict: { kind: string; entries: Record<string, unknown> } };
+type Span = Readonly<{ start: number; end: number }>;
+type NodeMeta = ReturnType<typeof createNodeMeta>;
+type Diagnostic = Readonly<{ code: string; severity: string; sourceSpan?: Span; message: string }>;
+type Operation = Readonly<{
+  kind: 'operator';
+  operator: string;
+  category: string;
+  supported: boolean;
+  operands: readonly unknown[];
+  sourceSpan: Span;
+  ignoredInCompatibility?: boolean;
+  operandError?: string;
+  inlineImage?: { spans: unknown; dict: unknown; data: Buffer };
+}>;
+type IdentifiedOperation = Operation & Readonly<{ nodeId: string; meta: NodeMeta }>;
+type OperationInput = Pick<Operation, 'operator' | 'operands'>
+  & Partial<Omit<Operation, 'operator' | 'operands'>>
+  & { nodeId?: string; meta?: Pick<NodeMeta, 'nodeId'> };
+
+type ContentAst = Readonly<{
+  kind: 'content-stream';
+  ref?: PdfRef;
+  meta: NodeMeta;
+  nodes: readonly IdentifiedOperation[];
+  sourceLength: number;
+  trailingOperandCount: number;
+  compatibilityDepth: number;
+  diagnostics: readonly Diagnostic[];
+  opaque: boolean;
+}>;
+
+type RefModel = {
+  objects: ReadonlyMap<string, { objectNumber: number; generationNumber: number; value: unknown }>;
+};
+type Replacement = Readonly<{ ref: PdfRefNumbers; ast: ContentAst }>;
+type ObjectMutation = {
+  objects?: readonly { ref: PdfRefNumbers; value: unknown }[];
+  contentStreams?: readonly Replacement[];
+};
+
+type ContentLineage = {
+  nextGeneration: number;
+  nextOperation: number;
+  nextDirectStream: number;
+  parsed: WeakMap<object, Map<string, ContentAst>>;
+};
+type ModelContents = {
+  lineage: ContentLineage;
+  generations: ReadonlyMap<string, number>;
+  edited: ReadonlyMap<string, ContentAst>;
+  refs?: WeakMap<object, PdfRef>;
+};
+type ContentSource = {
+  lineage: ContentLineage;
+  decoded?: Buffer;
+  authored?: boolean;
+  original?: ContentAst;
+  origins: Map<string, { operation: IdentifiedOperation; leadingStart: number }>;
+};
+
+const modelContents = new WeakMap<RefModel, ModelContents>();
+const contentSources = new WeakMap<ContentAst, ContentSource>();
+
+function getModelContents(model: RefModel): ModelContents {
+  let contents = modelContents.get(model);
+  if (!contents) {
+    contents = {
+      lineage: { nextGeneration: 0, nextOperation: 0, nextDirectStream: 0, parsed: new WeakMap() },
+      generations: new Map(),
+      edited: new Map(),
+    };
+    modelContents.set(model, contents);
+  }
+  return contents;
+}
+
+function refKey(ref: PdfRefNumbers) {
+  return objectKey(ref.objectNumber, ref.generationNumber);
+}
+
+function indirectRef(ref: PdfRefNumbers): PdfRef {
+  return Object.freeze({ kind: 'ref', objectNumber: ref.objectNumber, generationNumber: ref.generationNumber });
+}
+
+function getStreamRef(model: RefModel, contents: ModelContents, stream: PdfStream) {
+  if (!contents.refs) {
+    const refs = new WeakMap<object, PdfRef>();
+    for (const object of model.objects.values()) {
+      const value = object.value;
+      if (value && typeof value === 'object' && 'kind' in value && value.kind === 'stream') {
+        refs.set(value, indirectRef(object));
+      }
+    }
+    contents.refs = refs;
+  }
+  return contents.refs.get(stream);
+}
+
+function sameStreamStorage(previous: unknown, next: unknown) {
+  if (!isPdfStream(previous) || !isPdfStream(next)) return false;
+  const prior = previous as PdfStream;
+  const updated = next as PdfStream;
+  if (!prior.data.equals(updated.data)) return false;
+  return ['F', 'Filter', 'DecodeParms', 'DP', 'FFilter', 'FDecodeParms']
+    .every(key => isDeepStrictEqual(prior.dict.entries[key], updated.dict.entries[key]));
+}
+
+export function inheritPdfDocumentContentStreams(model: RefModel, next: RefModel, mutation: ObjectMutation) {
+  const { lineage, generations, edited } = getModelContents(model);
+  const objects = mutation.objects ?? [];
+  const contentStreams = mutation.contentStreams ?? [];
+  if (objects.length === 0 && contentStreams.length === 0) {
+    modelContents.set(next, { lineage, generations, edited });
+    return;
+  }
+  const nextGenerations = new Map(generations);
+  const nextEdited = new Map(edited);
+  for (const {ref, value} of objects) {
+    const key = refKey(ref);
+    const previous = model.objects.get(key)?.value;
+    if (previous === value || sameStreamStorage(previous, value)) continue;
+    nextGenerations.set(key, ++lineage.nextGeneration);
+    nextEdited.delete(key);
+  }
+  for (const {ref, ast} of contentStreams) {
+    const key = refKey(ref);
+    const value = next.objects.get(key)?.value;
+    if (!ast.ref || refKey(ast.ref) !== key || !value || typeof value !== 'object'
+        || !('kind' in value) || value.kind !== 'stream' || !contentSources.has(ast) || ast.opaque) {
+      throw new TypeError('PDF content AST edit does not belong to a resolved content stream');
+    }
+    const source = contentSources.get(ast)!;
+    if (source.lineage !== lineage) throw new Error('PDF content AST edit belongs to another document');
+    const previous = model.objects.get(key)?.value as PdfStream | undefined;
+    if (previous?.kind === 'stream') {
+      const current = readPdfDocumentContentStreamAst(model, previous, { ref });
+      if (source !== contentSources.get(current)) throw new Error('PDF content AST edit belongs to a replaced content stream');
+    } else if (!source.authored || model.objects.has(key)) {
+      throw new Error('PDF content AST edit belongs to a replaced content stream');
+    }
+    if (ast === source.original && !source.authored) nextEdited.delete(key);
+    else nextEdited.set(key, ast);
+  }
+  modelContents.set(next, { lineage, generations: nextGenerations, edited: nextEdited });
+}
+
+export function readEditedPdfContentStreams(model: RefModel) {
+  return new Map(getModelContents(model).edited);
+}
+
+function immutableOperand(value: unknown): unknown {
+  if (!value || typeof value !== 'object') return value;
+  if (Array.isArray(value)) return Object.freeze(value.map(immutableOperand));
+  if (Buffer.isBuffer(value)) return Buffer.from(value);
+  return Object.freeze(Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, immutableOperand(entry)])));
+}
+
+function immutableInlineImage(image: Operation['inlineImage']): Operation['inlineImage'] {
+  if (!image) return undefined;
+  const data = Buffer.from(image.data);
+  return Object.freeze({ dict: immutableOperand(image.dict), spans: immutableOperand(image.spans),
+    get data() { return Buffer.from(data); },
+  });
+}
+
+function freezeOperation(node: OperationInput, nodeId: string, parentId: string,
+    dirtyState: 'clean' | 'modified' | 'created', span: Span | null | undefined = node.sourceSpan): IdentifiedOperation {
+  const sourceSpan = Object.freeze(span ? { ...span } : { start: 0, end: 0 });
+  const meta = createNodeMeta({
+    nodeId,
+    ...(span ? { sourceAnchor: { containerId: parentId, locator: 'decoded-operation', sourceSpan } } : {}),
+    dirtyState,
+  });
+  return Object.freeze({
+    ...createPdfContentOperator(node.operator, Object.freeze(node.operands.map(immutableOperand)),
+      node.ignoredInCompatibility ? 1 : 0),
+    ...(node.inlineImage === undefined ? {} : { inlineImage: immutableInlineImage(node.inlineImage) }),
+    ...(node.operandError === 'inline-image-filter' ? { operandError: node.operandError } : {}),
+    nodeId, meta, sourceSpan,
+  });
+}
+
+function compatibilityView(ast: ContentAst, initialDepth: number): ContentAst {
+  let compatibilityDepth = initialDepth;
+  let changed = false;
+  const nodes = ast.nodes.map(operation => {
+    const ignored = !operation.supported && compatibilityDepth > 0;
+    if (!operation.operandError && operation.operator === 'BX') compatibilityDepth += 1;
+    if (!operation.operandError && operation.operator === 'EX') compatibilityDepth = Math.max(0, compatibilityDepth - 1);
+    if (ignored === Boolean(operation.ignoredInCompatibility)) return operation;
+    changed = true;
+    return Object.freeze({ ...operation, ignoredInCompatibility: ignored });
+  });
+  if (!changed && ast.compatibilityDepth === compatibilityDepth) return ast;
+  return Object.freeze({
+    ...ast, compatibilityDepth, nodes: Object.freeze(nodes),
+    diagnostics: contentDiagnostics(nodes),
+  });
+}
+
+function contentDiagnostics(nodes: readonly IdentifiedOperation[]) {
+  return Object.freeze(validatePdfContentStreamAst({ nodes }).map((problem: Diagnostic) => Object.freeze(problem)));
+}
+
+function decodeContentAst(model: RefModel, stream: PdfStream, ref: PdfRef | undefined, nodeId: string, lineage: ContentLineage) {
+  const source: ContentSource = { lineage, origins: new Map() };
+  const meta = createNodeMeta({
+    nodeId,
+    sourceAnchor: { containerId: 'pdf-file', locator: ref ? `${refKey(ref)} obj stream` : 'direct-content-stream' },
+    dirtyState: 'clean',
+  });
+  let ast: ContentAst;
+  try {
+    source.decoded = decodePdfEmbeddedStreamData(model.objects, stream);
+    const parsed = parsePdfContentStreamAst(source.decoded);
+    let leadingStart = 0;
+    const nodes = parsed.nodes.map((operation: OperationInput, index: number) => {
+      const node = freezeOperation(operation, `${nodeId}:op:${index}`, nodeId, 'clean');
+      source.origins.set(node.nodeId, { operation: node, leadingStart });
+      leadingStart = node.sourceSpan.end;
+      return node;
+    });
+    ast = Object.freeze({
+      ...parsed, kind: 'content-stream', ref, meta, nodes: Object.freeze(nodes), opaque: false,
+      diagnostics: contentDiagnostics(nodes),
+    });
+  } catch (error) {
+    const offset = error instanceof Error && 'offset' in error && typeof error.offset === 'number' ? error.offset : undefined;
+    const diagnostic: Diagnostic = Object.freeze({
+      code: source.decoded ? 'pdf-content.syntax' : 'pdf-content.decode',
+      severity: 'error',
+      message: error instanceof Error ? error.message : String(error),
+      ...(offset === undefined ? {} : { sourceSpan: Object.freeze({ start: offset, end: offset }) }),
+    });
+    ast = Object.freeze({
+      kind: 'content-stream', ref, meta, nodes: Object.freeze([]),
+      sourceLength: source.decoded?.length ?? stream.data.length,
+      trailingOperandCount: 0, compatibilityDepth: 0, opaque: true,
+      diagnostics: Object.freeze([diagnostic]),
+    });
+  }
+  source.original = ast;
+  contentSources.set(ast, source);
+  return ast;
+}
+
+export function readPdfDocumentContentStreamAst(model: RefModel, stream: PdfStream,
+    { ref, compatibilityDepth = 0 }: { ref?: PdfRefNumbers; compatibilityDepth?: number } = {}) {
+  if (!stream || stream.kind !== 'stream') throw new TypeError('PDF content AST requires a stream object');
+  const contents = getModelContents(model);
+  const resolved = ref && model.objects.get(refKey(ref))?.value === stream
+    ? indirectRef(ref) : getStreamRef(model, contents, stream);
+  const key = resolved ? refKey(resolved) : undefined;
+  const edited = key === undefined ? undefined : contents.edited.get(key);
+  if (edited) return contentCompatibilityView(edited, compatibilityDepth);
+  const generations = contents.generations;
+  const lineage = contents.lineage;
+  let cached = lineage.parsed.get(stream);
+  if (!cached) {
+    cached = new Map();
+    lineage.parsed.set(stream, cached);
+  }
+  const sourceKey = resolved ? `${key}:${generations.get(key!) ?? 0}` : 'direct';
+  let ast = cached.get(sourceKey);
+  if (!ast) {
+    const nodeId = resolved
+      ? `pdf:content:${resolved.objectNumber}:${resolved.generationNumber}:${generations.get(key!) ?? 0}`
+      : `pdf:content:direct:${++lineage.nextDirectStream}`;
+    ast = decodeContentAst(model, stream, resolved, nodeId, lineage);
+    cached.set(sourceKey, ast);
+  }
+  return contentCompatibilityView(ast, compatibilityDepth);
+}
+
+function contentCompatibilityView(ast: ContentAst, depth: number) {
+  if (depth === 0 || ast.opaque) return ast;
+  const view = compatibilityView(ast, depth);
+  if (view !== ast) contentSources.set(view, contentSources.get(ast)!);
+  return view;
+}
+
+function renderedOperationEqual(left: Operation, right: OperationInput) {
+  return left.operator === right.operator && isDeepStrictEqual(left.operands, right.operands)
+    && isDeepStrictEqual(left.inlineImage, right.inlineImage);
+}
+
+export function replacePdfContentStreamAstNodes(ast: ContentAst, operations: readonly OperationInput[]): ContentAst {
+  const source = contentSources.get(ast);
+  if (!source || ast.opaque) throw new Error('An opaque PDF stream has no editable operations');
+  const existing = new Map(ast.nodes.map(node => [node.nodeId, node]));
+  const seen = new Set<string>();
+  const nodes = operations.map((operation) => {
+    const requestedId = operation.nodeId ?? operation.meta?.nodeId;
+    if (requestedId === undefined) {
+      const nodeId = `${ast.meta.nodeId}:new:${++source.lineage.nextOperation}`;
+      return freezeOperation(operation, nodeId, ast.meta.nodeId, 'created', null);
+    }
+    const prior = existing.get(requestedId);
+    if (!prior || seen.has(requestedId)) throw new Error(`Invalid or repeated PDF operation identity ${requestedId}`);
+    seen.add(requestedId);
+    if (operation === prior || renderedOperationEqual(prior, operation)) return prior;
+    const origin = source.origins.get(requestedId)?.operation;
+    if (origin && renderedOperationEqual(origin, operation)) return origin;
+    return freezeOperation(operation, prior.nodeId, ast.meta.nodeId, origin ? 'modified' : 'created', origin?.sourceSpan ?? null);
+  });
+  if (nodes.length === ast.nodes.length && nodes.every((operation, index) => operation === ast.nodes[index])) return ast;
+  const original = source.original!;
+  if (nodes.length === original.nodes.length && nodes.every((operation, index) => operation === original.nodes[index])) return original;
+  const draft: ContentAst = Object.freeze({
+    ...ast, meta: createNodeMeta({ ...ast.meta, dirtyState: 'modified' }),
+    nodes: Object.freeze(nodes), diagnostics: contentDiagnostics(nodes),
+  });
+  const next = compatibilityView(draft, 0);
+  contentSources.set(next, source);
+  return next;
+}
+
+/** Attach new or copied operators to a new indirect stream without creating PDF bytes. */
+export function createPdfAuthoredContentStreamAst(model: RefModel, newRef: PdfRefNumbers,
+    operations: readonly OperationInput[], copiedFrom?: ContentAst): ContentAst {
+  const { lineage } = getModelContents(model);
+  const ref = indirectRef(newRef);
+  if (model.objects.has(refKey(ref))) throw new Error('An authored PDF stream requires a new object reference');
+  const prior = copiedFrom ? contentSources.get(copiedFrom) : undefined;
+  if (copiedFrom && (!prior?.decoded || copiedFrom.opaque || prior.lineage !== lineage)) {
+    throw new Error('An authored PDF stream requires a readable source from the same document');
+  }
+  const id = `pdf:content:${ref.objectNumber}:${ref.generationNumber}:${++lineage.nextGeneration}`;
+  const source: ContentSource = { lineage, authored: true, decoded: prior?.decoded ?? Buffer.alloc(0), origins: new Map() };
+  const copiedIds = new Map<string, string>();
+  const currentIds = new Set(copiedFrom?.nodes.map(node => node.nodeId));
+  const nodes = (prior?.original?.nodes ?? []).map((node, index) => {
+    const copy = freezeOperation(node, `${id}:op:${index}`, id, 'clean');
+    copiedIds.set(node.nodeId, copy.nodeId);
+    source.origins.set(copy.nodeId, { operation: copy, leadingStart: prior!.origins.get(node.nodeId)!.leadingStart });
+    return copy;
+  });
+  const original: ContentAst = Object.freeze({
+    kind: 'content-stream', ref,
+    meta: createNodeMeta({ nodeId: id, dirtyState: 'created' }),
+    sourceLength: source.decoded!.length,
+    trailingOperandCount: prior?.original?.trailingOperandCount ?? 0,
+    compatibilityDepth: prior?.original?.compatibilityDepth ?? 0,
+    diagnostics: contentDiagnostics(nodes),
+    nodes: Object.freeze(nodes), opaque: false,
+  });
+  source.original = original;
+  contentSources.set(original, source);
+  return replacePdfContentStreamAstNodes(original, operations.map(operation => {
+    const { nodeId, meta, ...payload } = operation;
+    const priorId = nodeId ?? meta?.nodeId;
+    if (priorId === undefined) return payload;
+    if (!currentIds.has(priorId)) throw new Error(`Invalid copied PDF operation identity ${priorId}`);
+    return { ...payload, nodeId: copiedIds.get(priorId) };
+  }));
+}
+
+/** PDF output materialization is intentionally separate from a node edit or a renderer read. */
+export function encodeEditedPdfContentStream(ast: ContentAst) {
+  const source = contentSources.get(ast);
+  if (!source?.decoded || ast.opaque) throw new Error('An opaque PDF stream cannot be encoded as content operations');
+  const original = source.original!;
+  if (ast === original) return Buffer.from(source.decoded);
+  const parts: Buffer[] = [];
+  const newline = Buffer.from('\n');
+  let priorOriginal: IdentifiedOperation | undefined;
+  for (const operation of ast.nodes) {
+    const origin = source.origins.get(operation.nodeId);
+    if (!origin) {
+      parts.push(newline, serializePdfContentAstNode(operation), newline);
+      priorOriginal = undefined;
+      continue;
+    }
+    const span = origin.operation.sourceSpan;
+    if (parts.length && priorOriginal?.sourceSpan.end !== origin.leadingStart) parts.push(newline);
+    parts.push(source.decoded.subarray(origin.leadingStart, span.start));
+    parts.push(operation === origin.operation ? source.decoded.subarray(span.start, span.end) : serializePdfContentAstNode(operation));
+    priorOriginal = origin.operation;
+  }
+  parts.push(source.decoded.subarray(original.nodes.at(-1)?.sourceSpan.end ?? 0));
+  return Buffer.concat(parts);
+}

@@ -5,6 +5,7 @@ import {existsSync,mkdirSync,readFileSync,writeFileSync} from 'node:fs';
 import {basename,join,resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {test} from 'node:test';
+import {DatabaseSync} from 'node:sqlite';
 import {createCanvas,DOMMatrix,Image} from '@napi-rs/canvas';
 
 const root = resolve(process.argv[2] ?? '../../test_echo_code/test1/__echoink_document_fixtures__/pdf');
@@ -261,7 +262,9 @@ test('protected workspace drafts use the encrypted vault and replay after restar
   skip:!existsSync(join(tree,'tree-lock.sha256')),
 },async()=>{
   const {RunningTree} = await import(pathToFileURL(join(tree,'node_modules/@mokrew/tree/dist/startup.js')).href);
+  const {storagePaths} = await import(pathToFileURL(join(tree,'node_modules/@mokrew/storage/dist/index.js')).href);
   const state = join(output,'runtime');
+  const storage = storagePaths(state);
   const work = join(output,'workspace');
   const path = join(work,'protected-edit-restart.pdf');
   mkdirSync(work,{recursive:true});
@@ -275,13 +278,18 @@ test('protected workspace drafts use the encrypted vault and replay after restar
     const target = {...scope,id:item.id};
     await runtime.dispatch('document.mode',{...target,edit:true});
     await runtime.dispatch('document.command',{...target,command:{kind:'pdf.appendText',text:secretText,pageNumber:1,x:35,y:86}});
-    const statePath = join(state,'state.json');
-    const raw = readFileSync(statePath,'utf8');
-    assert.ok(!raw.includes(secretText));
-    const stored = JSON.parse(raw).documents.find(value=>value.id===item.id);
+    const databasePath = join(storage.workspaces,workspace.id,'sessions.sqlite3');
+    const database = new DatabaseSync(databasePath,{readOnly:true});
+    let stored;
+    try {
+      const {value} = database.prepare('SELECT value FROM records WHERE collection = ? AND id = ?')
+        .get('documents',item.id);
+      assert.ok(!value.includes(secretText));
+      stored = JSON.parse(value);
+    } finally { database.close(); }
     assert.deepEqual(stored.history,[]);
     assert.equal(stored.protectedHistory.length,1);
-    const credential = join(state,'credentials',stored.protectedHistory.credential);
+    const credential = join(storage.credentials,'entries',stored.protectedHistory.credential);
     assert.ok(!readFileSync(credential).includes(Buffer.from(secretText)));
     await runtime.close();
     runtime = new RunningTree(state);

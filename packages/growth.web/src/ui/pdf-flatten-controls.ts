@@ -34,8 +34,8 @@ export function pdfFlattenControl(view: OfficeView, targets: Fields[], kind: 'fi
       submit.disabled = true;
       tools.app.act(async () => {
         try {
-          await tools.dispatch(fields ? { kind: 'pdf.flattenFields', fieldIds: picked }
-            : { kind: 'pdf.flattenAnnotations', pageNumber, annotationIds: picked });
+          await tools.dispatch(fields ? { operation: 'flattenFields', fieldIds: picked }
+            : { operation: 'flattenAnnotations', pageNumber, annotationIds: picked });
           if (panel.isConnected) tools.app.popups.close();
         } finally { submit.disabled = false }
       });

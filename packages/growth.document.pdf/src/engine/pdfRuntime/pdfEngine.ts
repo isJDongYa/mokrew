@@ -5,17 +5,18 @@ import { createPdfOptionalContentVisibilityContext } from './content/pdfOptional
 import { readPdfPageMeasurements } from './document/pdfAnnotationMeasurement.js';
 import { createPdfGlyphResourceRegistry } from './content/pdfGlyphResourceRegistry.js';
 import { createPdfImageEncodingContext, decodePdfStream, } from './content/pdfStreamContexts.js';
-import { createParsedPdfDocument, createParsedPdfDocumentFromModel, } from './document/pdfParsedDocument.js';
+import { createParsedPdfDocumentFromModel } from './document/pdfParsedDocument.js';
+import { assertPdfDocumentAst, createPdfDocumentAst, parsePdfDocumentAst, readPdfDocumentContentStreamAst } from './document/pdfDocumentAst.js';
 import { normalizePdfPageLimit, normalizePdfPageOffset, selectPdfPageWindow, } from './document/pdfPageSelection.js';
 import { classifyPdfPage, composePdfPageText, } from './document/pdfPageSnapshot.js';
-import { parsePdfFontResourceId, parsePdfImageResourceId, } from './document/pdfResourceIds.js';
+import { parsePdfFontResourceId, parsePdfImageResourceId, parsePdfInlineImageResourceId, } from './document/pdfResourceIds.js';
 import { encodePdfImageStreamAsPng, pdfImageMimeType, } from './image/pdfImageEncoding.js';
 import { pdfPageViewportSize as pageSize, } from './geometry/pdfPageGeometry.js';
 import { createPdfFontDefinition, pdfFontDescriptorForFont, pdfFontFileStreamForDescriptor, } from './font/pdfFontDefinition.js';
 import { buildOpenTypeFromCff } from './font/pdfCffOpentype.js';
 import { createPdfPreviewSnapshotFromDocumentSnapshot } from './display/pdfPreviewSnapshot.js';
 import { pdfDictFromValue as dictFromValue, pdfDictValue as dictValue, pdfNameValue as nameValue, pdfStreamFromValue as streamFromValue, resolvePdfValue as resolveValue, } from './syntax/pdfValueAccessors.js';
-import { objectKey, } from './syntax/pdfValues.js';
+import { isPdfRef, objectKey, } from './syntax/pdfValues.js';
 import { extractPdfPagePresentation } from './document/pdfPresentationStructure.js';
 import { serializePdfXfdfFields } from './document/pdfXfdf.js';
 import { pdfPageMarkedContent } from './document/pdfLogicalStructure.js';
@@ -23,10 +24,30 @@ import { exportPdfAnnotations } from './editing/pdfAnnotationInterchange.js';
 import { orderPdfPageText } from './document/pdfReadingOrder.js';
 import { canonicalPdfStreamFilterName } from './filters/pdfFilters.js';
 import { resolvePdfStreamStorage } from './filters/pdfEmbeddedStreamData.js';
+import { projectPdfTextBlocks } from './editing/pdfTextBlockGeometry.js';
+function createPdfRenderDocument(ast, canonicalEditTargets = false) {
+    assertPdfDocumentAst(ast);
+    const { model, documentId, revision } = ast;
+    return {
+        ...createParsedPdfDocumentFromModel(model),
+        model,
+        astRevision: Object.freeze({ documentId, revision }),
+        canonicalEditTargets,
+        astPages: ast.pages,
+        readContentStreamAst: (stream, ref, compatibilityDepth) =>
+            readPdfDocumentContentStreamAst(model, stream, { ref, compatibilityDepth }),
+    };
+}
+
 function createDocumentSnapshot(filePath, document, options = {}, glyphResources = createPdfGlyphResourceRegistry()) {
     const pageOffset = normalizePdfPageOffset(options.pageOffset);
     const pageLimit = normalizePdfPageLimit(options.pageLimit);
+    const pageSelection = page => {
+        const nodeId = document.astPages[page.pageNumber - 1]?.meta?.nodeId;
+        return nodeId ? { ...document.astRevision, nodeId } : undefined;
+    };
     const pageSizes = document.pages.map((page) => {
+        const astSelection = pageSelection(page);
         const size = pageSize(page);
         const presentation = extractPdfPagePresentation(document, page.dict, document.structure.namedDestinations,
             page.inheritance.ancestors, document.version);
@@ -42,9 +63,12 @@ function createDocumentSnapshot(filePath, document, options = {}, glyphResources
             artBox: [...page.artBox],
             userUnit: page.userUnit,
             ...(presentation ? { presentation } : {}),
+            ...(astSelection ? { astSelection } : {}),
         };
     });
     const pages = selectPdfPageWindow(document.pages, pageOffset, pageLimit).map((page) => {
+        const astSelection = pageSelection(page);
+        const blockRuns = options.textHitGeometry && document.canonicalEditTargets ? [] : undefined;
         const interpretation = interpretPdfPage(
             filePath,
             document,
@@ -53,11 +77,23 @@ function createDocumentSnapshot(filePath, document, options = {}, glyphResources
             options.environmentBonds,
             options.layers,
             options.textHitGeometry ? 'hit' : options.textGeometry,
+            undefined,
+            blockRuns && (run => blockRuns.push(run)),
         );
+        if (interpretation.unreadableContent) throw new Error(interpretation.unreadableContent);
         const size = pageSize(page);
         const reading=orderPdfPageText(page,interpretation.textItems,document.structure.logicalStructure);
         const text = composePdfPageText(reading.items);
         const measurements=readPdfPageMeasurements(document,page.dict);
+        const records = blockRuns ? projectPdfTextBlocks(document.model,page,blockRuns,document.astRevision) : [];
+        const textBlockKey = (nodeId, operand) => nodeId + ':' + operand;
+        const textBlockIds = new Map(records.flatMap(block => block.members.map(member =>
+            [textBlockKey(member.nodeId,member.operand), { id:block.id,start:member.start,end:member.end }])));
+        const textItems = records.length ? reading.items.map(item => {
+            const target = item.editTarget;
+            const member = target && textBlockIds.get(textBlockKey(target.nodeId,target.textOperandIndex));
+            return member ? { ...item, textBlockId:member.id, textBlockStart:member.start, textBlockEnd:member.end } : item;
+        }) : reading.items;
         return {
             pageNumber: page.pageNumber,
             width: size.width,
@@ -70,8 +106,10 @@ function createDocumentSnapshot(filePath, document, options = {}, glyphResources
             artBox: [...page.artBox],
             userUnit: page.userUnit,
             inheritance: page.inheritance,
+            ...(astSelection ? { astSelection } : {}),
             text,
-            textItems: reading.items,
+            textItems,
+            ...(blockRuns ? { textBlocks:records.map(({members,...block}) => block) } : {}),
             readingOrder: reading.readingOrder,
             images: interpretation.images,
             annotations: (document.structure.pageAnnotations.get(page.pageNumber) ?? []).filter(({ id }) => !interpretation.hiddenAnnotations.has(id)),
@@ -95,6 +133,7 @@ function createDocumentSnapshot(filePath, document, options = {}, glyphResources
         parser: 'native',
         filePath,
         version: document.version,
+        astRevision: document.astRevision,
         pageCount: document.pages.length,
         pageOffset,
         pageLimit,
@@ -153,10 +192,15 @@ function createDocumentSnapshot(filePath, document, options = {}, glyphResources
     };
 }
 export async function readPdfDocumentBuffer(filePath, buffer, options = {}) {
-    return createDocumentSnapshot(filePath, createParsedPdfDocument(buffer, options), options);
+    const ast = parsePdfDocumentAst(buffer, { ...options, repairPageTree: false });
+    return createDocumentSnapshot(filePath, createPdfRenderDocument(ast), options);
 }
 export async function readPdfDocumentModel(filePath, model, options = {}) {
-    return createDocumentSnapshot(filePath, createParsedPdfDocumentFromModel(model), options);
+    const ast = createPdfDocumentAst(model, { documentId:options.documentId, repairPageTree:false });
+    return createDocumentSnapshot(filePath, createPdfRenderDocument(ast), options);
+}
+export async function readPdfDocumentAst(filePath, ast, options = {}) {
+    return createDocumentSnapshot(filePath, createPdfRenderDocument(ast, true), options);
 }
 function cachedResource(cache, capacity, resourceId, load) {
     const existing = cache.get(resourceId);
@@ -219,6 +263,7 @@ class ParsedPdfPreviewDocumentSource {
             let interpreted;
             try {
                 interpreted = interpretPdfPage(this.filePath, this.document, page, this.glyphResources, this.options.environmentBonds, this.options.layers);
+                if (interpreted.unreadableContent) throw new Error(interpreted.unreadableContent);
             } catch (error) {
                 if (!unreadable) throw error;
                 unreadable.push(page.pageNumber);
@@ -272,10 +317,15 @@ class ParsedPdfPreviewDocumentSource {
     }
 }
 export function createPdfPreviewDocumentSource(filePath, buffer, options = {}) {
-    return new ParsedPdfPreviewDocumentSource(filePath, createParsedPdfDocument(buffer, options), options);
+    const ast = parsePdfDocumentAst(buffer, { ...options, repairPageTree: false });
+    return new ParsedPdfPreviewDocumentSource(filePath, createPdfRenderDocument(ast), options);
 }
 export function createPdfPreviewDocumentSourceFromModel(filePath, model, options = {}) {
-    return new ParsedPdfPreviewDocumentSource(filePath, createParsedPdfDocumentFromModel(model), options);
+    const ast = createPdfDocumentAst(model, { documentId:options.documentId, repairPageTree:false });
+    return new ParsedPdfPreviewDocumentSource(filePath, createPdfRenderDocument(ast), options);
+}
+export function createPdfPreviewDocumentSourceFromAst(filePath, ast, options = {}) {
+    return new ParsedPdfPreviewDocumentSource(filePath, createPdfRenderDocument(ast, true), options);
 }
 export async function createPdfPreviewSnapshot(filePath, buffer, imageUrlBuilder, options = {}, renderResourceVersion = 0) {
     return createPdfPreviewDocumentSource(filePath, buffer, options).createPreviewSnapshot(imageUrlBuilder, options, renderResourceVersion);
@@ -320,6 +370,21 @@ function readPdfFontResourceFromDocument(filePath, document, resourceId) {
     };
 }
 function resolvePdfImageStream(document, resourceId) {
+    const inline = parsePdfInlineImageResourceId(resourceId);
+    if (inline) {
+        const page = document.pages[inline.pageNumber - 1];
+        const contents = page?.dict.entries.Contents;
+        const resolved = resolveValue(document.objects, contents);
+        const parts = Array.isArray(resolved) ? resolved : [contents];
+        const reference = parts.find(ref => isPdfRef(ref)
+            && ref.objectNumber === inline.objectNumber && ref.generationNumber === inline.generationNumber);
+        const content = reference && streamFromValue(resolveValue(document.objects, reference));
+        const node = content && document.readContentStreamAst(content, reference).nodes[inline.operatorIndex];
+        if (node?.operator === 'BI' && node.inlineImage?.spans.ei) {
+            return { parsedResource:inline, stream:{ kind:'stream', dict:node.inlineImage.dict, data:node.inlineImage.data }, inline:true };
+        }
+        throw new Error(`PDF image resource not found: ${resourceId}`);
+    }
     const parsedResource = parsePdfImageResourceId(resourceId);
     if (!parsedResource) {
         throw new Error(`PDF image resource not found: ${resourceId}`);
@@ -332,10 +397,10 @@ function resolvePdfImageStream(document, resourceId) {
     return { parsedResource, stream };
 }
 function readPdfImageResourceFromDocument(filePath, document, resourceId, environmentBonds) {
-    const { parsedResource, stream } = resolvePdfImageStream(document, resourceId);
+    const { parsedResource, stream, inline } = resolvePdfImageStream(document, resourceId);
     const resources = document.pages[parsedResource.pageNumber - 1]?.resources;
     const imageEncodingContext = createPdfImageEncodingContext(document.objects, environmentBonds, resources);
-    const mimeType = pdfImageMimeType(imageEncodingContext, stream);
+    const mimeType = inline ? 'image/png' : pdfImageMimeType(imageEncodingContext, stream);
     let imageBuffer;
     if (mimeType === 'image/png') {
         imageBuffer = encodePdfImageStreamAsPng(imageEncodingContext, stream);

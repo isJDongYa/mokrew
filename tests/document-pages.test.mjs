@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { resolve } from 'node:path';
 import test from 'node:test';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { parseOoxmlXml, serializeOoxmlXml } from '../dist/tree/node_modules/@mokrew/document/dist/opc/ooxml/xmlAst.js';
@@ -9,6 +10,10 @@ import { create as pptxFormat } from '../dist/tree/node_modules/@mokrew/growth.d
 import { create as xlsxFormat } from '../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/format.js';
 import { createSheetPrintLayout } from '../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/ast/printLayout.js';
 import { parseXlsxWorksheetModel } from '../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/spreadsheet/worksheetModel.js';
+
+const sampleFile = name => process.env.MOKREW_TEST_FIXTURES
+  ? resolve(process.env.MOKREW_TEST_FIXTURES, 'files', name)
+  : new URL('../../../test_echo_code/test1/files/' + name, import.meta.url);
 
 test('worksheet offsets find the last address without allocating the full grid', () => {
   const { rows, columns } = sheetAxes({
@@ -70,7 +75,7 @@ test('worksheet print layout respects the print area, manual bands, labels and r
 });
 
 test('presentation can add and duplicate slides when relationship namespaces are declared locally', async () => {
-  const sample = new URL('../../../test_echo_code/test1/files/sample1.pptx', import.meta.url);
+  const sample = sampleFile('sample1.pptx');
   const entries = unzipSync(await readFile(sample));
   const part = 'ppt/presentation.xml';
   const xml = parseOoxmlXml(strFromU8(entries[part]));
@@ -104,7 +109,7 @@ test('presentation can add and duplicate slides when relationship namespaces are
 });
 
 test('worksheet notes keep their anchors across standard and legacy VML namespaces', async () => {
-  const sample = new URL('../../../test_echo_code/test1/files/sample1.xlsx', import.meta.url);
+  const sample = sampleFile('sample1.xlsx');
   const namespace = 'urn:schemas-microsoft-com:office:excel';
   const legacyNamespace = 'http://schemas.microsoft.com/office/excel/2006/main';
   const input = { id: 'notes', name: 'notes.xlsx', bytes: await readFile(sample), history: [], cursor: 0, cleanCursor: 0 };
@@ -144,7 +149,7 @@ test('worksheet notes keep their anchors across standard and legacy VML namespac
 });
 
 test('an empty styled string cell does not block editing its worksheet', async () => {
-  const sample = new URL('../../../test_echo_code/test1/files/sample1.xlsx', import.meta.url);
+  const sample = sampleFile('sample1.xlsx');
   const entries = unzipSync(await readFile(sample));
   const part = 'xl/worksheets/sheet1.xml';
   const xml = strFromU8(entries[part]);
@@ -168,7 +173,7 @@ test('an empty styled string cell does not block editing its worksheet', async (
 });
 
 test('threaded reviews accept authors without provider credentials and retain replies', async () => {
-  const sample = new URL('../../../test_echo_code/test1/files/sample1.xlsx', import.meta.url);
+  const sample = sampleFile('sample1.xlsx');
   const input = { id: 'review', name: 'review.xlsx', bytes: await readFile(sample), history: [], cursor: 0, cleanCursor: 0 };
   const engine = xlsxFormat();
   const comment = { kind: 'sheet.addThreadedComment', cell: 'P4', createdAt: '2026-12-01T00:00:00.000Z' };

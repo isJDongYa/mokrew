@@ -70,7 +70,7 @@ export function showPdfTextBlockLayout(tools:OfficeTools, target:Fields, initial
     const cancel=AbortSignal.any([signal,lifetime.signal,controller.signal]);
     const values={text:editor.value,width:Number(width.value),height:Number(height.value),
       lineHeight:Number(lineHeight.value),indent:Number(indent.value),align:align.value};
-    const command={...target,kind:'pdf.reflowTextBlock',layout:values};
+    const command={...target,operation:'reflowTextBlock',layout:values};
     status.textContent=label(['正在测量原生字体…','Measuring the native font…']);
     tools.app.act(async()=>{
       try {

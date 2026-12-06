@@ -26,14 +26,14 @@ export function pdfBookmarkTools(tools: OfficeTools, outline: unknown, currentPa
       { id: 'title', label: ['标题', 'Title'] },
       { id: 'page', label: ['目标页码', 'Destination page'], type: 'number', value: String(currentPage) },
       { id: 'parent', label: ['上级书签', 'Parent bookmark'], value: '', options: [rootOption, ...options] },
-    ], values => ({ kind: 'pdf.addOutlineItem', title: values.title, pageNumber: Number(values.page), parentOutlineId: values.parent || null })),
+    ], values => ({ operation: 'addOutlineItem', title: values.title, pageNumber: Number(values.page), parentOutlineId: values.parent || null })),
     tools.form(['移动书签层级', 'Move bookmark in hierarchy'], 'list-tree', [bookmark,
       { id: 'parent', label: ['新上级书签', 'New parent bookmark'], value: parents.get(initial) ?? '', options: [rootOption, ...options] },
       { id: 'position', label: ['同级位置（留空放在末尾）', 'Sibling position (blank for last)'], type: 'number' },
-    ], options.length ? values => ({ kind: 'pdf.moveOutlineItem', outlineId: values.bookmark,
+    ], options.length ? values => ({ operation: 'moveOutlineItem', outlineId: values.bookmark,
       parentOutlineId: values.parent || null, ...(values.position ? { position: Number(values.position) } : {}) }) : undefined),
     tools.form(['更改书签目标', 'Change bookmark destination'], 'signpost', [bookmark,
       { id: 'page', label: ['新目标页码', 'New destination page'], type: 'number', value: String(currentPage) },
-    ], options.length ? values => ({ kind: 'pdf.updateOutlineItem', outlineId: values.bookmark, pageNumber: Number(values.page) }) : undefined),
+    ], options.length ? values => ({ operation: 'updateOutlineItem', outlineId: values.bookmark, pageNumber: Number(values.page) }) : undefined),
   ];
 }

@@ -10,6 +10,9 @@ const fixtures=resolve(process.argv[2]??'../../test_echo_code/test1/__echoink_do
 const output=resolve(process.argv[3]??'dist/test-results/pdf-linked-contents');
 const packages=resolve(process.env.MOKREW_OFFICE_NATIVE_PACKAGES??'dist/tree/node_modules/@mokrew');
 const {create:pdfDriver}=await import(pathToFileURL(join(packages,'growth.document.pdf/dist/format.js')).href);
+const pdfRuntime=join(packages,'growth.document.pdf/dist/engine/pdfRuntime');
+const {createPdf2DocumentSession}=await import(pathToFileURL(join(pdfRuntime,'editing/pdfDocumentSession.js')).href);
+const {readPdfAstContentStream}=await import(pathToFileURL(join(pdfRuntime,'document/pdfDocumentAst.js')).href);
 const fixture='pdf-91-linked-contents-pages.pdf';
 const signal=new AbortController().signal;
 const opened=(id,bytes)=>({id,name:fixture,bytes,history:[],cursor:0,cleanCursor:0});
@@ -56,8 +59,23 @@ test('PDF-E130 creates Unicode PDF contents with two real pages and durable indi
   const originalTarget=await render('source',4);
   const plan=await pdf.project('source',{view:'contents-plan',title:'巡检目录',position:1},signal);
   assert.deepEqual([plan.count,plan.rows],[2,35]);
+  const editor=createPdf2DocumentSession(fixture,original);
+  const changed=editor.apply(plan.command);
+  const ast=editor.ast();
+  const [contents]=ast.pages;
+  const streamRef=contents.dict.entries.Contents;
+  const operations=readPdfAstContentStream(ast,streamRef).nodes;
+  assert.ok(operations.some(node=>node.operator==='Tj'&&changed.changedNodeIds.includes(node.nodeId)));
+  assert.equal(ast.model.resolve(streamRef).data.length,0);
+  const font=ast.model.resolve(Object.values(contents.resources.entries.Font.entries)[0]);
+  const glyphRef=Object.values(font.entries.CharProcs.entries)[0];
+  const glyph=readPdfAstContentStream(ast,glyphRef).nodes;
+  assert.equal(glyph[0].operator,'d1');
+  assert.ok(glyph.every(node=>changed.changedNodeIds.includes(node.nodeId)));
+  assert.equal(ast.model.resolve(glyphRef).data.length,0);
   pdf.apply('source',plan.command);
   assert.equal((await page('source',1)).pageCount,6);
+  const beforeSave=await Promise.all([1,2].map(index=>render('source',index)));
   assert.equal(pdf.undo('source'),true);
   assert.equal((await page('source',1)).pageCount,4);
   assert.equal(pdf.redo('source'),true);
@@ -75,6 +93,7 @@ test('PDF-E130 creates Unicode PDF contents with two real pages and durable indi
   assert.deepEqual(await render('reopened',6),originalTarget);
   for (const selected of [1,2]) {
     const bytes=await render('reopened',selected);
+    assert.deepEqual(bytes,beforeSave[selected-1]);
     writeFileSync(join(output,'page-'+selected+'-render.png'),bytes);
     const image=new Image();
     image.src=bytes;

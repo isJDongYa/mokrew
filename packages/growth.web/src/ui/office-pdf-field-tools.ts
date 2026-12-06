@@ -11,7 +11,7 @@ const fieldTypes: readonly [type: string, label: Caption, icon: string][] = [
 export function pdfFieldTools(view: OfficeView, fields: Fields[], pageNumber: number, point: { x: number; y: number },
   fieldOptions: (field: Fields) => OfficeOption[]) {
   const { tools } = view;
-  const dispatch = (kind: string, values: Fields) => tools.dispatch({ kind, pageNumber, ...values });
+  const dispatch = (operation: string, values: Fields) => tools.dispatch({ operation, pageNumber, ...values });
   const text = (id: string, label: Caption, value = ''): OfficeField => ({ id, label, value });
   const size = (id: string, label: Caption, value: number): OfficeField => ({ id, label, type: 'number', value: String(value) });
   const controls = (spec: OfficeField[]) => spec.map(item => ({ ...item, label: tools.label(item.label), step: item.type === 'number' ? 'any' : undefined,
@@ -25,7 +25,7 @@ export function pdfFieldTools(view: OfficeView, fields: Fields[], pageNumber: nu
         if (type === 'choice' || type === 'radio') input.push({ id: 'options', label: ['选项（每行一个）', 'Options (one per line)'],
           type: 'textarea', value: type === 'radio' ? 'Option 1\nOption 2' : '' });
         if (type === 'button') input.push(text('caption', ['按钮文字', 'Button caption'], 'Button'));
-        tools.app.form(anchor, controls(input), values => dispatch('pdf.addFormField', { ...point, fieldType: type,
+        tools.app.form(anchor, controls(input), values => dispatch('addFormField', { ...point, fieldType: type,
           name: values.name, description: values.description, width: Number(values.width), height: Number(values.height),
           ...(values.caption === undefined ? {} : { caption: values.caption }),
           ...(values.options === undefined ? {} : { options: values.options.split(/\r?\n/u).map(value => value.trim()).filter(Boolean) }),
@@ -40,7 +40,7 @@ export function pdfFieldTools(view: OfficeView, fields: Fields[], pageNumber: nu
   const edit = (label: Caption, icon: string, items: Entry[], specs: (entry: Entry) => OfficeField[],
     command: (entry: Entry, values: Record<string, string>) => Fields) => {
     const button = tools.action(label, icon, anchor => tools.app.popups.menu(anchor, items.map(entry => ({ label: entry.label,
-      run: () => tools.app.form(anchor, controls(specs(entry)), values => dispatch('pdf.updateFormField', {
+      run: () => tools.app.form(anchor, controls(specs(entry)), values => dispatch('updateFormField', {
         fieldId: entry.field.id, ...command(entry, values),
       })),
     }))), { disabled: items.length === 0 });
@@ -94,7 +94,7 @@ export function pdfFieldTools(view: OfficeView, fields: Fields[], pageNumber: nu
         const selected = values.action === 'include' || values.action === 'exclude';
         const names = (values.fields ?? '').split(/\r?\n/u).map(value => value.trim()).filter(Boolean);
         if (selected && !names.length) throw new Error(tools.label(['请输入至少一个字段名', 'Enter at least one field name']));
-        return dispatch('pdf.setFormAction', { fieldId: field.id, widgetId: widget!.id,
+        return dispatch('setFormAction', { fieldId: field.id, widgetId: widget!.id,
           action: values.action === 'none' ? 'none' : 'reset', ...(selected ? { fieldNames: names, exclude: values.action === 'exclude' } : {}) });
       });
     } }))), { disabled: !pushbuttons.length });

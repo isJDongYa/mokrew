@@ -1,5 +1,6 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/editing/pdfTextAppearanceEditing.mjs
+import { pdfAuthoredContentDraft } from './pdfAuthoredContentDraft.js';
 import { extractPdfAcroFormFields } from '../document/pdfAcroformStructure.js';
 import { effectivePdfVersion } from '../document/pdfDocumentHeader.js';
 import { isPdfDict, isPdfRef, objectKey } from '../syntax/pdfValues.js';
@@ -29,18 +30,18 @@ export function writePdfAppendedTextFont({ nextRef, addObject, completeMetrics }
     return reference;
 }
 
-export function serializeAppendedText(command, fontName = 'MokrewHelvetica') {
+export function pdfAppendedTextOperations(command, fontName = 'MokrewHelvetica') {
     const color = command.color ?? [0, 0, 0];
     const fontSize = command.fontSize ?? 12;
     const radians = (command.rotationDegrees ?? 0) * Math.PI / 180;
     const cos = Math.cos(radians), sin = Math.sin(radians);
-    const matrix = [cos, sin, -sin, cos, command.x, command.y].map(formatNumber).join(' ');
+    const matrix = [cos, sin, -sin, cos, command.x, command.y].map(value => Number(formatNumber(value)));
+    const operation = (operator, operands = []) => ({ operator, operands });
     return [
-        'q', `${color.map(formatNumber).join(' ')} rg`, 'BT',
-        `/${fontName} ${formatNumber(fontSize)} Tf`,
-        `${matrix} Tm`,
-        `(${escapePdfText(command.text)}) Tj`, 'ET', 'Q',
-    ].join('\n');
+        operation('q'), operation('rg', color), operation('BT'),
+        operation('Tf', [name(fontName), fontSize]), operation('Tm', matrix),
+        operation('Tj', [command.text]), operation('ET'), operation('Q'),
+    ];
 }
 
 export function formTextAppearancePlan(model, field, value) {
@@ -128,7 +129,7 @@ export function createFormTextAppearanceStream(plan, widget, hasBorderStyle = Bo
         `${formatNumber(lineHeight)} TL`, `1 0 0 1 2 ${formatNumber(Math.max(2, height - fontSize - 2))} Tm`,
         ...textCommands, 'ET', 'Q',
     ].join('\n');
-    return stream(Buffer.from(content, 'latin1'), {
+    return pdfAuthoredContentDraft(content, {
         Type: name('XObject'), Subtype: name('Form'), FormType: 1,
         BBox: [0, 0, width, height],
         Resources: dict({ Font: dict({ [plan.fontName]: plan.fontResource }) }),
@@ -218,4 +219,3 @@ export function encodeFormValue(value) {
 }
 function name(value) { return { kind: 'name', value }; }
 function dict(entries) { return { kind: 'dict', entries }; }
-function stream(data, entries) { return { kind: 'stream', dict: dict(entries), data }; }

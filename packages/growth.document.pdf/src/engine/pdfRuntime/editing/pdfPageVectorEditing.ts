@@ -1,6 +1,6 @@
-import { parsePdfContentStreamAst, serializePdfContentStreamAstToBuffer } from '../content/pdfContentStream.js';
 import { pdfVectorShapeKey } from '../content/pdfPathHitGeometry.js';
-import { decodePdfStream } from '../content/pdfStreamContexts.js';
+import { readPdfDocumentContentStreamAst, replacePdfContentStreamAstNodes } from '../document/pdfDocumentAst.js';
+import { createPdfAuthoredContentStreamAst } from '../document/pdfDocumentContentAst.js';
 import type { parsePdfDocumentModel } from '../document/pdfDocumentModel.js';
 import { pdfNameValue } from '../syntax/pdfValueAccessors.js';
 import { isPdfRef, isPdfStream, objectKey } from '../syntax/pdfValues.js';
@@ -27,7 +27,9 @@ type VectorOrder = { pageNumber: number; target: VectorTarget; order: 'front' | 
 type VectorSelection = Pick<VectorOutline, 'pageNumber' | 'target'>;
 type PdfDocument = ReturnType<typeof parsePdfDocumentModel>;
 type StreamRef = ReturnType<typeof pdfRef>;
-type Stream = ReturnType<typeof pdfStream>;
+type Stream = ReturnType<typeof pdfStream> & { kind: 'stream' };
+type ContentAst = ReturnType<typeof createPdfAuthoredContentStreamAst>;
+type Operation = Parameters<typeof createPdfAuthoredContentStreamAst>[2][number];
 const boundaryKey = 'EchoInkVectorBoundary';
 const pathOperators = new Set(['m', 'l', 'c', 'v', 'y', 'h', 're']);
 const paintOperators = new Set(['S', 's', 'f', 'F', 'f*', 'B', 'B*', 'b', 'b*']);
@@ -59,28 +61,28 @@ function validateStrokeWidth(width: number | undefined) {
     }
 }
 
-const number = (value: number) => String(Number(value.toFixed(6)));
-const format = (values: readonly number[], operator: string) => values.map(number).join(' ') + ' ' + operator;
+const operation = (operator: string, operands: readonly unknown[] = []): Operation => ({ operator, operands });
+const numeric = (operands: readonly number[], operator: string) => operation(operator, operands.map(value => Number(value.toFixed(6))));
 
-function shapePath({ shape, x, y, width, height }: VectorShape): string[] {
+function shapePath({ shape, x, y, width, height }: VectorShape): Operation[] {
     const right = x + width, top = y + height, cx = x + width / 2, cy = y + height / 2;
-    const move = (px: number, py: number) => format([px, py], 'm');
-    const line = (px: number, py: number) => format([px, py], 'l');
+    const move = (px: number, py: number) => numeric([px, py], 'm');
+    const line = (px: number, py: number) => numeric([px, py], 'l');
     if (shape === 'line') return [move(x, y), line(right, top)];
-    if (shape === 'triangle') return [move(x, y), line(right, y), line(cx, top), 'h'];
-    if (shape === 'rectangle') return [move(x, y), line(right, y), line(right, top), line(x, top), 'h'];
+    if (shape === 'triangle') return [move(x, y), line(right, y), line(cx, top), operation('h')];
+    if (shape === 'rectangle') return [move(x, y), line(right, y), line(right, top), line(x, top), operation('h')];
     const factor = 0.5522847498307936;
     const ox = width * factor / 2, oy = height * factor / 2;
-    return [move(right, cy), format([right, cy + oy, cx + ox, top, cx, top], 'c'),
-        format([cx - ox, top, x, cy + oy, x, cy], 'c'), format([x, cy - oy, cx - ox, y, cx, y], 'c'),
-        format([cx + ox, y, right, cy - oy, right, cy], 'c'), 'h'];
+    return [move(right, cy), numeric([right, cy + oy, cx + ox, top, cx, top], 'c'),
+        numeric([cx - ox, top, x, cy + oy, x, cy], 'c'), numeric([x, cy - oy, cx - ox, y, cx, y], 'c'),
+        numeric([cx + ox, y, right, cy - oy, right, cy], 'c'), operation('h')];
 }
 
-export function vectorProgram(command: VectorShape): string[] {
+export function vectorProgram(command: VectorShape): Operation[] {
     const { fillColor, strokeColor, strokeWidth } = command;
-    return ['q', ...(fillColor ? [format(fillColor, 'rg')] : []),
-        ...(strokeColor ? [format(strokeColor, 'RG'), format([strokeWidth!], 'w')] : []),
-        ...shapePath(command), fillColor ? strokeColor ? 'B' : 'f' : 'S', 'Q'];
+    return [operation('q'), ...(fillColor ? [numeric(fillColor, 'rg')] : []),
+        ...(strokeColor ? [numeric(strokeColor, 'RG'), numeric([strokeWidth!], 'w')] : []),
+        ...shapePath(command), operation(fillColor ? strokeColor ? 'B' : 'f' : 'S'), operation('Q')];
 }
 
 function streamMarker(value: unknown, key: string): string | undefined {
@@ -88,7 +90,7 @@ function streamMarker(value: unknown, key: string): string | undefined {
 }
 
 export function isolateVectorPaint(contents: unknown[], resolveValue: (value: unknown) => unknown,
-    makeStream: (program: string[], metadata?: Record<string, unknown>) => StreamRef) {
+    makeStream: (program: Operation[], metadata?: Record<string, unknown>) => StreamRef) {
     const isOriginal = (source: unknown) => {
         const stream = resolveValue(source);
         return !streamMarker(stream, pdfVectorShapeKey)
@@ -102,23 +104,26 @@ export function isolateVectorPaint(contents: unknown[], resolveValue: (value: un
 
     // A Contents array is one program. Restore its initial CTM, clip and stroke before
     // placing independent objects at the end, even when previous state spans streams.
-    contents.unshift(makeStream(['q'], { [boundaryKey]: pdfName('Start') }));
-    contents.push(makeStream(['n', 'Q'], { [boundaryKey]: pdfName('End') }));
+    contents.unshift(makeStream([operation('q')], { [boundaryKey]: pdfName('Start') }));
+    contents.push(makeStream([operation('n'), operation('Q')], { [boundaryKey]: pdfName('End') }));
 }
 
-export function writePdfPageVectors({ entries, commands, nextRef, addObject, resolveValue }: {
+export function writePdfPageVectors({ model, entries, commands, nextRef, addObject, addContentStream, resolveValue }: {
+    model: PdfDocument;
     entries: Record<string, unknown>;
     commands: readonly VectorShape[];
     nextRef: () => StreamRef;
     addObject: (reference: StreamRef, value: ReturnType<typeof pdfStream>) => void;
+    addContentStream: (reference: StreamRef, ast: ContentAst) => void;
     resolveValue: (value: unknown) => unknown;
 }): void {
     if (!commands.length) return;
     const resolved = resolveValue(entries.Contents);
     const contents = Array.isArray(resolved) ? [...resolved] : entries.Contents == null ? [] : [entries.Contents];
-    const makeStream = (program: string[], metadata?: Record<string, unknown>) => {
+    const makeStream = (program: Operation[], metadata?: Record<string, unknown>) => {
         const reference = nextRef();
-        addObject(reference, pdfStream(Buffer.from(program.join('\n') + '\n', 'ascii'), metadata));
+        addObject(reference, pdfStream(Buffer.alloc(0), metadata));
+        addContentStream(reference, createPdfAuthoredContentStreamAst(model, reference, program));
         return reference;
     };
     isolateVectorPaint(contents, resolveValue, makeStream);
@@ -140,23 +145,23 @@ function selectedVectorPath(model: PdfDocument, { pageNumber, target }: VectorSe
     const reference = matching[0] as StreamRef;
     const stream = model.resolve(reference) as Stream;
     if (!isPdfStream(stream) || stream.dict.entries.F !== undefined) throw new TypeError('PDF vector edit requires a local content stream');
-    const bytes: Buffer = decodePdfStream(stream);
-    const nodes = parsePdfContentStreamAst(bytes).nodes;
+    const ast = readPdfDocumentContentStreamAst(model, stream, { ref: reference });
+    const { nodes } = ast;
     const { startOperatorIndex: first, operatorIndex: last, start, end } = target;
     const geometry = nodes.slice(first, last);
     const begin = nodes[first];
     const paint = nodes[last];
     if (!Number.isSafeInteger(first) || !Number.isSafeInteger(last) || first < 0 || last <= first
-        || !begin || !paint || !['m', 're'].includes(begin.operator) || pathOperators.has(nodes[first - 1]?.operator)
+        || !begin || !paint || !['m', 're'].includes(begin.operator) || pathOperators.has(nodes[first - 1]?.operator ?? '')
         || !geometry.every((node: { operator: string; operandError?: string }) => pathOperators.has(node.operator) && !node.operandError)
         || !paintOperators.has(paint.operator) || paint.operandError || begin.sourceSpan.start !== start || paint.sourceSpan.end !== end) {
         throw new RangeError('PDF vector path is stale or does not identify one contiguous painting operation');
     }
-    return { page, raw, contents, reference, stream, bytes, nodes, first, last, start, end, geometry, paint };
+    return { page, raw, contents, reference, stream, ast, nodes, first, last, geometry, paint };
 }
 
-function replaceVectorPath(model: PdfDocument, path: ReturnType<typeof selectedVectorPath>, replacement: Buffer) {
-    const { page, raw, reference, stream } = path;
+function replaceVectorPath(model: PdfDocument, path: ReturnType<typeof selectedVectorPath>, nodes: Parameters<typeof replacePdfContentStreamAstNodes>[1]) {
+    const { page, raw, reference, ast } = path;
     const pageKey = objectKey(page.pageRef.objectNumber, page.pageRef.generationNumber);
     const owners = new Set([pageKey]);
     if (isPdfRef(raw) && Array.isArray(model.resolve(raw))) {
@@ -167,42 +172,38 @@ function replaceVectorPath(model: PdfDocument, path: ReturnType<typeof selectedV
     if (incoming.some((owner: {fromKey: string}) => !owners.has(owner.fromKey))) {
         throw new Error('PDF vector edits require a page-owned stream');
     }
-    const { Length, Filter, DecodeParms, ...entries } = stream.dict.entries;
-    return { objects: [{ ref: reference, value: pdfStream(replacement, entries) }] };
+    return { objects: [], contentStreams: [{ ref: reference, ast: replacePdfContentStreamAstNodes(ast, nodes) }] };
 }
 
 export function planPdfDeleteVectorPath(model: PdfDocument, command: VectorSelection) {
     const path = selectedVectorPath(model, command);
-    return replaceVectorPath(model, path, Buffer.concat([path.bytes.subarray(0, path.start), Buffer.from('\n'), path.bytes.subarray(path.end)]));
+    return replaceVectorPath(model, path, path.nodes.toSpliced(path.first, path.last - path.first + 1));
 }
 
 export function planPdfVectorOutline(model: PdfDocument, command: VectorOutline) {
     if (!isRgb(command.strokeColor)) throw new TypeError('PDF vector outline requires an RGB color');
     validateStrokeWidth(command.strokeWidth);
     const selected = selectedVectorPath(model, command);
-    const { bytes, nodes, first, last, start, end, geometry, paint } = selected;
+    const { nodes, first, last, geometry, paint } = selected;
     const previous = nodes.slice(Math.max(first - 4, 0), first).map((node: { operator: string }) => node.operator).join(' ');
     const earlierSave = nodes[first - 4];
     const laterRestore = nodes[last + 1];
     const reuse = earlierSave && laterRestore && previous === 'q RG w d' && laterRestore.operator === 'Q';
     const converted = paint.operator === 'f*' ? 'B*' : ['f', 'F'].includes(paint.operator) ? 'B' : paint.operator;
-    const operator = (name: string) => ({ operator: name, operands: [] });
-    const path = [];
+    const path: Parameters<typeof replacePdfContentStreamAstNodes>[1][number][] = [];
     let open = false;
     for (const node of geometry) {
-        if (converted !== paint.operator && open && ['m', 're'].includes(node.operator)) path.push(operator('h'));
+        if (converted !== paint.operator && open && ['m', 're'].includes(node.operator)) path.push(operation('h'));
         path.push(node);
         if (['m', 'l', 'c', 'v', 'y'].includes(node.operator)) open = true;
         if (node.operator === 'h' || node.operator === 're') open = false;
     }
-    if (converted !== paint.operator && open) path.push(operator('h'));
-    const prefix = Buffer.from(['q', format(command.strokeColor, 'RG'), format([command.strokeWidth], 'w'), '[] 0 d', ''].join('\n'), 'ascii');
-    const body = serializePdfContentStreamAstToBuffer({ nodes: [...path, operator(converted)] });
-    const replacement = Buffer.concat([
-        bytes.subarray(0, reuse ? earlierSave.sourceSpan.start : start), prefix, body, Buffer.from('\nQ\n','ascii'),
-        bytes.subarray(reuse ? laterRestore.sourceSpan.end : end),
-    ]);
-    return replaceVectorPath(model, selected, replacement);
+    if (converted !== paint.operator && open) path.push(operation('h'));
+    const prefix = [operation('q'), numeric(command.strokeColor, 'RG'), numeric([command.strokeWidth], 'w'), operation('d', [[], 0])];
+    const begin = reuse ? first - 4 : first;
+    const end = reuse ? last + 1 : last;
+    const replacement = [...prefix, ...path, { ...paint, operator: converted }, operation('Q')];
+    return replaceVectorPath(model, selected, [...nodes.slice(0, begin), ...replacement, ...nodes.slice(end + 1)]);
 }
 
 const vectorStateOperators = new Set(['q', 'Q', 'rg', 'RG', 'w', 'd', 'BMC', 'BDC', 'EMC']);
@@ -224,17 +225,19 @@ export function planPdfVectorOrder(model: PdfDocument, command: VectorOrder) {
     }
     if (depth !== 0) throw new Error('PDF vector stacking requires a balanced shape stream');
     const ordered = contents.filter(entry => !samePdfRef(entry, reference));
-    const objects: { ref: StreamRef; value: Stream | ReturnType<typeof pdfDict> }[] = [];
+    const objects: { ref: StreamRef; value: ReturnType<typeof pdfStream> | ReturnType<typeof pdfDict> }[] = [];
+    const contentStreams: { ref: StreamRef; ast: ContentAst }[] = [];
     if (command.order === 'back') ordered.unshift(reference);
     else {
         let objectNumber = maxPdfObjectNumber(model);
         isolateVectorPaint(ordered, entry => model.resolve(entry), (program, metadata) => {
             const ref = pdfRef(++objectNumber);
-            objects.push({ ref, value: pdfStream(Buffer.from(program.join('\n') + '\n', 'ascii'), metadata) });
+            objects.push({ ref, value: pdfStream(Buffer.alloc(0), metadata) });
+            contentStreams.push({ ref, ast: createPdfAuthoredContentStreamAst(model, ref, program) });
             return ref;
         });
         ordered.push(reference);
     }
     objects.push({ ref: page.pageRef, value: pdfDict({ ...page.dict.entries, Contents: ordered.length === 1 ? ordered[0] : ordered }) });
-    return { objects };
+    return { objects, contentStreams };
 }

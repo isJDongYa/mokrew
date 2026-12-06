@@ -3,8 +3,12 @@
 import { withPdfAnnotationTimestamps } from './pdfAnnotationReviewEditing.js';
 import { withPdfAttachmentTimestamp } from './pdfAttachmentEditing.js';
 
+export function preparePdfDocumentOperation(command, clock) {
+    return withPdfAttachmentTimestamp(withPdfAnnotationTimestamps(command, clock), clock);
+}
+
 export function preparePdfDocumentCommand(command, { clock, model, validate, advanceModel }) {
-    const complete = command => withPdfAttachmentTimestamp(withPdfAnnotationTimestamps(command, clock), clock);
+    const complete = command => preparePdfDocumentOperation(command, clock);
     if (command?.kind !== 'document.batch') {
         const normalized = complete(command);
         validate(model, normalized);
@@ -104,10 +108,4 @@ export function freezePdfDocumentCommand(command) {
         ...(Array.isArray(command.pageNumbers) ? { pageNumbers: Object.freeze([...command.pageNumbers]) } : {}),
         ...(command.target ? { target: Object.freeze({ ...command.target }) } : {}),
     });
-}
-
-export function flattenPdfDocumentCommands(commands) {
-    return commands.flatMap((command) => command?.kind === 'document.batch'
-        ? flattenPdfDocumentCommands(command.commands)
-        : [command]);
 }

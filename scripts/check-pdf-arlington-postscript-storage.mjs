@@ -109,7 +109,7 @@ function corpus() {
   replace(page,dict({Type:name('Page'),Parent:pages,MediaBox:[0,0,320,240],Resources:dict({XObject:dict(objectsByName)}),Contents:content}));
   replace(pages,dict({Type:name('Pages'),Kids:[page],Count:1}));
   replace(root,dict({Type:name('Catalog'),Pages:pages}));
-  const info=add(dict({Title:title,Producer:'mokrew native synthetic PDF 1.2 test material'}));
+  const info=add(dict({Title:title,Producer:'Echo Ink native synthetic PDF 1.2 test material'}));
   return {bytes:createPdfFile(objects,root,info,version),sidecars};
 }
 

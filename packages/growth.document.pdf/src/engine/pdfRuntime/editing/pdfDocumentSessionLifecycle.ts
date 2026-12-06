@@ -1,19 +1,14 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/editing/pdfDocumentSessionLifecycle.mjs
 import { sha256Hex } from '@mokrew/document/metadata/sha256';
-import { applyPdfMutationToDocumentModel, parsePdfDocumentModel } from '../document/pdfDocumentModel.js';
+import { parsePdfDocumentModel } from '../document/pdfDocumentModel.js';
 import {
-  applyPdfDocumentAstMutation,
   createPdfDocumentAst,
   serializePdfDocumentAst,
 } from '../document/pdfDocumentAst.js';
 import { readPdfAttachmentResource } from '../document/pdfAttachmentStructure.js';
 import { readPdfEmbeddedMediaResource } from '../document/pdfSpecialAnnotationStructure.js';
-import {
-  flattenPdfDocumentCommands,
-  freezePdfDocumentCommand,
-  preparePdfDocumentCommand,
-} from './pdfDocumentCommand.js';
+import { editPdfDocumentAst } from './pdfDocumentEditor.js';
 import { pdfEditingSessionState } from './pdfEditingSessionState.js';
 import { countPdfSignatures } from './pdfSignatureEditingPolicy.js';
 import { openPdfLegacyPageReorder } from './pdfLegacyPageReorder.js';
@@ -28,7 +23,7 @@ const verifiedRecipient = Symbol('verified PDF recipient');
 export function createPdfDocumentSessionClass({ buildMutation, validateCommand }) {
   return class Pdf2DocumentSession {
     model; documentAst; history = []; cursor = 0; cleanCursor = 0;
-    sessionId; sourceDigest; signatureCount; filePath; clock;
+    sessionId; sourceDigest; signatureCount; filePath; clock; environmentBonds;
     #protection;
     #legacyPageReorder;
     #certification;
@@ -59,6 +54,7 @@ export function createPdfDocumentSessionClass({ buildMutation, validateCommand }
       this.sessionId = `pdf:${sha256Hex(Buffer.concat([Buffer.from(filePath), Buffer.from('\0'), Buffer.from(input)])).slice(0, 32)}`;
       this.filePath = filePath;
       this.clock = options.clock;
+      this.environmentBonds = options.environmentBonds;
       this.sourceDigest = sha256Hex(input);
       const recipient = options[verifiedRecipient];
       const original = recipient?.locked ?? options[verifiedCertification]
@@ -78,7 +74,7 @@ export function createPdfDocumentSessionClass({ buildMutation, validateCommand }
         throw Object.assign(new Error('Signed PDF editing is blocked because an incremental edit can invalidate document signatures'),
           { code: 'PDF_SIGNED_EDITING_BLOCKED' });
       }
-      this.documentAst = createPdfDocumentAst(model);
+      this.documentAst = createPdfDocumentAst(model, { documentId: options.documentId ?? this.sessionId });
       if (encrypted) {
         this.#protection = createPdfProtectedIncrementalUpdate(original, model, recipient?.material ?? options.password);
         if (!this.#protection && this.signatureCount === 0) {
@@ -93,36 +89,30 @@ export function createPdfDocumentSessionClass({ buildMutation, validateCommand }
     state() { return pdfEditingSessionState(this); }
 
     apply(command) {
-      const mutate = this.#legacyPageReorder?.buildMutation ?? buildMutation;
-      command = preparePdfDocumentCommand(command, {
-        clock: this.clock,
-        model: this.model,
-        validate: validateCommand,
-        advanceModel: (model, nested) => applyPdfMutationToDocumentModel(model, mutate(model, [nested])),
-      });
-      command = freezePdfDocumentCommand(command);
-      const commands = flattenPdfDocumentCommands([command]);
-      if (this.#certification) requireCertifiedAnnotationCommands(commands);
-      const mutation = mutate(this.model, commands);
       const before = this.documentAst;
-      const after = applyPdfDocumentAstMutation(before, mutation);
-      if (this.#certification) requirePermittedCertifiedAnnotationChange(this.#certification,after.model);
+      const { ast: after, replayCommand, structuralChanges } = editPdfDocumentAst(before, command, {
+        clock: this.clock,
+        validateCommand,
+        buildMutation: this.#legacyPageReorder?.buildMutation ?? ((model, commands) => buildMutation(model, commands, this.environmentBonds)),
+        ...(this.#certification ? {
+          preflight: requireCertifiedAnnotationCommands,
+          validateResult: candidate => requirePermittedCertifiedAnnotationChange(this.#certification, candidate.model),
+        } : {}),
+      });
+      if (before === after) return Object.freeze({ changed: false, revision: before.revision });
+      if (this.cleanCursor > this.cursor) this.cleanCursor = -1;
       this.history.splice(this.cursor);
-      this.history.push(Object.freeze({ before, after, command }));
+      this.history.push(Object.freeze({ before, after, command: replayCommand }));
       this.documentAst = after;
       this.model = after.model;
       this.cursor += 1;
       return Object.freeze({
         changed: true,
-        revision: this.cursor,
-        changedNodeIds: Object.freeze((mutation.objects ?? []).map(({ ref }) =>
-          `pdf:object:${ref.objectNumber}:${ref.generationNumber}`)),
-        structuralChanges: Object.freeze((mutation.objects ?? []).map(({ ref }) => Object.freeze({
-          kind: 'replace-object',
-          objectNumber: ref.objectNumber,
-          generationNumber: ref.generationNumber,
-        }))),
-        inverse: Object.freeze({ kind: 'pdf.restoreObjectGraph', revision: this.cursor - 1 }),
+        revision: after.revision,
+        changedNodeIds: Object.freeze([...new Set(structuralChanges.map(({ nodeId }) => nodeId))]),
+        structuralChanges: Object.freeze(structuralChanges.map(Object.freeze)),
+        inverse: Object.freeze({ kind: 'pdf.restoreObjectGraph', revision: before.revision }),
+        replayCommand,
       });
     }
 
@@ -132,17 +122,20 @@ export function createPdfDocumentSessionClass({ buildMutation, validateCommand }
       const cursorBefore = this.cursor;
       const cleanCursorBefore = this.cleanCursor;
       const result = this.apply(command);
+      const astAfter = this.documentAst;
       let active = true;
       return Object.freeze({
         ...result,
         rollback: () => {
-          if (!active) return;
+          if (!active) return false;
           active = false;
+          if (this.documentAst !== astAfter) return false;
           this.history = historyBefore;
           this.documentAst = astBefore;
           this.model = astBefore.model;
           this.cursor = cursorBefore;
           this.cleanCursor = cleanCursorBefore;
+          return true;
         },
       });
     }
@@ -169,8 +162,9 @@ export function createPdfDocumentSessionClass({ buildMutation, validateCommand }
       return output;
     }
 
-    serialize() {
-      const output=serializePdfDocumentAst(this.documentAst,this.#protection);
+    serialize(snapshot = this.documentAst) {
+      if (snapshot.documentId !== this.documentAst.documentId) throw new Error('Cannot save a PDF snapshot from another document');
+      const output=serializePdfDocumentAst(snapshot,this.#protection);
       if (this.#certification) requirePermittedCertifiedAnnotationChange(this.#certification,parsePdfDocumentModel(output));
       return output;
     }

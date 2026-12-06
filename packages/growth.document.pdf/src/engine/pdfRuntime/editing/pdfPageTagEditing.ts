@@ -1,11 +1,10 @@
 // @ts-nocheck
-import { parsePdfContentStreamAst, serializePdfContentStreamAstToBuffer } from '../content/pdfContentStream.js';
-import { decodePdfStream } from '../content/pdfStreamContexts.js';
+import { readPdfDocumentContentStreamAst, replacePdfContentStreamAstNodes } from '../document/pdfDocumentAst.js';
 import { collectPdfNumberTree } from '../document/pdfCatalogResources.js';
 import { pdfNameValue } from '../syntax/pdfValueAccessors.js';
 import { isPdfDict, isPdfRef, isPdfStream, objectKey } from '../syntax/pdfValues.js';
 import { validatePdfTextString } from './pdfEditingValidation.js';
-import { maxPdfObjectNumber, pdfDict, pdfName, pdfRef, pdfStream, samePdfRef } from './pdfSessionMutationValues.js';
+import { maxPdfObjectNumber, pdfDict, pdfName, pdfRef, samePdfRef } from './pdfSessionMutationValues.js';
 import { encodeFormValue } from './pdfTextAppearanceEditing.js';
 
 const textPaintOperators = new Set(['Tj', 'TJ', "'", '"']);
@@ -40,7 +39,7 @@ function selectedPainting(page, model, target) {
     for (const source of references) {
         const stream = model.resolve(source);
         if (!isPdfStream(stream) || stream.dict.entries.F !== undefined) throw new Error('PDF content tagging requires local editable content streams');
-        const ast = parsePdfContentStreamAst(decodePdfStream(stream));
+        const ast = readPdfDocumentContentStreamAst(model, stream, { ref: source });
         const properties = model.resolve(page.resources?.entries.Properties);
         for (const [index,node] of ast.nodes.entries()) {
             if (samePdfRef(source,reference) && index === target.operatorIndex) {
@@ -141,7 +140,7 @@ export function planPdfContentTag(model, command) {
         validatePdfTextString(command.alternateDescription);
         if (command.alternateDescription.length > 4_096) throw new RangeError('PDF alternate description exceeds 4096 characters');
     }
-    const { reference, stream, ast, index, operator, mcids } = selectedPainting(page,model,command.target);
+    const { reference, ast, index, operator, mcids } = selectedPainting(page,model,command.target);
     const path=pathPaintOperators.has(operator);
     const graphic=operator==='Do' || path;
     if (graphic ? !['Figure','Artifact'].includes(command.role) : command.role==='Figure' || !textPaintOperators.has(operator)) {
@@ -156,12 +155,7 @@ export function planPdfContentTag(model, command) {
     const artifact = command.role === 'Artifact';
     const tag = artifact ? { objects:[] } : attachStructureTag(model,page,command,mcids);
     const operands = [pdfName(command.role), pdfDict(artifact ? { Type:pdfName('Layout') } : { MCID:tag.mcid })];
-    ast.nodes.splice(index+1,0,{ operator:'EMC', operands:[] });
-    ast.nodes.splice(start,0,{ operator:'BDC', operands });
-    const entries = { ...stream.dict.entries };
-    delete entries.Length;
-    delete entries.Filter;
-    delete entries.DecodeParms;
-    tag.objects.push({ ref:reference, value:pdfStream(serializePdfContentStreamAstToBuffer(ast),entries) });
-    return { objects:tag.objects };
+    const nodes = ast.nodes.toSpliced(index + 1, 0, { operator:'EMC', operands:[] });
+    nodes.splice(start,0,{ operator:'BDC', operands });
+    return { objects:tag.objects, contentStreams:[{ ref:reference, ast:replacePdfContentStreamAstNodes(ast,nodes) }] };
 }

@@ -10,6 +10,7 @@ import { expandPdfObjectStreams } from './pdfObjectStreams.js';
 import { createPdfSecurityContext } from './pdfSecurity.js';
 import { pdfSignatureCoverage } from './pdfSignatureCoverage.js';
 import { parsePdfCrossReference, } from './pdfXref.js';
+import { inheritPdfDocumentContentStreams } from './pdfDocumentContentAst.js';
 export { createPdfIncrementalUpdate } from './pdfIncrementalUpdate.js';
 export class PdfDocumentModel {
     originalBytes;
@@ -96,7 +97,7 @@ export function parsePdfDocumentModel(buffer, options = {}) {
     return new PdfDocumentModel(buffer, options);
 }
 
-export function applyPdfMutationToDocumentModel(model, mutation) {
+export function applyPdfMutationToDocumentModel(model, mutation, { retainContentLineage = true } = {}) {
     const next = Object.create(PdfDocumentModel.prototype);
     next.originalBytes = model.originalBytes;
     next.header = model.header;
@@ -118,5 +119,6 @@ export function applyPdfMutationToDocumentModel(model, mutation) {
     next.catalog = findPdfCatalog(next.objects, next.trailer);
     next.sourcePageTreeRepairs = model.sourcePageTreeRepairs;
     next.objectReferences = indexPdfObjectReferences(next.objects, next.trailer);
+    if (retainContentLineage) inheritPdfDocumentContentStreams(model, next, mutation);
     return next;
 }

@@ -2,10 +2,11 @@
 import { pdfPageUserSpaceTransform, pdfPageViewportSize } from '../geometry/pdfPageGeometry.js';
 import { isPdfDict, isPdfRef, isPdfStream } from '../syntax/pdfValues.js';
 import { decodePdfTextString, encodePdfTextStringHex } from '../syntax/pdfTextString.js';
+import { createPdfAuthoredContentStreamAst } from '../document/pdfDocumentAst.js';
 import { maxPdfObjectNumber, pdfDict as dict, pdfName as name, pdfRef as ref, pdfStream as stream } from './pdfSessionMutationValues.js';
 
 const ascii = text => Buffer.from(text, 'ascii');
-const format = value => value.toFixed(8).replace(/\.?0+$/u, '');
+const operation = (operator, operands = []) => ({ operator, operands });
 const intersects = (a, b) => a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1];
 const validBox = box => Array.isArray(box) && box.length === 4 && box.every(Number.isFinite) && box[2] > box[0] && box[3] > box[1];
 
@@ -110,7 +111,7 @@ function validateEditableGlyphs(plan, source) {
             const xs = coordinates.filter((_, index) => index % 2 === 0);
             const ys = coordinates.filter((_, index) => index % 2 !== 0);
             const bounds = coordinates.length ? [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)] : [0,0,0,0];
-            glyphs.set(char, { ...glyph, bounds, outline: glyph.path.map(([op, ...args]) => [...args.map(format), op].join(' ')).join('\n') });
+            glyphs.set(char, { ...glyph, bounds });
         }
     }
     return glyphs;
@@ -154,14 +155,20 @@ export function buildPdfOcrLayers(model, command) {
     const plan = preparePdfOcrEditPlan(model, command, editing ? 'edit' : 'write');
     const prepared = visible ? validateEditableGlyphs(plan, command.glyphs) : undefined;
     const objects = [];
+    const contentStreams = [];
     let sequence = maxPdfObjectNumber(model);
     const add = value => {
         const target = ref(++sequence);
         objects.push({ ref: target, value });
         return target;
     };
+    const addContent = (operations, metadata) => {
+        const ref = add(stream(Buffer.alloc(0), metadata));
+        contentStreams.push({ ref, ast: createPdfAuthoredContentStreamAst(model, ref, operations) });
+        return ref;
+    };
     // A blank glyph keeps the searchable layer invisible even in viewers that ignore Tr for Type 3.
-    const hiddenGlyph = visible ? undefined : add(stream(ascii('1000 0 0 0 1000 1000 d1\n')));
+    const hiddenGlyph = visible ? undefined : addContent([operation('d1', [1000, 0, 0, 0, 1000, 1000])]);
     const glyphRefs = new Map();
     for (const { page, region, runs, target, matrix = inverse(pdfPageUserSpaceTransform(page)) } of plan) {
         if (!isPdfRef(page.pageRef)) throw new Error('PDF OCR requires an indirect page dictionary');
@@ -184,8 +191,8 @@ export function buildPdfOcrLayers(model, command) {
             return editableBlock(meta) || scope && validBox(bounds) && !intersects(scope, bounds);
         });
         if (!hasBoundary && contents.length && !editing) {
-            const head = add(stream(ascii('q\n'), { EchoInkOCRBoundary:true }));
-            const tail = add(stream(ascii('Q\n'), { EchoInkOCRBoundary:true }));
+            const head = addContent([operation('q')], { EchoInkOCRBoundary:true });
+            const tail = addContent([operation('Q')], { EchoInkOCRBoundary:true });
             contents.unshift(head);
             contents.push(tail);
         }
@@ -228,9 +235,10 @@ export function buildPdfOcrLayers(model, command) {
             const refs = group.map(char => {
                 if (!prepared) return hiddenGlyph;
                 if (!glyphRefs.has(char)) {
-                    const { width, bounds, outline } = prepared.get(char);
-                    const header = [width, 0, ...bounds].map(format).join(' ')+' d1\n';
-                    glyphRefs.set(char, add(stream(ascii(header + (outline ? outline+'\nf\n' : '')))));
+                    const { width, bounds, path } = prepared.get(char);
+                    const outline = path.map(([operatorName, ...operands]) => operation(operatorName, operands));
+                    if (outline.length) outline.push(operation('f'));
+                    glyphRefs.set(char, addContent([operation('d1', [width, 0, ...bounds]), ...outline]));
                 }
                 return glyphRefs.get(char);
             });
@@ -257,24 +265,26 @@ export function buildPdfOcrLayers(model, command) {
             const { size, scale, x, y } = prepared ? visibleTextGeometry(glyphs, prepared, rect)
                 : { size:height, scale:width/(glyphs.length*height)*100, x:rect[0], y:rect[1] };
             const [a,b,c,d,e,f] = matrix;
-            const operator = [a,b,c,d,a*x+c*y+e,b*x+d*y+f].map(format).join(' ');
-            const drawText = 'BT\n'+(visible ? '0' : '3')+' Tr\n'+format(scale)+' Tz\n'+operator+' Tm\n'
-                +encoded.map(({resource,hex}) => '/'+resource+' '+format(size)+' Tf <'+hex+'> Tj').join('\n')+'\nET\n';
-            const rectangle = [rect[0],rect[1],width,height].map(format).join(' ');
-            const paint = visible ? 'q\n'+matrix.map(format).join(' ')+' cm\n'+background.map(format).join(' ')+' rg\n'
-                +rectangle+' re f\nQ\n'+color.map(format).join(' ')+' rg\n' : '';
-            const block = stream(ascii('q\n'+paint+drawText+'Q\n'), {
+            const textMatrix = [a,b,c,d,a*x+c*y+e,b*x+d*y+f];
+            const drawText = [operation('BT'), operation('Tr', [visible ? 0 : 3]), operation('Tz', [scale]),
+                operation('Tm', textMatrix), ...encoded.flatMap(({resource, hex}) => [
+                    operation('Tf', [name(resource), size]), operation('Tj', [Buffer.from(hex, 'hex').toString('latin1')]),
+                ]), operation('ET')];
+            const paint = visible ? [operation('q'), operation('cm', matrix), operation('rg', background),
+                operation('re', [rect[0], rect[1], width, height]), operation('f'),
+                operation('Q'), operation('rg', color)] : [];
+            const block = addContent([operation('q'), ...paint, ...drawText, operation('Q')], {
                 EchoInkOCR:true, EchoInkOCRBounds:transformPdfOcrBox(rect,matrix), EchoInkOCRConfidence:confidence,
                 EchoInkOCRFonts:[...used].map(name),
                 ...(visible ? { EchoInkOCRText:Buffer.from(encodePdfTextStringHex(text),'hex').toString('latin1'),
                     EchoInkOCRBox:rect, EchoInkOCRMatrix:matrix, EchoInkOCRBackground:background, EchoInkOCRColor:color } : {}),
             });
             if (editing) {
-                contents.splice(editIndex, 0, add(block));
-            } else contents.push(add(block));
+                contents.splice(editIndex, 0, block);
+            } else contents.push(block);
         }
         resources.Font = dict(fonts);
         objects.push({ ref:page.pageRef, value:dict({ ...page.dict.entries, Resources:dict(resources), Contents:contents }) });
     }
-    return { objects };
+    return { objects, contentStreams };
 }

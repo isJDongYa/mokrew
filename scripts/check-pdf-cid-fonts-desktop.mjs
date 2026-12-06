@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { cidFixture,cidProbes,assertCidPixels,width,height } from './pdf-cid-font-fixture.mjs';
 
 export const pdfCidFontFixtures = [cidFixture];
-export const pdfCidFontIds = ['PDF-P203',...Array.from({length:10},(_,i)=>'PDF-P'+(207+i)),'PDF-P218','PDF-R045','PDF-R046'];
+export const pdfCidFontIds = ['PDF-P203',...Array.from({length:10},(_,i)=>'PDF-P'+(207+i)),'PDF-P218','PDF-R045','PDF-R046','PDF-R412'];
 
 export async function checkPdfCidFontsDesktop(context) {
   const { openOffice,activeDocument,reopenSavedOffice,saveDocument,evaluate,until,shot,passed,
@@ -38,7 +38,13 @@ export async function checkPdfCidFontsDesktop(context) {
   async function inspectProjection() {
     const snapshot=(await host.runtime.dispatch('document.preview',{id:await activeDocument(),page:1})).content.pages[0];
     const embedded=snapshot.textItems.filter(item=>item.fontSource==='embedded' && item.sourceCodes);
-    assert.ok(embedded.some(item=>item.text.includes('Ω字🚀�') && item.sourceCodes.at(-1).hex==='8200'));
+    const witness='Ω字🚀�';
+    const mixed=embedded.find(item=>item.text===witness);
+    assert.deepEqual(mixed?.sourceCodes.map(item=>[item.hex,item.cid,item.unicodeMapped]),[
+      ['41',100,true],['8101',101,true],['8102',102,true],['8200',103,false],
+    ]);
+    await until(() => evaluate(`${ui(visibleText)}?.textContent.includes(${JSON.stringify(witness)})`),
+      'paint a real text layer using the mixed-width source codes and their ToUnicode results');
     assert.deepEqual(embedded.filter(item=>item.writingMode===1).map(item=>[item.x,item.y]),[[276,268],[276,159],[276,102]]);
     assert.ok(snapshot.textItems.some(item=>item.text==='BA' && item.fontSource==='embedded'));
   }

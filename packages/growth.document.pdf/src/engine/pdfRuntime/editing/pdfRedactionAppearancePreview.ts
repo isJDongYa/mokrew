@@ -5,7 +5,8 @@ import { decodePdfTextString } from '../syntax/pdfTextString.js';
 import { pdfNameValue, pdfNumberArray } from '../syntax/pdfValueAccessors.js';
 import { isPdfStream } from '../syntax/pdfValues.js';
 import { existingPdfAnnotationContext } from './pdfAnnotationEditingContext.js';
-import { maxPdfObjectNumber, pdfDict as dict, pdfName as name, pdfRef as ref, pdfStream as stream } from './pdfSessionMutationValues.js';
+import { pdfAuthoredContentDraft, stagePdfAuthoredContentDrafts } from './pdfAuthoredContentDraft.js';
+import { maxPdfObjectNumber, pdfDict as dict, pdfName as name, pdfRef as ref } from './pdfSessionMutationValues.js';
 
 function exactRgb(value) {
     const rgb = pdfNumberArray(value);
@@ -49,15 +50,16 @@ export function planPdfRedactionAppearancePreview(model, pageNumber, annotationI
     const contents = useOverlay ? '/Overlay Do\n' : fill
         ? fill.join(' ') + ' rg\n' + polygons.map(points => pdfRedactionPath(points,left,bottom)).join('\n') + '\nf\n' : '';
     const resources = useOverlay ? { XObject:dict({ Overlay:entries.RO }) } : {};
-    const snapshot = applyPdfMutationToDocumentModel(model, { objects: [
-        { ref:appearanceRef, value:stream(Buffer.from(contents,'ascii'), {
+    const mutation = stagePdfAuthoredContentDrafts(model, { objects: [
+        { ref:appearanceRef, value:pdfAuthoredContentDraft(contents, {
             Type:name('XObject'), Subtype:name('Form'), FormType:1, BBox:bbox, Resources:dict(resources),
         }) },
         { ref:target, value:dict({ ...entries, Rect:[left+bbox[0],bottom+bbox[1],left+bbox[2],bottom+bbox[3]], AP:dict({ N:appearanceRef }) }) },
     ] });
     const text = useOverlay ? undefined : decodePdfTextString(read('OverlayText'));
     return {
-        model:snapshot, page, polygons, appearance:useOverlay ? 'overlay' : fill ? 'fill' : 'transparent',
+        mutation, model:applyPdfMutationToDocumentModel(model, mutation), page, polygons,
+        appearance:useOverlay ? 'overlay' : fill ? 'fill' : 'transparent',
         ...(text ? { label:{ text, defaultAppearance:read('DA'), repeat:read('Repeat') === true, justify:read('Q') } } : {}),
     };
 }

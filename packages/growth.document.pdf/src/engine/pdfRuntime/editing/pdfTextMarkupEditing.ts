@@ -1,5 +1,6 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/editing/pdfTextMarkupEditing.mjs
+import { pdfAuthoredContentDraft } from './pdfAuthoredContentDraft.js';
 export const PDF_TEXT_MARKUP_TYPES = Object.freeze(['Highlight', 'Underline', 'StrikeOut', 'Squiggly']);
 
 export function validatePdfTextMarkupType(value) {
@@ -52,7 +53,7 @@ export function createPdfTextMarkupAppearanceStream(markupType, quadPoints, colo
         appendLineMarkupPaths(commands, markupType, quadPoints, left, bottom);
     }
     commands.push('Q');
-    return stream(Buffer.from(commands.join('\n'), 'latin1'), {
+    return pdfAuthoredContentDraft(commands.join('\n'), {
         Type: name('XObject'),
         Subtype: name('Form'),
         FormType: 1,
@@ -134,9 +135,6 @@ function dict(entries) {
     return { kind: 'dict', entries };
 }
 
-function stream(data, entries) {
-    return { kind: 'stream', dict: dict(entries), data };
-}
 
 function formatNumber(value) {
     return Number.isInteger(value) ? String(value) : String(Number(value.toFixed(6)));

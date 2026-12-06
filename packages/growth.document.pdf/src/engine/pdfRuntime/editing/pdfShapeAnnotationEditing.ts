@@ -1,5 +1,6 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/editing/pdfShapeAnnotationEditing.mjs
+import { pdfAuthoredContentDraft } from './pdfAuthoredContentDraft.js';
 import { isPdfDict, isPdfName } from '../syntax/pdfValues.js';
 import { pdfPolygonArea } from '../document/pdfAnnotationMeasurement.js';
 import { pdfAnnotationPathCommands, readPdfAnnotationPath } from '../document/pdfAnnotationPath.js';
@@ -96,7 +97,7 @@ export function createPdfShapeAnnotationAppearanceStream(style) {
     }
     const caption = appendPdfMeasurementCaption(commands, style, boxWidth, boxHeight);
     commands.push('Q');
-    return stream(Buffer.from(commands.join('\n'), 'latin1'), {
+    return pdfAuthoredContentDraft(commands.join('\n'), {
         Type: name('XObject'), Subtype: name('Form'), FormType: 1, BBox: [0, 0, boxWidth, boxHeight],
         Resources: dict({ ...caption, ExtGState: dict({ GS0: dict({ Type: name('ExtGState'), CA: style.opacity, ca: style.fillOpacity ?? style.opacity }) }) }),
     });
@@ -197,5 +198,4 @@ function validateRgb(value, label) { if (!Array.isArray(value) || value.length !
 function rgb(value, fallback) { return Array.isArray(value) && value.length === 3 && value.every(Number.isFinite) ? [...value] : fallback ? [...fallback] : undefined; }
 function name(value) { return { kind: 'name', value }; }
 function dict(entries) { return { kind: 'dict', entries }; }
-function stream(data, entries) { return { kind: 'stream', dict: dict(entries), data }; }
 function formatNumber(value) { return Number.isInteger(value) ? String(value) : String(Number(value.toFixed(6))); }

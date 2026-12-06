@@ -3,6 +3,7 @@ import { isPdfDict, isPdfRef, objectKey } from '../syntax/pdfValues.js';
 import { pdfNameValue, pdfNumberArray, resolvePdfValue } from '../syntax/pdfValueAccessors.js';
 import { decodePdfTextString } from '../syntax/pdfTextString.js';
 import { pdfAnnotationCanHavePopup } from '../document/pdfAnnotationTypes.js';
+import { wrapPdfAuthoredContentDraft } from './pdfAuthoredContentDraft.js';
 import { readPdfFileAttachmentBytes } from '../document/pdfAttachmentStructure.js';
 import { parsePdfXfdfAnnotations, serializePdfXfdfAnnotations, xfdfSubtype } from '../document/pdfXfdfAnnotations.js';
 import { createPdfCaretAnnotationAppearanceStream, pdfCaretAnnotationStyle, PDF_CARET_SYMBOLS } from './pdfCaretAnnotationEditing.js';
@@ -16,7 +17,7 @@ import { createPdfFileAttachmentAppearanceStream, createPdfFileAttachmentFileSpe
 import { validatePdfAttachmentContentType, validatePdfAttachmentFilename } from './pdfAttachmentEditing.js';
 import { encodeFormValue as encodeText } from './pdfTextAppearanceEditing.js';
 import { createPdfTextMarkupAppearanceStream, PDF_TEXT_MARKUP_TYPES, pdfTextMarkupRect, validatePdfTextMarkupQuadPoints } from './pdfTextMarkupEditing.js';
-import { maxPdfObjectNumber, pdfDict as dict, pdfName as name, pdfRef as ref, pdfStream as stream } from './pdfSessionMutationValues.js';
+import { maxPdfObjectNumber, pdfDict as dict, pdfName as name, pdfRef as ref } from './pdfSessionMutationValues.js';
 
 const refId = value => isPdfRef(value) ? objectKey(value.objectNumber, value.generationNumber) : undefined;
 const identity = (page, name) => JSON.stringify([page, name]);
@@ -53,8 +54,11 @@ function unboundAppearance(appearance, rendered, target) {
   if (rendered.every((value, index) => value === target[index])) return appearance;
   const dx = Number((rendered[0] - target[0]).toFixed(6));
   const dy = Number((rendered[1] - target[1]).toFixed(6));
-  return stream(Buffer.concat([Buffer.from(`q\n1 0 0 1 ${dx} ${dy} cm\n`, 'ascii'), appearance.data, Buffer.from('\nQ', 'ascii')]),
-    { ...appearance.dict.entries, BBox: [0, 0, target[2] - target[0], target[3] - target[1]] });
+  return wrapPdfAuthoredContentDraft(appearance, [
+    { operator: 'q', operands: [] },
+    { operator: 'cm', operands: [1, 0, 0, 1, dx, dy] },
+  ], [{ operator: 'Q', operands: [] }],
+  { ...appearance.dict.entries, BBox: [0, 0, target[2] - target[0], target[3] - target[1]] });
 }
 
 function buildAnnotation(data, entries, original) {

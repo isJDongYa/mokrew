@@ -23,6 +23,8 @@ import { Host } from '../dist/tree/node_modules/@mokrew/tree/dist/transport.js';
 import { Store } from '../dist/tree/node_modules/@mokrew/storage/dist/index.js';
 import { defaultWorkspaceDirectory } from '../dist/tree/node_modules/@mokrew/growth.workspaces/dist/default-directory.js';
 
+const documentFixture = resolve(process.env.MOKREW_TEST_FIXTURES ?? '../../test_echo_code/test1', 'files', 'sample1.docx');
+
 const defaultWorkspace = mkdtempSync(join(tmpdir(), 'mokrew-architecture-workspace-'));
 process.env.MOKREW_DEFAULT_WORKSPACE_DIR = defaultWorkspace;
 test.after(() => rmSync(defaultWorkspace, { recursive: true, force: true }));
@@ -447,7 +449,7 @@ export function healthy(owner) {
   const workspace = join(area, 'workspace');
   mkdirSync(workspace);
   const path = join(workspace, 'fixture.docx');
-  copyFileSync(resolve('../../test_echo_code/test1/files/sample1.docx'), path);
+  copyFileSync(documentFixture, path);
   const { RunningTree: Installed } = await import(pathToFileURL(join(packages, '@mokrew/tree/dist/startup.js')));
   const app = new Installed(join(area, 'state'));
   try {
@@ -599,7 +601,7 @@ test('real DOCX edits survive an unsuccessful provider replacement and reopen on
   const runtime = new RunningTree(join(home, 'data'));
   const contract = documentEngine('docx');
   const fixture = join(home, 'fixture.docx');
-  copyFileSync(resolve('../../test_echo_code/test1/files/sample1.docx'), fixture);
+  copyFileSync(documentFixture, fixture);
   try {
     const activeFormats = () => runtime.tree.instances().filter(item => item.id.startsWith('mokrew.document.'));
     assert.deepEqual(activeFormats(), []);
@@ -647,7 +649,7 @@ test('document state is upgraded before listeners open and invalid state release
   const home = scratch(t);
   const data = join(home, 'state');
   const path = join(home, 'fixture.docx');
-  copyFileSync(resolve('../../test_echo_code/test1/files/sample1.docx'), path);
+  copyFileSync(documentFixture, path);
   const initial = new RunningTree(data);
   let id;
   try {

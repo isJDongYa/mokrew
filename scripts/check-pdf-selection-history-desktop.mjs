@@ -16,6 +16,13 @@ export async function checkPdfSelectionHistoryDesktop(context) {
   const button=(label)=>'button[aria-label="'+label+'"]:not(:disabled)';
   const undo=()=>hit('undo the native PDF command','.office-quick-actions '+button('撤销'));
   const redo=()=>hit('redo the native PDF command','.office-quick-actions '+button('重做'));
+  const history = (cursor, canUndo, canRedo) => until(async () => {
+    const state = await host.runtime.dispatch('document.status', { id:await activeDocument() });
+    const ribbon = await evaluate(`['撤销','重做'].map(label =>
+      document.querySelector('.office-quick-actions button[aria-label="' + label + '"]')?.disabled)`);
+    return state.cursor === cursor && state.canUndo === canUndo && state.canRedo === canRedo
+      && ribbon[0] === !canUndo && ribbon[1] === !canRedo;
+  }, 'the visible undo and redo commands match the native transaction cursor at ' + cursor);
   let w=410,h=310;
   async function open(name,tab) {
     await openOffice(name,canvas);
@@ -63,19 +70,24 @@ export async function checkPdfSelectionHistoryDesktop(context) {
 
   await resize(1440,1000);
   await open(vectorAppearanceFixture,'编辑');
+  await history(0,false,false);
   const green=[31,128,46], white=[255,255,255], red=[204,51,38];
   await choose(40,89,'自由路径');
   const source=await evaluate(`${ui(status)}.dataset.pathSource`);
   await hit('delete the selected native path',button('删除选中图形'));
   await pixel(40,89,white);
+  await history(1,true,false);
   await undo();
+  await history(0,false,true);
   await pixel(40,89,green);
   await until(()=>evaluate(`${ui(status)}?.dataset.pathSource===${JSON.stringify(source)}
     && Boolean(${ui(page+' .pdf-object-selection[data-kind=path]')})`),'restore native path provenance and visible highlight');
   await shot('checklist-pdf-selection-undo-path');
   await redo();
+  await history(1,true,false);
   await pixel(40,89,white);
   await until(()=>evaluate(`${ui(status)}?.hidden===true`),'restore the post-deletion empty selection');
+  passed('PDF-U010');
 
   await toggleMax(false);
   w=612; h=792;

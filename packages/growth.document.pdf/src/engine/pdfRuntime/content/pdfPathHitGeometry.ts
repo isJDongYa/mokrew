@@ -26,10 +26,10 @@ export function createPdfPathHitCollector() {
             if (operator==='q') stack.push(clips);
             else if (operator==='Q') clips=stack.length ? stack.pop() : [];
         },
-        observe(commands,state,reference,operatorIndex,span,vectorLayer,paintOrder) {
+        observe(commands,state,reference,operatorIndex,span,vectorLayer,paintOrder,astSelection) {
             for (const command of commands) {
                 if (command.type==='beginPath') {
-                    draft={reference,first:operatorIndex,span,matrix:[...state.ctm],points:[],free:false};
+                    draft={reference,first:operatorIndex,span,matrix:[...state.ctm],points:[],free:false,astSelection};
                     continue;
                 }
                 if (!draft) continue;
@@ -54,6 +54,8 @@ export function createPdfPathHitCollector() {
                             items.push({points:draft.points,matrix:draft.matrix,fill,stroke,clips:usedClips,
                                 source:{streamObjectNumber:reference.objectNumber,streamGenerationNumber:reference.generationNumber,
                                     startOperatorIndex:draft.first,operatorIndex,start:draft.span.start,end:span.end,paintOrder,
+                                    ...astSelection,
+                                    ...(draft.astSelection ? { startNodeId:draft.astSelection.nodeId } : {}),
                                     ...(vectorLayer ? { vectorLayer:true } : {})},
                             });
                         }
