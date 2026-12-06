@@ -8,6 +8,7 @@
       "version": 1,
       "interaction": "call",
       "operations": [
+        "appendFileSync",
         "createReadStream",
         "existsSync",
         "mkdirSync",

@@ -2005,7 +2005,13 @@ try {
   assert.ok(matchingCall.result.detailResource);
   await evaluate(`${callRow(3)}.querySelector('.tool-disclosure').click()`);
   await evaluate(`${callRow(4)}.querySelector('.tool-disclosure').click()`);
-  await until(() => evaluate(`${callRow(4)}.querySelectorAll('.tool-result-list .search-hit').length === 160`), 'compacted search returns its full matching rows');
+  const nextOutputPage = `${callRow(4)}.querySelector('.tool-load-state:not([hidden]) button[aria-label="Next page"]:not(:disabled)')`;
+  await until(() => evaluate(`Boolean(${nextOutputPage})`), 'externalized search offers another page');
+  await until(() => evaluate(`(() => {
+    if (${callRow(4)}.querySelectorAll('.tool-result-list .search-hit').length === 160) return true;
+    ${nextOutputPage}?.click();
+    return false;
+  })()`), 'externalized search restores its matching rows after reading the pages');
   assert.ok(await evaluate(`(() => {
     const body = ${callRow(4)}.querySelector('.tool-body');
     const hit = body.querySelector('.search-hit');

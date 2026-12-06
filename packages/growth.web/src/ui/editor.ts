@@ -365,8 +365,9 @@ export function createEditorPanel(app: Workbench, tab: Tab, host: HTMLElement): 
     if (!reveal() && previewLabel) setPreview(Boolean(buffer.preview));
     else remember();
   }
-  function read(choice?: TextEncoding) {
-    return invoke(app, 'file_read', { path, lines: Number.MAX_SAFE_INTEGER, encoding: choice }, tab.workspaceId);
+  async function read(choice?: TextEncoding) {
+    const result = await app.fileText({ path, encoding: choice }, { workspace: tab.workspaceId });
+    return { ...result, text: result.text.replace(/\r\n|\r/g, '\n') };
   }
   function applyRead(result: ToolResult, choice?: TextEncoding): void {
     if (!buffer) return;

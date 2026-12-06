@@ -5,8 +5,9 @@ import type { FileEnvironment, ProcessEnvironment } from '@mokrew/contracts/envi
 import { fileKind } from '@mokrew/contracts/file-format';
 import { decoded } from '@mokrew/contracts/file-text';
 import type { ToolResult } from '@mokrew/contracts/schema';
-import { optionalString } from '@mokrew/contracts/schema';
+import { errorText, optionalString } from '@mokrew/contracts/schema';
 import { tool } from '@mokrew/contracts/tool';
+import type { ToolContext } from '@mokrew/contracts/tool';
 import type { ToolKit } from '@mokrew/growth.tools/toolkit';
 
 const gitQueries = ['git-version', 'git-root', 'git-branch', 'git-head', 'git-log', 'git-status',
@@ -88,7 +89,8 @@ function search(files: FileEnvironment, root: string, kind: 'find' | 'grep', pat
   return ok(rows.join('\n'), { hits, visited, truncated });
 }
 
-async function git(files: FileEnvironment, processes: ProcessEnvironment, args: string[], cwd: string, signal: AbortSignal): Promise<ToolResult> {
+async function git(files: FileEnvironment, processes: ProcessEnvironment, tools: Pick<ToolKit, 'capture'>,
+  query: keyof typeof commands, cwd: string, context: ToolContext): Promise<ToolResult & { count: number; preview: string }> {
   const installed = process.platform === 'win32'
     ? [process.env.ProgramFiles, process.env['ProgramFiles(x86)']].filter(Boolean).map(root => join(root!, 'Git', 'cmd', 'git.exe'))
     : process.platform === 'darwin' ? ['/usr/bin/git', '/opt/homebrew/bin/git', '/usr/local/bin/git'] : ['/usr/bin/git', '/bin/git', '/usr/local/bin/git'];
@@ -99,40 +101,66 @@ async function git(files: FileEnvironment, processes: ProcessEnvironment, args: 
     GIT_TERMINAL_PROMPT: '0', GIT_NO_LAZY_FETCH: '1', GIT_OPTIONAL_LOCKS: '0', GIT_ALLOW_PROTOCOL: '',
   };
   if (process.platform === 'win32') env.SystemRoot = process.env.SystemRoot;
+  const args = commands[query];
+  const { signal } = context;
   const deadline = AbortSignal.timeout(8_000);
   return new Promise((resolveResult, reject) => {
     const child = processes.spawn(executable, ['--no-pager', '--no-optional-locks', '-c', 'core.fsmonitor=false', ...args], {
       cwd, env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, signal: AbortSignal.any([signal, deadline]),
     });
-    let bytes = 0;
-    const output: Buffer[] = [];
-    const diagnostics: Buffer[] = [];
-    let failure: Error | undefined;
-    for (const [stream, chunks] of [[child.stdout, output], [child.stderr, diagnostics]] as const) {
+    const output = tools.capture(context, query + '.txt');
+    const diagnostics = tools.capture(context, query + '-stderr.txt');
+    let lines = 0;
+    let last: number | undefined;
+    let failure: unknown;
+    let writeFailed = false;
+    for (const [stream, capture] of [[child.stdout, output], [child.stderr, diagnostics]] as const) {
       stream.on('data', (chunk: Buffer) => {
-        if (failure) return;
-        bytes += chunk.length;
-        if (bytes > 32_768) { failure = new Error('Git 查询结果超出大小限制。'); child.kill() }
-        else chunks.push(chunk);
+        if (writeFailed) return;
+        try {
+          capture.write(chunk);
+          if (capture === output && chunk.length) {
+            for (const byte of chunk) if (byte === 10) lines++;
+            last = chunk.at(-1);
+          }
+        } catch (error) {
+          writeFailed = true;
+          failure = error;
+          child.kill();
+        }
       });
     }
     child.once('error', error => { failure ??= error });
     child.once('close', code => {
-      if (signal.aborted) { reject(signal.reason); return }
-      if (deadline.aborted) { reject(new Error('Git 查询超时。')); return }
-      if (failure) { reject(failure); return }
-      const text = Buffer.concat(output).toString('utf8').trim();
-      if (code === 0) resolveResult(ok(text));
-      else {
-        const diagnostic = Buffer.concat(diagnostics).toString('utf8').trim();
-        if (code === 1 && args[0] === 'symbolic-ref' && !diagnostic) resolveResult(ok('HEAD 处于分离状态。', null));
-        else resolveResult({ ok: false, text: diagnostic || 'Git 查询失败。' });
+      try {
+        signal.throwIfAborted();
+        if (writeFailed) throw failure;
+        const stdout = output.finish();
+        const stderr = diagnostics.finish();
+        const count = lines + (last !== undefined && last !== 10 ? 1 : 0);
+        const detached = code === 1 && query === 'git-branch' && !stderr.bytes;
+        const success = !failure && !deadline.aborted && (code === 0 || detached);
+        const lastLine = stdout.text.lastIndexOf('\n');
+        const preview = (stdout.resource && lastLine >= 0 ? stdout.text.slice(0, lastLine + 1) : stdout.text).trim();
+        const outputFiles = [stdout, stderr].flatMap(capture => capture.resource ? [{
+          name: capture.resource.name, resource: capture.resource.id, bytes: capture.bytes, preview: capture.text,
+        }] : []);
+        const summary = success ? (detached ? 'HEAD 处于分离状态。' : preview)
+          : [deadline.aborted ? 'Git 查询超时。' : failure ? errorText(failure) : 'Git 查询失败。', stderr.text.trim(), preview].filter(Boolean).join('\n');
+        const refs = outputFiles.map(file => file.name + ' 使用 file_read 读取资源 ' + file.resource);
+        resolveResult({ ok: success, failure: success ? undefined : deadline.aborted ? 'timed-out' : 'failed',
+          text: [summary, ...refs].filter(Boolean).join('\n'), value: detached ? null : preview, count, preview,
+          ...(outputFiles.length ? { outputFiles, resources: outputFiles.map(file => file.resource) } : {}) });
+      } catch (error) {
+        output.discard();
+        diagnostics.discard();
+        reject(error);
       }
     });
   });
 }
 
-export function installQueries(tools: Pick<ToolKit, 'path' | 'plan' | 'register'>,
+export function installQueries(tools: Pick<ToolKit, 'path' | 'plan' | 'register' | 'capture'>,
   files: FileEnvironment, processes: ProcessEnvironment, workspace: (id: string) => string | undefined): void {
   tools.register(tool('terminal_query', '运行内置只读查询。pwd、ls、stat、find（路径字面搜索）、grep（文本字面搜索）、cat、head、tail、wc、sha256 查询目录和文件。which、whoami、date、runtime 查询运行环境。git-status 汇总已暂存、未暂存和未跟踪文件，也可查询 Git 版本、仓库根目录、分支、HEAD、日志和已跟踪文件。', {
     query: { type: 'string', enum: queries }, cwd: { type: 'string' }, path: { type: 'string' },
@@ -200,20 +228,24 @@ export function installQueries(tools: Pick<ToolKit, 'path' | 'plan' | 'register'
           return ok(JSON.stringify(value), value);
         }
         const selection = query === 'tail' ? lines.slice(-limit) : lines.slice(0, limit);
-        const output = selection.join('\n').slice(0, 20_000);
+        const output = selection.join('\n');
         return ok(output, { path: target, totalLines: lines.length, shownLines: selection.length });
       }
       if (query === 'git-status') {
-        const parts = [['staged', '已暂存', commands['git-staged']], ['unstaged', '未暂存', commands['git-unstaged']],
-          ['untracked', '未跟踪', commands['git-untracked']]] as const;
+        const parts = [['staged', '已暂存', 'git-staged'], ['unstaged', '未暂存', 'git-unstaged'],
+          ['untracked', '未跟踪', 'git-untracked']] as const;
         const results = await Promise.all(parts.map(async ([key, label, command]) =>
-          [key, label, await git(files, processes, command, cwd, context.signal)] as const));
+          [key, label, await git(files, processes, tools, command, cwd, context)] as const));
         const failure = results.find(([, , result]) => !result.ok);
-        if (failure) return failure[2];
-        const value = Object.fromEntries(results.map(([key, , result]) => [key, result.text ? result.text.split('\n') : []]));
-        return ok(results.map(([, label, result]) => label + '\n' + (result.text || '（无）')).join('\n\n'), value);
+        const previews = Object.fromEntries(results.map(([key, , result]) => [key, result.preview ? result.preview.split('\n') : []]));
+        const counts = Object.fromEntries(results.map(([key, , result]) => [key, result.count]));
+        const outputFiles = results.flatMap(([, , result]) => result.outputFiles ?? []);
+        return { ok: !failure, failure: failure?.[2].failure,
+          text: results.map(([, label, result]) => label + ' ' + result.count + ' 项\n' + (result.text || '（无）')).join('\n\n'),
+          value: { ...previews, counts }, ...(outputFiles.length ? { outputFiles, resources: outputFiles.map(item => item.resource) } : {}) };
       }
-      return git(files, processes, commands[query], cwd, context.signal);
+      const { count: _count, preview: _preview, ...result } = await git(files, processes, tools, query, cwd, context);
+      return result;
     });
   }, true));
 }

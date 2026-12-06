@@ -4,28 +4,31 @@ import type { FileEnvironment, ProcessEnvironment } from '@mokrew/contracts/envi
 import type { Operations } from '@mokrew/contracts/operations';
 import type { ShellLaunch } from '@mokrew/contracts/programs';
 import { record, string } from '@mokrew/contracts/schema';
-import { sessionOwner, tool } from '@mokrew/contracts/tool';
+import type { ToolResult } from '@mokrew/contracts/schema';
+import { sessionOwner, tool, ToolExecutionError } from '@mokrew/contracts/tool';
 import type { ToolKit } from '@mokrew/growth.tools/toolkit';
 import type { Environment } from '@mokrew/growth.environment/environment';
 import type { ToolContext } from '@mokrew/contracts/tool';
+import type { CapturedText } from '@mokrew/growth.resources/resources';
 import type { IPty } from 'node-pty';
 import { installQueries } from './query.js';
 
+type CommandExit = { code: number | null; signal: string | null };
+
 function shellRun(processes: ProcessEnvironment, launch: ShellLaunch, cwd: string, signal: AbortSignal,
   track: () => () => void, onOutput: (channel: 'stdout' | 'stderr', chunk: Buffer) => void):
-Promise<{ stdout: string; stderr: string; code: number | null; signal: string | null }> {
+Promise<CommandExit> {
   signal.throwIfAborted();
   return new Promise((resolveResult, reject) => {
     const child = processes.startCommand(launch.path, launch.args, cwd, launch.env);
     if (child.pid) child.once('close', track());
-    const stdout: Buffer[] = [];
-    const stderr: Buffer[] = [];
     const abort = () => { if (child.connected) child.disconnect() };
     const end = () => signal.removeEventListener('abort', abort);
-    let result: { code: number | null; signal: string | null } | undefined;
+    let result: CommandExit | undefined;
+    let failure: Error | undefined;
     child.on('message', message => {
       if (!message || typeof message !== 'object') return;
-      if ('error' in message) { reject(new Error(String(message.error))); return }
+      if ('error' in message) { failure ??= new Error(String(message.error)); return }
       if ('code' in message && 'signal' in message) {
         result = { code: typeof message.code === 'number' ? message.code : null,
           signal: typeof message.signal === 'string' ? message.signal : null };
@@ -33,16 +36,32 @@ Promise<{ stdout: string; stderr: string; code: number | null; signal: string | 
     });
     signal.addEventListener('abort', abort, { once: true });
     if (signal.aborted) abort();
-    child.stdout!.on('data', (data: Buffer) => { stdout.push(data); onOutput('stdout', data) });
-    child.stderr!.on('data', (data: Buffer) => { stderr.push(data); onOutput('stderr', data) });
+    for (const channel of ['stdout', 'stderr'] as const) child[channel]!.on('data', (data: Buffer) => {
+      if (failure) return;
+      try { onOutput(channel, data) }
+      catch (error) { failure = error instanceof Error ? error : new Error(String(error)); abort() }
+    });
     child.once('error', error => { end(); reject(error) });
     child.once('close', () => {
       end();
       if (signal.aborted) { reject(signal.reason); return }
+      if (failure) { reject(failure); return }
       if (!result) { reject(new Error('命令进程退出时未返回结果')); return }
-      resolveResult({ stdout: Buffer.concat(stdout).toString(), stderr: Buffer.concat(stderr).toString(), ...result });
+      resolveResult(result);
     });
   });
+}
+
+function commandOutput(stdout: CapturedText, stderr: CapturedText, exit: CommandExit | undefined): ToolResult {
+  const outputFiles = [stdout, stderr].flatMap(stream => stream.resource ? [{
+    resource: stream.resource.id, name: stream.resource.name, bytes: stream.bytes, preview: stream.text,
+  }] : []);
+  const text = stdout.text + (stderr.text ? '\n' + stderr.text : '');
+  const refs = outputFiles.map(file => file.name + ' 使用 file_read 读取资源 ' + file.resource);
+  return { ok: exit?.code === 0, failure: exit?.code === 0 ? undefined : exit ? 'failed' : 'cancelled',
+    text: refs.length ? [text, ...refs].join('\n') : text,
+    value: { stdout: stdout.text, stderr: stderr.text, code: exit?.code ?? null, signal: exit?.signal ?? null },
+    ...(outputFiles.length ? { outputFiles, resources: outputFiles.map(file => file.resource) } : {}) };
 }
 
 const text = { type: 'string' };
@@ -61,7 +80,7 @@ function belongsTo(terminal: Terminal, owner: TerminalOwner): boolean {
 export class Terminals {
   private readonly terminals = new Map<string, Terminal>();
   readonly listeners = new Set<() => void>();
-  constructor(readonly tools: Pick<ToolKit, 'path' | 'plan' | 'register' | 'output'>, readonly catalog: Pick<Catalog, 'workspace'>,
+  constructor(readonly tools: Pick<ToolKit, 'path' | 'plan' | 'register' | 'output' | 'capture'>, readonly catalog: Pick<Catalog, 'workspace'>,
     private readonly files: FileEnvironment, private readonly processes: ProcessEnvironment,
     private readonly environment: Pick<Environment, 'prepareShell' | 'track'>,
     readonly context: (args: Record<string, unknown>, signal: AbortSignal) => ToolContext) {
@@ -77,9 +96,25 @@ export class Terminals {
       return tools.plan(context, false, async () => {
         const workspaceId = context.session.workspaceId;
         const prepared = await this.environment.prepareShell(workspaceId, command, context.signal);
-        const result = await shellRun(this.processes, prepared.launch, target, context.signal, () => this.track(prepared, workspaceId), (channel, chunk) =>
-          tools.output(context, channel, chunk));
-        return { ok: result.code === 0, text: result.stdout + (result.stderr ? '\n' + result.stderr : ''), value: result };
+        const streams = { stdout: tools.capture(context, 'stdout.txt'), stderr: tools.capture(context, 'stderr.txt') };
+        try {
+          const exit = await shellRun(this.processes, prepared.launch, target, context.signal, () => this.track(prepared, workspaceId), (channel, chunk) => {
+            streams[channel].write(chunk);
+            tools.output(context, channel, chunk);
+          });
+          return commandOutput(streams.stdout.finish(), streams.stderr.finish(), exit);
+        } catch (error) {
+          try {
+            if (context.signal.aborted) {
+              const result = commandOutput(streams.stdout.finish(), streams.stderr.finish(), undefined);
+              throw new ToolExecutionError(error, result);
+            }
+            throw error;
+          } finally {
+            streams.stdout.discard();
+            streams.stderr.discard();
+          }
+        }
       }, [{ kind: 'operation', value: ruleKey, label: target + '\n' + command }]);
     }));
   }

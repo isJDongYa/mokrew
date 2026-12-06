@@ -29,7 +29,7 @@ type Popup =
   | { kind: 'command'; input: string; caret: number; at: number; result?: string[]; page: number; error?: string }
   | { kind: 'menu'; items: Choice[]; at: number; caption?: string; anchor?: Rect }
   | { kind: 'value'; label: string; input: string; secret?: boolean; apply(value: string): unknown | Promise<unknown> }
-  | { kind: 'result'; lines: string[]; page: number };
+  | { kind: 'result'; lines: string[]; page: number; filePage?: true; next?: () => Promise<void> };
 type Draft = { text: string; references: ConversationReference[]; replace?: { turnId: string; requestId: string }; template?: string; requestId?: string };
 type Preference = { layout: Layout; lang: Language; theme: 'dark' | 'light'; folds: string[];
   position?: Record<string, number>; home?: SessionHome; homePermissions?: Record<string, PermissionMode> };
@@ -123,6 +123,14 @@ class Tui implements WorkbenchActions {
     this.popup = { kind: 'value', label, input, apply, secret };
   }
   private result(lines: string[]): void { this.popup = { kind: 'result', lines, page: 0 } }
+  private async readFilePage(target: { path: string } | { resource: string },
+    scope: { workspace?: string; session?: string }, cursor?: string): Promise<void> {
+    const report = await this.call<ToolResult>('tool.invoke', { name: 'file_read', ...scope, input: { ...target, cursor } });
+    if (!report.ok) throw new Error(report.text);
+    const next = report.page?.nextCursor;
+    this.popup = { kind: 'result', lines: report.text.split(/\r\n|\r|\n/u), page: 0, filePage: true,
+      next: next ? () => this.readFilePage(target, scope, next) : undefined };
+  }
   private openResult(view: ResultView, workspaceId?: string): void {
     this.open({ ...view, workspaceId: view.type === 'webpage' ? undefined : workspaceId });
   }
@@ -132,6 +140,8 @@ class Tui implements WorkbenchActions {
       const doc = await this.call<{ id: string; name: string }>('document.open',
         { resource: id, session: session?.id, workspace: session?.workspaceId });
       this.openResult({ type: 'document', resource: doc.id, name: doc.name }, session?.workspaceId);
+    } else if (asset.mime.startsWith('text/') || asset.mime.split(';', 1)[0] === 'application/json') {
+      await this.readFilePage({ resource: id }, { session: session?.id, workspace: session?.workspaceId ?? asset.workspaceId });
     } else this.result([asset.name, asset.mime, asset.path]);
   }
   private navigation(): void {
@@ -541,11 +551,7 @@ class Tui implements WorkbenchActions {
         { label: this.tr('close'), use: () => this.call('browser.close', { id }) },
       ]);
     } else if (tab.type === 'file' && tab.resource) {
-      const report = await this.call<ToolResult>('tool.invoke', {
-        name: 'file_read', workspace, input: { path: tab.resource },
-      });
-      if (!report.ok) throw new Error(report.text);
-      this.result(report.text.split('\n'));
+      await this.readFilePage({ path: tab.resource }, { workspace });
     } else if (tab.type === 'document' && tab.resource) {
       const reply = await this.call<{ content: Record<string, unknown> }>('document.preview', {
         id: tab.resource, workspace, page: 1,
@@ -581,6 +587,7 @@ class Tui implements WorkbenchActions {
       return;
     }
     if (popup.kind === 'result' || popup.result) {
+      if (popup.kind === 'result' && key.name === 'return' && popup.next) { await popup.next(); return }
       if (key.name === 'pageup') popup.page = Math.max(0, popup.page - 1);
       else if (key.name === 'pagedown') popup.page += 1;
       if (popup.kind === 'result' || !text || key.ctrl) return;
@@ -908,11 +915,19 @@ class Tui implements WorkbenchActions {
       } else if (popup.kind === 'value') lines.push({ text: popup.label, tone: 'muted' },
         { text: popup.secret ? '•'.repeat(popup.input.length) + '▏' : popup.input + '▏', tone: 'active' });
       if (popup.kind === 'result' || popup.kind === 'command' && popup.result) {
-        const items = popup.kind === 'result' ? popup.lines : popup.result!;
+        let items = popup.kind === 'result' ? popup.lines : popup.result!;
+        const next = popup.kind === 'result' && popup.next;
+        if (popup.kind === 'result' && popup.filePage) {
+          const width = Math.min(columns - 3, Math.max(24, Math.floor(columns * 0.8))) - 3;
+          items = items.flatMap(text => wrap(text, width));
+        }
         const total = Math.max(1, Math.ceil(items.length / maximum));
         popup.page = Math.min(popup.page, total - 1);
         lines.push(...items.slice(popup.page * maximum, (popup.page + 1) * maximum).map(text => ({ text })));
-        if (total > 1) lines.push({ text: (popup.page + 1) + '/' + total, tone: 'muted' });
+        if (total > 1 || next) lines.push({ text: [
+          total > 1 ? (popup.page + 1) + '/' + total : '',
+          next ? this.tr('nextPage') + ' ↵' : '',
+        ].filter(Boolean).join('  '), tone: 'muted' });
       }
       const size = { width: Math.min(columns - 3, Math.max(24, Math.floor(columns * 0.8))), height: Math.min(rows - 2, lines.length + 2) };
       const anchor = popup.kind === 'menu' ? popup.anchor : undefined;

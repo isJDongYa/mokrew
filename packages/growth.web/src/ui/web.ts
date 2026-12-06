@@ -12,7 +12,7 @@ import { browserSearchEngine } from '@mokrew/contracts/browser-search';
 import { obj } from '@mokrew/contracts/json-values';
 import { availableViews, say, viewTab } from '@mokrew/workbench/workbench-ui';
 import type { Language, Label, Snapshot } from '@mokrew/workbench/workbench-ui';
-import type { Resource, ResultView, Session, WorkbenchRecord } from '@mokrew/contracts/schema';
+import type { Resource, ResultView, Session, ToolResult, WorkbenchRecord } from '@mokrew/contracts/schema';
 import type { ConversationReference } from '@mokrew/contracts/references';
 import { referenceKey, referenceLabel } from '@mokrew/contracts/references';
 import { Popups, button, cursor, element, field, icon, input, resourceIcon } from './dom.js';
@@ -332,12 +332,26 @@ export class Workbench {
   async objectUrl(id: string): Promise<string> {
     return URL.createObjectURL(await this.resourceBlob(id));
   }
-  async resultDetails<T>(id: string, signal?: AbortSignal): Promise<T> {
-    const response = await fetch('/api/resource/' + encodeURIComponent(id), {
-      headers: this.headers(), credentials: 'omit', signal,
-    });
-    if (!response.ok) throw new Error(this.tr('resourceUnavailable'));
-    return response.json() as Promise<T>;
+  async filePage(input: Record<string, unknown>, scope: { workspace?: string; session?: string }, signal?: AbortSignal): Promise<ToolResult> {
+    const report = await this.api<ToolResult>('tool.invoke', { name: 'file_read', input, ...scope }, signal);
+    if (!report.ok) throw new Error(report.text);
+    if (!report.page || (report.page.nextCursor && report.page.nextCursor === input.cursor)) throw new Error(this.tr('resourceUnavailable'));
+    return report;
+  }
+  async fileText(input: Record<string, unknown>, scope: { workspace?: string; session?: string }, signal?: AbortSignal): Promise<ToolResult> {
+    const first = await this.filePage({ ...input, maxBytes: 16_384 }, scope, signal);
+    const chunks = [first.text];
+    let cursor = first.page!.nextCursor;
+    while (cursor) {
+      const next = await this.filePage({ ...input, cursor, maxBytes: 16_384 }, scope, signal);
+      chunks.push(next.text);
+      cursor = next.page!.nextCursor;
+    }
+    return { ...first, text: chunks.join(''), page: undefined };
+  }
+  async resultDetails<T>(id: string, workspace?: string, signal?: AbortSignal): Promise<T> {
+    const result = await this.fileText({ resource: id }, { workspace }, signal);
+    return JSON.parse(result.text) as T;
   }
   async upload(file: File, workspace?: string): Promise<Resource> {
     const bytes = new Uint8Array(await file.arrayBuffer());

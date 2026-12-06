@@ -2145,7 +2145,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     async read(path) {
       const inspected = await invoke(app, 'file_inspect', { path }, scope.workspace, viewEvents.signal);
       if (number(obj(inspected.value).size) > 262_144) throw new Error('Real-time data source is unavailable');
-      const source = await invoke(app, 'file_read', { path, lines: Number.MAX_SAFE_INTEGER, encoding: 'utf-8' }, scope.workspace, viewEvents.signal);
+      const source = await app.fileText({ path, encoding: 'utf-8' }, { workspace: scope.workspace }, viewEvents.signal);
       return source.text;
     },
     changed() { sheetView?.refreshLiveValues() },

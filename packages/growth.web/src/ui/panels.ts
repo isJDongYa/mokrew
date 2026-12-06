@@ -31,7 +31,7 @@ export async function invoke(app: Workbench, name: string, params: Record<string
   signal?: AbortSignal): Promise<ToolResult> {
   const report = await app.api<ToolResult>('tool.invoke', { name, input: params, workspace }, signal);
   if (!report.ok) throw new Error(report.text);
-  return report.detailResource ? app.resultDetails<ToolResult>(report.detailResource, signal) : report;
+  return report.detailResource ? app.resultDetails<ToolResult>(report.detailResource, workspace, signal) : report;
 }
 export function output<T>(report: ToolResult): T {
   return report.value as T;

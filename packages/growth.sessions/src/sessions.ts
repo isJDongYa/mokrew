@@ -11,7 +11,7 @@ import { referenceLabel, resourceReferenceIds } from '@mokrew/contracts/referenc
 import type { Template } from '@mokrew/contracts/schema';
 import type { Store } from '@mokrew/storage';
 import type { ToolKit } from '@mokrew/growth.tools/toolkit';
-import { tool } from '@mokrew/contracts/tool';
+import { tool, ToolExecutionError } from '@mokrew/contracts/tool';
 import type { PreparedTool, ToolContext } from '@mokrew/contracts/tool';
 import { approvalSelection, approvalTargets, approved, authorization, newAuthorization, rememberApproval, sameApprovalTargets } from './approvals.js';
 import { installSessionTools } from './collaboration.js';
@@ -54,10 +54,11 @@ function completeCall(call: ToolCall, result: ToolResult): void {
   delete call.uncertainty;
 }
 function unknownEffect(next: State, session: Session, turn: Turn, call: ToolCall,
-  uncertainty: NonNullable<ToolCall['uncertainty']>): ToolResult {
-  const result: ToolResult = { ok: false, failure: uncertainty === 'interrupted' ? 'failed' : uncertainty,
-    text: uncertainty === 'timed-out' ? '工具执行超时，操作结果无法确认'
-      : uncertainty === 'cancelled' ? '工具执行已取消，操作结果无法确认' : '工具执行中断，操作结果无法确认' };
+  uncertainty: NonNullable<ToolCall['uncertainty']>, partial?: ToolResult): ToolResult {
+  const status = uncertainty === 'timed-out' ? '工具执行超时，操作结果无法确认'
+    : uncertainty === 'cancelled' ? '工具执行已取消，操作结果无法确认' : '工具执行中断，操作结果无法确认';
+  const result: ToolResult = { ...partial, ok: false, failure: uncertainty === 'interrupted' ? 'failed' : uncertainty,
+    text: partial?.text ? status + '\n' + partial.text : status };
   completeCall(call, result);
   call.uncertainty = uncertainty;
   const previous = next.effects.find(item => item.sessionId === session.id && item.turnId === turn.id && item.callId === call.id);
@@ -669,13 +670,18 @@ export class Sessions {
       if (!canExecute) return false;
       let result: ToolResult;
       try {
-        result = this.toolkit.compactResult(await planned.execute(), context);
+        result = await planned.execute();
       } catch (error) {
         if (this.closing) return false;
         const timedOut = error instanceof Error && error.name === 'TimeoutError';
+        const partial = error instanceof ToolExecutionError ? error.result : undefined;
+        const failure = { ...partial, ok: false, failure: timedOut ? 'timed-out' : signal.aborted ? 'cancelled' : 'failed',
+          text: [errorText(error), partial?.text].filter(Boolean).join('\n') } as const;
+        const bounded = this.toolkit.compactResult(failure, context);
         if ((signal.aborted || timedOut) && (!this.toolkit.isReadOnly(call.name) || !planned.canRetry)) {
           this.change(session.id, turn.id, (next, live, active) => {
-            const uncertain = unknownEffect(next, live, active, this.lastCall(active, index), timedOut ? 'timed-out' : 'cancelled');
+            const uncertain = unknownEffect(next, live, active, this.lastCall(active, index), timedOut ? 'timed-out' : 'cancelled',
+              partial || bounded.detailResource ? bounded : undefined);
             if (!signal.aborted) {
               for (const entry of toolsIn(active)) if (entry.state !== 'done') completeCall(entry, interruptedTurn);
               this.finish(next, live, active, 'failed', uncertain.text);
@@ -684,7 +690,7 @@ export class Sessions {
           if (!signal.aborted) return false;
           throw error;
         }
-        result = { ok: false, failure: timedOut ? 'timed-out' : signal.aborted ? 'cancelled' : 'failed', text: errorText(error) };
+        result = bounded;
       }
       if (this.closing) return false;
       this.recordResult(session.id, turn.id, index, result);

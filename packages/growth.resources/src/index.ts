@@ -5,6 +5,7 @@ import { file } from '@mokrew/contracts/environment-traits';
 import type { Wiring } from '@mokrew/growth';
 import type { GrowthContext } from '@mokrew/growth/module';
 export function start(wiring: Wiring, { store }: GrowthContext) {
-  const owner = new Resources(store, wiring.use(file), wiring.use(workspace), (id, sessionId) => wiring.use(sessionSharing).referenceShared(id, sessionId));
+  const files = wiring.use({ ...file, operations: ['appendFileSync', ...file.operations] });
+  const owner = new Resources(store, files, wiring.use(workspace), (id, sessionId) => wiring.use(sessionSharing).referenceShared(id, sessionId));
   return Object.assign(owner, operationsFor(owner, resourceOperations));
 }

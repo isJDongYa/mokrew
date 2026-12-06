@@ -116,6 +116,20 @@ export interface ResultView {
   resource: string;
   name: string;
 }
+export interface ToolOutputFile {
+  name: string;
+  resource: string;
+  bytes: number;
+  preview: string;
+}
+export interface TextPage {
+  fromLine: number;
+  bytes: number;
+  nextCursor: string | null;
+}
+export const inlineToolResultBytes = 24_000;
+export const toolResultPreviewBytes = 3500;
+export const toolResultMime = 'application/json; charset=utf-8';
 export interface ToolResult {
   ok: boolean;
   text: string;
@@ -124,6 +138,8 @@ export interface ToolResult {
   resources?: string[];
   views?: ResultView[];
   detailResource?: string;
+  outputFiles?: ToolOutputFile[];
+  page?: TextPage;
 }
 export interface ApprovalTarget {
   kind: 'file' | 'directory' | 'operation';

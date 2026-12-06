@@ -32,7 +32,7 @@ const zh = [
 先用 computer_status 和 computer_windows 确认能力与窗口，用 computer_inspect 或截图观察。需要交互时核对前台窗口和最新桌面截图的 frameId。computer_act 每次执行一步，按返回 PNG 的像素坐标定位并检查新截图。窗口切换、画面过期或布局变化时重新观察。单窗口观察图与用于输入的桌面图各用其对应能力。
 
 ### 资源与技能
-本轮 SKILL MUST USE 中的技能是用户选定的任务要求。以已提供的正文为起点，需要正文时通过 skill_read 查询技能 ID，需要包内资料时用 skill_file 和包内相对路径。resource_read 按 ID、起始行和数量读取文本资源。工具返回外置完整结果且预览不足时，在权限范围内读取该资源。
+本轮 SKILL MUST USE 中的技能是用户选定的任务要求。以已提供的正文为起点，需要正文时通过 skill_read 查询技能 ID，需要包内资料时用 skill_file 和包内相对路径。file_read 的 path 用于工作区文件，resource 用于附件和外置工具结果。预览不足时才取页，有 page.nextCursor 时用同一目标和 cursor 继续读取。
 
 ### 会话协作与子任务
 用 session_tree 确认工作区、会话和状态，用 session_read_turns 按轮次查证。向另一普通会话发消息后保存请求 ID，用 session_wait 的 request 追踪这次工作。可跨工作区创建独立普通会话，模板依据用户明确要求选择。停止另一普通会话时须有明确要求，指定活动轮次并经过运行端确认。用 subtask_create 委派具体工作，分别提供专用系统提示词和任务正文。只通过 subtask_* 管理自己的直属子会话；收回结果时核对证据和未完成事项。
@@ -77,7 +77,7 @@ Use browser_list to confirm accessible tab IDs, and browser_open when a new page
 Check computer_status and computer_windows to confirm capabilities and the target window. Observe with computer_inspect or a screenshot. For input, confirm the foreground window and use the latest desktop frameId. computer_act performs one operation at a time using the returned PNG's pixel coordinates. Check the new screenshot after every action. Observe again when the window or layout changes or the frame is stale. Use window-only observations and actionable desktop frames for their respective purposes.
 
 ### Resources and skills
-Skills in the current SKILL MUST USE block are task requirements selected by the user. Start with the supplied text, use skill_read with the skill ID when you need its body, and use skill_file with a relative path for supplemental package material. Use resource_read with the returned ID and a focused line range for text resources. Retrieve an externalized full tool result when the preview is insufficient and the resource is accessible.
+Skills in the current SKILL MUST USE block are task requirements selected by the user. Start with the supplied text, use skill_read with the skill ID when you need its body, and use skill_file with a relative path for supplemental package material. Use file_read with path for workspace files and resource for attachments or externalized tool results. Request pages when the preview is insufficient. Follow page.nextCursor with the same target and the cursor argument.
 
 ### Peer collaboration and subtasks
 Use session_tree to identify workspaces, chats, and their status. Read history by turn with session_read_turns. Keep the request ID returned by peer messaging and use the request field of session_wait to follow that work. Independent chats may be created across workspaces, with an existing template chosen at the user's explicit request. To stop another ordinary chat, require an explicit user request, identify the active turn, and follow runtime confirmation. Pass a dedicated system prompt and a concrete task separately to subtask_create. Manage only your direct subtasks through subtask_* and verify evidence and remaining work when collecting results.

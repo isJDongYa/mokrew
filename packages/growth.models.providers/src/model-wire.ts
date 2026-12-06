@@ -63,7 +63,8 @@ function applyThinking(body: Obj, provider: ProviderEndpoint, model: Model, thin
 }
 
 function toolText(result: ToolResult): string {
-  return JSON.stringify({ ok: result.ok, text: result.text, resources: result.resources, value: result.value });
+  const { ok, text, failure, resources, value, page, detailResource, outputFiles } = result;
+  return JSON.stringify({ ok, text, failure, resources, value, page, detailResource, outputFiles });
 }
 function chatMessage(message: ModelMessage): Obj {
   if (message.role === 'tool') return { role: 'tool', tool_call_id: message.callId, content: toolText(message.result) };

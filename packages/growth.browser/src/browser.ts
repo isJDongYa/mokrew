@@ -465,9 +465,10 @@ export class Browser {
       return this.publicPage(page);
     }, signal);
   }
-  async read(id: string, signal?: AbortSignal) {
+  async read(id: string, signal?: AbortSignal, fullText = false) {
     return this.run(id, async (wire, page) => {
-      const expression = '({title:document.title,url:location.href,text:document.body?.innerText?.slice(0,60000)||"",width:innerWidth,height:innerHeight})';
+      const text = fullText ? 'document.body?.innerText' : 'document.body?.innerText?.slice(0,60000)';
+      const expression = '({title:document.title,url:location.href,text:' + text + '||"",width:innerWidth,height:innerHeight})';
       const frame = await wire.send('Runtime.evaluate', { expression, returnByValue: true });
       const value = obj(obj(frame.result).value);
       this.location(page, str(value.title) ?? page.title, str(value.url) ?? page.url);
@@ -625,7 +626,7 @@ export class Browser {
     this.toolKit.register(tool('browser_read', '读取已连接页面的标题、网址和文字。', { id: text }, ['id'], (args, context) => {
       const page = checked(args, context);
       return { canRetry: true, execute: async () => {
-        const value = await this.read(page.id, context.signal);
+        const value = await this.read(page.id, context.signal, true);
         return { ok: true, text: JSON.stringify(value), value,
           views: [{ type: 'webpage', resource: page.id, name: page.title || page.url }] };
       } };

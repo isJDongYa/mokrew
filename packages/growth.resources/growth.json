@@ -19,6 +19,7 @@
       "interaction": "mixed",
       "operations": [
         "create",
+        "capture",
         "addPath",
         "get",
         "bytes",
@@ -66,6 +67,7 @@
         "version": 1,
         "interaction": "call",
         "operations": [
+          "appendFileSync",
           "createReadStream",
           "existsSync",
           "mkdirSync",
@@ -83,9 +85,6 @@
   ],
   "dependencies": [],
   "optionalDependencies": [],
-  "tools": [
-    "resource_read"
-  ],
   "actions": [
     "resource.upload",
     "resource.import",

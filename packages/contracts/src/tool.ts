@@ -11,10 +11,16 @@ export interface ToolContext {
 }
 export interface PreparedTool {
   canRetry: boolean;
-  directResult?: boolean;
   approvalTargets?: ApprovalTarget[];
   confirmOnce?: boolean;
   execute(): Promise<ToolResult> | ToolResult;
+}
+
+export class ToolExecutionError extends Error {
+  constructor(cause: unknown, readonly result: ToolResult) {
+    super(cause instanceof Error ? cause.message : String(cause), { cause });
+    if (cause instanceof Error) this.name = cause.name;
+  }
 }
 type Args = Record<string, unknown>;
 type Prepare = (args: Args, context: ToolContext) => PreparedTool;

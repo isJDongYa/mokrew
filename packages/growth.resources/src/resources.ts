@@ -3,21 +3,31 @@ import type { Workspaces } from '@mokrew/contracts/catalog';
 import type { Operations } from '@mokrew/contracts/operations';
 import { randomUUID } from 'node:crypto';
 import { basename, dirname, isAbsolute } from 'node:path';
-import { decoded, positive } from '@mokrew/contracts/file-text';
+import { readTextPage, TextFileReader, utf8Prefix } from '@mokrew/contracts/file-text';
 import type { Store } from '@mokrew/storage';
 import type { Resource, State } from '@mokrew/contracts/schema';
 import type { PreparedTool, ToolContext } from '@mokrew/contracts/tool';
 import { inside } from '@mokrew/contracts/tool';
-import { optionalString, string } from '@mokrew/contracts/schema';
+import { inlineToolResultBytes, optionalString, string, toolResultMime, toolResultPreviewBytes } from '@mokrew/contracts/schema';
 
 import { mimeOf } from '@mokrew/contracts/mime';
 
 export interface ResourceScope { workspaceId?: string; sessionId?: string }
+export interface CapturedText { text: string; bytes: number; resource?: Resource }
+export interface TextCapture {
+  write(chunk: Buffer): void;
+  finish(): CapturedText;
+  discard(): void;
+}
+const capturedTextMime = 'text/plain; charset=utf-8';
 
 export class Resources {
+  private readonly textFiles: TextFileReader;
   constructor(readonly store: Store, private readonly files: FileEnvironment,
     private readonly workspaces: Pick<Workspaces, 'workspace' | 'matchesRestored'>,
-    private readonly explicitlyShared: (id: string, sessionId: string) => boolean) {}
+    private readonly explicitlyShared: (id: string, sessionId: string) => boolean) {
+    this.textFiles = new TextFileReader(files);
+  }
 
   snapshot() { return { resources: this.store.read().resources, fileMoves: this.store.read().fileMoves ?? [] } }
   upload(args: Record<string, unknown>) {
@@ -48,12 +58,52 @@ export class Resources {
     const file = this.store.resourceFile(id);
     this.files.mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
     this.files.atomicWrite(file, bytes);
+    return this.register(asset);
+  }
+  private register(asset: Resource): Resource {
     try {
       return this.store.write(next => { next.resources.push(asset); return asset });
     } catch (error) {
-      this.files.unlinkSync(file);
+      this.files.unlinkSync(this.store.resourceFile(asset.file));
       throw error;
     }
+  }
+  capture(name: string, scope: ResourceScope): TextCapture {
+    const id = randomUUID();
+    const file = this.store.resourceFile(id);
+    const partial = file + '.part';
+    const chunks: Buffer[] = [];
+    const preview: Buffer[] = [];
+    let previewBytes = 0;
+    let bytes = 0;
+    let spilled = false;
+    const discard = () => { if (this.files.existsSync(partial)) this.files.unlinkSync(partial) };
+    return {
+      write: chunk => {
+        const total = bytes + chunk.length;
+        if (!spilled && total < inlineToolResultBytes) chunks.push(chunk);
+        else {
+          if (!spilled) {
+            this.files.mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+            for (const saved of chunks) this.files.appendFileSync(partial, saved, { mode: 0o600 });
+            chunks.length = 0;
+            spilled = true;
+          }
+          this.files.appendFileSync(partial, chunk, { mode: 0o600 });
+        }
+        bytes = total;
+        const head = chunk.subarray(0, toolResultPreviewBytes - previewBytes);
+        if (head.length) { preview.push(head); previewBytes += head.length }
+      },
+      finish: () => {
+        if (!spilled) return { text: Buffer.concat(chunks).toString('utf8'), bytes };
+        this.files.appendFileSync(partial, '', { flush: true });
+        this.files.renameSync(partial, file);
+        const resource = this.register({ id, file: id, name: basename(name), mime: capturedTextMime, ...scope });
+        return { text: utf8Prefix(Buffer.concat(preview)), bytes, resource };
+      },
+      discard,
+    };
   }
   addPath(path: string, scope: ResourceScope = {}): Resource {
     if (!this.files.statSync(path).isFile()) throw new Error('附件必须为文件');
@@ -75,17 +125,22 @@ export class Resources {
     return asset;
   }
   prepareRead(args: Record<string, unknown>, context: ToolContext): PreparedTool {
-    const id = string(args.id, '资源 ID');
+    const id = string(args.resource ?? args.id, '资源 ID');
     const scope = { workspaceId: context.session.workspaceId, sessionId: context.session.id };
     this.get(id, scope);
-    const from = positive(args.from, 1, '起始行');
-    const count = positive(args.lines, 250, '行数');
     return {
       canRetry: true,
-      execute: () => {
+      execute: async () => {
         context.signal.throwIfAborted();
-        const body = decoded(this.bytes(id, scope)).text;
-        return { ok: true, text: body.split(/\r\n|\r|\n/).slice(from - 1, from + count - 1).join('\n'), resources: [id] };
+        const asset = this.get(id, scope);
+        const path = this.store.resourceFile(asset.file);
+        const encoding = optionalString(args.encoding, '编码');
+        const utf8 = encoding === undefined && (asset.mime === capturedTextMime || asset.mime === toolResultMime);
+        const { signal } = context;
+        const { text, page } = utf8
+          ? await readTextPage(start => this.files.createReadStream(path, { start, signal }), this.files.statSync(path).size, id, args, signal)
+          : await this.textFiles.read(path, args, encoding, signal);
+        return { ok: true, text, page, resources: [id] };
       },
     };
   }

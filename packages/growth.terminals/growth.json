@@ -50,16 +50,11 @@
         "version": 1,
         "interaction": "mixed",
         "operations": [
-          "available",
-          "prepare",
-          "compactResult",
-          "isReadOnly",
-          "scope",
-          "setOutput",
           "register",
           "path",
           "plan",
-          "output"
+          "output",
+          "capture"
         ]
       }
     },

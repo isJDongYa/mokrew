@@ -1,6 +1,6 @@
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { FileEnvironment } from '@mokrew/contracts/environment';
-import { decoded, encoded, positive, versionOf } from '@mokrew/contracts/file-text';
+import { decoded, encoded, positive, TextFileReader, versionOf } from '@mokrew/contracts/file-text';
 import { fileKind } from '@mokrew/contracts/file-format';
 import type { Resources } from '@mokrew/growth.resources/resources';
 import { optionalString, string } from '@mokrew/contracts/schema';
@@ -23,15 +23,19 @@ function referencePath(reference: string): string {
   return pathname;
 }
 
+function checkTextFormat(path: string, sample: Buffer): void {
+  if (fileKind(path, sample).kind !== 'text') throw new Error('此文件格式不支持作为文本打开');
+}
 function readText(path: string, bytes: Buffer, encoding?: string): ReturnType<typeof decoded> {
-  if (fileKind(path, bytes.subarray(0, 8192)).kind !== 'text') throw new Error('此文件格式不支持作为文本打开');
+  checkTextFormat(path, bytes.subarray(0, 8192));
   return decoded(bytes, encoding);
 }
 
 export class FileTools {
   constructor(directory: string, tools: Pick<ToolKit, 'path' | 'plan' | 'register' | 'prepare' | 'scope'>,
-    files: FileEnvironment, resources: Pick<Resources, 'addPath'>,
+    files: FileEnvironment, resources: Pick<Resources, 'addPath' | 'prepareRead'>,
     moved: (from: string, to: string, project: (path?: string) => string | undefined) => void) {
+    const reader = new TextFileReader(files, checkTextFormat);
     tools.register(tool('file_list', '列出目录中的文件和子目录。', { path: text }, ['path'], (args, context) => {
       const path = tools.path(context, args.path);
       return tools.plan(context, true, () => {
@@ -54,7 +58,7 @@ export class FileTools {
         : args.path;
       const path = tools.path(context, target, { mode: 'read', source: origin, workspaceOnly: args.workspaceOnly === true });
       const preview = args.preview === true;
-      const plan = tools.plan(context, true, async () => {
+      return tools.plan(context, true, async () => {
         const stat = files.statSync(path);
         if (!stat.isFile()) throw new Error('只能打开文件');
         const chunks: Buffer[] = [];
@@ -71,20 +75,19 @@ export class FileTools {
             ? { ...value, base64: files.readFileSync(path).toString('base64') } : value,
         };
       });
-      return { ...plan, directResult: preview };
     }, true));
-    tools.register(tool('file_read', '读取文本文件的行，并返回可用于冲突校验的版本。', {
-      path: text, from: number, lines: number, encoding: text,
-    }, ['path'], (args, context) => {
+    tools.register(tool('file_read', '分页读取工作区文本文件、附件或工具的完整输出。提供 path 或 resource，续读使用返回的 page.nextCursor。', {
+      path: text, resource: text, from: number, lines: number, maxBytes: number, cursor: text, encoding: text,
+    }, [], (args, context) => {
+      const resource = optionalString(args.resource, '资源 ID');
+      if (resource) {
+        if (args.path !== undefined) throw new Error('请选择文件路径或资源 ID');
+        return resources.prepareRead(args, context);
+      }
       const path = tools.path(context, args.path, { mode: 'read' });
-      const from = positive(args.from, 1, '起始行');
-      const lines = positive(args.lines, 350, '行数');
-      return tools.plan(context, true, () => {
-        const bytes = files.readFileSync(path);
-        const content = readText(path, bytes, optionalString(args.encoding, '编码'));
-        const rows = content.text.split(/\r\n|\r|\n/);
-        return { ok: true, text: rows.slice(from - 1, from - 1 + lines).join('\n'),
-          value: { path, version: versionOf(bytes), lines: rows.length, encoding: content.encoding, bom: content.bom.length > 0 },
+      return tools.plan(context, true, async () => {
+        const { text, page, ...info } = await reader.read(path, args, optionalString(args.encoding, '编码'), context.signal);
+        return { ok: true, text, page, value: { path, ...info },
           views: [{ type: 'file', resource: path, name: basename(path) }] };
       });
     }, true));

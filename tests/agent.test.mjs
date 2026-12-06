@@ -1385,6 +1385,129 @@ test('explicit user file and terminal operations run directly without Agent appr
   assert.equal(report.value.stderr, 'diagnostic');
 });
 
+test('file_read pages paths and attachments across long UTF-8 lines and rejects stale cursors', async t => {
+  const { runtime, folder } = runtimeFixture(t);
+  const workspace = await runtime.dispatch('workspace.add', { path: folder });
+  const other = join(folder, 'other');
+  mkdirSync(other);
+  const otherWorkspace = await runtime.dispatch('workspace.add', { path: other });
+  const source = '开头\r\n' + 'x🙂中文"\\'.repeat(7000) + '\r\n最后一行\n';
+  writeFileSync(join(folder, 'long.txt'), source);
+  const attachment = await runtime.dispatch('resource.upload', {
+    name: 'long.txt', workspace: workspace.id, base64: Buffer.from(source).toString('base64'),
+  });
+  const read = (input, scope = workspace.id) => runtime.dispatch('tool.invoke', {
+    workspace: scope, name: 'file_read', input: { maxBytes: 3001, ...input },
+  });
+  let first;
+  for (const target of [{ path: 'long.txt' }, { resource: attachment.id }]) {
+    const pages = [];
+    let cursor;
+    do {
+      const result = await read({ ...target, cursor });
+      assert.equal(result.ok, true);
+      assert.equal(result.detailResource, undefined);
+      assert.equal(Buffer.byteLength(result.text), result.page.bytes);
+      assert.ok(result.page.bytes > 0 && result.page.bytes <= 3001);
+      assert.notEqual(result.page.nextCursor, cursor);
+      if (target.path && cursor === undefined) first = result;
+      pages.push(result.text);
+      cursor = result.page.nextCursor;
+      assert.ok(pages.length <= 40);
+    } while (cursor);
+    assert.equal(pages.join(''), source);
+  }
+  const secondLine = await read({ path: 'long.txt', from: 2, lines: 1 });
+  assert.equal(secondLine.page.fromLine, 2);
+  assert.ok(secondLine.text.startsWith('x🙂中文'));
+  assert.ok(secondLine.page.nextCursor);
+  await assert.rejects(read({ resource: attachment.id }, otherWorkspace.id), /访问范围/u);
+  writeFileSync(join(folder, 'long.txt'), source.replace('最后一行', '修改内容'));
+  await assert.rejects(read({ path: 'long.txt', cursor: first.page.nextCursor }), /重新读取第一页/u);
+});
+
+test('Agent reads an externalized read-only tool result through file_read on demand', async t => {
+  const { runtime, folder } = runtimeFixture(t);
+  const workspace = await runtime.dispatch('workspace.add', { path: folder });
+  const source = '完整结果🙂 '.repeat(2000);
+  writeFileSync(join(folder, 'wide.txt'), source);
+  const pages = [];
+  let resource;
+  const url = await fakeProvider(t, body => {
+    const last = body.messages.at(-1);
+    assert.ok(body.tools.some(tool => tool.function.name === 'file_read'));
+    assert.ok(!body.tools.some(tool => tool.function.name === 'resource_read'));
+    if (last.role !== 'tool') return called('terminal_query', { query: 'cat', path: 'wide.txt' }, 'wide-query');
+    const result = JSON.parse(last.content);
+    if (last.tool_call_id === 'wide-query') {
+      assert.ok(result.ok && result.detailResource && result.text.includes('file_read'));
+      assert.ok(result.text.length < source.length);
+      resource = result.detailResource;
+      return called('file_read', { resource, maxBytes: 16_384 }, 'wide-page-1');
+    }
+    assert.ok(result.ok && !result.detailResource);
+    pages.push(result.text);
+    assert.ok(pages.length <= 8);
+    const cursor = result.page.nextCursor;
+    if (cursor) return called('file_read', { resource, cursor, maxBytes: 16_384 }, 'wide-page-' + (pages.length + 1));
+    assert.equal(JSON.parse(pages.join('')).text, source);
+    return text('Read the complete result.');
+  });
+  await choose(runtime, url);
+  const request = await runtime.dispatch('message.send', { text: 'Read the result as needed.', workspace: workspace.id });
+  const { turn, receipt } = await runtime.sessions.waitRequest(request.requestId, wait(), true);
+  assert.equal(receipt.state, 'complete', turn.error);
+  assert.equal(turn.steps.at(-1).text, 'Read the complete result.');
+  assert.ok(pages.length > 1);
+});
+
+test('large command stdout and stderr are retained before a failing result is returned', async t => {
+  const { runtime, folder } = runtimeFixture(t);
+  const workspace = await runtime.dispatch('workspace.add', { path: folder });
+  const stdout = '0123456789🙂'.repeat(4000);
+  const stderr = 'diagnostic\n'.repeat(4000);
+  writeFileSync(join(folder, 'output.mjs'), [
+    'if (process.argv[2] === "legacy") process.stdout.write(Buffer.alloc(36_000).fill(Buffer.from("c4e3bac3", "hex")));',
+    'else {',
+    '  process.stdout.write("0123456789🙂".repeat(4000));',
+    '  process.stderr.write("diagnostic\\n".repeat(4000));',
+    '  process.exitCode = 7;',
+    '}',
+  ].join('\n'));
+  const node = process.execPath;
+  const windows = process.platform === 'win32';
+  const command = windows ? '& "' + node + '" output.mjs' : "'" + node.replaceAll("'", "'\\''") + "' output.mjs";
+  const runCommand = (args = '') => runtime.dispatch('tool.invoke', { workspace: workspace.id, name: 'terminal_run',
+    input: { command: command + args + (windows ? '; exit $LASTEXITCODE' : '') } });
+  const report = await runCommand();
+  assert.equal(report.ok, false);
+  assert.equal(report.value.code, 7);
+  assert.deepEqual(report.outputFiles.map(file => file.name), ['stdout.txt', 'stderr.txt']);
+  const read = async (resource, encoding) => {
+    const pages = [];
+    let cursor;
+    do {
+      const result = await runtime.dispatch('tool.invoke', {
+        workspace: workspace.id, name: 'file_read', input: { resource, cursor, encoding },
+      });
+      assert.ok(result.ok && !result.detailResource);
+      pages.push(result.text);
+      cursor = result.page.nextCursor;
+      assert.ok(pages.length <= 25);
+    } while (cursor);
+    return pages.join('');
+  };
+  for (const [file, expected] of report.outputFiles.map((file, index) => [file, index ? stderr : stdout])) {
+    assert.equal(file.bytes, Buffer.byteLength(expected));
+    assert.ok(expected.startsWith(file.preview) && file.preview.length < expected.length);
+    assert.equal(await read(file.resource), expected);
+  }
+  const legacy = await runCommand(' legacy');
+  assert.equal(legacy.ok, true);
+  assert.equal(legacy.outputFiles[0].bytes, 36_000);
+  assert.equal(await read(legacy.outputFiles[0].resource, 'gb18030'), '你好'.repeat(9000));
+});
+
 test('standalone CLI uploads an image and can reuse its stored resource ID', async t => {
   const folder = mkdtempSync(join(tmpdir(), 'mokrew-image-'));
   t.after(() => rmSync(folder, { recursive: true, force: true }));

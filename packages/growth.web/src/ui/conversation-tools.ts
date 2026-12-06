@@ -80,8 +80,8 @@ export function describeTool(app: Workbench, session: Session, tool: ToolCall) {
     target = related?.name || str(obj(result?.value).name ?? input.name ?? input.session ?? input.request) || target;
   } else if (tool.name.startsWith('mcp_')) {
     target = join(str(input.server), str(input.uri)) || target;
-  } else if (tool.name === 'resource_read') {
-    target = app.state?.resources.find(resource => resource.id === input.id)?.name || target;
+  } else if (tool.name === 'resource_read' || (tool.name === 'file_read' && input.resource)) {
+    target = app.state?.resources.find(resource => resource.id === (input.resource ?? input.id))?.name || target;
   } else if (tool.name === 'skill_file') target = join(str(input.id), path);
   if (tool.name === 'terminal_run' && !target) target = app.state?.workspaces.find(workspace => workspace.id === session.workspaceId)?.path ?? '';
 
@@ -107,6 +107,38 @@ export interface ToolExecution {
 
 function terminalOutput(text: string): string {
   return text.replace(/\x1b\[[0-?]*[ -/]*[@-~]/gu, '').replace(/\r\n?/gu, '\n');
+}
+
+function resultPager(app: Workbench, session: Session, resource: string, signal: AbortSignal,
+  onPage: (text: string, last: boolean) => void) {
+  const controls = element('div', 'tool-load-state');
+  const status = element('span', 'muted');
+  status.setAttribute('role', 'status');
+  let cursor: string | null | undefined;
+  const more = button(app.tr('toolReadOutput'), () => { void load() }, undefined, 'tool-file-link');
+  controls.append(status, more);
+  async function load(): Promise<void> {
+    if (cursor === null || more.disabled || signal.aborted) return;
+    more.disabled = true;
+    status.textContent = app.tr('toolResultLoading');
+    try {
+      const page = await app.filePage({ resource, cursor, maxBytes: 16_384 }, { session: session.id }, signal);
+      if (signal.aborted) return;
+      const next = page.page!.nextCursor;
+      onPage(page.text, next === null);
+      cursor = next;
+      status.textContent = '';
+      more.textContent = app.tr('nextPage');
+      more.setAttribute('aria-label', app.tr('nextPage'));
+      controls.hidden = next === null;
+    } catch {
+      if (signal.aborted) return;
+      status.textContent = app.tr('toolResultUnavailable');
+      more.textContent = app.tr('toolResultRetry');
+      more.setAttribute('aria-label', app.tr('toolResultRetry'));
+    } finally { more.disabled = false }
+  }
+  return { controls, open: () => { if (cursor === undefined) void load() } };
 }
 
 function createTerminalTranscript(app: Workbench, command: string, tool: ToolCall, onExpand: () => void, previous?: TranscriptState) {
@@ -192,7 +224,8 @@ export function renderToolExecution(app: Workbench, session: Session, tool: Tool
   const related = targetSession(app, tool);
   const file = tool.name === 'file_read' && inlineView?.type === 'file' ? inlineView : undefined;
   const from = file ? integer(input.from) : undefined;
-  const attachment = tool.name === 'resource_read' ? app.state?.resources.find(resource => resource.id === input.id) : undefined;
+  const attachment = tool.name === 'resource_read' || tool.name === 'file_read'
+    ? app.state?.resources.find(resource => resource.id === (input.resource ?? input.id)) : undefined;
 
   const openView = (view: ResultView) => app.act(() => {
     if (!availableView(view)) throw new Error(app.tr('toolUnavailablePage'));
@@ -246,12 +279,11 @@ export function renderToolExecution(app: Workbench, session: Session, tool: Tool
   const outputText = element('div', 'tool-result');
   outputText.tabIndex = 0;
   outputText.setAttribute('aria-label', app.tr('toolOutput'));
-  const loadState = element('div', 'tool-load-state');
   const raw = element('details', 'tool-raw');
   const rawOutput = element('pre', 'tool-parameters');
   const showError = !terminal && result?.ok === false && Boolean(result.text);
   let ready = false;
-  let loading = false;
+  const pages: string[] = [];
   let fullResult: ToolResult | undefined;
   let transcript: ReturnType<typeof createTerminalTranscript> | undefined;
   let markdown: RenderedMarkdown | undefined;
@@ -261,8 +293,15 @@ export function renderToolExecution(app: Workbench, session: Session, tool: Tool
     markdown?.dispose();
     markdown = undefined;
     outputText.replaceChildren();
+    outputText.scrollTop = 0;
     output.hidden = true;
-    if (terminal || !visible?.ok) return;
+    if (terminal) return;
+    if (pages.length && !fullResult) {
+      outputText.append(element('pre', 'tool-output', pages.at(-1)));
+      output.hidden = false;
+      return;
+    }
+    if (!visible?.ok) return;
     const view = renderResultChart(visible.value) ?? structuredToolOutput(app, session, tool, visible);
     if (view) outputText.append(view);
     else {
@@ -287,30 +326,23 @@ export function renderToolExecution(app: Workbench, session: Session, tool: Tool
   function paintRaw(): void {
     if (!raw.open) return;
     const answer = fullResult ?? result;
-    rawOutput.textContent = answer ? JSON.stringify(answer, null, 2) : '';
+    rawOutput.textContent = !fullResult && pages.length ? pages.at(-1)! : answer ? JSON.stringify(answer, null, 2) : '';
   }
-  function readFullResult(): void {
-    if (!result?.detailResource || loading || fullResult) return;
-    loading = true;
-    loadState.replaceChildren(element('span', 'muted', app.tr('toolResultLoading')));
-    void app.resultDetails<ToolResult>(result.detailResource, controller.signal).then(restored => {
-      if (controller.signal.aborted) return;
-      if (!restored || typeof restored.ok !== 'boolean' || typeof restored.text !== 'string') throw new Error(app.tr('toolResultUnavailable'));
-      fullResult = restored;
-      loadState.replaceChildren();
-      if (terminal) {
-        transcript?.setResult(restored);
-        stateText.textContent = describeTool(app, session, { ...tool, result: restored }).statusText;
+  const detailsReader = result?.detailResource ? resultPager(app, session, result.detailResource, controller.signal, (text, last) => {
+    if (last) {
+      const restored = JSON.parse(pages.join('') + text) as ToolResult;
+      if (!restored || typeof restored.ok !== 'boolean' || typeof restored.text !== 'string') {
+        throw new Error(app.tr('toolResultUnavailable'));
       }
+      fullResult = restored;
+      pages.length = 0;
+      transcript?.setResult(restored);
+      if (terminal) stateText.textContent = describeTool(app, session, { ...tool, result: restored }).statusText;
       if (showError) error.textContent = restored.text;
-      paintOutput();
-      paintRaw();
-    }).catch(() => {
-      if (controller.signal.aborted) return;
-      loadState.replaceChildren(element('span', 'muted', app.tr('toolResultUnavailable')),
-        button(app.tr('toolResultRetry'), readFullResult, undefined, 'tool-file-link'));
-    }).finally(() => { loading = false });
-  }
+    } else pages.push(text);
+    paintOutput();
+    paintRaw();
+  }) : undefined;
   function fillBody(): void {
     if (ready) return;
     ready = true;
@@ -322,7 +354,7 @@ export function renderToolExecution(app: Workbench, session: Session, tool: Tool
       body.append(section);
     }
     output.append(element('div', 'tool-section-title', app.tr('toolOutput')), outputText);
-    if (!terminal) body.append(loadState);
+    if (!terminal && detailsReader) body.append(detailsReader.controls);
     body.append(output);
     paintOutput();
     raw.open = previous?.parametersOpen ?? false;
@@ -338,7 +370,7 @@ export function renderToolExecution(app: Workbench, session: Session, tool: Tool
     raw.addEventListener('toggle', paintRaw);
     paintRaw();
     body.append(raw);
-    readFullResult();
+    detailsReader?.open();
   }
   const disclosure = button(app.tr('toolDetails'), () => setDetails(body.hidden), terminal ? 'file-json' : 'chevron-down', 'tool-disclosure');
   disclosure.setAttribute('aria-controls', body.id);
@@ -352,8 +384,9 @@ export function renderToolExecution(app: Workbench, session: Session, tool: Tool
   card.append(header);
 
   if (terminal) {
-    transcript = createTerminalTranscript(app, str(input.command) ?? '', tool, readFullResult, previous?.transcript);
-    card.append(transcript.element, loadState);
+    transcript = createTerminalTranscript(app, str(input.command) ?? '', tool, () => detailsReader?.open(), previous?.transcript);
+    card.append(transcript.element);
+    if (detailsReader) card.append(detailsReader.controls);
   }
   const error = element('pre', 'tool-error', result?.text);
   if (showError) card.append(error);
@@ -363,9 +396,20 @@ export function renderToolExecution(app: Workbench, session: Session, tool: Tool
     if (view !== inlineView && availableView(view)) links.append(linkView(view));
   }
   if (links.childElementCount) card.append(links);
+  for (const file of result?.outputFiles ?? []) {
+    const entry = element('details', 'tool-raw');
+    const text = element('pre', 'tool-result tool-output', file.preview);
+    const reader = resultPager(app, session, file.resource, controller.signal, page => {
+      text.textContent = page;
+      text.scrollTop = 0;
+    });
+    entry.append(element('summary', '', file.name), text, reader.controls);
+    entry.addEventListener('toggle', () => { if (entry.open) reader.open() });
+    card.append(entry);
+  }
   card.append(body);
   setDetails(previous?.detailsOpen ?? false);
-  if (previous?.transcript?.expanded) readFullResult();
+  if (previous?.transcript?.expanded) detailsReader?.open();
   return {
     element: card, setLiveOutput: text => transcript?.setLiveOutput(text),
     state: () => ({ detailsOpen: !body.hidden, parametersOpen: raw.open, transcript: transcript?.state() }),

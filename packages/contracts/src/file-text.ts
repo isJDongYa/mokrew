@@ -1,8 +1,10 @@
 import { createHash } from 'node:crypto';
 import { analyse } from 'chardet';
 import iconv from 'iconv-lite';
+import type { FileEnvironment } from './environment.js';
 import { textEncoding, textEncodings } from './file-encodings.js';
 import type { TextEncoding } from './file-encodings.js';
+import type { TextPage } from './schema.js';
 
 const marks = {
   'utf-8': Buffer.from([0xef, 0xbb, 0xbf]),
@@ -127,8 +129,164 @@ export function encoded(value: string, old?: Buffer, encoding?: string): Buffer 
 export function versionOf(buffer: Buffer): string {
   return createHash('sha256').update(buffer).digest('hex');
 }
+export function utf8Prefix(buffer: Buffer): string {
+  return new TextDecoder('utf-8', { ignoreBOM: true }).decode(buffer, { stream: true });
+}
 export function positive(input: unknown, fallback: number, label: string): number {
   if (input === undefined) return fallback;
   if (typeof input !== 'number' || !Number.isSafeInteger(input) || input < 1) throw new Error(label + '必须是正整数');
   return input;
+}
+
+type TextSource = Buffer | ((offset: number) => AsyncIterable<Buffer>);
+type PageCursor = { offset: number; line: number };
+
+function decodeCursor(value: unknown, version: string, size: number): PageCursor {
+  if (value === undefined || value === null) return { offset: 0, line: 1 };
+  if (typeof value !== 'string' || value.length > 512) throw new Error('无效的文件读取游标');
+  let cursor: unknown;
+  try { cursor = JSON.parse(Buffer.from(value, 'base64url').toString('utf8')) } catch { throw new Error('无效的文件读取游标') }
+  if (!Array.isArray(cursor)) throw new Error('无效的文件读取游标');
+  const [source, offset, line] = cursor;
+  if (source !== version) throw new Error('文件内容已变化，请重新读取第一页');
+  if (!Number.isSafeInteger(offset) || offset < 0 || offset > size || !Number.isSafeInteger(line) || line < 1) {
+    throw new Error('无效的文件读取游标');
+  }
+  return { offset, line };
+}
+
+function textUnit(buffer: Buffer, index: number): number {
+  const byte = buffer[index]!;
+  if (byte === 13) return buffer[index + 1] === 10 ? 2 : 1;
+  const width = byte >= 0xc2 && byte <= 0xdf ? 2 : byte >= 0xe0 && byte <= 0xef ? 3 : byte >= 0xf0 && byte <= 0xf4 ? 4 : 1;
+  for (let i = index + 1; i < index + width; i++) {
+    if ((buffer[i]! & 0xc0) !== 0x80) return 1;
+  }
+  return width;
+}
+
+export async function readTextPage(source: TextSource, size: number, version: string, args: Record<string, unknown>,
+  signal: AbortSignal, defaultLines = 350): Promise<{ text: string; page: TextPage }> {
+  const start = decodeCursor(args.cursor, version, size);
+  const fromLine = args.cursor ? start.line : positive(args.from, 1, '起始行');
+  const lastLine = fromLine + Math.min(1500, positive(args.lines, defaultLines, '行数')) - 1;
+  const maxBytes = Math.max(4, Math.min(16_384, positive(args.maxBytes, 8192, '页字节数')));
+  let offset = start.offset;
+  let line = start.line;
+  let bytes = 0;
+  let jsonBytes = 0;
+  let pending: Buffer = Buffer.alloc(0);
+  const parts: Buffer[] = [];
+
+  function consume(buffer: Buffer, end: number): number {
+    let index = 0;
+    let first = -1;
+    for (; index < end;) {
+      const width = textUnit(buffer, index);
+      const byte = buffer[index]!;
+      if (line >= fromLine) {
+        const encoded = byte < 32 ? width * 6 : byte === 34 || byte === 92 ? 2 : Math.max(width, byte >= 128 ? 3 : 1);
+        if (line > lastLine || bytes + width > maxBytes || jsonBytes + encoded > 16_384) break;
+        if (first < 0) first = index;
+        bytes += width;
+        jsonBytes += encoded;
+      }
+      index += width;
+      offset += width;
+      if (byte === 10 || byte === 13) line++;
+    }
+    if (first >= 0) parts.push(buffer.subarray(first, index));
+    return index;
+  }
+
+  const chunks = Buffer.isBuffer(source) ? [source.subarray(start.offset)] : source(start.offset);
+  let stopped = false;
+  for await (const chunk of chunks) {
+    signal.throwIfAborted();
+    const buffer = pending.length ? Buffer.concat([pending, chunk]) : chunk;
+    const end = Math.max(0, buffer.length - 3);
+    const consumed = consume(buffer, end);
+    if (consumed < end) { stopped = true; break }
+    pending = buffer.subarray(consumed);
+  }
+  if (!stopped) consume(pending, pending.length);
+  signal.throwIfAborted();
+  return { text: Buffer.concat(parts).toString('utf8'), page: {
+    fromLine, bytes, nextCursor: offset < size ? Buffer.from(JSON.stringify([version, offset, line])).toString('base64url') : null,
+  } };
+}
+
+type TextFileInfo = { version: string; size: number; lines: number; encoding: TextEncoding; bom: number };
+
+export class TextFileReader {
+  private readonly utf8Files = new Map<string, { revision: string; info: TextFileInfo }>();
+
+  constructor(private readonly files: Pick<FileEnvironment, 'statSync' | 'createReadStream' | 'readFileSync'>,
+    private readonly checkSample?: (path: string, sample: Buffer) => void) {}
+
+  async read(path: string, args: Record<string, unknown>, encoding: string | undefined, signal: AbortSignal) {
+    const file = this.files.statSync(path, { bigint: true });
+    if (!file.isFile()) throw new Error('只能读取普通文件');
+    const revision = [file.dev, file.ino, file.size, file.mtimeNs, file.ctimeNs].join(':');
+    const cached = this.utf8Files.get(path);
+    const acceptsUtf8 = encoding === undefined || textEncoding(encoding) === 'utf-8';
+    let info = acceptsUtf8 && cached?.revision === revision ? cached.info : undefined;
+    let source: TextSource;
+    // Validate UTF-8 and compute the editor's save version once per file revision.
+    if (!info && acceptsUtf8) {
+      info = await this.inspectUtf8(path, Number(file.size), signal);
+      if (info) {
+        this.utf8Files.delete(path);
+        this.utf8Files.set(path, { revision, info });
+        if (this.utf8Files.size > 64) this.utf8Files.delete(this.utf8Files.keys().next().value!);
+      }
+    }
+    if (info) {
+      const bom = info.bom;
+      source = start => this.files.createReadStream(path, { start: start + bom, signal });
+    } else {
+      signal.throwIfAborted();
+      const bytes = this.files.readFileSync(path);
+      this.checkSample?.(path, bytes.subarray(0, 8192));
+      const text = decoded(bytes, encoding);
+      source = Buffer.from(text.text);
+      let lines = 1;
+      for (const _ of text.text.matchAll(/\r\n|\r|\n/gu)) lines++;
+      info = { version: versionOf(bytes), size: source.length, lines, encoding: text.encoding, bom: text.bom.length };
+    }
+    const binding = versionOf(Buffer.from(JSON.stringify([path, info.version, info.encoding])));
+    const page = await readTextPage(source, info.size, binding, args, signal);
+    const latest = this.files.statSync(path, { bigint: true });
+    if (revision !== [latest.dev, latest.ino, latest.size, latest.mtimeNs, latest.ctimeNs].join(':')) {
+      throw new Error('文件内容已变化，请重新读取第一页');
+    }
+    return { ...page, version: info.version, lines: info.lines, encoding: info.encoding, bom: info.bom > 0 };
+  }
+
+  private async inspectUtf8(path: string, size: number, signal: AbortSignal): Promise<TextFileInfo | undefined> {
+    const hash = createHash('sha256');
+    const codec = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+    let first = true;
+    let bom = 0;
+    let lines = 1;
+    let afterCR = false;
+    for await (const chunk of this.files.createReadStream(path, { signal })) {
+      if (first) {
+        this.checkSample?.(path, chunk.subarray(0, 8192));
+        if (marked(chunk) === 'utf-8') bom = marks['utf-8'].length;
+        first = false;
+      }
+      hash.update(chunk);
+      try {
+        if (codec.decode(chunk, { stream: true }).includes('\0')) return;
+      } catch { return }
+      for (const byte of chunk) {
+        if (byte === 13 || (byte === 10 && !afterCR)) lines++;
+        afterCR = byte === 13;
+      }
+    }
+    if (first) this.checkSample?.(path, empty);
+    try { codec.decode() } catch { return }
+    return { version: hash.digest('hex'), size: size - bom, lines, encoding: 'utf-8', bom };
+  }
 }

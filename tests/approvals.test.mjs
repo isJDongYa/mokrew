@@ -312,6 +312,7 @@ test('read-only Agent gets structured terminal queries without granting Shell ex
 test('a browser tab shares approval with its navigation, clicks, typing, and transfers', { timeout: 120_000 }, async t => {
   const opened = [];
   const effects = [];
+  const pageText = 'Readable page text. '.repeat(3300) + 'Last text on the page.';
   const f = await fixture(t, {
     create(id, address, events) {
       const tab = { id, address };
@@ -320,6 +321,10 @@ test('a browser tab shares approval with its navigation, clicks, typing, and tra
         async command(method, input) {
           effects.push({ id, method, input });
           if (method === 'Page.navigate') { tab.address = input.url; events.changed('Navigated', input.url); return {} }
+          if (method === 'Runtime.evaluate' && input.expression.includes('document.body?.innerText')) {
+            const text = input.expression.includes('.slice(0,60000)') ? pageText.slice(0, 60_000) : pageText;
+            return { result: { value: { title: 'Fixture page', url: tab.address, text } } };
+          }
           if (method === 'DOM.getDocument') return { root: { nodeId: 1 } };
           if (method === 'DOM.querySelector') return { nodeId: 2 };
           if (method === 'Page.getFrameTree') return { frameTree: { frame: { id: 'fixture' } } };
@@ -347,6 +352,18 @@ test('a browser tab shares approval with its navigation, clicks, typing, and tra
   writeFileSync(uploadPath, 'fixture');
   const run = async (tool, args) => firstResult(await f.finish(await f.send(session, tool, { id, ...args })));
   assert.ok((await run('browser_navigate', { url: 'https://second.example.invalid/another' })).ok);
+  const reading = await run('browser_read');
+  assert.ok(reading.ok && reading.detailResource);
+  const chunks = [];
+  let cursor;
+  do {
+    const { text, page } = await f.entry('tool.invoke', { name: 'file_read', session: session.id,
+      input: { resource: reading.detailResource, cursor, maxBytes: 16_384 } });
+    chunks.push(text);
+    cursor = page.nextCursor;
+    assert.ok(chunks.length < 20);
+  } while (cursor);
+  assert.equal(JSON.parse(chunks.join('')).value.text, pageText);
   assert.ok((await run('browser_click', { x: 10, y: 20 })).ok);
   assert.ok((await run('browser_type', { text: 'fixture' })).ok);
   assert.ok((await run('browser_upload', { selector: 'input', path: uploadPath })).ok);

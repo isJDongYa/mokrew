@@ -25,7 +25,8 @@
         "register",
         "path",
         "plan",
-        "output"
+        "output",
+        "capture"
       ]
     }
   ],
@@ -53,14 +54,7 @@
         "interaction": "mixed",
         "operations": [
           "create",
-          "addPath",
-          "get",
-          "bytes",
-          "describe",
-          "movedIn",
-          "stream",
-          "snapshot",
-          "prepareRead"
+          "capture"
         ]
       }
     },
