@@ -94,7 +94,7 @@ export async function checkPptxNativeChartEditingDesktop(context) {
   const insertedTarget = await choose(1);
   const initial = await matchCanvas(insertedTarget, () => true, 'the new embedded chart paints before save');
   assert.deepEqual((await readAgent(1)).series.points.items.map(point => point.value), [32, 27, 41]);
-  await form('编辑图表数据', { '系列 1 数值（每行一项）': '37\n27\n41' });
+  await form('编辑图表数据', { '系列 1 · 数值 · 1': '37' });
   await until(async () => (await readAgent(1)).series.points.items[0].value === 37, 'the current AST exposes the unsaved workbook edit');
   const fitted = await matchCanvas(insertedTarget, image => image !== initial, 'the changed embedded chart data repaints');
   await shot('checklist-pptx-07-e237-live');

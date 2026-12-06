@@ -1,5 +1,6 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pptx/src/pptxRuntime/ast/imageProperties.mjs
+import { cropDrawingFrame } from './drawingFrame.js';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 import { projectPptxPictureEffectMarkup } from '../ast/pictureEffectMarkup.js';
 import { editPptxPictureEffectMarkup, pptxPictureEffectCommands } from './pictureEffects.js';
@@ -33,12 +34,15 @@ export function editPptxAstImageProperties(ast, command) {
   const value = property === 'crop' ? validatedCrop(command.crop) : validatedFillMode(command.fillMode);
   const previous = image[property];
   if (JSON.stringify(previous) === JSON.stringify(value)) return noChange(ast);
-  return updateImage(ast, slide, slideIndex, image, property, { [property]: value }, { property, before: previous, after: value }, {
-    kind: command.kind, slideId: slide.id, shapeId: image.id, [property]: previous,
-  });
+  const frame = property === 'crop' && command.resizeFrame === true && !image.locks?.noMove && !image.locks?.noResize
+    ? cropDrawingFrame(image, previous ?? { left: 0, right: 0, top: 0, bottom: 0 }, value) : undefined;
+  return updateImage(ast, slide, slideIndex, image, property, { [property]: value, ...(frame ? { bounds: frame, transformExplicit: true } : {}) },
+    { property, before: previous, after: value }, frame
+      ? { kind: 'pptx.internal.restore', commandKind: command.kind }
+      : { kind: command.kind, slideId: slide.id, shapeId: image.id, [property]: previous }, frame);
 }
 
-function updateImage(ast, slide, slideIndex, image, dirtyField, values, change, inverse) {
+function updateImage(ast, slide, slideIndex, image, dirtyField, values, change, inverse, frame) {
   const nodeId = `pptx:shape:${slide.id}:${image.id}`;
   const apply = element => Object.freeze({ ...element, ...values, ...(element.meta ? { meta: dirtyNodeMeta(element.meta) } : {}) });
   const elements = updateElement(slide.elements, image.id, apply);
@@ -52,12 +56,13 @@ function updateImage(ast, slide, slideIndex, image, dirtyField, values, change, 
       meta: rootMeta,
       presentation: Object.freeze({ ...ast.presentation, meta: rootMeta, slides: Object.freeze(slides) }),
       dirtyNodeIds: Object.freeze([...new Set([...ast.dirtyNodeIds, nodeId])]),
-      dirtyFields: addDirtyFields(ast.dirtyFields, nodeId, [dirtyField]),
+      dirtyFields: addDirtyFields(ast.dirtyFields, nodeId, frame ? [dirtyField, 'transform'] : [dirtyField]),
     }),
     changed: true,
     changedParts: Object.freeze([slide.partPath]),
     changedNodeIds: Object.freeze([nodeId]),
-    structuralChanges: Object.freeze([Object.freeze({ kind: 'property', nodeId, ...change })]),
+    structuralChanges: Object.freeze([Object.freeze({ kind: 'property', nodeId, ...change }),
+      ...(frame ? [Object.freeze({ kind: 'property', nodeId, property: 'bounds', before: image.bounds, after: frame })] : [])]),
     inverse: Object.freeze(inverse),
   });
 }

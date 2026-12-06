@@ -86,8 +86,43 @@ export async function checkPptxAnimationEditDesktop(context) {
   await openOptions('choose paragraph build options',paragraph.id);
   await fill(['onClick', '', '0', '400', '1', '0', '0', 'p']);
   await until(async () => (await animation('appear', '7'))?.paragraphBuild === 'p', 'write the native paragraph build');
-  await hit('move the motion effect below the paragraph build', row(motion.id) + ' button[aria-label="下移效果"]');
-  await until(async () => (await read()).at(-1)?.id === motion.id, 'reorder the actual native effect list');
+  const marker = editShape('5') + ' [data-slide-animation-marker=' + quote(entry.id) + ']';
+  await hit('select the effect from its number on the slide', marker);
+  await until(() => evaluate(ui(row(entry.id)) + "?.classList.contains('slide-animation-current')"),
+    'the numbered marker selects the corresponding animation row');
+  const drag = async (selector, destination) => {
+    const from = await until(() => evaluate(`(() => {
+      const node = ${ui(selector)};
+      if (!node?.getClientRects().length) return;
+      node.scrollIntoView({block:"nearest", inline:"nearest"});
+      const box = node.getBoundingClientRect();
+      const x = box.x + box.width / 2, y = box.y + box.height / 2;
+      return node.contains(document.elementFromPoint(x, y)) ? { x, y } : undefined;
+    })()`), 'animation drag handle is visible and hit-testable');
+    const to = await destination(from);
+    await call('Input.dispatchMouseEvent', { type: 'mousePressed', ...from, button: 'left', buttons: 1, clickCount: 1 });
+    for (const step of [.3, .65, 1]) {
+      await call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: from.x + step * (to.x - from.x),
+        y: from.y + step * (to.y - from.y), buttons: 1 });
+    }
+    await call('Input.dispatchMouseEvent', { type: 'mouseReleased', ...to, button: 'left', clickCount: 1 });
+  };
+  await evaluate(ui(row(paragraph.id)) + '.scrollIntoView({ block:"nearest" })');
+  await drag(row(motion.id) + ' .office-slide-animation-grip', () => evaluate(`(() => {
+    const box = ${ui(row(paragraph.id))}.getBoundingClientRect();
+    return { x: box.x + 15, y: box.top + box.height * .85 };
+  })()`));
+  await until(async () => (await read()).at(-1)?.id === motion.id, 'drag reorder writes the native effect list');
+  await shot('checklist-pptx-58-animation-timeline');
+  await drag(row(entry.id) + ' [data-animation-timing="duration"]', p => ({ x: p.x + 28, y: p.y }));
+  await until(async () => (await animation('fade', '5'))?.durationMs > 1000, 'dragging the time block changes native duration');
+  await hit('undo the duration experiment', '.office-quick-actions button[aria-label="撤销"]:not(:disabled)');
+  await until(async () => (await animation('fade', '5'))?.durationMs === 1000, 'undo returns native duration to its authored value');
+  await evaluate(ui(row(entry.id)) + '.scrollIntoView({block:"start"})');
+  await drag(row(entry.id) + ' [data-animation-timing="delay"]', p => ({ x: p.x + 20, y: p.y }));
+  await until(async () => (await animation('fade', '5'))?.delayMs > 90, 'dragging the time block changes native delay');
+  await hit('undo the delay experiment', '.office-quick-actions button[aria-label="撤销"]:not(:disabled)');
+  await until(async () => (await animation('fade', '5'))?.delayMs === 90, 'undo returns the native delay to its authored value');
   const previewButton = row(entry.id) + ' button[aria-label="预览动画"]';
   const preview = await until(() => evaluate(`(() => {
     const button = ${ui(previewButton)};

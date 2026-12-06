@@ -59,6 +59,26 @@ export async function checkPptxWorkbenchDesktop({ activeDocument, call, click, e
   await shot('checklist-pptx-14-reader-status-and-top-tools');
   passed('PPTX-U007');
 
+  await toggleMax(false);
+  const moreReading = box(reader, '更多阅读工具');
+  const readingOptions = '.slide-view-overflow';
+  await part(moreReading, 'show compact reader tools in the right-hand Dock');
+  assert.ok(await evaluate(`(() => {
+    const bar = ${ui(reader)}.getBoundingClientRect();
+    const page = ${ui(field)}.getBoundingClientRect();
+    const more = ${ui(moreReading)}.getBoundingClientRect();
+    return bar.height < 35 && page.right < more.left && more.right <= bar.right;
+  })()`), 'page navigation and More fit on one row in the right-hand Dock');
+  await mouseClick(moreReading);
+  await part(box(readingOptions, '适应整页'), 'reach the original zoom and page view commands from More');
+  await mouseClick(box(readingOptions, '适应整页'));
+  assert.equal(await evaluate(ui(box(readingOptions, '适应整页')) + '.getAttribute("aria-pressed")'), 'true');
+  await mouseClick(box(readingOptions, '适应宽度'));
+  await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+  await until(() => evaluate('!' + ui(readingOptions)), 'close More before returning to the wide reader');
+  await toggleMax(true);
+  await part(box(reader, '适应整页'), 'return the view controls to the wide toolbar');
+
   await hit('show continuous actual presentation pages', box(reader, '连续查看'));
   await chooseReaderPage(1);
   const scroll = await evaluate(ui(pane) + '.scrollHeight - ' + ui(pane) + '.clientHeight');

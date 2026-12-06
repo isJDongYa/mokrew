@@ -56,7 +56,7 @@ export async function checkPptxSlideRosterDesktop(context) {
         'bind the rebuilt ribbon command to the selected native slide');
     }
     if (deck.slides[index].layout?.partPath) {
-      await observed(() => evaluate(ui(control('版式')) + '?.value === ' + JSON.stringify(deck.slides[index].layout.partPath)),
+      await observed(() => evaluate(ui(control('版式')) + '?.dataset.layoutPart === ' + JSON.stringify(deck.slides[index].layout.partPath)),
         'update the layout control for the selected native slide');
     }
   };

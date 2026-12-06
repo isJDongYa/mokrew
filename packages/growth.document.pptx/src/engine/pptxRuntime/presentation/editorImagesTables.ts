@@ -19,6 +19,7 @@ import { inspectPptxPackage, pptxRelationshipsFor } from './package.js';
 import { groupTopLevelPptxShapes, ungroupTopLevelPptxShape } from './shapeGrouping.js';
 import { createPptxTableGraphicFrame } from './tableCreation.js';
 import { createPptxChart } from './chartCreation.js';
+import { cropDrawingFrame } from '../editor/drawingFrame.js';
 import { arrangeTopLevelPptxShapes } from './shapeArrangement.js';
 import { validatePptxTransitionEffect } from './transitionValidation.js';
 import { distributePptxTableTracks, pptxTableMarginInEmu, preparePptxTableTrackClone, resizedPptxTableHeight } from './tableTracks.js';
@@ -44,6 +45,22 @@ export function applyPptxImageCropEdit(entries, command) {
   const blipFill = firstChild(picture, 'blipFill');
   if (!blipFill) throw new Error(`PPTX image has no blipFill: ${command.shapeId}`);
   const existing = firstChild(blipFill, 'srcRect');
+  if (command.resizeFrame === true && !shapeLockEnabled(picture, 'noMove') && !shapeLockEnabled(picture, 'noResize')) {
+    function percent(side) {
+      const value = attribute(existing, side) ?? '0';
+      return value.endsWith('%') ? Number(value.slice(0, -1)) : Number(value) / 1000;
+    }
+    const previous = { left: percent('l'), top: percent('t'), right: percent('r'), bottom: percent('b') };
+    const source = explicitShapeTransform(picture);
+    const transform = ensureTransform(picture, context.inspection.profile);
+    const truthy = key => ['1', 'true', 'on'].includes(attribute(transform, key));
+    const frame = cropDrawingFrame({ bounds: source, rotation: source.rotation,
+      flipHorizontal: truthy('flipH'), flipVertical: truthy('flipV') }, previous, crop);
+    const offset = firstChild(transform, 'off'), extent = firstChild(transform, 'ext');
+    for (const [element, fields] of [[offset, { x: frame.x, y: frame.y }], [extent, { cx: frame.width, cy: frame.height }]]) {
+      for (const [name, value] of Object.entries(fields)) setOoxmlAttribute(element, ooxmlName('', name, ''), String(value));
+    }
+  }
   if (Object.values(crop).every((value) => value === 0)) {
     if (existing) removeNode(blipFill, existing);
   }

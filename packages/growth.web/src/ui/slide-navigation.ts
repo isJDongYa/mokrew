@@ -1,6 +1,6 @@
-import { button, element, icon } from './dom.js';
+import { button, cursor, element, icon } from './dom.js';
 import { object, officeLabel, records, stringValue } from './office-ribbon.js';
-import type { Fields } from './office-ribbon.js';
+import type { Caption, Fields } from './office-ribbon.js';
 import { navigationItem } from './office-workbench.js';
 import type { Workbench } from './web.js';
 
@@ -38,16 +38,35 @@ export function slideSectionGroups(slideIds: readonly string[], sections: readon
   return groups;
 }
 
+export type SlidePageSelection = { ids: Set<string>; pivot?: string };
+
+export function selectSlidePages(selection: SlidePageSelection, visible: readonly string[], id: string,
+  event: Pick<MouseEvent, 'shiftKey' | 'metaKey' | 'ctrlKey'>): void {
+  const index = visible.indexOf(id);
+  if (index < 0) return;
+  const previous = visible.indexOf(selection.pivot ?? '');
+  const additive = event.metaKey || event.ctrlKey;
+  if (!additive) selection.ids.clear();
+  if (event.shiftKey && previous >= 0) {
+    for (const member of visible.slice(Math.min(index, previous), Math.max(index, previous) + 1)) selection.ids.add(member);
+    return;
+  }
+  if (additive && selection.ids.has(id)) selection.ids.delete(id);
+  else selection.ids.add(id);
+  selection.pivot = id;
+}
+
 export function mountSlideNavigation(app: Workbench, pane: HTMLElement, target: HTMLElement, presentation: Fields, options: {
   key: string;
   current: () => number;
   jump: (index: number) => void;
   move?: (id: string, position: number) => void;
+  edit?: { selection: SlidePageSelection; apply: (commands: Fields[]) => Promise<void>; present: () => void };
   activeSection?: () => string | undefined;
   selectSection?: (id: string) => void;
   thumbnail: (slide: Fields) => { paper: HTMLElement; render: (signal: AbortSignal) => Promise<void> };
   signal: AbortSignal;
-}): void {
+}): (index: number) => void {
   const modeKey = options.key + ':navigator';
   const collapseKey = modeKey + ':collapsed';
   let mode = localStorage.getItem(modeKey) === 'outline' ? 'outline' : 'thumbnails';
@@ -66,6 +85,61 @@ export function mountSlideNavigation(app: Workbench, pane: HTMLElement, target: 
   const rows = element('div', 'office-slide-nav-rows');
   target.append(modes, rows);
   const slides = records(presentation.slides);
+  const slideIds = slides.map(slide => stringValue(slide.id));
+  const selection = options.edit?.selection;
+  if (selection) for (const id of selection.ids) if (!slideIds.includes(id)) selection.ids.delete(id);
+  let selecting = -1;
+
+  function visibleRows(): HTMLButtonElement[] {
+    return [...rows.querySelectorAll<HTMLButtonElement>('[data-slide-number]')].filter(row => !row.closest('[hidden]'));
+  }
+  const rowId = (row: HTMLButtonElement) => slideIds[Number(row.dataset.slideNumber) - 1]!;
+  function paintSelection() {
+    for (const row of rows.querySelectorAll<HTMLButtonElement>('[data-slide-number]')) {
+      if (selection && mode === 'thumbnails') row.setAttribute('aria-pressed',
+        String(selection.ids.size ? selection.ids.has(rowId(row)) : Number(row.dataset.slideNumber) === options.current() + 1));
+    }
+  }
+  function pick(index: number, event: Pick<MouseEvent, 'shiftKey' | 'metaKey' | 'ctrlKey'>): void {
+    if (selection && mode === 'thumbnails') {
+      selection.pivot ??= slideIds[options.current()];
+      selectSlidePages(selection, visibleRows().map(rowId), slideIds[index]!, event);
+    }
+    selecting = index;
+    options.jump(index + 1);
+    selecting = -1;
+    paintSelection();
+  }
+  function openMenu(index: number, row: HTMLElement, event?: MouseEvent) {
+    if (!selection || !options.edit) return;
+    event?.preventDefault();
+    event?.stopPropagation();
+    const id = slideIds[index]!;
+    if (!selection.ids.has(id)) pick(index, { shiftKey: false, metaKey: false, ctrlKey: false });
+    const ids = selection.ids.size ? selection.ids : new Set([id]);
+    const picked = slides.flatMap((slide, at) => ids.has(slideIds[at]!) ? [{ id: slideIds[at]!, at, hidden: slide.hidden === true }] : []);
+    const run = (commands: Fields[]) => app.act(() => options.edit!.apply(commands));
+    const insertAt = picked.at(-1)!.at + 1;
+    const duplicate = () => run(picked.map((slide, offset) => ({ kind: 'presentation.duplicateSlide', slideId: slide.id, position: insertAt + offset })));
+    const changeVisibility = (hidden: boolean) => picked.filter(slide => slide.hidden !== hidden)
+      .map(slide => ({ kind: 'presentation.setSlideHidden', slideId: slide.id, hidden }));
+    const menuItem = (caption: Caption, glyph: string, commands: Fields[]) => ({
+      label: officeLabel(app, caption), icon: glyph, disabled: !commands.length, run: () => run(commands),
+    });
+    app.popups.menu(event && (event.clientX || event.clientY) ? cursor(event) : row, [
+      menuItem(['新建幻灯片', 'New slide'], 'plus', [{ kind: 'presentation.addSlide', position: index + 1 }]),
+      { label: picked.length === 1 ? local('复制幻灯片', 'Duplicate slide') : local('复制所选幻灯片', 'Duplicate selected slides'), icon: 'copy', run: duplicate },
+      menuItem(['隐藏幻灯片', 'Hide slides'], 'eye-off', changeVisibility(true)),
+      menuItem(['取消隐藏幻灯片', 'Unhide slides'], 'eye', changeVisibility(false)),
+      { label: local('从此页放映', 'Play from this slide'), icon: 'play', separated: true, run: () => {
+        options.jump(index + 1);
+        options.edit?.present();
+      } },
+      { ...menuItem(['删除幻灯片', 'Delete slides'], 'trash-2', picked.length === slides.length ? []
+        : picked.map(slide => ({ kind: 'presentation.deleteSlide', slideId: slide.id }))), danger: true },
+    ]);
+  }
+
   let dragging: { id: string; index: number } | undefined;
   const groups = slideSectionGroups(slides.map(slide => stringValue(slide.id)), records(presentation.sections));
   const preview = new WeakMap<Element, () => void>();
@@ -124,8 +198,32 @@ export function mountSlideNavigation(app: Workbench, pane: HTMLElement, target: 
       const slide = slides[index]!;
       const thumbnail = mode === 'thumbnails' ? options.thumbnail(slide) : undefined;
       const name = slideTitle(slide) || String(index + 1);
-      const row = navigationItem(name, String(index + 1), () => options.jump(index + 1), thumbnail?.paper);
+      const row = navigationItem(name, String(index + 1), event => pick(index, event), thumbnail?.paper);
       row.dataset.slideNumber = String(index + 1);
+      if (selection && thumbnail) {
+        row.addEventListener('contextmenu', event => openMenu(index, row, event), { signal });
+        row.addEventListener('keydown', event => {
+          if (event.key === 'ContextMenu' || event.key === 'F10' && event.shiftKey) {
+            event.preventDefault();
+            openMenu(index, row);
+            return;
+          }
+          const visible = visibleRows();
+          if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'a') {
+            event.preventDefault();
+            for (const item of visible) selection.ids.add(rowId(item));
+            paintSelection();
+            return;
+          }
+          const delta = event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0;
+          if (!delta) return;
+          const next = visible[visible.indexOf(row) + delta];
+          if (!next) return;
+          event.preventDefault();
+          pick(Number(next.dataset.slideNumber) - 1, event);
+          next.focus();
+        }, { signal });
+      }
       if (thumbnail && options.move && typeof slide.id === 'string') {
         const id = slide.id;
         row.draggable = true;
@@ -196,9 +294,18 @@ export function mountSlideNavigation(app: Workbench, pane: HTMLElement, target: 
       const group = section ? appendSection(section, indexes.length === 0) : rows;
       for (const index of indexes) appendSlide(index, group);
     }
+    paintSelection();
   }
   function clearDrop(): void {
     for (const row of rows.querySelectorAll<HTMLElement>('[data-slide-drop]')) delete row.dataset.slideDrop;
   }
   render();
+  return index => {
+    if (!selection) return;
+    if (selecting !== index - 1) {
+      selection.ids.clear();
+      selection.pivot = slideIds[index - 1];
+    }
+    paintSelection();
+  };
 }

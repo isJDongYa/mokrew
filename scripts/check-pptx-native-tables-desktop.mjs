@@ -77,11 +77,8 @@ export async function checkPptxNativeTablesDesktop(context) {
     await edit();
     await page(2);
     await ribbonTab('插入');
-    await hit('open original native table insertion dialog', caption('表格'));
-    await evaluate(`(() => {
-      const rows = ${ui('.form-popover input[aria-label="行数"]')};
-      rows.value = '3'; rows.form.querySelector('[aria-label="列数"]').value = '4'; rows.form.requestSubmit()
-    })()`);
+    await hit('open the table size grid', caption('表格'));
+    await hit('use three rows and four columns', '.office-slide-table-choice[data-rows="3"][data-columns="4"]');
     await ready(2,3,4);
     await until(() => evaluate('document.activeElement.matches("td[data-slide-cell$=\\":0:0\\"]")'), 'new table focuses its first blank cell');
     await saveDocument();

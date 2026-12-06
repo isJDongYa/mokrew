@@ -1,6 +1,6 @@
 import { button, element, icon, textButton } from './dom.js';
 import { mountDocumentPages } from './document-pages.js';
-import { slideSectionGroups } from './slide-navigation.js';
+import { selectSlidePages, slideSectionGroups } from './slide-navigation.js';
 import { officeLabel } from './office-ribbon.js';
 import type { Caption, Fields } from './office-ribbon.js';
 import type { Workbench } from './web.js';
@@ -90,7 +90,7 @@ export function openSlideSorter(app: Workbench, options: {
   grid.setAttribute('aria-multiselectable', 'true');
   const first = options.source().pages[options.active - 1]?.id;
   const selected = new Set<string>(first ? [first] : []);
-  let pivot = first;
+  const selection = { ids: selected, pivot: first };
   const collapsed = new Set<string>();
   let observer: IntersectionObserver | undefined;
   let busy = false;
@@ -126,23 +126,7 @@ export function openSlideSorter(app: Workbench, options: {
   }
 
   function pick(id: string, event: Pick<MouseEvent, 'shiftKey' | 'metaKey' | 'ctrlKey'>) {
-    const additive = event.metaKey || event.ctrlKey;
-    const visible = visibleCards().map(card => card.dataset.sorterSlide!);
-    const previous = visible.indexOf(pivot ?? '');
-    const index = visible.indexOf(id);
-    if (index < 0) return;
-    if (event.shiftKey && previous >= 0) {
-      if (!additive) selected.clear();
-      for (const slide of visible.slice(Math.min(index, previous), Math.max(index, previous) + 1)) selected.add(slide);
-    } else if (additive && !event.shiftKey) {
-      if (selected.has(id)) selected.delete(id);
-      else selected.add(id);
-      pivot = id;
-    } else {
-      if (!additive) selected.clear();
-      selected.add(id);
-      pivot = id;
-    }
+    selectSlidePages(selection, visibleCards().map(card => card.dataset.sorterSlide!), id, event);
     paintSelection();
   }
 

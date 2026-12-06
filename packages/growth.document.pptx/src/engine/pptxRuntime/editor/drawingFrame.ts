@@ -52,6 +52,29 @@ export function pointInParent(shape: DrawingTransform, point: DrawingPoint): Dra
   return transform(shapeTransform(shape), point);
 }
 
+export type DrawingCrop = Readonly<Record<'left' | 'right' | 'top' | 'bottom', number>>;
+
+export function cropDrawingFrame(shape: DrawingTransform, previous: DrawingCrop, next: DrawingCrop): DrawingBounds {
+  const { width, height } = shape.bounds;
+  const visibleWidth = 100 - previous.left - previous.right;
+  const visibleHeight = 100 - previous.top - previous.bottom;
+  if (visibleWidth <= 0 || visibleHeight <= 0 || width <= 0 || height <= 0) {
+    throw new RangeError('PPTX picture has no visible crop frame');
+  }
+  const nextWidth = width * (100 - next.left - next.right) / visibleWidth;
+  const nextHeight = height * (100 - next.top - next.bottom) / visibleHeight;
+  const center = pointInParent(shape, {
+    x: (next.left - previous.left) / visibleWidth * width + nextWidth / 2,
+    y: (next.top - previous.top) / visibleHeight * height + nextHeight / 2,
+  });
+  const bounds = {
+    x: Math.round(center.x - nextWidth / 2), y: Math.round(center.y - nextHeight / 2),
+    width: Math.max(1, Math.round(nextWidth)), height: Math.max(1, Math.round(nextHeight)),
+  };
+  if (!Object.values(bounds).every(Number.isSafeInteger)) throw new RangeError('PPTX picture crop frame is out of range');
+  return Object.freeze(bounds);
+}
+
 /** DrawingML maps chOff/chExt to off/ext before applying the group's flips and rotation. */
 export function childDrawingFrame(parent: DrawingFrame, group: string, shape: DrawingTransform, children?: DrawingBounds): DrawingFrame {
   const childWidth = children?.width || shape.bounds.width;

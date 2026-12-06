@@ -44,7 +44,7 @@ export async function checkPptxVisualReferenceDesktop(context) {
   const { openOffice, saveDocument, reopenSavedOffice, evaluate, valueOf, ui, hit, resize, shot, until, passed,
     toggleMax, project, savedChecklistSamples, waitForForm, call } = context;
   const byPage = index => '.office-nav [data-slide-number="' + index + '"]';
-  const layout = ribbon + ' select[aria-label="版式"]';
+  const layout = ribbon + ' button[aria-label="版式"]';
   const findVisible = selector => until(() => evaluate(`Boolean(${ui(selector)})`), 'render ' + selector);
   const jump = async (index, edit = false) => {
     if (edit) await hit('edit the selected native layout on page ' + index, byPage(index));
@@ -98,12 +98,13 @@ export async function checkPptxVisualReferenceDesktop(context) {
   await hit('show the native layout assignment', title('开始'));
   for (let index=1; index<=6; index++) {
     await jump(index,true);
-    await until(() => evaluate(ui(layout) + '?.value === '+ JSON.stringify('ppt/slideLayouts/slideLayout'+layouts[index-1]+'.xml')),
+    await until(() => evaluate(ui(layout) + '?.dataset.layoutPart === '+ JSON.stringify('ppt/slideLayouts/slideLayout'+layouts[index-1]+'.xml')),
       'select the authored layout from the correct master on page '+index);
   }
   await jump(1,true);
-  await until(() => evaluate(ui(layout) + '?.value === "ppt/slideLayouts/slideLayout6.xml"'), 'activate page one in the actual layout control');
-  await valueOf(layout,'ppt/slideLayouts/slideLayout14.xml');
+  await until(() => evaluate(ui(layout) + '?.dataset.layoutPart === "ppt/slideLayouts/slideLayout6.xml"'), 'activate page one in the actual layout control');
+  await hit('open the native layout thumbnails', layout);
+  await hit('choose the target layout thumbnail', '.office-slide-layout-option[data-layout-part="ppt/slideLayouts/slideLayout14.xml"]');
   await color(1,colors[1]);
   closeEnough((await geometry(1,2)).slice(0,2), [1320000/authoredWidth,490000/authoredHeight], 'new master title placeholder');
   await shot('checklist-pptx-75-multiple-master-layouts');

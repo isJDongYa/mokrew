@@ -25,19 +25,30 @@ export async function checkPptxChartOwnershipDesktop(context) {
       await ready(picker, 'open the reader slide chooser');
       await valueOf(picker, String(index));
     }
-    else await hit('go to chart slide ' + index, '.office-nav [data-slide-number="' + index + '"]');
+    else {
+      const { revision } = await host.runtime.dispatch('document.status', { id: await activeDocument() });
+      await ready('.document-body .slide-surface:not([hidden])[data-document-revision="' + revision + '"]',
+        'load the current native revision before navigating');
+      await hit('go to chart slide ' + index, '.office-nav [data-slide-number="' + index + '"]');
+    }
     await ready(plot(index), 'paint chart canvas on slide ' + index);
+    await ready(target(index) + '[data-document-revision]', 'finish rendering chart slide ' + index);
   }
 
   async function editChart(index, firstValue) {
     await go(index);
     await hit('select the editable chart', drawing(index));
     await hit('open chart tools', tab('图表工具'));
-    await hit('open the native chart data form', ribbon + ' button[aria-label="编辑图表数据"]:not(:disabled)');
-    const field = form + ' textarea[aria-label="系列 1 数值（每行一项）"]';
-    await ready(field, 'show a separate value field for the first series');
-    const current = (await deck()).slides[index - 1].elements.find(item => item.id === '5').series[0].values;
-    await valueOf(field, [firstValue, ...current.slice(1)].join('\n'));
+    const control = ribbon + ' button[aria-label="编辑图表数据"]:not(:disabled)';
+    await until(() => evaluate(`(() => {
+      const button = ${ui(control)};
+      if (!button) return false;
+      button.click();
+      return true;
+    })()`), 'open the native chart data grid');
+    const field = form + ' input[aria-label="系列 1 · 数值 · 1"]';
+    await ready(field, 'show the first cell of the series value column');
+    await valueOf(field, String(firstValue));
     await hit('edit the embedded chart values', form + ' button[type=submit]');
     await waitForForm();
     await until(async () => chart(await deck(), index)?.series[0].values[0] === firstValue, 'verify edited values in the current AST');
@@ -47,6 +58,7 @@ export async function checkPptxChartOwnershipDesktop(context) {
   await resize(1640, 990);
   await openOffice(file, target(1));
   await hit('enter native Slide editing', 'button.document-mode[aria-label="编辑"]');
+  await ready('button.document-mode[aria-label="只读"]:not([aria-busy])', 'finish entering the native slide editor');
   await editChart(2, 71);
   await hit('open the slide commands', tab('开始'));
   await hit('duplicate the currently edited slide', ribbon + ' button[aria-label="复制幻灯片"]:not(:disabled)');

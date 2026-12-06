@@ -11,7 +11,7 @@ const page = index => '.office-center > .document-body .slide-surface[data-docum
 const title = index => page(index) + ' [data-slide-text-object="slide:2"]';
 const ribbon = '.document-ribbon:not([hidden]) ';
 const form = '.form-popover';
-const selectLayout = ribbon + 'select[aria-label="版式"]';
+const selectLayout = ribbon + 'button[aria-label="版式"]';
 const shapeText = 'Keep this locally edited title across layout changes.';
 const inherited = { x: 1320000, y: 490000, width: 6500000, height: 820000 };
 const pageSize = { width: 12191695, height: 6858000 };
@@ -21,6 +21,10 @@ export const pptxLayoutAstFixtures = [fixture];
 export async function checkPptxLayoutAstDesktop(context) {
   const { openOffice, reopenSavedOffice, activeDocument, saveDocument, evaluate, until, hit, valueOf, ui, shot,
     resize, toggleMax, host, project, savedChecklistSamples, passed, waitForForm, call } = context;
+  const chooseLayout = async part => {
+    await hit('open the layout gallery', selectLayout);
+    await hit('choose the layout by native part', '.office-slide-layout-option[data-layout-part=' + JSON.stringify(part) + ']');
+  };
   let authored;
   const state = async () => (await host.runtime.dispatch('document.preview', { id: await activeDocument() })).content.presentation;
   const readTitle = (presentation, index) => presentation.slides[index - 1].elements.find(shape => shape.id === '2');
@@ -30,7 +34,7 @@ export async function checkPptxLayoutAstDesktop(context) {
     const bookmark = '.office-nav [data-slide-number=' + JSON.stringify(String(index)) + ']';
     await hit('select slide ' + index, bookmark);
     await until(() => evaluate(ui(bookmark) + '?.getAttribute("aria-current") === "page" && '
-      + ui(selectLayout) + '?.value === ' + JSON.stringify(part)), 'select requested slide and existing layout');
+      + ui(selectLayout) + '?.dataset.layoutPart === ' + JSON.stringify(part)), 'select requested slide and existing layout');
   };
   const checkBounds = async (index, wanted) => {
     const offsets = await evaluate(`(() => {
@@ -84,7 +88,7 @@ export async function checkPptxLayoutAstDesktop(context) {
   })()`);
   await waitForForm();
   await until(() => evaluate(ui(title(1)) + '?.textContent.includes(' + JSON.stringify(shapeText) + ')'), 'show locally edited text in the inherited placeholder');
-  await valueOf(selectLayout, layout14);
+  await chooseLayout(layout14);
   await until(async () => (await state()).slides[0].master.name === 'Ferry telemetry master', 'update the current AST master from the Home layout selector');
   await withFirst(await state());
   assert.equal(readTitle(await state(), 1).meta.nodeId, stableShape);
@@ -112,8 +116,8 @@ export async function checkPptxLayoutAstDesktop(context) {
     return bounds.x !== oldBounds.x && bounds.y !== oldBounds.y ? bounds : undefined;
   }, 'commit the real canvas drag as an unsaved local transform');
   await hit('show the Home layout control again', ribbon + '[role=tab][aria-label="开始"]');
-  await until(() => evaluate(ui(selectLayout) + '?.value === ' + JSON.stringify(layout14)), 'render the layout control for the edited second slide');
-  await valueOf(selectLayout, layout6);
+  await until(() => evaluate(ui(selectLayout) + '?.dataset.layoutPart === ' + JSON.stringify(layout14)), 'render the layout control for the edited second slide');
+  await chooseLayout(layout6);
   await until(async () => (await state()).slides[1].layout.partPath === layout6, 'switch the second slide to the other layout');
   withSecond(await state());
   await testPaint(2, 'rgb(203, 233, 242)');

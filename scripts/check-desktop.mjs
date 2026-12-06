@@ -329,6 +329,7 @@ try {
       tableStyleLayers: ['./check-pptx-table-style-layers-desktop.mjs', 'pptxTableStyleLayersFixtures', 'checkPptxTableStyleLayersDesktop'],
       tableStylePresence: ['./check-pptx-table-style-presence-desktop.mjs', 'pptxTableStylePresenceFixtures', 'checkPptxTableStylePresenceDesktop'],
       drawingInsertions: ['./check-pptx-drawing-insertions-desktop.mjs', 'pptxDrawingInsertionFixtures', 'checkPptxDrawingInsertionsDesktop'],
+      directEditing: ['./check-pptx-direct-editing-desktop.mjs', 'pptxDirectEditingFixtures', 'checkPptxDirectEditingDesktop'],
       drawingOrder: ['./check-pptx-drawing-order-desktop.mjs', 'pptxDrawingOrderFixtures', 'checkPptxDrawingOrderDesktop'],
       oleFallback: ['./check-pptx-ole-fallback-desktop.mjs', 'pptxOleFallbackFixtures', 'checkPptxOleFallbackDesktop'],
       oleAttachments: ['./check-pptx-attachments-desktop.mjs', 'pptxAttachmentsFixtures', 'checkPptxAttachmentsDesktop'],
@@ -7711,10 +7712,10 @@ try {
     await hit('edit the embedded chart source', 'button[aria-label="编辑图表数据"]:not(:disabled)');
     await evaluate(`(() => {
       const form = ${ui('.form-popover form')};
-      const name = form.querySelector('input[aria-label="系列 1 名称"]');
-      const numbers = form.querySelector('textarea[aria-label^="系列 1 数值"]');
+      const name = form.querySelector('input[aria-label="系列 1 · 名称"]');
+      const firstValue = form.querySelector('input[aria-label="系列 1 · 数值 · 1"]');
       name.value = 'Desktop readings';
-      numbers.value = '137\\n38\\n50';
+      firstValue.value = '137';
       form.requestSubmit();
     })()`);
     const chartId = await activeDocument();
@@ -7828,8 +7829,10 @@ try {
       await hit('insert the layout chosen from the source package', '[role=menuitem][aria-label="Title Only"]');
       const rowSix = '.office-nav .office-nav-item[data-slide-number="6"]';
       await hit('select the inserted blank slide', rowSix + ':not([aria-label="Release the station"])');
-      const layout = 'select[aria-label="版式"]';
-      await until(() => evaluate(`${ui(layout)}?.selectedOptions[0]?.label === 'Title Only' && ${ui(rowSix)}?.getAttribute('aria-current') === 'page'`), 'new slide actually uses the chosen layout');
+      const layout = 'button[aria-label="版式"]';
+      await hit('inspect the layout of the added slide', layout);
+      await until(() => evaluate(`Boolean(${ui('.office-slide-layout-current[aria-label="Title Only"]')}) && ${ui(rowSix)}?.getAttribute('aria-current') === 'page'`), 'new slide actually uses the chosen layout');
+      await click('.office-slide-layout-current');
       await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
       passed('PPTX-E045');
       await hit('remove the selected slide', 'button[aria-label="删除幻灯片"]:not(:disabled)');
@@ -8016,7 +8019,8 @@ try {
       }, 'the authored direct transform is gone while the slide title persists');
       passed('PPTX-E074');
       const choice = before.layouts.find(layout => layout.name === 'Title and Content' && layout.master.name === 'Dispatch master');
-      await valueOf('select[aria-label="版式"]', choice.partPath);
+      await hit('open the layout gallery', 'button[aria-label="版式"]');
+      await hit('choose the Dispatch master layout thumbnail', '.office-slide-layout-option[data-layout-part=' + JSON.stringify(choice.partPath) + ']');
       await until(async () => {
         const deck = await previewDeck();
         return deck.slides[0].layout.partPath === choice.partPath && deck.slides[0].elements[0].text === 'Arrival checks';
@@ -8660,7 +8664,7 @@ try {
       await save('e237');
       await shot('checklist-pptx-31-insert-chart');
       await choose(1);
-      await action('编辑图表数据',{'系列 1 数值（每行一项）':'37\n27\n41'});
+      await action('编辑图表数据',{'系列 1 · 数值 · 1':'37'});
       await until(async () => (await nativeChart(1)).series[0].values[0] === 37,'editable inserted chart data updates');
       await save('e237-edited');
       passed('PPTX-E237');
