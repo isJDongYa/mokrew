@@ -1036,8 +1036,7 @@ class Tui implements WorkbenchActions {
   }
 }
 
-try {
-  if (!process.stdin.isTTY || !process.stdout.isTTY) throw new Error('请在交互式终端运行 TUI');
+export async function runTui(): Promise<void> {
   const client = await clientFor('tui');
   try {
     const snap = await client.call<Snapshot>('runtime.snapshot');
@@ -1047,7 +1046,4 @@ try {
     const drafts = await client.call<WorkbenchRecord[]>('workbench.list');
     await new Tui(client, snap, file, drafts).run();
   } finally { await client.close() }
-} catch (error) {
-  process.stderr.write(errorText(error) + '\n');
-  process.exitCode = 1;
 }

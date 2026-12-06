@@ -1,88 +1,120 @@
 import { execFileSync } from 'node:child_process';
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { createHash } from 'node:crypto';
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { stageMacQpdf } from './stage-qpdf.mjs';
+import { cliNames, commandFile } from './cli-registration.mjs';
+import { registerDevelopmentCommands, stageLocalLaunchers } from './local-launchers.mjs';
+import { nativeTarget } from './native-target.mjs';
+import { createInstaller } from './release-installers.mjs';
+import { stageQpdf } from './stage-qpdf.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-const packagePath = join(root, 'package.json');
-const pkg = JSON.parse(readFileSync(packagePath, 'utf8'));
-const suffix = [pkg.version, process.platform, process.arch].join('-');
-const { values, positionals } = parseArgs({
-  allowPositionals: true, allowNegative: true,
-  options: { 'app-only': { type: 'boolean', default: process.platform === 'darwin' } },
-});
-const appOnly = values['app-only'] === true;
-if (appOnly && process.platform !== 'darwin') throw new Error('--app-only 仅用于 macOS 应用包');
-const release = join(root, 'release');
-const output = resolve(positionals[0] ?? (process.platform === 'darwin' && !appOnly ? join(root, 'dist', 'installers') : release));
-mkdirSync(output, { recursive: true });
-const result = join(output, appOnly ? 'mokrew.app' : 'mokrew-' + suffix);
-if (!appOnly && existsSync(result)) throw new Error('发行目录已存在 ' + result);
-
-const electron = join(root, 'node_modules/electron/dist');
-const electronExecutable = process.platform === 'darwin' ? 'Electron.app/Contents/MacOS/Electron'
-  : process.platform === 'win32' ? 'electron.exe' : 'electron';
-const appExecutable = process.platform === 'darwin' ? 'Contents/MacOS/mokrew'
-  : process.platform === 'win32' ? 'mokrew.exe' : 'mokrew';
-if (!existsSync(join(electron, electronExecutable))) throw new Error('请先为本机平台准备 Electron 二进制文件');
-const stage = mkdtempSync(join(appOnly && output === release ? join(root, 'dist') : output, '.stage-'));
-let keepStage = false;
+const read = path => JSON.parse(readFileSync(path, 'utf8'));
+const { version } = read(join(root, 'package.json'));
+const tree = join(root, 'dist/tree');
+const target = nativeTarget();
+const built = read(join(tree, 'tree-lock.json'));
+if (built.version !== version || built.target?.platform !== target.platform || built.target.arch !== target.arch) {
+  throw new Error('请先构建当前平台的 Mokrew');
+}
+const { values, positionals } = parseArgs({ allowPositionals: true, options: { release: { type: 'boolean' } } });
+if (positionals.length > 1) throw new Error('用法为 package.mjs [--release] [输出目录]');
+const local = !values.release;
+const output = resolve(positionals[0] ?? join(root, local ? 'release' : 'dist/installers'));
+const mac = target.platform === 'darwin';
+const windows = target.platform === 'win32';
+const bundleName = mac ? 'mokrew.app' : `mokrew-${target.platform}-${target.arch}`;
+const identity = local ? undefined : process.env.MOKREW_MAC_SIGNING_IDENTITY;
+const notaryProfile = local ? undefined : process.env.MOKREW_MAC_NOTARY_PROFILE;
+const keychain = local ? undefined : process.env.MOKREW_MAC_KEYCHAIN;
+if (notaryProfile && !identity) throw new Error('公证需要 Developer ID 签名身份');
 
 function run(program, args, options = {}) {
   return execFileSync(program, args, { cwd: root, encoding: 'utf8', ...options });
 }
+
 function macInfo(file, key, value) {
-  run('/usr/libexec/PlistBuddy', ['-c', 'Set :' + key + ' "' + value + '"', file]);
+  run('/usr/libexec/PlistBuddy', ['-c', `Set :${key} "${value}"`, file]);
 }
-function executable(file, value) { writeFileSync(file, value, { mode: 0o755 }) }
-function signMacApp(app) {
+
+function checksum(value) { return createHash('sha256').update(value).digest('hex') }
+
+function refreshSignedTree(program) {
+  const manifest = join(program, 'tree-lock.json');
+  const locked = read(manifest);
+  // Distribution signing changes the bytes of native helpers inside the locked Tree.
+  for (const path of Object.keys(locked.materials)) locked.materials[path] = checksum(readFileSync(join(program, path)));
+  for (const [name, entry] of Object.entries(locked.packages)) {
+    const members = entry.files.map(file => [file, locked.materials[`node_modules/${name}/${file}`]]);
+    entry.evidence = checksum(JSON.stringify(members));
+  }
+  const payload = JSON.stringify(locked, null, 2) + '\n';
+  writeFileSync(manifest, payload);
+  writeFileSync(join(program, 'tree-lock.sha256'), checksum(payload) + '\n');
+}
+
+async function finishMacApp(app, program) {
   const info = join(app, 'Contents/Info.plist');
-  macInfo(info, 'CFBundleName', 'mokrew');
-  macInfo(info, 'CFBundleDisplayName', 'mokrew');
+  macInfo(info, 'CFBundleName', 'Mokrew');
+  macInfo(info, 'CFBundleDisplayName', 'Mokrew');
   macInfo(info, 'CFBundleExecutable', 'mokrew');
   macInfo(info, 'CFBundleIdentifier', 'app.mokrew.desktop');
-  macInfo(info, 'CFBundleShortVersionString', pkg.version);
-  macInfo(info, 'CFBundleVersion', pkg.version);
-  run('codesign', ['--force', '--deep', '--sign', '-', app], { stdio: ['ignore', 'inherit', 'inherit'] });
+  macInfo(info, 'CFBundleShortVersionString', version);
+  macInfo(info, 'CFBundleVersion', version);
+  if (identity) {
+    const { sign } = await import('@electron/osx-sign');
+    await sign({ app, identity, keychain, preAutoEntitlements: false });
+    refreshSignedTree(program);
+    run('codesign', ['--force', '--sign', identity, ...(keychain ? ['--keychain', keychain] : []),
+      '--timestamp', '--options', 'runtime', '--preserve-metadata=entitlements', app]);
+  } else {
+    run('codesign', ['--force', '--deep', '--sign', '-', app], { stdio: ['ignore', 'inherit', 'inherit'] });
+  }
   run('codesign', ['--verify', '--deep', '--strict', app]);
 }
 
-function publishApp(app) {
-  const previous = join(stage, 'previous.app');
-  try { renameSync(result, previous) } catch (error) { if (error.code !== 'ENOENT') throw error }
-  try {
-    renameSync(app, result);
-  } catch (error) {
-    if (existsSync(previous) && !existsSync(result)) {
-      try {
-        renameSync(previous, result);
-      } catch (restoreError) {
-        keepStage = true;
-        throw new AggregateError([error, restoreError], '旧版应用保存在 ' + previous);
-      }
-    }
-    throw error;
+function bundleBin(app) { return join(app, mac ? 'Contents/Resources/bin' : 'bin') }
+
+function addCommands(app) {
+  const directory = bundleBin(app);
+  mkdirSync(directory, { recursive: true });
+  const unix = mac ? '../MacOS/mokrew' : 'mokrew';
+  const program = mac ? 'app/cli.js' : 'resources/app/cli.js';
+  for (const name of cliNames) {
+    const source = windows
+      ? ['@echo off', 'setlocal DisableDelayedExpansion', 'set ELECTRON_RUN_AS_NODE=1',
+        String.raw`"%~dp0..\mokrew.exe" "%~dp0..\resources\app\cli.js" %*`, 'exit /b %errorlevel%', ''].join('\r\n')
+      : ['#!/bin/sh', 'set -eu', 'root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)',
+        'export ELECTRON_RUN_AS_NODE=1', `exec "$root/${unix}" "$root/${program}" "$@"`, ''].join('\n');
+    writeFileSync(join(directory, commandFile(name)), source, { mode: 0o755 });
   }
 }
 
-try {
-  const app = process.platform === 'darwin' ? join(stage, 'mokrew.app') : join(stage, 'app');
-  if (process.platform === 'darwin') cpSync(join(electron, 'Electron.app'), app, { recursive: true, verbatimSymlinks: true });
-  else cpSync(electron, app, { recursive: true, verbatimSymlinks: true });
-  renameSync(join(app, process.platform === 'darwin' ? 'Contents/MacOS/Electron' : electronExecutable), join(app, appExecutable));
-  const appResources = join(app, process.platform === 'darwin' ? 'Contents/Resources' : 'resources');
-  for (const license of ['LICENSE', 'LICENSES.chromium.html']) {
-    if (existsSync(join(electron, license))) cpSync(join(electron, license), join(appOnly ? appResources : stage, license));
+async function assemble(app) {
+  const electron = join(root, 'node_modules/electron/dist');
+  const source = mac ? join(electron, 'Electron.app') : electron;
+  const binary = mac ? 'Contents/MacOS/Electron' : windows ? 'electron.exe' : 'electron';
+  if (!existsSync(join(source, binary))) throw new Error('请先为本机平台安装 Electron');
+  cpSync(source, app, { recursive: true, verbatimSymlinks: true });
+  const executable = join(app, dirname(binary), windows ? 'mokrew.exe' : 'mokrew');
+  renameSync(join(app, binary), executable);
+  const resources = join(app, mac ? 'Contents/Resources' : 'resources');
+  for (const name of ['LICENSE', 'LICENSES.chromium.html']) {
+    if (existsSync(join(electron, name))) cpSync(join(electron, name), join(resources, name));
   }
-  const program = join(appResources, 'app');
-  mkdirSync(program, { recursive: true });
-  cpSync(join(root, 'dist', 'tree'), program, { recursive: true });
+  const program = join(resources, 'app');
+  cpSync(tree, program, { recursive: true });
+  // The build stages use private directories. An installed application needs traversable resources.
+  chmodSync(program, 0o755);
+  for (const entry of readdirSync(program, { recursive: true, withFileTypes: true })) {
+    if (entry.isDirectory()) chmodSync(join(entry.parentPath, entry.name), 0o755);
+  }
+  cpSync(join(root, 'scripts/cli-registration.mjs'), join(program, 'cli-registration.mjs'));
 
   const dependencies = join(program, 'node_modules');
-  const packages = JSON.parse(readFileSync(join(root, 'package-lock.json'), 'utf8')).packages;
+  const packages = read(join(root, 'package-lock.json')).packages;
   for (const [path, entry] of Object.entries(packages)) {
     const prefix = 'node_modules/';
     if (!path.startsWith(prefix) || entry.dev || entry.link) continue;
@@ -90,101 +122,60 @@ try {
     if (!existsSync(directory)) continue;
     const name = path.slice(prefix.length);
     if (name === 'electron' || name.startsWith('electron/') || name.startsWith('@electron') || name.startsWith('@mokrew/') || name === '@types/node') continue;
-    const target = join(dependencies, name);
-    if (existsSync(target)) continue;
-    mkdirSync(dirname(target), { recursive: true });
-    cpSync(directory, target, { recursive: true });
+    const destination = join(dependencies, name);
+    if (existsSync(destination)) continue;
+    mkdirSync(dirname(destination), { recursive: true });
+    cpSync(directory, destination, { recursive: true });
   }
-  const helper = join(dependencies, 'node-pty/prebuilds', process.platform + '-' + process.arch, 'spawn-helper');
+  const helper = join(dependencies, 'node-pty/prebuilds', `${target.platform}-${target.arch}`, 'spawn-helper');
   if (existsSync(helper)) chmodSync(helper, 0o755);
-
-  if (process.platform === 'darwin') {
-    const bin = join(appResources, 'bin');
-    mkdirSync(bin);
-    for (const [entry, target] of Object.entries(pkg.bin)) {
-      executable(join(bin, entry), [
-        '#!/bin/sh', 'set -eu', 'resources=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)',
-        'export ELECTRON_RUN_AS_NODE=1',
-        'exec "$resources/../MacOS/mokrew" "$resources/app/' + basename(target) + '" "$@"', '',
-      ].join('\n'));
-    }
-    stageMacQpdf(root,program,process.arch,path=>run('codesign',['--force','--sign','-',path]));
-    signMacApp(app);
-  }
-  if (appOnly) publishApp(app);
-  else {
-    const work = mkdtempSync(join(tmpdir(), 'mokrew-release-'));
-    try { addReleaseFiles(app, work) } finally { rmSync(work, { recursive: true, force: true }) }
-    renameSync(stage, result);
-  }
-  console.log(result);
-} finally {
-  if (!keepStage) rmSync(stage, { recursive: true, force: true });
+  await stageQpdf(root, program, target.platform, path => run('codesign', ['--force', '--sign', '-', path]));
+  addCommands(app);
+  if (mac) await finishMacApp(app, program);
+  run(executable, [join(program, 'cli.js'), 'version', '--json'], { env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } });
 }
 
-function addReleaseFiles(app, work) {
-  const cli = join(stage, 'bin');
-  const completions = join(stage, 'completions');
-  mkdirSync(cli);
-  mkdirSync(completions);
-  for (const shell of ['zsh', 'bash']) {
-    writeFileSync(join(completions, shell === 'zsh' ? '_mokrew' : 'mokrew.bash'),
-      run(process.execPath, ['dist/tree/cli.js', 'completion', shell]));
+mkdirSync(output, { recursive: true });
+const stage = mkdtempSync(join(output, '.stage-'));
+let keepStage = false;
+function publish(products, setup) {
+  const moved = [];
+  try {
+    for (const product of products) {
+      const result = join(output, basename(product));
+      const previous = join(stage, 'previous-' + basename(product));
+      if (existsSync(result)) renameSync(result, previous);
+      const move = { product, result, previous, published: false };
+      moved.push(move);
+      renameSync(product, result);
+      move.published = true;
+    }
+    setup?.();
+  } catch (error) {
+    try {
+      for (const { product, result, previous, published } of moved.reverse()) {
+        if (published) renameSync(result, product);
+        if (existsSync(previous)) renameSync(previous, result);
+      }
+    } catch (restoreError) {
+      keepStage = true;
+      throw new AggregateError([error, restoreError], '请从此目录恢复旧包 ' + stage);
+    }
+    throw error;
   }
-  if (process.platform === 'win32') {
-    for (const [entry, target] of Object.entries(pkg.bin)) {
-      writeFileSync(join(cli, entry + '.cmd'), [
-        '@echo off', 'setlocal', 'set ELECTRON_RUN_AS_NODE=1',
-        '"%~dp0..\\app\\mokrew.exe" "%~dp0..\\app\\resources\\app\\' + basename(target) + '" %*',
-        'exit /b %errorlevel%', '',
-      ].join('\r\n'));
-    }
-    const installer = join(work, 'mokrew.nsi');
-    const installPath = join(stage, 'mokrew-' + suffix + '-Setup.exe');
-    writeFileSync(installer, [
-      'Unicode True', 'Name "mokrew"', 'OutFile "' + installPath + '"',
-      'InstallDir "$LOCALAPPDATA\\mokrew"', 'RequestExecutionLevel user', 'Section',
-      'SetOutPath "$INSTDIR\\app"', 'File /r "' + app + '\\*.*"',
-      'SetOutPath "$INSTDIR\\bin"', 'File /r "' + cli + '\\*.*"',
-      'SetOutPath "$INSTDIR\\completions"', 'File /r "' + completions + '\\*.*"',
-      'SetOutPath "$INSTDIR"', 'File "' + join(stage, 'LICENSE') + '"',
-      'CreateShortCut "$SMPROGRAMS\\mokrew.lnk" "$INSTDIR\\app\\mokrew.exe"', 'SectionEnd', '',
-    ].join('\r\n'));
-    if (process.env.MOKREW_MAKENSIS) run(process.env.MOKREW_MAKENSIS, [installer]);
-  } else {
-    const binary = (process.platform === 'darwin' ? 'mokrew.app/' : 'app/') + appExecutable;
-    const bundle = process.platform === 'darwin' ? 'mokrew.app/Contents/Resources/app' : 'app/resources/app';
-    for (const [entry, target] of Object.entries(pkg.bin)) {
-      executable(join(cli, entry), [
-        '#!/bin/sh', 'set -eu', 'root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)',
-        'export ELECTRON_RUN_AS_NODE=1', 'exec "$root/' + binary + '" "$root/' + bundle + '/' + basename(target) + '" "$@"', '',
-      ].join('\n'));
-    }
-  }
-  if (process.platform === 'darwin') {
-    const installerRoot = join(work, 'install');
-    mkdirSync(installerRoot);
-    cpSync(app, join(installerRoot, basename(app)), { recursive: true, verbatimSymlinks: true });
-    cpSync(cli, join(installerRoot, 'bin'), { recursive: true });
-    cpSync(completions, join(installerRoot, 'completions'), { recursive: true });
-    for (const license of ['LICENSE', 'LICENSES.chromium.html']) {
-      if (existsSync(join(stage, license))) cpSync(join(stage, license), join(installerRoot, license));
-    }
-    run('pkgbuild', ['--root', installerRoot, '--identifier', 'app.mokrew.desktop', '--version', pkg.version,
-      '--install-location', '/Applications/mokrew', join(stage, 'mokrew-' + suffix + '.pkg')],
-    { env: { ...process.env, COPYFILE_DISABLE: '1' } });
-  } else if (process.platform === 'linux' && existsSync('/usr/bin/dpkg-deb')) {
-    const packageRoot = join(work, 'deb');
-    const data = join(packageRoot, 'opt/mokrew');
-    mkdirSync(data, { recursive: true });
-    for (const part of ['app', 'bin', 'completions', 'LICENSE', 'LICENSES.chromium.html']) {
-      if (existsSync(join(stage, part))) cpSync(join(stage, part), join(data, part), { recursive: true });
-    }
-    const control = join(packageRoot, 'DEBIAN');
-    mkdirSync(control);
-    const arch = process.arch === 'x64' ? 'amd64' : process.arch;
-    writeFileSync(join(control, 'control'), 'Package: mokrew\nVersion: ' + pkg.version + '\nArchitecture: ' + arch
-      + '\nMaintainer: mokrew\nDescription: mokrew local Agent workbench\n');
-    run('/usr/bin/dpkg-deb', ['--root-owner-group', '--build', packageRoot, join(stage, 'mokrew-' + suffix + '.deb')]);
-  }
+  for (const { result } of moved) console.log(result);
+}
+
+try {
+  const app = join(stage, bundleName);
+  await assemble(app);
+  if (local) {
+    const launchers = stageLocalLaunchers(stage, bundleName, target.platform);
+    publish([app, ...launchers], () => {
+      const bin = registerDevelopmentCommands(join(output, basename(launchers[1])));
+      console.log(`开发命令已注册到 ${bin} · mokrewd / mkd`);
+    });
+  } else publish([createInstaller({ app, stage, target, version, identity, notaryProfile, keychain })]);
+} finally {
+  if (!keepStage) rmSync(stage, { recursive: true, force: true, maxRetries: 5 });
 }

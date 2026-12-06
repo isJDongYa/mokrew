@@ -3,6 +3,8 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { basename, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { setTimeout as delay } from 'node:timers/promises';
+import { pathToFileURL } from 'node:url';
+import { installation } from '@mokrew/tree/installation';
 import { dataDirectory, storagePaths, clientFor, Host } from '@mokrew/tree/transport';
 import type { Client } from '@mokrew/tree/transport';
 import { appVersion } from '@mokrew/tree/startup';
@@ -329,6 +331,12 @@ const commands: Command[] = [
   }), 'environment.default'),
   rpc('status', '', '查看运行状态', [], undefined, 'runtime.status'),
   { path: ['version'], usage: '', description: '显示版本', options: [], run: () => appVersion },
+  { path: ['tui'], usage: '', description: '打开交互式终端工作台', options: [], run: async () => {
+    if (!process.stdin.isTTY || !process.stdout.isTTY) throw new Error('请在交互式终端运行 tui');
+    const path = installation().launcher('tui');
+    const { runTui } = await import(pathToFileURL(path).href) as { runTui(): Promise<void> };
+    await runTui();
+  } },
   { path: ['serve'], usage: '', description: '在本机启动无界面运行端与 Web', options: [
     option('host', '监听地址，默认 127.0.0.1', 'address'), option('port', '端口，默认 4321', 'number'),
     option('cert', '可选 TLS 证书', 'path'), option('tls-key', '可选 TLS 私钥', 'path'),
@@ -406,7 +414,7 @@ function parse(raw: string[], options: Option[]): Parsed {
 function help(prefix: string[], command?: Command): string {
   if (command) {
     return [
-      '用法 mokrew ' + command.path.join(' ') + ' ' + command.usage,
+      `用法 mokrew ${command.path.join(' ')} ${command.usage}`.trimEnd(),
       command.description, '',
       ...command.options.concat(json, helpOption).map(option => ('  --' + option.name + (option.value ? ' <' + option.value + '>' : '')).padEnd(35) + option.description),
       '', '例 mokrew ' + command.path.join(' ') + (command.usage ? ' ' + command.usage : ''),
@@ -531,7 +539,8 @@ async function main(args: string[]): Promise<number> {
   }
   const input = parse(args.slice(command.path.length), [...command.options, json, helpOption]);
   const structured = enabled(input, 'json');
-  if (command.path[0] === 'version' || command.path[0] === 'completion') {
+  if (command.path[0] === 'version' || command.path[0] === 'completion' || command.path[0] === 'tui') {
+    if (command.path[0] === 'tui' && (structured || input.positional.length)) throw new Error('用法为 mokrew tui');
     const unavailable = async () => { throw new Error('命令无需运行端') };
     const unused = { call: unavailable, subscribe: unavailable, close: async () => {} };
     output(await command.run(unused, input, new AbortController().signal), structured);

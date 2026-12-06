@@ -1,0 +1,108 @@
+import assert from 'node:assert/strict';
+import { execFileSync, spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { spawn as spawnTerminal } from 'node-pty';
+
+const bundle = resolve(process.argv[2]);
+const mac = process.platform === 'darwin';
+const windows = process.platform === 'win32';
+const program = join(bundle, mac ? 'Contents/Resources/app' : 'resources/app');
+const executable = join(bundle, mac ? 'Contents/MacOS/mokrew' : windows ? 'mokrew.exe' : 'mokrew');
+const commands = ['mokrew', 'mk'];
+const bin = join(bundle, mac ? 'Contents/Resources/bin' : 'bin');
+assert.deepEqual(readdirSync(bin).sort(), commands.map(name => name + (windows ? '.cmd' : '')).sort());
+const temp = mkdtempSync(join(tmpdir(), 'mokrew-package-test-'));
+const env = { ...process.env, MOKREW_DATA_DIR: join(temp, 'state'), MOKREW_DEFAULT_WORKSPACE_DIR: join(temp, 'workspace'),
+  MOKREW_RUNTIME_URL: '', MOKREW_RUNTIME_TOKEN: '' };
+delete env.ELECTRON_RUN_AS_NODE;
+const cliEnv = { ...env, ELECTRON_RUN_AS_NODE: '1' };
+const cli = join(program, 'cli.js');
+const call = (...args) => execFileSync(executable, [cli, ...args], { env: cliEnv, encoding: 'utf8', timeout: 30_000, windowsHide: true });
+
+async function waitFor(check, description) {
+  const deadline = Date.now() + 25_000;
+  let lastError;
+  while (Date.now() < deadline) {
+    try { const value = await check(); if (value) return value } catch (error) { lastError = error }
+    await delay(100);
+  }
+  throw new Error(`未能验证 ${description}`, { cause: lastError });
+}
+
+async function checkTui() {
+  let screen = '';
+  let exit;
+  const terminal = spawnTerminal(executable, [cli, 'tui'], { name: 'xterm-256color', cols: 110, rows: 35, env: cliEnv });
+  terminal.onData(data => { screen += data });
+  terminal.onExit(result => { exit = result });
+  try {
+    await waitFor(() => screen.includes('会话树') || screen.includes('Sessions'), 'mokrew tui 打开会话树');
+    terminal.write('\x03');
+    await waitFor(() => exit, 'TUI 退出');
+    assert.equal(exit.exitCode, 0);
+    if (!windows) assert.ok(screen.includes('\x1b[?1049l'), 'TUI 应恢复终端屏幕');
+  } finally { if (!exit) terminal.kill() }
+}
+
+async function checkDesktop() {
+  const profile = join(temp, 'profile');
+  const child = spawn(executable, ['--headless', '--disable-gpu', '--remote-debugging-port=0', '--user-data-dir=' + profile],
+    { env, stdio: ['ignore', 'ignore', 'pipe'] });
+  const exited = once(child, 'exit');
+  let stderr = '';
+  child.stderr.on('data', data => { stderr = (stderr + data).slice(-3000) });
+  let socket;
+  try {
+    const marker = join(profile, 'DevToolsActivePort');
+    const port = await waitFor(() => existsSync(marker) && readFileSync(marker, 'utf8').split(/\r?\n/u)[0], '打包应用启动');
+    const page = await waitFor(async () => {
+      const result = await fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(1000) });
+      return (await result.json()).find(item => item.type === 'page' && /^http:\/\/127\.0\.0\.1:/u.test(item.url));
+    }, '桌面运行端连接');
+    socket = new WebSocket(page.webSocketDebuggerUrl);
+    await once(socket, 'open', { signal: AbortSignal.timeout(8000) });
+    let nextId = 0;
+    function evaluate(expression) {
+      const id = ++nextId;
+      return new Promise((resolve, reject) => {
+        const timeout = setTimeout(() => { socket.removeEventListener('message', respond); reject(new Error('桌面渲染超时')) }, 3000);
+        function respond(event) {
+          const reply = JSON.parse(event.data);
+          if (reply.id !== id) return;
+          clearTimeout(timeout);
+          socket.removeEventListener('message', respond);
+          resolve(reply.result?.result?.value);
+        }
+        socket.addEventListener('message', respond);
+        socket.send(JSON.stringify({ id, method: 'Runtime.evaluate', params: { expression, returnByValue: true } }));
+      });
+    }
+    await waitFor(() => evaluate('Boolean(document.querySelector(".composer .configure-model"))'), '桌面工作台加载');
+    await evaluate('document.querySelector(".composer .configure-model").click()');
+    await waitFor(() => evaluate('Boolean(document.querySelector("[data-preset-id=deepseek]"))'), '打包的提供商目录');
+  } catch (error) {
+    if (stderr) process.stderr.write(stderr);
+    throw error;
+  } finally {
+    socket?.close();
+    if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM');
+    if (!await Promise.race([exited.then(() => true), delay(2500, false)])) {
+      child.kill('SIGKILL');
+      await exited;
+    }
+  }
+}
+
+try {
+  const manifest = JSON.parse(readFileSync(join(program, 'package.json'), 'utf8'));
+  assert.equal(JSON.parse(call('version', '--json')), manifest.version);
+  assert.ok(JSON.parse(call('provider', 'catalog', '--json')).presets.length);
+  assert.match(call('tui', '--help'), /交互式终端工作台/u);
+  await checkTui();
+  await checkDesktop();
+  console.log(`已验证 ${commands.join(' / ')}、TUI 和桌面启动。`);
+} finally { rmSync(temp, { recursive: true, force: true, maxRetries: 5 }) }

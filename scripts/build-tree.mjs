@@ -5,7 +5,9 @@ import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildSync } from 'esbuild';
 import ts from 'typescript';
+import { nativeTarget } from './native-target.mjs';
 
+const target = nativeTarget();
 const base = fileURLToPath(new URL('..', import.meta.url));
 const read = path => JSON.parse(readFileSync(path, 'utf8'));
 const hash = data => createHash('sha256').update(data).digest('hex');
@@ -135,10 +137,9 @@ function build(name) {
       cpSync(join(directory, 'native', file), join(directory, 'dist', file));
     }
     if (process.platform === 'darwin') {
-      const arch = process.arch === 'arm64' ? 'arm64' : 'x86_64';
       const output = join(directory, 'dist', 'computer-macos');
       execFileSync('/usr/bin/xcrun', ['--sdk', 'macosx', 'swiftc', '-parse-as-library', '-O',
-        '-target', arch + '-apple-macosx12.3', join(directory, 'native', 'computer-macos.swift'), '-o', output], { stdio: 'inherit' });
+        '-target', target.arch + '-apple-macosx12.3', join(directory, 'native', 'computer-macos.swift'), '-o', output], { stdio: 'inherit' });
       execFileSync('/usr/bin/codesign', ['--force', '--sign', '-', '--identifier', 'app.mokrew.desktop.computer', output]);
     }
   }
@@ -183,7 +184,7 @@ try {
   const write = (file, value) => writeFileSync(join(stage, file), value);
   write('package.json', JSON.stringify({ name: root.name, version: root.version, private: true, type: 'module', main: 'desktop.js',
     engines: root.engines, bin: Object.fromEntries(Object.entries(root.bin).map(([name, path]) => [name, './' + basename(path)])) }, null, 2) + '\n');
-  for (const name of ['cli', 'desktop', 'tui']) {
+  for (const name of ['cli', 'desktop']) {
     write(name + '.js', [
       '#!/usr/bin/env node',
       "import { pathToFileURL } from 'node:url';",
@@ -210,7 +211,7 @@ try {
     }
     components.push({ kind, package: name, declaration });
   }
-  const lock = { schema: 2, version: root.version, root: assembly.root, platforms: assembly.platforms, choices: assembly.choices,
+  const lock = { schema: 2, version: root.version, root: assembly.root, platforms: assembly.platforms, target, choices: assembly.choices,
     launchers: Object.fromEntries(Object.entries(assembly.launchers).map(([name, specifier]) => [name, entryOf(specifier)])),
     packages: {}, components, materials: {} };
   for (const name of [...compiled].sort()) {
@@ -249,6 +250,7 @@ try {
       throw error;
     }
   } finally { rmSync(previous, { recursive: true, force: true, maxRetries: 5 }) }
-  for (const name of ['cli', 'tui']) writeFileSync(join(dist, name + '.js'), "#!/usr/bin/env node\nimport './tree/" + name + ".js';\n", { mode: 0o755 });
+  writeFileSync(join(dist, 'cli.js'), "#!/usr/bin/env node\nimport './tree/cli.js';\n", { mode: 0o755 });
+  rmSync(join(dist, 'tui.js'), { force: true });
   console.log('Built ' + compiled.size + ' packages and locked ' + components.length + ' components in dist/tree.');
 } finally { if (existsSync(stage)) rmSync(stage, { recursive: true, force: true }) }

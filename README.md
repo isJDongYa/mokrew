@@ -19,10 +19,24 @@ Mokrew 是一款面向 **AI 办公与 AI 编程**的工作台。打开存放资�
 
 ### 从源码运行
 
-需要 Node.js 24 或更新版本。macOS 构建还需要 Xcode Command Line Tools。
+构建工具链版本记录在 `.node-version`。支持 macOS arm64、Windows x64 和 Linux x64。macOS 构建还需要 Xcode Command Line Tools。
 
 ```sh
 npm ci
 npm run build
 npm run desktop
 ```
+
+`npm run build` 只生成本机平台的 `dist/tree`。源码下用 `node dist/cli.js <命令>` 调用 CLI，用 `node dist/cli.js tui` 打开终端工作台。
+
+### 本地体验包
+
+运行 `npm run package`。macOS 产物是 `release/mokrew.app`，Windows 和 Linux 产物是 `release/` 下对应平台的可运行目录。本地与正式发布共用应用包的组装逻辑，包内命令是 `mokrew` 和 `mk`。
+
+本地目录里还有 `start-mokrew` 和 `start-mokrew-dev` 两个启动脚本，扩展名按平台分别为 `.command`、`.cmd` 或 `.sh`。正常启动使用默认的数据目录，开发脚本为同一个应用设置 `~/.mokrew-dev`。打包后自动注册包外的 `mokrewd` 和 `mkd` 入口，macOS 和 Linux 使用软链接，Windows 使用命令转发。通过 `mokrewd tui` 或 `mkd tui` 打开开发环境的 TUI。
+
+### GitHub 发布
+
+GitHub Actions 在三个目标平台构建和运行测试。`v<版本>` 标签生成 macOS arm64 DMG、Windows x64 安装程序和 Ubuntu x64 DEB，通过包内 CLI、TUI 和桌面启动检查后，统一发布到 GitHub Releases。macOS 发布需要工作流里的 `APPLE_*` 签名和公证密钥配置。
+
+正式版 CLI 命令为 `mokrew` 和 `mk`。macOS 将 DMG 内的应用拖入「应用程序」，在「工具」菜单安装命令行入口。Windows 和 Ubuntu 的安装包会提供命令行入口。运行 `mokrew tui` 可以进入终端工作台。

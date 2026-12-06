@@ -95,6 +95,7 @@ export function programCandidates(kind: ProgramKind): ProgramLocation[] {
     onPath([binary]);
     for (const directory of systemBins) add(join(directory,binary),'system');
     if (mac && Number.parseInt(release(),10)>=24) add(fileURLToPath(new URL('../qpdf/bin/qpdf',import.meta.url)),'runtime');
+    if (windows) add(fileURLToPath(new URL('../qpdf/qpdf.exe', import.meta.url)), 'runtime');
   } else if (kind === 'mutool') {
     const binary=windows ? 'mutool.exe' : 'mutool';
     add(process.env.MOKREW_MUTOOL,'environment');

@@ -116,7 +116,7 @@ try {
   assert.match((await runtime.dispatch('terminal.read', { id: terminal.id })).data, /pty-ok/);
   console.log('Interactive terminal streams output and exit status');
 
-  tui = pty(process.execPath, ['dist/tree/tui.js'], {
+  tui = pty(process.execPath, ['dist/tree/cli.js', 'tui'], {
     cols: 105, rows: 28, name: 'xterm-256color',
     env: { ...process.env, MOKREW_DATA_DIR: data, MOKREW_SURFACE_DIR: join(home, 'surface'), MOKREW_RUNTIME_URL: '', MOKREW_RUNTIME_TOKEN: '' },
   });

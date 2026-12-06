@@ -16,6 +16,7 @@ type Release = {
   readonly version: string;
   readonly root: string;
   readonly platforms: string[];
+  readonly target?: { platform: string; arch: string };
   readonly choices: { sand: Record<string, string>; growth: Record<string, string> };
   readonly launchers: Record<string, { package: string; path: string }>;
   readonly packages: Record<string, Package>;
@@ -54,6 +55,7 @@ export function installation(base = installDirectory) {
   const release = JSON.parse(lock.toString('utf8')) as Release;
   if (release.schema !== 2 || release.version !== installedVersion(base)
     || !Array.isArray(release.platforms) || !release.platforms.includes(process.platform)
+    || release.target && (release.target.platform !== process.platform || release.target.arch !== process.arch)
     || Number(process.versions.node.split('.')[0]) < 24
     || !Array.isArray(release.components) || !release.materials || !release.packages || !release.choices) {
     throw new Error('当前环境或版本与 Tree 发行清单不符');

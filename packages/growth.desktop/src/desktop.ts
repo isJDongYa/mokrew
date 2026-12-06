@@ -2,8 +2,9 @@ import { wordPrintOptions } from './word-print.js';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { mkdirSync, readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
-import { app, BrowserWindow, dialog, ipcMain, screen, shell } from 'electron';
+import { join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { app, BrowserWindow, dialog, ipcMain, Menu, MenuItem, screen, shell } from 'electron';
 import type { IpcMainInvokeEvent } from 'electron';
 import { Host, connect, dataDirectory, storagePaths } from '@mokrew/tree/transport';
 import { errorText } from '@mokrew/contracts/schema';
@@ -60,6 +61,11 @@ async function launch(): Promise<void> {
       preload: fileURLToPath(new URL('../assets/desktop-preload.cjs', import.meta.url)),
     },
   });
+  if (app.isPackaged && process.platform === 'darwin') {
+    const menu = Menu.getApplicationMenu() ?? Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }, { role: 'windowMenu' }]);
+    menu.append(new MenuItem({ label: '工具', submenu: [{ label: '安装命令行入口', click: () => { void installCli() } }] }));
+    Menu.setApplicationMenu(menu);
+  }
   const authorize = (event: IpcMainInvokeEvent): void => {
     if (event.sender !== window?.webContents || !event.senderFrame || event.senderFrame.parent
       || new URL(event.senderFrame.url).origin !== origin) {
@@ -204,6 +210,22 @@ Promise.all([desktopData, app.whenReady()]).then(launch).catch(error => {
   else dialog.showErrorBox('mokrew', errorText(error));
   app.quit();
 });
+
+async function installCli(): Promise<void> {
+  try {
+    const executable = app.getPath('exe');
+    if (executable.startsWith('/Volumes/') || executable.includes('/AppTranslocation/')) {
+      throw new Error('先将 Mokrew 拖到「应用程序」，再安装命令行入口。');
+    }
+    const { registerCli } = await import(pathToFileURL(join(app.getAppPath(), 'cli-registration.mjs')).href) as {
+      registerCli(bin: string): string;
+    };
+    const directory = registerCli(join(process.resourcesPath, 'bin'));
+    await dialog.showMessageBox({ message: '已安装 mokrew 和 mk', detail: `命令位于 ${directory}。在新终端中运行 mokrew 或 mokrew tui。` });
+  } catch (error) {
+    dialog.showErrorBox('安装命令行入口', errorText(error));
+  }
+}
 app.on('window-all-closed', () => app.quit());
 app.on('before-quit', event => {
   if (closing || !owner) return;

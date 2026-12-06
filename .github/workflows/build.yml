@@ -1,0 +1,163 @@
+name: Build Mokrew
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: darwin-arm64
+            runner: macos-15
+            extension: dmg
+          - target: win32-x64
+            runner: windows-2025
+            extension: exe
+          - target: linux-x64
+            runner: ubuntu-24.04
+            extension: deb
+    env:
+      MOKREW_CI_TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - name: Check native architecture
+        run: node -e "require('node:assert/strict').equal(process.platform + '-' + process.arch, process.env.MOKREW_CI_TARGET)"
+      - name: Check release version
+        if: github.ref_type == 'tag'
+        run: node -e "require('node:assert/strict').equal(process.env.GITHUB_REF_NAME, 'v' + require('./package.json').version)"
+      - run: npm ci --registry=https://registry.npmjs.org --replace-registry-host=always
+      - run: npm run build
+      - name: Test native build
+        if: runner.os != 'Windows'
+        run: node --test tests/*.test.mjs
+      - name: Test Windows contracts and command entry
+        if: runner.os == 'Windows'
+        run: |
+          node --test tests/contracts.test.mjs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node dist/cli.js tui --help
+      - name: Prepare macOS distribution signing
+        if: github.ref_type == 'tag' && runner.os == 'macOS'
+        shell: bash
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE_P12 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: |
+          : "${APPLE_CERTIFICATE:?Set the APPLE_CERTIFICATE_P12 secret}"
+          : "${APPLE_SIGNING_IDENTITY:?Set the APPLE_SIGNING_IDENTITY secret}"
+          : "${APPLE_ID:?Set the APPLE_ID secret}"
+          : "${APPLE_TEAM_ID:?Set the APPLE_TEAM_ID secret}"
+          : "${APPLE_APP_PASSWORD:?Set the APPLE_APP_PASSWORD secret}"
+          certificate="$RUNNER_TEMP/mokrew.p12"
+          keychain="$RUNNER_TEMP/mokrew-signing.keychain-db"
+          keychain_password="$(openssl rand -hex 32)"
+          printf '%s' "$APPLE_CERTIFICATE" | base64 -D > "$certificate"
+          security create-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          security import "$certificate" -k "$keychain" -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$keychain_password" "$keychain"
+          xcrun notarytool store-credentials mokrew-release --keychain "$keychain" --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD"
+          printf 'MOKREW_MAC_SIGNING_IDENTITY=%s\nMOKREW_MAC_NOTARY_PROFILE=mokrew-release\nMOKREW_MAC_KEYCHAIN=%s\n' "$APPLE_SIGNING_IDENTITY" "$keychain" >> "$GITHUB_ENV"
+      - name: Install NSIS
+        if: github.ref_type == 'tag' && runner.os == 'Windows'
+        run: |
+          choco install nsis --yes --no-progress
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $makensis = Join-Path ${env:ProgramFiles(x86)} 'NSIS\makensis.exe'
+          if (-not (Test-Path $makensis)) { throw 'NSIS was not installed' }
+          "MOKREW_MAKENSIS=$makensis" >> $env:GITHUB_ENV
+      - name: Assemble distribution
+        if: github.ref_type == 'tag'
+        run: node scripts/package.mjs --release
+      - name: Verify macOS DMG
+        if: github.ref_type == 'tag' && runner.os == 'macOS'
+        shell: bash
+        run: |
+          image=(dist/installers/*.dmg)
+          mount="$RUNNER_TEMP/mokrew-dmg"
+          application="$RUNNER_TEMP/mokrew.app"
+          mkdir -p "$mount"
+          hdiutil attach -nobrowse -readonly -mountpoint "$mount" "${image[0]}"
+          trap 'hdiutil detach "$mount"' EXIT
+          ditto "$mount/mokrew.app" "$application"
+          xcrun stapler validate "${image[0]}"
+          ELECTRON_RUN_AS_NODE=1 "$application/Contents/MacOS/mokrew" "$application/Contents/Resources/app/cli-registration.mjs" install "$application/Contents/Resources/bin"
+          export PATH="$HOME/.local/bin:$PATH"
+          mokrew version --json
+          mk tui --help
+          node scripts/check-packaged.mjs "$application"
+      - name: Verify Windows installer
+        if: github.ref_type == 'tag' && runner.os == 'Windows'
+        run: |
+          $setup = Get-ChildItem dist/installers/*-setup.exe | Select-Object -First 1
+          $installed = Start-Process -FilePath $setup.FullName -ArgumentList '/S' -Wait -PassThru
+          if ($installed.ExitCode -ne 0) { exit $installed.ExitCode }
+          $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+          $bin = Join-Path $env:USERPROFILE '.local\bin'
+          if (($userPath -split ';') -notcontains $bin) { throw 'Mokrew CLI directory is missing from the user PATH' }
+          $env:Path += ";$userPath"
+          mokrew version --json
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          mk tui --help
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node scripts/check-packaged.mjs (Join-Path $env:LOCALAPPDATA 'Programs\Mokrew\app')
+      - name: Verify Linux package
+        if: github.ref_type == 'tag' && runner.os == 'Linux'
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb xauth ./dist/installers/*.deb
+          mokrew version --json
+          mk tui --help
+          xvfb-run -a node scripts/check-packaged.mjs /opt/mokrew
+      - uses: actions/upload-artifact@v6
+        if: github.ref_type == 'tag'
+        with:
+          name: mokrew-${{ matrix.target }}
+          path: dist/installers/*.${{ matrix.extension }}
+          if-no-files-found: error
+
+  publish:
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          pattern: mokrew-*
+          path: assets
+          merge-multiple: true
+      - name: Publish all three verified assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        working-directory: assets
+        shell: bash
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          packages=("mokrew-$version-macos-arm64.dmg" "mokrew-$version-windows-x64-setup.exe" "mokrew-$version-linux-x64.deb")
+          sha256sum -- "${packages[@]}" > SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes "${packages[@]}" SHA256SUMS

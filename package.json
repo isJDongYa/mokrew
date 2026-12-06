@@ -9,18 +9,18 @@
   "main": "dist/tree/desktop.js",
   "bin": {
     "mokrew": "dist/cli.js",
-    "mk": "dist/cli.js",
-    "mokrew-tui": "dist/tui.js"
+    "mk": "dist/cli.js"
   },
   "scripts": {
     "build": "node scripts/build-tree.mjs",
     "desktop": "electron .",
-    "tui": "node dist/tui.js",
+    "tui": "node dist/cli.js tui",
     "typecheck": "tsc -p tsconfig.json",
     "test": "npm run build && node --test tests/*.test.mjs",
     "package": "npm run build && node scripts/package.mjs"
   },
   "devDependencies": {
+    "@electron/osx-sign": "2.7.2",
     "@types/node": "24.13.3",
     "@types/qrcode": "1.5.6",
     "esbuild": "0.28.0",
