@@ -45,6 +45,7 @@
     "@mokrew/growth.peers",
     "@mokrew/growth.extensions",
     "@mokrew/growth.entry",
+    "@mokrew/growth.server",
     "@mokrew/growth.cli",
     "@mokrew/growth.desktop",
     "@mokrew/growth.web",

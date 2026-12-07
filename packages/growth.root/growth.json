@@ -20,6 +20,15 @@
         ]
       },
       "optional": true
+    },
+    {
+      "trait": {
+        "id": "mokrew.server",
+        "version": 1,
+        "interaction": "call",
+        "operations": ["listen"]
+      },
+      "optional": true
     }
   ],
   "environment": [],

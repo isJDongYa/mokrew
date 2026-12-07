@@ -6,6 +6,7 @@ import { receiptIssuer } from '@mokrew/trait';
 import type { Entry, ClientEntry } from '@mokrew/growth.entry';
 import type { EntryName, EventCursor } from '@mokrew/contracts/entries';
 import type { BrowserHost } from '@mokrew/contracts/environment';
+import type { ServerEntry, ServerOptions, ServerPlatform } from '@mokrew/contracts/server';
 import type { Resources } from '@mokrew/growth.resources/resources';
 import type { Sessions } from '@mokrew/growth.sessions/sessions';
 import type { ToolKit } from '@mokrew/growth.tools/toolkit';
@@ -21,7 +22,7 @@ export class RunningTree {
   readonly store: Store;
   readonly tree: Tree;
   readonly includesMaterial: (path: string) => boolean;
-  private readonly entry: Entry;
+  private readonly entry: Entry & ServerEntry;
   private readiness?: Promise<void>;
   private closing?: Promise<void>;
 
@@ -50,7 +51,7 @@ export class RunningTree {
         .map(part => ({ declaration: part.declaration, load: () => load(part.entry()) }));
       const context: RootContext = { store: this.store, tree, version: release.version, installed };
       const root = installed.find(part => part.declaration.id === release.root.declaration.id)!;
-      this.entry = tree.start(tree.register(definition(root, context))) as Entry;
+      this.entry = tree.start(tree.register(definition(root, context))) as Entry & ServerEntry;
     } catch (error) {
       if (tree) void tree.close().catch(() => {}).finally(() => this.store.close());
       else this.store.close();
@@ -63,6 +64,11 @@ export class RunningTree {
   get resources() { return this.tree.startById<Resources>('mokrew.resources') }
 
   prepare(): Promise<void> { return this.readiness ??= this.entry.recover() }
+  async listen(options: ServerOptions | undefined, platform: ServerPlatform) {
+    await this.prepare();
+    if (this.closing) throw new Error('运行端正在退出');
+    return this.entry.listen(options, platform);
+  }
   close(): Promise<void> { return this.closing ??= this.tree.close().finally(() => this.store.close()) }
   snapshot() { return this.entry.snapshot() }
   private client(name: EntryName) { return this.tree.startById<ClientEntry>('mokrew.' + name) }

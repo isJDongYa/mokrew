@@ -108,6 +108,10 @@
       "types": "./src/schema.ts",
       "default": "./dist/schema.js"
     },
+    "./server": {
+      "types": "./src/server.ts",
+      "default": "./dist/server.js"
+    },
     "./tool": {
       "types": "./src/tool.ts",
       "default": "./dist/tool.js"
