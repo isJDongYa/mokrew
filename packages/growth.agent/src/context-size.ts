@@ -1,0 +1,36 @@
+import type { ModelMessage, ToolDescription } from '@mokrew/contracts/schema';
+
+export interface InputEstimate {
+  conversation: number;
+  compression: number;
+}
+
+export function calibrate(previous: number, estimated: number, reported?: number): number {
+  if (!reported || !Number.isSafeInteger(reported) || reported < 0) return previous;
+  const observed = reported / estimated;
+  // Raise the estimate when the provider counts more than expected. Ease
+  // back gradually, keeping the byte estimate as the conservative baseline.
+  return Math.max(1, observed, previous * .9 + observed * .1);
+}
+
+export function textCost(value: string): number {
+  return Buffer.byteLength(value) / 3;
+}
+
+// Include the message envelope and its separator so costs can be added while planning.
+export function messageCost(message: ModelMessage): number {
+  if (message.role === 'tool' || message.role === 'assistant' || !message.images?.length) {
+    return textCost(JSON.stringify(message)) + 1 / 3;
+  }
+  const images = message.images.reduce((cost, image) => {
+    const dimensions = image.dimensions;
+    return cost + (dimensions ? 256 + 256 * Math.ceil(dimensions.width / 512) * Math.ceil(dimensions.height / 512)
+      : Math.max(512, Math.ceil(image.data.length / 160)));
+  }, 0);
+  return textCost(JSON.stringify({ ...message, images: undefined })) + 1 / 3 + images;
+}
+
+export function estimate(system: string, messages: ModelMessage[], tools: ToolDescription[]): number {
+  const fixed = textCost(JSON.stringify({ system, messages: [], tools }));
+  return Math.ceil(fixed + messages.reduce((cost, message) => cost + messageCost(message), 0) - (messages.length ? 1 / 3 : 0));
+}

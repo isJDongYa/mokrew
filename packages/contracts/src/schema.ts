@@ -220,7 +220,10 @@ export type PermissionMode = 'read-only' | 'approval' | 'full';
 export type PromptLanguage = 'zh-CN' | 'en-US';
 export interface HistorySummary {
   turnIds: string[];
+  /** Inclusive message-block indexes in the first and last turn. Block 0 is the opening input. */
+  blocks?: { first: number; last: number };
   sourceVersion: string;
+  sourceSummaries?: string[];
   text: string;
 }
 

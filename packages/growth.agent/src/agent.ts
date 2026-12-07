@@ -4,8 +4,11 @@ import type { ContextOptions, ModelSelection, Session } from '@mokrew/contracts/
 import { sessionPermissionMode } from '@mokrew/contracts/schema';
 import type { ToolKit } from '@mokrew/growth.tools/toolkit';
 import type { ToolContext } from '@mokrew/contracts/tool';
+import { calibrate, estimate, type InputEstimate } from './context-size.js';
 
 export class Agent {
+  private readonly inputEstimates = new Map<string, InputEstimate>();
+
   constructor(
     private readonly context: ContextBuilder,
     private readonly models: Pick<Models, 'info' | 'request'>,
@@ -17,13 +20,26 @@ export class Agent {
     output: Pick<ContextOptions, 'onDelta' | 'onReasoning'>,
   ) {
     const model = this.models.info(selection);
+    const key = JSON.stringify([selection.providerId, selection.modelId]);
+    const estimates = this.inputEstimates.get(key) ?? { conversation: 1, compression: 1 };
+    this.inputEstimates.set(key, estimates);
     const tools = this.tools.available(sessionPermissionMode(session), session);
-    const context = await this.context.build(session, selection, model, tools, signal, options => this.models.request(selection, options));
+    const context = await this.context.build(session, selection, model, tools, signal, async options => {
+      const reply = await this.models.request(selection, options);
+      if (reply.usage?.input !== undefined) {
+        estimates.compression = calibrate(estimates.compression, estimate(options.system, options.messages, options.tools), reply.usage.input);
+      }
+      return reply;
+    }, { ...estimates });
     signal.throwIfAborted();
     ready(context);
-    return this.models.request(selection, {
+    const reply = await this.models.request(selection, {
       select: selection, system: context.system, messages: context.messages, tools, budget: context.outputBudget, signal, ...output,
     });
+    if (reply.usage?.input !== undefined) {
+      estimates.conversation = calibrate(estimates.conversation, estimate(context.system, context.messages, tools), reply.usage.input);
+    }
+    return reply;
   }
   async title(text: string, selection: ModelSelection,
     limits: { maximum: number; hanWeight: number }, signal: AbortSignal): Promise<string> {

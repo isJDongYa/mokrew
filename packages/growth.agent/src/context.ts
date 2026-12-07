@@ -1,7 +1,10 @@
 import type { ContextOptions, HistorySummary, ImagePart, Input, Model, ModelMessage, ModelReply, ModelSelection, Session, ToolDescription, Turn, Workspace } from '@mokrew/contracts/schema';
 import { resourceReferenceIds } from '@mokrew/contracts/references';
-import { projectHistory } from './history-compression.js';
+import { projectHistory, type HistoryBlock } from './history-compression.js';
+import { estimate, type InputEstimate } from './context-size.js';
 import type { Resources } from '@mokrew/growth.resources/resources';
+
+export { estimate } from './context-size.js';
 
 const images = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
 const desktopShots = new Set(['computer_screenshot', 'computer_focus', 'computer_act']);
@@ -10,26 +13,11 @@ function sameModel(a: ModelSelection | undefined, b: ModelSelection): boolean {
   return a?.providerId === b.providerId && a.modelId === b.modelId;
 }
 
-export function estimate(system: string, messages: ModelMessage[], tools: ToolDescription[]): number {
-  let imageCost = 0;
-  const serialized = messages.map(message => {
-    if (message.role === 'tool' || message.role === 'assistant' || !message.images?.length) return message;
-    for (const image of message.images) {
-      if (image.dimensions) {
-        const { width, height } = image.dimensions;
-        imageCost += 256 + 256 * Math.ceil(width / 512) * Math.ceil(height / 512);
-      } else imageCost += Math.max(512, Math.ceil(image.data.length / 160));
-    }
-    return { ...message, images: undefined };
-  });
-  return Math.ceil(Buffer.byteLength(JSON.stringify({ system, messages: serialized, tools })) / 3) + imageCost;
-}
-
 export class ContextBuilder {
   constructor(readonly resources: Pick<Resources, 'get' | 'bytes'>,
     private readonly workspace?: (id: string) => Workspace) {}
 
-  private inputMessage(session: Session, input: Input, includeImages = true): ModelMessage {
+  private inputMessage(session: Session, input: Input, includeImages: boolean): ModelMessage {
     const parts: ImagePart[] = [];
     if (includeImages) for (const id of resourceReferenceIds(input.references)) {
       const scope = { workspaceId: session.workspaceId, sessionId: session.id };
@@ -39,20 +27,29 @@ export class ContextBuilder {
     return { role: 'user', text: input.prompt, images: parts.length ? parts : undefined };
   }
 
-  private history(session: Session, turns: Turn[], select: ModelSelection, includeImages = true, missingVision = false): ModelMessage[] {
-    const result: ModelMessage[] = [];
-    const active = includeImages ? turns.find(turn => turn.id === session.activeTurnId) : undefined;
+  private history(session: Session, select: ModelSelection,
+    current: { turn?: Turn; input?: Input }, includeImages: boolean): HistoryBlock[] {
+    const result: HistoryBlock[] = [];
+    const userMessage = (input: Input) => this.inputMessage(session, input, includeImages);
+    const active = session.turns.find(turn => turn.id === session.activeTurnId);
     const latestDesktopFrame = active?.steps.flatMap(step => step.kind === 'assistant' ? step.tools : [])
       .findLast(call => desktopShots.has(call.name) && call.result?.resources?.length);
-    for (const turn of turns) {
-      result.push(this.inputMessage(session, turn.input, includeImages));
-      for (const item of turn.steps) {
+    for (const [index, turn] of session.turns.entries()) {
+      const live = turn.status === 'running' || turn.status === 'waiting' || turn.status === 'stopping';
+      const priority = live ? 2 : index >= session.turns.length - 3 ? 1 : 0;
+      result.push({ turn, position: 0, priority: live || turn === current.turn ? 3 : priority, messages: [userMessage(turn.input)] });
+      const latestAssistant = turn.steps.findLastIndex(step => step.kind === 'assistant');
+      for (const [step, item] of turn.steps.entries()) {
+        const position = step + 1;
         if (item.kind === 'supplement') {
-          result.push(this.inputMessage(session, item.input, includeImages));
+          result.push({ turn, position, priority: item.input === current.input ? 3 : priority, messages: [userMessage(item.input)] });
           continue;
         }
+        const required = live && ((step === latestAssistant && item.tools.length > 0) || item.tools.some(call => call.state !== 'done'));
+        const messages: ModelMessage[] = [];
+        result.push({ turn, position, priority: required ? 3 : priority, messages });
         if (!item.text && !item.tools.length && !item.continuation) continue;
-        result.push({
+        messages.push({
           role: 'assistant', text: item.text, calls: item.tools.map(({ id, name, input }) => ({ id, name, input })),
           continuation: sameModel(turn.model, select) ? item.continuation : undefined,
         });
@@ -60,15 +57,15 @@ export class ContextBuilder {
         for (const call of item.tools) {
           const scope = { sessionId: session.id, workspaceId: session.workspaceId };
           const original = call.result;
-          const imageUnavailable = missingVision && turn.id === session.activeTurnId
+          const imageUnavailable = !includeImages && turn === active
             && original?.resources?.some(id => images.has(this.resources.get(id, scope).mime));
           const resolved = imageUnavailable && original
             ? { ...original, text: original.text + '\n当前模型不支持图像，请选择具有视觉能力的模型。' } : original;
-          result.push({
+          messages.push({
             role: 'tool', callId: call.id, name: call.name,
             result: resolved ?? { ok: false, text: call.state === 'uncertain' ? '操作结果不确定' : '调用在轮次结束前取消' },
           });
-          if (includeImages && turn.id === session.activeTurnId) {
+          if (includeImages && turn === active) {
             const desktop = desktopShots.has(call.name);
             if (!desktop || call === latestDesktopFrame) {
               for (const id of original?.resources ?? []) previews.set(id, desktop || previews.get(id) === true);
@@ -85,7 +82,7 @@ export class ContextBuilder {
               ? { width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20) } : undefined;
             return [{ mime: image.mime, data: bytes.toString('base64'), dimensions }];
           });
-          if (visuals.length) result.push({ role: 'user', text: '本轮工具生成的图像预览。', images: visuals });
+          if (visuals.length) messages.push({ role: 'user', text: '本轮工具生成的图像预览。', images: visuals });
         }
       }
     }
@@ -93,27 +90,30 @@ export class ContextBuilder {
   }
 
   async build(session: Session, select: ModelSelection, model: Model, tools: ToolDescription[], signal: AbortSignal,
-    summarize: (options: ContextOptions) => Promise<ModelReply>):
+    summarize: (options: ContextOptions) => Promise<ModelReply>, estimates: InputEstimate = { conversation: 1, compression: 1 }):
   Promise<{ system: string; messages: ModelMessage[]; estimate: number; inputBudget: number; outputBudget: number; summaries: HistorySummary[] }> {
     const workspace = session.workspaceId && this.workspace?.(session.workspaceId);
     const system = workspace ? session.systemPrompt + '\n\n[WORKSPACE]\n' + JSON.stringify({
       id: workspace.id, name: workspace.name, path: workspace.path ?? null, defaultCwd: workspace.path ?? null,
     }) + '\n[/WORKSPACE]' : session.systemPrompt;
-    const outputBudget = model.outputLimit ?? Math.min(4096, Math.floor((model.contextWindow ?? 32768) / 4));
-    const limit = (model.contextWindow ?? 32768) - outputBudget;
+    const active = session.turns.find(turn => turn.id === session.activeTurnId);
+    const turn = active ?? session.turns.at(-1);
+    const current = { turn, input: turn?.steps.findLast(step => step.kind === 'supplement')?.input ?? turn?.input };
+    const window = model.contextWindow ?? 32768;
+    const outputBudget = model.outputLimit ?? Math.min(4096, Math.floor(window / 4));
+    const limit = window - outputBudget;
     if (limit < 1) throw new Error('模型上下文预算无效');
     if (model.vision === false) {
-      const active = session.turns.find(turn => turn.id === session.activeTurnId);
       const scope = { workspaceId: session.workspaceId, sessionId: session.id };
       const inputs = active ? [active.input, ...active.steps.flatMap(step => step.kind === 'supplement' ? [step.input] : [])] : [];
       if (inputs.some(input => resourceReferenceIds(input.references).some(id => images.has(this.resources.get(id, scope).mime)))) {
         throw new Error('此模型不支持图像引用，请选择有视觉能力的模型');
       }
     }
-    const measure = (messages: ModelMessage[]) => estimate(system, messages, tools);
-    const { messages, summaries } = await projectHistory({ session, select, signal, inputBudget: limit,
-      outputLimit: Math.min(outputBudget, 1500), measure,
-      render: turns => this.history(session, turns, select, model.vision !== false, model.vision === false), request: summarize });
-    return { system, messages, estimate: measure(messages), inputBudget: limit, outputBudget, summaries };
+    const blocks = this.history(session, select, current, model.vision !== false);
+    const { messages, summaries } = await projectHistory({ session, select, signal, system, tools, blocks,
+      inputBudget: limit, compressionWindow: window, outputLimit: Math.min(outputBudget, 1500), request: summarize, estimates });
+    return { system, messages, estimate: Math.ceil(estimate(system, messages, tools) * estimates.conversation),
+      inputBudget: limit, outputBudget, summaries };
   }
 }

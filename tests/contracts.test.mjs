@@ -582,43 +582,164 @@ test('the session tree groups active sessions by their current workspace and fol
   ]);
 });
 
-test('multiscale compaction uses one specialist, preserves the fixed system and reuses committed history', async () => {
-  const { ContextBuilder } = await import('../dist/tree/node_modules/@mokrew/growth.agent/dist/context.js');
+test('history plans past the 88% waterline and uses one raw or mixed request to reach 25%', async () => {
+  const { ContextBuilder, estimate } = await import('../dist/tree/node_modules/@mokrew/growth.agent/dist/context.js');
   const { compressionSystemPrompt } = await import('../dist/tree/node_modules/@mokrew/growth.agent/dist/history-compression.js');
   const builder = new ContextBuilder({});
   const selected = { providerId: 'fixture', modelId: 'small' };
-  const model = { id: 'small', label: 'Small', contextWindow: 3600, outputLimit: 350, thinking: {} };
-  const turn = (index, active = false, size = 875) => ({
+  const model = { id: 'small', label: 'Small', contextWindow: 4300, outputLimit: 850, thinking: {} };
+  const turn = (index, active = false, size = active ? 80 : 880) => ({
     id: 'turn-' + index, status: active ? 'running' : 'complete', stage: 'model', model: selected,
     input: { source: { kind: 'user' }, text: 'marker-' + index, prompt: 'marker-' + index + ' ' + 'x'.repeat(size), references: [] },
     steps: [], children: [], supplements: [],
   });
-  const turns = Array.from({ length: 15 }, (_value, index) => turn(index, index === 14));
+  const sessionOf = (count, summaries) => ({ systemPrompt: 'Frozen Tasker prompt', summaries,
+    turns: Array.from({ length: count }, (_value, index) => turn(index, index === count - 1)), activeTurnId: 'turn-' + (count - 1) });
   const signal = new AbortController().signal;
   const requests = [];
   const summarize = async request => {
-    requests.push(request.messages[0].text);
+    requests.push(request);
     assert.equal(request.system, compressionSystemPrompt);
     assert.deepEqual(request.tools, []);
+    assert.ok(estimate(request.system, request.messages, []) + request.budget <= model.contextWindow);
     return { text: JSON.stringify({ points: ['Decisions and verified outcomes'], summary: 'Carry this result forward.' }), calls: [] };
   };
-  const session = { systemPrompt: 'Frozen Tasker prompt', turns, activeTurnId: 'turn-14' };
+  const session = sessionOf(11);
+  const initial = await builder.build(session, selected, { ...model, contextWindow: 10000 }, [], signal, summarize);
+  const boundary = Math.ceil(initial.estimate / .88);
+  const atBoundary = await builder.build(session, selected, { ...model, contextWindow: boundary + model.outputLimit }, [], signal, summarize);
+  assert.equal(atBoundary.estimate, Math.floor(atBoundary.inputBudget * .88));
+  assert.deepEqual(requests, []);
   const first = await builder.build(session, selected, model, [], signal, summarize);
   assert.equal(first.system, session.systemPrompt);
-  assert.equal(first.inputBudget, 3250);
-  assert.ok(first.summaries.some(item => item.turnIds.length > 1));
-  assert.ok(requests.some(text => /Covered turns: (turn-\d+) … \1\n/.test(text)));
-  assert.ok(requests.some(text => /\[SOURCE SUMMARIES AND HISTORY\][\s\S]*Carry this result forward/.test(text)));
+  assert.equal(first.inputBudget, 3450);
+  assert.ok(first.estimate < first.inputBudget * .25);
+  assert.equal(requests.length, 1);
+  assert.match(requests[0].messages[0].text, /\[RAW HISTORY\]/);
   assert.ok(first.messages[0].text.startsWith('[HISTORY SUMMARY'));
-  assert.deepEqual(first.messages.slice(-3).map(message => message.text.split(' ')[0]), ['marker-12', 'marker-13', 'marker-14']);
-  const count = requests.length;
-  const second = await builder.build({ ...session, summaries: first.summaries }, selected, model, [], signal, summarize);
-  assert.equal(requests.length, count);
-  assert.deepEqual(second.messages, first.messages);
+  assert.deepEqual(first.messages.slice(-3).map(message => message.text.split(' ')[0]), ['marker-8', 'marker-9', 'marker-10']);
+  const expanded = sessionOf(21, first.summaries);
+  const second = await builder.build(expanded, selected, model, [], signal, summarize);
+  assert.equal(requests.length, 2);
+  const mixed = requests[1].messages[0].text;
+  assert.match(mixed, /\[SOURCE SUMMARIES AND HISTORY\][\s\S]*Carry this result forward[\s\S]*marker-10/);
+  assert.doesNotMatch(mixed, /marker-0/);
+  assert.ok(second.estimate < second.inputBudget * .25);
+  assert.deepEqual(second.summaries[1].sourceSummaries, [first.summaries[0].sourceVersion]);
+  assert.deepEqual(second.summaries[0], first.summaries[0]);
+  const repeated = await builder.build({ ...expanded, summaries: second.summaries }, selected, model, [], signal, summarize);
+  assert.equal(requests.length, 2);
+  assert.deepEqual(repeated.messages, second.messages);
+  const wider = { ...model, contextWindow: 6600, outputLimit: 3150 };
+  const rawAgain = [];
+  const rebuilt = await builder.build(expanded, selected, wider, [], signal, async request => {
+    rawAgain.push(request.messages[0].text);
+    assert.ok(estimate(request.system, request.messages, []) + request.budget <= wider.contextWindow);
+    return { text: JSON.stringify({ points: ['Rebuilt from original evidence'], summary: 'Keep the original facts.' }), calls: [] };
+  });
+  assert.equal(rebuilt.inputBudget, second.inputBudget);
+  assert.equal(rawAgain.length, 1);
+  assert.match(rawAgain[0], /\[RAW HISTORY\][\s\S]*marker-0/);
+  assert.deepEqual(rebuilt.summaries.at(-1).sourceSummaries, []);
   const tooLarge = turn(0, true, 12000);
   await assert.rejects(builder.build({ ...session, turns: [tooLarge], activeTurnId: 'turn-0' }, selected, model, [], signal, summarize), /超出模型输入预算/);
-  await assert.rejects(builder.build(session, selected, model, [], signal, async () => ({ text: 'invalid output', calls: [] })), /摘要失败/);
-  assert.equal(turns[0].input.text, 'marker-0');
+  await assert.rejects(builder.build(sessionOf(15), selected, model, [], signal, async () => ({ text: 'invalid output', calls: [] })), /摘要失败/);
+  assert.equal(session.turns[0].input.text, 'marker-0');
+});
+
+test('small context compacts recent turns and closed active blocks while keeping the current call paired', async () => {
+  const { ContextBuilder, estimate } = await import('../dist/tree/node_modules/@mokrew/growth.agent/dist/context.js');
+  const builder = new ContextBuilder({});
+  const selected = { providerId: 'fixture', modelId: 'small' };
+  const model = { id: 'small', label: 'Small', contextWindow: 3500, outputLimit: 500, thinking: {} };
+  const input = text => ({ source: { kind: 'user' }, text, prompt: text, references: [] });
+  const step = (id, size) => ({ kind: 'assistant', text: '', tools: [{ id, name: 'file_read', state: 'done',
+    input: { path: 'notes.txt' }, result: { ok: true, text: id + ' ' + 'x'.repeat(size) } }] });
+  const session = { systemPrompt: 'Task', activeTurnId: 'active', turns: [
+    { id: 'recent', status: 'complete', input: input('Recent request ' + 'x'.repeat(2100)), steps: [] },
+    { id: 'active', status: 'running', input: input('Current request'),
+      steps: [step('closed-one', 3800), step('closed-two', 3800), step('latest', 50)] },
+  ] };
+  const requests = [];
+  const summarize = async request => {
+    requests.push(request);
+    assert.ok(estimate(request.system, request.messages, []) + request.budget <= model.contextWindow);
+    return { text: JSON.stringify({ points: ['Verified finding'], summary: 'Keep the finding.' }), calls: [] };
+  };
+  const signal = new AbortController().signal;
+  const context = await builder.build(session, selected, model, [], signal, summarize);
+  assert.equal(requests.length, 2);
+  assert.ok(context.estimate < context.inputBudget * .25);
+  assert.deepEqual(context.summaries.map(({ turnIds, blocks }) => [turnIds, blocks]), [
+    [['recent'], { first: 0, last: 0 }], [['active'], { first: 1, last: 2 }],
+  ]);
+  assert.equal(context.messages[1].text, 'Current request');
+  assert.deepEqual(context.messages.at(-2).calls.map(call => call.id), ['latest']);
+  assert.equal(context.messages.at(-1).callId, 'latest');
+  assert.equal(session.turns[1].steps[0].tools[0].result.text.length, 3811);
+
+  const follow = { ...session, summaries: context.summaries, turns: [session.turns[0],
+    { ...session.turns[1], steps: [...session.turns[1].steps, step('follow-up', 50)] }] };
+  const replay = await builder.build(follow, selected, model, [], signal, summarize);
+  assert.equal(requests.length, 2);
+  assert.deepEqual(replay.summaries, context.summaries);
+  assert.equal(replay.messages.at(-1).callId, 'follow-up');
+});
+
+test('an oversized history batch plans nested summaries that fit the compression window', async () => {
+  const { ContextBuilder, estimate } = await import('../dist/tree/node_modules/@mokrew/growth.agent/dist/context.js');
+  const builder = new ContextBuilder({});
+  const selected = { providerId: 'fixture', modelId: 'small' };
+  const model = { id: 'small', label: 'Small', contextWindow: 1850, outputLimit: 400, thinking: {} };
+  const turns = Array.from({ length: 21 }, (_, index) => ({
+    id: 't-' + index, status: index === 20 ? 'running' : 'complete', steps: [],
+    input: { prompt: 'record ' + index + ' ' + 'z'.repeat(index === 20 ? 20 : 2000), source: { kind: 'user' }, references: [] },
+  }));
+  const requests = new Set();
+  const result = await builder.build({ systemPrompt: 'Task', activeTurnId: 't-20', turns }, selected, model, [],
+    new AbortController().signal, async request => {
+      const range = request.messages[0].text.split('\n')[1];
+      assert.ok(!requests.has(range), range);
+      requests.add(range);
+      assert.ok(estimate(request.system, request.messages, []) + request.budget <= model.contextWindow);
+      return { text: JSON.stringify({ points: ['Findings verified'], summary: 'Retain the decision.' }), calls: [] };
+    });
+  assert.ok(result.estimate < result.inputBudget * .25);
+  assert.ok(result.summaries.some(node => node.sourceSummaries.some(version =>
+    result.summaries.some(child => child.sourceVersion === version && child.sourceSummaries.length))));
+  assert.match(result.messages.at(-1).text, /^record 20 /);
+});
+
+test('provider input usage calibrates the conversation and compression budgets independently', async () => {
+  const { Agent } = await import('../dist/tree/node_modules/@mokrew/growth.agent/dist/agent.js');
+  const { ContextBuilder, estimate } = await import('../dist/tree/node_modules/@mokrew/growth.agent/dist/context.js');
+  const { compressionSystemPrompt } = await import('../dist/tree/node_modules/@mokrew/growth.agent/dist/history-compression.js');
+  const builder = new ContextBuilder({});
+  const selected = { providerId: 'fixture', modelId: 'small' };
+  const model = { id: 'small', label: 'Small', contextWindow: 4300, outputLimit: 850, thinking: {} };
+  const turns = Array.from({ length: 11 }, (_, index) => ({ id: 'turn-' + index,
+    status: index === 10 ? 'running' : 'complete', steps: [],
+    input: { prompt: 'Evidence ' + 'x'.repeat(index === 10 ? 80 : 880), source: { kind: 'user' }, references: [] },
+  }));
+  let session = { systemPrompt: 'Task', activeTurnId: 'turn-10', turns };
+  const factors = [];
+  const agent = new Agent({ build: (...args) => {
+    factors.push(args.at(-1));
+    return builder.build(...args);
+  } }, { info: () => model, request: async (_selection, request) => {
+    const tokens = estimate(request.system, request.messages, request.tools);
+    if (request.system === compressionSystemPrompt) return {
+      text: JSON.stringify({ points: ['Evidence summarized'], summary: 'Retain the decision.' }), calls: [], usage: { input: tokens * 3 },
+    };
+    return { text: 'ok', calls: [], usage: { input: tokens * 2 } };
+  } }, { available: () => [] });
+  const values = [];
+  const ready = context => { session = { ...session, summaries: context.summaries }; values.push(context.estimate) };
+  const signal = new AbortController().signal;
+  await agent.request(session, selected, signal, ready, {});
+  await agent.request(session, selected, signal, ready, {});
+  assert.deepEqual(factors, [{ conversation: 1, compression: 1 }, { conversation: 2, compression: 3 }]);
+  assert.equal(values[1], values[0] * 2);
 });
 
 test('a failed Growth start releases its newly created dependencies in reverse order', async () => {
