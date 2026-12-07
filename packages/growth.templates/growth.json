@@ -10,6 +10,7 @@
       "operations": [
         "template.list",
         "template.show",
+        "template.variables",
         "template.save",
         "template.remove"
       ]
@@ -21,7 +22,7 @@
       "operations": [
         "templates",
         "template",
-          "runtimeGuidance",
+        "renderPrompt",
         "saveTemplate",
         "removeTemplate"
       ]
@@ -66,6 +67,7 @@
   "actions": [
     "template.list",
     "template.show",
+    "template.variables",
     "template.save",
     "template.remove"
   ]

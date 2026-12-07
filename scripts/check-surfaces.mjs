@@ -2329,6 +2329,10 @@ try {
   await evaluate(`${bundledPrompt}.click()`);
   await until(() => evaluate(`Boolean(${bundledEditor}?.getOption(monaco.editor.EditorOption.readOnly))`),
     'built-in prompt opens as a read-only Markdown file');
+  await evaluate(`${bundledEditor}.getDomNode().closest('.editor-pane').querySelector('.prompt-variables-button').click()`);
+  await until(() => evaluate(`Array.from(document.querySelectorAll('.prompt-variable-list dt code'), entry => entry.textContent)
+    .includes('{{ workspace.defaultCwd }}')`), 'prompt editor shows the variable catalogue for a read-only template');
+  await evaluate("document.querySelector('.prompt-variable-heading button').click()");
   const customPromptButton = 'document.querySelector(\'[data-prompt-id="surface-prompt"] .skill-entry-open\')';
   if (await evaluate(`Boolean(document.querySelector('#activity [data-rail-view="templates"][aria-pressed="false"]'))`)) {
     await rail('templates');
@@ -2338,6 +2342,10 @@ try {
   const customEditor = attachedEditor('Follow the surface prompt.');
   await until(() => evaluate(`${customEditor}?.getOption(monaco.editor.EditorOption.readOnly) === false`),
     'custom language file opens in the editable Markdown editor');
+  await evaluate(`${customEditor}.getDomNode().closest('.editor-pane').querySelector('.prompt-variables-button').click()`);
+  await until(() => evaluate(`document.querySelector('.prompt-variable-syntax')?.textContent.includes('{{#if workspace.virtual}}')`),
+    'custom prompt editor shows the conditional syntax');
+  await evaluate("document.querySelector('.prompt-variable-heading button').click()");
   await evaluate(`${customEditor}.setValue('Follow the surface prompt. Edited in the workbench.');`);
   await evaluate(`${customEditor}.getDomNode().closest('.editor-pane').querySelector('.editor-tools button:last-child').click()`);
   await until(() => readFileSync(customPrompt.path, 'utf8').includes('Edited in the workbench.'), 'custom prompt saves to its language file');

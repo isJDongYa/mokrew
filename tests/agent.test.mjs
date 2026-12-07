@@ -95,6 +95,10 @@ function text(value) {
 }
 const permissionBlock = mode => `\n\n[CURRENT PERMISSION MODE]\n${mode}\n[/CURRENT PERMISSION MODE]`;
 const userText = content => content.replace(/\n\n\[CURRENT PERMISSION MODE\]\n(?:read-only|approval|full)\n\[\/CURRENT PERMISSION MODE\]$/u, '');
+const workspaceBlock = ({ id, name, path }) => [
+  '[WORKSPACE]', 'id: ' + id, 'name: ' + name, 'virtual: ' + !path,
+  'path: ' + (path ?? 'null'), 'defaultCwd: ' + (path ?? 'null'), '[/WORKSPACE]',
+].join('\n');
 function called(name, input, id = 'fixture-call') {
   return [
     { choices: [{ delta: { tool_calls: [{ index: 0, id, type: 'function', function: { name, arguments: JSON.stringify(input) } }] } }] },
@@ -333,7 +337,7 @@ test('automatic titles count Chinese and English characters within the same limi
   assert.equal(titleRequests, 4);
 });
 
-test('directory system prompts retain their ID when moved and existing chats retain their prompt', { timeout: 25000 }, async t => {
+test('directory system prompts retain their ID when moved and existing chats render the latest document', { timeout: 25000 }, async t => {
   const { runtime, folder } = runtimeFixture(t);
   const began = Promise.withResolvers();
   const release = Promise.withResolvers();
@@ -390,21 +394,19 @@ test('directory system prompts retain their ID when moved and existing chats ret
   await runtime.dispatch('message.wait', { requestId: second.requestId });
   const fresh = await runtime.dispatch('message.send', { template: id, text: 'New chat from the same template' });
   await runtime.dispatch('message.wait', { requestId: fresh.requestId });
-  assert.equal(prompts.length, 4);
-  assert.ok(prompts[0].startsWith(previous.body));
-  assert.match(prompts[0], /^## 用户消息分段$/mu);
-  assert.ok(prompts[1].startsWith(previous.body));
-  assert.equal(prompts[1], prompts[0]);
-  assert.ok(prompts[2].startsWith(previous.body));
-  assert.ok(prompts[3].startsWith(moved.body));
+  assert.deepEqual(prompts, [previous.body, moved.body, moved.body, moved.body]);
   const session = await runtime.dispatch('session.show', { id: first.sessionId });
   assert.equal(session.systemPrompt, previous.body);
   await runtime.dispatch('template.remove', { id });
   assert.equal((await runtime.dispatch('template.list')).some(item => item.id === id), false);
-  assert.equal((await runtime.dispatch('session.show', { id: first.sessionId })).systemPrompt, previous.body);
+  const deleted = await runtime.dispatch('message.send', { session: first.sessionId, text: 'Use the removed template' });
+  const failed = await runtime.dispatch('message.wait', { requestId: deleted.requestId });
+  assert.equal(failed.receipt.state, 'failed');
+  assert.match(failed.turn.error, /未找到模板/u);
+  assert.equal(prompts.length, 4);
 });
 
-test('Tasker freezes its locale and prompt while a message freezes its skill and reference context', async t => {
+test('the session keeps its locale and renders workspace fields while the message retains its selected skill', async t => {
   const { runtime, folder } = runtimeFixture(t);
   const skill = join(runtime.store.paths.skills, 'citation-check');
   mkdirSync(skill, { recursive: true });
@@ -429,9 +431,8 @@ test('Tasker freezes its locale and prompt while a message freezes its skill and
   assert.match(received[0].latest, /\[SKILL MUST USE\][\s\S]*Original selected skill body/);
   assert.match(received[0].latest, /\[USER REQUEST\]\nReview these references\n\[\/USER REQUEST\]/);
   assert.equal(received[0].latest, completed.turn.input.prompt + permissionBlock('read-only'));
-  assert.equal(received[0].system.split('\n\n[WORKSPACE]\n')[0], chat.systemPrompt);
-  const context = JSON.parse(received[0].system.split('[WORKSPACE]\n')[1].split('\n[/WORKSPACE]')[0]);
-  assert.deepEqual(context, { id: workspace.id, name: workspace.name, virtual: false, path: workspace.path, defaultCwd: workspace.path });
+  assert.ok(received[0].system.includes(workspaceBlock(workspace)));
+  assert.doesNotMatch(received[0].system, /\{\{/u);
   assert.match(received[0].system, /Session permissions and workspace/);
   assert.equal(received[0].system.match(/^## \d+\./gm).length, 8);
   assert.match(chat.systemPrompt, /Methods and tools/);
@@ -447,19 +448,16 @@ test('Tasker freezes its locale and prompt while a message freezes its skill and
   const fromVirtual = await runtime.dispatch('message.send', { session: chat.id, text: 'Check the workspace' });
   const result = await runtime.dispatch('message.wait', { requestId: fromVirtual.requestId });
   assert.equal(result.receipt.state, 'complete', result.turn.error);
-  const [guidance, block] = received[2].system.split('\n\n[WORKSPACE]\n');
-  assert.equal(guidance, received[0].system.split('\n\n[WORKSPACE]\n')[0]);
-  assert.match(guidance, /absolute `cwd`/);
-  assert.deepEqual(JSON.parse(block.split('\n[/WORKSPACE]')[0]),
-    { id: workspace.id, name: workspace.name, virtual: true, path: null, defaultCwd: null });
+  assert.equal(received[2].system, received[0].system.replace(workspaceBlock(workspace), workspaceBlock({ ...workspace, path: null })));
+  assert.match(received[2].system, /absolute `cwd`/);
   assert.equal((await runtime.dispatch('session.show', { id: chat.id })).workspaceId, workspace.id);
   const chinese = await runtime.dispatch('session.new', { language: 'zh-CN', name: '中文任务' });
   assert.equal(chinese.systemPrompt.match(/^## \d+\./gm).length, 8);
   assert.match(chinese.systemPrompt, /^你是墨伴的任务执行者。/mu);
   const chineseRequest = await runtime.dispatch('message.send', { session: chinese.id, text: '检查系统提示词' });
   await runtime.dispatch('message.wait', { requestId: chineseRequest.requestId });
-  assert.equal(received[3].system.split('\n\n[WORKSPACE]\n')[0], chinese.systemPrompt);
   assert.match(received[3].system, /## 用户消息分段/u);
+  assert.doesNotMatch(received[3].system, /\{\{/u);
 
   const storedBeforeMerge = '这是已有会话保存的提示词正文。';
   runtime.store.write(next => {
@@ -467,7 +465,7 @@ test('Tasker freezes its locale and prompt while a message freezes its skill and
   });
   const existingRequest = await runtime.dispatch('message.send', { session: chinese.id, text: '继续现有任务' });
   await runtime.dispatch('message.wait', { requestId: existingRequest.requestId });
-  assert.ok(received[4].system.startsWith(storedBeforeMerge + '\n\n'));
+  assert.equal(received[4].system, received[3].system);
 
   for (const { system } of [received[0], received[3], received[4]]) {
     for (const marker of ['[CURRENT PERMISSION MODE]', '[REFERENCES]', '[SKILL MUST USE]', '[USER REQUEST]',
@@ -905,11 +903,10 @@ test('the runtime delegates a one-level subtask with a dedicated persisted promp
       return text('parent finished');
     }
     if (last.content.includes('child payload')) {
-      const [prompt, context] = body.messages[0].content.split('\n\n[WORKSPACE]\n');
+      const prompt = body.messages[0].content;
       assert.ok(prompt.startsWith(childPrompt + '\n\n'));
       assert.match(prompt, /CURRENT PERMISSION MODE/);
-      assert.deepEqual(JSON.parse(context.split('\n[/WORKSPACE]')[0]),
-        { id: workspace.id, name: workspace.name, virtual: false, path: workspace.path, defaultCwd: workspace.path });
+      assert.ok(prompt.includes(workspaceBlock(workspace)));
       assert.equal(body.tools.some(tool => /^(session|subtask)_/u.test(tool.function.name)), false);
       return called('subtask_create', { text: 'nested', systemPrompt: 'Nested agent' }, 'forged-child-tool');
     }

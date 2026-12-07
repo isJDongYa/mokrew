@@ -82,7 +82,7 @@
         "id": "mokrew.templates",
         "version": 1,
         "interaction": "call",
-        "operations": ["runtimeGuidance"]
+        "operations": ["renderPrompt"]
       }
     }
   ],

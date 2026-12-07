@@ -12,6 +12,23 @@ import { changeWindowLayout, displayedDocks, dockNumbers, importWindowLayout, in
 
 const budgetEndpoint = { url: 'http://localhost/v1', protocol: 'openai-chat' };
 const contextTarget = model => ({ model, budget: output => requestBudget(budgetEndpoint, model, undefined, output) });
+const fixtureSystemPrompt = session => session.systemPrompt + '\n\n运行端说明';
+
+test('prompt templates render named variables and nested conditionals with local syntax errors', async () => {
+  const { compilePrompt, promptVariables } = await import('../dist/tree/node_modules/@mokrew/growth.templates/dist/prompt-template.js');
+  const template = compilePrompt('\\{{ literal }} {{ workspace.name }} {{#if workspace.virtual}}virtual{{else}}'
+    + '{{#if workspace.path}}{{ workspace.path }}{{else}}none{{/if}}{{/if}} [{{ session.id }}]');
+  const values = { 'workspace.name': 'test1', 'workspace.virtual': false, 'workspace.path': '/work/test1', 'session.id': 'sample' };
+  assert.equal(template(values), '{{ literal }} test1 /work/test1 [sample]');
+  assert.equal(template({ ...values, 'workspace.path': null }), '{{ literal }} test1 none [sample]');
+  assert.equal(template({ ...values, 'workspace.virtual': true }), '{{ literal }} test1 virtual [sample]');
+  assert.throws(() => compilePrompt('text\n{{ workspace }}'), /第 2 行 未知模板变量 workspace/u);
+  assert.throws(() => compilePrompt('{{#if workspace.virtual}}virtual'), /if 分支缺少/u);
+  assert.throws(() => compilePrompt('{{else}}'), /else 需要对应的 if 分支/u);
+  assert.throws(() => compilePrompt('{{ workspace.name'), /模板标记缺少/u);
+  assert.ok(promptVariables('en-US').some(variable => variable.name === 'workspace.virtual'
+    && variable.type === 'boolean' && variable.description.includes('virtual')));
+});
 
 test('model request budgets apply the actual output cap and independent input limit', () => {
   const model = { id: 'fixture', label: 'Fixture', contextWindow: 128_000, inputLimit: 120_000, outputLimit: 32_000,
@@ -614,7 +631,7 @@ test('history plans past the 88% waterline and uses one raw or mixed request to 
   const { Agent } = await import('../dist/tree/node_modules/@mokrew/growth.agent/dist/agent.js');
   const { ContextBuilder, estimate } = await import('../dist/tree/node_modules/@mokrew/growth.agent/dist/context.js');
   const { compressionSystemPrompt } = await import('../dist/tree/node_modules/@mokrew/growth.agent/dist/history-compression.js');
-  const builder = new ContextBuilder({}, { 'en-US': 'Runtime guidance', 'zh-CN': '运行端说明' });
+  const builder = new ContextBuilder({}, fixtureSystemPrompt);
   const selected = { providerId: 'fixture', modelId: 'small' };
   const model = { id: 'small', label: 'Small', contextWindow: 4433, outputLimit: 850, thinking: {} };
   const turn = (index, active = false, size = active ? 80 : 880) => ({
@@ -700,7 +717,7 @@ test('history plans past the 88% waterline and uses one raw or mixed request to 
 
 test('small context compacts recent turns and closed active blocks while keeping the current call paired', async () => {
   const { ContextBuilder, estimate } = await import('../dist/tree/node_modules/@mokrew/growth.agent/dist/context.js');
-  const builder = new ContextBuilder({}, { 'en-US': 'Runtime guidance', 'zh-CN': '运行端说明' });
+  const builder = new ContextBuilder({}, fixtureSystemPrompt);
   const selected = { providerId: 'fixture', modelId: 'small' };
   const model = { id: 'small', label: 'Small', contextWindow: 3500, outputLimit: 500, thinking: {} };
   const input = text => ({ source: { kind: 'user' }, text, prompt: text, references: [] });
@@ -740,7 +757,7 @@ test('small context compacts recent turns and closed active blocks while keeping
 
 test('an oversized history batch plans nested summaries that fit the compression window', async () => {
   const { ContextBuilder, estimate } = await import('../dist/tree/node_modules/@mokrew/growth.agent/dist/context.js');
-  const builder = new ContextBuilder({}, { 'en-US': 'Runtime guidance', 'zh-CN': '运行端说明' });
+  const builder = new ContextBuilder({}, fixtureSystemPrompt);
   const selected = { providerId: 'fixture', modelId: 'small' };
   const model = { id: 'small', label: 'Small', contextWindow: 1850, outputLimit: 400, thinking: {} };
   const turns = Array.from({ length: 21 }, (_, index) => ({
@@ -766,7 +783,7 @@ test('provider input usage calibrates the conversation and compression budgets i
   const { Agent } = await import('../dist/tree/node_modules/@mokrew/growth.agent/dist/agent.js');
   const { ContextBuilder, estimate } = await import('../dist/tree/node_modules/@mokrew/growth.agent/dist/context.js');
   const { compressionSystemPrompt } = await import('../dist/tree/node_modules/@mokrew/growth.agent/dist/history-compression.js');
-  const builder = new ContextBuilder({}, { 'en-US': 'Runtime guidance', 'zh-CN': '运行端说明' });
+  const builder = new ContextBuilder({}, fixtureSystemPrompt);
   const selected = { providerId: 'fixture', modelId: 'small' };
   const model = { id: 'small', label: 'Small', contextWindow: 4300, outputLimit: 850, thinking: {} };
   const turns = Array.from({ length: 11 }, (_, index) => ({ id: 'turn-' + index,

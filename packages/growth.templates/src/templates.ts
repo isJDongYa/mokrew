@@ -3,11 +3,12 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseDocument, stringify } from 'yaml';
 import type { FileEnvironment } from '@mokrew/contracts/environment';
-import type { PromptLanguage, PromptVariant, Template, TemplateSummary } from '@mokrew/contracts/schema';
-import { defaultPromptId, named, optionalString, record, runtimeGuidanceBoundary, string, strings } from '@mokrew/contracts/schema';
+import type { PromptVariant, Session, Template, TemplateSummary, Workspace } from '@mokrew/contracts/schema';
+import { defaultPromptId, errorText, named, optionalString, record, string, strings } from '@mokrew/contracts/schema';
 import { versionOf } from '@mokrew/contracts/file-text';
 import { inside } from '@mokrew/contracts/tool';
 import type { Operations } from '@mokrew/contracts/operations';
+import { compilePrompt, promptVariables } from './prompt-template.js';
 
 export const defaultTemplateCategory = '未分类';
 
@@ -164,12 +165,35 @@ export class Templates {
     return this.read(entry, variant);
   }
 
-  runtimeGuidance(locale: PromptLanguage): string {
-    const { body } = this.template(defaultPromptId, locale);
-    const boundary = body.indexOf(runtimeGuidanceBoundary);
-    const guidance = boundary < 0 ? '' : body.slice(boundary + runtimeGuidanceBoundary.length).trim();
-    if (!guidance) throw new Error('默认系统提示词缺少运行端说明 ' + locale);
-    return guidance;
+  renderPrompt(session: Pick<Session, 'id' | 'template' | 'promptLanguage' | 'systemPrompt'>,
+    workspace: Pick<Workspace, 'id' | 'name' | 'path'> | undefined, version: string): string {
+    const locale = session.promptLanguage ?? 'zh-CN';
+    const binding = session.template;
+    const entry = this.entry(binding?.id ?? defaultPromptId);
+    if (binding && entry.template.id !== binding.id) throw new Error('找不到系统提示词 ' + binding.id);
+    const variant = binding?.language
+      ? entry.variants.find(item => item.language === binding.language)
+      : choose(entry.variants, locale);
+    if (!variant) throw new Error('找不到系统提示词的语言版本 ' + entry.template.name + ' · ' + (binding?.language ?? locale));
+    const document = this.read(entry, variant);
+    const path = workspace?.path ?? null;
+    try {
+      return compilePrompt(document.body)({
+        'workspace.id': workspace?.id ?? null,
+        'workspace.name': workspace?.name ?? null,
+        'workspace.path': path,
+        'workspace.defaultCwd': path,
+        'workspace.virtual': Boolean(workspace && path === null),
+        'session.id': session.id,
+        'session.language': locale,
+        'session.instructions': binding ? null : session.systemPrompt || null,
+        'app.version': version,
+        'runtime.platform': process.platform,
+        'runtime.arch': process.arch,
+      });
+    } catch (error) {
+      throw new Error('系统提示词 ' + document.name + ' · ' + errorText(error));
+    }
   }
 
   private read(entry: Entry, variant: PromptVariant): Template {
@@ -287,6 +311,7 @@ export class Templates {
 export const templateOperations = {
   'template.list': owner => owner.templates(),
   'template.show': (owner, args) => owner.template(string(args.id, '模板'), optionalString(args.language, '提示词语言')),
+  'template.variables': (_owner, args) => promptVariables(optionalString(args.language, '语言')),
   'template.save': (owner, args) => owner.saveTemplate(args),
   'template.remove': (owner, args) => owner.removeTemplate(string(args.id, '模板'),
     optionalString(args.language, '提示词语言'), optionalString(args.version, '提示词版本')),

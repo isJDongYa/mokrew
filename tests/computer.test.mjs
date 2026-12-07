@@ -251,7 +251,7 @@ test('model context sends the latest desktop image and retains tool transcripts 
       readBytes.push(id);
       return imageBytes.get(id);
     },
-  }, { 'en-US': 'Runtime guidance', 'zh-CN': '运行端说明' });
+  }, () => '运行端说明');
   const selector = { providerId: 'fixture', modelId: 'vision' };
   const model = { id: 'vision', label: 'Vision', vision: true, contextWindow: 16384, outputLimit: 1024, thinking: {} };
   const call = (name, id, value) => ({ id, name, state: 'done', input: { fixture: id },

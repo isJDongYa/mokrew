@@ -42,6 +42,7 @@
         "operations": [
           "template.list",
           "template.show",
+          "template.variables",
           "template.save",
           "template.remove"
         ]

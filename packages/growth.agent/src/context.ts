@@ -1,5 +1,5 @@
-import type { ContextOptions, HistorySummary, ImagePart, Input, ModelMessage, ModelReply, ModelSelection, PermissionMode, PromptLanguage, Session, ToolDescription, Turn, Workspace } from '@mokrew/contracts/schema';
-import { defaultPromptId, runtimeGuidanceBoundary, sessionPermissionMode } from '@mokrew/contracts/schema';
+import type { ContextOptions, HistorySummary, ImagePart, Input, ModelMessage, ModelReply, ModelSelection, PermissionMode, Session, ToolDescription, Turn } from '@mokrew/contracts/schema';
+import { sessionPermissionMode } from '@mokrew/contracts/schema';
 import { resourceReferenceIds } from '@mokrew/contracts/references';
 import { projectHistory, type HistoryBlock } from './history-compression.js';
 import { estimate, type InputEstimate } from './context-size.js';
@@ -17,8 +17,7 @@ function sameModel(a: ModelSelection | undefined, b: ModelSelection): boolean {
 
 export class ContextBuilder {
   constructor(readonly resources: Pick<Resources, 'get' | 'bytes'>,
-    private readonly guidance: Record<PromptLanguage, string>,
-    private readonly workspace?: (id: string) => Workspace) {}
+    private readonly renderSystemPrompt: (session: Session) => string) {}
 
   private inputMessage(session: Session, input: Input, includeImages: boolean, mode?: PermissionMode): ModelMessage {
     const parts: ImagePart[] = [];
@@ -98,17 +97,7 @@ export class ContextBuilder {
     tools: ToolDescription[], signal: AbortSignal, summarize: (options: ContextOptions) => Promise<ModelReply>,
     estimates: InputEstimate = { conversation: 1, compression: 1 }, output?: number):
   Promise<{ system: string; messages: ModelMessage[]; estimate: number; inputBudget: number; outputBudget: number; summaries: HistorySummary[] }> {
-    const workspace = session.workspaceId && this.workspace?.(session.workspaceId);
-    const guidance = this.guidance[session.promptLanguage ?? 'zh-CN'];
-    const workspaceBlock = workspace ? '\n\n[WORKSPACE]\n' + JSON.stringify({
-      id: workspace.id, name: workspace.name, virtual: !workspace.path,
-      path: workspace.path ?? null, defaultCwd: workspace.path ?? null,
-    }) + '\n[/WORKSPACE]' : '';
-    // The bundled prompt is stored whole, including the rules from its original version.
-    const stored = session.systemPrompt ?? '';
-    const hasBundledRules = session.template?.id === defaultPromptId && stored.includes(runtimeGuidanceBoundary);
-    const prompt = hasBundledRules || stored.includes(guidance) ? stored : [stored, guidance].filter(Boolean).join('\n\n');
-    const system = prompt + workspaceBlock;
+    const system = this.renderSystemPrompt(session);
     const active = session.turns.find(turn => turn.id === session.activeTurnId);
     const turn = active ?? session.turns.at(-1);
     const current = { turn, input: turn?.steps.findLast(step => step.kind === 'supplement')?.input ?? turn?.input,

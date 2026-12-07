@@ -1,7 +1,7 @@
 import type { editor as Monaco, languages as MonacoLanguages } from 'monaco-editor';
 import { textEncodings } from '@mokrew/contracts/file-encodings';
 import type { TextEncoding } from '@mokrew/contracts/file-encodings';
-import type { ToolResult } from '@mokrew/contracts/schema';
+import type { PromptTemplateVariable, ToolResult } from '@mokrew/contracts/schema';
 import { CORE_THEME_PALETTES } from '@mokrew/workbench/theme/palettes';
 import { getMonacoThemeColors } from '@mokrew/workbench/theme/monacoColors';
 import { buildMonacoSyntaxRules } from '@mokrew/workbench/theme/monacoSyntax';
@@ -127,6 +127,10 @@ export function createEditorPanel(app: Workbench, tab: Tab, host: HTMLElement): 
   }, 'eye');
   show.hidden = !previewLabel;
   const store = button(app.tr('save'), save, 'save');
+  const variables = button(app.tr('templateVariables'), event => showTemplateVariables(event.currentTarget as HTMLElement),
+    'braces', 'prompt-variables-button');
+  variables.setAttribute('aria-haspopup', 'dialog');
+  variables.hidden = !app.state?.templates.some(item => item.variants?.some(variant => variant.path === path));
   const align = button(app.tr('csvAlignment'), () => {
     if (!buffer) return;
     buffer.csvAligned = !buffer.csvAligned;
@@ -134,7 +138,7 @@ export function createEditorPanel(app: Workbench, tab: Tab, host: HTMLElement): 
     remember();
   }, 'table-properties');
   align.hidden = !isCsv;
-  tools.append(wrap, align, show, store);
+  tools.append(wrap, align, show, variables, store);
   bar.append(status, tools);
   preview.hidden = true;
   preview.tabIndex = 0;
@@ -149,6 +153,33 @@ export function createEditorPanel(app: Workbench, tab: Tab, host: HTMLElement): 
   let alignment: Monaco.IEditorDecorationsCollection | undefined;
   let alignTimer: number | undefined;
   type Read = { version: string; encoding: TextEncoding; bom?: boolean };
+
+  function showTemplateVariables(anchor: HTMLElement): void {
+    app.act(async () => {
+      const items = await app.api<PromptTemplateVariable[]>('template.variables', { language: app.language });
+      if (disposed || !anchor.isConnected) return;
+      const panel = element('div', 'menu prompt-variable-catalogue');
+      panel.setAttribute('role', 'dialog');
+      panel.setAttribute('aria-label', app.tr('templateVariables'));
+      const heading = element('div', 'prompt-variable-heading');
+      heading.append(element('strong', '', app.tr('templateVariables')),
+        button(app.tr('close'), () => app.popups.close(true), 'x'));
+      const list = element('dl', 'prompt-variable-list');
+      for (const item of items) {
+        const label = element('dt');
+        label.append(element('code', '', '{{ ' + item.name + ' }}'), element('span', 'muted', item.type));
+        const detail = element('dd');
+        detail.append(element('span', '', item.description),
+          element('span', 'muted', app.tr('templateVariableExample', { value: item.example })));
+        list.append(label, detail);
+      }
+      const syntax = element('div', 'prompt-variable-syntax');
+      syntax.append(element('strong', '', app.tr('templateConditional')),
+        element('code', '', '{{#if workspace.virtual}} … {{else}} … {{/if}}'));
+      panel.append(heading, list, syntax);
+      app.popups.open(anchor, panel);
+    });
+  }
 
   function wrapped(): boolean {
     return buffer?.wrap ?? wrapByDefault;
