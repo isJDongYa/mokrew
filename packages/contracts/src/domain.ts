@@ -18,6 +18,7 @@ import type { Entry, ClientEntry } from '@mokrew/growth.entry';
 export const workspace = trait<Pick<Workspaces, 'workspace' | 'selected' | 'snapshot' | 'refresh' | 'restoreIn' | 'matchesRestored' | 'movePathsIn'>>(
   'mokrew.workspace', 'call', 'workspace', 'selected', 'snapshot', 'refresh', 'restoreIn', 'matchesRestored', 'movePathsIn');
 export const templates = trait<Pick<Templates, 'templates' | 'template'>>('mokrew.templates', 'call', 'templates', 'template');
+export const promptGuidance = trait<Pick<Templates, 'runtimeGuidance'>>('mokrew.templates', 'call', 'runtimeGuidance');
 export const promptLibrary = trait<Pick<Templates, 'templates' | 'template' | 'saveTemplate' | 'removeTemplate'>>(
   'mokrew.templates', 'call', 'templates', 'template', 'saveTemplate', 'removeTemplate');
 export const promptEditor = trait<Pick<Templates, 'editorRoot'>>('mokrew.templates.editor', 'call', 'editorRoot');

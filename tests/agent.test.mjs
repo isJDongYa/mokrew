@@ -392,6 +392,7 @@ test('directory system prompts retain their ID when moved and existing chats ret
   await runtime.dispatch('message.wait', { requestId: fresh.requestId });
   assert.equal(prompts.length, 4);
   assert.ok(prompts[0].startsWith(previous.body));
+  assert.match(prompts[0], /^## 用户消息分段$/mu);
   assert.ok(prompts[1].startsWith(previous.body));
   assert.equal(prompts[1], prompts[0]);
   assert.ok(prompts[2].startsWith(previous.body));
@@ -428,7 +429,7 @@ test('Tasker freezes its locale and prompt while a message freezes its skill and
   assert.match(received[0].latest, /\[SKILL MUST USE\][\s\S]*Original selected skill body/);
   assert.match(received[0].latest, /\[USER REQUEST\]\nReview these references\n\[\/USER REQUEST\]/);
   assert.equal(received[0].latest, completed.turn.input.prompt + permissionBlock('read-only'));
-  assert.ok(received[0].system.startsWith(chat.systemPrompt));
+  assert.equal(received[0].system.split('\n\n[WORKSPACE]\n')[0], chat.systemPrompt);
   const context = JSON.parse(received[0].system.split('[WORKSPACE]\n')[1].split('\n[/WORKSPACE]')[0]);
   assert.deepEqual(context, { id: workspace.id, name: workspace.name, virtual: false, path: workspace.path, defaultCwd: workspace.path });
   assert.match(received[0].system, /Session permissions and workspace/);
@@ -457,11 +458,21 @@ test('Tasker freezes its locale and prompt while a message freezes its skill and
   assert.match(chinese.systemPrompt, /^你是墨伴的任务执行者。/mu);
   const chineseRequest = await runtime.dispatch('message.send', { session: chinese.id, text: '检查系统提示词' });
   await runtime.dispatch('message.wait', { requestId: chineseRequest.requestId });
+  assert.equal(received[3].system.split('\n\n[WORKSPACE]\n')[0], chinese.systemPrompt);
   assert.match(received[3].system, /## 用户消息分段/u);
-  for (const { system } of [received[0], received[3]]) {
+
+  const storedBeforeMerge = '这是已有会话保存的提示词正文。';
+  runtime.store.write(next => {
+    next.sessions.find(session => session.id === chinese.id).systemPrompt = storedBeforeMerge;
+  });
+  const existingRequest = await runtime.dispatch('message.send', { session: chinese.id, text: '继续现有任务' });
+  await runtime.dispatch('message.wait', { requestId: existingRequest.requestId });
+  assert.ok(received[4].system.startsWith(storedBeforeMerge + '\n\n'));
+
+  for (const { system } of [received[0], received[3], received[4]]) {
     for (const marker of ['[CURRENT PERMISSION MODE]', '[REFERENCES]', '[SKILL MUST USE]', '[USER REQUEST]',
       '[HISTORY SUMMARY ...]', '[/HISTORY SUMMARY]']) {
-      assert.ok(system.includes(marker), `Missing system prompt guidance for ${marker}`);
+      assert.equal(system.split(marker).length, 2, `Expected one explanation of ${marker}`);
     }
   }
   assert.equal((await runtime.dispatch('message.send', { requestId: work.requestId, text: 'Different retry' })).requestId, work.requestId);

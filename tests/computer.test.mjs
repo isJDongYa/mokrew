@@ -270,6 +270,7 @@ test('model context sends the latest desktop image and retains tool transcripts 
   const target = { model, budget: output => requestBudget({ url: 'http://localhost/v1', protocol: 'openai-chat' }, model, undefined, output) };
   const { messages, system, estimate: tokens } = await builder.build(session, selector, target, [], ctx.signal,
     () => assert.fail('Fixture should fit without a summary'));
+  assert.equal(system, '运行端说明');
   assert.deepEqual(readBytes, ['latest-shot', 'rendered-chart']);
   assert.equal(messages.filter(message => message.text?.includes('[CURRENT PERMISSION MODE]')).length, 1);
   assert.match(messages.find(message => message.text?.startsWith('active')).text,

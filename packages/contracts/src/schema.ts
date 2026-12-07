@@ -111,6 +111,7 @@ export interface TemplateSummary {
 export interface Template extends TemplateSummary { body: string; path?: string; language?: string; version?: string }
 export interface SessionTemplate { id: string; name: string; language?: string; version?: string }
 export const defaultPromptId = 'mokrew-default';
+export const runtimeGuidanceBoundary = '<!-- mokrew:runtime-guidance -->';
 export interface Source {
   kind: 'user' | 'session';
   sessionId?: string;

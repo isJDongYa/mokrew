@@ -21,6 +21,7 @@
       "operations": [
         "templates",
         "template",
+          "runtimeGuidance",
         "saveTemplate",
         "removeTemplate"
       ]

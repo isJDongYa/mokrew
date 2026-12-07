@@ -1,5 +1,5 @@
 import type { ContextOptions, HistorySummary, ImagePart, Input, ModelMessage, ModelReply, ModelSelection, PermissionMode, PromptLanguage, Session, ToolDescription, Turn, Workspace } from '@mokrew/contracts/schema';
-import { sessionPermissionMode } from '@mokrew/contracts/schema';
+import { defaultPromptId, runtimeGuidanceBoundary, sessionPermissionMode } from '@mokrew/contracts/schema';
 import { resourceReferenceIds } from '@mokrew/contracts/references';
 import { projectHistory, type HistoryBlock } from './history-compression.js';
 import { estimate, type InputEstimate } from './context-size.js';
@@ -104,7 +104,11 @@ export class ContextBuilder {
       id: workspace.id, name: workspace.name, virtual: !workspace.path,
       path: workspace.path ?? null, defaultCwd: workspace.path ?? null,
     }) + '\n[/WORKSPACE]' : '';
-    const system = `${session.systemPrompt}\n\n${guidance}${workspaceBlock}`;
+    // The bundled prompt is stored whole, including the rules from its original version.
+    const stored = session.systemPrompt ?? '';
+    const hasBundledRules = session.template?.id === defaultPromptId && stored.includes(runtimeGuidanceBoundary);
+    const prompt = hasBundledRules || stored.includes(guidance) ? stored : [stored, guidance].filter(Boolean).join('\n\n');
+    const system = prompt + workspaceBlock;
     const active = session.turns.find(turn => turn.id === session.activeTurnId);
     const turn = active ?? session.turns.at(-1);
     const current = { turn, input: turn?.steps.findLast(step => step.kind === 'supplement')?.input ?? turn?.input,

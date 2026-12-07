@@ -76,18 +76,17 @@
           "movePathsIn"
         ]
       }
-    }
-  ],
-  "environment": [
+    },
     {
       "trait": {
-        "id": "sand.file",
+        "id": "mokrew.templates",
         "version": 1,
         "interaction": "call",
-        "operations": ["readFileSync"]
+        "operations": ["runtimeGuidance"]
       }
     }
   ],
+  "environment": [],
   "dependencies": [],
   "optionalDependencies": [],
   "actions": []

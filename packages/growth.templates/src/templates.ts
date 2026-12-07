@@ -3,8 +3,8 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseDocument, stringify } from 'yaml';
 import type { FileEnvironment } from '@mokrew/contracts/environment';
-import type { PromptVariant, Template, TemplateSummary } from '@mokrew/contracts/schema';
-import { defaultPromptId, named, optionalString, record, string, strings } from '@mokrew/contracts/schema';
+import type { PromptLanguage, PromptVariant, Template, TemplateSummary } from '@mokrew/contracts/schema';
+import { defaultPromptId, named, optionalString, record, runtimeGuidanceBoundary, string, strings } from '@mokrew/contracts/schema';
 import { versionOf } from '@mokrew/contracts/file-text';
 import { inside } from '@mokrew/contracts/tool';
 import type { Operations } from '@mokrew/contracts/operations';
@@ -162,6 +162,14 @@ export class Templates {
     const variant = choose(entry.variants, language);
     if (!variant) throw new Error('提示词没有可用的语言版本 ' + (language ?? '') + ' · ' + entry.template.name);
     return this.read(entry, variant);
+  }
+
+  runtimeGuidance(locale: PromptLanguage): string {
+    const { body } = this.template(defaultPromptId, locale);
+    const boundary = body.indexOf(runtimeGuidanceBoundary);
+    const guidance = boundary < 0 ? '' : body.slice(boundary + runtimeGuidanceBoundary.length).trim();
+    if (!guidance) throw new Error('默认系统提示词缺少运行端说明 ' + locale);
+    return guidance;
   }
 
   private read(entry: Entry, variant: PromptVariant): Template {
