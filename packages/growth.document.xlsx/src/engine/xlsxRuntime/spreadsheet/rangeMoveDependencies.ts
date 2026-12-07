@@ -1,8 +1,6 @@
 import { readXlsxPackageGraph, readXlsxPartTree, writeXlsxPartTree } from '../opc/partTrees.js';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
-import { parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
-import { readArchiveText,writeArchiveText } from '@mokrew/document/opc/opc/package';
-import { getOoxmlAttribute,parseOoxmlXml,serializeOoxmlXml,visitOoxmlElements } from '@mokrew/document/opc/ooxml/xmlAst';
+import { getOoxmlAttribute,visitOoxmlElements } from '@mokrew/document/opc/ooxml/xmlAst';
 import { rewriteXlsxMovedFormulaReferences } from './formulaReferences.js';
 import type { XlsxRangeMovement } from './rangeMoveRules.js';
 

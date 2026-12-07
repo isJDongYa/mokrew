@@ -1,7 +1,6 @@
 import { readXlsxPackageGraph, readXlsxPartTree, writeXlsxPartTree, xlsxPartDrafts } from '../opc/partTrees.js';
 import { posix } from 'node:path';
 import { updateOoxmlContentTypes } from '@mokrew/document/opc/ooxml/contentTypes';
-import { parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
 import { updateOoxmlRelationships } from '@mokrew/document/opc/ooxml/relationships';
 import { firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName, setOoxmlAttribute,
   visitOoxmlElements } from '@mokrew/document/opc/ooxml/xmlAst';

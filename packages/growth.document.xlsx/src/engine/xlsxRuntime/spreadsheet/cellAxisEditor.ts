@@ -1,6 +1,6 @@
 import { diffXlsxPartState, readXlsxPartTree, snapshotXlsxPartState, writeXlsxPartTree } from '../opc/partTrees.js';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
-import { childOoxmlElements, firstOoxmlElement, ooxmlName, serializeOoxmlXml,
+import { childOoxmlElements, firstOoxmlElement, ooxmlName,
   setOoxmlAttribute, getOoxmlAttribute, visitOoxmlElements } from '@mokrew/document/opc/ooxml/xmlAst';
 import { MAX_XLSX_COLUMN, MAX_XLSX_ROW, formatXlsxCellReference, parseXlsxCellRangeReference,
   parseXlsxCellReference } from './cellReference.js';

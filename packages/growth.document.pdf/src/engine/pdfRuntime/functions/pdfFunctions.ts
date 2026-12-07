@@ -2,7 +2,7 @@
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/functions/pdfFunctions.mjs
 import { pdfArrayValue as arrayValue, pdfDictFromValue as dictFromValue, pdfNumberArray as numberArray, pdfNumericValue as numericValue, pdfStreamFromValue as streamFromValue, } from '../syntax/pdfValueAccessors.js';
 import { evaluateCalculatorPdfFunction } from './pdfCalculatorFunction.js';
-import { clampPdfFunctionInputs, clampPdfFunctionOutputs, normalizeFunctionDomainOffset, normalizePdfColorTriple, pdfFunctionDictValue, resolvePdfFunctionValue, } from './pdfFunctionHelpers.js';
+import { clampPdfFunctionInputs, clampPdfFunctionOutputs, normalizeFunctionDomainOffset, pdfFunctionDictValue, resolvePdfFunctionValue, } from './pdfFunctionHelpers.js';
 import { evaluateSampledPdfFunction } from './pdfSampledFunction.js';
 function evaluateExponentialPdfFunction(dict, input) {
     const c0 = numberArray(dict.entries.C0) ?? [0];
@@ -101,10 +101,4 @@ export function pdfFunctionGradientComponentStops(context, value, domain = [0, 1
         }
     }
     return output;
-}
-export function pdfFunctionGradientStops(context, value) {
-    return pdfFunctionGradientComponentStops(context, value).map((stop) => ({
-        offset: stop.offset,
-        color: normalizePdfColorTriple(stop.components),
-    }));
 }

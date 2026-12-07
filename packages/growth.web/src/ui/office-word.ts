@@ -1,6 +1,5 @@
 import { wordLogicalRevisions, wordRevisionAuthors, wordRevisionForMember, wordRevisionsInScope } from '@mokrew/document/docx/revision-selection';
 import { wordLineNumberTools, wordPageBorderTools } from './word-page-margin-tools.js';
-import { element } from './dom.js';
 import type { WordPasteMode } from './word-clipboard.js';
 import { replaceRunText } from './document-inline.js';
 import { numeric, object, records, solidColor, stringValue } from './office-ribbon.js';

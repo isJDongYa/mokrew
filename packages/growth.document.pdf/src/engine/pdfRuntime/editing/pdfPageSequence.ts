@@ -20,13 +20,6 @@ export function validatePagePosition(position, maximum, operation) {
     }
 }
 
-export function effectivePageCount(original, commands) {
-    return commands.reduce((count, command) => ['pdf.insertBlankPage', 'pdf.duplicatePage'].includes(command.kind)
-        ? count + 1
-        : command.kind === 'pdf.keepPages' ? command.pageNumbers.length
-        : command.kind === 'pdf.deletePage' ? count - 1 : count, original);
-}
-
 export function effectiveVirtualPages(originalPages, commands) {
     const pages = originalPages.map((page) => ({ ...page }));
     for (const command of commands) {

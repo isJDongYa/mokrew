@@ -5,27 +5,6 @@ import { parseOoxmlXml, } from '../ooxml/index.js';
 export function parseXmlDocument(xml) {
     return projectOoxmlXmlDocument(parseOoxmlXml(xml));
 }
-export function decodeXmlEntities(value) {
-    return value.replace(/&(#x[0-9a-fA-F]+|#\d+|amp|lt|gt|quot|apos);/g, (_match, entity) => {
-        if (entity === 'amp')
-            return '&';
-        if (entity === 'lt')
-            return '<';
-        if (entity === 'gt')
-            return '>';
-        if (entity === 'quot')
-            return '"';
-        if (entity === 'apos')
-            return "'";
-        if (entity.startsWith('#x')) {
-            return String.fromCodePoint(Number.parseInt(entity.slice(2), 16));
-        }
-        if (entity.startsWith('#')) {
-            return String.fromCodePoint(Number.parseInt(entity.slice(1), 10));
-        }
-        return '';
-    });
-}
 export function projectOoxmlXmlDocument(document) {
     return {
         name: '#document',

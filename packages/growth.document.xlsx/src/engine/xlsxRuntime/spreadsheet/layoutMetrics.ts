@@ -19,12 +19,6 @@ export function xlsxColumnWidthToPixels(width, maximumDigitWidth) {
     return sheetColumnPixels(width, maximumDigitWidth);
 }
 
-export function xlsxPixelsToColumnWidth(pixels, maximumDigitWidth) {
-    positiveFinite(maximumDigitWidth, 'maximum digit width');
-    finiteInRange(pixels, 0, xlsxColumnWidthToPixels(255, maximumDigitWidth), 'column pixels');
-    return sheetColumnWidth(pixels, maximumDigitWidth);
-}
-
 export function measureXlsxColumnDigitWidth(font, metrics) {
     if (!metrics || !font) return 7;
     const widths = Array.from('0123456789', digit => measure(metrics, digit, { font }).width);

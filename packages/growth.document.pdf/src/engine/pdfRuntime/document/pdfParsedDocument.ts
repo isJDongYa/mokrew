@@ -1,14 +1,9 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/document/pdfParsedDocument.mjs
 import { analyzePdfDocumentCapabilities, } from './capabilities/pdfCapabilities.js';
-import { parsePdfDocumentModel } from './pdfDocumentModel.js';
 import { extractPdfDocumentStructure, } from './pdfDocumentStructure.js';
 import { effectivePdfVersion } from './pdfDocumentHeader.js';
 import { readPdfDocumentContentStreamAst } from './pdfDocumentContentAst.js';
-export function createParsedPdfDocument(buffer, options = {}) {
-    const document = parsePdfDocumentModel(buffer, options);
-    return createParsedPdfDocumentFromModel(document);
-}
 export function createParsedPdfDocumentFromModel(document) {
     if (!document || typeof document.getPages !== 'function' || !(document.objects instanceof Map)) {
         throw new TypeError('PDF document model is required');

@@ -287,9 +287,3 @@ export function officePackageFromArchive(entries) {
         },
     };
 }
-export function cloneArchiveEntries(entries) {
-    return new Map([...entries].map(([entryPath, bytes]) => [
-        entryPath,
-        new Uint8Array(bytes),
-    ]));
-}

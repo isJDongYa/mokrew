@@ -6,7 +6,7 @@ import { createPdfFontDefinition } from '../font/pdfFontDefinition.js';
 import { decodeAndMeasurePdfText } from '../font/pdfTextRun.js';
 import { multiplyPdfMatrix } from '../geometry/pdfGeometry.js';
 import { pdfDictFromValue } from '../syntax/pdfValueAccessors.js';
-import { isPdfDict, isPdfName, objectKey } from '../syntax/pdfValues.js';
+import { isPdfName, objectKey } from '../syntax/pdfValues.js';
 import { assertPageOwnedContentStream, encodePdfTextForFont, pageContentSources, validatePdfReplaceTextCommand } from './pdfPageTextEditing.js';
 import { maxPdfObjectNumber, pdfDict, pdfName, pdfRef } from './pdfSessionMutationValues.js';
 import { planPdfEditableFont } from './pdfEditableFont.js';

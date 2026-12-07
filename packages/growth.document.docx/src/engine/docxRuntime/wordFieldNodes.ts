@@ -17,7 +17,6 @@ type ComplexField = {
   hiddenByParent: boolean;
 };
 type SimpleField = { kind: 'simple'; field: WordFieldElement; resultTexts: WordFieldElement[] };
-export type WordFieldNodes = ComplexField | SimpleField;
 
 export function wordFieldValue(element: WordFieldElement, name: string): string | undefined {
   return getOoxmlAttribute(element, element.name.namespaceUri, name);

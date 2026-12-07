@@ -40,16 +40,6 @@ export function inspectOoxmlRelationshipGraph(entries) {
         issues: Object.freeze(issues.sort(compareRelationshipIssues)),
     });
 }
-export function assertOoxmlRelationshipGraph(entries) {
-    const inspection = inspectOoxmlRelationshipGraph(entries);
-    if (inspection.issues.length === 0)
-        return;
-    const summary = inspection.issues.map((issue) => issue.kind === 'cycle'
-        ? `cycle ${issue.cycle?.join(' -> ')}`
-        : `${issue.kind} ${issue.sourcePart || '<package>'}#${issue.relationshipId || '<none>'} -> ${issue.target}`)
-        .join('; ');
-    throw new Error(`OPC relationship graph validation failed: ${summary}`);
-}
 export function updateOoxmlRelationships(entries, sourcePart, update, xmlParts?: OoxmlPartDrafts) {
     const current = xmlParts ?? entries;
     const normalizedSourcePart = normalizedRelationshipSource(current, sourcePart);

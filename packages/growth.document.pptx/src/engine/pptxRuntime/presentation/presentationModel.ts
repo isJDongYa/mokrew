@@ -860,25 +860,7 @@ function integer(value, fallback) {
   return Number.isSafeInteger(parsed) ? parsed : fallback;
 }
 
-function optionalInteger(value) {
-  if (value === undefined) return undefined;
-  const parsed = Number(value);
-  return Number.isSafeInteger(parsed) ? parsed : undefined;
-}
-
 function boolean(value, fallback) {
   if (value === undefined) return fallback;
   return value === '1' || value === 'true' || value === 'on';
-}
-
-function optionalBoolean(value) {
-  return value === undefined ? undefined : boolean(value, false);
-}
-
-function duration(value) {
-  if (value === undefined || value === 'indefinite') return undefined;
-  if (/^\d+$/u.test(value)) return Number(value);
-  const clock = /^(?:(\d+):)?(\d+):(\d+(?:\.\d+)?)$/u.exec(value);
-  if (!clock) return undefined;
-  return Math.round(((Number(clock[1] ?? 0) * 60 + Number(clock[2])) * 60 + Number(clock[3])) * 1000);
 }

@@ -9,7 +9,6 @@ export const PPTX_PRINT_ATTRIBUTES = Object.freeze({
   printHiddenSlides: 'hiddenSlides',
   scaleToFitPaper: 'scaleToFitPaper',
 });
-export type PptxPrintField = keyof typeof PPTX_PRINT_ATTRIBUTES;
 export type PptxPrintProperties = Readonly<{
   printWhat: string;
   colorMode: string;

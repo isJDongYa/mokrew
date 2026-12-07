@@ -36,7 +36,7 @@ export function pdfContentsRows(model:PdfDocumentModel,namePage:(page:number)=>s
   const named=extractPdfNamedDestinations(model);
   visit(extractPdfOutline(model,named),0);
   if(out.length) return out;
-  return model.getPages().map((page:unknown,index:number)=>({title:namePage(index+1),pageNumber:index+1,depth:0}));
+  return model.getPages().map((_page:unknown,index:number)=>({title:namePage(index+1),pageNumber:index+1,depth:0}));
 }
 
 function measure(glyphs:Record<string,Glyph>,text:string,size:number) {

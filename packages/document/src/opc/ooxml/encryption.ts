@@ -26,10 +26,6 @@ export class OfficeEncryptionError extends Error {
     }
 }
 
-export function isEncryptedOfficeContainer(input) {
-    return inspectOfficeCompoundContainer(input)?.kind === 'encrypted';
-}
-
 export function inspectOfficeCompoundContainer(input, maximumBytes = DEFAULT_MAX_ENCRYPTED_BYTES) {
     if (!isOfficeCompoundContainer(input)) return undefined;
     if (input.byteLength > maximumBytes)

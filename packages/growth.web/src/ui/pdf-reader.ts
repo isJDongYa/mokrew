@@ -591,7 +591,7 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
     const fit = stringValue(target.fit);
     let offset = 0;
     let horizontal: number | undefined;
-    const [left, bottom, right, top] = pageBox(page);
+    const [left, , , top] = pageBox(page);
     if (fit === 'Fit' || fit === 'FitB') scaleMode = 'page';
     if (fit === 'FitH' || fit === 'FitBH') {
       scaleMode = 'width';

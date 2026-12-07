@@ -87,9 +87,6 @@ export function readToken(text, index) {
     }
     return { token: text.slice(start, index), next: index };
 }
-export function findLatestStartXref(buffer) {
-    return findLatestXrefMarker(buffer)?.offset ?? null;
-}
 export function findLatestXrefMarker(buffer) {
     const text = buffer.toString('latin1');
     const pattern = /(?:^|[\r\n])[\t ]*startxref[\x00\t\n\f\r ]+(\d+)[\x00\t\n\f\r ]+%%EOF(?=[\x00\t\n\f\r ]|$)/gu;

@@ -3,29 +3,6 @@
 import { pdfTextRenderingModeCanUseGlyphPaths, } from '../font/pdfTextRun.js';
 import { glyphNameCandidatesForUnicode, } from '../font/pdfTextEncoding.js';
 import { multiplyPdfMatrix as multiplyMatrix, } from '../geometry/pdfGeometry.js';
-export function appendPdfGlyphPaintCommand(renderOps, renderingMode) {
-    if (renderingMode === 0) {
-        renderOps.push({ type: 'fill', rule: 'nonzero' });
-    }
-    else if (renderingMode === 1) {
-        renderOps.push({ type: 'stroke' });
-    }
-    else if (renderingMode === 2) {
-        renderOps.push({ type: 'fillStroke', rule: 'nonzero' });
-    }
-    else if (renderingMode === 4) {
-        renderOps.push({ type: 'fill', rule: 'nonzero' }, { type: 'clip', rule: 'nonzero' }, { type: 'endPath' });
-    }
-    else if (renderingMode === 5) {
-        renderOps.push({ type: 'stroke' }, { type: 'clip', rule: 'nonzero' }, { type: 'endPath' });
-    }
-    else if (renderingMode === 6) {
-        renderOps.push({ type: 'fillStroke', rule: 'nonzero' }, { type: 'clip', rule: 'nonzero' }, { type: 'endPath' });
-    }
-    else if (renderingMode === 7) {
-        renderOps.push({ type: 'clip', rule: 'nonzero' }, { type: 'endPath' });
-    }
-}
 function glyphRequiresVisibleOutline(text) {
     if (text.trim().length === 0) {
         return false;

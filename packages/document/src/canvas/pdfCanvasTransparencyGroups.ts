@@ -124,9 +124,6 @@ export function paintPdfKnockoutObject(surface, alpha, alphaIsShape, paint) {
     }
     context.putImageData(previous,x,y);
 }
-export function composePdfTransparencyGroupSurface(surface) {
-    composePdfTransparencyGroupSurfaceWithAlpha(surface, 1);
-}
 function clampCanvasAlpha(alpha) {
     return Number.isFinite(alpha) ? Math.max(0, Math.min(1, alpha)) : 1;
 }

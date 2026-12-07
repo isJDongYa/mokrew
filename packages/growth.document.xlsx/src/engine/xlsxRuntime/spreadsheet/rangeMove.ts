@@ -1,5 +1,5 @@
 import { diffXlsxPartState, readXlsxPartTree, snapshotXlsxPartState, writeXlsxPartTree } from '../opc/partTrees.js';
-import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlName, serializeOoxmlXml,
+import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlName,
   setOoxmlAttribute, visitOoxmlElements } from '@mokrew/document/opc/ooxml/xmlAst';
 import { formatXlsxCellReference, parseXlsxCellRangeReference, parseXlsxCellReference } from './cellReference.js';
 import { applyXlsxMoveCellEdit } from './cellTransferEditor.js';

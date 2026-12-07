@@ -232,8 +232,3 @@ export function createPdfSecurityContext(objects, trailer, options = {}): PdfSec
         },
     };
 }
-export function parsePdfSecurity(objects, trailer, options = {}) {
-    const context = createPdfSecurityContext(objects, trailer, options);
-    context.close?.();
-    return context.snapshot;
-}

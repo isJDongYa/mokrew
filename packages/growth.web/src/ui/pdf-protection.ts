@@ -1,4 +1,4 @@
-import { officePasswordRequiredCode, pdfAccessPermissions, pdfCertificateRequiredCode, pdfPasswordRequiredCode } from '@mokrew/contracts/pdf-protection';
+import { officePasswordRequiredCode, pdfAccessPermissions, pdfCertificateRequiredCode } from '@mokrew/contracts/pdf-protection';
 import type { PdfAccessPermission } from '@mokrew/contracts/pdf-protection';
 import { pptxModifyPasswordRequiredCode } from '@mokrew/contracts/presentation-protection';
 import type { PdfReadAccess } from '@mokrew/contracts/document-engine';
@@ -33,10 +33,6 @@ function secret(label: string) {
   control.autocomplete = 'off';
   control.maxLength = 4096;
   return control;
-}
-
-export function requestPdfPassword<T>(app: Workbench, name: string, open: (password: string, signal: AbortSignal) => Promise<T>): Promise<T | undefined> {
-  return requestDocumentPassword(app, name, pdfPasswordRequiredCode, open);
 }
 
 export function requestDocumentPassword<T>(app: Workbench, name: string, code: string,

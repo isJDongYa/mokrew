@@ -5,12 +5,6 @@ import { createOoxmlPartLookup, opcPartComparisonKey, readArchiveText } from '..
 import { normalizePartPath } from '../projection/pathUtils.js';
 import { childOoxmlElements, getOoxmlAttribute, parseOoxmlXml } from './xmlAst.js';
 import { OOXML_NAMESPACE } from './namespaces.js';
-export const OOXML_PACKAGE_LIFECYCLE_POLICY = Object.freeze({
-    encryption: 'password-decrypt-explicit-reencrypt',
-    signatures: 'read-only-until-explicit-removal',
-    macros: 'preserve-inert-never-execute',
-    thumbnails: 'preserve',
-});
 export function discoverOoxmlDigitalSignatureParts(entries) {
     const resolvePart = createOoxmlPartLookup(entries);
     const relationshipSets = [...entries.keys()]

@@ -1,7 +1,6 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.document.opc/src/projection/pathUtils.mjs
 import * as path from 'node:path';
-export function stripUtf8Bom(value) { return value.charCodeAt(0) === 0xfeff ? value.slice(1) : value; }
 export function parsePositiveInteger(value) {
     if (!value)
         return null;

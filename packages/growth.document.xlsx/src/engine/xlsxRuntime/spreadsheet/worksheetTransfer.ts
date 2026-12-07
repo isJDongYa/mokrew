@@ -2,8 +2,7 @@ import { diffXlsxPartState, readXlsxPackageGraph, readXlsxPartTree, snapshotXlsx
 import { posix as path } from 'node:path';
 import type { DocumentFields } from '@mokrew/contracts/document-engine';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
-import { ooxmlContentTypeForPart,parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
-import { readArchiveText,writeArchiveText } from '@mokrew/document/opc/opc/package';
+import { ooxmlContentTypeForPart } from '@mokrew/document/opc/ooxml/packageModel';
 import { childOoxmlElements,cloneOoxmlNode,firstOoxmlElement,getOoxmlAttribute,ooxmlName,parseOoxmlXml,
   serializeOoxmlXml,setOoxmlAttribute,visitOoxmlElements } from '@mokrew/document/opc/ooxml/xmlAst';
 import { xlsxPortableCellStyle } from '../ast/foreignClipboard.js';

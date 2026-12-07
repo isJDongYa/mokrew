@@ -43,12 +43,3 @@ export type PptxDesignMasterCommand = Readonly<{
   | Readonly<{ kind: 'presentation.addLayoutPlaceholder'; layoutPartPath: string; type: string; bounds: PptxDesignBounds }>
   | Readonly<{ kind: 'presentation.setLayoutPlaceholder'; layoutPartPath: string; shapeId: string; type?: string; bounds?: PptxDesignBounds }>;
 export type PptxDesignPartRelation = Readonly<{ owner: string; destination: string; id: string }>;
-export type PptxMasterDesignEdit = Readonly<{
-  kind: 'pptx.masterDesign';
-  command: PptxDesignMasterCommand;
-  parts: readonly string[];
-  ids: readonly number[];
-  relations: readonly PptxDesignPartRelation[];
-  placeholder?: Readonly<{ shapeId: number; index: number }>;
-  layoutOrder?: readonly string[];
-}>;

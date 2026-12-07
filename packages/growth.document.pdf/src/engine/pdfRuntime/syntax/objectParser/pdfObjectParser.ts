@@ -232,6 +232,3 @@ export class PdfObjectParser {
         return token.value;
     }
 }
-export function parsePdfValue(text) {
-    return new PdfObjectParser(text).readValue();
-}

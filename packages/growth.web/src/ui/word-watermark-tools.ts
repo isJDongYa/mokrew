@@ -1,5 +1,5 @@
 import { records } from './office-ribbon.js';
-import type { Caption, Fields } from './office-ribbon.js';
+import type { Fields } from './office-ribbon.js';
 import type { OfficeView } from './office-workbench.js';
 
 const pictureTypes = ['png','jpeg','jpg','gif'];

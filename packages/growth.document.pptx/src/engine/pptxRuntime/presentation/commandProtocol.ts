@@ -169,7 +169,3 @@ export function applyPptxCommand(entries, command, options = {}) {
   if (!handler) throw new Error(`PPTX does not support edit command ${command.kind}`);
   return handler(entries, command, options);
 }
-
-export function pptxCommandDescriptor(kind) {
-  return PPTX_COMMAND_CATALOG.find((descriptor) => descriptor.kind === kind);
-}

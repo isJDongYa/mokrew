@@ -1390,7 +1390,6 @@ export function slidesRibbon(view: OfficeView, presentation: Fields, target: Sli
         const label = stringValue(item.name) || String(numeric(item.index) + 1);
         return [index,[label,label]];
       });
-      const title = stringValue(shape.title);
       tabs.push({ ...tools.tab('chart', ['图表工具', 'Chart tools'],
         tools.group(['图表类型与来源','Chart type and source'],
           tools.select(['图表类型','Chart type'],stringValue(shape.chartType),

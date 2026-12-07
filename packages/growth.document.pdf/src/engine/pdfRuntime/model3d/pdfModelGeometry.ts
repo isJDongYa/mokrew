@@ -17,7 +17,6 @@ const list=(value: unknown): unknown[] => Array.isArray(value) ? value : [];
 const index=(value: unknown,fallback=-1): number => typeof value==='number' && Number.isSafeInteger(value) && value>=0 ? value : fallback;
 const vector=(value:unknown,length:number): number[] | undefined => Array.isArray(value) && value.length===length
   && value.every(item=>typeof item==='number' && Number.isFinite(item)) ? value : undefined;
-const number=(value:unknown,fallback:number):number => typeof value==='number' && Number.isFinite(value) ? value : fallback;
 
 function localMatrix(node: Fields): number[] {
   const matrix=vector(node.matrix,16);

@@ -1,4 +1,3 @@
-import { element } from './dom.js';
 import { numeric, object, records, stringValue } from './office-ribbon.js';
 import type { Caption, Fields, OfficeOption, OfficeTab } from './office-ribbon.js';
 import { officeViewTools } from './office-workbench.js';

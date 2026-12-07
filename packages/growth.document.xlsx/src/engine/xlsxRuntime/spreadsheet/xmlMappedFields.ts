@@ -1,7 +1,6 @@
 import { readXlsxPackageGraph } from '../opc/partTrees.js';
 import { decodeOoxmlXmlSource, parseOoxmlXml, serializeOoxmlXml, getOoxmlAttribute, childOoxmlElements,
   ooxmlElement, ooxmlName, setOoxmlAttribute, cloneOoxmlNode } from '@mokrew/document/opc/ooxml/xmlAst';
-import { parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
 import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
 import { OOXML_NAMESPACE, SUPPORTED_XLSX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
 import { sheetAddress, sheetColumn, sheetRange } from '@mokrew/document/sheet-layout';
@@ -32,7 +31,6 @@ const attr = (node: XmlElement | undefined, name: string) => getOoxmlAttribute(n
 const children = (node: XmlElement | undefined, ns?: string, local?: string): XmlElement[] =>
   node ? childOoxmlElements(node,ns,local) : [];
 const first = (node: XmlElement | undefined, ns: string, local: string) => children(node,ns,local)[0];
-const is = (left: XmlName, right: XmlName) => left.namespaceUri === right.namespaceUri && left.localName === right.localName;
 const documentRoot = (source: ReturnType<typeof parseOoxmlXml>): XmlElement | undefined =>
   source.children.find((node: XmlElement) => node.kind === 'element');
 

@@ -11,7 +11,7 @@ import { officeSourceVersionViews, pdfSaveConflictCode, pptxSaveConflictCode, wo
 import type { DocumentEntry } from '@mokrew/growth.documents/documents';
 import { toolOwnerArgs } from '@mokrew/workbench/workbench';
 import type { Tab } from '@mokrew/workbench/workbench';
-import { button, cursor, element, field, icon, input, updateIconButton, type MenuAction } from './dom.js';
+import { button, cursor, element, icon, input, updateIconButton, type MenuAction } from './dom.js';
 import { invoke } from './panels.js';
 import { openPathPicker } from './path-picker.js';
 import { createOfficeRibbon, OfficeTools, officeLabel } from './office-ribbon.js';
@@ -136,7 +136,7 @@ import { renderWordDiagram, renderWordShapeGroup } from './word-diagram.js';
 import { renderWordShape } from './word-shape-geometry.js';
 import { wordCanGroup, wordGroupSelection } from './word-grouping.js';
 import { renderWordTextBox, wordTextBoxFlows } from './word-text-box.js';
-import { exportSheetPrintPdf, exportSheetSelectionImage, officeArchive, printOfficePages, printableClone } from './office-print.js';
+import { exportSheetPrintPdf, exportSheetSelectionImage, officeArchive, printOfficePages } from './office-print.js';
 import type { PrintablePage } from './office-print.js';
 import { renderSheetPaper, resolveSheetPaper } from './sheet-print-view.js';
 import { captureSheetCamera, type SheetCameraPage } from './sheet-camera.js';

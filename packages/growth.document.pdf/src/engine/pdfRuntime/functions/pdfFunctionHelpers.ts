@@ -9,14 +9,6 @@ export function pdfFunctionDictValue(context, dict, key) {
 export function decodePdfFunctionStream(context, stream) {
     return context.decodeStream(stream);
 }
-export function normalizePdfColorTriple(values) {
-    const [red = 0, green = red, blue = green] = values;
-    return [
-        Math.max(0, Math.min(1, red)),
-        Math.max(0, Math.min(1, green)),
-        Math.max(0, Math.min(1, blue)),
-    ];
-}
 export function readPdfSampleBits(data, bitOffset, bitsPerSample) {
     let value = 0;
     for (let bit = 0; bit < bitsPerSample; bit += 1) {

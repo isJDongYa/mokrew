@@ -245,7 +245,3 @@ export function applyXlsxCommand(entries, command, options = {}) {
         throw new Error(`XLSX does not support edit command ${command.kind}`);
     handler(entries, command, options);
 }
-
-export function xlsxCommandDescriptor(kind) {
-    return XLSX_COMMAND_CATALOG.find((descriptor) => descriptor.kind === kind);
-}

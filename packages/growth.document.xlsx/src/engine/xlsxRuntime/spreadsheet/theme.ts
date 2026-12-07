@@ -3,7 +3,6 @@
 import { readXlsxPackageGraph, readXlsxPartTree, writeXlsxPartTree, writeXlsxTemplatePart, xlsxPartDrafts } from '../opc/partTrees.js';
 import { posix } from 'node:path';
 import { updateOoxmlContentTypes } from '@mokrew/document/opc/ooxml/contentTypes';
-import { parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
 import { updateOoxmlRelationships } from '@mokrew/document/opc/ooxml/relationships';
 import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName,
     setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
@@ -219,12 +218,6 @@ function transformedThemeColor(base, transforms) {
         transforms,
         rgb: applyThemeColorTransforms(base.sourceRgb, transforms),
     });
-}
-
-export function applyXlsxThemeColorTransforms(argb, transforms) {
-    if (!/^[0-9A-F]{8}$/u.test(argb) || !Array.isArray(transforms))
-        throw new TypeError('XLSX theme ARGB color or transform list is invalid');
-    return applyThemeColorTransforms(argb, transforms);
 }
 
 function applyThemeColorTransforms(argb, transforms) {

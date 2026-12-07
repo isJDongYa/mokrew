@@ -63,18 +63,6 @@ export function xlsxTimeToSerial(value) {
     const time = normalizeTime(value);
     return timeToNanoseconds(time) / NANOSECONDS_PER_DAY;
 }
-/** Converts a time-only XLSX fraction in the half-open interval [0, 1). */
-export function xlsxSerialToTime(serial) {
-    if (!Number.isFinite(serial))
-        throw new TypeError('XLSX time serial must be finite');
-    if (serial < 0 || serial >= 1)
-        throw new RangeError('XLSX time serial must be in the range [0, 1)');
-    const nanoseconds = Math.round(serial * NANOSECONDS_PER_DAY);
-    if (nanoseconds >= NANOSECONDS_PER_DAY) {
-        throw new RangeError('XLSX time serial rounds beyond the end of the day');
-    }
-    return Object.freeze(timeFromNanoseconds(nanoseconds));
-}
 /** Converts a signed elapsed duration to serial days. Durations are not calendar dates. */
 export function xlsxDurationToSerial(value) {
     if (!value || typeof value !== 'object')

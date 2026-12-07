@@ -236,10 +236,6 @@ export function resolveXlsxDifferentialFormat(styles, theme, differentialFormatI
     });
 }
 
-export function xlsxStyleSemanticKey(style) {
-    return JSON.stringify(style, Object.keys(style).sort());
-}
-
 function parseNumberFormats(container, namespaceUri) {
     const formats = new Map();
     for (const element of countedChildren(container, namespaceUri, 'numFmt', 'numFmts')) {

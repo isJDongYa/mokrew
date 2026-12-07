@@ -21,10 +21,6 @@ export function pdfButtonWidgetAppearanceState(field, widget, value) {
     return pdfButtonWidgetOnStates(field, widget).includes(value) ? value : 'Off';
 }
 
-export function pdfButtonWidgetOnState(field, widget) {
-    return pdfButtonWidgetOnStates(field, widget)[0];
-}
-
 export function isPdfRadioField(field) {
     return ((field.flags ?? 0) & PDF_FIELD_FLAG_RADIO) !== 0;
 }

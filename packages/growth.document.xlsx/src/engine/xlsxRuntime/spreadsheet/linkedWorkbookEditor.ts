@@ -2,10 +2,9 @@ import { readXlsxPackageGraph, readXlsxPartTree, writeXlsxPartTree, xlsxPartDraf
 import { isAbsolute, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { readOoxmlArchive } from '@mokrew/document/opc/opc/package';
-import { parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
 import { updateOoxmlRelationships } from '@mokrew/document/opc/ooxml/relationships';
 import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName,
-  parseOoxmlXml,serializeOoxmlXml,setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
+  setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { parseXlsxCellReference } from '@mokrew/document/xlsx/cell-reference';
 import { parseXlsxWorkbookAst } from '../parser/workbook.js';
 import { inspectXlsxPackage } from './package.js';

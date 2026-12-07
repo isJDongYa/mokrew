@@ -7,7 +7,6 @@ export const wordDefaultPalette: Record<WordThemeSlot, string> = {
   accent3:'5A7446', accent4:'725B8B', accent5:'347D80', accent6:'B27838', hlink:'105FAC', folHlink:'744283',
 };
 export const wordThemeFontRoles = ['latin','ea','cs'] as const;
-export type WordThemeFontRole = typeof wordThemeFontRoles[number];
 
 const wordSlotNames: Record<string, WordThemeSlot> = {
   dark1:'dk1', light1:'lt1', dark2:'dk2', light2:'lt2',

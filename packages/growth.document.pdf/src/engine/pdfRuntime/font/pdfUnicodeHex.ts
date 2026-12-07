@@ -11,15 +11,3 @@ export function pdfUnicodeFromUtf16BeHex(hex) {
     }
     return output;
 }
-export function incrementPdfUtf16BeHex(hex, offset) {
-    const normalized = hex.replace(/\s+/g, '');
-    if (normalized.length < 4) {
-        return normalized;
-    }
-    const prefix = normalized.slice(0, -4);
-    const value = Number.parseInt(normalized.slice(-4), 16);
-    if (!Number.isFinite(value)) {
-        return normalized;
-    }
-    return `${prefix}${(value + offset).toString(16).toUpperCase().padStart(4, '0')}`;
-}

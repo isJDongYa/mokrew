@@ -1,6 +1,6 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/document/pdfDocumentStructureHelpers.mjs
-import { pdfArrayValue, pdfDictFromValue, pdfDictValue, pdfNameArray, pdfNameValue, pdfNumberArray, pdfNumericValue, resolvePdfValue, } from '../syntax/pdfValueAccessors.js';
+import { pdfArrayValue, pdfDictFromValue, pdfDictValue, pdfNameArray, pdfNameValue, pdfNumberArray, resolvePdfValue, } from '../syntax/pdfValueAccessors.js';
 import { isPdfRef, isPdfStream, objectKey, } from '../syntax/pdfValues.js';
 import { decodePdfTextString } from '../syntax/pdfTextString.js';
 export function pdfStructureResolvedValue(document, value) {
@@ -72,18 +72,6 @@ export function pdfStructureOcgRefIds(values, prefix = 'ocg') {
         const id = pdfStructureResolvedRefId(prefix, entry);
         return id ? [id] : [];
     });
-}
-export function pdfStructureXmlText(raw, pattern) {
-    const match = raw.match(pattern);
-    if (!match?.[1]) {
-        return undefined;
-    }
-    return match[1]
-        .replace(/&lt;/g, '<')
-        .replace(/&gt;/g, '>')
-        .replace(/&amp;/g, '&')
-        .replace(/&quot;/g, '"')
-        .replace(/&apos;/g, "'");
 }
 export function pdfStructureFirstStreamEntry(document, efDict) {
     if (!efDict) {

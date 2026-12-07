@@ -18,7 +18,6 @@ export function syntheticWordStructuralId(partPath, kind, index) {
         'echo-ink-word-node-id', partPath, kind, String(index), '0',
     ].join('\u0000')).slice(0, 32);
 }
-export const MOKREW_WORD_ID_NAMESPACE = 'https://echo.ink/ns/word-identifiers/2026';
 export function stableWordNodeId(kind, value) {
     return `word:${kind}:${value}`;
 }

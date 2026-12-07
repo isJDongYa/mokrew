@@ -584,24 +584,6 @@ function removeQuoted(value) {
     return value.replace(/"[^"]*"/gu, (match) => ' '.repeat(match.length)).replace(/\\./gu, '  ');
 }
 
-function sourceIndexMap(value) {
-    const map = [];
-    let quoted = false;
-    for (let index = 0; index < value.length; index += 1) {
-        if (value[index] === '"') {
-            quoted = !quoted;
-            continue;
-        }
-        if (value[index] === '\\') {
-            index += 1;
-            continue;
-        }
-        if (!quoted)
-            map.push(index);
-    }
-    return map;
-}
-
 function numericPatternBounds(section) {
     const plain = removeQuoted(section);
     const start = plain.search(/[0#?]/u);

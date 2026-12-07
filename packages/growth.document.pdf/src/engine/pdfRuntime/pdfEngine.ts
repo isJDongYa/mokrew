@@ -199,9 +199,6 @@ export async function readPdfDocumentModel(filePath, model, options = {}) {
     const ast = createPdfDocumentAst(model, { documentId:options.documentId, repairPageTree:false });
     return createDocumentSnapshot(filePath, createPdfRenderDocument(ast), options);
 }
-export async function readPdfDocumentAst(filePath, ast, options = {}) {
-    return createDocumentSnapshot(filePath, createPdfRenderDocument(ast, true), options);
-}
 function cachedResource(cache, capacity, resourceId, load) {
     const existing = cache.get(resourceId);
     if (existing) {
@@ -327,9 +324,6 @@ export function createPdfPreviewDocumentSourceFromModel(filePath, model, options
 export function createPdfPreviewDocumentSourceFromAst(filePath, ast, options = {}) {
     return new ParsedPdfPreviewDocumentSource(filePath, createPdfRenderDocument(ast, true), options);
 }
-export async function createPdfPreviewSnapshot(filePath, buffer, imageUrlBuilder, options = {}, renderResourceVersion = 0) {
-    return createPdfPreviewDocumentSource(filePath, buffer, options).createPreviewSnapshot(imageUrlBuilder, options, renderResourceVersion);
-}
 function readPdfFontResourceFromDocument(filePath, document, resourceId) {
     const parsed = parsePdfFontResourceId(resourceId);
     if (!parsed) {
@@ -422,10 +416,4 @@ function readPdfImageResourceFromDocument(filePath, document, resourceId, enviro
             name: parsedResource.name,
         },
     };
-}
-export async function readPdfFontResourceBuffer(filePath, buffer, resourceId) {
-    return createPdfPreviewDocumentSource(filePath, buffer).readFontResourceBuffer(resourceId);
-}
-export async function readPdfImageResourceBuffer(filePath, buffer, resourceId, options = {}) {
-    return createPdfPreviewDocumentSource(filePath, buffer, options).readImageResourceBuffer(resourceId);
 }

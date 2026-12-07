@@ -528,23 +528,6 @@ function serialize(ast, parentPrecedence) {
     throw new TypeError(`Unsupported XLSX formula AST node: ${ast.kind}`);
 }
 
-export function collectXlsxFormulaDependencies(ast) {
-    const dependencies = [];
-    visitXlsxFormula(ast, (value) => {
-        if (value.kind === 'range' && value.start.kind === 'reference' && value.end.kind === 'reference') {
-            dependencies.push(Object.freeze({ kind: 'range', ...referenceScope(value.start), reference: `${value.start.reference}:${value.end.reference}` }));
-            return false;
-        }
-        if (value.kind === 'reference')
-            dependencies.push(Object.freeze({ kind: 'cell', ...referenceScope(value), reference: value.reference }));
-        if (value.kind === 'name')
-            dependencies.push(Object.freeze({ kind: 'name', ...referenceScope(value), name: value.name }));
-        if (value.kind === 'axisRange' || value.kind === 'structured') dependencies.push(value);
-        return true;
-    });
-    return Object.freeze(dependencies);
-}
-
 export function visitXlsxFormula(value, callback) {
     if (!callback(value))
         return;
@@ -560,10 +543,6 @@ function childNodes(value) {
     if (value.kind === 'array') return value.rows.flat();
     if (value.kind === 'range') return [value.start, value.end];
     return [];
-}
-function referenceScope({ sheet, sheetEnd, workbook, workbookPath }) {
-    return { ...(sheet === undefined ? {} : { sheet }), ...(sheetEnd === undefined ? {} : { sheetEnd }),
-        ...(workbook === undefined ? {} : { workbook }), ...(workbookPath === undefined ? {} : { workbookPath }) };
 }
 function scopePrefix({ sheet, sheetEnd, workbook, workbookPath }) {
     if (sheet === undefined && workbook === undefined) return '';

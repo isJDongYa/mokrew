@@ -1,11 +1,7 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/workbookAudit.mjs
 import { readXlsxPackageGraph } from '../opc/partTrees.js';
-import { sha256Hex } from '@mokrew/document/metadata/sha256';
-import { readOoxmlArchive, writeOoxmlArchive } from '@mokrew/document/opc/opc/package';
-import { parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
 import { parseXlsxStylesModel } from './styles.js';
-import { validateXlsxPackageForSave } from './validation.js';
 import { parseXlsxWorkbookModel } from './workbookModel.js';
 import { parseXlsxWorksheetModel } from './worksheetModel.js';
 
@@ -71,60 +67,5 @@ export function auditXlsxWorkbook(entries, options = {}) {
     });
 }
 
-export function verifyXlsxCorpus(cases, options = {}) {
-    if (!Array.isArray(cases) || cases.length === 0)
-        throw new TypeError('XLSX corpus cases must be a non-empty array');
-    const seen = new Set();
-    const results = cases.map((item) => {
-        if (!item || typeof item.id !== 'string' || !item.id || seen.has(item.id))
-            throw new TypeError(`XLSX corpus case id is missing or duplicated: ${item?.id}`);
-        seen.add(item.id);
-        const input = Buffer.from(item.bytes);
-        const entries = readOoxmlArchive(input);
-        validateXlsxPackageForSave(entries);
-        const beforeSemantic = semanticDigest(parseXlsxWorkbookModel(entries));
-        const output = writeOoxmlArchive(entries);
-        const reopened = readOoxmlArchive(output);
-        validateXlsxPackageForSave(reopened);
-        const packageRoundTrip = equalEntries(entries, reopened);
-        const semanticRoundTrip = beforeSemantic === semanticDigest(parseXlsxWorkbookModel(reopened));
-        return Object.freeze({
-            id: item.id,
-            sourceKind: item.sourceKind ?? 'unknown',
-            sourceSha256: sha256(input),
-            outputSha256: sha256(output),
-            packageRoundTrip,
-            semanticRoundTrip,
-            audit: auditXlsxWorkbook(reopened),
-        });
-    });
-    const interoperability = Object.freeze((options.interoperability ?? []).map((evidence) => Object.freeze({ ...evidence,
-        cases: Object.freeze([...(evidence.cases ?? [])]) })));
-    const requirements = options.requirements ?? {};
-    const minimumRealFiles = requirements.minimumRealFiles ?? 2;
-    const requiredInteroperability = requirements.requiredInteroperability ?? ['Excel', 'WPS', 'LibreOffice Calc'];
-    const realCount = results.filter(({ sourceKind }) => sourceKind === 'real-file').length;
-    const missingEvidence = [];
-    if (realCount < minimumRealFiles)
-        missingEvidence.push(`real-files:${realCount}/${minimumRealFiles}`);
-    for (const product of requiredInteroperability) {
-        if (!interoperability.some((item) => item.product.toLowerCase() === product.toLowerCase() && item.status === 'passed'))
-            missingEvidence.push(`interoperability:${product}`);
-    }
-    if (results.some(({ packageRoundTrip, semanticRoundTrip, audit }) => !packageRoundTrip || !semanticRoundTrip || audit.status === 'fail'))
-        missingEvidence.push('corpus-validation');
-    return Object.freeze({
-        cases: Object.freeze(results),
-        interoperability,
-        requirements: Object.freeze({ minimumRealFiles, requiredInteroperability: Object.freeze([...requiredInteroperability]) }),
-        missingEvidence: Object.freeze(missingEvidence),
-        releaseReady: missingEvidence.length === 0,
-    });
-}
-
 function auditBudgets(overrides = {}) { return Object.freeze(Object.fromEntries(Object.entries(DEFAULT_AUDIT_BUDGETS).map(([name, fallback]) => { const value = overrides[name] ?? fallback; if (!Number.isSafeInteger(value) || value < 1) throw new RangeError(`XLSX audit budget ${name} must be a positive safe integer`); return [name, value]; }))); }
 function finding(id, severity, count, message) { return Object.freeze({ id, severity, count, message }); }
-function sha256(value) { return sha256Hex(value); }
-function semanticDigest(value) { return sha256(Buffer.from(JSON.stringify(value, jsonValue))); }
-function jsonValue(_key, value) { if (value instanceof Map) return [...value.entries()]; if (value instanceof Set) return [...value]; if (value instanceof Uint8Array) return Buffer.from(value).toString('base64'); return value; }
-function equalEntries(left, right) { if (left.size !== right.size) return false; return [...left].every(([partPath, bytes]) => right.has(partPath) && Buffer.from(bytes).equals(Buffer.from(right.get(partPath)))); }
