@@ -1,3 +1,5 @@
+import { describeTool as describe, toolSession, toolTitle as titleForTool } from '@mokrew/workbench/tool-ui';
+export { approvalCapability } from '@mokrew/workbench/tool-ui';
 import { array, integer, obj, str } from '@mokrew/contracts/json-values';
 import type { ApprovalTarget, ResultView, Session, ToolCall, ToolResult } from '@mokrew/contracts/schema';
 import type { Label } from '@mokrew/workbench/workbench-ui';
@@ -7,27 +9,6 @@ import { workspacePathLabel } from './file-search-hit.js';
 import { renderMarkdown, renderResultChart } from './markdown-renderer.js';
 import type { RenderedMarkdown } from './markdown-renderer.js';
 import type { Workbench } from './web.js';
-
-const toolLabels: Record<string, Label> = {
-  file_list: 'listFiles', file_read: 'readFile', file_write: 'writeFile', file_search: 'search',
-  file_replace: 'replaceText', file_mkdir: 'createFolder', file_replace_all: 'replaceAll', file_delete: 'delete',
-  file_inspect: 'inspectFile', file_move: 'moveFile',
-  terminal_run: 'runCommand', browser_open: 'openPage', browser_read: 'readPage',
-  browser_act: 'browserAction', browser_screenshot: 'capturePage',
-  document_open: 'openDocument', document_read: 'readDocument', document_render: 'renderDocument',
-  document_edit: 'editDocument', document_save: 'saveDocument', document_create: 'createFile',
-  session_create: 'createPeerSession', session_send: 'sendToSession', session_tree: 'readSessionTree',
-  session_read_turns: 'readSessionTurns', session_wait: 'waitForSession', session_stop: 'stopSession',
-  subtask_create: 'delegateTask', subtask_list: 'listSubtasks', subtask_read_turns: 'readSubtaskTurns',
-  subtask_send: 'sendToSubtask', subtask_wait: 'waitForSubtask', subtask_stop: 'stopSubtask',
-  skill_read: 'readSkill', mcp_list: 'listMcp',
-  mcp_tool_call: 'callMcpTool', mcp_resource_read: 'readMcpResource',
-  computer_focus: 'approvalFocusWindow', computer_act: 'approvalDesktopInput',
-};
-export function approvalCapability(target?: ApprovalTarget): [Label, Label] | undefined {
-  if (target?.capability === 'browser.tab') return ['approvalBrowserTab', 'approvalBrowserTabHelp'];
-  if (target?.capability === 'computer.control') return ['approvalComputerWindow', 'approvalComputerWindowHelp'];
-}
 
 export function resourceLinks(app: Workbench, ids: string[], session: Session): HTMLElement[] {
   const root = app.state?.workspaces.find(workspace => workspace.id === session.workspaceId)?.path;
@@ -43,56 +24,15 @@ export function resourceLinks(app: Workbench, ids: string[], session: Session): 
 }
 
 function targetSession(app: Workbench, tool: ToolCall): Session | undefined {
-  if (!tool.result?.ok || !/^(session|subtask)_/u.test(tool.name)) return undefined;
-  const result = obj(tool.result.value);
-  const id = str(result.sessionId ?? result.id ?? tool.input.session);
-  const found = id && app.session(id);
-  return found && !found.archive ? found : undefined;
+  return toolSession(app.state, tool);
 }
 
 export function toolTitle(app: Workbench, name: string): string {
-  return Object.hasOwn(toolLabels, name) ? app.tr(toolLabels[name]!) : name;
+  return titleForTool(name, (label, values) => app.tr(label, values));
 }
 
 export function describeTool(app: Workbench, session: Session, tool: ToolCall) {
-  const { input, result } = tool;
-  const title = tool.name === 'terminal_run' && input.command === undefined ? app.tr('queryEnvironment')
-    : (tool.name === 'mcp_tool_call' ? str(input.name) : undefined) || toolTitle(app, tool.name);
-  const path = str(input.path);
-  const query = str(input.query ?? input.search);
-  let target = str(input.path ?? input.url ?? input.query ?? input.command ?? input.resource ?? input.id) || '';
-  const join = (...parts: (string | undefined)[]) => parts.filter(Boolean).join(' · ');
-  if (tool.name === 'file_search' || tool.name === 'file_replace_all') target = join(query, path);
-  else if (tool.name === 'file_move') target = [path, str(input.to)].filter(Boolean).join(' → ');
-  else if (tool.name.startsWith('browser_')) {
-    const page = app.state?.browser.find(page => page.id === input.id && page.sessionId === session.id);
-    const view = result?.views?.find(view => view.type === 'webpage');
-    const value = obj(result?.value);
-    const name = view?.name || str(value.title) || page?.title || str(value.url) || page?.url;
-    target = join(str(input.url) || name, str(input.selector ?? input.path)) || target;
-  } else if (tool.name.startsWith('document_')) {
-    const view = result?.views?.find(view => view.type === 'document');
-    const page = integer(input.page);
-    target = join(view?.name || path || str(input.id), page ? app.tr('page') + ' ' + page : undefined) || target;
-  } else if (/^(session|subtask)_/u.test(tool.name)) {
-    const related = targetSession(app, tool);
-    target = related?.name || str(obj(result?.value).name ?? input.name ?? input.session ?? input.request) || target;
-  } else if (tool.name.startsWith('mcp_')) {
-    target = join(str(input.server), str(input.uri)) || target;
-  } else if (tool.name === 'file_read' && input.resource) {
-    target = app.state?.resources.find(resource => resource.id === input.resource)?.name || target;
-  } else if (tool.name === 'skill_read') target = join(str(input.id), path);
-  if (tool.name === 'terminal_run' && !target) target = app.state?.workspaces.find(workspace => workspace.id === session.workspaceId)?.path ?? '';
-
-  const status = tool.state === 'done' ? result?.ok ? 'completed' : 'failed' : tool.state;
-  const value = { ...obj(result?.summary), ...obj(result?.value) };
-  const exit = tool.name === 'terminal_run' && typeof value.code === 'number' ? value.code : undefined;
-  const signal = tool.name === 'terminal_run' ? str(value.signal) : undefined;
-  const failure = result?.failure ?? tool.uncertainty;
-  const statusText = exit !== undefined ? app.tr('terminalExitStatus', { code: String(exit) }) : signal ?? app.tr(
-    failure === 'timed-out' ? 'toolTimedOut' : failure === 'cancelled' ? 'toolCancelled'
-      : failure === 'interrupted' ? 'toolInterrupted' : status === 'permission' ? 'approvalWaiting' : status);
-  return { title, target, status, statusText };
+  return describe(app.state, session, tool, (label, values) => app.tr(label, values));
 }
 
 interface TranscriptState { expanded: boolean; scrollTop: number; pinned: boolean }

@@ -20,9 +20,7 @@
     "@mokrew/contracts": "0.5.0",
     "@mokrew/storage": "0.5.0",
     "@mokrew/tree": "0.5.0",
-    "@mokrew/workbench": "0.5.0"
-  },
-  "devDependencies": {
+    "@mokrew/workbench": "0.5.0",
     "@mokrew/growth": "0.5.0"
   },
   "files": [

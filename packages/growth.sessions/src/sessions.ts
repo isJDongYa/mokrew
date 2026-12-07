@@ -175,9 +175,9 @@ export class Sessions {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
   }
-  snapshot() {
+  snapshot(includeSessions = true) {
     return {
-      sessions: this.store.read().sessions.map(publicSession), effects: this.store.read().effects,
+      sessions: includeSessions ? this.store.read().sessions.map(publicSession) : [], effects: this.store.read().effects,
       approvals: this.store.read().approvals ?? [],
       streams: Object.fromEntries(this.streams), terminalStreams: Object.fromEntries(this.toolStreams),
     };

@@ -7,6 +7,10 @@
     "build": "tsc -p tsconfig.json"
   },
   "exports": {
+    "./appearance": {
+      "types": "./src/appearance.ts",
+      "default": "./dist/appearance.js"
+    },
     "./browser-search": {
       "types": "./src/browser-search.ts",
       "default": "./dist/browser-search.js"
@@ -111,6 +115,10 @@
     "./server": {
       "types": "./src/server.ts",
       "default": "./dist/server.js"
+    },
+    "./tui": {
+      "types": "./src/tui.ts",
+      "default": "./dist/tui.js"
     },
     "./tool": {
       "types": "./src/tool.ts",

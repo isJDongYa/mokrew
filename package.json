@@ -16,7 +16,7 @@
     "desktop": "electron .",
     "tui": "node dist/cli.js tui",
     "typecheck": "tsc -p tsconfig.json",
-    "test": "npm run build && node --test tests/*.test.mjs",
+    "test": "npm run build && node --test tests/*.test.mjs packages/growth.tui.framework/tests/*.test.mjs",
     "package": "npm run build && node scripts/package.mjs"
   },
   "devDependencies": {

@@ -18,12 +18,12 @@ function sources(wiring: Wiring) {
   };
 }
 type Sources = ReturnType<typeof sources>;
-function project(state: Sources, version: string, data: Store, tree: Tree, actions: string[]) {
+function project(state: Sources, version: string, data: Store, tree: Tree, actions: string[], includeSessions = true) {
   const ready = new Set(tree.instances().map(instance => instance.id));
   const declarations = tree.declarations().filter(growth => ready.has(growth.id));
   return {
     tree: data.read().treeId, version, revision: data.read().revision,
-    ...state.workspace.snapshot(), ...state.session.snapshot(), templates: state.templates.templates(),
+    ...state.workspace.snapshot(), ...state.session.snapshot(includeSessions), templates: state.templates.templates(),
     ...state.resources.snapshot(), ...state.model.snapshot(), ...state.settings.snapshot(),
     mcpServers: state.mcp.list(), browser: state.browser.list(), externalBrowsers: state.browser.externalBrowsers(), ...state.terminals.snapshot(),
     peers: state.peers.display(), extensions: state.extensions.display(), environment: state.environment.snapshot(),
@@ -68,7 +68,11 @@ export function start(wiring: Wiring, { tree, store, version }: GrowthContext): 
   }
   actions.set('runtime.status', () => ({ version, ...tree.seed.identity(), pid: process.pid, state: 'ready' }));
   actions.set('runtime.growths', () => tree.declarations());
-  actions.set('runtime.snapshot', snapshot);
+  actions.set('runtime.snapshot', args => {
+    if (args.sessionRevision !== store.read().revision || args.sessionBoot !== tree.seed.incarnation) return snapshot();
+    const { sessions: _sessions, ...live } = project(owner, version, store, tree, [...actions.keys()], false);
+    return { ...live, cursor: cursor() };
+  });
   return {
     async dispatch(action, params = {}, signal = new AbortController().signal) {
       signal.throwIfAborted();

@@ -2,1004 +2,866 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { emitKeypressEvents } from 'node:readline';
-import { PassThrough } from 'node:stream';
-import { StringDecoder } from 'node:string_decoder';
 import { setTimeout as delay } from 'node:timers/promises';
-import { changeLayout, docksBelowThreshold, extent, initialLayout, menuRect, sessionDraftKey, sessionTreeRows, showSession, syncSessionTabs, tabKey, validLayout, visibleDocks } from '@mokrew/workbench/workbench';
-import type { Direction, DockAction, Layout, Rect, SessionHome, SessionTreeRow, Tab } from '@mokrew/workbench/workbench';
-import { availableViews, languages, paletteCandidates, runPalette, say, tabLabel, thinkingChoices, viewTab } from '@mokrew/workbench/workbench-ui';
-import type { Label, Language, Snapshot, WorkbenchActions } from '@mokrew/workbench/workbench-ui';
-import { clientFor, storagePaths } from '@mokrew/tree/transport';
-import type { Client } from '@mokrew/tree/transport';
+import { readAppearance } from '@mokrew/contracts/appearance';
+import type { Appearance } from '@mokrew/contracts/appearance';
 import { newerThan } from '@mokrew/contracts/entries';
 import type { EventCursor } from '@mokrew/contracts/entries';
-import { atomicWrite } from '@mokrew/storage';
-import { palettes, terminalColor } from '@mokrew/workbench/theme/theme';
-import { canAssociateWorkspace, errorText, providerModels, selectedModel, selectedProviderId, sessionPermissionMode } from '@mokrew/contracts/schema';
-import type { ApprovalTarget, Model, PermissionMode, Resource, ResultView, Session, Thinking, ToolResult, WorkbenchRecord } from '@mokrew/contracts/schema';
-import type { ProviderCatalog, ProviderPreset } from '@mokrew/contracts/model-providers';
-
-import type { ConversationReference } from '@mokrew/contracts/references';
+import { canAssociateWorkspace, errorText, providerModels, selectedProviderId } from '@mokrew/contracts/schema';
+import type { ApprovalTarget, Resource, Session, Thinking, ToolResult, WorkbenchRecord, Workspace } from '@mokrew/contracts/schema';
 import { referenceLabel } from '@mokrew/contracts/references';
+import type { ConversationReference } from '@mokrew/contracts/references';
+import type { TuiDirection, TuiFrame, TuiFrontend, TuiInput, TuiNavigation, TuiRect, TuiStyle, TuiSurface, TuiTextEditor } from '@mokrew/contracts/tui';
+import { atomicWrite } from '@mokrew/storage';
+import { clientFor, storagePaths } from '@mokrew/tree/transport';
+import type { Client } from '@mokrew/tree/transport';
+import { withTuiFramework } from '@mokrew/tree/startup';
+import { activeTurn, approvalDecision, approvalOptions, composerActionLabels, composerButtons, composerContext, composerModels, composerPermission,
+  composerPermissions, pendingApproval, prepareSubmission, resolveSessionHome } from '@mokrew/workbench/session-ui';
+import type { DraftInput, SendMode } from '@mokrew/workbench/session-ui';
+import { sessionDraftKey, sessionTreeRows, tabKey, validLayout } from '@mokrew/workbench/workbench';
+import type { Layout, SessionTreeRow } from '@mokrew/workbench/workbench';
+import { approvalCapability, describeTool } from '@mokrew/workbench/tool-ui';
+import { say, thinkingChoices } from '@mokrew/workbench/workbench-ui';
+import type { Label, Snapshot } from '@mokrew/workbench/workbench-ui';
+import { palettes } from '@mokrew/workbench/theme/theme';
+import { ConversationBody, clean } from './conversation.js';
+import { SettingsPage } from './settings.js';
+import type { Form } from './settings.js';
+import { View } from './view.js';
+import type { Choice, PageRegion, Pages, Tone } from './view.js';
 
-type Key = { name?: string; ctrl?: boolean; shift?: boolean; meta?: boolean; sequence?: string };
-type Choice = { label: string; disabled?: boolean; use(): unknown | Promise<unknown> };
-type Popup =
-  | { kind: 'command'; input: string; caret: number; at: number; result?: string[]; page: number; error?: string }
-  | { kind: 'menu'; items: Choice[]; at: number; caption?: string; anchor?: Rect }
-  | { kind: 'value'; label: string; input: string; secret?: boolean; apply(value: string): unknown | Promise<unknown> }
-  | { kind: 'result'; lines: string[]; page: number; filePage?: true; next?: () => Promise<void> };
-type Draft = { text: string; references: ConversationReference[]; replace?: { turnId: string; requestId: string }; template?: string; requestId?: string };
-type Preference = { layout: Layout; lang: Language; theme: 'dark' | 'light'; folds: string[];
-  position?: Record<string, number>; home?: SessionHome; homePermissions?: Record<string, PermissionMode> };
-type Row = { text: string; tone?: 'active' | 'muted' | 'error'; align?: 'right' };
+type Page = 'tree' | 'conversation' | 'settings';
+type DraftWrite = { slot: string; workspace?: string; session?: string; value: DraftInput };
+type Position = Pages & { anchor?: { id: string; inset: number }; width?: number; length?: number };
+type Preference = { page: Page; session?: string; workspace?: string; folds: string[];
+  positions?: Record<string, Position>; lang?: string; theme?: 'light' | 'dark' };
+type Layer = { id: string; title: string; rows(): Choice[]; status?: string; preferred?: string };
+type Editing = { id: string; model: TuiTextEditor; change(value: string): void; multiline: boolean; composer?: boolean };
 
-const clean = (text: string) => text.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '').replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, '');
-const cellWidth = (ch: string): number => /[\u1100-\u115f\u2e80-\ud7a3\uf900-\ufaff\uff01-\uff60\u{1f000}-\u{1faff}\u{20000}-\u{3ffff}]/u.test(ch) ? 2 : 1;
-const textWidth = (text: string): number => Array.from(text).reduce((sum, character) => sum + cellWidth(character), 0);
-function wrap(text: string, maximum: number): string[] {
-  return clean(text).split('\n').flatMap(line => {
-    const result = [];
-    let part = ''; let used = 0;
-    for (const ch of line) {
-      const span = cellWidth(ch);
-      if (used + span > maximum && part) { result.push(part); part = ''; used = 0 }
-      part += ch; used += span;
-    }
-    result.push(part); return result;
-  });
-}
+const directions = new Set(['up', 'down', 'left', 'right']);
+const newDraft = (): DraftInput => ({ text: '', references: [] });
 
-class Tui implements WorkbenchActions {
-  private preference: Preference = { layout: initialLayout(), lang: 'zh-CN', theme: 'dark', folds: [] };
-  private readonly drafts: Record<string, Draft> = {};
-  private popup?: Popup;
-  private treeFocus?: string;
-  private scroll = 0;
-  private editing = false;
-  private terminal?: string;
-  private terminalText = '';
-  private status = '';
-  private stopped = false;
-  private readPending = false;
-  private serial = Promise.resolve();
-  private screen = '';
+class Tui {
+  private preference: Preference = { page: 'tree', folds: [] };
+  private readonly drafts = new Map<string, DraftInput>();
+  private readonly cursors = new Map<string, number>();
+  private readonly expandedInput = new Set<string>();
+  private readonly draftRevisions = new Map<string, number>();
+  private readonly dirtyDrafts = new Set<string>();
+  private readonly pendingDrafts = new Map<string, { timer: ReturnType<typeof setTimeout>; write: DraftWrite }>();
+  private readonly draftWrites = new Map<string, Promise<WorkbenchRecord>>();
+  private readonly navigation = new Map<string, TuiNavigation>();
+  private readonly pages = new Map<string, Pages>();
+  private readonly layers: Layer[] = [];
+  private readonly body: ConversationBody;
+  private readonly settings: SettingsPage;
   private readonly lifetime = new AbortController();
-  private pointerMenu?: { area: Rect; first: number; count: number; header: number };
+  private treeCache?: { sessions: Snapshot['sessions']; workspaces: Snapshot['workspaces']; folds: string[]; rows: SessionTreeRow[] };
+  private view?: View;
+  private editing?: Editing;
+  private openingField?: string;
+  private pageFocus?: string;
+  private composerColumns = 1;
+  private preferenceTimer?: ReturnType<typeof setTimeout>;
+  private serial = Promise.resolve();
+  private readPending = false;
+  private snapshotRequest?: Promise<void>;
+  private stopped = false;
+  private pending?: 'sending' | 'stopping';
+  private status = '';
+  private approvalShown?: string;
+  private nextLayer = 0;
 
-  constructor(readonly client: Client, private data: Snapshot, readonly path: string, drafts: WorkbenchRecord[]) {
-    for (const entry of drafts) {
-      if (entry.kind !== 'composer') continue;
-      const value = entry.value as Draft & { submission?: { requestId?: string } };
-      this.drafts[entry.slot] = { ...value, requestId: value.requestId ?? value.submission?.requestId };
-    }
+  constructor(readonly client: Client, private data: Snapshot, readonly path: string, drafts: WorkbenchRecord[],
+    private readonly surface: TuiSurface, private readonly readAttachment: TuiFrontend['readAttachment']) {
+    this.body = new ConversationBody(surface);
+    this.settings = new SettingsPage(this);
+    this.acceptDrafts(drafts);
     try {
-      if (existsSync(path)) {
-        const stored: Preference = JSON.parse(readFileSync(path, 'utf8'));
-        if (validLayout(stored.layout) && (stored.theme === 'light' || stored.theme === 'dark')) this.preference = stored;
+      if (!existsSync(path)) return;
+      const old: Partial<Preference> & { layout?: Layout; home?: { workspace?: string } } = JSON.parse(readFileSync(path, 'utf8'));
+      if (old.page === 'tree' || old.page === 'conversation' || old.page === 'settings') this.preference = { ...this.preference, ...old, page: old.page };
+      else if (old.layout && validLayout(old.layout)) {
+        const dock = old.layout.visible.find(item => item.id === old.layout!.focus);
+        const tab = dock?.tabs.find(item => tabKey(item) === dock.active);
+        if (tab?.type === 'session') {
+          this.preference.page = 'conversation';
+          this.preference.session = tab.resource;
+        }
+        this.preference.workspace = old.home?.workspace;
+        if (Array.isArray(old.folds)) this.preference.folds = old.folds;
+        this.preference.lang = old.lang;
+        this.preference.theme = old.theme;
       }
-    } catch { /* The default workbench remains available for invalid preferences. */ }
+    } catch { /* The default session tree is available without preferences. */ }
   }
-  private get layout() { return this.preference.layout }
-  private dock() { return this.layout.visible.find(item => item.id === this.layout.focus) ?? this.layout.visible[0] }
-  private tab() { const dock = this.dock(); return dock?.tabs.find(tab => tabKey(tab) === dock.active) }
-  currentSession(): string | undefined {
-    return this.tab()?.type === 'session' ? this.tab()?.resource
-      : this.layout.visible.flatMap(item => item.tabs).find(tab => tab.type === 'session' && tab.resource)?.resource;
+
+  tr = (key: Label, values?: Record<string, string | number>): string => say(this.language(), key, values);
+  snapshot = (): Snapshot => this.data;
+  appearance = (): Appearance => readAppearance(this.data.settings, {
+    language: this.preference.lang ?? 'zh-CN', theme: this.preference.theme ?? 'dark', conversationSize: 13,
+  });
+  language(): string { return this.appearance().language }
+  notify = (text: string): void => { this.status = text };
+  call = <T>(action: string, args?: Record<string, unknown>, signal?: AbortSignal): Promise<T> =>
+    this.client.call<T>(action, args, signal ?? this.lifetime.signal);
+  updateAppearance = async (appearance: Partial<Appearance>): Promise<void> => {
+    await this.call('settings.set', { values: { appearance } });
+    await this.refresh();
+  };
+
+  private remember(): void {
+    clearTimeout(this.preferenceTimer);
+    this.preferenceTimer = setTimeout(() => this.save(), 180);
   }
-  snapshot(): Snapshot { return this.data }
-  language(): Language { return this.preference.lang }
-  private tr(key: Label, values?: Record<string, string | number>): string { return say(this.language(), key, values) }
-  call = <T>(action: string, args?: Record<string, unknown>, signal?: AbortSignal) => this.client.call<T>(action, args, signal ?? this.lifetime.signal);
-  private save(): void { atomicWrite(this.path, JSON.stringify(this.preference)) }
-  private keepPosition(): void {
-    const tab = this.tab();
-    if (tab?.type === 'session' && tab.resource) (this.preference.position ??= {})[tab.resource] = this.scroll;
+  private save(): void {
+    clearTimeout(this.preferenceTimer);
+    this.preferenceTimer = undefined;
+    try {
+      const { page, session, workspace, folds, positions, lang, theme } = this.preference;
+      atomicWrite(this.path, JSON.stringify({ page, session, workspace, folds, positions, lang, theme }));
+    } catch (error) { this.status = errorText(error); this.surface.repaint() }
   }
-  private setLayout(layout: Layout): void {
-    const active = this.tab();
-    this.keepPosition();
-    this.preference.layout = layout;
-    const tab = this.tab();
-    if (tab && (!active || tab.type !== active.type || tab.resource !== active.resource)) {
-      this.scroll = this.preference.position?.[tab.resource ?? ''] ?? this.preference.position?.[tabKey(tab)] ?? 0;
+  private pageState(id: string, follow = false): Pages {
+    let pages = this.pages.get(id);
+    if (!pages) { pages = { v: 0, h: 0, follow }; this.pages.set(id, pages) }
+    return pages;
+  }
+  private nav(id: string): TuiNavigation {
+    let manager = this.navigation.get(id);
+    if (!manager) { manager = this.surface.navigation(); this.navigation.set(id, manager) }
+    return manager;
+  }
+  private currentSession(): Session | undefined {
+    return this.data.sessions.find(item => item.id === this.preference.session && !item.archive);
+  }
+  private home() {
+    return resolveSessionHome(this.data.workspaces, this.data.defaultWorkspaceId, { workspace: this.preference.workspace });
+  }
+  private draftKey(): string { return this.currentSession()?.id ?? sessionDraftKey(this.home(), this.data.defaultWorkspaceId) }
+  private draft(): DraftInput { return this.drafts.get(this.draftKey()) ?? newDraft() }
+  private acceptDrafts(records: readonly WorkbenchRecord[]): void {
+    const available = new Set(records.filter(record => record.kind === 'composer').map(record => record.slot));
+    for (const key of this.draftRevisions.keys()) {
+      if (!available.has(key) && !this.dirtyDrafts.has(key) && !this.draftWrites.has(key)
+        && !(this.editing?.composer && key === this.draftKey())) {
+        this.draftRevisions.delete(key);
+        this.drafts.delete(key);
+      }
     }
-    this.save();
+    for (const record of records) {
+      if (record.kind !== 'composer' || this.pendingDrafts.has(record.slot) || this.draftWrites.has(record.slot) || this.dirtyDrafts.has(record.slot)) continue;
+      if (this.editing?.composer && record.slot === this.draftKey()) continue;
+      if (record.revision < (this.draftRevisions.get(record.slot) ?? 0)) continue;
+      this.drafts.set(record.slot, record.value as unknown as DraftInput);
+      this.draftRevisions.set(record.slot, record.revision);
+    }
   }
-  private apply(action: DockAction): void { this.setLayout(changeLayout(this.layout, action)) }
-  open(tab: Tab): void { this.apply({ type: 'open', tab }) }
-  async session(id: string): Promise<void> {
-    const lookup = () => this.data.sessions.find(item => item.id === id && !item.archive);
-    let session = lookup();
-    if (!session) { await this.refresh(); session = lookup() }
-    if (!session) throw new Error(this.tr('sessionUnavailable'));
-    this.setLayout(showSession(this.layout, session));
+  private setDraft(value: DraftInput): void {
+    const slot = this.draftKey();
+    this.drafts.set(slot, value);
+    this.dirtyDrafts.add(slot);
+    const write = this.draftWrite();
+    clearTimeout(this.pendingDrafts.get(slot)?.timer);
+    const timer = setTimeout(() => {
+      this.pendingDrafts.delete(slot);
+      void this.writeDraft(write).catch(error => { this.status = errorText(error); this.surface.repaint() });
+    }, 300);
+    this.pendingDrafts.set(slot, { timer, write });
   }
-  private menu(items: Choice[], options: { caption?: string; anchor?: Rect } = {}): void {
-    this.popup = { kind: 'menu', items, at: Math.max(0, items.findIndex(item => !item.disabled)), ...options };
+  private draftWrite(value = this.draft()): DraftWrite {
+    const session = this.currentSession()?.id;
+    return { slot: this.draftKey(), session, workspace: session ? undefined : this.home().workspace, value: structuredClone(value) };
   }
-  private ask(label: string, apply: (value: string) => unknown | Promise<unknown>, input = '', secret = false): void {
-    this.popup = { kind: 'value', label, input, apply, secret };
+  private writeDraft(write: DraftWrite, signal?: AbortSignal): Promise<WorkbenchRecord> {
+    const previous = this.draftWrites.get(write.slot);
+    const persist = async () => {
+      const saved = await this.call<WorkbenchRecord>('workbench.save', { kind: 'composer', ...write }, signal);
+      this.draftRevisions.set(write.slot, saved.revision);
+      if (JSON.stringify(this.drafts.get(write.slot)) === JSON.stringify(write.value)) this.dirtyDrafts.delete(write.slot);
+      return saved;
+    };
+    const task = previous ? previous.then(persist, persist) : Promise.resolve().then(persist);
+    this.draftWrites.set(write.slot, task);
+    const settled = () => { if (this.draftWrites.get(write.slot) === task) this.draftWrites.delete(write.slot) };
+    void task.then(settled, settled);
+    return task;
   }
-  private result(lines: string[]): void { this.popup = { kind: 'result', lines, page: 0 } }
-  private async readFilePage(target: { path: string } | { resource: string },
-    scope: { workspace?: string; session?: string }, cursor?: string, after?: () => Promise<void>): Promise<void> {
-    const report = await this.call<ToolResult>('tool.invoke', { name: 'file_read', ...scope, input: { ...target, cursor } });
-    if (!report.ok) throw new Error(report.text);
-    const next = report.page?.nextCursor;
-    this.popup = { kind: 'result', lines: report.text.split(/\r\n|\r|\n/u), page: 0, filePage: true,
-      next: next ? () => this.readFilePage(target, scope, next, after) : after };
+  private async send(mode?: SendMode): Promise<void> {
+    const id = this.currentSession()?.id;
+    const turn = activeTurn(this.currentSession());
+    const draft = this.draft();
+    const ui = composerButtons(draft, this.currentSession(), Boolean(composerModels(this.data, this.currentSession()).selection), this.pending);
+    if (ui.waiting) { this.approval(); return }
+    if (ui.busy || (!ui.canSend && !ui.retry)) return;
+    const requested = mode ?? (draft.replace ? 'replace' : 'send');
+    const submission = !mode && draft.submission ? draft.submission
+      : prepareSubmission(draft, requested, randomUUID, id ? undefined : this.home(), id ? undefined : this.language(),
+        requested === 'steer' ? turn?.id : undefined);
+    const value = { ...draft, submission };
+    const write = this.draftWrite(value);
+    this.drafts.set(write.slot, value);
+    clearTimeout(this.pendingDrafts.get(write.slot)?.timer);
+    this.pendingDrafts.delete(write.slot);
+    this.pending = 'sending';
+    this.surface.repaint('input');
+    try {
+      const saved = await this.writeDraft(write);
+      const result = await this.call<{ sessionId: string }>('message.send', {
+        composer: { key: saved.key, revision: saved.revision }, ...submission, session: id,
+        text: value.text, references: value.references, expectedTurnId: value.replace?.turnId, expectedInputId: value.replace?.requestId,
+      });
+      this.drafts.delete(write.slot);
+      this.draftRevisions.delete(write.slot);
+      this.dirtyDrafts.delete(write.slot);
+      this.cursors.delete(write.slot);
+      this.editing = undefined;
+      const positions = this.preference.positions ??= {};
+      positions[result.sessionId] = { v: 0, h: 0, follow: true };
+      if (!id) await this.openSession(result.sessionId);
+    } finally { this.pending = undefined }
   }
-  private async fileQuery(name: 'file_search' | 'file_list', input: Record<string, unknown>, workspace?: string, cursor?: string): Promise<void> {
-    const result = await this.call<ToolResult>('tool.invoke', { workspace, name, input: { ...input, cursor } });
-    if (!result.ok) throw new Error(result.text);
-    const nextCursor = result.summary?.nextCursor;
-    const next = typeof nextCursor === 'string' ? () => this.fileQuery(name, input, workspace, nextCursor) : undefined;
-    if (result.detailResource) await this.readFilePage({ resource: result.detailResource }, { workspace }, undefined, next);
-    else this.popup = { kind: 'result', lines: result.text.split('\n'), page: 0, filePage: true, next };
+  private async stop(): Promise<void> {
+    const session = this.currentSession();
+    if (!session?.activeTurnId) return;
+    this.pending = 'stopping';
+    this.surface.repaint('input');
+    try { await this.call('session.stop', { id: session.id, turnId: session.activeTurnId }) }
+    finally { this.pending = undefined }
   }
-  private openResult(view: ResultView, workspaceId?: string): void {
-    this.open({ ...view, workspaceId: view.type === 'webpage' ? undefined : workspaceId });
+
+  private closeLayer(): void {
+    const layer = this.layers.pop();
+    if (!layer) return;
+    this.navigation.delete(layer.id);
+    this.pages.delete(layer.id);
+    if (this.editing?.id.startsWith(layer.id + ':')) this.editing = undefined;
   }
-  private async resource(id: string, session?: Session): Promise<void> {
-    const asset = await this.call<Resource & { path: string }>('resource.describe', { id });
-    if (/\.(docx|xlsx|pptx|pdf)$/i.test(asset.name)) {
-      const doc = await this.call<{ id: string; name: string }>('document.open',
-        { resource: id, session: session?.id, workspace: session?.workspaceId });
-      this.openResult({ type: 'document', resource: doc.id, name: doc.name }, session?.workspaceId);
-    } else if (asset.mime.startsWith('text/') || asset.mime.split(';', 1)[0] === 'application/json') {
-      await this.readFilePage({ resource: id }, { session: session?.id, workspace: session?.workspaceId ?? asset.workspaceId });
-    } else this.result([asset.name, asset.mime, asset.path]);
+  private closeLayers(): void { while (this.layers.length) this.closeLayer() }
+  private layer(title: string, rows: Layer['rows']): Layer {
+    const layer = { id: 'layer:' + ++this.nextLayer, title, rows };
+    this.layers.push(layer);
+    return layer;
   }
-  private navigation(): void {
-    this.menu(availableViews(this.data).map(view => { const tab = viewTab(view.id, this.language(), this.data.selectedWorkspaceId); return {
-      label: tab.name, use: () => this.open(tab),
-    } }));
+  menu = (title: string, choices: Choice[], preferred?: string): void => {
+    const layer = this.layer(title, () => choices.length ? choices : [{ id: 'empty', label: this.tr('none'), disabled: true, use() {} }]);
+    layer.preferred = preferred;
+  };
+  private textDialog(title: string, lines: string[]): void {
+    this.layer(title, () => lines.map((label, i) => ({ id: 'text:' + i, label, disabled: true, use() {} })));
   }
-  restore(): void {
-    this.menu(this.layout.folded.map(item => ({ label: item.tabs.map(tab => tabLabel(tab, this.language())).join(' · '),
-      disabled: this.layout.visible.length >= 8, use: () => this.apply({ type: 'restore', dock: item.id }) })));
+  form = (form: Form): void => {
+    const values = Object.fromEntries(form.fields.map(field => [field.id, field.value ?? field.options?.[0]?.value ?? '']));
+    const layer = this.layer(form.title, () => [
+      ...form.fields.map(field => {
+        const id = layer.id + ':' + field.id;
+        const value = values[field.id] ?? '';
+        const shown = this.editing?.id === id && !field.secret
+          ? value.slice(0, this.editing.model.cursor) + '▏' + value.slice(this.editing.model.cursor)
+          : field.secret ? '•'.repeat(Math.min(12, value.length)) : field.options?.find(option => option.value === value)?.label ?? value;
+        return { id, label: field.label + ' · ' + shown.replaceAll('\n', ' ↵ '), close: false, use: () => {
+          if (field.options) this.menu(field.label, field.options.map(option => ({ id: option.value, label: option.label,
+            use: () => { values[field.id] = option.value } })));
+          else this.editing = { id, model: this.surface.editor(value), multiline: Boolean(field.multiline),
+            change: next => { values[field.id] = next } };
+        } };
+      }),
+      ...(form.reset ? [{ id: 'reset', label: this.tr('restoreDefaults'), close: false, use: () => Object.assign(values, form.reset) }] : []),
+      ...(form.test ? [{ id: 'test', label: this.tr('testConnection'), close: false, use: async () => {
+        layer.status = this.tr('running');
+        this.surface.repaint('input');
+        try { layer.status = await form.test!({ ...values }) } catch (error) { layer.status = errorText(error) }
+      } }] : []),
+      { id: 'save', label: this.tr('save'), use: () => form.save({ ...values }) },
+    ]);
+  };
+  private ask(title: string, apply: (text: string) => unknown | Promise<unknown>, value = ''): void {
+    this.form({ title, fields: [{ id: 'value', label: title, value }], save: next => apply(next.value ?? '') });
   }
-  split(direction: Direction): void {
-    const dock = this.dock(); if (!dock) throw new Error(this.tr('openDockFirst'));
-    const options = new Map([...this.layout.visible.flatMap(item => item.tabs),
-      ...availableViews(this.data).map(view => viewTab(view.id, this.language(), this.data.selectedWorkspaceId))]
-      .filter(tab => dock.tabs.length > 1 || tabKey(tab) !== dock.active).map(tab => [tabKey(tab), tab]));
-    this.menu([...options.values()].map(tab => ({ label: tabLabel(tab, this.language()), use: () => {
-      this.ask(tabLabel(tab, this.language()) + ' · ' + this.tr('dockRatio'), value => {
-        const ratio = Number(value) / 100;
-        if (!Number.isFinite(ratio) || ratio < 0.1 || ratio > 0.9) throw new Error('10–90%');
-        this.apply({ type: 'split', target: dock.id, direction, tab, ratio });
-      }, '50');
-    } })));
+  private pageMenu(): void {
+    this.editing = undefined;
+    if (this.activeLayer()?.title === this.tr('pageMenu')) { this.closeLayer(); return }
+    this.closeLayers();
+    this.menu(this.tr('pageMenu'), ([
+      ['tree', 'sessionTree'], ['conversation', 'session'], ['settings', 'settings'],
+    ] as const).map(([page, label]) => ({
+      id: 'page:' + page, label: (page === this.preference.page ? '✓ ' : '') + this.tr(label),
+      use: () => this.openPage(page),
+    })), 'page:' + this.preference.page);
   }
-  private resize(direction: 'right' | 'down'): void {
-    const dock = this.dock();
-    if (!dock) return;
-    this.ask(this.tr('dockResize') + ' · ' + this.tr(direction) + ' (%)', value => {
-      const delta = Number(value) * 100;
-      if (!Number.isFinite(delta)) throw new Error(this.tr('dockResize'));
-      const folded = docksBelowThreshold(this.layout, dock, direction, delta, 300);
-      if (!folded.length) {
-        this.apply({ type: 'resize', dock: dock.id, direction, delta, minimum: 750 });
-        return;
-      }
-      this.menu([
-        { label: this.tr('foldPreview') + ' · ' + folded.map(item => item.tabs.map(tab => tabLabel(tab, this.language())).join(' · ')).join(' / '),
-          use: () => this.apply({ type: 'fold', dock: folded[0]!.id, also: folded.slice(1).map(item => item.id) }) },
-        { label: this.tr('cancel'), use: () => {} },
-      ]);
-    }, '5');
+  private openPage(page: Page): void {
+    this.closeLayers();
+    this.editing = undefined;
+    this.preference.page = page;
+    this.remember();
   }
-  private dockMenu(): void {
-    const dock = this.dock(); if (!dock) { this.navigation(); return }
-    this.menu([
-      ...dock.tabs.map(tab => ({ label: tabLabel(tab, this.language()), use: () => this.apply({ type: 'focus', dock: dock.id, tab: tabKey(tab) }) })),
-      ...(['left', 'right', 'up', 'down'] as const).map(direction => ({ label: this.tr(direction), use: () => this.split(direction) })),
-      ...(['right', 'down'] as const).map(direction => ({ label: this.tr('dockResize') + ' · ' + this.tr(direction), use: () => this.resize(direction) })),
-      ...this.layout.visible.filter(item => item !== dock).map(item => ({
-        label: '→ ' + item.tabs.find(tab => tabKey(tab) === item.active)?.name,
-        use: () => this.apply({ type: 'move', source: dock.id, target: item.id, tab: dock.active }),
-      })),
-      ...([1, 2, 4, 8] as const).map(count => ({ label: count + ' Dock', use: () => this.apply({ type: 'preset', count }) })),
-      { label: this.tr('maximize'), use: () => this.apply({ type: 'maximize', dock: dock.id }) },
-      { label: this.tr('fold'), use: () => this.apply({ type: 'fold', dock: dock.id }) },
-      { label: this.tr('restore'), use: () => this.restore() },
-      { label: this.tr('close'), use: () => this.apply({ type: 'close', dock: dock.id, tab: dock.active }) },
+  private async openSession(id: string): Promise<void> {
+    await this.refresh();
+    if (!this.data.sessions.some(item => item.id === id && !item.archive)) {
+      await this.refresh();
+      if (!this.data.sessions.some(item => item.id === id && !item.archive)) throw new Error(this.tr('sessionUnavailable'));
+    }
+    this.preference.session = id;
+    this.openPage('conversation');
+  }
+  private newSession(workspace?: string): void {
+    const selected = workspace ?? this.currentSession()?.workspaceId ?? this.home().workspace;
+    delete this.preference.session;
+    this.preference.workspace = resolveSessionHome(this.data.workspaces, this.data.defaultWorkspaceId, { workspace: selected }).workspace;
+    this.openPage('conversation');
+    this.openingField = 'workspace';
+  }
+  private chooseWorkspace(apply: (workspace: Workspace) => unknown | Promise<unknown>, excluded?: string): void {
+    this.menu(this.tr('chooseWorkspace'), this.data.workspaces.filter(item => item.id !== excluded).map(workspace => ({
+      id: workspace.id, label: (this.home().workspace === workspace.id ? '✓ ' : '') + workspace.name
+        + (workspace.path ? ' · ' + workspace.path : ''), use: () => apply(workspace),
+    })), this.home().workspace);
+  }
+  private workspacePicker(): void {
+    this.chooseWorkspace(workspace => { this.preference.workspace = workspace.id; this.remember() });
+  }
+  private chooseTemplate(): void {
+    const apply = (template?: string) => this.setDraft({ ...this.draft(), template, submission: undefined });
+    this.menu(this.tr('template'), [
+      { id: 'default', label: this.tr('defaultSystemPrompt'), use: () => apply() },
+      ...this.data.templates.map(template => ({ id: template.id, label: template.category + ' · ' + template.name, use: () => apply(template.id) })),
     ]);
   }
   private tree(): SessionTreeRow[] {
-    return sessionTreeRows(this.data.workspaces, this.data.sessions, new Set(this.preference.folds), this.data.defaultWorkspaceId);
+    const { sessions, workspaces, defaultWorkspaceId } = this.data;
+    const folds = this.preference.folds;
+    const cached = this.treeCache;
+    if (cached?.sessions === sessions && cached.workspaces === workspaces && cached.folds === folds) return cached.rows;
+    const rows = sessionTreeRows(workspaces, sessions, new Set(folds), defaultWorkspaceId);
+    this.treeCache = { sessions, workspaces, folds, rows };
+    return rows;
   }
-  private treeIndex(rows: SessionTreeRow[]): number {
-    return Math.max(0, rows.findIndex(item => item.key === this.treeFocus));
+  private fold(row: SessionTreeRow): void {
+    const folds = this.preference.folds;
+    this.preference.folds = folds.includes(row.key) ? folds.filter(key => key !== row.key) : [...folds, row.key];
+    this.remember();
   }
-  private foldTreeRow(key: string, folded: boolean): void {
-    if (folded === this.preference.folds.includes(key)) return;
-    this.preference.folds = folded ? [...this.preference.folds, key] : this.preference.folds.filter(item => item !== key);
-    this.save();
+  private treeActions(row: SessionTreeRow): void {
+    if (row.kind === 'workspace') {
+      const workspace = row.workspace;
+      this.menu(workspace?.name ?? this.tr('unassignedWorkspace'), [
+        { id: 'new', label: this.tr('newSession'), use: () => this.newSession(workspace?.id) },
+        ...(workspace ? [{ id: 'select', label: this.tr('useToolWorkspace'), use: () => this.call('workspace.select', { id: workspace.id }) }] : []),
+      ]);
+      return;
+    }
+    const session = row.session;
+    this.menu(session.name, [
+      { id: 'open', label: this.tr('open'), use: () => this.openSession(session.id) },
+      { id: 'rename', label: this.tr('rename'), use: () => this.ask(this.tr('name'), name =>
+        this.call('session.rename', { id: session.id, name }), session.name) },
+      ...(canAssociateWorkspace(session) ? [{ id: 'associate', label: this.tr('associateWorkspace'), use: () => this.chooseWorkspace(
+        workspace => this.call('session.associate', { id: session.id, workspace: workspace.id }), session.workspaceId) }] : []),
+      { id: 'stop', label: this.tr('stop'), disabled: !session.activeTurnId, use: () => this.call('session.stop', { id: session.id }) },
+      { id: 'archive', label: this.tr('archive'), use: () => this.call('session.archive.add', { id: session.id }) },
+    ]);
   }
-  private async openTreeRow(row: SessionTreeRow): Promise<void> {
-    if (row.kind === 'session') await this.session(row.session.id);
-    else this.foldTreeRow(row.key, !this.preference.folds.includes(row.key));
-  }
-  private treeTools(): Choice[] {
-    return [
-      { label: '+ ' + this.tr('addWorkspace'), use: () => this.ask(this.tr('path'), async path => {
-        const item = await this.call<{ id: string }>('workspace.add', { path });
-        await this.call('workspace.select', { id: item.id });
-        this.treeFocus = 'workspace:' + item.id;
-      }) },
-      { label: this.tr('archive'), use: () => this.archived() },
-    ];
-  }
-  private home(): SessionHome {
-    const home = this.preference.home;
-    return { workspace: home?.workspace ?? this.data.defaultWorkspaceId };
-  }
-  newSession(home: SessionHome = {}): void {
-    this.preference.home = home;
-    const dock = this.layout.visible.find(item => item.tabs.some(tab => tab.type === 'session'));
-    this.apply({ type: 'open', tab: viewTab('session', this.language()), dock: dock?.id, placement: dock ? undefined : 'default' });
-    this.editing = false;
-  }
-  private chooseTemplate(): void {
-    const apply = (template?: string) => {
-      const draft = this.draft();
-      draft.template = template;
-      delete draft.requestId;
-      return this.saveDraft();
-    };
-    this.menu([
-      { label: this.tr('defaultSystemPrompt'), use: () => apply() },
-      ...this.data.templates.map(template => ({ label: template.category + ' · ' + template.name, use: () => apply(template.id) })),
-    ], { caption: this.tr('template') });
-  }
-  private treeActions(row: SessionTreeRow, anchor?: Rect): void {
-    if (row.kind === 'session') { this.sessionActions(row.session, anchor); return }
-    const workspace = row.workspace;
-    const items: Choice[] = [
-      { label: this.tr('newSession'), use: () => this.newSession({ workspace: workspace?.id }) },
-    ];
-    if (workspace) items.push(
-      { label: this.tr('useToolWorkspace'), disabled: workspace.id === this.data.selectedWorkspaceId,
-        use: () => this.call('workspace.select', { id: workspace.id }) },
-    );
-    if (workspace && workspace.id !== this.data.defaultWorkspaceId) items.push(
-      { label: this.tr('removeWorkspace'), use: () => this.menu([
-        { label: this.tr('removeWorkspace') + ' ' + workspace.name, use: () => this.call('workspace.delete', { id: workspace.id }) },
-        { label: this.tr('cancel'), use: () => {} },
-      ], { anchor }) },
-    );
-    this.menu(items, { caption: workspace?.name ?? this.tr('unassignedWorkspace'), anchor });
-  }
-  private sessionActions(session: Session, anchor?: Rect): void {
-    this.menu([
-      { label: this.tr('open'), use: () => this.session(session.id) },
-      { label: this.tr('rename'), use: () => this.ask(this.tr('name'), name => this.call('session.rename', { id: session.id, name }), session.name) },
-      ...(canAssociateWorkspace(session) ? [{ label: this.tr('associateWorkspace'), use: () => this.menu(this.data.workspaces
-        .filter(item => item.id !== session.workspaceId)
-        .map(item => ({ label: item.name, use: () => this.call('session.associate', { id: session.id, workspace: item.id }) }))) }] : []),
-      { label: this.tr('stop'), disabled: !session.activeTurnId, use: () => this.call('session.stop', { id: session.id }) },
-      { label: this.tr('archive'), use: () => this.call('session.archive.add', { id: session.id }) },
-    ], { caption: session.name, anchor });
-  }
+
   private modelMenu(): void {
     const session = this.currentSession();
-    const provider = this.data.providers.find(item => item.id === selectedProviderId(this.data));
-    if (!provider) { this.connectedProviderMenu(); return }
-    this.menu(providerModels(provider).map(model => ({
-      label: model.label, use: () => this.modelThinking(provider.id, model, session),
-    })), { caption: provider.name });
+    const { choices, provider } = composerModels(this.data, session);
+    if (!provider || !choices.length) { this.configureProvider(); return }
+    this.menu(this.tr('chooseModel'), choices.map(model => ({
+      id: model.id, label: model.label, use: () => this.call('model.use', { provider: provider.id, modelId: model.id,
+        session: session?.id, currentProvider: true }),
+    })));
   }
-  private async modelThinking(provider: string, model: Model, session?: string): Promise<void> {
-    const saved = selectedModel(this.data, this.data.sessions.find(item => item.id === session)?.model);
-    const current = saved?.providerId === provider && saved.modelId === model.id ? saved.thinking : undefined;
-    const apply = (thinking?: Thinking) => this.call('model.use', { provider, modelId: model.id, session, thinking, currentProvider: true });
-    await apply(current);
-    const options = thinkingChoices(model.thinking);
-    if (options.length > 1) this.menu(options.map(option => ({ label: option.label, use: () => apply(option.thinking) })));
+  private thinkingMenu(): void {
+    const session = this.currentSession();
+    const { choices, selection } = composerModels(this.data, session);
+    const model = choices.find(choice => choice.id === selection?.modelId);
+    if (!selection || !model) return;
+    this.menu(this.tr('thinkingOptions'), thinkingChoices(model.thinking).map((option, index) => ({
+      id: 'thinking:' + index, label: option.label, use: () => this.call('model.use', { provider: selection.providerId, modelId: selection.modelId,
+        session: session?.id, currentProvider: true, thinking: option.thinking }),
+    })));
   }
-  private connectedProviderMenu(): void {
-    const active = selectedProviderId(this.data);
-    const entries = this.data.providers.map(provider => ({
-      label: provider.name + (provider.id === active ? ' · ' + this.tr('activeProvider') : ''),
-      use: () => this.call('provider.use', { id: provider.id }),
-    }));
-    this.menu(entries, { caption: this.tr('connectedProviders') });
-  }
-  private async builtinProviderMenu(): Promise<void> {
-    const { presets } = await this.call<ProviderCatalog>('provider.catalog', {});
-    const connected = new Set(this.data.providers.map(provider => provider.presetId));
-    this.menu(presets.filter(preset => !connected.has(preset.id))
-      .map(preset => ({ label: preset.name, use: () => this.configureBuiltin(preset) })), { caption: this.tr('unconnectedProviders') });
-  }
-  private configureBuiltin(preset: ProviderPreset): void {
-    const configure = (url?: string) => {
-      const save = (modelId?: string) => this.ask(this.tr('apiKey') + ' · ' + this.tr('keyOptional'),
-        key => this.call('provider.set', { presetId: preset.id, url, modelId, key }), '', true);
-      if (preset.models.length) save();
-      else this.ask(this.tr('modelId'), save);
-    };
-    if (preset.url) configure();
-    else this.ask(this.tr('apiUrl'), configure);
-  }
-  private async configureCustomProvider(): Promise<void> {
-    const { protocols } = await this.call<ProviderCatalog>('provider.catalog', {});
-    this.ask(this.tr('name'), name => this.menu(protocols.map(({ id, name: protocolName }) => ({
-      label: protocolName, use: () => this.ask(this.tr('apiUrl'), url => this.ask(this.tr('modelId'), modelId =>
-        this.ask(this.tr('apiKey') + ' · ' + this.tr('keyOptional'), key =>
-          this.call('provider.set', { name, protocol: id, url, modelId, key }), '', true))),
-    })), { caption: this.tr('chooseProtocol') }));
-  }
-  private draftKey(tab = this.tab()): string { return tab?.resource ?? sessionDraftKey(this.home(), this.data.defaultWorkspaceId) }
-  private draft(): Draft { return this.drafts[this.draftKey()] ??= { text: '', references: [] } }
-  private saveDraft(): Promise<WorkbenchRecord> {
-    const session = this.tab()?.resource;
-    const workspace = session ? undefined : this.home().workspace;
-    return this.call('workbench.save', { kind: 'composer', slot: this.draftKey(), session, workspace, value: this.draft() });
-  }
-  private waitingTurn(session?: Session) {
-    return session?.turns.find(turn => turn.id === session.activeTurnId && turn.status === 'waiting');
-  }
-  private approvalMenu(session: Session): void {
-    const turn = this.waitingTurn(session);
-    if (!turn) return;
-    const call = turn.steps.flatMap(step => step.kind === 'assistant' ? step.tools : []).find(tool => tool.state === 'permission');
-    const request = call?.authorization;
-    if (!call || !request || !('targets' in request)) return;
-    this.editing = false;
-    const caption = this.tr(request.once ? 'confirmSessionStop' : 'approvalRequired') + ' · ' + call.name;
-    const decision = (value: 'allow' | 'deny', target?: ApprovalTarget['kind'], scope?: 'session' | 'workspace') => this.call(
-      'approval.resolve', { sessionId: session.id, turnId: turn.id, callId: call.id, approvalId: request.id, decision: value, target, scope });
-    const display = (targets: ApprovalTarget[]): string[] => targets.map(target => target.label ?? target.value);
-    const details = (targets: ApprovalTarget[]) => () => this.result([
-      caption, ...display(targets), '', ...JSON.stringify(call.input, null, 2).split('\n'),
-    ]);
-    if (request.once) {
-      this.menu([
-        ...display(request.targets).map(label => ({ label, disabled: true, use() {} })),
-        { label: this.tr('confirmStopAction'), use: () => decision('allow') },
-        { label: this.tr('approvalReject'), use: () => decision('deny') },
-      ], { caption });
-      return;
-    }
-    const chooseScope = (target: ApprovalTarget['kind']) => {
-      const targets = target === 'directory' ? request.directoryTargets ?? request.targets : request.targets;
-      this.menu([
-        ...display(targets).map(label => ({ label, disabled: true, use() {} })),
-        { label: this.tr('approvalAllow') + ' · ' + this.tr('approvalScopeSession'), use: () => decision('allow', target, 'session') },
-        ...(this.data.workspaces.some(workspace => workspace.id === session.workspaceId) ? [{
-          label: this.tr('approvalAllow') + ' · ' + this.tr('approvalScopeWorkspace'), use: () => decision('allow', target, 'workspace'),
-        }] : []),
-        { label: this.tr('approvalCommandDetails'), use: details(targets) },
-      ], { caption });
-    };
-    const file = request.targets.some(target => target.kind === 'file');
-    const directory = request.targets.some(target => target.kind !== 'operation');
-    this.menu([
-      ...display(request.targets).map(label => ({ label, disabled: true, use() {} })),
-      ...(file ? [{ label: this.tr('approvalTargetFile'), use: () => chooseScope('file') }] : []),
-      ...(directory ? [{ label: this.tr('approvalTargetDirectory'), use: () => chooseScope('directory') }] : [
-        { label: this.tr('approvalTargetOperation'), use: () => chooseScope('operation') },
-      ]),
-      { label: this.tr('approvalCommandDetails'), use: details(request.targets) },
-      { label: this.tr('approvalReject'), use: () => decision('deny') },
-    ], { caption });
-  }
-  private permissionMenu(tab: Tab): void {
-    const key = this.draftKey(tab);
-    const id = tab.resource;
-    const session = this.data.sessions.find(item => item.id === id);
-    if (session && this.waitingTurn(session)) { this.approvalMenu(session); return }
-    this.menu((['read-only', 'approval', 'full'] as const).map(mode => ({
-      label: this.permissionLabel(mode),
-      use: async () => {
-        if (id) {
-          await this.call('session.permissionMode', { id, mode });
-          await this.refresh();
-        } else {
-          (this.preference.homePermissions ??= {})[key] = mode;
-          this.save();
-        }
+  private permissionMenu(): void {
+    const session = this.currentSession();
+    const current = composerPermission(this.draft(), session);
+    this.menu(this.tr('permissionMode'), composerPermissions.map(([mode, label]) => ({
+      id: mode, label: (current === mode ? '✓ ' : '') + this.tr(label), use: () => {
+        if (session) return this.call('session.permissionMode', { id: session.id, mode });
+        this.setDraft({ ...this.draft(), permissionMode: mode, submission: undefined });
       },
-    })), { caption: this.tr('permissionMode') });
+    })));
   }
-  private permissionLabel(mode: PermissionMode): string {
-    return this.tr(mode === 'full' ? 'permissionFull' : mode === 'approval' ? 'permissionApproval' : 'permissionReadOnly');
+  private configureProvider(): void { this.settings.section = 'providers'; this.openPage('settings') }
+
+  private approval(): void {
+    const pending = pendingApproval(this.currentSession());
+    if (!pending) return;
+    const { targets, scopes, workspace } = approvalOptions(pending, this.data.workspaces);
+    let target = targets[0]!;
+    let scope = scopes[0]!;
+    const labels = { file: 'approvalTargetFile', directory: 'approvalTargetDirectory', operation: 'approvalTargetOperation' } as const;
+    const scopeLabels = { session: 'approvalScopeSession', workspace: 'approvalScopeWorkspace' } as const;
+    const resolve = async (decision: 'allow' | 'deny') => {
+      const active = pendingApproval(this.currentSession());
+      if (!active || active.request.id !== pending.request.id) return;
+      await this.call('approval.resolve', approvalDecision(pending, decision, target, scope));
+    };
+    const capability = approvalCapability(pending.request.targets[0]);
+    const details = targets.includes('operation') && Object.keys(pending.call.input).length > 0;
+    const description = describeTool(this.data, pending.session, pending.call, this.tr);
+    const title = this.tr(pending.request.once ? 'confirmSessionStop' : 'approvalRequired') + ' · ' + description.title;
+    const layer = this.layer(title, () => [
+      ...(capability ? [{ id: 'coverage', label: this.tr(capability[1]), disabled: true, use() {} }] : []),
+      ...(target === 'directory' ? pending.request.directoryTargets ?? pending.request.targets : pending.request.targets)
+        .map((entry, i) => ({ id: 'target:' + i, label: entry.label ?? entry.value, disabled: true, use() {} })),
+      ...(!pending.request.once ? [
+        { id: 'targetKind', label: this.tr(labels[target]), close: false, use: () => this.menu(this.tr('approvalTarget'),
+          targets.map(kind => ({ id: kind, label: this.tr(labels[kind]), use: () => { target = kind } }))) },
+        { id: 'scope', label: this.tr(scopeLabels[scope]) + (scope === 'workspace' && workspace ? ' · ' + workspace.name : ''),
+          close: false, use: () => this.menu(this.tr('approvalScope'), scopes.map(value => ({
+            id: value, label: this.tr(scopeLabels[value]), use: () => { scope = value },
+          }))) },
+      ] : []),
+      ...(details ? [{ id: 'details', label: this.tr('approvalCommandDetails'), close: false, use: () =>
+        this.textDialog(this.tr('approvalCommandDetails'), JSON.stringify(pending.call.input, null, 2).split('\n')) }] : []),
+      { id: 'deny', label: this.tr('approvalReject'), use: () => resolve('deny') },
+      { id: 'allow', label: this.tr(pending.request.once ? 'confirmStopAction' : 'approvalAllow'), use: () => resolve('allow') },
+    ]);
+    layer.id = 'approval:' + pending.request.id;
+    this.approvalShown = pending.request.id;
   }
-  private composerPermission(tab: Tab): PermissionMode {
-    if (tab.resource) return sessionPermissionMode(this.data.sessions.find(item => item.id === tab.resource) ?? {});
-    return this.preference.homePermissions?.[this.draftKey(tab)] ?? 'read-only';
-  }
-  private async send(steer = false): Promise<void> {
-    const input = this.draft();
-    const id = this.tab()?.resource;
-    const key = this.draftKey();
-    const home = id ? undefined : this.home();
-    const prior = this.data.sessions.find(item => item.id === id);
-    if (this.waitingTurn(prior)) throw new Error(this.tr('approvalSwitchToResolve'));
-    if (!input.text.trim() && !input.references.length) return;
-    if (home) {
-      input.requestId ??= randomUUID();
-    }
-    const saved = await this.saveDraft();
-    const reply = await this.call<{ sessionId: string }>('message.send', {
-      composer: { key: saved.key, revision: saved.revision },
-      session: id, ...home, language: home ? this.language() : undefined, template: home ? input.template : undefined,
-      permissionMode: home ? this.preference.homePermissions?.[key] : undefined,
-      text: input.text, references: input.references, requestId: home ? input.requestId : randomUUID(),
-      mode: steer ? 'steer' : input.replace ? 'replace' : 'send', turnId: steer ? prior?.activeTurnId : undefined,
-      expectedTurnId: input.replace?.turnId, expectedInputId: input.replace?.requestId,
-    });
-    delete this.drafts[key]; this.save(); this.editing = false; this.scroll = 0;
-    await this.refresh();
-    if (!id) {
-      const session = this.data.sessions.find(item => item.id === reply.sessionId);
-      if (session?.workspaceId) this.foldTreeRow('workspace:' + session.workspaceId, false);
-      if (session?.parentId) this.foldTreeRow(session.parentId, false);
-      delete this.preference.home;
-      this.treeFocus = reply.sessionId;
-      await this.session(reply.sessionId);
-    }
+
+  private addReference(reference: ConversationReference): void {
+    this.setDraft({ ...this.draft(), references: [...this.draft().references, reference], submission: undefined });
   }
   private references(): void {
-    const input = this.draft();
-    const session = this.tab()?.resource;
-    const workspace = session ? undefined : this.home().workspace;
-    const add = () => this.ask(this.tr('path'), async path => {
-      const reply = await this.call<ToolResult>('tool.invoke', { name: 'file_inspect', session, workspace, input: { path } });
-      if (!reply.ok) throw new Error(reply.text);
-      const file = reply.value as { path: string; name: string; kind: string };
-      input.references.push({ kind: file.kind === 'directory' ? 'directory' : 'file', path: file.path, name: file.name });
-      delete input.requestId;
-      await this.saveDraft();
-    });
-    this.menu([
-      { label: '+ ' + this.tr('attach'), use: add },
-      ...input.references.map((ref, index) => ({
-        label: this.tr('close') + ' · ' + referenceLabel(ref),
-        use: () => { input.references.splice(index, 1); delete input.requestId; return this.saveDraft() },
-      })),
+    const session = this.currentSession();
+    const workspace = session?.workspaceId ?? this.home().workspace;
+    this.menu(this.tr('attach'), [
+      { id: 'file', label: this.tr('files'), use: () => this.ask(this.tr('path'), async path => {
+        const found = await this.call<ToolResult>('tool.invoke', { name: 'file_inspect', session: session?.id, workspace, input: { path } });
+        if (!found.ok) throw new Error(found.text);
+        const value = found.value as { path: string; name: string; kind: string };
+        this.addReference({ kind: value.kind === 'directory' ? 'directory' : 'file', path: value.path, name: value.name });
+      }) },
+      { id: 'upload', label: this.tr('pickerDeviceUpload'), use: () => this.ask(this.tr('path'), async path => {
+        const resource = await this.call<Resource>('resource.upload', { ...this.readAttachment(path), workspace });
+        this.addReference({ kind: 'resource', id: resource.id, name: resource.name });
+      }) },
+      { id: 'skill', label: this.tr('chooseSkillReference'), use: async () => {
+        const skills = await this.call<{ id: string; name: string }[]>('skill.list');
+        this.menu(this.tr('chooseSkillReference'), skills.map(skill => ({ id: skill.id, label: skill.name, use: async () => {
+          const value = await this.call<{ id: string; name: string; body: string }>('skill.show', { id: skill.id });
+          this.addReference({ kind: 'skill', id: value.id, name: value.name, content: value.body });
+        } })));
+      } },
+      ...this.draft().references.map((ref, index) => ({ id: 'reference:' + index, label: this.tr('close') + ' · ' + referenceLabel(ref),
+        use: () => this.setDraft({ ...this.draft(), references: this.draft().references.filter((_item, i) => i !== index), submission: undefined }) })),
     ]);
   }
-  private archived(): void {
-    this.menu(this.data.sessions.filter(item => item.archive).map(item => ({ label: item.name, use: () => this.menu([
-      { label: this.tr('open'), use: () => this.result(item.turns.flatMap(turn =>
-        [turn.input.text, ...turn.steps.map(step => step.kind === 'assistant' ? step.text : step.input.text)])) },
-      { label: this.tr('restore'), use: async () => { await this.call('session.archive.restore', { id: item.id }); await this.session(item.id) } },
-      { label: this.tr('delete'), use: () => this.menu([{ label: this.tr('delete') + ' ' + item.name,
-        use: () => this.call('session.archive.delete', { id: item.id }) }, { label: this.tr('cancel'), use: () => {} }]) },
-    ]) })));
+  private inputDetails(): void {
+    const session = this.currentSession();
+    const work = this.data.workspaces.find(item => item.id === (session?.workspaceId ?? this.home().workspace));
+    const { selection } = composerModels(this.data, session);
+    const draft = this.draft();
+    const { turn } = composerContext(session, selection);
+    const items = [
+      this.tr('workspace') + ' · ' + (work?.name ?? this.tr('none')),
+      this.tr('model') + ' · ' + (selection?.modelId ?? this.tr('chooseModel')),
+      this.tr('permissionMode') + ' · ' + this.tr(composerPermissions.find(([value]) => value === composerPermission(draft, session))![1]),
+      ...draft.references.map(ref => '↳ ' + referenceLabel(ref)),
+      ...(turn?.estimate !== undefined ? [this.tr('inputEstimate') + ' · ' + turn.estimate] : []),
+      ...(turn?.inputBudget !== undefined ? [this.tr('inputBudget') + ' · ' + turn.inputBudget] : []),
+      ...(turn?.usage?.total !== undefined ? [this.tr('actualUsage', { count: turn.usage.total })] : []),
+    ];
+    this.textDialog(this.tr('inputDetails'), items);
   }
-  private async activate(): Promise<void> {
-    const tab = this.tab(); if (!tab) return;
-    const workspace = tab.workspaceId ?? this.data.selectedWorkspaceId;
-    if (tab.type === 'settings') this.menu([
-      { label: this.tr(this.preference.theme === 'dark' ? 'light' : 'dark'), use: () => { this.preference.theme = this.preference.theme === 'dark' ? 'light' : 'dark'; this.save() } },
-      { label: this.tr('language'), use: () => this.menu(languages().map(item => ({
-        label: item.name, use: () => { this.preference.lang = item.code; this.save() },
-      }))) },
-      { label: this.tr('connectedProviders'), use: () => this.connectedProviderMenu() },
-      { label: this.tr('unconnectedProviders'), use: () => this.builtinProviderMenu() },
-      { label: this.tr('addCustomProvider'), use: () => this.configureCustomProvider() },
-      { label: this.tr('chooseModel'), use: () => this.modelMenu() },
-      { label: this.tr('manualModel'), disabled: !selectedProviderId(this.data), use: () => this.ask(this.tr('modelId'), modelId =>
-        this.call('model.add', { provider: selectedProviderId(this.data), modelId })) },
-      { label: this.tr('template'), use: () => this.open(viewTab('templates', this.language())) },
-      { label: this.tr('skills'), use: () => this.open(viewTab('skills', this.language())) },
-      ...(this.data.extensions.entries.length ? [{ label: this.tr('extensions'), use: () => this.menu(
-        this.data.extensions.entries.flatMap(growth => growth.views.map(view => ({
-          label: view.label, use: async () => {
-            const result = await this.call('growth.invoke', { growth: growth.id, action: view.id });
-            this.result((typeof result === 'string' ? result : JSON.stringify(result, null, 2) ?? '').split('\n'));
-          },
-        }))),
-      ) }] : []),
+  private alternatives(): void {
+    this.menu(this.tr('session'), [
+      { id: 'queue', label: this.tr('queueMessage'), use: () => this.send('send') },
+      { id: 'steer', label: this.tr('steer'), use: () => this.send('steer') },
+      { id: 'stop', label: this.tr('stop'), use: () => this.stop() },
     ]);
-    else if (tab.type === 'templates') {
-      const edit = (template?: import('@mokrew/contracts/schema').Template) => {
-        this.ask(this.tr('name'), name => this.ask(this.tr('templateCategory'), category =>
-          this.ask(this.tr('purpose'), purpose => this.ask(this.tr('templateTagsInput'), tags => this.ask(this.tr('systemPrompt'),
-            body => this.call('template.save', { id: template?.id ?? randomUUID(), name, category: category || undefined, purpose,
-              tags: tags.split(/[,，]/u).map(tag => tag.trim()).filter(Boolean), body }), template?.body),
-          template?.tags.join(', ')), template?.purpose), template?.category), template?.name);
-      };
-      const read = (id: string) => this.call<import('@mokrew/contracts/schema').Template>('template.show', { id });
-      this.menu([
-        { label: '+ ' + this.tr('template'), use: () => edit() },
-        ...this.data.templates.map(template => ({ label: template.name + ' · ' + template.purpose, use: () => this.menu([
-          { label: this.tr('read'), use: async () => this.result((await read(template.id)).body.split('\n')) },
-          { label: this.tr('edit'), use: async () => edit(await read(template.id)) },
-          { label: this.tr('delete'), use: () => this.call('template.remove', { id: template.id }) },
-        ]) })),
-      ]);
-    } else if (tab.type === 'skills') {
-      const skills = await this.call<{ id: string; name: string; scope: string; path: string }[]>('skill.list', { scope: 'global' });
-      this.menu(skills.map(skill => ({ label: skill.name + ' · ' + skill.scope, use: async () => {
-        const result = await this.call<{ body: string }>('skill.show', { id: skill.id, scope: 'global' });
-        this.result([skill.path, ...result.body.split('\n')]);
-      } })));
-    } else if (tab.type === 'files' || tab.type === 'search') {
-      const search = tab.type === 'search';
-      this.ask(this.tr(search ? 'search' : 'path'), value => search
-        ? this.fileQuery('file_search', { path: '.', query: value }, workspace)
-        : this.fileQuery('file_list', { path: value || '.' }, workspace), search ? '' : '.');
-    } else if (tab.type === 'terminal') {
-      const item = this.data.terminals.findLast(value => !value.sessionId && !value.homeWorkspaceId && value.workspaceId === workspace && value.active)
-        ?? await this.call<{ id: string }>('terminal.start', { workspace });
-      this.terminal = item.id;
-    } else if (tab.type === 'browser') {
-      const view = (page: { id: string; title: string; url: string }) => this.open({
-        type: 'webpage', name: page.title || page.url, resource: page.id,
-      });
-      this.menu([
-        { label: this.tr('open'), use: () => this.ask(this.tr('url'), async url => {
-          view(await this.call('browser.open', { url: url || undefined }));
-        }) },
-        ...this.data.browser.filter(page => !page.sessionId && !page.homeWorkspaceId).map(page => ({ label: page.title || page.url, use: () => view(page) })),
-      ]);
-    } else if (tab.type === 'webpage' && tab.resource) {
-      const id = tab.resource;
-      this.menu([
-        { label: this.tr('read'), use: async () => {
-          const page = await this.call<{ text: string }>('browser.read', { id }); this.result(page.text.split('\n'));
-        } },
-        { label: this.tr('open'), use: () => this.ask(this.tr('url'), url => this.call('browser.navigate', { id, url })) },
-        { label: this.tr('pageInput'), use: () => this.ask(this.tr('text'), text => this.call('browser.type', { id, text })) },
-        { label: this.tr('downloadLink'), use: () => this.ask(this.tr('url'), async url => {
-          const asset = await this.call<{ id: string; name: string }>('browser.download', { id, url, workspace });
-          const info = await this.call<{ path: string }>('resource.describe', { id: asset.id });
-          this.result([asset.name, info.path]);
-        }) },
-        { label: this.tr('close'), use: () => this.call('browser.close', { id }) },
-      ]);
-    } else if (tab.type === 'file' && tab.resource) {
-      await this.readFilePage({ path: tab.resource }, { workspace });
-    } else if (tab.type === 'document' && tab.resource) {
-      const reply = await this.call<{ content: Record<string, unknown> }>('document.preview', {
-        id: tab.resource, workspace, page: 1,
-      });
-      const content = reply.content;
-      const summary = content.kind === 'pdf-preview'
-        ? (content.pages as { textItems?: { text: string }[] }[]).flatMap(page => (page.textItems ?? []).map(item => item.text))
-        : JSON.stringify(content, null, 2).split('\n');
-      this.result(summary);
-    }
   }
 
-  private async popupKey(text: string, key: Key): Promise<void> {
-    const popup = this.popup!;
-    if (key.name === 'escape') { this.popup = undefined; return }
-    if (popup.kind === 'menu') {
-      if (key.name === 'up' || key.name === 'down') {
-        const step = key.name === 'up' ? -1 : 1;
-        for (let index = popup.at + step; index >= 0 && index < popup.items.length; index += step) {
-          if (!popup.items[index]!.disabled) { popup.at = index; break }
-        }
-      }
-      if (key.name === 'return') {
-        const choice = popup.items[popup.at];
-        if (choice && !choice.disabled) { this.popup = undefined; await choice.use() }
-      }
-      return;
-    }
-    if (popup.kind === 'value') {
-      if (key.name === 'return') { this.popup = undefined; await popup.apply(popup.input) }
-      else if (key.name === 'backspace') popup.input = Array.from(popup.input).slice(0, -1).join('');
-      else if (text && !key.ctrl && !key.meta) popup.input += clean(text);
-      return;
-    }
-    if (popup.kind === 'result' || popup.result) {
-      if (popup.kind === 'result' && key.name === 'return' && popup.next) { await popup.next(); return }
-      if (key.name === 'pageup') popup.page = Math.max(0, popup.page - 1);
-      else if (key.name === 'pagedown') popup.page += 1;
-      if (popup.kind === 'result' || !text || key.ctrl) return;
-      popup.result = undefined; popup.page = 0;
-    }
-    const list = paletteCandidates(popup.input, this);
-    switch (key.name) {
-      case 'up': popup.at = Math.max(0, popup.at - 1); break;
-      case 'down': popup.at = Math.max(0, Math.min(list.length - 1, popup.at + 1)); break;
-      case 'left': popup.caret = Math.max(0, popup.caret - 1); break;
-      case 'right': popup.caret = Math.min(popup.input.length, popup.caret + 1); break;
-      case 'tab': {
-        const entry = list[popup.at];
-        if (entry) { popup.input = entry.insert; popup.caret = popup.input.length; popup.at = 0 }
-        break;
-      }
-      case 'backspace':
-        if (popup.caret) { popup.input = popup.input.slice(0, popup.caret - 1) + popup.input.slice(popup.caret--); popup.at = 0 }
-        break;
-      case 'return':
-        try {
-          const output = await runPalette(popup.input, this);
-          if (this.popup === popup) { if (output) popup.result = output; else this.popup = undefined }
-        } catch (error) { popup.error = errorText(error) }
-        break;
-      default:
-        if (text && !key.ctrl && !key.meta) {
-          const value = clean(text);
-          popup.input = popup.input.slice(0, popup.caret) + value + popup.input.slice(popup.caret);
-          popup.caret += value.length; popup.at = 0; popup.error = undefined;
-        }
-    }
+  private horizontal(region: PageRegion): void {
+    this.menu('H ' + (region.pages.h + 1) + '/' + region.horizontal, [
+      { id: 'previous', label: '−', disabled: region.pages.h <= 0, use: () => this.turnPage(region, -1, true) },
+      { id: 'next', label: '+', disabled: region.pages.h >= region.horizontal - 1, use: () => this.turnPage(region, 1, true) },
+      { id: 'jump', label: this.tr('choosePage'), use: () => this.ask('H 1–' + region.horizontal, value => {
+        const page = Number(value);
+        if (!Number.isInteger(page) || page < 1 || page > region.horizontal) throw new Error(this.tr('choosePage'));
+        region.pages.h = page - 1;
+        this.remember();
+      }, String(region.pages.h + 1)) },
+    ]);
+  }
+  private turnPage(region: PageRegion, delta: number, horizontal = false): void {
+    const key = horizontal ? 'h' : 'v';
+    const count = horizontal ? region.horizontal : region.vertical;
+    const next = Math.max(0, Math.min(count - 1, region.pages[key] + delta));
+    if (!horizontal && next !== region.pages[key] && !this.editing) this.pageFocus = region.id;
+    region.pages[key] = next;
+    if (!horizontal && region.id.startsWith('timeline:')) region.pages.follow = region.pages.v === count - 1;
+    this.remember();
+  }
+  private activeLayer(): Layer | undefined { return this.layers.at(-1) }
+  private scope(): string { return this.activeLayer()?.id ?? this.preference.page }
+
+  private async activate(choice?: Choice): Promise<void> {
+    if (!choice || choice.disabled) return;
+    const layer = this.activeLayer();
+    await choice.use();
+    if (layer && layer === this.activeLayer() && choice.close !== false) this.closeLayer();
+  }
+  private startEditing(): void {
+    if (pendingApproval(this.currentSession())) { this.approval(); return }
+    const key = this.draftKey();
+    const draft = this.draft();
+    this.editing = { id: 'composer', model: this.surface.editor(draft.text, this.cursors.get(key)), multiline: true, composer: true,
+      change: text => this.setDraft({ ...this.draft(), text, submission: undefined }) };
+    this.nav('conversation').focus('composer');
   }
 
-  private async keypress(text: string, key: Key): Promise<void> {
-    if (key.ctrl && key.name === 'c' && !this.terminal) { this.stopped = true; return }
-    if (this.popup) { await this.popupKey(text, key); return }
-    if (this.terminal) {
-      if (text === '\x1d' || key.sequence === '\x1d') this.terminal = undefined;
-      else if (key.sequence || text) await this.call('terminal.write', { id: this.terminal, input: key.sequence || text });
+  private async input(event: TuiInput): Promise<void> {
+    const view = this.view;
+    if (!view) return;
+    const layer = this.activeLayer();
+    if (event.kind === 'key' && (event.name === 'f2' || !this.editing && (event.text === '`' || event.text === '~'))) {
+      this.pageMenu();
       return;
     }
-    const name = key.name;
-    const tab = this.tab();
-    if (name === 'f5' && tab?.type === 'session') { this.permissionMenu(tab); return }
-    const session = tab?.type === 'session' ? this.data.sessions.find(item => item.id === tab.resource) : undefined;
-    const waiting = this.waitingTurn(session);
-    if (waiting) this.editing = false;
+    if (event.kind === 'mouse') {
+      if (event.button & 32) return;
+      const region = view.regionAt(event.x, event.y);
+      if (event.button & 64) {
+        if (region) this.turnPage(region, event.button & 1 ? 1 : -1, Boolean(event.button & 4));
+        return;
+      }
+      const hit = view.hit(event.x, event.y);
+      if (!hit) return;
+      this.editing = undefined;
+      view.focus(hit.id);
+      if ((event.button & 3) === 2 && !layer) {
+        const row = this.tree().find(item => 'tree:' + item.key === hit.id);
+        if (this.preference.page === 'tree' && row) { this.treeActions(row); return }
+      }
+      await this.activate(hit);
+      return;
+    }
+
+    if (event.kind === 'key' && event.name === 'escape') {
+      if (this.editing) this.editing = undefined;
+      else if (layer) this.closeLayer();
+      else if (this.preference.page !== 'tree') this.openPage('tree');
+      return;
+    }
     if (this.editing) {
-      if (name === 'escape') this.editing = false;
-      else if (name === 'f6') await this.send(true);
-      else if (name === 'return' && !key.shift && !key.meta && text !== '\n') await this.send();
-      else {
-        const draft = this.draft();
-        const before = draft.text;
-        if (name === 'backspace') draft.text = Array.from(draft.text).slice(0, -1).join('');
-        else if (name === 'return' || text === '\n') draft.text += '\n';
-        else if (text && !key.ctrl && !key.meta) draft.text += clean(text);
-        if (draft.text !== before) { delete draft.requestId; await this.saveDraft() }
+      const editing = this.editing;
+      if (event.kind === 'key' && event.name === 'enter' && !event.alt && !event.shift && !event.meta && event.sequence !== '\n') {
+        if (editing.composer) await this.send();
+        else this.editing = undefined;
+        return;
+      }
+      const before = editing.model.value;
+      if (editing.model.edit(event, editing.multiline, editing.composer ? this.composerColumns : undefined)) {
+        if (editing.composer) this.cursors.set(this.draftKey(), editing.model.cursor);
+        if (editing.model.value !== before) editing.change(clean(editing.model.value));
       }
       return;
     }
-    if (text === ':') { this.popup = { kind: 'command', input: '', caret: 0, at: 0, page: 0 }; return }
-    if (text.charCodeAt(0) === 96 || text === '~') { this.navigation(); return }
-    if (name === 'f2') { this.dockMenu(); return }
-    if (name === 'f4') { this.modelMenu(); return }
-    if (name === 'tab') {
-      const total = this.layout.visible.length;
-      const position = this.layout.visible.findIndex(item => item.id === this.layout.focus);
-      const next = this.layout.visible[(position + total + (key.shift ? -1 : 1)) % total];
-      if (next) this.apply({ type: 'focus', dock: next.id });
+    if (event.kind !== 'key') return;
+    const nav = this.nav(this.scope());
+    if (event.name === 'f10' && !layer) {
+      const row = this.tree().find(item => 'tree:' + item.key === nav.activeId);
+      if (row && this.preference.page === 'tree') this.treeActions(row);
+      else if (this.preference.page === 'conversation') this.alternatives();
       return;
     }
-    if (text === 'n' && tab?.type !== 'sessions') { await this.newSession(); return }
-    if (tab?.type === 'sessions') {
-      const items = this.tree();
-      const index = this.treeIndex(items);
-      const row = items[index];
-      if (name === 'up' || name === 'down') {
-        this.treeFocus = items[Math.max(0, Math.min(items.length - 1, index + (name === 'up' ? -1 : 1)))]?.key;
-      } else if (text === '+' || text === 'a') await this.treeTools()[text === '+' ? 0 : 1]!.use();
-      else if (row) {
-        if (name === 'return') await this.openTreeRow(row);
-        else if (name === 'f10') this.treeActions(row);
-        else if (text === 'n') await this.newSession(row.kind === 'workspace' ? { workspace: row.workspace?.id }
-          : { workspace: row.session.workspaceId });
-        else if (row.expandable && (name === 'left' || name === 'right')) this.foldTreeRow(row.key, name === 'left');
-      }
-    } else if (tab?.type === 'session') {
-      if (name === 'return' || text === 'i') {
-        if (session && waiting) this.approvalMenu(session);
-        else this.editing = true;
-      }
-      else if (text === 't' && !session) this.chooseTemplate();
-      else if (name === 'pageup' || name === 'pagedown') {
-        this.scroll = Math.max(0, this.scroll + (name === 'pageup' ? 8 : -8));
-        this.keepPosition(); this.save();
-      }
-      else if (text === 's' && session) await this.call('session.stop', { id: session.id });
-      else if (text === 'e' && session && !waiting) {
-        const round = session.turns.findLast(item => item.input.source.kind === 'user');
-        if (round) {
-          this.drafts[session.id] = { text: round.input.text, references: round.input.references, replace: { turnId: round.id, requestId: round.input.requestId } };
-          this.editing = true; await this.saveDraft();
-        }
-      } else if (text === 'q' && session?.queue.length) this.result(session.queue.flatMap((entry, index) =>
-        (String(index + 1) + ' · ' + entry.text).split('\n')));
-      else if (text === 'o' && session) this.menu(session.turns.flatMap(turn => turn.steps.flatMap(step => step.kind === 'assistant'
-        ? step.tools.map(call => ({ label: call.name + ' · ' + call.state, use: () => this.menu([
-          { label: this.tr('toolDetails'), use: () => this.result([JSON.stringify(call.input), ...(call.result?.text.split('\n') ?? [])]) },
-          ...(call.result?.views ?? []).map(view => ({ label: view.name, use: () => this.openResult(view, session.workspaceId) })),
-          ...(call.result?.resources ?? []).map(id => ({ label: this.data.resources.find(item => item.id === id)?.name ?? id,
-            use: () => this.resource(id, session) })),
-        ]) })) : [])));
-      else if (name === 'f3' && !waiting) this.references();
-    } else if (name === 'return') await this.activate();
+    if (!layer && event.name === 'f4' && this.preference.page === 'conversation') { this.modelMenu(); return }
+    if (!layer && event.name === 'f5' && this.preference.page === 'conversation') {
+      if (pendingApproval(this.currentSession())) this.approval();
+      else this.permissionMenu();
+      return;
+    }
+    if (!layer && event.text === 'n') { this.newSession(); return }
+    if (!layer && event.text === 'i' && this.preference.page === 'conversation') { this.startEditing(); return }
+    const forward = event.text === '+' || event.name === 'add' || event.shift && event.name === '=';
+    const backward = event.text === '-' || event.text === '_' || event.name === 'subtract';
+    if (forward || backward) {
+      const region = view.regionForFocus() ?? view.defaultRegion;
+      if (region) this.turnPage(region, forward ? 1 : -1, Boolean(event.shift || event.text === '_'));
+      return;
+    }
+    if (directions.has(event.name)) { nav.direction(event.name as TuiDirection); return }
+    if (event.name === 'tab') {
+      if (event.shift) nav.focusPrevious(); else nav.focusNext();
+      return;
+    }
+    if (event.name === 'enter') await this.activate(view.focused);
   }
-  private async pointer(button: number, x: number, y: number): Promise<void> {
-    if (this.terminal || (button & 32) !== 0) return;
-    const popup = this.popup;
-    const hit = this.pointerMenu;
-    if (popup && hit) {
-      const { area } = hit;
-      if (x < area.x || x >= area.x + area.width || y < area.y || y >= area.y + area.height) {
-        this.popup = undefined;
-      } else if (popup.kind === 'menu' && y > area.y + hit.header && y <= area.y + hit.header + hit.count) {
-        popup.at = hit.first + y - area.y - hit.header - 1;
-        await this.popupKey('', { name: 'return' });
-      } else if ((button & 64) !== 0 && (popup.kind === 'result' || popup.kind === 'command')) {
-        await this.popupKey('', { name: (button & 1) === 0 ? 'pageup' : 'pagedown' });
-      }
-      return;
+
+  private treeView(view: View, area: TuiRect): void {
+    const bodyY = view.buttons({ ...area, y: area.y + 1 }, [
+      { id: 'tree:new', label: this.tr('newSession'), use: () => this.newSession() },
+      { id: 'tree:workspace', label: this.tr('chooseWorkspace'), use: () => this.chooseWorkspace(async workspace => {
+        await this.call('workspace.select', { id: workspace.id });
+        this.preference.workspace = workspace.id;
+        const index = this.tree().findIndex(item => item.kind === 'workspace' && item.workspace?.id === workspace.id);
+        if (index >= 0) {
+          const region = this.view?.defaultRegion;
+          if (region) region.pages.v = Math.floor(index / Math.max(1, region.area.height));
+          this.openingField = 'tree:workspace:' + workspace.id;
+        }
+      }) },
+      { id: 'tree:add', label: this.tr('addWorkspace'), use: () => this.ask(this.tr('path'), async path => {
+        const workspace = await this.call<Workspace>('workspace.add', { path });
+        this.newSession(workspace.id);
+      }) },
+      { id: 'tree:archive', label: this.tr('archive'), use: () => this.menu(this.tr('archive'), this.data.sessions.filter(item => item.archive)
+        .map(item => ({ id: item.id, label: item.name + ' · ' + this.tr('restore'), use: () => this.call('session.archive.restore', { id: item.id }) }))) },
+    ]);
+    const rows = this.tree().map((row): Choice => {
+      if (row.kind === 'workspace') return {
+        id: 'tree:' + row.key, label: (this.preference.folds.includes(row.key) ? '▸ ' : '▾ ') + (row.workspace?.name ?? this.tr('unassignedWorkspace')),
+        use: () => this.fold(row),
+      };
+      const turn = activeTurn(row.session);
+      const selected = this.preference.session === row.session.id ? '• ' : '  ';
+      const status = turn ? ' · ' + this.tr(turn.status === 'waiting' ? 'approvalWaiting' : turn.status === 'stopping' ? 'stopping' : 'running') : '';
+      return { id: 'tree:' + row.key, label: '  '.repeat(row.depth) + selected + row.session.name + status, use: () => this.openSession(row.session.id) };
+    });
+    const y = bodyY + 1;
+    view.list('tree', { ...area, y, height: Math.max(1, area.y + area.height - y) }, rows, this.pageState('tree'),
+      this.tr('sessionTree'), region => this.horizontal(region), 0);
+  }
+
+  private composerChoices(session: Session | undefined): Choice[] {
+    const draft = this.draft();
+    const { selection, choices } = composerModels(this.data, session);
+    const model = choices.find(item => item.id === selection?.modelId);
+    const thinking = model && thinkingChoices(model.thinking);
+    const current = thinking?.find(item => item.thinking && (item.thinking.level
+      ? item.thinking.level === selection?.thinking?.level : item.thinking.mode === selection?.thinking?.mode)) ?? thinking?.[0];
+    const result = composerButtons(draft, session, Boolean(selection), this.pending);
+    const { ratio } = composerContext(session, selection);
+    const context = ratio === undefined ? '' : ' · ' + (ratio && ratio < .01 ? '<1%' : Math.round(ratio * 100) + '%');
+    const key = this.draftKey();
+    const expanded = this.expandedInput.has(key);
+    const permission = composerPermissions.find(([mode]) => mode === composerPermission(draft, session))!;
+    return [
+      { id: 'attach', label: this.tr('attach') + (draft.references.length ? ' (' + draft.references.length + ')' : ''), use: () => this.references(), disabled: result.waiting },
+      { id: 'model', label: model?.label ?? this.tr('chooseModel'), use: () => this.modelMenu() },
+      ...(current ? [{ id: 'thinking', label: this.tr('thinkingOptions') + ' · ' + current.label,
+        use: () => this.thinkingMenu(), disabled: (thinking?.length ?? 0) < 2 }] : []),
+      { id: 'permission', label: this.tr(permission[1]), use: () => this.permissionMenu() },
+      { id: 'details', label: this.tr('inputDetails') + context, use: () => this.inputDetails() },
+      { id: 'longform', label: this.tr(expanded ? 'collapse' : 'longForm'), disabled: result.waiting,
+        use: () => { if (expanded) this.expandedInput.delete(key); else this.expandedInput.add(key); this.openingField = 'composer' } },
+      { id: 'primary', label: this.tr(composerActionLabels[result.action]), disabled: result.disabled,
+        use: () => result.action === 'stop' ? this.stop() : this.send() },
+      ...(result.alternatives ? [{ id: 'alternatives', label: this.tr('moreActions'), use: () => this.alternatives() }] : []),
+      ...(result.waiting ? [{ id: 'approval', label: this.tr('approvalRequired'), use: () => this.approval() }] : []),
+    ];
+  }
+  private rowCount(view: View, width: number, choices: readonly Choice[]): number {
+    let rows = 1;
+    let columns = 0;
+    for (const choice of choices) {
+      const size = Math.min(width, view.surface.textWidth('[' + choice.label + ']'));
+      if (columns && columns + size > width) { columns = 0; rows++ }
+      columns += size + 1;
     }
-    const columns = Math.max(12, process.stdout.columns ?? 80);
-    const rows = Math.max(5, process.stdout.rows ?? 24);
-    const deck = rows - 1;
-    for (const dock of visibleDocks(this.layout, columns < 55 || rows < 14)) {
-      const startX = Math.floor(dock.rect.x / extent * columns);
-      const endX = Math.floor((dock.rect.x + dock.rect.width) / extent * columns);
-      const startY = Math.floor(dock.rect.y / extent * deck);
-      const endY = Math.floor((dock.rect.y + dock.rect.height) / extent * deck);
-      if (x < startX || x >= endX || y < startY || y >= endY) continue;
-      this.apply({ type: 'focus', dock: dock.id });
-      if (y === startY) {
-        if ((button & 3) === 2) { this.dockMenu(); return }
-        let position = startX + 1;
-        for (const tab of dock.tabs) {
-          const width = textWidth(tabLabel(tab, this.language())) + (tabKey(tab) === dock.active ? 4 : 2);
-          if (x < position + width) { this.apply({ type: 'focus', dock: dock.id, tab: tabKey(tab) }); return }
-          position += width;
-        }
-        this.dockMenu();
-      } else if (this.tab()?.type === 'sessions') {
-        const items = this.tree();
-        const index = this.treeIndex(items);
-        if ((button & 64) !== 0) {
-          this.treeFocus = items[Math.max(0, Math.min(items.length - 1, index + ((button & 1) ? 3 : -3)))]?.key;
-        } else if (y === startY + 1) {
-          let left = startX + 1;
-          for (const tool of this.treeTools()) {
-            const right = left + textWidth(tool.label);
-            if (x >= left && x < right) { await tool.use(); break }
-            left = right + 2;
-          }
-        } else {
-          const first = Math.max(0, index - (endY - startY - 2) + 1);
-          const entry = items[first + y - startY - 2];
-          if (entry) {
-            this.treeFocus = entry.key;
-            if ((button & 3) === 2) this.treeActions(entry, { x, y, width: 0, height: 0 });
-            else await this.openTreeRow(entry);
-          }
-        }
-      } else if (this.tab()?.type === 'session') {
-        if ((button & 64) !== 0) {
-          this.scroll = Math.max(0, this.scroll + ((button & 1) ? -3 : 3)); this.keepPosition(); this.save();
-        }
-        else if (y >= endY - 2) {
-          const session = this.data.sessions.find(item => item.id === this.tab()?.resource);
-          if (session && this.waitingTurn(session)) this.approvalMenu(session);
-          else this.editing = true;
-        }
-      } else if ((button & 64) === 0) await this.activate();
-      return;
+    return rows;
+  }
+
+  private conversation(view: View, area: TuiRect): void {
+    const session = this.currentSession();
+    this.composerColumns = Math.max(1, area.width - 2);
+    const buttons = this.composerChoices(session);
+    const toolHeight = this.rowCount(view, area.width, buttons);
+    const expanded = this.expandedInput.has(this.draftKey()) && !pendingApproval(session);
+    const editorHeight = expanded ? Math.max(1, Math.floor(area.height * .57)) : Math.min(4, Math.max(1, Math.floor(area.height / 4)));
+    const editorY = Math.max(area.y + 1, area.y + area.height - toolHeight - editorHeight);
+    const textEnd = editorY - 1;
+    const body = { ...area, y: area.y + 1, height: Math.max(1, textEnd - area.y - 1) };
+    if (session) this.timeline(view, body, session);
+    else {
+      const work = this.data.workspaces.find(item => item.id === this.home().workspace);
+      const template = this.data.templates.find(item => item.id === this.draft().template);
+      const y = body.y + Math.max(0, Math.floor(body.height / 2) - 2);
+      view.text(area.x, y, this.tr('sessionHome'), area.width, 'accent');
+      view.buttons({ ...area, y: y + 1 }, [
+        { id: 'workspace', label: this.tr('workspace') + ' · ' + (work?.name ?? this.tr('chooseWorkspace')),
+          use: () => this.workspacePicker(), disabled: Boolean(this.draft().submission) },
+        { id: 'template', label: this.tr('template') + ' · ' + (template?.name ?? this.tr('defaultSystemPrompt')),
+          use: () => this.chooseTemplate(), disabled: Boolean(this.draft().submission) },
+      ]);
+    }
+    const draft = this.draft();
+    const editor = this.editing?.composer ? this.editing.model : undefined;
+    const text = clean(draft.text);
+    const caret = editor ? clean(editor.value.slice(0, editor.cursor)) : '';
+    const visible = editor ? caret + '▏' + clean(editor.value.slice(editor.cursor)) : text;
+    const lines = this.surface.wrap(visible || this.tr('messageInput'), Math.max(1, area.width - 2));
+    const id = 'input:' + this.draftKey();
+    const pages = this.pageState(id);
+    if (editor) pages.v = Math.floor((this.surface.wrap(caret, Math.max(1, area.width - 2)).length - 1) / editorHeight);
+    const inputBox = { x: area.x, y: editorY, width: area.width, height: editorHeight };
+    const range = view.page(id, inputBox, lines.length, 0, pages, this.tr('messageInput'), region => this.horizontal(region));
+    const slice = lines.slice(range.start, range.end);
+    for (const [i, line] of slice.entries()) view.text(area.x, editorY + i, (i === 0 ? '› ' : '  ') + line, area.width,
+      editor ? 'accent' : 'normal');
+    view.control(area.x, editorY, area.width, {
+      id: 'composer', label: this.tr('messageInput'), use: () => this.startEditing(), disabled: Boolean(pendingApproval(session)),
+    }, '› ' + (slice[0] ?? ''));
+    view.buttons({ ...area, y: editorY + editorHeight }, buttons);
+    if (this.openingField === 'composer' && !this.editing) this.startEditing();
+  }
+
+  private timeline(view: View, area: TuiRect, session: Session): void {
+    const viewport = this.body.viewport(this.data, session, area.width, this.language(), this.tr);
+    const positions = this.preference.positions ??= {};
+    const pages = positions[session.id] ??= { v: 0, h: 0, follow: true };
+    if (!pages.follow && pages.anchor && (pages.width !== area.width || pages.size !== area.height || pages.length !== viewport.length)) {
+      const line = viewport.offset(pages.anchor.id);
+      if (line !== undefined) pages.v = Math.floor((line + pages.anchor.inset) / area.height);
+    }
+    const range = view.page('timeline:' + session.id, area, viewport.length, viewport.columns, pages, session.name, region => this.horizontal(region), 0);
+    const nearest = viewport.locate(range.start);
+    if (nearest) pages.anchor = { id: nearest.id, inset: Math.max(0, range.start - nearest.line) };
+    pages.width = area.width;
+    pages.size = area.height;
+    pages.length = viewport.length;
+    const visible = viewport.slice(range.start, range.end);
+    const text = !pages.follow && pages.v < Math.ceil(viewport.length / area.height) - 1 ? this.tr('jumpLatest') : this.tr('conversationBody');
+    view.control(area.x, area.y - 1, Math.min(area.width, this.surface.textWidth(text)),
+      { id: 'conversation-body', label: text, use: () => { pages.follow = true; this.remember() } });
+    for (const [i, row] of visible.entries()) {
+      const content = row.wide ? this.surface.columns(row.text, range.left, area.width) : row.text;
+      view.text(area.x, area.y + i, content, area.width, row.tone);
     }
   }
 
-  private pane(tab: Tab, width: number, height: number): Row[] {
-    if (tab.type === 'sessions') {
-      const rows = this.tree();
-      const focus = this.treeIndex(rows);
-      const capacity = Math.max(0, height - 1);
-      const head = Math.max(0, focus - capacity + 1);
-      const tools = { text: this.treeTools().map(item => item.label).join('  '), tone: 'muted' as const };
-      return [tools, ...rows.slice(head, head + capacity).map((row, index): Row => {
-        const session = row.kind === 'session' ? row.session : undefined;
-        const name = row.kind === 'workspace' ? row.workspace?.name ?? this.tr('unassignedWorkspace') : row.session.name;
-        const status = session?.turns.find(turn => turn.id === session.activeTurnId)?.status;
-        const arrow = row.expandable ? this.preference.folds.includes(row.key) ? '▸ ' : '▾ ' : '  ';
-        const selected = session && this.layout.visible.some(dock => dock.tabs.some(item => item.type === 'session'
-          && item.resource === session.id && tabKey(item) === dock.active));
-        return {
-          text: (selected ? '• ' : '  ') + ' '.repeat(row.depth * 2) + arrow + name
-            + (status ? ' · ' + this.tr(status === 'waiting' ? 'approvalWaiting' : 'running') : ''),
-          tone: head + index === focus ? 'active' : undefined,
-        };
-      })];
-    }
-    if (tab.type === 'terminal') return this.terminalText.split('\n').slice(-height).map(text => ({ text }));
-    if (tab.type !== 'session') return [{ text: tab.name }];
-    const session = this.data.sessions.find(item => item.id === tab.resource);
-    const output: Row[] = [];
-    const append = (text: string, tone?: Row['tone'], align?: Row['align']) => output.push(
-      ...wrap(text, Math.max(5, width)).map(text => ({ text, tone, align })));
-    const inputLine = (value: { text: string; references: ConversationReference[] }) => value.text
-      + value.references.map(ref => '\n' + referenceLabel(ref)).join('');
-    for (const turn of session?.turns ?? []) {
-      append(inputLine(turn.input), 'active', 'right');
-      for (const step of turn.steps) {
-        if (step.kind === 'supplement') append(inputLine(step.input) + ' · ' + this.tr('included'), 'active', 'right');
-        else {
-          if (step.text) append(step.text);
-          for (const tool of step.tools) {
-            const state = this.tr(tool.uncertainty ? 'uncertain' : tool.state === 'running' ? 'running'
-              : tool.state === 'permission' ? 'approvalWaiting' : tool.state === 'pending' ? 'pending' : tool.result?.ok ? 'completed' : 'failed');
-            const target = tool.input.path ?? tool.input.url ?? tool.input.id;
-            append('  ' + [tool.name, typeof target === 'string' ? target : '', state].filter(Boolean).join(' · '), 'muted');
-            const progress = session && this.data.terminalStreams[session.id];
-            if (tool.state === 'running' && progress && progress.callId === tool.id && progress.turnId === turn.id) {
-              append(progress.text.split('\n').slice(-3).join('\n'), 'muted');
-            }
-          }
-        }
-      }
-      for (const input of turn.supplements) append(inputLine(input) + ' · ' + this.tr('received'), 'muted', 'right');
-      for (const input of turn.cancelledSupplements) append(inputLine(input) + ' · ' + this.tr('replaceInterrupted'), 'muted', 'right');
-      if (turn.error) append(turn.error, 'error');
-    }
-    const visible = session ? this.data.streams[session.id]?.text : undefined;
-    if (visible) append(visible);
-    const draft = this.drafts[this.draftKey(tab)];
-    const waiting = this.waitingTurn(session);
-    const composer = wrap('› ' + (draft?.text ?? ''), Math.max(5, width)).slice(-Math.max(1, Math.floor(height / 3)))
-      .map(text => ({ text, tone: waiting ? 'muted' as const : this.editing ? 'active' as const : undefined }));
-    const model = selectedModel(this.data, session?.model)?.modelId ?? this.tr('chooseModel');
-    const footer: Row[] = [{ text: model + ' · F5 ' + (waiting ? this.tr('approvalWaiting') : this.permissionLabel(this.composerPermission(tab))), tone: 'muted' }];
-    if (!tab.resource) {
-      const project = this.data.workspaces.find(item => item.id === this.home().workspace);
-      if (project) footer.unshift({ text: this.tr('workspace') + ' · ' + project.name, tone: 'muted' });
-      const template = this.data.templates.find(item => item.id === draft?.template);
-      if (template) footer.unshift({ text: this.tr('template') + ' · ' + template.name, tone: 'muted' });
-    }
-    const recent = session?.turns.at(-1);
-    if (recent?.estimate || recent?.usage) footer[0]!.text += ' · ' + this.tr('estimate', { count: recent.estimate ?? '—' })
-      + ' · ' + this.tr('actualUsage', { count: recent.usage?.total ?? recent.usage?.input ?? '—' });
-    if (session?.queue.length) footer.push({ text: this.tr('queued') + ' ' + session.queue.length, tone: 'muted' });
-    if (draft?.references.length) footer.push({ text: draft.references.map(referenceLabel).join(' · '), tone: 'muted' });
-    const slots = Math.max(1, height - footer.length - composer.length);
-    const end = Math.max(slots, output.length - this.scroll);
-    const timeline = output.slice(end - slots, end);
-    return [...timeline, ...Array.from({ length: slots - timeline.length }, () => ({ text: '' })), ...footer, ...composer];
+  private settingsView(view: View, area: TuiRect): void {
+    const y = view.buttons({ ...area, y: area.y + 1 }, this.settings.sections()) + 1;
+    const scope = 'settings:' + this.settings.section + ':' + (this.settings.providerId ?? '');
+    view.list(scope, { ...area, y, height: Math.max(1, area.y + area.height - y) }, this.settings.rows(), this.pageState(scope),
+      this.tr(this.settings.section === 'providers' ? 'modelProviders' : this.settings.section), region => this.horizontal(region), 0);
   }
 
-  private paint(): void {
-    if (this.stopped) return;
-    const columns = Math.max(12, process.stdout.columns ?? 80);
-    const rows = Math.max(5, process.stdout.rows ?? 24);
-    const cells = Array.from({ length: rows }, () => Array.from({ length: columns }, () => ({ text: ' ', tone: '' })));
-    const put = (x: number, y: number, value: string, max: number, tone = '') => {
-      if (y < 0 || y >= rows || x < 0) return;
-      const end = Math.min(columns, x + max);
-      for (const ch of clean(value)) {
-        const span = cellWidth(ch);
-        if (x + span > end) break;
-        cells[y]![x] = { text: ch, tone };
-        if (span === 2) cells[y]![x + 1] = { text: '', tone };
-        x += span;
-      }
+  private paint(frame: TuiFrame): void {
+    const { columns, rows } = frame;
+    const theme = palettes[this.appearance().theme];
+    const styles: Record<Tone | 'focus', TuiStyle> = {
+      normal: { fg: theme.text, bg: theme.background }, muted: { fg: theme.muted, bg: theme.background },
+      accent: { fg: theme.accent, bg: theme.background }, danger: { fg: theme.danger, bg: theme.background },
+      focus: { fg: theme.background, bg: theme.accent },
     };
-    this.pointerMenu = undefined;
-    const dashboard = rows - 1;
-    for (const dock of visibleDocks(this.layout, columns < 55 || rows < 14)) {
-      const x = Math.floor(dock.rect.x / extent * columns);
-      const y = Math.floor(dock.rect.y / extent * dashboard);
-      const width = Math.floor((dock.rect.x + dock.rect.width) / extent * columns) - x;
-      const height = Math.floor((dock.rect.y + dock.rect.height) / extent * dashboard) - y;
-      const tab = dock.tabs.find(item => tabKey(item) === dock.active)!;
-      const tone = dock.id === this.layout.focus ? 'active' : 'muted';
-      put(x, y, '─'.repeat(Math.max(0, width - 1)) + '┐', width, tone);
-      put(x + 1, y, dock.tabs.map(item => (tabKey(item) === dock.active ? '▸ ' : '') + tabLabel(item, this.language())).join('  '), width - 3, tone);
-      for (let line = 1; line < height; line++) put(x + width - 1, y + line, '│', 1, tone);
-      this.pane(tab, width - 2, height - 1).slice(0, height - 1).forEach((row, index) => {
-        const indentation = row.align === 'right'
-          ? Math.max(0, width - 2 - textWidth(clean(row.text))) : 0;
-        put(x + 1 + indentation, y + index + 1, row.text, width - 2 - indentation, row.tone);
-      });
+    frame.fill(styles.normal);
+    if (columns < 12 || rows < 5) {
+      frame.put(0, 0, this.status || this.tr('connected'), columns, styles.muted);
+      return;
     }
-    put(1, rows - 1, this.status || this.tr('connected'), columns - 2, this.status ? 'error' : 'muted');
-    if (this.popup) {
-      const popup = this.popup;
-      const maximum = Math.max(1, Math.min(15, rows - 7));
-      const lines: Row[] = [];
-      let firstChoice = 0;
-      let header = 0;
-      if (popup.kind === 'command') {
-        lines.push({ text: ':' + popup.input.slice(0, popup.caret) + '▏' + popup.input.slice(popup.caret), tone: 'active' });
-        if (popup.error) lines.push({ text: popup.error, tone: 'error' });
-        if (!popup.result) {
-          const candidates = paletteCandidates(popup.input, this);
-          const start = Math.max(0, popup.at - maximum + 1);
-          lines.push(...candidates.slice(start, start + maximum).map((item, index) => ({
-            text: ((index + start === popup.at) ? '▸ ' : '  ') + item.value + '  ' + item.label,
-            tone: index + start === popup.at ? 'active' as const : undefined,
-          })));
-        }
-      } else if (popup.kind === 'menu') {
-        if (popup.caption) { lines.push({ text: popup.caption, tone: 'muted' }); header = 1 }
-        const capacity = Math.max(1, maximum - header);
-        const start = Math.max(0, popup.at - capacity + 1);
-        firstChoice = start;
-        lines.push(...popup.items.slice(start, start + capacity).map((item, index) => ({
-          text: (index + start === popup.at ? '▸ ' : '  ') + item.label,
-          tone: item.disabled ? 'muted' as const : index + start === popup.at ? 'active' as const : undefined,
-        })));
-      } else if (popup.kind === 'value') lines.push({ text: popup.label, tone: 'muted' },
-        { text: popup.secret ? '•'.repeat(popup.input.length) + '▏' : popup.input + '▏', tone: 'active' });
-      if (popup.kind === 'result' || popup.kind === 'command' && popup.result) {
-        let items = popup.kind === 'result' ? popup.lines : popup.result!;
-        const next = popup.kind === 'result' && popup.next;
-        if (popup.kind === 'result' && popup.filePage) {
-          const width = Math.min(columns - 3, Math.max(24, Math.floor(columns * 0.8))) - 3;
-          items = items.flatMap(text => wrap(text, width));
-        }
-        const total = Math.max(1, Math.ceil(items.length / maximum));
-        popup.page = Math.min(popup.page, total - 1);
-        lines.push(...items.slice(popup.page * maximum, (popup.page + 1) * maximum).map(text => ({ text })));
-        if (total > 1 || next) lines.push({ text: [
-          total > 1 ? (popup.page + 1) + '/' + total : '',
-          next ? this.tr('nextPage') + ' ↵' : '',
-        ].filter(Boolean).join('  '), tone: 'muted' });
-      }
-      const size = { width: Math.min(columns - 3, Math.max(24, Math.floor(columns * 0.8))), height: Math.min(rows - 2, lines.length + 2) };
-      const anchor = popup.kind === 'menu' ? popup.anchor : undefined;
-      const placement = menuRect(anchor ?? { x: Math.floor((columns - size.width) / 2),
-        y: Math.floor((rows - size.height) / 2), width: 0, height: 0 }, size,
-        { x: 0, y: 0, width: columns, height: rows }, { point: Boolean(anchor) });
-      this.pointerMenu = { area: placement, first: firstChoice, header, count: Math.max(0, Math.min(lines.length, placement.height - 2) - header) };
-      for (let y = 0; y < placement.height; y += 1) {
-        put(placement.x, placement.y + y, ' '.repeat(placement.width), placement.width);
-        put(placement.x, placement.y + y, y === 0 || y === placement.height - 1 ? '─'.repeat(placement.width) : '│', placement.width, 'muted');
-        if (y > 0 && y < placement.height - 1) put(placement.x + placement.width - 1, placement.y + y, '│', 1, 'muted');
-      }
-      lines.slice(0, placement.height - 2).forEach((line, i) => put(placement.x + 2, placement.y + i + 1, line.text, placement.width - 3, line.tone));
+    const current = this.currentSession();
+    const approval = pendingApproval(current);
+    const openedApproval = this.layers.findIndex(layer => layer.id.startsWith('approval:'));
+    if (openedApproval >= 0 && this.layers[openedApproval]?.id !== 'approval:' + approval?.request.id) {
+      while (this.layers.length > openedApproval) this.closeLayer();
     }
-    const theme = palettes[this.preference.theme];
-    const depth = process.stdout.getColorDepth();
-    const foreground = terminalColor(theme.text, depth);
-    const color: Record<string, string> = { active: terminalColor(theme.accent, depth),
-      muted: terminalColor(theme.muted, depth), error: terminalColor(theme.danger, depth) };
-    const base = terminalColor(theme.background, depth, true);
-    const output = cells.map(row => {
-      let prior: string | undefined;
-      return base + row.map(item => {
-        if (item.tone === prior) return item.text;
-        prior = item.tone;
-        return (color[item.tone] ?? foreground) + item.text;
-      }).join('');
-    }).join('\r\n');
-    if (output !== this.screen) { this.screen = output; process.stdout.write('\x1b[H' + output + '\x1b[0m') }
+    if (this.preference.page === 'conversation' && approval && this.approvalShown !== approval.request.id && !this.activeLayer()) {
+      this.editing = undefined;
+      this.approval();
+    }
+
+    const limit = Math.min(columns, 118);
+    const border = { x: Math.floor((columns - limit) / 2), y: 0, width: limit, height: rows };
+    const content = { x: border.x + 2, y: 1, width: limit - 4, height: rows - 3 };
+    if (this.preference.page === 'conversation' && !current && this.preference.session) this.preference.session = undefined;
+    const title = this.preference.page === 'tree' ? this.tr('sessionTree')
+      : this.preference.page === 'settings' ? this.tr('settings') : current?.name ?? this.tr('sessionHome');
+    const view = new View(frame, this.surface, this.nav(this.preference.page), styles);
+    view.box(border, title);
+    if (this.preference.page === 'tree') this.treeView(view, content);
+    else if (this.preference.page === 'settings') this.settingsView(view, content);
+    else this.conversation(view, content);
+    const pageLabel = 'F2 ' + this.tr('pageMenu');
+    view.control(content.x, rows - 2, Math.min(content.width, this.surface.textWidth(pageLabel)), {
+      id: 'page-menu', label: pageLabel, use: () => this.pageMenu(),
+    });
+    const notice = this.status || (current?.turns.at(-1)?.status === 'failed' ? current.turns.at(-1)?.error : '') || '';
+    const left = this.surface.textWidth(pageLabel) + 2;
+    view.text(content.x + left, rows - 2, notice || (this.editing ? this.tr('editingInput') : this.tr('navigationFocus')),
+      content.width - left, notice ? 'danger' : 'muted');
+    const layer = this.activeLayer();
+    view.finish(layer ? undefined : this.openingField, !layer, this.pageFocus);
+    this.openingField = undefined;
+    if (!layer) { this.pageFocus = undefined; this.view = view; return }
+
+    const modal = new View(frame, this.surface, this.nav(layer.id), styles);
+    const items = layer.rows();
+    const width = Math.min(limit - 2, Math.max(24, Math.floor(limit * .78)));
+    const height = Math.min(rows - 2, Math.max(5, items.length + (layer.status ? 4 : 3)));
+    const area = { x: Math.floor((columns - width) / 2), y: Math.floor((rows - height) / 2), width, height };
+    modal.clear(area);
+    modal.box(area, layer.title);
+    const list = { x: area.x + 2, y: area.y + 2, width: area.width - 4, height: Math.max(1, area.height - (layer.status ? 4 : 3)) };
+    const pages = this.pageState(layer.id);
+    if (layer.preferred) {
+      const selected = items.findIndex(item => item.id === layer.preferred);
+      if (selected >= 0) pages.v = Math.floor(selected / list.height);
+    }
+    modal.list(layer.id, list, items, pages, '', region => this.horizontal(region), area.y);
+    if (layer.status) modal.text(list.x, area.y + area.height - 2, layer.status, list.width, 'accent');
+    modal.finish(layer.preferred, true, this.pageFocus);
+    this.pageFocus = undefined;
+    layer.preferred = undefined;
+    this.view = modal;
   }
 
-  private async refresh(): Promise<void> {
-    this.data = await this.call<Snapshot>('runtime.snapshot');
-    const layout = syncSessionTabs(this.layout, this.data.sessions);
-    if (layout !== this.layout) this.setLayout(layout);
+  private refresh(): Promise<void> {
+    if (this.snapshotRequest) return this.snapshotRequest;
+    const revision = this.data.revision;
+    const request = this.call<Omit<Snapshot, 'sessions'> & { sessions?: Snapshot['sessions'] }>('runtime.snapshot', {
+      sessionRevision: this.data.revision, sessionBoot: this.data.cursor.boot,
+    }).then(async next => {
+      const previous = this.data.cursor;
+      if (next.cursor.boot === previous.boot && next.cursor.sequence < previous.sequence) return;
+      this.data = { ...next, sessions: next.sessions ?? this.data.sessions };
+      if (next.revision !== revision) this.acceptDrafts(await this.call<WorkbenchRecord[]>('workbench.list'));
+    }).finally(() => { this.snapshotRequest = undefined });
+    this.snapshotRequest = request;
+    return request;
   }
+
   private async update(): Promise<void> {
     if (this.readPending || this.stopped) return;
     this.readPending = true;
-    try {
-      await this.refresh();
-      if (this.terminal) this.terminalText = (await this.call<{ data: string }>('terminal.read', { id: this.terminal })).data;
-      this.paint();
-    } catch (error) { this.status = errorText(error); this.paint() }
-    finally { this.readPending = false }
+    try { await this.refresh() }
+    catch (error) { this.status = errorText(error) }
+    finally { this.readPending = false; this.surface.repaint() }
   }
+
   async run(): Promise<void> {
-    const keyboard = new PassThrough();
-    emitKeypressEvents(keyboard);
-    process.stdin.setRawMode(true);
-    process.stdin.resume();
-    process.stdout.write('\x1b[?1049h\x1b[?1000h\x1b[?1006h\x1b[?25l\x1b[2J');
     const events = new AbortController();
-    const ended = Promise.withResolvers<void>();
-    const stop = () => { this.stopped = true; this.lifetime.abort(); ended.resolve() };
-    const keypress = (value: string, key: Key) => {
-      if (key?.ctrl && key.name === 'c' && !this.terminal) { stop(); return }
-      this.serial = this.serial.then(async () => {
-        try { this.status = ''; await this.keypress(value ?? '', key ?? {}); if (!this.stopped) await this.refresh() }
-        catch (error) { this.status = errorText(error) }
-        this.paint();
-      });
+    const screen = new AbortController();
+    let pending: ReturnType<typeof setTimeout> | undefined;
+    let latest = this.data.cursor;
+    const scheduleUpdate = () => {
+      if (pending || this.readPending || this.stopped) return;
+      pending = setTimeout(() => {
+        pending = undefined;
+        const expected = latest;
+        void this.update().then(() => {
+          if (latest !== expected && newerThan(latest, this.data.cursor)) scheduleUpdate();
+        });
+      }, 42);
     };
-    let pending: NodeJS.Timeout | undefined;
     const changed = (cursor: EventCursor) => {
       if (!newerThan(cursor, this.data.cursor)) return;
-      pending ??= setTimeout(() => { pending = undefined; void this.update() }, 42);
+      latest = cursor;
+      scheduleUpdate();
     };
     const follow = async () => {
       while (!events.signal.aborted) {
@@ -1007,55 +869,44 @@ class Tui implements WorkbenchActions {
           await this.update();
           await this.client.subscribe(changed, events.signal);
         } catch (error) {
-          if (!events.signal.aborted) { this.status = errorText(error); this.paint() }
+          if (!events.signal.aborted) { this.status = errorText(error); this.surface.repaint() }
         }
         if (!events.signal.aborted) await delay(750, undefined, { signal: events.signal }).catch(() => undefined);
       }
     };
-    const resize = () => this.paint();
-    let tail = '';
-    const decoder = new StringDecoder();
-    const bytes = (chunk: Buffer) => {
-      const value = tail + decoder.write(chunk);
-      const incomplete = value.match(/\x1b\[<[0-9;]*$/u)?.[0] ?? '';
-      const content = incomplete ? value.slice(0, -incomplete.length) : value;
-      tail = incomplete;
-      let offset = 0;
-      for (const item of content.matchAll(/\x1b\[<(\d+);(\d+);(\d+)([mM])/gu)) {
-        keyboard.write(content.slice(offset, item.index));
-        offset = item.index + item[0].length;
-        if (item[4] === 'M') this.serial = this.serial.then(async () => {
-          try { await this.pointer(Number(item[1]), Number(item[2]) - 1, Number(item[3]) - 1); await this.refresh() }
-          catch (error) { this.status = errorText(error) }
-          this.paint();
-        });
+    const input = (event: TuiInput) => {
+      if (event.kind === 'key' && event.ctrl && event.name === 'c') {
+        this.stopped = true;
+        screen.abort();
+        return;
       }
-      keyboard.write(content.slice(offset));
+      this.serial = this.serial.then(async () => {
+        if (this.stopped) return;
+        try { this.status = ''; await this.input(event) }
+        catch (error) { this.status = errorText(error) }
+        this.surface.repaint('input');
+      });
     };
-    keyboard.on('keypress', keypress);
-    process.stdin.on('data', bytes);
-    process.stdin.once('end', stop);
-    process.stdout.on('resize', resize);
-    process.once('SIGTERM', stop);
-    let following: Promise<void> | undefined;
-    try {
-      this.paint();
-      following = follow();
-      await ended.promise;
-    } finally {
+    const following = follow();
+    try { await this.surface.run({ render: frame => this.paint(frame), input }, screen.signal) }
+    finally {
+      this.stopped = true;
       events.abort();
-      if (pending) clearTimeout(pending);
+      clearTimeout(pending);
+      if (this.preferenceTimer) this.save();
+      const timeout = AbortSignal.timeout(1000);
+      this.lifetime.abort();
+      for (const { timer, write } of this.pendingDrafts.values()) {
+        clearTimeout(timer);
+        void this.writeDraft(write, timeout);
+      }
+      this.pendingDrafts.clear();
+      const settled = Promise.allSettled(this.draftWrites.values());
+      await Promise.race([settled, delay(1000, undefined, { ref: false, signal: timeout }).catch(() => undefined)]);
       await following;
-      process.stdout.off('resize', resize);
-      process.stdin.off('end', stop);
-      process.off('SIGTERM', stop);
-      process.stdin.off('data', bytes); process.stdin.setRawMode(false); process.stdin.pause();
-      keyboard.off('keypress', keypress); keyboard.destroy();
-      process.stdout.write('\x1b[0m\x1b[?1006l\x1b[?1000l\x1b[?25h\x1b[?1049l');
     }
   }
 }
-
 export async function runTui(): Promise<void> {
   const client = await clientFor('tui');
   try {
@@ -1064,6 +915,6 @@ export async function runTui(): Promise<void> {
     mkdirSync(root, { recursive: true, mode: 0o700 });
     const file = join(root, encodeURIComponent(snap.tree) + '.json');
     const drafts = await client.call<WorkbenchRecord[]>('workbench.list');
-    await new Tui(client, snap, file, drafts).run();
+    await withTuiFramework(framework => new Tui(client, snap, file, drafts, framework.createSurface(), path => framework.readAttachment(path)).run());
   } finally { await client.close() }
 }

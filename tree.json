@@ -17,6 +17,7 @@
     "@mokrew/sand.process",
     "@mokrew/sand.network",
     "@mokrew/sand.window",
+    "@mokrew/sand.tty",
     "@mokrew/sand.canvas",
     "@mokrew/sand.credentials",
     "@mokrew/growth.root",
@@ -49,6 +50,7 @@
     "@mokrew/growth.cli",
     "@mokrew/growth.desktop",
     "@mokrew/growth.web",
+    "@mokrew/growth.tui.framework",
     "@mokrew/growth.tui"
   ],
   "launchers": {

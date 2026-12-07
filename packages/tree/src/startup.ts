@@ -1,5 +1,9 @@
+import { randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { Tree } from '@mokrew/growth';
+import type { Growth } from '@mokrew/growth';
+import { tty, tuiFramework } from '@mokrew/contracts/tui';
+import type { TuiFrontend } from '@mokrew/contracts/tui';
 import { definition } from '@mokrew/growth/module';
 import type { RootContext } from '@mokrew/growth/module';
 import { receiptIssuer } from '@mokrew/trait';
@@ -85,4 +89,31 @@ export class RunningTree {
     if (this.closing) throw new Error('运行端正在退出');
     return this.client(name).dispatch(action, params, signal);
   }
+}
+
+export async function withTuiFramework<T>(use: (framework: TuiFrontend) => Promise<T>): Promise<T> {
+  const release = installation();
+  const frontend = release.components.find(part => part.kind === 'growth' && part.declaration.id === 'mokrew.tui');
+  if (!frontend) throw new Error('未安装 TUI 入口 Growth');
+  const { Soil: Environment } = load(release.soil.entry()) as { Soil: typeof Soil };
+  const { Seed: Authority } = load(release.seed.entry()) as { Seed: typeof Seed };
+  const sands = release.components.filter(part => part.kind === 'sand'
+    && part.declaration.provides.some(trait => trait.id === tty.id
+      || frontend.declaration.environment.some(need => need.trait.id === trait.id))).map(part => {
+      const implementation = load(part.entry()) as { open: Sand['open']; close?: Sand['close'] };
+      return { declaration: part.declaration, open: implementation.open, close: implementation.close };
+    });
+  const issuer = receiptIssuer();
+  const seed = new Authority(randomUUID(), release.evidence, issuer, undefined, release.version, frontend.declaration.id);
+  const soil = new Environment(sands, release.choices.sand);
+  const tree = new Tree({ seed, issuer, soil, root: frontend.declaration.id, choices: release.choices.growth });
+  try {
+    // The display Tree owns the local TTY. Its business client lives on the launcher side.
+    for (const part of release.components.filter(part => part.kind === 'growth'
+      && (part === frontend || part.declaration.provides.some(trait => trait.id === tuiFramework.id)))) {
+      const implementation = load(part.entry()) as Omit<Growth<object>, 'declaration'>;
+      tree.register({ ...implementation, declaration: part.declaration });
+    }
+    return await use(tree.startById<TuiFrontend>(frontend.declaration.id));
+  } finally { await tree.close() }
 }

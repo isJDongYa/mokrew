@@ -1,3 +1,7 @@
+import { defaultAppearance as defaultPreferences } from '@mokrew/contracts/appearance';
+import type { Appearance as Preferences } from '@mokrew/contracts/appearance';
+export { defaultPreferences };
+export type { Preferences };
 import { errorText, providerModels } from '@mokrew/contracts/schema';
 import type { Model, ToolDescription } from '@mokrew/contracts/schema';
 import type { CustomModelConfig, ProviderCatalog, ProviderPreset } from '@mokrew/contracts/model-providers';
@@ -15,8 +19,6 @@ import type { Workbench } from './web.js';
 
 export type SettingsSection = 'general' | 'browser' | 'providers';
 export type ManagementPage = 'home' | 'settings' | 'provider' | 'mcp' | 'library' | 'tools' | 'environment' | 'external-browsers' | 'computer';
-export interface Preferences { theme: 'dark' | 'light'; language: string; conversationSize: number }
-export const defaultPreferences: Preferences = { theme: 'dark', language: 'zh-CN', conversationSize: 13 };
 type State = NonNullable<Workbench['state']>;
 type Provider = State['providers'][number];
 type Server = State['mcpServers'][number];
@@ -247,9 +249,14 @@ export function createManagement(app: Workbench, dismiss: () => void) {
     feedback.setAttribute('role', 'status');
     const reset = button(app.tr('restoreDefaults'), () => { preference = { ...defaultPreferences }; sync() }, undefined, 'flat-button');
     const save = button(app.tr('save'), () => {
-      app.applyPreferences(preference);
-      savedMessage = app.tr('preferencesSaved');
-      show('settings', 'general', 'preferences-save');
+      save.disabled = true;
+      app.act(async () => {
+        try {
+          await app.applyPreferences(preference);
+          savedMessage = app.tr('preferencesSaved');
+          show('settings', 'general', 'preferences-save');
+        } finally { sync() }
+      });
     }, undefined, 'primary-button');
     save.dataset.managementFocus = 'preferences-save';
     footer.append(feedback, reset, save);

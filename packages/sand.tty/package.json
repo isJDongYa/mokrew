@@ -1,0 +1,23 @@
+{
+  "name": "@mokrew/sand.tty",
+  "version": "0.5.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.json"
+  },
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "src",
+    "sand.json"
+  ],
+  "dependencies": {
+    "@mokrew/contracts": "0.5.0"
+  }
+}
