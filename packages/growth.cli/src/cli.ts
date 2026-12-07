@@ -140,7 +140,8 @@ async function status(profile: Profile, signal: AbortSignal): Promise<Result> {
     const context = await Context.open(client, profile, signal);
     const current = context.modelContext();
     const activity = { ...sessionStatus(context.session), permission: context.permission() };
-    const draft = context.workspace ? await context.draft() : undefined;
+    const draftAvailable = context.workspace && (context.session || context.snapshot.available.homeDraftSlots);
+    const draft = draftAvailable ? await context.draft() : undefined;
     const composer = draft ? { characters: Array.from(draft.body).length, references: draft.references.length, version: draft.version } : null;
     const approvals = { pending: pendingApprovals(context.session).length, saved: savedApprovals(context).length };
     const effort = (selected?: typeof current.selection | null) => {
@@ -166,7 +167,8 @@ async function status(profile: Profile, signal: AbortSignal): Promise<Result> {
       '思考  ' + (current.model ? effort(current.selection) : '未选择'),
       '权限  ' + activity.permission,
       '授权  待处理 ' + approvals.pending + ' · 已保存 ' + approvals.saved,
-      '草稿  ' + (composer ? composer.characters + ' 字符 · ' + composer.references + ' 项引用' : '未选择工作区'),
+      '草稿  ' + (composer ? composer.characters + ' 字符 · ' + composer.references + ' 项引用'
+        : workspace ? '运行端需更新' : '未选择工作区'),
     ];
     const active = activity.activeModel;
     if (active && (active.providerId !== current.selection?.providerId || active.modelId !== current.selection?.modelId

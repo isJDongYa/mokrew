@@ -51,12 +51,19 @@ export class Context {
     this.profile.focus(this.snapshot.tree, this.state.focus, workspace, session);
   }
 
-  draftTarget() {
-    return this.session ? { kind: 'message', session: this.session.id }
-      : { kind: 'message', workspace: this.needWorkspace().id };
+  draftTarget(allocateSlot = true) {
+    if (this.session) return { kind: 'message', session: this.session.id };
+    if (!this.snapshot.available.homeDraftSlots) throw new Error('请更新运行端以使用终端独立的首页草稿');
+    const workspace = this.needWorkspace();
+    const slot = this.state.homeSlot ?? (allocateSlot ? this.profile.allocateHomeSlot(this.snapshot.tree) : undefined);
+    return { kind: 'message', workspace: workspace.id, slot };
   }
 
-  draft() { return this.call<Draft>('draft.show', this.draftTarget()) }
+  async draft(): Promise<Draft> {
+    const target = this.draftTarget(false);
+    if (target.session || target.slot) return this.call<Draft>('draft.show', target);
+    return { kind: 'message', target: 'workspace:' + target.workspace, body: '', version: 0, references: [] };
+  }
 
   numbered<T extends { id: string }>(key: string, entries: readonly T[]) {
     this.profile.update(this.snapshot.tree, next => { next.numbers[key] = entries.map(entry => entry.id) });

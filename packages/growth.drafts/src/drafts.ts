@@ -10,20 +10,31 @@ import type { Settings } from '@mokrew/growth.settings/settings';
 import type { Sessions } from '@mokrew/growth.sessions/sessions';
 import type { Store } from '@mokrew/storage';
 
+type DraftTarget = Pick<Draft, 'kind' | 'target' | 'slot'>;
 const categories = ['message', 'provider', 'settings'];
+const sameTarget = (draft: Draft, target: DraftTarget) =>
+  draft.kind === target.kind && draft.target === target.target && draft.slot === target.slot;
+const emptyDraft = (target: DraftTarget): Draft =>
+  ({ ...target, body: target.kind === 'message' ? '' : '{}', version: 0, references: [] });
 export class Drafts {
   constructor(readonly store: Store, readonly workspaces: Pick<Workspaces, 'workspace'>,
     readonly sessions: Pick<Sessions, 'get' | 'submit'>, readonly models: Pick<Models, 'setProvider' | 'validateSelection'>,
     readonly settings: Pick<Settings, 'apply' | 'protect'>, private readonly credentials: CredentialEnvironment) {}
 
-  private identify(args: Record<string, unknown>): [kind: DraftKind, target: string] {
+  private identify(args: Record<string, unknown>): DraftTarget {
     const kind = string(args.kind, '草稿类型') as DraftKind;
     if (!categories.includes(kind)) throw new Error('草稿类型无效');
-    if (kind === 'provider') return [kind, string(args.id, 'Provider ID')];
-    if (kind === 'settings') return [kind, optionalString(args.scope, '设置范围') ?? 'runtime'];
-    if (args.session !== undefined) return [kind, this.sessions.get(string(args.session, '会话')).id];
-    if (args.workspace !== undefined) return [kind, 'workspace:' + this.workspaces.workspace(string(args.workspace, '工作区')).id];
-    return [kind, 'new'];
+    const slot = optionalString(args.slot, '首页草稿位置');
+    if (slot && (kind !== 'message' || args.session !== undefined || args.workspace === undefined || !/^[\w-]{1,128}$/u.test(slot))) {
+      throw new Error('首页草稿位置无效');
+    }
+    if (kind === 'provider') return { kind, target: string(args.id, 'Provider ID') };
+    if (kind === 'settings') return { kind, target: optionalString(args.scope, '设置范围') ?? 'runtime' };
+    if (args.session !== undefined) return { kind, target: this.sessions.get(string(args.session, '会话')).id };
+    if (args.workspace !== undefined) {
+      return { kind, target: 'workspace:' + this.workspaces.workspace(string(args.workspace, '工作区')).id, slot };
+    }
+    return { kind, target: 'new' };
   }
   private expose(draft: Draft): Omit<Draft, 'secret'> & { hasKey: boolean } {
     const { secret, ...display } = draft;
@@ -62,15 +73,15 @@ export class Drafts {
     return this.store.read().drafts.map(draft => this.expose(draft));
   }
   show(args: unknown): ReturnType<Drafts['expose']> {
-    const [kind, target] = this.identify(record(args));
-    const draft = this.store.read().drafts.find(item => item.kind === kind && item.target === target);
-    return this.expose(draft ?? { kind, target, body: kind === 'message' ? '' : '{}', version: 0, references: [] });
+    const target = this.identify(record(args));
+    const draft = this.store.read().drafts.find(item => sameTarget(item, target));
+    return this.expose(draft ?? emptyDraft(target));
   }
   clear(args: unknown): { removed: boolean } {
     const data = record(args);
-    const [kind, target] = this.identify(data);
+    const target = this.identify(data);
     return this.store.write(next => {
-      const index = next.drafts.findIndex(item => item.kind === kind && item.target === target);
+      const index = next.drafts.findIndex(item => sameTarget(item, target));
       if (index < 0) return { removed: false };
       next.drafts.splice(index, 1);
       return { removed: true };
@@ -78,14 +89,15 @@ export class Drafts {
   }
   revise(args: unknown, operation: 'edit' | 'add' | 'set' | 'attach' | 'detach' | 'copy'): ReturnType<Drafts['expose']> {
     const data = record(args);
-    const [kind, target] = this.identify(data);
+    const target = this.identify(data);
+    const { kind } = target;
     return this.store.write(next => {
-      const existing = next.drafts.find(item => item.kind === kind && item.target === target);
+      const existing = next.drafts.find(item => sameTarget(item, target));
       if (data.version !== undefined && data.version !== (existing?.version ?? 0)) throw new Error('草稿已被其他命令修改，请重新打开');
       if (existing && operation === 'copy') throw new Error('已经有一份草稿，原草稿保留');
-      const draft: Draft = existing ?? { kind, target, body: kind === 'message' ? '' : '{}', version: 0, references: [] };
+      const draft = existing ?? emptyDraft(target);
       if (operation === 'copy') {
-        const source = this.sessions.get(target).turns.findLast(turn => turn.input.source.kind === 'user');
+        const source = this.sessions.get(target.target).turns.findLast(turn => turn.input.source.kind === 'user');
         if (!source) throw new Error('找不到可复制的开轮用户消息');
         draft.body = source.input.text;
         draft.references = [...source.input.references];
@@ -131,11 +143,12 @@ export class Drafts {
 
   async submit(args: unknown): Promise<unknown> {
     const data = record(args);
-    const [kind, target] = this.identify(data);
+    const identity = this.identify(data);
+    const { kind, target, slot } = identity;
     const model = kind === 'message' && data.model !== undefined ? this.models.validateSelection(data.model) : undefined;
     const requestId = kind === 'message' ? optionalString(data.requestId, '请求 ID') : undefined;
     const draft = this.store.write(next => {
-      const saved = next.drafts.find(item => item.kind === kind && item.target === target);
+      const saved = next.drafts.find(item => sameTarget(item, identity));
       if (!saved) throw new Error('没有可提交的草稿');
       if (data.version !== undefined && data.version !== saved.version) throw new Error('草稿版本已变化');
       if (requestId && next.receipts.some(receipt => receipt.requestId === requestId)) throw new Error('请求 ID 已有回执');
@@ -151,7 +164,7 @@ export class Drafts {
         text: draft.body, references: draft.references, language: data.language, permissionMode: data.permissionMode,
         requestId: draft.submission!.requestId,
         mode: data.replace === true ? 'replace' : 'send',
-        commandDraft: { version: draft.version },
+        commandDraft: { version: draft.version, slot },
         expectedTurnId: draft.copyFrom?.turnId, expectedInputId: draft.copyFrom?.requestId,
       }, undefined, false, model);
     } else {
@@ -162,7 +175,7 @@ export class Drafts {
       else result = this.settings.apply(values, target, draft.submission!.requestId);
     }
     this.store.write(next => {
-      next.drafts = next.drafts.filter(item => item.kind !== kind || item.target !== target
+      next.drafts = next.drafts.filter(item => !sameTarget(item, identity)
         || item.version !== draft.version || item.submission?.requestId !== draft.submission?.requestId);
     });
     return result;

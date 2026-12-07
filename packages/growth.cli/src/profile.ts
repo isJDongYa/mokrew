@@ -4,6 +4,7 @@ import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { PermissionMode, Receipt, Thinking, Workspace } from '@mokrew/contracts/schema';
 import { storagePaths } from '@mokrew/tree/transport';
+import { terminalContext } from './terminal-context.js';
 
 interface Focus {
   version: string;
@@ -26,12 +27,14 @@ interface Submission {
 interface ProfileState {
   tree?: string;
   focus?: Focus;
+  homeSlot?: string;
   choices: Record<string, Choice>;
   permissions: Record<string, PermissionMode>;
   numbers: Record<string, string[]>;
   submissions: Record<string, Submission>;
 }
 
+const digest = (...parts: unknown[]) => createHash('sha256').update(JSON.stringify(parts)).digest('hex');
 const empty = (tree?: string): ProfileState => ({ tree, choices: {}, permissions: {}, numbers: {}, submissions: {} });
 export const pageKey = (workspaceId: string, sessionId?: string) => sessionId ? 'session:' + sessionId : 'home:' + workspaceId;
 
@@ -41,7 +44,7 @@ export class Profile {
 
   constructor(endpoint?: string) {
     this.file = join(storagePaths().profiles, 'cli', 'state.sqlite3');
-    this.key = endpoint ? createHash('sha256').update(endpoint).digest('hex') : 'local';
+    this.key = digest(endpoint, terminalContext());
   }
 
   private readFrom(db: DatabaseSync) {
@@ -73,6 +76,10 @@ export class Profile {
       db.exec('COMMIT');
       return result;
     } finally { db.close() }
+  }
+
+  allocateHomeSlot(tree: string) {
+    return this.update(tree, next => next.homeSlot ??= randomUUID());
   }
 
   focus(tree: string, expected: Focus | undefined, workspace: Workspace, session?: Focus['session']) {

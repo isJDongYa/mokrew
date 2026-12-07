@@ -541,6 +541,7 @@ test('standalone CLI saves input, detaches from a live reply and waits again', {
     rmSync(folder, { recursive: true, force: true, maxRetries: 5 });
   });
   const env = { ...process.env, MOKREW_DATA_DIR: folder, MOKREW_RUNTIME_URL: '', MOKREW_RUNTIME_TOKEN: '' };
+  env.MOKREW_CLI_CONTEXT = 'interactive-fixture';
   const cli = makeCli(env);
   assert.equal((await cli.command('status')).state, 'offline');
   assert.equal(existsSync(address), false);
@@ -1403,7 +1404,8 @@ test('CLI uses numbered workspace, session and model selections and limits appro
   const host = await Host.open(join(folder, 'data'));
   t.after(async () => { try { await host.close() } finally { rmSync(folder, { recursive: true, force: true }) } });
   const env = { ...process.env, MOKREW_DATA_DIR: join(folder, 'client'), MOKREW_RUNTIME_URL: host.address.url, MOKREW_RUNTIME_TOKEN: host.token };
-  const { command, fromStdin } = makeCli(env);
+  const { command, fromStdin } = makeCli({ ...env, MOKREW_CLI_CONTEXT: 'first-terminal' });
+  const { command: second } = makeCli({ ...env, MOKREW_CLI_CONTEXT: 'second-terminal' });
   const defaultId = host.runtime.snapshot().defaultWorkspaceId;
   const status = await command('status');
   assert.equal(status.tree, host.runtime.store.read().treeId);
@@ -1414,6 +1416,9 @@ test('CLI uses numbered workspace, session and model selections and limits appro
   const workspaces = await command('workspace', 'list');
   assert.deepEqual(workspaces.map(item => [item.number, item.id]), [[1, defaultId], [2, workspace.id]]);
   await command('ws', 'use', '2');
+  assert.equal((await second('status')).workspace.id, defaultId);
+  await assert.rejects(second('workspace', 'use', '2'), /请先运行/u);
+  await second('workspace', 'use', workspace.id);
   assert.equal((await command('session', 'new')).workspaceId, workspace.id);
   await assert.rejects(command('message', 'send'), /草稿为空/);
   assert.deepEqual(await command('session', 'list'), []);
@@ -1438,6 +1443,9 @@ test('CLI uses numbered workspace, session and model selections and limits appro
   await command('thinking', 'use', '3');
 
   await command('msg', 'with a file');
+  await second('provider', 'use', 'remote-fixture');
+  await second('message', 'another terminal draft');
+  assert.equal((await command('message')).body, 'with a file');
   await command('ref', 'Fixture File.txt');
   await command('reference', 'list');
   await command('reference', 'remove', '1');
@@ -1448,6 +1456,12 @@ test('CLI uses numbered workspace, session and model selections and limits appro
   assert.equal(ready.draft.references, 1);
   const sent = await command('message', 'send');
   assert.equal(sent.reply, 'fixture answer');
+  assert.equal((await second('status')).session.state, 'home');
+  assert.equal((await second('message')).body, 'another terminal draft');
+  const sibling = await second('message', 'send');
+  assert.equal(sibling.reply, 'fixture answer');
+  assert.notEqual(sibling.sessionId, sent.sessionId);
+  assert.equal((await command('status')).session.id, sent.sessionId);
   const round = (await command('ss', 'ct'))[0];
   assert.equal(round.references[0].path, realpathSync(attachment));
   assert.equal((await command('session', 'content', 'list'))[0].number, 1);
@@ -1466,9 +1480,9 @@ test('CLI uses numbered workspace, session and model selections and limits appro
   await host.runtime.sessions.waitRequest(requestId, wait());
   const [rule] = await command('approval', 'list');
   assert.equal(rule.sessionId, sent.sessionId);
-  const other = await host.runtime.dispatch('session.new', { name: 'Other session', workspace: workspace.id });
+  assert.deepEqual(await second('approval', 'list'), []);
   const sessions = await command('ss', 'list');
-  await command('ss', 'use', String(sessions.find(item => item.id === other.id).number));
+  await command('ss', 'use', String(sessions.find(item => item.id === sibling.sessionId).number));
   assert.deepEqual(await command('approval', 'list'), []);
   await assert.rejects(command('approval', 'revoke', rule.id), /当前会话没有该授权条目/);
   await command('ss', 'use', sent.sessionId);

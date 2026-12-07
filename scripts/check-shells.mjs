@@ -4,6 +4,8 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { delimiter, join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { promisify } from 'node:util';
+import { setTimeout as delay } from 'node:timers/promises';
+import { spawn as spawnTerminal } from 'node-pty';
 import { Host } from '../dist/tree/node_modules/@mokrew/tree/dist/transport.js';
 
 const run = promisify(execFile);
@@ -19,7 +21,7 @@ try {
   for (const name of ['mokrew', 'mk']) writeFileSync(join(folder, name), '#!/bin/sh\nexec ' + invocation + ' "$@"\n', { mode: 0o700 });
   for (const shell of ['zsh', 'bash']) {
     const call = script => run(shell, shell === 'zsh' ? ['-f', '-ec', script]
-      : ['--noprofile', '--norc', '-ec', script], { env, timeout: 18_000 });
+      : ['--noprofile', '--norc', '-ec', script], { env: { ...env, MOKREW_CLI_CONTEXT: 'shell-check-' + shell }, timeout: 18_000 });
     const { stdout: listing } = await call('mk ws list --json');
     const [workspace] = JSON.parse(listing);
     assert.equal(workspace.number, 1);
@@ -30,8 +32,56 @@ try {
     assert.match((await call('mk ss ct --help')).stdout, /mokrew session content/u);
     await call('mokrew message clear');
   }
-  console.log('Verified canonical commands, aliases, and literal draft text in zsh and bash.');
+  const workspace = host.runtime.snapshot().defaultWorkspaceId;
+  const sessions = await Promise.all(['First terminal', 'Second terminal'].map(name =>
+    host.runtime.dispatch('session.new', { name, workspace })));
+  const terminals = sessions.map((session, index) => openShell(session.id, 'draft-' + index));
+  try {
+    await Promise.all(terminals.map(terminal => terminal.waitFor('draft-ready')));
+    for (const terminal of terminals) terminal.advance();
+    await Promise.all(terminals.map(terminal => terminal.waitFor('focus-ready')));
+    for (const terminal of terminals) terminal.advance();
+    for (const [index, terminal] of terminals.entries()) {
+      const [draft, status] = await terminal.result();
+      assert.equal(draft.body, 'draft-' + index);
+      assert.equal(status.session.id, sessions[index].id);
+      assert.equal(status.runtime.pid, host.address.pid);
+    }
+  } finally { for (const terminal of terminals) terminal.close() }
+  console.log('Verified aliases in zsh and bash and independent drafts and sessions in two terminal shells.');
 } finally {
   await host.close();
   rmSync(folder, { recursive: true, force: true });
+}
+
+function openShell(sessionId, body) {
+  const script = [
+    'mk ss new', 'mk msg ' + body, 'printf "draft-ready\\n"', 'read -r line',
+    'mk message --json', 'mk session use ' + sessionId, 'printf "focus-ready\\n"', 'read -r line',
+    'mk status --json',
+  ].join('\n');
+  const terminal = spawnTerminal('bash', ['--noprofile', '--norc', '-ec', script], {
+    env: { ...env, MOKREW_CLI_CONTEXT: '' }, name: 'xterm-256color', cols: 120, rows: 24,
+  });
+  let output = '';
+  let exit;
+  terminal.onData(chunk => { output += chunk });
+  terminal.onExit(result => { exit = result.exitCode });
+  const timer = AbortSignal.timeout(20_000);
+  const until = async (ready) => {
+    while (!ready()) await delay(30, undefined, { signal: timer });
+  };
+  return {
+    advance() { terminal.write('\r') },
+    close() { if (exit === undefined) terminal.kill() },
+    async waitFor(marker) {
+      await until(() => output.includes(marker) || exit !== undefined);
+      assert.ok(output.includes(marker), output);
+    },
+    async result() {
+      await until(() => exit !== undefined);
+      assert.equal(exit, 0, output);
+      return output.split(/\r?\n/u).filter(line => line.startsWith('{')).map(line => JSON.parse(line));
+    },
+  };
 }

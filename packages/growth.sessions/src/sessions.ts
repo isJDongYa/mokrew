@@ -442,7 +442,7 @@ export class Sessions {
       if (data.commandDraft !== undefined) {
         const submitted = record(data.commandDraft);
         const target = reference ? session.id : optionalString(data.workspace, '工作区') ? 'workspace:' + session.workspaceId : 'new';
-        next.drafts = next.drafts.filter(draft => draft.kind !== 'message' || draft.target !== target
+        next.drafts = next.drafts.filter(draft => draft.kind !== 'message' || draft.target !== target || draft.slot !== submitted.slot
           || draft.version !== submitted.version || draft.submission?.requestId !== requestId);
       }
       if (delegation) originating!.children.push({ sessionId: session.id, requestId });

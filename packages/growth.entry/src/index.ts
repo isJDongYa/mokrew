@@ -28,7 +28,7 @@ function project(state: Sources, version: string, data: Store, tree: Tree, actio
     mcpServers: state.mcp.list(), browser: state.browser.list(), externalBrowsers: state.browser.externalBrowsers(), ...state.terminals.snapshot(),
     peers: state.peers.display(), extensions: state.extensions.display(), environment: state.environment.snapshot(),
     available: { actions, views: [...new Set(declarations.flatMap(growth => growth.views ?? []))],
-      tools: state.toolkit.available().map(tool => tool.name) },
+      tools: state.toolkit.available().map(tool => tool.name), homeDraftSlots: true },
   };
 }
 export interface Entry {

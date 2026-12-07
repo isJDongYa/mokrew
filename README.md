@@ -43,7 +43,7 @@ GitHub Actions 在三个目标平台构建和运行测试。`v<版本>` 标签�
 
 ### 命令行
 
-CLI 会记住当前工作区和会话。`session new` 打开当前工作区的会话首页，首条草稿被接收时才创建会话。列表里的序号可以直接用于对应的选择命令。
+每个终端会记住各自的工作区、会话、模型选择、列表编号和会话首页草稿。不同终端可以共用同一个运行端，也可以各自进入不同的会话。`session new` 打开当前工作区的会话首页，首条草稿被接收时才创建会话。列表里的序号可以直接用于对应的选择命令。
 
 ```sh
 mokrew workspace list
@@ -64,4 +64,4 @@ mokrew message send
 
 `mokrew approval pending` 列出当前会话待处理的授权。用 `mokrew status` 查看当前工作区、会话、模型、授权和草稿。CLI 优先连接已有运行端，需要时会在本机后台启动运行端。
 
-运行 `mokrew --help` 或 `mokrew <命令> --help` 查看完整用法。简写包括 `ws`、`ss`、`msg`、`ref` 和 `session ct`。
+运行 `mokrew --help` 或 `mokrew <命令> --help` 查看完整用法。需要让多次脚本调用共用一个上下文时，可设置相同的 `MOKREW_CLI_CONTEXT`。简写包括 `ws`、`ss`、`msg`、`ref` 和 `session ct`。
