@@ -24,6 +24,10 @@ const optionalMaxEffort = ['none', ...maxEffort];
 const optionalExtendedEffort = ['none', ...standardEffort, 'xhigh'];
 const deepseekEffort = ['low', 'high', 'max'];
 const geminiFlashEffort = ['minimal', ...standardEffort];
+const gpt62Limits = { contextWindow: 1_050_000, inputLimit: 922_000, outputLimit: 128_000, vision: true };
+const gpt62Thinking: ThinkingCapability = { reasoning: true, adjustable: true, levels: maxEffort,
+  outputTokensByLevel: { high: 16_384, xhigh: 24_576, max: 32_768 } };
+const gemini31Limits = { inputLimit: 1_048_576, outputLimit: 65_536, vision: true };
 const qwenModels = [
   effort('qwen4-max', ['none', 'low', 'high', 'xhigh']),
   effort('qwen3.8-flash', ['none', 'low', 'medium', 'xhigh']),
@@ -71,8 +75,8 @@ const presets: Record<ProviderPreset['group'], readonly Omit<ProviderPreset, 'gr
   ],
   international: [
     { id: 'openai', name: 'OpenAI', protocol: 'openai-responses', url: 'https://api.openai.com/v1', models: [
-      effort('gpt-6.2-sol', maxEffort, { label: 'GPT-6.2 Sol', vision: true, contextWindow: 1_050_000, outputLimit: 128_000 }),
-      effort('gpt-6.2-astra', maxEffort, { label: 'GPT-6.2 Astra', vision: true, contextWindow: 1_050_000, outputLimit: 128_000 }),
+      model('gpt-6.2-sol', gpt62Thinking, { label: 'GPT-6.2 Sol', ...gpt62Limits }),
+      model('gpt-6.2-astra', gpt62Thinking, { label: 'GPT-6.2 Astra', ...gpt62Limits }),
       effort('gpt-6.1-sol', maxEffort), effort('gpt-6.1-terra', optionalMaxEffort),
       effort('gpt-6-astra', maxEffort), effort('gpt-6-sol', optionalMaxEffort), effort('gpt-6-luna', optionalMaxEffort),
       effort('gpt-5.6', optionalMaxEffort), effort('gpt-5.6-sol', optionalMaxEffort),
@@ -91,8 +95,8 @@ const presets: Record<ProviderPreset['group'], readonly Omit<ProviderPreset, 'gr
       model('claude-haiku-4-5'),
     ] },
     { id: 'gemini', name: 'Google Gemini', protocol: 'gemini-generate', url: 'https://generativelanguage.googleapis.com/v1beta', models: [
-      effort('gemini-3.1-flash-lite', geminiFlashEffort, { vision: true }), effort('gemini-3.5-flash-lite', geminiFlashEffort, { vision: true }),
-      effort('gemini-3.1-pro-preview', standardEffort, { vision: true }),
+      effort('gemini-3.1-flash-lite', geminiFlashEffort, gemini31Limits), effort('gemini-3.5-flash-lite', geminiFlashEffort, { vision: true }),
+      effort('gemini-3.1-pro-preview', standardEffort, gemini31Limits),
     ] },
     { id: 'vertex-express', name: 'Google Vertex AI Express', protocol: 'gemini-generate',
       url: 'https://aiplatform.googleapis.com/v1/publishers/google', models: [model('gemini-2.5-flash', { reasoning: true, adjustable: false }, { vision: true })] },

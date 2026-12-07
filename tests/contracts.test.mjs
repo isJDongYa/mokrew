@@ -3,12 +3,40 @@ import { test } from 'node:test';
 import iconv from 'iconv-lite';
 import { fileKind } from '../dist/tree/node_modules/@mokrew/contracts/dist/file-format.js';
 import { decoded, encoded } from '../dist/tree/node_modules/@mokrew/contracts/dist/file-text.js';
-import { complete, requestFor } from '../dist/tree/node_modules/@mokrew/growth.models.providers/dist/model-wire.js';
+import { complete, requestBudget, requestFor } from '../dist/tree/node_modules/@mokrew/growth.models.providers/dist/model-wire.js';
 import { catalogModels, modelRequestPath, providerCatalog } from '../dist/tree/node_modules/@mokrew/growth.models.providers/dist/catalog.js';
 import { validateSelection } from '../dist/tree/node_modules/@mokrew/growth.models.providers/dist/providers.js';
 import { changeLayout, extent, initialLayout, menuRect, sessionTreeRows, showSession, syncSessionTabs, tabKey, validLayout, visibleDocks, withDefaultDocks } from '../dist/tree/node_modules/@mokrew/workbench/dist/workbench.js';
 import { changeWindowLayout, displayedDocks, dockNumbers, importWindowLayout, initialWindowLayout,
   occupiedDocks, upgradeWindowLayout, validWindowLayout } from '../dist/tree/node_modules/@mokrew/workbench/dist/window-layout.js';
+
+const budgetEndpoint = { url: 'http://localhost/v1', protocol: 'openai-chat' };
+const contextTarget = model => ({ model, budget: output => requestBudget(budgetEndpoint, model, undefined, output) });
+
+test('model request budgets apply the actual output cap and independent input limit', () => {
+  const model = { id: 'fixture', label: 'Fixture', contextWindow: 128_000, inputLimit: 120_000, outputLimit: 32_000,
+    thinking: { outputTokensByLevel: { high: 16_384 } } };
+  assert.deepEqual(requestBudget(budgetEndpoint, model), { inputBudget: 116_208, outputBudget: 8192 });
+  assert.deepEqual(requestBudget(budgetEndpoint, model, { level: 'high' }), { inputBudget: 108_016, outputBudget: 16_384 });
+  assert.deepEqual(requestBudget(budgetEndpoint, model, undefined, { outputTokens: 40_000 }),
+    { inputBudget: 92_400, outputBudget: 32_000 });
+  assert.deepEqual(requestBudget(budgetEndpoint, { ...model, contextWindow: undefined, inputLimit: 64_000 }, { level: 'high' }),
+    { inputBudget: 62_080, outputBudget: 16_000 });
+  assert.deepEqual(requestBudget(budgetEndpoint, { ...model, contextWindow: 8192, inputLimit: undefined }),
+    { inputBudget: 5898, outputBudget: 2048 });
+  assert.deepEqual(requestBudget(budgetEndpoint, { id: 'unknown', label: 'Unknown', thinking: {} }),
+    { inputBudget: 27_688, outputBudget: 4096 });
+
+  const anthropic = { url: 'https://api.anthropic.com/v1', protocol: 'anthropic-messages' };
+  const thinking = { budget: 12_000 };
+  const summary = requestBudget(anthropic, model, thinking, { summaryTokens: 512 });
+  assert.deepEqual(summary, { inputBudget: 111_888, outputBudget: 12_512 });
+  const { body } = requestFor(anthropic, model, { select: { thinking }, system: '', messages: [], tools: [], budget: summary.outputBudget });
+  assert.equal(body.max_tokens, 12_512);
+  assert.deepEqual(body.thinking, { type: 'enabled', budget_tokens: 12_000 });
+  assert.deepEqual(requestBudget(anthropic, model, { ...thinking, mode: 'auto' }), { inputBudget: 116_208, outputBudget: 8192 });
+  assert.throws(() => requestBudget(anthropic, model, thinking, { outputTokens: 12_000 }), /无法容纳思考额度/);
+});
 
 test('workspace files recognize image and PDF signatures and keep legacy text data when saving', () => {
   assert.deepEqual(fileKind('scan', Buffer.from('89504e470d0a1a0a', 'hex')), { kind: 'image', mime: 'image/png' });
@@ -587,7 +615,7 @@ test('history plans past the 88% waterline and uses one raw or mixed request to 
   const { compressionSystemPrompt } = await import('../dist/tree/node_modules/@mokrew/growth.agent/dist/history-compression.js');
   const builder = new ContextBuilder({});
   const selected = { providerId: 'fixture', modelId: 'small' };
-  const model = { id: 'small', label: 'Small', contextWindow: 4300, outputLimit: 850, thinking: {} };
+  const model = { id: 'small', label: 'Small', contextWindow: 4433, outputLimit: 850, thinking: {} };
   const turn = (index, active = false, size = active ? 80 : 880) => ({
     id: 'turn-' + index, status: active ? 'running' : 'complete', stage: 'model', model: selected,
     input: { source: { kind: 'user' }, text: 'marker-' + index, prompt: 'marker-' + index + ' ' + 'x'.repeat(size), references: [] },
@@ -605,12 +633,14 @@ test('history plans past the 88% waterline and uses one raw or mixed request to 
     return { text: JSON.stringify({ points: ['Decisions and verified outcomes'], summary: 'Carry this result forward.' }), calls: [] };
   };
   const session = sessionOf(11);
-  const initial = await builder.build(session, selected, { ...model, contextWindow: 10000 }, [], signal, summarize);
+  const initial = await builder.build(session, selected, contextTarget({ ...model, contextWindow: 10000 }), [], signal, summarize);
   const boundary = Math.ceil(initial.estimate / .88);
-  const atBoundary = await builder.build(session, selected, { ...model, contextWindow: boundary + model.outputLimit }, [], signal, summarize);
+  const boundaryTarget = contextTarget({ ...model, contextWindow: 10000, inputLimit: Math.ceil(boundary / .97) });
+  const atBoundary = await builder.build(session, selected, boundaryTarget, [], signal, summarize);
   assert.equal(atBoundary.estimate, Math.floor(atBoundary.inputBudget * .88));
   assert.deepEqual(requests, []);
-  const first = await builder.build(session, selected, model, [], signal, summarize);
+  const target = contextTarget(model);
+  const first = await builder.build(session, selected, target, [], signal, summarize);
   assert.equal(first.system, session.systemPrompt);
   assert.equal(first.inputBudget, 3450);
   assert.ok(first.estimate < first.inputBudget * .25);
@@ -619,7 +649,7 @@ test('history plans past the 88% waterline and uses one raw or mixed request to 
   assert.ok(first.messages[0].text.startsWith('[HISTORY SUMMARY'));
   assert.deepEqual(first.messages.slice(-3).map(message => message.text.split(' ')[0]), ['marker-8', 'marker-9', 'marker-10']);
   const expanded = sessionOf(21, first.summaries);
-  const second = await builder.build(expanded, selected, model, [], signal, summarize);
+  const second = await builder.build(expanded, selected, target, [], signal, summarize);
   assert.equal(requests.length, 2);
   const mixed = requests[1].messages[0].text;
   assert.match(mixed, /\[SOURCE SUMMARIES AND HISTORY\][\s\S]*Carry this result forward[\s\S]*marker-10/);
@@ -627,23 +657,23 @@ test('history plans past the 88% waterline and uses one raw or mixed request to 
   assert.ok(second.estimate < second.inputBudget * .25);
   assert.deepEqual(second.summaries[1].sourceSummaries, [first.summaries[0].sourceVersion]);
   assert.deepEqual(second.summaries[0], first.summaries[0]);
-  const repeated = await builder.build({ ...expanded, summaries: second.summaries }, selected, model, [], signal, summarize);
+  const repeated = await builder.build({ ...expanded, summaries: second.summaries }, selected, target, [], signal, summarize);
   assert.equal(requests.length, 2);
   assert.deepEqual(repeated.messages, second.messages);
-  const wider = { ...model, contextWindow: 6600, outputLimit: 3150 };
+  const wider = { ...model, contextWindow: 6805, outputLimit: 3150 };
   const rawAgain = [];
-  const rebuilt = await builder.build(expanded, selected, wider, [], signal, async request => {
+  const rebuilt = await builder.build(expanded, selected, contextTarget(wider), [], signal, async request => {
     rawAgain.push(request.messages[0].text);
     assert.ok(estimate(request.system, request.messages, []) + request.budget <= wider.contextWindow);
     return { text: JSON.stringify({ points: ['Rebuilt from original evidence'], summary: 'Keep the original facts.' }), calls: [] };
-  });
+  }, undefined, wider.outputLimit);
   assert.equal(rebuilt.inputBudget, second.inputBudget);
   assert.equal(rawAgain.length, 1);
   assert.match(rawAgain[0], /\[RAW HISTORY\][\s\S]*marker-0/);
   assert.deepEqual(rebuilt.summaries.at(-1).sourceSummaries, []);
   const tooLarge = turn(0, true, 12000);
-  await assert.rejects(builder.build({ ...session, turns: [tooLarge], activeTurnId: 'turn-0' }, selected, model, [], signal, summarize), /超出模型输入预算/);
-  await assert.rejects(builder.build(sessionOf(15), selected, model, [], signal, async () => ({ text: 'invalid output', calls: [] })), /摘要失败/);
+  await assert.rejects(builder.build({ ...session, turns: [tooLarge], activeTurnId: 'turn-0' }, selected, target, [], signal, summarize), /超出模型输入预算/);
+  await assert.rejects(builder.build(sessionOf(15), selected, target, [], signal, async () => ({ text: 'invalid output', calls: [] })), /摘要失败/);
   assert.equal(session.turns[0].input.text, 'marker-0');
 });
 
@@ -667,7 +697,8 @@ test('small context compacts recent turns and closed active blocks while keeping
     return { text: JSON.stringify({ points: ['Verified finding'], summary: 'Keep the finding.' }), calls: [] };
   };
   const signal = new AbortController().signal;
-  const context = await builder.build(session, selected, model, [], signal, summarize);
+  const target = contextTarget(model);
+  const context = await builder.build(session, selected, target, [], signal, summarize);
   assert.equal(requests.length, 2);
   assert.ok(context.estimate < context.inputBudget * .25);
   assert.deepEqual(context.summaries.map(({ turnIds, blocks }) => [turnIds, blocks]), [
@@ -680,7 +711,7 @@ test('small context compacts recent turns and closed active blocks while keeping
 
   const follow = { ...session, summaries: context.summaries, turns: [session.turns[0],
     { ...session.turns[1], steps: [...session.turns[1].steps, step('follow-up', 50)] }] };
-  const replay = await builder.build(follow, selected, model, [], signal, summarize);
+  const replay = await builder.build(follow, selected, target, [], signal, summarize);
   assert.equal(requests.length, 2);
   assert.deepEqual(replay.summaries, context.summaries);
   assert.equal(replay.messages.at(-1).callId, 'follow-up');
@@ -696,7 +727,7 @@ test('an oversized history batch plans nested summaries that fit the compression
     input: { prompt: 'record ' + index + ' ' + 'z'.repeat(index === 20 ? 20 : 2000), source: { kind: 'user' }, references: [] },
   }));
   const requests = new Set();
-  const result = await builder.build({ systemPrompt: 'Task', activeTurnId: 't-20', turns }, selected, model, [],
+  const result = await builder.build({ systemPrompt: 'Task', activeTurnId: 't-20', turns }, selected, contextTarget(model), [],
     new AbortController().signal, async request => {
       const range = request.messages[0].text.split('\n')[1];
       assert.ok(!requests.has(range), range);
@@ -724,15 +755,15 @@ test('provider input usage calibrates the conversation and compression budgets i
   let session = { systemPrompt: 'Task', activeTurnId: 'turn-10', turns };
   const factors = [];
   const agent = new Agent({ build: (...args) => {
-    factors.push(args.at(-1));
+    factors.push(args[6]);
     return builder.build(...args);
-  } }, { info: () => model, request: async (_selection, request) => {
+  } }, { prepareRequest: () => ({ ...contextTarget(model), request: async request => {
     const tokens = estimate(request.system, request.messages, request.tools);
     if (request.system === compressionSystemPrompt) return {
       text: JSON.stringify({ points: ['Evidence summarized'], summary: 'Retain the decision.' }), calls: [], usage: { input: tokens * 3 },
     };
     return { text: 'ok', calls: [], usage: { input: tokens * 2 } };
-  } }, { available: () => [] });
+  } }) }, { available: () => [] });
   const values = [];
   const ready = context => { session = { ...session, summaries: context.summaries }; values.push(context.estimate) };
   const signal = new AbortController().signal;

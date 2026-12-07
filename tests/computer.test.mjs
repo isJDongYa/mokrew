@@ -266,7 +266,9 @@ test('model context sends the latest desktop image and retains tool transcripts 
   const turn = (id, items) => ({ id, model: selector, input: { source: { kind: 'user' }, text: id, prompt: id, references: [] },
     steps: items.map(tool => ({ kind: 'assistant', text: '', tools: [tool] })) });
   const session = { ...ctx.session, activeTurnId: 'active', turns: [turn('complete', calls.slice(0, 1)), turn('active', calls.slice(1))] };
-  const { messages, system, estimate: tokens } = await builder.build(session, selector, model, [], ctx.signal,
+  const { requestBudget } = await import('../dist/tree/node_modules/@mokrew/growth.models.providers/dist/model-wire.js');
+  const target = { model, budget: output => requestBudget({ url: 'http://localhost/v1', protocol: 'openai-chat' }, model, undefined, output) };
+  const { messages, system, estimate: tokens } = await builder.build(session, selector, target, [], ctx.signal,
     () => assert.fail('Fixture should fit without a summary'));
   assert.deepEqual(readBytes, ['latest-shot', 'rendered-chart']);
   const previews = messages.flatMap(message => message.images ?? []);

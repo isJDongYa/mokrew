@@ -1,7 +1,8 @@
-import type { ContextOptions, HistorySummary, ImagePart, Input, Model, ModelMessage, ModelReply, ModelSelection, Session, ToolDescription, Turn, Workspace } from '@mokrew/contracts/schema';
+import type { ContextOptions, HistorySummary, ImagePart, Input, ModelMessage, ModelReply, ModelSelection, Session, ToolDescription, Turn, Workspace } from '@mokrew/contracts/schema';
 import { resourceReferenceIds } from '@mokrew/contracts/references';
 import { projectHistory, type HistoryBlock } from './history-compression.js';
 import { estimate, type InputEstimate } from './context-size.js';
+import type { Models } from '@mokrew/growth.models/models';
 import type { Resources } from '@mokrew/growth.resources/resources';
 
 export { estimate } from './context-size.js';
@@ -89,8 +90,9 @@ export class ContextBuilder {
     return result;
   }
 
-  async build(session: Session, select: ModelSelection, model: Model, tools: ToolDescription[], signal: AbortSignal,
-    summarize: (options: ContextOptions) => Promise<ModelReply>, estimates: InputEstimate = { conversation: 1, compression: 1 }):
+  async build(session: Session, select: ModelSelection, target: Pick<ReturnType<Models['prepareRequest']>, 'model' | 'budget'>,
+    tools: ToolDescription[], signal: AbortSignal, summarize: (options: ContextOptions) => Promise<ModelReply>,
+    estimates: InputEstimate = { conversation: 1, compression: 1 }, output?: number):
   Promise<{ system: string; messages: ModelMessage[]; estimate: number; inputBudget: number; outputBudget: number; summaries: HistorySummary[] }> {
     const workspace = session.workspaceId && this.workspace?.(session.workspaceId);
     const system = workspace ? session.systemPrompt + '\n\n[WORKSPACE]\n' + JSON.stringify({
@@ -99,10 +101,8 @@ export class ContextBuilder {
     const active = session.turns.find(turn => turn.id === session.activeTurnId);
     const turn = active ?? session.turns.at(-1);
     const current = { turn, input: turn?.steps.findLast(step => step.kind === 'supplement')?.input ?? turn?.input };
-    const window = model.contextWindow ?? 32768;
-    const outputBudget = model.outputLimit ?? Math.min(4096, Math.floor(window / 4));
-    const limit = window - outputBudget;
-    if (limit < 1) throw new Error('模型上下文预算无效');
+    const { model } = target;
+    const { inputBudget, outputBudget } = target.budget(output === undefined ? undefined : { outputTokens: output });
     if (model.vision === false) {
       const scope = { workspaceId: session.workspaceId, sessionId: session.id };
       const inputs = active ? [active.input, ...active.steps.flatMap(step => step.kind === 'supplement' ? [step.input] : [])] : [];
@@ -112,8 +112,9 @@ export class ContextBuilder {
     }
     const blocks = this.history(session, select, current, model.vision !== false);
     const { messages, summaries } = await projectHistory({ session, select, signal, system, tools, blocks,
-      inputBudget: limit, compressionWindow: window, outputLimit: Math.min(outputBudget, 1500), request: summarize, estimates });
+      inputBudget, compressionBudget: summaryTokens => target.budget({ summaryTokens }),
+      outputLimit: Math.min(outputBudget, 1500), request: summarize, estimates });
     return { system, messages, estimate: Math.ceil(estimate(system, messages, tools) * estimates.conversation),
-      inputBudget: limit, outputBudget, summaries };
+      inputBudget, outputBudget, summaries };
   }
 }

@@ -1,10 +1,10 @@
 import { jsonFrames } from '@mokrew/contracts/streams';
 import { randomUUID } from 'node:crypto';
-import type { ProviderEndpoint } from '@mokrew/contracts/model-providers';
+import type { ModelOutputRequest, ModelRequestBudget, ProviderEndpoint } from '@mokrew/contracts/model-providers';
 import type { ContextOptions, Model, ModelCall, ModelMessage, ModelReply, Thinking, ToolResult, Usage } from '@mokrew/contracts/schema';
 import { joinReasoning, reasoningFromContinuation, reasoningParts } from '@mokrew/contracts/model-reasoning';
 import { modelRequestPath } from './catalog.js';
-import { endpoint, headersFor, providerErrorMessage, requestFailure, serviceOf } from './providers.js';
+import { apiUrl, endpoint, headersFor, providerErrorMessage, requestFailure, serviceOf } from './providers.js';
 import { array, integer, obj, str } from '@mokrew/contracts/json-values';
 import type { Obj } from '@mokrew/contracts/json-values';
 
@@ -20,9 +20,10 @@ function at(record: Obj, path: string, value: unknown): void {
   target[last] = value;
 }
 
-function applyThinking(body: Obj, provider: ProviderEndpoint, model: Model, thinking?: Thinking): void {
-  if (!thinking) return;
+function applyThinking(body: Obj, provider: ProviderEndpoint, model: Model, thinking?: Thinking): number {
+  if (!thinking) return 0;
   const { level, mode, budget } = thinking;
+  let fixedBudget = budget ?? 0;
   const fields = model.thinking.fields ?? {};
   if (level !== undefined && fields.level) at(body, fields.level, level);
   if (mode !== undefined && fields.mode) {
@@ -48,8 +49,9 @@ function applyThinking(body: Obj, provider: ProviderEndpoint, model: Model, thin
     case 'anthropic-messages':
       if (level !== undefined && !fields.level) at(body, 'output_config.effort', level);
       if ((!fields.mode && mode !== undefined) || (!fields.budget && budget !== undefined)) {
-        body.thinking = mode === 'off' ? { type: 'disabled' } : mode === 'auto'
-          ? { type: 'adaptive' } : { type: 'enabled', budget_tokens: budget ?? model.thinking.budget?.min ?? 1024 };
+        const type = mode === 'off' ? 'disabled' : mode === 'auto' ? 'adaptive' : 'enabled';
+        fixedBudget = type === 'enabled' ? budget ?? model.thinking.budget?.min ?? 1024 : 0;
+        body.thinking = type === 'enabled' ? { type, budget_tokens: fixedBudget } : { type };
       }
       break;
     case 'gemini-generate':
@@ -60,6 +62,30 @@ function applyThinking(body: Obj, provider: ProviderEndpoint, model: Model, thin
       }
       break;
   }
+  return mode === 'off' || level === 'none' ? 0 : fixedBudget;
+}
+
+export function requestBudget(provider: ProviderEndpoint, model: Model, thinking?: Thinking,
+  request?: ModelOutputRequest): ModelRequestBudget {
+  const inputLimit = model.inputLimit ?? Infinity;
+  const window = model.contextWindow ?? (model.inputLimit === undefined ? 32_768 : Infinity);
+  const capacity = Math.min(inputLimit, window);
+  const safety = Math.min(16_000, Math.ceil(capacity * .03));
+
+  const fixedThinking = applyThinking({}, provider, model, thinking);
+  const minimum = provider.protocol === 'openai-responses' && serviceOf(apiUrl(provider.url)) === 'openai' ? 16 : 1;
+  const recommended = thinking?.level && thinking.mode !== 'off'
+    ? integer(model.thinking.outputTokensByLevel?.[thinking.level]) : undefined;
+  const automatic = Math.min(recommended ?? (model.outputLimit === undefined ? 4096 : 8192), Math.floor(capacity / 4));
+  const target = request ? ('summaryTokens' in request ? request.summaryTokens + fixedThinking : request.outputTokens)
+    : Math.max(automatic, fixedThinking > 0 ? fixedThinking + 1024 : minimum);
+  if (!Number.isSafeInteger(target) || target < 1) throw new Error('模型请求输出预算需要是正整数');
+
+  const outputBudget = Math.min(Math.max(minimum, target), model.outputLimit ?? Infinity, window - safety - 1);
+  const inputBudget = Math.min(inputLimit, window - outputBudget) - safety;
+  if (outputBudget < minimum || inputBudget < 1) throw new Error('模型上下文预算无效');
+  if (outputBudget <= fixedThinking) throw new Error(`模型输出预算 ${outputBudget} token 无法容纳思考额度 ${fixedThinking} token 和正文`);
+  return { inputBudget, outputBudget };
 }
 
 function toolText(result: ToolResult): string {

@@ -11,30 +11,30 @@ export class Agent {
 
   constructor(
     private readonly context: ContextBuilder,
-    private readonly models: Pick<Models, 'info' | 'request'>,
+    private readonly models: Pick<Models, 'prepareRequest' | 'request'>,
     private readonly tools: Pick<ToolKit, 'available' | 'prepare'>,
   ) {}
   async request(
     session: Session, selection: ModelSelection, signal: AbortSignal,
     ready: (context: Awaited<ReturnType<ContextBuilder['build']>>) => void,
-    output: Pick<ContextOptions, 'onDelta' | 'onReasoning'>,
+    output: Pick<ContextOptions, 'onDelta' | 'onReasoning' | 'budget'>,
   ) {
-    const model = this.models.info(selection);
+    const target = this.models.prepareRequest(selection);
     const key = JSON.stringify([selection.providerId, selection.modelId]);
     const estimates = this.inputEstimates.get(key) ?? { conversation: 1, compression: 1 };
     this.inputEstimates.set(key, estimates);
     const tools = this.tools.available(sessionPermissionMode(session), session);
-    const context = await this.context.build(session, selection, model, tools, signal, async options => {
-      const reply = await this.models.request(selection, options);
+    const context = await this.context.build(session, selection, target, tools, signal, async options => {
+      const reply = await target.request(options);
       if (reply.usage?.input !== undefined) {
         estimates.compression = calibrate(estimates.compression, estimate(options.system, options.messages, options.tools), reply.usage.input);
       }
       return reply;
-    }, { ...estimates });
+    }, { ...estimates }, output.budget);
     signal.throwIfAborted();
     ready(context);
-    const reply = await this.models.request(selection, {
-      select: selection, system: context.system, messages: context.messages, tools, budget: context.outputBudget, signal, ...output,
+    const reply = await target.request({
+      select: selection, system: context.system, messages: context.messages, tools, signal, ...output, budget: context.outputBudget,
     });
     if (reply.usage?.input !== undefined) {
       estimates.conversation = calibrate(estimates.conversation, estimate(context.system, context.messages, tools), reply.usage.input);

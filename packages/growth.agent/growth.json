@@ -38,10 +38,8 @@
         "version": 1,
         "interaction": "mixed",
         "operations": [
-          "info",
-          "request",
-          "setProvider",
-          "snapshot"
+          "prepareRequest",
+          "request"
         ]
       }
     },

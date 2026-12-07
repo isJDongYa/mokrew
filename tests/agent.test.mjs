@@ -149,12 +149,12 @@ test('custom providers persist multiple model definitions and use each model’s
   const { runtime, folder } = runtimeFixture(t);
   const requests = [];
   const url = await fakeProvider(t, body => {
-    requests.push({ id: body.model, level: body.reasoning_effort });
+    requests.push(body);
     return text('OK');
   });
   const modelConfigs = [
-    { id: 'team/review', levels: [' careful ', 'Deep-Review', 'careful', ''] },
-    { id: 'team/speed', levels: ['fast-lane', 'extended'] },
+    { id: 'team/review', levels: [' careful ', 'Deep-Review', 'careful', ''], contextWindow: 128_000, inputLimit: 120_000, outputLimit: 32_000 },
+    { id: 'team/speed', levels: ['fast-lane', 'extended'], inputLimit: 64_000, outputLimit: 2000 },
     { id: 'team/default' },
   ];
   const provider = await runtime.dispatch('provider.set', {
@@ -164,27 +164,40 @@ test('custom providers persist multiple model definitions and use each model’s
     ['team/review', ['careful', 'Deep-Review']], ['team/speed', ['fast-lane', 'extended']], ['team/default', []],
   ]);
   await assert.rejects(runtime.dispatch('provider.set', { id: provider.id, customModels: [modelConfigs[0], modelConfigs[0]] }), /模型 ID 重复/u);
+  await assert.rejects(runtime.dispatch('provider.set', { id: provider.id, customModels: [{ ...modelConfigs[0], inputLimit: 0 }] }), /最大输入需要是正整数/u);
   assert.deepEqual((await runtime.dispatch('provider.show', { id: provider.id })).manualModels, provider.manualModels);
 
   await runtime.dispatch('provider.use', { id: provider.id });
   const { id: session } = await runtime.dispatch('session.new', { name: 'Custom levels fixture' });
   const chooseModel = (modelId, thinking) => runtime.dispatch('model.use', { session, modelId, thinking });
+  const lastTurn = async () => (await runtime.dispatch('session.show', { id: session })).turns.at(-1);
   const send = async text => {
     const sent = await runtime.dispatch('message.send', { session, text });
     await runtime.dispatch('message.wait', { requestId: sent.requestId });
-    assert.equal((await runtime.dispatch('session.show', { id: session })).turns.at(-1).status, 'complete');
-    return requests.at(-1);
+    assert.equal((await lastTurn()).status, 'complete');
+    const { model: id, reasoning_effort: level } = requests.at(-1);
+    return { id, level };
   };
   await chooseModel('team/review', { level: 'Deep-Review' });
   assert.deepEqual(await send('Explicit custom level'), { id: 'team/review', level: 'Deep-Review' });
+  assert.equal(requests.at(-1).max_completion_tokens, 8192);
+  assert.equal((await lastTurn()).inputBudget, 116_208);
+  await chooseModel('team/review', { level: 'Deep-Review', budget: 12_000 });
+  await send('Fixed thinking budget');
+  assert.equal(requests.at(-1).thinking_budget, 12_000);
+  assert.equal(requests.at(-1).max_completion_tokens, 13_024);
+  assert.equal((await lastTurn()).inputBudget, 111_376);
   assert.deepEqual((await chooseModel('team/speed')).thinking, { level: 'fast-lane' });
   assert.deepEqual(await send('First level of the new model'), { id: 'team/speed', level: 'fast-lane' });
+  assert.equal(requests.at(-1).max_completion_tokens, 2000);
+  assert.equal((await lastTurn()).inputBudget, 62_080);
   await chooseModel('team/default');
   assert.deepEqual(await send('Service default'), { id: 'team/default', level: undefined });
   await chooseModel('team/speed', { level: 'extended' });
   const updatedConfigs = [modelConfigs[0], { id: 'team/speed', levels: ['brisk'] }, modelConfigs[2]];
   await runtime.dispatch('provider.set', { id: provider.id, customModels: updatedConfigs });
   assert.deepEqual(await send('After editing the selected model’s levels'), { id: 'team/speed', level: 'brisk' });
+  assert.equal((await lastTurn()).inputBudget, 62_080);
   const updated = await runtime.dispatch('provider.set', { id: provider.id, customModels: [modelConfigs[0], modelConfigs[2]] });
   assert.deepEqual(await send('After removing the selected model'), { id: 'team/review', level: 'careful' });
 

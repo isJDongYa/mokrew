@@ -28,6 +28,7 @@
       "interaction": "mixed",
       "operations": [
         "info",
+        "prepareRequest",
         "request",
         "setProvider",
         "snapshot"
@@ -40,7 +41,7 @@
         "id": "mokrew.model.providers",
         "version": 1,
         "interaction": "mixed",
-        "operations": ["catalog", "normalizeUrl", "catalogModels", "resolveModel", "request"]
+        "operations": ["catalog", "normalizeUrl", "catalogModels", "resolveModel", "requestBudget", "request"]
       }
     },
     {

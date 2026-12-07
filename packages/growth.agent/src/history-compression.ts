@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import type { ModelRequestBudget } from '@mokrew/contracts/model-providers';
 import type { ContextOptions, HistorySummary, ModelMessage, ModelReply, ModelSelection, Session, ToolDescription, Turn } from '@mokrew/contracts/schema';
 import { record, strings } from '@mokrew/contracts/schema';
 import { estimate, messageCost, textCost, type InputEstimate } from './context-size.js';
@@ -23,7 +24,8 @@ type Plan = { jobs: Job[]; size: number; calls: number };
 type Options = {
   session: Session; select: ModelSelection; signal: AbortSignal;
   system: string; tools: ToolDescription[]; blocks: HistoryBlock[];
-  inputBudget: number; compressionWindow: number; outputLimit: number;
+  inputBudget: number; outputLimit: number;
+  compressionBudget: (summaryTokens: number) => ModelRequestBudget;
   estimates: InputEstimate;
   request: (options: ContextOptions) => Promise<ModelReply>;
 };
@@ -201,7 +203,7 @@ class Compression {
 
   room(span: Span, budget: number, mixed: boolean): number {
     const header = compressionHeader(this.history, span, this.locale, budget, mixed);
-    const input = Math.floor((this.options.compressionWindow - budget) / this.options.estimates.compression);
+    const input = Math.floor(this.options.compressionBudget(budget).inputBudget / this.options.estimates.compression);
     return input - estimate(compressionSystemPrompt, [{ role: 'user', text: header }], []);
   }
 
@@ -270,7 +272,7 @@ class Compression {
   }
 
   async run(span: Span, call: Call, attempted: Set<string>): Promise<{ text: string; sourceSummaries: string[] }> {
-    const { signal, select, request, compressionWindow } = this.options;
+    const { signal, select, request, compressionBudget } = this.options;
     signal.throwIfAborted();
     attempted.add(keyOf(span));
     const sourceSummaries: string[] = [];
@@ -293,10 +295,11 @@ class Compression {
     const mixed = call.parts.some(part => 'parts' in part || part.summary);
     const header = compressionHeader(this.history, span, this.locale, budget, mixed);
     const messages: ModelMessage[] = [{ role: 'user', text: header + lines.join('\n') }];
-    if (Math.ceil(estimate(compressionSystemPrompt, messages, []) * this.options.estimates.compression) + budget > compressionWindow) {
+    const { inputBudget, outputBudget } = compressionBudget(budget);
+    if (Math.ceil(estimate(compressionSystemPrompt, messages, []) * this.options.estimates.compression) > inputBudget) {
       throw new Error('压缩 Agent 的输入预算不足');
     }
-    const reply = await request({ select, system: compressionSystemPrompt, tools: [], signal, budget, messages });
+    const reply = await request({ select, system: compressionSystemPrompt, tools: [], signal, budget: outputBudget, messages });
     signal.throwIfAborted();
     if (reply.calls.length) throw new Error('压缩 Agent 返回了工具调用');
     const json = reply.text.trim().replace(/^\x60\x60\x60(?:json)?\s*\n([\s\S]*?)\n\x60\x60\x60$/iu, '$1');

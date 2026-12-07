@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { ManagedCredentialEnvironment } from '@mokrew/contracts/environment';
 import { integer, obj } from '@mokrew/contracts/json-values';
-import type { CustomModelConfig, ModelProviders } from '@mokrew/contracts/model-providers';
+import type { CustomModelConfig, ModelOutputRequest, ModelProviders } from '@mokrew/contracts/model-providers';
 import type { ContextOptions, Model, ModelSelection, Provider, Thinking } from '@mokrew/contracts/schema';
 import { named, optionalString, providerModels, record, selectedModel, selectedProviderId, string, withDefaultThinking } from '@mokrew/contracts/schema';
 import type { Store } from '@mokrew/storage';
@@ -36,7 +36,14 @@ function customModelConfigs(value: unknown): CustomModelConfig[] {
     ids.add(id);
     const levels = model.levels ?? [];
     if (!Array.isArray(levels) || !levels.every(level => typeof level === 'string')) throw new Error('思考档位必须是文本列表');
-    return { id, levels: [...new Set(levels.map(level => level.trim()).filter(level => level && level !== 'default'))] };
+    const config: CustomModelConfig = { id, levels: [...new Set(levels.map(level => level.trim()).filter(level => level && level !== 'default'))] };
+    for (const [field, label] of [['contextWindow', '共享上下文窗口'], ['inputLimit', '最大输入'], ['outputLimit', '最大输出']] as const) {
+      if (model[field] === undefined) continue;
+      const limit = integer(model[field]);
+      if (!limit) throw new Error('模型 ' + id + ' 的' + label + '需要是正整数');
+      config[field] = limit;
+    }
+    return config;
   });
 }
 
@@ -83,15 +90,22 @@ export class Models {
       manualModels: defaults ? this.withCatalog(defaults).manualModels : [],
     };
     const endpointChanged = defaults && (defaults.url !== url || defaults.protocol !== protocol);
-    const configs = customModels ?? (provider.modelSource === 'custom' && endpointChanged
+    const configs: CustomModelConfig[] | undefined = customModels ?? (provider.modelSource === 'custom' && endpointChanged
       ? provider.manualModels.map(model => ({ id: model.id, levels: model.thinking.levels ?? [] })) : undefined);
     if (configs) {
       const known = { ...provider, models: [...this.adapters.catalogModels(provider)],
         manualModels: endpointChanged ? [] : provider.manualModels };
-      provider.manualModels = configs.map(({ id: modelId, levels }) => {
+      provider.manualModels = configs.map(({ id: modelId, levels, contextWindow, inputLimit, outputLimit }) => {
         const model = this.adapters.resolveModel(known, { providerId: id, modelId });
-        return { ...model, thinking: { fields: model.thinking.fields, levels, defaultLevel: levels[0],
-          reasoning: levels.length > 0 || model.thinking.reasoning, adjustable: levels.length > 0 } };
+        const saved = known.manualModels.find(item => item.id === modelId);
+        return {
+          ...model,
+          contextWindow: contextWindow ?? saved?.contextWindow ?? model.contextWindow,
+          inputLimit: inputLimit ?? saved?.inputLimit ?? model.inputLimit,
+          outputLimit: outputLimit ?? saved?.outputLimit ?? model.outputLimit,
+          thinking: { fields: model.thinking.fields, levels, defaultLevel: levels[0], outputTokensByLevel: model.thinking.outputTokensByLevel,
+            reasoning: levels.length > 0 || model.thinking.reasoning, adjustable: levels.length > 0 },
+        };
       });
     }
     const modelId = data.modelId === undefined || data.modelId === null ? undefined : string(data.modelId, '模型 ID');
@@ -137,7 +151,7 @@ export class Models {
       ?? providerModels(this.withCatalog(provider))[0]?.id;
     if (!selected) throw new Error('请先填写用于测试的模型 ID');
     const select = { providerId: provider.id, modelId: selected };
-    const reply = await this.invoke(provider, key, select, {
+    const reply = await this.prepare(provider, select, key).request({
       select, system: 'Reply briefly.', messages: [{ role: 'user', text: 'Reply with OK.' }], tools: [], budget: 512,
       signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]),
     });
@@ -252,15 +266,23 @@ export class Models {
       return [{ text: replacement, reason: typeof suggestion.reason === 'string' ? suggestion.reason.trim().slice(0, 360) : '' }];
     });
   }
+  prepareRequest(selection: ModelSelection) {
+    return this.prepare(this.provider(selection.providerId), selection);
+  }
   request(selection: ModelSelection, options: ContextOptions) {
-    return this.invoke(this.provider(selection.providerId), undefined, selection, options);
+    return this.prepareRequest(selection).request(options);
   }
   private keyFor(provider: Provider): string | undefined {
     return provider.secret ? this.credentials.get(provider.secret) : undefined;
   }
-  private invoke(provider: Provider, key: string | undefined, selection: ModelSelection, options: ContextOptions) {
+  private prepare(provider: Provider, selection: ModelSelection, key?: string) {
     const model = this.adapters.resolveModel(this.withCatalog(provider), selection);
-    return this.adapters.request(provider, key === undefined ? this.keyFor(provider) : key || undefined, model, options);
+    return {
+      model,
+      budget: (output?: ModelOutputRequest) => this.adapters.requestBudget(provider, model, selection.thinking, output),
+      request: (options: ContextOptions) => this.adapters.request(provider, key === undefined ? this.keyFor(provider) : key || undefined,
+        model, { ...options, select: selection }),
+    };
   }
 }
 

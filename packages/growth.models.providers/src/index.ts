@@ -2,7 +2,7 @@ import { net } from '@mokrew/contracts/environment-traits';
 import type { ModelProviders } from '@mokrew/contracts/model-providers';
 import type { Wiring } from '@mokrew/growth';
 import { catalogModels, providerCatalog } from './catalog.js';
-import { complete } from './model-wire.js';
+import { complete, requestBudget } from './model-wire.js';
 import { apiUrl, validateSelection } from './providers.js';
 
 export function start(wiring: Wiring): ModelProviders {
@@ -12,6 +12,7 @@ export function start(wiring: Wiring): ModelProviders {
     normalizeUrl: input => apiUrl(input).href,
     catalogModels,
     resolveModel: validateSelection,
+    requestBudget,
     request: (provider, key, model, options) => complete(provider, key, model, options, network.request),
   };
 }

@@ -23,6 +23,7 @@ export interface ThinkingCapability {
   defaultLevel?: string;
   modes?: ('on' | 'off' | 'auto')[];
   budget?: { min?: number; max?: number };
+  outputTokensByLevel?: Readonly<Record<string, number>>;
   fields?: { level?: string; mode?: string; budget?: string };
 }
 export interface Thinking {
@@ -34,6 +35,7 @@ export interface Model {
   id: string;
   label: string;
   contextWindow?: number;
+  inputLimit?: number;
   outputLimit?: number;
   vision?: boolean;
   thinking: ThinkingCapability;

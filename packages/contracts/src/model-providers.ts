@@ -1,12 +1,19 @@
 import { trait } from '@mokrew/trait';
-import type { ContextOptions, Model, ModelReply, ModelSelection, Protocol, Provider } from './schema.js';
+import type { ContextOptions, Model, ModelReply, ModelSelection, Protocol, Provider, Thinking } from './schema.js';
 
 export type ProviderEndpoint = Pick<Provider, 'url' | 'protocol'>;
 export type ProviderModels = ProviderEndpoint & Pick<Provider, 'models' | 'manualModels'>;
 
-export interface CustomModelConfig {
+export interface CustomModelConfig extends Pick<Model, 'contextWindow' | 'inputLimit' | 'outputLimit'> {
   id: string;
   levels: string[];
+}
+
+export type ModelOutputRequest = { outputTokens: number } | { summaryTokens: number };
+
+export interface ModelRequestBudget {
+  inputBudget: number;
+  outputBudget: number;
 }
 
 export interface ProviderPreset {
@@ -29,8 +36,9 @@ export interface ModelProviders {
   normalizeUrl(input: string): string;
   resolveModel(provider: ProviderModels, selection: ModelSelection): Model;
   catalogModels(provider: ProviderEndpoint & Pick<Provider, 'presetId'>): readonly Model[];
+  requestBudget(provider: ProviderEndpoint, model: Model, thinking?: Thinking, output?: ModelOutputRequest): ModelRequestBudget;
   request(provider: ProviderEndpoint, key: string | undefined, model: Model, options: ContextOptions): Promise<ModelReply>;
 }
 
 export const modelProviders = trait<ModelProviders>('mokrew.model.providers', 'mixed',
-  'catalog', 'normalizeUrl', 'catalogModels', 'resolveModel', 'request');
+  'catalog', 'normalizeUrl', 'catalogModels', 'resolveModel', 'requestBudget', 'request');
