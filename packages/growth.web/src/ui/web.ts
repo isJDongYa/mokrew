@@ -1,3 +1,5 @@
+import { readAppearance } from '@mokrew/contracts/appearance';
+import { resolveSessionHome } from '@mokrew/workbench/session-ui';
 import { officePasswordRequiredCode, pdfCertificateRequiredCode, pdfExternalXrefRequiredCode, pdfPasswordRequiredCode } from '@mokrew/contracts/pdf-protection';
 import { isOfficeSaveConflictCode } from '@mokrew/contracts/document-version';
 import { requestDocumentPassword, requestPdfCertificate } from './pdf-protection.js';
@@ -437,6 +439,7 @@ export class Workbench {
     try {
       this.state = await this.api('runtime.snapshot');
     } catch (error) { this.token = ''; throw error }
+    this.showPreferences(readAppearance(this.state.settings, this.preferences()));
     sessionStorage.setItem('mokrew-token', this.token);
     for (const item of await this.api<WorkbenchRecord[]>('workbench.list')) {
       const id = item.kind + ':' + item.slot;
@@ -484,6 +487,7 @@ export class Workbench {
     const previous = this.activeSession();
     const home = this.sessionHome();
     this.state = snapshot;
+    const relabel = this.showPreferences(readAppearance(snapshot.settings, this.preferences()));
     const session = this.activeSession();
     const sessionMissing = Boolean(this.content.session && !session);
     const nextHome = this.sessionHome();
@@ -496,7 +500,7 @@ export class Workbench {
     }
     const filesChanged = this.updateMovedFiles();
     this.offline = false;
-    if (sessionMissing || homeChanged || previous?.name !== session?.name || previous?.workspaceId !== session?.workspaceId
+    if (relabel || sessionMissing || homeChanged || previous?.name !== session?.name || previous?.workspaceId !== session?.workspaceId
       || filesChanged) { this.render(); return }
     this.renderStatus();
     for (const window of this.windows.values()) window.panel.update?.();
@@ -668,10 +672,7 @@ export class Workbench {
     this.mutate({ type: 'show', window: 'session' });
   }
   sessionHome(home = this.content.home): SessionHome {
-    const workspace = home?.workspace;
-    return {
-      workspace: this.state?.workspaces.some(item => item.id === workspace) ? workspace : this.state?.defaultWorkspaceId,
-    };
+    return resolveSessionHome(this.state?.workspaces ?? [], this.state?.defaultWorkspaceId, home);
   }
   homeDraftKey(home = this.sessionHome()): string {
     return sessionDraftKey({ workspace: home.workspace }, this.state?.defaultWorkspaceId);
@@ -927,18 +928,23 @@ export class Workbench {
   preferences(): Preferences {
     return { theme: this.theme, language: this.language, conversationSize: this.conversationSize };
   }
-  applyPreferences(preference: Preferences): void {
+  async applyPreferences(preference: Preferences): Promise<void> {
+    const previous = this.preferences();
+    const appearance = Object.fromEntries(Object.entries(preference)
+      .filter(([key, value]) => previous[key as keyof Preferences] !== value));
+    if (Object.keys(appearance).length) await this.api('settings.set', { values: { appearance } });
+    await this.refresh();
+  }
+  private showPreferences(preference: Preferences): boolean {
     const relabel = this.language !== preference.language || this.theme !== preference.theme;
+    if (!relabel && this.conversationSize === preference.conversationSize) return false;
     this.theme = preference.theme;
     this.language = preference.language;
     this.conversationSize = preference.conversationSize;
-    localStorage.setItem('mokrew-theme', JSON.stringify(this.theme));
-    localStorage.setItem('mokrew-language', JSON.stringify(this.language));
-    localStorage.setItem('mokrew-conversation-size', JSON.stringify(this.conversationSize));
     document.documentElement.dataset.theme = this.theme;
     document.documentElement.lang = this.language;
     document.documentElement.style.setProperty('--conversation-font-size', this.conversationSize + 'px');
-    if (relabel) this.render(true);
+    return relabel;
   }
   openManagement(page: ManagementPage = 'home', section?: SettingsSection): void {
     if (!this.management) {

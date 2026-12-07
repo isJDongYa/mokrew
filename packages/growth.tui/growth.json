@@ -15,10 +15,35 @@
           "subscribe",
           "asset"
         ]
-      }
+      },
+      "optional": true
+    },
+    {
+      "trait": {
+        "id": "mokrew.tui.framework",
+        "version": 1,
+        "interaction": "mixed",
+        "operations": [
+          "createSurface"
+        ]
+      },
+      "optional": true
     }
   ],
-  "environment": [],
+  "environment": [
+    {
+      "trait": {
+        "id": "sand.file",
+        "version": 1,
+        "interaction": "call",
+        "operations": [
+          "readFileSync",
+          "statSync"
+        ]
+      },
+      "optional": true
+    }
+  ],
   "dependencies": [],
   "optionalDependencies": [],
   "actions": []

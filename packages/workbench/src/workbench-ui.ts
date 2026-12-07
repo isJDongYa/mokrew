@@ -33,6 +33,12 @@ export function availableViews(snapshot?: Pick<Snapshot, 'available'>) {
 }
 
 export const words = {
+  pageMenu: ['页面', 'Pages'], inputDetails: ['输入详情', 'Input details'],
+  navigationFocus: ['方向键导航 · Enter 确认', 'Arrows to navigate · Enter to activate'],
+  editingInput: ['编辑输入 · Esc 返回', 'Editing · Esc to navigate'],
+  choosePage: ['选择页码', 'Choose page'], generatingReply: ['正在生成回复', 'Preparing the reply'],
+  conversationBody: ['对话', 'Conversation'], you: ['你', 'You'],
+  use: ['使用', 'Use'], moreActions: ['更多操作', 'More actions'], jumpLatest: ['回到最新', 'Jump to latest'],
   session: ['会话', 'Chat'], sessionHome: ['会话首页', 'Chat home'], newSession: ['新建会话', 'New chat'],
   more: ['更多', 'More'], workspace: ['工作区', 'Workspace'],
   connected: ['运行端已连接', 'Runtime connected'], disconnected: ['运行端连接中断', 'Runtime disconnected'],

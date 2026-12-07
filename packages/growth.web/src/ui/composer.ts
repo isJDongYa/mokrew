@@ -1,8 +1,10 @@
+import { activeTurn, composerButtons, composerContext, composerModels, composerPermission, composerPermissions as permissions, prepareSubmission } from '@mokrew/workbench/session-ui';
+import type { DraftInput, SendMode, Submission } from '@mokrew/workbench/session-ui';
+export type { DraftInput } from '@mokrew/workbench/session-ui';
 import type { Input, PermissionMode, Receipt, Resource, Session, Thinking, ThinkingCapability, Turn } from '@mokrew/contracts/schema';
 import type { ConversationReference } from '@mokrew/contracts/references';
 import { parseReferences, referenceKey, referenceLabel } from '@mokrew/contracts/references';
 import { openSkillReferencePicker, referenceTransfer } from './reference-picker.js';
-import { providerModels, selectedModel, selectedProviderId, sessionPermissionMode } from '@mokrew/contracts/schema';
 import { thinkingChoices } from '@mokrew/workbench/workbench-ui';
 import type { Label } from '@mokrew/workbench/workbench-ui';
 import type { SessionHome } from '@mokrew/workbench/workbench';
@@ -10,26 +12,6 @@ import { button, cursor, element, icon, resourceIcon, updateIconButton } from '.
 import type { Anchor, MenuAction } from './dom.js';
 import type { Workbench } from './web.js';
 import { openPathPicker } from './path-picker.js';
-
-type SendMode = 'send' | 'replace' | 'steer';
-interface Submission {
-  requestId: string;
-  mode: SendMode;
-  workspace?: string;
-  template?: string;
-  language?: string;
-  turnId?: string;
-  permissionMode?: PermissionMode;
-}
-
-export interface DraftInput {
-  text: string;
-  references: ConversationReference[];
-  replace?: { turnId: string; requestId: string };
-  submission?: Submission;
-  template?: string;
-  permissionMode?: PermissionMode;
-}
 
 export interface ComposerDraft {
   value: DraftInput;
@@ -47,11 +29,6 @@ const actions = {
   replace: ['sendReplacement', 'rotate-ccw'], stop: ['stop', 'square'], retry: ['retrySend', 'rotate-cw'],
   sending: ['sending', 'loader-circle'], stopping: ['stopping', 'loader-circle'],
 } satisfies Record<string, [Label, string]>;
-const permissions = [
-  ['read-only', 'permissionReadOnly'],
-  ['approval', 'permissionApproval'],
-  ['full', 'permissionFull'],
-] as const satisfies readonly [PermissionMode, Label][];
 
 export function createComposer(app: Workbench, id: string | undefined, accepted: () => void, expanded: (active: boolean) => void, home?: SessionHome) {
   const key = id ?? app.homeDraftKey(home);
@@ -130,15 +107,11 @@ export function createComposer(app: Workbench, id: string | undefined, accepted:
   const tokenCount = new Intl.NumberFormat(app.language);
   const percent = new Intl.NumberFormat(app.language, { style: 'percent', maximumFractionDigits: 0 });
   const currentSession = () => id ? app.session(id) : undefined;
-  const activeTurn = (session?: Session) => session?.turns.find(turn => turn.id === session.activeTurnId);
   const awaitingApproval = (session = currentSession()) => activeTurn(session)?.status === 'waiting';
-  const selection = () => app.state && selectedProviderId(app.state) ? selectedModel(app.state, currentSession()?.model) : undefined;
+  const selection = () => composerModels(app.state, currentSession()).selection;
   const hasDraft = () => Boolean(draft.value.text.trim() || draft.value.references.length);
   function selectedPermission(session = currentSession()): PermissionMode {
-    if (session) return sessionPermissionMode(session);
-    const choice = draft.value.permissionMode;
-    if (choice === 'full' || choice === 'read-only' || choice === 'approval') return choice;
-    return 'read-only';
+    return composerPermission(draft.value, session);
   }
   function syncPermission(session?: Session): void {
     const mode = selectedPermission(session);
@@ -199,20 +172,15 @@ export function createComposer(app: Workbench, id: string | undefined, accepted:
   }
 
   function syncAction(session = currentSession()): void {
-    const active = activeTurn(session);
-    const pending = draft.pending ?? (active?.status === 'stopping' ? 'stopping' : undefined);
-    const waiting = active?.status === 'waiting';
-    const retry = Boolean(draft.value.submission);
-    const canSend = hasDraft() && Boolean(selection()) && !(draft.value.replace && session?.replacement);
-    const action = pending ?? (waiting ? 'stop' : retry ? 'retry' : canSend ? draft.value.replace ? 'replace' : active ? 'queue' : 'send'
-      : active ? 'stop' : 'send');
+    const { action, active, waiting, retry, busy: pending, disabled, alternatives: alternativesVisible }
+      = composerButtons(draft.value, session, Boolean(selection()), draft.pending, Boolean(draft.uploading));
     if (primary.dataset.action !== action) {
       const [label, glyph] = actions[action];
       updateIconButton(primary, app.tr(label), glyph);
       primary.dataset.action = action;
     }
-    primary.disabled = Boolean(pending || (draft.uploading && action !== 'stop')) || (action === 'send' && !canSend);
-    alternatives.hidden = !active || Boolean(pending) || !['queue', 'replace', 'retry'].includes(action);
+    primary.disabled = disabled;
+    alternatives.hidden = !alternativesVisible;
     const phase = pending ?? (retry ? 'error' : active?.status ?? 'idle');
     if (editor.dataset.phase !== phase) editor.dataset.phase = phase;
     feedback.hidden = Boolean(pending) || waiting || !retry;
@@ -222,12 +190,7 @@ export function createComposer(app: Workbench, id: string | undefined, accepted:
   }
 
   function submission(mode: SendMode, turnId?: string): Submission {
-    const previous = draft.value.submission;
-    if (previous?.mode === mode && previous.turnId === turnId) return previous;
-    return {
-      requestId: crypto.randomUUID(), mode, turnId, ...home, language: !id ? app.language : undefined, template: home ? draft.value.template : undefined,
-      ...(!id ? { permissionMode: selectedPermission() } : {}),
-    };
+    return prepareSubmission(draft.value, mode, () => crypto.randomUUID(), home, !id ? app.language : undefined, turnId);
   }
 
   function sendDraft(): Promise<void> {
@@ -290,20 +253,11 @@ export function createComposer(app: Workbench, id: string | undefined, accepted:
   }
 
   function contextTurn(session = currentSession()): Turn | undefined {
-    const active = activeTurn(session);
-    if (active) return active;
-    const turn = session?.turns.at(-1);
-    const model = selection();
-    if (turn?.model && model && (turn.model.providerId !== model.providerId || turn.model.modelId !== model.modelId)) return undefined;
-    return turn;
+    return composerContext(session, selection()).turn;
   }
 
   function syncContext(session: Session | undefined): void {
-    const turn = contextTurn(session);
-    const estimate = turn?.estimate;
-    const limit = turn?.inputBudget;
-    const ratio = estimate !== undefined && Number.isFinite(estimate) && estimate >= 0 && limit !== undefined && Number.isFinite(limit) && limit > 0
-      ? Math.min(1, estimate / limit) : undefined;
+    const { turn, estimate, limit, ratio } = composerContext(session, selection());
     budget.hidden = !selection() && estimate === undefined && !turn?.usage;
     const usage = ratio === undefined ? '' : ratio > 0 && ratio < .01 ? '<1%' : percent.format(ratio);
     readout.textContent = usage.replace(/\s/g, '');
@@ -503,15 +457,12 @@ export function createComposer(app: Workbench, id: string | undefined, accepted:
   }
 
   function updateModels(): void {
-    const state = app.state;
-    const provider = state?.providers.find(item => item.id === selectedProviderId(state));
-    const model = selection();
+    const { provider, selection: model, choices: modelsAvailable } = composerModels(app.state, currentSession());
     const stamp = JSON.stringify([provider, model]);
     if (controlsVersion === stamp) return;
     controlsVersion = stamp;
-    choices = provider ? providerModels(provider).map(value => ({
-      providerId: provider.id, modelId: value.id, thinking: value.thinking,
-      label: value.label,
+    choices = provider ? modelsAvailable.map(value => ({
+      providerId: provider.id, modelId: value.id, thinking: value.thinking, label: value.label,
     })) : [];
     const current = selectedChoice();
     const label = current?.label ?? app.tr('chooseModel');

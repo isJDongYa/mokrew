@@ -7,6 +7,14 @@
     "build": "tsc -p tsconfig.json"
   },
   "exports": {
+    "./tool-ui": {
+      "types": "./src/tool-ui.ts",
+      "default": "./dist/tool-ui.js"
+    },
+    "./session-ui": {
+      "types": "./src/session-ui.ts",
+      "default": "./dist/session-ui.js"
+    },
     "./theme/monacoColors": {
       "types": "./src/theme/monacoColors.ts",
       "default": "./dist/theme/monacoColors.js"

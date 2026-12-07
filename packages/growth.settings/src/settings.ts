@@ -1,3 +1,4 @@
+import { appearancePatch } from '@mokrew/contracts/appearance';
 import type { CredentialEnvironment } from '@mokrew/contracts/environment';
 import { browserSearchEngine } from '@mokrew/contracts/browser-search';
 import type { Workspaces } from '@mokrew/contracts/catalog';
@@ -47,7 +48,9 @@ export class Settings {
     const accepted = requestId ? this.store.read().configReceipts?.find(receipt => receipt.id === requestId) : undefined;
     if (accepted) return accepted.value;
     const scopeId = this.scope(scope);
-    const { mcp, ...remaining } = values;
+    const { mcp, appearance, ...remaining } = values;
+    if (appearance !== undefined && scopeId !== 'runtime') throw new Error('界面设置在运行端范围配置');
+    const appearanceValues = appearance === undefined ? undefined : appearancePatch(appearance);
     if (mcp !== undefined && scopeId !== 'runtime') throw new Error('MCP 服务在运行端范围配置');
     if ('browserSearchEngine' in remaining) {
       if (scopeId !== 'runtime') throw new Error('默认搜索引擎在运行端范围配置');
@@ -56,7 +59,9 @@ export class Settings {
     const configurations = mcp === undefined ? undefined : this.mcp.configurations(mcp);
     const masked = this.protect(remaining);
     const result = this.store.write(next => {
-      const partial = { ...record(next.settings[scopeId] ?? {}), ...masked };
+      const prior = record(next.settings[scopeId] ?? {});
+      const partial = { ...prior, ...masked };
+      if (appearanceValues) partial.appearance = { ...appearancePatch(prior.appearance ?? {}), ...appearanceValues };
       next.settings[scopeId] = partial;
       const normalized = this.mcp.writeConfigurations(next, configurations);
       const value = publicSettings(scopeId === 'runtime' ? { ...partial, mcp: normalized } : partial);

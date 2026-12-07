@@ -1,0 +1,19 @@
+{
+  "id": "mokrew.sand.tty",
+  "version": "0.5.0",
+  "needs": [],
+  "dependencies": [],
+  "optionalDependencies": [],
+  "entry": "./dist/index.js",
+  "provides": [
+    {
+      "id": "sand.tty",
+      "version": 1,
+      "interaction": "mixed",
+      "operations": [
+        "open"
+      ]
+    }
+  ],
+  "environment": []
+}

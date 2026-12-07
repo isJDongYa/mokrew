@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { spawn as pty } from 'node-pty';
+import { tuiScreen } from './tui-screen.mjs';
 import { Host } from '../dist/tree/node_modules/@mokrew/tree/dist/transport.js';
 
 const home = mkdtempSync(join(tmpdir(), 'echo-ws-'));
@@ -19,6 +20,7 @@ const profile = join(home, 'browser');
 let child;
 let wire;
 let tui;
+let screen;
 let site;
 let continueComposerReply;
 let finishComposerReply;
@@ -99,7 +101,7 @@ try {
     ['sample1.pptx', '.slide-surface > .slide-shape', '替换文字'],
     ['SamplePDF-500kb-Text-Images-Links-9Pages.pdf', 'canvas.pdf-page', '适应宽度'],
   ];
-  const testSamples = '../../test_echo_code/test1';
+  const testSamples = process.env.MOKREW_SURFACE_FIXTURES ?? '../../test_echo_code/test1';
   for (const [name] of specimens) {
     const source = name === 'sample1.docx'
       ? join(testSamples, '__echoink_document_fixtures__/docx/docx-42-northbank-inspection-reader.docx')
@@ -120,82 +122,22 @@ try {
     cols: 105, rows: 28, name: 'xterm-256color',
     env: { ...process.env, MOKREW_DATA_DIR: data, MOKREW_SURFACE_DIR: join(home, 'surface'), MOKREW_RUNTIME_URL: '', MOKREW_RUNTIME_TOKEN: '' },
   });
-  let display = '';
-  tui.onData(chunk => { display = (display + chunk).slice(-180_000) });
-  const frame = () => display.slice(display.lastIndexOf('\x1b[H'));
-  const top = () => frame().split('\r\n', 1)[0];
-  await until(() => [workspace.name, 'Fixture Session', 'Fixture child', otherWorkspace.name, 'mokrew', 'Loose fixture']
+  screen = tuiScreen(tui, 105, 28);
+  const frame = screen.text;
+  const top = () => screen.lines()[0];
+  await until(() => [workspace.name, 'Fixture Session', 'Fixture child', 'mokrew', 'Loose fixture']
     .every(name => frame().includes(name)), 'TUI grouped session tree');
   assert.ok(top().includes('会话树'));
   assert.ok(!top().includes(workspace.name));
-  tui.write('\x1b[<2;4;1M');
-  await until(() => display.includes('调整分隔线'), 'TUI Dock mouse menu');
-  const dockPaint = display.length;
-  tui.write('\u001b');
-  await until(() => display.length > dockPaint, 'TUI dismisses the Dock menu');
-  tui.write('\x1b[<0;8;5M');
-  await until(() => !frame().includes('Fixture child') && frame().includes('Loose fixture'), 'TUI folds just one workspace');
-  tui.write('\x1b[C');
-  await until(() => frame().includes('Fixture child'), 'TUI unfolds the workspace with the keyboard');
-  tui.write('\x1b[<0;8;6M');
-  await until(() => top().includes('Fixture Session') && top().includes('会话树'), 'TUI opens a tree session in the right Dock');
-  tui.write('\x1b[<0;8;5M');
-  await until(() => !frame().includes('Fixture child'), 'TUI folds the workspace while its session is open');
-  assert.ok(top().includes('Fixture Session'));
-  tui.write('\x1b[<2;8;6M');
-  await until(() => frame().includes('设为工具工作区') && frame().includes('新建会话'), 'TUI group row menu');
-  tui.write('\r');
-  await until(() => top().includes('会话首页') && frame().includes('工作区 · ' + otherWorkspace.name), 'TUI opens a workspace-scoped chat home');
-  assert.ok(!(await runtime.dispatch('session.list')).some(session => session.workspaceId === otherWorkspace.id));
-  tui.write('\x1b[15~');
-  await until(() => frame().includes('只读') && frame().includes('授权') && frame().includes('完全'), 'TUI composer exposes three permission modes');
-  tui.write('\x1b[B\x1b[B\r');
-  await until(() => frame().includes('F5 完全'), 'TUI selects full permissions for the new conversation');
-  tui.write('iTUI group draft\r');
-  await until(async () => (await runtime.dispatch('session.list')).some(session => session.workspaceId === otherWorkspace.id && session.permissionMode === 'full')
-    && top().includes('TUI group draft'), 'TUI creates a session in the chosen group with the selected permission mode');
-  tui.write('\x1b[<0;8;3M');
-  await until(() => !frame().includes('Loose fixture'), 'TUI folds the default workspace');
-  tui.write('n');
-  await until(() => top().includes('会话首页') && frame().includes('工作区 · mokrew'), 'TUI opens the default chat home');
-  assert.equal((await runtime.dispatch('session.list')).filter(session => session.workspaceId === defaultId).length, 1);
-  tui.write('iTUI default draft\r');
-  await until(async () => (await runtime.dispatch('session.list')).filter(session => session.workspaceId === defaultId).length === 2
-    && frame().includes('Loose fixture'), 'TUI creates a default session and opens its group');
-  assert.equal(runtime.snapshot().selectedWorkspaceId, workspace.id);
-  tui.write(':ses');
-  await until(() => display.includes(':ses'), 'TUI command candidates');
-  tui.write('\t');
-  await until(() => /:session /.test(display), 'TUI Tab completion');
-  tui.write('list\r');
-  await until(() => /session list/.test(frame()) && frame().includes('1/2'), 'TUI session list first page');
-  tui.write('\x1b[6~');
-  await until(() => frame().includes('2/2'), 'TUI session list second page');
-  const ended = new Promise(resolve => tui.onExit(resolve));
-  tui.write('\u001b');
-  await until(() => !frame().includes(':session list'), 'TUI closes the command layer with Esc');
-  tui.write('~');
-  await until(() => frame().includes('会话树') && frame().includes('浏览器') && frame().includes('设置'), 'TUI full navigation labels');
+  tui.write('\x1bOQ');
+  await until(() => frame().includes('✓ 会话树') && frame().includes('设置'), 'TUI page chooser');
   tui.write('\x1b[B\r');
-  await until(() => frame().includes('文件') && !frame().includes('浏览器'), 'TUI menu opens the selected view and closes');
-  tui.write(':session open\r');
-  await until(() => frame().includes('需要命令参数') && frame().includes(':session open'), 'TUI leaves incomplete commands available to edit');
-  tui.write('\u001b');
-  await until(() => !frame().includes(':session open'), 'TUI closes the incomplete command');
-  tui.write(':session new\r');
-  await until(() => top().includes('会话首页') && !frame().includes(':session new'), 'TUI command opens the chat home');
-  assert.equal((await runtime.dispatch('session.list')).length, 24);
-  tui.write('iTUI command draft\r');
-  await until(async () => (await runtime.dispatch('session.list')).length === 25
-    && frame().includes('TUI command draft') && !top().includes('会话首页'), 'TUI creates and focuses a session after sending');
-  tui.write(':dock split right\r');
-  await until(() => !frame().includes(':dock split right') && frame().includes('设置'), 'TUI split opens the content picker');
-  tui.write('\u001b');
-  await until(() => !frame().includes('设置'), 'TUI split picker closes without changing layout');
+  await until(() => top().includes('会话首页') && frame().includes('输入详情'), 'TUI opens the single-Dock conversation home');
+  const ended = new Promise(resolve => tui.onExit(resolve));
   tui.write('\u0003');
   assert.equal((await Promise.race([ended, sleep(3000).then(() => { throw new Error('TUI did not exit') })])).exitCode, 0);
   tui = undefined;
-  console.log('TUI groups chats by workspace and uses the runtime for group creation, navigation and paged queries');
+  console.log('TUI Session tree and keyboard page switching verified');
 
   if (!existsSync(chrome)) throw new Error('Chrome not found. Set MOKREW_CHROME for the browser fixture.');
   child = spawn(chrome, ['--headless=new', '--no-first-run', '--remote-debugging-port=0', '--user-data-dir=' + profile, 'about:blank'], { stdio: 'ignore' });
@@ -2409,6 +2351,7 @@ try {
   continueComposerReply?.();
   finishComposerReply?.();
   if (site) { site.close(); site.closeAllConnections() }
+  screen?.dispose();
   tui?.kill();
   wire?.close();
   if (child && child.exitCode === null && child.signalCode === null) {

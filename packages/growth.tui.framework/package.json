@@ -1,0 +1,35 @@
+{
+  "name": "@mokrew/growth.tui.framework",
+  "version": "0.5.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "node --test tests/*.test.mjs"
+  },
+  "exports": {
+    ".": {
+      "types": "./src/growth.ts",
+      "default": "./dist/growth.js"
+    },
+    "./kit": {
+      "types": "./src/index.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "src",
+    "growth.json",
+    "LICENSE",
+    "NOTICE",
+    "THIRD-PARTY-NOTICES.md"
+  ],
+  "dependencies": {
+    "@mokrew/contracts": "0.5.0"
+  },
+  "devDependencies": {
+    "@mokrew/growth": "0.5.0"
+  },
+  "license": "Apache-2.0"
+}

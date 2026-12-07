@@ -1,19 +1,8 @@
+import { approvalDecision, approvalOptions, pendingApproval } from '@mokrew/workbench/session-ui';
 import type { ApprovalTarget, Session, ToolAuthorization, ToolCall, Turn } from '@mokrew/contracts/schema';
 import { approvalCapability, describeTool } from './conversation-tools.js';
 import { button, element, icon } from './dom.js';
 import type { Workbench } from './web.js';
-
-function pending(session: Session) {
-  const turn = session.turns.find(item => item.id === session.activeTurnId);
-  if (turn?.status !== 'waiting') return undefined;
-  for (const step of turn.steps) {
-    if (step.kind !== 'assistant') continue;
-    for (const call of step.tools) {
-      const request = call.authorization;
-      if (call.state === 'permission' && request) return { turn, call, request };
-    }
-  }
-}
 
 export function createApprovalCard(app: Workbench) {
   const card = element('section', 'session-approval');
@@ -75,11 +64,8 @@ export function createApprovalCard(app: Workbench) {
 
   function decide(decision: 'allow' | 'deny'): void {
     if (!active || allow.disabled) return;
-    const { session, turn, call, request } = active;
-    const data = {
-      sessionId: session.id, turnId: turn.id, callId: call.id, approvalId: request.id,
-      decision, target: request.once ? undefined : target.value, scope: request.once ? undefined : scope.value,
-    };
+    const { request } = active;
+    const data = approvalDecision(active, decision, target.value as ApprovalTarget['kind'], scope.value as 'session' | 'workspace');
     feedback.hidden = true;
     allow.disabled = deny.disabled = target.disabled = scope.disabled = true;
     app.act(async () => {
@@ -97,11 +83,11 @@ export function createApprovalCard(app: Workbench) {
   }
 
   function update(session?: Session): boolean {
-    const next = session && pending(session);
+    const next = pendingApproval(session);
     card.hidden = !next;
     if (!session || !next) { active = undefined; return false }
     if (active?.request.id === next.request.id) return true;
-    active = { ...next, session };
+    active = next;
     title.textContent = app.tr(next.request.once ? 'confirmSessionStop' : 'approvalRequired');
     allow.textContent = app.tr(next.request.once ? 'confirmStopAction' : 'approvalAllow');
     targetControl.hidden = scopeControl.hidden = Boolean(next.request.once);
@@ -110,20 +96,16 @@ export function createApprovalCard(app: Workbench) {
     const capability = approvalCapability(next.request.targets[0]);
     coverage.textContent = capability ? app.tr(capability[1]) : '';
     coverage.hidden = !capability;
-    const has = (kind: ApprovalTarget['kind']) => next.request.targets.some(entry => entry.kind === kind);
-    target.replaceChildren();
-    if (has('file')) {
-      target.append(option('file', app.tr('approvalTargetFile')), option('directory', app.tr('approvalTargetDirectory')));
-    } else {
-      const isDirectory = has('directory');
-      target.append(option(isDirectory ? 'directory' : 'operation',
-        app.tr(isDirectory ? 'approvalDirectoryOnly' : capability?.[0] ?? 'approvalTargetOperation')));
-    }
-    scope.replaceChildren(option('session', app.tr('approvalScopeSession')));
-    const workspace = app.state?.workspaces.find(item => item.id === session.workspaceId);
-    if (workspace) scope.append(option('workspace', app.tr('approvalScopeWorkspace') + ' · ' + workspace.name));
+    const options = approvalOptions(next, app.state?.workspaces ?? []);
+    const labels = {
+      file: 'approvalTargetFile', directory: options.targets.length === 1 ? 'approvalDirectoryOnly' : 'approvalTargetDirectory',
+      operation: capability?.[0] ?? 'approvalTargetOperation',
+    } as const;
+    target.replaceChildren(...options.targets.map(kind => option(kind, app.tr(labels[kind]))));
+    scope.replaceChildren(...options.scopes.map(value => option(value, value === 'session'
+      ? app.tr('approvalScopeSession') : app.tr('approvalScopeWorkspace') + ' · ' + options.workspace?.name)));
     const parameters = next.call.input;
-    detail.hidden = !has('operation') || !Object.keys(parameters).length;
+    detail.hidden = !next.request.targets.some(entry => entry.kind === 'operation') || !Object.keys(parameters).length;
     detail.open = false;
     detailBody.textContent = detail.hidden ? '' : JSON.stringify(parameters, null, 2);
     feedback.hidden = true;
