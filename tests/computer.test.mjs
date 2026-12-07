@@ -251,7 +251,7 @@ test('model context sends the latest desktop image and retains tool transcripts 
       readBytes.push(id);
       return imageBytes.get(id);
     },
-  });
+  }, { 'en-US': 'Runtime guidance', 'zh-CN': '运行端说明' });
   const selector = { providerId: 'fixture', modelId: 'vision' };
   const model = { id: 'vision', label: 'Vision', vision: true, contextWindow: 16384, outputLimit: 1024, thinking: {} };
   const call = (name, id, value) => ({ id, name, state: 'done', input: { fixture: id },
@@ -271,6 +271,9 @@ test('model context sends the latest desktop image and retains tool transcripts 
   const { messages, system, estimate: tokens } = await builder.build(session, selector, target, [], ctx.signal,
     () => assert.fail('Fixture should fit without a summary'));
   assert.deepEqual(readBytes, ['latest-shot', 'rendered-chart']);
+  assert.equal(messages.filter(message => message.text?.includes('[CURRENT PERMISSION MODE]')).length, 1);
+  assert.match(messages.find(message => message.text?.startsWith('active')).text,
+    /^active\n\n\[CURRENT PERMISSION MODE\]\nfull\n\[\/CURRENT PERMISSION MODE\]$/);
   const previews = messages.flatMap(message => message.images ?? []);
   assert.deepEqual(previews.map(image => image.data), readBytes.map(id => imageBytes.get(id).toString('base64')));
   assert.deepEqual(previews[0].dimensions, { width: 1440, height: 900 });

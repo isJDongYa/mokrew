@@ -603,10 +603,9 @@ export class Sessions {
           setReceipt(next, input.requestId, 'applied', active.id);
         }
       });
-      session = this.get(session.id);
     }
     const stream: ModelOutput = { turnId: turn.id, text: '' };
-    const reply = await this.agent.request(session, selection, signal, context => {
+    const reply = await this.agent.request(() => this.get(session.id), selection, signal, context => {
       this.change(session.id, turn.id, (_next, live, active) => {
         live.summaries = context.summaries;
         active.estimate = context.estimate;

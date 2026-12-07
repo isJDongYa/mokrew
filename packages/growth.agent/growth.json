@@ -78,7 +78,16 @@
       }
     }
   ],
-  "environment": [],
+  "environment": [
+    {
+      "trait": {
+        "id": "sand.file",
+        "version": 1,
+        "interaction": "call",
+        "operations": ["readFileSync"]
+      }
+    }
+  ],
   "dependencies": [],
   "optionalDependencies": [],
   "actions": []

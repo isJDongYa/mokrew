@@ -1,4 +1,5 @@
-import type { ContextOptions, HistorySummary, ImagePart, Input, ModelMessage, ModelReply, ModelSelection, Session, ToolDescription, Turn, Workspace } from '@mokrew/contracts/schema';
+import type { ContextOptions, HistorySummary, ImagePart, Input, ModelMessage, ModelReply, ModelSelection, PermissionMode, PromptLanguage, Session, ToolDescription, Turn, Workspace } from '@mokrew/contracts/schema';
+import { sessionPermissionMode } from '@mokrew/contracts/schema';
 import { resourceReferenceIds } from '@mokrew/contracts/references';
 import { projectHistory, type HistoryBlock } from './history-compression.js';
 import { estimate, type InputEstimate } from './context-size.js';
@@ -16,22 +17,25 @@ function sameModel(a: ModelSelection | undefined, b: ModelSelection): boolean {
 
 export class ContextBuilder {
   constructor(readonly resources: Pick<Resources, 'get' | 'bytes'>,
+    private readonly guidance: Record<PromptLanguage, string>,
     private readonly workspace?: (id: string) => Workspace) {}
 
-  private inputMessage(session: Session, input: Input, includeImages: boolean): ModelMessage {
+  private inputMessage(session: Session, input: Input, includeImages: boolean, mode?: PermissionMode): ModelMessage {
     const parts: ImagePart[] = [];
     if (includeImages) for (const id of resourceReferenceIds(input.references)) {
       const scope = { workspaceId: session.workspaceId, sessionId: session.id };
       const asset = this.resources.get(id, scope);
       if (images.has(asset.mime)) parts.push({ mime: asset.mime, data: this.resources.bytes(id, scope).toString('base64') });
     }
-    return { role: 'user', text: input.prompt, images: parts.length ? parts : undefined };
+    const text = mode ? `${input.prompt}\n\n[CURRENT PERMISSION MODE]\n${mode}\n[/CURRENT PERMISSION MODE]` : input.prompt;
+    return { role: 'user', text, images: parts.length ? parts : undefined };
   }
 
   private history(session: Session, select: ModelSelection,
-    current: { turn?: Turn; input?: Input }, includeImages: boolean): HistoryBlock[] {
+    current: { turn?: Turn; input?: Input; mode: PermissionMode }, includeImages: boolean): HistoryBlock[] {
     const result: HistoryBlock[] = [];
-    const userMessage = (input: Input) => this.inputMessage(session, input, includeImages);
+    const userMessage = (input: Input) => this.inputMessage(session, input, includeImages,
+      input === current.input ? current.mode : undefined);
     const active = session.turns.find(turn => turn.id === session.activeTurnId);
     const latestDesktopFrame = active?.steps.flatMap(step => step.kind === 'assistant' ? step.tools : [])
       .findLast(call => desktopShots.has(call.name) && call.result?.resources?.length);
@@ -95,12 +99,16 @@ export class ContextBuilder {
     estimates: InputEstimate = { conversation: 1, compression: 1 }, output?: number):
   Promise<{ system: string; messages: ModelMessage[]; estimate: number; inputBudget: number; outputBudget: number; summaries: HistorySummary[] }> {
     const workspace = session.workspaceId && this.workspace?.(session.workspaceId);
-    const system = workspace ? session.systemPrompt + '\n\n[WORKSPACE]\n' + JSON.stringify({
-      id: workspace.id, name: workspace.name, path: workspace.path ?? null, defaultCwd: workspace.path ?? null,
-    }) + '\n[/WORKSPACE]' : session.systemPrompt;
+    const guidance = this.guidance[session.promptLanguage ?? 'zh-CN'];
+    const workspaceBlock = workspace ? '\n\n[WORKSPACE]\n' + JSON.stringify({
+      id: workspace.id, name: workspace.name, virtual: !workspace.path,
+      path: workspace.path ?? null, defaultCwd: workspace.path ?? null,
+    }) + '\n[/WORKSPACE]' : '';
+    const system = `${session.systemPrompt}\n\n${guidance}${workspaceBlock}`;
     const active = session.turns.find(turn => turn.id === session.activeTurnId);
     const turn = active ?? session.turns.at(-1);
-    const current = { turn, input: turn?.steps.findLast(step => step.kind === 'supplement')?.input ?? turn?.input };
+    const current = { turn, input: turn?.steps.findLast(step => step.kind === 'supplement')?.input ?? turn?.input,
+      mode: sessionPermissionMode(session) };
     const { model } = target;
     const { inputBudget, outputBudget } = target.budget(output === undefined ? undefined : { outputTokens: output });
     if (model.vision === false) {

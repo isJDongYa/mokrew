@@ -1451,12 +1451,14 @@ try {
       for await (const chunk of req) chunks.push(chunk);
       const { messages, model, reasoning_effort } = JSON.parse(Buffer.concat(chunks).toString('utf8'));
       const latest = messages.at(-1);
-      if (latest.content === rejectedModelInput && model === 'deepseek-flash') {
+      const userText = latest.role === 'user' && typeof latest.content === 'string'
+        ? latest.content.split('\n\n[CURRENT PERMISSION MODE]\n')[0] : undefined;
+      if (userText === rejectedModelInput && model === 'deepseek-flash') {
         res.writeHead(404, { 'content-type': 'application/json' });
         res.end(JSON.stringify({ error: { code: 'model_not_found', message: rejectedModelMessage } }));
         return;
       }
-      if (latest.content === rejectedEffortInput && model === 'deepseek-flash' && reasoning_effort === 'max') {
+      if (userText === rejectedEffortInput && model === 'deepseek-flash' && reasoning_effort === 'max') {
         res.writeHead(200, { 'content-type': 'text/event-stream' });
         res.end('data: ' + JSON.stringify({ error: { message: rejectedEffortMessage } }) + '\n\n');
         return;
@@ -1464,11 +1466,11 @@ try {
       if (messages[0].content.startsWith('根据第一条消息生成会话标题。')) {
         res.writeHead(200, { 'content-type': 'text/event-stream' });
         res.end('data: ' + JSON.stringify({ choices: [{
-          delta: { content: latest.content === homeInput ? homeTitle : '' }, finish_reason: 'stop',
+          delta: { content: userText === homeInput ? homeTitle : '' }, finish_reason: 'stop',
         }] }) + '\n\n');
         return;
       }
-      if (latest.content === retryText) {
+      if (userText === retryText) {
         res.writeHead(200, { 'content-type': 'text/event-stream' });
         res.write('data: ' + JSON.stringify({ choices: [{ delta: { reasoning_content: liveReasoning }, finish_reason: null }] }) + '\n\n');
         await new Promise(resolve => { continueComposerReply = resolve });
@@ -1478,13 +1480,13 @@ try {
         res.end('data: ' + JSON.stringify({ choices: [{ delta: {}, finish_reason: 'stop' }] }) + '\n\n');
         return;
       }
-      if (latest.content === queuedFixture) {
+      if (userText === queuedFixture) {
         res.writeHead(200, { 'content-type': 'text/event-stream' });
         res.write('data: ' + JSON.stringify({ choices: [{ delta: { content: 'Holding the test turn' }, finish_reason: null }] }) + '\n\n');
         await once(res, 'close');
         return;
       }
-      const input = latest.content === 'Make a visible change' ? [
+      const input = userText === 'Make a visible change' ? [
         ['terminal_run', { command: toolCommand }],
         ['file_write', { path: 'notes-effect.txt', mode: 'create', content: 'retained' }],
         ['browser_act', { id: sideEffectsPage, action: 'type', text: ' and retained' }],

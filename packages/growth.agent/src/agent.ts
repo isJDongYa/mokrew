@@ -15,7 +15,7 @@ export class Agent {
     private readonly tools: Pick<ToolKit, 'available' | 'prepare'>,
   ) {}
   async request(
-    session: Session, selection: ModelSelection, signal: AbortSignal,
+    readSession: () => Session, selection: ModelSelection, signal: AbortSignal,
     ready: (context: Awaited<ReturnType<ContextBuilder['build']>>) => void,
     output: Pick<ContextOptions, 'onDelta' | 'onReasoning' | 'budget'>,
   ) {
@@ -23,23 +23,33 @@ export class Agent {
     const key = JSON.stringify([selection.providerId, selection.modelId]);
     const estimates = this.inputEstimates.get(key) ?? { conversation: 1, compression: 1 };
     this.inputEstimates.set(key, estimates);
-    const tools = this.tools.available(sessionPermissionMode(session), session);
-    const context = await this.context.build(session, selection, target, tools, signal, async options => {
-      const reply = await target.request(options);
+    let session = readSession();
+    for (;;) {
+      const mode = sessionPermissionMode(session);
+      const tools = this.tools.available(mode, session);
+      const context = await this.context.build(session, selection, target, tools, signal, async options => {
+        const reply = await target.request(options);
+        if (reply.usage?.input !== undefined) {
+          estimates.compression = calibrate(estimates.compression, estimate(options.system, options.messages, options.tools), reply.usage.input);
+        }
+        return reply;
+      }, { ...estimates }, output.budget);
+      signal.throwIfAborted();
+      const latest = readSession();
+      // History compression can wait on another model request while the user changes the mode.
+      if (sessionPermissionMode(latest) !== mode) {
+        session = { ...latest, summaries: context.summaries };
+        continue;
+      }
+      ready(context);
+      const reply = await target.request({
+        select: selection, system: context.system, messages: context.messages, tools, signal, ...output, budget: context.outputBudget,
+      });
       if (reply.usage?.input !== undefined) {
-        estimates.compression = calibrate(estimates.compression, estimate(options.system, options.messages, options.tools), reply.usage.input);
+        estimates.conversation = calibrate(estimates.conversation, estimate(context.system, context.messages, tools), reply.usage.input);
       }
       return reply;
-    }, { ...estimates }, output.budget);
-    signal.throwIfAborted();
-    ready(context);
-    const reply = await target.request({
-      select: selection, system: context.system, messages: context.messages, tools, signal, ...output, budget: context.outputBudget,
-    });
-    if (reply.usage?.input !== undefined) {
-      estimates.conversation = calibrate(estimates.conversation, estimate(context.system, context.messages, tools), reply.usage.input);
     }
-    return reply;
   }
   async title(text: string, selection: ModelSelection,
     limits: { maximum: number; hanWeight: number }, signal: AbortSignal): Promise<string> {

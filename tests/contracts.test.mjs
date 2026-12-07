@@ -611,9 +611,10 @@ test('the session tree groups active sessions by their current workspace and fol
 });
 
 test('history plans past the 88% waterline and uses one raw or mixed request to reach 25%', async () => {
+  const { Agent } = await import('../dist/tree/node_modules/@mokrew/growth.agent/dist/agent.js');
   const { ContextBuilder, estimate } = await import('../dist/tree/node_modules/@mokrew/growth.agent/dist/context.js');
   const { compressionSystemPrompt } = await import('../dist/tree/node_modules/@mokrew/growth.agent/dist/history-compression.js');
-  const builder = new ContextBuilder({});
+  const builder = new ContextBuilder({}, { 'en-US': 'Runtime guidance', 'zh-CN': '运行端说明' });
   const selected = { providerId: 'fixture', modelId: 'small' };
   const model = { id: 'small', label: 'Small', contextWindow: 4433, outputLimit: 850, thinking: {} };
   const turn = (index, active = false, size = active ? 80 : 880) => ({
@@ -641,7 +642,7 @@ test('history plans past the 88% waterline and uses one raw or mixed request to 
   assert.deepEqual(requests, []);
   const target = contextTarget(model);
   const first = await builder.build(session, selected, target, [], signal, summarize);
-  assert.equal(first.system, session.systemPrompt);
+  assert.equal(first.system, session.systemPrompt + '\n\n运行端说明');
   assert.equal(first.inputBudget, 3450);
   assert.ok(first.estimate < first.inputBudget * .25);
   assert.equal(requests.length, 1);
@@ -675,11 +676,31 @@ test('history plans past the 88% waterline and uses one raw or mixed request to 
   await assert.rejects(builder.build({ ...session, turns: [tooLarge], activeTurnId: 'turn-0' }, selected, target, [], signal, summarize), /超出模型输入预算/);
   await assert.rejects(builder.build(sessionOf(15), selected, target, [], signal, async () => ({ text: 'invalid output', calls: [] })), /摘要失败/);
   assert.equal(session.turns[0].input.text, 'marker-0');
+
+  let live = session;
+  const modes = [];
+  const agent = new Agent(builder, {
+    prepareRequest: () => ({ ...target, request: async options => {
+      if (options.system === compressionSystemPrompt) {
+        live = { ...live, permissionMode: 'approval' };
+        return summarize(options);
+      }
+      assert.equal(options.system, first.system);
+      assert.match(options.messages.at(-1).text, /\[CURRENT PERMISSION MODE\]\napproval\n\[\/CURRENT PERMISSION MODE\]$/);
+      assert.deepEqual(options.tools.map(tool => tool.name), ['file_write']);
+      return { text: 'ok', calls: [] };
+    } }),
+  }, { available: mode => {
+    modes.push(mode);
+    return mode === 'approval' ? [{ name: 'file_write', description: 'Write a file', parameters: {} }] : [];
+  } });
+  assert.equal((await agent.request(() => live, selected, signal, () => {}, {})).text, 'ok');
+  assert.deepEqual(modes, ['read-only', 'approval']);
 });
 
 test('small context compacts recent turns and closed active blocks while keeping the current call paired', async () => {
   const { ContextBuilder, estimate } = await import('../dist/tree/node_modules/@mokrew/growth.agent/dist/context.js');
-  const builder = new ContextBuilder({});
+  const builder = new ContextBuilder({}, { 'en-US': 'Runtime guidance', 'zh-CN': '运行端说明' });
   const selected = { providerId: 'fixture', modelId: 'small' };
   const model = { id: 'small', label: 'Small', contextWindow: 3500, outputLimit: 500, thinking: {} };
   const input = text => ({ source: { kind: 'user' }, text, prompt: text, references: [] });
@@ -704,7 +725,7 @@ test('small context compacts recent turns and closed active blocks while keeping
   assert.deepEqual(context.summaries.map(({ turnIds, blocks }) => [turnIds, blocks]), [
     [['recent'], { first: 0, last: 0 }], [['active'], { first: 1, last: 2 }],
   ]);
-  assert.equal(context.messages[1].text, 'Current request');
+  assert.match(context.messages[1].text, /^Current request\n\n\[CURRENT PERMISSION MODE\]/);
   assert.deepEqual(context.messages.at(-2).calls.map(call => call.id), ['latest']);
   assert.equal(context.messages.at(-1).callId, 'latest');
   assert.equal(session.turns[1].steps[0].tools[0].result.text.length, 3811);
@@ -719,7 +740,7 @@ test('small context compacts recent turns and closed active blocks while keeping
 
 test('an oversized history batch plans nested summaries that fit the compression window', async () => {
   const { ContextBuilder, estimate } = await import('../dist/tree/node_modules/@mokrew/growth.agent/dist/context.js');
-  const builder = new ContextBuilder({});
+  const builder = new ContextBuilder({}, { 'en-US': 'Runtime guidance', 'zh-CN': '运行端说明' });
   const selected = { providerId: 'fixture', modelId: 'small' };
   const model = { id: 'small', label: 'Small', contextWindow: 1850, outputLimit: 400, thinking: {} };
   const turns = Array.from({ length: 21 }, (_, index) => ({
@@ -738,14 +759,14 @@ test('an oversized history batch plans nested summaries that fit the compression
   assert.ok(result.estimate < result.inputBudget * .25);
   assert.ok(result.summaries.some(node => node.sourceSummaries.some(version =>
     result.summaries.some(child => child.sourceVersion === version && child.sourceSummaries.length))));
-  assert.match(result.messages.at(-1).text, /^record 20 /);
+  assert.match(result.messages.at(-1).text, /\[CURRENT PERMISSION MODE\]/);
 });
 
 test('provider input usage calibrates the conversation and compression budgets independently', async () => {
   const { Agent } = await import('../dist/tree/node_modules/@mokrew/growth.agent/dist/agent.js');
   const { ContextBuilder, estimate } = await import('../dist/tree/node_modules/@mokrew/growth.agent/dist/context.js');
   const { compressionSystemPrompt } = await import('../dist/tree/node_modules/@mokrew/growth.agent/dist/history-compression.js');
-  const builder = new ContextBuilder({});
+  const builder = new ContextBuilder({}, { 'en-US': 'Runtime guidance', 'zh-CN': '运行端说明' });
   const selected = { providerId: 'fixture', modelId: 'small' };
   const model = { id: 'small', label: 'Small', contextWindow: 4300, outputLimit: 850, thinking: {} };
   const turns = Array.from({ length: 11 }, (_, index) => ({ id: 'turn-' + index,
@@ -767,8 +788,8 @@ test('provider input usage calibrates the conversation and compression budgets i
   const values = [];
   const ready = context => { session = { ...session, summaries: context.summaries }; values.push(context.estimate) };
   const signal = new AbortController().signal;
-  await agent.request(session, selected, signal, ready, {});
-  await agent.request(session, selected, signal, ready, {});
+  await agent.request(() => session, selected, signal, ready, {});
+  await agent.request(() => session, selected, signal, ready, {});
   assert.deepEqual(factors, [{ conversation: 1, compression: 1 }, { conversation: 2, compression: 3 }]);
   assert.equal(values[1], values[0] * 2);
 });

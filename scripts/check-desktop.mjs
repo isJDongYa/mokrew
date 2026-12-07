@@ -9453,14 +9453,16 @@ try {
         for await (const chunk of request) chunks.push(chunk);
         const input = JSON.parse(Buffer.concat(chunks).toString());
         const last = input.messages.at(-1);
+        const userText = last.role === 'user' && typeof last.content === 'string'
+          ? last.content.split('\n\n[CURRENT PERMISSION MODE]\n')[0] : undefined;
         const completed = last.role === 'tool' || !input.tools;
-        if (!completed && last.content === keepPeerRunning) {
+        if (!completed && userText === keepPeerRunning) {
           response.writeHead(200, { 'content-type': 'text/event-stream' });
           response.flushHeaders();
           return;
         }
-        const path = last.content === 'Approve the shared desktop file.' ? sharedApprovalFile : privateApprovalFile;
-        const operation = last.content === stopDesktopPeer
+        const path = userText === 'Approve the shared desktop file.' ? sharedApprovalFile : privateApprovalFile;
+        const operation = userText === stopDesktopPeer
           ? { name: 'session_stop', arguments: JSON.stringify({ session: secondChat.id, turnId: desktopPeerTurn }) }
           : { name: 'file_write', arguments: JSON.stringify({ path, mode: 'create', content: 'Authorized by the desktop fixture.' }) };
         const delta = completed ? { content: 'Desktop authorization checked.' } : {

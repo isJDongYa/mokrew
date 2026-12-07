@@ -48,6 +48,8 @@ async function fakeProvider(t, handler, title = () => text('')) {
 function text(value) {
   return [{ choices: [{ delta: { content: value } }] }, { choices: [{ delta: {}, finish_reason: 'stop' }] }];
 }
+const permissionBlock = mode => `\n\n[CURRENT PERMISSION MODE]\n${mode}\n[/CURRENT PERMISSION MODE]`;
+const userText = content => content.replace(/\n\n\[CURRENT PERMISSION MODE\]\n(?:read-only|approval|full)\n\[\/CURRENT PERMISSION MODE\]$/u, '');
 function called(name, input, id = 'fixture-call') {
   return [
     { choices: [{ delta: { tool_calls: [{ index: 0, id, type: 'function', function: { name, arguments: JSON.stringify(input) } }] } }] },
@@ -292,8 +294,10 @@ test('directory system prompts retain their ID when moved and existing chats ret
   const release = Promise.withResolvers();
   t.after(() => release.resolve());
   const prompts = [];
+  const requests = [];
   const url = await fakeProvider(t, async body => {
     prompts.push(body.messages[0].content);
+    requests.push(body);
     if (prompts.length === 1) {
       began.resolve();
       await release.promise;
@@ -327,8 +331,16 @@ test('directory system prompts retain their ID when moved and existing chats ret
   assert.equal(existsSync(firstPath), false);
   assert.equal((await runtime.dispatch('template.show', { id })).category, '维护');
   assert.ok(runtime.tools.available().some(tool => tool.name === 'prompt_read'));
+  await runtime.dispatch('session.permissionMode', { id: first.sessionId, mode: 'approval' });
   release.resolve();
-  await runtime.dispatch('message.wait', { requestId: first.requestId });
+  const completed = await runtime.dispatch('message.wait', { requestId: first.requestId });
+  assert.equal(requests[0].messages[1].content, 'First round' + permissionBlock('read-only'));
+  assert.equal(requests[1].messages[1].content, 'First round' + permissionBlock('approval'));
+  assert.equal(requests[1].messages.at(-1).role, 'tool');
+  assert.ok(JSON.parse(requests[1].messages.at(-1).content).ok);
+  assert.ok(!requests[0].tools.some(tool => tool.function.name === 'file_write'));
+  assert.ok(requests[1].tools.some(tool => tool.function.name === 'file_write'));
+  assert.equal(completed.turn.input.prompt, 'First round');
   const second = await runtime.dispatch('message.send', { session: first.sessionId, text: 'Second round' });
   await runtime.dispatch('message.wait', { requestId: second.requestId });
   const fresh = await runtime.dispatch('message.send', { template: id, text: 'New chat from the same template' });
@@ -336,6 +348,7 @@ test('directory system prompts retain their ID when moved and existing chats ret
   assert.equal(prompts.length, 4);
   assert.ok(prompts[0].startsWith(previous.body));
   assert.ok(prompts[1].startsWith(previous.body));
+  assert.equal(prompts[1], prompts[0]);
   assert.ok(prompts[2].startsWith(previous.body));
   assert.ok(prompts[3].startsWith(moved.body));
   const session = await runtime.dispatch('session.show', { id: first.sessionId });
@@ -350,25 +363,29 @@ test('Tasker freezes its locale and prompt while a message freezes its skill and
   const skill = join(runtime.store.paths.skills, 'citation-check');
   mkdirSync(skill, { recursive: true });
   writeFileSync(join(skill, 'SKILL.md'), '---\nname: Citation Check\ndescription: Check the cited material\n---\nOriginal selected skill body');
-  const file = join(folder, 'notes.txt');
+  const project = join(folder, 'project');
+  mkdirSync(project);
+  const file = join(project, 'notes.txt');
   writeFileSync(file, 'Referenced file contents');
   const received = [];
   await choose(runtime, await fakeProvider(t, body => {
-    received.push({ system: body.messages[0].content, latest: body.messages.at(-1).content, tools: body.tools.map(tool => tool.function.name) });
+    received.push({ system: body.messages[0].content, latest: body.messages.at(-1).content,
+      firstUser: body.messages[1].content, tools: body.tools.map(tool => tool.function.name) });
     return text('verified');
   }));
-  const workspace = await runtime.dispatch('workspace.add', { path: folder });
+  const workspace = await runtime.dispatch('workspace.add', { path: project });
   const chat = await runtime.dispatch('session.new', { workspace: workspace.id, language: 'en-US', name: 'English task' });
   const work = await runtime.dispatch('message.send', { session: chat.id, language: 'zh-CN', text: 'Review these references',
-    references: [{ kind: 'file', path: file }, { kind: 'directory', path: folder }, { kind: 'skill', id: 'citation-check' }] });
+    references: [{ kind: 'file', path: file }, { kind: 'directory', path: project }, { kind: 'skill', id: 'citation-check' }] });
   writeFileSync(join(skill, 'SKILL.md'), 'Updated skill body');
   const completed = await runtime.dispatch('message.wait', { requestId: work.requestId });
   assert.match(received[0].latest, /\[REFERENCES\][\s\S]*notes\.txt/);
   assert.match(received[0].latest, /\[SKILL MUST USE\][\s\S]*Original selected skill body/);
-  assert.equal(completed.turn.input.prompt, received[0].latest);
+  assert.equal(received[0].latest, completed.turn.input.prompt + permissionBlock('read-only'));
   assert.ok(received[0].system.startsWith(chat.systemPrompt));
   const context = JSON.parse(received[0].system.split('[WORKSPACE]\n')[1].split('\n[/WORKSPACE]')[0]);
-  assert.deepEqual(context, { id: workspace.id, name: workspace.name, path: workspace.path, defaultCwd: workspace.path });
+  assert.deepEqual(context, { id: workspace.id, name: workspace.name, virtual: false, path: workspace.path, defaultCwd: workspace.path });
+  assert.match(received[0].system, /Session permissions and workspace/);
   assert.equal(received[0].system.match(/^## \d+\./gm).length, 8);
   assert.match(chat.systemPrompt, /Methods and tools/);
   assert.ok(!received[0].tools.includes('file_write'));
@@ -376,8 +393,19 @@ test('Tasker freezes its locale and prompt while a message freezes its skill and
   const followUp = await runtime.dispatch('message.send', { session: chat.id, language: 'zh-CN', text: 'Follow up' });
   await runtime.dispatch('message.wait', { requestId: followUp.requestId });
   assert.equal(received[1].system, received[0].system);
-  assert.equal(received[1].latest, 'Follow up');
+  assert.equal(received[1].latest, 'Follow up' + permissionBlock('full'));
+  assert.equal(received[1].firstUser, completed.turn.input.prompt);
   assert.ok(received[1].tools.includes('file_write'));
+  rmSync(project, { recursive: true });
+  const fromVirtual = await runtime.dispatch('message.send', { session: chat.id, text: 'Check the workspace' });
+  const result = await runtime.dispatch('message.wait', { requestId: fromVirtual.requestId });
+  assert.equal(result.receipt.state, 'complete', result.turn.error);
+  const [guidance, block] = received[2].system.split('\n\n[WORKSPACE]\n');
+  assert.equal(guidance, received[0].system.split('\n\n[WORKSPACE]\n')[0]);
+  assert.match(guidance, /absolute `cwd`/);
+  assert.deepEqual(JSON.parse(block.split('\n[/WORKSPACE]')[0]),
+    { id: workspace.id, name: workspace.name, virtual: true, path: null, defaultCwd: null });
+  assert.equal((await runtime.dispatch('session.show', { id: chat.id })).workspaceId, workspace.id);
   const chinese = await runtime.dispatch('session.new', { language: 'zh-CN' });
   assert.equal(chinese.systemPrompt.match(/^## \d+\./gm).length, 8);
   assert.match(chinese.systemPrompt, /^你是墨伴的任务执行者。/mu);
@@ -489,7 +517,7 @@ test('a local Agent can manage skill and prompt packages while built-in prompts 
 test('standalone CLI configures a local model, streams a response and reopens the persisted session', async t => {
   const url = await fakeProvider(t, body => {
     assert.equal(body.model, 'fixture');
-    assert.equal(body.messages.at(-1).content, '来自标准输入\n第二行');
+    assert.equal(body.messages.at(-1).content, '来自标准输入\n第二行' + permissionBlock('read-only'));
     return text('已收到');
   });
   const folder = mkdtempSync(join(tmpdir(), 'mokrew-cli-'));
@@ -538,7 +566,7 @@ test('steering reaches the same turn before completion and ordinary input remain
       await proceed.promise;
       return text('first answer');
     }
-    return text('answer for ' + users.at(-1));
+    return text('answer for ' + userText(users.at(-1)));
   });
   await choose(runtime, url);
   const initial = await runtime.dispatch('message.send', { text: 'first', requestId: 'one' });
@@ -555,7 +583,11 @@ test('steering reaches the same turn before completion and ordinary input remain
   proceed.resolve();
   await runtime.sessions.waitRequest('two', wait(), false);
   const history = runtime.sessions.get(current.id).turns;
-  assert.deepEqual(seen.map(users => users.at(-1)), ['first', 'adjusted', 'queued']);
+  assert.deepEqual(seen, [
+    ['first' + permissionBlock('read-only')],
+    ['first', 'adjusted' + permissionBlock('read-only')],
+    ['first', 'adjusted', 'queued' + permissionBlock('read-only')],
+  ]);
   assert.equal(history.length, 2);
   assert.equal(history[0].id, current.activeTurnId);
   assert.equal(history[0].steps[1].kind, 'supplement');
@@ -573,9 +605,10 @@ test('read-only and full sessions expose different tools and return paired resul
       return text(result.ok ? 'tool succeeded' : 'tool blocked');
     }
     advertised.push(body.tools.map(tool => tool.function.name));
-    if (last.content === 'write') return called('file_write', { path: 'effect.txt', mode: 'create', content: 'workspace effect' });
-    if (last.content === 'read') return called('file_read', { path: 'source.txt' });
-    if (last.content === 'shell') return called('terminal_run', { command: 'printf altered > prohibited.txt' });
+    const input = userText(last.content);
+    if (input === 'write') return called('file_write', { path: 'effect.txt', mode: 'create', content: 'workspace effect' });
+    if (input === 'read') return called('file_read', { path: 'source.txt' });
+    if (input === 'shell') return called('terminal_run', { command: 'printf altered > prohibited.txt' });
     return text('edited');
   });
   await choose(runtime, url);
@@ -638,7 +671,7 @@ test('changing to read-only immediately blocks pending writes and stops a runnin
   const url = await fakeProvider(t, async body => {
     const latest = body.messages.at(-1);
     if (latest.role === 'tool') return text('observed tool result');
-    if (latest.content === 'start a running mutation') return called('fixture_waiting_mutation', {}, 'running-write');
+    if (userText(latest.content) === 'start a running mutation') return called('fixture_waiting_mutation', {}, 'running-write');
     offered.resolve();
     await release.promise;
     return called('file_write', { path: 'delayed.txt', mode: 'create', content: 'blocked after downgrade' }, 'pending-write');
@@ -779,9 +812,10 @@ test('the standalone CLI delegates a one-level subtask with a dedicated persiste
     }
     if (last.content.includes('child payload')) {
       const [prompt, context] = body.messages[0].content.split('\n\n[WORKSPACE]\n');
-      assert.equal(prompt, childPrompt);
+      assert.ok(prompt.startsWith(childPrompt + '\n\n'));
+      assert.match(prompt, /CURRENT PERMISSION MODE/);
       assert.deepEqual(JSON.parse(context.split('\n[/WORKSPACE]')[0]),
-        { id: workspace.id, name: workspace.name, path: workspace.path, defaultCwd: workspace.path });
+        { id: workspace.id, name: workspace.name, virtual: false, path: workspace.path, defaultCwd: workspace.path });
       assert.equal(body.tools.some(tool => /^(session|subtask)_/u.test(tool.function.name)), false);
       return called('subtask_create', { text: 'nested', systemPrompt: 'Nested agent' }, 'forged-child-tool');
     }
@@ -898,7 +932,7 @@ test('cross-chat stop requires a single explicit confirmation tied to the select
   const url = await fakeProvider(t, async body => {
     const last = body.messages.at(-1);
     if (last.role === 'tool') return text(JSON.parse(last.content).ok ? 'stop approved' : 'stop declined');
-    if (last.content === 'Stay active') {
+    if (userText(last.content) === 'Stay active') {
       began.resolve();
       await release.promise;
       return text('late schedule');
@@ -1102,7 +1136,7 @@ test('Seed activates scoped endpoints and revokes them when the RunningTree clos
 });
 
 test('CLI drafts persist separately, preserve attachments, and reject stale copies', async t => {
-  const url = await fakeProvider(t, body => text('received ' + String(body.messages.at(-1).content)));
+  const url = await fakeProvider(t, body => text('received ' + userText(String(body.messages.at(-1).content))));
   const folder = mkdtempSync(join(tmpdir(), 'mokrew-drafts-'));
   t.after(() => rmSync(folder, { recursive: true, force: true }));
   const { writeFileSync } = await import('node:fs');
@@ -1339,7 +1373,7 @@ test('CLI connects to one owner and completes the workspace, session, archive an
   const proceed = Promise.withResolvers();
   t.after(() => proceed.resolve());
   const url = await fakeProvider(t, async body => {
-    if (body.messages.at(-1).content === 'take time') { started.resolve(); await proceed.promise }
+    if (userText(body.messages.at(-1).content) === 'take time') { started.resolve(); await proceed.promise }
     return text('fixture answer');
   });
   const host = await Host.open(join(folder, 'data'));
@@ -1473,7 +1507,7 @@ test('stopping a parent cancels its delegated request while peer requests and in
       await external.promise;
       return text('peer work survived');
     }
-    if (item.content === 'outside queue') return text('other request survived');
+    if (userText(item.content) === 'outside queue') return text('other request survived');
     return called('session_send', { session: peer.id, text: 'independent peer work' }, 'sending-to-peer');
   });
   await choose(runtime, url);

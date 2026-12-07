@@ -50,7 +50,7 @@ async function fixture(t, browserHost) {
       if (last.role === 'tool') frames = text(JSON.parse(last.content).ok ? 'applied' : 'not applied');
       else if (!body.tools) frames = text('Approval fixture');
       else {
-        const { name, input } = JSON.parse(last.content);
+        const { name, input } = JSON.parse(last.content.split('\n\n[CURRENT PERMISSION MODE]\n')[0]);
         advertised.push(body.tools.map(item => item.function.name));
         // Even an uncooperative model can ask for a tool omitted in read-only mode.
         frames = [
