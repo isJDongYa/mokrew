@@ -110,7 +110,8 @@ export class Templates {
         const fallback = undecided.find(item => item.name === untaggedName) ?? (undecided.length === 1 ? undecided[0] : undefined);
         if (fallback) { fallback.language = 'en'; fallback.fallback = true }
       }
-      const template = { ...metadata(this.files.readFileSync(meta.path, 'utf8')), category, source, variants, entryVersion: versionOf(Buffer.from(signature)) };
+      const template = { ...metadata(this.files.readFileSync(meta.path, 'utf8')), directoryName: basename(directory),
+        category, source, variants, entryVersion: versionOf(Buffer.from(signature)) };
       entry = { directory, source, template, variants };
     } catch { /* A partially authored directory can be picked up after its files become valid. */ }
     this.cache.set(directory, { signature, entry });

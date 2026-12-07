@@ -101,6 +101,7 @@ export interface PromptVariant { name: string; path: string; language?: string; 
 export interface TemplateSummary {
   id: string;
   name: string;
+  directoryName: string;
   purpose: string;
   category: string;
   tags: string[];

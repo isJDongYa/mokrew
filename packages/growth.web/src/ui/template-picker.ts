@@ -107,7 +107,7 @@ export function openTemplatePicker(app: Workbench, options: TemplatePickerOption
       if (category && item.category !== category) return false;
       const labels = new Set(item.tags.map(normalized));
       if ([...activeTags].some(tag => !labels.has(tag))) return false;
-      const searchable = normalized([item.name, item.purpose, item.category, ...item.tags].join(' '));
+      const searchable = normalized([item.directoryName, item.name, item.purpose, item.category, ...item.tags].join(' '));
       return terms.every(term => searchable.includes(term));
     });
     status.textContent = String(matching.length) + ' / ' + String(templates.length);
@@ -117,10 +117,10 @@ export function openTemplatePicker(app: Workbench, options: TemplatePickerOption
       return;
     }
     for (const item of matching) {
-      const row = button(item.name, () => { void choose(item.id) }, undefined, 'path-picker-row template-row');
+      const row = button(item.directoryName, () => { void choose(item.id) }, undefined, 'path-picker-row template-row');
       row.dataset.templateId = item.id;
       const detail = element('span', 'template-row-detail');
-      const headline = element('span', 'template-row-name', item.name);
+      const headline = element('span', 'template-row-name', item.directoryName);
       if (!category) headline.append(element('span', 'template-row-category', item.category));
       detail.append(headline);
       if (item.purpose) detail.append(element('span', 'muted template-row-purpose', item.purpose));

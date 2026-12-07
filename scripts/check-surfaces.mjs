@@ -349,7 +349,14 @@ try {
   assert.ok(await evaluate(`document.querySelector('button[aria-label="添加 MCP 服务"]').getClientRects().length > 0`));
   await backManagement();
   await management('.management-home button[aria-label=系统提示词模板]');
-  assert.ok(await evaluate('Boolean(document.querySelector(".management-library button[aria-label=添加模板]"))'));
+  assert.ok(await evaluate('Boolean(document.querySelector(".management-library .prompt-toolbar button[aria-label=添加模板]"))'));
+  await evaluate(`(() => {
+    const search = document.querySelector('.management-library .prompt-toolbar input[type=search]');
+    search.value = 'PROMPT.EN.MD';
+    search.dispatchEvent(new Event('input', { bubbles: true }));
+  })()`);
+  assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('.management-library .prompt-language-row'), row => row.title)`),
+    ['PROMPT.en.md']);
   await backManagement();
   await management('.management-home button[aria-label=设置]');
   assert.equal(await evaluate('document.querySelector(".settings-tabs button[aria-label=授权]")'), null);
@@ -2318,11 +2325,53 @@ try {
   console.log('Local provider catalog, model-specific effort, and persisted provider errors verified without remote directory requests');
 
   const customPrompt = await runtime.dispatch('template.save', {
-    id: 'surface-prompt', name: 'Surface prompt', language: 'en', body: 'Follow the surface prompt.',
+    id: 'surface-prompt', name: 'Surface: prompt', language: 'en', body: 'Follow the surface prompt.',
   });
+  await runtime.dispatch('template.save', {
+    id: customPrompt.id, language: 'zh-CN', body: '按此模板执行。',
+  });
+  assert.equal(customPrompt.directoryName, 'Surface- prompt');
   await rail('templates');
   const bundledPrompt = 'document.querySelector(\'[data-prompt-id="mokrew-default"] [title="PROMPT.zh-CN.md"]\')';
+  const customDirectory = 'document.querySelector(\'[data-prompt-id="surface-prompt"]\')';
   await until(() => evaluate(`Boolean(${bundledPrompt})`), 'system prompt sidebar lists the built-in language files');
+  await until(() => evaluate(`${customDirectory}?.querySelectorAll('.prompt-versions li').length === 2`),
+    'the sidebar lists both custom language files');
+  assert.equal(await evaluate(`${bundledPrompt}.closest('.prompt-entry').querySelector('.prompt-directory-name').textContent`), 'default');
+  assert.equal(await evaluate(`${customDirectory}.querySelector('.prompt-directory-name').textContent`), customPrompt.directoryName);
+  assert.ok(await evaluate(`(() => {
+    const bounds = Array.from(${customDirectory}.querySelectorAll('.prompt-language-row'), row => row.getBoundingClientRect());
+    return bounds.length === 2 && bounds[0].height > 0 && bounds[1].height > 0 && bounds[1].top >= bounds[0].bottom;
+  })()`));
+  assert.ok(await evaluate(`Array.from(${customDirectory}.querySelectorAll('.prompt-language-name, .prompt-language-detail'),
+    text => text.scrollWidth <= text.clientWidth).every(Boolean)`));
+  await shot('system-prompt-library');
+  const togglePromptDirectory = () => evaluate(`${customDirectory}.querySelector('.prompt-directory-toggle').click()`);
+  const isPromptDirectoryFolded = () => evaluate(`${customDirectory}.querySelector('.prompt-directory-toggle').getAttribute('aria-expanded') === 'false'
+    && ${customDirectory}.querySelector('.prompt-versions').hidden`);
+  const searchPrompts = term => evaluate(`(() => {
+    const search = document.querySelector('.prompt-toolbar input[type=search]');
+    search.value = ${JSON.stringify(term)};
+    search.dispatchEvent(new Event('input', { bubbles: true }));
+  })()`);
+  const matchingFiles = () => evaluate(`Array.from(${customDirectory}.querySelectorAll('.prompt-language-row'), row => row.title)`);
+  await togglePromptDirectory();
+  assert.ok(await isPromptDirectoryFolded());
+  await searchPrompts('PROMPT.ZH-CN.MD');
+  assert.equal(await isPromptDirectoryFolded(), false);
+  assert.deepEqual(await matchingFiles(), ['PROMPT.zh-CN.md']);
+  const chineseLabel = await evaluate(`${customDirectory}.querySelector('.prompt-language-name').textContent`);
+  await searchPrompts('Surface ' + chineseLabel);
+  assert.deepEqual(await matchingFiles(), ['PROMPT.zh-CN.md']);
+  await searchPrompts(customPrompt.directoryName);
+  assert.equal(await evaluate("document.querySelectorAll('.prompt-entry').length"), 1);
+  assert.deepEqual(await matchingFiles(), ['PROMPT.en.md', 'PROMPT.zh-CN.md']);
+  await searchPrompts('no-such-prompt');
+  assert.equal(await evaluate("document.querySelectorAll('.prompt-entry').length"), 0);
+  assert.ok(await evaluate("Boolean(document.querySelector('.prompt-panel [role=status]')?.textContent)"));
+  await searchPrompts('');
+  assert.ok(await isPromptDirectoryFolded());
+  await togglePromptDirectory();
   const attachedEditor = text => `monaco.editor.getEditors().find(editor => editor.getDomNode()?.isConnected
     && editor.getValue().includes(${JSON.stringify(text)}))`;
   const bundledEditor = attachedEditor('你是墨伴的任务执行者');
@@ -2333,7 +2382,7 @@ try {
   await until(() => evaluate(`Array.from(document.querySelectorAll('.prompt-variable-list dt code'), entry => entry.textContent)
     .includes('{{ workspace.defaultCwd }}')`), 'prompt editor shows the variable catalogue for a read-only template');
   await evaluate("document.querySelector('.prompt-variable-heading button').click()");
-  const customPromptButton = 'document.querySelector(\'[data-prompt-id="surface-prompt"] .skill-entry-open\')';
+  const customPromptButton = 'document.querySelector(\'[data-prompt-id="surface-prompt"] [title="PROMPT.en.md"]\')';
   if (await evaluate(`Boolean(document.querySelector('#activity [data-rail-view="templates"][aria-pressed="false"]'))`)) {
     await rail('templates');
   }
@@ -2349,7 +2398,7 @@ try {
   await evaluate(`${customEditor}.setValue('Follow the surface prompt. Edited in the workbench.');`);
   await evaluate(`${customEditor}.getDomNode().closest('.editor-pane').querySelector('.editor-tools button:last-child').click()`);
   await until(() => readFileSync(customPrompt.path, 'utf8').includes('Edited in the workbench.'), 'custom prompt saves to its language file');
-  console.log('System prompt sidebar opens language files, protects bundled prompts, and saves custom prompts');
+  console.log('System prompt library searches and folds directory rows, opens read-only bundled files, and saves custom language files');
 
   const other = await fetch(root + '/json/new?about%3Ablank', { method: 'PUT' }).then(result => result.json());
   await runtime.dispatch('browser.close', { id: attached.id });

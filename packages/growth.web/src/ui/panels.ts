@@ -3,7 +3,7 @@ import type { FileKind } from '@mokrew/contracts/file-format';
 import { say } from '@mokrew/workbench/workbench-ui';
 import type { Tab } from '@mokrew/workbench/workbench';
 import { tabKey, toolOwnerKey } from '@mokrew/workbench/workbench';
-import { button, element, icon } from './dom.js';
+import { button, element, icon, input } from './dom.js';
 import type { Anchor } from './dom.js';
 import { createDocumentView } from './document-view.js';
 import { createEditorPanel } from './editor.js';
@@ -93,11 +93,22 @@ function archivedPanel(app: Workbench, host: HTMLElement): Panel {
   return { key: '', update };
 }
 
+let promptVersionListId = 0;
+
 export function templatesPanel(app: Workbench, host: HTMLElement, beforeOpen?: () => void): Panel {
   const body = element('div', 'file-panel prompt-panel');
+  const toolbar = element('div', 'panel-toolbar prompt-toolbar');
+  const searchField = element('label', 'tool-field prompt-search');
+  const search = input(app.tr('searchPromptFiles'), '', 'search');
+  search.autocomplete = 'off';
+  searchField.append(icon('search'), search);
+  const add = button(app.tr('addTemplate'), event => create(event.currentTarget as HTMLElement), 'plus', 'window-action');
+  toolbar.append(searchField, add);
   const rows = element('div', 'file-list');
+  const collapsed = new Set<string>();
+  const collapsedMatches = new Set<string>();
+  body.append(toolbar, rows);
   host.append(body);
-  body.append(rows);
 
   function open(path: string, readOnly: boolean): void {
     const owner = app.toolOwner;
@@ -107,7 +118,7 @@ export function templatesPanel(app: Workbench, host: HTMLElement, beforeOpen?: (
   function create(anchor: Anchor, item?: TemplateSummary): void {
     app.form(anchor, [
       ...(item ? [] : [
-        { id: 'name', label: app.tr('name') },
+        { id: 'name', label: app.tr('promptDirectoryName') },
         { id: 'category', label: app.tr('templateCategory') },
       ]),
       { id: 'language', label: app.tr('language'), value: item ? '' : app.language },
@@ -125,59 +136,105 @@ export function templatesPanel(app: Workbench, host: HTMLElement, beforeOpen?: (
       if (saved.path) open(saved.path, false);
     });
   }
-  const add = button(app.tr('addTemplate'), event => create(event.currentTarget as HTMLElement), 'plus', 'window-action');
   let stamp = '';
-  return { key: '', update: () => {
+  let activeQuery = '';
+  function update(): void {
     const templates = app.state?.templates ?? [];
-    const next = JSON.stringify([app.language, templates]);
+    const normalize = (text: string) => text.normalize('NFKC').toLocaleLowerCase(app.language);
+    const query = normalize(search.value).trim();
+    const next = JSON.stringify([app.language, templates, query]);
     if (stamp === next) return;
     stamp = next;
+    if (query !== activeQuery) {
+      activeQuery = query;
+      collapsedMatches.clear();
+      rows.scrollTop = 0;
+    }
+    const searchLabel = app.tr('searchPromptFiles');
+    search.placeholder = searchLabel;
+    search.setAttribute('aria-label', searchLabel);
+    add.dataset.hint = app.tr('addTemplate');
+    add.setAttribute('aria-label', app.tr('addTemplate'));
+    const terms = query.split(/\s+/u).filter(Boolean);
+    const matches = (text: string) => terms.every(term => text.includes(term));
+    const languageNames = new Intl.DisplayNames([app.language], { type: 'language' });
+    const folded = query ? collapsedMatches : collapsed;
     rows.replaceChildren();
     for (const source of ['bundled', 'user'] as const) {
-      const items = templates.filter(item => (item.source ?? 'user') === source);
-      if (!items.length && source === 'bundled') continue;
+      const items = templates.filter(item => (item.source ?? 'user') === source)
+        .sort((a, b) => a.directoryName.localeCompare(b.directoryName, app.language));
       const section = element('section', 'prompt-group');
-      const heading = element('div', 'skill-entry-line prompt-group-heading', app.tr(source === 'bundled' ? 'bundledPrompts' : 'customPrompts'));
-      if (source === 'user') heading.append(add);
-      section.append(heading);
+      section.append(element('h3', 'prompt-group-heading', app.tr(source === 'bundled' ? 'bundledPrompts' : 'customPrompts')));
       for (const item of items) {
+        const title = item.directoryName;
+        const directory = normalize(title + ' ' + item.category);
+        const showDirectory = matches(directory);
+        const variants = (item.variants ?? []).map(variant => ({ variant,
+          label: variant.language ? languageNames.of(variant.language) ?? variant.language : app.tr('unknownPromptLanguage'),
+        })).filter(({ variant, label }) => showDirectory
+          || matches(directory + ' ' + normalize([label, variant.language, variant.name].join(' '))));
+        if (!showDirectory && !variants.length) continue;
         const row = element('div', 'prompt-entry');
         row.dataset.promptId = item.id;
-        const variants = item.variants ?? [];
-        const locale = app.language.toLowerCase();
-        const preferred = variants.find(variant => variant.language?.toLowerCase() === locale)
-          ?? variants.find(variant => variant.language?.split('-')[0] === locale.split('-')[0])
-          ?? variants.find(variant => variant.language?.split('-')[0] === 'en') ?? variants[0];
-        const title = item.id === 'mokrew-default' ? app.tr('defaultPrompt') : item.name;
-        const label = button(title, () => { if (preferred) open(preferred.path, source === 'bundled') }, undefined, 'skill-entry-open');
-        label.replaceChildren(icon('file-text'), element('strong', 'skill-entry-name', title));
-        label.disabled = !preferred;
-        const line = element('div', 'skill-entry-line');
-        line.append(label);
+        const versions = element('ul', 'prompt-versions');
+        versions.id = 'prompt-versions-' + ++promptVersionListId;
+        versions.setAttribute('role', 'list');
+        const toggle = button(title, () => {
+          if (!folded.delete(item.id)) folded.add(item.id);
+          showVersions();
+        }, undefined, 'file-row prompt-directory-toggle');
+        function showVersions(): void {
+          versions.hidden = folded.has(item.id);
+          toggle.setAttribute('aria-expanded', String(!versions.hidden));
+        }
+        toggle.title = title;
+        toggle.setAttribute('aria-controls', versions.id);
+        const disclosure = element('span', 'file-disclosure');
+        disclosure.dataset.expandable = '';
+        disclosure.setAttribute('aria-hidden', 'true');
+        const folder = element('span', 'icon file-folder');
+        folder.setAttribute('aria-hidden', 'true');
+        toggle.replaceChildren(disclosure, folder, element('strong', 'prompt-directory-name', title));
+        showVersions();
+        const line = element('div', 'prompt-directory-row');
+        line.append(toggle);
         if (source === 'user') line.append(button(app.tr('more'), event => {
           const anchor = event.currentTarget as HTMLElement;
           app.popups.menu(anchor, [
             { label: app.tr('addPromptLanguage'), run: () => create(anchor, item) },
-            { label: app.tr('delete') + ' ' + item.name, danger: true, run: () => app.act(async () => {
+            { label: app.tr('delete') + ' ' + title, danger: true, run: () => app.act(async () => {
               await app.api('template.remove', { id: item.id, version: item.entryVersion });
               await app.refresh();
             }) },
           ]);
         }, 'ellipsis', 'window-action'));
-        const versions = element('div', 'prompt-versions');
-        for (const variant of variants) {
-          const name = variant.language ?? app.tr('unknownPromptLanguage');
-          const control = button(name, () => open(variant.path, source === 'bundled'), undefined, 'tool-file-link');
+        for (const { variant, label } of variants) {
+          const control = button(label + ' · ' + variant.name, () => open(variant.path, source === 'bundled'), undefined, 'prompt-language-row');
           control.title = variant.name;
-          versions.append(control);
+          control.replaceChildren(icon('file-text'), element('span', 'prompt-language-name', label),
+            element('span', 'prompt-language-detail', variant.language ?? variant.name));
+          const entry = element('li');
+          entry.append(control);
+          versions.append(entry);
         }
+        if (!variants.length) versions.append(element('li', 'navigator-feedback', app.tr('none')));
         row.append(line, versions);
         section.append(row);
       }
-      if (!items.length) section.append(element('div', 'navigator-feedback muted', app.tr('none')));
+      if (section.childElementCount === 1) {
+        if (query || source === 'bundled') continue;
+        section.append(element('div', 'navigator-feedback', app.tr('none')));
+      }
       rows.append(section);
     }
-  } };
+    if (query && !rows.childElementCount) {
+      const empty = element('div', 'navigator-feedback', app.tr('noMatchingTemplates'));
+      empty.setAttribute('role', 'status');
+      rows.append(empty);
+    }
+  }
+  search.addEventListener('input', update);
+  return { key: '', update };
 }
 
 function emptySessionTool(app: Workbench, host: HTMLElement): Panel {

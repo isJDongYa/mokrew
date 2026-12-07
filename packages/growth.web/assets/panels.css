@@ -177,6 +177,49 @@
 .skill-file-row > .icon { flex: none; inline-size: 14px; block-size: 14px }
 .skill-files-message { padding: 3px 9px 4px 23px; font-size: 11px }
 .management-library .skill-panel { block-size: auto }
+.prompt-toolbar { flex-wrap: nowrap; gap: 6px; padding: 5px 8px }
+.prompt-search { flex: 1 }
+.prompt-toolbar .window-action, .prompt-directory-row .window-action { block-size: 28px }
+.management-library .prompt-panel { block-size: auto }
+.management-library .prompt-toolbar { position: sticky; inset-block-start: 0; z-index: 1 }
+.prompt-group + .prompt-group { margin-block-start: 10px }
+.prompt-group-heading {
+  margin: 0;
+  padding: 7px 10px 4px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+}
+.prompt-directory-row { display: flex; align-items: center; gap: 2px; padding-inline-end: 4px }
+.prompt-directory-toggle {
+  flex: 1;
+  grid-template-columns: 12px 14px minmax(0, 1fr);
+  inline-size: auto;
+  min-inline-size: 0;
+  min-block-size: 28px;
+  border-radius: 4px;
+  font-size: 12px;
+}
+.prompt-versions { margin: 0; padding: 0 4px 2px 25px; list-style: none }
+.prompt-language-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  inline-size: 100%;
+  min-block-size: 26px;
+  padding: 3px 8px;
+  border-radius: 4px;
+  text-align: start;
+  font-size: 12px;
+}
+.prompt-language-row > .icon { inline-size: 13px; block-size: 13px; color: var(--muted) }
+.prompt-language-name { flex: 1 }
+.prompt-language-detail { max-inline-size: 55%; color: var(--muted); font-size: 11px }
+:is(.prompt-directory-name, .prompt-language-name, .prompt-language-detail) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .search-form { --search-size: 30px; display: grid; flex: none; min-inline-size: 0; gap: 6px; padding: 10px }
 .search-fields-row { display: grid; grid-template-columns: minmax(0, 1fr) var(--search-size); gap: 6px; padding-inline-start: calc(var(--search-size) + 6px) }
 .search-fields-row.search-query { grid-template-columns: var(--search-size) minmax(0, 1fr); padding-inline-start: 0 }
@@ -3170,6 +3213,3 @@ button.worksheet-slicer-item { color:inherit; cursor:pointer; text-align:start; 
 .worksheet-crop-frame .worksheet-drawing-handle[data-x="right"] { transform: none }
 .worksheet-crop-frame .worksheet-drawing-handle[data-y="top"] { top: 0 }
 .worksheet-crop-frame .worksheet-drawing-handle[data-y="bottom"] { bottom: 0 }
-.prompt-group-heading { justify-content: space-between; padding: 8px; color: var(--muted); font-size: 12px }
-.prompt-entry { padding: 0 6px 6px; min-inline-size: 0 }
-.prompt-versions { display: flex; flex-wrap: wrap; gap: 6px; padding-inline-start: 24px }

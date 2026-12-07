@@ -220,7 +220,8 @@ function createSessionHome(app: Workbench, host: HTMLElement): Panel {
       if (!projects.some(project => project.id === home.workspace)) workspace.prepend(new Option(app.tr('chooseWorkspace'), ''));
       workspace.value = home.workspace && projects.some(project => project.id === home.workspace) ? home.workspace : '';
       workspace.title = projects.find(project => project.id === home.workspace)?.path ?? '';
-      template.update(choices.find(item => item.id === selectedTemplate)?.name ?? (selectedTemplate ? app.tr('templateUnavailable') : undefined));
+      template.update(choices.find(item => item.id === selectedTemplate)?.directoryName
+        ?? (selectedTemplate ? app.tr('templateUnavailable') : undefined));
     }
     template.control.disabled = app.draft(key).pending === 'sending';
     composer.update();
