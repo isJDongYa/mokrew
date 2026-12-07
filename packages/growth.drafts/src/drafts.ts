@@ -13,7 +13,7 @@ import type { Store } from '@mokrew/storage';
 const categories = ['message', 'provider', 'settings'];
 export class Drafts {
   constructor(readonly store: Store, readonly workspaces: Pick<Workspaces, 'workspace'>,
-    readonly sessions: Pick<Sessions, 'get' | 'submit'>, readonly models: Pick<Models, 'setProvider'>,
+    readonly sessions: Pick<Sessions, 'get' | 'submit'>, readonly models: Pick<Models, 'setProvider' | 'validateSelection'>,
     readonly settings: Pick<Settings, 'apply' | 'protect'>, private readonly credentials: CredentialEnvironment) {}
 
   private identify(args: Record<string, unknown>): [kind: DraftKind, target: string] {
@@ -99,7 +99,8 @@ export class Drafts {
       } else if (operation === 'detach') {
         const ids = strings(data.ids, '引用 ID');
         const paths = strings(data.paths, '路径');
-        draft.references = draft.references.filter(item => !ids.includes('id' in item ? item.id : referenceKey(item))
+        const keys = strings(data.keys, '引用键');
+        draft.references = draft.references.filter(item => !keys.includes(referenceKey(item)) && !ids.includes('id' in item ? item.id : referenceKey(item))
           && !('path' in item && item.path && paths.includes(item.path)));
       } else if (operation === 'add') {
         if (typeof data.body !== 'string') throw new Error('草稿正文必须是文本');
@@ -131,11 +132,15 @@ export class Drafts {
   async submit(args: unknown): Promise<unknown> {
     const data = record(args);
     const [kind, target] = this.identify(data);
+    const model = kind === 'message' && data.model !== undefined ? this.models.validateSelection(data.model) : undefined;
+    const requestId = kind === 'message' ? optionalString(data.requestId, '请求 ID') : undefined;
     const draft = this.store.write(next => {
       const saved = next.drafts.find(item => item.kind === kind && item.target === target);
       if (!saved) throw new Error('没有可提交的草稿');
       if (data.version !== undefined && data.version !== saved.version) throw new Error('草稿版本已变化');
-      saved.submission ??= { version: saved.version, requestId: randomUUID() };
+      if (requestId && next.receipts.some(receipt => receipt.requestId === requestId)) throw new Error('请求 ID 已有回执');
+      if (requestId && saved.submission && saved.submission.requestId !== requestId) throw new Error('此草稿已有提交请求，请重试');
+      saved.submission ??= { version: saved.version, requestId: requestId ?? randomUUID() };
       return saved;
     });
     let result: unknown;
@@ -143,11 +148,12 @@ export class Drafts {
       const session = target !== 'new' && !target.startsWith('workspace:') ? target : undefined;
       const workspace = target.startsWith('workspace:') ? target.slice('workspace:'.length) : undefined;
       result = this.sessions.submit({ session, workspace,
-        text: draft.body, references: draft.references, language: data.language, requestId: draft.submission!.requestId,
+        text: draft.body, references: draft.references, language: data.language, permissionMode: data.permissionMode,
+        requestId: draft.submission!.requestId,
         mode: data.replace === true ? 'replace' : 'send',
         commandDraft: { version: draft.version },
         expectedTurnId: draft.copyFrom?.turnId, expectedInputId: draft.copyFrom?.requestId,
-      });
+      }, undefined, false, model);
     } else {
       const values = record(JSON.parse(draft.body));
       if (kind === 'provider') result = await this.models.setProvider({

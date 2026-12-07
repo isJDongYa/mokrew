@@ -119,6 +119,7 @@ export interface Input {
   text: string;
   references: ConversationReference[];
   prompt: string;
+  model?: ModelSelection;
   source: Source;
   at: string;
 }

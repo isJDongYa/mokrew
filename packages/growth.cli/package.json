@@ -18,7 +18,8 @@
   },
   "dependencies": {
     "@mokrew/contracts": "0.5.0",
-    "@mokrew/tree": "0.5.0"
+    "@mokrew/tree": "0.5.0",
+    "@mokrew/workbench": "0.5.0"
   },
   "devDependencies": {
     "@mokrew/growth": "0.5.0"

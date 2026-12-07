@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
+import { spawn as spawnTerminal } from 'node-pty';
 import { RunningTree } from '../dist/tree/node_modules/@mokrew/tree/dist/startup.js';
 import { Host } from '../dist/tree/node_modules/@mokrew/tree/dist/transport.js';
 
@@ -15,6 +17,49 @@ const wait = () => AbortSignal.timeout(8000);
 const defaultWorkspace = mkdtempSync(join(tmpdir(), 'mokrew-agent-workspace-'));
 process.env.MOKREW_DEFAULT_WORKSPACE_DIR = defaultWorkspace;
 test.after(() => rmSync(defaultWorkspace, { recursive: true, force: true }));
+
+function makeCli(env) {
+  const launcher = 'dist/tree/cli.js';
+  const options = { env, timeout: 18_000 };
+  const command = (...args) => run(process.execPath, [launcher, ...args, '--json'], options).then(({ stdout }) => JSON.parse(stdout));
+  const start = (...args) => {
+    const child = spawn(process.execPath, [launcher, ...args], { env, stdio: ['pipe', 'pipe', 'pipe'] });
+    const stdout = [];
+    const stderr = [];
+    child.stdout.on('data', chunk => stdout.push(chunk));
+    child.stderr.on('data', chunk => stderr.push(chunk));
+    const done = once(child, 'close', { signal: AbortSignal.timeout(18_000) }).then(([code]) => {
+      assert.equal(code, 0, Buffer.concat(stderr).toString());
+      return Buffer.concat(stdout).toString();
+    });
+    return { child, done };
+  };
+  const fromStdin = async (text, ...args) => {
+    const { child, done } = start(...args, '--json');
+    child.stdin.end(text);
+    return JSON.parse(await done);
+  };
+  return { command, start, fromStdin };
+}
+
+function startTerminal(env, ...args) {
+  const child = spawnTerminal(process.execPath, ['dist/tree/cli.js', ...args], { env, name: 'xterm-256color', cols: 110, rows: 24 });
+  let output = '';
+  let exited = false;
+  child.onData(chunk => { output += chunk });
+  const done = new Promise(resolve => child.onExit(result => { exited = true; resolve(result) }));
+  return {
+    child, done, output: () => output,
+    close() { if (!exited) child.kill() },
+    async visible(text) {
+      const signal = AbortSignal.timeout(10_000);
+      while (!output.includes(text)) {
+        assert.equal(exited, false, output);
+        await delay(30, undefined, { signal });
+      }
+    },
+  };
+}
 
 function runtimeFixture(t) {
   const folder = mkdtempSync(join(tmpdir(), 'mokrew-test-'));
@@ -473,42 +518,69 @@ test('a local Agent can manage skill and prompt packages while built-in prompts 
   assert.deepEqual(known, [...catalog]);
 });
 
-test('standalone CLI configures a local model, streams a response and reopens the persisted session', async t => {
-  const url = await fakeProvider(t, body => {
+test('standalone CLI saves input, detaches from a live reply and waits again', { timeout: 45_000 }, async t => {
+  const started = Promise.withResolvers();
+  const proceed = Promise.withResolvers();
+  t.after(() => proceed.resolve());
+  const url = await fakeProvider(t, async body => {
+    if (body.messages.at(-1).content === 'Reply with OK.') return text('OK');
     assert.equal(body.model, 'fixture');
     assert.equal(body.messages.at(-1).content, '来自标准输入\n第二行');
+    started.resolve();
+    await proceed.promise;
     return text('已收到');
   });
   const folder = mkdtempSync(join(tmpdir(), 'mokrew-cli-'));
-  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  const address = join(folder, 'run', 'runtime.json');
+  t.after(async () => {
+    if (existsSync(address)) {
+      try { process.kill(JSON.parse(readFileSync(address, 'utf8')).pid, 'SIGTERM'); }
+      catch (error) { if (error.code !== 'ESRCH') throw error }
+      for (let attempt = 0; process.platform !== 'win32' && existsSync(address) && attempt < 30; attempt++) await delay(50);
+    }
+    rmSync(folder, { recursive: true, force: true, maxRetries: 5 });
+  });
   const env = { ...process.env, MOKREW_DATA_DIR: folder, MOKREW_RUNTIME_URL: '', MOKREW_RUNTIME_TOKEN: '' };
-  const command = (...args) => run(process.execPath, ['dist/tree/cli.js', ...args, '--json'], { env }).then(({ stdout }) => JSON.parse(stdout));
-  const provider = await command('provider', 'set', 'test', '--url', url, '--protocol', 'openai-chat', '--model', 'fixture');
-  assert.equal(provider.manualModels[0].id, 'fixture');
-  await command('model', 'use', 'fixture');
-  const input = join(folder, 'input.txt');
-  const { writeFileSync, openSync, closeSync } = await import('node:fs');
-  const { spawn } = await import('node:child_process');
-  writeFileSync(input, '来自标准输入\n第二行');
-  const fd = openSync(input, 'r');
+  const cli = makeCli(env);
+  assert.equal((await cli.command('status')).state, 'offline');
+  assert.equal(existsSync(address), false);
+  const linked = await cli.command('provider', 'link', 'test', '--url', url, '--protocol', 'openai-chat', '--model', 'fixture');
+  assert.equal(linked.provider.manualModels[0].id, 'fixture');
+  await cli.command('ss', 'new');
+  await cli.fromStdin('来自标准输入\n第二行', 'msg', '--from-stdin');
+  assert.deepEqual(await cli.command('ss', 'list'), []);
+
+  const sending = startTerminal(env, 'message', 'send');
   try {
-    const child = spawn(process.execPath, ['dist/tree/cli.js', 'msg', 'send', '--from-stdin', '--json'], { env, stdio: [fd, 'pipe', 'pipe'] });
-    const buffers = [];
-    child.stdout.on('data', chunk => buffers.push(chunk));
-    const [code] = await once(child, 'close');
-    assert.equal(code, 0);
-    const result = JSON.parse(Buffer.concat(buffers).toString());
-    assert.equal(result.receipt.state, 'complete');
-    assert.equal(result.turn.steps[0].text, '已收到');
-    const restored = await command('ss', 'show', result.sessionId);
-    assert.equal(restored.turns[0].steps[0].text, '已收到');
-    assert.equal(restored.permissionMode, 'read-only');
-    assert.equal((await command('session', 'permission', result.sessionId, 'full')).permissionMode, 'full');
-    assert.equal((await command('ss', 'show', result.sessionId)).permissionMode, 'full');
-    assert.equal((await command('ss', 'new', '--permission-mode=full')).permissionMode, 'full');
-  } finally {
-    closeSync(fd);
-  }
+    await Promise.race([started.promise, sending.done.then(() => assert.fail('发送在模型开始前退出'))]);
+    await sending.visible('退出等待');
+    sending.child.write('\x1b');
+    assert.equal((await sending.done).exitCode, 0);
+    assert.doesNotMatch(sending.output(), /已收到/u);
+    assert.equal((await cli.command('session', 'status')).running, true);
+
+    const interrupted = startTerminal(env, 'session', 'wait');
+    try {
+      await interrupted.visible('退出等待');
+      interrupted.child.write('\x03');
+      assert.equal((await interrupted.done).exitCode, 0);
+    } finally { interrupted.close() }
+    assert.equal((await cli.command('session', 'status')).running, true);
+
+    const waiting = startTerminal(env, 'ss', 'wait');
+    try {
+      await waiting.visible('退出等待');
+      proceed.resolve();
+      assert.equal((await waiting.done).exitCode, 0);
+      assert.match(waiting.output(), /已收到\r?\n/u);
+      if (process.platform !== 'win32') assert.match(waiting.output(), /\r\x1b\[2K已收到/u);
+    } finally { waiting.close() }
+
+    const content = await cli.command('ss', 'ct');
+    assert.equal(content[0].input, '来自标准输入\n第二行');
+    assert.equal(content[0].reply, '已收到');
+    assert.equal((await cli.command('message')).body, '');
+  } finally { sending.close() }
 });
 
 test('steering reaches the same turn before completion and ordinary input remains in FIFO order', async t => {
@@ -744,7 +816,7 @@ test('explicit host protects actions and shuts down its listeners', async t => {
   }
 });
 
-test('the standalone CLI delegates a one-level subtask with a dedicated persisted prompt', async t => {
+test('the runtime delegates a one-level subtask with a dedicated persisted prompt', async t => {
   const childPrompt = 'Review only the child payload. Return the shortest accurate finding.';
   let workspace;
   const url = await fakeProvider(t, body => {
@@ -778,26 +850,22 @@ test('the standalone CLI delegates a one-level subtask with a dedicated persiste
     assert.ok(spec.required.includes('systemPrompt'));
     return called('subtask_create', { name: 'Child', text: 'child payload', systemPrompt: childPrompt }, 'create-child');
   });
-  const home = mkdtempSync(join(tmpdir(), 'mokrew-child-'));
-  t.after(() => rmSync(home, { recursive: true, force: true }));
-  const env = { ...process.env, MOKREW_DATA_DIR: join(home, 'state'), MOKREW_RUNTIME_URL: '', MOKREW_RUNTIME_TOKEN: '' };
-  const command = (...args) => run(process.execPath, ['dist/tree/cli.js', ...args, '--json'], { env })
-    .then(({ stdout }) => JSON.parse(stdout));
-  workspace = await command('ws', 'add', home, '--name', 'Scope');
-  await command('provider', 'set', 'echo', '--url', url, '--protocol', 'openai-chat');
-  await command('model', 'use', 'fixture');
-  await command('template', 'save', 'brief', 'Write a short child report', '--name', 'Brief', '--purpose', 'Different instructions');
-  const parent = await command('msg', 'send', 'parent task', '--workspace', workspace.id, '--template', 'brief', '--permission-mode', 'full');
+  const { runtime, folder } = runtimeFixture(t);
+  workspace = await runtime.dispatch('workspace.add', { path: folder, name: 'Scope' });
+  await choose(runtime, url);
+  await runtime.dispatch('template.save', { id: 'brief', body: 'Write a short child report', name: 'Brief', purpose: 'Different instructions' });
+  const sent = await runtime.dispatch('message.send', { text: 'parent task', workspace: workspace.id, template: 'brief', permissionMode: 'full' });
+  const parent = await runtime.sessions.waitRequest(sent.requestId, wait());
   assert.equal(parent.turn.steps.at(-1).text, 'parent finished');
-  const sessions = await command('ss', 'list');
-  const child = sessions.find(item => item.parentId === parent.sessionId);
+  const sessions = await runtime.dispatch('session.list');
+  const child = sessions.find(item => item.parentId === sent.sessionId);
   assert.ok(child);
   assert.equal(child.workspaceId, workspace.id);
-  const reopened = await command('session', 'show', child.id);
+  const reopened = await runtime.dispatch('session.show', { session: child.id });
   assert.equal(reopened.systemPrompt, childPrompt);
   assert.equal(reopened.template, undefined);
   assert.equal(reopened.turns[0].input.source.kind, 'session');
-  assert.equal(reopened.turns[0].input.source.sessionId, parent.sessionId);
+  assert.equal(reopened.turns[0].input.source.sessionId, sent.sessionId);
   assert.equal(reopened.turns[0].steps.at(-1).text, 'child answered');
   assert.equal(reopened.permissionMode, 'full');
   assert.equal(sessions.length, 2);
@@ -1088,56 +1156,54 @@ test('Seed activates scoped endpoints and revokes them when the RunningTree clos
   try { assert.notEqual(next.tree.seed.incarnation, instance) } finally { await next.close() }
 });
 
-test('CLI drafts persist separately, preserve attachments, and reject stale copies', async t => {
+test('runtime drafts protect credentials, retain references and reject stale replacements', async t => {
+  const { runtime, folder } = runtimeFixture(t);
   const url = await fakeProvider(t, body => text('received ' + String(body.messages.at(-1).content)));
-  const folder = mkdtempSync(join(tmpdir(), 'mokrew-drafts-'));
-  t.after(() => rmSync(folder, { recursive: true, force: true }));
-  const { writeFileSync } = await import('node:fs');
-  const attachment = join(folder, 'notes.txt');
-  writeFileSync(attachment, 'longer notes');
-  const data = join(folder, 'state');
-  const env = { ...process.env, MOKREW_DATA_DIR: data, MOKREW_RUNTIME_URL: '', MOKREW_RUNTIME_TOKEN: '' };
-  const command = (...args) => run(process.execPath, ['dist/tree/cli.js', ...args, '--json'], { env }).then(({ stdout }) => JSON.parse(stdout));
-  await command('df', 'provider', 'set', 'api', '--url', url);
-  await command('draft', 'provider', 'edit', 'api', JSON.stringify({ url, protocol: 'openai-chat', key: 'provider-fixture-key', modelId: 'fixture' }));
-  assert.equal((await command('draft', 'provider', 'show', 'api')).hasKey, true);
-  assert.ok(!readFileSync(join(data, 'data', 'app.sqlite3'), 'utf8').includes('provider-fixture-key'));
-  const provider = await command('draft', 'provider', 'apply', 'api');
+  const action = (name, args) => runtime.dispatch(name, args);
+  const path = join(folder, 'notes.txt');
+  writeFileSync(path, 'longer notes');
+  const setup = { kind: 'provider', id: 'api' };
+  await action('draft.edit', { ...setup, body: JSON.stringify({ url, protocol: 'openai-chat', key: 'provider-fixture-key', modelId: 'fixture' }) });
+  assert.equal((await action('draft.show', setup)).hasKey, true);
+  assert.ok(!readFileSync(runtime.store.paths.app, 'utf8').includes('provider-fixture-key'));
+  const provider = await action('draft.submit', setup);
   assert.equal(provider.manualModels[0].id, 'fixture');
-  await command('model', 'use', 'fixture');
-  await command('draft', 'settings', 'edit', JSON.stringify({ preference: 'test', token: 'settings-fixture-key' }));
-  assert.ok(!readFileSync(join(data, 'data', 'app.sqlite3'), 'utf8').includes('settings-fixture-key'));
-  assert.deepEqual((await command('draft', 'settings', 'apply')).token, { hasCredential: true });
-  await command('df', 'msg', 'add', 'original');
-  await command('draft', 'message', 'attach', '--attach', attachment);
-  assert.deepEqual((await command('draft', 'message', 'detach', attachment)).references, []);
-  const attached = await command('draft', 'message', 'attach', '--attach', attachment);
-  const originalPath = realpathSync(attachment);
-  assert.equal(attached.references[0].kind, 'file');
-  assert.equal(attached.references[0].path, originalPath);
-  const edited = await command('draft', 'message', 'edit', 'first content');
+  await action('model.use', { modelId: 'fixture' });
+  const settings = { kind: 'settings' };
+  await action('draft.edit', { ...settings, body: JSON.stringify({ preference: 'test', token: 'settings-fixture-key' }) });
+  assert.ok(!readFileSync(runtime.store.paths.app, 'utf8').includes('settings-fixture-key'));
+  assert.deepEqual((await action('draft.submit', settings)).token, { hasCredential: true });
+  const draft = { kind: 'message' };
+  const refs = [{ kind: 'file', path: realpathSync(path), name: undefined, workspaceId: undefined }];
+  await action('draft.add', { ...draft, body: 'original' });
+  await action('draft.attach', { ...draft, references: refs });
+  assert.deepEqual((await action('draft.detach', { ...draft, paths: [refs[0].path] })).references, []);
+  assert.deepEqual((await action('draft.attach', { ...draft, references: refs })).references, refs);
+  const edited = await action('draft.edit', { ...draft, body: 'first content' });
   assert.equal(edited.body, 'first content');
-  assert.deepEqual(edited.references.map(ref => ref.path), [originalPath]);
-  const sent = await command('draft', 'msg', 'send');
-  assert.deepEqual(sent.turn.input.references.map(ref => ref.path), [originalPath]);
-  assert.deepEqual(sent.resources, []);
-  assert.deepEqual(await command('draft', 'list'), []);
-  const target = ['--session', sent.sessionId];
-  const copied = await command('df', 'msg', 'copy-last', ...target);
+  assert.deepEqual(edited.references, refs);
+  const initial = await action('draft.submit', draft);
+  const sent = await runtime.sessions.waitRequest(initial.requestId, wait());
+  assert.deepEqual(sent.turn.input.references.map(ref => ref.path), [refs[0].path]);
+  assert.deepEqual(await action('draft.list'), []);
+  const target = { kind: 'message', session: initial.sessionId };
+  const copied = await action('draft.copy', target);
   assert.equal(copied.body, 'first content');
-  await assert.rejects(command('df', 'msg', 'copy-last', ...target), error => /原草稿保留/.test(error.stderr));
-  const replacement = await command('df', 'msg', 'edit', 'replacement draft', ...target);
-  assert.deepEqual(replacement.references.map(ref => ref.path), [originalPath]);
+  await assert.rejects(action('draft.copy', target), /原草稿保留/);
+  const replacement = await action('draft.edit', { ...target, body: 'replacement draft' });
+  assert.deepEqual(replacement.references.map(ref => ref.path), [refs[0].path]);
   assert.equal(replacement.copyFrom.turnId, sent.turn.id);
-  await command('msg', 'send', 'newest turn', ...target);
-  await assert.rejects(command('df', 'msg', 'send', '--replace-last', ...target), error => /来源已经变化/.test(error.stderr));
-  assert.equal((await command('df', 'msg', 'show', ...target)).body, 'replacement draft');
-  await command('df', 'msg', 'clear', ...target);
-  await command('df', 'msg', 'copy-last', ...target);
-  await command('df', 'msg', 'edit', 'successfully replaced', ...target);
-  const replaced = await command('df', 'msg', 'send', '--replace-last', ...target);
+  const newest = await action('message.send', { session: initial.sessionId, text: 'newest turn' });
+  await runtime.sessions.waitRequest(newest.requestId, wait());
+  await assert.rejects(action('draft.submit', { ...target, replace: true }), /来源已经变化/);
+  assert.equal((await action('draft.show', target)).body, 'replacement draft');
+  await action('draft.clear', target);
+  await action('draft.copy', target);
+  await action('draft.edit', { ...target, body: 'successfully replaced' });
+  const receipt = await action('draft.submit', { ...target, replace: true });
+  const replaced = await runtime.sessions.waitRequest(receipt.requestId, wait());
   assert.equal(replaced.turn.input.text, 'successfully replaced');
-  assert.deepEqual(await command('draft', 'list'), []);
+  assert.deepEqual(await action('draft.list'), []);
 });
 
 test('file moves update tracked resource paths and optimistic writes keep the original encoding', async t => {
@@ -1318,114 +1384,102 @@ test('separate Trees verify both identities, accept only agreed Peer operations,
   } finally { await Promise.all([first.close(), second.close()]) }
 });
 
-test('CLI connects to one owner and completes the workspace, session, archive and configuration commands', async t => {
+test('CLI uses numbered workspace, session and model selections and limits approvals to the current session', { timeout: 65_000 }, async t => {
   const folder = mkdtempSync(join(tmpdir(), 'mokrew-command-'));
-  const { mkdirSync, renameSync, realpathSync, writeFileSync } = await import('node:fs');
-  const { spawn } = await import('node:child_process');
-  const started = Promise.withResolvers();
-  const proceed = Promise.withResolvers();
-  t.after(() => proceed.resolve());
-  const url = await fakeProvider(t, async body => {
-    if (body.messages.at(-1).content === 'take time') { started.resolve(); await proceed.promise }
-    return text('fixture answer');
+  const project = join(folder, 'Local project');
+  mkdirSync(project);
+  const attachment = join(project, 'Fixture File.txt');
+  writeFileSync(attachment, 'workspace attachment');
+  const output = join(project, 'approved.txt');
+  const url = await fakeProvider(t, (body, request) => {
+    if (request.headers.authorization === 'Bearer rejected-fixture-key') throw new Error('rejected-fixture-key was refused');
+    assert.equal(body.model, 'cli-model');
+    const last = body.messages.at(-1);
+    if (last.content === 'ask to write') {
+      return called('file_write', { path: output, mode: 'create', content: 'approved' });
+    }
+    return text(last.content === 'Reply with OK.' ? 'OK' : 'fixture answer');
   });
   const host = await Host.open(join(folder, 'data'));
   t.after(async () => { try { await host.close() } finally { rmSync(folder, { recursive: true, force: true }) } });
-  const env = { ...process.env, MOKREW_RUNTIME_URL: host.address.url, MOKREW_RUNTIME_TOKEN: host.token };
-  const command = (...args) => run(process.execPath, ['dist/tree/cli.js', ...args, '--json'], { env })
-    .then(({ stdout }) => JSON.parse(stdout));
-  const fromStdin = async (input, ...args) => {
-    const child = spawn(process.execPath, ['dist/tree/cli.js', ...args, '--json'], { env, stdio: ['pipe', 'pipe', 'pipe'] });
-    const stdout = [];
-    const stderr = [];
-    child.stdout.on('data', chunk => stdout.push(chunk));
-    child.stderr.on('data', chunk => stderr.push(chunk));
-    child.stdin.end(input);
-    const [code] = await once(child, 'close');
-    assert.equal(code, 0, Buffer.concat(stderr).toString());
-    return JSON.parse(Buffer.concat(stdout).toString());
-  };
-  assert.equal((await command('status')).tree, host.runtime.store.read().treeId);
-  const project = join(folder, 'Local project');
-  mkdirSync(project);
-  const workspace = await command('ws', 'add', project, '--name', 'Command Project');
-  assert.equal(workspace.name, 'Local project');
-  assert.equal((await command('workspace', 'show', workspace.id)).path, realpathSync(project));
-  assert.equal((await command('workspace', 'show', 'Command Project')).id, workspace.id);
+  const env = { ...process.env, MOKREW_DATA_DIR: join(folder, 'client'), MOKREW_RUNTIME_URL: host.address.url, MOKREW_RUNTIME_TOKEN: host.token };
+  const { command, fromStdin } = makeCli(env);
   const defaultId = host.runtime.snapshot().defaultWorkspaceId;
-  assert.deepEqual((await command('workspace', 'list')).map(item => item.id), [defaultId, workspace.id]);
-  await host.runtime.dispatch('workspace.select', { id: workspace.id });
-  const defaultSession = await command('session', 'new', '--name', 'Default fixture');
-  assert.equal(defaultSession.workspaceId, defaultId);
-  await fromStdin('fixture-key\n', 'provider', 'set', 'remote-fixture', '--url', url, '--protocol', 'openai-chat', '--key-stdin', '--model', 'fixture');
+  const status = await command('status');
+  assert.equal(status.tree, host.runtime.store.read().treeId);
+  assert.equal(status.workspace.id, defaultId);
+
+  const workspace = await command('ws', 'add', project, '--name', 'Command Project');
+  assert.equal(workspace.path, realpathSync(project));
+  const workspaces = await command('workspace', 'list');
+  assert.deepEqual(workspaces.map(item => [item.number, item.id]), [[1, defaultId], [2, workspace.id]]);
+  await command('ws', 'use', '2');
+  assert.equal((await command('session', 'new')).workspaceId, workspace.id);
+  await assert.rejects(command('message', 'send'), /草稿为空/);
+  assert.deepEqual(await command('session', 'list'), []);
+
+  await fromStdin('fixture-key\n', 'provider', 'link', 'remote-fixture', '--url', url, '--protocol', 'openai-chat', '--key-stdin', '--model', 'cli-model');
   assert.equal((await command('provider', 'list'))[0].hasKey, true);
-  assert.equal((await command('provider', 'show', 'remote-fixture')).url, url);
-  assert.deepEqual(await command('provider', 'test', 'remote-fixture'), { modelId: 'fixture' });
-  assert.deepEqual(await command('provider', 'check', 'remote-fixture', '--model', 'fixture'), { modelId: 'fixture' });
-  assert.equal((await command('model', 'list'))[0].id, 'fixture');
-  assert.equal((await command('model', 'show', 'fixture')).label, 'fixture');
-  await command('model', 'use', 'fixture');
-  const title = await command('version');
-  assert.match(typeof title === 'string' ? title : title.version, /^\d+\.\d+\.\d+$/);
-  await fromStdin('{"layoutScale":2}', 'settings', 'set', '--from-stdin');
-  assert.equal(await command('settings', 'get', 'layoutScale'), 2);
-  await fromStdin('{"layoutScale":3}', 'settings', 'set', '--from-stdin', '--scope', workspace.id);
-  assert.equal(await command('settings', 'get', 'layoutScale', '--scope', workspace.id), 3);
-  assert.equal(await command('settings', 'get', 'layoutScale'), 2);
-  const attachment = join(project, 'Fixture File.txt');
-  writeFileSync(attachment, 'workspace attachment');
-  const withFile = await command('message', 'send', 'With a file', '--workspace', workspace.id, '--attach', attachment);
-  assert.equal((await command('session', 'show', withFile.sessionId)).workspaceId, workspace.id);
-  assert.deepEqual(withFile.turn.input.references[0], { kind: 'file', name: 'Fixture File.txt', path: realpathSync(attachment), workspaceId: workspace.id });
-  assert.deepEqual(withFile.resources, []);
-  await command('session', 'archive', 'add', withFile.sessionId);
-  await command('session', 'archive', 'delete', withFile.sessionId);
-  await command('template', 'save', 'entry', 'permanent prompt', '--name', 'My template');
-  const prompts = await command('template', 'list');
-  assert.ok(prompts.some(item => item.id === 'entry' && item.source === 'user'));
-  assert.ok(prompts.some(item => item.id === 'mokrew-default' && item.source === 'bundled'));
-  assert.equal((await command('template', 'show', 'entry')).body, 'permanent prompt');
-  const skill = join(host.runtime.store.paths.skills, 'fixture');
-  mkdirSync(skill, { recursive: true });
-  writeFileSync(join(skill, 'SKILL.md'), '---\nname: Fixture Skill\ndescription: Read fixtures\n---\nSkill body');
-  const imported = (await command('skill', 'list', '--workspace', workspace.id))[0];
-  assert.equal(imported.scope, 'user');
-  assert.equal(imported.path, join(realpathSync(skill), 'SKILL.md'));
-  assert.match((await command('skill', 'show', 'fixture', '--workspace', workspace.id)).body, /Skill body/);
-  const root = await command('session', 'new', '--workspace', workspace.id, '--template', 'entry');
-  await assert.rejects(command('ss', 'new', '--parent', root.id, '--name', 'Child fixture'), /Command failed/);
-  const separate = await command('ss', 'new', '--workspace', workspace.id, '--name', 'Separate fixture');
-  await command('session', 'rename', root.id, 'Parent fixture');
-  assert.equal((await command('ss', 'tree')).find(item => item.id === separate.id).workspaceId, workspace.id);
-  assert.equal((await command('session', 'show', root.id)).systemPrompt, 'permanent prompt');
-  await command('template', 'remove', 'entry');
-  const pending = await command('message', 'send', 'take time', '--session', separate.id, '--queue');
-  await started.promise;
-  const supplement = await command('message', 'send', 'adjust', '--session', separate.id, '--steer', '--queue');
-  assert.equal(supplement.turnId, (await command('session', 'show', separate.id)).activeTurnId);
-  await command('session', 'stop', separate.id);
-  assert.equal((await host.runtime.dispatch('message.receipt', { requestId: pending.requestId })).receipt.state, 'cancelled');
-  assert.equal((await host.runtime.dispatch('message.receipt', { requestId: supplement.requestId })).receipt.state, 'cancelled');
-  const retry = await command('message', 'send', 'adjust', '--session', separate.id, '--steer', '--queue',
-    '--request-id', supplement.requestId);
-  assert.equal(retry.turnId, supplement.turnId);
-  assert.equal(retry.state, 'cancelled');
-  proceed.resolve();
-  await command('session', 'archive', 'add', separate.id);
-  assert.equal((await command('session', 'archive', 'show', separate.id)).archive.workspaceId, workspace.id);
-  assert.equal((await command('ss', 'archive', 'list'))[0].id, separate.id);
-  await assert.rejects(command('ws', 'delete', workspace.id), /Command failed/);
-  await command('session', 'archive', 'delete', separate.id);
-  await command('session', 'archive', 'add', root.id);
-  await command('session', 'archive', 'restore', root.id);
-  renameSync(project, join(folder, 'Previous project'));
-  const virtual = await command('workspace', 'show', workspace.id);
-  assert.equal(virtual.id, workspace.id);
-  assert.equal(virtual.path, undefined);
-  assert.equal((await command('session', 'show', root.id)).workspaceId, workspace.id);
-  await command('session', 'archive', 'add', root.id);
-  await command('workspace', 'delete', workspace.id);
-  assert.deepEqual((await command('workspace', 'list')).map(item => item.id), [defaultId]);
+  await assert.rejects(command('provider', 'link', 'remote-fixture', 'rejected-fixture-key'), error => {
+    assert.doesNotMatch(error.stderr, /rejected-fixture-key/u);
+    assert.doesNotMatch(error.stdout, /rejected-fixture-key/u);
+    return true;
+  });
+  await host.runtime.dispatch('provider.set', {
+    id: 'remote-fixture', customModels: [{ id: 'cli-model', levels: ['low', 'high'] }],
+  });
+  await host.runtime.dispatch('provider.set', { id: 'other', url, protocol: 'openai-chat', modelId: 'other-model' });
+  await host.runtime.dispatch('model.use', { modelId: 'other-model', provider: 'other' });
+  await command('provider', 'use', '1');
+  assert.equal((await command('model', 'list'))[0].id, 'cli-model');
+  await command('model', 'use', '1');
+  const efforts = await command('thinking', 'list');
+  assert.deepEqual(efforts.map(item => item.id), ['default', 'low', 'high']);
+  await command('thinking', 'use', '3');
+
+  await command('msg', 'with a file');
+  await command('ref', 'Fixture File.txt');
+  await command('reference', 'list');
+  await command('reference', 'remove', '1');
+  assert.deepEqual(await command('reference', 'list'), []);
+  await command('ref', 'Fixture File.txt');
+  const ready = await command('status');
+  assert.equal(ready.session.state, 'home');
+  assert.equal(ready.draft.references, 1);
+  const sent = await command('message', 'send');
+  assert.equal(sent.reply, 'fixture answer');
+  const round = (await command('ss', 'ct'))[0];
+  assert.equal(round.references[0].path, realpathSync(attachment));
+  assert.equal((await command('session', 'content', 'list'))[0].number, 1);
+  assert.equal((await command('ss', 'ct', '1'))[0].input, 'with a file');
+  const model = host.runtime.sessions.get(sent.sessionId).turns[0].model;
+  assert.equal(model.providerId, 'remote-fixture');
+  assert.deepEqual(model.thinking, { level: 'high' });
+
+  await command('ss', 'permission', 'approval');
+  await command('msg', 'ask to write');
+  assert.equal((await command('msg', 'send')).state, 'waiting');
+  assert.equal((await command('status')).approvals.pending, 1);
+  assert.equal((await command('approval', 'pending'))[0].tool, 'file_write');
+  await command('approval', 'allow', '1');
+  const requestId = host.runtime.sessions.get(sent.sessionId).turns.at(-1).input.requestId;
+  await host.runtime.sessions.waitRequest(requestId, wait());
+  const [rule] = await command('approval', 'list');
+  assert.equal(rule.sessionId, sent.sessionId);
+  const other = await host.runtime.dispatch('session.new', { name: 'Other session', workspace: workspace.id });
+  const sessions = await command('ss', 'list');
+  await command('ss', 'use', String(sessions.find(item => item.id === other.id).number));
+  assert.deepEqual(await command('approval', 'list'), []);
+  await assert.rejects(command('approval', 'revoke', rule.id), /当前会话没有该授权条目/);
+  await command('ss', 'use', sent.sessionId);
+  await command('approval', 'revoke', '1');
+  assert.deepEqual(await command('approval', 'list'), []);
+  assert.equal(readFileSync(output, 'utf8'), 'approved');
+
+  await command('workspace', 'use', '1');
+  assert.equal((await command('status')).session.state, 'home');
+  assert.deepEqual(await command('session', 'list'), []);
+  await assert.rejects(command('ss', 'use', sent.sessionId), /未找到会话/);
 });
 
 test('stopping a parent cancels its delegated request while peer requests and independent inputs continue', async t => {
@@ -1633,7 +1687,6 @@ test('large command stdout and stderr are retained before a failing result is re
 
 test('standalone CLI cites a local image by path and can reuse an image observation', async t => {
   const folder = mkdtempSync(join(tmpdir(), 'mokrew-image-'));
-  t.after(() => rmSync(folder, { recursive: true, force: true }));
   const { writeFileSync } = await import('node:fs');
   const source = join(folder, 'illustration.png');
   const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jMZkAAAAASUVORK5CYII=';
@@ -1647,18 +1700,22 @@ test('standalone CLI cites a local image by path and can reuse an image observat
     assert.equal(parts[1].image_url.url, 'data:image/png;base64,' + png);
     return text('image attached');
   });
-  const env = { ...process.env, MOKREW_DATA_DIR: join(folder, 'data'), MOKREW_RUNTIME_URL: '', MOKREW_RUNTIME_TOKEN: '' };
-  const command = (...args) => run(process.execPath, ['dist/tree/cli.js', ...args, '--json'], { env })
-    .then(({ stdout }) => JSON.parse(stdout));
-  await command('provider', 'set', 'fixture', '--url', url, '--protocol', 'openai-chat');
-  await command('model', 'use', 'fixture');
-  const first = await command('message', 'send', 'look', '--attach', source);
-  assert.equal(first.turn.steps.at(-1).text, 'image attached');
-  assert.equal(first.turn.input.references[0].path, realpathSync(source));
-  const [{ id }] = first.resources;
-  const result = await command('message', 'send', 'look again', '--session', first.sessionId, '--resource', id);
+  const host = await Host.open(join(folder, 'data'));
+  t.after(async () => { try { await host.close() } finally { rmSync(folder, { recursive: true, force: true }) } });
+  await choose(host.runtime, url);
+  const { command } = makeCli({ ...process.env, MOKREW_DATA_DIR: folder, MOKREW_RUNTIME_URL: host.address.url, MOKREW_RUNTIME_TOKEN: host.token });
+  await command('message', 'look');
+  await command('reference', source);
+  const first = await command('message', 'send');
+  assert.equal(first.reply, 'image attached');
+  assert.equal((await command('session', 'content'))[0].references[0].path, realpathSync(source));
+  const detail = await host.runtime.dispatch('session.show', { session: first.sessionId });
+  const [{ id }] = detail.resources;
+  const receipt = await host.runtime.dispatch('message.send', {
+    text: 'look again', session: first.sessionId, references: [{ kind: 'resource', id }],
+  });
+  const result = await host.runtime.sessions.waitRequest(receipt.requestId, wait());
   assert.equal(result.turn.steps[0].text, 'image attached');
-  const detail = await command('session', 'show', first.sessionId);
   assert.ok(readFileSync(detail.resources[0].path).equals(Buffer.from(png, 'base64')));
 });
 

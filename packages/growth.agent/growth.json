@@ -41,7 +41,8 @@
           "info",
           "request",
           "setProvider",
-          "snapshot"
+          "snapshot",
+          "validateSelection"
         ]
       }
     },

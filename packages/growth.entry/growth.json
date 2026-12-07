@@ -95,6 +95,7 @@
           "provider.use",
           "provider.test",
           "provider.check",
+          "provider.link",
           "model.list",
           "model.add",
           "model.show",
@@ -126,6 +127,7 @@
           "session.archive.delete",
           "message.send",
           "message.progress",
+          "message.observe",
           "message.receipt",
           "message.wait"
         ]
@@ -336,7 +338,8 @@
           "info",
           "request",
           "setProvider",
-          "snapshot"
+          "snapshot",
+          "validateSelection"
         ]
       }
     },

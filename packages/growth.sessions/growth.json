@@ -25,6 +25,7 @@
         "session.archive.delete",
         "message.send",
         "message.progress",
+        "message.observe",
         "message.receipt",
         "message.wait"
       ]
@@ -212,6 +213,7 @@
     "session.archive.delete",
     "message.send",
     "message.progress",
+    "message.observe",
     "message.receipt",
     "message.wait"
   ]

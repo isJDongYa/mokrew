@@ -88,7 +88,7 @@ function freshTurn(session: Session, input: Input, next: State): Turn {
   return {
     id: randomUUID(), input, stage: 'model', status: 'running',
     steps: [], supplements: [], cancelledSupplements: [], children: [],
-    model: selectedModel(next, session.model), startedAt: instant,
+    model: input.model ?? selectedModel(next, session.model), startedAt: instant,
   };
 }
 function receipt(next: State, requestId: string): Receipt | undefined {
@@ -295,10 +295,13 @@ export class Sessions {
     for (const id of ready) this.kick(id);
     return { ok: true };
   }
-  revokeApproval(id: string) {
+  revokeApproval(id: string, sessionId?: string) {
     return this.store.write(next => {
       const rules = next.approvals ?? [];
-      if (!rules.some(rule => rule.id === id)) throw new Error('找不到授权条目');
+      const target = rules.find(rule => rule.id === id);
+      if (!target || (sessionId !== undefined && (target.scope !== 'session' || target.sessionId !== sessionId))) {
+        throw new Error('找不到授权条目');
+      }
       next.approvals = rules.filter(rule => rule.id !== id);
       return { ok: true };
     });
@@ -318,6 +321,14 @@ export class Sessions {
       ready.push(session.id);
     }
     return ready;
+  }
+  observe(request: string) {
+    const { receipt, session, turn } = this.status(request);
+    const tools = turn ? toolsIn(turn) : [];
+    const call = tools.find(tool => tool.state === 'running' || tool.state === 'permission')
+      ?? tools.find(tool => tool.state === 'pending');
+    return { receipt, status: turn?.status, stage: turn?.stage, toolName: call?.name,
+      blocked: current(session)?.status === 'waiting' };
   }
   progress(request: string) {
     const { receipt, session } = this.status(request);
@@ -364,7 +375,7 @@ export class Sessions {
     });
   }
 
-  submit(args: unknown, source: Source = { kind: 'user' }, delegation = false): Receipt {
+  submit(args: unknown, source: Source = { kind: 'user' }, delegation = false, model?: ModelSelection): Receipt {
     const data = record(args);
     const requestId = optionalString(data.requestId, '请求 ID') ?? randomUUID();
     const existing = receipt(this.store.read(), requestId);
@@ -389,7 +400,7 @@ export class Sessions {
       if (source.kind === 'session' && !delegation && session.parentId) throw new Error('平级协作的目标必须是普通会话');
       const { references, contents } = resolveInputReferences(this, next, session, sender || undefined, data.references);
       if (!text.trim() && !references.length) throw new Error('需要消息正文或引用');
-      const input: Input = { requestId, text, references, at: now(), source,
+      const input: Input = { requestId, text, references, at: now(), source, model,
         prompt: userPrompt(text, references, contents, source.kind === 'session' ? source.sessionId : undefined) };
       const nameFromFirstInput = mode === 'send' && session.name === unnamedSession
         && !session.turns.length && !session.queue.length && !next.receipts.some(item => item.sessionId === session.id);
@@ -420,6 +431,7 @@ export class Sessions {
       } else {
         session.queue.push(input);
       }
+      if (model) session.model = model;
       next.receipts.push(queued);
       if (data.composer !== undefined) {
         const submitted = record(data.composer);
@@ -434,7 +446,7 @@ export class Sessions {
           || draft.version !== submitted.version || draft.submission?.requestId !== requestId);
       }
       if (delegation) originating!.children.push({ sessionId: session.id, requestId });
-      const selection = selectedModel(next, session.model);
+      const selection = model ?? selectedModel(next, session.model);
       return { receipt: queued, title: nameFromFirstInput && selection
         ? { selection, fallback: session.name, text: Array.from(titleText).slice(0, 2000).join('') } : undefined };
     });
@@ -956,7 +968,7 @@ export const sessionOperations = {
   'session.associate': (owner, args) => publicSession(owner.associate(reference(args), string(args.workspace, '工作区'))),
   'session.permissionMode': async (owner, args) => publicSession(await owner.setPermissionMode(reference(args), args.mode)),
   'approval.resolve': (owner, args, signal) => owner.resolveApproval(args, signal),
-  'approval.revoke': (owner, args) => owner.revokeApproval(string(args.id, '授权条目 ID')),
+  'approval.revoke': (owner, args) => owner.revokeApproval(string(args.id, '授权条目 ID'), optionalString(args.sessionId, '会话 ID')),
   'session.stop': async (owner, args) => publicSession(await owner.stop(reference(args), '停用', optionalString(args.turnId, '轮次 ID'))),
   'session.archive.add': async (owner, args) => publicSession(await owner.archive(reference(args))),
   'session.archive.list': owner => owner.list(true),
@@ -965,6 +977,7 @@ export const sessionOperations = {
   'session.archive.delete': (owner, args) => publicSession(owner.deleteArchived(reference(args))),
   'message.send': (owner, args) => owner.submit(args),
   'message.progress': (owner, args) => owner.progress(string(args.id, '请求 ID')),
+  'message.observe': (owner, args) => owner.observe(string(args.id, '请求 ID')),
   'message.receipt': (owner, args) => owner.receipt(string(args.requestId, '请求 ID'), args.optional === true),
   'message.wait': async (owner, args, signal) => publicReceipt(await owner.waitRequest(string(args.requestId, '请求 ID'), signal)),
 } satisfies Operations<Sessions>;

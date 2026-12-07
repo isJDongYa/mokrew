@@ -40,3 +40,28 @@ npm run desktop
 GitHub Actions 在三个目标平台构建和运行测试。`v<版本>` 标签生成 macOS arm64 DMG、Windows x64 安装程序和 Ubuntu x64 DEB，通过包内 CLI、TUI 和桌面启动检查后，统一发布到 GitHub Releases。macOS 发布需要工作流里的 `APPLE_*` 签名和公证密钥配置。
 
 正式版 CLI 命令为 `mokrew` 和 `mk`。macOS 将 DMG 内的应用拖入「应用程序」，在「工具」菜单安装命令行入口。Windows 和 Ubuntu 的安装包会提供命令行入口。运行 `mokrew tui` 可以进入终端工作台。
+
+### 命令行
+
+CLI 会记住当前工作区和会话。`session new` 打开当前工作区的会话首页，首条草稿被接收时才创建会话。列表里的序号可以直接用于对应的选择命令。
+
+```sh
+mokrew workspace list
+mokrew workspace use 1
+mokrew session new
+mokrew provider list
+mokrew provider use 1
+mokrew model list
+mokrew model use 1
+mokrew message "请总结这份资料"
+mokrew reference ./brief.md
+mokrew message send
+```
+
+提供商通过 `mokrew provider link <提供商> [API-Key]` 连接，验证成功后会保存。自定义连接可以指定 `--url`、`--protocol` 和 `--model`，也可以用 `--key-stdin` 从标准输入读取密钥。`mokrew thinking list` 显示当前模型的思考档位。
+
+等待回复时按 Esc 或 Ctrl+C 可以回到终端，运行端会继续处理当前轮次。`mokrew session status` 查询运行状态，`mokrew session wait` 恢复等待，`mokrew session stop` 停止活动轮次。`mokrew session content` 查看最近一轮，`mokrew session content list` 列出轮次，随后可以用 `mokrew session content 1` 查看指定轮次。
+
+`mokrew approval pending` 列出当前会话待处理的授权。用 `mokrew status` 查看当前工作区、会话、模型、授权和草稿。CLI 优先连接已有运行端，需要时会在本机后台启动运行端。
+
+运行 `mokrew --help` 或 `mokrew <命令> --help` 查看完整用法。简写包括 `ws`、`ss`、`msg`、`ref` 和 `session ct`。
