@@ -15,6 +15,7 @@
         "provider.use",
         "provider.test",
         "provider.check",
+        "provider.link",
         "model.list",
         "model.add",
         "model.show",
@@ -31,7 +32,8 @@
         "prepareRequest",
         "request",
         "setProvider",
-        "snapshot"
+        "snapshot",
+        "validateSelection"
       ]
     }
   ],
@@ -85,6 +87,7 @@
     "provider.use",
     "provider.test",
     "provider.check",
+    "provider.link",
     "model.list",
     "model.add",
     "model.show",

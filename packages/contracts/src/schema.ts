@@ -121,6 +121,7 @@ export interface Input {
   text: string;
   references: ConversationReference[];
   prompt: string;
+  model?: ModelSelection;
   source: Source;
   at: string;
 }
@@ -274,6 +275,7 @@ export type DraftKind = 'message' | 'provider' | 'settings';
 export interface Draft {
   kind: DraftKind;
   target: string;
+  slot?: string;
   version: number;
   body: string;
   references: ConversationReference[];

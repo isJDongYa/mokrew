@@ -120,10 +120,13 @@ export class Models {
     const data = record(args);
     const accepted = requestId ? this.store.read().configReceipts?.find(receipt => receipt.id === requestId) : undefined;
     if (accepted) return accepted.value as ReturnType<Models['publicProvider']>;
-    const { provider, previous, key } = this.providerDraft(data);
+    return this.saveProvider(this.providerDraft(data), requestId);
+  }
+
+  private saveProvider({ provider, previous, key }: ReturnType<Models['providerDraft']>, requestId?: string) {
     if (key) provider.secret = this.credentials.put(key);
-    const view = this.publicProvider(provider);
     try {
+      const view = this.publicProvider(provider);
       this.store.write(next => {
         next.providers = [...next.providers.filter(entry => entry.id !== provider.id), provider];
         if (provider.modelSource === 'custom' && next.defaultModel?.providerId === provider.id) {
@@ -131,12 +134,12 @@ export class Models {
         }
         if (requestId) (next.configReceipts ??= []).push({ id: requestId, value: view });
       });
+      if (previous?.secret !== provider.secret) this.removeCredential(previous?.secret);
+      return view;
     } catch (error) {
       if (key) this.removeCredential(provider.secret);
       throw error;
     }
-    if (previous?.secret !== provider.secret) this.removeCredential(previous?.secret);
-    return view;
   }
 
   private removeCredential(reference: string | undefined): void {
@@ -145,7 +148,19 @@ export class Models {
   }
 
   async checkConnection(data: Record<string, unknown>, signal: AbortSignal) {
-    const { provider, key, modelId } = this.providerDraft(data);
+    return this.checkCandidate(this.providerDraft(data), signal);
+  }
+
+  async linkProvider(data: Record<string, unknown>, signal: AbortSignal) {
+    const candidate = this.providerDraft(data);
+    const { modelId } = await this.checkCandidate(candidate, signal);
+    signal.throwIfAborted();
+    const current = this.store.read().providers.find(item => item.id === candidate.provider.id);
+    if (JSON.stringify(current) !== JSON.stringify(candidate.previous)) throw new Error('提供商配置已变化，请重新连接');
+    return { provider: this.saveProvider(candidate), modelId };
+  }
+
+  private async checkCandidate({ provider, key, modelId }: ReturnType<Models['providerDraft']>, signal: AbortSignal) {
     const preferred = selectedModel({ activeProviderId: provider.id, defaultModel: this.store.read().defaultModel, providers: [provider] });
     const selected = modelId ?? preferred?.modelId
       ?? providerModels(this.withCatalog(provider))[0]?.id;
@@ -157,6 +172,15 @@ export class Models {
     });
     if (!reply.text.trim()) throw new Error('模型未返回可读的测试回复');
     return { modelId: selected };
+  }
+
+  validateSelection(args: unknown): ModelSelection {
+    const data = record(args, '模型选择');
+    const provider = this.withCatalog(this.provider(string(data.providerId, '提供商')));
+    const modelId = string(data.modelId, '模型 ID');
+    if (!providerModels(provider).some(model => model.id === modelId)) throw new Error('此提供商没有模型 ' + modelId);
+    const selection = { providerId: provider.id, modelId, thinking: thinkingFrom(data.thinking) };
+    return withDefaultThinking(selection, this.adapters.resolveModel(provider, selection));
   }
 
   settingModel(args: unknown, sessionModel?: ModelSelection, rememberManual = true): ModelSelection {
@@ -294,6 +318,7 @@ export const modelOperations = {
   'provider.use': (owner, args) => owner.useProvider(string(args.id, '提供商')),
   'provider.test': (owner, args, signal) => owner.checkConnection({ id: string(args.id, 'Provider'), modelId: args.modelId }, signal),
   'provider.check': (owner, args, signal) => owner.checkConnection(args, signal),
+  'provider.link': (owner, args, signal) => owner.linkProvider(args, signal),
   'model.list': (owner, args) => owner.list(optionalString(args.provider, 'Provider')),
   'model.add': (owner, args) => owner.addModel(args),
   'model.show': (owner, args) => owner.show(string(args.id, '模型 ID'), args.provider),

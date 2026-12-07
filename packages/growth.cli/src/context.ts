@@ -1,0 +1,106 @@
+import type { Draft, Session, Workspace } from '@mokrew/contracts/schema';
+import { providerModels, withDefaultThinking } from '@mokrew/contracts/schema';
+import type { Client } from '@mokrew/tree/transport';
+import type { Snapshot } from '@mokrew/workbench/workbench-ui';
+import type { RequestState } from './conversation.js';
+import { pageKey, Profile, selectNumber } from './profile.js';
+
+export class Context {
+  readonly state;
+  readonly workspace;
+  readonly session;
+  readonly page;
+
+  private constructor(readonly client: Client, readonly snapshot: Snapshot, readonly profile: Profile, readonly signal: AbortSignal) {
+    this.state = profile.read(snapshot.tree);
+    this.workspace = snapshot.workspaces.find(item => item.id === this.state.focus?.workspace.id)
+      ?? snapshot.workspaces.find(item => item.id === snapshot.defaultWorkspaceId);
+    this.session = snapshot.sessions.find(item => !item.archive && item.workspaceId === this.workspace?.id
+      && item.id === this.state.focus?.session?.id);
+    this.page = this.workspace && pageKey(this.workspace.id, this.session?.id);
+  }
+
+  static async open(client: Client, profile: Profile, signal: AbortSignal): Promise<Context> {
+    const load = async () => new Context(client, await client.call<Snapshot>('runtime.snapshot', {}, signal), profile, signal);
+    const context = await load();
+    if (!context.page || !context.workspace) return context;
+    const pending = context.state.submissions[context.page];
+    if (!pending) return context;
+    const previous = await context.call<RequestState | null>('message.receipt', { requestId: pending.requestId, optional: true });
+    if (!previous) return context;
+    const session = context.snapshot.sessions.find(item => item.id === previous.receipt.sessionId);
+    profile.accept(context.snapshot.tree, context.workspace, context.page, previous.receipt, !context.session, session?.name);
+    return load();
+  }
+
+  call<T = unknown>(action: string, args: Record<string, unknown> = {}) {
+    return this.client.call<T>(action, args, this.signal);
+  }
+
+  needWorkspace(): Workspace {
+    if (!this.workspace) throw new Error('请先用 mokrew workspace list 和 mokrew workspace use 选择工作区');
+    return this.workspace;
+  }
+
+  needSession(): Session {
+    if (!this.session) throw new Error('当前位于会话首页。请先发送草稿，或用 mokrew session use 选择会话');
+    return this.session;
+  }
+
+  focus(workspace: Workspace, session?: Session) {
+    this.profile.focus(this.snapshot.tree, this.state.focus, workspace, session);
+  }
+
+  draftTarget(allocateSlot = true) {
+    if (this.session) return { kind: 'message', session: this.session.id };
+    if (!this.snapshot.available.homeDraftSlots) throw new Error('请更新运行端以使用终端独立的首页草稿');
+    const workspace = this.needWorkspace();
+    const slot = this.state.homeSlot ?? (allocateSlot ? this.profile.allocateHomeSlot(this.snapshot.tree) : undefined);
+    return { kind: 'message', workspace: workspace.id, slot };
+  }
+
+  async draft(): Promise<Draft> {
+    const target = this.draftTarget(false);
+    if (target.session || target.slot) return this.call<Draft>('draft.show', target);
+    return { kind: 'message', target: 'workspace:' + target.workspace, body: '', version: 0, references: [] };
+  }
+
+  numbered<T extends { id: string }>(key: string, entries: readonly T[]) {
+    this.profile.update(this.snapshot.tree, next => { next.numbers[key] = entries.map(entry => entry.id) });
+    return entries.map((entry, index) => ({ ...entry, number: index + 1 }));
+  }
+
+  selector(key: string, input: string, listCommand: string) {
+    return { id: selectNumber(input, this.state.numbers[key], listCommand), exact: input.startsWith('id:') || /^\d+$/u.test(input) };
+  }
+
+  modelContext() {
+    const choice = this.page ? this.state.choices[this.page] : undefined;
+    const { providers, defaultModel, activeProviderId } = this.snapshot;
+    const providerId = choice?.providerId ?? this.session?.model?.providerId ?? activeProviderId
+      ?? defaultModel?.providerId ?? (providers.length === 1 ? providers[0]?.id : undefined);
+    const provider = providers.find(item => item.id === providerId);
+    const models = provider ? providerModels(provider) : [];
+    const saved = this.session?.model?.providerId === providerId ? this.session?.model : undefined;
+    const preferred = defaultModel?.providerId === providerId ? defaultModel : undefined;
+    const candidates = [choice?.modelId, saved?.modelId, preferred?.modelId];
+    const model = candidates.map(id => models.find(item => item.id === id)).find(Boolean) ?? models[0];
+    if (!provider || !model) return { provider, providerId, models, model, selection: undefined };
+    const explicitThinking = choice?.modelId === model.id && choice.thinking !== undefined;
+    const prior = [saved, preferred].find(item => item?.modelId === model.id);
+    const thinking = explicitThinking ? choice?.thinking ?? undefined : prior?.thinking;
+    const capability = model.thinking;
+    const compatible = capability.adjustable !== false && capability.reasoning !== false
+      && (!thinking?.level || capability.levels?.includes(thinking.level) !== false)
+      && (!thinking?.mode || capability.modes?.includes(thinking.mode) !== false)
+      && (thinking?.budget === undefined
+        || (thinking.budget >= (capability.budget?.min ?? 0) && thinking.budget <= (capability.budget?.max ?? Infinity)));
+    const selection = withDefaultThinking({ providerId: provider.id, modelId: model.id,
+      thinking: compatible ? thinking : undefined }, model);
+    return { provider, providerId, models, model, selection };
+  }
+
+  permission() {
+    return this.session?.permissionMode ?? (this.page ? this.state.permissions[this.page] : undefined) ?? 'read-only';
+  }
+}

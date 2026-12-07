@@ -109,7 +109,8 @@ async function checkDesktop() {
 try {
   const manifest = JSON.parse(readFileSync(join(program, 'package.json'), 'utf8'));
   assert.equal(JSON.parse(call('version', '--json')), manifest.version);
-  assert.ok(JSON.parse(call('provider', 'catalog', '--json')).presets.length);
+  assert.match(call('provider', '--help'), /provider link/u);
+  assert.equal(JSON.parse(call('status', '--json')).state, 'offline');
   assert.match(call('tui', '--help'), /交互式终端工作台/u);
   await checkTui();
   await checkDesktop();

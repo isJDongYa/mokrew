@@ -121,7 +121,8 @@ function project(state: State): Databases {
       : row.kind === 'message'
         ? (row.target.startsWith('workspace:') ? row.target.slice(10) : sessionWorkspace(row.target))
         : undefined;
-    add(workspace, 'drafts', row.kind + ':' + row.target, row, i);
+    const id = row.slot ? JSON.stringify([row.kind, row.target, row.slot]) : row.kind + ':' + row.target;
+    add(workspace, 'drafts', id, row, i);
   });
   approvals?.forEach((row, i) => add(row.scope === 'workspace' ? row.workspaceId : sessionWorkspace(row.sessionId), 'approvals', row.id, row, i));
   documents?.forEach((row, i) => add(row.sessionId ? sessionWorkspace(row.sessionId) : row.homeWorkspaceId ?? row.workspaceId ?? state.defaultWorkspace?.id,

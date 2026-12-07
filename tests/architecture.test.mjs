@@ -105,6 +105,9 @@ test('workspace databases keep accepted messages and revisioned home drafts sepa
     const sent = await save(firstId, 'Workspace one submitted text', [asset.id]);
     const edited = await save(firstId, 'Typing continued during submission', [asset.id]);
     await save(otherId, 'Independent workspace draft');
+    for (const slot of ['first-terminal', 'second-terminal']) {
+      await host.runtime.dispatch('draft.edit', { kind: 'message', workspace: firstId, slot, body: slot });
+    }
     await assert.rejects(host.runtime.dispatch('message.send', { workspace: firstId, text: '' }), /正文或引用/u);
     const receipt = await host.runtime.dispatch('message.send', {
       workspace: firstId, text: sent.value.text, references: sent.value.references,
@@ -115,6 +118,11 @@ test('workspace databases keep accepted messages and revisioned home drafts sepa
     assert.equal(records.find(entry => entry.workspaceId === firstId).revision, edited.revision);
     assert.equal(records.find(entry => entry.workspaceId === otherId).value.text, 'Independent workspace draft');
   } finally { await host.close() }
+  const persisted = new Store(directory);
+  try {
+    const terminalDrafts = persisted.read().drafts.filter(draft => draft.target === 'workspace:' + firstId);
+    assert.deepEqual(terminalDrafts.map(draft => draft.body).sort(), ['first-terminal', 'second-terminal']);
+  } finally { persisted.close() }
   const app = new DatabaseSync(join(directory, 'data', 'app.sqlite3'), { readOnly: true });
   try {
     assert.equal(app.prepare("SELECT COUNT(*) AS total FROM records WHERE collection IN ('sessions', 'turns', 'workbench')").get().total, 0);
