@@ -124,12 +124,20 @@ class Tui implements WorkbenchActions {
   }
   private result(lines: string[]): void { this.popup = { kind: 'result', lines, page: 0 } }
   private async readFilePage(target: { path: string } | { resource: string },
-    scope: { workspace?: string; session?: string }, cursor?: string): Promise<void> {
+    scope: { workspace?: string; session?: string }, cursor?: string, after?: () => Promise<void>): Promise<void> {
     const report = await this.call<ToolResult>('tool.invoke', { name: 'file_read', ...scope, input: { ...target, cursor } });
     if (!report.ok) throw new Error(report.text);
     const next = report.page?.nextCursor;
     this.popup = { kind: 'result', lines: report.text.split(/\r\n|\r|\n/u), page: 0, filePage: true,
-      next: next ? () => this.readFilePage(target, scope, next) : undefined };
+      next: next ? () => this.readFilePage(target, scope, next, after) : after };
+  }
+  private async fileQuery(name: 'file_search' | 'file_list', input: Record<string, unknown>, workspace?: string, cursor?: string): Promise<void> {
+    const result = await this.call<ToolResult>('tool.invoke', { workspace, name, input: { ...input, cursor } });
+    if (!result.ok) throw new Error(result.text);
+    const nextCursor = result.summary?.nextCursor;
+    const next = typeof nextCursor === 'string' ? () => this.fileQuery(name, input, workspace, nextCursor) : undefined;
+    if (result.detailResource) await this.readFilePage({ resource: result.detailResource }, { workspace }, undefined, next);
+    else this.popup = { kind: 'result', lines: result.text.split('\n'), page: 0, filePage: true, next };
   }
   private openResult(view: ResultView, workspaceId?: string): void {
     this.open({ ...view, workspaceId: view.type === 'webpage' ? undefined : workspaceId });
@@ -441,9 +449,10 @@ class Tui implements WorkbenchActions {
     const session = this.tab()?.resource;
     const workspace = session ? undefined : this.home().workspace;
     const add = () => this.ask(this.tr('path'), async path => {
-      const reply = await this.call<ToolResult>('tool.invoke', { name: 'file_attach', session, workspace, input: { path } });
+      const reply = await this.call<ToolResult>('tool.invoke', { name: 'file_inspect', session, workspace, input: { path } });
       if (!reply.ok) throw new Error(reply.text);
-      input.references.push(...(reply.resources ?? []).map(id => ({ kind: 'resource' as const, id })));
+      const file = reply.value as { path: string; name: string; kind: string };
+      input.references.push({ kind: file.kind === 'directory' ? 'directory' : 'file', path: file.path, name: file.name });
       delete input.requestId;
       await this.saveDraft();
     });
@@ -514,13 +523,9 @@ class Tui implements WorkbenchActions {
       } })));
     } else if (tab.type === 'files' || tab.type === 'search') {
       const search = tab.type === 'search';
-      this.ask(this.tr(search ? 'search' : 'path'), async value => {
-        const found = await this.call<ToolResult>('tool.invoke', {
-          workspace, name: search ? 'file_search' : 'file_list', input: search ? { path: '.', query: value } : { path: value || '.' },
-        });
-        if (!found.ok) throw new Error(found.text);
-        this.result(found.text.split('\n'));
-      }, search ? '' : '.');
+      this.ask(this.tr(search ? 'search' : 'path'), value => search
+        ? this.fileQuery('file_search', { path: '.', query: value }, workspace)
+        : this.fileQuery('file_list', { path: value || '.' }, workspace), search ? '' : '.');
     } else if (tab.type === 'terminal') {
       const item = this.data.terminals.findLast(value => !value.sessionId && !value.homeWorkspaceId && value.workspaceId === workspace && value.active)
         ?? await this.call<{ id: string }>('terminal.start', { workspace });

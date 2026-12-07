@@ -98,7 +98,9 @@ export class Drafts {
         draft.references = [...new Map([...draft.references, ...refs].map(ref => [referenceKey(ref), ref])).values()];
       } else if (operation === 'detach') {
         const ids = strings(data.ids, '引用 ID');
-        draft.references = draft.references.filter(item => !ids.includes('id' in item ? item.id : referenceKey(item)));
+        const paths = strings(data.paths, '路径');
+        draft.references = draft.references.filter(item => !ids.includes('id' in item ? item.id : referenceKey(item))
+          && !('path' in item && item.path && paths.includes(item.path)));
       } else if (operation === 'add') {
         if (typeof data.body !== 'string') throw new Error('草稿正文必须是文本');
         draft.body += (draft.body ? '\n' : '') + data.body;

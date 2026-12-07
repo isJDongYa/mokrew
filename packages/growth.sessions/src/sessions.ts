@@ -6,24 +6,35 @@ import { mimeOf } from '@mokrew/contracts/mime';
 import { reasoningFromContinuation } from '@mokrew/contracts/model-reasoning';
 import type { Resources } from '@mokrew/growth.resources/resources';
 import type { AssistantStep, Input, ModelSelection, PermissionMode, Receipt, Session, Source, State, ToolCall, ToolResult, Turn } from '@mokrew/contracts/schema';
-import { canAssociateWorkspace, errorText, named, now, optionalString, record, selectedModel, sessionPermissionMode, string, workspaceByReference } from '@mokrew/contracts/schema';
+import { canAssociateWorkspace, defaultPromptId, errorText, named, now, optionalString, record, selectedModel, sessionPermissionMode, string, workspaceByReference } from '@mokrew/contracts/schema';
+import { decoded, versionOf } from '@mokrew/contracts/file-text';
 import { referenceLabel, resourceReferenceIds } from '@mokrew/contracts/references';
 import type { Template } from '@mokrew/contracts/schema';
 import type { Store } from '@mokrew/storage';
 import type { ToolKit } from '@mokrew/growth.tools/toolkit';
 import { tool, ToolExecutionError } from '@mokrew/contracts/tool';
 import type { PreparedTool, ToolContext } from '@mokrew/contracts/tool';
-import { approvalSelection, approvalTargets, approved, authorization, newAuthorization, rememberApproval, sameApprovalTargets } from './approvals.js';
+import { approvalSelection, approvalTargets, approved, newAuthorization, rememberApproval, sameApprovalTargets } from './approvals.js';
 import { installSessionTools } from './collaboration.js';
-import { promptLanguage, taskerPrompt } from './tasker-prompt.js';
+import { promptLanguage } from './tasker-prompt.js';
 import { resolveInputReferences, userPrompt } from './reference-input.js';
 
 const textField = { type: 'string' };
 const unnamedSession = '新会话';
-const titleLimit = 24;
+const titleLimits = { maximum: 32, hanWeight: 2 };
+const titleCharacters = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+const hanCharacter = /\p{Script=Han}/u;
 
 function boundedTitle(value: string): string {
-  return Array.from(value.replace(/\s+/gu, ' ').trim()).slice(0, titleLimit).join('').trimEnd();
+  const title = value.replace(/\s+/gu, ' ').trim();
+  const characters: string[] = [];
+  let length = 0;
+  for (const { segment } of titleCharacters.segment(title)) {
+    length += hanCharacter.test(segment) ? titleLimits.hanWeight : 1;
+    if (length > titleLimits.maximum) break;
+    characters.push(segment);
+  }
+  return characters.join('').trimEnd();
 }
 
 function firstTitle(text: string): string {
@@ -51,7 +62,7 @@ function completeCall(call: ToolCall, result: ToolResult): void {
   call.state = 'done';
   call.result = result;
   delete call.readOnly;
-  if (!authorization(call)?.decision) delete call.authorization;
+  if (!call.authorization?.decision) delete call.authorization;
   delete call.uncertainty;
 }
 function unknownEffect(next: State, session: Session, turn: Turn, call: ToolCall,
@@ -69,7 +80,6 @@ function unknownEffect(next: State, session: Session, turn: Turn, call: ToolCall
   }
   return result;
 }
-const discontinuedApproval: ToolResult = { ok: false, failure: 'cancelled', text: '旧版待授权的工具调用已停止' };
 const deniedApproval: ToolResult = { ok: false, failure: 'cancelled', text: '用户拒绝了这次工具授权' };
 const readOnlyApproval: ToolResult = { ok: false, failure: 'cancelled', text: '会话已切换为只读，待授权调用已取消' };
 const interruptedTurn: ToolResult = { ok: false, failure: 'cancelled', text: '工具调用随轮次结束而停止' };
@@ -92,7 +102,7 @@ function parsePermissionMode(value: unknown): PermissionMode {
   if (value === 'read-only' || value === 'approval' || value === 'full') return value;
   throw new Error('会话权限模式无效');
 }
-function newSession(args: Record<string, unknown>, next: State, templateFor: (ref: string) => Template, parent?: Session): Session {
+function newSession(args: Record<string, unknown>, next: State, templateFor: (ref: string, language: string) => Template, parent?: Session): Session {
   if (args.parent !== undefined) throw new Error('子会话由父会话通过分任务工具创建');
   if (parent && (args.workspace !== undefined || args.template !== undefined || args.permissionMode !== undefined)) {
     throw new Error('子会话沿用父会话的工作区和初始权限，并需要专用系统提示词');
@@ -102,14 +112,14 @@ function newSession(args: Record<string, unknown>, next: State, templateFor: (re
     : workspace ? workspaceByReference(next, workspace).id : next.defaultWorkspace?.id;
   const templateKey = optionalString(args.template, '模板');
   const explicitPrompt = parent ? string(args.systemPrompt, '子任务系统提示词') : optionalString(args.systemPrompt, '系统提示词');
-  const template = templateKey && explicitPrompt === undefined ? templateFor(templateKey) : undefined;
   const locale = parent?.promptLanguage ?? promptLanguage(args.language);
+  const template = explicitPrompt === undefined ? templateFor(templateKey ?? defaultPromptId, locale) : undefined;
   const created = now();
   return {
     id: randomUUID(), name: optionalString(args.name, '会话名') ?? unnamedSession,
     createdAt: created, updatedAt: created, parentId: parent?.id, workspaceId,
-    systemPrompt: explicitPrompt ?? template?.body ?? taskerPrompt(locale), promptLanguage: locale,
-    template: template ? { id: template.id, name: template.name } : undefined,
+    systemPrompt: explicitPrompt ?? template!.body, promptLanguage: locale,
+    template: template ? { id: template.id, name: template.name, language: template.language, version: template.version } : undefined,
     permissionMode: args.permissionMode === undefined ? sessionPermissionMode(parent ?? {}) : parsePermissionMode(args.permissionMode),
     model: parent?.model, queue: [], turns: [],
   };
@@ -143,7 +153,8 @@ export class Sessions {
   readonly toolStreams = new Map<string, { turnId: string; callId?: string; text: string }>();
   readonly listeners = new Set<() => void>();
 
-  constructor(readonly store: Store, readonly catalog: Pick<Catalog, 'template' | 'readSkill' | 'readSkillFile'
+  constructor(readonly store: Store, readonly catalog: Pick<Catalog, 'template' | 'templates' | 'saveTemplate' | 'removeTemplate'
+    | 'skills' | 'readSkill' | 'readSkillFile' | 'createSkill' | 'editSkill' | 'deleteSkill'
     | 'workspace' | 'selected' | 'refresh' | 'restoreIn'>,
     readonly resources: Pick<Resources, 'get' | 'bytes' | 'create' | 'describe'>,
     readonly toolkit: Pick<ToolKit, 'compactResult' | 'scope' | 'setOutput' | 'register' | 'path'>,
@@ -156,7 +167,7 @@ export class Sessions {
       this.emit();
     });
     installSessionTools(this);
-    this.installSkillTools();
+    this.installLibraryTools();
   }
   private emit(): void { for (const listener of this.listeners) listener() }
 
@@ -217,7 +228,7 @@ export class Sessions {
       if (turn?.status === 'waiting' && mode !== 'approval') {
         for (const call of toolsIn(turn).filter(call => call.state === 'permission')) {
           if (mode === 'read-only') completeCall(call, readOnlyApproval);
-          else if (!authorization(call)?.once) {
+          else if (!call.authorization?.once) {
             call.state = 'pending';
             delete call.authorization;
           }
@@ -245,7 +256,7 @@ export class Sessions {
     const turn = source && current(source);
     const pending = turn && toolsIn(turn).filter(call => call.id === callId);
     const call = pending?.find(item => item.state === 'permission');
-    const request = call && authorization(call);
+    const request = call?.authorization;
     if (!source || !turn || turn.id !== turnId || turn.status !== 'waiting' || this.stopping.has(sessionId) || source.replacement ||
       !call || !request || request.decision || (!request.once && sessionPermissionMode(source) !== 'approval') ||
       sessionPermissionMode(source) === 'read-only' ||
@@ -267,7 +278,7 @@ export class Sessions {
     signal.throwIfAborted();
     const ready = this.change(sessionId, turnId, (next, session, active) => {
       const item = toolsIn(active).find(entry => entry.id === callId && entry.state === 'permission')!;
-      const recorded = authorization(item)!;
+      const recorded = item.authorization!;
       recorded.decision = decision;
       recorded.decidedAt = now();
       if (!selection) {
@@ -299,7 +310,7 @@ export class Sessions {
       if (turn?.status !== 'waiting' || session.archive || session.replacement || this.stopping.has(session.id) ||
         sessionPermissionMode(session) !== 'approval') continue;
       const call = toolsIn(turn).find(item => item.state === 'permission');
-      const request = call && authorization(call);
+      const request = call?.authorization;
       if (!call || !request || request.once || !approved(next, session, call.name, request.targets)) continue;
       call.state = 'pending';
       turn.status = 'running';
@@ -324,7 +335,7 @@ export class Sessions {
   }
   create(args: unknown): Session {
     return this.store.write(next => {
-      const session = newSession(record(args), next, ref => this.catalog.template(ref));
+      const session = newSession(record(args), next, (ref, language) => this.catalog.template(ref, language));
       next.sessions.push(session);
       return session;
     });
@@ -373,7 +384,7 @@ export class Sessions {
       const session = reference
         ? named(next.sessions.filter(entry => !entry.archive), reference, '会话')
         : newSession(sender ? { ...data, language: sender.promptLanguage } : data, next,
-          ref => this.catalog.template(ref), delegation && sender ? sender : undefined);
+          (ref, language) => this.catalog.template(ref, language), delegation && sender ? sender : undefined);
       if (delegation && (!sender || session.parentId !== sender.id || !originating)) throw new Error('目标必须是自己的直属子会话');
       if (source.kind === 'session' && !delegation && session.parentId) throw new Error('平级协作的目标必须是普通会话');
       const { references, contents } = resolveInputReferences(this, next, session, sender || undefined, data.references);
@@ -443,7 +454,7 @@ export class Sessions {
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(12000)]);
     const done = Promise.resolve().then(() => {
       signal.throwIfAborted();
-      return this.agent.title(text, selection, titleLimit, signal);
+      return this.agent.title(text, selection, titleLimits, signal);
     }).then(reply => {
       const name = modelTitle(reply);
       const session = this.store.read().sessions.find(item => item.id === id);
@@ -507,28 +518,26 @@ export class Sessions {
         continue;
       }
       const calls = toolsIn(turn);
-      if (turn.status !== 'waiting' && calls.every(call => call.state === 'done' ||
-        (call.state === 'pending' && (!call.authorization || authorization(call))))) continue;
+      if (turn.status !== 'waiting' && calls.every(call => call.state === 'done' || call.state === 'pending')) continue;
       this.change(session.id, turn.id, (next, live, active) => {
         let unknown: ToolResult | undefined;
         let waiting = false;
         for (const call of toolsIn(active)) {
-          const request = authorization(call);
+          const request = call.authorization;
           if (call.state === 'permission') {
             const mode = sessionPermissionMode(live);
-            if (!request) completeCall(call, discontinuedApproval);
+            if (!request) completeCall(call, interruptedTurn);
             else if (mode === 'read-only') completeCall(call, readOnlyApproval);
             else if (!request.once && (mode === 'full' || approved(next, live, call.name, request.targets))) call.state = 'pending';
             else waiting = true;
-          } else if (call.state === 'pending' && call.authorization && !request) {
-            completeCall(call, discontinuedApproval);
           } else if (call.state === 'uncertain') {
             unknown = unknownEffect(next, live, active, call, call.uncertainty ?? 'interrupted');
           } else if (call.state === 'running') {
             if (call.readOnly) {
               call.state = 'pending';
               delete call.readOnly;
-            } else unknown = unknownEffect(next, live, active, call, 'interrupted');
+            }
+            else unknown = unknownEffect(next, live, active, call, 'interrupted');
           }
         }
         if (unknown) {
@@ -639,11 +648,7 @@ export class Sessions {
       const call = currentStep.tools[index]!;
       if (call.state === 'done') continue;
       if (call.state !== 'pending') throw new Error('工具调用状态无效');
-      if (call.authorization && !authorization(call)) {
-        this.recordResult(session.id, turn.id, index, discontinuedApproval);
-        continue;
-      }
-      const context = { session: live, turnId: turn.id, callId: call.id, callIndex: toolsIn(snapshot).indexOf(call), authorization: authorization(call), signal };
+      const context = { session: live, turnId: turn.id, callId: call.id, callIndex: toolsIn(snapshot).indexOf(call), authorization: call.authorization, signal };
       let planned: PreparedTool;
       let targets: ReturnType<typeof approvalTargets> | undefined;
       try {
@@ -657,7 +662,7 @@ export class Sessions {
       }
       const canExecute = this.change(session.id, turn.id, (next, owner, active) => {
         const item = this.lastCall(active, index);
-        const recorded = authorization(item);
+        const recorded = item.authorization;
         const allowed = !targets || (planned.confirmOnce
           ? recorded?.once === true && recorded.decision === 'allow' && sameApprovalTargets(recorded.targets, targets)
           : approved(next, owner, call.name, targets));
@@ -881,25 +886,64 @@ export class Sessions {
     await Promise.allSettled(this.stopping.values());
   }
 
-  private installSkillTools(): void {
+  private installLibraryTools(): void {
     const register = (name: string, description: string, fields: Record<string, unknown>, required: string[],
-      action: (args: Record<string, unknown>, context: ToolContext) => ToolResult) => {
+      action: (args: Record<string, unknown>, context: ToolContext) => ToolResult, readOnly = true) => {
       this.toolkit.register(tool(name, description, fields, required, (args, context) => ({
-        canRetry: true,
+        canRetry: readOnly,
         execute: () => { context.signal.throwIfAborted(); return action(args, context) },
-      }), true));
+      }), readOnly));
     };
-    register('skill_read', '读取技能正文。', { id: textField }, ['id'], (args, context) => ({
-      ok: true, text: this.catalog.readSkill(string(args.id, '技能')).body,
-    }));
-    register('skill_file', '按技能目录的相对路径读取资料、模板或脚本。', { id: textField, path: textField }, ['id', 'path'],
-      (args, context) => {
-        const file = this.catalog.readSkillFile(string(args.id, '技能'), string(args.path, '资料路径'));
-        const mime = mimeOf(file.path);
-        if (file.bytes.length < 12_000 && !file.bytes.includes(0)) return { ok: true, text: file.bytes.toString('utf8') };
-        const resource = this.resources.create(file.path, file.bytes, this.toolkit.scope(context), mime);
-        return { ok: true, text: resource.name, resources: [resource.id] };
-      });
+    const report = (value: unknown, text = JSON.stringify(value)): ToolResult => ({ ok: true, text, value });
+    const readSkill = (args: Record<string, unknown>, context: ToolContext): ToolResult => {
+      const id = string(args.id, '技能');
+      const path = optionalString(args.path, '技能文件');
+      if (!path) {
+        const { body, ...value } = this.catalog.readSkill(id);
+        return report(value, body);
+      }
+      const file = this.catalog.readSkillFile(id, path);
+      const value = { id, path: file.path, version: versionOf(file.bytes) };
+      try { return report(value, decoded(file.bytes).text) } catch {
+        const resource = this.resources.create(file.path, file.bytes, this.toolkit.scope(context), mimeOf(file.path));
+        return { ok: true, text: resource.name, value, resources: [resource.id] };
+      }
+    };
+    const item = { id: textField, path: textField };
+    const skillFields = { ...item, name: textField, description: textField, body: textField, version: textField };
+    register('skill_list', '列出本机技能目录、来源和正文路径。', {}, [], () => report(this.catalog.skills()));
+    register('skill_read', '读取技能正文或包内相对路径对应的文件，返回版本。', item, ['id'], readSkill);
+    register('skill_create', '在本机自定义技能目录中创建技能及 SKILL.md。', skillFields, ['id', 'body'], args => {
+      const { body: _body, ...value } = this.catalog.createSkill(args);
+      return report(value, value.path);
+    }, false);
+    register('skill_edit', '编辑自定义技能正文或包内文件。替换现有内容须提交读取版本。', skillFields, ['id'], args => {
+      const value = this.catalog.editSkill(args);
+      return report(value, value.path);
+    }, false);
+    register('skill_delete', '删除明确指定的自定义技能或包内文件。', { ...item, version: textField }, ['id'], args => {
+      const value = this.catalog.deleteSkill(args);
+      return report(value, value.path);
+    }, false);
+    const prompt = { id: textField, language: textField };
+    const promptFields = { ...prompt, name: textField, category: textField, purpose: textField, body: textField,
+      tags: { type: 'array', items: textField }, version: textField };
+    register('prompt_list', '列出本机内置及自定义系统提示词和语言版本。', {}, [], () => report(this.catalog.templates()));
+    register('prompt_read', '按条目 ID 和语言读取系统提示词正文，返回实际语言和版本。', prompt, ['id'], args => {
+      const { body, ...value } = this.catalog.template(string(args.id, '提示词'), optionalString(args.language, '语言'));
+      return report(value, body);
+    });
+    for (const intent of ['create', 'edit'] as const) {
+      const description = intent === 'create' ? '创建自定义系统提示词目录和一个语言版本。'
+        : '添加系统提示词的语言版本，或带版本编辑现有正文。';
+      register('prompt_' + intent, description, promptFields, ['id', 'language', 'body'], args => {
+        const { body: _body, ...value } = this.catalog.saveTemplate(args, intent);
+        return report(value, value.path);
+      }, false);
+    }
+    register('prompt_delete', '删除指定的自定义提示词语言版本。省略 language 时删除整个自定义条目。',
+      { ...prompt, version: textField }, ['id'], args => report(this.catalog.removeTemplate(string(args.id, '提示词'),
+        optionalString(args.language, '语言'), optionalString(args.version, '版本'))), false);
   }
 }
 

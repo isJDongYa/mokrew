@@ -396,8 +396,8 @@ test('Dock presets preserve tabs, resize segmented edges, and fold and restore e
 
 test('the 14 graphical views open in their default regions with the same tiling in either opening order', () => {
   const groups = {
-    left: ['sessions', 'files', 'search', 'skills'],
-    center: ['session', 'archived', 'settings', 'templates'],
+    left: ['sessions', 'files', 'search', 'skills', 'templates'],
+    center: ['session', 'archived', 'settings'],
     right: ['editor', 'document', 'image', 'browser', 'webpage'],
     bottom: ['terminal'],
   };

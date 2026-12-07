@@ -17,9 +17,6 @@
         "browser.external.tabs",
         "browser.external.attach",
         "browser.external.cancel",
-        "browser.connectChrome",
-        "browser.attachChrome",
-        "browser.cancelChrome",
         "browser.focus",
         "browser.reload",
         "browser.history",
@@ -72,7 +69,6 @@
         "interaction": "mixed",
         "operations": [
           "create",
-          "addPath",
           "get",
           "bytes",
           "describe",
@@ -160,11 +156,8 @@
     "browser_open",
     "browser_read",
     "browser_screenshot",
-    "browser_navigate",
-    "browser_click",
-    "browser_type",
-    "browser_upload",
-    "browser_download"
+    "browser_act",
+    "browser_close"
   ],
   "actions": [
     "browser.list",
@@ -176,9 +169,6 @@
     "browser.external.tabs",
     "browser.external.attach",
     "browser.external.cancel",
-    "browser.connectChrome",
-    "browser.attachChrome",
-    "browser.cancelChrome",
     "browser.focus",
     "browser.reload",
     "browser.history",

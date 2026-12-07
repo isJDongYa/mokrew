@@ -8,7 +8,7 @@ import { inside } from '@mokrew/contracts/tool';
 
 const maxSearchBytes = 512 * 1024;
 const escape = (value: string) => value.replace(/[.*+?^$(){}|[\]\\]/g, '\\$&');
-const literal = (value: string) => new RegExp(escape(value), 'giu');
+const literal = (value: string, caseSensitive: boolean) => new RegExp(escape(value), caseSensitive ? 'gu' : 'giu');
 
 function pathFilter(filter: string): (path: string) => boolean {
   const patterns = filter.split(',').map(value => value.trim().replaceAll('\\', '/').replace(/^\.?\//, '')).filter(Boolean);
@@ -38,6 +38,8 @@ function pathFilter(filter: string): (path: string) => boolean {
 interface SearchSnapshot {
   value: FileSearchReport;
   versions: Map<string, string>;
+  caseSensitive: boolean;
+  skipped: number;
 }
 
 export function workspaceSearch(files: FileEnvironment, directory: string, root: string, query: string,
@@ -48,18 +50,34 @@ export function workspaceSearch(files: FileEnvironment, directory: string, root:
   const included = pathFilter(include);
   const excluded = pathFilter(exclude);
   const hasInclude = include.split(',').some(value => value.trim());
-  const matcher = literal(query);
+  const caseSensitive = filters.caseSensitive === true;
+  const names = filters.kind === 'name';
+  const matcher = literal(query, caseSensitive);
   const hits: FileSearchReport['hits'] = [];
   const versions = new Map<string, string>();
-  const fingerprint = createHash('sha256').update(JSON.stringify([root, query, include, exclude]));
+  const fingerprint = createHash('sha256').update(JSON.stringify([root, query, include, exclude, caseSensitive, names]));
   const pending = [root];
   let count = 0;
   let rows = 0;
+  let skipped = 0;
   while (pending.length) {
     signal.throwIfAborted();
     const path = pending.pop()!;
     if (inside(directory, path) || files.realpathSync(path) !== path) continue;
     const info = files.statSync(path);
+    const name = relative(root, path).split(sep).join('/') || basename(path);
+    const accepted = (!hasInclude || included(name)) && !excluded(name);
+    if (names && accepted) {
+      const match = name.matchAll(matcher).next().value;
+      if (match) {
+        rows++;
+        count++;
+        if (hits.length < limit) hits.push({ path, line: 1, column: match.index + 1, length: match[0].length, text: name });
+        const identity = String(info.ino);
+        versions.set(path, identity);
+        fingerprint.update(JSON.stringify([path, identity]));
+      }
+    }
     if (info.isDirectory()) {
       const entries = files.readdirSync(path, { withFileTypes: true })
         .filter(entry => (entry.isDirectory() || entry.isFile()) && !entry.name.startsWith('.'))
@@ -67,13 +85,12 @@ export function workspaceSearch(files: FileEnvironment, directory: string, root:
       pending.push(...entries.map(entry => join(path, entry.name)));
       continue;
     }
-    if (!info.isFile() || info.size > maxSearchBytes) continue;
-    const name = relative(root, path).split(sep).join('/') || basename(path);
-    if (hasInclude && !included(name) || excluded(name)) continue;
+    if (names || !accepted || !info.isFile()) continue;
+    if (info.size > maxSearchBytes) { skipped++; continue }
     const bytes = files.readFileSync(path);
-    if (fileKind(path, bytes.subarray(0, 8192)).kind !== 'text') continue;
+    if (fileKind(path, bytes.subarray(0, 8192)).kind !== 'text') { skipped++; continue }
     let source: string;
-    try { source = decoded(bytes).text } catch { continue }
+    try { source = decoded(bytes).text } catch { skipped++; continue }
     const before = count;
     for (const [index, line] of source.split(/\r\n|\r|\n/).entries()) {
       let first: RegExpExecArray | undefined;
@@ -90,12 +107,12 @@ export function workspaceSearch(files: FileEnvironment, directory: string, root:
     versions.set(path, version);
     fingerprint.update(JSON.stringify([path, version]));
   }
-  return { value: { hits, paths: [...versions.keys()], count, rows, version: fingerprint.digest('hex') }, versions };
+  return { value: { hits, paths: [...versions.keys()], count, rows, version: fingerprint.digest('hex') }, versions, caseSensitive, skipped };
 }
 
 export function workspaceReplace(files: FileEnvironment, root: string, query: string, replacement: string,
   preview: SearchSnapshot, signal: AbortSignal): FileReplaceReport {
-  const matcher = literal(query);
+  const matcher = literal(query, preview.caseSensitive);
   const applied: { path: string; before: Buffer; after: Buffer; mode: number }[] = [];
   let count = 0;
   try {

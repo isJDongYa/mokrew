@@ -18,10 +18,15 @@ import type { Entry, ClientEntry } from '@mokrew/growth.entry';
 export const workspace = trait<Pick<Workspaces, 'workspace' | 'selected' | 'snapshot' | 'refresh' | 'restoreIn' | 'matchesRestored' | 'movePathsIn'>>(
   'mokrew.workspace', 'call', 'workspace', 'selected', 'snapshot', 'refresh', 'restoreIn', 'matchesRestored', 'movePathsIn');
 export const templates = trait<Pick<Templates, 'templates' | 'template'>>('mokrew.templates', 'call', 'templates', 'template');
+export const promptLibrary = trait<Pick<Templates, 'templates' | 'template' | 'saveTemplate' | 'removeTemplate'>>(
+  'mokrew.templates', 'call', 'templates', 'template', 'saveTemplate', 'removeTemplate');
+export const promptEditor = trait<Pick<Templates, 'editorRoot'>>('mokrew.templates.editor', 'call', 'editorRoot');
 export const skills = trait<Pick<Skills, 'skills' | 'readSkill' | 'readSkillFile'>>('mokrew.skills', 'call', 'skills', 'readSkill', 'readSkillFile');
+export const skillLibrary = trait<Pick<Skills, 'skills' | 'readSkill' | 'readSkillFile' | 'createSkill' | 'editSkill' | 'deleteSkill'>>(
+  'mokrew.skills', 'call', 'skills', 'readSkill', 'readSkillFile', 'createSkill', 'editSkill', 'deleteSkill');
 export const skillEditor = trait<Pick<Skills, 'editorRoot'>>('mokrew.skills.editor', 'call', 'editorRoot');
-export const resources = trait<Pick<Resources, 'create' | 'addPath' | 'get' | 'bytes' | 'describe' | 'movedIn' | 'stream' | 'snapshot' | 'prepareRead'>>(
-  'mokrew.resources', 'mixed', 'create', 'addPath', 'get', 'bytes', 'describe', 'movedIn', 'stream', 'snapshot', 'prepareRead');
+export const resources = trait<Pick<Resources, 'create' | 'get' | 'bytes' | 'describe' | 'movedIn' | 'stream' | 'snapshot' | 'prepareRead'>>(
+  'mokrew.resources', 'mixed', 'create', 'get', 'bytes', 'describe', 'movedIn', 'stream', 'snapshot', 'prepareRead');
 export const toolResources = trait<Pick<Resources, 'create' | 'capture'>>('mokrew.resources', 'mixed', 'create', 'capture');
 export const model = trait<Pick<Models, 'info' | 'request' | 'setProvider' | 'snapshot'>>('mokrew.model', 'mixed', 'info', 'request', 'setProvider', 'snapshot');
 export const toolkit = trait<Pick<ToolKit, 'available' | 'prepare' | 'compactResult' | 'scope' | 'setOutput' | 'register'

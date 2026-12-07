@@ -84,8 +84,8 @@ export function createFilePanel(app: Workbench, tab: Tab, host: HTMLElement): Pa
       if (!name) throw new Error(app.tr('path'));
       const path = format && !name.toLowerCase().endsWith('.' + format) ? name + '.' + format : name;
       const native = !folder && /\.(docx|xlsx|pptx|pdf)$/iu.exec(path)?.[1]?.toLowerCase();
-      const report = await invoke(app, folder ? 'file_mkdir' : native ? 'document_create_' + native : 'file_write',
-        folder || native ? { path } : { path, content: '', createOnly: true }, workspace.id);
+      const report = await invoke(app, folder ? 'file_mkdir' : native ? 'document_create' : 'file_write',
+        folder || native ? { path } : { path, content: '', mode: 'create' }, workspace.id);
       await refreshIfCurrent(workspace);
       if (!folder) await app.openPath(output<{ path: string }>(report).path, workspace.id, undefined, owner);
     });
@@ -114,10 +114,21 @@ export function createFilePanel(app: Workbench, tab: Tab, host: HTMLElement): Pa
     app.popups.menu(list, treeActions(list, current));
   });
 
+  async function directoryEntries(workspace: Workspace, path: string, request: number): Promise<FileEntry[]> {
+    const entries: FileEntry[] = [];
+    let cursor: string | undefined;
+    do {
+      const report = await invoke(app, 'file_list', { path, cursor }, workspace.id);
+      entries.push(...output<FileEntry[]>(report));
+      const next = report.summary?.nextCursor;
+      cursor = typeof next === 'string' ? next : undefined;
+    } while (cursor && request === generation);
+    return entries;
+  }
+
   async function rows(workspace: Workspace, path: string, target: HTMLElement, indent: number, request: number): Promise<void> {
-    const [report, fileIcon] = await Promise.all([invoke(app, 'file_list', { path }, workspace.id), loadFileIcons()]);
+    const [value, fileIcon] = await Promise.all([directoryEntries(workspace, path, request), loadFileIcons()]);
     if (request !== generation) return;
-    const value = output<FileEntry[]>(report);
     value.sort((a, b) => Number(b.kind === 'directory') - Number(a.kind === 'directory')
       || a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
     const activePath = activeFilePath();
@@ -354,7 +365,7 @@ export function createSearchPanel(app: Workbench, tab: Tab, host: HTMLElement): 
     feedback.textContent = message || app.tr('searching');
     searchTimer = window.setTimeout(() => app.act(async () => {
       try {
-        const value = output<FileSearchReport>(await invoke(app, 'file_search', { ...params, details: true }, workspace.id));
+        const value = output<FileSearchReport>(await invoke(app, 'file_search', params, workspace.id));
         if (index !== generation) return;
         visible = value;
         showResults();

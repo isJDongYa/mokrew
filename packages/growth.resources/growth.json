@@ -20,7 +20,6 @@
       "operations": [
         "create",
         "capture",
-        "addPath",
         "get",
         "bytes",
         "describe",

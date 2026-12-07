@@ -50,7 +50,6 @@
         "interaction": "mixed",
         "operations": [
           "create",
-          "addPath",
           "get",
           "bytes",
           "describe",
@@ -88,9 +87,14 @@
   "dependencies": [],
   "optionalDependencies": [],
   "tools": [
-    "mcp_tool_list",
+    "mcp_server_list",
+    "mcp_server_read",
+    "mcp_server_create",
+    "mcp_server_edit",
+    "mcp_server_delete",
+    "mcp_server_test",
+    "mcp_list",
     "mcp_tool_call",
-    "mcp_resource_list",
     "mcp_resource_read"
   ],
   "actions": [

@@ -105,7 +105,7 @@ export class Resources {
       discard,
     };
   }
-  addPath(path: string, scope: ResourceScope = {}): Resource {
+  private addPath(path: string, scope: ResourceScope): Resource {
     if (!this.files.statSync(path).isFile()) throw new Error('附件必须为文件');
     return this.create(basename(path), this.files.readFileSync(path), scope, mimeOf(path), path);
   }
@@ -125,7 +125,7 @@ export class Resources {
     return asset;
   }
   prepareRead(args: Record<string, unknown>, context: ToolContext): PreparedTool {
-    const id = string(args.resource ?? args.id, '资源 ID');
+    const id = string(args.resource, '资源 ID');
     const scope = { workspaceId: context.session.workspaceId, sessionId: context.session.id };
     this.get(id, scope);
     return {

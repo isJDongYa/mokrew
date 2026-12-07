@@ -13,10 +13,11 @@ import type { PreparedTool, Tool, ToolContext } from '@mokrew/contracts/tool';
 import { inside, validateToolInput } from '@mokrew/contracts/tool';
 
 type Args = Record<string, unknown>;
-type EditorAccess = { mode: 'read' | 'write'; source?: string; workspaceOnly?: boolean };
+type EditorAccess = { mode: 'read' | 'write'; source?: string; workspaceOnly?: boolean; recursive?: boolean };
 
 export const toolOperations = {
   'tool.invoke': (owner, args, signal) => owner.invoke(args, signal),
+  'tool.catalog': (owner, args, signal) => owner.catalogEntries(args, signal),
 } satisfies Operations<ToolKit>;
 function canonical(path: string, files: Pick<FileEnvironment, 'realpathSync'>): string {
   try {
@@ -37,7 +38,7 @@ export class ToolKit {
     readonly resources: Pick<Resources, 'create' | 'capture'>,
     private readonly files: FileEnvironment,
     private readonly buildContext: (args: Args, signal: AbortSignal) => ToolContext,
-    private readonly skillEditorRoot?: (path: string) => { root: string; readOnly: boolean } | undefined) {}
+    private readonly libraryEditorRoot?: (path: string, recursive?: boolean) => { root: string; readOnly: boolean } | undefined) {}
 
   private workspace(context: ToolContext): Workspace | undefined {
     return context.session.workspaceId ? this.catalog.workspace(context.session.workspaceId) : undefined;
@@ -58,14 +59,12 @@ export class ToolKit {
     const root = this.workspace(context)?.path;
     if (!root && !isAbsolute(value)) throw new Error('当前会话需要可用的工作区目录或绝对路径');
     const path = canonical(isAbsolute(value) ? resolve(value) : resolve(root!, value), this.files);
-    if (access && context.callId === undefined && this.skillEditorRoot) {
-      const skill = this.skillEditorRoot(path);
-      const source = access.source && this.skillEditorRoot(access.source);
-      if (source && source.root !== skill?.root) throw new Error('技能内的相对资源须位于同一个技能包。');
-      if (skill) {
-        if (access.mode === 'write' && skill.readOnly) throw new Error('内置技能以只读方式打开。');
-        if (!access.workspaceOnly || source) return path;
-      }
+    const library = access && this.libraryEditorRoot?.(path, access.recursive);
+    if (library?.readOnly && access?.mode === 'write') throw new Error('内置技能和提示词以只读方式打开。');
+    if (access && context.callId === undefined && this.libraryEditorRoot) {
+      const source = access.source && this.libraryEditorRoot(access.source);
+      if (source && source.root !== library?.root) throw new Error('相对资源须位于同一个包中。');
+      if (library && (!access.workspaceOnly || source)) return path;
     }
     if (inside(this.directory, path)) throw new Error('运行端数据目录使用专用的访问动作');
     if (access?.workspaceOnly && (!root || !inside(this.files.realpathSync(root), path))) {
@@ -89,14 +88,20 @@ export class ToolKit {
     this.tools.set(value.name, value);
   }
   available(mode: PermissionMode = 'full', session?: Pick<Session, 'parentId'>): ToolDescription[] {
-    return [...this.tools.values()].filter(item => (mode !== 'read-only' || item.readOnly === true || item.readOnly === 'per-call') &&
-      !(session?.parentId && item.rootSessionOnly) && item.enabled?.() !== false)
+    return this.visibleTools(mode, session)
       .map(({ name, description, parameters }) => ({ name, description, parameters }));
   }
+  private visibleTools(mode: PermissionMode, session?: Pick<Session, 'parentId'>): Tool[] {
+    return [...this.tools.values()].filter(item => (mode !== 'read-only' || item.readOnly === true || item.readOnly === 'per-call') &&
+      !(session?.parentId && item.rootSessionOnly) && item.enabled?.() !== false);
+  }
+  catalogEntries(args: Args, signal: AbortSignal) {
+    const { session } = this.buildContext(args, signal);
+    const mode = args.session ? sessionPermissionMode(session) : 'full';
+    return this.visibleTools(mode, session).map(({ name, description, parameters, readOnly }) =>
+      ({ name, description, parameters, readOnly: readOnly === true }));
+  }
   prepare(name: string, args: Args, context: ToolContext): PreparedTool & { readOnly: boolean } {
-    if (name === 'resource_read') return this.prepare('file_read', {
-      resource: args.id, from: args.from, lines: args.lines, cursor: args.cursor, maxBytes: args.maxBytes, encoding: args.encoding,
-    }, context);
     const value = this.tools.get(name);
     if (!value || value.enabled?.() === false || (value.rootSessionOnly && context.session.parentId)) {
       throw new Error('当前会话的工具不可用 ' + name);
@@ -105,7 +110,7 @@ export class ToolKit {
     const mode = context.callId === undefined ? 'full' : sessionPermissionMode(context.session);
     const readOnlyError = () => new Error('当前会话处于只读模式，不能执行工具 ' + name);
     if (mode === 'read-only' && value.readOnly !== true && value.readOnly !== 'per-call') throw readOnlyError();
-    if (context.callId !== undefined && value.readOnly === 'per-call') validateToolInput(args, value.parameters);
+    if (context.callId !== undefined) validateToolInput(args, value.parameters);
     const plan = value.prepare(args, context);
     const readOnly = value.readOnly === true || (value.readOnly === 'per-call' && plan.readOnly === true);
     if (mode === 'read-only' && !readOnly) throw readOnlyError();

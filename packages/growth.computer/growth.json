@@ -39,7 +39,6 @@
         "interaction": "mixed",
         "operations": [
           "create",
-          "addPath",
           "get",
           "bytes",
           "describe",

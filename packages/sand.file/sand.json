@@ -16,6 +16,7 @@
         "readdirSync",
         "realpathSync",
         "renameSync",
+        "rmdirSync",
         "rmSync",
         "statSync",
         "unlinkSync",

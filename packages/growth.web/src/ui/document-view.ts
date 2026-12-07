@@ -1933,10 +1933,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     const inspected = await invoke(app, 'file_inspect', { path }, scope.workspace);
     const file = obj(inspected.value);
     if (number(file.size) > 20 * 1024 * 1024) throw new Error(local(['插入的文件不能超过 20 MiB', 'Inserted files must be at most 20 MiB']));
-    const reply = await invoke(app, 'file_attach', { path }, scope.workspace);
-    const res = text(obj(reply.value).id);
-    if (!res) throw new Error(reply.text);
-    const blob = await app.resourceBlob(res);
+    const asset = await app.api<{ id: string }>('resource.import', { path, workspace: scope.workspace });
+    const blob = await app.resourceBlob(asset.id);
     const bytes = new Uint8Array(await blob.arrayBuffer());
     let binary = '';
     for (let index = 0; index < bytes.length; index += 8192) binary += String.fromCharCode(...bytes.subarray(index, index + 8192));

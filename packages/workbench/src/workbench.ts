@@ -5,8 +5,8 @@ export type Direction = 'left' | 'right' | 'up' | 'down';
 const dockPositions = ['left', 'center', 'right', 'bottom'] as const;
 type DockPosition = typeof dockPositions[number];
 const viewPositions = new Map<string, DockPosition>([
-  ['sessions', 'left'], ['files', 'left'], ['search', 'left'], ['skills', 'left'],
-  ['session', 'center'], ['archived', 'center'], ['settings', 'center'], ['templates', 'center'],
+  ['sessions', 'left'], ['files', 'left'], ['search', 'left'], ['skills', 'left'], ['templates', 'left'],
+  ['session', 'center'], ['archived', 'center'], ['settings', 'center'],
   ['editor', 'right'], ['editor-empty', 'right'], ['document', 'right'], ['image', 'right'], ['browser', 'right'], ['webpage', 'right'],
   ['terminal', 'bottom'],
 ]);

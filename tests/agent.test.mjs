@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { once } from 'node:events';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { promisify } from 'node:util';
 import { RunningTree } from '../dist/tree/node_modules/@mokrew/tree/dist/startup.js';
@@ -203,13 +203,14 @@ test('custom providers persist multiple model definitions and use each model’s
   } finally { await reloaded.close() }
 });
 
-test('the first message saves a provisional title and summarizes independently without overriding manual names', { timeout: 25000 }, async t => {
+test('automatic titles count Chinese and English characters within the same limit', { timeout: 25000 }, async t => {
   const { runtime } = runtimeFixture(t);
   const firstTitle = Promise.withResolvers();
   const releaseFirst = Promise.withResolvers();
+  const releaseOtherTitles = Promise.withResolvers();
   const manualTitle = Promise.withResolvers();
   const releaseManual = Promise.withResolvers();
-  t.after(() => { releaseFirst.resolve(); releaseManual.resolve() });
+  t.after(() => { releaseFirst.resolve(); releaseOtherTitles.resolve(); releaseManual.resolve() });
   let titleRequests = 0;
   const url = await fakeProvider(t, body => {
     assert.ok(body.tools.length > 0);
@@ -218,39 +219,58 @@ test('the first message saves a provisional title and summarizes independently w
     assert.equal(body.model, 'fixture');
     assert.equal(body.tools, undefined);
     assert.equal(body.messages.length, 2);
+    assert.match(body.messages[0].content, /每个汉字按 2 个字符计，其余每个字符按 1 个计，包括空格和标点。加起来最多 32 个字符/u);
     titleRequests++;
     if (body.messages.at(-1).content.startsWith('Keep the manual')) {
       manualTitle.resolve();
       await releaseManual.promise;
       return text('A model title');
     }
+    if (body.messages.at(-1).content.startsWith('检查本地软件')) {
+      await releaseOtherTitles.promise;
+      return text('Title: “Quarterly ledger review workflow and reconciliation”\nExplanation');
+    }
+    if (body.messages.at(-1).content.startsWith('审查Mokrew')) {
+      await releaseOtherTitles.promise;
+      return text('标题：“核对Mokrew发布与运行日志 验收表单”\n解释');
+    }
     firstTitle.resolve();
     await releaseFirst.promise;
     return text('标题：“' + '题'.repeat(32) + '”\n解释');
   });
   await choose(runtime, url);
-  const input = { text: 'Inspect the first task. This second sentence stays out.', requestId: 'first-title-fixture' };
+  const input = { text: 'Review quarterly deployment logs and errors. This second sentence stays out.', requestId: 'first-title-fixture' };
   const first = await runtime.dispatch('message.send', input);
-  assert.equal((await runtime.dispatch('session.show', { id: first.sessionId })).name, 'Inspect the first task');
+  assert.equal((await runtime.dispatch('session.show', { id: first.sessionId })).name, 'Review quarterly deployment logs');
   await firstTitle.promise;
   const completed = await runtime.dispatch('message.wait', { requestId: first.requestId });
   assert.equal(completed.turn.steps[0].text, 'main reply');
-  assert.equal((await runtime.dispatch('session.show', { id: first.sessionId })).name, 'Inspect the first task');
+  assert.equal((await runtime.dispatch('session.show', { id: first.sessionId })).name, 'Review quarterly deployment logs');
   assert.deepEqual(await runtime.dispatch('message.send', input), completed.receipt);
   releaseFirst.resolve();
   await runtime.sessions.idle();
-  assert.equal((await runtime.dispatch('session.show', { id: first.sessionId })).name, '题'.repeat(24));
+  assert.equal((await runtime.dispatch('session.show', { id: first.sessionId })).name, '题'.repeat(16));
   const follow = await runtime.dispatch('message.send', { session: first.sessionId, text: 'A follow-up' });
   await runtime.dispatch('message.wait', { requestId: follow.requestId });
   assert.equal(titleRequests, 1);
 
+  const english = await runtime.dispatch('message.send', { text: '检查本地软件配置以及最新更新记录，并确认变更范围。' });
+  assert.equal((await runtime.dispatch('session.show', { id: english.sessionId })).name, '检查本地软件配置以及最新更新记录');
+  const mixed = await runtime.dispatch('message.send', { text: '审查Mokrew CLI发布内容与回归报告及实施情况。' });
+  assert.equal((await runtime.dispatch('session.show', { id: mixed.sessionId })).name, '审查Mokrew CLI发布内容与回归报告');
+  releaseOtherTitles.resolve();
+  await runtime.sessions.idle();
+  assert.equal((await runtime.dispatch('session.show', { id: english.sessionId })).name, 'Quarterly ledger review workflow');
+  assert.equal((await runtime.dispatch('session.show', { id: mixed.sessionId })).name, '核对Mokrew发布与运行日志 验收表');
+
   const manual = await runtime.dispatch('message.send', { text: 'Keep the manual name.' });
   await manualTitle.promise;
-  await runtime.dispatch('session.rename', { id: manual.sessionId, name: 'My chosen title' });
+  const manualName = 'A much longer title I chose for this conversation';
+  await runtime.dispatch('session.rename', { id: manual.sessionId, name: manualName });
   releaseManual.resolve();
   await runtime.sessions.idle();
-  assert.equal((await runtime.dispatch('session.show', { id: manual.sessionId })).name, 'My chosen title');
-  assert.equal(titleRequests, 2);
+  assert.equal((await runtime.dispatch('session.show', { id: manual.sessionId })).name, manualName);
+  assert.equal(titleRequests, 4);
 });
 
 test('directory system prompts retain their ID when moved and existing chats retain their prompt', { timeout: 25000 }, async t => {
@@ -270,25 +290,30 @@ test('directory system prompts retain their ID when moved and existing chats ret
   });
   await choose(runtime, url);
   const id = 'review-prompt';
-  const previous = await runtime.dispatch('template.save', {
-    id, name: 'Review prompt', category: '开发', purpose: 'Inspect changes',
-    tags: ['Git', ' Review ', 'git'], body: 'Review carefully.\nStay concise.',
-  });
-  assert.deepEqual(previous.tags, ['Git', 'Review']);
   const root = join(folder, 'data', 'data', 'templates');
-  const firstPath = join(root, '开发', previous.name, 'PROMPT.md');
-  assert.match(readFileSync(firstPath, 'utf8'), /id: review-prompt/u);
+  const oldEntry = join(root, '开发', 'Old prompt');
+  mkdirSync(oldEntry, { recursive: true });
+  writeFileSync(join(oldEntry, 'PROMPT.md'), '---\nid: old-prompt\nname: Old prompt\n---\nOld prompt body.');
+  assert.ok(!(await runtime.dispatch('template.list')).some(item => item.id === 'old-prompt'));
+  const firstPath = join(root, '开发', 'Review prompt', 'PROMPT.md');
+  mkdirSync(join(root, '开发', 'Review prompt'), { recursive: true });
+  writeFileSync(join(dirname(firstPath), 'prompt.yaml'), 'id: review-prompt\nname: Review prompt\npurpose: Inspect changes\ntags: [Git, Review, git]\n');
+  writeFileSync(firstPath, 'Review carefully.\nStay concise.');
+  const previous = await runtime.dispatch('template.show', { id });
+  assert.deepEqual(previous.tags, ['Git', 'Review']);
+  assert.equal(previous.language, 'en');
+  assert.match(readFileSync(join(dirname(firstPath), 'prompt.yaml'), 'utf8'), /id: review-prompt/u);
   assert.match(readFileSync(firstPath, 'utf8'), /Review carefully/u);
-  const listed = await runtime.dispatch('template.list');
-  assert.equal(listed[0].category, '开发');
-  assert.equal(Object.hasOwn(listed[0], 'body'), false);
+  const listed = (await runtime.dispatch('template.list')).find(item => item.id === id);
+  assert.equal(listed.category, '开发');
+  assert.equal(Object.hasOwn(listed, 'body'), false);
   const first = await runtime.dispatch('message.send', { template: id, text: 'First round' });
   await began.promise;
   const moved = await runtime.dispatch('template.save', { id, category: '维护', body: 'Use the updated instructions.' });
   assert.equal(moved.id, id);
   assert.equal(existsSync(firstPath), false);
   assert.equal((await runtime.dispatch('template.show', { id })).category, '维护');
-  assert.equal(runtime.tools.available().some(tool => ['template_list', 'template_read'].includes(tool.name)), false);
+  assert.ok(runtime.tools.available().some(tool => tool.name === 'prompt_read'));
   release.resolve();
   await runtime.dispatch('message.wait', { requestId: first.requestId });
   const second = await runtime.dispatch('message.send', { session: first.sessionId, text: 'Second round' });
@@ -303,7 +328,7 @@ test('directory system prompts retain their ID when moved and existing chats ret
   const session = await runtime.dispatch('session.show', { id: first.sessionId });
   assert.equal(session.systemPrompt, previous.body);
   await runtime.dispatch('template.remove', { id });
-  assert.equal((await runtime.dispatch('template.list')).length, 0);
+  assert.equal((await runtime.dispatch('template.list')).some(item => item.id === id), false);
   assert.equal((await runtime.dispatch('session.show', { id: first.sessionId })).systemPrompt, previous.body);
 });
 
@@ -319,7 +344,8 @@ test('Tasker freezes its locale and prompt while a message freezes its skill and
     received.push({ system: body.messages[0].content, latest: body.messages.at(-1).content, tools: body.tools.map(tool => tool.function.name) });
     return text('verified');
   }));
-  const chat = await runtime.dispatch('session.new', { language: 'en-US', name: 'English task' });
+  const workspace = await runtime.dispatch('workspace.add', { path: folder });
+  const chat = await runtime.dispatch('session.new', { workspace: workspace.id, language: 'en-US', name: 'English task' });
   const work = await runtime.dispatch('message.send', { session: chat.id, language: 'zh-CN', text: 'Review these references',
     references: [{ kind: 'file', path: file }, { kind: 'directory', path: folder }, { kind: 'skill', id: 'citation-check' }] });
   writeFileSync(join(skill, 'SKILL.md'), 'Updated skill body');
@@ -327,9 +353,11 @@ test('Tasker freezes its locale and prompt while a message freezes its skill and
   assert.match(received[0].latest, /\[REFERENCES\][\s\S]*notes\.txt/);
   assert.match(received[0].latest, /\[SKILL MUST USE\][\s\S]*Original selected skill body/);
   assert.equal(completed.turn.input.prompt, received[0].latest);
-  assert.equal(received[0].system, chat.systemPrompt);
+  assert.ok(received[0].system.startsWith(chat.systemPrompt));
+  const context = JSON.parse(received[0].system.split('[WORKSPACE]\n')[1].split('\n[/WORKSPACE]')[0]);
+  assert.deepEqual(context, { id: workspace.id, name: workspace.name, path: workspace.path, defaultCwd: workspace.path });
   assert.equal(received[0].system.match(/^## \d+\./gm).length, 8);
-  assert.match(chat.systemPrompt, /Tool operating procedures/);
+  assert.match(chat.systemPrompt, /Methods and tools/);
   assert.ok(!received[0].tools.includes('file_write'));
   await runtime.dispatch('session.permissionMode', { id: chat.id, mode: 'full' });
   const followUp = await runtime.dispatch('message.send', { session: chat.id, language: 'zh-CN', text: 'Follow up' });
@@ -339,7 +367,7 @@ test('Tasker freezes its locale and prompt while a message freezes its skill and
   assert.ok(received[1].tools.includes('file_write'));
   const chinese = await runtime.dispatch('session.new', { language: 'zh-CN' });
   assert.equal(chinese.systemPrompt.match(/^## \d+\./gm).length, 8);
-  assert.match(chinese.systemPrompt, /任务执行者/);
+  assert.match(chinese.systemPrompt, /^你是墨伴的任务执行者。/mu);
   assert.equal((await runtime.dispatch('message.send', { requestId: work.requestId, text: 'Different retry' })).requestId, work.requestId);
 });
 
@@ -348,7 +376,7 @@ test('a cited home document keeps its native working copy when the first message
   const workspace = await runtime.dispatch('workspace.add', { path: folder });
   const create = async name => {
     const path = join(folder, name);
-    const file = await runtime.dispatch('tool.invoke', { name: 'document_create_docx', workspace: workspace.id,
+    const file = await runtime.dispatch('tool.invoke', { name: 'document_create', workspace: workspace.id,
       input: { path } });
     assert.equal(file.ok, true);
     return runtime.dispatch('document.open', { path, homeWorkspace: workspace.id });
@@ -383,6 +411,66 @@ test('a cited home document keeps its native working copy when the first message
   const contents = cited.result.detailResource ? runtime.resources.bytes(cited.result.detailResource).toString() : cited.result.text;
   assert.match(contents, /Unsaved native reference/);
   assert.equal(unrelated.result.ok, false);
+});
+
+test('a local Agent can manage skill and prompt packages while built-in prompts remain read-only', async t => {
+  const { runtime, folder } = runtimeFixture(t);
+  const workspace = await runtime.dispatch('workspace.add', { path: folder });
+  const invoke = (name, input = {}) => runtime.dispatch('tool.invoke', { name, input, workspace: workspace.id });
+  const catalog = new Set(runtime.tools.available().map(tool => tool.name));
+  for (const name of ['skill_list', 'skill_read', 'skill_create', 'skill_edit', 'skill_delete',
+    'prompt_list', 'prompt_read', 'prompt_create', 'prompt_edit', 'prompt_delete',
+    'subtask_create', 'subtask_list', 'subtask_read_turns', 'subtask_send', 'subtask_wait', 'subtask_stop']) {
+    assert.ok(catalog.has(name), name);
+  }
+  for (const name of ['terminal_query', 'resource_read', 'file_attach', 'skill_file', 'document_create_docx',
+    'document_create_xlsx', 'document_create_pptx', 'document_create_pdf', 'document_pdf_edit', 'document_export',
+    'browser_navigate', 'browser_click', 'browser_type', 'browser_upload', 'browser_download', 'mcp_tool_list', 'mcp_resource_list']) {
+    assert.ok(!catalog.has(name), name);
+    await assert.rejects(invoke(name), /工具不可用/u);
+  }
+  await assert.rejects(invoke('file_write', { path: 'old-mode.txt', content: 'Fixture', createOnly: true }), /创建或替换/u);
+
+  await choose(runtime, await fakeProvider(t, body => {
+    const last = body.messages.at(-1);
+    if (last.role !== 'tool') return called('skill_create', { id: 'review-notes', name: 'Review notes', body: 'Check the evidence.' });
+    const result = JSON.parse(last.content);
+    assert.equal(result.ok, true, result.text);
+    return text('Created the local skill.');
+  }));
+  const chat = await runtime.dispatch('session.new', { workspace: workspace.id, permissionMode: 'full' });
+  const job = await runtime.dispatch('message.send', { session: chat.id, text: 'Create the review skill.' });
+  await runtime.dispatch('message.wait', { requestId: job.requestId }, wait());
+  const skill = await invoke('skill_read', { id: 'review-notes' });
+  assert.match(skill.text, /Check the evidence/u);
+  await assert.rejects(invoke('skill_edit', { id: 'review-notes', body: 'Stale' }), /版本/u);
+  await invoke('skill_edit', { id: 'review-notes', path: 'notes/review.md', body: 'Review checklist' });
+  assert.equal((await invoke('skill_read', { id: 'review-notes', path: 'notes/review.md' })).text, 'Review checklist');
+  await invoke('skill_delete', { id: 'review-notes', path: 'notes/review.md' });
+  await invoke('skill_delete', { id: 'review-notes', version: skill.value.version });
+  assert.ok(!(await invoke('skill_list')).value.some(item => item.id === 'review-notes'));
+
+  const id = 'creative-edit';
+  await invoke('prompt_create', { id, language: 'zh-CN', body: '保持叙事一致。' });
+  const chinese = await invoke('prompt_read', { id, language: 'zh-CN' });
+  assert.match(chinese.value.path, /PROMPT\.zh-CN\.md$/u);
+  writeFileSync(join(dirname(chinese.value.path), 'PROMPT.xx.md'), 'An unrecognized variant.');
+  assert.equal((await invoke('prompt_read', { id, language: 'en-US' })).text, 'An unrecognized variant.');
+  await invoke('prompt_edit', { id, language: 'en-GB', body: 'Preserve the narrative voice.' });
+  const english = await invoke('prompt_read', { id, language: 'en' });
+  assert.equal(english.value.language, 'en-GB');
+  assert.equal(english.value.variants.find(item => item.name === 'PROMPT.xx.md').language, undefined);
+  const updated = await invoke('prompt_edit', { id, language: 'en-GB', version: english.value.version, body: 'Preserve narrative continuity.' });
+  assert.equal(readFileSync(updated.value.path, 'utf8'), 'Preserve narrative continuity.');
+  await invoke('prompt_delete', { id, language: 'en-GB', version: updated.value.version });
+  assert.equal((await invoke('prompt_read', { id, language: 'en' })).text, 'An unrecognized variant.');
+  const builtin = await invoke('prompt_read', { id: 'mokrew-default', language: 'zh-CN' });
+  assert.match(builtin.text, /墨伴的任务执行者/u);
+  await assert.rejects(invoke('prompt_delete', { id: 'mokrew-default' }), /只读/u);
+  await assert.rejects(invoke('file_write', { path: builtin.value.path, mode: 'replace', content: 'overwrite' }), /只读/u);
+  await invoke('prompt_delete', { id });
+  const known = (await runtime.dispatch('tool.catalog', { session: chat.id })).map(tool => tool.name);
+  assert.deepEqual(known, [...catalog]);
 });
 
 test('standalone CLI configures a local model, streams a response and reopens the persisted session', async t => {
@@ -472,7 +560,7 @@ test('read-only and full sessions expose different tools and return paired resul
       return text(result.ok ? 'tool succeeded' : 'tool blocked');
     }
     advertised.push(body.tools.map(tool => tool.function.name));
-    if (last.content === 'write') return called('file_write', { path: 'effect.txt', content: 'workspace effect' });
+    if (last.content === 'write') return called('file_write', { path: 'effect.txt', mode: 'create', content: 'workspace effect' });
     if (last.content === 'read') return called('file_read', { path: 'source.txt' });
     if (last.content === 'shell') return called('terminal_run', { command: 'printf altered > prohibited.txt' });
     return text('edited');
@@ -540,7 +628,7 @@ test('changing to read-only immediately blocks pending writes and stops a runnin
     if (latest.content === 'start a running mutation') return called('fixture_waiting_mutation', {}, 'running-write');
     offered.resolve();
     await release.promise;
-    return called('file_write', { path: 'delayed.txt', content: 'blocked after downgrade' }, 'pending-write');
+    return called('file_write', { path: 'delayed.txt', mode: 'create', content: 'blocked after downgrade' }, 'pending-write');
   });
   await choose(runtime, url);
   const workspace = await runtime.dispatch('workspace.add', { path: folder });
@@ -582,12 +670,27 @@ test('workspace replacement checks the entire preview and preserves text encodin
   writeFileSync(excluded, 'TO+DO');
   const workspace = await runtime.dispatch('workspace.add', { path: project });
   const invoke = (name, input) => runtime.dispatch('tool.invoke', { name, input, workspace: workspace.id });
+  const list = cursor => invoke('file_list', { path: '.', limit: 1, cursor });
+  const directoryFirst = await list();
+  assert.deepEqual(directoryFirst.value.map(item => item.name), ['a.md']);
+  assert.equal(directoryFirst.summary.total, 2);
+  const directoryLast = await list(directoryFirst.summary.nextCursor);
+  assert.deepEqual(directoryLast.value.map(item => item.name), ['nested']);
+  assert.equal(directoryLast.summary.nextCursor, null);
+  await invoke('file_mkdir', { path: 'empty' });
+  await assert.rejects(list(directoryFirst.summary.nextCursor), /结果已变化/u);
+  await invoke('file_delete', { path: 'empty' });
+  assert.equal(existsSync(join(project, 'empty')), false);
+  await assert.rejects(invoke('file_delete', { path: 'nested' }), /ENOTEMPTY|EEXIST/u);
   const scope = { path: '.', query: 'to+do', include: '**/*.md', exclude: '*/skip.md' };
-  const scan = async () => (await invoke('file_search', { ...scope, details: true, limit: 1 })).value;
+  const scan = async () => (await invoke('file_search', { ...scope, limit: 1 })).value;
   const preview = await scan();
   assert.equal(preview.hits.length, 1);
   assert.equal(preview.count, 4);
   assert.equal(preview.paths.length, 2);
+  const next = (await invoke('file_search', { ...scope, limit: 1, cursor: preview.nextCursor })).value;
+  assert.equal(next.version, preview.version);
+  assert.notDeepEqual(next.hits, preview.hits);
   const plan = { ...scope, replacement: '$&', version: preview.version };
   writeFileSync(second, 'changed to+do and TO+DO\n');
   await assert.rejects(invoke('file_replace_all', plan), /搜索结果已变化/);
@@ -643,6 +746,7 @@ test('explicit host protects actions and shuts down its listeners', async t => {
 
 test('the standalone CLI delegates a one-level subtask with a dedicated persisted prompt', async t => {
   const childPrompt = 'Review only the child payload. Return the shortest accurate finding.';
+  let workspace;
   const url = await fakeProvider(t, body => {
     const last = body.messages.at(-1);
     if (last.role === 'tool') {
@@ -661,7 +765,10 @@ test('the standalone CLI delegates a one-level subtask with a dedicated persiste
       return text('parent finished');
     }
     if (last.content.includes('child payload')) {
-      assert.equal(body.messages[0].content, childPrompt);
+      const [prompt, context] = body.messages[0].content.split('\n\n[WORKSPACE]\n');
+      assert.equal(prompt, childPrompt);
+      assert.deepEqual(JSON.parse(context.split('\n[/WORKSPACE]')[0]),
+        { id: workspace.id, name: workspace.name, path: workspace.path, defaultCwd: workspace.path });
       assert.equal(body.tools.some(tool => /^(session|subtask)_/u.test(tool.function.name)), false);
       return called('subtask_create', { text: 'nested', systemPrompt: 'Nested agent' }, 'forged-child-tool');
     }
@@ -676,7 +783,7 @@ test('the standalone CLI delegates a one-level subtask with a dedicated persiste
   const env = { ...process.env, MOKREW_DATA_DIR: join(home, 'state'), MOKREW_RUNTIME_URL: '', MOKREW_RUNTIME_TOKEN: '' };
   const command = (...args) => run(process.execPath, ['dist/tree/cli.js', ...args, '--json'], { env })
     .then(({ stdout }) => JSON.parse(stdout));
-  const workspace = await command('ws', 'add', home, '--name', 'Scope');
+  workspace = await command('ws', 'add', home, '--name', 'Scope');
   await command('provider', 'set', 'echo', '--url', url, '--protocol', 'openai-chat');
   await command('model', 'use', 'fixture');
   await command('template', 'save', 'brief', 'Write a short child report', '--name', 'Brief', '--purpose', 'Different instructions');
@@ -918,17 +1025,28 @@ test('MCP calls an explicitly configured server and exposes binary resources by 
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   t.after(() => { server.close(); server.closeAllConnections() });
-  assert.equal(runtime.tools.available().some(item => item.name.startsWith('mcp_')), false);
+  assert.ok(runtime.tools.available().some(item => item.name === 'mcp_server_create'));
+  assert.ok(!runtime.tools.available().some(item => item.name === 'mcp_tool_call'));
+  const url = 'http://127.0.0.1:' + server.address().port + '/mcp';
+  const manage = (operation, input) => runtime.dispatch('tool.invoke', { name: 'mcp_server_' + operation, input });
+  assert.equal((await manage('create', { id: 'draft', url })).value.url, url);
+  assert.equal((await manage('edit', { id: 'draft', url: url + '/edited' })).value.url, url + '/edited');
+  assert.equal((await manage('read', { id: 'draft' })).value.hasCredential, false);
+  await manage('delete', { id: 'draft' });
+  assert.deepEqual((await manage('list', {})).value, []);
   const result = await runtime.dispatch('settings.set', { values: { mcp: [
-    { id: 'fixture', url: 'http://127.0.0.1:' + server.address().port + '/mcp', token: 'fixture-secret' },
+    { id: 'fixture', url, token: 'fixture-secret' },
   ] } });
   assert.equal(result.mcp[0].hasCredential, true);
   assert.ok(!JSON.stringify(runtime.store.read()).includes('fixture-secret'));
+  assert.equal((await manage('test', { id: 'fixture' })).value.tools, 1);
+  const catalog = await runtime.dispatch('tool.invoke', { name: 'mcp_list', input: { server: 'fixture', kind: 'tool' } });
+  assert.equal(catalog.value.tools[0].name, 'greet');
   const call = { name: 'mcp_tool_call', input: { server: 'fixture', name: 'greet', arguments: { language: 'en' } } };
   assert.equal((await runtime.dispatch('tool.invoke', call)).text, 'Hello');
   const resource = await runtime.dispatch('tool.invoke', { name: 'mcp_resource_read', input: { server: 'fixture', uri: 'bundle://bytes' } });
   assert.equal(runtime.resources.bytes(resource.resources[0]).toString(), 'fixture bytes');
-  assert.deepEqual(seen, ['tools/list', 'tools/call', 'resources/read']);
+  assert.deepEqual(seen, ['tools/list', 'tools/list', 'tools/list', 'tools/call', 'resources/read']);
 });
 
 test('an external write timeout ends the turn without replay under its original tool call ID', async t => {
@@ -991,21 +1109,25 @@ test('CLI drafts persist separately, preserve attachments, and reject stale copi
   assert.ok(!readFileSync(join(data, 'data', 'app.sqlite3'), 'utf8').includes('settings-fixture-key'));
   assert.deepEqual((await command('draft', 'settings', 'apply')).token, { hasCredential: true });
   await command('df', 'msg', 'add', 'original');
+  await command('draft', 'message', 'attach', '--attach', attachment);
+  assert.deepEqual((await command('draft', 'message', 'detach', attachment)).references, []);
   const attached = await command('draft', 'message', 'attach', '--attach', attachment);
-  const originalId = attached.references[0].id;
-  assert.ok(originalId);
+  const originalPath = realpathSync(attachment);
+  assert.equal(attached.references[0].kind, 'file');
+  assert.equal(attached.references[0].path, originalPath);
   const edited = await command('draft', 'message', 'edit', 'first content');
   assert.equal(edited.body, 'first content');
-  assert.deepEqual(edited.references.map(ref => ref.id), [originalId]);
+  assert.deepEqual(edited.references.map(ref => ref.path), [originalPath]);
   const sent = await command('draft', 'msg', 'send');
-  assert.deepEqual(sent.turn.input.references.map(ref => ref.id), [originalId]);
+  assert.deepEqual(sent.turn.input.references.map(ref => ref.path), [originalPath]);
+  assert.deepEqual(sent.resources, []);
   assert.deepEqual(await command('draft', 'list'), []);
   const target = ['--session', sent.sessionId];
   const copied = await command('df', 'msg', 'copy-last', ...target);
   assert.equal(copied.body, 'first content');
   await assert.rejects(command('df', 'msg', 'copy-last', ...target), error => /原草稿保留/.test(error.stderr));
   const replacement = await command('df', 'msg', 'edit', 'replacement draft', ...target);
-  assert.deepEqual(replacement.references.map(ref => ref.id), [originalId]);
+  assert.deepEqual(replacement.references.map(ref => ref.path), [originalPath]);
   assert.equal(replacement.copyFrom.turnId, sent.turn.id);
   await command('msg', 'send', 'newest turn', ...target);
   await assert.rejects(command('df', 'msg', 'send', '--replace-last', ...target), error => /来源已经变化/.test(error.stderr));
@@ -1028,17 +1150,17 @@ test('file moves update tracked resource paths and optimistic writes keep the or
   const workspace = await runtime.dispatch('workspace.add', { path: project });
   const call = (name, input) => runtime.dispatch('tool.invoke', { name, input, workspace: workspace.id });
   const read = (await call('file_read', { path: source })).value;
-  const plan = { path: source, content: 'new\nline', version: read.version };
+  const plan = { path: source, mode: 'replace', content: 'new\nline', version: read.version };
   assert.equal((await call('file_write', plan)).ok, true);
   const saved = readFileSync(source);
   assert.ok(saved.subarray(0, 2).equals(Buffer.from([0xff, 0xfe])));
   assert.equal(saved.subarray(2).toString('utf16le'), 'new\r\nline');
   await assert.rejects(call('file_write', plan), /外部修改|版本/);
   const path = join(project, 'renamed.txt');
-  const attached = await call('file_attach', { path: source });
-  assert.equal(runtime.resources.get(attached.resources[0]).sourcePath, realpathSync(source));
+  const attached = await runtime.dispatch('resource.import', { path: source, workspace: workspace.id });
+  assert.equal(runtime.resources.get(attached.id).sourcePath, realpathSync(source));
   assert.equal((await call('file_move', { path: source, to: path })).ok, true);
-  assert.equal(runtime.resources.get(attached.resources[0]).sourcePath, realpathSync(path));
+  assert.equal(runtime.resources.get(attached.id).sourcePath, realpathSync(path));
   assert.ok(readFileSync(path).equals(saved));
   assert.equal(runtime.snapshot().fileMoves.at(-1).to, realpathSync(path));
 });
@@ -1254,13 +1376,14 @@ test('CLI connects to one owner and completes the workspace, session, archive an
   writeFileSync(attachment, 'workspace attachment');
   const withFile = await command('message', 'send', 'With a file', '--workspace', workspace.id, '--attach', attachment);
   assert.equal((await command('session', 'show', withFile.sessionId)).workspaceId, workspace.id);
-  const described = (await command('session', 'show', withFile.sessionId)).resources[0];
-  assert.equal(described.id, withFile.resources[0].id);
-  assert.equal(readFileSync(described.path, 'utf8'), 'workspace attachment');
+  assert.deepEqual(withFile.turn.input.references[0], { kind: 'file', name: 'Fixture File.txt', path: realpathSync(attachment), workspaceId: workspace.id });
+  assert.deepEqual(withFile.resources, []);
   await command('session', 'archive', 'add', withFile.sessionId);
   await command('session', 'archive', 'delete', withFile.sessionId);
   await command('template', 'save', 'entry', 'permanent prompt', '--name', 'My template');
-  assert.equal((await command('template', 'list'))[0].id, 'entry');
+  const prompts = await command('template', 'list');
+  assert.ok(prompts.some(item => item.id === 'entry' && item.source === 'user'));
+  assert.ok(prompts.some(item => item.id === 'mokrew-default' && item.source === 'bundled'));
   assert.equal((await command('template', 'show', 'entry')).body, 'permanent prompt');
   const skill = join(host.runtime.store.paths.skills, 'fixture');
   mkdirSync(skill, { recursive: true });
@@ -1437,7 +1560,7 @@ test('Agent reads an externalized read-only tool result through file_read on dem
     const last = body.messages.at(-1);
     assert.ok(body.tools.some(tool => tool.function.name === 'file_read'));
     assert.ok(!body.tools.some(tool => tool.function.name === 'resource_read'));
-    if (last.role !== 'tool') return called('file_search', { query: '完整结果', path: 'wide.txt', limit: 1, details: true }, 'wide-query');
+    if (last.role !== 'tool') return called('file_search', { query: '完整结果', path: 'wide.txt', limit: 1 }, 'wide-query');
     const result = JSON.parse(last.content);
     if (last.tool_call_id === 'wide-query') {
       assert.ok(result.ok && result.detailResource && result.text.includes('file_read'));
@@ -1508,7 +1631,7 @@ test('large command stdout and stderr are retained before a failing result is re
   assert.equal(await read(legacy.outputFiles[0].resource, 'gb18030'), '你好'.repeat(9000));
 });
 
-test('standalone CLI uploads an image and can reuse its stored resource ID', async t => {
+test('standalone CLI cites a local image by path and can reuse an image observation', async t => {
   const folder = mkdtempSync(join(tmpdir(), 'mokrew-image-'));
   t.after(() => rmSync(folder, { recursive: true, force: true }));
   const { writeFileSync } = await import('node:fs');
@@ -1517,6 +1640,10 @@ test('standalone CLI uploads an image and can reuse its stored resource ID', asy
   writeFileSync(source, Buffer.from(png, 'base64'));
   const url = await fakeProvider(t, request => {
     const parts = request.messages.at(-1).content;
+    if (typeof parts === 'string') {
+      assert.ok(parts.includes(realpathSync(source)));
+      return called('image_view', { path: realpathSync(source) });
+    }
     assert.equal(parts[1].image_url.url, 'data:image/png;base64,' + png);
     return text('image attached');
   });
@@ -1526,8 +1653,9 @@ test('standalone CLI uploads an image and can reuse its stored resource ID', asy
   await command('provider', 'set', 'fixture', '--url', url, '--protocol', 'openai-chat');
   await command('model', 'use', 'fixture');
   const first = await command('message', 'send', 'look', '--attach', source);
-  assert.equal(first.turn.steps[0].text, 'image attached');
-  const [{ id }] = first.turn.input.references;
+  assert.equal(first.turn.steps.at(-1).text, 'image attached');
+  assert.equal(first.turn.input.references[0].path, realpathSync(source));
+  const [{ id }] = first.resources;
   const result = await command('message', 'send', 'look again', '--session', first.sessionId, '--resource', id);
   assert.equal(result.turn.steps[0].text, 'image attached');
   const detail = await command('session', 'show', first.sessionId);

@@ -1276,54 +1276,26 @@ export class Documents {
       }
       return value;
     };
-    this.tools.register(tool('document_create_docx', '新建空白的原生 Word DOCX 文件。', { path: text }, ['path'], (args, context) => {
-      const path = this.tools.path(context, args.path);
-      if (extname(path).toLowerCase() !== '.docx') throw new Error('请选择 .docx 文件名');
+    const createDocument = (args: Record<string, unknown>, context: ToolContext) => {
+      const path = this.tools.path(context, args.path, { mode: 'write' });
+      const format = extname(path).slice(1).toLowerCase();
+      const templates = {
+        docx: () => this.createDocx?.()?.createBlankDocx(),
+        xlsx: () => this.createXlsx?.()?.createBlankXlsx(),
+        pptx: () => this.createPptx?.()?.createBlankPptx(),
+        pdf: () => this.createPdf?.()?.createBlankPdf(),
+      };
+      if (!Object.hasOwn(templates, format)) throw new Error('请选择 DOCX、XLSX、PPTX 或 PDF 文件名');
       return this.tools.plan(context, false, () => {
-        const engine = this.createDocx?.();
-        if (!engine) throw new Error('Word 文档引擎不可用');
-        const bytes = engine.createBlankDocx();
-        this.files.atomicWriteNew(path, Buffer.from(bytes), 0o644);
-        return { ok: true, text: path, value: { path, version: versionOf(Buffer.from(bytes)) },
-          views: [{ type: 'file', resource: path, name: basename(path) }] };
-      }, [{ kind: 'file', value: path }]);
-    }));
-    this.tools.register(tool('document_create_xlsx', '新建空白的原生 XLSX 工作簿。', { path: text }, ['path'], (args, context) => {
-      const path = this.tools.path(context, args.path);
-      if (extname(path).toLowerCase() !== '.xlsx') throw new Error('请选择 .xlsx 文件名');
-      return this.tools.plan(context, false, () => {
-        const engine = this.createXlsx?.();
-        if (!engine) throw new Error('XLSX 工作簿引擎不可用');
-        const bytes = Buffer.from(engine.createBlankXlsx());
+        const raw = templates[format as keyof typeof templates]();
+        if (!raw) throw new Error('当前文档格式的引擎不可用');
+        const bytes = Buffer.from(raw);
         this.files.atomicWriteNew(path, bytes, 0o644);
         return { ok: true, text: path, value: { path, version: versionOf(bytes) },
           views: [{ type: 'file', resource: path, name: basename(path) }] };
       }, [{ kind: 'file', value: path }]);
-    }));
-    this.tools.register(tool('document_create_pptx', '新建空白的原生 PPTX 演示文稿。', { path: text }, ['path'], (args, context) => {
-      const path = this.tools.path(context, args.path);
-      if (extname(path).toLowerCase() !== '.pptx') throw new Error('请选择 .pptx 文件名');
-      return this.tools.plan(context, false, () => {
-        const engine = this.createPptx?.();
-        if (!engine) throw new Error('PPTX 演示文稿引擎不可用');
-        const bytes = Buffer.from(engine.createBlankPptx());
-        this.files.atomicWriteNew(path, bytes, 0o644);
-        return { ok: true, text: path, value: { path, version: versionOf(bytes) },
-          views: [{ type: 'file', resource: path, name: basename(path) }] };
-      }, [{ kind: 'file', value: path }]);
-    }));
-    this.tools.register(tool('document_create_pdf', '新建一个空白的原生 PDF 文件。', { path: text }, ['path'], (args, context) => {
-      const path = this.tools.path(context, args.path);
-      if (extname(path).toLowerCase() !== '.pdf') throw new Error('请选择 .pdf 文件名');
-      return this.tools.plan(context, false, () => {
-        const engine = this.createPdf?.();
-        if (!engine) throw new Error('PDF 文档引擎不可用');
-        const bytes = Buffer.from(engine.createBlankPdf());
-        this.files.atomicWriteNew(path, bytes, 0o644);
-        return { ok: true, text: path, value: { path, version: versionOf(bytes) },
-          views: [{ type: 'file', resource: path, name: basename(path) }] };
-      }, [{ kind: 'file', value: path }]);
-    }));
+    };
+    this.tools.register(tool('document_create', '按本地目标路径创建空白 DOCX、XLSX、PPTX 或 PDF。', { path: text }, ['path'], createDocument));
     this.tools.register(tool('document_open', '打开实际 DOCX、XLSX、PPTX 或 PDF，返回文档会话 ID。', {
       path: text, resource: text,
     }, [], (args, context) => {
@@ -1350,7 +1322,7 @@ export class Documents {
             ...(kind === 'pptx' ? { page: args.page } : {}),
           } : { ...request, page: args.page ?? 1 };
           const content = await this.preview(value.id, read, context.signal);
-          return { ok: true, text: JSON.stringify(content) };
+          return { ok: true, text: JSON.stringify(content), value: content };
         },
       };
     }, true));
@@ -1363,52 +1335,39 @@ export class Documents {
         return { ok: true, text: image.name, resources: [image.id] };
       } };
     }, true));
-    this.tools.register(tool('document_edit', '提交文档格式支持的编辑操作，和编辑器共享同一工作副本。', {
-      id: text, command: nativeDocumentCommandSchema,
-      revision: { type: 'integer', minimum: 0, description: '使用 document_read 返回的当前 revision，防止基于过期选区写入。' },
-    }, ['id', 'command'], (args, context) => {
+    const editDocument = (args: Record<string, unknown>, context: ToolContext) => {
       const value = document(args, context);
-      const command = nativeDocumentCommand(args.command);
+      if ((args.command === undefined) === (args.edit === undefined)) throw new Error('请选择一种文档编辑操作');
+      const command = args.command === undefined ? undefined : nativeDocumentCommand(args.command);
       const revision = args.revision;
-      if (revision !== undefined && (!Number.isSafeInteger(revision) || Number(revision) < 0)) throw new Error('文档 revision 必须是非负整数');
-      const target = value.path ? this.tools.path(context, value.path) : undefined;
+      if ((context.callId !== undefined || command === undefined || revision !== undefined)
+        && (!Number.isSafeInteger(revision) || Number(revision) < 0)) throw new Error('请提交当前文档 revision');
+      const target = value.path ? this.tools.path(context, value.path, { mode: 'write' }) : undefined;
       return this.tools.plan(context, false, async () => {
-        const result = await this.command(value.id, { command, revision }, true);
+        const result = command === undefined
+          ? await this.editPdf(value.id, { edit: record(args.edit, 'PDF 编辑操作'), revision }, true)
+          : await this.command(value.id, { command, revision }, true);
         return { ok: true, text: JSON.stringify(result), value: result,
           views: [{ type: 'document', resource: value.id, name: value.name }] };
       }, [target ? { kind: 'file', value: target } : { kind: 'operation', value: value.id, label: value.name }]);
-    }));
-    this.tools.register(tool('document_pdf_edit', '从当前 PDF AST 选择对象，使用与图形端共用的 PDF Editor 提交修改。', {
-      id: text, edit: pdfEditSchema,
-      revision: { type: 'integer', minimum: 0, description: '使用 document_read 返回的当前 revision。' },
-    }, ['id', 'edit', 'revision'], (args, context) => {
-      const value = document(args, context);
-      const edit = record(args.edit, 'PDF 编辑操作');
-      if (!Number.isSafeInteger(args.revision) || Number(args.revision) < 0) throw new Error('文档 revision 必须是非负整数');
-      const target = value.path ? this.tools.path(context, value.path) : undefined;
-      return this.tools.plan(context, false, async () => {
-        const result = await this.editPdf(value.id, { edit, revision: args.revision }, true);
-        return { ok: true, text: JSON.stringify(result), value: result,
-          views: [{ type: 'document', resource: value.id, name: value.name }] };
-      }, [target ? { kind: 'file', value: target } : { kind: 'operation', value: value.id, label: value.name }]);
-    }));
-    this.tools.register(tool('document_save', '按版本检查写回打开的原生文档，或另存为同格式文件。', { id: text, path: text }, ['id'], (args, context) => {
+    };
+    this.tools.register(tool('document_edit', '将格式支持的编辑操作交给与图形端共用的 Editor。DOCX、XLSX、PPTX 使用 command，PDF 对象编辑支持 edit。', {
+      id: text, command: nativeDocumentCommandSchema, edit: pdfEditSchema,
+      revision: { type: 'integer', minimum: 0, description: '使用 document_read 返回的当前 revision，防止基于过期选区写入。' },
+    }, ['id', 'revision'], editDocument));
+    this.tools.register(tool('document_save', '核对版本后写回本机原文件，或另存为同格式本地文件，并返回保存路径。', {
+      id: text, path: text, revision: { type: 'integer', minimum: 0 },
+    }, ['id'], (args, context) => {
       const value = document(args, context);
       const path = args.path === undefined ? value.path : args.path;
       if (path === undefined) throw new Error('请为资源副本选择保存路径');
-      const target = this.tools.path(context, path);
+      const target = this.tools.path(context, path, { mode: 'write' });
       return this.tools.plan(context, false, async () => {
+        if (args.revision !== undefined && this.get(value.id).revision !== args.revision) throw new Error('当前文档版本已变化，请重新读取');
         const result = await this.save(value.id, target);
         return { ok: true, text: JSON.stringify(result), value: result, views: [{ type: 'document', resource: result.id, name: result.name }] };
       }, [{ kind: 'file', value: target }]);
     }));
-    this.tools.register(tool('document_export', '将原生文档的当前工作副本导出为可下载资源。', { id: text }, ['id'], (args, context) => {
-      const value = document(args, context);
-      return { canRetry: true, execute: async () => {
-        const asset = await this.download(value.id, context);
-        return { ok: true, text: asset.name, resources: [asset.id] };
-      } };
-    }, true));
   }
 }
 

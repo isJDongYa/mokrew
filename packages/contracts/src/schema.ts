@@ -95,9 +95,20 @@ export interface Resource {
   workspaceId?: string;
   sessionId?: string;
 }
-export interface TemplateSummary { id: string; name: string; purpose: string; category: string; tags: string[] }
-export interface Template extends TemplateSummary { body: string }
-export interface SessionTemplate { id: string; name: string }
+export interface PromptVariant { name: string; path: string; language?: string; fallback?: boolean }
+export interface TemplateSummary {
+  id: string;
+  name: string;
+  purpose: string;
+  category: string;
+  tags: string[];
+  source?: 'bundled' | 'user';
+  variants?: PromptVariant[];
+  entryVersion?: string;
+}
+export interface Template extends TemplateSummary { body: string; path?: string; language?: string; version?: string }
+export interface SessionTemplate { id: string; name: string; language?: string; version?: string }
+export const defaultPromptId = 'mokrew-default';
 export interface Source {
   kind: 'user' | 'session';
   sessionId?: string;
@@ -175,7 +186,7 @@ export interface ToolCall {
   state: 'pending' | 'permission' | 'running' | 'uncertain' | 'done';
   readOnly?: boolean;
   uncertainty?: 'interrupted' | 'cancelled' | 'timed-out';
-  authorization?: ToolAuthorization | { target: string; decision?: 'allow' | 'deny' };
+  authorization?: ToolAuthorization;
   result?: ToolResult;
 }
 export interface AssistantStep {

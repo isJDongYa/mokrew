@@ -22,6 +22,7 @@ export const views = [
   { id: 'files', zh: '文件', en: 'Files', icon: 'folder-open' },
   { id: 'search', zh: '搜索', en: 'Search', icon: 'search' },
   { id: 'skills', zh: '技能', en: 'Skills', icon: 'book-open' },
+  { id: 'templates', zh: '系统提示词', en: 'System prompts', icon: 'file-text' },
   { id: 'terminal', zh: '终端', en: 'Terminal', icon: 'square-terminal' },
   { id: 'browser', zh: '浏览器', en: 'Browser', icon: 'globe' },
   { id: 'settings', zh: '设置', en: 'Settings', icon: 'settings-2' },
@@ -92,8 +93,7 @@ export const words = {
   approvalClosedTab: ['标签页已关闭', 'Tab closed'], approvalOldRule: ['旧版规则', 'Previous rule'],
   approvalComputerWindowHelp: ['允许在此窗口聚焦、点击、滚动和键盘输入。窗口关闭或运行端重启后，需要为新窗口授权。', 'Allow focus and mouse and keyboard input within this window. A new window or runtime restart requires a new grant.'],
   approvalBrowserTabHelp: ['允许在此标签页导航、点击、输入和上传下载。关闭后打开的新标签页需要单独授权。', 'Allow navigation, clicks, typing, uploads, and downloads in this tab. A newly opened tab needs its own grant.'],
-  approvalCreateDocx: ['新建 Word 文档', 'Create Word document'], approvalCreateXlsx: ['新建工作簿', 'Create workbook'],
-  approvalCreatePptx: ['新建演示文稿', 'Create presentation'], approvalCreatePdf: ['新建 PDF', 'Create PDF'],
+  browserAction: ['操作网页', 'Interact with webpage'],
   settings: ['设置', 'Settings'], dark: ['深色', 'Dark'], light: ['浅色', 'Light'],
   settingsCategory: ['设置分类', 'Settings categories'], appearance: ['外观', 'Appearance'],
   tools: ['工具', 'Tools'],
@@ -113,6 +113,11 @@ export const words = {
   terminalTab: ['终端 {number}', 'Terminal {number}'],
   terminalExited: ['已退出（{code}）', 'Exited ({code})'],
   template: ['模板', 'Templates'], skills: ['技能', 'Skills'], provider: ['连接配置', 'Providers'],
+  defaultPrompt: ['默认助手', 'Default assistant'],
+  bundledPrompts: ['内置 · 只读', 'Built in · Read only'], customPrompts: ['自定义', 'Custom'],
+  unknownPromptLanguage: ['未识别', 'Unrecognized'], addPromptLanguage: ['添加语言版本', 'Add language version'],
+  duplicatePromptLanguage: ['请输入尚未添加的语言标识', 'Enter a language tag that has not been added'],
+  toolCatalog: ['会话工具', 'Chat tools'], managementToolCatalog: ['查看会话实际提供给模型的工具', 'Inspect the tools available to the model'],
   noGlobalSkills: ['暂无全局技能', 'No global skills'], loadingSkills: ['正在读取技能…', 'Loading skills…'],
   skillFiles: ['技能资料', 'Skill files'],
   addProvider: ['添加模型连接', 'Add model provider'], addMcpServer: ['添加 MCP 服务', 'Add MCP server'],
@@ -220,19 +225,18 @@ export const words = {
   toolInterrupted: ['执行中断', 'Execution interrupted'], toolTimedOut: ['执行超时', 'Execution timed out'],
   toolCancelled: ['已取消', 'Cancelled'], toolUnavailablePage: ['页面已关闭', 'Page closed'],
   fileFormat: ['文件格式', 'File format'], fileSize: ['大小', 'Size'], byteCount: ['{count} 字节', '{count} bytes'],
-  inspectFile: ['识别文件', 'Inspect file'], moveFile: ['移动文件', 'Move file'], attachFile: ['添加文件引用', 'Attach file'],
-  readAttachment: ['读取资源', 'Read resource'], readPage: ['读取网页', 'Read webpage'],
-  pageClick: ['点击网页', 'Click webpage'], capturePage: ['网页截图', 'Capture webpage'],
+  inspectFile: ['识别文件', 'Inspect file'], moveFile: ['移动文件', 'Move file'],
+  readPage: ['读取网页', 'Read webpage'],
+  capturePage: ['网页截图', 'Capture webpage'],
   openDocument: ['打开文档', 'Open document'], readDocument: ['读取文档', 'Read document'], renderDocument: ['渲染文档', 'Render document'],
-  editDocument: ['编辑文档', 'Edit document'], saveDocument: ['保存文档', 'Save document'], exportDocument: ['导出文档', 'Export document'],
+  editDocument: ['编辑文档', 'Edit document'], saveDocument: ['保存文档', 'Save document'],
   sendToSession: ['发送给会话', 'Send to chat'], readSessionTree: ['查看会话树', 'Read chat tree'],
   readSessionTurns: ['读取会话轮次', 'Read chat turns'], createPeerSession: ['创建协作会话', 'Create a peer chat'],
   waitForSession: ['等待会话', 'Wait for chat'], stopSession: ['停止会话', 'Stop chat'],
   delegateTask: ['委派子任务', 'Delegate task'], listSubtasks: ['查看子任务', 'List subtasks'],
   readSubtaskTurns: ['读取子任务轮次', 'Read subtask turns'], sendToSubtask: ['补充子任务资料', 'Send subtask details'],
   waitForSubtask: ['等待子任务', 'Wait for subtask'], stopSubtask: ['停止子任务', 'Stop subtask'],
-  readSkill: ['读取技能', 'Read skill'], readSkillFile: ['读取技能资料', 'Read skill file'],
-  listMcpTools: ['列出 MCP 工具', 'List MCP tools'], listMcpResources: ['列出 MCP 资源', 'List MCP resources'],
+  readSkill: ['读取技能', 'Read skill'], listMcp: ['列出 MCP 工具和资源', 'List MCP tools and resources'],
   callMcpTool: ['调用 MCP 工具', 'Call MCP tool'], readMcpResource: ['读取 MCP 资源', 'Read MCP resource'],
   modelReasoning: ['思考过程', 'Thought'], expandReasoning: ['展开思考过程', 'Expand thought'], foldReasoning: ['收起思考过程', 'Collapse thought'],
   noMatch: ['未找到匹配内容', 'No matches found'],
@@ -342,9 +346,9 @@ export function say(language: Language, key: Label, values: Record<string, strin
 }
 export function viewTab(id: string, language: Language, workspaceId?: string): Tab {
   const entry = views.find(view => view.id === id);
-  if (entry) return { type: entry.id, name: say(language, entry.id === 'sessions' ? 'sessionTree' : entry.id),
+  if (entry) return { type: entry.id, name: say(language, entry.id === 'sessions' ? 'sessionTree' : entry.id === 'templates' ? 'systemPrompt' : entry.id),
     workspaceId: ['files', 'search', 'terminal'].includes(entry.id) ? workspaceId : undefined };
-  const label = id === 'archived' ? 'archive' : id === 'templates' ? 'template' : id === 'skills' ? 'skills'
+  const label = id === 'archived' ? 'archive' : id === 'templates' ? 'systemPrompt' : id === 'skills' ? 'skills'
     : id === 'editor-empty' ? 'editor' : 'session';
   return { type: id, name: say(language, label) };
 }

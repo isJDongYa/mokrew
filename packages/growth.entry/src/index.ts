@@ -21,7 +21,6 @@ type Sources = ReturnType<typeof sources>;
 function project(state: Sources, version: string, data: Store, tree: Tree, actions: string[]) {
   const ready = new Set(tree.instances().map(instance => instance.id));
   const declarations = tree.declarations().filter(growth => ready.has(growth.id));
-  const enabledTools = new Set(state.toolkit.available().map(tool => tool.name));
   return {
     tree: data.read().treeId, version, revision: data.read().revision,
     ...state.workspace.snapshot(), ...state.session.snapshot(), templates: state.templates.templates(),
@@ -29,7 +28,7 @@ function project(state: Sources, version: string, data: Store, tree: Tree, actio
     mcpServers: state.mcp.list(), browser: state.browser.list(), externalBrowsers: state.browser.externalBrowsers(), ...state.terminals.snapshot(),
     peers: state.peers.display(), extensions: state.extensions.display(), environment: state.environment.snapshot(),
     available: { actions, views: [...new Set(declarations.flatMap(growth => growth.views ?? []))],
-      tools: [...new Set(declarations.flatMap(growth => growth.tools ?? []).filter(name => enabledTools.has(name)))] },
+      tools: state.toolkit.available().map(tool => tool.name) },
   };
 }
 export interface Entry {

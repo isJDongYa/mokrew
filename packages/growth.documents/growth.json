@@ -48,7 +48,6 @@
         "interaction": "mixed",
         "operations": [
           "create",
-          "addPath",
           "get",
           "bytes",
           "describe",
@@ -180,7 +179,9 @@
         "id": "mokrew.document.create-docx",
         "version": 1,
         "interaction": "call",
-        "operations": ["createBlankDocx"]
+        "operations": [
+          "createBlankDocx"
+        ]
       },
       "optional": true
     },
@@ -189,7 +190,9 @@
         "id": "mokrew.document.create-xlsx",
         "version": 1,
         "interaction": "call",
-        "operations": ["createBlankXlsx"]
+        "operations": [
+          "createBlankXlsx"
+        ]
       },
       "optional": true
     },
@@ -198,7 +201,9 @@
         "id": "mokrew.document.create-pptx",
         "version": 1,
         "interaction": "call",
-        "operations": ["createBlankPptx"]
+        "operations": [
+          "createBlankPptx"
+        ]
       },
       "optional": true
     },
@@ -207,7 +212,9 @@
         "id": "mokrew.document.create-pdf",
         "version": 1,
         "interaction": "call",
-        "operations": ["createBlankPdf"]
+        "operations": [
+          "createBlankPdf"
+        ]
       },
       "optional": true
     },
@@ -216,7 +223,10 @@
         "id": "mokrew.document.scan-pdf",
         "version": 1,
         "interaction": "call",
-        "operations": ["inspectScanImage", "composeScanPdf"]
+        "operations": [
+          "inspectScanImage",
+          "composeScanPdf"
+        ]
       },
       "optional": true
     },
@@ -225,7 +235,10 @@
         "id": "mokrew.document.print-pdf",
         "version": 1,
         "interaction": "call",
-        "operations": ["labelPrintedPdf", "rasterPrintedPdf"]
+        "operations": [
+          "labelPrintedPdf",
+          "rasterPrintedPdf"
+        ]
       },
       "optional": true
     },
@@ -234,7 +247,9 @@
         "id": "mokrew.document.protect-pdf",
         "version": 1,
         "interaction": "call",
-        "operations": ["protectPdf"]
+        "operations": [
+          "protectPdf"
+        ]
       },
       "optional": true
     },
@@ -243,7 +258,12 @@
         "id": "mokrew.document.sign-pdf",
         "version": 1,
         "interaction": "call",
-        "operations": ["inspectPdfSigningIdentities", "pdfSigningTargets", "signPdf", "appendPdfDocumentTimestamp"]
+        "operations": [
+          "inspectPdfSigningIdentities",
+          "pdfSigningTargets",
+          "signPdf",
+          "appendPdfDocumentTimestamp"
+        ]
       },
       "optional": true
     }
@@ -289,13 +309,12 @@
     "document"
   ],
   "tools": [
+    "document_create",
     "document_open",
     "document_read",
     "document_render",
     "document_edit",
-    "document_pdf_edit",
-    "document_save",
-    "document_export"
+    "document_save"
   ],
   "actions": [
     "document.open",

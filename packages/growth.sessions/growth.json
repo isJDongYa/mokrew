@@ -91,7 +91,10 @@
         "version": 1,
         "interaction": "call",
         "operations": [
-          "template"
+          "templates",
+          "template",
+          "saveTemplate",
+          "removeTemplate"
         ]
       }
     },
@@ -103,7 +106,10 @@
         "operations": [
           "skills",
           "readSkill",
-          "readSkillFile"
+          "readSkillFile",
+          "createSkill",
+          "editSkill",
+          "deleteSkill"
         ]
       }
     },
@@ -114,7 +120,6 @@
         "interaction": "mixed",
         "operations": [
           "create",
-          "addPath",
           "get",
           "bytes",
           "describe",
@@ -177,7 +182,17 @@
     "subtask_read_turns",
     "subtask_send",
     "subtask_wait",
-    "subtask_stop"
+    "subtask_stop",
+    "skill_list",
+    "skill_read",
+    "skill_create",
+    "skill_edit",
+    "skill_delete",
+    "prompt_list",
+    "prompt_read",
+    "prompt_create",
+    "prompt_edit",
+    "prompt_delete"
   ],
   "actions": [
     "session.list",

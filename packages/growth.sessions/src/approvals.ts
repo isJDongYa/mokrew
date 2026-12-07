@@ -1,13 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { dirname, isAbsolute, normalize, sep } from 'node:path';
-import type { ApprovalRule, ApprovalTarget, Session, State, ToolAuthorization, ToolCall } from '@mokrew/contracts/schema';
+import type { ApprovalRule, ApprovalTarget, Session, State, ToolAuthorization } from '@mokrew/contracts/schema';
 import { now } from '@mokrew/contracts/schema';
 import type { PreparedTool } from '@mokrew/contracts/tool';
-
-export function authorization(call: ToolCall): ToolAuthorization | undefined {
-  const value = call.authorization;
-  return value && 'targets' in value ? value : undefined;
-}
 
 function sameTarget(left: ApprovalTarget, right: ApprovalTarget): boolean {
   return left.kind === right.kind && left.capability === right.capability && left.value === right.value;

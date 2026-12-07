@@ -1,4 +1,4 @@
-import type { ContextOptions, HistorySummary, ImagePart, Input, Model, ModelMessage, ModelReply, ModelSelection, Session, ToolDescription, Turn } from '@mokrew/contracts/schema';
+import type { ContextOptions, HistorySummary, ImagePart, Input, Model, ModelMessage, ModelReply, ModelSelection, Session, ToolDescription, Turn, Workspace } from '@mokrew/contracts/schema';
 import { resourceReferenceIds } from '@mokrew/contracts/references';
 import { projectHistory } from './history-compression.js';
 import type { Resources } from '@mokrew/growth.resources/resources';
@@ -26,7 +26,8 @@ export function estimate(system: string, messages: ModelMessage[], tools: ToolDe
 }
 
 export class ContextBuilder {
-  constructor(readonly resources: Pick<Resources, 'get' | 'bytes'>) {}
+  constructor(readonly resources: Pick<Resources, 'get' | 'bytes'>,
+    private readonly workspace?: (id: string) => Workspace) {}
 
   private inputMessage(session: Session, input: Input, includeImages = true): ModelMessage {
     const parts: ImagePart[] = [];
@@ -94,7 +95,10 @@ export class ContextBuilder {
   async build(session: Session, select: ModelSelection, model: Model, tools: ToolDescription[], signal: AbortSignal,
     summarize: (options: ContextOptions) => Promise<ModelReply>):
   Promise<{ system: string; messages: ModelMessage[]; estimate: number; inputBudget: number; outputBudget: number; summaries: HistorySummary[] }> {
-    const system = session.systemPrompt;
+    const workspace = session.workspaceId && this.workspace?.(session.workspaceId);
+    const system = workspace ? session.systemPrompt + '\n\n[WORKSPACE]\n' + JSON.stringify({
+      id: workspace.id, name: workspace.name, path: workspace.path ?? null, defaultCwd: workspace.path ?? null,
+    }) + '\n[/WORKSPACE]' : session.systemPrompt;
     const outputBudget = model.outputLimit ?? Math.min(4096, Math.floor((model.contextWindow ?? 32768) / 4));
     const limit = (model.contextWindow ?? 32768) - outputBudget;
     if (limit < 1) throw new Error('模型上下文预算无效');

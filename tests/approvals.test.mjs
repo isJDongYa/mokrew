@@ -7,10 +7,16 @@ import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
+import { versionOf } from '../dist/tree/node_modules/@mokrew/contracts/dist/file-text.js';
 import { RunningTree } from '../dist/tree/node_modules/@mokrew/tree/dist/startup.js';
 
 function text(content) {
   return [{ choices: [{ delta: { content } }] }, { choices: [{ delta: {}, finish_reason: 'stop' }] }];
+}
+
+function writeInput(path, content) {
+  if (!existsSync(path)) return { path, content, mode: 'create' };
+  return { path, content, mode: 'replace', version: versionOf(readFileSync(path)) };
 }
 
 async function fixture(t, browserHost) {
@@ -135,7 +141,7 @@ test('remembered file and directory approvals respect independent chat and works
     const sibling = join(root, 'two.txt');
     const third = join(root, 'three.txt');
     const outsideDirectory = join(lookalike, 'one.txt');
-    const write = (session, path, content) => f.send(session, 'file_write', { path, content });
+    const write = (session, path, content) => f.send(session, 'file_write', writeInput(path, content));
     writeFileSync(file, 'untouched');
     const readonlyResult = firstResult(await f.finish(await write(readOnly, file, 'invalid write')));
     assert.equal(readonlyResult.ok, false);
@@ -218,7 +224,7 @@ test('pending and remembered approvals persist across restart, while mode change
     const workspace = await f.workspace('Project');
     const session = await f.session(workspace, 'approval', 'Restart fixture');
     const target = join(workspace.path, 'persistent.txt');
-    const send = (path, content) => f.send(session, 'file_write', { path, content });
+    const send = (path, content) => f.send(session, 'file_write', writeInput(path, content));
     const first = await send(target, 'verified after restart');
     const old = await f.pending(first);
     await f.reopen();
@@ -281,6 +287,15 @@ test('read-only Agent uses one terminal tool for environment queries and checked
     assert.ok(!f.advertised[0].includes(obsolete));
     assert.match((await call(obsolete)).text, /工具不可用/u);
   }
+  assert.equal((await call('file_list', { path: '.' })).value[0].name, 'src');
+  assert.equal((await call('file_read', { path: 'src/note.txt', from: 1, lines: 1 })).text.trimEnd(), 'start');
+  assert.equal((await call('file_read', { path: 'src/note.txt', from: 3, lines: 1 })).text.trimEnd(), 'last line');
+  const metadata = (await call('file_inspect', { path: 'src/note.txt', textStats: true, sha256: true })).value;
+  assert.equal(metadata.lines, 3);
+  assert.equal(metadata.kind, 'text');
+  assert.match(metadata.sha256, /^[a-f0-9]{64}$/u);
+  assert.equal((await call('file_search', { path: '.', kind: 'name', query: '.txt' })).value.hits[0].path, textPath);
+  assert.equal((await call('file_search', { path: '.', query: 'needle' })).value.hits[0].line, 2);
   const mixed = await terminal({ queries: ['date', 'which', 'workspace'], programs: ['git', 'mokrew-fixture-does-not-exist'] });
   assert.deepEqual(Object.keys(mixed.value), ['date', 'which', 'workspace']);
   assert.equal(mixed.value.workspace.path, project);
@@ -520,7 +535,7 @@ test('dev test1 terminal command coverage by task', { timeout: 180_000, skip: !d
   assert.equal(git(nested, 'branch', '--list', 'unexpected-branch').toString(), '');
 });
 
-test('a browser tab shares approval with its navigation, clicks, typing, and transfers', { timeout: 120_000 }, async t => {
+test('a browser tab shares approval for Agent actions and supports direct user file transfers', { timeout: 120_000 }, async t => {
   const opened = [];
   const effects = [];
   const pageText = 'Readable page text. '.repeat(3300) + 'Last text on the page.';
@@ -538,6 +553,7 @@ test('a browser tab shares approval with its navigation, clicks, typing, and tra
           }
           if (method === 'DOM.getDocument') return { root: { nodeId: 1 } };
           if (method === 'DOM.querySelector') return { nodeId: 2 };
+          if (method === 'DOM.getBoxModel') return { model: { content: [0, 0, 20, 0, 20, 40, 0, 40] } };
           if (method === 'Page.getFrameTree') return { frameTree: { frame: { id: 'fixture' } } };
           if (method === 'Network.loadNetworkResource') return { resource: { success: true, stream: 'fixture' } };
           if (method === 'IO.read') return { data: 'tab fixture', eof: true };
@@ -562,7 +578,7 @@ test('a browser tab shares approval with its navigation, clicks, typing, and tra
   const uploadPath = join(workspace.path, 'upload.txt');
   writeFileSync(uploadPath, 'fixture');
   const run = async (tool, args) => firstResult(await f.finish(await f.send(session, tool, { id, ...args })));
-  assert.ok((await run('browser_navigate', { url: 'https://second.example.invalid/another' })).ok);
+  assert.ok((await run('browser_act', { action: 'navigate', url: 'https://second.example.invalid/another' })).ok);
   const reading = await run('browser_read');
   assert.ok(reading.ok && reading.detailResource);
   const chunks = [];
@@ -575,10 +591,15 @@ test('a browser tab shares approval with its navigation, clicks, typing, and tra
     assert.ok(chunks.length < 20);
   } while (cursor);
   assert.equal(JSON.parse(chunks.join('')).value.text, pageText);
-  assert.ok((await run('browser_click', { x: 10, y: 20 })).ok);
-  assert.ok((await run('browser_type', { text: 'fixture' })).ok);
-  assert.ok((await run('browser_upload', { selector: 'input', path: uploadPath })).ok);
-  assert.ok((await run('browser_download', { url: 'https://third.example.invalid/asset.txt' })).ok);
+  const staleView = await run('browser_act', { action: 'click', viewId: reading.summary.viewId, x: 10, y: 20 });
+  assert.equal(staleView.ok, false);
+  assert.match(staleView.text, /先观察/u);
+  assert.ok((await run('browser_act', { action: 'click', selector: 'input' })).ok);
+  assert.ok((await run('browser_act', { action: 'type', text: 'fixture' })).ok);
+  assert.equal((await run('browser_upload', { selector: 'input', path: uploadPath })).ok, false);
+  await f.entry('browser.upload', { session: session.id, id, selector: 'input', path: uploadPath });
+  assert.ok(effects.some(item => item.method === 'DOM.setFileInputFiles' && item.id === id));
+  assert.ok((await f.entry('browser.download', { session: session.id, id, url: 'https://third.example.invalid/asset.txt' })).id);
   assert.equal(f.approvals().length, 1);
   assert.ok(effects.some(item => item.method === 'Input.insertText' && item.id === id));
   const another = await open();
@@ -590,7 +611,7 @@ test('a browser tab shares approval with its navigation, clicks, typing, and tra
   assert.equal(opened.length, 1);
 
   await f.entry('approval.revoke', { id: f.approvals()[0].id });
-  const req = await f.send(session, 'browser_click', { id, x: 10, y: 20 });
+  const req = await f.send(session, 'browser_act', { id, action: 'click', selector: 'input' });
   assert.equal((await f.pending(req)).targets[0].value, id);
   await f.entry('session.stop', { id: session.id });
 });

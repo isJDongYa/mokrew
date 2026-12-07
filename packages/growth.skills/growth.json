@@ -20,7 +20,10 @@
       "operations": [
         "skills",
         "readSkill",
-        "readSkillFile"
+        "readSkillFile",
+        "createSkill",
+        "editSkill",
+        "deleteSkill"
       ]
     },
     {

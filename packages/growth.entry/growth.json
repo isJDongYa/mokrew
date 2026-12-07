@@ -77,7 +77,8 @@
         "version": 1,
         "interaction": "mixed",
         "operations": [
-          "tool.invoke"
+          "tool.invoke",
+          "tool.catalog"
         ]
       }
     },
@@ -189,9 +190,6 @@
           "browser.external.tabs",
           "browser.external.attach",
           "browser.external.cancel",
-          "browser.connectChrome",
-          "browser.attachChrome",
-          "browser.cancelChrome",
           "browser.focus",
           "browser.reload",
           "browser.history",
@@ -319,7 +317,6 @@
         "interaction": "mixed",
         "operations": [
           "create",
-          "addPath",
           "get",
           "bytes",
           "describe",

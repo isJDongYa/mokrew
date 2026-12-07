@@ -9462,7 +9462,7 @@ try {
         const path = last.content === 'Approve the shared desktop file.' ? sharedApprovalFile : privateApprovalFile;
         const operation = last.content === stopDesktopPeer
           ? { name: 'session_stop', arguments: JSON.stringify({ session: secondChat.id, turnId: desktopPeerTurn }) }
-          : { name: 'file_write', arguments: JSON.stringify({ path, content: 'Authorized by the desktop fixture.' }) };
+          : { name: 'file_write', arguments: JSON.stringify({ path, mode: 'create', content: 'Authorized by the desktop fixture.' }) };
         const delta = completed ? { content: 'Desktop authorization checked.' } : {
           tool_calls: [{ index: 0, id: 'desktop-approval-' + ++approvalToolCalls, type: 'function', function: operation }],
         };

@@ -11,20 +11,18 @@ import type { Workbench } from './web.js';
 const toolLabels: Record<string, Label> = {
   file_list: 'listFiles', file_read: 'readFile', file_write: 'writeFile', file_search: 'search',
   file_replace: 'replaceText', file_mkdir: 'createFolder', file_replace_all: 'replaceAll', file_delete: 'delete',
-  file_inspect: 'inspectFile', file_move: 'moveFile', file_attach: 'attachFile', resource_read: 'readAttachment',
-  terminal_run: 'runCommand', browser_open: 'openPage', browser_navigate: 'openPage', browser_read: 'readPage',
-  browser_click: 'pageClick', browser_type: 'pageInput', browser_screenshot: 'capturePage', browser_download: 'downloadLink', browser_upload: 'upload',
+  file_inspect: 'inspectFile', file_move: 'moveFile',
+  terminal_run: 'runCommand', browser_open: 'openPage', browser_read: 'readPage',
+  browser_act: 'browserAction', browser_screenshot: 'capturePage',
   document_open: 'openDocument', document_read: 'readDocument', document_render: 'renderDocument',
-  document_edit: 'editDocument', document_save: 'saveDocument', document_export: 'exportDocument',
+  document_edit: 'editDocument', document_save: 'saveDocument', document_create: 'createFile',
   session_create: 'createPeerSession', session_send: 'sendToSession', session_tree: 'readSessionTree',
   session_read_turns: 'readSessionTurns', session_wait: 'waitForSession', session_stop: 'stopSession',
   subtask_create: 'delegateTask', subtask_list: 'listSubtasks', subtask_read_turns: 'readSubtaskTurns',
   subtask_send: 'sendToSubtask', subtask_wait: 'waitForSubtask', subtask_stop: 'stopSubtask',
-  skill_read: 'readSkill', skill_file: 'readSkillFile', mcp_tool_list: 'listMcpTools', mcp_resource_list: 'listMcpResources',
+  skill_read: 'readSkill', mcp_list: 'listMcp',
   mcp_tool_call: 'callMcpTool', mcp_resource_read: 'readMcpResource',
   computer_focus: 'approvalFocusWindow', computer_act: 'approvalDesktopInput',
-  document_create_docx: 'approvalCreateDocx', document_create_xlsx: 'approvalCreateXlsx',
-  document_create_pptx: 'approvalCreatePptx', document_create_pdf: 'approvalCreatePdf',
 };
 export function approvalCapability(target?: ApprovalTarget): [Label, Label] | undefined {
   if (target?.capability === 'browser.tab') return ['approvalBrowserTab', 'approvalBrowserTabHelp'];
@@ -81,9 +79,9 @@ export function describeTool(app: Workbench, session: Session, tool: ToolCall) {
     target = related?.name || str(obj(result?.value).name ?? input.name ?? input.session ?? input.request) || target;
   } else if (tool.name.startsWith('mcp_')) {
     target = join(str(input.server), str(input.uri)) || target;
-  } else if (tool.name === 'resource_read' || (tool.name === 'file_read' && input.resource)) {
-    target = app.state?.resources.find(resource => resource.id === (input.resource ?? input.id))?.name || target;
-  } else if (tool.name === 'skill_file') target = join(str(input.id), path);
+  } else if (tool.name === 'file_read' && input.resource) {
+    target = app.state?.resources.find(resource => resource.id === input.resource)?.name || target;
+  } else if (tool.name === 'skill_read') target = join(str(input.id), path);
   if (tool.name === 'terminal_run' && !target) target = app.state?.workspaces.find(workspace => workspace.id === session.workspaceId)?.path ?? '';
 
   const status = tool.state === 'done' ? result?.ok ? 'completed' : 'failed' : tool.state;
@@ -225,8 +223,8 @@ export function renderToolExecution(app: Workbench, session: Session, tool: Tool
   const related = targetSession(app, tool);
   const file = tool.name === 'file_read' && inlineView?.type === 'file' ? inlineView : undefined;
   const from = file ? integer(input.from) : undefined;
-  const attachment = tool.name === 'resource_read' || tool.name === 'file_read'
-    ? app.state?.resources.find(resource => resource.id === (input.resource ?? input.id)) : undefined;
+  const attachment = tool.name === 'file_read'
+    ? app.state?.resources.find(resource => resource.id === input.resource) : undefined;
 
   const openView = (view: ResultView) => app.act(() => {
     if (!availableView(view)) throw new Error(app.tr('toolUnavailablePage'));
@@ -261,7 +259,7 @@ export function renderToolExecution(app: Workbench, session: Session, tool: Tool
   const state = element('span', 'tool-state');
   const stateText = element('span', '', statusText);
   const authorization = tool.authorization;
-  if (authorization && 'targets' in authorization && authorization.decision) {
+  if (authorization?.decision) {
     const label = app.tr(authorization.decision === 'allow' ? 'approvalGranted' : 'approvalDenied');
     const tag = element('span', 'tool-approval-status', label);
     if (authorization.scope) tag.title = label + ' · ' + app.tr(
@@ -309,8 +307,8 @@ export function renderToolExecution(app: Workbench, session: Session, tool: Tool
       const replies = ['subtask_wait', 'session_wait'].includes(tool.name)
         ? array(obj(visible.value).replies).filter((text): text is string => typeof text === 'string').join('\n\n') : '';
       const isMarkdown = /\.(?:md|markdown)$/iu.test(file?.resource ?? attachment?.name ?? '')
-        || attachment?.mime === 'text/markdown' || tool.name === 'skill_read'
-        || tool.name === 'skill_file' && !visible.resources?.length && /\.(?:md|markdown)$/iu.test(str(input.path) ?? '');
+        || attachment?.mime === 'text/markdown'
+        || tool.name === 'skill_read' && (!input.path || /\.(?:md|markdown)$/iu.test(str(input.path) ?? ''));
       const text = replies || visible.text;
       if (text.trim() && (replies || text !== inlineView?.resource)) {
         if ((isMarkdown || replies) && (fullResult || !result?.detailResource)) {

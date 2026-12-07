@@ -1,5 +1,5 @@
 import { errorText, providerModels } from '@mokrew/contracts/schema';
-import type { Model } from '@mokrew/contracts/schema';
+import type { Model, ToolDescription } from '@mokrew/contracts/schema';
 import type { CustomModelConfig, ProviderCatalog, ProviderPreset } from '@mokrew/contracts/model-providers';
 import { browserSearchEngines } from '@mokrew/contracts/browser-search';
 import { languages } from '@mokrew/workbench/workbench-ui';
@@ -14,7 +14,7 @@ import type { Panel } from './panels.js';
 import type { Workbench } from './web.js';
 
 export type SettingsSection = 'general' | 'browser' | 'providers';
-export type ManagementPage = 'home' | 'settings' | 'provider' | 'mcp' | 'library' | 'environment' | 'external-browsers' | 'computer';
+export type ManagementPage = 'home' | 'settings' | 'provider' | 'mcp' | 'library' | 'tools' | 'environment' | 'external-browsers' | 'computer';
 export interface Preferences { theme: 'dark' | 'light'; language: string; conversationSize: number }
 export const defaultPreferences: Preferences = { theme: 'dark', language: 'zh-CN', conversationSize: 13 };
 type State = NonNullable<Workbench['state']>;
@@ -91,7 +91,7 @@ export function createManagement(app: Workbench, dismiss: () => void) {
     update = undefined;
     const provider = app.state?.providers.find(item => item.id === providerId);
     const name = next === 'provider' ? provider?.name ?? app.tr('modelProviders') : app.tr({
-      home: 'management', settings: 'settings', mcp: 'mcpServer', library: 'templateLibrary', environment: 'environment',
+      home: 'management', settings: 'settings', mcp: 'mcpServer', library: 'templateLibrary', tools: 'toolCatalog', environment: 'environment',
       'external-browsers': 'externalBrowsers', computer: 'computerUse',
     }[next] as Label);
     title.textContent = name;
@@ -108,6 +108,7 @@ export function createManagement(app: Workbench, dismiss: () => void) {
       case 'provider': providerDetail(); break;
       case 'mcp': services(); break;
       case 'library': library(); break;
+      case 'tools': tools(); break;
       case 'environment': {
         const panel = createEnvironmentPanel(app, body);
         children.push(panel);
@@ -133,6 +134,7 @@ export function createManagement(app: Workbench, dismiss: () => void) {
       { id: 'computer', title: 'computerUse', detail: 'managementComputerUse', glyph: 'monitor' },
       { id: 'mcp', title: 'mcpServer', detail: 'managementMcp', glyph: 'cable' },
       { id: 'library', title: 'templateLibrary', detail: 'managementLibrary', glyph: 'book-open' },
+      { id: 'tools', title: 'toolCatalog', detail: 'managementToolCatalog', glyph: 'wrench' },
     ] as const;
     for (const module of modules) {
       if (module.id === 'environment' && !app.state?.available.actions.includes('environment.list')) continue;
@@ -616,7 +618,7 @@ export function createManagement(app: Workbench, dismiss: () => void) {
         const test = button(app.tr('testMcp'), () => app.act(async () => {
           test.disabled = true;
           try {
-            const value = output<{ tools?: unknown[]; nextCursor?: string }>(await invoke(app, 'mcp_tool_list', { server: entry.id }));
+            const value = output<{ tools?: unknown[]; nextCursor?: string }>(await invoke(app, 'mcp_list', { server: entry.id, kind: 'tool' }));
             const content = value.nextCursor ? app.tr('connectionTested') : app.tr('mcpTools', { count: value.tools?.length ?? 0 });
             mcpResults.set(entry.id, { key, content });
           } catch (error) {
@@ -647,8 +649,25 @@ export function createManagement(app: Workbench, dismiss: () => void) {
   function library(): void {
     const templates = element('section');
     body.append(templates);
-    children = [templatesPanel(app, templates)];
+    children = [templatesPanel(app, templates, dismiss)];
     update = () => { for (const child of children) child.update?.() };
+  }
+  function tools(): void {
+    const controller = new AbortController();
+    const list = element('div', 'setting-list');
+    body.append(list);
+    children.push({ key: 'tools', dispose: () => controller.abort() });
+    const session = app.toolOwner.sessionId;
+    void app.api<(ToolDescription & { readOnly: boolean })[]>('tool.catalog', { session }, controller.signal).then(entries => {
+      if (controller.signal.aborted) return;
+      list.replaceChildren(...entries.map(entry => {
+        const details = element('details', 'tool-raw');
+        details.append(element('summary', '', entry.name), element('p', '', entry.description),
+          element('pre', 'tool-parameters', JSON.stringify(entry.parameters, null, 2)));
+        return details;
+      }));
+      if (!entries.length) list.textContent = app.tr('none');
+    }).catch(error => { if (!controller.signal.aborted) list.textContent = errorText(error) });
   }
   return { root, show, update: updatePage, dispose: () => {
     narrowSettings.removeEventListener('change', syncOrientation);

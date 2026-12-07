@@ -7,7 +7,7 @@ import { optionalString, record, string } from '@mokrew/contracts/schema';
 import type { ToolResult } from '@mokrew/contracts/schema';
 import type { Store } from '@mokrew/storage';
 import { jsonFrames } from '@mokrew/contracts/streams';
-import { tool } from '@mokrew/contracts/tool';
+import { tool, validateToolInput } from '@mokrew/contracts/tool';
 import type { ToolKit } from '@mokrew/growth.tools/toolkit';
 import type { ToolContext } from '@mokrew/contracts/tool';
 
@@ -108,7 +108,9 @@ export class Mcp {
     const reference = str(obj(data.token).credentialRef);
     if (reference) this.credentials.get(reference);
     const key = reference ? undefined : optionalString(data.token, 'MCP 凭据');
-    const secret = reference ?? (key ? this.credentials.put(key) : previous?.url === url ? previous.secret : undefined);
+    if (data.clearCredential === true && (reference || key)) throw new Error('请指定设置或移除凭据');
+    const secret = data.clearCredential === true ? undefined
+      : reference ?? (key ? this.credentials.put(key) : previous?.url === url ? previous.secret : undefined);
     return { id, url, version, secret };
   }
   validateConnections(): void {
@@ -247,16 +249,47 @@ export class Mcp {
     const text = { type: 'string' };
     const attributes = { server: text, cursor: text };
     const enabled = () => this.servers().length > 0;
-    for (const [kind, method] of [['tool', 'tools/list'], ['resource', 'resources/list']]) {
-      this.tools.register({ ...tool('mcp_' + kind + '_list', '列出指定 MCP 服务中的工具或资源，返回下一页游标。',
-        attributes, ['server'], (args, context) => {
-          const server = this.server(args.server);
-          return { canRetry: true, execute: async () => {
-            const value = await this.request(server, method!, args.cursor ? { cursor: args.cursor } : {}, context.signal);
-            return { ok: true, text: JSON.stringify(value), value };
+    const report = (value: unknown): ToolResult => ({ ok: true, text: JSON.stringify(value), value });
+    const directory = (kind: unknown, args: Obj, context: ToolContext) => {
+      if (kind !== 'tool' && kind !== 'resource') throw new Error('请选择 MCP 工具目录或资源目录');
+      const server = this.server(args.server);
+      const method = kind === 'tool' ? 'tools/list' : 'resources/list';
+      return { canRetry: true, execute: async () =>
+        report(await this.request(server, method, args.cursor ? { cursor: args.cursor } : {}, context.signal)) };
+    };
+    this.tools.register({ ...tool('mcp_list', '分页列出已配置 MCP 服务中的工具或资源及其描述。',
+      { ...attributes, kind: { type: 'string', enum: ['tool', 'resource'] } }, ['server', 'kind'],
+      (args, context) => directory(args.kind, args, context), true), enabled });
+    this.tools.register(tool('mcp_server_list', '列出本机已登记的 MCP 服务配置和凭据状态。', {}, [],
+      () => ({ canRetry: true, execute: () => report(this.list()) }), true));
+    this.tools.register(tool('mcp_server_read', '读取指定 MCP 服务的本机连接设置和凭据状态。', { id: text }, ['id'],
+      args => ({ canRetry: true, execute: () => report(this.publicList([this.server(args.id)])[0]) }), true));
+    const configuration = { id: text, url: text, version: text, credentialRef: text, clearCredential: { type: 'boolean' } };
+    for (const intent of ['create', 'edit', 'delete'] as const) {
+      const description = { create: '登记一个新的 MCP 连接。', edit: '修改本机 MCP 连接配置并释放旧连接。',
+        delete: '删除本机 MCP 服务登记并释放连接。' }[intent];
+      this.tools.register(tool('mcp_server_' + intent, description, intent === 'delete' ? { id: text } : configuration,
+        intent === 'create' ? ['id', 'url'] : ['id'], args => {
+          const id = checkedId(args.id);
+          return { canRetry: false, execute: () => {
+            const exists = this.servers().some(server => server.id === id);
+            if (intent === 'create' ? exists : !exists) throw new Error(intent === 'create' ? 'MCP 服务 ID 已存在' : 'MCP 服务未配置');
+            const credentialRef = optionalString(args.credentialRef, 'MCP 凭据引用');
+            const saved = this.configure({ id, url: args.url, version: args.version,
+              token: credentialRef ? { credentialRef } : undefined, clearCredential: args.clearCredential, remove: intent === 'delete' });
+            return report(intent === 'delete' ? { id, removed: true } : saved.find(server => server.id === id));
           } };
-        }, true), enabled });
+        }));
     }
+    this.tools.register(tool('mcp_server_test', '连接已登记的 MCP 服务并验证工具目录可读。', { id: text }, ['id'],
+      (args, context) => {
+        const server = this.server(args.id);
+        return { canRetry: true, execute: async () => {
+          const value = await this.request(server, 'tools/list', {}, context.signal);
+          if (!Array.isArray(value.tools)) throw new Error('MCP 服务未返回有效的工具目录');
+          return report({ id: server.id, tools: value.tools.length, nextCursor: str(value.nextCursor) });
+        } };
+      }, true));
     this.tools.register({ ...tool('mcp_tool_call', '调用用户已配置的 MCP 服务中的工具。先查目录了解工具及参数。', {
       server: text, name: text, arguments: { type: 'object' },
     }, ['server', 'name'], (args, context) => {
@@ -266,7 +299,9 @@ export class Mcp {
       const key = createHash('sha256').update(JSON.stringify([server.id, server.url, server.version, server.secret, name, input])).digest('hex');
       return { canRetry: false, approvalTargets: [{ kind: 'operation', value: key, label: server.id + ' · ' + name }], execute: async () => {
         const headers: Record<string, string> = {};
-        if (server.version === currentVersion) toolHeaders(await this.schema(server, name, context.signal), input, headers);
+        const schema = await this.schema(server, name, context.signal);
+        validateToolInput(input, schema);
+        if (server.version === currentVersion) toolHeaders(schema, input, headers);
         const value = await this.request(server, 'tools/call', { name, arguments: input }, context.signal, headers);
         return this.content(value, context);
       } };

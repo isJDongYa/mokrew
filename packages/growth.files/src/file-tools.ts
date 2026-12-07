@@ -1,4 +1,5 @@
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { createHash } from 'node:crypto';
 import type { FileEnvironment } from '@mokrew/contracts/environment';
 import { decoded, encoded, positive, TextFileReader, versionOf } from '@mokrew/contracts/file-text';
 import { fileKind } from '@mokrew/contracts/file-format';
@@ -11,6 +12,17 @@ import { workspaceSearch, workspaceReplace } from './workspace-search.js';
 const text = { type: 'string' };
 const number = { type: 'integer' };
 const boolean = { type: 'boolean' };
+function listOffset(cursor: unknown, version: string): number {
+  const value = optionalString(cursor, '分页游标');
+  if (!value) return 0;
+  const [source, offset] = Buffer.from(value, 'base64url').toString('utf8').split(':');
+  if (source !== version || !offset || !/^\d+$/u.test(offset) || !Number.isSafeInteger(Number(offset))) {
+    throw new Error('结果已变化或游标无效，请重新读取第一页');
+  }
+  return Number(offset);
+}
+const listCursor = (version: string, offset: number, total: number) =>
+  offset < total ? Buffer.from(version + ':' + offset).toString('base64url') : null;
 const videoMimes: Readonly<Record<string, string>> = {
   '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.webm': 'video/webm', '.ogv': 'video/ogg',
 };
@@ -33,16 +45,24 @@ function readText(path: string, bytes: Buffer, encoding?: string): ReturnType<ty
 
 export class FileTools {
   constructor(directory: string, tools: Pick<ToolKit, 'path' | 'plan' | 'register' | 'prepare' | 'scope'>,
-    files: FileEnvironment, resources: Pick<Resources, 'addPath' | 'prepareRead'>,
+    files: FileEnvironment, resources: Pick<Resources, 'create' | 'prepareRead'>,
     moved: (from: string, to: string, project: (path?: string) => string | undefined) => void) {
     const reader = new TextFileReader(files, checkTextFormat);
-    tools.register(tool('file_list', '列出目录中的文件和子目录。', { path: text }, ['path'], (args, context) => {
-      const path = tools.path(context, args.path);
+    tools.register(tool('file_list', '按稳定顺序列出本地目录的直接子项。通过 nextCursor 续读。', {
+      path: text, limit: number, cursor: text,
+    }, ['path'], (args, context) => {
+      const path = tools.path(context, args.path, { mode: 'read' });
+      const limit = Math.min(1000, positive(args.limit, 200, '目录项数'));
       return tools.plan(context, true, () => {
         const entries = files.readdirSync(path, { withFileTypes: true }).map(entry => ({
           name: entry.name, path: join(path, entry.name), kind: entry.isDirectory() ? 'directory' : entry.isFile() ? 'file' : 'link',
-        }));
-        return { ok: true, text: entries.map(entry => entry.kind + ' ' + entry.name).join('\n'), value: entries };
+        })).sort((left, right) => left.name < right.name ? -1 : left.name > right.name ? 1 : 0);
+        const version = versionOf(Buffer.from(JSON.stringify([path, entries])));
+        const offset = listOffset(args.cursor, version);
+        const items = entries.slice(offset, offset + limit);
+        const nextCursor = listCursor(version, offset + items.length, entries.length);
+        const summary = { total: entries.length, nextCursor };
+        return { ok: true, text: items.map(entry => entry.kind + ' ' + entry.name).join('\n'), summary, value: items };
       });
     }, true));
     tools.register(tool('file_inspect', '识别文件格式，并可读取用于预览的图片或文档相对媒体。', {
@@ -50,6 +70,8 @@ export class FileTools {
       preview: boolean,
       relativeTo: text,
       workspaceOnly: boolean,
+      sha256: boolean,
+      textStats: boolean,
     }, ['path'], (args, context) => {
       const source = optionalString(args.relativeTo, '文档路径');
       const origin = source ? tools.path(context, source, { mode: 'read' }) : undefined;
@@ -60,7 +82,9 @@ export class FileTools {
       const preview = args.preview === true;
       return tools.plan(context, true, async () => {
         const stat = files.statSync(path);
-        if (!stat.isFile()) throw new Error('只能打开文件');
+        const metadata = { path, name: basename(path), size: stat.size, modifiedAt: stat.mtime.toISOString() };
+        if (stat.isDirectory()) return { ok: true, text: metadata.name, value: { ...metadata, kind: 'directory' } };
+        if (!stat.isFile()) throw new Error('请选择普通文件或目录');
         const chunks: Buffer[] = [];
         for await (const chunk of files.createReadStream(path, { end: 8191, signal: context.signal })) chunks.push(chunk as Buffer);
         context.signal.throwIfAborted();
@@ -69,11 +93,33 @@ export class FileTools {
         const kind = video ? { kind: 'video' as const, mime: video }
           : source && suffix === '.svg' ? { kind: 'image' as const, mime: 'image/svg+xml' }
           : fileKind(path, Buffer.concat(chunks));
-        const value = { ...kind, path, name: basename(path), size: stat.size };
+        const value: Record<string, unknown> = { ...kind, ...metadata };
+        if (args.sha256 === true) {
+          const hash = createHash('sha256');
+          for await (const chunk of files.createReadStream(path, { signal: context.signal })) hash.update(chunk as Buffer);
+          value.sha256 = hash.digest('hex');
+        }
+        if (args.textStats === true && kind.kind === 'text') {
+          const source = decoded(files.readFileSync(path));
+          value.encoding = source.encoding;
+          value.lines = source.text ? source.text.replace(/(?:\r\n|[\r\n])$/u, '').split(/\r\n|[\r\n]/u).length : 0;
+          value.words = source.text.trim() ? source.text.trim().split(/\s+/u).length : 0;
+        }
         return {
-          ok: true, text: value.name, value: preview && (kind.kind === 'image' || kind.kind === 'video')
+          ok: true, text: metadata.name, value: preview && (kind.kind === 'image' || kind.kind === 'video')
             ? { ...value, base64: files.readFileSync(path).toString('base64') } : value,
         };
+      });
+    }, true));
+    tools.register(tool('image_view', '按本地路径查看图片，返回图像观察和可在编辑器中打开的源路径。', { path: text }, ['path'], (args, context) => {
+      const path = tools.path(context, args.path, { mode: 'read' });
+      return tools.plan(context, true, () => {
+        const bytes = files.readFileSync(path);
+        const kind = fileKind(path, bytes.subarray(0, 8192));
+        if (kind.kind !== 'image') throw new Error('请选择图片文件');
+        const preview = resources.create(basename(path), bytes, tools.scope(context), kind.mime);
+        return { ok: true, text: path, value: { path, mime: kind.mime }, resources: [preview.id],
+          views: [{ type: 'file', resource: path, name: basename(path) }] };
       });
     }, true));
     tools.register(tool('file_read', '分页读取工作区文本文件、附件或工具的完整输出。提供 path 或 resource，续读使用返回的 page.nextCursor。', {
@@ -91,23 +137,26 @@ export class FileTools {
           views: [{ type: 'file', resource: path, name: basename(path) }] };
       });
     }, true));
-    tools.register(tool('file_write', '创建或替换实际文本文件。提供读取时的 version 可检查外部变化。', {
-      path: text, content: text, version: text, encoding: text, createOnly: boolean,
-    }, ['path', 'content'], (args, context) => {
+    tools.register(tool('file_write', '以 create 新建本地文本，或以 replace 和读取版本替换现有文本。', {
+      path: text, content: text, version: text, encoding: text,
+      mode: { type: 'string', enum: ['create', 'replace'] },
+    }, ['path', 'content', 'mode'], (args, context) => {
       const path = tools.path(context, args.path, { mode: 'write' });
+      const mode = args.mode;
+      if (mode !== 'create' && mode !== 'replace') throw new Error('请选择创建或替换文件');
       if (typeof args.content !== 'string') throw new Error('文件正文必须是文本');
       const content = args.content;
       const version = optionalString(args.version, '文件版本');
       const encoding = optionalString(args.encoding, '编码');
-      const old = files.existsSync(path) ? files.readFileSync(path) : undefined;
-      if (old && args.createOnly === true) throw new Error('目标文件已经存在');
+      if (mode === 'create' && files.existsSync(path)) throw new Error('目标文件已经存在');
+      if (mode === 'replace' && (!version || !files.existsSync(path))) throw new Error('替换文件需要现有文件及其读取版本');
       return tools.plan(context, false, () => {
-        const latest = files.existsSync(path) ? files.readFileSync(path) : undefined;
-        if (version && (!latest || versionOf(latest) !== version) || Boolean(old) !== Boolean(latest)
-          || (old && latest && !old.equals(latest))) throw new Error('文件已被外部修改，请重新读取');
+        const latest = mode === 'replace' && files.existsSync(path) ? files.readFileSync(path) : undefined;
+        if (mode === 'replace' && (!latest || versionOf(latest) !== version)) throw new Error('文件已被外部修改，请重新读取');
         if (latest && fileKind(path, latest.subarray(0, 8192)).kind !== 'text') throw new Error('此文件格式不支持作为文本保存');
         const bytes = encoded(content, latest, encoding);
-        files.atomicWrite(path, bytes, latest ? files.statSync(path).mode & 0o777 : 0o644);
+        if (latest) files.atomicWrite(path, bytes, files.statSync(path).mode & 0o777);
+        else files.atomicWriteNew(path, bytes, 0o644);
         return { ok: true, text: path, value: { path, version: versionOf(bytes) },
           views: [{ type: 'file', resource: path, name: basename(path) }] };
       }, [{ kind: 'file', value: path }]);
@@ -124,67 +173,52 @@ export class FileTools {
         const content = readText(path, original).text;
         if (!content.includes(search)) throw new Error('文件中没有匹配文本');
         const updated = args.all === true ? content.split(search).join(replacement) : content.replace(search, () => replacement);
-        return tools.prepare('file_write', { path, content: updated, version: args.version ?? versionOf(original) }, context).execute();
+        return tools.prepare('file_write', { path, mode: 'replace', content: updated, version: args.version ?? versionOf(original) }, context).execute();
       }, [{ kind: 'file', value: path }]);
     }));
-    const searchFields = { path: text, query: text, include: text, exclude: text };
-    tools.register(tool('file_search', '递归搜索文本。details 返回工作区搜索、路径过滤和替换预览版本。',
-      { ...searchFields, limit: number, details: boolean }, ['path', 'query'], (args, context) => {
-      const root = tools.path(context, args.path);
+    const searchFields = { path: text, query: text, include: text, exclude: text, caseSensitive: boolean };
+    tools.register(tool('file_search', '按同一工作区规则搜索本地路径名称或文本内容，返回命中位置、版本和续页游标。',
+      { ...searchFields, kind: { type: 'string', enum: ['name', 'content'] }, limit: number, cursor: text },
+      ['path', 'query'], (args, context) => {
+      const root = tools.path(context, args.path, { mode: 'read' });
       const query = string(args.query, '搜索内容');
-      const limit = positive(args.limit, 200, '匹配数量');
+      const limit = Math.min(2000, positive(args.limit, 200, '匹配数量'));
       return tools.plan(context, true, () => {
-        if (args.details === true) {
-          const report = workspaceSearch(files, directory, root, query, args, limit, context.signal);
-          return { ok: true, text: report.value.hits.map(hit => hit.path + ':' + hit.line + ' ' + hit.text).join('\n'), value: report.value };
-        }
-        const hits: { path: string; line: number; text: string }[] = [];
-        const pending = [root];
-        while (pending.length && hits.length < limit) {
-          context.signal.throwIfAborted();
-          const path = pending.pop()!;
-          if (inside(directory, path)) continue;
-          try {
-            if (files.statSync(path).isDirectory()) {
-              for (const entry of files.readdirSync(path, { withFileTypes: true })) {
-                if (entry.isFile() || entry.isDirectory()) pending.push(join(path, entry.name));
-              }
-              continue;
-            }
-          const lines = readText(path, files.readFileSync(path)).text.split(/\r?\n/);
-            for (const [index, line] of lines.entries()) {
-              if (line.includes(query)) hits.push({ path, line: index + 1, text: line });
-              if (hits.length >= limit) break;
-            }
-          } catch (error) {
-            if (path === root) throw error;
-          }
-        }
-        return { ok: true, text: hits.map(hit => hit.path + ':' + hit.line + ' ' + hit.text).join('\n'), value: hits };
+        const expected = optionalString(args.cursor, '分页游标');
+        const priorVersion = expected && Buffer.from(expected, 'base64url').toString('utf8').split(':')[0];
+        const offset = priorVersion ? listOffset(expected, priorVersion) : 0;
+        const report = workspaceSearch(files, directory, root, query, args, offset + limit, context.signal);
+        listOffset(args.cursor, report.value.version);
+        const hits = report.value.hits.slice(offset);
+        const nextCursor = listCursor(report.value.version, offset + hits.length, report.value.rows);
+        const summary = { nextCursor, version: report.value.version, count: report.value.count, rows: report.value.rows, skipped: report.skipped };
+        const value = { ...report.value, ...summary, hits };
+        return { ok: true, text: hits.map(hit => hit.path + ':' + hit.line + ' ' + hit.text).join('\n'), value, summary };
       });
     }, true));
     tools.register(tool('file_replace_all', '在搜索范围内替换全部匹配。需提供详细搜索结果的 version 以校验预览。',
       { ...searchFields, replacement: text, version: text }, ['path', 'query', 'replacement', 'version'], (args, context) => {
-        const root = tools.path(context, args.path);
+        const root = tools.path(context, args.path, { mode: 'write' });
         const query = string(args.query, '搜索内容');
         const version = string(args.version, '搜索结果版本');
         if (typeof args.replacement !== 'string') throw new Error('替换文本无效');
         const replacement = args.replacement;
-      const kind = files.statSync(root).isDirectory() ? 'directory' : 'file';
+        const kind = files.statSync(root).isDirectory() ? 'directory' : 'file';
         return tools.plan(context, false, () => {
           const preview = workspaceSearch(files, directory, root, query, args, 0, context.signal);
           if (preview.value.version !== version) throw new Error('搜索结果已变化，请重新搜索后替换');
+          for (const path of preview.versions.keys()) tools.path(context, path, { mode: 'write' });
           const value = workspaceReplace(files, root, query, replacement, preview, context.signal);
           return { ok: true, text: '已在 ' + value.paths.length + ' 个文件中替换 ' + value.count + ' 处', value };
-      }, [{ kind, value: root }]);
-      }));
+        }, [{ kind, value: root }]);
+    }));
     tools.register(tool('file_mkdir', '在指定位置新建目录。', { path: text }, ['path'], (args, context) => {
-      const path = tools.path(context, args.path);
+      const path = tools.path(context, args.path, { mode: 'write' });
       return tools.plan(context, false, () => { files.mkdirSync(path); return { ok: true, text: path } }, [{ kind: 'directory', value: path }]);
     }));
     tools.register(tool('file_move', '移动或重命名文件或目录，保留已有目标。', { path: text, to: text }, ['path', 'to'], (args, context) => {
-      const from = tools.path(context, args.path);
-      const to = tools.path(context, args.to);
+      const from = tools.path(context, args.path, { mode: 'write', recursive: true });
+      const to = tools.path(context, args.to, { mode: 'write', recursive: true });
       const kind = files.statSync(from).isDirectory() ? 'directory' : 'file';
       return tools.plan(context, false, () => {
         if (files.existsSync(to)) throw new Error('目标路径已存在');
@@ -206,19 +240,13 @@ export class FileTools {
     tools.register(tool('file_delete', '删除指定文件或空目录，recursive 为 true 时删除整个目录。', {
       path: text, recursive: boolean,
     }, ['path'], (args, context) => {
-      const path = tools.path(context, args.path);
+      const path = tools.path(context, args.path, { mode: 'write', recursive: args.recursive === true });
       const kind = files.statSync(path).isDirectory() ? 'directory' : 'file';
       return tools.plan(context, false, () => {
-        files.rmSync(path, { recursive: args.recursive === true });
+        if (kind === 'directory' && args.recursive !== true) files.rmdirSync(path);
+        else files.rmSync(path, { recursive: args.recursive === true });
         return { ok: true, text: path };
       }, [{ kind, value: path }]);
     }));
-    tools.register(tool('file_attach', '将文件保存为可发送或查看的资源引用。', { path: text }, ['path'], (args, context) => {
-      const path = tools.path(context, args.path);
-      return tools.plan(context, true, () => {
-        const asset = resources.addPath(path, tools.scope(context));
-        return { ok: true, text: asset.name, resources: [asset.id], value: { id: asset.id, mime: asset.mime } };
-      });
-    }, true));
   }
 }

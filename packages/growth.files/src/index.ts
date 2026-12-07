@@ -8,7 +8,8 @@ export function start(wiring: Wiring, { store }: GrowthContext): FileTools {
   const attachments = wiring.use(resources);
   const workspaces = wiring.use(workspace);
   const documents = wiring.use(documentState);
-  return new FileTools(store.directory, wiring.use(toolkit), wiring.use(file), attachments,
+  const files = wiring.use({ ...file, operations: [...file.operations, 'rmdirSync', 'atomicWriteNew'] });
+  return new FileTools(store.directory, wiring.use(toolkit), files, attachments,
     (from, to, project) => store.write(next => {
       attachments.movedIn(next, from, to, project);
       workspaces.movePathsIn(next, project);

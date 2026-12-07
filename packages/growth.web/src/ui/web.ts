@@ -31,6 +31,7 @@ import type { WordPrintSettings } from './office-print.js';
 declare global {
   interface Window { flushMokrewWorkbench?: () => Promise<void>; mokrew?: {
     connection(): Promise<{ token: string; local: boolean; browserHost: boolean }>;
+    localFilePath?(file: File): string;
     wordPrintPdf(): Promise<Uint8Array>;
     wordPrinters(): Promise<{ name: string; displayName: string }[]>;
     wordPrint(settings: WordPrintSettings, format?: 'pdf'): Promise<boolean>;
@@ -50,7 +51,7 @@ const board = document.querySelector<HTMLElement>('#docks')!;
 const status = document.querySelector<HTMLElement>('#status')!;
 const notice = document.querySelector<HTMLElement>('#notice')!;
 const compactWidth = 768;
-const centerPages: Record<string, ManagementPage | undefined> = { settings: 'settings', templates: 'library' };
+const centerPages: Record<string, ManagementPage | undefined> = { settings: 'settings' };
 const defaultSideWidth = () => Math.max(1, Math.round(extent * Math.min(.25, 224 / Math.max(1, innerWidth - 48))));
 const graphicalLayout = () => initialWindowLayout(defaultSideWidth());
 const windowEntries = [
@@ -61,6 +62,7 @@ const windowEntries = [
   { id: 'search', label: 'search', icon: 'search', feature: 'search' },
   { id: 'approvals', label: 'approvals', icon: 'shield-check', feature: 'approvals' },
   { id: 'skills', label: 'skills', icon: 'book-open', feature: 'skills' },
+  { id: 'templates', label: 'systemPrompt', icon: 'file-text', feature: 'templates' },
   { id: 'editor', label: 'editor', icon: 'code-xml', feature: 'files' },
   { id: 'terminal', label: 'terminal', icon: 'square-terminal', feature: 'terminal' },
   { id: 'browser', label: 'browser', icon: 'globe', feature: 'browser' },
@@ -1139,7 +1141,7 @@ export class Workbench {
         const content = draft.text;
         if (content === draft.original) { await saveNext(index + 1); return }
         const result = await invoke(this, 'file_write',
-          { path: item.tab.resource, content, version: draft.version, encoding: draft.encoding }, item.tab.workspaceId);
+          { path: item.tab.resource, mode: 'replace', content, version: draft.version, encoding: draft.encoding }, item.tab.workspaceId);
         draft.original = content;
         draft.version = output<{ version: string }>(result).version;
         this.saveEditor(tabKey(item.tab), draft);

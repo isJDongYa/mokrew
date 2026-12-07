@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -66,7 +66,7 @@ async function checkDesktop() {
     socket = new WebSocket(page.webSocketDebuggerUrl);
     await once(socket, 'open', { signal: AbortSignal.timeout(8000) });
     let nextId = 0;
-    function evaluate(expression) {
+    function request(method, params) {
       const id = ++nextId;
       return new Promise((resolve, reject) => {
         const timeout = setTimeout(() => { socket.removeEventListener('message', respond); reject(new Error('桌面渲染超时')) }, 3000);
@@ -75,13 +75,22 @@ async function checkDesktop() {
           if (reply.id !== id) return;
           clearTimeout(timeout);
           socket.removeEventListener('message', respond);
-          resolve(reply.result?.result?.value);
+          if (reply.error) reject(new Error(reply.error.message));
+          else resolve(reply.result);
         }
         socket.addEventListener('message', respond);
-        socket.send(JSON.stringify({ id, method: 'Runtime.evaluate', params: { expression, returnByValue: true } }));
+        socket.send(JSON.stringify({ id, method, params }));
       });
     }
+    const evaluate = async expression => (await request('Runtime.evaluate', { expression, returnByValue: true })).result?.value;
     await waitFor(() => evaluate('Boolean(document.querySelector(".composer .configure-model"))'), '桌面工作台加载');
+    const localFile = join(temp, 'local-reference.txt');
+    writeFileSync(localFile, 'Local application file reference.');
+    const { root } = await request('DOM.getDocument', {});
+    const { nodeId } = await request('DOM.querySelector', { nodeId: root.nodeId, selector: '.composer input[type=file]' });
+    await request('DOM.setFileInputFiles', { nodeId, files: [localFile] });
+    await waitFor(() => evaluate('Boolean(document.querySelector(\'.composer-attachment[data-reference-kind=file][data-hint="local-reference.txt"]\'))'),
+      '桌面选择文件后保留本地路径引用');
     await evaluate('document.querySelector(".composer .configure-model").click()');
     await waitFor(() => evaluate('Boolean(document.querySelector("[data-preset-id=deepseek]"))'), '打包的提供商目录');
   } catch (error) {

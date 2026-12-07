@@ -53,13 +53,13 @@ test('global skill bundles open through the normal editor and constrain reads to
   const opened = await tool('file_read', { path: main });
   assert.equal(opened.text, contents);
   const revised = contents.replace('Global package', 'Edited global package');
-  await tool('file_write', { path: main, content: revised, version: opened.value.version });
+  await tool('file_write', { path: main, mode: 'replace', content: revised, version: opened.value.version });
   assert.equal(readFileSync(main, 'utf8'), revised);
   assert.equal((await runtime.dispatch('skill.show', { id: 'global-package', scope: 'global' })).name, 'Edited global package');
-  await assert.rejects(tool('file_write', { path: main, content: contents, version: opened.value.version }), /外部修改/u);
+  await assert.rejects(tool('file_write', { path: main, mode: 'replace', content: contents, version: opened.value.version }), /外部修改/u);
   await assert.rejects(tool('file_read', { path: join(appData, 'data', 'app.sqlite3') }), /专用/u);
   await assert.rejects(runtime.dispatch('skill.files', { id: 'global-package', directory: '../../' }), /技能目录/u);
-  await assert.rejects(tool('file_inspect', { path: '../../state.json', relativeTo: main }), /同一个技能包/u);
+  await assert.rejects(tool('file_inspect', { path: '../../state.json', relativeTo: main }), /同一个包/u);
   if (process.platform !== 'win32') {
     const alias = join(root, 'secret.md');
     symlinkSync(join(appData, 'data', 'app.sqlite3'), alias);

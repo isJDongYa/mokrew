@@ -604,6 +604,14 @@ export class Browser {
       if (page.driver.kind === 'external' || page.sessionId || page.homeWorkspaceId) this.pageInScope(page.id, browserOwner(context));
       return page;
     };
+    const views = new Map<string, { id: string; turnId: string; page: string; url: string }>();
+    const observe = (page: Target, context: ToolContext) => {
+      const id = randomUUID();
+      views.delete(context.session.id);
+      views.set(context.session.id, { id, turnId: context.turnId, page: page.id, url: page.url });
+      if (views.size > 128) views.delete(views.keys().next().value!);
+      return id;
+    };
     this.toolKit.register(tool('browser_list', '列出当前会话可用的浏览器标签页和 ID，包括已关联的外部标签页。', {}, [], (_args, context) => ({
       canRetry: true,
       execute: () => {
@@ -626,8 +634,8 @@ export class Browser {
     this.toolKit.register(tool('browser_read', '读取已连接页面的标题、网址和文字。', { id: text }, ['id'], (args, context) => {
       const page = checked(args, context);
       return { canRetry: true, execute: async () => {
-        const value = await this.read(page.id, context.signal, true);
-        return { ok: true, text: JSON.stringify(value), value,
+        const value = { ...await this.read(page.id, context.signal, true), viewId: observe(page, context) };
+        return { ok: true, text: JSON.stringify(value), value, summary: { viewId: value.viewId },
           views: [{ type: 'webpage', resource: page.id, name: page.title || page.url }] };
       } };
     }, true));
@@ -636,7 +644,8 @@ export class Browser {
       return { canRetry: true, execute: async () => {
         const image = await this.screenshot(page.id, context.signal);
         const asset = this.resources.create('浏览器.png', Buffer.from(image.base64, 'base64'), this.toolKit.scope(context));
-        return { ok: true, text: '截图资源 ' + asset.id, resources: [asset.id],
+        const value = { viewId: observe(page, context), page: page.id };
+        return { ok: true, text: '截图资源 ' + asset.id, value, resources: [asset.id],
           views: [{ type: 'webpage', resource: page.id, name: page.title || page.url }] };
       } };
     }, true));
@@ -652,22 +661,29 @@ export class Browser {
         }, approval(page));
       }));
     };
-    mutable('browser_navigate', '导航到指定网址。', { url: text }, ['url'], (id, args, ctx) => this.navigate(id, string(args.url, '网址'), ctx.signal));
-    mutable('browser_click', '按选择器或坐标点击页面。', { selector: text, x: number, y: number }, [],
-      (id, args, ctx) => this.click(id, args, ctx.signal));
-    mutable('browser_type', '在当前焦点输入文本。', { text }, ['text'],
-      (id, args, ctx) => this.type(id, string(args.text, '文本'), ctx.signal));
-    mutable('browser_upload', '通过实际文件控件上传运行端文件。', { selector: text, path: text }, ['selector', 'path'],
-      (id, args, ctx) => this.upload(id, string(args.selector, '选择器'), this.toolKit.path(ctx, args.path), ctx.signal));
-    this.toolKit.register(tool('browser_download', '使用已连接页的浏览器会话下载链接，返回文件资源。', { id: text, url: text },
-      ['id', 'url'], (args, context) => {
-        const page = checked(args, context);
-        const url = webAddress(new URL(string(args.url, '下载地址'), page.url).href);
-        return this.toolKit.plan(context, false, async () => {
-          const file = await this.download(page.id, url, context);
-          return { ok: true, text: file.name, resources: [file.id] };
-        }, approval(page));
-      }));
+    mutable('browser_act', '在标签页执行一次导航、点击或文本输入。坐标点击使用当前轮次 browser_read 或 browser_screenshot 的 viewId。',
+      { action: { type: 'string', enum: ['navigate', 'click', 'type'] }, url: text, selector: text, x: number, y: number,
+        text, viewId: text }, ['action'], async (id, args, context) => {
+      if (args.action === 'click' && !args.selector) {
+        const view = views.get(context.session.id);
+        if (!view || view.id !== args.viewId || view.turnId !== context.turnId || view.page !== id || view.url !== this.get(id).url) {
+          throw new Error('请先观察当前页面，再用返回的 viewId 和坐标点击');
+        }
+      }
+      views.delete(context.session.id);
+      if (args.action === 'navigate') return this.navigate(id, string(args.url, '网址'), context.signal);
+      if (args.action === 'click') return this.click(id, args, context.signal);
+      if (args.action === 'type') return this.type(id, string(args.text, '文本'), context.signal);
+      throw new Error('未知浏览器动作');
+    });
+    mutable('browser_close', '关闭当前会话创建的本机托管标签页。', {}, [], async (id, _args, context) => {
+      const page = this.get(id);
+      if (page.driver.kind === 'external' || !page.sessionId || page.sessionId !== sessionOwner(context)) {
+        throw new Error('请选择本会话创建的托管标签页');
+      }
+      views.delete(context.session.id);
+      await this.closePage(id);
+    });
   }
 }
 
@@ -687,13 +703,6 @@ export const browserOperations = {
   'browser.external.attach': (owner, args, signal) => owner.attachExternal(string(args.ticket, '连接编号'), string(args.id, '标签页 ID'),
     scope(owner, args, signal) ?? {}, signal),
   'browser.external.cancel': (owner, args, signal) => owner.cancelChoice(string(args.ticket, '连接编号'), scope(owner, args, signal) ?? {}),
-  'browser.connectChrome': async (owner, args, signal) => {
-    await owner.connectExternal('chrome', undefined, false, signal);
-    return owner.externalTabs('chrome', scope(owner, args, signal) ?? {}, signal);
-  },
-  'browser.attachChrome': (owner, args, signal) => owner.attachExternal(string(args.ticket, '连接编号'), string(args.id, '标签页 ID'),
-    scope(owner, args, signal) ?? {}, signal),
-  'browser.cancelChrome': (owner, args, signal) => owner.cancelChoice(string(args.ticket, '连接编号'), scope(owner, args, signal) ?? {}),
   'browser.focus': (owner, args, signal) => owner.focus(pageId(owner, args, signal), signal),
   'browser.reload': (owner, args, signal) => owner.reload(pageId(owner, args, signal), signal),
   'browser.history': (owner, args, signal) => owner.history(pageId(owner, args, signal), args.direction === 'back' ? -1 : 1, signal),

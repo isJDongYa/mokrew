@@ -1,4 +1,4 @@
-import { array, integer, obj, str } from '@mokrew/contracts/json-values';
+import { integer, obj, str } from '@mokrew/contracts/json-values';
 import type { Session, ToolCall, ToolResult } from '@mokrew/contracts/schema';
 import { button, element, icon, resourceIcon } from './dom.js';
 import { highlightSearch, searchHitRow, workspacePathLabel } from './file-search-hit.js';
@@ -35,10 +35,10 @@ export function structuredToolOutput(app: Workbench, session: Session, tool: Too
   let total = 0;
   if (!result.ok) return undefined;
 
-  if (tool.name === 'file_search' && (Array.isArray(result.value) || Array.isArray(value.hits))) {
+  if (tool.name === 'file_search' && Array.isArray(value.hits)) {
     const query = str(tool.input.query) ?? '';
-    const matcher = highlightSearch(query, tool.input.details === true);
-    const hits = array(value.hits ?? result.value).flatMap(hit => {
+    const matcher = highlightSearch(query, tool.input.caseSensitive !== true);
+    const hits = value.hits.flatMap(hit => {
       const entry = obj(hit);
       const path = str(entry.path);
       const text = str(entry.text);
@@ -57,7 +57,7 @@ export function structuredToolOutput(app: Workbench, session: Session, tool: Too
     }
   } else if (tool.name === 'file_list' && Array.isArray(result.value)) {
     const entries = result.value.map(obj).filter(entry => str(entry.path) && str(entry.name));
-    total = entries.length;
+    total = integer(result.summary?.total) ?? entries.length;
     output.append(element('div', 'tool-output-note', total ? app.tr('toolItems', { count: total }) : app.tr('emptyFolder')));
     for (const entry of entries.slice(0, previewLimit)) file(str(entry.path)!, str(entry.kind) ?? '', str(entry.name)!);
   } else if (tool.name === 'file_replace_all' && Array.isArray(value.paths)) {
@@ -65,23 +65,19 @@ export function structuredToolOutput(app: Workbench, session: Session, tool: Too
     total = paths.length;
     if (result.text) output.append(element('div', 'tool-output-note', result.text));
     for (const path of paths.slice(0, previewLimit)) file(path, 'file', workspacePathLabel(path, root));
-  } else if (['browser_open', 'browser_navigate', 'browser_read'].includes(tool.name) && str(value.url)) {
+  } else if (['browser_open', 'browser_act', 'browser_read'].includes(tool.name) && str(value.url)) {
     const fields = toolFields([[app.tr('name'), str(value.title)], [app.tr('url'), str(value.url)]]);
     if (fields) output.append(fields);
     if (typeof value.text === 'string' && value.text.trim()) output.append(element('pre', 'tool-output', value.text));
   } else if (['document_open', 'document_read', 'document_save'].includes(tool.name)) {
-    let documentInfo = value;
-    if (tool.name === 'document_read') {
-      try { documentInfo = obj(obj(JSON.parse(result.text)).document) }
-      catch { return undefined }
-    }
+    const documentInfo = tool.name === 'document_read' ? obj(value.document) : value;
     if (!str(documentInfo.name)) return undefined;
     const page = integer(tool.input.page);
     const fields = toolFields([[app.tr('name'), str(documentInfo.name)], [app.tr('fileFormat'), str(documentInfo.format)?.toUpperCase()],
       [app.tr('toolPath'), str(documentInfo.path)], [app.tr('page'), page ? String(page) : undefined]]);
     if (fields) output.append(fields);
-  } else if (tool.name === 'mcp_tool_list' || tool.name === 'mcp_resource_list') {
-    const entries = tool.name === 'mcp_tool_list' ? value.tools : value.resources;
+  } else if (tool.name === 'mcp_list') {
+    const entries = tool.input.kind === 'tool' ? value.tools : value.resources;
     if (!Array.isArray(entries)) return undefined;
     total = entries.length;
     output.append(element('div', 'tool-output-note', app.tr('toolItems', { count: total })));

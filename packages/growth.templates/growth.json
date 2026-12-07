@@ -20,7 +20,17 @@
       "interaction": "call",
       "operations": [
         "templates",
-        "template"
+        "template",
+        "saveTemplate",
+        "removeTemplate"
+      ]
+    },
+    {
+      "id": "mokrew.templates.editor",
+      "version": 1,
+      "interaction": "call",
+      "operations": [
+        "editorRoot"
       ]
     }
   ],

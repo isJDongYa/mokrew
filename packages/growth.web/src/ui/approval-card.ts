@@ -10,7 +10,7 @@ function pending(session: Session) {
     if (step.kind !== 'assistant') continue;
     for (const call of step.tools) {
       const request = call.authorization;
-      if (call.state === 'permission' && request && 'targets' in request) return { turn, call, request };
+      if (call.state === 'permission' && request) return { turn, call, request };
     }
   }
 }

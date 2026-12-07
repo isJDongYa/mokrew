@@ -1,4 +1,4 @@
-import type { Template, ToolResult } from '@mokrew/contracts/schema';
+import type { Template, TemplateSummary, ToolResult } from '@mokrew/contracts/schema';
 import type { FileKind } from '@mokrew/contracts/file-format';
 import { say } from '@mokrew/workbench/workbench-ui';
 import type { Tab } from '@mokrew/workbench/workbench';
@@ -93,52 +93,90 @@ function archivedPanel(app: Workbench, host: HTMLElement): Panel {
   return { key: '', update };
 }
 
-export function templatesPanel(app: Workbench, host: HTMLElement): Panel {
-  const body = element('div', 'panel library-panel');
-  const rows = element('div');
+export function templatesPanel(app: Workbench, host: HTMLElement, beforeOpen?: () => void): Panel {
+  const body = element('div', 'file-panel prompt-panel');
+  const rows = element('div', 'file-list');
   host.append(body);
-  function edit(anchor: Anchor, item?: Template) {
+  body.append(rows);
+
+  function open(path: string, readOnly: boolean): void {
+    const owner = app.toolOwner;
+    beforeOpen?.();
+    app.act(() => app.openPath(path, undefined, undefined, owner, readOnly));
+  }
+  function create(anchor: Anchor, item?: TemplateSummary): void {
     app.form(anchor, [
-      { id: 'name', label: app.tr('name'), value: item?.name },
-      { id: 'category', label: app.tr('templateCategory'), value: item?.category },
-      { id: 'purpose', label: app.tr('purpose'), value: item?.purpose },
-      { id: 'tags', label: app.tr('templateTagsInput'), value: item?.tags.join(', ') },
-      { id: 'body', type: 'textarea', label: app.tr('systemPrompt'), value: item?.body },
+      ...(item ? [] : [
+        { id: 'name', label: app.tr('name') },
+        { id: 'category', label: app.tr('templateCategory') },
+      ]),
+      { id: 'language', label: app.tr('language'), value: item ? '' : app.language },
+      { id: 'body', type: 'textarea', label: app.tr('systemPrompt') },
     ], async fields => {
-      await app.api('template.save', {
-        id: item?.id ?? crypto.randomUUID(), name: fields.name, purpose: fields.purpose, body: fields.body,
-        category: fields.category?.trim() || undefined,
-        tags: fields.tags?.split(/[,，]/u).map(tag => tag.trim()).filter(Boolean),
+      if (item && (!fields.language || item.variants?.some(variant => variant.language?.toLowerCase() === fields.language!.trim().toLowerCase()))) {
+        throw new Error(app.tr('duplicatePromptLanguage'));
+      }
+      const saved = await app.api<Template>('template.save', {
+        id: item?.id ?? crypto.randomUUID(), name: fields.name,
+        category: fields.category?.trim() || undefined, language: fields.language?.trim(), body: fields.body,
+        createLanguageOnly: Boolean(item),
       });
       await app.refresh();
+      if (saved.path) open(saved.path, false);
     });
   }
-  body.append(button(app.tr('addTemplate'), event => edit(event.currentTarget as HTMLElement), 'plus'), rows);
+  const add = button(app.tr('addTemplate'), event => create(event.currentTarget as HTMLElement), 'plus', 'window-action');
   let stamp = '';
   return { key: '', update: () => {
-    const next = JSON.stringify(app.state?.templates);
+    const templates = app.state?.templates ?? [];
+    const next = JSON.stringify([app.language, templates]);
     if (stamp === next) return;
     stamp = next;
-    rows.replaceChildren(...(app.state?.templates ?? []).map(item => {
-      const row = element('div', 'setting-row setting-entry');
-      const text = element('div', 'setting-text');
-      text.append(element('span', '', item.name),
-        element('span', 'setting-detail', [item.category, item.purpose, ...item.tags].filter(Boolean).join(' · ')));
-      const actions = element('div', 'setting-actions');
-      actions.append(
-        button(app.tr('edit'), event => {
+    rows.replaceChildren();
+    for (const source of ['bundled', 'user'] as const) {
+      const items = templates.filter(item => (item.source ?? 'user') === source);
+      if (!items.length && source === 'bundled') continue;
+      const section = element('section', 'prompt-group');
+      const heading = element('div', 'skill-entry-line prompt-group-heading', app.tr(source === 'bundled' ? 'bundledPrompts' : 'customPrompts'));
+      if (source === 'user') heading.append(add);
+      section.append(heading);
+      for (const item of items) {
+        const row = element('div', 'prompt-entry');
+        row.dataset.promptId = item.id;
+        const variants = item.variants ?? [];
+        const locale = app.language.toLowerCase();
+        const preferred = variants.find(variant => variant.language?.toLowerCase() === locale)
+          ?? variants.find(variant => variant.language?.split('-')[0] === locale.split('-')[0])
+          ?? variants.find(variant => variant.language?.split('-')[0] === 'en') ?? variants[0];
+        const title = item.id === 'mokrew-default' ? app.tr('defaultPrompt') : item.name;
+        const label = button(title, () => { if (preferred) open(preferred.path, source === 'bundled') }, undefined, 'skill-entry-open');
+        label.replaceChildren(icon('file-text'), element('strong', 'skill-entry-name', title));
+        label.disabled = !preferred;
+        const line = element('div', 'skill-entry-line');
+        line.append(label);
+        if (source === 'user') line.append(button(app.tr('more'), event => {
           const anchor = event.currentTarget as HTMLElement;
-          app.act(async () => edit(anchor, await app.api<Template>('template.show', { id: item.id })));
-        }, 'pencil-line'),
-        button(app.tr('delete'), event => app.popups.menu(event.currentTarget as HTMLElement, [
-          { label: app.tr('delete') + ' ' + item.name, danger: true, run: () => app.act(async () => {
-            await app.api('template.remove', { id: item.id });
-            await app.refresh();
-          }) },
-        ]), 'trash-2'));
-      row.append(text, actions);
-      return row;
-    }));
+          app.popups.menu(anchor, [
+            { label: app.tr('addPromptLanguage'), run: () => create(anchor, item) },
+            { label: app.tr('delete') + ' ' + item.name, danger: true, run: () => app.act(async () => {
+              await app.api('template.remove', { id: item.id, version: item.entryVersion });
+              await app.refresh();
+            }) },
+          ]);
+        }, 'ellipsis', 'window-action'));
+        const versions = element('div', 'prompt-versions');
+        for (const variant of variants) {
+          const name = variant.language ?? app.tr('unknownPromptLanguage');
+          const control = button(name, () => open(variant.path, source === 'bundled'), undefined, 'tool-file-link');
+          control.title = variant.name;
+          versions.append(control);
+        }
+        row.append(line, versions);
+        section.append(row);
+      }
+      if (!items.length) section.append(element('div', 'navigator-feedback muted', app.tr('none')));
+      rows.append(section);
+    }
   } };
 }
 

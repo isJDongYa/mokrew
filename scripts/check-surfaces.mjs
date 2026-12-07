@@ -1486,8 +1486,8 @@ try {
       }
       const input = latest.content === 'Make a visible change' ? [
         ['terminal_run', { command: toolCommand }],
-        ['file_write', { path: 'notes-effect.txt', content: 'retained' }],
-        ['browser_type', { id: sideEffectsPage, text: ' and retained' }],
+        ['file_write', { path: 'notes-effect.txt', mode: 'create', content: 'retained' }],
+        ['browser_act', { id: sideEffectsPage, action: 'type', text: ' and retained' }],
         ['file_read', { path: 'reading-preview.md' }],
         ['file_search', { path: 'tool-fixtures/matches.txt', query: 'Preview hit' }],
         ['file_list', { path: 'tool-fixtures' }],
@@ -2370,6 +2370,30 @@ try {
   await until(async () => (await errorsInConversation()).length === 2, 'both exact errors are preserved on reload');
   assert.equal(modelDirectoryLookups, 0);
   console.log('Local provider catalog, model-specific effort, and persisted provider errors verified without remote directory requests');
+
+  const customPrompt = await runtime.dispatch('template.save', {
+    id: 'surface-prompt', name: 'Surface prompt', language: 'en', body: 'Follow the surface prompt.',
+  });
+  await rail('templates');
+  const bundledPrompt = 'document.querySelector(\'[data-prompt-id="mokrew-default"] [title="PROMPT.zh-CN.md"]\')';
+  await until(() => evaluate(`Boolean(${bundledPrompt})`), 'system prompt sidebar lists the built-in language files');
+  const attachedEditor = text => `monaco.editor.getEditors().find(editor => editor.getDomNode()?.isConnected
+    && editor.getValue().includes(${JSON.stringify(text)}))`;
+  const bundledEditor = attachedEditor('你是墨伴的任务执行者');
+  await evaluate(`${bundledPrompt}.click()`);
+  await until(() => evaluate(`Boolean(${bundledEditor}?.getOption(monaco.editor.EditorOption.readOnly))`),
+    'built-in prompt opens as a read-only Markdown file');
+  const customPromptButton = 'document.querySelector(\'[data-prompt-id="surface-prompt"] .skill-entry-open\')';
+  if (!await evaluate(`Boolean(${customPromptButton})`)) await rail('templates');
+  await until(() => evaluate(`Boolean(${customPromptButton})`), 'system prompt sidebar lists the custom prompt');
+  await evaluate(`${customPromptButton}.click()`);
+  const customEditor = attachedEditor('Follow the surface prompt.');
+  await until(() => evaluate(`${customEditor}?.getOption(monaco.editor.EditorOption.readOnly) === false`),
+    'custom language file opens in the editable Markdown editor');
+  await evaluate(`${customEditor}.setValue('Follow the surface prompt. Edited in the workbench.');`);
+  await evaluate(`${customEditor}.getDomNode().closest('.editor-pane').querySelector('.editor-tools button:last-child').click()`);
+  await until(() => readFileSync(customPrompt.path, 'utf8').includes('Edited in the workbench.'), 'custom prompt saves to its language file');
+  console.log('System prompt sidebar opens language files, protects bundled prompts, and saves custom prompts');
 
   const other = await fetch(root + '/json/new?about%3Ablank', { method: 'PUT' }).then(result => result.json());
   await runtime.dispatch('browser.close', { id: attached.id });

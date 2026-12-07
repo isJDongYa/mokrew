@@ -5,7 +5,7 @@ export const dockNumbers = [1, 2, 3, 4, 5, 6, 7, 8] as const;
 export type DockNumber = typeof dockNumbers[number];
 const minimumSpan = 600;
 const defaultAssignments = {
-  sessions: 1, session: 2, files: 1, search: 1, approvals: 1, skills: 1, editor: 3, terminal: 4, browser: 3, archived: 2, growth: 2,
+  sessions: 1, session: 2, files: 1, search: 1, approvals: 1, skills: 1, templates: 1, editor: 3, terminal: 4, browser: 3, archived: 2, growth: 2,
 } as const satisfies Record<string, DockNumber>;
 export type WindowKind = keyof typeof defaultAssignments;
 export interface WindowDock {
@@ -144,7 +144,7 @@ function expose(layout: WindowLayout, dock: WindowDock): void {
 
 export function upgradeWindowLayout(saved: WindowLayout): WindowLayout {
   if (!saved.assignments || typeof saved.assignments !== 'object' || Array.isArray(saved.assignments)) return saved;
-  const missing = (['approvals', 'skills'] as const).filter(window => !Object.hasOwn(saved.assignments, window));
+  const missing = (['approvals', 'skills', 'templates'] as const).filter(window => !Object.hasOwn(saved.assignments, window));
   const layout = missing.length ? { ...saved, assignments: {
     ...saved.assignments, ...Object.fromEntries(missing.map(window => [window, defaultAssignments[window]])),
   } } : saved;

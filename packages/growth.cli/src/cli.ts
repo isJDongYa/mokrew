@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { basename, join } from 'node:path';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { basename, join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
@@ -36,7 +36,7 @@ const permissionMode = option('permission-mode', '新会话权限，默认 read-
 const scope = option('scope', '设置范围，默认 runtime', 'scope');
 const provider = option('provider', 'Provider ID', 'id');
 const replace = option('replace-last', '替换最后一条开轮用户消息');
-const attach = option('attach', '上传本地文件作为附件，可重复', 'path', true);
+const attach = option('attach', '引用本地文件或目录，可重复', 'path', true);
 const reference = option('resource', '引用已保存的资源，可重复', 'id', true);
 const keyStdin = option('key-stdin', '从标准输入读取 API Key，空输入表示无认证');
 const providerOptions = [name, option('url', 'API 地址', 'url'), option('protocol', '请求协议', 'protocol'), keyStdin];
@@ -80,15 +80,14 @@ const modelOpts = [
   option('thinking-budget', '思考 token 预算', 'tokens'),
 ];
 
-async function references(client: Client, input: Parsed): Promise<ConversationReference[]> {
-  const uploaded: ConversationReference[] = [];
-  for (const path of repeated(input, 'attach')) {
-    const resource = await client.call<{ id: string }>('resource.upload', {
-      name: basename(path), base64: readFileSync(path).toString('base64'), workspace: value(input, 'workspace'),
-    });
-    uploaded.push({ kind: 'resource', id: resource.id, name: basename(path) });
-  }
-  return [...uploaded, ...repeated(input, 'resource').map(id => ({ kind: 'resource' as const, id })),
+function references(input: Parsed): ConversationReference[] {
+  const local = repeated(input, 'attach').map((reference): ConversationReference => {
+    const path = realpathSync(reference);
+    const file = statSync(path);
+    if (!file.isFile() && !file.isDirectory()) throw new Error('请选择本地文件或目录 ' + reference);
+    return { kind: file.isDirectory() ? 'directory' : 'file', path, name: basename(path), workspaceId: value(input, 'workspace') };
+  });
+  return [...local, ...repeated(input, 'resource').map(id => ({ kind: 'resource' as const, id })),
     ...repeated(input, 'skill').map(id => ({ kind: 'skill' as const, id }))];
 }
 
@@ -97,7 +96,7 @@ function pendingApproval(turn?: Turn) {
   if (turn?.status !== 'waiting') return;
   const call = turn.steps.flatMap(step => step.kind === 'assistant' ? step.tools : []).find(tool => tool.state === 'permission');
   const request = call?.authorization;
-  if (!call || !request || !('targets' in request)) return;
+  if (!call || !request) return;
   return { turnId: turn.id, callId: call.id, approvalId: request.id, tool: call.name, input: call.input,
     targets: request.targets, directoryTargets: request.directoryTargets, once: request.once };
 }
@@ -182,7 +181,7 @@ const message: Command = {
     if (steering && !turn) throw new Error('此会话没有活动轮次');
     const receipt = await client.call<Receipt>('message.send', {
       session: target, workspace: value(input, 'workspace'), text: bodyOf(input),
-      template: value(input, 'template'), language: value(input, 'language'), references: await references(client, input), permissionMode: permission,
+      template: value(input, 'template'), language: value(input, 'language'), references: references(input), permissionMode: permission,
       mode: steering ? 'steer' : replacing ? 'replace' : 'send', turnId: turn, requestId,
     }, signal);
     return waitReply(client, receipt, input, signal);
@@ -364,10 +363,15 @@ commands.push(
     input => ({ ...draftTarget(input, 'message'), body: bodyOf(input) }), 'draft.add'),
   rpc('draft message copy-last', '', '复制最近的开轮用户消息', [session],
     input => ({ ...draftTarget(input, 'message'), session: value(input, 'session') ?? required(input, 0, '会话') }), 'draft.copy'),
-  { path: ['draft', 'message', 'attach'], usage: '', description: '添加文件、资源或技能引用', options: [...messageDraft, attach, reference, skillReference],
-    async run(client, input, signal) { return client.call('draft.attach', { ...draftTarget(input, 'message'), references: await references(client, input) }, signal) } },
-  rpc('draft message detach', '<resource-id> ...', '移除引用', messageDraft,
-    input => ({ ...draftTarget(input, 'message'), ids: [required(input), ...input.positional.slice(1)] }), 'draft.detach'),
+  rpc('draft message attach', '', '添加文件、资源或技能引用', [...messageDraft, attach, reference, skillReference],
+    input => ({ ...draftTarget(input, 'message'), references: references(input) }), 'draft.attach'),
+  rpc('draft message detach', '<path-or-id> ...', '移除本地路径、资源或技能引用', messageDraft, input => {
+    const ids = [required(input), ...input.positional.slice(1)];
+    const paths = ids.map(id => {
+      try { return realpathSync(id) } catch { return resolve(id) }
+    });
+    return { ...draftTarget(input, 'message'), ids, paths };
+  }, 'draft.detach'),
   { path: ['draft', 'message', 'send'], usage: '', description: '提交消息草稿', options: [...messageDraft, replace, language, option('queue', '受理后立即返回')],
     async run(client, input, signal) {
       const receipt = await client.call<Receipt>('draft.submit', {

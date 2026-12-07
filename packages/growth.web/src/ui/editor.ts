@@ -415,7 +415,7 @@ export function createEditorPanel(app: Workbench, tab: Tab, host: HTMLElement): 
     if (!value || value.text === value.original) return;
     const content = value.text;
     app.act(async () => {
-      const result = await invoke(app, 'file_write', { path, content, version: value.version, encoding: value.encoding }, tab.workspaceId);
+      const result = await invoke(app, 'file_write', { path, mode: 'replace', content, version: value.version, encoding: value.encoding }, tab.workspaceId);
       value.version = output<{ version: string }>(result).version;
       value.original = content;
       remember();

@@ -8,7 +8,8 @@
       "version": 1,
       "interaction": "mixed",
       "operations": [
-        "tool.invoke"
+        "tool.invoke",
+        "tool.catalog"
       ]
     },
     {
@@ -77,6 +78,16 @@
           "editorRoot"
         ]
       }
+    },
+    {
+      "trait": {
+        "id": "mokrew.templates.editor",
+        "version": 1,
+        "interaction": "call",
+        "operations": [
+          "editorRoot"
+        ]
+      }
     }
   ],
   "environment": [
@@ -105,6 +116,7 @@
   "optionalDependencies": [],
   "views": [],
   "actions": [
-    "tool.invoke"
+    "tool.invoke",
+    "tool.catalog"
   ]
 }

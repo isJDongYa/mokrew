@@ -82,7 +82,7 @@ export async function checkPdfAstDesktop(context) {
   const intermediate = await astNode(id, selected.nodeId);
   assert.match(JSON.stringify(intermediate.content.node.operands), new RegExp(afterEditor));
   assert.notEqual(intermediate.content.revision, sourceNode.content.revision);
-  const edit = target => tool('document_pdf_edit', { id, revision: intermediate.document.revision,
+  const edit = target => tool('document_edit', { id, revision: intermediate.document.revision,
     edit: { operation: 'replaceText', pageNumber: 1, target, text: afterAgent } });
   await assert.rejects(edit(selected), /revision|stale|版本|失效/iu, 'reject an obsolete AST selection with a current application revision');
   const edits = await edit(intermediate.content.node.editTarget);
@@ -95,7 +95,7 @@ export async function checkPdfAstDesktop(context) {
   assert.deepEqual(readFileSync(path), original);
   const replace = (target, text) => ({ operation: 'replaceText', pageNumber: 1, target, text });
   const latest = committed.content.node.editTarget;
-  await assert.rejects(tool('document_pdf_edit', { id, revision: committed.document.revision,
+  await assert.rejects(tool('document_edit', { id, revision: committed.document.revision,
     edit: { operation: 'batch', edits: [
       replace(latest, 'TEMPORARY PARTIAL EDIT'),
       replace({ ...latest, nodeId: latest.nodeId + '-invalid' }, 'UNREACHABLE'),

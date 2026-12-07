@@ -393,6 +393,11 @@ export function createComposer(app: Workbench, id: string | undefined, accepted:
     draft.update?.();
     try {
       for (const file of files) {
+        const path = app.localRuntime ? window.mokrew?.localFilePath?.(file) : undefined;
+        if (path) {
+          appendReferences([{ kind: 'file', path, name: file.name, workspaceId: attachmentWorkspace() }]);
+          continue;
+        }
         const asset = await app.upload(file, attachmentWorkspace());
         uploaded.set(asset.id, asset);
         appendReferences([{ kind: 'resource', id: asset.id, name: asset.name }]);

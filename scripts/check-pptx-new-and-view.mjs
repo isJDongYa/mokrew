@@ -26,7 +26,7 @@ test('PPTX-E030 and E031 create a valid blank deck, write native content and sav
     const call = (action, args) => runtime.dispatch(action, { ...scope, ...args });
     const name = 'New native dispatch.pptx';
     const path = join(workspacePath, name);
-    const invoke = () => call('tool.invoke', { name: 'document_create_pptx', input: { path } });
+    const invoke = () => call('tool.invoke', { name: 'document_create', input: { path } });
     const result = await invoke();
     assert.ok(result.ok, JSON.stringify(result));
     const blank = readFileSync(path);

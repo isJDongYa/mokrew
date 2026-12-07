@@ -3160,3 +3160,6 @@ button.worksheet-slicer-item { color:inherit; cursor:pointer; text-align:start; 
 .worksheet-crop-frame .worksheet-drawing-handle[data-x="right"] { transform: none }
 .worksheet-crop-frame .worksheet-drawing-handle[data-y="top"] { top: 0 }
 .worksheet-crop-frame .worksheet-drawing-handle[data-y="bottom"] { bottom: 0 }
+.prompt-group-heading { justify-content: space-between; padding: 8px; color: var(--muted); font-size: 12px }
+.prompt-entry { padding: 0 6px 6px; min-inline-size: 0 }
+.prompt-versions { display: flex; flex-wrap: wrap; gap: 6px; padding-inline-start: 24px }
