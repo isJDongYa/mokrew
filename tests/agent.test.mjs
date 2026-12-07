@@ -433,8 +433,8 @@ test('the session keeps its locale and renders workspace fields while the messag
   assert.equal(received[0].latest, completed.turn.input.prompt + permissionBlock('read-only'));
   assert.ok(received[0].system.includes(workspaceBlock(workspace)));
   assert.doesNotMatch(received[0].system, /\{\{/u);
-  assert.match(received[0].system, /Session permissions and workspace/);
-  assert.equal(received[0].system.match(/^## \d+\./gm).length, 8);
+  assert.match(received[0].system, /^## 1\. Role agreement\n\n/u);
+  assert.match(received[0].system, /^## 2\. Session permissions and workspace$/mu);
   assert.match(chat.systemPrompt, /Methods and tools/);
   assert.ok(!received[0].tools.includes('file_write'));
   await runtime.dispatch('session.permissionMode', { id: chat.id, mode: 'full' });
@@ -452,11 +452,11 @@ test('the session keeps its locale and renders workspace fields while the messag
   assert.match(received[2].system, /absolute `cwd`/);
   assert.equal((await runtime.dispatch('session.show', { id: chat.id })).workspaceId, workspace.id);
   const chinese = await runtime.dispatch('session.new', { language: 'zh-CN', name: '中文任务' });
-  assert.equal(chinese.systemPrompt.match(/^## \d+\./gm).length, 8);
   assert.match(chinese.systemPrompt, /^你是墨伴的任务执行者。/mu);
   const chineseRequest = await runtime.dispatch('message.send', { session: chinese.id, text: '检查系统提示词' });
   await runtime.dispatch('message.wait', { requestId: chineseRequest.requestId });
-  assert.match(received[3].system, /## 用户消息分段/u);
+  assert.match(received[3].system, /^## 1\. 岗位协议\n\n/u);
+  assert.match(received[3].system, /^## 3\. 用户消息分段$/mu);
   assert.doesNotMatch(received[3].system, /\{\{/u);
 
   const storedBeforeMerge = '这是已有会话保存的提示词正文。';
@@ -467,7 +467,12 @@ test('the session keeps its locale and renders workspace fields while the messag
   await runtime.dispatch('message.wait', { requestId: existingRequest.requestId });
   assert.equal(received[4].system, received[3].system);
 
+  const headings = [8, 5, 5, 3].flatMap((count, index) => {
+    const number = index + 1;
+    return ['## ' + number + '.', ...Array.from({ length: count }, (_, subindex) => '### ' + number + '.' + (subindex + 1))];
+  });
   for (const { system } of [received[0], received[3], received[4]]) {
+    assert.deepEqual(system.match(/^#{2,3} \S+/gmu), headings);
     for (const marker of ['[CURRENT PERMISSION MODE]', '[REFERENCES]', '[SKILL MUST USE]', '[USER REQUEST]',
       '[HISTORY SUMMARY ...]', '[/HISTORY SUMMARY]']) {
       assert.equal(system.split(marker).length, 2, `Expected one explanation of ${marker}`);
@@ -904,7 +909,7 @@ test('the runtime delegates a one-level subtask with a dedicated persisted promp
     }
     if (last.content.includes('child payload')) {
       const prompt = body.messages[0].content;
-      assert.ok(prompt.startsWith(childPrompt + '\n\n'));
+      assert.ok(prompt.startsWith('## 1. 岗位协议\n\n' + childPrompt + '\n\n## 2. 会话权限与工作区\n'));
       assert.match(prompt, /CURRENT PERMISSION MODE/);
       assert.ok(prompt.includes(workspaceBlock(workspace)));
       assert.equal(body.tools.some(tool => /^(session|subtask)_/u.test(tool.function.name)), false);
@@ -1001,7 +1006,7 @@ test('peer collaboration sends across workspaces, reads by turn and creates inde
   assert.ok(roots.every(session => !session.parentId));
   const plain = roots.find(session => session.name === 'Independent');
   assert.equal(plain.workspaceId, workspace.id);
-  assert.match(plain.systemPrompt, /## 1\. 岗位与职责/);
+  assert.match(plain.systemPrompt, /^## 1\. 岗位协议\n/u);
   const custom = roots.find(session => session.name === 'Selected');
   assert.equal(custom.workspaceId, workspace.id);
   assert.equal(custom.systemPrompt, 'Selected peer prompt.');
