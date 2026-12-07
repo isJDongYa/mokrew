@@ -426,6 +426,7 @@ test('Tasker freezes its locale and prompt while a message freezes its skill and
   const completed = await runtime.dispatch('message.wait', { requestId: work.requestId });
   assert.match(received[0].latest, /\[REFERENCES\][\s\S]*notes\.txt/);
   assert.match(received[0].latest, /\[SKILL MUST USE\][\s\S]*Original selected skill body/);
+  assert.match(received[0].latest, /\[USER REQUEST\]\nReview these references\n\[\/USER REQUEST\]/);
   assert.equal(received[0].latest, completed.turn.input.prompt + permissionBlock('read-only'));
   assert.ok(received[0].system.startsWith(chat.systemPrompt));
   const context = JSON.parse(received[0].system.split('[WORKSPACE]\n')[1].split('\n[/WORKSPACE]')[0]);
@@ -451,9 +452,18 @@ test('Tasker freezes its locale and prompt while a message freezes its skill and
   assert.deepEqual(JSON.parse(block.split('\n[/WORKSPACE]')[0]),
     { id: workspace.id, name: workspace.name, virtual: true, path: null, defaultCwd: null });
   assert.equal((await runtime.dispatch('session.show', { id: chat.id })).workspaceId, workspace.id);
-  const chinese = await runtime.dispatch('session.new', { language: 'zh-CN' });
+  const chinese = await runtime.dispatch('session.new', { language: 'zh-CN', name: '中文任务' });
   assert.equal(chinese.systemPrompt.match(/^## \d+\./gm).length, 8);
   assert.match(chinese.systemPrompt, /^你是墨伴的任务执行者。/mu);
+  const chineseRequest = await runtime.dispatch('message.send', { session: chinese.id, text: '检查系统提示词' });
+  await runtime.dispatch('message.wait', { requestId: chineseRequest.requestId });
+  assert.match(received[3].system, /## 用户消息分段/u);
+  for (const { system } of [received[0], received[3]]) {
+    for (const marker of ['[CURRENT PERMISSION MODE]', '[REFERENCES]', '[SKILL MUST USE]', '[USER REQUEST]',
+      '[HISTORY SUMMARY ...]', '[/HISTORY SUMMARY]']) {
+      assert.ok(system.includes(marker), `Missing system prompt guidance for ${marker}`);
+    }
+  }
   assert.equal((await runtime.dispatch('message.send', { requestId: work.requestId, text: 'Different retry' })).requestId, work.requestId);
 });
 
