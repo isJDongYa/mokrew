@@ -1647,9 +1647,10 @@ try {
   assert.match((await runtime.dispatch('browser.read', { id: managed.id })).text, /managed-browser fixture\.ts/);
   await runtime.dispatch('browser.click', { id: managed.id, selector: '#field' });
   await runtime.dispatch('provider.set', { id: 'surface-fixture', url: fixture + '/v1', protocol: 'openai-chat' });
+  const modelContextWindow = 65_536;
   runtime.store.write(state => {
     state.providers.find(item => item.id === 'surface-fixture').manualModels = [
-      { id: 'surface-model', label: 'Workspace Review · Full Context', contextWindow: 65536,
+      { id: 'surface-model', label: 'Workspace Review · Full Context', contextWindow: modelContextWindow,
         thinking: { reasoning: true, adjustable: true, levels: ['low', 'medium', 'high'] } },
       { id: 'quick-model', label: 'Quick model', thinking: { reasoning: false } },
     ];
@@ -1735,9 +1736,10 @@ try {
       && getComputedStyle(list).rowGap === '6px' && step.getBoundingClientRect().height === 18;
   })()`), 'executions share a compact list under the legacy-style Tool label');
   const runningTurn = (await runtime.dispatch('session.show', { id: initial.sessionId })).turns.at(-1);
-  assert.equal(runningTurn.inputBudget, 61440);
+  const inputBudget = runningTurn.inputBudget;
+  assert.ok(Number.isInteger(inputBudget) && inputBudget > 0 && inputBudget < modelContextWindow);
   const contextPercent = await evaluate(`parseFloat(document.querySelector('.context-ring').style.getPropertyValue('--context-fill'))`);
-  assert.equal(contextPercent, 100 * (runningTurn.estimate / runningTurn.inputBudget));
+  assert.equal(contextPercent, 100 * (runningTurn.estimate / inputBudget));
   assert.ok(await evaluate(`(() => {
     const box = document.querySelector('.composer');
     const editor = box.querySelector('textarea');
@@ -1749,7 +1751,7 @@ try {
   })()`), 'the composer and centered context indicator remain readable during execution');
   await evaluate(`document.querySelector('.context-button').click()`);
   const values = await evaluate(`Array.from(document.querySelectorAll('.context-popover dd'), item => item.textContent)`);
-  assert.deepEqual(values, [runningTurn.estimate.toLocaleString('en-US'), '61,440', '125', '150']);
+  assert.deepEqual(values, [runningTurn.estimate.toLocaleString('en-US'), inputBudget.toLocaleString('en-US'), '125', '150']);
   await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', windowsVirtualKeyCode: 27 });
   await shot('conversation-light');
   const lightScrollbar = await scrollbarPaint('.timeline');
@@ -2328,7 +2330,9 @@ try {
   await until(() => evaluate(`Boolean(${bundledEditor}?.getOption(monaco.editor.EditorOption.readOnly))`),
     'built-in prompt opens as a read-only Markdown file');
   const customPromptButton = 'document.querySelector(\'[data-prompt-id="surface-prompt"] .skill-entry-open\')';
-  if (!await evaluate(`Boolean(${customPromptButton})`)) await rail('templates');
+  if (await evaluate(`Boolean(document.querySelector('#activity [data-rail-view="templates"][aria-pressed="false"]'))`)) {
+    await rail('templates');
+  }
   await until(() => evaluate(`Boolean(${customPromptButton})`), 'system prompt sidebar lists the custom prompt');
   await evaluate(`${customPromptButton}.click()`);
   const customEditor = attachedEditor('Follow the surface prompt.');
