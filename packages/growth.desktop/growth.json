@@ -2,7 +2,14 @@
   "id": "mokrew.desktop",
   "version": "0.5.0",
   "entry": "./dist/index.js",
-  "provides": [],
+  "provides": [
+    {
+      "id": "mokrew.surface.entry",
+      "version": 1,
+      "interaction": "mixed",
+      "operations": ["dispatch", "cursor", "subscribe", "asset"]
+    }
+  ],
   "needs": [
     {
       "trait": {

@@ -16,16 +16,48 @@
         "id": "mokrew.entry",
         "version": 1,
         "interaction": "mixed",
-        "operations": [
-          "dispatch",
-          "snapshot",
-          "cursor",
-          "subscribe",
-          "recover",
-          "asset",
-          "acceptPeer"
-        ]
+        "operations": ["acceptPeer"]
       }
+    },
+    {
+      "trait": {
+        "id": "mokrew.surface.entry",
+        "version": 1,
+        "interaction": "mixed",
+        "operations": ["dispatch", "cursor", "subscribe", "asset"]
+      },
+      "provider": "mokrew.cli",
+      "optional": true
+    },
+    {
+      "trait": {
+        "id": "mokrew.surface.entry",
+        "version": 1,
+        "interaction": "mixed",
+        "operations": ["dispatch", "cursor", "subscribe", "asset"]
+      },
+      "provider": "mokrew.desktop",
+      "optional": true
+    },
+    {
+      "trait": {
+        "id": "mokrew.surface.entry",
+        "version": 1,
+        "interaction": "mixed",
+        "operations": ["dispatch", "cursor", "subscribe", "asset"]
+      },
+      "provider": "mokrew.web",
+      "optional": true
+    },
+    {
+      "trait": {
+        "id": "mokrew.surface.entry",
+        "version": 1,
+        "interaction": "mixed",
+        "operations": ["dispatch", "cursor", "subscribe", "asset"]
+      },
+      "provider": "mokrew.tui",
+      "optional": true
     }
   ],
   "environment": [],

@@ -58,3 +58,5 @@ export const extensions = trait<Pick<Extensions, 'display'>>('mokrew.extensions'
 
 export const entry = trait<Entry>('mokrew.entry', 'mixed', 'dispatch', 'snapshot', 'cursor', 'subscribe', 'recover', 'asset', 'acceptPeer');
 export const client = trait<ClientEntry>('mokrew.entry', 'mixed', 'dispatch', 'cursor', 'subscribe', 'asset');
+export const surfaceEntry = trait<ClientEntry>('mokrew.surface.entry', 'mixed', 'dispatch', 'cursor', 'subscribe', 'asset');
+export const peerEntry = trait<Pick<Entry, 'acceptPeer'>>('mokrew.entry', 'mixed', 'acceptPeer');

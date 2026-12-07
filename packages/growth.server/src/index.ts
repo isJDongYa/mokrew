@@ -7,7 +7,8 @@ import { extname, join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { unzipSync } from 'fflate';
 import { entryName } from '@mokrew/contracts/entries';
-import { entry } from '@mokrew/contracts/domain';
+import type { EntryName } from '@mokrew/contracts/entries';
+import { peerEntry, surfaceEntry } from '@mokrew/contracts/domain';
 import { officePasswordRequiredCode, pdfCertificateRequiredCode, pdfPasswordRequiredCode, pptxModifyPasswordRequiredCode } from '@mokrew/contracts/document-engine';
 import { pdfExternalXrefName, pdfExternalXrefRequiredCode } from '@mokrew/contracts/pdf-protection';
 import { isOfficeSaveConflictCode } from '@mokrew/contracts/document-version';
@@ -18,7 +19,12 @@ import type { Store } from '@mokrew/storage';
 import { themeCss } from '@mokrew/workbench/theme/theme';
 import type { Wiring } from '@mokrew/growth';
 import type { GrowthContext } from '@mokrew/growth/module';
-import type { Entry } from '@mokrew/growth.entry';
+import type { ClientEntry, Entry } from '@mokrew/growth.entry';
+
+interface ServerEntries {
+  acceptPeer: Entry['acceptPeer'];
+  client(name: EntryName): ClientEntry;
+}
 
 const webAssets = 'node_modules/@mokrew/growth.web/assets/';
 const vendor = createRequire(import.meta.url);
@@ -125,7 +131,7 @@ function staticFile(path: string, response: ServerResponse, material: ServerPlat
   return true;
 }
 
-function handle(business: Entry, token: string, httpEnabled: boolean, material: ServerPlatform['material'], ready: () => boolean) {
+function handle(entries: ServerEntries, token: string, httpEnabled: boolean, material: ServerPlatform['material'], ready: () => boolean) {
   return async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     res.setHeader('x-content-type-options', 'nosniff');
     res.setHeader('referrer-policy', 'no-referrer');
@@ -142,7 +148,7 @@ function handle(business: Entry, token: string, httpEnabled: boolean, material: 
       if (!key || typeof identity !== 'string' || !trustedOrigin(req)) { json(res, 401, { error: 'Peer 连接身份无效' }); return }
       try {
         const input = record(await bodyOf(req, 8192));
-        json(res, 200, { result: await business.acceptPeer(identity, key, input, cancellation.signal) });
+        json(res, 200, { result: await entries.acceptPeer(identity, key, input, cancellation.signal) });
       } catch (error) {
         const retry = error instanceof Error && 'status' in error && error.status === 409;
         json(res, retry ? 409 : 403, { error: errorText(error) });
@@ -155,12 +161,14 @@ function handle(business: Entry, token: string, httpEnabled: boolean, material: 
       if (!source) { json(res, 400, { error: '入口声明无效' }); return }
       if (req.method === 'POST' && path === '/api/action') {
         const document = record(await bodyOf(req));
-        const result = await business.dispatch(string(document.action, '操作 ID'), document.args ?? {}, cancellation.signal);
+        const action = string(document.action, '操作 ID');
+        const result = await entries.client(source).dispatch(action, document.args ?? {}, cancellation.signal);
         json(res, 200, { result });
         return;
       }
       if (req.method === 'GET' && path === '/api/events') {
-        const current = business.cursor();
+        const client = entries.client(source);
+        const current = client.cursor();
         res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', 'x-accel-buffering': 'no' });
         let latest = current;
         let sent = -1;
@@ -169,7 +177,7 @@ function handle(business: Entry, token: string, httpEnabled: boolean, material: 
           sent = latest.sequence;
           res.write('id: ' + latest.boot + ':' + sent + '\nevent: update\ndata: ' + JSON.stringify(latest) + '\n\n');
         };
-        const unsubscribe = business.subscribe(cursor => { latest = cursor; flush() });
+        const unsubscribe = client.subscribe(cursor => { latest = cursor; flush() });
         res.on('drain', flush);
         const timer = setInterval(() => { if (!res.writableNeedDrain) res.write(': keepalive\n\n') }, 15000);
         res.once('close', () => { clearInterval(timer); unsubscribe() });
@@ -178,7 +186,7 @@ function handle(business: Entry, token: string, httpEnabled: boolean, material: 
       }
       const asset = path.match(/^\/api\/resource\/([a-f0-9-]{36})$/);
       if (req.method === 'GET' && asset?.[1]) {
-        const { asset: resource, size, body } = business.asset(asset[1], cancellation.signal);
+        const { asset: resource, size, body } = entries.client(source).asset(asset[1], cancellation.signal);
         const safeImage = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(resource.mime);
         res.writeHead(200, {
           'content-type': safeImage ? resource.mime : 'application/octet-stream',
@@ -214,7 +222,7 @@ class RuntimeServer implements ServerEntry {
   private closing = false;
   private closeTask?: Promise<void>;
 
-  constructor(private readonly business: Entry, private readonly store: Store) {}
+  constructor(private readonly entries: ServerEntries, private readonly store: Store) {}
 
   listen(options: ServerOptions | undefined, platform: ServerPlatform): Promise<ServerConnection> {
     if (this.closing) throw new Error('服务端正在退出');
@@ -247,7 +255,7 @@ class RuntimeServer implements ServerEntry {
         socket = join(temp, 'runtime.sock');
       }
       const ready = () => this.listening !== undefined && !this.closing;
-      const local = await platform.listen(handle(this.business, token, false, platform.material, ready), { path: socket });
+      const local = await platform.listen(handle(this.entries, token, false, platform.material, ready), { path: socket });
       servers.push(local);
       if (process.platform !== 'win32') chmodSync(socket, 0o600);
 
@@ -259,7 +267,7 @@ class RuntimeServer implements ServerEntry {
         throw new Error('非本机监听需要 TLS 证书和私钥');
       }
       const tls = secure ? { cert: readFileSync(listener.cert!), key: readFileSync(listener.key!) } : undefined;
-      const server = await platform.listen(handle(this.business, token, true, platform.material, ready),
+      const server = await platform.listen(handle(this.entries, token, true, platform.material, ready),
         { host, port: listener.port ?? 4321 }, tls);
       servers.push(server);
 
@@ -303,7 +311,10 @@ class RuntimeServer implements ServerEntry {
 }
 
 export function start(wiring: Wiring, { store }: GrowthContext) {
-  return new RuntimeServer(wiring.use(entry), store);
+  return new RuntimeServer({
+    acceptPeer: wiring.use(peerEntry).acceptPeer,
+    client: name => wiring.use(surfaceEntry, 'mokrew.' + name),
+  }, store);
 }
 export function quiesce(owner: RuntimeServer) { owner.quiesce() }
 export function release(owner: RuntimeServer) { return owner.close() }

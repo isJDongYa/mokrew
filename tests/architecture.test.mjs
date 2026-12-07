@@ -571,28 +571,49 @@ test('workbench event snapshots and scoped bytes use the selected entry with the
   const host = await Host.open(home);
   const stop = new AbortController();
   try {
-    const headers = { authorization: 'Bearer ' + host.token, 'x-mokrew-entry': 'tui' };
-    const before = await host.runtime.dispatch('runtime.snapshot', {}, undefined, 'web');
+    const headers = { authorization: 'Bearer ' + host.token };
+    const bound = (consumer, provider, contract) => host.runtime.tree.seed.facts().some(fact =>
+      fact.consumer === consumer && fact.provider === provider && fact.requirement.need.trait.id === contract && fact.state === 'active');
+    const assertEntry = name => {
+      const surface = 'mokrew.' + name;
+      assert.ok(bound('mokrew.server', surface, 'mokrew.surface.entry'), 'Server binds ' + surface);
+      assert.ok(bound(surface, 'mokrew.entry', 'mokrew.entry'), surface + ' binds the business entry');
+    };
+    const dispatch = async (action, args, entry) => {
+      const response = await fetch(host.address.url + '/api/action', {
+        method: 'POST', headers: { ...headers, 'content-type': 'application/json', ...(entry && { 'x-mokrew-entry': entry }) },
+        body: JSON.stringify({ action, args }),
+      });
+      assert.equal(response.status, 200);
+      return (await response.json()).result;
+    };
+    const before = await dispatch('runtime.snapshot', {});
+    assertEntry('web');
     const received = [];
-    const response = await fetch(host.address.url + '/api/events', { headers, signal: stop.signal });
+    const response = await fetch(host.address.url + '/api/events', {
+      headers: { ...headers, 'x-mokrew-entry': 'tui' }, signal: stop.signal,
+    });
     assert.equal(response.status, 200);
     const read = response.body.getReader();
     const parse = eventReader(cursor => received.push(cursor));
     parse((await read.read()).value);
     assert.deepEqual(received.at(-1), before.cursor);
-    const asset = await host.runtime.dispatch('resource.upload', { name: 'fixture.txt', base64: Buffer.from('scoped asset').toString('base64') },
-      undefined, 'desktop');
+    assertEntry('tui');
+    const asset = await dispatch('resource.upload', { name: 'fixture.txt', base64: Buffer.from('scoped asset').toString('base64') }, 'desktop');
+    assertEntry('desktop');
     parse((await read.read()).value);
-    const after = await host.runtime.dispatch('runtime.snapshot', {}, undefined, 'cli');
+    const after = host.runtime.snapshot();
     assert.equal(after.cursor.boot, before.cursor.boot);
     assert.ok(after.cursor.sequence > before.cursor.sequence);
     assert.deepEqual(received.at(-1), after.cursor);
-    assert.equal((await fetch(host.address.url + '/api/resource/' + asset.id)).status, 401);
-    const file = await fetch(host.address.url + '/api/resource/' + asset.id, { headers });
+    const resourceUrl = host.address.url + '/api/resource/' + asset.id;
+    assert.equal((await fetch(resourceUrl, { headers: { 'x-mokrew-entry': 'cli' } })).status, 401);
+    assert.equal(bound('mokrew.server', 'mokrew.cli', 'mokrew.surface.entry'), false);
+    assert.equal(bound('mokrew.cli', 'mokrew.entry', 'mokrew.entry'), false);
+    const file = await fetch(resourceUrl, { headers: { ...headers, 'x-mokrew-entry': 'cli' } });
     assert.equal(await file.text(), 'scoped asset');
+    assertEntry('cli');
     await read.cancel();
-    assert.ok(['cli', 'desktop', 'web', 'tui'].every(name => host.runtime.tree.seed.facts()
-      .some(fact => fact.consumer === 'mokrew.' + name && fact.provider === 'mokrew.entry' && fact.state === 'active')));
   } finally { stop.abort(); await host.close() }
 });
 
