@@ -7,7 +7,6 @@ import {
   normalizeText,
   padLineText,
   renderLine,
-  type Line,
   type TextInput,
 } from './text.js';
 import type { Widget } from './widgets.js';

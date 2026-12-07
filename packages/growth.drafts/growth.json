@@ -60,13 +60,7 @@
         "id": "mokrew.model",
         "version": 1,
         "interaction": "mixed",
-        "operations": [
-          "info",
-          "request",
-          "setProvider",
-          "snapshot",
-          "validateSelection"
-        ]
+        "operations": ["setProvider", "validateSelection"]
       }
     },
     {

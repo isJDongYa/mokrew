@@ -3,7 +3,6 @@ import type { Input, Session, ToolCall, Turn } from '@mokrew/contracts/schema';
 import { referenceLabel } from '@mokrew/contracts/references';
 import type { TuiLineViewport, TuiSurface } from '@mokrew/contracts/tui';
 import type { Label, Snapshot } from '@mokrew/workbench/workbench-ui';
-import { activeTurn } from '@mokrew/workbench/session-ui';
 import type { Tone } from './view.js';
 
 export interface Row { text: string; tone?: Tone; wide?: boolean }
@@ -166,9 +165,4 @@ export class ConversationBody {
       },
     };
   }
-}
-
-export function currentTurn(snapshot: Snapshot, id?: string) {
-  const session = snapshot.sessions.find(item => item.id === id && !item.archive);
-  return activeTurn(session);
 }

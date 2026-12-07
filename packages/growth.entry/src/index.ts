@@ -1,4 +1,4 @@
-import { browser, documentState, environment, extensions, mcp, model, peers, resources, session, settings, templates, terminals, toolkit, workspace } from '@mokrew/contracts/domain';
+import { browser, documentState, environment, extensions, mcp, modelSnapshot, peers, resources, session, settings, templates, terminals, toolkit, workspace } from '@mokrew/contracts/domain';
 import { record } from '@mokrew/contracts/schema';
 import type { Operation } from '@mokrew/contracts/operations';
 import type { EventCursor } from '@mokrew/contracts/entries';
@@ -12,7 +12,7 @@ import type { GrowthContext } from '@mokrew/growth/module';
 function sources(wiring: Wiring) {
   return {
     workspace: wiring.use(workspace), templates: wiring.use(templates), resources: wiring.use(resources),
-    model: wiring.use(model), toolkit: wiring.use(toolkit), session: wiring.use(session), settings: wiring.use(settings),
+    model: wiring.use(modelSnapshot), toolkit: wiring.use(toolkit), session: wiring.use(session), settings: wiring.use(settings),
     mcp: wiring.use(mcp), browser: wiring.use(browser), terminals: wiring.use(terminals),
     peers: wiring.use(peers), extensions: wiring.use(extensions), documents: wiring.use(documentState), environment: wiring.use(environment),
   };

@@ -1,8 +1,7 @@
 import { describeTool as describe, toolSession, toolTitle as titleForTool } from '@mokrew/workbench/tool-ui';
 export { approvalCapability } from '@mokrew/workbench/tool-ui';
 import { array, integer, obj, str } from '@mokrew/contracts/json-values';
-import type { ApprovalTarget, ResultView, Session, ToolCall, ToolResult } from '@mokrew/contracts/schema';
-import type { Label } from '@mokrew/workbench/workbench-ui';
+import type { ResultView, Session, ToolCall, ToolResult } from '@mokrew/contracts/schema';
 import { structuredToolOutput, toolFields } from './conversation-tool-output.js';
 import { button, element, icon, resourceIcon, updateIconButton } from './dom.js';
 import { workspacePathLabel } from './file-search-hit.js';

@@ -17,7 +17,7 @@ import type { Language, Label, Snapshot } from '@mokrew/workbench/workbench-ui';
 import type { Resource, ResultView, Session, ToolResult, WorkbenchRecord } from '@mokrew/contracts/schema';
 import type { ConversationReference } from '@mokrew/contracts/references';
 import { referenceKey, referenceLabel } from '@mokrew/contracts/references';
-import { Popups, button, cursor, element, field, icon, input, resourceIcon } from './dom.js';
+import { Popups, button, cursor, element, field, input, resourceIcon } from './dom.js';
 import type { Anchor, MenuAction } from './dom.js';
 import { createSessionView, createTreeView } from './conversation.js';
 import type { ComposerDraft, DraftInput } from './composer.js';

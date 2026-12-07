@@ -24,22 +24,4 @@ export function themeCss(): string {
       + '--muted:color-mix(in srgb,var(--text) 58%,transparent);}';
   }).join('\n');
 }
-export function terminalColor(hex: string, depth: number, background = false): string {
-  if (depth < 4) return '';
-  const channels = hex.match(/[\da-f]{2}/gi);
-  if (!channels || channels.length !== 3) return '';
-  const components = channels.map(value => Number.parseInt(value, 16));
-  const prefix = background ? 48 : 38;
-  if (depth >= 24) return '\x1b[' + prefix + ';2;' + components.join(';') + 'm';
-  if (depth >= 8) {
-    const [red, green, blue] = components.map(value => Math.round(value / 51));
-    return '\x1b[' + prefix + ';5;' + (16 + 36 * red! + 6 * green! + blue!) + 'm';
-  }
-  const [red, green, blue] = components;
-  const mean = (red! + green! + blue!) / 3;
-  const bright = Math.max(...components) > 180 ? 60 : 0;
-  const primary = (red! >= mean ? 1 : 0) + (green! >= mean ? 2 : 0) + (blue! >= mean ? 4 : 0);
-  const index = Math.max(...components) - Math.min(...components) < 22 ? (mean < 128 ? 0 : 7) : primary;
-  return '\x1b[' + ((background ? 40 : 30) + index + bright) + 'm';
-}
 export function editorThemeName(theme: Theme): string { return 'echo-workbench-' + theme }

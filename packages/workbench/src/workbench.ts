@@ -357,10 +357,6 @@ export function resize(visible: SizedDock[], active: SizedDock, direction: Direc
   }
 }
 
-export function docksBelowThreshold(layout: Layout, active: Dock, direction: Direction, delta: number, threshold: number): Dock[] {
-  return shrinkingDocks(layout.visible, active, direction, delta, threshold);
-}
-
 export function shrinkingDocks<T extends SizedDock>(visible: T[], active: T, direction: Direction, delta: number, threshold: number): T[] {
   const { leading, trailing, horizontal } = boundaryDocks(visible, active, direction);
   if (!leading.length || !trailing.length || !delta) return [];
