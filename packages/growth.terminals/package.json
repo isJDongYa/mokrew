@@ -16,11 +16,12 @@
     }
   },
   "dependencies": {
-    "@mokrew/contracts": "0.5.0"
+    "@mokrew/contracts": "0.5.0",
+    "sh-syntax": "0.8.7"
   },
   "devDependencies": {
-    "@mokrew/growth.environment": "0.5.0",
     "@mokrew/growth": "0.5.0",
+    "@mokrew/growth.environment": "0.5.0",
     "@mokrew/growth.tools": "0.5.0",
     "node-pty": "1.1.0"
   },

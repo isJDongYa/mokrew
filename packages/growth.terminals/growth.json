@@ -83,6 +83,14 @@
   "environment": [
     {
       "trait": {
+        "id": "sand.process.probe",
+        "version": 1,
+        "interaction": "call",
+        "operations": ["probeCommand"]
+      }
+    },
+    {
+      "trait": {
         "id": "sand.file",
         "version": 1,
         "interaction": "call",
@@ -120,7 +128,6 @@
     "terminal"
   ],
   "tools": [
-    "terminal_query",
     "terminal_run"
   ],
   "actions": [

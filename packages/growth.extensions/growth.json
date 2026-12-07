@@ -30,7 +30,6 @@
           "available",
           "prepare",
           "compactResult",
-          "isReadOnly",
           "scope",
           "setOutput",
           "register",

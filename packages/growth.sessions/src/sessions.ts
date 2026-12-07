@@ -50,6 +50,7 @@ function toolsIn(turn: Turn): ToolCall[] {
 function completeCall(call: ToolCall, result: ToolResult): void {
   call.state = 'done';
   call.result = result;
+  delete call.readOnly;
   if (!authorization(call)?.decision) delete call.authorization;
   delete call.uncertainty;
 }
@@ -145,7 +146,7 @@ export class Sessions {
   constructor(readonly store: Store, readonly catalog: Pick<Catalog, 'template' | 'readSkill' | 'readSkillFile'
     | 'workspace' | 'selected' | 'refresh' | 'restoreIn'>,
     readonly resources: Pick<Resources, 'get' | 'bytes' | 'create' | 'describe'>,
-    readonly toolkit: Pick<ToolKit, 'compactResult' | 'isReadOnly' | 'scope' | 'setOutput' | 'register' | 'path'>,
+    readonly toolkit: Pick<ToolKit, 'compactResult' | 'scope' | 'setOutput' | 'register' | 'path'>,
     readonly agent: Pick<Agent, 'request' | 'title' | 'tool'>) {
     toolkit.setOutput((context, _channel, chunk) => {
       const id = context.session.id;
@@ -226,7 +227,7 @@ export class Sessions {
       return target;
     });
     const active = current(updated);
-    if (cancelRunning && active && toolsIn(active).some(call => call.state === 'running' && !this.toolkit.isReadOnly(call.name))) {
+    if (cancelRunning && active && toolsIn(active).some(call => call.state === 'running' && !call.readOnly)) {
       return this.stop(updated.id, '停用', active.id);
     }
     this.kick(updated.id);
@@ -254,7 +255,7 @@ export class Sessions {
 
     const selection = decision === 'allow' && !request.once ? approvalSelection(args) : undefined;
     if (decision === 'allow') {
-      const context: ToolContext = { session: source, turnId, callId, callIndex: toolsIn(turn).indexOf(call), signal };
+      const context: ToolContext = { session: source, turnId, callId, callIndex: toolsIn(turn).indexOf(call), authorization: request, signal };
       const targets = approvalTargets(this.agent.tool(call.name, call.input, context));
       if (!sameApprovalTargets(request.targets, targets)) {
         this.change(sessionId, turnId, (_next, _session, active) => {
@@ -524,8 +525,10 @@ export class Sessions {
           } else if (call.state === 'uncertain') {
             unknown = unknownEffect(next, live, active, call, call.uncertainty ?? 'interrupted');
           } else if (call.state === 'running') {
-            if (this.toolkit.isReadOnly(call.name)) call.state = 'pending';
-            else unknown = unknownEffect(next, live, active, call, 'interrupted');
+            if (call.readOnly) {
+              call.state = 'pending';
+              delete call.readOnly;
+            } else unknown = unknownEffect(next, live, active, call, 'interrupted');
           }
         }
         if (unknown) {
@@ -640,12 +643,12 @@ export class Sessions {
         this.recordResult(session.id, turn.id, index, discontinuedApproval);
         continue;
       }
-      const context = { session: live, turnId: turn.id, callId: call.id, callIndex: toolsIn(snapshot).indexOf(call), signal };
+      const context = { session: live, turnId: turn.id, callId: call.id, callIndex: toolsIn(snapshot).indexOf(call), authorization: authorization(call), signal };
       let planned: PreparedTool;
       let targets: ReturnType<typeof approvalTargets> | undefined;
       try {
         planned = this.agent.tool(call.name, call.input, context);
-        if (planned.confirmOnce || (sessionPermissionMode(live) === 'approval' && !this.toolkit.isReadOnly(call.name))) {
+        if (planned.confirmOnce || (sessionPermissionMode(live) === 'approval' && !planned.readOnly)) {
           targets = approvalTargets(planned);
         }
       } catch (error) {
@@ -665,6 +668,7 @@ export class Sessions {
           return false;
         }
         item.state = 'running';
+        item.readOnly = planned.readOnly === true;
         return true;
       });
       if (!canExecute) return false;
@@ -678,7 +682,7 @@ export class Sessions {
         const failure = { ...partial, ok: false, failure: timedOut ? 'timed-out' : signal.aborted ? 'cancelled' : 'failed',
           text: [errorText(error), partial?.text].filter(Boolean).join('\n') } as const;
         const bounded = this.toolkit.compactResult(failure, context);
-        if ((signal.aborted || timedOut) && (!this.toolkit.isReadOnly(call.name) || !planned.canRetry)) {
+        if ((signal.aborted || timedOut) && (!planned.readOnly || !planned.canRetry)) {
           this.change(session.id, turn.id, (next, live, active) => {
             const uncertain = unknownEffect(next, live, active, this.lastCall(active, index), timedOut ? 'timed-out' : 'cancelled',
               partial || bounded.detailResource ? bounded : undefined);
@@ -729,7 +733,7 @@ export class Sessions {
   private finalizeStop(id: string, turnId: string): void {
     this.change(id, turnId, (next, session, turn) => {
       for (const call of toolsIn(turn)) {
-        if (call.state === 'uncertain' || (call.state === 'running' && !this.toolkit.isReadOnly(call.name))) {
+        if (call.state === 'uncertain' || (call.state === 'running' && !call.readOnly)) {
           unknownEffect(next, session, turn, call, call.uncertainty ?? 'cancelled');
         } else if (call.state !== 'done') {
           completeCall(call, { ok: false, failure: 'cancelled', text: '轮次已停止' });

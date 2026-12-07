@@ -133,6 +133,7 @@ export const toolResultMime = 'application/json; charset=utf-8';
 export interface ToolResult {
   ok: boolean;
   text: string;
+  summary?: Record<string, unknown>;
   failure?: 'failed' | 'cancelled' | 'timed-out';
   value?: unknown;
   resources?: string[];
@@ -172,6 +173,7 @@ export interface ToolCall {
   name: string;
   input: Record<string, unknown>;
   state: 'pending' | 'permission' | 'running' | 'uncertain' | 'done';
+  readOnly?: boolean;
   uncertainty?: 'interrupted' | 'cancelled' | 'timed-out';
   authorization?: ToolAuthorization | { target: string; decision?: 'allow' | 'deny' };
   result?: ToolResult;

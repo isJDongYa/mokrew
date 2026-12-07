@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 async function openTerminal(...args: Parameters<typeof import('node-pty')['spawn']>) {
@@ -10,5 +10,8 @@ function startCommand(shell: string, args: string[], cwd: string, environment: N
   const env = process.versions.electron ? { ...environment, ELECTRON_RUN_AS_NODE: '1' } : environment;
   return spawn(process.execPath, [runner, shell, ...args], { cwd, env, stdio: ['ignore', 'pipe', 'pipe', 'ipc'] });
 }
-export const processes = Object.freeze({ spawn, openTerminal, startCommand });
+function probeCommand(path: string, args: string[], cwd: string, env: NodeJS.ProcessEnv, timeout: number): number | null {
+  return spawnSync(path, args, { cwd, env, timeout, killSignal: 'SIGKILL', stdio: 'ignore', windowsHide: true }).status;
+}
+export const processes = Object.freeze({ spawn, openTerminal, startCommand, probeCommand });
 export type ProcessEnvironment = typeof processes;

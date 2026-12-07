@@ -10,7 +10,7 @@ import type { Store } from '@mokrew/storage';
 import { digest } from '@mokrew/trait';
 
 import type { PreparedTool, Tool, ToolContext } from '@mokrew/contracts/tool';
-import { inside } from '@mokrew/contracts/tool';
+import { inside, validateToolInput } from '@mokrew/contracts/tool';
 
 type Args = Record<string, unknown>;
 type EditorAccess = { mode: 'read' | 'write'; source?: string; workspaceOnly?: boolean };
@@ -76,6 +76,7 @@ export class ToolKit {
   plan(context: ToolContext, readOnly: boolean, execute: PreparedTool['execute'], approvalTargets?: ApprovalTarget[]): PreparedTool {
     return {
       canRetry: readOnly,
+      readOnly,
       approvalTargets,
       execute: () => { context.signal.throwIfAborted(); return execute() },
     };
@@ -88,12 +89,11 @@ export class ToolKit {
     this.tools.set(value.name, value);
   }
   available(mode: PermissionMode = 'full', session?: Pick<Session, 'parentId'>): ToolDescription[] {
-    return [...this.tools.values()].filter(item => (mode !== 'read-only' || item.readOnly === true) &&
+    return [...this.tools.values()].filter(item => (mode !== 'read-only' || item.readOnly === true || item.readOnly === 'per-call') &&
       !(session?.parentId && item.rootSessionOnly) && item.enabled?.() !== false)
       .map(({ name, description, parameters }) => ({ name, description, parameters }));
   }
-  isReadOnly(name: string): boolean { return this.tools.get(name === 'resource_read' ? 'file_read' : name)?.readOnly === true }
-  prepare(name: string, args: Args, context: ToolContext): PreparedTool {
+  prepare(name: string, args: Args, context: ToolContext): PreparedTool & { readOnly: boolean } {
     if (name === 'resource_read') return this.prepare('file_read', {
       resource: args.id, from: args.from, lines: args.lines, cursor: args.cursor, maxBytes: args.maxBytes, encoding: args.encoding,
     }, context);
@@ -101,15 +101,17 @@ export class ToolKit {
     if (!value || value.enabled?.() === false || (value.rootSessionOnly && context.session.parentId)) {
       throw new Error('当前会话的工具不可用 ' + name);
     }
-    // Only the session runner assigns a call ID. Direct editor commands are explicit user actions.
-    if (context.callId !== undefined && sessionPermissionMode(context.session) === 'read-only' && value.readOnly !== true) {
-      throw new Error('当前会话处于只读模式，不能执行工具 ' + name);
-    }
+    // The session runner supplies a call ID. Direct tool invocations are explicit user actions.
+    const mode = context.callId === undefined ? 'full' : sessionPermissionMode(context.session);
+    const readOnlyError = () => new Error('当前会话处于只读模式，不能执行工具 ' + name);
+    if (mode === 'read-only' && value.readOnly !== true && value.readOnly !== 'per-call') throw readOnlyError();
+    if (context.callId !== undefined && value.readOnly === 'per-call') validateToolInput(args, value.parameters);
     const plan = value.prepare(args, context);
-    const prepared = { ...plan, execute: async () => this.compactResult(await plan.execute(), context) };
+    const readOnly = value.readOnly === true || (value.readOnly === 'per-call' && plan.readOnly === true);
+    if (mode === 'read-only' && !readOnly) throw readOnlyError();
+    const prepared = { ...plan, readOnly, execute: async () => this.compactResult(await plan.execute(), context) };
     if (prepared.confirmOnce && !context.callId) throw new Error('请使用会话的停止操作');
-    if (context.callId && sessionPermissionMode(context.session) === 'approval' && value.readOnly !== true &&
-        !prepared.approvalTargets?.length) {
+    if (mode === 'approval' && !readOnly && !prepared.approvalTargets?.length) {
       return { ...prepared, approvalTargets: [{ kind: 'operation', value: digest([this.workspace(context)?.path, name, args]) }] };
     }
     return prepared;
@@ -122,6 +124,7 @@ export class ToolKit {
     const preview = utf8Prefix(Buffer.from(result.text.slice(0, toolResultPreviewBytes)).subarray(0, toolResultPreviewBytes));
     return {
       ok: result.ok, failure: result.failure,
+      summary: result.summary,
       text: preview + '\n完整结果资源 ' + asset.id + '，可用 file_read 的 resource 参数分页读取。',
       resources: [asset.id, ...(result.resources ?? [])],
       views: result.views,

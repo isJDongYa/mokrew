@@ -6,6 +6,7 @@ export type ProgramEnvironment = typeof Programs;
 export const file = trait<FileEnvironment>('sand.file', 'call',
   'createReadStream', 'existsSync', 'mkdirSync', 'readFileSync', 'readdirSync', 'realpathSync', 'renameSync', 'rmSync', 'statSync', 'unlinkSync', 'atomicWrite');
 export const processSand = trait<ProcessEnvironment>('sand.process', 'mixed', 'spawn', 'openTerminal', 'startCommand');
+export const processProbe = trait<Pick<ProcessEnvironment, 'probeCommand'>>('sand.process.probe', 'call', 'probeCommand');
 export const programSand = trait<ProgramEnvironment>('sand.programs', 'mixed', 'programHost', 'programCandidates', 'inspectProgram', 'shellLaunch');
 export const net = trait<NetworkEnvironment>('sand.network', 'stream', 'request');
 export const windowSand = { ...trait<WindowEnvironment>('sand.window', 'mixed', 'startChrome', 'debugPage', 'chromeEndpoint', 'openEmbedded'), version: 3 };

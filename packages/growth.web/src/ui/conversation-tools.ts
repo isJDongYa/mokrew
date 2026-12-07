@@ -12,7 +12,7 @@ const toolLabels: Record<string, Label> = {
   file_list: 'listFiles', file_read: 'readFile', file_write: 'writeFile', file_search: 'search',
   file_replace: 'replaceText', file_mkdir: 'createFolder', file_replace_all: 'replaceAll', file_delete: 'delete',
   file_inspect: 'inspectFile', file_move: 'moveFile', file_attach: 'attachFile', resource_read: 'readAttachment',
-  terminal_run: 'runCommand', terminal_query: 'terminalQuery', browser_open: 'openPage', browser_navigate: 'openPage', browser_read: 'readPage',
+  terminal_run: 'runCommand', browser_open: 'openPage', browser_navigate: 'openPage', browser_read: 'readPage',
   browser_click: 'pageClick', browser_type: 'pageInput', browser_screenshot: 'capturePage', browser_download: 'downloadLink', browser_upload: 'upload',
   document_open: 'openDocument', document_read: 'readDocument', document_render: 'renderDocument',
   document_edit: 'editDocument', document_save: 'saveDocument', document_export: 'exportDocument',
@@ -58,7 +58,8 @@ export function toolTitle(app: Workbench, name: string): string {
 
 export function describeTool(app: Workbench, session: Session, tool: ToolCall) {
   const { input, result } = tool;
-  const title = (tool.name === 'mcp_tool_call' ? str(input.name) : undefined) || toolTitle(app, tool.name);
+  const title = tool.name === 'terminal_run' && input.command === undefined ? app.tr('queryEnvironment')
+    : (tool.name === 'mcp_tool_call' ? str(input.name) : undefined) || toolTitle(app, tool.name);
   const path = str(input.path);
   const query = str(input.query ?? input.search);
   let target = str(input.path ?? input.url ?? input.query ?? input.command ?? input.resource ?? input.id) || '';
@@ -86,7 +87,7 @@ export function describeTool(app: Workbench, session: Session, tool: ToolCall) {
   if (tool.name === 'terminal_run' && !target) target = app.state?.workspaces.find(workspace => workspace.id === session.workspaceId)?.path ?? '';
 
   const status = tool.state === 'done' ? result?.ok ? 'completed' : 'failed' : tool.state;
-  const value = obj(result?.value);
+  const value = { ...obj(result?.summary), ...obj(result?.value) };
   const exit = tool.name === 'terminal_run' && typeof value.code === 'number' ? value.code : undefined;
   const signal = tool.name === 'terminal_run' ? str(value.signal) : undefined;
   const failure = result?.failure ?? tool.uncertainty;
@@ -206,7 +207,7 @@ function createTerminalTranscript(app: Workbench, command: string, tool: ToolCal
 
 export function renderToolExecution(app: Workbench, session: Session, tool: ToolCall, previous?: ToolViewState): ToolExecution {
   const { input, result } = tool;
-  const terminal = tool.name === 'terminal_run';
+  const terminal = tool.name === 'terminal_run' && input.command !== undefined;
   const { status, statusText, title, target } = describeTool(app, session, tool);
   const card = element('div', terminal ? 'toolrow terminal-execution' : 'toolrow');
   card.dataset.call = tool.id;

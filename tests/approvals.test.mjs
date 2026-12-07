@@ -4,7 +4,7 @@ import { once } from 'node:events';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
 import { RunningTree } from '../dist/tree/node_modules/@mokrew/tree/dist/startup.js';
@@ -259,7 +259,7 @@ test('pending and remembered approvals persist across restart, while mode change
     await assert.rejects(f.decide(previous, 'allow', 'file', 'workspace'));
   });
 
-test('read-only Agent gets structured terminal queries without granting Shell execution', { timeout: 120_000 }, async t => {
+test('read-only Agent uses one terminal tool for environment queries and checked commands', { timeout: 120_000 }, async t => {
   const f = await fixture(t);
   const workspace = await f.workspace('readonly-query');
   const session = await f.session(workspace, 'read-only', 'Read-only terminal');
@@ -267,46 +267,257 @@ test('read-only Agent gets structured terminal queries without granting Shell ex
   mkdirSync(join(project, 'src'));
   const textPath = join(project, 'src', 'note.txt');
   writeFileSync(textPath, 'start\nfixture needle\nlast line\n');
-  const run = async (query, args = {}) => firstResult(await f.finish(await f.send(session, 'terminal_query', { query, ...args })));
-  assert.equal((await run('pwd')).value, project);
-  assert.ok(f.advertised[0].includes('terminal_query'));
-  assert.ok(!f.advertised[0].includes('terminal_run'));
-  assert.equal((await run('ls')).value.items[0].name, 'src');
-  assert.equal((await run('head', { path: 'src/note.txt', limit: 1 })).text, 'start');
-  assert.equal((await run('tail', { path: 'src/note.txt', limit: 1 })).text, 'last line');
-  assert.equal((await run('wc', { path: 'src/note.txt' })).value.lines, 3);
-  assert.equal((await run('stat', { path: 'src/note.txt' })).value.kind, 'file');
-  assert.match((await run('sha256', { path: 'src/note.txt' })).text, /^[a-f0-9]{64}$/u);
-  assert.equal((await run('find', { pattern: '.txt' })).value.hits[0].path, textPath);
-  assert.equal((await run('grep', { pattern: 'needle' })).value.hits[0].line, 2);
-  assert.equal((await run('runtime')).value.platform, process.platform);
-  assert.equal((await run('pwd', { command: 'arbitrary' })).ok, false);
-  assert.equal((await run('pwd; ls')).ok, false);
-  assert.equal((await run('which', { program: './custom' })).ok, false);
-  assert.equal(f.approvals().length, 0);
-  const rejected = firstResult(await f.finish(await f.send(session, 'terminal_run', { command: 'git status' })));
-  assert.equal(rejected.ok, false);
+  const call = async (name, input = {}) => firstResult(await f.finish(await f.send(session, name, input)));
+  const terminal = (input = {}) => call('terminal_run', input);
+  const run = command => terminal({ command });
+  const environment = await terminal();
+  assert.deepEqual(Object.keys(environment.value), ['workspace', 'runtime', 'whoami', 'date']);
+  assert.equal(environment.value.workspace.defaultCwd, project);
+  assert.equal(environment.value.runtime.platform, process.platform);
+  assert.ok(environment.value.whoami);
+  assert.ok(Number.isFinite(Date.parse(environment.value.date)));
+  assert.ok(f.advertised[0].includes('terminal_run'));
+  for (const obsolete of ['runtime_info', 'git_read', 'terminal_query']) {
+    assert.ok(!f.advertised[0].includes(obsolete));
+    assert.match((await call(obsolete)).text, /工具不可用/u);
+  }
+  const mixed = await terminal({ queries: ['date', 'which', 'workspace'], programs: ['git', 'mokrew-fixture-does-not-exist'] });
+  assert.deepEqual(Object.keys(mixed.value), ['date', 'which', 'workspace']);
+  assert.equal(mixed.value.workspace.path, project);
+  assert.ok(Array.isArray(mixed.value.which.git));
+  assert.deepEqual(mixed.value.which['mokrew-fixture-does-not-exist'], []);
+  assert.equal((await terminal({ queries: ['workspace'], command: 'pwd' })).ok, false);
+  assert.equal((await terminal({ queries: ['which'], programs: ['./custom'] })).ok, false);
+  assert.equal((await terminal({ queries: ['which'] })).ok, false);
 
-  const version = await run('git-version');
+  const version = await run('git --version');
   if (version.ok) {
     const repo = (...args) => execFileSync('git', args, { cwd: project, stdio: ['ignore', 'pipe', 'ignore'] });
     repo('init', '-b', 'fixture-branch');
     repo('add', 'src/note.txt');
-    assert.match((await run('git-staged')).text, /note\.txt/u);
+    assert.match((await run('git diff --cached --name-status')).text, /note\.txt/u);
     repo('-c', 'user.name=mokrew Fixture', '-c', 'user.email=fixture@example.invalid', '-c', 'commit.gpgsign=false', 'commit', '-m', 'initial fixture');
     writeFileSync(textPath, 'modified fixture\n');
     writeFileSync(join(project, 'untracked.txt'), 'untracked fixture\n');
     const index = readFileSync(join(project, '.git', 'index'));
-    assert.equal((await run('git-branch')).text, 'fixture-branch');
-    assert.match((await run('git-head')).text, /^[a-f0-9]{40,64}$/u);
-    assert.match((await run('git-log')).text, /initial fixture/u);
-    assert.match((await run('git-unstaged')).text, /note\.txt/u);
-    assert.match((await run('git-untracked')).text, /untracked\.txt/u);
-    const status = await run('git-status');
-    assert.ok(status.value.unstaged.some(item => item.endsWith('note.txt')));
-    assert.deepEqual(status.value.untracked, ['untracked.txt']);
+    assert.equal((await run('git branch --show-current')).text.trim(), 'fixture-branch');
+    assert.match((await run('git rev-parse --verify HEAD')).text.trim(), /^[a-f0-9]{40,64}$/u);
+    assert.match((await run('git log -1 --oneline')).text, /initial fixture/u);
+    assert.match((await run('git diff --name-status')).text, /note\.txt/u);
+    assert.match((await run('git ls-files --others --exclude-standard')).text, /untracked\.txt/u);
+    const status = await run('git status -sb');
+    assert.match(status.value.stdout, / M src\/note\.txt/u);
+    assert.match(status.value.stdout, /\?\? untracked\.txt/u);
     assert.deepEqual(readFileSync(join(project, '.git', 'index')), index);
+    assert.match((await run('git branch --list "fixture-*"')).text, /fixture-branch/u);
+    const branchWrite = await run('git branch forbidden-branch');
+    assert.equal(branchWrite.ok, false);
+    assert.match(branchWrite.text, /git branch .*创建引用/u);
+    assert.equal(repo('branch', '--list', 'forbidden-branch').toString(), '');
+    const diffWrite = await run('git diff --output=diff.txt');
+    assert.equal(diffWrite.ok, false);
+    assert.match(diffWrite.text, /--output/u);
+    assert.equal(existsSync(join(project, 'diff.txt')), false);
   }
+  if (process.platform !== 'win32' || version.ok) {
+    writeFileSync(textPath, 'modified fixture\n');
+    writeFileSync(join(project, 'src', 'numbers.txt'), '30\n2\n1\n');
+    const command = [
+      'cd src && {',
+      '  sort -n < numbers.txt | grep -E "^(1|30)$"',
+      '  false && echo skipped',
+      '  if test -f note.txt; then head -n 1 note.txt; else echo missing; fi',
+      '} || echo fallback',
+      '(printf "%s\\n" "quoted | && ;" && cat ./*.txt | grep modified)',
+    ].join('\n');
+    const compound = await run(command);
+    assert.equal(compound.ok, true, compound.text);
+    assert.match(compound.value.stdout, /^1\r?\n30\r?\nmodified fixture\r?\nquoted \| && ;\r?\nmodified fixture\r?\n$/u);
+
+    const blocked = await run('printf "should never run\\n"\nsort -n -o sorted.txt src/numbers.txt');
+    assert.equal(blocked.ok, false);
+    assert.match(blocked.text, /第 2 行.*-o/u);
+    assert.doesNotMatch(blocked.text, /should never run/u);
+    assert.equal(existsSync(join(project, 'sorted.txt')), false);
+    assert.equal((await run("sed -n '1p' src/numbers.txt")).text.trim(), '30');
+    assert.match((await run("sed -i '1d' src/numbers.txt")).text, /sed 选项 -i/u);
+    assert.match((await run("sed -n 'w sed-output.txt' src/numbers.txt")).text, /sed 表达式/u);
+    assert.equal(existsSync(join(project, 'sed-output.txt')), false);
+  }
+  assert.equal(f.approvals().length, 0);
+});
+
+test('the terminal routes checked pipelines, original authorized scripts and full Shell calls', { timeout: 120_000 }, async t => {
+  if (process.platform === 'win32') { t.skip('uses a POSIX script in the configured Shell'); return }
+  const f = await fixture(t);
+  const workspace = await f.workspace('terminal-approval');
+  const session = await f.session(workspace, 'approval', 'Terminal approval');
+  const result = async (command, owner = session) => firstResult(await f.finish(await f.send(owner, 'terminal_run', { command })));
+  assert.equal((await result('printf "%s\\n" zebra alpha | sort && echo complete')).value.stdout, 'alpha\nzebra\ncomplete\n');
+  assert.equal(f.approvals().length, 0);
+  writeFileSync(join(workspace.path, 'numbers.txt'), '8\n5\n');
+  assert.equal((await result('sort -n numbers.txt')).value.stdout, '5\n8\n');
+  const writable = await f.send(session, 'terminal_run', { command: 'sort -n --output=output.txt numbers.txt' });
+  const sortPermission = await f.pending(writable);
+  assert.equal(existsSync(join(workspace.path, 'output.txt')), false);
+  await f.decide(sortPermission, 'allow', 'operation', 'session');
+  assert.equal(firstResult(await f.finish(writable)).ok, true);
+  assert.equal(readFileSync(join(workspace.path, 'output.txt'), 'utf8'), '5\n8\n');
+  const script = [
+    '  # Preserve the original whitespace and Shell control flow',
+    'for word in "two words" three; do',
+    '  printf "<%s>\\n" "$word"',
+    'done > result.txt',
+    'cat result.txt',
+    '',
+  ].join('\n');
+  const sent = await f.send(session, 'terminal_run', { command: script });
+  const pending = await f.pending(sent);
+  assert.equal(pending.targets[0].label, workspace.path + '\n' + script);
+  const output = join(workspace.path, 'result.txt');
+  assert.equal(existsSync(output), false);
+  await f.decide(pending, 'allow', 'operation', 'session');
+  assert.equal(firstResult(await f.finish(sent)).value.stdout, '<two words>\n<three>\n');
+  assert.equal(readFileSync(output, 'utf8'), '<two words>\n<three>\n');
+
+  const full = await f.session(workspace, 'full', 'Full terminal');
+  const complete = await result(script.replaceAll('result.txt', 'full.txt'), full);
+  assert.equal(complete.value.stdout, '<two words>\n<three>\n');
+  assert.equal(readFileSync(join(workspace.path, 'full.txt'), 'utf8'), '<two words>\n<three>\n');
+});
+
+test('repository checks precede all pipeline execution and a pending grant stays bound to the original command',
+  { timeout: 120_000, skip: process.platform === 'win32' }, async t => {
+  const f = await fixture(t);
+  const workspace = await f.workspace('git-preflight');
+  const folder = join(workspace.path, 'nested repository');
+  mkdirSync(folder);
+  const git = (...args) => execFileSync('git', args, { cwd: folder, stdio: 'pipe' });
+  git('init', '-q');
+  git('config', 'filter.fixture.clean', 'cat');
+  const read = await f.session(workspace, 'read-only', 'Check Git preflight');
+  const approval = await f.session(workspace, 'approval', 'Confirm Git preflight');
+  const call = (owner, command) => f.send(owner, 'terminal_run', { command });
+  const command = 'printf "prefix must not run\\n"\ncd "nested repository" && git status --short | head -n 1';
+  const blocked = firstResult(await f.finish(await call(read, command)));
+  assert.match(blocked.text, /第 2 行.*外部过滤器/u);
+  assert.equal(blocked.value, undefined, 'the shell did not start');
+  const explicit = firstResult(await f.finish(await call(read, 'git -C "nested repository" status | wc -l')));
+  assert.match(explicit.text, /外部过滤器/u);
+  const insideSubshell = await f.finish(await call(read, '(cd "nested repository"; pwd)\ngit status --short 2>/dev/null || true'));
+  assert.equal(firstResult(insideSubshell).ok, true);
+  const sent = await call(approval, command);
+  const target = await f.pending(sent);
+  assert.equal(target.targets[0].label, workspace.path + '\n' + command);
+  assert.equal((await f.entry('message.receipt', { requestId: sent.requestId })).turn.status, 'waiting');
+  git('config', '--unset', 'filter.fixture.clean');
+  await f.decide(target, 'allow', 'operation', 'session');
+  assert.equal(firstResult(await f.finish(sent)).value.stdout, 'prefix must not run\n');
+});
+
+const devTerminalWorkspace = process.env.MOKREW_TERMINAL_TEST1;
+test('dev test1 terminal command coverage by task', { timeout: 180_000, skip: !devTerminalWorkspace }, async t => {
+  const f = await fixture(t);
+  const root = realpathSync(devTerminalWorkspace);
+  const workspace = await f.entry('workspace.add', { path: root });
+  const read = await f.session(workspace, 'read-only', 'Dev terminal coverage');
+  const scratch = mkdtempSync(join(root, '.mokrew-terminal-coverage-'));
+  t.after(() => rmSync(scratch, { recursive: true, force: true }));
+  const prefix = './' + basename(scratch) + '/';
+  const quote = value => "'" + value.replaceAll("'", "'\\''") + "'";
+  const path = name => quote(prefix + name);
+  const note = 'notes space.txt';
+  const json = 'data.json';
+  const checkedGit = 'git -C ' + path('repo');
+  const nested = join(scratch, 'repo');
+  mkdirSync(nested);
+  writeFileSync(join(scratch, note), 'beta,5\nalpha,3\nalpha,3\n');
+  writeFileSync(join(scratch, json), '{"name":"mokrew","count":3}\n');
+  const git = (cwd, ...args) => execFileSync('git', args, { cwd, stdio: 'pipe', env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' } });
+  git(nested, 'init', '-q', '-b', 'coverage-fixture');
+  writeFileSync(join(nested, 'sample.txt'), 'mokrew terminal coverage\n');
+  git(nested, 'add', 'sample.txt');
+  git(nested, '-c', 'core.hooksPath=/dev/null', '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
+    '-c', 'commit.gpgsign=false', 'commit', '-qm', 'terminal coverage fixture');
+  const originalIndex = readFileSync(join(root, '.git', 'index'));
+  const nestedIndex = readFileSync(join(nested, '.git', 'index'));
+  const expectedNote = readFileSync(join(scratch, note));
+  const out = path('unexpected-output.txt');
+  const denied = null;
+  const cases = [
+    ['Git', 'git status -sbuno | head -n 1', /^## /u],
+    ['Git', 'git -C . diff --stat | wc -l', /^\s*\d+\s*$/u],
+    ['Git', checkedGit + ' grep -n mokrew -- sample.txt', /sample\.txt:1:mokrew/u],
+    ['Git', checkedGit + ' blame -L 1,1 -- sample.txt', /mokrew terminal coverage/u],
+    ['Git', checkedGit + ' log -1 --oneline', /terminal coverage fixture/u],
+    ['Git', checkedGit + ' config --local --get core.bare', /^false$/mu],
+    ['Git', checkedGit + ' config get core.bare', /^false$/mu],
+    ['Git', checkedGit + ' rev-list --count HEAD', /^1$/mu],
+    ['Git', checkedGit + ' ls-tree --name-only HEAD', /^sample\.txt$/mu],
+    ['Git', checkedGit + ' cat-file -p HEAD:sample.txt', /^mokrew terminal coverage$/mu],
+    ['Git', checkedGit + ' branch --list coverage-*', /\* coverage-fixture/u],
+    ['Git', checkedGit + ' stash list', /^$/u],
+    ['Git', checkedGit + ' worktree list --porcelain', /branch refs\/heads\/coverage-fixture/u],
+    ['Git', checkedGit + ' branch unexpected-branch', denied],
+    ['Git', checkedGit + ' branch --abbrev unexpected-branch', denied],
+    ['Git', checkedGit + ' config set coverage.marker unexpected', denied],
+    ['Git', checkedGit + ' diff --output=' + out, denied],
+    ['Git', checkedGit + ' grep --open-files-in-pager mokrew', denied],
+    ['文件与系统', 'ls -lh ' + path(note), /notes space\.txt/u],
+    ['文件与系统', 'stat -f "%z" ' + path(note), /^\d+$/mu],
+    ['文件与系统', 'file -b ' + path(note), /\S/u],
+    ['文件与系统', 'du -sh ' + path(note), /notes space\.txt/u],
+    ['文件与系统', 'df -h . | head -n 1', /Filesystem/u],
+    ['文件与系统', 'ps -p ' + process.pid + ' -o pid,comm', new RegExp('\\b' + process.pid + '\\b', 'u')],
+    ['文件与系统', 'shasum -a 256 ' + path(note), /^[0-9a-f]{64} /u],
+    ['文件与系统', 'find ' + quote(prefix) + " -name '*.json' -print", /data\.json/u],
+    ['文件与系统', 'cp ' + path(note) + ' ' + out, denied],
+    ['文件与系统', 'find ' + quote(prefix) + " -name 'notes space.txt' -delete", denied],
+    ['文本与数据', 'rg -n -g "*.txt" alpha ' + quote(prefix), /2:alpha,3/u],
+    ['文本与数据', 'grep -n -e "alpha|beta" -E ' + path(note), /1:beta,5/u],
+    ['文本与数据', "sed -n '/alpha/p;1p' " + path(note), /^beta,5\nalpha,3\nalpha,3\n$/u],
+    ['文本与数据', 'sort ' + path(note) + ' | uniq -c', /\b2 alpha,3/u],
+    ['文本与数据', "awk -F, '{print $2}' " + path(note), /^5\n3\n3\n$/u],
+    ['文本与数据', "awk 'NR > 1 {print $0}' " + path(note), /^alpha,3\nalpha,3\n$/u],
+    ['文本与数据', "jq -r '.name' " + path(json), /^mokrew\n$/u],
+    ['文本与数据', "jq -r --arg key name '.[$key]' " + path(json), /^mokrew\n$/u],
+    ['文本与数据', 'sort -o ' + out + ' ' + path(note), denied],
+    ['文本与数据', "sed -i.bak '1d' " + path(note), denied],
+    ['文本与数据', 'jq . ' + path(json) + ' > ' + out, denied],
+    ['文本与数据', "awk '{print > \"" + prefix + "unexpected-output.txt\"}' " + path(note), denied],
+    ['组合与参数', 'cd ' + quote(prefix) + ' && { head -n 1 < ' + quote(note) + '\n wc -l -- ' + quote(note) + '; }',
+      /^beta,5\n\s*3\s+notes space\.txt\n$/u],
+    ['组合与参数', 'false && echo skipped || (cd "do c" && pwd)\nprintf "%s\\n" "pipe | ; && literal"', /\/do c\npipe \| ; && literal\n$/u],
+    ['组合与参数', 'if test -f ' + path(json) + '; then head -c 1 < ' + path(json) + '; else echo missing; fi', /^\{$/u],
+    ['组合与参数', 'env LC_ALL=C sort ' + path(note) + ' | head -1', /^alpha,3\n$/u],
+    ['组合与参数', 'LC_ALL=C cd ' + quote(prefix) + ' && pwd', new RegExp('/' + basename(scratch).replace('.', '\\.') + '\\n$', 'u')],
+    ['组合与参数', 'find ' + quote(prefix) + " -name 'notes space.txt' -print0 | xargs -0 wc -l --", /3\s+.*notes space\.txt/u],
+    ['组合与参数', 'printf "prefix must not run\\n"\nhead -n 1 ' + path(note) + ' > ' + out, denied],
+    ['组合与参数', 'printf "%s\\n" "$(printf unresolved)"', denied],
+    ['组合与参数', 'find ' + quote(prefix) + " -name 'notes space.txt' -print0 | xargs -0 sort -o " + out, denied],
+  ];
+  const report = {};
+  const errors = [];
+  for (const [group, command, expected] of cases) {
+    const counts = report[group] ??= { passed: 0, falseBlock: 0, falseAllow: 0, outputMismatch: 0 };
+    const result = firstResult(await f.finish(await f.send(read, 'terminal_run', { command })));
+    const blocked = /^只读模式拦截命令/u.test(result.text) && result.value === undefined;
+    if (expected === denied ? blocked : !blocked && result.ok && expected.test(result.value?.stdout ?? '')) {
+      counts.passed += 1;
+    } else {
+      const problem = expected === denied ? 'falseAllow' : blocked ? 'falseBlock' : 'outputMismatch';
+      counts[problem] += 1;
+      errors.push({ group, command, problem, result: result.text.slice(0, 200) });
+    }
+  }
+  t.diagnostic(JSON.stringify({ report, errors }, null, 2));
+  assert.equal(errors.length, 0, JSON.stringify(errors));
+  assert.equal(existsSync(join(scratch, 'unexpected-output.txt')), false);
+  assert.equal(existsSync(join(scratch, note + '.bak')), false);
+  assert.deepEqual(readFileSync(join(scratch, note)), expectedNote);
+  assert.deepEqual(readFileSync(join(root, '.git', 'index')), originalIndex);
+  assert.deepEqual(readFileSync(join(nested, '.git', 'index')), nestedIndex);
+  assert.equal(git(nested, 'branch', '--list', 'unexpected-branch').toString(), '');
 });
 
 test('a browser tab shares approval with its navigation, clicks, typing, and transfers', { timeout: 120_000 }, async t => {

@@ -24,9 +24,9 @@ export const resources = trait<Pick<Resources, 'create' | 'addPath' | 'get' | 'b
   'mokrew.resources', 'mixed', 'create', 'addPath', 'get', 'bytes', 'describe', 'movedIn', 'stream', 'snapshot', 'prepareRead');
 export const toolResources = trait<Pick<Resources, 'create' | 'capture'>>('mokrew.resources', 'mixed', 'create', 'capture');
 export const model = trait<Pick<Models, 'info' | 'request' | 'setProvider' | 'snapshot'>>('mokrew.model', 'mixed', 'info', 'request', 'setProvider', 'snapshot');
-export const toolkit = trait<Pick<ToolKit, 'available' | 'prepare' | 'compactResult' | 'isReadOnly' | 'scope' | 'setOutput' | 'register'
+export const toolkit = trait<Pick<ToolKit, 'available' | 'prepare' | 'compactResult' | 'scope' | 'setOutput' | 'register'
   | 'path' | 'plan' | 'output'>>(
-  'mokrew.tools', 'mixed', 'available', 'prepare', 'compactResult', 'isReadOnly', 'scope', 'setOutput', 'register',
+  'mokrew.tools', 'mixed', 'available', 'prepare', 'compactResult', 'scope', 'setOutput', 'register',
   'path', 'plan', 'output');
 export const terminalToolkit = trait<Pick<ToolKit, 'register' | 'path' | 'plan' | 'output' | 'capture'>>(
   'mokrew.tools', 'mixed', 'register', 'path', 'plan', 'output', 'capture');

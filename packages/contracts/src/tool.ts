@@ -1,5 +1,5 @@
 import { isAbsolute, relative, sep } from 'node:path';
-import type { ApprovalTarget, Session, ToolDescription, ToolResult } from './schema.js';
+import type { ApprovalTarget, Session, ToolAuthorization, ToolDescription, ToolResult } from './schema.js';
 
 export interface ToolContext {
   session: Session;
@@ -7,10 +7,12 @@ export interface ToolContext {
   turnId: string;
   callId?: string;
   callIndex?: number;
+  authorization?: ToolAuthorization;
   signal: AbortSignal;
 }
 export interface PreparedTool {
   canRetry: boolean;
+  readOnly?: boolean;
   approvalTargets?: ApprovalTarget[];
   confirmOnce?: boolean;
   execute(): Promise<ToolResult> | ToolResult;
@@ -25,14 +27,53 @@ export class ToolExecutionError extends Error {
 type Args = Record<string, unknown>;
 type Prepare = (args: Args, context: ToolContext) => PreparedTool;
 
-export interface Tool extends ToolDescription { prepare: Prepare; readOnly?: boolean; rootSessionOnly?: boolean; enabled?: () => boolean }
+export interface Tool extends ToolDescription {
+  prepare: Prepare;
+  readOnly?: boolean | 'per-call';
+  rootSessionOnly?: boolean;
+  enabled?: () => boolean;
+}
 
 export function sessionOwner(context: ToolContext): string | undefined {
   return context.session.id === 'workbench' ? undefined : context.session.id;
 }
 
-export function tool(name: string, description: string, properties: Args, required: string[], prepare: Prepare, readOnly = false): Tool {
+export function tool(name: string, description: string, properties: Args, required: string[], prepare: Prepare, readOnly: Tool['readOnly'] = false): Tool {
   return { name, description, parameters: { type: 'object', properties, required, additionalProperties: false }, prepare, readOnly };
+}
+
+function matchesType(value: unknown, type: unknown): boolean {
+  if (Array.isArray(type)) return type.some(item => matchesType(value, item));
+  switch (type) {
+    case 'integer': return Number.isSafeInteger(value);
+    case 'number': return typeof value === 'number' && Number.isFinite(value);
+    case 'array': return Array.isArray(value);
+    case 'object': return value !== null && typeof value === 'object' && !Array.isArray(value);
+    case 'null': return value === null;
+    case 'string': case 'boolean': return typeof value === type;
+    default: return true;
+  }
+}
+
+export function validateToolInput(input: Args, parameters: Args, path = ''): void {
+  const properties = (parameters.properties ?? {}) as Record<string, Args>;
+  const required = Array.isArray(parameters.required) ? parameters.required as string[] : [];
+  for (const key of required) {
+    if (input[key] === undefined) throw new Error('缺少工具参数 ' + path + key);
+  }
+  for (const [key, value] of Object.entries(input)) {
+    if (parameters.additionalProperties === false && !Object.hasOwn(properties, key)) {
+      throw new Error('未定义的工具参数 ' + path + key);
+    }
+    const field = Object.hasOwn(properties, key) ? properties[key] : undefined;
+    if (!field) continue;
+    if (!matchesType(value, field.type) || (Array.isArray(field.enum) && !field.enum.includes(value))) {
+      throw new Error('工具参数类型或取值无效 ' + path + key);
+    }
+    if (value && typeof value === 'object' && !Array.isArray(value) && field.properties) {
+      validateToolInput(value as Args, field, path + key + '.');
+    }
+  }
 }
 
 export function inside(root: string, path: string): boolean {

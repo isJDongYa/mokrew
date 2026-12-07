@@ -18,7 +18,7 @@ const zh = [
 用 file_list 浏览目录，用 file_inspect 辨别格式，用 file_search 缩小文本查找范围。用 file_read 设定起始行和行数，记录返回的 version。用 file_replace 做局部文字替换时，先确认匹配范围并提交读取版本。创建新文件时使用 file_write 的 createOnly 保护现有文件。批量操作先通过 file_search 的 details 得到预览，再把预览 version 和相同搜索条件传给 file_replace_all。遇到版本冲突，重读当前内容。移动或删除前核对精确路径和范围，执行后检查目标状态。
 
 ### 终端
-固定的只读环境、目录、文本和 Git 查询通过 terminal_query 的 query 和相应参数执行。构建、测试和命令执行走 terminal_run，确认 cwd 属于正确项目。读取退出码和标准输出、错误输出，核对实际运行的检查及其结果。发生取消或连接中断时先检查可观察的副作用。
+用 terminal_run 执行只读查询、构建、测试和其他终端命令。省略 command 可查询运行环境。覆写 cwd 时，确认它属于正确项目。读取退出码和标准输出、错误输出，核对实际运行的检查及其结果。发生取消或连接中断时先检查可观察的副作用。
 
 ### 原生文档
 用 document_open 获得文档会话 ID，用 document_read 读取与任务相关的原生结构和 revision。Word 使用段落、字符范围、表格或对象定位。PowerPoint 使用幻灯片、对象和对象内选区。PDF 使用页和原生内容定位。用 document_edit 传入对应格式的命令及刚读取的 revision。命令修改工作副本，document_save 写盘，document_export 生成交付资源。结构变化重读核对，版面按需用 document_render 核对，保存后重新打开验证交付内容。
@@ -63,7 +63,7 @@ Use the tools and argument schemas offered on the current request. Use actual ID
 Use file_list to browse, file_inspect to identify formats, and file_search to narrow a text search. Focus file_read with a starting line and line count, and retain the returned version. For a local replacement, verify the match and pass that version to file_replace. Use createOnly on file_write to protect an existing file when creating a new one. Preview bulk changes using file_search with details, then pass the preview version and the same search scope to file_replace_all. On a version conflict, reread the current contents. Verify the exact path and scope before a move or deletion, and inspect the result afterward.
 
 ### Terminal
-Use terminal_query with its named query and the appropriate fields for supported read-only environment, directory, text, and Git queries. Use terminal_run for builds, tests, and actual commands. Check that cwd belongs to the intended project. Inspect the exit code, standard output, and error output. Verify which checks actually ran. After interruption, inspect observable effects before retrying.
+Use terminal_run for read-only queries, builds, tests, and other terminal commands. Omit command to query the runtime environment. Check any explicit cwd against the intended project. Inspect the exit code, standard output, and error output. Verify which checks actually ran. After interruption, inspect observable effects before retrying.
 
 ### Native documents
 Use document_open to get the document session ID and document_read for the relevant native structure and revision. Use paragraph and character ranges, table cells, or objects for Word. Use slide IDs, objects, and ranges within objects for PowerPoint. Use page and content addresses for PDF. Pass the format-specific command and current revision to document_edit. Editing updates the working copy, document_save writes the file, and document_export produces a delivery resource. Reread structural changes, render visual changes when needed, and reopen saved deliverables to verify them.

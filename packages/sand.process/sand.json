@@ -14,6 +14,12 @@
       ]
     },
     {
+      "id": "sand.process.probe",
+      "version": 1,
+      "interaction": "call",
+      "operations": ["probeCommand"]
+    },
+    {
       "id": "sand.programs",
       "version": 1,
       "interaction": "mixed",

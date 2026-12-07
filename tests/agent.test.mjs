@@ -264,7 +264,7 @@ test('directory system prompts retain their ID when moved and existing chats ret
     if (prompts.length === 1) {
       began.resolve();
       await release.promise;
-      return called('terminal_query', { query: 'pwd' });
+      return called('terminal_run', {});
     }
     return text('Completed');
   });
@@ -490,7 +490,7 @@ test('read-only and full sessions expose different tools and return paired resul
   const readonly = await invoke('write');
   assert.equal((await runtime.dispatch('session.show', { id: readonly.request.sessionId })).permissionMode, 'read-only');
   assert.ok(advertised[0].includes('file_read'));
-  assert.ok(!advertised[0].includes('file_write') && !advertised[0].includes('terminal_run'));
+  assert.ok(!advertised[0].includes('file_write') && advertised[0].includes('terminal_run'));
   assert.equal(readonly.tool.result.ok, false);
   assert.match(readonly.tool.result.text, /只读/u);
   assert.throws(() => readFileSync(join(folder, 'effect.txt')), { code: 'ENOENT' });
@@ -1429,7 +1429,7 @@ test('file_read pages paths and attachments across long UTF-8 lines and rejects 
 test('Agent reads an externalized read-only tool result through file_read on demand', async t => {
   const { runtime, folder } = runtimeFixture(t);
   const workspace = await runtime.dispatch('workspace.add', { path: folder });
-  const source = '完整结果🙂 '.repeat(2000);
+  const source = '完整结果🙂 '.repeat(1000);
   writeFileSync(join(folder, 'wide.txt'), source);
   const pages = [];
   let resource;
@@ -1437,7 +1437,7 @@ test('Agent reads an externalized read-only tool result through file_read on dem
     const last = body.messages.at(-1);
     assert.ok(body.tools.some(tool => tool.function.name === 'file_read'));
     assert.ok(!body.tools.some(tool => tool.function.name === 'resource_read'));
-    if (last.role !== 'tool') return called('terminal_query', { query: 'cat', path: 'wide.txt' }, 'wide-query');
+    if (last.role !== 'tool') return called('file_search', { query: '完整结果', path: 'wide.txt', limit: 1, details: true }, 'wide-query');
     const result = JSON.parse(last.content);
     if (last.tool_call_id === 'wide-query') {
       assert.ok(result.ok && result.detailResource && result.text.includes('file_read'));
@@ -1450,7 +1450,7 @@ test('Agent reads an externalized read-only tool result through file_read on dem
     assert.ok(pages.length <= 8);
     const cursor = result.page.nextCursor;
     if (cursor) return called('file_read', { resource, cursor, maxBytes: 16_384 }, 'wide-page-' + (pages.length + 1));
-    assert.equal(JSON.parse(pages.join('')).text, source);
+    assert.equal(JSON.parse(pages.join('')).value.hits[0].text, source);
     return text('Read the complete result.');
   });
   await choose(runtime, url);

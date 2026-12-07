@@ -3,7 +3,7 @@ import type { Catalog } from '@mokrew/contracts/catalog';
 import type { FileEnvironment, ProcessEnvironment } from '@mokrew/contracts/environment';
 import type { Operations } from '@mokrew/contracts/operations';
 import type { ShellLaunch } from '@mokrew/contracts/programs';
-import { record, string } from '@mokrew/contracts/schema';
+import { record, sessionPermissionMode, string } from '@mokrew/contracts/schema';
 import type { ToolResult } from '@mokrew/contracts/schema';
 import { sessionOwner, tool, ToolExecutionError } from '@mokrew/contracts/tool';
 import type { ToolKit } from '@mokrew/growth.tools/toolkit';
@@ -11,17 +11,18 @@ import type { Environment } from '@mokrew/growth.environment/environment';
 import type { ToolContext } from '@mokrew/contracts/tool';
 import type { CapturedText } from '@mokrew/growth.resources/resources';
 import type { IPty } from 'node-pty';
-import { installQueries } from './query.js';
+import { runtimeQueries, runtimeQuery } from './runtime-query.js';
+import { checkShell } from './shell-policy.js';
 
 type CommandExit = { code: number | null; signal: string | null };
 
 function shellRun(processes: ProcessEnvironment, launch: ShellLaunch, cwd: string, signal: AbortSignal,
-  track: () => () => void, onOutput: (channel: 'stdout' | 'stderr', chunk: Buffer) => void):
+  track: (() => () => void) | undefined, onOutput: (channel: 'stdout' | 'stderr', chunk: Buffer) => void):
 Promise<CommandExit> {
   signal.throwIfAborted();
   return new Promise((resolveResult, reject) => {
     const child = processes.startCommand(launch.path, launch.args, cwd, launch.env);
-    if (child.pid) child.once('close', track());
+    if (child.pid && track) child.once('close', track());
     const abort = () => { if (child.connected) child.disconnect() };
     const end = () => signal.removeEventListener('abort', abort);
     let result: CommandExit | undefined;
@@ -59,6 +60,7 @@ function commandOutput(stdout: CapturedText, stderr: CapturedText, exit: Command
   const text = stdout.text + (stderr.text ? '\n' + stderr.text : '');
   const refs = outputFiles.map(file => file.name + ' 使用 file_read 读取资源 ' + file.resource);
   return { ok: exit?.code === 0, failure: exit?.code === 0 ? undefined : exit ? 'failed' : 'cancelled',
+    summary: { code: exit?.code ?? null, signal: exit?.signal ?? null },
     text: refs.length ? [text, ...refs].join('\n') : text,
     value: { stdout: stdout.text, stderr: stderr.text, code: exit?.code ?? null, signal: exit?.signal ?? null },
     ...(outputFiles.length ? { outputFiles, resources: outputFiles.map(file => file.resource) } : {}) };
@@ -83,29 +85,55 @@ export class Terminals {
   constructor(readonly tools: Pick<ToolKit, 'path' | 'plan' | 'register' | 'output' | 'capture'>, readonly catalog: Pick<Catalog, 'workspace'>,
     private readonly files: FileEnvironment, private readonly processes: ProcessEnvironment,
     private readonly environment: Pick<Environment, 'prepareShell' | 'track'>,
-    readonly context: (args: Record<string, unknown>, signal: AbortSignal) => ToolContext) {
-    installQueries(tools, files, processes, id => catalog.workspace(id).path);
-    tools.register(tool('terminal_run', '在运行端的实际 Shell 中执行一条命令。固定的只读查询请用 terminal_query。', {
-      command: text, cwd: text,
-    }, ['command'], (args, context) => {
+    readonly context: (args: Record<string, unknown>, signal: AbortSignal) => ToolContext,
+    probe: ProcessEnvironment['probeCommand']) {
+    tools.register(tool('terminal_run',
+      '执行本地 Shell 命令，包括 Git 查询、管道、条件链和多行命令。省略 command 时查询环境，默认返回工作区、运行环境、用户名和时间。queries 可组合查询，which 配合 programs 批量查程序路径。只读和授权模式可自动执行通过检查的命令。',
+      {
+        command: { ...text, description: '完整的 Shell 命令。通过检查的只读命令使用可移植的 Shell 语法。' },
+        cwd: { ...text, description: '命令的工作目录，默认使用会话工作区。' },
+        timeoutMs: { type: 'integer', minimum: 1, maximum: 4_294_967_295 },
+        queries: { type: 'array', items: { type: 'string', enum: runtimeQueries } },
+        programs: { type: 'array', items: text, description: 'which 要查询的程序名列表。' },
+      }, [], (args, context) => {
+      if (args.command === undefined) {
+        if (args.cwd !== undefined || args.timeoutMs !== undefined) throw new Error('cwd 和 timeoutMs 需要和 command 一起传入');
+        return tools.plan(context, true, runtimeQuery(files, this.workspace(context), args));
+      }
+      if (args.queries !== undefined || args.programs !== undefined) throw new Error('每次调用请选择执行命令或查询环境');
       const command = string(args.command, '终端命令');
-      const cwd = args.cwd ?? this.workspace(context)?.path;
+      const workspace = this.workspace(context);
+      const cwd = args.cwd ?? workspace?.path;
       const target = tools.path(context, cwd);
       if (!this.files.statSync(target).isDirectory()) throw new Error('工作目录不可用');
-      const ruleKey = createHash('sha256').update(JSON.stringify([target, command])).digest('hex');
-      return tools.plan(context, false, async () => {
+      const timeout = args.timeoutMs;
+      if (timeout !== undefined && (typeof timeout !== 'number' || !Number.isInteger(timeout) || timeout < 1 || timeout > 4_294_967_295)) {
+        throw new Error('timeoutMs 必须是有效的正整数');
+      }
+      const mode = context.callId === undefined ? 'full' : sessionPermissionMode(context.session);
+      const operation = mode === 'approval' ? createHash('sha256').update(JSON.stringify([target, command])).digest('hex') : undefined;
+      const pending = mode === 'approval' && context.authorization?.targets.some(item => item.kind === 'operation' && item.value === operation);
+      const checked = mode === 'full' || pending ? undefined : checkShell(files, probe, command, target, workspace?.path ?? target);
+      if (mode === 'read-only' && checked && 'reason' in checked) throw new Error('只读模式拦截命令。' + checked.reason);
+      const launch = checked && 'launch' in checked ? checked.launch : undefined;
+      const approval = operation && !launch ? [{
+        kind: 'operation' as const, value: operation,
+        label: target + '\n' + command,
+      }] : undefined;
+      return tools.plan(context, Boolean(launch), async () => {
         const workspaceId = context.session.workspaceId;
-        const prepared = await this.environment.prepareShell(workspaceId, command, context.signal);
+        const signal = timeout === undefined ? context.signal : AbortSignal.any([context.signal, AbortSignal.timeout(timeout)]);
+        const prepared = launch ? undefined : await this.environment.prepareShell(workspaceId, command, signal);
         const streams = { stdout: tools.capture(context, 'stdout.txt'), stderr: tools.capture(context, 'stderr.txt') };
         try {
-          const exit = await shellRun(this.processes, prepared.launch, target, context.signal, () => this.track(prepared, workspaceId), (channel, chunk) => {
+          const exit = await shellRun(this.processes, launch ?? prepared!.launch, target, signal, prepared && (() => this.track(prepared, workspaceId)), (channel, chunk) => {
             streams[channel].write(chunk);
             tools.output(context, channel, chunk);
           });
           return commandOutput(streams.stdout.finish(), streams.stderr.finish(), exit);
         } catch (error) {
           try {
-            if (context.signal.aborted) {
+            if (signal.aborted) {
               const result = commandOutput(streams.stdout.finish(), streams.stderr.finish(), undefined);
               throw new ToolExecutionError(error, result);
             }
@@ -115,8 +143,8 @@ export class Terminals {
             streams.stderr.discard();
           }
         }
-      }, [{ kind: 'operation', value: ruleKey, label: target + '\n' + command }]);
-    }));
+      }, approval);
+    }, 'per-call'));
   }
   private track(prepared: Awaited<ReturnType<Environment['prepareShell']>>, workspaceId?: string): () => void {
     const shell = this.environment.track('shell', prepared.shell, workspaceId);
