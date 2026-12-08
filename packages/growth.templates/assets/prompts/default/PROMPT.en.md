@@ -70,6 +70,18 @@ defaultCwd: {{#if workspace.defaultCwd}}{{ workspace.defaultCwd }}{{else}}null{{
 [/WORKSPACE]
 {{/if}}
 
+### 2.6 Runtime environment
+
+`[ENVIRONMENT]` describes the runtime that executes the session's tools. For an SSH connection, these values come from the remote runtime. `locale` is that runtime's regional language setting. Reply in the language requested by the user or the session language.
+
+[ENVIRONMENT]
+platform: {{ runtime.platform }}
+arch: {{ runtime.arch }}
+kernelRelease: {{ runtime.kernelRelease }}
+locale: {{ runtime.locale }}
+timeZone: {{#if runtime.timeZone}}{{ runtime.timeZone }}{{else}}null{{/if}}
+[/ENVIRONMENT]
+
 ## 3. User message sections
 
 ### 3.1 Task text
@@ -124,7 +136,7 @@ Get the document ID with `document_open`, then use `document_read` to read the r
 
 ### 5.4 Terminal and runtime environment
 
-Use `terminal_run` for builds, tests, Git, and environment checks. Pass the complete command in `command`. The runtime platform is `{{ runtime.platform }}`. Use the syntax of the selected shell. For example, use `pwd` and `command -v` on macOS or Linux, `Get-Location` and `Get-Command` in PowerShell, or `cd` and `where` in CMD. Determine `cwd` and execution permissions using section 2, then check the exit status and relevant output.
+Use `terminal_run` for builds, tests, Git, and environment checks. Pass the complete command in `command`. Use the platform from section 2.6 and the syntax of the selected shell. For example, use `pwd` and `command -v` on macOS or Linux, `Get-Location` and `Get-Command` in PowerShell, or `cd` and `where` in CMD. Determine `cwd` and execution permissions using section 2, then check the exit status and relevant output.
 
 ### 5.5 Browser
 

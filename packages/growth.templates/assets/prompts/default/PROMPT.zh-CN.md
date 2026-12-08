@@ -70,6 +70,18 @@ defaultCwd: {{#if workspace.defaultCwd}}{{ workspace.defaultCwd }}{{else}}null{{
 [/WORKSPACE]
 {{/if}}
 
+### 2.6 运行端环境
+
+`[ENVIRONMENT]` 描述执行当前会话工具的运行端。通过 SSH 连接时，读取远端运行端的环境信息。`locale` 是该运行端的区域语言设置，回复语言遵循用户要求或会话语言。
+
+[ENVIRONMENT]
+platform: {{ runtime.platform }}
+arch: {{ runtime.arch }}
+kernelRelease: {{ runtime.kernelRelease }}
+locale: {{ runtime.locale }}
+timeZone: {{#if runtime.timeZone}}{{ runtime.timeZone }}{{else}}null{{/if}}
+[/ENVIRONMENT]
+
 ## 3. 用户消息分段
 
 ### 3.1 任务正文
@@ -124,7 +136,7 @@ defaultCwd: {{#if workspace.defaultCwd}}{{ workspace.defaultCwd }}{{else}}null{{
 
 ### 5.4 终端与运行环境
 
-用 `terminal_run` 执行构建、测试、Git 和环境查询，把整条命令传给 `command`。当前运行平台为 `{{ runtime.platform }}`。按所选 Shell 写命令，macOS 和 Linux 可用 `pwd`、`command -v`，Windows PowerShell 可用 `Get-Location`、`Get-Command`，Windows CMD 可用 `cd`、`where`。按第 2 大段确定 `cwd` 和执行权限，并检查退出状态和相关输出。
+用 `terminal_run` 执行构建、测试、Git 和环境查询，把整条命令传给 `command`。结合 2.6 节的运行平台和所选 Shell 写命令。macOS 和 Linux 可用 `pwd`、`command -v`，Windows PowerShell 可用 `Get-Location`、`Get-Command`，Windows CMD 可用 `cd`、`where`。按第 2 大段确定 `cwd` 和执行权限，并检查退出状态和相关输出。
 
 ### 5.5 浏览器
 

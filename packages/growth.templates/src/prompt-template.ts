@@ -12,6 +12,9 @@ const variables = {
   'app.version': { type: 'string', description: ['墨伴应用版本', 'Mokrew application version'], example: '0.5.0' },
   'runtime.platform': { type: 'string', description: ['运行端操作系统标识', 'Runtime operating system identifier'], example: 'darwin' },
   'runtime.arch': { type: 'string', description: ['运行端 CPU 架构', 'Runtime CPU architecture'], example: 'arm64' },
+  'runtime.kernelRelease': { type: 'string', description: ['运行端操作系统内核版本', 'Runtime operating system kernel release'], example: '25.1.0' },
+  'runtime.locale': { type: 'string', description: ['运行端的区域语言标签', 'Runtime locale as a language tag'], example: 'zh-CN' },
+  'runtime.timeZone': { type: 'string | null', description: ['运行端的默认时区', 'Runtime default time zone'], example: 'Asia/Shanghai' },
 } as const;
 
 type Variable = keyof typeof variables;

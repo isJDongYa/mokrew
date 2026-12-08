@@ -4,7 +4,7 @@ import { execFile, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
-import { homedir, tmpdir } from 'node:os';
+import { homedir, release as kernelRelease, tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -376,7 +376,9 @@ test('directory system prompts retain their ID when moved and existing chats ren
   assert.equal(Object.hasOwn(listed, 'body'), false);
   const first = await runtime.dispatch('message.send', { template: id, text: 'First round' });
   await began.promise;
-  const moved = await runtime.dispatch('template.save', { id, category: '维护', body: 'Use the updated instructions.' });
+  const moved = await runtime.dispatch('template.save', {
+    id, category: '维护', body: 'Use the updated instructions. Runtime locale {{ runtime.locale }}.',
+  });
   assert.equal(moved.id, id);
   assert.equal(existsSync(firstPath), false);
   assert.equal((await runtime.dispatch('template.show', { id })).category, '维护');
@@ -395,7 +397,8 @@ test('directory system prompts retain their ID when moved and existing chats ren
   await runtime.dispatch('message.wait', { requestId: second.requestId });
   const fresh = await runtime.dispatch('message.send', { template: id, text: 'New chat from the same template' });
   await runtime.dispatch('message.wait', { requestId: fresh.requestId });
-  assert.deepEqual(prompts, [previous.body, moved.body, moved.body, moved.body]);
+  const rendered = 'Use the updated instructions. Runtime locale ' + new Intl.DateTimeFormat().resolvedOptions().locale + '.';
+  assert.deepEqual(prompts, [previous.body, rendered, rendered, rendered]);
   const session = await runtime.dispatch('session.show', { id: first.sessionId });
   assert.equal(session.systemPrompt, previous.body);
   await runtime.dispatch('template.remove', { id });
@@ -408,7 +411,16 @@ test('directory system prompts retain their ID when moved and existing chats ren
 });
 
 test('the session keeps its locale and renders workspace fields while the message retains its selected skill', async t => {
+  const { locale, timeZone } = new Intl.DateTimeFormat().resolvedOptions();
+  const environment = [
+    '[ENVIRONMENT]', 'platform: ' + process.platform, 'arch: ' + process.arch, 'kernelRelease: ' + kernelRelease(),
+    'locale: ' + locale, 'timeZone: ' + (timeZone ?? 'null'), '[/ENVIRONMENT]',
+  ].join('\n');
   const { runtime, folder } = runtimeFixture(t);
+  const variables = await runtime.dispatch('template.variables', { language: 'en-US' });
+  for (const name of ['runtime.kernelRelease', 'runtime.locale', 'runtime.timeZone']) {
+    assert.ok(variables.some(variable => variable.name === name), name);
+  }
   const skill = join(runtime.store.paths.skills, 'citation-check');
   mkdirSync(skill, { recursive: true });
   writeFileSync(join(skill, 'SKILL.md'), '---\nname: Citation Check\ndescription: Check the cited material\n---\nOriginal selected skill body');
@@ -472,12 +484,14 @@ test('the session keeps its locale and renders workspace fields while the messag
   await runtime.dispatch('message.wait', { requestId: existingRequest.requestId });
   assert.equal(received[4].system, received[3].system);
 
-  const headings = [8, 5, 5, 3, 9, 4].flatMap((count, index) => {
+  const headings = [8, 6, 5, 3, 9, 4].flatMap((count, index) => {
     const number = index + 1;
     return ['## ' + number + '.', ...Array.from({ length: count }, (_, subindex) => '### ' + number + '.' + (subindex + 1))];
   });
   for (const { system } of [received[0], received[3], received[4]]) {
     assert.deepEqual(system.match(/^#{2,3} \S+/gmu), headings);
+    assert.ok(system.includes(environment));
+    assert.equal(system.split('[/ENVIRONMENT]').length, 2);
     for (const marker of ['[CURRENT PERMISSION MODE]', '[REFERENCES]', '[SKILL MUST USE]', '[USER REQUEST]',
       '[HISTORY SUMMARY ...]', '[/HISTORY SUMMARY]']) {
       assert.equal(system.split(marker).length, 2, `Expected one explanation of ${marker}`);

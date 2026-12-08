@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { release } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseDocument, stringify } from 'yaml';
@@ -179,6 +180,7 @@ export class Templates {
     const document = this.read(entry, variant);
     const path = workspace?.path ?? null;
     try {
+      const { locale: runtimeLocale, timeZone } = new Intl.DateTimeFormat().resolvedOptions();
       return compilePrompt(document.body)({
         'workspace.id': workspace?.id ?? null,
         'workspace.name': workspace?.name ?? null,
@@ -191,6 +193,9 @@ export class Templates {
         'app.version': version,
         'runtime.platform': process.platform,
         'runtime.arch': process.arch,
+        'runtime.kernelRelease': release(),
+        'runtime.locale': runtimeLocale,
+        'runtime.timeZone': timeZone ?? null,
       });
     } catch (error) {
       throw new Error('系统提示词 ' + document.name + ' · ' + errorText(error));
