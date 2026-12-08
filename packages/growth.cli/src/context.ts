@@ -11,7 +11,8 @@ export class Context {
   readonly session;
   readonly page;
 
-  private constructor(readonly client: Client, readonly snapshot: Snapshot, readonly profile: Profile, readonly signal: AbortSignal) {
+  private constructor(readonly client: Client, readonly snapshot: Snapshot, readonly profile: Profile, readonly signal: AbortSignal,
+    readonly remote: boolean) {
     this.state = profile.read(snapshot.tree);
     this.workspace = snapshot.workspaces.find(item => item.id === this.state.focus?.workspace.id)
       ?? snapshot.workspaces.find(item => item.id === snapshot.defaultWorkspaceId);
@@ -20,8 +21,8 @@ export class Context {
     this.page = this.workspace && pageKey(this.workspace.id, this.session?.id);
   }
 
-  static async open(client: Client, profile: Profile, signal: AbortSignal): Promise<Context> {
-    const load = async () => new Context(client, await client.call<Snapshot>('runtime.snapshot', {}, signal), profile, signal);
+  static async open(client: Client, profile: Profile, signal: AbortSignal, remote = false): Promise<Context> {
+    const load = async () => new Context(client, await client.call<Snapshot>('runtime.snapshot', {}, signal), profile, signal, remote);
     const context = await load();
     if (!context.page || !context.workspace) return context;
     const pending = context.state.submissions[context.page];

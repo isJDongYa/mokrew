@@ -423,7 +423,7 @@ export class Mcp {
     if (!config.url || config.oauth === false || secretHeaders(config, this.services.credentials).has('authorization')) {
       throw new Error('此 MCP 服务使用本机配置的认证方式，请先清除固定凭据再登录');
     }
-    const address = str(obj(JSON.parse(this.services.files.readFileSync(this.store.paths.address, 'utf8'))).url);
+    const address = str(data.callbackAddress) ?? str(obj(JSON.parse(this.services.files.readFileSync(this.store.paths.address, 'utf8'))).url);
     if (!address) throw new Error('运行端还没有可接收 OAuth 回调的地址');
     const redirect = new URL('/api/mcp/oauth/callback', checkedUrl(address)).href;
     const challenge = this.instance(config)?.challenge ?? {};

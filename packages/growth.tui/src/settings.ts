@@ -21,6 +21,7 @@ export interface Field {
 export interface Form {
   title: string;
   fields: Field[];
+  submit?: Label;
   save(values: Record<string, string>): unknown | Promise<unknown>;
   test?(values: Record<string, string>): Promise<string>;
   reset?: Record<string, string>;

@@ -321,6 +321,14 @@
   color: var(--secondary);
 }
 .management-body { flex: 1; min-inline-size: 0; min-block-size: 0; overflow: auto }
+.runtime-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-inline-size: 0 }
+.runtime-actions a { overflow-wrap: anywhere }
+.runtime-ssh-form { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; margin-block: 16px 8px }
+.runtime-ssh-form > .field { flex: 1 1 240px; min-inline-size: 0 }
+.runtime-ssh-feedback { color: var(--secondary); overflow-wrap: anywhere }
+.runtime-ssh-feedback:empty, .runtime-ssh-prompt:empty { display: none }
+.runtime-ssh-prompt pre { white-space: pre-wrap; overflow-wrap: anywhere }
+.runtime-status-button { padding: 0; min-block-size: 0; background: transparent; color: inherit; font: inherit }
 .management-home {
   display: grid;
   align-content: start;

@@ -1,12 +1,12 @@
 import { randomUUID } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { createServer, request as httpRequest } from 'node:http';
 import { createServer as createSecureServer } from 'node:https';
 import type { Server } from 'node:http';
 import { join } from 'node:path';
 import { eventReader } from '@mokrew/contracts/entries';
 import type { EntryName, EventCursor } from '@mokrew/contracts/entries';
-import { errorText, record } from '@mokrew/contracts/schema';
+import { record } from '@mokrew/contracts/schema';
 import type { ServerAddress, ServerOptions, ServerPlatform } from '@mokrew/contracts/server';
 import { dataDirectory, storagePaths } from '@mokrew/storage';
 import { RunningTree } from './startup.js';
@@ -19,6 +19,11 @@ export type Client = {
   close(): Promise<void>;
 };
 
+export interface ClientRoute {
+  scope: string;
+  route?: string;
+}
+
 const listen: ServerPlatform['listen'] = (handler, options, tls) => {
   const listener = tls ? createSecureServer(tls, handler) : createServer(handler);
   return new Promise((resolve, reject) => {
@@ -30,7 +35,13 @@ const listen: ServerPlatform['listen'] = (handler, options, tls) => {
   });
 };
 
-export interface ServeOptions extends ServerOptions { browserHost?: import('@mokrew/contracts/environment').BrowserHost }
+export interface ServeOptions extends ServerOptions {
+  browserHost?: import('@mokrew/contracts/environment').BrowserHost;
+  runtimeInfo?: ServerPlatform['runtimeInfo'];
+  activeDesktopHostToken?: ServerPlatform['desktopHostToken'];
+  trackConnection?: ServerPlatform['trackConnection'];
+  connections?: ServerPlatform['connections'];
+}
 
 export class Host {
   private constructor(
@@ -43,10 +54,14 @@ export class Host {
     const runtime = new RunningTree(directory, options?.browserHost);
     try {
       const listener = options && { host: options.host, port: options.port, cert: options.cert, key: options.key,
-        desktopHostToken: options.browserHost ? options.desktopHostToken ?? randomUUID() : undefined };
+        desktopHostToken: options.browserHost && !options.activeDesktopHostToken ? options.desktopHostToken ?? randomUUID() : undefined };
       const { address, token } = await runtime.listen(listener, {
         listen,
         material: name => runtime.includesMaterial(name) ? join(installDirectory, name) : undefined,
+        runtimeInfo: options?.runtimeInfo,
+        desktopHostToken: options?.activeDesktopHostToken,
+        trackConnection: options?.trackConnection,
+        connections: options?.connections,
       });
       return new Host(runtime, address, token);
     } catch (error) {
@@ -58,12 +73,11 @@ export class Host {
   close(): Promise<void> { return this.runtime.close() }
 }
 
-function localCall<T>(socketPath: string, token: string, entry: EntryName, action: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<T> {
+function localCall<T>(socketPath: string, headers: Record<string, string>, action: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<T> {
   return new Promise((resolve, reject) => {
     const payload = JSON.stringify({ action, args });
     const request = httpRequest({ socketPath, method: 'POST', path: '/api/action', signal,
-      headers: { authorization: 'Bearer ' + token, 'x-mokrew-entry': entry,
-        'content-type': 'application/json', 'content-length': Buffer.byteLength(payload) } },
+      headers: { ...headers, 'content-type': 'application/json', 'content-length': Buffer.byteLength(payload) } },
     response => {
       const chunks: Buffer[] = [];
       response.on('data', value => chunks.push(Buffer.from(value)));
@@ -80,10 +94,9 @@ function localCall<T>(socketPath: string, token: string, entry: EntryName, actio
     request.end(payload);
   });
 }
-function localEvents(socketPath: string, token: string, entry: EntryName, changed: (cursor: EventCursor) => void, signal: AbortSignal): Promise<void> {
+function localEvents(socketPath: string, headers: Record<string, string>, changed: (cursor: EventCursor) => void, signal: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
-    const request = httpRequest({ socketPath, method: 'GET', path: '/api/events', signal,
-      headers: { authorization: 'Bearer ' + token, 'x-mokrew-entry': entry } }, response => {
+    const request = httpRequest({ socketPath, method: 'GET', path: '/api/events', signal, headers }, response => {
       if (response.statusCode !== 200) {
         response.resume();
         reject(new Error('状态订阅失败 HTTP ' + String(response.statusCode)));
@@ -101,7 +114,7 @@ function localEvents(socketPath: string, token: string, entry: EntryName, change
   });
 }
 
-export async function connect(directory = dataDirectory(), entry: EntryName = 'cli'): Promise<Client | undefined> {
+export async function connect(directory = dataDirectory(), entry: EntryName = 'cli', route?: ClientRoute): Promise<Client | undefined> {
   const remote = process.env.MOKREW_RUNTIME_URL;
   if (remote) {
     const url = new URL('/api/action', remote);
@@ -139,51 +152,36 @@ export async function connect(directory = dataDirectory(), entry: EntryName = 'c
     await client.call('runtime.status', {}, AbortSignal.timeout(4000));
     return client;
   }
+  return connectLocal(directory, entry, route);
+}
+
+export function readLocalEndpoint(directory: string): { address: ServerAddress; token: string } | undefined {
   const paths = storagePaths(directory);
-  const address = paths.address;
-  if (!existsSync(address)) return undefined;
-  const { socket } = JSON.parse(readFileSync(address, 'utf8')) as ServerAddress;
-  const token = readFileSync(paths.connection, 'utf8').trim();
   try {
-    await localCall(socket, token, entry, 'runtime.status', {}, AbortSignal.timeout(4000));
+    return { address: JSON.parse(readFileSync(paths.address, 'utf8')) as ServerAddress,
+      token: readFileSync(paths.connection, 'utf8').trim() };
+  } catch (error) {
+    if (error && typeof error === 'object' && 'code' in error && error.code === 'ENOENT') return undefined;
+    throw error;
+  }
+}
+
+export async function connectLocal(directory: string, entry: EntryName = 'cli', route?: ClientRoute): Promise<Client | undefined> {
+  const endpoint = readLocalEndpoint(directory);
+  if (!endpoint) return undefined;
+  const { address: { socket }, token } = endpoint;
+  const headers: Record<string, string> = { authorization: 'Bearer ' + token, 'x-mokrew-entry': entry };
+  if (route) headers['x-mokrew-client-scope'] = route.scope;
+  try {
+    await localCall(socket, headers, 'runtime.status', {}, AbortSignal.timeout(4000));
   } catch (error) {
     if (error && typeof error === 'object' && 'code' in error && ['ENOENT', 'ECONNREFUSED'].includes(String(error.code))) return undefined;
     throw error;
   }
+  const routed = route?.route ? { ...headers, 'x-mokrew-target': route.route } : headers;
   return {
-    call: (action, args = {}, signal) => localCall(socket, token, entry, action, args, signal),
-    subscribe: (changed, signal) => localEvents(socket, token, entry, changed, signal),
+    call: (action, args = {}, signal) => localCall(socket, routed, action, args, signal),
+    subscribe: (changed, signal) => localEvents(socket, routed, changed, signal),
     async close() {},
-  };
-}
-
-export async function clientFor(entry: EntryName = 'cli', start?: ServeOptions): Promise<Client> {
-  const directory = dataDirectory();
-  const connected = await connect(directory, entry);
-  if (connected) return connected;
-  let host: Host;
-  try {
-    host = await Host.open(directory, start);
-  } catch (error) {
-    if (!/已由运行端|所有者已变化|正在恢复/.test(errorText(error))) throw error;
-    for (let attempt = 0; attempt < 20; attempt += 1) {
-      await new Promise(resolve => setTimeout(resolve, 50));
-      const active = await connect(directory, entry);
-      if (active) return active;
-    }
-    throw error;
-  }
-  return {
-    call: async <T>(action: string, args?: Record<string, unknown>, signal?: AbortSignal) =>
-      await host.runtime.dispatch(action, args, signal, entry) as T,
-    subscribe(changed, signal) {
-      return new Promise(resolve => {
-        if (signal.aborted) { resolve(); return }
-        const unsubscribe = host.runtime.subscribe(entry, changed);
-        signal.addEventListener('abort', () => { unsubscribe(); resolve() }, { once: true });
-        changed(host.runtime.cursor(entry));
-      });
-    },
-    close: async () => { await host.close() },
   };
 }

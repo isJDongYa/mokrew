@@ -38,6 +38,7 @@ export function open() {
             process.off('SIGINT', handlers.close);
             unlisten = undefined;
           };
+          input.resume();
           return unlisten;
         },
         close() {

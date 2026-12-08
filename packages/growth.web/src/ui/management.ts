@@ -14,12 +14,13 @@ import { createEnvironmentPanel } from './environment-panel.js';
 import { createExternalBrowsersPanel } from './browser-connection.js';
 import { createComputerPanel } from './computer-panel.js';
 import { createMcpSettings } from './mcp-settings.js';
+import { createRuntimePanel } from './runtime-panel.js';
 import { templatesPanel } from './panels.js';
 import type { Panel } from './panels.js';
 import type { Workbench } from './web.js';
 
 export type SettingsSection = 'general' | 'browser' | 'providers';
-export type ManagementPage = 'home' | 'settings' | 'provider' | 'mcp' | 'library' | 'tools' | 'environment' | 'external-browsers' | 'computer';
+export type ManagementPage = 'home' | 'settings' | 'provider' | 'mcp' | 'library' | 'tools' | 'environment' | 'external-browsers' | 'computer' | 'runtime';
 type State = NonNullable<Workbench['state']>;
 type Provider = State['providers'][number];
 const sections = [
@@ -93,7 +94,7 @@ export function createManagement(app: Workbench, dismiss: () => void) {
     const provider = app.state?.providers.find(item => item.id === providerId);
     const name = next === 'provider' ? provider?.name ?? app.tr('modelProviders') : app.tr({
       home: 'management', settings: 'settings', mcp: 'mcpServer', library: 'templateLibrary', tools: 'toolCatalog', environment: 'environment',
-      'external-browsers': 'externalBrowsers', computer: 'computerUse',
+      'external-browsers': 'externalBrowsers', computer: 'computerUse', runtime: 'runtimeConnection',
     }[next] as Label);
     title.textContent = name;
     back.hidden = next === 'home';
@@ -105,6 +106,7 @@ export function createManagement(app: Workbench, dismiss: () => void) {
     root.setAttribute('aria-label', name);
     switch (next) {
       case 'home': home(); break;
+      case 'runtime': children.push(createRuntimePanel(app, body)); break;
       case 'settings': settings(); break;
       case 'provider': providerDetail(); break;
       case 'mcp': {
@@ -135,6 +137,7 @@ export function createManagement(app: Workbench, dismiss: () => void) {
   function home(): void {
     const modules = [
       { id: 'settings', title: 'settings', detail: 'managementSettings', glyph: 'cog' },
+      { id: 'runtime', title: 'runtimeConnection', detail: 'managementRuntime', glyph: 'server' },
       { id: 'environment', title: 'environment', detail: 'managementEnvironment', glyph: 'square-terminal' },
       { id: 'external-browsers', title: 'externalBrowsers', detail: 'managementExternalBrowsers', glyph: 'external-link' },
       { id: 'computer', title: 'computerUse', detail: 'managementComputerUse', glyph: 'monitor' },

@@ -1,26 +1,33 @@
 #!/usr/bin/env node
 import { pathToFileURL } from 'node:url';
+import { createHash } from 'node:crypto';
 import { errorText } from '@mokrew/contracts/schema';
 import { installation } from '@mokrew/tree/installation';
 import { appVersion } from '@mokrew/tree/startup';
-import { connect, dataDirectory, Host } from '@mokrew/tree/transport';
+import { connect, connectLocal, dataDirectory } from '@mokrew/tree/transport';
+import type { Client } from '@mokrew/tree/transport';
+import { runRuntimeService, runSshRuntime, sshAskpass, startService, stopService } from '@mokrew/tree/runtime-service';
+import type { RuntimeConnection, RuntimeMode } from '@mokrew/contracts/server';
 import { commands, savedApprovals, value } from './commands.js';
 import type { Input } from './commands.js';
 import { Context } from './context.js';
 import { pendingApprovals, progressLabels, safeTerminal, sessionStatus } from './conversation.js';
 import type { Result } from './conversation.js';
 import { Profile } from './profile.js';
-import { openRuntime } from './runtime.js';
+import { connectSsh } from './remote.js';
+import { terminalContext } from './terminal-context.js';
 
 type Command = typeof commands[number];
 
 const aliases = new Map([['ws', 'workspace'], ['ss', 'session'], ['msg', 'message'], ['ref', 'reference']]);
+const sessionAliases = new Map([['ct', 'content'], ['perm', 'permission']]);
 
 function canonical(args: string[]): string[] {
   const [group, action, ...rest] = args;
   if (!group) return [];
   const first = aliases.get(group) ?? group;
-  return action === undefined ? [first] : [first, first === 'session' && action === 'ct' ? 'content' : action, ...rest];
+  if (action === undefined) return [first];
+  return [first, first === 'session' ? sessionAliases.get(action) ?? action : action, ...rest];
 }
 
 function matches(path: string[], args: string[]) {
@@ -43,9 +50,13 @@ function help(path: string[]) {
     return [
       '用法  mokrew <命令> [参数]',
       '',
+      '  start       在后台启动本机运行端',
+      '  stop        停止本机运行端',
+      '  connect     通过本机运行端连接 SSH 主机',
+      '  disconnect  断开远程连接并切回本机',
       '  status      查看当前工作区、会话、草稿、授权和模型状态',
       '  workspace   管理和切换工作区',
-      '  session     切换会话、查看内容和运行状态',
+      '  session     切换会话、查看内容和状态、设置权限',
       '  message     编辑及发送草稿',
       '  reference   管理草稿中的文件和目录引用',
       '  provider    连接和切换提供商',
@@ -53,11 +64,10 @@ function help(path: string[]) {
       '  thinking    查看和设置思考强度',
       '  approval    处理当前会话的授权',
       '  version     显示版本',
-      '  serve       启动本机运行端与 Web',
       '  tui         打开交互式终端工作台',
       '',
       '运行 mokrew <命令> --help 查看用法。列表可用显示的序号或稳定 ID 选择。',
-      '别名  mk、ws、ss、msg、ref、session ct',
+      '别名  mk、ws、ss、msg、ref、session ct、ss perm',
     ].join('\n');
   }
   return entries.flatMap(command => [
@@ -114,30 +124,22 @@ interface RuntimeIdentity {
   tree: string;
   boot: string;
   state: 'ready';
+  mode?: RuntimeMode;
+  url?: string;
+  directory?: string;
 }
 
-async function status(profile: Profile, signal: AbortSignal): Promise<Result> {
-  const remote = Boolean(process.env.MOKREW_RUNTIME_URL);
+const modeLabels: Record<RuntimeMode, string> = { desktop: '随桌面退出', tui: '随 TUI 退出', persistent: '常驻' };
+const unavailable = () => new Error('本机运行端未启动，请先运行 mokrew start');
+
+async function status(client: Client, profile: Profile, signal: AbortSignal, target?: RuntimeConnection['target'],
+  local?: RuntimeIdentity): Promise<Result> {
+  const remote = Boolean(target || process.env.MOKREW_RUNTIME_URL);
   const connection = remote ? 'remote' : 'local';
-  const endpoint = remote ? '远程' : '本机';
-  let problem: string | undefined;
-  const client = await connect().catch(error => { problem = errorText(error); return undefined });
-  if (!client) {
-    const saved = profile.read();
-    const runtime = { connection, online: false, error: problem };
-    return { data: { state: 'offline', runtime, workspace: saved.focus?.workspace ?? null,
-      session: saved.focus?.session ?? null, approvals: null, draft: null, selection: null },
-    text: [
-      '运行端  ' + endpoint + ' · 未连接' + (problem ? ' · ' + problem : ''),
-      '工作区  ' + (saved.focus?.workspace.name ?? '未选择'),
-      '会话  ' + (saved.focus?.session ? saved.focus.session.name + ' (' + saved.focus.session.id + ')'
-        : saved.focus ? '会话首页' : '未选择'),
-      '执行、授权、草稿和模型状态  运行端离线',
-    ].join('\n') };
-  }
+  const endpoint = target ? '远程 · ' + target.host : remote ? '远程' : '本机';
   try {
     const identity = await client.call<RuntimeIdentity>('runtime.status', {}, signal);
-    const context = await Context.open(client, profile, signal);
+    const context = await Context.open(client, profile, signal, remote);
     const current = context.modelContext();
     const activity = { ...sessionStatus(context.session), permission: context.permission() };
     const draftAvailable = context.workspace && (context.session || context.snapshot.available.homeDraftSlots);
@@ -149,7 +151,9 @@ async function status(profile: Profile, signal: AbortSignal): Promise<Result> {
       return thinking?.level ?? thinking?.mode ?? (thinking?.budget === undefined ? 'default' : String(thinking.budget));
     };
     const { session, workspace } = context;
-    const runtime = { connection, online: true, pid: identity.pid, tree: identity.tree, boot: identity.boot, version: identity.version };
+    const url = target ? local?.url : remote ? process.env.MOKREW_RUNTIME_URL : identity.url;
+    const runtime = { connection, online: true, pid: identity.pid, tree: identity.tree, boot: identity.boot,
+      version: identity.version, mode: identity.mode, url, directory: identity.directory, ...(target && { host: target.host }) };
     const data = {
       ...identity, runtime, workspace: workspace ?? null,
       session: session ? { id: session.id, name: session.name, ...activity } : { id: null, ...activity },
@@ -157,7 +161,10 @@ async function status(profile: Profile, signal: AbortSignal): Promise<Result> {
       selection: current.selection ?? null, approvals, draft: composer,
     };
     const lines = [
-      '运行端  ' + endpoint + ' · 已连接 · PID ' + identity.pid,
+      '运行端  ' + endpoint + ' · 已连接 · PID ' + identity.pid + (identity.mode ? ' · ' + modeLabels[identity.mode] : ''),
+      ...(local?.mode ? ['本机服务  ' + modeLabels[local.mode]] : []),
+      ...(url ? ['访问地址  ' + url] : []),
+      ...(identity.directory ? ['数据目录  ' + identity.directory] : []),
       '工作区  ' + (workspace ? workspace.name + ' (' + workspace.id + ')' + (workspace.path ? '  ' + workspace.path : '') : '未选择'),
       '会话  ' + (session ? session.name + ' (' + session.id + ')' : '会话首页'),
       '执行  ' + progressLabels[activity.state] + (activity.turn ? ' · 第 ' + activity.turn + ' 轮' : '')
@@ -179,17 +186,23 @@ async function status(profile: Profile, signal: AbortSignal): Promise<Result> {
   } finally { await client.close() }
 }
 
-async function serve(input: Input, signal: AbortSignal) {
-  const port = Number(value(input, 'port') ?? 4321);
-  if (!Number.isSafeInteger(port) || port < 0 || port > 65535) throw new Error('端口号无效');
-  const host = await Host.open(dataDirectory(), {
+async function start(input: Input, signal: AbortSignal) {
+  const requested = value(input, 'port');
+  const port = requested === undefined ? undefined : Number(requested);
+  if (port !== undefined && (!Number.isSafeInteger(port) || port < 0 || port > 65535)) throw new Error('端口号无效');
+  const service = await startService({
     host: value(input, 'host'), port, cert: value(input, 'cert'), key: value(input, 'tls-key'),
-  });
-  try {
-    emit({ data: { state: 'ready', url: host.address.url, pid: process.pid }, text: '运行端已启动  ' + host.address.url }, input.json);
-    if (!signal.aborted) await new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), { once: true }));
-  } finally { await host.close() }
-  return 0;
+  }, signal);
+  return emit({ data: service, text: '运行端已就绪 · 常驻\n访问地址  ' + service.url }, input.json);
+}
+
+async function runService(): Promise<number> {
+  const controller = new AbortController();
+  const stop = () => controller.abort(new Error('运行端退出'));
+  process.on('SIGINT', stop);
+  process.on('SIGTERM', stop);
+  try { return await runRuntimeService(controller.signal) }
+  finally { process.off('SIGINT', stop); process.off('SIGTERM', stop) }
 }
 
 async function main(argv: string[]): Promise<number> {
@@ -221,16 +234,45 @@ async function main(argv: string[]): Promise<number> {
   process.on('SIGINT', interrupt);
   process.on('SIGTERM', interrupt);
   try {
-    if (group === 'serve') return await serve(input, controller.signal);
-    const url = process.env.MOKREW_RUNTIME_URL;
-    const profile = new Profile(url ? new URL(url).origin : undefined);
+    if (group === 'start') return await start(input, controller.signal);
+    if (group === 'stop') {
+      const stopped = await stopService();
+      return emit({ data: { state: 'stopped', stopped }, text: stopped ? '运行端已停止' : '本机运行端未启动' }, input.json);
+    }
+    const scope = createHash('sha256').update(terminalContext()).digest('hex');
+    const legacyUrl = process.env.MOKREW_RUNTIME_URL;
+    const directory = dataDirectory();
+    if (group === 'connect' || group === 'disconnect') {
+      const control = await connectLocal(directory, 'cli', { scope });
+      if (!control) throw unavailable();
+      try {
+        if (group === 'connect') return emit(await connectSsh(control, input.positional[0], input.json, controller.signal), input.json);
+        await control.call('runtime.ssh.disconnect', {}, controller.signal);
+        return emit({ data: { connection: 'local', online: true }, text: '已切回本机' }, input.json);
+      } finally { await control.close() }
+    }
+    const base = await connect(directory, 'cli', { scope });
+    if (!base) throw unavailable();
+    const target = legacyUrl ? undefined : (await base.call<RuntimeConnection>('runtime.ssh.status', {}, controller.signal)
+      .catch(error => {
+        if (errorText(error) === '运行端不支持 SSH 连接管理') return undefined;
+        throw error;
+      }))?.target;
+    if (target && !target.online) {
+      if (group !== 'status') throw new Error('远程 · ' + target.host + ' · 已断线，可重连或运行 mokrew disconnect');
+      return emit({ data: { runtime: { connection: 'remote', host: target.host, online: false } },
+        text: '运行端  远程 · ' + target.host + ' · 已断线' + (target.error ? '\n' + target.error : '') }, input.json);
+    }
+    const profile = new Profile(target ? 'ssh:' + target.host : legacyUrl ? new URL(legacyUrl).origin : undefined);
+    const client = target ? await connectLocal(directory, 'cli', { scope, route: target.route }) : base;
+    if (!client) throw unavailable();
     if (group === 'status') {
       installation();
-      return emit(await status(profile, controller.signal), input.json);
+      const local = target ? await base.call<RuntimeIdentity>('runtime.status', {}, controller.signal) : undefined;
+      return emit(await status(client, profile, controller.signal, target, local), input.json);
     }
-    const client = await openRuntime(controller.signal);
     try {
-      const context = await Context.open(client, profile, controller.signal);
+      const context = await Context.open(client, profile, controller.signal, Boolean(target || legacyUrl));
       return emit(await selected.run!(context, input), input.json);
     } finally { await client.close() }
   } finally {
@@ -241,9 +283,11 @@ async function main(argv: string[]): Promise<number> {
 
 const argv = process.argv.slice(2);
 try {
-  process.exitCode = argv[0] === '--chrome-native'
-    ? await (await import('./chrome-native.js')).chromeNative(argv.slice(1))
-    : await main(argv);
+  if (argv[0] === '--runtime-service') process.exitCode = await runService();
+  else if (argv[0] === '--ssh-runtime') await runSshRuntime();
+  else if (argv[0] === '--ssh-askpass') process.exitCode = await sshAskpass(argv[1] ?? '');
+  else if (argv[0] === '--chrome-native') process.exitCode = await (await import('./chrome-native.js')).chromeNative(argv.slice(1));
+  else process.exitCode = await main(argv);
 } catch (error) {
   const message = errorText(error);
   const endOfOptions = argv.indexOf('--');

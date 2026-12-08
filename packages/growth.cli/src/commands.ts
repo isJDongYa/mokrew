@@ -102,9 +102,11 @@ function workspaceName(context: Context, input: string) {
   return match ? Promise.resolve(match) : context.call<Workspace>('workspace.show', { id });
 }
 
-function setPermission(text: string): PermissionMode {
-  if (text === 'read-only' || text === 'approval' || text === 'full') return text;
-  throw new Error('权限模式可选 read-only、approval 或 full');
+function parsePermission(text: string): PermissionMode {
+  if (text === 'read-only' || text === 'ro') return 'read-only';
+  if (text === 'approval' || text === 'ask') return 'approval';
+  if (text === 'full') return 'full';
+  throw new Error('权限模式可选 read-only（ro）、approval（ask）或 full');
 }
 
 async function sessionContent(context: Context, input: Input) {
@@ -325,7 +327,7 @@ export const commands = [
   command('workspace add', '<目录>', '添加目录为工作区', one, async (context, input) => {
     const path = input.positional[0]!;
     const base = context.workspace?.path;
-    const directory = process.env.MOKREW_RUNTIME_URL
+    const directory = context.remote
       ? await context.call<PathListing>('workspace.browse', { path, base })
       : { path: resolve(path), file: undefined };
     if (directory.file) throw new Error('工作区必须指向目录');
@@ -380,10 +382,11 @@ export const commands = [
     const status = sessionStatus(updated);
     return show(status, stateLabel(status.state));
   }),
-  command('session permission', '[read-only|approval|full]', '查看或设置当前会话的权限模式', [0, 1], async (context, input) => {
+  command('session permission', '[read-only|approval|full]',
+    '查看或设置当前会话的权限模式（简写 ss perm [ro|ask|full]）', [0, 1], async (context, input) => {
     const [selected] = input.positional;
     if (!selected) return show({ permission: context.permission() }, '权限模式  ' + context.permission());
-    const mode = setPermission(selected);
+    const mode = parsePermission(selected);
     if (context.session) await context.call('session.permissionMode', { session: context.session.id, mode });
     else {
       const page = requirePage(context);
@@ -503,11 +506,14 @@ export const commands = [
     const result = await context.call('approval.revoke', { id, sessionId: session.id });
     return show(result, '已撤销授权');
   }),
-  command('serve', '', '在本机启动运行端与 Web', noArgs, undefined, [
+  command('start', '', '在后台启动本机运行端，或将运行中的服务转为常驻', noArgs, undefined, [
     option('host', '监听地址，默认 127.0.0.1', '地址'),
     option('port', '默认 4321，0 表示分配端口', '端口'),
     option('cert', 'TLS 证书', '路径'),
     option('tls-key', 'TLS 私钥', '路径'),
   ]),
+  command('stop', '', '停止本机运行端并等待它退出'),
+  command('connect', '[SSH 主机]', '为当前终端连接远端，省略主机时列出已保存的主机', [0, 1]),
+  command('disconnect', '', '断开当前终端的远程连接并切回本机'),
   command('tui', '', '打开交互式终端工作台'),
 ];

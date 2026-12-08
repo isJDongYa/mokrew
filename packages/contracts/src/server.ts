@@ -1,6 +1,8 @@
 import type { RequestListener, Server } from 'node:http';
 import type { ListenOptions } from 'node:net';
+import type { Readable } from 'node:stream';
 import { trait } from '@mokrew/trait';
+import type { EntryName } from './entries.js';
 
 export interface ServerOptions {
   host?: string;
@@ -13,9 +15,46 @@ export interface ServerOptions {
 export interface ServerAddress { pid: number; socket: string; url?: string }
 export interface ServerConnection { address: ServerAddress; token: string }
 
+export type RuntimeMode = 'desktop' | 'tui' | 'persistent';
+export interface ManagedRuntimeInfo {
+  mode: RuntimeMode;
+  url: string;
+  directory: string;
+  pid: number;
+  connections: number;
+  activeTurns: number;
+}
+
+export interface SshPrompt {
+  id: string;
+  kind: 'confirm' | 'secret' | 'notice';
+  text: string;
+}
+
+export interface RuntimeConnection {
+  available: boolean;
+  hosts: string[];
+  target?: { host: string; route: string; online: boolean; error?: string };
+  attempt?: { id: string; host: string; state: 'connecting' | 'ready' | 'failed'; prompt?: SshPrompt; error?: string };
+}
+
+export interface RuntimeRelay {
+  request(entry: EntryName, method: 'GET' | 'POST', path: string, body: string | undefined, signal: AbortSignal):
+    Promise<{ status: number; headers: Record<string, string>; body: Readable }>;
+}
+
+export interface RuntimeConnections {
+  control(scope: string, action: string, args: Record<string, unknown>): RuntimeConnection;
+  route(scope: string, route: string): RuntimeRelay;
+}
+
 export interface ServerPlatform {
   material(name: string): string | undefined;
   listen(handler: RequestListener, options: ListenOptions, tls?: { cert: Buffer; key: Buffer }): Promise<Server>;
+  runtimeInfo?(): ManagedRuntimeInfo | undefined;
+  desktopHostToken?(): string | undefined;
+  trackConnection?(): () => void;
+  connections?: RuntimeConnections;
 }
 
 export interface ServerEntry {

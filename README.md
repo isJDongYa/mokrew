@@ -62,6 +62,16 @@ mokrew message send
 
 等待回复时按 Esc 或 Ctrl+C 可以回到终端，运行端会继续处理当前轮次。`mokrew session status` 查询运行状态，`mokrew session wait` 恢复等待，`mokrew session stop` 停止活动轮次。`mokrew session content` 查看最近一轮，`mokrew session content list` 列出轮次，随后可以用 `mokrew session content 1` 查看指定轮次。
 
-`mokrew approval pending` 列出当前会话待处理的授权。用 `mokrew status` 查看当前工作区、会话、模型、授权和草稿。CLI 优先连接已有运行端，需要时会在本机后台启动运行端。
+`mokrew approval pending` 列出当前会话待处理的授权。普通 CLI 命令和 `mokrew status` 使用已启动的运行端。`mokrew version` 可在服务关闭时运行。
 
-运行 `mokrew --help` 或 `mokrew <命令> --help` 查看完整用法。需要让多次脚本调用共用一个上下文时，可设置相同的 `MOKREW_CLI_CONTEXT`。简写包括 `ws`、`ss`、`msg`、`ref` 和 `session ct`。
+`mokrew start` 将本机运行端启动为后台常驻服务，等就绪后打印访问地址，再返回终端。运行端在线时，浏览器可以直接打开这个地址。桌面管理中心也可查看和复制访问地址。`mokrew stop` 等待服务退出。
+
+桌面和 `mokrew tui` 共用同一个本机运行端。需要启动时，后台服务由实际启动它的桌面或 TUI 实例管理，随那个入口退出。运行 `mokrew start` 可以把已有实例原地转为常驻，保留地址、连接和会话。TUI 按 `:` 打开命令面板，输入 `quit` 后按 Enter 退出，也可使用 Ctrl+C。同一台机器只运行一个服务，正式版与开发版切换时先停止当前环境的服务。
+
+SSH 连接由本机运行端管理，需要本机可用的系统 SSH 客户端和目标机器可用的 SSH 服务。远端需安装 Mokrew，且 SSH 登录后可以运行 `mokrew`。连接时会复用远端已运行的服务，也可以启动远端已安装的 Mokrew。
+
+CLI 先执行 `mokrew start`，再执行 `mokrew connect devbox`。SSH 主机接受别名、`user@host` 和 `ssh://user@host:端口`。后续命令使用当前终端的目标，`mokrew status` 显示目标和连接状态。`mokrew disconnect` 切回本机。TUI 启动后用 `:connect` 选择主机，用 `:disconnect` 切回本机。桌面和 Web 在管理中心的「运行端」连接和断开，Web 继续打开本机的访问地址。
+
+`mokrew stop` 断开本机持有的 SSH 连接并停止本机服务。要停止远端服务，在远端机器执行同一条命令。
+
+运行 `mokrew --help` 或 `mokrew <命令> --help` 查看完整用法。需要让多次脚本调用共用一个上下文时，可设置相同的 `MOKREW_CLI_CONTEXT`。简写包括 `ws`、`ss`、`msg`、`ref`、`session ct` 和 `ss perm`。

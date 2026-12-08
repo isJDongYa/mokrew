@@ -214,28 +214,19 @@ try {
     const thumb = getComputedStyle(view, '::-webkit-scrollbar-thumb');
     return { size: [bar.width, bar.height], inset: thumb.borderTopWidth, clip: thumb.backgroundClip, color: thumb.backgroundColor };
   })()`);
-  await resize(1280, 900);
-  await call('Page.navigate', { url: host.address.url });
-  await until(() => evaluate('Boolean(document.querySelector(".login input"))'), 'Web sign-in');
-  const inputHits = `(() => {
-    const input = document.querySelector('.login input');
-    const rect = input.getBoundingClientRect();
-    return document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2) === input;
-  })()`;
-  assert.equal(await evaluate(inputHits), true);
-  assert.equal(await evaluate('document.querySelector("#status").getBoundingClientRect().height'), 24);
-  assert.equal(await evaluate('document.querySelector(".login").getBoundingClientRect().width'), 300);
-  await shot('connection-dark');
-  await evaluate('document.querySelector(".login input").value = "invalid-test-key"; document.querySelector(".login").requestSubmit()');
-  await until(() => evaluate('document.querySelector(".connection-error")?.textContent.includes("连接失败")'), 'connection error on the form');
-  assert.equal(await evaluate(inputHits), true);
+  await resize(680, 900);
   const browserLayout = JSON.stringify(changeWindowLayout(initialWindowLayout(), { type: 'show', window: 'browser' }));
   const layoutKey = 'mokrew:' + runtime.snapshot().tree + ':window-layout';
-  await resize(680, 900);
-  await evaluate('localStorage.setItem(' + JSON.stringify(layoutKey) + ', ' + JSON.stringify(browserLayout) + ')');
-  const entered = JSON.stringify(host.token);
-  await evaluate('document.querySelector(".login input").value = ' + entered + '; document.querySelector(".login").requestSubmit()');
+  await call('Page.enable');
+  const { identifier } = await call('Page.addScriptToEvaluateOnNewDocument', {
+    source: 'localStorage.setItem(' + JSON.stringify(layoutKey) + ', ' + JSON.stringify(browserLayout) + ')',
+  });
+  await call('Page.navigate', { url: host.address.url });
   await until(() => evaluate('Boolean(document.querySelector(".dock[data-window=sessions]"))'), 'Web restores the compact layout without the desktop browser');
+  await call('Page.removeScriptToEvaluateOnNewDocument', { identifier });
+  assert.equal(await evaluate('Boolean(document.querySelector(".login"))'), false, 'the local address opens directly');
+  assert.equal(await evaluate('sessionStorage.getItem("mokrew-token")'), null);
+  assert.equal(await evaluate('document.querySelector("#status").getBoundingClientRect().height'), 24);
   assert.equal(await evaluate('Boolean(document.querySelector("[data-rail-view=browser], .dock[data-window=browser]"))'), false);
   assert.equal(await evaluate('document.querySelector("[data-rail-view=sessions]").getAttribute("aria-pressed")'), 'true');
   await resize(1280, 900);

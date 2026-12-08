@@ -1,21 +1,23 @@
 import { wordPrintOptions } from './word-print.js';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
-import { mkdirSync, readFileSync } from 'node:fs';
+import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { app, BrowserWindow, dialog, ipcMain, Menu, MenuItem, screen, shell } from 'electron';
 import type { IpcMainInvokeEvent } from 'electron';
-import { Host, connect, dataDirectory, storagePaths } from '@mokrew/tree/transport';
+import { storagePaths } from '@mokrew/tree/transport';
+import { openInteractiveRuntime } from '@mokrew/tree/runtime-service';
+import type { InteractiveRuntime } from '@mokrew/tree/runtime-service';
 import { errorText } from '@mokrew/contracts/schema';
 import { DesktopBrowser } from './browser-host.js';
 import { macCheckSpelling, macWordSuggestions } from './word-spelling.js';
 
-let owner: Host | undefined;
+let runtime: InteractiveRuntime | undefined;
 let window: BrowserWindow | undefined;
 let closing = false;
+let finished = false;
 const browser = new DesktopBrowser();
-const desktopHostToken = randomUUID();
 
 function prepareDesktopData(): void {
   if (app.commandLine.hasSwitch('user-data-dir')) return;
@@ -25,34 +27,12 @@ function prepareDesktopData(): void {
   app.setPath('sessionData', profile);
 }
 
-async function windowConnection(): Promise<{ url: string; token: string; local: boolean }> {
-  const remote = process.env.MOKREW_RUNTIME_URL;
-  if (remote) {
-    const client = await connect(undefined, 'desktop');
-    await client?.close();
-    return { url: remote, token: process.env.MOKREW_RUNTIME_TOKEN!, local: false };
-  }
-  const directory = dataDirectory();
-  const existing = await connect(directory, 'desktop');
-  if (existing) {
-    await existing.close();
-    const address = JSON.parse(readFileSync(storagePaths(directory).address, 'utf8')) as { url?: string };
-    if (!address.url) throw new Error('此运行端尚未开放 Web 入口');
-    return { url: address.url, token: readFileSync(storagePaths(directory).connection, 'utf8').trim(), local: true };
-  }
-  // Workbench drafts and preferences are scoped to the browser origin.
-  try {
-    owner = await Host.open(directory, { browserHost: browser, desktopHostToken });
-  } catch (error) {
-    if (!(error instanceof Error && 'code' in error && error.code === 'EADDRINUSE')) throw error;
-    owner = await Host.open(directory, { port: 0, browserHost: browser, desktopHostToken });
-  }
-  return { url: owner.address.url!, token: owner.token, local: true };
-}
-
 async function launch(): Promise<void> {
-  const connection = await windowConnection();
-  const origin = new URL(connection.url).origin;
+  const scope = randomUUID();
+  const connection = runtime = await openInteractiveRuntime('desktop', browser, scope);
+  const url = connection.url;
+  if (!url) throw new Error('此运行端尚未开放 Web 入口');
+  const origin = new URL(url).origin;
   window = new BrowserWindow({
     title: 'mokrew', width: 1240, height: 830, minWidth: 440, minHeight: 340,
     show: false,
@@ -90,7 +70,8 @@ async function launch(): Promise<void> {
   });
   ipcMain.handle('mokrew/connection', event => {
     authorize(event);
-    return { token: connection.token, local: connection.local, browserHostToken: owner ? desktopHostToken : undefined };
+    return { token: connection.token, local: connection.local, browserHostToken: connection.desktopHostToken,
+      scope: connection.local ? scope : undefined };
   });
   ipcMain.handle('mokrew/word-spelling', (event, word: unknown, language: unknown) => {
     authorize(event);
@@ -138,10 +119,10 @@ async function launch(): Promise<void> {
       return await event.sender.printToPDF({ printBackground: true, preferCSSPageSize: true });
     } finally { printing = false }
   });
-  if (owner) browser.bind(window);
+  if (connection.desktopHostToken) browser.bind(window);
   ipcMain.handle('mokrew/browser-present', (event, id: unknown, area?: unknown) => {
     authorize(event);
-    if (!owner || typeof id !== 'string') return;
+    if (!connection.desktopHostToken || typeof id !== 'string') return;
     if (area === undefined) { browser.hide(id); return }
     if (!area || typeof area !== 'object') return;
     const { x, y, width, height } = area as Record<string, unknown>;
@@ -184,33 +165,54 @@ async function launch(): Promise<void> {
     });
   }
   if (!app.commandLine.hasSwitch('headless')) window.once('ready-to-show', () => window?.show());
-  const workbench = window;
-  let flushed = false;
-  let flushing = false;
-  workbench.on('close', event => {
-    if (flushed) return;
+  window.on('close', event => {
+    if (finished) return;
     event.preventDefault();
-    if (flushing) return;
-    flushing = true;
-    const finish = setTimeout(close, 1500);
-    function close() {
-      if (flushed) return;
-      flushed = true;
-      clearTimeout(finish);
-      if (!workbench.isDestroyed()) workbench.close();
-    }
-    void workbench.webContents.executeJavaScript('window.flushMokrewWorkbench?.()').then(close, close);
+    void shutdown();
   });
+  window.on('session-end', () => { void shutdown(true) });
   window.on('closed', () => { window = undefined });
-  await window.loadURL(connection.url);
+  await window.loadURL(url);
 }
 
-const desktopData = Promise.resolve().then(prepareDesktopData);
-Promise.all([desktopData, app.whenReady()]).then(launch).catch(error => {
-  if (app.commandLine.hasSwitch('headless')) process.stderr.write(errorText(error) + '\n');
-  else dialog.showErrorBox('mokrew', errorText(error));
+prepareDesktopData();
+if (app.requestSingleInstanceLock()) {
+  app.on('second-instance', () => {
+    if (!window || closing) return;
+    if (window.isMinimized()) window.restore();
+    window.show();
+    window.focus();
+  });
+  void app.whenReady().then(launch).catch(error => {
+    if (app.commandLine.hasSwitch('headless')) process.stderr.write(errorText(error) + '\n');
+    else dialog.showErrorBox('mokrew', errorText(error));
+    return shutdown();
+  });
+} else {
+  finished = true;
   app.quit();
-});
+}
+
+async function shutdown(system = false): Promise<void> {
+  if (closing || finished) return;
+  closing = true;
+  if (!system && !app.commandLine.hasSwitch('headless') && window && !window.isDestroyed() && await runtime?.exitAffectsOthers()) {
+    const answer = await dialog.showMessageBox(window, { type: 'question', buttons: ['取消', '停止运行端并退出'],
+      defaultId: 0, cancelId: 0, message: '退出桌面将停止它启动的运行端',
+      detail: '正在运行的任务会中断，其他连接到此运行端的客户端会断开。' });
+    if (answer.response !== 1) { closing = false; return }
+  }
+  try {
+    const flush = window?.webContents.executeJavaScript('window.flushMokrewWorkbench?.()').catch(() => undefined);
+    await Promise.race([flush, delay(1500)]);
+    await runtime?.close();
+  } catch (error) {
+    process.stderr.write(errorText(error) + '\n');
+  } finally {
+    finished = true;
+    app.quit();
+  }
+}
 
 async function installCli(): Promise<void> {
   try {
@@ -229,9 +231,7 @@ async function installCli(): Promise<void> {
 }
 app.on('window-all-closed', () => app.quit());
 app.on('before-quit', event => {
-  if (closing || !owner) return;
+  if (finished) return;
   event.preventDefault();
-  closing = true;
-  const flush = window?.webContents.executeJavaScript('window.flushMokrewWorkbench?.()').catch(() => undefined);
-  void Promise.race([flush, delay(1500)]).then(() => owner?.close()).finally(() => app.quit());
+  void shutdown();
 });

@@ -7,14 +7,16 @@ import { readAppearance } from '@mokrew/contracts/appearance';
 import type { Appearance } from '@mokrew/contracts/appearance';
 import { newerThan } from '@mokrew/contracts/entries';
 import type { EventCursor } from '@mokrew/contracts/entries';
+import type { RuntimeConnection, SshPrompt } from '@mokrew/contracts/server';
 import { canAssociateWorkspace, errorText } from '@mokrew/contracts/schema';
 import type { Resource, Session, ToolResult, WorkbenchRecord, Workspace } from '@mokrew/contracts/schema';
 import { referenceLabel } from '@mokrew/contracts/references';
 import type { ConversationReference } from '@mokrew/contracts/references';
 import type { TuiDirection, TuiFrame, TuiFrontend, TuiInput, TuiNavigation, TuiRect, TuiStyle, TuiSurface, TuiTextEditor } from '@mokrew/contracts/tui';
 import { atomicWrite } from '@mokrew/storage';
-import { clientFor, storagePaths } from '@mokrew/tree/transport';
+import { connectLocal, dataDirectory, storagePaths } from '@mokrew/tree/transport';
 import type { Client } from '@mokrew/tree/transport';
+import { openInteractiveRuntime } from '@mokrew/tree/runtime-service';
 import { withTuiFramework } from '@mokrew/tree/startup';
 import { activeTurn, approvalDecision, approvalLabels, approvalOptions, composerActionLabels, composerButtons, composerContext, composerModels, composerPermission,
   composerPermissions, pendingApproval, prepareSubmission, resolveSessionHome } from '@mokrew/workbench/session-ui';
@@ -37,7 +39,9 @@ type Position = Pages & { anchor?: { id: string; inset: number }; width?: number
 type Preference = { page: Page; session?: string; workspace?: string; folds: string[];
   positions?: Record<string, Position>; lang?: string; theme?: 'light' | 'dark' };
 type Layer = { id: string; title: string; rows(): Choice[]; status?: string; preferred?: string };
-type Editing = { id: string; model: TuiTextEditor; change(value: string): void; multiline: boolean; composer?: boolean };
+type Editing = { id: string; model: TuiTextEditor; change(value: string): void; multiline: boolean; composer?: boolean; command?: boolean };
+type RuntimeSwitch = { action: 'use'; id: string } | { action: 'disconnect' };
+type SshControls = { client: Client; state: RuntimeConnection };
 
 const directions = new Set(['up', 'down', 'left', 'right']);
 const newDraft = (): DraftInput => ({ text: '', references: [] });
@@ -57,6 +61,8 @@ class Tui {
   private readonly body: ConversationBody;
   private readonly settings: SettingsPage;
   private readonly lifetime = new AbortController();
+  private switchRuntime?: (next: RuntimeSwitch) => void;
+  private remoteOffline = false;
   private treeCache?: { sessions: Snapshot['sessions']; workspaces: Snapshot['workspaces']; folds: string[]; rows: SessionTreeRow[] };
   private view?: View;
   private editing?: Editing;
@@ -68,6 +74,7 @@ class Tui {
   private readPending = false;
   private snapshotRequest?: Promise<void>;
   private stopped = false;
+  private exit?: () => void;
   private pending?: 'sending' | 'stopping';
   private status = '';
   private approvalShown?: string;
@@ -75,7 +82,8 @@ class Tui {
   private nextLayer = 0;
 
   constructor(readonly client: Client, private data: Snapshot, readonly path: string, drafts: WorkbenchRecord[],
-    private readonly surface: TuiSurface, private readonly readAttachment: TuiFrontend['readAttachment']) {
+    private readonly surface: TuiSurface, private readonly readAttachment: TuiFrontend['readAttachment'],
+    private readonly exitAffectsOthers: () => Promise<boolean>, private readonly ssh?: SshControls) {
     this.body = new ConversationBody(surface);
     this.settings = new SettingsPage(this);
     this.acceptDrafts(drafts);
@@ -277,7 +285,7 @@ class Tui {
         this.surface.repaint('input');
         try { layer.status = await form.test!({ ...values }) } catch (error) { layer.status = errorText(error) }
       } }] : []),
-      { id: 'save', label: this.tr('save'), use: () => form.save({ ...values }) },
+      { id: 'save', label: this.tr(form.submit ?? 'save'), use: () => form.save({ ...values }) },
     ]);
   };
   private ask(title: string, apply: (text: string) => unknown | Promise<unknown>, value = ''): void {
@@ -529,6 +537,118 @@ class Tui {
     this.nav('conversation').focus('composer');
   }
 
+  private commandChoices(value: string): { value: string; label: string }[] {
+    const text = value.trimStart();
+    if (text.startsWith('connect ') && this.ssh) {
+      const prefix = text.slice(8).trim();
+      return this.ssh.state.hosts.filter(host => host.startsWith(prefix)).map(host => ({ value: 'connect ' + host, label: host }));
+    }
+    const commands = [{ value: 'quit', label: 'quit · ' + this.tr('quitTui') }];
+    if (this.ssh) commands.unshift({ value: 'connect ', label: 'connect · ' + this.tr('sshConnect') });
+    if (this.ssh?.state.target) commands.splice(1, 0, { value: 'disconnect', label: 'disconnect · ' + this.tr('sshDisconnect') });
+    return commands.filter(command => command.value.startsWith(text));
+  }
+
+  private commandPanel(): void {
+    const layer = this.layer(this.tr('tuiCommands'), () => {
+      const editor = this.editing!.model;
+      return [
+        { id: layer.id + ':input', label: ':' + editor.value.slice(0, editor.cursor) + '▏' + editor.value.slice(editor.cursor),
+          disabled: true, use() {} },
+        ...this.commandChoices(editor.value).map((choice, index) => ({
+          id: layer.id + ':command:' + index, label: choice.label, close: false,
+          use: () => { if (this.editing?.command) this.editing.model = this.surface.editor(choice.value) },
+        })),
+      ];
+    });
+    layer.preferred = layer.id + ':command:0';
+    layer.status = this.tr('tuiCommandKeys');
+    this.editing = { id: layer.id + ':input', model: this.surface.editor(''), multiline: false, command: true, change() {} };
+    if (this.ssh) void this.ssh.client.call<RuntimeConnection>('runtime.ssh.status').then(state => {
+      this.ssh!.state = state;
+      if (!this.stopped) this.surface.repaint();
+    }).catch(() => {});
+  }
+
+  private command(value: string, choice?: { value: string }): void {
+    const command = value.trim();
+    if (command === 'quit') { this.closeLayer(); this.exit?.(); return }
+    if (command === 'disconnect' && this.ssh?.state.target) {
+      this.closeLayer();
+      this.switchRuntime?.({ action: 'disconnect' });
+      return;
+    }
+    if (command === 'connect' && this.ssh) {
+      if (value.endsWith(' ') && choice?.value.startsWith('connect ') && choice.value.length > 8) {
+        this.closeLayer();
+        this.connectHost(choice.value.slice(8));
+      } else if (this.editing) this.editing.model = this.surface.editor('connect ');
+      return;
+    }
+    if (command.startsWith('connect ') && this.ssh) {
+      this.closeLayer();
+      this.connectHost(command.slice(8).trim());
+      return;
+    }
+    const layer = this.activeLayer();
+    if (layer) layer.status = this.tr('tuiUnknownCommand');
+  }
+
+  private sshPrompt(client: Client, attempt: string, prompt: SshPrompt): void {
+    const reply = (response: string | null) => client.call('runtime.ssh.answer', { id: attempt, prompt: prompt.id, response });
+    if (prompt.kind === 'secret') {
+      this.form({ title: this.tr('sshVerify'), fields: [{ id: 'answer', label: prompt.text, secret: true }],
+        submit: 'connect', save: values => reply(values.answer ?? '') });
+    } else {
+      this.menu(this.tr('sshVerify'), [
+        ...prompt.text.split('\n').map((label, index) => ({ id: 'prompt:' + index, label, disabled: true, use() {} })),
+        { id: 'cancel', label: this.tr('cancel'), use: () => reply(null) },
+        { id: 'answer', label: this.tr(prompt.kind === 'confirm' ? 'sshTrust' : 'connect'),
+          use: () => reply(prompt.kind === 'confirm' ? 'yes' : '') },
+      ], 'cancel');
+    }
+  }
+
+  private connectHost(host: string): void {
+    const client = this.ssh!.client;
+    const layer = this.layer(this.tr('sshConnect'), () => [
+      { id: 'connecting', label: this.tr('sshConnecting', { host }), disabled: true, use() {} },
+      { id: 'cancel', label: this.tr('cancel'), use() {} },
+    ]);
+    layer.preferred = 'cancel';
+    const stillOpen = () => !this.stopped && this.layers.includes(layer);
+    void (async () => {
+      let id: string | undefined;
+      let ready = false;
+      let prompt: string | undefined;
+      try {
+        let state = await client.call<RuntimeConnection>('runtime.ssh.connect', { host });
+        id = state.attempt?.id;
+        while (stillOpen() && id) {
+          const attempt = state.attempt;
+          if (!attempt || attempt.id !== id) throw new Error(this.tr('disconnected'));
+          if (attempt.state === 'failed') throw new Error(attempt.error ?? this.tr('disconnected'));
+          if (attempt.state === 'ready') {
+            ready = true;
+            this.switchRuntime?.({ action: 'use', id });
+            return;
+          }
+          if (attempt.prompt && (attempt.prompt.id !== prompt || this.activeLayer() === layer)) {
+            prompt = attempt.prompt.id;
+            this.sshPrompt(client, id, attempt.prompt);
+            this.surface.repaint();
+          }
+          await delay(150, undefined, { signal: this.lifetime.signal });
+          state = await client.call<RuntimeConnection>('runtime.ssh.status', {}, this.lifetime.signal);
+        }
+      } catch (error) {
+        if (stillOpen()) { this.closeLayers(); this.status = errorText(error); this.surface.repaint() }
+      } finally {
+        if (id && !ready) await client.call('runtime.ssh.cancel', { id }, AbortSignal.timeout(1000)).catch(() => {});
+      }
+    })();
+  }
+
   private async input(event: TuiInput): Promise<void> {
     const view = this.view;
     if (!view) return;
@@ -546,7 +666,7 @@ class Tui {
       }
       const hit = view.hit(event.x, event.y);
       if (!hit) return;
-      this.editing = undefined;
+      if (!this.editing?.command) this.editing = undefined;
       view.focus(hit.id);
       if ((event.button & 3) === 2 && !layer) {
         const row = this.tree().find(item => 'tree:' + item.key === hit.id);
@@ -557,13 +677,34 @@ class Tui {
     }
 
     if (event.kind === 'key' && event.name === 'escape') {
-      if (this.editing) this.editing = undefined;
+      if (this.editing?.command) this.closeLayer();
+      else if (this.editing) this.editing = undefined;
       else if (layer) this.closeLayer();
       else if (this.preference.page !== 'tree') this.openPage('tree');
       return;
     }
     if (this.editing) {
       const editing = this.editing;
+      if (editing.command && event.kind === 'key') {
+        const choices = this.commandChoices(editing.model.value);
+        const index = Math.max(0, choices.findIndex((_, item) => view.focusId === layer?.id + ':command:' + item));
+        if (event.name === 'tab') {
+          const choice = choices[index];
+          if (choice) editing.model = this.surface.editor(choice.value);
+          return;
+        }
+        if (event.name === 'enter') {
+          this.command(editing.model.value, choices[index]);
+          return;
+        }
+        if (event.name === 'up' || event.name === 'down') {
+          if (layer && choices.length) {
+            const offset = event.name === 'up' ? choices.length - 1 : 1;
+            view.focus(layer.id + ':command:' + (index + offset) % choices.length);
+          }
+          return;
+        }
+      }
       if (event.kind === 'key' && event.name === 'enter' && !event.alt && !event.shift && !event.meta && event.sequence !== '\n') {
         if (editing.composer) await this.send();
         else this.editing = undefined;
@@ -572,11 +713,15 @@ class Tui {
       const before = editing.model.value;
       if (editing.model.edit(event, editing.multiline, editing.composer ? this.composerColumns : undefined)) {
         if (editing.composer) this.cursors.set(this.draftKey(), editing.model.cursor);
-        if (editing.model.value !== before) editing.change(clean(editing.model.value));
+        if (editing.model.value !== before) {
+          if (editing.command && layer) layer.status = this.tr('tuiCommandKeys');
+          editing.change(clean(editing.model.value));
+        }
       }
       return;
     }
     if (event.kind !== 'key') return;
+    if (event.text === ':' && !event.ctrl && !event.alt && !event.meta) { this.commandPanel(); return }
     const nav = this.nav(this.scope());
     if (event.name === 'f10' && !layer) {
       const row = this.tree().find(item => 'tree:' + item.key === nav.activeId);
@@ -808,7 +953,11 @@ class Tui {
     });
     const notice = this.status || (current?.turns.at(-1)?.status === 'failed' ? current.turns.at(-1)?.error : '') || '';
     const left = this.surface.textWidth(pageLabel) + 2;
-    view.text(content.x + left, rows - 2, notice || (this.editing ? this.tr('editingInput') : this.tr('navigationFocus')),
+    const target = this.ssh?.state.target;
+    const runtime = target ? this.tr(this.remoteOffline ? 'runtimeRemoteOffline' : 'runtimeRemote', { host: target.host })
+      : this.ssh ? this.tr('runtimeLocal') : '';
+    const navigation = this.editing ? this.tr('editingInput') : this.tr('navigationFocus');
+    view.text(content.x + left, rows - 2, [runtime, notice || navigation].filter(Boolean).join('  ·  '),
       content.width - left, notice ? 'danger' : 'muted');
     const layer = this.activeLayer();
     view.finish(layer ? undefined : this.openingField, !layer, this.pageFocus);
@@ -854,14 +1003,32 @@ class Tui {
   private async update(): Promise<void> {
     if (this.readPending || this.stopped) return;
     this.readPending = true;
-    try { await this.refresh() }
-    catch (error) { this.status = errorText(error) }
+    try { await this.refresh(); this.remoteOffline = false }
+    catch (error) { this.status = errorText(error); this.remoteOffline = true }
     finally { this.readPending = false; this.surface.repaint() }
   }
 
-  async run(): Promise<void> {
+  async run(): Promise<RuntimeSwitch | undefined> {
     const events = new AbortController();
     const screen = new AbortController();
+    const finish = () => { this.stopped = true; screen.abort() };
+    let nextRuntime: RuntimeSwitch | undefined;
+    this.switchRuntime = next => { nextRuntime = next; finish() };
+    let checkingExit = false;
+    this.exit = () => {
+      if (checkingExit || this.stopped || this.activeLayer()?.title === this.tr('quitTui')) return;
+      checkingExit = true;
+      void this.exitAffectsOthers().then(affects => {
+        if (this.stopped) return;
+        if (!affects) { finish(); return }
+        this.menu(this.tr('quitTui'), [
+          { id: 'impact', label: this.tr('tuiExitImpact'), disabled: true, use() {} },
+          { id: 'cancel', label: this.tr('cancel'), use() {} },
+          { id: 'quit', label: this.tr('stopRuntimeAndQuit'), use: finish },
+        ], 'cancel');
+        this.surface.repaint();
+      }).finally(() => { checkingExit = false });
+    };
     let pending: ReturnType<typeof setTimeout> | undefined;
     let latest = this.data.cursor;
     const scheduleUpdate = () => {
@@ -885,15 +1052,14 @@ class Tui {
           await this.update();
           await this.client.subscribe(changed, events.signal);
         } catch (error) {
-          if (!events.signal.aborted) { this.status = errorText(error); this.surface.repaint() }
+          if (!events.signal.aborted) { this.remoteOffline = true; this.status = errorText(error); this.surface.repaint() }
         }
         if (!events.signal.aborted) await delay(750, undefined, { signal: events.signal }).catch(() => undefined);
       }
     };
     const input = (event: TuiInput) => {
       if (event.kind === 'key' && event.ctrl && event.name === 'c') {
-        this.stopped = true;
-        screen.abort();
+        this.exit?.();
         return;
       }
       this.serial = this.serial.then(async () => {
@@ -921,16 +1087,36 @@ class Tui {
       await Promise.race([settled, delay(1000, undefined, { ref: false, signal: timeout }).catch(() => undefined)]);
       await following;
     }
+    return nextRuntime;
   }
 }
 export async function runTui(): Promise<void> {
-  const client = await clientFor('tui');
+  const scope = randomUUID();
+  const runtime = await openInteractiveRuntime('tui', undefined, scope);
   try {
-    const snap = await client.call<Snapshot>('runtime.snapshot');
     const root = storagePaths().tui;
     mkdirSync(root, { recursive: true, mode: 0o700 });
-    const file = join(root, encodeURIComponent(snap.tree) + '.json');
-    const drafts = await client.call<WorkbenchRecord[]>('workbench.list');
-    await withTuiFramework(framework => new Tui(client, snap, file, drafts, framework.createSurface(), path => framework.readAttachment(path)).run());
-  } finally { await client.close() }
+    const control = runtime.client;
+    let state = runtime.local ? await control.call<RuntimeConnection>('runtime.ssh.status').catch(() => undefined) : undefined;
+    await withTuiFramework(async framework => {
+      let notice = '';
+      for (;;) {
+        const client = state?.target ? await connectLocal(dataDirectory(), 'tui', { scope, route: state.target.route }) : control;
+        if (!client) throw new Error('本机运行端未启动');
+        const snap = await client.call<Snapshot>('runtime.snapshot');
+        const file = join(root, encodeURIComponent(snap.tree) + '.json');
+        const drafts = await client.call<WorkbenchRecord[]>('workbench.list');
+        const tui = new Tui(client, snap, file, drafts, framework.createSurface(),
+          path => framework.readAttachment(path), runtime.exitAffectsOthers, state && { client: control, state });
+        if (notice) { tui.notify(notice); notice = '' }
+        const next = await tui.run();
+        if (!next) break;
+        try { state = await control.call<RuntimeConnection>('runtime.ssh.' + next.action, next.action === 'use' ? { id: next.id } : {}) }
+        catch (error) {
+          notice = errorText(error);
+          if (next.action === 'use') await control.call('runtime.ssh.cancel', { id: next.id }, AbortSignal.timeout(1000)).catch(() => {});
+        }
+      }
+    });
+  } finally { await runtime.close() }
 }

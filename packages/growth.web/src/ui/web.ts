@@ -12,6 +12,7 @@ import type { OccupiedDock, WindowAction, WindowKind, WindowLayout } from '@mokr
 import { eventReader, newerThan } from '@mokrew/contracts/entries';
 import { browserSearchEngine } from '@mokrew/contracts/browser-search';
 import { obj } from '@mokrew/contracts/json-values';
+import { errorText } from '@mokrew/contracts/schema';
 import { availableViews, say, viewTab } from '@mokrew/workbench/workbench-ui';
 import type { Language, Label, Snapshot } from '@mokrew/workbench/workbench-ui';
 import type { Resource, ResultView, Session, ToolResult, WorkbenchRecord } from '@mokrew/contracts/schema';
@@ -28,10 +29,11 @@ import { createManagement, defaultPreferences } from './management.js';
 import type { ManagementPage, Preferences, SettingsSection } from './management.js';
 import { openPathPicker } from './path-picker.js';
 import type { WordPrintSettings } from './office-print.js';
+import type { RuntimeConnection } from '@mokrew/contracts/server';
 
 declare global {
   interface Window { flushMokrewWorkbench?: () => Promise<void>; mokrew?: {
-    connection(): Promise<{ token: string; local: boolean; browserHostToken?: string }>;
+    connection(): Promise<{ token: string; local: boolean; browserHostToken?: string; scope?: string }>;
     localFilePath?(file: File): string;
     wordPrintPdf(): Promise<Uint8Array>;
     wordPrinters(): Promise<{ name: string; displayName: string }[]>;
@@ -118,13 +120,20 @@ export class Workbench {
   private updating?: Promise<void>;
   private eventSignal?: AbortController;
   private offline = false;
+  private clientScope?: string;
+  private target?: RuntimeConnection['target'];
+  private desktopLocal = false;
   localRuntime = false;
   private browserHostToken?: string;
-  get nativeBrowser() { return Boolean(this.browserHostToken && window.mokrew?.presentBrowser) }
+  get nativeBrowser() { return Boolean(!this.target && this.browserHostToken && window.mokrew?.presentBrowser) }
   private get entry() { return window.mokrew ? 'desktop' : 'web' }
-  private headers() {
-    const headers: Record<string, string> = { authorization: 'Bearer ' + this.token, 'x-mokrew-entry': this.entry };
+  private headers(local = false) {
+    const headers: Record<string, string> = { 'x-mokrew-entry': this.entry };
+    if (this.token) headers.authorization = 'Bearer ' + this.token;
+    else if (this.entry === 'web') headers['x-mokrew-web-origin'] = location.origin;
     if (this.browserHostToken) headers['x-mokrew-desktop-host'] = this.browserHostToken;
+    if (this.clientScope) headers['x-mokrew-client-scope'] = this.clientScope;
+    if (!local && this.target) headers['x-mokrew-target'] = this.target.route;
     return headers;
   }
   state?: Snapshot;
@@ -314,10 +323,10 @@ export class Workbench {
     }
   }
 
-  async api<T>(action: string, args: Record<string, unknown> = {}, signal?: AbortSignal, keepalive = false): Promise<T> {
+  async api<T>(action: string, args: Record<string, unknown> = {}, signal?: AbortSignal, keepalive = false, local = false): Promise<T> {
     const payload = JSON.stringify({ action, args });
     const response = await fetch('/api/action', {
-      method: 'POST', credentials: 'omit', headers: { ...this.headers(), 'content-type': 'application/json' },
+      method: 'POST', credentials: 'omit', headers: { ...this.headers(local), 'content-type': 'application/json' },
       body: payload, signal, keepalive: keepalive && new TextEncoder().encode(payload).length <= 32 * 1024,
     });
     const body = await response.json() as { result: T; error?: string; code?: string; fileName?: string };
@@ -329,6 +338,17 @@ export class Workbench {
         ? Object.assign(error, { code: body.code }) : error;
     }
     return body.result;
+  }
+
+  ssh(action = 'status', args: Record<string, unknown> = {}, signal?: AbortSignal): Promise<RuntimeConnection> {
+    return this.api('runtime.ssh.' + action, args, signal, false, true);
+  }
+
+  async selectRuntime(action: 'use' | 'disconnect', args: Record<string, unknown> = {}): Promise<void> {
+    await this.flushWorkbench();
+    await this.ssh(action, args);
+    this.eventSignal?.abort();
+    location.reload();
   }
 
   async resourceBlob(id: string, signal?: AbortSignal): Promise<Blob> {
@@ -391,8 +411,19 @@ export class Workbench {
     });
     this.act(async () => {
       const desktop = await window.mokrew?.connection().catch(() => undefined);
-      this.localRuntime = desktop?.local === true;
+      this.desktopLocal = desktop?.local === true;
+      this.clientScope = desktop?.scope;
+      if (!window.mokrew) {
+        const key = 'mokrew-ssh-scope';
+        this.clientScope = sessionStorage.getItem(key) ?? Array.from(crypto.getRandomValues(new Uint8Array(16)),
+          byte => byte.toString(16).padStart(2, '0')).join('');
+        sessionStorage.setItem(key, this.clientScope);
+      }
       this.browserHostToken = desktop?.browserHostToken;
+      if (!window.mokrew) {
+        try { await this.signIn(''); return }
+        catch { /* A listener reachable from another machine uses its configured connection key. */ }
+      }
       const token = desktop?.token || sessionStorage.getItem('mokrew-token');
       if (!token) { this.showLogin(); return }
       try { await this.signIn(token) } catch (error) { this.showLogin(error) }
@@ -439,11 +470,24 @@ export class Workbench {
   }
   private async signIn(token: string): Promise<void> {
     this.token = token.trim();
+    const connectionState = this.clientScope ? await this.ssh().catch(() => undefined) : undefined;
+    this.target = connectionState?.target;
+    this.localRuntime = this.desktopLocal && !this.target;
     try {
       this.state = await this.api('runtime.snapshot');
-    } catch (error) { this.token = ''; throw error }
+    } catch (error) {
+      if (!this.target) { this.token = ''; throw error }
+      this.offline = true;
+      connection.hidden = true;
+      slab.hidden = false;
+      board.replaceChildren(element('p', 'empty-dock-actions muted', errorText(error)));
+      this.renderStatus();
+      this.openManagement('runtime');
+      return;
+    }
     this.showPreferences(readAppearance(this.state.settings, this.preferences()));
-    sessionStorage.setItem('mokrew-token', this.token);
+    if (this.token) sessionStorage.setItem('mokrew-token', this.token);
+    else sessionStorage.removeItem('mokrew-token');
     for (const item of await this.api<WorkbenchRecord[]>('workbench.list')) {
       const id = item.kind + ':' + item.slot;
       this.storedValues.set(id, JSON.stringify(item.value));
@@ -1037,8 +1081,13 @@ export class Workbench {
   }
 
   private renderStatus(): void {
-    status.replaceChildren(element('span', 'dot' + (!this.state ? ' idle' : this.offline ? ' offline' : '')),
-      element('span', '', this.tr(!this.state ? 'awaitingConnection' : this.offline ? 'disconnected' : 'connected')));
+    const offline = this.offline || this.target?.online === false;
+    const label = this.target ? this.tr(offline ? 'runtimeRemoteOffline' : 'runtimeRemote', { host: this.target.host })
+      : this.state && !offline ? this.tr('runtimeLocal') : this.tr(this.state ? 'disconnected' : 'awaitingConnection');
+    const target = this.state || this.target
+      ? button(label, () => this.openManagement('runtime'), undefined, 'runtime-status-button')
+      : element('span', '', label);
+    status.replaceChildren(element('span', 'dot' + (offline ? ' offline' : !this.state ? ' idle' : '')), target);
   }
   private splitPicker(dock: OccupiedDock, direction: Direction, anchor: Anchor): void {
     const shown = new Set(occupiedDocks(this.layout).map(item => item.window));

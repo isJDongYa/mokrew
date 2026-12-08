@@ -11,7 +11,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { spawn as spawnTerminal } from 'node-pty';
 import { RunningTree } from '../dist/tree/node_modules/@mokrew/tree/dist/startup.js';
-import { Host } from '../dist/tree/node_modules/@mokrew/tree/dist/transport.js';
+import { Host, storagePaths } from '../dist/tree/node_modules/@mokrew/tree/dist/transport.js';
 
 const run = promisify(execFile);
 const wait = () => AbortSignal.timeout(8000);
@@ -602,19 +602,17 @@ test('standalone CLI saves input, detaches from a live reply and waits again', {
   });
   const folder = mkdtempSync(join(tmpdir(), 'mokrew-cli-'));
   const address = join(folder, 'run', 'runtime.json');
-  t.after(async () => {
-    if (existsSync(address)) {
-      try { process.kill(JSON.parse(readFileSync(address, 'utf8')).pid, 'SIGTERM'); }
-      catch (error) { if (error.code !== 'ESRCH') throw error }
-      for (let attempt = 0; process.platform !== 'win32' && existsSync(address) && attempt < 30; attempt++) await delay(50);
-    }
-    rmSync(folder, { recursive: true, force: true, maxRetries: 5 });
-  });
   const env = { ...process.env, MOKREW_DATA_DIR: folder, MOKREW_RUNTIME_URL: '', MOKREW_RUNTIME_TOKEN: '' };
   env.MOKREW_CLI_CONTEXT = 'interactive-fixture';
   const cli = makeCli(env);
-  assert.equal((await cli.command('status')).state, 'offline');
+  t.after(async () => {
+    if (existsSync(address)) await cli.command('stop');
+    rmSync(folder, { recursive: true, force: true, maxRetries: 5 });
+  });
+  await assert.rejects(cli.command('status'), /运行端未启动/);
+  await assert.rejects(cli.command('workspace', 'list'), /运行端未启动/);
   assert.equal(existsSync(address), false);
+  await cli.command('start', '--port', '0');
   const linked = await cli.command('provider', 'link', 'test', '--url', url, '--protocol', 'openai-chat', '--model', 'fixture');
   assert.equal(linked.provider.manualModels[0].id, 'fixture');
   await cli.command('ss', 'new');
@@ -1870,6 +1868,9 @@ test('CLI uses numbered workspace, session and model selections and limits appro
   await assert.rejects(second('workspace', 'use', '2'), /请先运行/u);
   await second('workspace', 'use', workspace.id);
   assert.equal((await command('session', 'new')).workspaceId, workspace.id);
+  assert.deepEqual(await command('ss', 'perm', 'full'), { permission: 'full' });
+  assert.deepEqual(await command('session', 'permission'), { permission: 'full' });
+  assert.deepEqual(await command('session', 'perm', 'ro'), { permission: 'read-only' });
   await assert.rejects(command('message', 'send'), /草稿为空/);
   assert.deepEqual(await command('session', 'list'), []);
 
@@ -1920,7 +1921,8 @@ test('CLI uses numbered workspace, session and model selections and limits appro
   assert.equal(model.providerId, 'remote-fixture');
   assert.deepEqual(model.thinking, { level: 'high' });
 
-  await command('ss', 'permission', 'approval');
+  assert.deepEqual(await command('ss', 'perm', 'ask'), { permission: 'approval' });
+  assert.deepEqual(await command('ss', 'perm'), { permission: 'approval' });
   await command('msg', 'ask to write');
   assert.equal((await command('msg', 'send')).state, 'waiting');
   assert.equal((await command('status')).approvals.pending, 1);
@@ -2183,28 +2185,54 @@ test('standalone CLI cites a local image by path and can reuse an image observat
   assert.ok(readFileSync(detail.resources[0].path).equals(Buffer.from(png, 'base64')));
 });
 
-test('serve reports its actual address and removes its listener when the CLI exits', async t => {
-  const folder = mkdtempSync(join(tmpdir(), 'mokrew-serve-'));
-  t.after(() => rmSync(folder, { recursive: true, force: true }));
-  const { spawn } = await import('node:child_process');
-  const env = { ...process.env, MOKREW_DATA_DIR: folder, MOKREW_RUNTIME_URL: '', MOKREW_RUNTIME_TOKEN: '' };
-  const service = spawn(process.execPath, ['dist/tree/cli.js', 'serve', '--port', '0', '--json'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+test('start and stop manage one background service with a reusable Web address', { timeout: 45_000 }, async () => {
+  const folder = mkdtempSync(join(tmpdir(), 'mokrew-service-'));
+  const reservation = createServer();
+  reservation.listen(0, '127.0.0.1');
+  await once(reservation, 'listening');
+  const lockPort = String(reservation.address().port);
+  await new Promise(resolve => reservation.close(resolve));
+  const env = { ...process.env, MOKREW_DATA_DIR: folder, MOKREW_RUNTIME_URL: '', MOKREW_RUNTIME_TOKEN: '',
+    MOKREW_TEST_RUNTIME_LOCK_PORT: lockPort };
+  const { command, start } = makeCli(env);
   try {
-    const ready = JSON.parse(String((await once(service.stdout, 'data', { signal: wait() }))[0]));
+    assert.match(await command('version'), /^\d+\.\d+\.\d+$/);
+    const [ready, concurrent] = await Promise.all([command('start', '--port', '0'), command('start', '--port', '0')]);
     assert.equal(ready.state, 'ready');
-    assert.equal(ready.pid, service.pid);
+    assert.equal(ready.mode, 'persistent');
+    assert.equal(concurrent.pid, ready.pid);
+    assert.equal(concurrent.url, ready.url);
+    assert.equal((await command('status')).runtime.pid, ready.pid);
+    const repeated = await command('start');
+    assert.equal(repeated.pid, ready.pid);
+    assert.equal(repeated.url, ready.url);
+    assert.equal((await start('start').done).trim(), '运行端已就绪 · 常驻\n访问地址  ' + ready.url);
+    await assert.rejects(makeCli({ ...env, MOKREW_DATA_DIR: join(folder, 'other') }).command('start', '--port', '0'), /另一个数据目录/);
+    const address = new URL(ready.url);
+    assert.equal(address.hash, '');
     assert.equal((await fetch(ready.url)).status, 200);
-    const version = await run(process.execPath, ['dist/tree/cli.js', 'version', '--json'], { env });
-    assert.match(JSON.parse(version.stdout), /^\d+\.\d+\.\d+$/);
-    const closed = once(service, 'exit', { signal: wait() });
-    service.kill('SIGTERM');
-    assert.equal((await closed)[0], 0);
+    const web = { 'x-mokrew-entry': 'web', 'x-mokrew-web-origin': address.origin, origin: address.origin };
+    const snapshot = headers => fetch(new URL('/api/action', address), { method: 'POST',
+      headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify({ action: 'runtime.snapshot' }) });
+    const first = await snapshot(web);
+    const next = await snapshot(web);
+    assert.equal(first.status, 200);
+    assert.equal(next.status, 200);
+    assert.equal((await first.json()).result.tree, (await next.json()).result.tree);
+    assert.equal((await snapshot({ 'x-mokrew-entry': 'web' })).status, 401);
+    assert.equal((await snapshot({ ...web, origin: 'https://other.test' })).status, 401);
+    assert.equal((await snapshot({ ...web, 'x-mokrew-web-origin': 'https://other.test' })).status, 401);
+    assert.equal((await snapshot({ ...web, 'x-mokrew-entry': 'desktop' })).status, 401);
+    const remote = makeCli({ ...env, MOKREW_DATA_DIR: join(folder, 'remote'),
+      MOKREW_RUNTIME_URL: ready.url, MOKREW_RUNTIME_TOKEN: readFileSync(storagePaths(folder).connection, 'utf8').trim() });
+    const remoteStatus = await remote.command('status');
+    assert.equal(remoteStatus.runtime.connection, 'remote');
+    assert.equal(remoteStatus.runtime.pid, ready.pid);
+    assert.deepEqual(await command('stop'), { state: 'stopped', stopped: true });
+    await assert.rejects(command('status'), /运行端未启动/);
     await assert.rejects(fetch(ready.url));
   } finally {
-    if (service.signalCode === null && service.exitCode === null) {
-      const exit = once(service, 'exit');
-      service.kill('SIGKILL');
-      await exit;
-    }
+    try { await command('stop') }
+    finally { rmSync(folder, { recursive: true, force: true, maxRetries: 5 }) }
   }
 });

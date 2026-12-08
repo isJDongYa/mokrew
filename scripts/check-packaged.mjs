@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { spawn as spawnTerminal } from 'node-pty';
+import { tuiScreen } from './tui-screen.mjs';
 
 const bundle = resolve(process.argv[2]);
 const mac = process.platform === 'darwin';
@@ -17,8 +18,13 @@ const commands = ['mokrew', 'mk'];
 const bin = join(bundle, mac ? 'Contents/Resources/bin' : 'bin');
 assert.deepEqual(readdirSync(bin).sort(), commands.map(name => name + (windows ? '.cmd' : '')).sort());
 const temp = mkdtempSync(join(tmpdir(), 'mokrew-package-test-'));
+const coordination = createServer();
+coordination.listen(0, '127.0.0.1');
+await once(coordination, 'listening');
+const lockPort = String(coordination.address().port);
+await new Promise(resolve => coordination.close(resolve));
 const env = { ...process.env, MOKREW_DATA_DIR: join(temp, 'state'), MOKREW_DEFAULT_WORKSPACE_DIR: join(temp, 'workspace'),
-  MOKREW_RUNTIME_URL: '', MOKREW_RUNTIME_TOKEN: '' };
+  MOKREW_RUNTIME_URL: '', MOKREW_RUNTIME_TOKEN: '', MOKREW_TEST_RUNTIME_LOCK_PORT: lockPort };
 delete env.ELECTRON_RUN_AS_NODE;
 const cliEnv = { ...env, ELECTRON_RUN_AS_NODE: '1' };
 const cli = join(program, 'cli.js');
@@ -34,22 +40,36 @@ async function waitFor(check, description) {
   throw new Error(`未能验证 ${description}`, { cause: lastError });
 }
 
-async function checkTui() {
+async function checkTui(promote = false, expectedMode = 'tui') {
   let screen = '';
   let exit;
   const terminal = spawnTerminal(executable, [cli, 'tui'], { name: 'xterm-256color', cols: 110, rows: 35, env: cliEnv });
+  const display = tuiScreen(terminal, 110, 35);
   terminal.onData(data => { screen += data });
   terminal.onExit(result => { exit = result });
   try {
-    await waitFor(() => screen.includes('会话树') || screen.includes('Sessions'), 'mokrew tui 打开会话树');
-    terminal.write('\x03');
+    await waitFor(() => /会话树|Sessions/u.test(display.text()), 'mokrew tui 打开会话树');
+    const start = JSON.parse(call('status', '--json')).runtime;
+    assert.equal(start.mode, expectedMode);
+    if (promote) {
+      const persistent = JSON.parse(call('start', '--json'));
+      assert.equal(persistent.mode, 'persistent');
+      assert.equal(persistent.pid, start.pid);
+      assert.equal(persistent.url, start.url);
+    }
+    terminal.write(':');
+    await waitFor(() => /退出 TUI|Quit TUI/u.test(display.text()), '冒号命令面板列出 quit')
+      .catch(error => { throw new Error(display.text(), { cause: error }) });
+    terminal.write('q\t\r');
     await waitFor(() => exit, 'TUI 退出');
-    assert.equal(exit.exitCode, 0);
+    assert.equal(exit.exitCode, 0, screen.slice(-2400));
     if (!windows) assert.ok(screen.includes('\x1b[?1049l'), 'TUI 应恢复终端屏幕');
+    if (promote || expectedMode !== 'tui') assert.equal(JSON.parse(call('status', '--json')).runtime.pid, start.pid);
+    else assert.throws(() => call('status', '--json'), /运行端未启动/);
   } finally { if (!exit) terminal.kill() }
 }
 
-async function checkDesktop() {
+async function checkDesktop(expectedMode = 'persistent') {
   const site = createServer((_request, response) => {
     response.writeHead(200, { 'content-type': 'text/html' });
     response.end('<title>Native browser fixture</title><p>Rendered by the packaged Electron browser.</p>');
@@ -57,7 +77,7 @@ async function checkDesktop() {
   site.listen(0, '127.0.0.1');
   await once(site, 'listening');
   const fixture = 'http://127.0.0.1:' + site.address().port;
-  const profile = join(temp, 'profile');
+  const profile = join(temp, 'profile-' + expectedMode);
   const child = spawn(executable, ['--headless', '--disable-gpu', '--remote-debugging-port=0', '--user-data-dir=' + profile],
     { env, stdio: ['ignore', 'ignore', 'pipe'] });
   const exited = once(child, 'exit');
@@ -92,6 +112,26 @@ async function checkDesktop() {
     }
     const evaluate = async expression => (await request('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true })).result?.value;
     await waitFor(() => evaluate('Boolean(document.querySelector(".composer .configure-model"))'), '桌面工作台加载');
+    const runtime = JSON.parse(call('status', '--json')).runtime;
+    assert.equal(runtime.mode, expectedMode);
+    if (expectedMode === 'desktop') {
+      await checkTui(false, 'desktop');
+      await evaluate('document.querySelector("[data-rail-view=settings]").click()');
+      await evaluate('document.querySelector("[data-management-focus=module-runtime]").click()');
+      assert.equal(await evaluate('document.querySelector(".management-runtime a").href'), new URL(runtime.url).href);
+      const events = new AbortController();
+      const web = await fetch(new URL('/api/events', runtime.url), { signal: events.signal,
+        headers: { 'x-mokrew-entry': 'web', 'x-mokrew-web-origin': new URL(runtime.url).origin } });
+      assert.equal(web.status, 200);
+      try {
+        await evaluate('setTimeout(() => window.close(), 50); true');
+        await waitFor(() => child.exitCode !== null, '关闭主窗口退出桌面');
+        assert.equal(child.exitCode, 0);
+        assert.throws(() => call('status', '--json'), /运行端未启动/);
+        await assert.rejects(fetch(runtime.url), undefined, '桌面退出时停止它启动的服务，即使 Web 仍然在线');
+      } finally { events.abort() }
+      return;
+    }
     assert.deepEqual(await evaluate(`(async () => {
       const { token, browserHostToken } = await window.mokrew.connection();
       const headers = { authorization: 'Bearer ' + token, 'content-type': 'application/json', 'x-mokrew-entry': 'desktop' };
@@ -159,9 +199,18 @@ try {
   assert.ok(chromeExtension.permissions.includes('nativeMessaging'));
   assert.equal(JSON.parse(call('version', '--json')), manifest.version);
   assert.match(call('provider', '--help'), /provider link/u);
-  assert.equal(JSON.parse(call('status', '--json')).state, 'offline');
+  assert.throws(() => call('status', '--json'), /运行端未启动/);
   assert.match(call('tui', '--help'), /交互式终端工作台/u);
+  await checkDesktop('desktop');
   await checkTui();
+  await checkTui(true);
   await checkDesktop();
+  assert.equal(JSON.parse(call('status', '--json')).runtime.mode, 'persistent', '桌面退出后显式启动的运行端继续在线');
+  assert.equal(JSON.parse(call('stop', '--json')).stopped, true);
   console.log(`已验证 ${commands.join(' / ')}、TUI 和桌面启动。`);
-} finally { rmSync(temp, { recursive: true, force: true, maxRetries: 5 }) }
+} finally {
+  if (existsSync(join(env.MOKREW_DATA_DIR, 'run/runtime.json'))) {
+    try { call('stop', '--json') } catch { /* The smoke test already reports the lifecycle failure. */ }
+  }
+  rmSync(temp, { recursive: true, force: true, maxRetries: 5 });
+}

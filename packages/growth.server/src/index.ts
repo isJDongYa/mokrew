@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { createRequire } from 'node:module';
 import { extname, join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
+import type { Readable } from 'node:stream';
 import { unzipSync } from 'fflate';
 import { entryName } from '@mokrew/contracts/entries';
 import type { EntryName } from '@mokrew/contracts/entries';
@@ -13,7 +14,7 @@ import { officePasswordRequiredCode, pdfCertificateRequiredCode, pdfPasswordRequ
 import { pdfExternalXrefName, pdfExternalXrefRequiredCode } from '@mokrew/contracts/pdf-protection';
 import { isOfficeSaveConflictCode } from '@mokrew/contracts/document-version';
 import { errorText, record, string } from '@mokrew/contracts/schema';
-import type { ServerAddress, ServerConnection, ServerEntry, ServerOptions, ServerPlatform } from '@mokrew/contracts/server';
+import type { RuntimeRelay, ServerAddress, ServerConnection, ServerEntry, ServerOptions, ServerPlatform } from '@mokrew/contracts/server';
 import { atomicWrite } from '@mokrew/storage';
 import type { Store } from '@mokrew/storage';
 import { themeCss } from '@mokrew/workbench/theme/theme';
@@ -29,6 +30,9 @@ interface ServerEntries {
 const webAssets = 'node_modules/@mokrew/growth.web/assets/';
 const vendor = createRequire(import.meta.url);
 const artBorderArchive = 'node_modules/@mokrew/growth.document.docx/assets/ooxml-art-borders/OfficeOpenXML-WordprocessingMLArtBorders.zip';
+const loopbackHosts = new Set(['127.0.0.1', '::1', 'localhost']);
+type WebScheme = 'http' | 'https';
+type OAuthRelays = Map<string, { relay: RuntimeRelay; expires: number }>;
 let wordArtBorders: Record<string, Uint8Array> | undefined;
 function matchesToken(value: string, token: string): boolean {
   const sent = Buffer.from(value);
@@ -49,12 +53,23 @@ function trustedOrigin(req: IncomingMessage): boolean {
   } catch { return false }
 }
 
+function directLocalWeb(req: IncomingMessage, scheme?: WebScheme): boolean {
+  const host = req.headers.host;
+  const site = req.headers['sec-fetch-site'];
+  // Match the page's origin to a loopback authority to prevent access through a different hostname.
+  return scheme !== undefined && req.headers['x-mokrew-entry'] === 'web'
+    && loopbackHosts.has(req.socket.remoteAddress ?? '')
+    && Boolean(host && /^(?:127\.0\.0\.1|\[::1\]|localhost)(?::\d+)?$/iu.test(host)
+      && req.headers['x-mokrew-web-origin'] === scheme + '://' + host)
+    && (site === undefined || site === 'same-origin');
+}
+
 function json(response: ServerResponse, status: number, body: unknown): void {
   if (response.destroyed || response.writableEnded) return;
   response.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
   response.end(JSON.stringify(body));
 }
-async function bodyOf(request: IncomingMessage, limit = 150 * 1024 * 1024): Promise<unknown> {
+async function bodyOf(request: Readable, limit = 150 * 1024 * 1024): Promise<unknown> {
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of request) {
@@ -134,15 +149,15 @@ function staticFile(path: string, response: ServerResponse, material: ServerPlat
   return true;
 }
 
-function handle(entries: ServerEntries, token: string, httpEnabled: boolean, material: ServerPlatform['material'], ready: () => boolean,
-  desktopHostToken?: string) {
+function handle(entries: ServerEntries, token: string, httpEnabled: boolean, platform: ServerPlatform, ready: () => boolean, oauth: OAuthRelays,
+  desktopHostToken?: string, localWebScheme?: WebScheme) {
   return async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     res.setHeader('x-content-type-options', 'nosniff');
     res.setHeader('referrer-policy', 'no-referrer');
     if (!ready()) { json(res, 503, { error: '服务端未就绪或正在退出' }); return }
     const url = new URL(req.url ?? '/', 'http://localhost');
     const path = url.pathname;
-    if (httpEnabled && req.method === 'GET' && !path.startsWith('/api/') && staticFile(path, res, material)) return;
+    if (httpEnabled && req.method === 'GET' && !path.startsWith('/api/') && staticFile(path, res, platform.material)) return;
     const cancellation = new AbortController();
     res.once('close', () => {
       if (!res.writableFinished) cancellation.abort(new Error('连接已断开'));
@@ -151,10 +166,22 @@ function handle(entries: ServerEntries, token: string, httpEnabled: boolean, mat
       let completed = false;
       try {
         const { searchParams } = url;
-        await entries.client('web').dispatch('mcp.oauth.callback', {
+        const args = {
           state: searchParams.get('state'), code: searchParams.get('code'), iss: searchParams.get('iss'),
-        }, cancellation.signal);
-        completed = true;
+        };
+        const pending = args.state ? oauth.get(args.state) : undefined;
+        if (pending) {
+          oauth.delete(args.state!);
+          if (pending.expires > Date.now()) {
+            const reply = await pending.relay.request('web', 'POST', '/api/action',
+              JSON.stringify({ action: 'mcp.oauth.callback', args }), cancellation.signal);
+            reply.body.resume();
+            completed = reply.status === 200;
+          }
+        } else {
+          await entries.client('web').dispatch('mcp.oauth.callback', args, cancellation.signal);
+          completed = true;
+        }
       } catch { /* Never reflect callback parameters or provider data. */ }
       if (!res.destroyed) {
         res.writeHead(completed ? 200 : 400, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' });
@@ -175,26 +202,71 @@ function handle(entries: ServerEntries, token: string, httpEnabled: boolean, mat
       }
       return;
     }
-    if (!authorized(req, token) || !trustedOrigin(req)) { json(res, 401, { error: '连接身份或来源无效' }); return }
+    const authenticated = req.headers.authorization === undefined
+      ? directLocalWeb(req, localWebScheme) : authorized(req, token);
+    if (!authenticated || !trustedOrigin(req)) { json(res, 401, { error: '连接身份或来源无效' }); return }
     try {
       const fallback = httpEnabled ? 'web' : 'cli';
       const entry = entryName(req.headers['x-mokrew-entry'] ?? fallback);
       if (!entry) { json(res, 400, { error: '入口声明无效' }); return }
       const desktop = req.headers['x-mokrew-desktop-host'];
-      const source = entry === 'desktop' && desktopHostToken && (typeof desktop !== 'string' || !matchesToken(desktop, desktopHostToken))
+      const expectedHost = platform.desktopHostToken?.() ?? desktopHostToken;
+      const requiresHost = platform.desktopHostToken !== undefined || desktopHostToken !== undefined;
+      const source = entry === 'desktop' && requiresHost && (!expectedHost || typeof desktop !== 'string' || !matchesToken(desktop, expectedHost))
         ? fallback : entry;
+      const scope = req.headers['x-mokrew-client-scope'];
+      const target = req.headers['x-mokrew-target'];
+      const connections = !httpEnabled || localWebScheme && loopbackHosts.has(req.socket.remoteAddress ?? '')
+        ? platform.connections : undefined;
+      const clientScope = typeof scope === 'string' && /^[\w-]{24,128}$/u.test(scope) ? scope : undefined;
+      const relay = () => {
+        if (!connections || !clientScope || typeof target !== 'string') throw new Error('远程连接身份无效');
+        return connections.route(clientScope, target);
+      };
+      const forward = async (method: 'POST' | 'GET', body?: string, login = false) => {
+        const connection = relay();
+        const response = await connection.request(source, method, path, body, cancellation.signal);
+        if (login && response.status === 200) {
+          const result = record(await bodyOf(response.body, 256 * 1024));
+          const state = new URL(string(record(result.result).url, '授权地址')).searchParams.get('state');
+          if (!state) throw new Error('远端未返回 MCP 授权状态');
+          for (const [key, pending] of oauth) if (pending.expires <= Date.now()) oauth.delete(key);
+          oauth.set(state, { relay: connection, expires: Date.now() + 10 * 60_000 });
+          json(res, 200, result);
+          return;
+        }
+        res.writeHead(response.status, response.headers);
+        await pipeline(response.body, res, { signal: cancellation.signal });
+      };
       if (req.method === 'POST' && path === '/api/action') {
         const document = record(await bodyOf(req));
         const action = string(document.action, '操作 ID');
+        if (action.startsWith('runtime.ssh.')) {
+          if (!connections || !clientScope) { json(res, 404, { error: '运行端不支持 SSH 连接管理' }); return }
+          json(res, 200, { result: connections.control(clientScope, action, record(document.args ?? {})) });
+          return;
+        }
         if (httpEnabled && /^browser\.extension\.(join|next|reply|leave)$/u.test(action)) {
           json(res, 403, { error: 'Chrome 扩展使用运行端本机连接' });
           return;
         }
-        const result = await entries.client(source).dispatch(action, document.args ?? {}, cancellation.signal);
-        json(res, 200, { result });
+        if (target !== undefined) {
+          const login = action === 'mcp.oauth.start';
+          const args = login ? { ...record(document.args), callbackAddress: platform.runtimeInfo?.()?.url } : document.args;
+          await forward('POST', JSON.stringify({ action, args }), login);
+          return;
+        }
+        const args = action === 'mcp.oauth.start' && (httpEnabled || req.headers['x-mokrew-ssh-relay'] !== '1')
+          ? { ...record(document.args ?? {}), callbackAddress: undefined } : document.args ?? {};
+        const result = await entries.client(source).dispatch(action, args, cancellation.signal);
+        const runtime = action === 'runtime.status' ? platform.runtimeInfo?.() : undefined;
+        json(res, 200, { result: runtime ? { ...record(result), ...runtime } : result });
         return;
       }
       if (req.method === 'GET' && path === '/api/events') {
+        const disconnect = platform.trackConnection?.();
+        res.once('close', () => disconnect?.());
+        if (target !== undefined) { await forward('GET'); return }
         const client = entries.client(source);
         const current = client.cursor();
         res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', 'x-accel-buffering': 'no' });
@@ -214,6 +286,7 @@ function handle(entries: ServerEntries, token: string, httpEnabled: boolean, mat
       }
       const asset = path.match(/^\/api\/resource\/([a-f0-9-]{36})$/);
       if (req.method === 'GET' && asset?.[1]) {
+        if (target !== undefined) { await forward('GET'); return }
         const { asset: resource, size, body } = entries.client(source).asset(asset[1], cancellation.signal);
         const safeImage = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(resource.mime);
         res.writeHead(200, {
@@ -227,6 +300,8 @@ function handle(entries: ServerEntries, token: string, httpEnabled: boolean, mat
       json(res, 404, { error: '找不到相应入口' });
     } catch (error) {
       if (res.headersSent) res.destroy();
+      else if (error instanceof Error && 'code' in error && error.code === 'SSH_UNAVAILABLE')
+        json(res, 503, { error: errorText(error) });
       else if (error instanceof Error && 'code' in error && isOfficeSaveConflictCode(error.code))
         json(res, 409, { error: errorText(error), code: error.code });
       else if (error instanceof Error && 'code' in error && error.code === pdfExternalXrefRequiredCode
@@ -283,7 +358,8 @@ class RuntimeServer implements ServerEntry {
         socket = join(temp, 'runtime.sock');
       }
       const ready = () => this.listening !== undefined && !this.closing;
-      const local = await platform.listen(handle(this.entries, token, false, platform.material, ready, options?.desktopHostToken), { path: socket });
+      const oauth: OAuthRelays = new Map();
+      const local = await platform.listen(handle(this.entries, token, false, platform, ready, oauth, options?.desktopHostToken), { path: socket });
       servers.push(local);
       if (process.platform !== 'win32') chmodSync(socket, 0o600);
 
@@ -291,11 +367,13 @@ class RuntimeServer implements ServerEntry {
       const secure = Boolean(listener.cert || listener.key);
       const host = listener.host ?? '127.0.0.1';
       if (secure && !(listener.cert && listener.key)) throw new Error('TLS 需要证书和私钥');
-      if (!secure && !['127.0.0.1', '::1', 'localhost'].includes(host)) {
+      const localWeb = loopbackHosts.has(host);
+      if (!secure && !localWeb) {
         throw new Error('非本机监听需要 TLS 证书和私钥');
       }
       const tls = secure ? { cert: readFileSync(listener.cert!), key: readFileSync(listener.key!) } : undefined;
-      const server = await platform.listen(handle(this.entries, token, true, platform.material, ready, listener.desktopHostToken),
+      const scheme = secure ? 'https' : 'http';
+      const server = await platform.listen(handle(this.entries, token, true, platform, ready, oauth, listener.desktopHostToken, localWeb ? scheme : undefined),
         { host, port: listener.port ?? 4321 }, tls);
       servers.push(server);
 
@@ -303,7 +381,7 @@ class RuntimeServer implements ServerEntry {
       const bound = server.address();
       if (bound && typeof bound === 'object') {
         const computer = host === '0.0.0.0' ? '127.0.0.1' : host === '::' ? '::1' : host;
-        address.url = (secure ? 'https://' : 'http://') + (computer.includes(':') ? '[' + computer + ']' : computer) + ':' + bound.port;
+        address.url = scheme + '://' + (computer.includes(':') ? '[' + computer + ']' : computer) + ':' + bound.port;
       }
       if (this.closing) throw new Error('服务端正在退出');
       atomicWrite(paths.address, JSON.stringify(address));

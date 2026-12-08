@@ -18,6 +18,10 @@
     "./transport": {
       "types": "./src/transport.ts",
       "default": "./dist/transport.js"
+    },
+    "./runtime-service": {
+      "types": "./src/runtime-service.ts",
+      "default": "./dist/runtime-service.js"
     }
   },
   "dependencies": {

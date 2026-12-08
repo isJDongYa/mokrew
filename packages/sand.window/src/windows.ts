@@ -8,6 +8,7 @@ export interface EmbeddedPage {
   close(): void;
 }
 export interface BrowserHost {
+  available?(): boolean;
   create(id: string, url: string, events: {
     changed(title: string, url: string): void;
     closed(): void;
@@ -35,7 +36,7 @@ function chromeEndpoint(): string | undefined {
 
 export function windows(browserHost?: BrowserHost) {
   return Object.freeze({
-    hasEmbedded: () => browserHost !== undefined,
+    hasEmbedded: () => browserHost?.available?.() ?? browserHost !== undefined,
     chromeCandidate,
     prepareChromeExtension,
     debugPage(address: URL) { return new WebSocket(address) },
