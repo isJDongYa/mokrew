@@ -280,7 +280,7 @@ svg, .icon { display: inline-block; inline-size: 16px; block-size: 16px; flex: n
 .tab .tab-close { inline-size: 23px; min-block-size: 25px; opacity: .68 }
 .tab .tab-dirty { display: block; flex: none; inline-size: 5px; block-size: 5px; margin-inline: 0 4px; border-radius: 50%; background: var(--focus) }
 @media (hover: hover) {
-  .tab:not(:hover):not(:focus-within):not([data-active="true"]) .tab-close { opacity: 0 }
+  .tab:not(.browser-tab):not(:hover):not(:focus-within):not([data-active="true"]) .tab-close { opacity: 0 }
 }
 .tab .tab-close .icon { inline-size: 13px; block-size: 13px }
 .tab > button:hover:not(:disabled) { background: transparent }

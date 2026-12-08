@@ -195,6 +195,7 @@ export function createBrowserView(app: Workbench, tab: Tab, host: HTMLElement): 
   const sessionPages = () => (app.state?.browser ?? []).filter(page => page.backend === 'embedded' && toolOwnerKey(page) === owner);
   host.classList.add('browser-view');
   const header = element('div', 'tabrow browser-header');
+  const emptyTitle = element('h2', 'window-title', app.tr('browser'));
   const tabs = element('div', 'tabs browser-tabs');
   tabs.setAttribute('role', 'tablist');
   tabs.setAttribute('aria-label', app.tr('browserTabs'));
@@ -222,6 +223,7 @@ export function createBrowserView(app: Workbench, tab: Tab, host: HTMLElement): 
   let placementFrame = 0;
   let lastTabs = '';
   let displayed: string | undefined;
+  let initialTab = true;
   let opening = false;
   let closed = false;
 
@@ -288,7 +290,7 @@ export function createBrowserView(app: Workbench, tab: Tab, host: HTMLElement): 
     opening = true;
     add.disabled = true;
     try {
-      if (!sessionPages().length) await api('browser.open', { url: 'about:blank' });
+      if (initialTab && !sessionPages().length) await api('browser.open', { url: 'about:blank' });
       const page = await api<Page>('browser.open', { url: 'about:blank' });
       await app.refresh();
       if (closed) return;
@@ -300,7 +302,7 @@ export function createBrowserView(app: Workbench, tab: Tab, host: HTMLElement): 
   const restore = button(app.tr('restore'), () => navigate(app.savedLocation(tab, 'browser') ?? 'about:blank'),
     'history', 'window-action browser-restore');
   restore.hidden = true;
-  header.append(tabs, restore, add);
+  header.append(emptyTitle, tabs, restore, add);
   tabs.addEventListener('wheel', event => {
     if (event.ctrlKey || event.metaKey || tabs.scrollWidth <= tabs.clientWidth || Math.abs(event.deltaX) >= Math.abs(event.deltaY)) return;
     event.preventDefault();
@@ -342,7 +344,9 @@ export function createBrowserView(app: Workbench, tab: Tab, host: HTMLElement): 
   function renderTabs(list: Page[]): void {
     const activeId = selected;
     const hadFocus = tabs.contains(document.activeElement);
-    const entries: (Page | undefined)[] = list.length ? list : [undefined];
+    const entries: (Page | undefined)[] = initialTab ? [undefined] : list;
+    emptyTitle.hidden = entries.length > 0;
+    tabs.hidden = !entries.length;
     tabs.replaceChildren(...entries.map((page, index) => {
       const id = page?.id;
       const active = id === activeId;
@@ -364,16 +368,23 @@ export function createBrowserView(app: Workbench, tab: Tab, host: HTMLElement): 
         update();
       });
       item.append(tabButton);
-      if (page) item.append(button(app.tr('close'), () => app.act(async () => {
-        await api('browser.close', { id });
-        if (id === selected) remember(list[index + 1]?.id ?? list[index - 1]?.id);
-        await app.refresh();
-        update();
-      }), 'x', 'tab-close'));
+      item.append(button(app.tr('close') + ' · ' + name, () => {
+        if (!id) {
+          initialTab = false;
+          update();
+          return;
+        }
+        app.act(async () => {
+          await api('browser.close', { id });
+          if (id === selected) remember(list[index + 1]?.id ?? list[index - 1]?.id);
+          await app.refresh();
+          update();
+        });
+      }, 'x', 'tab-close'));
       return item;
     }));
     const current = tabs.querySelector<HTMLButtonElement>('[aria-selected="true"]');
-    if (hadFocus) current?.focus({ preventScroll: true });
+    if (hadFocus) (current ?? add).focus({ preventScroll: true });
     current?.parentElement?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }
 
@@ -404,9 +415,10 @@ export function createBrowserView(app: Workbench, tab: Tab, host: HTMLElement): 
   function update(): void {
     if (closed) return;
     const list = sessionPages();
+    if (list.length) initialTab = false;
     const fallback = list.at(-1)?.id;
     if (selected !== fallback && !list.some(page => page.id === selected)) remember(fallback);
-    const value = JSON.stringify([list, selected]);
+    const value = JSON.stringify([list, selected, initialTab]);
     const page = list.find(entry => entry.id === selected);
     if (page && /^https?:/iu.test(page.url) && (page.backend === 'embedded' || page.backend === 'managed')) {
       app.rememberLocation(tab, 'browser', page.url);

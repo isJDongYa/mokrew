@@ -153,26 +153,54 @@ async function checkDesktop(expectedMode = 'persistent') {
       '桌面选择文件后保留本地路径引用');
     await evaluate('document.querySelector("[data-rail-view=browser]").click()');
     await waitFor(() => evaluate('Boolean(document.querySelector(".browser-address input"))'), '桌面打开原生浏览器 Dock');
+    const activeTab = '.browser-tab[data-active=true]';
+    const closeTab = async (selector, description) => {
+      await request('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 0, y: 0 });
+      const point = await evaluate('(() => {'
+        + ' const close = document.querySelector(' + JSON.stringify(selector + ' .tab-close') + ');'
+        + ' if (!close) return null;'
+        + ' const bounds = close.getBoundingClientRect();'
+        + ' const x = bounds.x + bounds.width / 2, y = bounds.y + bounds.height / 2;'
+        + ' return { x, y, visible: Number(getComputedStyle(close).opacity) > 0'
+        + ' && close.contains(document.elementFromPoint(x, y)) };'
+        + ' })()');
+      assert.ok(point?.visible, description);
+      const { x, y } = point;
+      await request('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount: 1 });
+      await request('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 });
+    };
+    const emptyTabs = () => waitFor(() => evaluate('Boolean(document.querySelector(".browser-home:not([hidden])"))'
+      + ' && !document.querySelector(".browser-tab")'), '关闭最后一个标签后回到浏览器起始页');
     const openTab = async expectedCount => {
       await evaluate('document.querySelector(".browser-new-tab").click()');
       await waitFor(() => evaluate('document.querySelectorAll(".browser-tab").length === ' + expectedCount
         + ' && document.querySelector(".browser-tab[data-active=true][data-page-id] .browser-tab-name")?.textContent === "新标签页"'
         + ' && !document.querySelector(".browser-home")?.hidden'), '加号打开并选中新标签页');
     };
+    await closeTab(activeTab, '首次打开的空白标签有可见的关闭按钮');
+    await emptyTabs();
+    await openTab(1);
+    const backgroundTab = await evaluate('document.querySelector(".browser-tab[data-active=true]").dataset.pageId');
     await openTab(2);
+    const foregroundTab = await evaluate('document.querySelector(".browser-tab[data-active=true]").dataset.pageId');
+    const backgroundSelector = '.browser-tab[data-page-id="' + backgroundTab + '"]';
+    await evaluate('document.querySelector(' + JSON.stringify(backgroundSelector)
+      + ').scrollIntoView({block:"nearest",inline:"nearest"})');
+    await closeTab(backgroundSelector, '未选中的标签无需悬停即可关闭');
+    await waitFor(() => evaluate('document.querySelectorAll(".browser-tab").length === 1'
+      + ' && document.querySelector(".browser-tab[data-active=true]")?.dataset.pageId === ' + JSON.stringify(foregroundTab)),
+      '关闭未选中的标签保留当前标签');
+    await closeTab(activeTab, '最后一个原生标签有可见的关闭按钮');
+    await emptyTabs();
+    await openTab(1);
     await evaluate('(() => { const box = document.querySelector(".browser-address input"); box.value = '
       + JSON.stringify(fixture) + '; box.form.requestSubmit(); })()');
     await waitFor(() => evaluate('document.querySelector(".browser-tab[data-active=true] .browser-tab-name")?.textContent.includes("Native browser fixture")'
       + ' && !document.querySelector(".browser-native")?.hidden && !document.querySelector(".browser-preview")'), '原生页面由 Electron 加载');
     const originalTab = await evaluate('document.querySelector(".browser-tab[data-active=true]").dataset.pageId');
-    for (let count = 3; count <= 9; count += 1) await openTab(count);
-    assert.equal(await evaluate(`(() => {
-      const strip = document.querySelector('.browser-tabs');
-      const close = strip.querySelector('.browser-tab[data-active=true] .tab-close');
-      const { x, y, width, height } = close.getBoundingClientRect();
-      return strip.scrollWidth > strip.clientWidth && close.contains(document.elementFromPoint(x + width / 2, y + height / 2));
-    })()`), true, '标签溢出时新标签的关闭按钮可点击');
-    await evaluate('document.querySelector(".browser-tab[data-active=true] .tab-close").click()');
+    for (let count = 2; count <= 9; count += 1) await openTab(count);
+    assert.ok(await evaluate('document.querySelector(".browser-tabs").scrollWidth > document.querySelector(".browser-tabs").clientWidth'));
+    await closeTab(activeTab, '标签溢出时新标签的关闭按钮可点击');
     await waitFor(() => evaluate('document.querySelectorAll(".browser-tab").length === 8'), '关闭新标签页');
     await evaluate('document.querySelector(' + JSON.stringify('.browser-tab[data-page-id="' + originalTab + '"] .title') + ').click()');
     await waitFor(() => evaluate('document.querySelector(".browser-address input")?.value === ' + JSON.stringify(fixture + '/')), '切回原标签页保留原网址');
