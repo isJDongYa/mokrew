@@ -7,6 +7,8 @@ import type { ProviderCatalog, ProviderPreset } from '@mokrew/contracts/model-pr
 import { languages } from '@mokrew/workbench/workbench-ui';
 import type { Label, Snapshot } from '@mokrew/workbench/workbench-ui';
 import type { Choice } from './view.js';
+import type { ConversationReference } from '@mokrew/contracts/references';
+import { McpPage } from './mcp.js';
 
 export interface Field {
   id: string;
@@ -24,9 +26,12 @@ export interface Form {
   reset?: Record<string, string>;
 }
 type Provider = Snapshot['providers'][number];
-interface SettingsHost {
+export interface SettingsHost {
   tr(key: Label, values?: Record<string, string | number>): string;
   snapshot(): Snapshot;
+  workspaceId(): string | undefined;
+  showText(title: string, lines: string[]): void;
+  addMcpReference(reference: ConversationReference): void;
   appearance(): Appearance;
   updateAppearance(value: Partial<Appearance>): Promise<void>;
   call<T>(action: string, args?: Record<string, unknown>): Promise<T>;
@@ -36,14 +41,15 @@ interface SettingsHost {
 }
 
 export class SettingsPage {
-  section: 'general' | 'browser' | 'providers' = 'general';
+  section: 'general' | 'browser' | 'providers' | 'mcp' = 'general';
   providerId?: string;
   private catalog?: ProviderCatalog;
-  constructor(private readonly host: SettingsHost) {}
+  readonly mcp: McpPage;
+  constructor(private readonly host: SettingsHost) { this.mcp = new McpPage(host) }
 
   sections(): Choice[] {
     return ([
-      ['general', 'general'], ['browser', 'browser'], ['providers', 'modelProviders'],
+      ['general', 'general'], ['browser', 'browser'], ['providers', 'modelProviders'], ['mcp', 'mcpServer'],
     ] as const).map(([id, label]) => ({ id: 'settings:' + id, label: this.host.tr(label), use: () => {
       this.section = id;
       this.providerId = undefined;
@@ -53,6 +59,7 @@ export class SettingsPage {
   rows(): Choice[] {
     if (this.section === 'browser') return this.browser();
     if (this.section === 'providers') return this.providers();
+    if (this.section === 'mcp') return this.mcp.rows();
     return this.general();
   }
 

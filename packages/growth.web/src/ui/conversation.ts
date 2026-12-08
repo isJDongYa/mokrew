@@ -9,6 +9,7 @@ import type { Panel } from './panels.js';
 import type { Workbench } from './web.js';
 import { createComposer } from './composer.js';
 import { createApprovalCard } from './approval-card.js';
+import { createMcpInputCard } from './mcp-input.js';
 import { describeTool, renderToolExecution } from './conversation-tools.js';
 import type { ToolExecution } from './conversation-tools.js';
 import { markdownPlainText } from './markdown-engine.js';
@@ -410,7 +411,8 @@ export function createSessionView(app: Workbench, tab: Tab, host: HTMLElement): 
     if (!active) timeline.scrollTop = pinned ? timeline.scrollHeight : conversationScroll;
   });
   const approval = createApprovalCard(app);
-  frame.append(jump, queue, composer.feedback, composer.editor, approval.element);
+  const mcpInput = createMcpInputCard(app);
+  frame.append(jump, queue, composer.feedback, composer.editor, approval.element, mcpInput.element);
   wrapper.append(timeline, frame);
   const resize = new ResizeObserver(() => {
     if (wrapper.hasAttribute('data-longform')) return;
@@ -483,6 +485,7 @@ export function createSessionView(app: Workbench, tab: Tab, host: HTMLElement): 
     const hadComposerFocus = composer.editor.contains(document.activeElement);
     const hadApprovalFocus = approval.element.contains(document.activeElement);
     const waiting = approval.update(session);
+    mcpInput.update(session?.id);
     wrapper.toggleAttribute('data-approval-pending', waiting);
     composer.update(session);
     if (waiting && !wasWaiting && hadComposerFocus) approval.focus();

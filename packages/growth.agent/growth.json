@@ -17,6 +17,14 @@
   "needs": [
     {
       "trait": {
+        "id": "mokrew.tools.dynamic",
+        "version": 1,
+        "interaction": "call",
+        "operations": ["registerSource", "requestCatalogue"]
+      }
+    },
+    {
+      "trait": {
         "id": "mokrew.resources",
         "version": 1,
         "interaction": "mixed",

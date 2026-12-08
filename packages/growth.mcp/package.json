@@ -16,7 +16,10 @@
     }
   },
   "dependencies": {
-    "@mokrew/contracts": "0.5.0"
+    "@modelcontextprotocol/client": "2.4.0",
+    "@mokrew/contracts": "0.5.0",
+    "@mokrew/trait": "0.5.0",
+    "ajv": "8.20.0"
   },
   "devDependencies": {
     "@mokrew/growth": "0.5.0",

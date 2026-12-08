@@ -1,11 +1,12 @@
 import { resolve } from 'node:path';
+import { readFile } from 'node:fs/promises';
 import type { ProviderCatalog } from '@mokrew/contracts/model-providers';
 import type { PathListing } from '@mokrew/contracts/paths';
 import { referenceKey, referenceLabel } from '@mokrew/contracts/references';
 import type { ConversationReference } from '@mokrew/contracts/references';
-import { named } from '@mokrew/contracts/schema';
-import type { Draft, PermissionMode, Provider, Receipt, Session, Thinking, Turn, Workspace } from '@mokrew/contracts/schema';
-import { thinkingChoices } from '@mokrew/workbench/workbench-ui';
+import { named, record } from '@mokrew/contracts/schema';
+import type { Draft, PermissionMode, Provider, Receipt, Session, Thinking, ToolResult, Turn, Workspace } from '@mokrew/contracts/schema';
+import { thinkingChoices, type Snapshot } from '@mokrew/workbench/workbench-ui';
 import { Context } from './context.js';
 import { activeTurn, approvalTarget, pendingApprovals, progressLabels, replyText, sessionStatus, waitForReply } from './conversation.js';
 import type { RequestState, Result } from './conversation.js';
@@ -249,6 +250,25 @@ async function decide(context: Context, input: Input, decision: 'allow' | 'deny'
   return show(result, text + ' · ' + request.tool);
 }
 
+const mcpFile = option('from', '读取本机 JSON 文件，使用 - 从标准输入读取', '文件');
+const mcpCursor = option('cursor', '获取下一页内容', '游标');
+const mcpJson = async (input: Input) => {
+  const path = value(input, 'from');
+  if (!path) throw new Error('需要 --from <JSON 文件> 或 --from -');
+  return JSON.parse(path === '-' ? await readStdin() : await readFile(path, 'utf8')) as unknown;
+};
+const mcpReport = (data: unknown) => show(data, JSON.stringify(data, null, 2));
+async function mcpMaterial(context: Context, input: Input, name: string, args: Record<string, unknown>) {
+  const { workspace, session } = context;
+  const attach = input.flags.has('attach');
+  const report = await context.call<ToolResult>('tool.invoke', { name, session: session?.id, workspace: workspace?.id,
+    input: { server: input.positional[0], ...args, asReference: attach } });
+  if (!report.ok) throw new Error(report.text);
+  if (attach) await context.call('draft.attach', { ...context.draftTarget(),
+    references: (report.resources ?? []).map(id => ({ kind: 'resource', id })) });
+  return show(report, [report.text, ...(report.resources ?? []).map(id => '资源 ' + id)].filter(Boolean).join('\n'));
+}
+
 export const commands = [
   command('status', '', '显示运行端和当前工作区、会话、草稿、授权、模型状态'),
   command('version', '', '显示 Mokrew 版本'),
@@ -256,6 +276,50 @@ export const commands = [
     const result = await context.call<{ path: string }>('browser.extension.install');
     return show(result, '在 Chrome 扩展程序页加载这个本地目录\n' + result.path);
   }),
+  command('mcp list', '', '列出 MCP 连接', noArgs, async context => {
+    const data = await context.call<Snapshot['mcpServers']>('mcp.list');
+    return show(data, data.map(entry => [entry.id, entry.transport, entry.status, entry.protocol, entry.error]
+      .filter(Boolean).join(' · ')).join('\n') || '没有 MCP 连接');
+  }),
+  command('mcp set', '<ID> --from <文件>', '新增或修改 MCP 连接，按 JSON 填写连接字段', one, async (context, input) =>
+    mcpReport(await context.call('mcp.configure', { ...record(await mcpJson(input)), id: input.positional[0], confirmStart: false })), [mcpFile]),
+  command('mcp allow-start', '<ID>', '确认运行已配置的本机程序和参数', one, async (context, input) => {
+    const id = input.positional[0];
+    const items = await context.call<Snapshot['mcpServers']>('mcp.list');
+    const entry = items.find(item => item.id === id);
+    if (entry?.transport !== 'stdio') throw new Error('找不到该本机 MCP 服务');
+    return mcpReport(await context.call('mcp.configure', { id, revision: entry.revision, confirmStart: true }));
+  }),
+  command('mcp remove', '<ID>', '删除 MCP 连接', one, async (context, input) =>
+    mcpReport(await context.call('mcp.configure', { id: input.positional[0], remove: true }))),
+  command('mcp import', '--from <文件>', '预览常见 MCP JSON，添加 --apply 保存', noArgs, async (context, input) =>
+    mcpReport(await context.call('mcp.import', { config: await mcpJson(input),
+      apply: input.flags.has('apply'), replace: input.flags.has('replace') })), [mcpFile, option('apply', '保存导入项'), option('replace', '允许替换同名项')]),
+  command('mcp test', '<ID>', '测试连接并刷新目录', one, async (context, input) =>
+    mcpReport(await context.call('mcp.test', { id: input.positional[0], reconnect: input.flags.has('reconnect') })),
+  [option('reconnect', '断开现有连接后重连')]),
+  command('mcp tools', '<ID>', '列出服务提供的工具和参数', one, async (context, input) =>
+    mcpReport(await context.call('mcp.tools', { id: input.positional[0] }))),
+  command('mcp login', '<ID>', '生成在浏览器打开的 OAuth 授权链接', one, async (context, input) => {
+    const result = await context.call<{ url: string }>('mcp.oauth.start', { id: input.positional[0] });
+    return show(result, result.url);
+  }),
+  command('mcp resource list', '<ID>', '列出资源或资源模板', one, (context, input) =>
+    mcpMaterial(context, input, 'mcp_resource_list', { cursor: value(input, 'cursor'), templates: input.flags.has('templates') }),
+  [mcpCursor, option('templates', '列出资源模板')]),
+  command('mcp resource read', '<ID> <URI>', '读取 MCP 资源', [2, 2], (context, input) =>
+    mcpMaterial(context, input, 'mcp_resource_read', { uri: input.positional[1] }), [option('attach', '加入当前草稿引用')]),
+  command('mcp prompt list', '<ID>', '列出服务提示词', one, (context, input) =>
+    mcpMaterial(context, input, 'mcp_prompts_list', { cursor: value(input, 'cursor') }), [mcpCursor]),
+  command('mcp prompt use', '<ID> <名称>', '渲染服务提示词', [2, 2], (context, input) =>
+    mcpMaterial(context, input, 'mcp_prompt_render', { name: input.positional[1],
+      arguments: JSON.parse(value(input, 'args') ?? '{}') }), [option('args', '提示词参数 JSON', '参数'), option('attach', '加入当前草稿引用')]),
+  command('mcp input list', '', '列出等待用户处理的 MCP 输入', noArgs, context => mcpReport(context.snapshot.mcpInputs)),
+  command('mcp input accept', '<ID>', '提交 MCP 请求的表单或确认已完成外部操作', one, async (context, input) =>
+    mcpReport(await context.call('mcp.input.resolve', { id: input.positional[0], action: 'accept',
+      content: value(input, 'from') ? await mcpJson(input) : {} })), [mcpFile]),
+  command('mcp input decline', '<ID>', '拒绝 MCP 输入请求', one, async (context, input) =>
+    mcpReport(await context.call('mcp.input.resolve', { id: input.positional[0], action: 'decline' }))),
   command('workspace list', '', '列出工作区', noArgs, context =>
     list(context.numbered('workspaces', context.snapshot.workspaces), workspaceLabel, '没有工作区')),
   command('workspace add', '<目录>', '添加目录为工作区', one, async (context, input) => {

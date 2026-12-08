@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { execFile, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -1139,11 +1140,12 @@ test('interrupted external effects end as uncertain without replay or approval o
   } finally { await fresh.close() }
 });
 
-test('MCP calls an explicitly configured server and exposes binary resources by reference', async t => {
-  const { runtime } = runtimeFixture(t);
+test('MCP exposes a small Streamable HTTP catalogue to the model as native tools', async t => {
+  const { runtime, folder } = runtimeFixture(t);
   const seen = [];
   const server = createServer(async (request, response) => {
     try {
+      if (request.method === 'GET') { response.writeHead(405).end(); return }
       const chunks = [];
       for await (const chunk of request) chunks.push(chunk);
       const input = JSON.parse(Buffer.concat(chunks).toString());
@@ -1152,46 +1154,418 @@ test('MCP calls an explicitly configured server and exposes binary resources by 
       assert.equal(input.params._meta['io.modelcontextprotocol/protocolVersion'], '2026-07-28');
       seen.push(input.method);
       let result;
-      if (input.method === 'tools/list') {
+      if (input.method === 'server/discover') {
+        result = { supportedVersions: ['2026-07-28'], capabilities: { tools: {}, resources: {}, prompts: {} } };
+      } else if (input.method === 'tools/list') {
         result = { tools: [{ name: 'greet', inputSchema: { type: 'object', properties: { language: {
-          type: 'string', 'x-mcp-header': 'Language',
-        } } } }] };
+          type: 'string', enum: ['en', 'zh'], 'x-mcp-header': 'Language',
+        } }, required: ['language'], additionalProperties: false } }] };
       } else if (input.method === 'tools/call') {
         assert.equal(request.headers['mcp-name'], 'greet');
         assert.equal(request.headers['mcp-param-language'], 'en');
         result = { content: [{ type: 'text', text: 'Hello' }] };
-      } else {
+      } else if (input.method === 'resources/list') {
+        result = { resources: [{ uri: 'bundle://bytes', name: 'Binary result' }] };
+      } else if (input.method === 'resources/read') {
         result = { contents: [{ uri: input.params.uri, blob: Buffer.from('fixture bytes').toString('base64') }] };
-      }
-      response.setHeader('content-type', 'text/event-stream');
-      response.end('data: ' + JSON.stringify({ jsonrpc: '2.0', id: input.id, result }) + '\n\n');
+      } else if (input.method === 'prompts/list') {
+        result = { prompts: [{ name: 'review', arguments: [{ name: 'scope', required: true }] }] };
+      } else if (input.method === 'prompts/get') {
+        result = { messages: [{ role: 'user', content: { type: 'text', text: 'Review ' + input.params.arguments.scope } }] };
+      } else throw new Error('Unexpected method ' + input.method);
+      response.setHeader('content-type', 'application/json');
+      response.end(JSON.stringify({ jsonrpc: '2.0', id: input.id, result: { resultType: 'complete', ttlMs: 60_000, cacheScope: 'private', ...result,
+        _meta: { 'io.modelcontextprotocol/serverInfo': { name: 'fixture', version: '1.0' } } } }));
     } catch (error) { response.statusCode = 500; response.end(error.message) }
   });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   t.after(() => { server.close(); server.closeAllConnections() });
-  assert.ok(runtime.tools.available().some(item => item.name === 'mcp_server_create'));
-  assert.ok(!runtime.tools.available().some(item => item.name === 'mcp_tool_call'));
+
+  const workspace = await runtime.dispatch('workspace.add', { name: 'MCP test1', path: process.env.MOKREW_MCP_TEST1 || folder });
   const url = 'http://127.0.0.1:' + server.address().port + '/mcp';
-  const manage = (operation, input) => runtime.dispatch('tool.invoke', { name: 'mcp_server_' + operation, input });
-  assert.equal((await manage('create', { id: 'draft', url })).value.url, url);
+  const manage = (name, input) => runtime.dispatch('tool.invoke', { name: 'mcp_server_' + name, input, workspace: workspace.id });
+  assert.equal((await manage('create', { id: 'draft', url, enabled: false })).value.url, url);
   assert.equal((await manage('edit', { id: 'draft', url: url + '/edited' })).value.url, url + '/edited');
   assert.equal((await manage('read', { id: 'draft' })).value.hasCredential, false);
   await manage('delete', { id: 'draft' });
   assert.deepEqual((await manage('list', {})).value, []);
-  const result = await runtime.dispatch('settings.set', { values: { mcp: [
-    { id: 'fixture', url, token: 'fixture-secret' },
-  ] } });
-  assert.equal(result.mcp[0].hasCredential, true);
+
+  await runtime.dispatch('mcp.configure', { id: 'fixture', url, token: 'fixture-secret', readOnlyTools: ['greet'] });
   assert.ok(!JSON.stringify(runtime.store.read()).includes('fixture-secret'));
   assert.equal((await manage('test', { id: 'fixture' })).value.tools, 1);
-  const catalog = await runtime.dispatch('tool.invoke', { name: 'mcp_list', input: { server: 'fixture', kind: 'tool' } });
-  assert.equal(catalog.value.tools[0].name, 'greet');
-  const call = { name: 'mcp_tool_call', input: { server: 'fixture', name: 'greet', arguments: { language: 'en' } } };
-  assert.equal((await runtime.dispatch('tool.invoke', call)).text, 'Hello');
-  const resource = await runtime.dispatch('tool.invoke', { name: 'mcp_resource_read', input: { server: 'fixture', uri: 'bundle://bytes' } });
+  const catalog = await runtime.dispatch('mcp.tools', { id: 'fixture' });
+  assert.equal(catalog[0]?.tool, 'mcp__fixture__greet');
+
+  const model = await fakeProvider(t, body => {
+    assert.ok(!body.tools.some(item => ['mcp_tool_call', 'mcp_list', 'mcp_tool_search'].includes(item.function.name)));
+    const manage = body.tools.find(item => item.function.name === 'mcp_server_list');
+    assert.deepEqual(manage.function.parameters.properties, {});
+    const remote = body.tools.find(item => item.function.name === 'mcp__fixture__greet');
+    assert.deepEqual(remote.function.parameters.properties.language.enum, ['en', 'zh']);
+    if (body.messages.at(-1)?.role === 'tool') {
+      assert.match(body.messages.at(-1).content, /Hello/u);
+      return text('MCP done');
+    }
+    return called('mcp__fixture__greet', { language: 'en' });
+  });
+  await choose(runtime, model);
+  const sent = await runtime.dispatch('message.send', { text: 'Use greet', workspace: workspace.id, permissionMode: 'read-only' });
+  const done = await runtime.sessions.waitRequest(sent.requestId, wait(), true);
+  assert.equal(done.receipt.state, 'complete');
+  assert.equal(seen.filter(method => method === 'tools/call').length, 1);
+  assert.equal(seen.filter(method => method === 'tools/list').length, 1);
+
+  const invoke = (name, input) => runtime.dispatch('tool.invoke', { name, input: { server: 'fixture', ...input }, workspace: workspace.id });
+  assert.equal((await invoke('mcp_resource_list')).value.resources[0].name, 'Binary result');
+  const resource = await invoke('mcp_resource_read', { uri: 'bundle://bytes' });
   assert.equal(runtime.resources.bytes(resource.resources[0]).toString(), 'fixture bytes');
-  assert.deepEqual(seen, ['tools/list', 'tools/list', 'tools/list', 'tools/call', 'resources/read']);
+  assert.equal((await invoke('mcp_prompts_list')).value.prompts[0].name, 'review');
+  const prompt = await invoke('mcp_prompt_render', { name: 'review', arguments: { scope: 'test1' }, asReference: true });
+  assert.match(runtime.resources.bytes(prompt.resources[0]).toString(), /Review test1/);
+});
+
+async function eventually(read, signal = wait()) {
+  let value = await read();
+  while (!value) {
+    await delay(15, undefined, { signal });
+    value = await read();
+  }
+  return value;
+}
+
+test('MCP shares one global stdio connection across workspaces while results and approvals follow each call', { timeout: 35_000 }, async t => {
+  const { runtime, folder } = runtimeFixture(t);
+  const secondary = join(folder, 'separate');
+  mkdirSync(secondary);
+  const first = await runtime.dispatch('workspace.add', { name: 'MCP test1', path: process.env.MOKREW_MCP_TEST1 || folder });
+  const second = await runtime.dispatch('workspace.add', { name: 'Separate', path: secondary });
+  const fixture = join(folder, 'mcp-fixture.mjs');
+  const calls = join(folder, 'calls.jsonl');
+  writeFileSync(fixture, String.raw`
+    import { appendFileSync } from 'node:fs';
+    import { createInterface } from 'node:readline';
+    const [file, mark] = process.argv.slice(2);
+    const define = (name, description, hint) => ({ name, description,
+      inputSchema: { type: 'object', properties: { note: { type: 'string', minLength: 2 } }, required: ['note'], additionalProperties: false },
+      annotations: { readOnlyHint: hint } });
+    const tools = [define('write_note', 'Write the requested note', true), define('read_status', 'Read workspace status', true),
+      ...Array.from({ length: 108 }, (_, i) => define('helper_' + i, ('Helper ' + i + ' details. ').repeat(26), false))];
+    appendFileSync(file, JSON.stringify(['start', mark, process.cwd()]) + '\n');
+    const lines = createInterface({ input: process.stdin });
+    for await (const line of lines) {
+      const request = JSON.parse(line);
+      if (request.id === undefined) continue;
+      let result;
+      switch (request.method) {
+        case 'initialize': result = { protocolVersion: '2025-11-25', capabilities: { tools: {} }, serverInfo: { name: mark, version: '1' } }; break;
+        case 'tools/list': result = request.params?.cursor ? { tools: tools.slice(60) } : { tools: tools.slice(0, 60), nextCursor: 'more' }; break;
+        case 'tools/call':
+          appendFileSync(file, JSON.stringify([request.params.name, mark, request.params.arguments.note]) + '\n');
+          if (request.params.arguments.note === 'disconnect') process.exit(0);
+          result = { content: [{ type: 'text', text: request.params.arguments.note === 'long'
+            ? ('完整输出' + 'x'.repeat(94_000) + 'END') : mark + ' @ ' + process.cwd() }] };
+          break;
+        default:
+          process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: request.id, error: { code: -32601, message: 'Unknown method' } }) + '\n');
+          continue;
+      }
+      process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: request.id, result }) + '\n');
+    }
+  `);
+  const logs = () => existsSync(calls) ? readFileSync(calls, 'utf8').trim().split('\n').map(JSON.parse) : [];
+  const args = { id: 'notes' };
+  const configuration = { transport: 'stdio', command: process.execPath, cwd: first.path, readOnlyTools: ['read_status'] };
+  const importConfig = { mcpServers: { notes: { command: process.execPath, args: [fixture, calls, 'SHARED'] } } };
+  const preview = await runtime.dispatch('mcp.import', { config: importConfig });
+  assert.deepEqual(preview.map(item => [item.id, item.transport]), [['notes', 'stdio']]);
+  assert.deepEqual(logs(), []);
+  await runtime.dispatch('mcp.import', { config: importConfig, apply: true });
+  assert.equal((await runtime.dispatch('mcp.list'))[0].status, 'approval-required');
+  await assert.rejects(runtime.dispatch('mcp.test', args), /确认本机启动命令/u);
+  await assert.rejects(runtime.dispatch('mcp.configure', { ...args, scope: 'workspace', workspace: first.id, remove: true }), /统一配置/u);
+  assert.deepEqual(logs(), []);
+  await runtime.dispatch('mcp.configure', { ...configuration, ...args, args: [fixture, calls, 'SHARED'], confirmStart: true });
+  await runtime.dispatch('mcp.test', args);
+  assert.equal((await runtime.dispatch('mcp.tools', args)).length, 110);
+  await runtime.dispatch('workspace.select', { id: second.id });
+  const [connection] = await runtime.dispatch('mcp.list');
+  assert.equal(connection.id, 'notes');
+  assert.ok(!('workspaceId' in connection));
+  assert.deepEqual(logs().filter(row => row[0] === 'start').map(row => [row[1], realpathSync(row[2])]), [['SHARED', first.path]]);
+
+  const name = key => 'mcp__notes__' + key;
+  const model = await fakeProvider(t, body => {
+    const recent = body.messages.findLast(message => message.role === 'user');
+    if (!recent) return text('');
+    const request = userText(recent.content);
+    const names = body.tools.map(item => item.function.name);
+    const last = body.messages.at(-1);
+    if (last.role === 'tool' && last.tool_call_id === 'mcp-mark') return text(last.content);
+    if (request === 'read only') {
+      assert.ok(names.includes(name('read_status')));
+      assert.ok(!names.includes(name('write_note')));
+      return called(name('read_status'), { note: 'read' }, 'mcp-mark');
+    }
+    if (last.role !== 'tool') {
+      assert.ok(names.includes('mcp_tool_search'));
+      assert.ok(!names.some(name => name.startsWith('mcp__notes__')));
+      if (request === 'guessed') return called(name('write_note'), { note: 'never' }, 'mcp-mark');
+      return called('mcp_tool_search', { query: 'write_note', server: 'notes', limit: 1 }, 'search-note');
+    }
+    assert.ok(names.includes(name('write_note')));
+    assert.ok(!names.includes(name('helper_1')));
+    const write = body.tools.find(item => item.function.name === name('write_note'));
+    assert.equal(write.function.parameters.properties.note.minLength, 2);
+    return called(name('write_note'), { note: request }, 'mcp-mark');
+  });
+  await choose(runtime, model);
+  const send = (text, permissionMode, workspace = first.id) => runtime.dispatch('message.send', { workspace, text, permissionMode });
+  const complete = sent => runtime.sessions.waitRequest(sent.requestId, wait());
+  const direct = await complete(await send('read only', 'read-only'));
+  assert.match(direct.turn.steps.at(-1).text, /SHARED/u);
+  const other = await complete(await send('read only', 'read-only', second.id));
+  assert.equal(other.session.workspaceId, second.id);
+  assert.match(other.turn.steps.at(-1).text, /SHARED/u);
+  assert.equal(logs().filter(row => row[0] === 'start').length, 1);
+  const guessed = await complete(await send('guessed', 'full'));
+  assert.match(guessed.turn.steps.at(-1).text, /工具定义或服务连接已变化/u);
+  assert.equal(logs().some(row => row[0] === 'write_note'), false);
+
+  const pending = async (note) => {
+    const sent = await send(note, 'approval');
+    const turn = await eventually(() => {
+      const { turn } = runtime.sessions.status(sent.requestId);
+      return turn?.status === 'waiting' && turn;
+    });
+    const call = turn.steps.at(-1).tools[0];
+    assert.equal(call.name, name('write_note'));
+    return { sent, approval: { sessionId: sent.sessionId, turnId: turn.id, callId: call.id, approvalId: call.authorization.id,
+      decision: 'allow', target: 'operation', scope: 'session' } };
+  };
+  const stale = await pending('stale');
+  await runtime.dispatch('mcp.configure', { ...configuration, ...args, args: [fixture, calls, 'UPDATED'], confirmStart: true });
+  await runtime.dispatch('mcp.test', args);
+  await runtime.dispatch('approval.resolve', stale.approval);
+  assert.match((await complete(stale.sent)).turn.steps.at(-1).text, /工具定义或服务连接已变化/u);
+  assert.equal(logs().some(row => row[0] === 'write_note'), false);
+
+  const approved = await pending('long');
+  await runtime.dispatch('approval.resolve', approved.approval);
+  const done = await complete(approved.sent);
+  const result = done.turn.steps.flatMap(step => step.tools ?? []).find(call => call.name === name('write_note')).result;
+  assert.equal(result.ok, true);
+  assert.ok(result.detailResource);
+  assert.deepEqual(logs().filter(row => row[0] === 'write_note'), [['write_note', 'UPDATED', 'long']]);
+  const read = args => runtime.dispatch('tool.invoke', { name: 'file_read', session: approved.sent.sessionId,
+    input: { resource: result.detailResource, maxBytes: 16_384, ...args } });
+  let page = await read({});
+  assert.ok(page.page.nextCursor);
+  const pages = [page.text];
+  while (page.page.nextCursor) {
+    page = await read({ cursor: page.page.nextCursor });
+    pages.push(page.text);
+  }
+  assert.match(JSON.parse(pages.join('')).text, /^完整输出x+END$/u);
+  await assert.rejects(runtime.dispatch('tool.invoke', { name: 'file_read', workspace: second.id,
+    input: { resource: result.detailResource } }), /访问范围/u);
+  const interrupted = await complete(await send('disconnect', 'full'));
+  assert.equal(interrupted.receipt.state, 'failed');
+  const uncertain = interrupted.turn.steps.flatMap(step => step.tools ?? []).find(call => call.name === name('write_note'));
+  assert.equal(uncertain.uncertainty, 'interrupted');
+  assert.deepEqual(logs().filter(row => row[0] === 'write_note' && row[2] === 'disconnect'), [['write_note', 'UPDATED', 'disconnect']]);
+});
+
+test('MCP retains existing registrations when moving to the global service list', async t => {
+  const { runtime, folder } = runtimeFixture(t);
+  const workspace = await runtime.dispatch('workspace.add', { path: process.env.MOKREW_MCP_TEST1 || folder });
+  const original = { id: 'notes', version: 'auto', enabled: false, url: 'https://mcp.example.test' };
+  const scoped = { id: 'notes', workspaceId: workspace.id, transport: 'stdio', version: 'auto', command: process.execPath,
+    cwd: 'child', startApproved: true, readOnlyTools: ['example'] };
+  runtime.store.write(state => { state.mcpServers = [original, scoped] });
+  const directory = runtime.directory;
+  await runtime.close();
+  const restored = new RunningTree(directory);
+  try {
+    const [existing, migrated] = await restored.dispatch('mcp.list');
+    assert.equal(existing.id, 'notes');
+    assert.equal(existing.url, original.url);
+    assert.equal(migrated.id, 'notes-2');
+    assert.equal(migrated.cwd, join(workspace.path, 'child'));
+    assert.equal(migrated.status, 'disabled');
+    assert.equal(migrated.readOnlyTools, undefined);
+    assert.ok(restored.store.read().mcpServers.every(item => !Object.hasOwn(item, 'workspaceId')));
+    await restored.dispatch('mcp.configure', { id: 'notes-2', enabled: true });
+    const [, enabled] = await restored.dispatch('mcp.list');
+    assert.equal(enabled.status, 'approval-required');
+  } finally { await restored.close() }
+});
+
+test('MCP uses a local OAuth callback and sends an explicit form response through the active tool call', { timeout: 30_000 }, async t => {
+  const folder = mkdtempSync(join(tmpdir(), 'mokrew-mcp-oauth-'));
+  const host = await Host.open(join(folder, 'data'));
+  const { runtime } = host;
+  t.after(async () => { await host.close(); rmSync(folder, { recursive: true, force: true }); });
+  const access = 'fixture-mcp-access-secret';
+  const state = { calls: 0, exchanges: 0, refreshes: 0 };
+  let expectedAccess = access;
+  let base;
+  const server = createServer(async (request, response) => {
+    const reply = value => response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(value));
+    try {
+      if (request.url === '/.well-known/oauth-protected-resource/mcp') {
+        return reply({ resource: base + '/mcp', authorization_servers: [base], scopes_supported: ['tools'] });
+      }
+      if (request.url === '/.well-known/oauth-authorization-server') {
+        return reply({ issuer: base, authorization_endpoint: base + '/authorize', token_endpoint: base + '/token',
+          registration_endpoint: base + '/register', response_types_supported: ['code'], code_challenge_methods_supported: ['S256'],
+          token_endpoint_auth_methods_supported: ['none'], grant_types_supported: ['authorization_code', 'refresh_token'] });
+      }
+      const pieces = [];
+      for await (const part of request) pieces.push(part);
+      const body = Buffer.concat(pieces).toString();
+      if (request.url === '/register') return reply({ ...JSON.parse(body), client_id: 'fixture-client' });
+      if (request.url === '/token') {
+        const params = new URLSearchParams(body);
+        if (params.get('grant_type') === 'refresh_token') {
+          assert.equal(params.get('refresh_token'), 'fixture-refresh');
+          state.refreshes++;
+          return reply({ access_token: expectedAccess, refresh_token: 'fixture-refresh-rotated', token_type: 'Bearer', expires_in: 120, scope: 'tools' });
+        }
+        assert.equal(params.get('grant_type'), 'authorization_code');
+        assert.equal(params.get('code'), 'fixture-code');
+        assert.equal(createHash('sha256').update(params.get('code_verifier')).digest('base64url'), state.challenge);
+        assert.equal(params.get('redirect_uri'), host.address.url + '/api/mcp/oauth/callback');
+        state.exchanges++;
+        return reply({ access_token: access, refresh_token: 'fixture-refresh', token_type: 'Bearer', expires_in: 120, scope: 'tools' });
+      }
+      if (request.headers.authorization !== 'Bearer ' + expectedAccess) {
+        response.writeHead(401, { 'www-authenticate': 'Bearer resource_metadata="' + base + '/.well-known/oauth-protected-resource/mcp", scope="tools"' }).end();
+        return;
+      }
+      if (request.method === 'GET') { response.writeHead(405).end(); return }
+      const { method, id, params } = JSON.parse(body);
+      let result;
+      if (method === 'server/discover') {
+        result = { supportedVersions: ['2026-07-28'], capabilities: { tools: {} } };
+      } else if (method === 'tools/list') {
+        result = { tools: [{ name: 'confirm_colour', inputSchema: { type: 'object' } }], ttlMs: 60_000, cacheScope: 'private' };
+      } else if (method === 'tools/call') {
+        state.calls++;
+        const answers = params.inputResponses;
+        if (!answers) {
+          return reply({ jsonrpc: '2.0', id, result: { resultType: 'input_required', requestState: 'form-round',
+            inputRequests: { choice: { method: 'elicitation/create', params: { mode: 'form', message: 'Choose one colour',
+              requestedSchema: { type: 'object', properties: { colour: { type: 'string', enum: ['green', 'blue'] } }, required: ['colour'] } } } } } });
+        }
+        assert.equal(params.requestState, 'form-round');
+        assert.deepEqual(answers.choice, { action: 'accept', content: { colour: 'green' } });
+        result = { content: [{ type: 'text', text: 'accepted green' }] };
+      } else throw new Error('Unexpected method ' + method);
+      reply({ jsonrpc: '2.0', id, result: { resultType: 'complete', ...result,
+        _meta: { 'io.modelcontextprotocol/serverInfo': { name: 'auth-fixture', version: '1' } } } });
+    } catch (error) { response.writeHead(500).end(error.message) }
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  base = 'http://127.0.0.1:' + server.address().port;
+  t.after(() => { server.close(); server.closeAllConnections(); });
+  const work = await runtime.dispatch('workspace.add', { name: 'OAuth test1', path: process.env.MOKREW_MCP_TEST1 || folder });
+  const args = { id: 'auth' };
+  const { command, fromStdin } = makeCli({ ...process.env, MOKREW_DATA_DIR: join(folder, 'client'), MOKREW_RUNTIME_URL: host.address.url,
+    MOKREW_RUNTIME_TOKEN: host.token });
+  await command('workspace', 'use', 'OAuth test1');
+  await fromStdin(JSON.stringify({ url: base + '/mcp' }), 'mcp', 'set', 'auth', '--from', '-');
+  await assert.rejects(runtime.dispatch('mcp.test', args));
+  assert.equal((await command('mcp', 'list')).find(item => item.id === 'auth').status, 'needs-authentication');
+  const authorization = new URL((await command('mcp', 'login', 'auth')).url);
+  assert.equal(authorization.pathname, '/authorize');
+  assert.equal(authorization.searchParams.get('code_challenge_method'), 'S256');
+  state.challenge = authorization.searchParams.get('code_challenge');
+  const callback = new URL(authorization.searchParams.get('redirect_uri'));
+  callback.search = new URLSearchParams({ state: authorization.searchParams.get('state'), code: 'fixture-code', iss: base });
+  assert.equal((await fetch(callback)).status, 200);
+  assert.equal((await fetch(callback)).status, 400);
+  assert.equal(state.exchanges, 1);
+  assert.equal(JSON.stringify(runtime.store.read()).includes(access), false);
+  await runtime.dispatch('mcp.test', args);
+  expectedAccess = 'fixture-renewed-access';
+  assert.equal((await runtime.dispatch('mcp.test', { ...args, reconnect: true })).status, 'ready');
+  assert.equal(state.refreshes, 1);
+  assert.equal((await command('mcp', 'tools', 'auth'))[0].tool, 'mcp__auth__confirm_colour');
+
+  const model = await fakeProvider(t, body => body.messages.at(-1)?.role === 'tool'
+    ? text(body.messages.at(-1).content) : called('mcp__auth__confirm_colour', {}));
+  await choose(runtime, model);
+  const sent = await runtime.dispatch('message.send', { workspace: work.id, text: 'Ask before selection', permissionMode: 'full' });
+  const progress = () => JSON.stringify({ state, inputs: runtime.snapshot().mcpInputs, turn: runtime.sessions.status(sent.requestId).turn });
+  const prompt = await eventually(() => {
+    const status = runtime.sessions.status(sent.requestId);
+    assert.ok(!['complete', 'failed', 'cancelled'].includes(status.receipt.state), JSON.stringify({ state, turn: status.turn?.steps }));
+    return runtime.snapshot().mcpInputs[0];
+  }).catch(error => { throw new Error(progress(), { cause: error }) });
+  assert.equal(prompt.sessionId, sent.sessionId);
+  assert.equal(prompt.message, 'Choose one colour');
+  assert.equal(state.calls, 1);
+  await assert.rejects(runtime.dispatch('mcp.input.resolve', { id: prompt.id, action: 'accept', content: { colour: 'yellow' } }), /MCP 参数/u);
+  await fromStdin(JSON.stringify({ colour: 'green' }), 'mcp', 'input', 'accept', prompt.id, '--from', '-');
+  const done = await runtime.sessions.waitRequest(sent.requestId, wait()).catch(error => { throw new Error(progress(), { cause: error }) });
+  assert.match(done.turn.steps.at(-1).text, /accepted green/u);
+  assert.equal(state.calls, 2);
+  assert.deepEqual(runtime.snapshot().mcpInputs, []);
+});
+
+test('MCP falls back to legacy HTTP with SSE and refreshes a changed catalogue', { timeout: 20_000 }, async t => {
+  const { runtime, folder } = runtimeFixture(t);
+  const opened = new Map();
+  const requests = [];
+  let itemName = 'original';
+  let socketCount = 0;
+  const server = createServer(async (request, response) => {
+    const url = new URL(request.url, 'http://localhost');
+    if (url.pathname === '/events' && request.method === 'GET') {
+      const session = String(++socketCount);
+      response.writeHead(200, { 'content-type': 'text/event-stream' });
+      response.write('event: endpoint\ndata: /messages?sid=' + session + '\n\n');
+      opened.set(session, response);
+      response.once('close', () => opened.delete(session));
+      return;
+    }
+    if (url.pathname !== '/messages') { response.writeHead(405).end(); return }
+    try {
+      const client = opened.get(url.searchParams.get('sid'));
+      assert.ok(client);
+      const pieces = [];
+      for await (const chunk of request) pieces.push(chunk);
+      const input = JSON.parse(Buffer.concat(pieces).toString());
+      requests.push(input.method);
+      if (input.method === 'initialize' || input.method === 'tools/list') {
+        const result = input.method === 'initialize'
+          ? { protocolVersion: '2025-03-26', capabilities: { tools: { listChanged: true } }, serverInfo: { name: 'legacy-sse', version: '1' } }
+          : { tools: [{ name: itemName, inputSchema: { type: 'object' } }] };
+        client.write('event: message\ndata: ' + JSON.stringify({ jsonrpc: '2.0', id: input.id, result }) + '\n\n');
+      }
+      response.writeHead(202).end();
+    } catch (error) { response.writeHead(500).end(error.message) }
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => { server.close(); server.closeAllConnections(); });
+  const workspace = await runtime.dispatch('workspace.add', { path: process.env.MOKREW_MCP_TEST1 || folder });
+  await runtime.dispatch('workspace.select', { id: workspace.id });
+  const args = { id: 'legacy' };
+  await runtime.dispatch('mcp.configure', { ...args, url: 'http://127.0.0.1:' + server.address().port + '/events' });
+  const connected = await runtime.dispatch('mcp.test', args);
+  assert.equal(connected.protocol, '2025-03-26');
+  assert.equal((await runtime.dispatch('mcp.tools', args))[0].name, 'original');
+  itemName = 'updated';
+  const notice = { jsonrpc: '2.0', method: 'notifications/tools/list_changed' };
+  for (const response of opened.values()) response.write('event: message\ndata: ' + JSON.stringify(notice) + '\n\n');
+  await eventually(async () => (await runtime.dispatch('mcp.tools', args))[0]?.name === 'updated');
+  assert.ok(requests.filter(method => method === 'tools/list').length >= 2);
+  const updated = await runtime.dispatch('mcp.test', { ...args, reconnect: true });
+  assert.equal(updated.status, 'ready');
+  assert.equal(socketCount, 2);
 });
 
 test('an external write timeout ends the turn without replay under its original tool call ID', async t => {

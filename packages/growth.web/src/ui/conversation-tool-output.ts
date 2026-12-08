@@ -76,8 +76,8 @@ export function structuredToolOutput(app: Workbench, session: Session, tool: Too
     const fields = toolFields([[app.tr('name'), str(documentInfo.name)], [app.tr('fileFormat'), str(documentInfo.format)?.toUpperCase()],
       [app.tr('toolPath'), str(documentInfo.path)], [app.tr('page'), page ? String(page) : undefined]]);
     if (fields) output.append(fields);
-  } else if (tool.name === 'mcp_list') {
-    const entries = tool.input.kind === 'tool' ? value.tools : value.resources;
+  } else if (['mcp_tool_search', 'mcp_resource_list', 'mcp_prompts_list'].includes(tool.name)) {
+    const entries = value.tools ?? value.resources ?? value.resourceTemplates ?? value.prompts;
     if (!Array.isArray(entries)) return undefined;
     total = entries.length;
     output.append(element('div', 'tool-output-note', app.tr('toolItems', { count: total })));

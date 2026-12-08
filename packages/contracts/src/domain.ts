@@ -39,6 +39,8 @@ export const toolkit = trait<Pick<ToolKit, 'available' | 'prepare' | 'compactRes
   'path', 'plan', 'output');
 export const terminalToolkit = trait<Pick<ToolKit, 'register' | 'path' | 'plan' | 'output' | 'capture'>>(
   'mokrew.tools', 'mixed', 'register', 'path', 'plan', 'output', 'capture');
+export const dynamicTools = trait<Pick<ToolKit, 'registerSource' | 'requestCatalogue'>>(
+  'mokrew.tools.dynamic', 'call', 'registerSource', 'requestCatalogue');
 export const agent = trait<Pick<Agent, 'request' | 'title' | 'tool'>>('mokrew.agent', 'stream', 'request', 'title', 'tool');
 export const session = trait<Pick<Sessions, 'get' | 'submit' | 'snapshot' | 'subscribe' | 'recover' | 'tree'>>(
   'mokrew.sessions', 'mixed', 'get', 'submit', 'snapshot', 'subscribe', 'recover', 'tree');
@@ -51,8 +53,10 @@ export const settings = trait<Pick<Settings, 'apply' | 'protect' | 'snapshot'>>(
 export const environment = trait<Pick<Environment, 'snapshot' | 'subscribe'>>('mokrew.environment', 'mixed', 'snapshot', 'subscribe');
 export const managedPrograms = trait<Pick<Environment, 'resolveProgram' | 'track'>>('mokrew.environment', 'mixed', 'resolveProgram', 'track');
 export const managedShells = trait<Pick<Environment, 'prepareShell' | 'track'>>('mokrew.environment', 'mixed', 'prepareShell', 'track');
-export const mcp = trait<Pick<Mcp, 'list' | 'configurations' | 'writeConfigurations' | 'validateConnections'>>(
+export const mcpSettings = trait<Pick<Mcp, 'list' | 'configurations' | 'writeConfigurations' | 'validateConnections'>>(
   'mokrew.mcp', 'call', 'list', 'configurations', 'writeConfigurations', 'validateConnections');
+export const mcp = trait<Pick<Mcp, 'list' | 'configurations' | 'writeConfigurations' | 'validateConnections' | 'subscribe' | 'inputs' | 'warm'>>(
+  'mokrew.mcp', 'call', 'list', 'configurations', 'writeConfigurations', 'validateConnections', 'subscribe', 'inputs', 'warm');
 export const browser = trait<Pick<Browser, 'list' | 'externalBrowsers' | 'subscribe' | 'recover'>>('mokrew.browser', 'mixed',
   'list', 'externalBrowsers', 'subscribe', 'recover');
 export const terminals = trait<Pick<Terminals, 'snapshot' | 'subscribe'>>('mokrew.terminals', 'mixed', 'snapshot', 'subscribe');

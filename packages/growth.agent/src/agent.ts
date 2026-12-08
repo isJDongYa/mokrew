@@ -12,7 +12,8 @@ export class Agent {
   constructor(
     private readonly context: ContextBuilder,
     private readonly models: Pick<Models, 'prepareRequest' | 'request'>,
-    private readonly tools: Pick<ToolKit, 'available' | 'prepare'>,
+    private readonly tools: Pick<ToolKit, 'prepare'>,
+    private readonly catalogue: Pick<ToolKit, 'requestCatalogue'>,
   ) {}
   async request(
     readSession: () => Session, selection: ModelSelection, signal: AbortSignal,
@@ -27,7 +28,8 @@ export class Agent {
     for (;;) {
       const mode = sessionPermissionMode(session);
       const entry = session.turns.find(turn => turn.id === session.activeTurnId)?.input.entry;
-      const tools = this.tools.available(mode, session, entry);
+      const { inputBudget } = target.budget(output.budget === undefined ? undefined : { outputTokens: output.budget });
+      const { tools, bindings } = await this.catalogue.requestCatalogue({ mode, session, entry, inputBudget }, signal);
       const context = await this.context.build(session, selection, target, tools, signal, async options => {
         const reply = await target.request(options);
         if (reply.usage?.input !== undefined) {
@@ -49,7 +51,7 @@ export class Agent {
       if (reply.usage?.input !== undefined) {
         estimates.conversation = calibrate(estimates.conversation, estimate(context.system, context.messages, tools), reply.usage.input);
       }
-      return reply;
+      return { ...reply, calls: reply.calls.map(call => ({ ...call, binding: bindings.get(call.name) })) };
     }
   }
   async title(text: string, selection: ModelSelection,

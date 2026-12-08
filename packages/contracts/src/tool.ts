@@ -1,5 +1,5 @@
 import { isAbsolute, relative, sep } from 'node:path';
-import type { ApprovalTarget, Session, ToolAuthorization, ToolDescription, ToolResult } from './schema.js';
+import type { ApprovalTarget, PermissionMode, Session, ToolAuthorization, ToolDescription, ToolResult } from './schema.js';
 import type { EntryName } from './entries.js';
 
 export interface ToolContext {
@@ -9,6 +9,7 @@ export interface ToolContext {
   turnId: string;
   callId?: string;
   callIndex?: number;
+  binding?: string;
   authorization?: ToolAuthorization;
   signal: AbortSignal;
 }
@@ -20,10 +21,21 @@ export interface PreparedTool {
   execute(): Promise<ToolResult> | ToolResult;
 }
 export interface ToolAvailability {
-  session?: Pick<Session, 'id' | 'parentId'>;
+  session?: Pick<Session, 'id' | 'parentId' | 'workspaceId' | 'activeTurnId'>;
   entry?: EntryName;
   homeWorkspaceId?: string;
+  mode?: PermissionMode;
+  inputBudget?: number;
 }
+
+export interface ToolSource {
+  warm(context: ToolAvailability, signal: AbortSignal): Promise<void>;
+  entries(context: ToolAvailability): Tool[];
+  resolve(name: string, context: ToolAvailability): Tool | undefined;
+}
+
+export class StaleToolError extends Error {}
+export class UncertainToolError extends Error {}
 
 export class ToolExecutionError extends Error {
   constructor(cause: unknown, readonly result: ToolResult) {
@@ -36,6 +48,7 @@ type Prepare = (args: Args, context: ToolContext) => PreparedTool | Promise<Prep
 
 export interface Tool extends ToolDescription {
   prepare: Prepare;
+  binding?: string;
   readOnly?: boolean | 'per-call';
   rootSessionOnly?: boolean;
   enabled?: (context?: ToolAvailability) => boolean;

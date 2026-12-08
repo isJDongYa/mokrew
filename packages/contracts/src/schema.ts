@@ -189,6 +189,7 @@ export interface ToolCall {
   id: string;
   name: string;
   input: Record<string, unknown>;
+  binding?: string;
   state: 'pending' | 'permission' | 'running' | 'uncertain' | 'done';
   readOnly?: boolean;
   uncertainty?: 'interrupted' | 'cancelled' | 'timed-out';
@@ -369,7 +370,7 @@ export type ModelMessage =
   | { role: 'system' | 'user'; text: string; images?: ImagePart[] }
   | { role: 'assistant'; text: string; calls?: ModelCall[]; continuation?: Record<string, unknown> }
   | { role: 'tool'; callId: string; name: string; result: ToolResult };
-export interface ModelCall { id: string; name: string; input: Record<string, unknown> }
+export interface ModelCall { id: string; name: string; input: Record<string, unknown>; binding?: string }
 export interface ModelReply {
   text: string;
   reasoning?: string;

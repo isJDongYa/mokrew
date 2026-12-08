@@ -4,6 +4,12 @@
   "entry": "./dist/index.js",
   "provides": [
     {
+      "id": "mokrew.tools.dynamic",
+      "version": 1,
+      "interaction": "call",
+      "operations": ["registerSource", "requestCatalogue"]
+    },
+    {
       "id": "mokrew.tools.operations",
       "version": 1,
       "interaction": "mixed",

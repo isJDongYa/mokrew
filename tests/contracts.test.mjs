@@ -707,9 +707,10 @@ test('history plans past the 88% waterline and uses one raw or mixed request to 
       assert.deepEqual(options.tools.map(tool => tool.name), ['file_write']);
       return { text: 'ok', calls: [] };
     } }),
-  }, { available: mode => {
+  }, {}, { requestCatalogue: async ({ mode }) => {
     modes.push(mode);
-    return mode === 'approval' ? [{ name: 'file_write', description: 'Write a file', parameters: {} }] : [];
+    const tools = mode === 'approval' ? [{ name: 'file_write', description: 'Write a file', parameters: {} }] : [];
+    return { tools, bindings: new Map() };
   } });
   assert.equal((await agent.request(() => live, selected, signal, () => {}, {})).text, 'ok');
   assert.deepEqual(modes, ['read-only', 'approval']);
@@ -801,7 +802,7 @@ test('provider input usage calibrates the conversation and compression budgets i
       text: JSON.stringify({ points: ['Evidence summarized'], summary: 'Retain the decision.' }), calls: [], usage: { input: tokens * 3 },
     };
     return { text: 'ok', calls: [], usage: { input: tokens * 2 } };
-  } }) }, { available: () => [] });
+  } }) }, {}, { requestCatalogue: async () => ({ tools: [], bindings: new Map() }) });
   const values = [];
   const ready = context => { session = { ...session, summaries: context.summaries }; values.push(context.estimate) };
   const signal = new AbortController().signal;

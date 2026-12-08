@@ -13,7 +13,7 @@ import { referenceLabel, resourceReferenceIds } from '@mokrew/contracts/referenc
 import type { Template } from '@mokrew/contracts/schema';
 import type { Store } from '@mokrew/storage';
 import type { ToolKit } from '@mokrew/growth.tools/toolkit';
-import { tool, ToolExecutionError } from '@mokrew/contracts/tool';
+import { StaleToolError, tool, ToolExecutionError, UncertainToolError } from '@mokrew/contracts/tool';
 import type { PreparedTool, ToolContext } from '@mokrew/contracts/tool';
 import { approvalSelection, approvalTargets, approved, newAuthorization, rememberApproval, sameApprovalTargets } from './approvals.js';
 import { installSessionTools } from './collaboration.js';
@@ -276,8 +276,19 @@ export class Sessions {
     };
     if (decision === 'allow') {
       const context: ToolContext = { session: source, entry: turn.input.entry, turnId, callId,
-        callIndex: toolsIn(turn).indexOf(call), authorization: request, signal };
-      const planned = await this.agent.tool(call.name, call.input, context);
+        callIndex: toolsIn(turn).indexOf(call), binding: call.binding, authorization: request, signal };
+      let planned: PreparedTool;
+      try { planned = await this.agent.tool(call.name, call.input, context) }
+      catch (error) {
+        if (!(error instanceof StaleToolError)) throw error;
+        this.change(sessionId, turnId, (_next, live, active) => {
+          const { item } = pendingCall(live, active);
+          completeCall(item, { ok: false, text: error.message });
+          active.status = 'running';
+        });
+        this.kick(sessionId);
+        return { ok: true };
+      }
       const targets = approvalTargets(planned);
       if (!sameApprovalTargets(request.targets, targets) || Boolean(request.once) !== Boolean(planned.confirmOnce)) {
         this.change(sessionId, turnId, (_next, session, active) => {
@@ -671,7 +682,7 @@ export class Sessions {
       if (call.state === 'done') continue;
       if (call.state !== 'pending') throw new Error('工具调用状态无效');
       const context = { session: live, entry: snapshot.input.entry, turnId: turn.id, callId: call.id,
-        callIndex: toolsIn(snapshot).indexOf(call), authorization: call.authorization, signal };
+        callIndex: toolsIn(snapshot).indexOf(call), binding: call.binding, authorization: call.authorization, signal };
       let planned: PreparedTool | undefined;
       let planningError: string | undefined;
       let targets: ReturnType<typeof approvalTargets> | undefined;
@@ -725,10 +736,12 @@ export class Sessions {
         const failure = { ...partial, ok: false, failure: timedOut ? 'timed-out' : signal.aborted ? 'cancelled' : 'failed',
           text: [errorText(error), partial?.text].filter(Boolean).join('\n') } as const;
         const bounded = this.toolkit.compactResult(failure, context);
-        if ((signal.aborted || timedOut) && (!planned.readOnly || !planned.canRetry)) {
+        const interrupted = error instanceof UncertainToolError;
+        if ((signal.aborted || timedOut || interrupted) && (!planned.readOnly || !planned.canRetry)) {
           this.change(session.id, turn.id, (next, live, active) => {
-            const uncertain = unknownEffect(next, live, active, this.lastCall(active, index), timedOut ? 'timed-out' : 'cancelled',
-              partial || bounded.detailResource ? bounded : undefined);
+            const outcome = timedOut ? 'timed-out' : signal.aborted ? 'cancelled' : 'interrupted';
+            const uncertain = unknownEffect(next, live, active, this.lastCall(active, index), outcome,
+              interrupted || partial || bounded.detailResource ? bounded : undefined);
             if (!signal.aborted) {
               for (const entry of toolsIn(active)) if (entry.state !== 'done') completeCall(entry, interruptedTurn);
               this.finish(next, live, active, 'failed', uncertain.text);

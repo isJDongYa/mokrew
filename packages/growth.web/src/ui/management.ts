@@ -13,7 +13,8 @@ import type { Anchor } from './dom.js';
 import { createEnvironmentPanel } from './environment-panel.js';
 import { createExternalBrowsersPanel } from './browser-connection.js';
 import { createComputerPanel } from './computer-panel.js';
-import { invoke, output, templatesPanel } from './panels.js';
+import { createMcpSettings } from './mcp-settings.js';
+import { templatesPanel } from './panels.js';
 import type { Panel } from './panels.js';
 import type { Workbench } from './web.js';
 
@@ -21,7 +22,6 @@ export type SettingsSection = 'general' | 'browser' | 'providers';
 export type ManagementPage = 'home' | 'settings' | 'provider' | 'mcp' | 'library' | 'tools' | 'environment' | 'external-browsers' | 'computer';
 type State = NonNullable<Workbench['state']>;
 type Provider = State['providers'][number];
-type Server = State['mcpServers'][number];
 const sections = [
   { id: 'general', label: 'general' },
   { id: 'browser', label: 'browser' },
@@ -61,7 +61,6 @@ export function createManagement(app: Workbench, dismiss: () => void) {
   let savedMessage = '';
   let update: (() => void) | undefined;
   let children: Panel[] = [];
-  const mcpResults = new Map<string, { key: string; content: string; failed?: boolean }>();
   const updatePage = () => update?.();
   root.addEventListener('keydown', event => {
     if (event.target instanceof Element && event.target.closest('.provider-form')) return;
@@ -108,7 +107,12 @@ export function createManagement(app: Workbench, dismiss: () => void) {
       case 'home': home(); break;
       case 'settings': settings(); break;
       case 'provider': providerDetail(); break;
-      case 'mcp': services(); break;
+      case 'mcp': {
+        const panel = createMcpSettings(app, body, dismiss);
+        children.push(panel);
+        update = panel.update;
+        break;
+      }
       case 'library': library(); break;
       case 'tools': tools(); break;
       case 'environment': {
@@ -589,68 +593,6 @@ export function createManagement(app: Workbench, dismiss: () => void) {
         return row;
       }));
       if (!items.length) models.append(element('p', 'setting-empty', app.tr('none')));
-    };
-  }
-  function services(): void {
-    const rows = element('div', 'management-list');
-    function edit(anchor: Anchor, entry?: Server) {
-      app.form(anchor, [
-        { id: 'id', label: 'ID', value: entry?.id }, { id: 'url', label: app.tr('url'), value: entry?.url, type: 'url' },
-        { id: 'token', label: app.tr('token'), type: 'password' },
-        { id: 'version', label: app.tr('protocolVersion'), value: entry?.version ?? '2026-07-28' },
-      ], async values => {
-        await app.api('mcp.configure', { ...values, id: entry?.id ?? values.id, token: values.token || undefined, version: values.version || undefined });
-        if (entry) mcpResults.delete(entry.id);
-        await app.refresh();
-        if (page === 'mcp') draw();
-      });
-    }
-    body.append(textButton(app.tr('addMcpServer'), event => edit(event.currentTarget as HTMLElement), 'plus', 'flat-button'), rows);
-    function draw(): void {
-      const items = app.state?.mcpServers ?? [];
-      rows.replaceChildren(...items.map(entry => {
-        const key = JSON.stringify(entry);
-        const row = element('div', 'setting-row setting-entry');
-        const text = element('div', 'setting-text');
-        text.append(element('span', '', entry.id), element('span', 'setting-detail', entry.url));
-        const status = element('span', 'setting-detail');
-        status.setAttribute('role', 'status');
-        const showState = () => {
-          const result = mcpResults.get(entry.id);
-          status.textContent = result?.key === key ? result.content : '';
-          status.classList.toggle('danger', Boolean(result?.failed));
-        };
-        showState();
-        text.append(status);
-        const test = button(app.tr('testMcp'), () => app.act(async () => {
-          test.disabled = true;
-          try {
-            const value = output<{ tools?: unknown[]; nextCursor?: string }>(await invoke(app, 'mcp_list', { server: entry.id, kind: 'tool' }));
-            const content = value.nextCursor ? app.tr('connectionTested') : app.tr('mcpTools', { count: value.tools?.length ?? 0 });
-            mcpResults.set(entry.id, { key, content });
-          } catch (error) {
-            mcpResults.set(entry.id, { key, content: error instanceof Error ? error.message : String(error), failed: true });
-          } finally { showState(); test.disabled = false }
-        }), 'activity');
-        const actions = element('div', 'setting-actions');
-        actions.append(test, button(app.tr('edit'), event => edit(event.currentTarget as HTMLElement, entry), 'pencil-line'),
-          button(app.tr('delete'), event => {
-            app.popups.menu(event.currentTarget as HTMLElement, [
-              { label: app.tr('delete') + ' ' + entry.id, danger: true, run: () => app.act(async () => {
-                await app.api('mcp.configure', { id: entry.id, remove: true }); mcpResults.delete(entry.id); await app.refresh();
-              }) },
-              { label: app.tr('cancel'), run: () => {} },
-            ]);
-          }, 'trash-2'));
-        row.append(text, actions);
-        return row;
-      }));
-      if (!items.length) rows.append(element('p', 'setting-empty', app.tr('none')));
-    }
-    let stamp = '';
-    update = () => {
-      const next = JSON.stringify(app.state?.mcpServers ?? []);
-      if (stamp !== next) { stamp = next; draw() }
     };
   }
   function library(): void {

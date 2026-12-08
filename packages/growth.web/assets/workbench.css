@@ -624,3 +624,25 @@ svg, .icon { display: inline-block; inline-size: 16px; block-size: 16px; flex: n
   overflow: auto; pointer-events: auto;
 }
 .menu-with-toolbar > .menu { position: static }
+
+.mcp-toolbar { display: flex; align-items: end; gap: 10px; flex-wrap: wrap; margin-block-end: 14px }
+.mcp-dialog h2 { margin: 0; font-size: 1em }
+.mcp-service .setting-detail { overflow-wrap: anywhere; white-space: pre-wrap }
+.mcp-dialog {
+  inline-size: min(580px, calc(100% - 32px));
+  max-block-size: calc(100dvh - 36px);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--chrome);
+  color: var(--text);
+  padding: 16px;
+}
+.mcp-dialog::backdrop { background: rgb(0 0 0 / 42%) }
+.mcp-dialog > header, .mcp-dialog footer { display: flex; align-items: center; justify-content: space-between; gap: 8px }
+.mcp-dialog footer { justify-content: end }
+.mcp-dialog-content, .mcp-form-fields:not([hidden]) { display: grid; gap: 8px }
+.mcp-dialog-content { margin-block: 16px }
+.mcp-dialog .field:has([type="checkbox"]) { display: flex; flex-flow: row-reverse; justify-content: start; align-items: center }
+.mcp-dialog textarea { resize: vertical }
+.mcp-dialog .tool-output { white-space: pre-wrap; overflow-wrap: anywhere }
+.mcp-input-card:not([hidden]) { display: flex; gap: 8px; align-items: center; flex-wrap: wrap }

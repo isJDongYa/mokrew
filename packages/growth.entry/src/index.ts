@@ -25,7 +25,8 @@ function project(state: Sources, version: string, data: Store, tree: Tree, actio
     tree: data.read().treeId, version, revision: data.read().revision,
     ...state.workspace.snapshot(), ...state.session.snapshot(includeSessions), templates: state.templates.templates(),
     ...state.resources.snapshot(), ...state.model.snapshot(), ...state.settings.snapshot(),
-    mcpServers: state.mcp.list(), browser: state.browser.list(), externalBrowsers: state.browser.externalBrowsers(), ...state.terminals.snapshot(),
+    mcpServers: state.mcp.list(), mcpInputs: state.mcp.inputs(),
+    browser: state.browser.list(), externalBrowsers: state.browser.externalBrowsers(), ...state.terminals.snapshot(),
     peers: state.peers.display(), extensions: state.extensions.display(), environment: state.environment.snapshot(),
     available: { actions, views: [...new Set(declarations.flatMap(growth => growth.views ?? []))],
       tools: state.toolkit.available().map(tool => tool.name), homeDraftSlots: true },
@@ -56,7 +57,7 @@ export function start(wiring: Wiring, { tree, store, version }: GrowthContext): 
   };
   store.listeners.add(publish);
   const unsubscribe = [owner.session.subscribe(publish), owner.browser.subscribe(publish), owner.terminals.subscribe(publish),
-    owner.environment.subscribe(publish)];
+    owner.environment.subscribe(publish), owner.mcp.subscribe(publish)];
   const actions = new Map<string, Operation>();
   const clientBound = new Set(['message.send', 'tool.catalog', 'tool.invoke']);
   const snapshot = () => ({ ...project(owner, version, store, tree, [...actions.keys()]), cursor: cursor() });
@@ -92,6 +93,7 @@ export function start(wiring: Wiring, { tree, store, version }: GrowthContext): 
       owner.documents.recover();
       await owner.browser.recover();
       await owner.session.recover();
+      void owner.mcp.warm();
     },
     asset: (id, signal) => owner.resources.stream(id, signal),
     acceptPeer: (identity, token, data, signal) => owner.peers.accept(identity, token, data, signal),

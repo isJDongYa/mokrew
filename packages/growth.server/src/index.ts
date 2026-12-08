@@ -140,12 +140,28 @@ function handle(entries: ServerEntries, token: string, httpEnabled: boolean, mat
     res.setHeader('x-content-type-options', 'nosniff');
     res.setHeader('referrer-policy', 'no-referrer');
     if (!ready()) { json(res, 503, { error: '服务端未就绪或正在退出' }); return }
-    const path = new URL(req.url ?? '/', 'http://localhost').pathname;
+    const url = new URL(req.url ?? '/', 'http://localhost');
+    const path = url.pathname;
     if (httpEnabled && req.method === 'GET' && !path.startsWith('/api/') && staticFile(path, res, material)) return;
     const cancellation = new AbortController();
     res.once('close', () => {
       if (!res.writableFinished) cancellation.abort(new Error('连接已断开'));
     });
+    if (httpEnabled && req.method === 'GET' && path === '/api/mcp/oauth/callback') {
+      let completed = false;
+      try {
+        const { searchParams } = url;
+        await entries.client('web').dispatch('mcp.oauth.callback', {
+          state: searchParams.get('state'), code: searchParams.get('code'), iss: searchParams.get('iss'),
+        }, cancellation.signal);
+        completed = true;
+      } catch { /* Never reflect callback parameters or provider data. */ }
+      if (!res.destroyed) {
+        res.writeHead(completed ? 200 : 400, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' });
+        res.end(completed ? 'MCP 授权完成。可以关闭此窗口。' : 'MCP 授权未完成。请返回 Mokrew 查看状态或重新登录。');
+      }
+      return;
+    }
     if (httpEnabled && req.method === 'POST' && path === '/api/peer') {
       const key = req.headers.authorization?.match(/^Bearer ([\w-]{43})$/u)?.[1];
       const identity = req.headers['x-mokrew-tree'];

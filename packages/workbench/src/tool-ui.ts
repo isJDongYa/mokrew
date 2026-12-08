@@ -16,8 +16,8 @@ const toolLabels: Record<string, Label> = {
   session_read_turns: 'readSessionTurns', session_wait: 'waitForSession', session_stop: 'stopSession',
   subtask_create: 'delegateTask', subtask_list: 'listSubtasks', subtask_read_turns: 'readSubtaskTurns',
   subtask_send: 'sendToSubtask', subtask_wait: 'waitForSubtask', subtask_stop: 'stopSubtask',
-  skill_read: 'readSkill', mcp_list: 'listMcp',
-  mcp_tool_call: 'callMcpTool', mcp_resource_read: 'readMcpResource',
+  skill_read: 'readSkill', mcp_tool_search: 'findMcpTools', mcp_resource_list: 'listMcpResources',
+  mcp_resource_read: 'readMcpResource', mcp_prompts_list: 'listMcpPrompts', mcp_prompt_render: 'renderMcpPrompt',
   computer_focus: 'approvalFocusWindow', computer_act: 'approvalDesktopInput',
 };
 export function approvalCapability(target?: ApprovalTarget): [Label, Label] | undefined {
@@ -39,7 +39,8 @@ export function toolTitle(name: string, tr: Translate): string {
 
 export function describeTool(state: Snapshot | undefined, session: Session, tool: ToolCall, tr: Translate) {
   const { input, result } = tool;
-  const title = (tool.name === 'mcp_tool_call' ? str(input.name) : undefined) || toolTitle(tool.name, tr);
+  const mcp = /^mcp__(.+?)__(.+)$/u.exec(tool.name);
+  const title = mcp?.[2] || toolTitle(tool.name, tr);
   const path = str(input.path);
   const query = str(input.query ?? input.search);
   let target = str(input.path ?? input.url ?? input.query ?? input.command ?? input.resource ?? input.id) || '';
@@ -59,8 +60,10 @@ export function describeTool(state: Snapshot | undefined, session: Session, tool
   } else if (/^(session|subtask)_/u.test(tool.name)) {
     const related = toolSession(state, tool);
     target = related?.name || str(obj(result?.value).name ?? input.name ?? input.session ?? input.request) || target;
+  } else if (mcp) {
+    target = 'MCP · ' + mcp[1];
   } else if (tool.name.startsWith('mcp_')) {
-    target = join(str(input.server), str(input.uri)) || target;
+    target = join(str(input.server ?? input.id), str(input.uri ?? input.query ?? input.name)) || target;
   } else if (tool.name === 'file_read' && input.resource) {
     target = state?.resources.find(resource => resource.id === input.resource)?.name || target;
   } else if (tool.name === 'skill_read') target = join(str(input.id), path);

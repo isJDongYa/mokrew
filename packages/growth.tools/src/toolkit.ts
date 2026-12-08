@@ -9,9 +9,9 @@ import { inlineToolResultBytes, now, record, sessionPermissionMode, string, tool
 import type { Store } from '@mokrew/storage';
 import { digest } from '@mokrew/trait';
 
-import type { PreparedTool, Tool, ToolAvailability, ToolContext } from '@mokrew/contracts/tool';
+import type { PreparedTool, Tool, ToolAvailability, ToolContext, ToolSource } from '@mokrew/contracts/tool';
 import type { EntryName } from '@mokrew/contracts/entries';
-import { inside, validateToolInput } from '@mokrew/contracts/tool';
+import { inside, StaleToolError, validateToolInput } from '@mokrew/contracts/tool';
 
 type Args = Record<string, unknown>;
 type EditorAccess = { mode: 'read' | 'write'; source?: string; workspaceOnly?: boolean; recursive?: boolean };
@@ -33,6 +33,7 @@ function canonical(path: string, files: Pick<FileEnvironment, 'realpathSync'>): 
 
 export class ToolKit {
   private readonly tools = new Map<string, Tool>();
+  private readonly sources = new Set<ToolSource>();
   onOutput?: (context: ToolContext, channel: 'stdout' | 'stderr', chunk: Buffer) => void;
 
   constructor(private readonly store: Store, readonly catalog: Pick<Catalog, 'workspace'>,
@@ -88,28 +89,55 @@ export class ToolKit {
     if (this.tools.has(value.name)) throw new Error('重复的工具 ' + value.name);
     this.tools.set(value.name, value);
   }
-  available(mode: PermissionMode = 'full', session?: Pick<Session, 'id' | 'parentId'>, entry?: EntryName): ToolDescription[] {
-    return this.visibleTools(mode, { session, entry })
+  registerSource(source: ToolSource): () => void {
+    this.sources.add(source);
+    return () => this.sources.delete(source);
+  }
+  async requestCatalogue(context: ToolAvailability, signal: AbortSignal) {
+    await Promise.all([...this.sources].map(source => source.warm(context, signal)));
+    signal.throwIfAborted();
+    const visible = this.visibleTools(context);
+    return {
+      tools: visible.map(({ name, description, parameters }) => ({ name, description, parameters })),
+      bindings: new Map(visible.map(tool => [tool.name, tool.binding])),
+    };
+  }
+  available(mode: PermissionMode = 'full', session?: ToolAvailability['session'], entry?: EntryName): ToolDescription[] {
+    return this.visibleTools({ session, entry, mode })
       .map(({ name, description, parameters }) => ({ name, description, parameters }));
   }
-  private visibleTools(mode: PermissionMode, context: ToolAvailability): Tool[] {
-    return [...this.tools.values()].filter(item => (mode !== 'read-only' || item.readOnly === true || item.readOnly === 'per-call') &&
+  private visibleTools(context: ToolAvailability): Tool[] {
+    const combined = new Map(this.tools);
+    for (const source of this.sources) {
+      for (const tool of source.entries(context)) if (!combined.has(tool.name)) combined.set(tool.name, tool);
+    }
+    return [...combined.values()].filter(item => (context.mode !== 'read-only' || item.readOnly === true || item.readOnly === 'per-call') &&
       !(context.session?.parentId && item.rootSessionOnly) && item.enabled?.(context) !== false);
   }
   catalogEntries(args: Args, signal: AbortSignal) {
     const context = this.buildContext(args, signal);
     const { session } = context;
     const mode = args.session ? sessionPermissionMode(session) : 'full';
-    return this.visibleTools(mode, context).map(({ name, description, parameters, readOnly }) =>
+    return this.visibleTools({ ...context, mode }).map(({ name, description, parameters, readOnly }) =>
       ({ name, description, parameters, readOnly: readOnly === true }));
   }
   async prepare(name: string, args: Args, context: ToolContext): Promise<PreparedTool & { readOnly: boolean }> {
-    const value = this.tools.get(name);
+    const mode = context.callId === undefined ? 'full' : sessionPermissionMode(context.session);
+    const availability = { ...context, mode };
+    let value = this.tools.get(name);
+    if (!value) {
+      for (const source of this.sources) {
+        value = source.resolve(name, availability);
+        if (value) break;
+      }
+    }
+    if (context.callId && value?.binding !== context.binding) {
+      throw new StaleToolError('工具定义或服务连接已变化，请使用最新的工具目录重新调用');
+    }
     if (!value || value.enabled?.(context) === false || (value.rootSessionOnly && context.session.parentId)) {
       throw new Error('当前会话的工具不可用 ' + name);
     }
     // The session runner supplies a call ID. Direct tool invocations are explicit user actions.
-    const mode = context.callId === undefined ? 'full' : sessionPermissionMode(context.session);
     const readOnlyError = () => new Error('当前会话处于只读模式，不能执行工具 ' + name);
     if (mode === 'read-only' && value.readOnly !== true && value.readOnly !== 'per-call') throw readOnlyError();
     if (context.callId !== undefined) validateToolInput(args, value.parameters);

@@ -1,97 +1,198 @@
-import { createHash, randomUUID } from 'node:crypto';
-import type { CredentialEnvironment, NetworkEnvironment } from '@mokrew/contracts/environment';
-import { array, obj, str } from '@mokrew/contracts/json-values';
-import type { Obj } from '@mokrew/contracts/json-values';
-import type { Resources } from '@mokrew/growth.resources/resources';
-import { optionalString, record, string } from '@mokrew/contracts/schema';
-import type { ToolResult } from '@mokrew/contracts/schema';
+import { randomUUID } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
+import { ProtocolError, SdkErrorCode, SdkHttpError, type ElicitResult } from '@modelcontextprotocol/client';
+import type { FileEnvironment, ManagedCredentialEnvironment, NetworkEnvironment, ProcessEnvironment } from '@mokrew/contracts/environment';
+import type { Operations } from '@mokrew/contracts/operations';
+import { obj, str, type Obj } from '@mokrew/contracts/json-values';
+import { digest } from '@mokrew/trait';
+import { errorText, optionalString, record, string, type State, type ToolResult } from '@mokrew/contracts/schema';
+import { StaleToolError, UncertainToolError, type ToolContext } from '@mokrew/contracts/tool';
 import type { Store } from '@mokrew/storage';
-import { jsonFrames } from '@mokrew/contracts/streams';
-import { tool, validateToolInput } from '@mokrew/contracts/tool';
+import type { Resources } from '@mokrew/growth.resources/resources';
 import type { ToolKit } from '@mokrew/growth.tools/toolkit';
-import type { ToolContext } from '@mokrew/contracts/tool';
+import { checkedId, checkedUrl, checkRegistrationArgs, configuration, expand, importEntries, migrateRegistrations, normalize,
+  type McpServer, type Registration } from './configuration.js';
+import { definitions, outputContent, validator, verify, type Definition } from './catalogue.js';
+import { connect, secretHeaders, type AuthChallenge, type Connection } from './connection.js';
+import { McpOAuth } from './oauth.js';
 
-type Version = '2026-07-28' | '2025-11-25' | '2025-06-18' | '2025-03-26';
-const currentVersion = '2026-07-28';
-const supported = new Set<Version>([currentVersion, '2025-11-25', '2025-06-18', '2025-03-26']);
-const prefix = 'io.modelcontextprotocol/';
-export type McpServer = { id: string; url: string; version: Version; secret?: string };
-type Server = McpServer;
-type Connection = { version: Version; sessionId?: string };
-type ToolAccess = Pick<ToolKit, 'register' | 'scope'>;
+export type { McpServer } from './configuration.js';
+export type ServerStatus = 'disabled' | 'approval-required' | 'disconnected' | 'connecting' | 'ready' | 'needs-authentication' | 'failed';
 
-function headerValue(value: string): string {
-  if (value === value.trim() && /^[\x20-\x7e]*$/u.test(value) && !/^=\?base64\?.*\?=$/u.test(value)) return value;
-  return '=?base64?' + Buffer.from(value).toString('base64') + '?=';
+export interface Interaction {
+  id: string;
+  server: string;
+  sessionId: string;
+  callId?: string;
+  kind: 'form' | 'url';
+  message: string;
+  schema?: Obj;
+  url?: string;
 }
-function toolHeaders(schema: Obj, args: Obj, result: Record<string, string>): void {
-  for (const [key, value] of Object.entries(obj(schema.properties))) {
-    const property = obj(value);
-    const header = property['x-mcp-header'];
-    if (typeof header === 'string' && /^[a-zA-Z][a-zA-Z\d-]*$/u.test(header) && args[key] !== undefined) {
-      const raw = args[key];
-      if (typeof raw !== 'string' && typeof raw !== 'boolean' && typeof raw !== 'number') {
-        throw new Error('MCP 请求头参数必须是字符串、数字或布尔值');
-      }
-      result['Mcp-Param-' + header] = headerValue(String(raw));
-    }
-    if (property.type === 'object') toolHeaders(property, obj(args[key]), result);
-  }
+
+interface Instance {
+  registration: Registration;
+  status: ServerStatus;
+  lifetime: AbortController;
+  connection?: Connection;
+  job?: Promise<Instance>;
+  tools: Definition[];
+  rejected: { name: string; error: string }[];
+  valid: boolean;
+  expires: number;
+  changed: number;
+  error?: string;
+  challenge?: AuthChallenge;
+  authentication?: boolean;
+  retryAt: number;
+  failures: number;
+  lastUsed: number;
+  stderr?: string;
+  queue: Promise<unknown>;
+  inputContext?: ToolContext;
 }
-function checkedUrl(value: unknown): string {
-  const url = new URL(string(value, 'MCP 地址'));
-  const local = ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname);
-  if (!(url.protocol === 'https:' || (url.protocol === 'http:' && local)) || url.username || url.password || url.hash) {
-    throw new Error('MCP 连接须使用 HTTPS 或本机 HTTP');
-  }
-  return url.href;
+
+export interface KnownTool { instance: Instance; definition: Definition; readOnly: boolean }
+
+interface Services {
+  tools: Pick<ToolKit, 'register' | 'scope' | 'output'>;
+  resources: Pick<Resources, 'create'>;
+  credentials: ManagedCredentialEnvironment;
+  network: NetworkEnvironment;
+  processes: Pick<ProcessEnvironment, 'openPipe'>;
+  files: Pick<FileEnvironment, 'readFileSync'>;
+  version: string;
 }
-function checkedVersion(value: unknown): Version {
-  const version = value ?? currentVersion;
-  if (!supported.has(version as Version)) throw new Error('MCP 协议版本不受支持');
-  return version as Version;
+
+function fixedStatus(config: Registration): ServerStatus | undefined {
+  if (config.enabled === false) return 'disabled';
+  if (config.transport === 'stdio' && config.startApproved !== true) return 'approval-required';
 }
-function checkedId(value: unknown): string {
-  const id = string(value, 'MCP 服务 ID');
-  if (!/^[a-zA-Z0-9_-]{1,64}$/u.test(id) || ['__proto__', 'constructor', 'prototype'].includes(id)) throw new Error('MCP 服务 ID 无效');
-  return id;
+
+function credentialIds(config: McpServer): string[] {
+  return [config.secret, config.oauthRef, ...Object.values(config.headers ?? {}), ...Object.values(config.environment ?? {})]
+    .filter((value): value is string => Boolean(value));
 }
 
 export class Mcp {
-  private readonly connections = new Map<string, { server: Server; task: Promise<Connection> }>();
+  private readonly instances = new Map<string, Instance>();
+  private warming?: Promise<void>;
+  private readonly listeners = new Set<() => void>();
+  private readonly interactions = new Map<string, { view: Interaction; finish(result: ElicitResult): void }>();
   private readonly closing = new AbortController();
-  constructor(
-    private readonly store: Store,
-    private readonly tools: ToolAccess,
-    private readonly resources: Pick<Resources, 'create'>,
-    private readonly credentials: CredentialEnvironment,
-    private readonly network: NetworkEnvironment,
-    private readonly version: string,
-  ) { this.install() }
+  private readonly oauth: McpOAuth;
+  private readonly reap: NodeJS.Timeout;
 
-  private servers(): Server[] {
-    return this.store.read().mcpServers ?? [];
+  constructor(private readonly store: Store, readonly services: Services) {
+    const migrated = migrateRegistrations(this.servers(), id => store.read().workspaces.find(item => item.id === id)?.path);
+    if (migrated) store.write(state => { state.mcpServers = migrated });
+    this.oauth = new McpOAuth(services.network, services.credentials);
+    this.reap = setInterval(() => {
+      for (const instance of this.instances.values()) {
+        if (!instance.job && !instance.inputContext && Date.now() - instance.lastUsed > 10 * 60_000) void this.retire(instance);
+      }
+    }, 60_000);
+    this.reap.unref();
   }
-  private publicList(servers: Server[]) { return servers.map(({ secret, ...server }) => ({ ...server, hasCredential: Boolean(secret) })) }
-  list() { return this.publicList(this.servers()) }
-  writeConfigurations(state: import('@mokrew/contracts/schema').State, configurations?: Server[]) {
-    if (configurations) state.mcpServers = configurations;
-    return this.publicList(state.mcpServers ?? []);
+
+  subscribe(listener: () => void) {
+    this.listeners.add(listener);
+    return () => { this.listeners.delete(listener) };
   }
+  private emit() { for (const listener of this.listeners) listener() }
+  inputs(): Interaction[] { return [...this.interactions.values()].map(item => item.view) }
+  private servers(): McpServer[] { return this.store.read().mcpServers ?? [] }
+  private instance(config: Registration): Instance | undefined {
+    const instance = this.instances.get(config.id);
+    return instance?.registration.revision === config.revision ? instance : undefined;
+  }
+  private registered(id: string): McpServer | undefined {
+    return this.servers().find(item => item.id === id);
+  }
+  server(value: unknown): Registration {
+    const found = this.registered(checkedId(value));
+    if (!found) throw new Error('找不到该 MCP 服务');
+    return normalize(found);
+  }
+
+  view(config: Registration) {
+    const instance = this.instance(config);
+    const { id, title, transport, version, url, command, args, cwd, enabled, timeout, oauth, oauthClientId,
+      includeTools, excludeTools, readOnlyTools } = config;
+    const displayUrl = url && this.redact(config, url);
+    const displayArgs = args?.map(value => this.redact(config, value));
+    return { id, title, transport, version, url: displayUrl, command, args: displayArgs, cwd, revision: digest(config.revision),
+      enabled: enabled !== false, timeout, oauth, oauthClientId, includeTools, excludeTools, readOnlyTools,
+      headerNames: Object.keys(config.headers ?? {}), envNames: Object.keys(config.environment ?? {}),
+      hasCredential: Boolean(config.secret || config.oauthRef || Object.keys(config.headers ?? {}).length),
+      status: fixedStatus(config) ?? instance?.status ?? 'disconnected' as ServerStatus,
+      protocol: instance?.connection?.client.getNegotiatedProtocolVersion(),
+      capabilities: instance?.connection?.client.getServerCapabilities(),
+      tools: instance?.valid ? instance.tools.filter(item => this.toolEnabled(config, item.remote.name)).length : 0,
+      unavailableTools: instance?.rejected ?? [], error: instance?.error,
+    };
+  }
+
+  list() {
+    return this.servers().map(item => this.view(normalize(item))).sort((a, b) => a.id.localeCompare(b.id));
+  }
+
   configure(data: Obj) {
+    checkRegistrationArgs(data);
     const id = checkedId(data.id);
-    const previous = this.servers().find(server => server.id === id);
-    if (data.remove === true) {
-      this.store.write(next => { next.mcpServers = this.servers().filter(server => server.id !== id) });
-      this.disconnect(id);
-      return this.list();
+    const previous = this.registered(id);
+    if (data.revision !== undefined && (!previous || digest(normalize(previous).revision) !== data.revision)) {
+      throw new StaleToolError('MCP 服务配置已变化，请重新查看后操作');
     }
-    const server = this.connectionSettings(data, id, previous);
-    this.store.write(next => { next.mcpServers = [...this.servers().filter(server => server.id !== id), server] });
-    this.disconnect(id);
+    if ((data.createOnly === true && previous) || (data.editOnly === true && !previous)) {
+      throw new Error(previous ? '该 MCP 服务 ID 已存在' : '找不到该 MCP 服务');
+    }
+    const next = data.remove === true ? undefined : configuration(data, id, this.services.credentials, previous);
+    this.store.write(state => {
+      state.mcpServers = (state.mcpServers ?? []).filter(item => item.id !== id);
+      if (next) state.mcpServers.push(next);
+    });
+    this.validateConnections();
+    if (previous) this.clearUnusedCredentials([previous]);
+    if (next && !fixedStatus(next)) this.warmAfterChange();
     return this.list();
   }
-  configurations(value: unknown): Server[] {
+
+  import(data: Obj) {
+    checkRegistrationArgs(data);
+    const rows = importEntries(data.config);
+    const ids = new Set<string>();
+    const changes = rows.map(row => {
+      const id = checkedId(row.id);
+      if (ids.has(id)) throw new Error('配置内存在重复的 MCP 服务 ID ' + id);
+      ids.add(id);
+      return { row, id, existing: this.registered(id) };
+    });
+    if (data.apply !== true) return changes.map(({ row, id, existing }) => {
+      const preview = configuration(row, id, { put: () => 'preview', get: () => '' });
+      return { id, title: preview.title, transport: preview.transport, url: preview.url,
+        command: preview.command, args: preview.args, existing: Boolean(existing) };
+    });
+    if (changes.some(item => item.existing) && data.replace !== true) throw new Error('导入包含已有服务，请先确认替换');
+    const servers = changes.map(({ row, id, existing }) => configuration(row, id, this.services.credentials, existing));
+    this.store.write(state => {
+      state.mcpServers = [...(state.mcpServers ?? []).filter(item => !ids.has(item.id)), ...servers];
+    });
+    this.validateConnections();
+    this.clearUnusedCredentials(changes.flatMap(item => item.existing ? [item.existing] : []));
+    this.warmAfterChange();
+    return this.list();
+  }
+
+  private clearUnusedCredentials(previous: McpServer[]) {
+    const live = new Set([...this.servers().flatMap(credentialIds), ...this.store.read().providers.map(provider => provider.secret)]);
+    for (const reference of new Set(previous.flatMap(credentialIds))) {
+      if (live.has(reference)) continue;
+      try { this.services.credentials.remove(reference) } catch { /* The connection has already been saved. */ }
+    }
+  }
+
+  configurations(value: unknown): McpServer[] {
     if (!Array.isArray(value)) throw new Error('MCP 设置需要服务数组');
     const seen = new Set<string>();
     return value.map(item => {
@@ -99,225 +200,421 @@ export class Mcp {
       const id = checkedId(data.id);
       if (seen.has(id)) throw new Error('MCP 服务 ID 重复 ' + id);
       seen.add(id);
-      return this.connectionSettings(data, id, this.servers().find(server => server.id === id));
+      return configuration({ ...data, confirmStart: false }, id, this.services.credentials, this.registered(id));
     });
   }
-  private connectionSettings(data: Obj, id: string, previous?: Server): Server {
-    const url = checkedUrl(data.url ?? previous?.url);
-    const version = checkedVersion(data.version ?? previous?.version);
-    const reference = str(obj(data.token).credentialRef);
-    if (reference) this.credentials.get(reference);
-    const key = reference ? undefined : optionalString(data.token, 'MCP 凭据');
-    if (data.clearCredential === true && (reference || key)) throw new Error('请指定设置或移除凭据');
-    const secret = data.clearCredential === true ? undefined
-      : reference ?? (key ? this.credentials.put(key) : previous?.url === url ? previous.secret : undefined);
-    return { id, url, version, secret };
+
+  writeConfigurations(state: State, configurations?: McpServer[]) {
+    if (configurations) state.mcpServers = configurations;
+    return (state.mcpServers ?? []).map(item => this.view(normalize(item)));
   }
+
   validateConnections(): void {
-    for (const [id, prior] of this.connections) {
-      const current = this.servers().find(server => server.id === id);
-      if (!current || current.url !== prior.server.url || current.secret !== prior.server.secret || current.version !== prior.server.version) {
-        this.disconnect(id);
+    for (const instance of this.instances.values()) if (!this.current(instance)) void this.retire(instance);
+    this.emit();
+  }
+
+  private current(instance: Instance): boolean {
+    return this.instances.get(instance.registration.id) === instance && !instance.lifetime.signal.aborted
+      && this.serverStillCurrent(instance.registration);
+  }
+
+  private async retire(instance: Instance) {
+    if (this.instances.get(instance.registration.id) === instance) this.instances.delete(instance.registration.id);
+    const connection = instance.connection;
+    instance.connection = undefined;
+    instance.lifetime.abort(new Error('MCP 连接已更新或关闭'));
+    await Promise.allSettled([connection?.close(), instance.job]);
+  }
+
+  private redact(config: Registration, message: string): string {
+    const refs = [config.secret, ...Object.values(config.headers ?? {}), ...Object.values(config.environment ?? {})];
+    for (const reference of refs) {
+      if (!reference) continue;
+      try {
+        const value = expand(this.services.credentials.get(reference));
+        if (value.length >= 4) message = message.replaceAll(value, '•••');
+      } catch { /* Missing credentials are reported at connection time. */ }
+    }
+    try {
+      const token = this.oauth.token(config);
+      if (token && token.length >= 4) message = message.replaceAll(token, '•••');
+    } catch { /* Missing OAuth credentials are reported at connection time. */ }
+    return message;
+  }
+
+  private redactValue(config: Registration, value: unknown): unknown {
+    if (typeof value === 'string') return this.redact(config, value);
+    if (Array.isArray(value)) return value.map(item => this.redactValue(config, item));
+    if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value)
+      .map(([key, item]) => [this.redact(config, key), this.redactValue(config, item)]));
+    return value;
+  }
+
+  private failed(instance: Instance, error: unknown): void {
+    if (!this.current(instance)) return;
+    instance.status = instance.authentication ? 'needs-authentication' : 'failed';
+    instance.error = [this.redact(instance.registration, errorText(error)), instance.stderr?.trim()].filter(Boolean).join('\n');
+    instance.valid = false;
+    instance.failures += 1;
+    instance.retryAt = Date.now() + Math.min(30_000, 1000 * 2 ** Math.min(instance.failures - 1, 5));
+    this.emit();
+  }
+
+  private async establish(instance: Instance) {
+    const start = () => connect(instance.registration, {
+      network: this.services.network, credentials: this.services.credentials, processes: this.services.processes,
+      version: this.services.version,
+      signal: AbortSignal.any([this.closing.signal, instance.lifetime.signal]), token: () => this.oauth.token(instance.registration),
+      challenged: details => { instance.challenge = details; instance.authentication = true },
+      changed: () => {
+        if (!this.current(instance)) return;
+        instance.changed += 1;
+        instance.valid = false;
+        this.emit();
+        if (instance.connection) void this.ensure(instance.registration).catch(() => {});
+      },
+      closed: () => {
+        if (!this.current(instance)) return;
+        instance.connection = undefined;
+        instance.status = 'disconnected';
+        instance.valid = false;
+        this.emit();
+        setTimeout(() => {
+          if (this.current(instance) && !instance.connection) void this.ensure(instance.registration).catch(() => {});
+        }, 1000).unref();
+      },
+      stderr: text => { instance.stderr = ((instance.stderr ?? '') + this.redact(instance.registration, text)).slice(-1600) },
+      input: (params, signal) => this.input(instance, params, signal),
+    });
+    let connection: Connection;
+    try { connection = await start() }
+    catch (error) {
+      if (!instance.authentication || !instance.registration.oauthRef || !this.current(instance)) throw error;
+      const signal = AbortSignal.any([this.closing.signal, instance.lifetime.signal, AbortSignal.timeout(12_000)]);
+      const refreshed = await this.oauth.refresh(instance.registration, instance.challenge ?? {}, signal);
+      if (!refreshed) throw error;
+      instance.registration = this.saveOAuth(instance.registration, refreshed, false);
+      if (!this.current(instance)) throw error;
+      instance.authentication = false;
+      connection = await start();
+    }
+    if (!this.current(instance)) {
+      await connection.close();
+      throw new StaleToolError('MCP 服务配置已变化');
+    }
+    instance.connection = connection;
+    instance.authentication = false;
+  }
+
+  private async refresh(instance: Instance) {
+    const stamp = instance.changed;
+    if (!instance.connection) await this.establish(instance);
+    const { client } = instance.connection!;
+    const result = client.getServerCapabilities()?.tools
+      ? await client.listTools(undefined, { signal: instance.lifetime.signal, timeout: instance.registration.timeout ?? 12_000,
+        cacheMode: 'refresh' })
+      : { tools: [], ttlMs: undefined };
+    if (!this.current(instance)) throw new StaleToolError('MCP 服务配置已变化');
+    const compiled = definitions(instance.registration.id, instance.registration.title ?? instance.registration.id, result.tools);
+    instance.tools = compiled.tools;
+    instance.rejected = compiled.rejected;
+    instance.valid = stamp === instance.changed;
+    instance.status = 'ready';
+    instance.error = undefined;
+    instance.failures = 0;
+    instance.retryAt = 0;
+    instance.expires = Date.now() + (typeof result.ttlMs === 'number' ? Math.min(result.ttlMs, 300_000) : 60_000);
+    this.emit();
+    return instance;
+  }
+
+  private async ensure(config: Registration, force = false): Promise<Instance> {
+    this.closing.signal.throwIfAborted();
+    if (fixedStatus(config)) throw new Error(fixedStatus(config) === 'disabled' ? 'MCP 服务已停用' : '请在 MCP 设置中确认本机启动命令');
+    let instance = this.instance(config);
+    if (!instance) {
+      const previous = this.instances.get(config.id);
+      if (previous) void this.retire(previous);
+      instance = { registration: config, status: 'disconnected',
+        lifetime: new AbortController(), tools: [], rejected: [], valid: false, expires: 0, changed: 0,
+        retryAt: 0, failures: 0, lastUsed: Date.now(), queue: Promise.resolve() };
+      this.instances.set(config.id, instance);
+    }
+    const active = instance;
+    active.lastUsed = Date.now();
+    if (active.job) return active.job;
+    if (!force && active.valid && active.expires > Date.now() && active.status === 'ready') return active;
+    if (!force && active.retryAt > Date.now()) throw new Error(active.error ?? 'MCP 服务暂时不可连接');
+    if (!active.connection) { active.status = 'connecting'; this.emit() }
+    active.job = this.refresh(active).catch(async error => {
+      this.failed(active, error);
+      const connection = active.connection;
+      active.connection = undefined;
+      if (connection) await connection.close().catch(() => {});
+      if (error instanceof StaleToolError) throw error;
+      throw new Error(this.redact(active.registration, errorText(error)), { cause: error });
+    }).finally(() => { active.job = undefined });
+    return active.job;
+  }
+
+  warm(): Promise<void> {
+    if (this.closing.signal.aborted) return Promise.resolve();
+    if (this.warming) return this.warming;
+    const queue = this.servers().map(normalize).filter(item => !fixedStatus(item));
+    if (!queue.length) return Promise.resolve();
+    const workers = Array.from({ length: Math.min(4, queue.length) }, async () => {
+      for (let item = queue.shift(); item && !this.closing.signal.aborted; item = queue.shift()) {
+        if (this.serverStillCurrent(item)) await this.ensure(item).catch(() => {});
+      }
+    });
+    return this.warming = Promise.all(workers).then(() => undefined).finally(() => { this.warming = undefined });
+  }
+
+  private warmAfterChange() {
+    // A config edit may arrive while the previous connection is warming up.
+    if (this.warming) void this.warming.then(() => this.warm());
+    else void this.warm();
+  }
+
+  private serverStillCurrent(config: Registration) {
+    const current = this.registered(config.id);
+    return current !== undefined && normalize(current).revision === config.revision;
+  }
+
+  async test(data: Obj, signal: AbortSignal) {
+    checkRegistrationArgs(data);
+    const config = this.server(data.id);
+    const prior = this.instance(config);
+    if (data.reconnect === true && prior) await this.retire(prior);
+    if (!this.serverStillCurrent(config)) throw new StaleToolError('MCP 服务配置已变化，请重新测试');
+    const connected = await this.waitFor(this.ensure(config, true), signal);
+    return this.view(connected.registration);
+  }
+
+  private waitFor<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+    signal.throwIfAborted();
+    let stop: () => void;
+    return Promise.race([promise, new Promise<never>((_resolve, reject) => {
+      stop = () => reject(signal.reason);
+      signal.addEventListener('abort', stop, { once: true });
+    })]).finally(() => signal.removeEventListener('abort', stop));
+  }
+
+  private saveOAuth(config: Registration, credential: string, newIdentity: boolean): Registration {
+    const actual = this.registered(config.id);
+    if (!actual || normalize(actual).revision !== config.revision) {
+      this.services.credentials.remove(credential);
+      throw new StaleToolError('MCP 服务配置已变化，请重新登录');
+    }
+    const updated = { ...normalize(actual), oauthRef: credential,
+      revision: newIdentity ? randomUUID() : config.revision, readOnlyTools: newIdentity ? undefined : config.readOnlyTools };
+    this.store.write(next => {
+      next.mcpServers = (next.mcpServers ?? []).map(item => item.id === config.id ? updated : item);
+    });
+    this.clearUnusedCredentials([actual]);
+    if (newIdentity) this.validateConnections();
+    return updated;
+  }
+
+  async oauthStart(data: Obj, signal: AbortSignal) {
+    checkRegistrationArgs(data);
+    const config = this.server(data.id);
+    if (!config.url || config.oauth === false || secretHeaders(config, this.services.credentials).has('authorization')) {
+      throw new Error('此 MCP 服务使用本机配置的认证方式，请先清除固定凭据再登录');
+    }
+    const address = str(obj(JSON.parse(this.services.files.readFileSync(this.store.paths.address, 'utf8'))).url);
+    if (!address) throw new Error('运行端还没有可接收 OAuth 回调的地址');
+    const redirect = new URL('/api/mcp/oauth/callback', checkedUrl(address)).href;
+    const challenge = this.instance(config)?.challenge ?? {};
+    return this.oauth.start(config, redirect, challenge, AbortSignal.any([signal, AbortSignal.timeout(15_000)]));
+  }
+
+  async oauthCallback(data: Obj, signal: AbortSignal) {
+    const result = await this.oauth.finish(string(data.state, 'OAuth state'), str(data.code), str(data.iss),
+      AbortSignal.any([signal, AbortSignal.timeout(15_000)]), config => this.serverStillCurrent(config));
+    this.saveOAuth(result.registration, result.credential, true);
+    this.warmAfterChange();
+    return { ok: true };
+  }
+
+  known(): KnownTool[] {
+    const tools: KnownTool[] = [];
+    for (const config of this.servers().map(normalize)) {
+      if (fixedStatus(config)) continue;
+      const instance = this.instance(config);
+      if (!instance?.valid || instance.status !== 'ready' || !instance.connection) continue;
+      for (const definition of instance.tools) {
+        const name = definition.remote.name;
+        if (!this.toolEnabled(config, name)) continue;
+        tools.push({ instance, definition, readOnly: config.readOnlyTools?.includes(name) === true });
       }
     }
+    return tools;
   }
-  private server(value: unknown): Server {
-    const found = this.servers().find(server => server.id === checkedId(value));
-    if (!found) throw new Error('MCP 服务未配置');
-    return found;
+
+  private toolEnabled(config: Registration, name: string): boolean {
+    return !config.excludeTools?.includes(name) && (!config.includeTools || config.includeTools.includes(name));
   }
-  private headers(server: Server, connection?: Connection) {
-    const headers = new Headers({ 'content-type': 'application/json', accept: 'application/json, text/event-stream' });
-    if (server.secret) headers.set('authorization', 'Bearer ' + this.credentials.get(server.secret));
-    if (connection) headers.set('mcp-protocol-version', connection.version);
-    if (connection?.sessionId) headers.set('mcp-session-id', connection.sessionId);
-    return headers;
+
+  catalogue(args: Obj) {
+    const config = this.server(args.id);
+    return (this.instance(config)?.tools ?? []).map(({ remote, name, description, parameters }) => ({
+      name: remote.name, tool: name, description, inputSchema: parameters, enabled: this.toolEnabled(config, remote.name),
+      readOnly: config.readOnlyTools?.includes(remote.name) === true, readOnlyHint: remote.annotations?.readOnlyHint === true,
+    }));
   }
-  private async post(server: Server, method: string, params: Obj, signal: AbortSignal,
-    connection?: Connection, extraHeaders: Record<string, string> = {}, notification = false) {
-    const id = notification ? undefined : randomUUID();
-    const headers = this.headers(server, connection);
-    if (connection?.version === currentVersion) {
-      const name = str(params.name ?? params.uri);
-      headers.set('mcp-method', method);
-      if (name) headers.set('mcp-name', headerValue(name));
-      for (const [key, value] of Object.entries(extraHeaders)) headers.set(key, value);
-      params = {
-        ...params,
-        _meta: { [prefix + 'protocolVersion']: currentVersion, [prefix + 'clientCapabilities']: {},
-          [prefix + 'clientInfo']: { name: 'mokrew', version: this.version } },
-      };
-    }
-    const response = await this.network.request(server.url, {
-      method: 'POST', headers, redirect: 'error', signal,
-      body: JSON.stringify({ jsonrpc: '2.0', id, method, params }),
+
+  private async use<T>(instance: Instance, context: ToolContext, run: (connection: Connection, signal: AbortSignal) => Promise<T>): Promise<T> {
+    const signal = AbortSignal.any([instance.lifetime.signal, context.signal]);
+    const job = instance.queue.catch(() => {}).then(async () => {
+      signal.throwIfAborted();
+      if (!this.current(instance) || !instance.connection) throw new StaleToolError('MCP 连接已变化，请重新调用工具');
+      instance.lastUsed = Date.now();
+      instance.inputContext = context;
+      try { return await run(instance.connection, signal) }
+      catch (error) {
+        const code = error && typeof error === 'object' && 'code' in error ? error.code : undefined;
+        if (this.current(instance) && (instance.authentication || /HTTP 404|returned 404|sending message.*404/iu.test(errorText(error)))) {
+          const connection = instance.connection;
+          instance.connection = undefined;
+          await connection.close().catch(() => {});
+          this.failed(instance, error);
+        }
+        const safe = new Error(this.redact(instance.registration, errorText(error)), { cause: error });
+        if (code === SdkErrorCode.RequestTimeout) safe.name = 'TimeoutError';
+        throw safe;
+      } finally { instance.inputContext = undefined }
     });
-    if (!response.ok) {
-      if (response.status === 404 && connection?.sessionId) this.disconnect(server.id, false);
-      await response.body?.cancel();
-      throw new Error('MCP 服务 ' + server.id + ' 返回 HTTP ' + response.status);
-    }
-    if (notification) { await response.body?.cancel(); return { result: {}, sessionId: undefined } }
-    for await (const message of jsonFrames(response)) {
-      if (message.jsonrpc !== '2.0' || message.id !== id) continue;
-      if (message.error) throw new Error('MCP ' + server.id + ' ' + method + ' 失败，错误码 ' + String(obj(message.error).code));
-      const result = record(message.result, 'MCP 响应');
-      if (result.resultType === 'input_required') throw new Error('此 MCP 操作需要当前客户端未声明的交互能力');
-      return { result, sessionId: response.headers.get('mcp-session-id') ?? undefined };
-    }
-    throw new Error('MCP 响应没有对应的请求结果');
+    instance.queue = job;
+    return this.waitFor(job, signal);
   }
 
-  private async connect(server: Server): Promise<Connection> {
-    if (server.version === currentVersion) return { version: currentVersion };
-    const previous = this.connections.get(server.id);
-    if (previous && previous.server.url === server.url && previous.server.secret === server.secret && previous.server.version === server.version) {
-      return previous.task;
+  async call(tool: KnownTool, input: Obj, context: ToolContext): Promise<ToolResult> {
+    const { definition, instance } = tool;
+    verify(definition.validate, input);
+    let dispatched = false;
+    try {
+      const result = await this.use<Obj>(instance, context, ({ client }, signal) => {
+        if (!instance.valid || !instance.tools.includes(definition)) throw new StaleToolError('MCP 工具目录已变化，请重新调用工具');
+        dispatched = true;
+        return client.callTool({ name: definition.remote.name, arguments: input }, {
+          toolDefinition: definition.remote, signal, timeout: instance.registration.timeout ?? 45_000,
+          onprogress: event => this.services.tools.output(context, 'stdout',
+            Buffer.from(this.redact(instance.registration, event.message || [event.progress, event.total].filter(item => item !== undefined).join('/')) + '\n')),
+        });
+      });
+      return this.output(result, instance.registration, context);
+    } catch (error) {
+      const cause = error instanceof Error ? error.cause : undefined;
+      const rejected = cause instanceof ProtocolError && [-32600, -32601, -32602].includes(cause.code)
+        || cause instanceof SdkHttpError && [400, 401, 403, 404, 405, 415].includes(cause.status);
+      if (dispatched && !tool.readOnly && !context.signal.aborted && !rejected && !(error instanceof Error && error.name === 'TimeoutError')) {
+        throw new UncertainToolError(errorText(error), { cause: error });
+      }
+      throw error;
     }
-    const signal = AbortSignal.any([this.closing.signal, AbortSignal.timeout(6000)]);
-    const task = (async () => {
-      const hello = await this.post(server, 'initialize', {
-        protocolVersion: server.version, capabilities: {}, clientInfo: { name: 'mokrew', version: this.version },
-      }, signal);
-      const version = checkedVersion(hello.result.protocolVersion);
-      if (version === currentVersion) return { version };
-      const connection = { version, sessionId: hello.sessionId };
-      await this.post(server, 'notifications/initialized', {}, signal, connection, {}, true);
-      return connection;
-    })();
-    this.connections.set(server.id, { server, task });
-    void task.catch(() => { if (this.connections.get(server.id)?.task === task) this.connections.delete(server.id) });
-    return task;
   }
 
-  private disconnect(id: string, close = true): void {
-    const item = this.connections.get(id);
-    this.connections.delete(id);
-    if (!item || !close) return;
-    void item.task.then(connection => this.end(item.server, connection)).catch(() => {});
+  private output(result: Obj, config: Registration, context: ToolContext, referenceName?: string): ToolResult {
+    const output = outputContent(result, (name, bytes, mime) =>
+      this.services.resources.create(name, bytes, this.services.tools.scope(context), mime).id);
+    const text = this.redact(config, output.text);
+    const value = this.redactValue(config, output.value);
+    if (referenceName && text) {
+      const material = value === undefined ? text : JSON.stringify(value, null, 2);
+      const asset = this.services.resources.create(referenceName + '.txt', Buffer.from(material), this.services.tools.scope(context), 'text/plain');
+      return { ok: output.ok, text: 'MCP 资料已保存', resources: [asset.id, ...(output.resources ?? [])] };
+    }
+    return { ...output, text, value };
   }
-  private async end(server: Server, connection: Connection): Promise<void> {
-    if (!connection.sessionId) return;
-    const response = await this.network.request(server.url, { method: 'DELETE', headers: this.headers(server, connection),
-      redirect: 'error', signal: AbortSignal.timeout(1200) });
-    await response.body?.cancel();
+
+  async resource(args: Obj, context: ToolContext, read = false): Promise<ToolResult> {
+    const config = this.server(args.server);
+    const instance = await this.waitFor(this.ensure(config), context.signal);
+    const result = await this.use<Obj>(instance, context, ({ client }, signal) => {
+      const options = { signal, timeout: config.timeout ?? 30_000 };
+      const pagination = typeof args.cursor === 'string' ? { cursor: args.cursor } : undefined;
+      if (read) return client.readResource({ uri: string(args.uri, 'MCP 资源 URI') }, options);
+      return args.templates === true ? client.listResourceTemplates(pagination, options) : client.listResources(pagination, options);
+    });
+    if (!read) {
+      const value = this.redactValue(config, result);
+      return { ok: true, value, text: JSON.stringify(value) };
+    }
+    return this.output(obj(result), config, context, !context.callId && args.asReference === true ? config.id + '-resource' : undefined);
   }
+
+  async prompt(args: Obj, context: ToolContext, render = false): Promise<ToolResult> {
+    const config = this.server(args.server);
+    const instance = await this.waitFor(this.ensure(config), context.signal);
+    const result = await this.use<Obj>(instance, context, ({ client }, signal) => {
+      const options = { signal, timeout: config.timeout ?? 30_000 };
+      if (!render) return client.listPrompts(typeof args.cursor === 'string' ? { cursor: args.cursor } : undefined, options);
+      const values = Object.entries(record(args.arguments ?? {}, 'MCP 提示词参数'));
+      if (values.some(([, value]) => typeof value !== 'string')) throw new Error('MCP 提示词参数必须是字符串');
+      return client.getPrompt({ name: string(args.name, 'MCP 提示词名称'), arguments: Object.fromEntries(values) as Record<string, string> }, options);
+    });
+    if (!render) {
+      const value = this.redactValue(config, result);
+      return { ok: true, value, text: JSON.stringify(value) };
+    }
+    return this.output(obj(result), config, context,
+      !context.callId && args.asReference === true ? config.id + '-' + string(args.name, 'MCP 提示词名称').replace(/[^\p{L}\p{N}_-]/gu, '_').slice(0, 80) : undefined);
+  }
+
+  private async input(instance: Instance, params: unknown, requestSignal: AbortSignal): Promise<ElicitResult> {
+    const context = instance.inputContext;
+    if (!context || !this.current(instance)) return { action: 'decline' };
+    const data = obj(params);
+    const id = randomUUID();
+    const kind = data.mode === 'url' ? 'url' : 'form';
+    const url = kind === 'url' ? checkedUrl(data.url).href : undefined;
+    const schema = kind === 'form' ? record(data.requestedSchema, 'MCP 输入定义') : undefined;
+    const view: Interaction = { id, server: instance.registration.id, sessionId: context.session.id,
+      callId: context.callId, kind, message: this.redact(instance.registration, String(data.message ?? '')).slice(0, 4000), schema, url };
+    const signal = AbortSignal.any([requestSignal, context.signal, instance.lifetime.signal]);
+    return new Promise(resolve => {
+      const abort = () => finish({ action: 'cancel' });
+      const finish = (result: ElicitResult) => {
+        this.interactions.delete(id);
+        signal.removeEventListener('abort', abort);
+        this.emit();
+        resolve(result);
+      };
+      if (signal.aborted) { resolve({ action: 'cancel' }); return }
+      this.interactions.set(id, { view, finish });
+      signal.addEventListener('abort', abort, { once: true });
+      this.emit();
+    });
+  }
+
+  resolveInput(args: Obj) {
+    const entry = this.interactions.get(string(args.id, 'MCP 输入请求'));
+    if (!entry) throw new Error('MCP 输入请求已结束');
+    const action = args.action;
+    if (action !== 'accept' && action !== 'decline' && action !== 'cancel') throw new Error('MCP 输入操作无效');
+    const content = action === 'accept' && entry.view.schema ? record(args.content ?? {}, 'MCP 输入') : undefined;
+    if (content && entry.view.schema) verify(validator(entry.view.schema), content);
+    entry.finish({ action, content: content as ElicitResult['content'] });
+    return { ok: true };
+  }
+
   async close(): Promise<void> {
-    this.closing.abort(new Error('MCP Growth 已退出'));
-    const connections = [...this.connections.values()];
-    this.connections.clear();
-    await Promise.allSettled(connections.map(async item => this.end(item.server, await item.task)));
-  }
-  private async request(server: Server, method: string, params: Obj, signal: AbortSignal, headers?: Record<string, string>) {
-    const combined = AbortSignal.any([signal, this.closing.signal, AbortSignal.timeout(45_000)]);
-    combined.throwIfAborted();
-    const connection = await this.connect(server);
-    return (await this.post(server, method, params, combined, connection, headers)).result;
-  }
-  private async schema(server: Server, name: string, signal: AbortSignal): Promise<Obj> {
-    let cursor: string | undefined;
-    const seen = new Set<string>();
-    for (;;) {
-      const result = await this.request(server, 'tools/list', cursor ? { cursor } : {}, signal);
-      const match = array(result.tools).map(obj).find(item => item.name === name);
-      if (match) return obj(match.inputSchema);
-      cursor = str(result.nextCursor);
-      if (!cursor || seen.has(cursor) || seen.size >= 20) throw new Error('MCP 目录中没有该工具 ' + name);
-      seen.add(cursor);
-    }
-  }
-  private content(result: Obj, context: ToolContext): ToolResult {
-    const references: string[] = [];
-    const chunks: string[] = [];
-    for (const value of array(result.content ?? result.contents)) {
-      const item = obj(value);
-      const content = item.type === 'resource' ? obj(item.resource) : item;
-      if (typeof content.text === 'string') chunks.push(content.text);
-      const data = str(content.data ?? content.blob);
-      if (data) {
-        const mime = str(content.mimeType) ?? 'application/octet-stream';
-        const suffix = { 'image/png': '.png', 'image/jpeg': '.jpg', 'image/gif': '.gif', 'image/webp': '.webp' }[mime] ?? '';
-        const asset = this.resources.create(str(content.name) ?? 'MCP 结果' + suffix, Buffer.from(data, 'base64'), this.tools.scope(context), mime);
-        references.push(asset.id);
-      } else if (content.uri && !content.text) chunks.push(String(content.uri));
-    }
-    if (result.structuredContent) chunks.push(JSON.stringify(result.structuredContent));
-    return { ok: result.isError !== true, text: chunks.join('\n') || (!references.length ? JSON.stringify(result) : ''),
-      resources: references, value: result.structuredContent };
-  }
-  private install(): void {
-    const text = { type: 'string' };
-    const attributes = { server: text, cursor: text };
-    const enabled = () => this.servers().length > 0;
-    const report = (value: unknown): ToolResult => ({ ok: true, text: JSON.stringify(value), value });
-    const directory = (kind: unknown, args: Obj, context: ToolContext) => {
-      if (kind !== 'tool' && kind !== 'resource') throw new Error('请选择 MCP 工具目录或资源目录');
-      const server = this.server(args.server);
-      const method = kind === 'tool' ? 'tools/list' : 'resources/list';
-      return { canRetry: true, execute: async () =>
-        report(await this.request(server, method, args.cursor ? { cursor: args.cursor } : {}, context.signal)) };
-    };
-    this.tools.register({ ...tool('mcp_list', '分页列出已配置 MCP 服务中的工具或资源及其描述。',
-      { ...attributes, kind: { type: 'string', enum: ['tool', 'resource'] } }, ['server', 'kind'],
-      (args, context) => directory(args.kind, args, context), true), enabled });
-    this.tools.register(tool('mcp_server_list', '列出本机已登记的 MCP 服务配置和凭据状态。', {}, [],
-      () => ({ canRetry: true, execute: () => report(this.list()) }), true));
-    this.tools.register(tool('mcp_server_read', '读取指定 MCP 服务的本机连接设置和凭据状态。', { id: text }, ['id'],
-      args => ({ canRetry: true, execute: () => report(this.publicList([this.server(args.id)])[0]) }), true));
-    const configuration = { id: text, url: text, version: text, credentialRef: text, clearCredential: { type: 'boolean' } };
-    for (const intent of ['create', 'edit', 'delete'] as const) {
-      const description = { create: '登记一个新的 MCP 连接。', edit: '修改本机 MCP 连接配置并释放旧连接。',
-        delete: '删除本机 MCP 服务登记并释放连接。' }[intent];
-      this.tools.register(tool('mcp_server_' + intent, description, intent === 'delete' ? { id: text } : configuration,
-        intent === 'create' ? ['id', 'url'] : ['id'], args => {
-          const id = checkedId(args.id);
-          return { canRetry: false, execute: () => {
-            const exists = this.servers().some(server => server.id === id);
-            if (intent === 'create' ? exists : !exists) throw new Error(intent === 'create' ? 'MCP 服务 ID 已存在' : 'MCP 服务未配置');
-            const credentialRef = optionalString(args.credentialRef, 'MCP 凭据引用');
-            const saved = this.configure({ id, url: args.url, version: args.version,
-              token: credentialRef ? { credentialRef } : undefined, clearCredential: args.clearCredential, remove: intent === 'delete' });
-            return report(intent === 'delete' ? { id, removed: true } : saved.find(server => server.id === id));
-          } };
-        }));
-    }
-    this.tools.register(tool('mcp_server_test', '连接已登记的 MCP 服务并验证工具目录可读。', { id: text }, ['id'],
-      (args, context) => {
-        const server = this.server(args.id);
-        return { canRetry: true, execute: async () => {
-          const value = await this.request(server, 'tools/list', {}, context.signal);
-          if (!Array.isArray(value.tools)) throw new Error('MCP 服务未返回有效的工具目录');
-          return report({ id: server.id, tools: value.tools.length, nextCursor: str(value.nextCursor) });
-        } };
-      }, true));
-    this.tools.register({ ...tool('mcp_tool_call', '调用用户已配置的 MCP 服务中的工具。先查目录了解工具及参数。', {
-      server: text, name: text, arguments: { type: 'object' },
-    }, ['server', 'name'], (args, context) => {
-      const server = this.server(args.server);
-      const name = string(args.name, 'MCP 工具');
-      const input = record(args.arguments ?? {}, 'MCP 工具参数');
-      const key = createHash('sha256').update(JSON.stringify([server.id, server.url, server.version, server.secret, name, input])).digest('hex');
-      return { canRetry: false, approvalTargets: [{ kind: 'operation', value: key, label: server.id + ' · ' + name }], execute: async () => {
-        const headers: Record<string, string> = {};
-        const schema = await this.schema(server, name, context.signal);
-        validateToolInput(input, schema);
-        if (server.version === currentVersion) toolHeaders(schema, input, headers);
-        const value = await this.request(server, 'tools/call', { name, arguments: input }, context.signal, headers);
-        return this.content(value, context);
-      } };
-    }), enabled });
-    this.tools.register({ ...tool('mcp_resource_read', '读取用户已配置的 MCP 服务中特定 URI 的资源。', {
-      server: text, uri: text,
-    }, ['server', 'uri'], (args, context) => {
-      const server = this.server(args.server);
-      const uri = string(args.uri, 'MCP 资源 URI');
-      return { canRetry: true, execute: async () =>
-        this.content(await this.request(server, 'resources/read', { uri }, context.signal), context) };
-    }, true), enabled });
+    this.closing.abort();
+    clearInterval(this.reap);
+    this.oauth.close();
+    await Promise.allSettled([...this.instances.values()].map(instance => this.retire(instance)));
   }
 }
 
 export const mcpOperations = {
   'mcp.list': owner => owner.list(),
   'mcp.configure': (owner, args) => owner.configure(args),
-} satisfies import('@mokrew/contracts/operations').Operations<Mcp>;
+  'mcp.import': (owner, args) => owner.import(args),
+  'mcp.test': (owner, args, signal) => owner.test(args, signal),
+  'mcp.tools': (owner, args) => owner.catalogue(args),
+  'mcp.oauth.start': (owner, args, signal) => owner.oauthStart(args, signal),
+  'mcp.oauth.callback': (owner, args, signal) => owner.oauthCallback(args, signal),
+  'mcp.input.resolve': (owner, args) => owner.resolveInput(args),
+} satisfies Operations<Mcp>;

@@ -71,6 +71,7 @@ class Tui {
   private pending?: 'sending' | 'stopping';
   private status = '';
   private approvalShown?: string;
+  private mcpInputShown?: string;
   private nextLayer = 0;
 
   constructor(readonly client: Client, private data: Snapshot, readonly path: string, drafts: WorkbenchRecord[],
@@ -99,6 +100,9 @@ class Tui {
 
   tr = (key: Label, values?: Record<string, string | number>): string => say(this.language(), key, values);
   snapshot = (): Snapshot => this.data;
+  workspaceId = (): string | undefined => this.currentSession()?.workspaceId ?? this.home().workspace;
+  showText = (title: string, lines: string[]): void => this.textDialog(title, lines);
+  addMcpReference = (reference: ConversationReference): void => this.addReference(reference);
   appearance = (): Appearance => readAppearance(this.data.settings, {
     language: this.preference.lang ?? 'zh-CN', theme: this.preference.theme ?? 'dark', conversationSize: 13,
   });
@@ -749,7 +753,7 @@ class Tui {
     const y = view.buttons({ ...area, y: area.y + 1 }, this.settings.sections()) + 1;
     const scope = 'settings:' + this.settings.section + ':' + (this.settings.providerId ?? '');
     view.list(scope, { ...area, y, height: Math.max(1, area.y + area.height - y) }, this.settings.rows(), this.pageState(scope),
-      this.tr(this.settings.section === 'providers' ? 'modelProviders' : this.settings.section), region => this.horizontal(region), 0);
+      this.tr(this.settings.section === 'providers' ? 'modelProviders' : this.settings.section === 'mcp' ? 'mcpServer' : this.settings.section), region => this.horizontal(region), 0);
   }
 
   private paint(frame: TuiFrame): void {
@@ -774,6 +778,17 @@ class Tui {
     if (this.preference.page === 'conversation' && approval && this.approvalShown !== approval.request.id && !this.activeLayer()) {
       this.editing = undefined;
       this.approval();
+    }
+
+    const mcpInput = current && this.data.mcpInputs.find(request => {
+      for (let id: string | undefined = request.sessionId; id; id = this.data.sessions.find(item => item.id === id)?.parentId) {
+        if (id === current.id) return true;
+      }
+      return false;
+    });
+    if (this.preference.page === 'conversation' && mcpInput && this.mcpInputShown !== mcpInput.id && !this.activeLayer()) {
+      this.mcpInputShown = mcpInput.id;
+      this.settings.mcp.input(mcpInput);
     }
 
     const limit = Math.min(columns, 118);
