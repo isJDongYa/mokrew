@@ -101,7 +101,7 @@ function updateTabOverflow(strip: HTMLElement, revealActive = false): void {
     const next = controls[1];
     if (previous) previous.disabled = strip.scrollLeft <= 1;
     if (next) next.disabled = strip.scrollLeft + strip.clientWidth >= strip.scrollWidth - 1;
-  }
+  } else if (revealActive && strip.classList.contains('browser-tabs')) revealActiveTab(strip);
 }
 function revealActiveTab(strip: HTMLElement): void {
   const active = strip.querySelector<HTMLElement>('.tab[data-active="true"]');
@@ -120,7 +120,7 @@ export class Workbench {
   private offline = false;
   localRuntime = false;
   private browserHostToken?: string;
-  get nativeBrowser() { return this.browserHostToken !== undefined }
+  get nativeBrowser() { return Boolean(this.browserHostToken && window.mokrew?.presentBrowser) }
   private get entry() { return window.mokrew ? 'desktop' : 'web' }
   private headers() {
     const headers: Record<string, string> = { authorization: 'Bearer ' + this.token, 'x-mokrew-entry': this.entry };
@@ -466,7 +466,10 @@ export class Workbench {
     this.layout = graphicalLayout();
     this.content = { editors: {} };
     const saved = retained<WindowLayout | undefined>(this.storage(':window-layout'), undefined);
-    if (saved && validWindowLayout(saved)) this.layout = saved;
+    if (saved && validWindowLayout(saved)) {
+      const browser = this.nativeBrowser ? undefined : saved.docks.find(dock => dock.window === 'browser');
+      this.layout = browser ? changeWindowLayout(saved, { type: 'hide', docks: [browser.id] }) : saved;
+    }
     const content = retained<Partial<WindowContent> | undefined>(this.storage(':window-content'), undefined);
     if (content) {
       this.content.home = content.home && {
@@ -582,6 +585,7 @@ export class Workbench {
   }
 
   private mutate(action: WindowAction): void {
+    if ((action.type === 'show' || action.type === 'split') && action.window === 'browser' && !this.nativeBrowser) return;
     this.popups.closeAll();
     this.layout = changeWindowLayout(this.layout, action);
     this.saveLayout();
@@ -1408,9 +1412,7 @@ export class Workbench {
       this.windows.clear();
     }
     this.compact = innerWidth < compactWidth;
-    const browserDocks = this.nativeBrowser ? [] : this.layout.docks.filter(dock => dock.window === 'browser').map(dock => dock.id);
-    const layout = browserDocks.length ? changeWindowLayout(this.layout, { type: 'hide', docks: browserDocks }) : this.layout;
-    const docks = displayedDocks(layout, this.compact);
+    const docks = displayedDocks(this.layout, this.compact);
     this.renderActivity(); this.renderStatus();
     const nodes = document.createDocumentFragment();
     if (!docks.length) nodes.append(element('p', 'empty-dock-actions muted', this.tr('showWorkbenchWindow')));

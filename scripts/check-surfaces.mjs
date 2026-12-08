@@ -9,6 +9,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { spawn as pty } from 'node-pty';
 import { tuiScreen } from './tui-screen.mjs';
 import { Host } from '../dist/tree/node_modules/@mokrew/tree/dist/transport.js';
+import { changeWindowLayout, initialWindowLayout } from '../dist/tree/node_modules/@mokrew/workbench/dist/window-layout.js';
 
 const home = mkdtempSync(join(tmpdir(), 'echo-ws-'));
 const data = join(home, 'data');
@@ -228,8 +229,18 @@ try {
   await evaluate('document.querySelector(".login input").value = "invalid-test-key"; document.querySelector(".login").requestSubmit()');
   await until(() => evaluate('document.querySelector(".connection-error")?.textContent.includes("连接失败")'), 'connection error on the form');
   assert.equal(await evaluate(inputHits), true);
+  const browserLayout = JSON.stringify(changeWindowLayout(initialWindowLayout(), { type: 'show', window: 'browser' }));
+  const layoutKey = 'mokrew:' + runtime.snapshot().tree + ':window-layout';
+  await resize(680, 900);
+  await evaluate('localStorage.setItem(' + JSON.stringify(layoutKey) + ', ' + JSON.stringify(browserLayout) + ')');
   const entered = JSON.stringify(host.token);
   await evaluate('document.querySelector(".login input").value = ' + entered + '; document.querySelector(".login").requestSubmit()');
+  await until(() => evaluate('Boolean(document.querySelector(".dock[data-window=sessions]"))'), 'Web restores the compact layout without the desktop browser');
+  assert.equal(await evaluate('Boolean(document.querySelector("[data-rail-view=browser], .dock[data-window=browser]"))'), false);
+  assert.equal(await evaluate('document.querySelector("[data-rail-view=sessions]").getAttribute("aria-pressed")'), 'true');
+  await resize(1280, 900);
+  await until(() => evaluate('innerWidth === 1280'), 'Web desktop width restored');
+  await rail('layout');
   await until(() => evaluate('document.querySelectorAll(".dock").length === 2 && document.body.innerText.includes("Fixture Session")'), 'Web default Docks');
   assert.equal(await evaluate('document.querySelector(".session-workspace-select").value'), defaultId);
   const homeLayout = `(() => {

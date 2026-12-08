@@ -111,10 +111,29 @@ async function checkDesktop() {
       '桌面选择文件后保留本地路径引用');
     await evaluate('document.querySelector("[data-rail-view=browser]").click()');
     await waitFor(() => evaluate('Boolean(document.querySelector(".browser-address input"))'), '桌面打开原生浏览器 Dock');
+    const openTab = async expectedCount => {
+      await evaluate('document.querySelector(".browser-new-tab").click()');
+      await waitFor(() => evaluate('document.querySelectorAll(".browser-tab").length === ' + expectedCount
+        + ' && document.querySelector(".browser-tab[data-active=true][data-page-id] .browser-tab-name")?.textContent === "新标签页"'
+        + ' && !document.querySelector(".browser-home")?.hidden'), '加号打开并选中新标签页');
+    };
+    await openTab(2);
     await evaluate('(() => { const box = document.querySelector(".browser-address input"); box.value = '
       + JSON.stringify(fixture) + '; box.form.requestSubmit(); })()');
-    await waitFor(() => evaluate('document.querySelector(".browser-tab-name")?.textContent.includes("Native browser fixture")'
+    await waitFor(() => evaluate('document.querySelector(".browser-tab[data-active=true] .browser-tab-name")?.textContent.includes("Native browser fixture")'
       + ' && !document.querySelector(".browser-native")?.hidden && !document.querySelector(".browser-preview")'), '原生页面由 Electron 加载');
+    const originalTab = await evaluate('document.querySelector(".browser-tab[data-active=true]").dataset.pageId');
+    for (let count = 3; count <= 9; count += 1) await openTab(count);
+    assert.equal(await evaluate(`(() => {
+      const strip = document.querySelector('.browser-tabs');
+      const close = strip.querySelector('.browser-tab[data-active=true] .tab-close');
+      const { x, y, width, height } = close.getBoundingClientRect();
+      return strip.scrollWidth > strip.clientWidth && close.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+    })()`), true, '标签溢出时新标签的关闭按钮可点击');
+    await evaluate('document.querySelector(".browser-tab[data-active=true] .tab-close").click()');
+    await waitFor(() => evaluate('document.querySelectorAll(".browser-tab").length === 8'), '关闭新标签页');
+    await evaluate('document.querySelector(' + JSON.stringify('.browser-tab[data-page-id="' + originalTab + '"] .title') + ').click()');
+    await waitFor(() => evaluate('document.querySelector(".browser-address input")?.value === ' + JSON.stringify(fixture + '/')), '切回原标签页保留原网址');
     assert.equal(await evaluate('Boolean(document.querySelector("[data-rail-view=external-browser-tabs]"))'), false);
     await evaluate('document.querySelector(".composer .configure-model").click()');
     await waitFor(() => evaluate('Boolean(document.querySelector("[data-preset-id=deepseek]"))'), '打包的提供商目录');

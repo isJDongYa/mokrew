@@ -374,7 +374,7 @@ export function createBrowserView(app: Workbench, tab: Tab, host: HTMLElement): 
     }));
     const current = tabs.querySelector<HTMLButtonElement>('[aria-selected="true"]');
     if (hadFocus) current?.focus({ preventScroll: true });
-    current?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    current?.parentElement?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }
 
   form.addEventListener('submit', event => {
