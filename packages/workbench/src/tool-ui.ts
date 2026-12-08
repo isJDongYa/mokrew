@@ -6,7 +6,7 @@ type Translate = (label: Label, params?: Record<string, string | number>) => str
 
 const toolLabels: Record<string, Label> = {
   file_list: 'listFiles', file_read: 'readFile', file_write: 'writeFile', file_search: 'search',
-  file_replace: 'replaceText', file_mkdir: 'createFolder', file_replace_all: 'replaceAll', file_delete: 'delete',
+  file_replace: 'replaceText', file_mkdir: 'createFolder', file_replace_all: 'replaceAll', file_delete: 'moveToTrash',
   file_inspect: 'inspectFile', file_move: 'moveFile',
   terminal_run: 'runCommand', browser_open: 'openPage', browser_read: 'readPage',
   browser_act: 'browserAction', browser_screenshot: 'capturePage',

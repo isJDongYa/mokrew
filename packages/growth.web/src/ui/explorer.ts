@@ -186,9 +186,9 @@ export function createFilePanel(app: Workbench, tab: Tab, host: HTMLElement): Pa
         { label: app.tr('rename'), run: () => app.form(anchor, [{ id: 'to', label: app.tr('path'), value: entry.path }],
           params => perform(workspace, 'file_move', { path: entry.path, to: params.to })) },
         ...(directory ? treeActions(anchor, workspace, entry.path) : []),
-        { label: app.tr('delete'), danger: true, separated: true,
+        { label: app.tr('moveToTrash'), danger: true, separated: true,
           run: () => app.popups.menu(anchor, [
-            { label: app.tr('delete') + ' ' + entry.name, danger: true,
+            { label: app.tr('moveNamedFileToTrash', { name: entry.name }), danger: true,
               run: () => app.act(() => perform(workspace, 'file_delete', { path: entry.path, recursive: directory })) },
             { label: app.tr('cancel'), run: () => {} },
           ]) },

@@ -2,10 +2,10 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { execFile, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
-import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { homedir, tmpdir } from 'node:os';
+import { basename, dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
@@ -585,7 +585,8 @@ test('a local Agent can manage skill and prompt packages while built-in prompts 
   await assert.rejects(invoke('file_write', { path: builtin.value.path, mode: 'replace', content: 'overwrite' }), /只读/u);
   await invoke('prompt_delete', { id });
   const known = (await runtime.dispatch('tool.catalog', { session: chat.id })).map(tool => tool.name);
-  assert.deepEqual(known, [...catalog]);
+  const withoutDesktop = names => [...names].filter(name => !name.startsWith('computer_'));
+  assert.deepEqual(withoutDesktop(known), withoutDesktop(catalog));
 });
 
 test('standalone CLI saves input, detaches from a live reply and waits again', { timeout: 45_000 }, async t => {
@@ -825,9 +826,7 @@ test('workspace replacement checks the entire preview and preserves text encodin
   assert.equal(directoryLast.summary.nextCursor, null);
   await invoke('file_mkdir', { path: 'empty' });
   await assert.rejects(list(directoryFirst.summary.nextCursor), /结果已变化/u);
-  await invoke('file_delete', { path: 'empty' });
-  assert.equal(existsSync(join(project, 'empty')), false);
-  await assert.rejects(invoke('file_delete', { path: 'nested' }), /ENOTEMPTY|EEXIST/u);
+  await assert.rejects(invoke('file_delete', { path: 'nested' }), { code: 'ENOTEMPTY' });
   const scope = { path: '.', query: 'to+do', include: '**/*.md', exclude: '*/skip.md' };
   const scan = async () => (await invoke('file_search', { ...scope, limit: 1 })).value;
   const preview = await scan();
@@ -848,6 +847,55 @@ test('workspace replacement checks the entire preview and preserves text encodin
   assert.equal(readFileSync(second, 'utf8'), 'changed $& and $&\n');
   assert.equal(readFileSync(excluded, 'utf8'), 'TO+DO');
 });
+
+test('file_delete moves recoverable entries to macOS Trash and preserves files when the move fails',
+  { skip: process.platform !== 'darwin' }, async t => {
+    const { runtime, folder } = runtimeFixture(t);
+    const workspace = await runtime.dispatch('workspace.add', { path: folder });
+    const move = (path, recursive) => runtime.dispatch('tool.invoke', {
+      name: 'file_delete', input: { path, recursive }, workspace: workspace.id,
+    });
+    const name = basename(folder);
+    const file = `${name} 文件 '$().txt`;
+    const nested = name + '-nested';
+    const empty = name + '-empty';
+    const link = name + '-link';
+    const contents = 'recoverable contents';
+    writeFileSync(join(folder, file), contents);
+    mkdirSync(join(folder, nested));
+    writeFileSync(join(folder, nested, 'child.txt'), contents);
+    mkdirSync(join(folder, empty));
+    symlinkSync(join(folder, file), join(folder, link));
+    await assert.rejects(move(nested, false), { code: 'ENOTEMPTY' });
+
+    for (const entry of [file, nested, empty, link]) {
+      const path = join(folder, entry);
+      const trashed = join(homedir(), '.Trash', entry);
+      assert.throws(() => lstatSync(trashed), { code: 'ENOENT' });
+      try {
+        assert.equal((await move(entry, entry === nested)).ok, true);
+        assert.throws(() => lstatSync(path), { code: 'ENOENT' });
+        const info = lstatSync(trashed);
+        if (entry === empty) assert.ok(info.isDirectory());
+        else if (entry === link) assert.ok(info.isSymbolicLink());
+        else assert.equal(readFileSync(entry === nested ? join(trashed, 'child.txt') : trashed, 'utf8'), contents);
+      } finally {
+        if (existsSync(trashed)) renameSync(trashed, path);
+      }
+    }
+    assert.equal(readFileSync(join(folder, file), 'utf8'), contents);
+
+    if (process.getuid() !== 0) {
+      const locked = join(folder, 'locked');
+      mkdirSync(locked);
+      writeFileSync(join(locked, file), contents);
+      chmodSync(locked, 0o500);
+      try {
+        await assert.rejects(move(join('locked', file), false), /无法移到系统垃圾桶/u);
+        assert.equal(readFileSync(join(locked, file), 'utf8'), contents);
+      } finally { chmodSync(locked, 0o700) }
+    }
+  });
 
 test('archive holds workspace identity and restores through a deduplicated virtual workspace', async t => {
   const { runtime, folder } = runtimeFixture(t);
@@ -1273,8 +1321,12 @@ test('MCP shares one global stdio connection across workspaces while results and
   `);
   const logs = () => existsSync(calls) ? readFileSync(calls, 'utf8').trim().split('\n').map(JSON.parse) : [];
   const args = { id: 'notes' };
-  const configuration = { transport: 'stdio', command: process.execPath, cwd: first.path, readOnlyTools: ['read_status'] };
-  const importConfig = { mcpServers: { notes: { command: process.execPath, args: [fixture, calls, 'SHARED'] } } };
+  const command = process.platform === 'win32' ? join(folder, 'MCP server fixture.cmd') : process.execPath;
+  const launch = { command,
+    ...(process.platform === 'win32' ? { env: { MOKREW_TEST_MCP_NODE: process.execPath } } : {}) };
+  if (process.platform === 'win32') writeFileSync(command, '@echo off\r\n@"%MOKREW_TEST_MCP_NODE%" %*\r\n');
+  const configuration = { transport: 'stdio', ...launch, cwd: first.path, readOnlyTools: ['read_status'] };
+  const importConfig = { mcpServers: { notes: { ...launch, args: [fixture, calls, 'SHARED'] } } };
   const preview = await runtime.dispatch('mcp.import', { config: importConfig });
   assert.deepEqual(preview.map(item => [item.id, item.transport]), [['notes', 'stdio']]);
   assert.deepEqual(logs(), []);

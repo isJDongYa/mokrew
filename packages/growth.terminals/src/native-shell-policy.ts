@@ -5,6 +5,7 @@ import type { ShellKind, ShellLaunch } from '@mokrew/contracts/programs';
 import { checkedGit } from './read-commands.js';
 import type { NativeCall, NativeShellSyntax } from './native-shell-syntax.js';
 import { gitDefaults, gitFlags } from './shell-policy.js';
+import { windowsGitRoots } from './windows-git.js';
 
 const management = 'Microsoft.PowerShell.Management';
 const utility = 'Microsoft.PowerShell.Utility';
@@ -54,8 +55,7 @@ function nativeGit(files: FileEnvironment, probe: ProcessEnvironment['probeComma
   const { global, invocation, safeguards, worktree } = checkedGit(args.map(value =>
     ({ value, script: value, glob: false, mayBeOption: false })));
   const roots = process.platform === 'win32'
-    ? [process.env.ProgramFiles, process.env['ProgramFiles(x86)']].filter((root): root is string => Boolean(root))
-      .map(root => join(root, 'Git', 'cmd', 'git.exe'))
+    ? windowsGitRoots().map(root => join(root, 'cmd', 'git.exe'))
     : ['/usr/bin/git', '/opt/homebrew/bin/git', '/usr/local/bin/git'];
   const path = roots.find(candidate => {
     try { return files.statSync(candidate).isFile() } catch { return false }

@@ -125,6 +125,26 @@ function firstResult(turn) {
   return call.result;
 }
 
+test('file_delete respects read-only and denied agent approvals', async t => {
+  const f = await fixture(t);
+  const workspace = await f.workspace('Trash');
+  const path = join(workspace.path, 'keep.txt');
+  writeFileSync(path, 'keep');
+  const readOnly = await f.session(workspace, 'read-only', 'Read only');
+  const blocked = await f.send(readOnly, 'file_delete', { path });
+  assert.equal(firstResult(await f.finish(blocked)).ok, false);
+  assert.equal(f.advertised.at(-1).includes('file_delete'), false);
+
+  const approval = await f.session(workspace, 'approval', 'Approve trash');
+  const requested = await f.send(approval, 'file_delete', { path });
+  const pending = await f.pending(requested);
+  assert.deepEqual(pending.targets, [{ kind: 'file', value: path }]);
+  assert.equal(readFileSync(path, 'utf8'), 'keep');
+  await f.decide(pending, 'deny');
+  assert.equal(firstResult(await f.finish(requested)).ok, false);
+  assert.equal(readFileSync(path, 'utf8'), 'keep');
+});
+
 test('remembered file and directory approvals respect independent chat and workspace scopes and can be revoked',
   { timeout: 120_000 }, async t => {
     const f = await fixture(t);

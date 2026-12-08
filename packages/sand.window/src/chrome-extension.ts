@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, renameSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -7,6 +8,14 @@ const name = 'app.mokrew.browser';
 const developmentName = name + '.dev';
 const fixedQuote = (value: string) => "'" + value.replaceAll("'", "'\\''") + "'";
 const batchQuote = (value: string) => '"' + value.replaceAll('%', '%%') + '"';
+
+function chromeHost(directory: string): string {
+  const systemPath = (path: string) => process.platform === 'win32' ? path.toLowerCase() : path;
+  const identity = systemPath(directory);
+  if (identity === systemPath(join(homedir(), '.mokrew'))) return name;
+  if (identity === systemPath(join(homedir(), '.mokrew-dev'))) return developmentName;
+  return name + '.instance.' + createHash('sha256').update(identity).digest('hex').slice(0, 24);
+}
 
 export function chromeCandidate(): boolean {
   const home = homedir();
@@ -25,18 +34,17 @@ export function chromeCandidate(): boolean {
 export function prepareChromeExtension(source: string, directory: string, cli: string, extensionId: string) {
   if (!/^[a-p]{32}$/u.test(extensionId)) throw new Error('Chrome 扩展 ID 无效');
   const data = resolve(directory);
-  const windows = process.platform === 'win32';
-  const mac = process.platform === 'darwin';
-  const development = data === join(homedir(), '.mokrew-dev');
-  const host = development ? developmentName : name;
+  const host = chromeHost(data);
   const extension = join(data, 'profiles', 'chrome', 'Mokrew Extension');
   const runtime = join(data, 'profiles', 'chrome', 'native-messaging');
   mkdirSync(runtime, { recursive: true, mode: 0o700 });
   cpSync(source, extension, { recursive: true });
-  const launcher = join(runtime, windows ? 'mokrew-browser.cmd' : 'mokrew-browser');
+  writeFileSync(join(extension, 'native-host.js'), 'export const hosts = [' + JSON.stringify(host) + '];\n', { mode: 0o600 });
+  const launcher = join(runtime, process.platform === 'win32' ? 'mokrew-browser.cmd' : 'mokrew-browser');
   const args = [process.execPath, cli, '--chrome-native', data, extensionId];
-  const script = windows
-    ? ['@echo off', 'setlocal DisableDelayedExpansion', 'set ELECTRON_RUN_AS_NODE=1',
+  const script = process.platform === 'win32'
+    ? ['@echo off', 'setlocal DisableDelayedExpansion', '"%SystemRoot%\\System32\\chcp.com" 65001 >nul 2>&1',
+      'set ELECTRON_RUN_AS_NODE=1',
       args.map(batchQuote).join(' ') + ' %*', 'exit /b %errorlevel%', ''].join('\r\n')
     : ['#!/bin/sh', 'export ELECTRON_RUN_AS_NODE=1', 'exec ' + args.map(fixedQuote).join(' ') + ' "$@"', ''].join('\n');
   const temporary = launcher + '.tmp';
@@ -46,15 +54,8 @@ export function prepareChromeExtension(source: string, directory: string, cli: s
     name: host, description: 'Mokrew Chrome connection', path: launcher, type: 'stdio',
     allowed_origins: ['chrome-extension://' + extensionId + '/'],
   };
-  const settings = mac ? [
-    join(homedir(), 'Library/Application Support/Google/Chrome'),
-    join(homedir(), 'Library/Application Support/Google/ChromeForTesting'),
-    join(homedir(), 'Library/Application Support/Chromium'),
-  ] : ['google-chrome', 'google-chrome-for-testing', 'chromium'].map(browser =>
-    join(process.env.CHROME_CONFIG_HOME || process.env.XDG_CONFIG_HOME || join(homedir(), '.config'), browser));
-  if (process.env.CHROME_USER_DATA_DIR) settings.unshift(resolve(process.env.CHROME_USER_DATA_DIR));
   const payload = JSON.stringify(manifest, null, 2) + '\n';
-  if (windows) {
+  if (process.platform === 'win32') {
     const path = join(runtime, host + '.json');
     writeFileSync(path, payload, { mode: 0o600 });
     const reg = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'reg.exe');
@@ -62,6 +63,13 @@ export function prepareChromeExtension(source: string, directory: string, cli: s
       'add', 'HKCU\\Software\\' + browser + '\\NativeMessagingHosts\\' + host, '/ve', '/t', 'REG_SZ', '/d', path, '/f',
     ], { windowsHide: true, stdio: 'ignore' });
   } else {
+    const settings = process.platform === 'darwin' ? [
+      join(homedir(), 'Library/Application Support/Google/Chrome'),
+      join(homedir(), 'Library/Application Support/Google/ChromeForTesting'),
+      join(homedir(), 'Library/Application Support/Chromium'),
+    ] : ['google-chrome', 'google-chrome-for-testing', 'chromium'].map(browser =>
+      join(process.env.CHROME_CONFIG_HOME || process.env.XDG_CONFIG_HOME || join(homedir(), '.config'), browser));
+    if (process.env.CHROME_USER_DATA_DIR) settings.unshift(resolve(process.env.CHROME_USER_DATA_DIR));
     for (const setting of settings) {
       const folder = join(setting, 'NativeMessagingHosts');
       mkdirSync(folder, { recursive: true, mode: 0o700 });

@@ -44,21 +44,42 @@ jobs:
         run: node -e "require('node:assert/strict').equal(process.env.GITHUB_REF_NAME, 'v' + require('./package.json').version)"
       - run: npm ci --registry=https://registry.npmjs.org --replace-registry-host=always
       - run: npm run build
+      - name: Prepare Linux native tool tests
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libglib2.0-bin libxtst6 xvfb xauth
       - name: Test native build
         if: runner.os != 'Windows'
         run: node --test tests/*.test.mjs
-      - name: Test Windows contracts and command entry
+      - name: Test Windows file, document, and desktop tools
         if: runner.os == 'Windows'
         run: |
-          node --test tests/contracts.test.mjs
+          node --test tests/contracts.test.mjs tests/platform-tools.test.mjs tests/platform-runtime.test.mjs tests/document-pages.test.mjs tests/computer.test.mjs tests/skills.test.mjs
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           node dist/cli.js tui --help
+      - name: Test Windows Agent tool dispatch
+        if: runner.os == 'Windows'
+        run: node --test --test-name-pattern="workspace replacement|file moves|file_read pages|local Agent can manage|peer collaboration|MCP " tests/agent.test.mjs
+      - name: Test Linux X11 desktop capabilities
+        if: runner.os == 'Linux'
+        run: xvfb-run -a env XDG_SESSION_TYPE=x11 MOKREW_TEST_X11_CAPTURE=1 node --test tests/computer.test.mjs
       - name: Test native Windows terminal
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
           $env:MOKREW_TEST_POWERSHELL = (Get-Process -Id $PID).Path
-          node --test --test-name-pattern="native terminal|native CMD" tests/approvals.test.mjs
+          node --test --test-name-pattern="native terminal|native CMD|file_delete" tests/approvals.test.mjs
+      - name: Test external Chrome and its native messaging host
+        shell: bash
+        run: |
+          case "$RUNNER_OS" in
+            macOS) browser="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" ;;
+            Linux) browser="$(command -v google-chrome)" ;;
+            Windows) browser="C:/Program Files/Google/Chrome/Application/chrome.exe" ;;
+          esac
+          test -f "$browser"
+          MOKREW_TEST_CHROME_EXTENSION="$browser" node --test tests/browser-tools.test.mjs
       - name: Prepare macOS distribution signing
         if: github.ref_type == 'tag' && runner.os == 'macOS'
         shell: bash

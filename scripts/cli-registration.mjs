@@ -6,16 +6,26 @@ import { basename, delimiter, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const cliNames = ['mokrew', 'mk'];
-const windows = process.platform === 'win32';
 export const commandMarker = 'Managed by Mokrew. CLI entry.';
 
-export const commandFile = name => windows ? name + '.cmd' : name;
+export const commandFile = name => process.platform === 'win32' ? name + '.cmd' : name;
 export const shellQuote = value => "'" + value.replaceAll("'", "'\"'\"'") + "'";
 
+export function windowsCommand(target, setup = []) {
+  if (process.platform !== 'win32') throw new Error('Windows CLI registration requires Windows');
+  const codePage = '"%SystemRoot%\\System32\\chcp.com"';
+  return ['@echo off', 'rem ' + commandMarker, 'setlocal DisableDelayedExpansion',
+    'set "mokrew_codepage="',
+    "for /f \"tokens=2 delims=:\" %%i in ('" + codePage + "') do set \"mokrew_codepage=%%i\"",
+    codePage + ' 65001 >nul 2>&1',
+    'set "mokrew_target=' + target.replaceAll('%', '%%') + '"',
+    'if defined mokrew_codepage ' + codePage + ' %mokrew_codepage% >nul 2>&1',
+    ...setup, '"%mokrew_target%" %*', ''].join('\r\n');
+}
+
 function launcher(target) {
-  return windows
-    ? ['@echo off', 'rem ' + commandMarker, 'setlocal DisableDelayedExpansion',
-      `"${target.replaceAll('%', '%%')}" %*`, ''].join('\r\n')
+  return process.platform === 'win32'
+    ? windowsCommand(target)
     : '#!/bin/sh\n# ' + commandMarker + '\nexec ' + shellQuote(target) + ' "$@"\n';
 }
 
@@ -74,7 +84,7 @@ export function registerCli(bundleBin) {
 
 function owned(file) {
   return entry(file)?.isFile() && readFileSync(file, 'utf8').split(/\r?\n/u)
-    .some(line => line === (windows ? 'rem ' : '# ') + commandMarker);
+    .some(line => line === (process.platform === 'win32' ? 'rem ' : '# ') + commandMarker);
 }
 
 export function registerEntries(commands) {
@@ -93,7 +103,7 @@ export function registerEntries(commands) {
       : previous ? { contents: readFileSync(file), mode: previous.mode } : undefined;
     changes.push({ file, old, value });
   }
-  if (!windows) for (const [profile, line] of pathRegistrations(directory)) {
+  if (process.platform !== 'win32') for (const [profile, line] of pathRegistrations(directory)) {
     const file = existsSync(profile) ? realpathSync(profile) : profile;
     const old = existsSync(file) ? readFileSync(file, 'utf8') : undefined;
     if (old?.includes('# Mokrew command path')) continue;
@@ -107,7 +117,7 @@ export function registerEntries(commands) {
       write(change.file, change.value);
       written.push(change);
     }
-    if (windows) addWindowsPath(directory);
+    if (process.platform === 'win32') addWindowsPath(directory);
   } catch (error) {
     for (const change of written.reverse()) {
       if (change.old === undefined) rmSync(change.file);
@@ -125,7 +135,13 @@ function unregisterCli(bundleBin) {
   }
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+function invokedDirectly() {
+  if (!process.argv[1]) return false;
+  try { return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url)) }
+  catch { return false }
+}
+
+if (invokedDirectly()) {
   try {
     const [action, bin] = process.argv.slice(2);
     if (action === 'install' && bin) registerCli(bin);

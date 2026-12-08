@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -148,36 +148,75 @@ test('independent web tools parse search results, follow redirects, and link lar
 });
 
 const chrome = process.env.MOKREW_TEST_CHROME_EXTENSION;
+
+function loadUnpacked(child, path) {
+  const [input, output] = child.stdio.slice(3);
+  return new Promise((resolve, reject) => {
+    let buffer = '';
+    const timer = setTimeout(() => finish(new Error('Chrome did not load the test extension')), 12_000);
+    const closed = () => finish(new Error('Chrome debugging pipe closed'));
+    const finish = (error, result) => {
+      clearTimeout(timer);
+      output.removeListener('data', read);
+      output.removeListener('end', closed);
+      if (error) reject(error);
+      else resolve(result);
+    };
+    function read(chunk) {
+      buffer += chunk;
+      for (let end; (end = buffer.indexOf('\0')) >= 0;) {
+        const message = JSON.parse(buffer.slice(0, end));
+        buffer = buffer.slice(end + 1);
+        if (message.id !== 1) continue;
+        finish(message.error && new Error(message.error.message), message.result);
+        break;
+      }
+    }
+    output.setEncoding('utf8').on('data', read);
+    output.once('end', closed);
+    input.write(JSON.stringify({ id: 1, method: 'Extensions.loadUnpacked', params: { path } }) + '\0',
+      error => { if (error) finish(error) });
+    input.on('error', finish);
+  });
+}
+
 test('real Chrome combines packaged Native Messaging with CDP for windows, tabs and groups',
-  { timeout: 100_000, skip: !chrome || process.platform === 'win32' }, async t => {
-    // Use a separate Chrome home so neither its manifest registration nor its profile
-    // can affect the user's normal browser.
-    const root = isolated(t);
+  { timeout: 100_000, skip: !chrome }, async t => {
+    const root = join(isolated(t), '隔离 浏览器');
+    mkdirSync(root);
     const profile = join(root, 'chrome-profile');
     const home = join(root, 'user');
     mkdirSync(home);
-    const previous = { HOME: process.env.HOME, CHROME_USER_DATA_DIR: process.env.CHROME_USER_DATA_DIR,
-      CHROME_CONFIG_HOME: process.env.CHROME_CONFIG_HOME };
+    const previous = Object.fromEntries(['HOME', 'USERPROFILE', 'CHROME_USER_DATA_DIR', 'CHROME_CONFIG_HOME',
+      'MOKREW_DEFAULT_WORKSPACE_DIR'].map(key => [key, process.env[key]]));
     process.env.HOME = home;
+    if (process.platform === 'win32') process.env.USERPROFILE = home;
     process.env.CHROME_USER_DATA_DIR = profile;
     process.env.CHROME_CONFIG_HOME = join(home, '.config');
+    process.env.MOKREW_DEFAULT_WORKSPACE_DIR = join(root, 'workspace');
     let host;
     let child;
+    let nativeHost;
     let chromeError = '';
     const approval = new AbortController();
     try {
       host = await Host.open(join(root, 'mokrew'));
       const runtime = host.runtime;
-      const { path } = await runtime.dispatch('browser.extension.install');
+      const { path, host: installedHost } = await runtime.dispatch('browser.extension.install');
+      assert.match(installedHost, /^app\.mokrew\.browser\.instance\.[a-f0-9]{24}$/u);
+      nativeHost = installedHost;
       assert.ok(existsSync(join(path, 'manifest.json')));
       const extension = JSON.parse(readFileSync(join(path, 'manifest.json'), 'utf8'));
       assert.equal(extension.permissions.includes('nativeMessaging'), true);
-      child = spawn(chrome, ['--headless=new', '--no-first-run', '--disable-background-networking', '--enable-logging=stderr',
+      child = spawn(chrome, ['--headless=new', '--no-first-run', '--disable-background-networking', '--disable-component-update', '--enable-logging=stderr',
         '--vmodule=launch_context*=1,native_message*=1',
-        '--remote-debugging-port=0', '--user-data-dir=' + profile, '--load-extension=' + path, 'about:blank'], {
-        env: { ...process.env, CFFIXED_USER_HOME: home }, stdio: ['ignore', 'ignore', 'pipe'],
+        '--enable-unsafe-extension-debugging', '--remote-debugging-pipe', '--remote-debugging-port=0',
+        '--user-data-dir=' + profile, 'about:blank'], {
+        env: { ...process.env, CFFIXED_USER_HOME: home }, stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe'],
       });
       child.stderr.on('data', chunk => { chromeError = (chromeError + chunk).slice(-9000); });
+      const loaded = await loadUnpacked(child, path);
+      assert.match(loaded.id, /^[a-p]{32}$/u);
       const marker = join(profile, 'DevToolsActivePort');
       await waitFor(() => existsSync(marker), 'Chrome starts with a fresh debugging profile');
       const port = readFileSync(marker, 'utf8').split(/\r?\n/u)[0];
@@ -207,8 +246,9 @@ test('real Chrome combines packaged Native Messaging with CDP for windows, tabs 
             const { result } = await wire.send('Runtime.evaluate', { expression: 'Boolean(document.querySelector("select option"))' });
             return result.value === true;
           }, 'Chrome is ready to accept a sharing decision');
-          await wire.send('Runtime.evaluate', { expression: allow ? 'document.querySelector("form").requestSubmit()'
-            : 'document.querySelector("#deny").click()' });
+          const choose = allow ? 'document.querySelector("form").requestSubmit()' : 'document.querySelector("#deny").click()';
+          await wire.send('Runtime.evaluate', { expression: 'setTimeout(() => ' + choose + ', 0)' })
+            .catch(error => { if (wire.connected) throw error });
           return await requested;
         } finally { wire.close(); }
       }
@@ -254,6 +294,13 @@ test('real Chrome combines packaged Native Messaging with CDP for windows, tabs 
         }
       }
       await host?.close();
+      if (nativeHost && process.platform === 'win32') {
+        const reg = join(process.env.SystemRoot, 'System32', 'reg.exe');
+        for (const browser of ['Google\\Chrome', 'Chromium']) {
+          execFileSync(reg, ['delete', 'HKCU\\Software\\' + browser + '\\NativeMessagingHosts\\' + nativeHost, '/f'],
+            { windowsHide: true, stdio: 'ignore' });
+        }
+      }
       for (const [key, value] of Object.entries(previous)) {
         if (value === undefined) delete process.env[key]; else process.env[key] = value;
       }

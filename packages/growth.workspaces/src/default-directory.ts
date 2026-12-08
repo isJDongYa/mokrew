@@ -1,20 +1,9 @@
-import { execFileSync } from 'node:child_process';
 import { homedir } from 'node:os';
 import { isAbsolute, join, posix, win32 } from 'node:path';
-
-function windowsDocuments(): string | undefined {
-  try {
-    const program = win32.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-    const command = '[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); '
-      + '[Environment]::GetFolderPath([Environment+SpecialFolder]::MyDocuments)';
-    const directory = execFileSync(program, ['-NoProfile', '-NonInteractive', '-Command', command],
-      { encoding: 'utf8', windowsHide: true, timeout: 3000, stdio: ['ignore', 'pipe', 'ignore'] }).trim();
-    return win32.isAbsolute(directory) ? directory : undefined;
-  } catch { return undefined }
-}
+import { userLocations } from './user-locations.js';
 
 export function defaultWorkspaceDirectory(platform: NodeJS.Platform, home: string,
-  provision: (directory: string) => string | undefined, knownDocuments: () => string | undefined = windowsDocuments) {
+  provision: (directory: string) => string | undefined, knownDocuments: () => string | undefined = () => userLocations(home).documents) {
   if (platform === 'win32') {
     const primary = 'D:\\mokrew';
     const path = provision(primary);

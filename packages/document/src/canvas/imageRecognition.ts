@@ -1,12 +1,16 @@
 import type { ProcessEnvironment } from '@mokrew/contracts/environment';
 import { fileURLToPath } from 'node:url';
 
-const executable = fileURLToPath(new URL('../vision-ocr', import.meta.url));
 type Box = [number, number, number, number];
 export type OcrLine = { text: string; rect: Box; confidence: number };
 
 export function imageRecognition(spawn: ProcessEnvironment['spawn'], exists: (path: string) => boolean) {
-  const available = process.platform === 'darwin' && exists(executable);
+  if (process.platform !== 'darwin') return {
+    async languages() { return { available: false, languages: [] as string[] } },
+    async recognize(): Promise<OcrLine[]> { throw new Error('Local image text recognition is unavailable on this platform') },
+  };
+  const executable = fileURLToPath(new URL('../vision-ocr', import.meta.url));
+  const available = exists(executable);
   function run(args: string[], bytes: Uint8Array | undefined, signal?: AbortSignal): Promise<unknown> {
     if (!available) throw new Error('Local image text recognition is unavailable on this platform');
     const cancel = AbortSignal.any([AbortSignal.timeout(60_000), ...(signal ? [signal] : [])]);

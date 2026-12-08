@@ -285,7 +285,9 @@ const argv = process.argv.slice(2);
 try {
   if (argv[0] === '--runtime-service') process.exitCode = await runService();
   else if (argv[0] === '--ssh-runtime') await runSshRuntime();
-  else if (argv[0] === '--ssh-askpass') process.exitCode = await sshAskpass(argv[1] ?? '');
+  else if (argv[0] === '--ssh-askpass') {
+    process.exitCode = await sshAskpass(argv[1] ?? process.env.MOKREW_SSH_ASKPASS_TEXT ?? '');
+  }
   else if (argv[0] === '--chrome-native') process.exitCode = await (await import('./chrome-native.js')).chromeNative(argv.slice(1));
   else process.exitCode = await main(argv);
 } catch (error) {

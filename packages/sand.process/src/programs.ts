@@ -5,6 +5,7 @@ import { basename, delimiter, dirname, isAbsolute, join, normalize } from 'node:
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import type { ProgramKind, ProgramLocation, ProgramProbe, ProgramSource, ShellKind, ShellLaunch } from '@mokrew/contracts/programs';
+import { processes } from './processes.js';
 
 const runFile = promisify(execFile);
 const windows = process.platform === 'win32';
@@ -42,7 +43,8 @@ function versions(root: string | undefined, pattern: RegExp): string[] {
 export function programCandidates(kind: ProgramKind): ProgramLocation[] {
   const locations: ProgramLocation[] = [];
   const seen = new Set<string>();
-  const paths = (process.env[pathKey(process.env)] ?? '').split(delimiter).filter(isAbsolute);
+  const paths = (process.env[pathKey(process.env)] ?? '').split(delimiter)
+    .map(directory => windows ? directory.replace(/^"|"$/gu, '') : directory).filter(isAbsolute);
   const add = (path: string | undefined, source: ProgramSource) => {
     if (!path || !executable(path)) return;
     let real: string;
@@ -94,7 +96,9 @@ export function programCandidates(kind: ProgramKind): ProgramLocation[] {
     add(process.env.MOKREW_QPDF, 'environment');
     onPath([binary]);
     for (const directory of systemBins) add(join(directory,binary),'system');
-    if (mac && Number.parseInt(release(),10)>=24) add(fileURLToPath(new URL('../qpdf/bin/qpdf',import.meta.url)),'runtime');
+    if (process.platform === 'linux' || mac && Number.parseInt(release(), 10) >= 24) {
+      add(fileURLToPath(new URL('../qpdf/bin/qpdf', import.meta.url)), 'runtime');
+    }
     if (windows) add(fileURLToPath(new URL('../qpdf/qpdf.exe', import.meta.url)), 'runtime');
   } else if (kind === 'mutool') {
     const binary=windows ? 'mutool.exe' : 'mutool';
@@ -102,11 +106,15 @@ export function programCandidates(kind: ProgramKind): ProgramLocation[] {
     onPath([binary]);
     for (const directory of systemBins) add(join(directory,binary),'system');
   } else if (kind === 'verapdf') {
-    const binary=windows ? 'verapdf.exe' : 'verapdf';
-    add(process.env.MOKREW_VERAPDF,'environment');
-    onPath([binary]);
-    for (const directory of [...systemBins,join(homedir(),'veraPDF'),...(mac ? ['/Applications/veraPDF'] : [])]) {
-      add(join(directory,binary),'system');
+    const names = windows ? ['verapdf.exe', 'verapdf.bat', 'verapdf.cmd'] : ['verapdf'];
+    add(process.env.MOKREW_VERAPDF, 'environment');
+    onPath(names);
+    const bin = [...systemBins, join(homedir(), 'veraPDF'), ...(mac ? ['/Applications/veraPDF'] : [])];
+    if (windows) for (const directory of [process.env.ProgramFiles, process.env['ProgramFiles(x86)']]) {
+      if (directory) bin.push(join(directory, 'veraPDF'));
+    }
+    for (const directory of bin) {
+      for (const name of names) add(join(directory, name), 'system');
     }
   } else {
     const configured = process.env.MOKREW_CHROME;
@@ -123,6 +131,30 @@ export function programCandidates(kind: ProgramKind): ProgramLocation[] {
 async function probe(path: string, args: string[], signal: AbortSignal, extra?: Record<string, string>, timeout = 2500): Promise<string> {
   const env = Object.fromEntries(['PATH', 'Path', 'SystemRoot', 'WINDIR', 'HOME', 'USERPROFILE', 'TEMP', 'TMP', 'TMPDIR']
     .map(key => [key, process.env[key]]));
+  if (process.platform === 'win32' && /\.(?:bat|cmd)$/iu.test(path)) {
+    const cancel = AbortSignal.any([signal, AbortSignal.timeout(timeout)]);
+    const { child, close } = processes.openPipe(path, args, homedir(), { ...env, ...extra });
+    cancel.addEventListener('abort', close, { once: true });
+    child.stdin.end();
+    let stdout = '', stderr = '', bytes = 0;
+    const collect = (chunk: Buffer, stream: 'stdout' | 'stderr') => {
+      bytes += chunk.length;
+      if (bytes > 32_768) { void close(); return }
+      if (stream === 'stdout') stdout += chunk.toString('utf8');
+      else stderr += chunk.toString('utf8');
+    };
+    child.stdout.on('data', (chunk: Buffer) => collect(chunk, 'stdout'));
+    child.stderr.on('data', (chunk: Buffer) => collect(chunk, 'stderr'));
+    try {
+      const code = await new Promise<number | null>((resolve, reject) => {
+        child.once('error', reject);
+        child.once('close', resolve);
+      });
+      cancel.throwIfAborted();
+      if (code !== 0 || bytes > 32_768) throw new Error('程序版本检查失败');
+      return stdout.trim() || stderr.trim();
+    } finally { cancel.removeEventListener('abort', close) }
+  }
   const { stdout, stderr } = await runFile(path, args, {
     cwd: homedir(), env: { ...env, ...extra }, signal, windowsHide: true, timeout,
     killSignal: 'SIGKILL', maxBuffer: 32_768, encoding: 'utf8',
@@ -231,7 +263,7 @@ async function mutoolInfo(path: string, signal: AbortSignal): Promise<Omit<Progr
 async function veraPdfInfo(path:string,signal:AbortSignal):Promise<Omit<ProgramProbe,'path'>> {
   const javaHome=process.env.JAVA_HOME;
   const environment=javaHome?{JAVA_HOME:javaHome}:undefined;
-  const version=/^veraPDF (\d+\.\d+\.\d+)\b/iu.exec(await probe(path,['--version'],signal,environment))?.[1];
+  const version=/^veraPDF (\d+\.\d+\.\d+)\b/imu.exec(await probe(path, ['--version'], signal, environment, 6000))?.[1];
   return version?{version}:{problem:'unrecognized'};
 }
 export async function inspectProgram(kind: ProgramKind, path: string, signal: AbortSignal): Promise<ProgramProbe> {

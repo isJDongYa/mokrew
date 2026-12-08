@@ -11,6 +11,7 @@
         "appendFileSync",
         "createReadStream",
         "existsSync",
+        "lstatSync",
         "mkdirSync",
         "readFileSync",
         "readdirSync",
@@ -21,7 +22,8 @@
         "statSync",
         "unlinkSync",
         "atomicWrite",
-        "atomicWriteNew"
+        "atomicWriteNew",
+        "trashItem"
       ]
     }
   ],

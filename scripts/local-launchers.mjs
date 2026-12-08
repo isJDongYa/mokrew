@@ -1,6 +1,6 @@
 import { writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { commandMarker, registerEntries } from './cli-registration.mjs';
+import { commandMarker, registerEntries, windowsCommand } from './cli-registration.mjs';
 
 const developmentCommands = ['mokrewd', 'mkd'];
 
@@ -66,8 +66,7 @@ export function stageLocalLaunchers(directory, bundle, platform) {
 export function registerDevelopmentCommands(launcher) {
   const target = resolve(launcher);
   const value = process.platform === 'win32'
-    ? { mode: 0o755, contents: ['@echo off', 'rem ' + commandMarker, 'setlocal DisableDelayedExpansion',
-      'set "MOKREW_LAUNCH_CLI=1"', `"${target.replaceAll('%', '%%')}" %*`, ''].join('\r\n') }
+    ? { mode: 0o755, contents: windowsCommand(target, ['set "MOKREW_LAUNCH_CLI=1"']) }
     : { link: target };
   return registerEntries(developmentCommands.map(name => ({ name, target, value })));
 }

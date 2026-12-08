@@ -3,7 +3,7 @@ import type { Operations } from '@mokrew/contracts/operations';
 import type { ApprovalTarget, ToolResult } from '@mokrew/contracts/schema';
 import { sessionPermissionMode } from '@mokrew/contracts/schema';
 import { tool } from '@mokrew/contracts/tool';
-import type { ToolContext } from '@mokrew/contracts/tool';
+import type { Tool, ToolAvailability, ToolContext, ToolSource } from '@mokrew/contracts/tool';
 import type { Resources } from '@mokrew/growth.resources/resources';
 import type { ToolKit } from '@mokrew/growth.tools/toolkit';
 import type { NativeAction, NativeComputer } from './native.js';
@@ -12,6 +12,7 @@ type Data = Record<string, unknown>;
 type Driver = Pick<NativeComputer, 'platform' | 'call' | 'capture'>;
 type Frame = {
   id: string; turn: string; expires: number; display?: string; activeWindow?: string; windowTarget?: WindowTarget;
+  controlTarget?: string;
   x: number; y: number; width: number; height: number; pixelWidth: number; pixelHeight: number;
 };
 type WindowTarget = { id: string; label: string; owner?: string };
@@ -80,30 +81,55 @@ export const computerOperations = {
   'computer.requestPermission': (owner, args, signal) => owner.permission(args.permission, signal),
 } satisfies Operations<ComputerUse>;
 
-export class ComputerUse {
+export class ComputerUse implements ToolSource {
   private readonly frames = new Map<string, Frame>();
+  private readonly definitions = new Map<string, Tool>();
   private readonly windowLists = new Map<string, { turn: string; windows: Map<string, WindowTarget> }>();
   private readonly incarnation = randomUUID();
   private work: Promise<unknown> = Promise.resolve();
+  private capabilities?: { status: Data; expires: number };
+  private changingPermissions = false;
 
-  constructor(private readonly driver: Driver, private readonly tools: Pick<ToolKit, 'register' | 'plan' | 'scope'>,
+  constructor(private readonly driver: Driver, private readonly tools: Pick<ToolKit, 'plan' | 'scope'>,
     private readonly resources: Pick<Resources, 'create'>) {
     this.install();
   }
 
-  async status(signal: AbortSignal) {
+  async warm(_context: ToolAvailability, signal: AbortSignal): Promise<void> {
+    if (this.changingPermissions) return;
+    if (!this.capabilities || this.capabilities.expires <= Date.now()) await this.status(signal);
+  }
+  entries(): Tool[] { return [...this.definitions.values()] }
+  resolve(name: string): Tool | undefined { return this.definitions.get(name) }
+
+  async status(signal: AbortSignal): Promise<Data> {
+    let status: Data;
     try {
-      const status = await this.driver.call('status', {}, signal);
-      return { ...status, platform: this.driver.platform, permissionSettings: this.driver.platform === 'darwin' };
+      const native = await this.driver.call('status', {}, signal);
+      status = { ...native, platform: this.driver.platform,
+        permissionSettings: this.driver.platform === 'darwin' || native.permissionSettings === true };
     } catch (error) {
       signal.throwIfAborted();
-      return { platform: this.driver.platform, capture: false, input: false, windowList: false, accessibility: false,
+      status = { platform: this.driver.platform, capture: false, input: false, windowList: false, accessibility: false,
         permissionSettings: false, detail: err(error) };
     }
+    this.capabilities = { status, expires: Date.now() + 10_000 };
+    return status;
   }
-  permission(request: unknown, signal: AbortSignal) {
-    if (this.driver.platform !== 'darwin' || (request !== 'capture' && request !== 'input')) throw new Error('该系统权限操作不可用。');
-    return this.driver.call('request', { permission: request }, signal);
+  async permission(request: unknown, signal: AbortSignal) {
+    const platform = this.driver.platform;
+    if (!((platform === 'darwin' || platform === 'linux') && (request === 'capture' || request === 'input')
+      || platform === 'linux' && request === 'stop')) throw new Error('该系统权限操作不可用。');
+    return this.serial(signal, async () => {
+      this.changingPermissions = true;
+      try { return await this.driver.call('request', { permission: request }, signal) }
+      finally {
+        this.capabilities = undefined;
+        this.frames.clear();
+        this.windowLists.clear();
+        this.changingPermissions = false;
+      }
+    });
   }
   private serial<T>(signal: AbortSignal, run: () => Promise<T>): Promise<T> {
     const next = this.work.then(() => { signal.throwIfAborted(); return run() });
@@ -140,14 +166,18 @@ export class ComputerUse {
       return { ...result({ windowId, width: pixelWidth, height: pixelHeight, coordinateSpace: 'window' }), resources: [asset.id] };
     }
     if (g.coordinateSpace === 'window') throw new Error('驱动返回了窗口坐标，请重新获取显示器截图。');
+    const controlTarget = typeof g.controlTarget === 'string' ? name(g.controlTarget, '共享显示器 ID') : undefined;
     const frame: Frame = {
-      id: randomUUID(), turn: context.turnId, expires: Date.now() + 180_000, display,
+      id: randomUUID(), turn: context.turnId, expires: Date.now() + 180_000,
+      display: typeof g.display === 'string' ? name(g.display, '显示器 ID') : display,
       activeWindow: typeof g.activeWindow === 'string' ? name(g.activeWindow, '窗口 ID') : undefined,
+      controlTarget,
       x: number(g.x, '显示器 x', -100_000, 100_000, false), y: number(g.y, '显示器 y', -100_000, 100_000, false),
       width: number(g.width, '显示器宽度', 1, 100_000, false), height: number(g.height, '显示器高度', 1, 100_000, false),
       pixelWidth, pixelHeight,
     };
-    if (frame.activeWindow && sessionPermissionMode(context.session) === 'approval') {
+    if (controlTarget) frame.windowTarget = { id: controlTarget, label: 'Wayland 已共享的显示器' };
+    else if (frame.activeWindow && sessionPermissionMode(context.session) === 'approval') {
       if (!this.seenWindows(context)?.has(frame.activeWindow)) await this.windows(context);
       frame.windowTarget = this.seenWindows(context)?.get(frame.activeWindow);
     }
@@ -156,7 +186,8 @@ export class ComputerUse {
     this.frames.delete(context.session.id);
     this.frames.set(context.session.id, frame);
     if (this.frames.size > 64) this.frames.delete(this.frames.keys().next().value!);
-    const info = { frameId: frame.id, display, width: frame.pixelWidth, height: frame.pixelHeight, activeWindow: frame.activeWindow ?? null };
+    const info = { frameId: frame.id, display: frame.display, width: frame.pixelWidth,
+      height: frame.pixelHeight, activeWindow: frame.activeWindow ?? null };
     return { ...result(info), resources: [asset.id] };
   }
   private async applied(action: NativeAction, args: Data, context: ToolContext, display?: string): Promise<ToolResult> {
@@ -178,27 +209,39 @@ export class ComputerUse {
     const action = inputs.find(item => item === args.action);
     if (!action) throw new Error('未知桌面操作。');
     const frame = this.frame(args, context);
-    if (!frame.activeWindow && (action === 'press' || action === 'type')) {
+    if (!frame.activeWindow && !frame.controlTarget && (action === 'press' || action === 'type')) {
       throw new Error('需要先选择可用的前台窗口，再发送键盘输入。');
     }
-    return this.applied(action, { ...actionArgs(action, args, frame), expectedWindow: frame.activeWindow,
-      ...(window && { windowScoped: true, expectedOwner: window.owner }) },
-      context, frame.display);
+    const target = frame.controlTarget
+      ? { expectedControl: frame.controlTarget }
+      : { expectedWindow: frame.activeWindow, ...(window && { windowScoped: true, expectedOwner: window.owner }) };
+    return this.applied(action, { ...actionArgs(action, args, frame), ...target }, context, frame.display);
+  }
+  private enabled(name: string): boolean {
+    if (name === 'computer_status') return true;
+    const status = this.capabilities?.status;
+    if (!status || this.changingPermissions) return false;
+    if (name === 'computer_windows') return status.windowList === true;
+    if (name === 'computer_inspect') return status.accessibility === true;
+    if (name === 'computer_screenshot') return status.capture === true;
+    return status.capture === true && status.input === true
+      && (name !== 'computer_focus' || status.windowList === true);
   }
   private install(): void {
     const add = (key: string, description: string, fields: Data, required: string[], readOnly: boolean,
       run: (args: Data, context: ToolContext, window?: WindowTarget) => Promise<ToolResult>,
       target?: (args: Data, context: ToolContext) => WindowTarget | undefined) => {
-      this.tools.register(tool(key, description, fields, required, (args, context) => {
+      const definition = tool(key, description, fields, required, (args, context) => {
         if (!context.callId || context.session.id === 'workbench') throw new Error('桌面工具需由会话 Agent 调用。');
         if (!readOnly && sessionPermissionMode(context.session) === 'read-only') throw new Error('只读会话不能控制桌面输入。');
         const scoped = !readOnly && sessionPermissionMode(context.session) === 'approval';
         const window = scoped ? target?.(args, context) : undefined;
-        if (scoped && !window) throw new Error('请先列出窗口或重新截图，以确认要授权的窗口。');
+        if (scoped && !window) throw new Error('请先列出窗口或重新截图，以确认操作范围。');
         const grants: ApprovalTarget[] | undefined = window && [{ kind: 'operation', capability: 'computer.control',
           value: JSON.stringify([this.incarnation, window.id, window.owner]), label: window.label }];
         return this.tools.plan(context, readOnly, () => this.serial(context.signal, () => run(args, context, window)), grants);
-      }, readOnly));
+      }, readOnly);
+      this.definitions.set(key, { ...definition, enabled: () => this.enabled(key) });
     };
     add('computer_status', '检查实际运行端的桌面截图、窗口、辅助功能和输入可用性，列出显示器。', {}, [], true,
       async (_args, ctx) => result(await this.status(ctx.signal)));

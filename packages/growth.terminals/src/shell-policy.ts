@@ -7,6 +7,7 @@ import { errorText } from '@mokrew/contracts/schema';
 import { inside } from '@mokrew/contracts/tool';
 import { checkedGit, checkReadCommand } from './read-commands.js';
 import type { ShellArgument } from './read-commands.js';
+import { windowsGitRoots } from './windows-git.js';
 
 type Parser = typeof import('sh-syntax/sync');
 type Statement = ReturnType<Parser['parse']>['stmts'][number];
@@ -48,8 +49,7 @@ function programPaths(files: FileEnvironment, program: string): string[] {
 }
 
 function locations(files: FileEnvironment, selectedShell?: string) {
-  const gitRoots = windows ? [...new Set([process.env.ProgramFiles, process.env['ProgramFiles(x86)']]
-    .filter((path): path is string => Boolean(path && isAbsolute(path))))].map(path => join(path, 'Git')) : [];
+  const gitRoots = windows ? windowsGitRoots() : [];
   const selectedBash = windows && selectedShell && /^bash\.exe$/iu.test(basename(selectedShell)) ? selectedShell : undefined;
   if (selectedBash) {
     const parent = dirname(dirname(selectedBash));

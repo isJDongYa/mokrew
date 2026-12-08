@@ -8,11 +8,13 @@ import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { spawn as spawnTerminal } from 'node-pty';
 import { tuiScreen } from './tui-screen.mjs';
+import { verifyPlatformContents } from './package-runtime.mjs';
 
 const bundle = resolve(process.argv[2]);
 const mac = process.platform === 'darwin';
 const windows = process.platform === 'win32';
 const program = join(bundle, mac ? 'Contents/Resources/app' : 'resources/app');
+verifyPlatformContents(program, { platform: process.platform, arch: process.arch });
 const executable = join(bundle, mac ? 'Contents/MacOS/mokrew' : windows ? 'mokrew.exe' : 'mokrew');
 const commands = ['mokrew', 'mk'];
 const bin = join(bundle, mac ? 'Contents/Resources/bin' : 'bin');

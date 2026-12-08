@@ -5,6 +5,9 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { ContextBuilder, estimate } from '../dist/tree/node_modules/@mokrew/growth.agent/dist/context.js';
 import { ComputerUse } from '../dist/tree/node_modules/@mokrew/growth.computer/dist/computer.js';
+import { NativeComputer } from '../dist/tree/node_modules/@mokrew/growth.computer/dist/native.js';
+import { files } from '../dist/tree/node_modules/@mokrew/sand.file/dist/files.js';
+import { open as processes } from '../dist/tree/node_modules/@mokrew/sand.process/dist/index.js';
 import { RunningTree } from '../dist/tree/node_modules/@mokrew/tree/dist/startup.js';
 
 const readTools = ['computer_status', 'computer_windows', 'computer_inspect', 'computer_screenshot'];
@@ -13,6 +16,20 @@ const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR
 const display = 'left-monitor';
 const geometry = { x: -1440, y: -180, width: 1440, height: 900, pixelWidth: 720, pixelHeight: 450, activeWindow: '42' };
 
+test('the Linux X11 driver captures the isolated virtual display',
+  { skip: process.platform !== 'linux' || process.env.MOKREW_TEST_X11_CAPTURE !== '1' }, async t => {
+    const folder = mkdtempSync(join(tmpdir(), 'mokrew-x11-test-'));
+    const driver = new NativeComputer(folder, files, processes());
+    t.after(async () => { await driver.close(); rmSync(folder, { recursive: true, force: true }); });
+    const signal = AbortSignal.timeout(15_000);
+    const status = await driver.call('status', {}, signal);
+    assert.equal(status.capture, true, status.detail);
+    assert.equal(status.input, true, status.detail);
+    const frame = await driver.capture(status.displays[0].id, signal);
+    assert.ok(frame.bytes.length > 24);
+    assert.ok(frame.geometry.pixelWidth > 0 && frame.geometry.pixelHeight > 0);
+  });
+
 function context({ id = 'session-a', turnId = 'turn-a', permissionMode = 'full', signal } = {}) {
   return { session: { id, workspaceId: 'workspace-a', permissionMode }, turnId, callId: 'model-call',
     signal: signal ?? new AbortController().signal };
@@ -20,12 +37,10 @@ function context({ id = 'session-a', turnId = 'turn-a', permissionMode = 'full',
 
 function fixture({ platform = 'win32', handleCall = async () => ({ ok: true }),
   captureFrame = async () => ({ geometry, bytes: png }) } = {}) {
-  const registrations = new Map();
   const resources = [];
   const calls = [];
   const captures = [];
   const toolkit = {
-    register(tool) { registrations.set(tool.name, tool); },
     plan(ctx, readOnly, execute, approvalTargets) {
       return { canRetry: readOnly, approvalTargets, execute: () => { ctx.signal.throwIfAborted(); return execute(); } };
     },
@@ -36,16 +51,47 @@ function fixture({ platform = 'win32', handleCall = async () => ({ ok: true }),
     call(action, args, signal) { calls.push({ action, args }); return handleCall(action, args, signal); },
     capture(displayId, signal, windowId) { captures.push(displayId); return captureFrame(displayId, signal, windowId); },
   };
-  new ComputerUse(driver, toolkit, {
+  const owner = new ComputerUse(driver, toolkit, {
     create(name, bytes, scope, mime) {
       const id = `screenshot-${resources.length + 1}`;
       resources.push({ id, name, bytes, scope, mime });
       return { id };
     },
   });
-  return { registrations, resources, calls, captures,
+  const registrations = new Map(owner.entries().map(tool => [tool.name, tool]));
+  return { owner, registrations, resources, calls, captures,
     async invoke(name, args, ctx) { return registrations.get(name).prepare(args, ctx).execute(); } };
 }
+
+test('the actual desktop capabilities determine the Agent catalogue', async () => {
+  let status = { capture: false, windowList: false, input: false, accessibility: false };
+  const { owner, registrations } = fixture({ platform: 'linux', handleCall: async () => status });
+  const names = () => [...registrations.values()].filter(tool => tool.enabled()).map(tool => tool.name);
+  const signal = AbortSignal.timeout(1000);
+  await owner.warm({}, signal);
+  assert.deepEqual(names(), ['computer_status']);
+  status = { capture: true, windowList: false, input: true, accessibility: false };
+  await owner.status(signal);
+  assert.deepEqual(names(), ['computer_status', 'computer_screenshot', 'computer_act']);
+  status = { capture: true, windowList: true, input: true, accessibility: true };
+  await owner.status(signal);
+  assert.deepEqual(names(), [...readTools, ...writeTools]);
+});
+
+test('Wayland input approval and coordinates are tied to the shared display session', async () => {
+  const { invoke, calls, registrations } = fixture({ platform: 'linux',
+    captureFrame: async () => ({ geometry: { ...geometry, x: 0, y: 0, activeWindow: null,
+      display: 'wayland-shared', controlTarget: 'wayland-shared' }, bytes: png }) });
+  const ctx = context({ permissionMode: 'approval' });
+  const frame = (await invoke('computer_screenshot', {}, ctx)).value;
+  const input = { frameId: frame.frameId, action: 'press', keys: ['enter'] };
+  const plan = registrations.get('computer_act').prepare(input, ctx);
+  assert.equal(JSON.parse(plan.approvalTargets[0].value)[1], 'wayland-shared');
+  await plan.execute();
+  const pressed = calls.find(call => call.action === 'press');
+  assert.equal(pressed.args.expectedControl, 'wayland-shared');
+  assert.equal(pressed.args.expectedWindow, undefined);
+});
 
 test('desktop tool registration separates observation and input and requires a model tool call', async () => {
   const { registrations, invoke, calls } = fixture();
@@ -304,7 +350,10 @@ test('the installed runtime dispatches desktop status and exposes permission-fil
     assert.equal(typeof status[key], 'boolean', key);
   }
   const desktop = mode => runtime.tools.available(mode).map(tool => tool.name).filter(name => name.startsWith('computer_'));
-  assert.deepEqual(desktop('read-only'), readTools);
-  assert.deepEqual(desktop('full'), [...readTools, ...writeTools]);
-  await assert.rejects(runtime.dispatch('tool.invoke', { name: 'computer_screenshot', input: {} }), /Agent/);
+  const readable = ['computer_status', ...(status.windowList ? ['computer_windows'] : []),
+    ...(status.accessibility ? ['computer_inspect'] : []), ...(status.capture ? ['computer_screenshot'] : [])];
+  assert.deepEqual(desktop('read-only'), readable);
+  const mutations = status.capture && status.input ? [...(status.windowList ? ['computer_focus'] : []), 'computer_act'] : [];
+  assert.deepEqual(desktop('full'), [...readable, ...mutations]);
+  await assert.rejects(runtime.dispatch('tool.invoke', { name: 'computer_status', input: {} }), /Agent/);
 });

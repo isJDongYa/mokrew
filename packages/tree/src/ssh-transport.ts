@@ -1,15 +1,16 @@
 import { spawn } from 'node:child_process';
 import type { ChildProcessWithoutNullStreams } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
-import { accessSync, constants, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { randomUUID, timingSafeEqual } from 'node:crypto';
+import { accessSync, constants, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { request as httpRequest } from 'node:http';
 import { connect, createServer as createHttp2Server } from 'node:http2';
 import type { ClientHttp2Session, ServerHttp2Session } from 'node:http2';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
-import { delimiter, join } from 'node:path';
+import { delimiter, isAbsolute, join } from 'node:path';
 import { Duplex, PassThrough } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
+import { fileURLToPath } from 'node:url';
 import { entryName } from '@mokrew/contracts/entries';
 import { errorText, record } from '@mokrew/contracts/schema';
 import type { RuntimeRelay, ServerConnection, SshPrompt } from '@mokrew/contracts/server';
@@ -17,17 +18,25 @@ import { installDirectory } from './installation.js';
 import { openRuntimeChannel, RuntimeChannel } from './runtime-channel.js';
 
 const greeting = Buffer.from('MOKREW-SSH/1\n');
-const sshProgram = process.platform === 'win32' ? 'ssh.exe' : 'ssh';
 const relayHeaders = ['content-type', 'content-disposition', 'content-length', 'cache-control', 'x-accel-buffering'];
 const quote = (value: string) => "'" + value.replaceAll("'", "'\\''") + "'";
 
-export function sshAvailable(): boolean {
-  const path = Object.entries(process.env).find(([key]) => key.toUpperCase() === 'PATH')?.[1] ?? '/usr/bin:/bin';
-  return path.split(delimiter).some(directory => {
-    try { accessSync(join(directory.replace(/^"|"$/gu, ''), sshProgram), constants.X_OK); return true }
-    catch { return false }
-  });
+function sshExecutable(): string | undefined {
+  const path = process.env.PATH ?? (process.platform === 'win32' ? '' : '/usr/bin:/bin');
+  const directories = path.split(delimiter).map(directory => directory.replace(/^"|"$/gu, ''));
+  if (process.platform === 'win32') directories.push(join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'OpenSSH'));
+  for (const directory of directories) {
+    if (!isAbsolute(directory)) continue;
+    const program = join(directory, process.platform === 'win32' ? 'ssh.exe' : 'ssh');
+    try {
+      if (!statSync(program).isFile()) continue;
+      accessSync(program, constants.X_OK);
+      return program;
+    } catch { /* Continue looking for the system SSH client. */ }
+  }
 }
+
+export function sshAvailable(): boolean { return sshExecutable() !== undefined }
 
 export function sshHost(value: unknown): string {
   const host = typeof value === 'string' ? value.trim() : '';
@@ -48,11 +57,12 @@ export function sshUnavailable(message: string): Error {
 
 export async function sshAskpass(prompt: string): Promise<number> {
   const path = process.env.MOKREW_SSH_PROMPT_SOCKET;
-  if (!path) return 1;
+  const token = process.env.MOKREW_SSH_PROMPT_TOKEN;
+  if (!path || !token) return 1;
   const channel = await openRuntimeChannel(path);
   try {
     const answer = await channel.call<string | null>('prompt', {
-      text: prompt, kind: process.env.SSH_ASKPASS_PROMPT,
+      text: prompt, kind: process.env.SSH_ASKPASS_PROMPT, token,
     }, 120_000);
     if (answer === null) return 1;
     process.stdout.write(answer + '\n');
@@ -60,32 +70,56 @@ export async function sshAskpass(prompt: string): Promise<number> {
   } finally { channel.close() }
 }
 
-async function startAskpass(handle: (prompt: string, kind: SshPrompt['kind']) => Promise<string | null>) {
-  const root = mkdtempSync(join(process.platform === 'darwin' ? '/tmp' : tmpdir(), 'mokrew-ssh-'));
-  const socket = join(root, 'prompt.sock');
-  const executable = join(root, 'askpass');
+function posixAskpassRoot(): string {
+  const temporary = tmpdir();
+  const parent = Buffer.byteLength(join(temporary, 'mokrew-ssh-XXXXXX', 'prompt.sock')) < 104 ? temporary : '/tmp';
+  return mkdtempSync(join(parent, 'mokrew-ssh-'));
+}
+
+export async function startAskpass(handle: (prompt: string, kind: SshPrompt['kind']) => Promise<string | null>) {
+  const root = process.platform === 'win32' ? undefined : posixAskpassRoot();
+  const socket = process.platform === 'win32' ? '\\\\.\\pipe\\mokrew-ssh-' + randomUUID() : join(root!, 'prompt.sock');
+  const executable = process.platform === 'win32' ? fileURLToPath(new URL('./ssh-askpass-windows.exe', import.meta.url)) : join(root!, 'askpass');
+  if (process.platform === 'win32') accessSync(executable);
+  const cli = join(installDirectory, 'cli.js');
+  const token = Buffer.from(randomUUID(), 'utf8');
+  const peers = new Set<RuntimeChannel>();
   const server = createServer(peer => {
     const channel = new RuntimeChannel(peer, (method, args) => {
       if (method !== 'prompt' || typeof args.text !== 'string') throw new Error('SSH 验证请求无效');
+      const provided = typeof args.token === 'string' ? Buffer.from(args.token, 'utf8') : Buffer.alloc(0);
+      if (provided.length !== token.length || !timingSafeEqual(provided, token)) throw new Error('SSH 验证请求无效');
       const kind = args.kind === 'confirm' ? 'confirm' : args.kind === 'none' ? 'notice' : 'secret';
       return handle(args.text.trim().slice(0, 4096), kind);
     });
+    peers.add(channel);
+    void channel.closed.then(() => peers.delete(channel));
     peer.setTimeout(125_000, () => channel.close());
   });
+  const cleanup = () => { if (root) rmSync(root, { force: true, recursive: true }) };
   try {
-    writeFileSync(executable, '#!/bin/sh\nELECTRON_RUN_AS_NODE=1 exec ' + quote(process.execPath) + ' '
-      + quote(join(installDirectory, 'cli.js')) + ' --ssh-askpass "$@"\n', { mode: 0o700 });
+    if (process.platform !== 'win32') {
+      writeFileSync(executable, '#!/bin/sh\nELECTRON_RUN_AS_NODE=1 exec ' + quote(process.execPath) + ' '
+        + quote(cli) + ' --ssh-askpass "$@"\n', { mode: 0o700 });
+    }
     await new Promise<void>((resolve, reject) => {
       server.once('error', reject);
       server.listen(socket, resolve);
     });
   } catch (error) {
-    rmSync(root, { force: true, recursive: true });
+    cleanup();
     throw error;
   }
   return {
-    env: { SSH_ASKPASS: executable, SSH_ASKPASS_REQUIRE: 'force', MOKREW_SSH_PROMPT_SOCKET: socket },
-    close() { server.close(() => rmSync(root, { force: true, recursive: true })) },
+    env: {
+      SSH_ASKPASS: executable, SSH_ASKPASS_REQUIRE: 'force',
+      MOKREW_SSH_PROMPT_SOCKET: socket, MOKREW_SSH_PROMPT_TOKEN: token.toString('utf8'),
+      ...(process.platform === 'win32' ? { MOKREW_SSH_ASKPASS_PROGRAM: process.execPath, MOKREW_SSH_ASKPASS_CLI: cli } : {}),
+    },
+    close() {
+      for (const peer of peers) peer.close();
+      server.close(cleanup);
+    },
   };
 }
 
@@ -172,15 +206,17 @@ export class SshRuntime implements RuntimeRelay {
   private async open(): Promise<void> {
     const lifetime = this.lifetime.signal;
     const signal = AbortSignal.any([lifetime, AbortSignal.timeout(120_000)]);
-    const askpass = process.platform === 'win32' ? undefined : await startAskpass((text, kind) => this.ask(text, kind));
+    const ssh = sshExecutable();
+    if (!ssh) throw sshUnavailable('当前环境缺少 SSH 客户端，远程连接不可用');
+    const askpass = await startAskpass((text, kind) => this.ask(text, kind));
     let details = '';
     try {
       signal.throwIfAborted();
-      const child = this.child = spawn(sshProgram, [
+      const child = this.child = spawn(ssh, [
         '-T', '-a', '-x', '-o', 'ClearAllForwardings=yes', '-o', 'ControlMaster=no', '-o', 'ControlPath=none',
         '-o', 'ConnectTimeout=10', '-o', 'ServerAliveInterval=10', '-o', 'ServerAliveCountMax=2',
         '--', this.host, 'mokrew --ssh-runtime',
-      ], { windowsHide: true, env: { ...process.env, ...askpass?.env }, stdio: ['pipe', 'pipe', 'pipe'] });
+      ], { windowsHide: true, env: { ...process.env, ...askpass.env }, stdio: ['pipe', 'pipe', 'pipe'] });
       child.stderr.setEncoding('utf8').on('data', chunk => { details = (details + chunk).slice(-4096) });
       child.stdin.on('error', error => this.close(errorText(error)));
       child.once('error', error => this.close(
@@ -206,7 +242,7 @@ export class SshRuntime implements RuntimeRelay {
         throw new Error('远端 Mokrew 未就绪');
       }
       this.online = true;
-    } finally { askpass?.close() }
+    } finally { askpass.close() }
   }
 
   request(...[entry, method, path, body, signal]: Parameters<RuntimeRelay['request']>): ReturnType<RuntimeRelay['request']> {

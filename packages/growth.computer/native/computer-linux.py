@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Local X11 desktop access via Xlib and XTEST. Requires no Python packages."""
+"""Local X11 desktop access via Xlib, XTEST, and optional AT-SPI."""
 
 import ctypes as c
 import json
@@ -20,6 +20,69 @@ DESKTOP_ID = "x11-desktop"
 
 class ComputerError(Exception):
     pass
+
+
+def accessibility():
+    try:
+        import gi
+
+        gi.require_version("Atspi", "2.0")
+        from gi.repository import Atspi
+
+        if Atspi.init() not in (0, 1):
+            return None
+        Atspi.set_timeout(200, 500)
+        return Atspi if Atspi.get_desktop_count() else None
+    except (ImportError, RuntimeError, ValueError):
+        return None
+
+
+def accessible_windows(atspi, pid):
+    root = atspi.get_desktop(0)
+    if root is None:
+        return []
+    windows = []
+    deadline = time.monotonic() + 2
+    for index in range(min(root.get_child_count(), 128)):
+        if time.monotonic() >= deadline:
+            break
+        application = root.get_child_at_index(index)
+        if application is None or str(application.get_process_id()) != pid:
+            continue
+        for child in range(min(application.get_child_count(), 64)):
+            window = application.get_child_at_index(child)
+            if window is not None and window.get_role() in (atspi.Role.FRAME, atspi.Role.DIALOG, atspi.Role.WINDOW):
+                windows.append(window)
+    return windows
+
+
+def accessible_node(atspi, element, depth, budget, deadline):
+    if budget[0] <= 0 or time.monotonic() >= deadline:
+        return None
+    budget[0] -= 1
+    states = element.get_state_set()
+    password = element.get_role() == atspi.Role.PASSWORD_TEXT
+    node = {"role": element.get_role_name(), "name": "" if password else (element.get_name() or "")[:512],
+            "enabled": states.contains(atspi.StateType.ENABLED), "focused": states.contains(atspi.StateType.FOCUSED),
+            "offscreen": not states.contains(atspi.StateType.SHOWING), "password": password}
+    if password:
+        return node
+    text = element.get_text_iface()
+    if text is not None and text.get_character_count() > 0:
+        node["text"] = text.get_text(0, min(text.get_character_count(), 512))
+    if depth < 6:
+        children = []
+        for index in range(min(element.get_child_count(), 24)):
+            if budget[0] <= 0 or time.monotonic() >= deadline:
+                break
+            child = element.get_child_at_index(index)
+            if child is not None:
+                snapshot = accessible_node(atspi, child, depth + 1, budget, deadline)
+                if snapshot is not None:
+                    children.append(snapshot)
+        if children:
+            node["children"] = children
+    return node
 
 
 class WindowAttributes(c.Structure):
@@ -320,7 +383,7 @@ class Desktop:
             description = "Pointer and keyboard control require libXtst.so.6 and XTEST on the active display."
             detail = f"{detail} {description}" if detail else description
         return {"platform": "linux", "capture": capture, "input": bool(self.test), "windowList": True,
-                "accessibility": False, "displays": displays, **({"detail": detail} if detail else {})}
+                "accessibility": accessibility() is not None, "displays": displays, **({"detail": detail} if detail else {})}
 
     def screen(self, request):
         if request.get("display") not in (None, DESKTOP_ID):
@@ -404,6 +467,31 @@ class Desktop:
         # Windows can close during enumeration. Keep only the still-readable observations.
         self.error = 0
         return {"windows": output}
+
+    def inspect(self, request):
+        atspi = accessibility()
+        if not atspi:
+            raise ComputerError("AT-SPI accessibility is unavailable on the local X11 desktop.")
+        window_id = request.get("id") or str(self.active_window())
+        window = next((item for item in self.windows()["windows"] if item["id"] == window_id), None)
+        if not window or not window["owner"]:
+            raise ComputerError("The selected X11 window does not identify its application.")
+        try:
+            candidates = accessible_windows(atspi, window["owner"])
+            matches = [candidate for candidate in candidates if candidate.get_name() == window["title"]]
+            if len(matches) != 1 and window["active"]:
+                matches = [candidate for candidate in matches or candidates
+                           if candidate.get_state_set().contains(atspi.StateType.ACTIVE)]
+            if len(matches) != 1:
+                raise ComputerError("AT-SPI could not identify the selected X11 window.")
+            deadline = time.monotonic() + 2
+            budget = [120]
+            return {"tree": accessible_node(atspi, matches[0], 0, budget, deadline),
+                    "truncated": budget[0] <= 0 or time.monotonic() >= deadline}
+        except ComputerError:
+            raise
+        except Exception as error:
+            raise ComputerError("The selected X11 window did not respond to AT-SPI.") from error
 
     def need_input(self):
         if not self.test:
@@ -651,7 +739,7 @@ def operate(request):
         if action == "screen":
             return desktop.screen(request)
         if action == "inspect":
-            raise ComputerError("This Linux backend exposes window metadata and screenshots. Accessibility traversal is unavailable.")
+            return desktop.inspect(request)
         mutation = {"focus": desktop.focus, "click": desktop.click, "drag": desktop.drag, "scroll": desktop.scroll,
                     "press": desktop.press, "type": desktop.type_text}.get(action)
         if mutation is None:

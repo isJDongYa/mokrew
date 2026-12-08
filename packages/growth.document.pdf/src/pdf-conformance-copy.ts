@@ -49,24 +49,26 @@ export function pdfA4ConformanceCandidate(input:Uint8Array,selected:Flavor) {
   ]});
 }
 
-function run(spawn:ProcessEnvironment['spawn'],program:string,selected:Flavor,input:string,folder:string,signal:AbortSignal):Promise<unknown> {
+function run(openPipe:ProcessEnvironment['openPipe'],program:string,selected:Flavor,input:string,folder:string,signal:AbortSignal):Promise<unknown> {
   const cancel=AbortSignal.any([signal,AbortSignal.timeout(60_000)]);
   cancel.throwIfAborted();
   return new Promise((resolve,reject)=>{
     const env=Object.fromEntries(['PATH','Path','JAVA_HOME','SystemRoot','WINDIR','HOME','USERPROFILE','TEMP','TMP','TMPDIR'].map(key=>[key,process.env[key]]));
-    const child=spawn(program,['--format','json','--flavour',selected,input],{
-      stdio:['ignore','pipe','pipe'],signal:cancel,killSignal:'SIGKILL',windowsHide:true,env,cwd:folder,
-    });
+    const {child,close}=openPipe(program,['--format','json','--flavour',selected,input],folder,env);
+    const stop=()=>{void close()};
+    cancel.addEventListener('abort',stop,{once:true});
+    child.stdin.end();
     const chunks:Buffer[]=[];
     let bytes=0,error:Error|undefined;
     child.stdout.on('data',(data:Buffer)=>{
       bytes+=data.length;
       if(bytes<=reportLimit) chunks.push(data);
-      else child.kill('SIGKILL');
+      else stop();
     });
     child.stderr.resume();
     child.once('error',problem=>{error=problem});
     child.once('close',code=>{
+      cancel.removeEventListener('abort',stop);
       if(cancel.aborted) { reject(cancel.reason); return }
       if(error) { reject(error); return }
       if(bytes===0||bytes>reportLimit) { reject(new Error('veraPDF 未能生成可读取的验证报告。')); return }
@@ -103,7 +105,7 @@ export function readPdfConformanceReport(value:unknown,selected:Flavor) {
   return {profile:'PDF/A-'+selected,compliant:exact.compliant,ruleFailures,failures};
 }
 
-export function pdfConformanceCopy(files:Files,spawn:ProcessEnvironment['spawn'],programs:Programs,temporaryRoot=tmpdir()) {
+export function pdfConformanceCopy(files:Files,openPipe:ProcessEnvironment['openPipe'],programs:Programs,temporaryRoot=tmpdir()) {
   async function choose(signal:AbortSignal) {
     try { return await programs.resolveProgram('verapdf',signal); }
     catch { signal.throwIfAborted(); return undefined; }
@@ -127,7 +129,7 @@ export function pdfConformanceCopy(files:Files,spawn:ProcessEnvironment['spawn']
         created=true;
         const file=join(folder,'candidate.pdf');
         files.atomicWrite(file,bytes);
-        const report=readPdfConformanceReport(await run(spawn,tool.path,selected,file,folder,signal),selected);
+        const report=readPdfConformanceReport(await run(openPipe,tool.path,selected,file,folder,signal),selected);
         if(!report.compliant) return report;
         return {...report,base64:Buffer.from(bytes).toString('base64'),size:bytes.byteLength};
       } finally {

@@ -1,14 +1,17 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { basename, dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, relative, resolve, sep } from 'node:path';
+import { release } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
+import { transformSync } from 'esbuild';
 import { cliNames, commandFile } from './cli-registration.mjs';
 import { registerDevelopmentCommands, stageLocalLaunchers } from './local-launchers.mjs';
 import { nativeTarget } from './native-target.mjs';
 import { createInstaller } from './release-installers.mjs';
-import { stageQpdf } from './stage-qpdf.mjs';
+import { qpdfVersion, stageQpdf } from './stage-qpdf.mjs';
+import { copyTerminalRuntime, runtimeDependency, verifyPlatformContents } from './package-runtime.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const read = path => JSON.parse(readFileSync(path, 'utf8'));
@@ -111,13 +114,17 @@ async function assemble(app) {
   for (const entry of readdirSync(program, { recursive: true, withFileTypes: true })) {
     if (entry.isDirectory()) chmodSync(join(entry.parentPath, entry.name), 0o755);
   }
-  cpSync(join(root, 'scripts/cli-registration.mjs'), join(program, 'cli-registration.mjs'));
+  const registration = readFileSync(join(root, 'scripts/cli-registration.mjs'), 'utf8');
+  writeFileSync(join(program, 'cli-registration.mjs'), transformSync(registration, {
+    format: 'esm', minifySyntax: true, treeShaking: true, target: 'node24',
+    define: { 'process.platform': JSON.stringify(target.platform) },
+  }).code);
 
   const dependencies = join(program, 'node_modules');
   const packages = read(join(root, 'package-lock.json')).packages;
   for (const [path, entry] of Object.entries(packages)) {
     const prefix = 'node_modules/';
-    if (!path.startsWith(prefix) || entry.dev || entry.link) continue;
+    if (!path.startsWith(prefix) || entry.dev || entry.link || !runtimeDependency(entry, target)) continue;
     const directory = join(root, path);
     if (!existsSync(directory)) continue;
     const name = path.slice(prefix.length);
@@ -125,11 +132,18 @@ async function assemble(app) {
     const destination = join(dependencies, name);
     if (existsSync(destination)) continue;
     mkdirSync(dirname(destination), { recursive: true });
-    cpSync(directory, destination, { recursive: true });
+    if (name === 'node-pty') copyTerminalRuntime(directory, destination, target);
+    else cpSync(directory, destination, { recursive: true,
+      filter: file => !relative(directory, file).split(sep).includes('node_modules') });
   }
-  const helper = join(dependencies, 'node-pty/prebuilds', `${target.platform}-${target.arch}`, 'spawn-helper');
-  if (existsSync(helper)) chmodSync(helper, 0o755);
   await stageQpdf(root, program, target.platform, path => run('codesign', ['--force', '--sign', '-', path]));
+  verifyPlatformContents(program, target);
+  if (!mac || Number.parseInt(release(), 10) >= 24) {
+    const qpdf = join(dependencies, '@mokrew/sand.process/qpdf', windows ? 'qpdf.exe' : 'bin/qpdf');
+    if (run(qpdf, ['--version'], { timeout: 10_000 }).split(/\r?\n/u)[0] !== 'qpdf version ' + qpdfVersion) {
+      throw new Error('安装包内的 qpdf 无法运行');
+    }
+  }
   addCommands(app);
   if (mac) await finishMacApp(app, program);
   run(executable, [join(program, 'cli.js'), 'version', '--json'], { env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } });

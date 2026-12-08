@@ -77,7 +77,7 @@
         "id": "sand.process",
         "version": 1,
         "interaction": "mixed",
-        "operations": ["spawn"]
+        "operations": ["spawn", "openPipe"]
       }
     },
     {

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { appendFileSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { DatabaseSync } from 'node:sqlite';
 import { basename, dirname, join, resolve } from 'node:path';
@@ -12,6 +12,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { Endpoint, stageEndpoint } from '../dist/tree/node_modules/@mokrew/bond/dist/index.js';
 import { documentEngine } from '../dist/tree/node_modules/@mokrew/contracts/dist/document-engine.js';
 import { create as createDocx } from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/format.js';
+import { createBlankDocx } from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/blank.js';
 import { eventReader } from '../dist/tree/node_modules/@mokrew/contracts/dist/entries.js';
 import { fixtureTree } from './tree-fixture.mjs';
 import { RunningTree } from '../dist/tree/node_modules/@mokrew/tree/dist/startup.js';
@@ -23,7 +24,9 @@ import { Host } from '../dist/tree/node_modules/@mokrew/tree/dist/transport.js';
 import { Store } from '../dist/tree/node_modules/@mokrew/storage/dist/index.js';
 import { defaultWorkspaceDirectory } from '../dist/tree/node_modules/@mokrew/growth.workspaces/dist/default-directory.js';
 
-const documentFixture = resolve(process.env.MOKREW_TEST_FIXTURES ?? '../../test_echo_code/test1', 'files', 'sample1.docx');
+const documentFixture = () => process.env.MOKREW_TEST_FIXTURES
+  ? readFileSync(resolve(process.env.MOKREW_TEST_FIXTURES, 'files', 'sample1.docx'))
+  : createBlankDocx();
 
 const defaultWorkspace = mkdtempSync(join(tmpdir(), 'mokrew-architecture-workspace-'));
 process.env.MOKREW_DEFAULT_WORKSPACE_DIR = defaultWorkspace;
@@ -457,7 +460,7 @@ export function healthy(owner) {
   const workspace = join(area, 'workspace');
   mkdirSync(workspace);
   const path = join(workspace, 'fixture.docx');
-  copyFileSync(documentFixture, path);
+  writeFileSync(path, documentFixture());
   const { RunningTree: Installed } = await import(pathToFileURL(join(packages, '@mokrew/tree/dist/startup.js')));
   const app = new Installed(join(area, 'state'));
   try {
@@ -619,7 +622,7 @@ test('real DOCX edits survive an unsuccessful provider replacement and reopen on
   const runtime = new RunningTree(join(home, 'data'));
   const contract = documentEngine('docx');
   const fixture = join(home, 'fixture.docx');
-  copyFileSync(documentFixture, fixture);
+  writeFileSync(fixture, documentFixture());
   try {
     const activeFormats = () => runtime.tree.instances().filter(item => item.id.startsWith('mokrew.document.'));
     assert.deepEqual(activeFormats(), []);
@@ -667,7 +670,7 @@ test('document state is upgraded before listeners open and invalid state release
   const home = scratch(t);
   const data = join(home, 'state');
   const path = join(home, 'fixture.docx');
-  copyFileSync(documentFixture, path);
+  writeFileSync(path, documentFixture());
   const initial = new RunningTree(data);
   let id;
   try {

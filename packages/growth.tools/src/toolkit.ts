@@ -14,7 +14,7 @@ import type { EntryName } from '@mokrew/contracts/entries';
 import { inside, StaleToolError, validateToolInput } from '@mokrew/contracts/tool';
 
 type Args = Record<string, unknown>;
-type EditorAccess = { mode: 'read' | 'write'; source?: string; workspaceOnly?: boolean; recursive?: boolean };
+type EditorAccess = { mode: 'read' | 'write'; source?: string; workspaceOnly?: boolean; recursive?: boolean; followTargetSymlink?: boolean };
 
 export const toolOperations = {
   'tool.invoke': (owner, args, signal) => owner.invoke(args, signal),
@@ -60,7 +60,11 @@ export class ToolKit {
     const value = string(input, '路径');
     const root = this.workspace(context)?.path;
     if (!root && !isAbsolute(value)) throw new Error('当前会话需要可用的工作区目录或绝对路径');
-    const path = canonical(isAbsolute(value) ? resolve(value) : resolve(root!, value), this.files);
+    const absolute = isAbsolute(value) ? resolve(value) : resolve(root!, value);
+    const parent = dirname(absolute);
+    const path = access?.followTargetSymlink === false && parent !== absolute
+      ? join(canonical(parent, this.files), basename(absolute))
+      : canonical(absolute, this.files);
     const library = access && this.libraryEditorRoot?.(path, access.recursive);
     if (library?.readOnly && access?.mode === 'write') throw new Error('内置技能和提示词以只读方式打开。');
     if (access && context.callId === undefined && this.libraryEditorRoot) {

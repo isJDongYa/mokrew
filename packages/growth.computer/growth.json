@@ -48,6 +48,14 @@
           "prepareRead"
         ]
       }
+    },
+    {
+      "trait": {
+        "id": "mokrew.tools.dynamic",
+        "version": 1,
+        "interaction": "call",
+        "operations": ["registerSource", "requestCatalogue"]
+      }
     }
   ],
   "environment": [

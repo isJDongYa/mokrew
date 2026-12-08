@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { buildSync } from 'esbuild';
+import { buildSync, transformSync } from 'esbuild';
 import ts from 'typescript';
 import { nativeTarget } from './native-target.mjs';
 
@@ -23,6 +23,18 @@ const packageNames = new Map(readdirSync(source, { withFileTypes: true }).filter
   return [manifest.name, { manifest, directory }];
 }));
 const kinds = ['sand', 'soil', 'seed', 'growth'];
+const platformAdapters = {
+  '@mokrew/document': ['canvas/imageRecognition.js'],
+  '@mokrew/growth.cli': ['terminal-context.js'],
+  '@mokrew/growth.computer': ['native.js'],
+  '@mokrew/growth.desktop': ['desktop.js', 'word-spelling.js'],
+  '@mokrew/growth.document.pdf': ['engine/pdfRuntime/font/pdfSystemFonts.js'],
+  '@mokrew/growth.server': ['index.js'],
+  '@mokrew/growth.workspaces': ['user-locations.js'],
+  '@mokrew/sand.file': ['trash.js'],
+  '@mokrew/sand.window': ['chrome-extension.js', 'windows.js'],
+  '@mokrew/tree': ['ssh-transport.js', 'runtime-service.js'],
+};
 const diagnostics = result => {
   if (!result.length) return;
   throw new Error(ts.formatDiagnosticsWithColorAndContext(result, {
@@ -108,6 +120,25 @@ function bundleWebEngine(directory, name) {
   writeFileSync(join(dirname(outfile), name + '.LICENSE.txt'), notices.join('\n\n') + '\n');
 }
 
+function bindPlatform(name, directory) {
+  const define = { 'process.platform': JSON.stringify(target.platform) };
+  for (const entry of platformAdapters[name] ?? []) {
+    const path = join(directory, 'dist', entry);
+    const source = readFileSync(path, 'utf8').replace(/\n\/\/# sourceMappingURL=.*$/u, '');
+    // The Linux Wayland client is part of the desktop driver only on Linux.
+    const code = name === '@mokrew/growth.computer'
+      ? buildSync({ stdin: { contents: source, sourcefile: entry, resolveDir: dirname(path) },
+        platform: 'node', packages: 'external', bundle: true, format: 'esm', target: 'node24',
+        define, minifySyntax: true, write: false }).outputFiles[0].text
+      : transformSync(source, { format: 'esm', target: 'node24', define, minifySyntax: true, treeShaking: true }).code;
+    writeFileSync(path, code);
+    rmSync(path + '.map', { force: true });
+  }
+  if (name === '@mokrew/growth.computer') for (const entry of ['wayland.js', 'wayland.js.map']) {
+    rmSync(join(directory, 'dist', entry), { force: true });
+  }
+}
+
 const compiled = new Set();
 function build(name) {
   if (compiled.has(name)) return;
@@ -120,6 +151,12 @@ function build(name) {
     build(dependency);
   }
   compile(directory);
+  if (name === '@mokrew/tree' && process.platform === 'win32') {
+    const compiler = join(process.env.SystemRoot || 'C:\\Windows', 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe');
+    execFileSync(compiler, ['/nologo', '/target:exe', '/platform:x64', '/optimize+',
+      '/out:' + join(directory, 'dist', 'ssh-askpass-windows.exe'), join(directory, 'native', 'ssh-askpass-windows.cs')],
+    { stdio: 'inherit', windowsHide: true });
+  }
   if (name === '@mokrew/growth.web') {
     bundleWebEngine(directory, 'markdown-engine');
     bundleWebEngine(directory, 'tiff-engine');
@@ -132,8 +169,16 @@ function build(name) {
       '-framework', 'Foundation', '-framework', 'CoreGraphics', '-framework', 'Vision',
       join(directory, 'native', 'vision-ocr.m'), '-o', join(directory, 'dist', 'vision-ocr')], { stdio: 'inherit' });
   }
+  if (name === '@mokrew/sand.file' && process.platform === 'darwin') {
+    execFileSync('/usr/bin/xcrun', ['--sdk', 'macosx', 'clang', '-O2', '-fobjc-arc', '-mmacosx-version-min=12.0',
+      '-framework', 'Foundation', join(directory, 'native', 'trash-macos.m'), '-o', join(directory, 'dist', 'trash-macos')], { stdio: 'inherit' });
+  }
+  if (name === '@mokrew/sand.file' && process.platform === 'win32') {
+    cpSync(join(directory, 'native', 'trash-windows.ps1'), join(directory, 'dist', 'trash-windows.ps1'));
+  }
   if (name === '@mokrew/growth.computer') {
-    for (const file of ['computer-windows.ps1', 'computer-linux.py']) {
+    const scripts = { darwin: [], win32: ['computer-windows.ps1'], linux: ['computer-linux.py', 'computer-wayland.py'] };
+    for (const file of scripts[target.platform]) {
       cpSync(join(directory, 'native', file), join(directory, 'dist', file));
     }
     if (process.platform === 'darwin') {
@@ -217,16 +262,20 @@ try {
   for (const name of [...compiled].sort()) {
     const { manifest, directory } = packageNames.get(name);
     const relativeDirectory = 'node_modules/' + name;
-    const target = join(stage, relativeDirectory);
-    mkdirSync(target, { recursive: true });
+    const destination = join(stage, relativeDirectory);
+    mkdirSync(destination, { recursive: true });
     for (const part of ['package.json', 'dist', 'assets', 'skills', ...kinds.map(kind => kind + '.json')]) {
-      if (existsSync(join(directory, part))) cpSync(join(directory, part), join(target, part), { recursive: true });
+      if (existsSync(join(directory, part))) cpSync(join(directory, part), join(destination, part), { recursive: true });
     }
     if (name === '@mokrew/growth.web') {
-      bundleFileIcons(target);
-      bundleMermaid(target);
+      bundleFileIcons(destination);
+      bundleMermaid(destination);
     }
-    const fenced = files(target).map(file => [slash(relative(target, file)), hash(readFileSync(file))]).sort(([a], [b]) => a.localeCompare(b));
+    if (platformAdapters[name]) {
+      bindPlatform(name, destination);
+      verifyImports(name, destination, manifest);
+    }
+    const fenced = files(destination).map(file => [slash(relative(destination, file)), hash(readFileSync(file))]).sort(([a], [b]) => a.localeCompare(b));
     for (const [file, checksum] of fenced) lock.materials[relativeDirectory + '/' + file] = checksum;
     lock.packages[name] = { version: manifest.version, files: fenced.map(([file]) => file), evidence: hash(JSON.stringify(fenced)) };
   }

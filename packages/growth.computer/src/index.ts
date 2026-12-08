@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import { toolkit, resources } from '@mokrew/contracts/domain';
+import { toolkit, resources, dynamicTools } from '@mokrew/contracts/domain';
 import { file, processSand } from '@mokrew/contracts/environment-traits';
 import { operationsFor } from '@mokrew/contracts/operations';
 import type { Wiring } from '@mokrew/growth';
@@ -10,5 +10,10 @@ import { NativeComputer } from './native.js';
 export function start(wiring: Wiring, { store }: GrowthContext) {
   const driver = new NativeComputer(join(store.paths.tmp, 'computer-use'), wiring.use(file), wiring.use(processSand));
   const owner = new ComputerUse(driver, wiring.use(toolkit), wiring.use(resources));
-  return operationsFor(owner, computerOperations);
+  const unregister = wiring.use(dynamicTools).registerSource(owner);
+  return Object.assign(operationsFor(owner, computerOperations), {
+    async close() { unregister(); await driver.close() },
+  });
 }
+
+export function release(owner: ReturnType<typeof start>) { return owner.close() }

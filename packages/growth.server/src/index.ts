@@ -349,12 +349,15 @@ class RuntimeServer implements ServerEntry {
         socket = '\\\\.\\pipe\\mokrew-' + createHash('sha256').update(this.store.directory).digest('hex').slice(0, 20);
       } else {
         const ipc = join(paths.run, 'ipc');
-        const fits = Buffer.byteLength(join(ipc, 'xxxxxx', 'runtime.sock')) < 100;
-        const base = fits ? ipc : join(process.platform === 'darwin' ? '/tmp' : tmpdir(), 'mokrew-' + process.getuid!());
-        mkdirSync(base, { recursive: true, mode: 0o700 });
-        const info = statSync(base);
-        if (info.uid !== process.getuid!() || (info.mode & 0o077) !== 0) throw new Error('本机通信目录权限无效');
-        temp = mkdtempSync(join(base, 'ipc-'));
+        const fits = (dir: string) => Buffer.byteLength(join(dir, 'mokrew-XXXXXX', 'runtime.sock')) < 100;
+        let parent = tmpdir();
+        if (fits(ipc)) {
+          mkdirSync(ipc, { recursive: true, mode: 0o700 });
+          const info = statSync(ipc);
+          if (info.uid !== process.getuid!() || (info.mode & 0o077) !== 0) throw new Error('本机通信目录权限无效');
+          parent = ipc;
+        } else if (!fits(parent)) parent = '/tmp';
+        temp = mkdtempSync(join(parent, 'mokrew-'));
         socket = join(temp, 'runtime.sock');
       }
       const ready = () => this.listening !== undefined && !this.closing;

@@ -238,15 +238,20 @@ export class FileTools {
         return { ok: true, text: to, value: { from, to } };
       }, [{ kind, value: from }, { kind, value: to }]);
     }));
-    tools.register(tool('file_delete', '删除指定文件或空目录，recursive 为 true 时删除整个目录。', {
+    tools.register(tool('file_delete', '将文件或空目录移到系统垃圾桶。非空目录需设置 recursive 为 true，整目录一并移入。', {
       path: text, recursive: boolean,
     }, ['path'], (args, context) => {
-      const path = tools.path(context, args.path, { mode: 'write', recursive: args.recursive === true });
-      const kind = files.statSync(path).isDirectory() ? 'directory' : 'file';
-      return tools.plan(context, false, () => {
-        if (kind === 'directory' && args.recursive !== true) files.rmdirSync(path);
-        else files.rmSync(path, { recursive: args.recursive === true });
-        return { ok: true, text: path };
+      const recursive = args.recursive === true;
+      const access = { mode: 'write' as const, recursive, followTargetSymlink: false };
+      const path = tools.path(context, args.path, access);
+      const kind = files.lstatSync(path).isDirectory() ? 'directory' : 'file';
+      return tools.plan(context, false, async () => {
+        if (tools.path(context, args.path, access) !== path) throw new Error('路径已变化，请重新发起移到垃圾桶的操作');
+        if (!recursive && files.lstatSync(path).isDirectory() && files.readdirSync(path).length) {
+          throw Object.assign(new Error('目录非空，请使用 recursive 将整目录移到垃圾桶'), { code: 'ENOTEMPTY' });
+        }
+        await files.trashItem(path, context.signal);
+        return { ok: true, text: '已移到垃圾桶 ' + path, value: { path } };
       }, [{ kind, value: path }]);
     }));
   }

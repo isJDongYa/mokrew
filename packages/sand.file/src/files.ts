@@ -1,7 +1,9 @@
-import { appendFileSync, createReadStream, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, unlinkSync } from 'node:fs';
+import { appendFileSync, createReadStream, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, unlinkSync } from 'node:fs';
 import { atomicWrite, atomicWriteNew } from '@mokrew/storage';
+import { trashItem } from './trash.js';
 
 export const files = Object.freeze({
-  appendFileSync, createReadStream, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, unlinkSync, atomicWrite, atomicWriteNew,
+  appendFileSync, createReadStream, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync,
+  rmdirSync, rmSync, statSync, unlinkSync, atomicWrite, atomicWriteNew, trashItem,
 });
 export type FileEnvironment = typeof files;

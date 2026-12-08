@@ -1,5 +1,6 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/font/pdfSystemFonts.mjs
+import { win32 } from 'node:path';
 import { parsePdfTrueTypeFont, } from './pdfTruetype.js';
 import { parsePdfCffFont, } from './pdfCff.js';
 import { parsePdfTrueTypeCmap } from './pdfTruetypeCmap.js';
@@ -43,77 +44,64 @@ function parseEnvFontMappings(environment = {}) {
     }
     return mappings;
 }
-const SERIF_REGULAR_PATHS = [
-    '/System/Library/Fonts/Supplemental/Times New Roman.ttf',
-    '/System/Library/Fonts/Times.ttc',
-    'C:/Windows/Fonts/times.ttf',
-    '/usr/share/fonts/truetype/liberation2/LiberationSerif-Regular.ttf',
-    '/usr/share/fonts/truetype/liberation/LiberationSerif-Regular.ttf',
-    '/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf',
-];
-const SERIF_ITALIC_PATHS = [
-    '/System/Library/Fonts/Supplemental/Times New Roman Italic.ttf',
-    '/System/Library/Fonts/Times.ttc',
-    'C:/Windows/Fonts/timesi.ttf',
-    '/usr/share/fonts/truetype/liberation2/LiberationSerif-Italic.ttf',
-    '/usr/share/fonts/truetype/liberation/LiberationSerif-Italic.ttf',
-    '/usr/share/fonts/truetype/dejavu/DejaVuSerif-Italic.ttf',
-];
-const SERIF_BOLD_PATHS = [
-    '/System/Library/Fonts/Supplemental/Times New Roman Bold.ttf',
-    '/System/Library/Fonts/Times.ttc',
-    'C:/Windows/Fonts/timesbd.ttf',
-    '/usr/share/fonts/truetype/liberation2/LiberationSerif-Bold.ttf',
-    '/usr/share/fonts/truetype/liberation/LiberationSerif-Bold.ttf',
-    '/usr/share/fonts/truetype/dejavu/DejaVuSerif-Bold.ttf',
-];
-const SERIF_BOLD_ITALIC_PATHS = [
-    '/System/Library/Fonts/Supplemental/Times New Roman Bold Italic.ttf',
-    '/System/Library/Fonts/Times.ttc',
-    'C:/Windows/Fonts/timesbi.ttf',
-    '/usr/share/fonts/truetype/liberation2/LiberationSerif-BoldItalic.ttf',
-    '/usr/share/fonts/truetype/liberation/LiberationSerif-BoldItalic.ttf',
-    '/usr/share/fonts/truetype/dejavu/DejaVuSerif-BoldItalic.ttf',
-];
-const SANS_REGULAR_PATHS = [
-    '/System/Library/Fonts/Helvetica.ttc',
-    '/System/Library/Fonts/Supplemental/Arial.ttf',
-    '/System/Library/Fonts/ArialHB.ttc',
-    'C:/Windows/Fonts/arial.ttf',
-    '/usr/share/fonts/truetype/liberation2/LiberationSans-Regular.ttf',
-    '/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf',
-    '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf',
-];
-const CJK_SERIF_PATHS = [
-    '/System/Library/Fonts/Supplemental/Songti.ttc',
-    '/System/Library/Fonts/Supplemental/NISC18030.ttf',
-    '/System/Library/Fonts/Supplemental/Arial Unicode.ttf',
-    '/System/Library/Fonts/STHeiti Light.ttc',
+const fontFace = (name, style) => name + (style === 'Regular' ? '' : ' ' + style.replace('BoldItalic', 'Bold Italic'));
+const windowsFont = file => win32.join(process.env.SystemRoot || process.env.WINDIR || 'C:\\Windows', 'Fonts', file);
+function latinPaths(name, style) {
+    if (process.platform === 'darwin') {
+        const file = '/System/Library/Fonts/Supplemental/' + fontFace(name, style) + '.ttf';
+        if (name === 'Times New Roman') return [file, '/System/Library/Fonts/Times.ttc'];
+        if (name === 'Arial' && style === 'Regular') {
+            return [file, '/System/Library/Fonts/Helvetica.ttc', '/System/Library/Fonts/ArialHB.ttc'];
+        }
+        return [file];
+    } else if (process.platform === 'win32') {
+        const base = { Arial: 'arial', 'Times New Roman': 'times', 'Courier New': 'cour' };
+        const variant = { Regular: '', Bold: 'bd', Italic: 'i', BoldItalic: 'bi' };
+        return [windowsFont(base[name] + variant[style] + '.ttf')];
+    } else {
+        const family = { Arial: 'Sans', 'Times New Roman': 'Serif', 'Courier New': 'Mono' }[name];
+        const substitute = family === 'Mono' ? 'SansMono' : family;
+        const dejavuStyle = family === 'Serif' ? style : style.replace('Italic', 'Oblique');
+        const fallback = 'DejaVu' + substitute + (style === 'Regular' ? '' : '-' + dejavuStyle) + '.ttf';
+        const filename = 'Liberation' + family + '-' + style + '.ttf';
+        return ['/usr/share/fonts/truetype/liberation2/' + filename, '/usr/share/fonts/truetype/liberation/' + filename,
+            '/usr/share/fonts/truetype/dejavu/' + fallback];
+    }
+}
+const SERIF_REGULAR_PATHS = latinPaths('Times New Roman', 'Regular');
+const SERIF_ITALIC_PATHS = latinPaths('Times New Roman', 'Italic');
+const SERIF_BOLD_PATHS = latinPaths('Times New Roman', 'Bold');
+const SERIF_BOLD_ITALIC_PATHS = latinPaths('Times New Roman', 'BoldItalic');
+const SANS_REGULAR_PATHS = latinPaths('Arial', 'Regular');
+const CJK_SERIF_PATHS = process.platform === 'darwin' ? [
+    '/System/Library/Fonts/Supplemental/Songti.ttc', '/System/Library/Fonts/Supplemental/NISC18030.ttf',
+    '/System/Library/Fonts/Supplemental/Arial Unicode.ttf', '/System/Library/Fonts/STHeiti Light.ttc',
     '/System/Library/Fonts/STHeiti Medium.ttc',
-    'C:/Windows/Fonts/simsun.ttc',
-    '/usr/share/fonts/opentype/noto/NotoSerifCJK-Regular.ttc',
-    '/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc',
+] : process.platform === 'win32' ? [windowsFont('simsun.ttc'), windowsFont('msyh.ttc')] : [
+    '/usr/share/fonts/opentype/noto/NotoSerifCJK-Regular.ttc', '/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc',
 ];
-const JAPAN_SERIF_PATHS = [
-    '/System/Library/Fonts/ヒラギノ明朝 ProN.ttc',
-    'C:/Windows/Fonts/yumin.ttf',
-    'C:/Windows/Fonts/msmincho.ttc',
-    '/usr/share/fonts/opentype/noto/NotoSerifCJK-Regular.ttc',
-    '/usr/share/fonts/opentype/ipafont-mincho/ipam.ttf',
-];
+const HIRAGINO_PATHS = process.platform === 'darwin' ? ['/System/Library/Fonts/ヒラギノ明朝 ProN.ttc'] : [];
+const JAPAN_SERIF_PATHS = process.platform === 'darwin' ? HIRAGINO_PATHS
+    : process.platform === 'win32' ? [windowsFont('yumin.ttf'), windowsFont('msmincho.ttc')] : [
+        '/usr/share/fonts/opentype/noto/NotoSerifCJK-Regular.ttc', '/usr/share/fonts/opentype/ipafont-mincho/ipam.ttf',
+    ];
+const STIX_PATHS = process.platform === 'darwin' ? ['/System/Library/Fonts/Supplemental/STIXGeneral.otf']
+    : process.platform === 'win32' ? [windowsFont('STIXGeneral-Regular.otf')] : [
+        '/usr/share/fonts/opentype/stix/STIXGeneral-Regular.otf', '/usr/share/fonts/truetype/stix/STIXGeneral.ttf',
+    ];
 const STANDARD_LATIN = {
-    helvetica: ['Arial', 'arial', 'LiberationSans', 'Regular'],
-    helveticabold: ['Arial', 'arialbd', 'LiberationSans', 'Bold'],
-    helveticaoblique: ['Arial', 'ariali', 'LiberationSans', 'Italic'],
-    helveticaboldoblique: ['Arial', 'arialbi', 'LiberationSans', 'BoldItalic'],
-    timesroman: ['Times New Roman', 'times', 'LiberationSerif', 'Regular'],
-    timesbold: ['Times New Roman', 'timesbd', 'LiberationSerif', 'Bold'],
-    timesitalic: ['Times New Roman', 'timesi', 'LiberationSerif', 'Italic'],
-    timesbolditalic: ['Times New Roman', 'timesbi', 'LiberationSerif', 'BoldItalic'],
-    courier: ['Courier New', 'cour', 'LiberationMono', 'Regular'],
-    courierbold: ['Courier New', 'courbd', 'LiberationMono', 'Bold'],
-    courieroblique: ['Courier New', 'couri', 'LiberationMono', 'Italic'],
-    courierboldoblique: ['Courier New', 'courbi', 'LiberationMono', 'BoldItalic'],
+    helvetica: ['Arial', 'Regular'],
+    helveticabold: ['Arial', 'Bold'],
+    helveticaoblique: ['Arial', 'Italic'],
+    helveticaboldoblique: ['Arial', 'BoldItalic'],
+    timesroman: ['Times New Roman', 'Regular'],
+    timesbold: ['Times New Roman', 'Bold'],
+    timesitalic: ['Times New Roman', 'Italic'],
+    timesbolditalic: ['Times New Roman', 'BoldItalic'],
+    courier: ['Courier New', 'Regular'],
+    courierbold: ['Courier New', 'Bold'],
+    courieroblique: ['Courier New', 'Italic'],
+    courierboldoblique: ['Courier New', 'BoldItalic'],
 };
 const PLATFORM_FONT_CANDIDATES = {
     timesnewromanpsmt: [{
@@ -154,32 +142,22 @@ const PLATFORM_FONT_CANDIDATES = {
     stixgeneralregular: [{
             name: 'STIXGeneral-Regular',
             source: 'system-font',
-            paths: [
-                '/System/Library/Fonts/Supplemental/STIXGeneral.otf',
-                'C:/Windows/Fonts/STIXGeneral-Regular.otf',
-                '/usr/share/fonts/opentype/stix/STIXGeneral-Regular.otf',
-                '/usr/share/fonts/truetype/stix/STIXGeneral.ttf',
-            ],
+            paths: STIX_PATHS,
         }],
     stixgeneral: [{
             name: 'STIXGeneral',
             source: 'system-font',
-            paths: [
-                '/System/Library/Fonts/Supplemental/STIXGeneral.otf',
-                'C:/Windows/Fonts/STIXGeneral-Regular.otf',
-                '/usr/share/fonts/opentype/stix/STIXGeneral-Regular.otf',
-                '/usr/share/fonts/truetype/stix/STIXGeneral.ttf',
-            ],
+            paths: STIX_PATHS,
         }],
     stsonglight: [{
             name: 'Songti SC',
             source: 'standard-font',
             paths: CJK_SERIF_PATHS,
         }],
-    hiraminprow3: [{ name:'HiraMinPro-W3', source:'system-font', paths:JAPAN_SERIF_PATHS.slice(0,1) }],
-    hiraminpronw3: [{ name:'HiraMinProN-W3', source:'system-font', paths:JAPAN_SERIF_PATHS.slice(0,1) }],
-    hiraminprow6: [{ name:'HiraMinPro-W6', source:'system-font', paths:JAPAN_SERIF_PATHS.slice(0,1) }],
-    hiraminpronw6: [{ name:'HiraMinProN-W6', source:'system-font', paths:JAPAN_SERIF_PATHS.slice(0,1) }],
+    hiraminprow3: [{ name:'HiraMinPro-W3', source:'system-font', paths:HIRAGINO_PATHS }],
+    hiraminpronw3: [{ name:'HiraMinProN-W3', source:'system-font', paths:HIRAGINO_PATHS }],
+    hiraminprow6: [{ name:'HiraMinPro-W6', source:'system-font', paths:HIRAGINO_PATHS }],
+    hiraminpronw6: [{ name:'HiraMinProN-W6', source:'system-font', paths:HIRAGINO_PATHS }],
     graphiknaturelregular: [{
             name: 'Arial',
             source: 'system-substitute',
@@ -210,14 +188,9 @@ export function listPdfSystemFontCandidates(fontName, environment = {}) {
         entries.push({ name: fontName, path: explicit.path, source: explicit.source });
     }
     if (Object.hasOwn(STANDARD_LATIN, normalized)) {
-        const [mac, windows, linux, style] = STANDARD_LATIN[normalized];
-        const name = mac + (style === 'Regular' ? '' : ' ' + style.replace('BoldItalic', 'Bold Italic'));
-        for (const path of [
-            '/System/Library/Fonts/Supplemental/' + name + '.ttf',
-            'C:/Windows/Fonts/' + windows + '.ttf',
-            '/usr/share/fonts/truetype/liberation2/' + linux + '-' + style + '.ttf',
-            '/usr/share/fonts/truetype/liberation/' + linux + '-' + style + '.ttf',
-        ]) entries.push({ name, path, source: 'standard-font' });
+        const [family, style] = STANDARD_LATIN[normalized];
+        const name = fontFace(family, style);
+        for (const path of latinPaths(family, style)) entries.push({ name, path, source: 'standard-font' });
     }
     for (const candidate of PLATFORM_FONT_CANDIDATES[normalized] ?? []) {
         for (const candidatePath of candidate.paths) {

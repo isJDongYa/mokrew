@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { FileEnvironment, ProcessEnvironment } from '@mokrew/contracts/environment';
+import { WaylandComputer, waylandSession } from './wayland.js';
 
 type Data = Record<string, unknown>;
 export type NativeAction = 'status' | 'request' | 'windows' | 'screen' | 'inspect' | 'focus' | 'click' | 'drag' | 'scroll' | 'press' | 'type';
@@ -9,6 +10,7 @@ const png = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 
 export class NativeComputer {
   readonly platform = process.platform;
+  private wayland?: WaylandComputer;
   constructor(private readonly directory: string, private readonly files: FileEnvironment,
     private readonly processes: ProcessEnvironment) {}
 
@@ -18,7 +20,7 @@ export class NativeComputer {
     const path = (name: string) => fileURLToPath(new URL('./' + name, import.meta.url));
     let command: string;
     let argv: string[];
-    switch (this.platform) {
+    switch (process.platform) {
       case 'darwin':
         command = path('computer-macos');
         argv = [request];
@@ -34,6 +36,10 @@ export class NativeComputer {
       case 'linux':
         command = ['/usr/bin/python3', '/usr/local/bin/python3'].find(candidate => this.files.existsSync(candidate)) ?? '';
         if (!command) throw new Error('Linux 桌面操作需要系统 Python 3、libX11 和 XTEST。');
+        if (waylandSession(process.env)) {
+          this.wayland ??= new WaylandComputer(this.processes.spawn, command, path('computer-wayland.py'));
+          return this.wayland.call({ ...args, action }, signal);
+        }
         argv = ['-I', path('computer-linux.py'), request];
         break;
       default: throw new Error('此平台没有桌面操作驱动。');
@@ -70,6 +76,8 @@ export class NativeComputer {
       });
     });
   }
+
+  async close(): Promise<void> { await this.wayland?.close() }
 
   async capture(display: string | undefined, signal: AbortSignal, windowId?: string): Promise<{ geometry: Data; bytes: Buffer }> {
     const temporary = join(this.directory, randomUUID());

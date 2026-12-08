@@ -1,4 +1,4 @@
-const hosts = ['app.mokrew.browser', 'app.mokrew.browser.dev'];
+import { hosts } from './native-host.js';
 const ports = new Map();
 const requests = new Map();
 

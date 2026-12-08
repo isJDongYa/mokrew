@@ -22,11 +22,11 @@ export function start(wiring: Wiring, { store }: GrowthContext) {
   const canvas = wiring.use(canvasSand);
   const network = wiring.use(net);
   const files=wiring.use({...file,operations:['existsSync','readFileSync','mkdirSync','atomicWrite','rmSync']});
-  const processes=wiring.use({...processSand,operations:['spawn']});
+  const processes=wiring.use({...processSand,operations:['spawn','openPipe']});
   const programs=wiring.use(managedPrograms);
   const fastWeb=pdfFastWebCopy(files,processes.spawn,programs,join(temporary,'fast-web'));
   const overprint=pdfOverprintProof(files,processes.spawn,programs,join(temporary,'overprint'));
-  const conformance=pdfConformanceCopy(files,processes.spawn,programs,join(temporary,'pdfa'));
+  const conformance=pdfConformanceCopy(files,processes.openPipe,programs,join(temporary,'pdfa'));
   return Object.assign(create(canvas,files,processes,fastWeb,overprint,conformance),scanComposer(canvas), { createBlankPdf, labelPrintedPdf, inspectPdfSigningIdentities, pdfSigningTargets,
       protectPdf: (input: Uint8Array, plan: PdfProtectionSettings) => plan.method === 'certificate' ? protectPdfCertificates(input, plan) : protectPdfPassword(input, plan),
       signPdf: (...args: Parameters<import('@mokrew/contracts/document-engine').PdfSigningEngine['signPdf']>) =>

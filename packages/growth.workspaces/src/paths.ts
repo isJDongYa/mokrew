@@ -5,6 +5,7 @@ import { optionalString } from '@mokrew/contracts/schema';
 import { inside } from '@mokrew/contracts/tool';
 import { homedir, hostname } from 'node:os';
 import { basename, dirname, join, parse, resolve, sep } from 'node:path';
+import { userLocations } from './user-locations.js';
 
 const order = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 
@@ -69,10 +70,11 @@ export function browsePaths(files: FileEnvironment, data: string, workspaces: Wo
   const result: PathListing = { path, parent: up === path ? undefined : up, separator: sep, entries: children, file };
   if (args.locations !== true) return result;
 
-  const places: PathLocation[] = [
-    { kind: 'home', path: home }, { kind: 'desktop', path: join(home, 'Desktop') },
-    { kind: 'documents', path: join(home, 'Documents') }, { kind: 'downloads', path: join(home, 'Downloads') },
-  ];
+  const locations = userLocations(home);
+  const places: PathLocation[] = [{ kind: 'home', path: home }];
+  for (const kind of ['desktop', 'documents', 'downloads'] as const) {
+    if (locations[kind] !== home) places.push({ kind, path: locations[kind] });
+  }
   const drives = sep === '\\' ? [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'].map(letter => letter + ':\\') : [parse(home).root];
   for (const root of drives) places.push({ path: root, kind: 'drive', name: sep === '\\' ? root.slice(0, 2) : undefined });
   for (const item of workspaces.toReversed()) if (item.path) places.push({ kind: 'workspace', path: item.path, name: item.name });
