@@ -32,6 +32,7 @@ const platformAdapters = {
   '@mokrew/growth.server': ['index.js'],
   '@mokrew/growth.workspaces': ['user-locations.js'],
   '@mokrew/sand.file': ['trash.js'],
+  '@mokrew/sand.process': ['external-terminal.js'],
   '@mokrew/sand.window': ['chrome-extension.js', 'windows.js'],
   '@mokrew/tree': ['ssh-transport.js', 'runtime-service.js'],
 };

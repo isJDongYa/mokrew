@@ -273,6 +273,19 @@ async function mcpMaterial(context: Context, input: Input, name: string, args: R
 
 export const commands = [
   command('status', '', '显示运行端和当前工作区、会话、草稿、授权、模型状态'),
+  command('terminal attach', '<ticket>', '将当前系统终端接入 Mokrew 终端会话，Ctrl+] 断开显示', one),
+  command('terminal status', '', '查看外部终端的连接与待确认请求', noArgs, async c => {
+    const state = await c.call('terminal.external.status');
+    return show(state, JSON.stringify(state, null, 2));
+  }),
+  command('terminal approve', '<id>', '确认当前运行端的外部终端请求', one, async (c, input) => {
+    const state = await c.call('terminal.external.resolve', { id: input.positional[0], allow: true });
+    return show(state, '已连接外部终端');
+  }),
+  command('terminal disconnect', '', '断开外部终端连接', noArgs, async c => {
+    const state = await c.call('terminal.external.disconnect');
+    return show(state, '已断开外部终端');
+  }),
   command('version', '', '显示 Mokrew 版本'),
   command('browser setup', '', '准备随包提供的本地 Chrome 扩展', noArgs, async context => {
     const result = await context.call<{ path: string }>('browser.extension.install');

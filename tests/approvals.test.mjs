@@ -21,7 +21,7 @@ function writeInput(path, content) {
   return { path, content, mode: 'replace', version: versionOf(readFileSync(path)) };
 }
 
-async function fixture(t, browserHost) {
+async function fixture(t, browserHost, source = browserHost ? 'desktop' : 'cli') {
   const folder = realpathSync(mkdtempSync(join(tmpdir(), 'mokrew-approval-test-')));
   const previous = process.env.MOKREW_DEFAULT_WORKSPACE_DIR;
   process.env.MOKREW_DEFAULT_WORKSPACE_DIR = join(folder, 'default');
@@ -74,7 +74,7 @@ async function fixture(t, browserHost) {
   await runtime.dispatch('provider.set', { id: 'approval-fixture', protocol: 'openai-chat',
     url: 'http://127.0.0.1:' + server.address().port + '/v1', key: 'fake-key' });
   await runtime.dispatch('model.use', { modelId: 'approval-fixture' });
-  const entry = (action, data) => runtime.dispatch(action, data, undefined, browserHost ? 'desktop' : 'cli');
+  const entry = (action, data) => runtime.dispatch(action, data, undefined, source);
   const pending = async request => {
     const end = Date.now() + 14000;
     while (Date.now() < end) {
@@ -287,6 +287,68 @@ test('pending and remembered approvals persist across restart, while mode change
     await assert.rejects(f.decide(previous, 'allow', 'file', 'workspace'));
   });
 
+test('interactive terminals share command policy, keep their shell, and page completed output', { timeout: 120_000 }, async t => {
+  const f = await fixture(t, undefined, 'desktop');
+  const workspace = await f.workspace('Terminal test1 中文');
+  const approval = await f.session(workspace, 'approval', 'Terminal approval');
+  const readOnly = await f.session(workspace, 'read-only', 'Terminal read');
+  const full = await f.session(workspace, 'full', 'Terminal full');
+  const open = session => f.entry('terminal.start', { session: session.id });
+  const [restricted, confirm, terminal] = await Promise.all([open(readOnly), open(approval), open(full)]);
+  const invoke = async (session, name, input) => firstResult(await f.finish(await f.send(session, name, input)));
+  const run = (command, waitMs = 5000) => invoke(full, 'internal_terminal_run', { id: terminal.id, command, waitMs });
+  const malformed = 'echo "shell-parser-witness';
+  const denied = await invoke(readOnly, 'internal_terminal_run', { id: restricted.id, command: malformed });
+  assert.match(denied.text, /只读模式拦截命令/u);
+  const request = await f.send(approval, 'internal_terminal_run', { id: confirm.id, command: malformed, waitMs: 5000 });
+  const permission = await f.pending(request);
+  assert.equal(permission.once, true);
+  assert.match(permission.targets[0].label, /shell-parser-witness/u);
+  await f.decide(permission, 'allow');
+  const approved = firstResult(await f.finish(request));
+  assert.equal(approved.value?.status, 'exited', approved.text);
+  const allowed = await run(malformed);
+  assert.equal(allowed.value?.status, 'exited', allowed.text);
+  assert.equal(typeof (await invoke(full, 'terminal_run', { command: malformed })).value?.code, 'number');
+
+  const interactive = await run('node -p "Boolean(process.stdout.isTTY)"');
+  assert.equal(interactive.text.trim(), 'true');
+  const headless = await invoke(full, 'terminal_run', { command: 'node -p "Boolean(process.stdout.isTTY)"' });
+  assert.equal(headless.text.trim(), 'false');
+  const large = await run('node -e "process.stdout.write(\'x\'.repeat(50000)+\'TERMINAL-END\')"');
+  assert.equal(large.ok, true, large.text);
+  const resource = large.outputFiles[0].resource;
+  let cursor;
+  let joined = '';
+  let pages = 0;
+  do {
+    const page = await f.entry('tool.invoke', { session: full.id, name: 'file_read', input: { resource, cursor, maxBytes: 8000 } });
+    assert.equal(page.ok, true, page.text);
+    cursor = page.page.nextCursor;
+    joined += page.text;
+    pages++;
+  } while (cursor);
+  assert.ok(pages > 1);
+  assert.equal(joined.trim(), 'x'.repeat(50000) + 'TERMINAL-END');
+
+  const pending = await run('node -e "setTimeout(() => {}, 30000)"', 500);
+  assert.ok(['starting', 'running'].includes(pending.value.status), pending.text);
+  await invoke(full, 'internal_terminal_control', { id: terminal.id, action: 'interrupt', runId: pending.value.runId });
+  const stopped = await invoke(full, 'internal_terminal_read', { id: terminal.id, runId: pending.value.runId, waitMs: 5000 });
+  assert.equal(stopped.value.status, 'interrupted', stopped.text);
+  const again = await run('echo terminal-still-running');
+  assert.match(again.text, /terminal-still-running/u);
+  assert.equal((await f.entry('terminal.read', { session: full.id, id: terminal.id })).pid, terminal.pid);
+  await f.entry('terminal.write', { session: full.id, id: terminal.id, input: 'echo draft' });
+  assert.match((await run('echo must-wait-for-the-prompt')).text, /终端正在忙/u);
+  await f.entry('terminal.write', { session: full.id, id: terminal.id, input: '\x03' });
+  const background = await run('node -e "setTimeout(() => {}, 30000)"', 500);
+  await f.entry('session.permissionMode', { id: full.id, mode: 'read-only' });
+  const afterRestriction = await invoke(full, 'internal_terminal_read', { id: terminal.id, runId: background.value.runId, waitMs: 5000 });
+  assert.equal(afterRestriction.value.status, 'interrupted', afterRestriction.text);
+  assert.equal((await f.entry('terminal.read', { session: full.id, id: terminal.id })).pid, terminal.pid);
+});
+
 test('read-only Agent uses one checked terminal command entry', { timeout: 120_000 }, async t => {
   const f = await fixture(t);
   const workspace = await f.workspace('readonly-query');
@@ -433,9 +495,10 @@ test('native CMD checks Windows arguments, line boundaries and nested destructiv
     'format fixture', 'type fixture > "\\\\.\\PhysicalDrive999"']) {
     assert.equal(risk(command), 'block', command);
   }
-  for (const command of ['del /f fixture', 'time 12:00', 'robocopy source target /MIR', 'echo %CD%']) {
+  for (const command of ['del /f fixture', 'time 12:00', 'robocopy source target /MIR']) {
     assert.equal(risk(command), 'confirm', command);
   }
+  assert.equal(risk('echo %CD%'), 'unparsed');
   for (const command of ['echo "rd /s /q fixture"', 'echo Example (rd /s /q fixture)', 'date /t && time /t', input]) {
     assert.equal(risk(command), undefined, command);
   }

@@ -21,7 +21,10 @@ type TerminalModules = [
 ];
 let terminalScripts: Promise<TerminalModules> | undefined;
 
-export function createTerminalView(app: Workbench, tab: Tab, host: HTMLElement): Panel {
+type TerminalViewHost = Pick<Workbench, 'state' | 'theme' | 'fonts' | 'api' | 'refresh' | 'act' | 'alert' | 'tr' | 'storage'
+  | 'rememberLocation' | 'savedLocation' | 'openTerminalWindow'>;
+
+export function createTerminalView(app: TerminalViewHost, tab: Tab, host: HTMLElement, separateId?: string): Panel {
   const scope = toolOwnerArgs(tab);
   host.classList.add('terminal-pane');
   const header = element('div', 'tabrow terminal-header');
@@ -34,7 +37,8 @@ export function createTerminalView(app: Workbench, tab: Tab, host: HTMLElement):
   let term: Terminal | undefined;
   let fit: FitAddon | undefined;
   const selection = app.storage(':terminal-selection:' + toolOwnerKey(tab));
-  let selected = localStorage.getItem(selection) ?? undefined;
+  let selected = separateId ?? localStorage.getItem(selection) ?? undefined;
+  let lastShow = 0;
   let items: NonNullable<Workbench['state']>['terminals'] = [];
   let rendered = '';
   let terminalSize = '';
@@ -56,8 +60,19 @@ export function createTerminalView(app: Workbench, tab: Tab, host: HTMLElement):
   });
   const add = button(app.tr('newTerminal'), () => start(), 'plus', 'window-action');
   const restore = button(app.tr('restore'), () => start(app.savedLocation(tab, 'terminal')), 'history', 'window-action terminal-restore');
+  const placement = button(app.tr(separateId ? 'terminalDock' : 'terminalWindow'), () => {
+    const id = selected;
+    if (!id) return;
+    if (!separateId) app.openTerminalWindow(id);
+    app.act(async () => {
+      await app.api('terminal.present', { ...scope, id, placement: separateId ? 'dock' : 'window' });
+      await app.refresh();
+      if (separateId) window.close();
+    });
+  }, separateId ? 'panel-left' : 'external-link', 'window-action terminal-placement');
   restore.hidden = true;
-  header.append(tabs, restore, add);
+  add.hidden = Boolean(separateId);
+  header.append(tabs, placement, restore, add);
   host.append(root, empty);
   tabs.addEventListener('wheel', event => {
     if (event.ctrlKey || event.metaKey || tabs.scrollWidth <= tabs.clientWidth || Math.abs(event.deltaX) >= Math.abs(event.deltaY)) return;
@@ -67,7 +82,9 @@ export function createTerminalView(app: Workbench, tab: Tab, host: HTMLElement):
 
   const select = (id?: string) => {
     selected = id;
-    if (id) localStorage.setItem(selection, id); else localStorage.removeItem(selection);
+    if (!separateId) {
+      if (id) localStorage.setItem(selection, id); else localStorage.removeItem(selection);
+    }
     offset = 0;
     terminalSize = '';
     if (!disposed) term?.reset();
@@ -91,7 +108,7 @@ export function createTerminalView(app: Workbench, tab: Tab, host: HTMLElement):
   };
   async function updateText(): Promise<void> {
     const id = selected;
-    if (!id || !term || !root.isConnected) return;
+    if (!id || !term || !root.isConnected || root.hidden) return;
     if (reading) { readAgain = true; return }
     reading = true;
     try {
@@ -121,14 +138,25 @@ export function createTerminalView(app: Workbench, tab: Tab, host: HTMLElement):
       term.options.fontSize = fontSize;
     }
     items = (app.state?.terminals ?? []).filter(item =>
-      item.sessionId === tab.sessionId && item.homeWorkspaceId === tab.homeWorkspaceId);
+      item.presentation !== 'external' && (!separateId || item.id === separateId)
+      && item.sessionId === tab.sessionId && item.homeWorkspaceId === tab.homeWorkspaceId);
+    if (!separateId) {
+      const request = items.reduce<(typeof items)[number] | undefined>((latest, item) =>
+        (item.show ?? 0) > (latest?.show ?? lastShow) ? item : latest, undefined);
+      if (request) {
+        lastShow = request.show ?? lastShow;
+        if (selected !== request.id) select(request.id);
+      }
+    }
     if (!items.some(item => item.id === selected) && selected !== items.at(-1)?.id) select(items.at(-1)?.id);
     const current = items.find(item => item.id === selected);
     if (current) app.rememberLocation(tab, 'terminal', current.cwd);
     const saved = app.savedLocation(tab, 'terminal');
-    restore.hidden = Boolean(current) || !saved;
+    restore.hidden = Boolean(separateId || current) || !saved;
+    placement.hidden = !current;
     if (saved) restore.title = saved;
-    const key = JSON.stringify([selected, items.map(({ id, cwd, active, exit }) => [id, cwd, active, exit?.code])]);
+    const detached = current?.presentation === 'window' && !separateId;
+    const key = JSON.stringify([selected, items.map(({ id, cwd, active, exit }) => [id, cwd, active, exit?.code]), Boolean(detached)]);
     const tabsChanged = key !== rendered;
     if (tabsChanged) {
       rendered = key;
@@ -150,8 +178,9 @@ export function createTerminalView(app: Workbench, tab: Tab, host: HTMLElement):
       });
       tabs.replaceChildren(...(nodes.length ? nodes : [element('h2', 'window-title', app.tr('terminal'))]));
       tabs.querySelector('.terminal-tab[data-active="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-      root.hidden = !selected;
-      empty.hidden = Boolean(selected);
+      root.hidden = !current || detached;
+      empty.hidden = !root.hidden;
+      empty.textContent = app.tr(detached ? 'terminalWindowHint' : 'noTerminals');
     }
     if (tabsChanged || fontChanged) resize();
     void updateText();
@@ -174,7 +203,7 @@ export function createTerminalView(app: Workbench, tab: Tab, host: HTMLElement):
     term.open(root);
     term.onData(data => {
       const id = selected;
-      if (id && items.some(item => item.id === id && item.active)) app.act(() => app.api('terminal.write', { ...scope, id, input: data }));
+      if (id && !root.hidden && items.some(item => item.id === id && item.active)) app.act(() => app.api('terminal.write', { ...scope, id, input: data }));
     });
     observer = new ResizeObserver(resize);
     observer.observe(root);

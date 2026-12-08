@@ -1,0 +1,172 @@
+import { randomUUID } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
+import type { ProcessEnvironment } from '@mokrew/contracts/environment';
+import { obj } from '@mokrew/contracts/json-values';
+import type { Store } from '@mokrew/storage';
+import type { TerminalOwner, TerminalSession } from './terminal-session.js';
+
+type Bridge = Pick<ProcessEnvironment, 'terminalApplications' | 'launchExternalTerminal'>;
+type Application = ReturnType<Bridge['terminalApplications']>[number];
+type Placement = Application['placements'][number];
+type Grant = { id: string; application: Application };
+type Request = TerminalOwner & { id: string; application: Application; resolve(value: Grant | undefined): void;
+  result: Promise<Grant | undefined>; timeout: NodeJS.Timeout };
+type Attachment = { terminal: TerminalSession; handle?: string; ticket?: string; release?: () => void;
+  connected?: () => void };
+
+export class ExternalTerminals {
+  private grant?: Grant;
+  private request?: Request;
+  private readonly attachments = new Map<string, Attachment>();
+  private applications: Application[] = [];
+  private detectedAt = -Infinity;
+
+  constructor(private readonly bridge: Bridge, private readonly store: Pick<Store, 'directory' | 'read' | 'write'>,
+    private readonly changed: () => void) {
+    const saved = obj(obj(store.read().settings.runtime).externalTerminal);
+    const application = this.detect().find(app => app.id === saved.application && app.path === saved.path);
+    if (application && typeof saved.id === 'string') this.grant = { id: saved.id, application };
+  }
+  private detect(): Application[] {
+    if (Date.now() - this.detectedAt > 3000) {
+      this.detectedAt = Date.now();
+      this.applications = this.bridge.terminalApplications();
+    }
+    return this.applications;
+  }
+  get connecting(): boolean { return Boolean(this.request) }
+  get connection(): Grant | undefined { return this.grant }
+  get available(): boolean { return this.detect().length > 0 }
+  status(refresh = false) {
+    if (refresh) this.detectedAt = -Infinity;
+    const candidate = ({ id, name, placements }: Application) => ({ id, name, placements });
+    return { candidates: this.detect().map(candidate), connection: this.grant && {
+      id: this.grant.id, application: candidate(this.grant.application),
+    }, pending: this.request && { id: this.request.id, application: candidate(this.request.application),
+      sessionId: this.request.sessionId, homeWorkspaceId: this.request.homeWorkspaceId } };
+  }
+  ask(application: unknown, owner: TerminalOwner): Request {
+    if (this.grant) throw new Error('外部终端已经连接');
+    if (this.request) throw new Error('正在等待外部终端连接确认');
+    const selected = application === undefined ? this.detect()[0] : this.detect().find(app => app.id === application);
+    if (!selected) throw new Error('当前运行端没有可接入的外部终端');
+    const id = randomUUID();
+    let resolve!: Request['resolve'];
+    const result = new Promise<Grant | undefined>(done => { resolve = done });
+    const timeout = setTimeout(() => this.cancel(id), 90_000);
+    timeout.unref();
+    this.request = { ...owner, id, application: selected, resolve, result, timeout };
+    this.changed();
+    return this.request;
+  }
+  cancel(id: string): void {
+    if (this.request?.id === id) this.settle(undefined);
+  }
+  async connect(application: unknown, owner: TerminalOwner, signal: AbortSignal): Promise<Grant> {
+    signal.throwIfAborted();
+    const request = this.ask(application, owner);
+    const cancel = () => this.cancel(request.id);
+    signal.addEventListener('abort', cancel, { once: true });
+    try {
+      const grant = await request.result;
+      signal.throwIfAborted();
+      if (!grant) throw new Error('外部终端连接被取消或确认已过期');
+      return grant;
+    } finally { signal.removeEventListener('abort', cancel) }
+  }
+  resolve(id: string, allow: boolean): Grant | undefined {
+    const request = this.request;
+    if (!request || request.id !== id) throw new Error('外部终端连接请求已过期');
+    if (!allow) { this.settle(undefined); return }
+    this.detectedAt = -Infinity;
+    const application = this.detect().find(app => app.id === request.application.id && app.path === request.application.path);
+    if (!application) {
+      this.settle(undefined);
+      throw new Error('外部终端已不可用');
+    }
+    const grant = { id: randomUUID(), application };
+    this.store.write(state => {
+      state.settings.runtime = { ...obj(state.settings.runtime),
+        externalTerminal: { id: grant.id, application: application.id, path: application.path } };
+    });
+    this.grant = grant;
+    this.settle(grant);
+    return grant;
+  }
+  disconnect(): void {
+    this.store.write(state => {
+      const settings = { ...obj(state.settings.runtime) };
+      delete settings.externalTerminal;
+      state.settings.runtime = settings;
+    });
+    this.grant = undefined;
+    if (this.request) this.settle(undefined);
+    for (const id of this.attachments.keys()) this.remove(id);
+    this.changed();
+  }
+  dispose(): void {
+    if (this.request) this.settle(undefined);
+    for (const id of this.attachments.keys()) this.remove(id);
+  }
+  private settle(grant: Grant | undefined): void {
+    const request = this.request;
+    if (!request) return;
+    this.request = undefined;
+    clearTimeout(request.timeout);
+    request.resolve(grant);
+    this.changed();
+  }
+  require(connectionId: unknown): Grant {
+    if (!this.grant || connectionId !== this.grant.id) throw new Error('外部终端连接已改变，请重新列出连接');
+    return this.grant;
+  }
+  attached(id: string): boolean { return Boolean(this.attachments.get(id)?.handle) }
+  async open(terminal: TerminalSession, grant: Grant, placement: Placement, signal: AbortSignal): Promise<void> {
+    if (!grant.application.placements.includes(placement)) throw new Error('外部终端不支持所选窗口位置');
+    this.require(grant.id);
+    if (this.attachments.has(terminal.id)) throw new Error('此终端的外部窗口已经打开或正在接入');
+    const attachment: Attachment = { terminal, ticket: randomUUID() };
+    this.attachments.set(terminal.id, attachment);
+    const ready = new Promise<void>(resolve => { attachment.connected = resolve });
+    try {
+      const release = await this.bridge.launchExternalTerminal(grant.application, { ticket: attachment.ticket!,
+        directory: this.store.directory, title: terminal.location.title ?? 'Mokrew', placement, windowId: terminal.location.windowId! });
+      if (this.attachments.get(terminal.id) !== attachment) { release(); throw new Error('外部终端连接已断开') }
+      attachment.release = release;
+      await Promise.race([ready, delay(18_000, undefined, { signal, ref: false })]);
+      this.require(grant.id);
+      if (!attachment.handle) throw new Error('外部终端未完成接入');
+    } catch (error) {
+      if (this.attachments.get(terminal.id) === attachment) this.remove(terminal.id);
+      throw error;
+    }
+  }
+  attach(ticket: string) {
+    const attachment = [...this.attachments.values()].find(item => item.ticket === ticket);
+    if (!attachment || !attachment.terminal.active) throw new Error('终端接入凭证无效或已使用');
+    this.require(attachment.terminal.location.connectionId);
+    attachment.ticket = undefined;
+    attachment.handle = randomUUID();
+    attachment.connected?.();
+    this.changed();
+    return { handle: attachment.handle, ...attachment.terminal.transcript() };
+  }
+  use(handle: string): TerminalSession {
+    const attachment = [...this.attachments.values()].find(item => item.handle === handle);
+    if (!attachment) throw new Error('外部终端已断开');
+    this.require(attachment.terminal.location.connectionId);
+    return attachment.terminal;
+  }
+  detach(handle: string): void {
+    const attachment = [...this.attachments.values()].find(item => item.handle === handle);
+    if (attachment) this.remove(attachment.terminal.id);
+  }
+  remove(id: string): void {
+    const attachment = this.attachments.get(id);
+    if (!attachment) return;
+    this.attachments.delete(id);
+    attachment.connected?.();
+    try { attachment.release?.() } catch { /* The terminal launcher may still be exiting. */ }
+    this.changed();
+  }
+}

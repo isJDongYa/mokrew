@@ -21,6 +21,12 @@
       "operations": ["probeCommand"]
     },
     {
+      "id": "sand.interactive-terminal",
+      "version": 1,
+      "interaction": "mixed",
+      "operations": ["openShellTerminal", "terminalApplications", "launchExternalTerminal"]
+    },
+    {
       "id": "sand.programs",
       "version": 1,
       "interaction": "mixed",

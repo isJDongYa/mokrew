@@ -30,6 +30,7 @@ import type { EditorLocation, EditorState } from './editor.js';
 import { createManagement } from './management.js';
 import type { ManagementPage, Preferences, SettingsSection } from './management.js';
 import { installTypography, readingSizeChanged } from './typography.js';
+import { showTerminalWindow } from './terminal-window.js';
 import { openPathPicker } from './path-picker.js';
 import type { WordPrintSettings } from './office-print.js';
 import type { RuntimeConnection } from '@mokrew/contracts/server';
@@ -43,6 +44,7 @@ declare global {
     wordPrint(settings: WordPrintSettings, format?: 'pdf'): Promise<boolean>;
     presentationDisplays(): Promise<{ id: number; label: string; width: number; height: number; current: boolean }[]>;
     presentationWindow(displayId: number): Promise<string>;
+    terminalWindow(id: string): Promise<void>;
     wordSuggestions?(word: string, language: string): Promise<string[]>;
     checkSpelling?(words: string[], language: string): Promise<{ word:string; suggestions:string[] }[]>;
     spellingLanguageOverride?: boolean;
@@ -167,6 +169,8 @@ export class Workbench {
   private preview?: HTMLElement;
   private management?: ReturnType<typeof createManagement>;
   private managementReturn?: HTMLElement;
+  private terminalShow = 0;
+  private terminalPair?: string;
   private compact = false;
 
   tr(label: Label, values?: Record<string, string | number>): string { return say(this.language, label, values) }
@@ -508,12 +512,14 @@ export class Workbench {
       if (item.kind === 'tools') this.locations.set(item.slot, item.value as { terminal?: string; browser?: string });
     }
     this.restoreWorkspace();
+    this.terminalShow = Math.max(0, ...this.state.terminals.map(item => item.show ?? 0));
     this.folds = new Set(retained(this.storage(':folds'), []));
     this.updateMovedFiles();
     connection.hidden = true;
     connection.replaceChildren();
     slab.hidden = false;
     this.render();
+    this.showExternalTerminalRequest();
     this.events();
   }
   private restoreWorkspace(): void {
@@ -562,6 +568,18 @@ export class Workbench {
     }
     const filesChanged = this.updateMovedFiles();
     this.offline = false;
+    this.showExternalTerminalRequest();
+    const requestedTerminals = snapshot.terminals.filter(item => (item.show ?? 0) > this.terminalShow
+      && toolOwnerKey(item) === toolOwnerKey(this.toolOwner));
+    this.terminalShow = Math.max(this.terminalShow, ...snapshot.terminals.map(item => item.show ?? 0));
+    let showDock = false;
+    for (const terminal of requestedTerminals) {
+      if (terminal.presentation === 'dock' || terminal.presentation === 'window' && !this.openTerminalWindow(terminal.id)) showDock = true;
+    }
+    if (showDock) {
+      this.mutate({ type: 'show', window: 'terminal' });
+      return;
+    }
     if (relabel || sessionMissing || homeChanged || previous?.name !== session?.name || previous?.workspaceId !== session?.workspaceId
       || filesChanged) { this.render(); return }
     this.renderStatus();
@@ -1017,6 +1035,24 @@ export class Workbench {
     const revision = ++this.fontRevision;
     const value = await this.api('settings.get', { key: 'appearance' }, signal, false, true);
     this.acceptTypography(value, revision);
+  }
+  openTerminalWindow(id: string): boolean {
+    if (window.mokrew) {
+      this.act(() => window.mokrew!.terminalWindow(id));
+      return true;
+    }
+    const url = new URL(location.href);
+    url.search = '';
+    url.searchParams.set('terminal', id);
+    const opened = window.open(url.href, 'mokrew-terminal-' + id, 'popup,width=820,height=510');
+    if (!opened) this.alert(this.tr('terminalWindowBlocked'));
+    return Boolean(opened);
+  }
+  private showExternalTerminalRequest(): void {
+    const pending = this.state?.externalTerminal?.pending;
+    if (!pending || pending.id === this.terminalPair || toolOwnerKey(pending) !== toolOwnerKey(this.toolOwner)) return;
+    this.terminalPair = pending.id;
+    if (!this.management) this.openManagement('external-terminals');
   }
   private acceptTypography(value: unknown, revision: number): void {
     if (this.pendingFonts || revision !== this.fontRevision) return;
@@ -1565,6 +1601,11 @@ export class Workbench {
   }
 }
 
-const workbench = new Workbench();
-window.flushMokrewWorkbench = () => workbench.flushWorkbench();
-workbench.connect();
+const standalone = new URLSearchParams(location.search).get('terminal');
+if (standalone) {
+  void showTerminalWindow(standalone).catch(error => { notice.textContent = errorText(error) });
+} else {
+  const workbench = new Workbench();
+  window.flushMokrewWorkbench = () => workbench.flushWorkbench();
+  workbench.connect();
+}

@@ -781,6 +781,7 @@
 .terminal-pane { background: var(--canvas) }
 .terminal-body { padding: 6px 8px; overflow: hidden }
 .terminal-body .xterm { font-variant-ligatures: none }
+#workbench[data-terminal-window] { display: flex; flex-direction: column; grid-row: 1 / -1; min-block-size: 0 }
 .terminal-empty { flex: 1; min-block-size: 0; display: grid; place-items: center; padding: 10px; font-size: 12px }
 .fallback-editor { inline-size: 100%; block-size: 100%; border: 0; border-radius: 0; resize: none; padding: 8px 12px; background: var(--canvas) }
 

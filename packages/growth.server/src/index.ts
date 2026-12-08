@@ -250,6 +250,10 @@ function handle(entries: ServerEntries, token: string, httpEnabled: boolean, pla
           json(res, 403, { error: 'Chrome 扩展使用运行端本机连接' });
           return;
         }
+        if (httpEnabled && /^terminal\.external\.(attach|read|write|resize|detach)$/u.test(action)) {
+          json(res, 403, { error: '外部终端显示使用运行端本机连接' });
+          return;
+        }
         if (target !== undefined) {
           const login = action === 'mcp.oauth.start';
           const args = login ? { ...record(document.args), callbackAddress: platform.runtimeInfo?.()?.url } : document.args;

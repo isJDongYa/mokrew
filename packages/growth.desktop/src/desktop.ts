@@ -54,6 +54,7 @@ async function launch(): Promise<void> {
     }
   };
   let presentationWindow: { frameName: string; displayId: number; expires: number } | undefined;
+  const terminalWindows = new Map<string, BrowserWindow>();
   ipcMain.handle('mokrew/presentation-displays', event => {
     authorize(event);
     const active = screen.getDisplayMatching(window!.getBounds()).id;
@@ -69,9 +70,37 @@ async function launch(): Promise<void> {
     return frameName;
   });
   ipcMain.handle('mokrew/connection', event => {
-    authorize(event);
+    const terminal = [...terminalWindows.values()].some(item => item.webContents === event.sender);
+    if (!terminal || !event.senderFrame || event.senderFrame.parent || new URL(event.senderFrame.url).origin !== origin) authorize(event);
     return { token: connection.token, local: connection.local, browserHostToken: connection.desktopHostToken,
       scope: connection.local ? scope : undefined };
+  });
+  ipcMain.handle('mokrew/terminal-window', async (event, id: unknown) => {
+    authorize(event);
+    if (typeof id !== 'string' || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u.test(id)) throw new Error('终端 ID 无效');
+    const existing = terminalWindows.get(id);
+    if (existing && !existing.isDestroyed()) {
+      if (existing.isMinimized()) existing.restore();
+      if (!app.commandLine.hasSwitch('headless')) existing.show();
+      existing.focus();
+      return;
+    }
+    const child = new BrowserWindow({ title: 'Mokrew Terminal', width: 820, height: 510, minWidth: 360, minHeight: 220,
+      show: false, backgroundColor: '#2f2f2f', webPreferences: {
+        nodeIntegration: false, contextIsolation: true, sandbox: true,
+        preload: fileURLToPath(new URL('../assets/desktop-preload.cjs', import.meta.url)),
+      } });
+    terminalWindows.set(id, child);
+    child.on('closed', () => terminalWindows.delete(id));
+    child.webContents.on('will-navigate', (navigation, destination) => {
+      if (new URL(destination).origin !== origin) navigation.preventDefault();
+    });
+    child.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    if (!app.commandLine.hasSwitch('headless')) child.once('ready-to-show', () => child.show());
+    const address = new URL(url);
+    address.searchParams.set('terminal', id);
+    try { await child.loadURL(address.href) }
+    catch (error) { if (!child.isDestroyed()) child.destroy(); throw error }
   });
   ipcMain.handle('mokrew/word-spelling', (event, word: unknown, language: unknown) => {
     authorize(event);
@@ -171,7 +200,10 @@ async function launch(): Promise<void> {
     void shutdown();
   });
   window.on('session-end', () => { void shutdown(true) });
-  window.on('closed', () => { window = undefined });
+  window.on('closed', () => {
+    for (const child of terminalWindows.values()) if (!child.isDestroyed()) child.destroy();
+    window = undefined;
+  });
   await window.loadURL(url);
 }
 

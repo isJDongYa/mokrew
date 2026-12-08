@@ -174,7 +174,17 @@
           "terminal.write",
           "terminal.resize",
           "terminal.stop",
-          "terminal.close"
+          "terminal.close",
+          "terminal.present",
+          "terminal.external.status",
+          "terminal.external.request",
+          "terminal.external.resolve",
+          "terminal.external.disconnect",
+          "terminal.external.attach",
+          "terminal.external.read",
+          "terminal.external.write",
+          "terminal.external.resize",
+          "terminal.external.detach"
         ]
       }
     },

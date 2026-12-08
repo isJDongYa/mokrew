@@ -6,11 +6,12 @@ import type { NativeShellSyntax } from './native-shell-syntax.js';
 import { parseShell, readWord, type ParsedShell } from './shell-policy.js';
 
 type Words = readonly (string | undefined)[];
-export type Risk = { action: 'block' | 'confirm'; reason: string };
+export type Risk = { action: 'block' | 'confirm' | 'unparsed'; reason: string };
 interface Inspection { parsed?: ParsedShell; risk?: Risk }
 
 const block = (reason: string): Risk => ({ action: 'block', reason });
 const confirm = (reason: string): Risk => ({ action: 'confirm', reason });
+const unparsed = (reason: string): Risk => ({ action: 'unparsed', reason });
 const shellNames = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh', 'fish', 'pwsh', 'powershell', 'cmd']);
 const diskTools = new Set(['mke2fs', 'mkntfs', 'newfs', 'format-volume', 'clear-disk', 'remove-partition']);
 const systemCommands = new Set(['shutdown', 'reboot', 'halt', 'poweroff', 'stop-computer', 'restart-computer',
@@ -22,7 +23,9 @@ const systemRoot = (path: string) => /^(?:\/+|\/(?:system|boot|etc|usr|bin|sbin|
   .test(path.replaceAll('\\', '/'));
 
 function strongest(current: Risk | undefined, next: Risk | undefined): Risk | undefined {
-  return current?.action === 'block' ? current : next?.action === 'block' ? next : current ?? next;
+  const priority = { unparsed: 1, confirm: 2, block: 3 };
+  if (!current) return next;
+  return next && priority[next.action] > priority[current.action] ? next : current;
 }
 
 function optionPrefix(args: Words): Words {
@@ -205,17 +208,17 @@ function nativeSystemRisk(kind: Exclude<ShellKind, 'posix'>, words: Words): Risk
 }
 
 export function inspectNativeRisk(kind: Exclude<ShellKind, 'posix'>, syntax: NativeShellSyntax, depth = 0): Risk | undefined {
-  let risk: Risk | undefined = syntax.uncertainty ? confirm(syntax.uncertainty) : undefined;
+  let risk: Risk | undefined = syntax.uncertainty ? unparsed(syntax.uncertainty) : undefined;
   for (const call of syntax.calls) {
     const words = call.words.map(word => word ?? undefined);
     const inner = kind === 'cmd' && words[0]?.toLowerCase() === 'call' ? inspectCall(words.slice(1), depth + 1) : undefined;
     const next = strongest(strongest(nativeSystemRisk(kind, words), inspectCall(words, depth)), inner);
-    if (next && (!risk || next.action === 'block')) risk = { ...next, reason: '第 ' + call.line + ' 行 ' + next.reason };
+    if (next) risk = strongest(risk, { ...next, reason: '第 ' + call.line + ' 行 ' + next.reason });
     if (risk?.action === 'block') return risk;
   }
   for (const write of syntax.writes) {
     if (write.path && rawDevice(write.path)) return block('第 ' + write.line + ' 行禁止向原始块设备重定向');
-    if (write.path === null) risk ??= confirm('第 ' + write.line + ' 行的重定向目标无法核实');
+    if (write.path === null) risk = strongest(risk, confirm('第 ' + write.line + ' 行的重定向目标无法核实'));
   }
   return risk;
 }
@@ -243,9 +246,9 @@ function inspectTree(parsed: ParsedShell, source: string, depth: number): Risk |
         const target = wordValue(node.word);
         if (target && rawDevice(target)) next = block('禁止将命令输出写入原始块设备');
       }
-      if (next && (!risk || next.action === 'block')) {
+      if (next) {
         const line = source.slice(0, node.start).split('\n').length;
-        risk = { ...next, reason: '第 ' + line + ' 行 ' + next.reason };
+        risk = strongest(risk, { ...next, reason: '第 ' + line + ' 行 ' + next.reason });
       }
     },
     exit: () => risk?.action !== 'block',
@@ -279,7 +282,7 @@ export function inspectShellCommand(source: string, depth = 0): Inspection {
   let parsed: ParsedShell;
   try { parsed = parseShell(source) }
   catch (error) {
-    return { risk: strongest(inspectUnparsed(source, depth), confirm('无法完整解析命令语法。' + errorText(error))) };
+    return { risk: strongest(inspectUnparsed(source, depth), unparsed('无法完整解析命令语法。' + errorText(error))) };
   }
   if (!parsed.tree.stmts.length) return { risk: block('命令中没有可执行的语句') };
   const risk = inspectTree(parsed, source, depth);

@@ -1,0 +1,282 @@
+import { randomUUID } from 'node:crypto';
+import { isAbsolute } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import headless from '@xterm/headless';
+import type { ProcessEnvironment } from '@mokrew/contracts/environment';
+import type { ShellLaunch } from '@mokrew/contracts/programs';
+import type { PermissionMode, ToolResult } from '@mokrew/contracts/schema';
+import type { CapturedText, TextCapture } from '@mokrew/growth.resources/resources';
+import type { PreparedShell } from './command-policy.js';
+
+export type TerminalOwner = { sessionId?: string; homeWorkspaceId?: string };
+export type Presentation = 'dock' | 'window' | 'external';
+export type TerminalLocation = {
+  presentation: Presentation; connectionId?: string; applicationId?: string; windowId?: string; title?: string;
+};
+type Exit = { code: number | null; signal: string | number | null };
+type RunStatus = 'starting' | 'running' | 'exited' | 'interrupted' | 'uncertain';
+interface Run {
+  id: string; cwd: string; status: RunStatus; capture: TextCapture; tail: string; bytes: number;
+  exit?: Exit; output?: CapturedText; captureError?: string; interruption?: 'cancelled' | 'timed-out';
+  permission?: PermissionMode;
+  timer?: NodeJS.Timeout; cancelTicket?: () => void; done: Promise<void>; complete(): void;
+}
+const maxDisplayCharacters = 240_000;
+const terminalRows = 24;
+const terminalCols = 80;
+
+export class TerminalSession {
+  readonly id = randomUUID();
+  readonly display = new headless.Terminal({ allowProposedApi: true, cols: terminalCols, rows: terminalRows, scrollback: 4000 });
+  readonly runs = new Map<string, Run>();
+  readonly exitWaiters = new Set<() => void>();
+  private readonly readyWaiters = new Set<() => void>();
+  private remainder = '';
+  private ready = false;
+  private initialized = false;
+  private awaitingPrompt = true;
+  private data = '';
+  private offset = 0;
+  private job?: Run;
+  private ownExit?: Exit;
+  closed = false;
+  cwd: string;
+  location: TerminalLocation;
+  revision = 0;
+
+  constructor(readonly shell: Awaited<ReturnType<ProcessEnvironment['openShellTerminal']>>,
+    readonly prepared: PreparedShell, readonly owner: TerminalOwner, readonly workspaceId: string | undefined,
+    cwd: string, location: TerminalLocation, private readonly changed: () => void,
+    private readonly directory: (path: string) => string) {
+    this.cwd = cwd;
+    this.location = location;
+    shell.pty.onData(data => this.consume(data));
+    shell.pty.onExit(({ exitCode, signal }) => {
+      this.ownExit = { code: exitCode, signal: signal ?? null };
+      this.ready = false;
+      if (this.remainder) this.output(this.remainder);
+      this.remainder = '';
+      if (this.job) this.finish(this.job, 'uncertain');
+      for (const waiter of this.readyWaiters) waiter();
+      for (const waiter of this.exitWaiters) waiter();
+      try { this.shell.dispose() } catch { /* The shell has exited and cannot run another task. */ }
+      this.changed();
+    });
+  }
+
+  get active(): boolean { return this.ownExit === undefined }
+  get working(): boolean { return Boolean(this.job) }
+  get idle(): boolean { return this.active && this.ready && !this.job }
+  get pid(): number { return this.shell.pty.pid }
+  get columns(): number { return this.shell.pty.cols }
+  get rows(): number { return this.shell.pty.rows }
+  get runningPermission(): PermissionMode | undefined { return this.job?.permission }
+
+  describe() {
+    return { id: this.id, ...this.owner, workspaceId: this.workspaceId, cwd: this.cwd,
+      ...this.location, pid: this.pid, shell: this.prepared.shell.path, active: this.active, exit: this.ownExit,
+      status: !this.active ? 'exited' : this.job ? 'running' : this.idle ? 'idle' : this.initialized ? 'busy' : 'starting',
+      runId: this.job?.id, columns: this.columns, rows: this.rows, offset: this.offset };
+  }
+  transcript() { return { ...this.describe(), data: this.data } }
+
+  async waitUntilReady(signal: AbortSignal): Promise<void> {
+    if (this.awaitingPrompt && !this.idle && !this.job && this.active) {
+      let wake!: () => void;
+      const ready = new Promise<void>(resolve => { wake = resolve; this.readyWaiters.add(resolve) });
+      try { await Promise.race([ready, delay(4500, undefined, { signal, ref: false })]) }
+      finally { this.readyWaiters.delete(wake) }
+    }
+    signal.throwIfAborted();
+    if (!this.idle) throw new Error(this.active
+      ? '终端正在忙或提示符尚未就绪。返回空闲的 Shell 提示符后可执行命令。' : '终端进程已经结束');
+  }
+
+  startRun(launch: ShellLaunch, cwd: string, source: string, capture: TextCapture, options: {
+    readOnly: boolean; timeout?: number; permission?: PermissionMode;
+  }): Run {
+    if (!this.idle) throw new Error('终端不在空闲提示符，命令未执行');
+    const id = randomUUID();
+    let complete!: () => void;
+    const done = new Promise<void>(resolve => { complete = resolve });
+    const run: Run = { id, cwd, status: 'starting', capture, tail: '', bytes: 0, done, complete, permission: options.permission };
+    this.runs.set(id, run);
+    if (this.runs.size > 128) this.runs.delete(this.runs.keys().next().value!);
+    this.job = run;
+    this.ready = false;
+    this.awaitingPrompt = true;
+    this.revision++;
+    try {
+      run.cancelTicket = this.shell.run(id, launch, cwd, source, !options.readOnly);
+    } catch (error) {
+      this.finish(run, 'uncertain');
+      throw error;
+    }
+    run.timer = setTimeout(() => {
+      if (this.job !== run) return;
+      if (run.status !== 'starting') return;
+      this.finish(run, 'uncertain');
+      this.shell.pty.write('\x03');
+    }, 7000);
+    run.timer.unref();
+    run.done.then(() => clearTimeout(run.timer));
+    if (options.timeout !== undefined) {
+      const deadline = setTimeout(() => { if (this.job === run) this.interrupt(run.id, 'timed-out') }, options.timeout);
+      deadline.unref();
+      void run.done.then(() => clearTimeout(deadline));
+    }
+    this.changed();
+    return run;
+  }
+
+  async runResult(id: string, waitMs: number, signal: AbortSignal): Promise<ToolResult> {
+    const run = this.runs.get(id);
+    if (!run) throw new Error('终端任务不存在或已过期');
+    if (waitMs && (run.status === 'running' || run.status === 'starting')) {
+      await Promise.race([run.done, delay(waitMs, undefined, { signal, ref: false })]);
+    }
+    const output = run.output;
+    const resource = output?.resource;
+    const summary = { id: this.id, runId: id, status: run.status, cwd: run.cwd, code: run.exit?.code ?? null,
+      signal: run.exit?.signal ?? null, bytes: output?.bytes ?? run.bytes };
+    const pending = run.status === 'starting' || run.status === 'running';
+    const ok = !run.captureError && (pending || run.status === 'exited' && run.exit?.code === 0);
+    const text = output?.text ?? run.tail;
+    return { ok, summary, value: summary,
+      failure: ok ? undefined : run.status === 'interrupted' ? run.interruption ?? 'cancelled' : 'failed',
+      text: [text, run.captureError, pending ? '命令正在执行，可按 runId 继续读取。' : undefined,
+        run.status === 'uncertain' ? '无法确认终端命令是否完成，请先检查终端。' : undefined,
+        resource ? '完整输出使用 file_read 读取资源 ' + resource.id : undefined].filter(Boolean).join('\n'),
+      ...(resource ? { resources: [resource.id], outputFiles: [{ resource: resource.id, name: resource.name,
+        bytes: output.bytes, preview: output.text }] } : {}) };
+  }
+
+  async text(history: boolean, count: number): Promise<string> {
+    await new Promise<void>(resolve => this.display.write('', resolve));
+    const buffer = this.display.buffer.active;
+    const bottom = Math.min(buffer.length, buffer.baseY + this.display.rows);
+    const top = history ? Math.max(0, bottom - count) : Math.max(buffer.baseY, bottom - count);
+    const lines: string[] = [];
+    for (let line = top; line < bottom; line++) lines.push(buffer.getLine(line)?.translateToString(true) ?? '');
+    return lines.join('\n').trimEnd();
+  }
+  write(input: string): void {
+    if (!this.active) throw new Error('终端进程已经结束');
+    if (this.job?.status === 'starting') throw new Error('终端正在交接前台任务');
+    if (!this.job) {
+      this.ready = false;
+      this.awaitingPrompt = /[\r\n\x03]/u.test(input);
+      this.revision++;
+    }
+    this.shell.pty.write(input);
+    this.changed();
+  }
+  resize(cols: number, rows: number): void {
+    if (!this.active || this.columns === cols && this.rows === rows) return;
+    this.shell.pty.resize(cols, rows);
+    this.display.resize(cols, rows);
+    this.changed();
+  }
+  interrupt(runId?: string, reason: 'cancelled' | 'timed-out' = 'cancelled'): void {
+    if (!this.active || runId && this.job?.id !== runId) throw new Error('没有对应的活动终端任务');
+    if (this.job) {
+      if (this.job.interruption) return;
+      this.job.interruption = reason;
+      if (this.job.status === 'starting') this.job.cancelTicket?.();
+    }
+    this.awaitingPrompt = true;
+    this.shell.pty.write('\x03');
+    this.changed();
+  }
+  stop(): void { if (this.active) this.shell.pty.kill() }
+  release(): void {
+    if (this.closed) return;
+    this.closed = true;
+    this.stop();
+    this.display.dispose();
+  }
+
+  private consume(value: string): void {
+    let text = this.remainder + value;
+    this.remainder = '';
+    const marker = this.shell.marker;
+    const end = '\x07';
+    while (text) {
+      const start = text.indexOf(marker);
+      if (start < 0) {
+        let count = Math.min(marker.length - 1, text.length);
+        while (count > 0 && !marker.startsWith(text.slice(-count))) count--;
+        if (count > 0) this.remainder = text.slice(-count);
+        this.output(text.slice(0, text.length - count));
+        break;
+      }
+      this.output(text.slice(0, start));
+      const stop = text.indexOf(end, start + marker.length);
+      if (stop < 0) {
+        if (text.length - start <= 16_384) this.remainder = text.slice(start);
+        else this.output(text.slice(start + marker.length));
+        break;
+      }
+      this.frame(text.slice(start + marker.length, stop));
+      text = text.slice(stop + 1);
+    }
+    this.changed();
+  }
+  private output(text: string): void {
+    if (!text) return;
+    this.data += text;
+    const overflow = Math.max(0, this.data.length - maxDisplayCharacters);
+    if (overflow) { this.offset += overflow; this.data = this.data.slice(overflow) }
+    if (!this.closed) this.display.write(text);
+    const run = this.job;
+    if (run?.status !== 'running') return;
+    const bytes = Buffer.from(text);
+    run.bytes += bytes.length;
+    run.tail = (run.tail + text).slice(-6000);
+    if (!run.captureError) {
+      try { run.capture.write(bytes) }
+      catch (error) { run.captureError = '终端输出保存失败。' + String(error) }
+    }
+  }
+  private frame(value: string): void {
+    if (value.startsWith('cwd;')) {
+      if (this.job) this.finish(this.job, this.job.interruption ? 'interrupted' : 'uncertain');
+      const path = value.slice(4);
+      try {
+        if (!isAbsolute(path)) throw new Error('无效的终端目录');
+        this.cwd = this.directory(path);
+        this.ready = true;
+      } catch { this.ready = false }
+      this.revision++;
+      this.initialized = true;
+      this.awaitingPrompt = false;
+      for (const waiter of this.readyWaiters) waiter();
+      return;
+    }
+    const [action, id, code, signal] = value.split(';');
+    const run = this.job;
+    if (!run || run.id !== id) return;
+    if (action === 'start') {
+      clearTimeout(run.timer);
+      run.status = 'running';
+      if (run.interruption) this.shell.pty.write('\x03');
+    } else if (action === 'exit' && run.status === 'running') {
+      run.exit = { code: code && /^[+-]?\d+$/u.test(code) ? Number(code) : null, signal: signal || null };
+      this.finish(run, run.interruption ? 'interrupted' : 'exited');
+    }
+  }
+  private finish(run: Run, status: RunStatus): void {
+    clearTimeout(run.timer);
+    run.status = status;
+    try {
+      run.cancelTicket?.();
+      if (!run.captureError) run.output = run.capture.finish();
+    } catch (error) {
+      run.captureError ??= '终端输出保存失败。' + String(error);
+    } finally {
+      if (run.captureError) { try { run.capture.discard() } catch { /* Keep the original output error. */ } }
+      if (this.job === run) this.job = undefined;
+      run.complete();
+    }
+  }
+}

@@ -10,6 +10,7 @@ import { button, element, field, icon, input, textButton } from './dom.js';
 import type { Anchor } from './dom.js';
 import { createEnvironmentPanel } from './environment-panel.js';
 import { createExternalBrowsersPanel } from './browser-connection.js';
+import { createExternalTerminalSettings } from './external-terminal-settings.js';
 import { createComputerPanel } from './computer-panel.js';
 import { createMcpSettings } from './mcp-settings.js';
 import { createRuntimePanel } from './runtime-panel.js';
@@ -18,7 +19,8 @@ import type { Panel } from './panels.js';
 import type { Workbench } from './web.js';
 
 export type SettingsSection = 'general' | 'browser' | 'providers';
-export type ManagementPage = 'home' | 'settings' | 'provider' | 'mcp' | 'library' | 'tools' | 'environment' | 'external-browsers' | 'computer' | 'runtime';
+export type ManagementPage = 'home' | 'settings' | 'provider' | 'mcp' | 'library' | 'tools' | 'environment' | 'external-browsers'
+  | 'external-terminals' | 'computer' | 'runtime';
 export type Preferences = Pick<Appearance, 'theme' | 'language'>;
 type State = NonNullable<Workbench['state']>;
 type Provider = State['providers'][number];
@@ -93,7 +95,7 @@ export function createManagement(app: Workbench, dismiss: () => void) {
     const provider = app.state?.providers.find(item => item.id === providerId);
     const name = next === 'provider' ? provider?.name ?? app.tr('modelProviders') : app.tr({
       home: 'management', settings: 'settings', mcp: 'mcpServer', library: 'templateLibrary', tools: 'toolCatalog', environment: 'environment',
-      'external-browsers': 'externalBrowsers', computer: 'computerUse', runtime: 'runtimeConnection',
+      'external-browsers': 'externalBrowsers', 'external-terminals': 'externalTerminals', computer: 'computerUse', runtime: 'runtimeConnection',
     }[next] as Label);
     title.textContent = name;
     back.hidden = next === 'home';
@@ -128,6 +130,12 @@ export function createManagement(app: Workbench, dismiss: () => void) {
         update = panel.update;
         break;
       }
+      case 'external-terminals': {
+        const panel = createExternalTerminalSettings(app, body);
+        children.push(panel);
+        update = panel.update;
+        break;
+      }
       case 'computer': children.push(createComputerPanel(app, body)); break;
     }
     updatePage();
@@ -139,6 +147,7 @@ export function createManagement(app: Workbench, dismiss: () => void) {
       { id: 'runtime', title: 'runtimeConnection', detail: 'managementRuntime', glyph: 'server' },
       { id: 'environment', title: 'environment', detail: 'managementEnvironment', glyph: 'square-terminal' },
       { id: 'external-browsers', title: 'externalBrowsers', detail: 'managementExternalBrowsers', glyph: 'external-link' },
+      { id: 'external-terminals', title: 'externalTerminals', detail: 'managementExternalTerminals', glyph: 'square-terminal' },
       { id: 'computer', title: 'computerUse', detail: 'managementComputerUse', glyph: 'monitor' },
       { id: 'mcp', title: 'mcpServer', detail: 'managementMcp', glyph: 'cable' },
       { id: 'library', title: 'templateLibrary', detail: 'managementLibrary', glyph: 'book-open' },
@@ -147,6 +156,7 @@ export function createManagement(app: Workbench, dismiss: () => void) {
     for (const module of modules) {
       if (module.id === 'environment' && !app.state?.available.actions.includes('environment.list')) continue;
       if (module.id === 'external-browsers' && !app.state?.available.actions.includes('browser.external.connect')) continue;
+      if (module.id === 'external-terminals' && !app.state?.available.actions.includes('terminal.external.status')) continue;
       if (module.id === 'computer' && !app.state?.available.actions.includes('computer.status')) continue;
       const row = button(app.tr(module.title), () => show(module.id), undefined, 'management-module');
       row.dataset.managementFocus = 'module-' + module.id;

@@ -63,6 +63,7 @@ function help(path: string[]) {
       '  model       列出和选择模型',
       '  thinking    查看和设置思考强度',
       '  approval    处理当前会话的授权',
+      '  terminal    管理或接入外部终端',
       '  version     显示版本',
       '  tui         打开交互式终端工作台',
       '',
@@ -221,6 +222,10 @@ async function main(argv: string[]): Promise<number> {
   const input = parse(selected, args.slice(selected.path.length));
   const group = selected.path[0];
   if (group === 'version') return emit({ data: appVersion, text: appVersion }, input.json);
+  if (group === 'terminal' && selected.path[1] === 'attach') {
+    await (await import('./terminal-attach.js')).attachTerminal(input.positional[0]!);
+    return 0;
+  }
   if (group === 'tui') {
     if (input.json || !process.stdin.isTTY || !process.stdout.isTTY) throw new Error('请在交互式终端运行 mokrew tui');
     const path = installation().launcher('tui');

@@ -14,7 +14,17 @@
         "terminal.write",
         "terminal.resize",
         "terminal.stop",
-        "terminal.close"
+        "terminal.close",
+        "terminal.present",
+        "terminal.external.status",
+        "terminal.external.request",
+        "terminal.external.resolve",
+        "terminal.external.disconnect",
+        "terminal.external.attach",
+        "terminal.external.read",
+        "terminal.external.write",
+        "terminal.external.resize",
+        "terminal.external.detach"
       ]
     },
     {
@@ -83,6 +93,14 @@
   "environment": [
     {
       "trait": {
+        "id": "sand.interactive-terminal",
+        "version": 1,
+        "interaction": "mixed",
+        "operations": ["openShellTerminal", "terminalApplications", "launchExternalTerminal"]
+      }
+    },
+    {
+      "trait": {
         "id": "sand.process.probe",
         "version": 1,
         "interaction": "call",
@@ -128,7 +146,18 @@
     "terminal"
   ],
   "tools": [
-    "terminal_run"
+    "terminal_run",
+    "internal_terminal_list",
+    "internal_terminal_open",
+    "internal_terminal_run",
+    "internal_terminal_read",
+    "internal_terminal_control",
+    "external_terminal_connect",
+    "external_terminal_list",
+    "external_terminal_open",
+    "external_terminal_run",
+    "external_terminal_read",
+    "external_terminal_control"
   ],
   "actions": [
     "terminal.list",
@@ -137,6 +166,16 @@
     "terminal.write",
     "terminal.resize",
     "terminal.stop",
-    "terminal.close"
+    "terminal.close",
+    "terminal.present",
+    "terminal.external.status",
+    "terminal.external.request",
+    "terminal.external.resolve",
+    "terminal.external.disconnect",
+    "terminal.external.attach",
+    "terminal.external.read",
+    "terminal.external.write",
+    "terminal.external.resize",
+    "terminal.external.detach"
   ]
 }
