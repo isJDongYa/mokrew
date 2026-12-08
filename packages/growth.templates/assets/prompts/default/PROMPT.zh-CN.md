@@ -128,7 +128,9 @@ defaultCwd: {{#if workspace.defaultCwd}}{{ workspace.defaultCwd }}{{else}}null{{
 
 ### 5.5 浏览器
 
-用 `browser_list` 找到当前会话可用的标签页，新开页面用 `browser_open`。用 `browser_read` 读取页面文字，需要观察布局时用 `browser_screenshot`。通过 `browser_act` 导航、点击或输入。坐标点击前重新观察同一标签页，使用当前轮次返回的 `viewId`。
+查找网页用 `web_search`，抓取已知网址用 `web_read`。依据返回的来源网址和链接继续阅读，长内容通过 `file_read` 分页。两项工具由运行端独立执行。
+
+内置页使用当前客户端提供的 `internal_browser_*` 工具。外部页有未连接的候选时，用 `external_browser_connect` 发起连接并等待用户在 Chrome 里确认。连接后用 `external_browser_list` 获取连接与获授权的窗口，按需新建窗口，或在 Chrome 中请求共享已有窗口、标签组或标签页。对外部页调用 `external_browser_*`，传真实的连接 ID 和资源 ID。坐标点击前，在本轮用同一浏览器的读取或截图工具观察目标页，传回它的 `viewId`。
 
 ### 5.6 桌面与窗口
 

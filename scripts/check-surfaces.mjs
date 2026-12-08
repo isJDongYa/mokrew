@@ -299,10 +299,8 @@ try {
   assert.deepEqual(await evaluate('Array.from(document.querySelectorAll(".navigator-head, .tabrow:not([hidden])"), row => row.getBoundingClientRect().height)'), [34, 34]);
   assert.equal(await evaluate('getComputedStyle(document.querySelector(".dock")).borderInlineEndWidth'), '0px');
   assert.equal(await evaluate('document.querySelector("#activity [data-rail-view=layout]").getAttribute("aria-label")'), '恢复默认布局');
-  await evaluate('document.querySelector("#activity button[aria-label=浏览器]").focus()');
-  await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Tab', windowsVirtualKeyCode: 9 });
-  await call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Tab', windowsVirtualKeyCode: 9 });
-  assert.equal(await evaluate('document.activeElement.getAttribute("aria-label")'), '外部标签页');
+  assert.equal(await evaluate('Boolean(document.querySelector("#activity [data-rail-view=browser], #activity [data-rail-view=external-browser-tabs]"))'), false);
+  await evaluate('document.querySelector("#activity .rail-main button:last-of-type").focus()');
   await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Tab', windowsVirtualKeyCode: 9 });
   await call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Tab', windowsVirtualKeyCode: 9 });
   assert.equal(await evaluate('document.activeElement.getAttribute("aria-label")'), '恢复默认布局');
@@ -1328,62 +1326,13 @@ try {
   assert.equal(await evaluate('document.activeElement.classList.contains("tree-more")'), true);
   console.log('Web renders the session tree and default two Docks and adapts to a narrow window');
 
-  const remote = (await runtime.dispatch('browser.discover', { url: root })).find(page => page.id === target.id);
-  assert.ok(remote);
-  const attached = await runtime.dispatch('browser.attach', { url: root, id: target.id });
-  const same = await runtime.dispatch('browser.attach', { url: root, id: target.id });
-  assert.equal(same.id, attached.id);
-  assert.match((await runtime.dispatch('browser.read', { id: attached.id })).text, /Fixture Session/);
-  assert.ok((await runtime.dispatch('browser.screenshot', { id: attached.id })).base64.length > 0);
-
-  const chromeHome = join(home, 'chrome-home');
-  const chromeUserData = process.platform === 'darwin' ? join(chromeHome, 'Library', 'Application Support', 'Google', 'Chrome')
-    : process.platform === 'win32' ? join(chromeHome, 'Google', 'Chrome', 'User Data') : chromeHome;
-  const chromeVariable = process.platform === 'darwin' ? 'HOME' : process.platform === 'win32' ? 'LOCALAPPDATA' : 'CHROME_USER_DATA_DIR';
-  const previousChromeVariable = process.env[chromeVariable];
-  mkdirSync(chromeUserData, { recursive: true });
-  copyFileSync(join(profile, 'DevToolsActivePort'), join(chromeUserData, 'DevToolsActivePort'));
-  process.env[chromeVariable] = chromeHome;
-  try {
-    const browser = 'chrome';
-    const status = () => runtime.snapshot().externalBrowsers.find(entry => entry.id === browser).status;
-    await assert.rejects(runtime.dispatch('browser.external.tabs', { browser, session: first.id }), /管理中心/);
-    await runtime.dispatch('browser.external.connect', { browser });
-    assert.equal(status(), 'connected');
-    assert.equal(runtime.snapshot().browser.filter(page => page.externalBrowser && page.sessionId).length, 0);
-    const canceled = await runtime.dispatch('browser.external.tabs', { browser, session: first.id });
-    await runtime.dispatch('browser.external.cancel', { session: first.id, ticket: canceled.ticket });
-    assert.equal(status(), 'connected');
-
-    const chooser = await runtime.dispatch('browser.external.tabs', { browser, session: first.id });
-    assert.ok(chooser.targets.some(tab => tab.id === target.id));
-    await assert.rejects(runtime.dispatch('browser.external.attach', { session: nested.id, id: target.id, ticket: chooser.ticket }), /重新选择/u);
-    const external = await runtime.dispatch('browser.external.attach', { session: first.id, id: target.id, ticket: chooser.ticket });
-    assert.equal(external.backend, 'chrome');
-    assert.equal(external.externalBrowser, 'chrome');
-    assert.equal(external.sessionId, first.id);
-    const listed = session => runtime.dispatch('tool.invoke', { session, name: 'browser_list', input: {} });
-    assert.ok((await listed(first.id)).value.some(page => page.id === external.id));
-    assert.ok(!(await listed(nested.id)).value.some(page => page.id === external.id));
-    await runtime.dispatch('browser.focus', { session: first.id, id: external.id });
-    assert.match((await runtime.dispatch('browser.read', { session: first.id, id: external.id })).text, /Fixture Session/);
-    await runtime.dispatch('browser.close', { session: first.id, id: external.id, keepTab: true });
-    assert.equal(status(), 'connected');
-    const stale = await runtime.dispatch('browser.external.tabs', { browser, session: first.id });
-    await runtime.dispatch('browser.external.connect', { browser, reconnect: true });
-    assert.equal(status(), 'connected');
-    await assert.rejects(runtime.dispatch('browser.external.attach', { session: first.id, id: target.id, ticket: stale.ticket }), /重新选择/u);
-    const fresh = await runtime.dispatch('browser.external.tabs', { browser, session: first.id });
-    const reattached = await runtime.dispatch('browser.external.attach', { session: first.id, id: target.id, ticket: fresh.ticket });
-    await runtime.dispatch('browser.external.disconnect', { browser });
-    assert.equal(status(), 'disconnected');
-    assert.ok(!runtime.snapshot().browser.some(page => page.id === reattached.id));
-    assert.ok((await fetch(root + '/json/list').then(response => response.json())).some(item => item.id === target.id));
-    console.log('Chrome connection, session-scoped tab sharing, reconnect and disconnect verified on a real browser socket');
-  } finally {
-    if (previousChromeVariable === undefined) delete process.env[chromeVariable];
-    else process.env[chromeVariable] = previousChromeVariable;
-  }
+  const connectionId = 'chrome';
+  const externalTool = (name, input = {}, session = first.id) => runtime.dispatch('tool.invoke', {
+    session, name: 'external_browser_' + name, input,
+  });
+  assert.equal(await evaluate('Boolean(document.querySelector("[data-rail-view=browser]"))'), false);
+  assert.equal(await evaluate('Boolean(document.querySelector("[data-rail-view=external-browser-tabs]"))'), false);
+  await assert.rejects(runtime.dispatch('browser.open', { url: 'about:blank', session: first.id }, undefined, 'web'), /内置浏览器宿主/u);
   let sideEffectsPage;
   let modelDirectoryLookups = 0;
   const rejectedModelInput = 'Send with an outdated model ID';
@@ -1440,11 +1389,11 @@ try {
       const input = userText === 'Make a visible change' ? [
         ['terminal_run', { command: toolCommand }],
         ['file_write', { path: 'notes-effect.txt', mode: 'create', content: 'retained' }],
-        ['browser_act', { id: sideEffectsPage, action: 'type', text: ' and retained' }],
+        ['external_browser_act', { connectionId, id: sideEffectsPage, action: 'type', text: ' and retained' }],
         ['file_read', { path: 'reading-preview.md' }],
         ['file_search', { path: 'tool-fixtures/matches.txt', query: 'Preview hit' }],
         ['file_list', { path: 'tool-fixtures' }],
-        ['browser_read', { id: sideEffectsPage }],
+        ['external_browser_read', { connectionId, id: sideEffectsPage }],
         ['document_open', { path: 'sample1.docx' }],
         ['session_read_turns', { session: nested.id }],
       ] : [];
@@ -1474,34 +1423,9 @@ try {
   site.listen(0, '127.0.0.1');
   await once(site, 'listening');
   const fixture = 'http://127.0.0.1:' + site.address().port;
-  await runtime.dispatch('browser.navigate', { id: attached.id, url: fixture });
-  await until(async () => (await runtime.dispatch('browser.read', { id: attached.id })).title === 'Download fixture', 'authenticated browser fixture');
-  const download = await runtime.dispatch('browser.download', { id: attached.id, workspace: workspace.id, url: '/download.txt' });
-  assert.equal(download.name, 'fixture.txt');
-  assert.equal(runtime.resources.bytes(download.id).toString(), 'from the authenticated tab');
-  process.env.MOKREW_BROWSER_HEADLESS = '1';
-  const managed = await runtime.dispatch('browser.open', { url: fixture, session: first.id });
-  const openChild = { session: nested.id, name: 'browser_open', input: { url: fixture + '?chat=child' } };
-  const childPage = (await runtime.dispatch('tool.invoke', openChild)).value;
-  assert.equal(childPage.sessionId, nested.id);
-  await assert.rejects(runtime.dispatch('browser.read', { id: managed.id, session: nested.id }), /不属于当前会话/u);
-  sideEffectsPage = managed.id;
-  assert.equal(managed.managed, true);
-  await until(async () => (await runtime.dispatch('browser.read', { id: managed.id })).title === 'Download fixture', 'managed browser page');
-  await runtime.dispatch('browser.click', { id: managed.id, selector: '#field' });
-  await call('Page.navigate', { url: host.address.url });
-  await until(() => evaluate('Boolean(document.querySelector("#activity button[aria-label=Browser]"))'), 'Web workbench after the attached page test');
-  await openChat();
-  await evaluate('document.querySelector("#activity button[aria-label=Browser]").click()');
-  await until(() => evaluate('document.querySelector(".browser-preview")?.naturalWidth > 0 && !document.querySelector(".browser-stage").hidden'), 'managed page rendered in the Web workbench');
-  assert.equal(await dockId('browser'), rightDock);
-  const externalUrl = fixture + '/external-session-tab';
-  const externalTarget = await fetch(root + '/json/new?' + encodeURIComponent(externalUrl), { method: 'PUT' }).then(response => response.json());
-  await call('Page.bringToFront', {});
-  await management('#activity [data-rail-view=settings]');
   const externalModule = '.management-home button[aria-label="External browsers"]';
+  await management('#activity [data-rail-view=settings]');
   await management(externalModule);
-  const externalRow = '.external-browser-row[data-external-browser=chrome]';
   await until(() => evaluate('document.querySelector(".external-browser-settings input")?.value === "chrome://inspect/#remote-debugging"'),
     'management gives the browser setup address');
   assert.equal(await evaluate('document.querySelector(".external-browser-status").dataset.state'), 'disconnected');
@@ -1512,137 +1436,30 @@ try {
     advanced.querySelector('input').value = ${JSON.stringify(root)};
     advanced.querySelector('form').requestSubmit();
   })()`);
-  await until(() => evaluate('document.querySelector(".external-browser-status").dataset.state === "connected"'), 'external connection is activated in Management');
+  await until(() => evaluate('document.querySelector(".external-browser-status").dataset.state === "connected"'),
+    'external connection is activated in Management');
   await shot('external-browser-management');
-  await management(externalRow + ' button[aria-label="Share a tab"]');
-  const picker = '.external-tabs-panel';
-  const choice = `[...document.querySelectorAll('.browser-connection-targets button')].find(item => item.textContent.includes(${JSON.stringify(externalUrl)}))`;
-  await until(() => evaluate('Boolean(' + choice + ')'), 'the current chat offers available Chrome tabs');
-  await evaluate(choice + '.click()');
-  const sharedTab = () => runtime.snapshot().browser.find(page => page.url === externalUrl && page.sessionId === first.id);
-  await until(sharedTab, 'the selected tab is shared with the current chat');
-  const shared = sharedTab();
-  assert.ok(shared);
-  const linkedTab = picker + ' [data-external-page-id="' + shared.id + '"]';
-  await until(() => evaluate(`Boolean(document.querySelector(${JSON.stringify(linkedTab)}))`), 'shared page is shown in External tabs');
-  assert.deepEqual(await evaluate('[...document.querySelectorAll(".browser-tab[data-page-id]")].map(tab => tab.dataset.pageId)'), [managed.id]);
-  await until(() => evaluate('([...document.querySelectorAll(".external-linked-tabs, .external-tab-providers")]).every(group =>'
-    + ' group.clientHeight >= group.firstElementChild.getBoundingClientRect().height)'), 'external tab controls fit as the popover expands');
-  await shot('external-tabs');
-  await evaluate('document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))');
-  await rail('browser');
-  assert.equal(await dockId('browser'), undefined);
-  assert.equal((await runtime.dispatch('browser.read', { session: first.id, id: shared.id })).url, externalUrl);
-  await openChat(nested.id);
-  await rail('external-browser-tabs');
-  assert.equal(await evaluate('document.querySelectorAll(".external-linked-tab").length'), 0);
-  await evaluate('document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))');
-  await openChat();
-  await rail('external-browser-tabs');
-  await management(linkedTab + ' button[aria-label="Unshare tab"]');
-  await until(() => !runtime.snapshot().browser.some(page => page.id === shared.id), 'unlinking a session tab leaves the browser connected');
-  assert.equal(runtime.snapshot().externalBrowsers[0].status, 'connected');
-  await evaluate('document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))');
-  if (!(await dockId('browser'))) await rail('browser');
-  await management('#activity [data-rail-view=settings]');
-  await management(externalModule);
-  await management(externalRow + ' button[aria-label="Disconnect"]');
-  await until(() => runtime.snapshot().externalBrowsers[0].status === 'disconnected', 'management disconnects the external browser');
   await closeManagement();
-  assert.equal(await dockId('browser'), rightDock);
-  assert.ok((await fetch(root + '/json/list').then(response => response.json())).some(item => item.id === externalTarget.id));
-  await fetch(root + '/json/close/' + externalTarget.id);
-  console.log('Management activation and per-chat sharing work independently from the browser Dock');
-  await shot('browser-narrow-light');
-  assert.deepEqual(await evaluate(`(() => {
-    const dock = document.querySelector('[data-window="browser"]');
-    return [Number(dock.firstElementChild.matches('.browser-header')), dock.querySelectorAll('.window-title').length,
-      dock.querySelectorAll('.browser-tabs [role=tab]').length, dock.querySelectorAll('.browser-header .dock-nav-menu').length];
-  })()`), [1, 0, 1, 1]);
-  const browserTab = id => '.browser-tab[data-page-id="' + id + '"]';
-  const pageIds = () => evaluate('[...document.querySelectorAll(".browser-tabs [data-page-id]")].map(tab => tab.dataset.pageId)');
-  await management('.browser-header .browser-new-tab');
-  await until(() => evaluate('document.querySelector(".browser-home input")?.placeholder === "Search with Google" && !document.querySelector(".browser-home").hidden'),
-    'new browser tab has a real start page');
-  const startTab = (await pageIds()).find(id => id !== managed.id);
-  assert.ok(startTab);
-  await shot('browser-home');
-  await management('#activity [data-rail-view=settings]');
-  await management('.management-home button[aria-label=Settings]');
-  await setting('Browser');
-  await evaluate(`(() => {
-    const engine = document.querySelector('.settings-content[data-section=browser] select');
-    if (engine.value !== 'google') throw Error('Expected Google as the default');
-    engine.value = 'bing';
-    engine.dispatchEvent(new Event('change'));
-  })()`);
-  await until(async () => await runtime.dispatch('settings.get', { key: 'browserSearchEngine' }) === 'bing',
-    'default search engine saved in the runtime');
-  await closeManagement();
-  await until(() => evaluate('document.querySelector(".browser-home input").placeholder === "Search with Bing"'), 'the start page follows the saved setting');
-  const suffix = JSON.stringify(fixture + '/browser-search');
-  await evaluate(`(() => {
-    const original = window.fetch;
-    window.browserSearchRequests = [];
-    window.fetch = (url, options) => {
-      if (url === '/api/action' && typeof options?.body === 'string') {
-        const request = JSON.parse(options.body);
-        if (request.action === 'browser.navigate' && request.args.url?.startsWith('https://www.bing.com/search?')) {
-          window.browserSearchRequests.push(request.args.url);
-          request.args.url = ${suffix} + '?from=' + window.browserSearchRequests.length;
-          options = { ...options, body: JSON.stringify(request) };
-        }
-      }
-      return original(url, options);
-    };
-    window.restoreBrowserSearch = () => { window.fetch = original };
-  })()`);
-  const submitBrowser = (selector, value) => evaluate(`(() => {
-    const field = document.querySelector(${JSON.stringify(selector)});
-    field.value = ${JSON.stringify(value)};
-    field.form.requestSubmit();
-  })()`);
-  const addressInput = '.browser-address input';
-  await submitBrowser('.browser-home input', '引擎 & 首页');
-  const readStartTab = () => runtime.dispatch('browser.read', { id: startTab, session: first.id });
-  await until(async () => (await readStartTab()).url === fixture + '/browser-search?from=1', 'home search navigates the current tab');
-  await submitBrowser(addressInput, 'docs & language');
-  await until(async () => (await readStartTab()).url === fixture + '/browser-search?from=2', 'address bar search uses the chosen engine');
-  const searches = (await evaluate('window.browserSearchRequests')).map(url => new URL(url).searchParams.get('q'));
-  assert.deepEqual(searches, ['引擎 & 首页', 'docs & language']);
-  await evaluate('window.restoreBrowserSearch()');
-  await submitBrowser(addressInput, new URL(fixture).host + '/from-address');
-  await until(async () => (await readStartTab()).url === fixture + '/from-address', 'address bar opens a bare loopback address');
-  await management('.browser-address button[aria-label="Back"]');
-  await until(async () => (await readStartTab()).url === fixture + '/browser-search?from=2', 'back follows the active tab history');
-  await management('.browser-address button[aria-label="Forward"]');
-  await until(async () => (await readStartTab()).url === fixture + '/from-address', 'forward follows the active tab history');
-  await call('Page.reload', {});
-  await until(() => evaluate('document.querySelector(".browser-home input")?.placeholder === "Search with Bing"'),
-    'the workspace home uses the saved search engine after reload');
+  const opened = (await externalTool('window', { connectionId, action: 'create', url: fixture })).value;
+  const externalPage = opened.tab;
+  const childPage = (await externalTool('window', { connectionId, action: 'create', url: fixture + '?chat=child' }, nested.id)).value.tab;
+  assert.equal(externalPage.backend, 'chrome');
+  assert.equal(childPage.sessionId, nested.id);
+  assert.equal((await externalTool('list')).value.connections[0].windows.length, 1);
+  assert.equal((await externalTool('list', {}, nested.id)).value.connections[0].windows.length, 1);
+  await assert.rejects(runtime.dispatch('browser.read', { id: externalPage.id, session: nested.id }), /不属于当前会话/u);
+  sideEffectsPage = externalPage.id;
+  const page = { id: externalPage.id, session: first.id };
+  await until(async () => (await runtime.dispatch('browser.read', page)).title === 'Download fixture', 'external Chrome page loaded the site');
+  const download = await runtime.dispatch('browser.download', { ...page, workspace: workspace.id, url: '/download.txt' });
+  assert.equal(download.name, 'fixture.txt');
+  assert.equal(runtime.resources.bytes(download.id).toString(), 'from the authenticated tab');
+  await runtime.dispatch('browser.upload', { ...page, workspace: workspace.id, selector: '#file', path: join(home, 'fixture.ts') });
+  await call('Page.bringToFront', {});
+  assert.equal(await evaluate('Boolean(document.querySelector("[data-rail-view=browser], [data-rail-view=external-browser-tabs], .browser-preview"))'), false);
+  console.log('External Chrome windows, session scope, and authenticated transfers work without a Web browser Dock');
   await openChat();
-  if (!(await dockId('browser'))) await rail('browser');
-  await until(async () => (await pageIds()).includes(startTab), 'browser tabs are retained after reload');
-  await management(browserTab(startTab) + ' .tab-close');
-  await until(async () => (await pageIds()).join() === managed.id, 'closing a browser tab restores the remaining tab');
-  await management(browserTab(managed.id) + ' [role=tab]');
-  await management('.browser-address button[aria-label="Page tools"]');
-  await management('.menu button[aria-label="Upload"]');
-  await until(() => evaluate(`${pathPicker} && Boolean(${pickerRow('fixture.ts')})`), 'browser upload uses the common file list');
-  await evaluate(`(() => {
-    const dialog = ${pathPicker};
-    dialog.querySelector('[aria-label="File input selector"]').value = '#file';
-    const address = dialog.querySelector('.path-picker-toolbar input');
-    address.value = 'fixture.ts';
-    address.dispatchEvent(new Event('input'));
-    address.form.requestSubmit();
-  })()`);
-  await until(() => evaluate(`${pickerRow('fixture.ts')}.getAttribute('aria-selected') === 'true' && !${pickerAccept}.disabled`),
-    'a typed file path selects the file from the runtime');
-  await shot('browser-upload-picker-light');
-  await evaluate(`${pickerAccept}.click()`);
-  await until(() => evaluate(`!${pathPicker}`), 'browser upload confirmed');
-  await evaluate('document.querySelector("#activity button[aria-label=Terminal]").click()');
+  if (!(await dockId('terminal'))) await rail('terminal');
   await until(() => evaluate('document.querySelector(".terminal-pane .xterm-rows")?.textContent.includes("pty-ok")'), 'terminal output in the Web workbench');
   await until(() => evaluate(`(() => {
     const viewport = document.querySelector('.terminal-body .xterm-viewport');
@@ -1652,10 +1469,11 @@ try {
   const terminalDock = await dockId('terminal');
   await shot('terminal-narrow-light');
   await evaluate('document.querySelector(\'#activity button[aria-label="Session tree"]\').click()');
-  await runtime.dispatch('browser.type', { id: managed.id, text: 'managed-browser' });
-  await runtime.dispatch('browser.click', { id: managed.id, selector: '#check' });
-  assert.match((await runtime.dispatch('browser.read', { id: managed.id })).text, /managed-browser fixture\.ts/);
-  await runtime.dispatch('browser.click', { id: managed.id, selector: '#field' });
+  await runtime.dispatch('browser.click', { ...page, selector: '#field' });
+  await runtime.dispatch('browser.type', { ...page, text: 'external-browser' });
+  await runtime.dispatch('browser.click', { ...page, selector: '#check' });
+  assert.match((await runtime.dispatch('browser.read', page)).text, /external-browser fixture\.ts/);
+  await runtime.dispatch('browser.click', { ...page, selector: '#field' });
   await runtime.dispatch('provider.set', { id: 'surface-fixture', url: fixture + '/v1', protocol: 'openai-chat' });
   const modelContextWindow = 65_536;
   runtime.store.write(state => {
@@ -1721,19 +1539,10 @@ try {
   assert.equal(await dockId('session'), centerDock);
   assert.equal(await dockId('terminal'), terminalDock);
   await until(() => evaluate('Boolean(document.querySelector(".terminal-pane .xterm"))'), 'terminal mounts alongside an editor after reload');
-  const [center, lower, right] = await evaluate(`['session', 'terminal', 'browser'].map(view =>
-    document.querySelector('.dock[data-view="' + view + '"]').getBoundingClientRect().toJSON())`);
-  assert.ok(Math.abs(right.bottom - lower.top) < 1 && Math.abs(right.left - lower.left) < 1
-    && Math.abs(right.width - lower.width) < 1 && Math.abs(center.right - right.left) < 1
-    && Math.abs(center.bottom - lower.bottom) < 1,
-  'terminal remains below the upper-right Dock after reloading ' + JSON.stringify({ center, lower, right }));
-  const visiblePages = pageIds;
-  assert.deepEqual(await visiblePages(), [managed.id]);
+  assert.equal(await dockId('browser'), undefined);
   await openChat(nested.id);
-  await until(async () => (await visiblePages()).join() === childPage.id, 'the child chat only presents its own browser page');
   assert.equal(await evaluate('document.querySelectorAll(".terminal-tab").length'), 0);
   await openChat();
-  await until(async () => (await visiblePages()).join() === managed.id, 'the parent chat restores its page');
   const commandCard = `document.querySelector('.terminal-execution[data-call="surface-call-0"]')`;
   await until(() => evaluate(`Boolean(${commandCard}?.dataset.state === 'running')`), 'full mode runs the command directly');
   assert.ok(await evaluate('!document.querySelector(".review-actions")'));
@@ -2017,8 +1826,8 @@ try {
   const edited = await runtime.dispatch('message.send', { session: initial.sessionId, mode: 'replace', text: 'Replace the opening message' });
   await runtime.sessions.waitRequest(edited.requestId, AbortSignal.timeout(7000), false);
   for (const file of ['run-effect.txt', 'notes-effect.txt']) assert.equal(readFileSync(join(home, file), 'utf8'), 'retained');
-  await runtime.dispatch('browser.click', { id: managed.id, selector: '#check' });
-  assert.match((await runtime.dispatch('browser.read', { id: managed.id })).text, /retained/);
+  await runtime.dispatch('browser.click', { ...page, selector: '#check' });
+  assert.match((await runtime.dispatch('browser.read', page)).text, /retained/);
   assert.equal((await runtime.dispatch('session.show', { id: initial.sessionId })).turns.length, 1);
   console.log('Replacing a message retained its file, command and browser effects');
 
@@ -2422,12 +2231,12 @@ try {
   console.log('Full mode displays a one-time terminal approval and executes the command after confirmation');
 
   const other = await fetch(root + '/json/new?about%3Ablank', { method: 'PUT' }).then(result => result.json());
-  await runtime.dispatch('browser.close', { id: attached.id });
-  await until(async () => !(await fetch(root + '/json/list').then(result => result.json())).some(page => page.id === target.id),
-    'the selected tab closes');
+  await externalTool('window', { connectionId, action: 'close', windowId: opened.windowId });
+  await runtime.dispatch('browser.external.disconnect', { browser: connectionId });
   const remaining = await fetch(root + '/json/list').then(result => result.json());
+  assert.ok(remaining.some(page => page.id === target.id));
   assert.ok(remaining.some(page => page.id === other.id));
-  console.log('Browser attachment preserves a picked tab’s session for downloads and leaves other tabs open');
+  console.log('Closing an owned external window and disconnecting preserves unrelated Chrome tabs');
 } catch (error) {
   console.error(error);
   process.exitCode = 1;

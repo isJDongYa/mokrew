@@ -1,0 +1,117 @@
+import { randomUUID } from 'node:crypto';
+import { obj } from '@mokrew/contracts/json-values';
+import type { Obj } from '@mokrew/contracts/json-values';
+import { abortable } from './devtools.js';
+
+type Request = { id: string; method: string; params: Obj };
+type Pending = { request: Request; sent: boolean; finish(error?: Error, value?: unknown): void };
+type Peer = { id: string; seen: number; waiting?: () => void; pending: Map<string, Pending> };
+
+export interface ExtensionTab {
+  id: number;
+  target: string;
+  windowId: number;
+  groupId: number;
+  index: number;
+  active: boolean;
+}
+export interface ExtensionWindow { id: number; focused: boolean }
+export interface ExtensionGroup { id: number; windowId: number; title: string; color: string; collapsed: boolean }
+export interface ExtensionInventory { tabs: ExtensionTab[]; windows: ExtensionWindow[]; groups: ExtensionGroup[] }
+
+export class ExtensionBridge {
+  private readonly peers = new Map<string, Peer>();
+  private readonly deadline = 45_000;
+  private readonly check = setInterval(() => {
+    for (const peer of this.peers.values()) if (Date.now() - peer.seen > this.deadline) this.leave(peer.id);
+  }, 10_000);
+
+  constructor(private readonly changed: () => void) { this.check.unref(); }
+
+  join(): string {
+    if (this.peers.size >= 12) throw new Error('本机浏览器扩展连接过多');
+    const id = randomUUID();
+    this.peers.set(id, { id, seen: Date.now(), pending: new Map() });
+    this.changed();
+    return id;
+  }
+  get ready(): boolean { return this.peers.size > 0 }
+  leave(id: string): void {
+    const peer = this.peers.get(id);
+    if (!peer) return;
+    this.peers.delete(id);
+    peer.waiting?.();
+    for (const work of peer.pending.values()) work.finish(new Error('Chrome 扩展已断开'));
+    this.changed();
+  }
+  close(): void {
+    clearInterval(this.check);
+    for (const id of this.peers.keys()) this.leave(id);
+  }
+  private peer(id: string): Peer {
+    const peer = this.peers.get(id);
+    if (!peer) throw new Error('Chrome 扩展连接已过期，请重新连接');
+    peer.seen = Date.now();
+    return peer;
+  }
+
+  async next(id: string, signal: AbortSignal): Promise<Request | null> {
+    const peer = this.peer(id);
+    const queued = () => {
+      const work = [...peer.pending.values()].find(value => !value.sent);
+      if (!work) return null;
+      work.sent = true;
+      return work.request;
+    };
+    const available = queued();
+    if (available) return available;
+    if (peer.waiting) throw new Error('Chrome 扩展已有一个接收请求');
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      await abortable(new Promise<void>(resolve => {
+        peer.waiting = resolve;
+        timer = setTimeout(resolve, 12_000);
+      }), signal);
+      return queued();
+    } finally { peer.waiting = undefined; clearTimeout(timer); }
+  }
+  reply(id: string, message: unknown): void {
+    const reply = obj(message);
+    const peer = this.peer(id);
+    const work = typeof reply.id === 'string' ? peer.pending.get(reply.id) : undefined;
+    if (!work?.sent) return;
+    work.finish(typeof reply.error === 'string' ? new Error(reply.error) : undefined, reply.result);
+  }
+  call<T>(id: string, method: string, params: Obj, signal: AbortSignal, timeout = 10_000): Promise<T> {
+    signal.throwIfAborted();
+    const peer = this.peers.get(id);
+    if (!peer) return Promise.reject(new Error('Chrome 扩展已断开'));
+    if (peer.pending.size >= 24) return Promise.reject(new Error('Chrome 扩展还有未完成的操作'));
+    const request = { id: randomUUID(), method, params };
+    return new Promise<T>((resolve, reject) => {
+      const deadline = AbortSignal.any([signal, AbortSignal.timeout(timeout)]);
+      const finish = (error?: Error, value?: unknown) => {
+        if (!peer.pending.delete(request.id)) return;
+        deadline.removeEventListener('abort', expired);
+        if (error) reject(error); else resolve(value as T);
+      };
+      const expired = () => finish(deadline.reason);
+      peer.pending.set(request.id, { request, sent: false, finish });
+      deadline.addEventListener('abort', expired, { once: true });
+      peer.waiting?.();
+    });
+  }
+
+  async locate(targets: Set<string>, signal: AbortSignal): Promise<string | undefined> {
+    if (!targets.size) return undefined;
+    const matches = await Promise.all([...this.peers.keys()].map(async id => {
+      try {
+        const state = await this.call<ExtensionInventory>(id, 'inventory', {}, signal, 2500);
+        return state.tabs.some(tab => targets.has(tab.target)) ? id : undefined;
+      } catch { return undefined }
+    }));
+    const candidates = matches.filter(Boolean);
+    return candidates.length === 1 ? candidates[0] : undefined;
+  }
+  has(id: string | undefined): id is string { return id !== undefined && this.peers.has(id); }
+}

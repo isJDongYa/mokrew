@@ -5,10 +5,12 @@
   "provides": [
     {
       "id": "sand.window",
-      "version": 3,
+      "version": 4,
       "interaction": "mixed",
       "operations": [
-        "startChrome",
+        "hasEmbedded",
+        "chromeCandidate",
+        "prepareChromeExtension",
         "debugPage",
         "chromeEndpoint",
         "openEmbedded"

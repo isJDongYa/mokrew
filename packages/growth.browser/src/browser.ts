@@ -1,45 +1,36 @@
-import type { ChildProcess } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { once } from 'node:events';
 import { basename, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type { EmbeddedPage, FileEnvironment, NetworkEnvironment, WindowEnvironment } from '@mokrew/contracts/environment';
 import type { Operations } from '@mokrew/contracts/operations';
 import { obj, str, array } from '@mokrew/contracts/json-values';
 import type { Obj } from '@mokrew/contracts/json-values';
 import type { Resources } from '@mokrew/growth.resources/resources';
-import type { Environment } from '@mokrew/growth.environment/environment';
-import { optionalString, string } from '@mokrew/contracts/schema';
-import { sessionPermissionMode } from '@mokrew/contracts/schema';
+import { optionalString, sessionPermissionMode, string } from '@mokrew/contracts/schema';
 import type { ApprovalTarget } from '@mokrew/contracts/schema';
 import type { ToolKit } from '@mokrew/growth.tools/toolkit';
 import { sessionOwner, tool } from '@mokrew/contracts/tool';
-import type { ToolContext } from '@mokrew/contracts/tool';
-
+import type { Tool, ToolAvailability, ToolContext } from '@mokrew/contracts/tool';
+import { ExtensionBridge } from './extension-bridge.js';
+import type { ExtensionInventory, ExtensionTab } from './extension-bridge.js';
 import { abortable, loopback, Wire } from './devtools.js';
 import type { PageCommands } from './devtools.js';
 
 type Owner = { sessionId?: string; homeWorkspaceId?: string };
-type Driver =
-  | { kind: 'embedded'; page: EmbeddedPage }
-  | { kind: 'external'; browser: string; wire: Wire; targetId: string; cdpSession: string }
-  | { kind: 'managed' | 'debug'; socket: string; root: string };
-type Target = Owner & { id: string; title: string; url: string; driver: Driver; windowId?: number };
-type DebugTarget = Target & { driver: Extract<Driver, { socket: string }> };
+type Driver = { kind: 'embedded'; page: EmbeddedPage } |
+  { kind: 'external'; wire: Wire; targetId: string; cdpSession: string; grant: string };
+type Target = Owner & { id: string; title: string; url: string; driver: Driver };
 type ExternalTab = { id: string; title: string; url: string };
-type TabChoice = { owner: Owner; browser: string; wire: Wire; targets: Set<string>; timer: ReturnType<typeof setTimeout> };
-interface ExternalConnection {
-  id: string;
-  name: string;
-  settingsUrl: string;
-  minimumVersion: number;
-  endpoint(): string | undefined;
-  wire?: Wire;
-  address?: string;
-  pending?: { controller: AbortController; result: Promise<void> };
-}
-const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+type BrowserGrant = Owner & {
+  id: string; wire: Wire; kind: 'window' | 'group' | 'tab'; selector?: number;
+  cdpWindow?: number; nativeWindow?: number; extension?: string;
+};
+
+const chromeId = 'chrome';
+const extensionId = 'oklnffmgillgaccondcfglnnjilblpgh';
 const sameOwner = (a: Owner, b: Owner) => a.sessionId === b.sessionId && a.homeWorkspaceId === b.homeWorkspaceId;
 const browserOwner = (context: ToolContext): Owner => ({ sessionId: sessionOwner(context), homeWorkspaceId: context.homeWorkspaceId });
+const bounded = (signal?: AbortSignal) => AbortSignal.any([AbortSignal.timeout(12_000), ...(signal ? [signal] : [])]);
 
 function externalTab(value: unknown): ExternalTab | undefined {
   const target = obj(value);
@@ -47,9 +38,8 @@ function externalTab(value: unknown): ExternalTab | undefined {
   try {
     webAddress(target.url);
     return { id: target.targetId, title: str(target.title) ?? '', url: target.url };
-  } catch { /* Only browsable pages can be picked. */ }
+  } catch { /* only web pages are exposed to tools */ }
 }
-
 function webAddress(value: string): string {
   if (value === 'about:blank') return value;
   const url = new URL(value);
@@ -59,9 +49,6 @@ function webAddress(value: string): string {
 function tabGrant(id: string, label: string): ApprovalTarget[] {
   return [{ kind: 'operation', capability: 'browser.tab', value: id, label: label || id }];
 }
-function requiresBrowserApproval(context: ToolContext): boolean {
-  return Boolean(context.callId) && sessionPermissionMode(context.session) === 'approval';
-}
 function debuggerRoot(value: string): string {
   const url = new URL(value);
   if (!['http:', 'https:'].includes(url.protocol) || !loopback.has(url.hostname) || url.username || url.password) {
@@ -69,41 +56,46 @@ function debuggerRoot(value: string): string {
   }
   return url.origin;
 }
-async function metadata(network: NetworkEnvironment, root: string, path: string, method = 'GET', signal?: AbortSignal): Promise<unknown> {
-  const timeout = AbortSignal.timeout(4500);
-  const result = await network.request(new URL(path, root), { method, redirect: 'error', signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
-  if (!result.ok) throw new Error('Chrome 调试入口 HTTP ' + result.status);
-  return result.json();
+async function metadata(network: NetworkEnvironment, root: string, signal: AbortSignal) {
+  const result = await network.request(new URL('/json/version', root), {
+    redirect: 'error', signal: AbortSignal.any([signal, AbortSignal.timeout(4500)]),
+  });
+  if (!result.ok) { await result.body?.cancel(); throw new Error('Chrome 调试入口 HTTP ' + result.status); }
+  return obj(await result.json());
 }
 
 export class Browser {
-  private pages = new Map<string, Target>();
-  private child?: ChildProcess;
-  private launchTask?: Promise<string>;
-  private readonly external = new Map<string, ExternalConnection>([
-    ['chrome', { id: 'chrome', name: 'Chrome', settingsUrl: 'chrome://inspect/#remote-debugging', minimumVersion: 144,
-      endpoint: () => this.window.chromeEndpoint() }],
-  ]);
-  private readonly choices = new Map<string, TabChoice>();
-  private root?: string;
-  private closing = false;
+  private readonly pages = new Map<string, Target>();
+  private readonly grants = new Map<string, BrowserGrant>();
+  private readonly attachJobs = new Map<string, Promise<Target>>();
+  private wire?: Wire;
+  private extension?: string;
+  private pairing?: Promise<void>;
+  private pairRetry?: NodeJS.Timeout;
+  private address?: string;
+  private pending?: { controller: AbortController; result: Promise<void> };
   private readonly lifetime = new AbortController();
+  private readonly bridge = new ExtensionBridge(() => {
+    if (!this.bridge.has(this.extension)) this.extension = undefined;
+    this.emit();
+    if (!this.extension) void this.pairExtension();
+  });
   readonly listeners = new Set<() => void>();
-  constructor(readonly directory: string, readonly toolKit: Pick<ToolKit, 'path' | 'plan' | 'scope' | 'register'>,
-    readonly resources: Pick<Resources, 'create'>,
+
+  constructor(private readonly directory: string, private readonly dataDirectory: string,
+    readonly toolKit: Pick<ToolKit, 'path' | 'plan' | 'scope' | 'register'>, readonly resources: Pick<Resources, 'create'>,
     private readonly network: NetworkEnvironment, private readonly window: WindowEnvironment, private readonly files: FileEnvironment,
-    private readonly environment: Pick<Environment, 'resolveProgram' | 'track'>,
     readonly context: (args: Record<string, unknown>, signal: AbortSignal) => ToolContext) { this.install() }
+
   subscribe(listener: () => void): () => void {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
   }
   private emit(): void { for (const listener of this.listeners) listener() }
   private publicPage(target: Target) {
-    const { driver } = target;
-    return { id: target.id, title: target.title, url: target.url, backend: driver.kind === 'external' ? driver.browser : driver.kind,
-      externalBrowser: driver.kind === 'external' ? driver.browser : driver.kind === 'debug' ? 'chrome' : undefined,
-      managed: driver.kind === 'managed' || driver.kind === 'embedded', windowId: target.windowId,
+    const external = target.driver.kind === 'external';
+    return { id: target.id, title: target.title, url: target.url, backend: external ? chromeId : 'embedded',
+      externalBrowser: external ? chromeId : undefined, managed: !external,
       sessionId: target.sessionId, homeWorkspaceId: target.homeWorkspaceId };
   }
   list(owner?: Owner) {
@@ -118,53 +110,15 @@ export class Browser {
     if (owner && !sameOwner(this.get(id), owner)) throw new Error('页面不属于当前会话或首页');
     return id;
   }
-  private targets(root: string, kind: 'managed' | 'debug'): Promise<DebugTarget[]> {
-    return metadata(this.network, root, '/json/list').then(value => array(value).flatMap(row => {
-      const data = obj(row);
-      if (data.type !== 'page' || typeof data.webSocketDebuggerUrl !== 'string' || typeof data.id !== 'string') return [];
-      return [{ id: data.id, title: String(data.title ?? ''), url: String(data.url ?? ''),
-        driver: { socket: data.webSocketDebuggerUrl, root, kind } }];
-    }));
+  exposedPage(id: string, context: ToolContext): string {
+    const page = this.get(this.pageInScope(id, browserOwner(context)));
+    if (page.driver.kind === 'embedded' && !this.embedded(context)) throw new Error('当前客户端没有内置浏览器宿主');
+    return page.id;
   }
-  async discover(url: string): Promise<ReturnType<Browser['list']>> {
-    const root = debuggerRoot(url);
-    const pages = await this.targets(root, 'debug');
-    await Promise.all(pages.map(page => this.identifyWindow(page)));
-    return pages.map(page => this.publicPage(page));
-  }
-  async attach(url: string, targetId: string, owner?: Owner): Promise<ReturnType<Browser['publicPage']>> {
-    const root = debuggerRoot(url);
-    const page = (await this.targets(root, 'debug')).find(item => item.id === targetId);
-    if (!page) throw new Error('所选的 Chrome 标签页已经关闭');
-    await this.identifyWindow(page);
-    return this.rememberDebug({ ...page, ...owner });
-  }
-  private async identifyWindow(page: DebugTarget): Promise<void> {
-    const signal = AbortSignal.timeout(1200);
-    let wire: Wire | undefined;
-    try {
-      wire = await Wire.connect(this.window, page.driver.socket, signal);
-      const { windowId } = await wire.send('Browser.getWindowForTarget', { targetId: page.id }, undefined, signal);
-      if (typeof windowId === 'number') page.windowId = windowId;
-    } catch { /* Some debugging targets have no native window. */ }
-    finally { wire?.close() }
-  }
-  private rememberDebug(page: DebugTarget, id: string = randomUUID()) {
-    const existing = [...this.pages.values()].find(({ driver }) => 'socket' in driver
-      && driver.root === page.driver.root && driver.socket === page.driver.socket);
-    if (!existing) return this.remember({ ...page, id });
-    if (existing.sessionId || existing.homeWorkspaceId) this.pageInScope(existing.id, page);
-    else if (page.sessionId || page.homeWorkspaceId) {
-      existing.sessionId = page.sessionId;
-      existing.homeWorkspaceId = page.homeWorkspaceId;
-      this.emit();
-    }
-    return this.publicPage(existing);
-  }
-  private remember(page: Target) {
+  private remember(page: Target): Target {
     this.pages.set(page.id, page);
     this.emit();
-    return this.publicPage(page);
+    return page;
   }
   private location(page: Target, title: string, url: string): void {
     if (page.title === title && page.url === url) return;
@@ -172,227 +126,11 @@ export class Browser {
     page.url = url;
     this.emit();
   }
-
-  private connection(id: string): ExternalConnection {
-    const connection = this.external.get(id);
-    if (!connection) throw new Error('该外部浏览器尚未接入');
-    return connection;
-  }
-  externalBrowsers() {
-    return [...this.external.values()].map(({ id, name, settingsUrl, minimumVersion, wire, pending, address }) => ({
-      id, name, settingsUrl, minimumVersion, address,
-      status: wire?.connected ? 'connected' as const : pending ? 'connecting' as const : 'disconnected' as const,
-    }));
-  }
-
-  async connectExternal(id: string, address: string | undefined, reconnect: boolean, signal: AbortSignal): Promise<void> {
-    signal.throwIfAborted();
-    this.lifetime.signal.throwIfAborted();
-    const connection = this.connection(id);
-    const root = address ? debuggerRoot(address) : reconnect ? connection.address : undefined;
-    if (reconnect) this.disconnectExternal(id);
-    if (connection.wire?.connected) return;
-    if (connection.pending) return abortable(connection.pending.result, signal);
-
-    const controller = new AbortController();
-    const abort = AbortSignal.any([controller.signal, signal, this.lifetime.signal, AbortSignal.timeout(65_000)]);
-    const result = this.authorizeExternal(connection, root, abort).finally(() => {
-      if (connection.pending?.controller === controller) {
-        connection.pending = undefined;
-        this.emit();
-      }
-    });
-    connection.pending = { controller, result };
-    this.emit();
-    await result;
-  }
-  private async authorizeExternal(connection: ExternalConnection, root: string | undefined, signal: AbortSignal): Promise<void> {
-    let wire: Wire | undefined;
-    let endpoint: string | undefined;
-    try {
-      endpoint = root
-        ? str(obj(await metadata(this.network, root, '/json/version', 'GET', signal)).webSocketDebuggerUrl)
-        : connection.endpoint();
-      if (!endpoint) throw new Error(root ? '调试地址没有返回浏览器连接' : '请在运行端的 ' + connection.name + ' 中启用远程调试');
-      wire = await Wire.connect(this.window, endpoint, signal);
-      await wire.send('Target.setDiscoverTargets', { discover: true }, undefined, signal);
-      signal.throwIfAborted();
-    } catch (error) {
-      wire?.close();
-      if (signal.aborted) {
-        if (signal.reason instanceof Error && signal.reason.name === 'TimeoutError') throw new Error('等待 ' + connection.name + ' 授权超时');
-        throw signal.reason;
-      }
-      if (!root && !endpoint) throw error;
-      throw new Error(root ? '无法连接调试地址，请检查运行端的地址和端口'
-        : connection.name + ' 未授权连接或已关闭。请确认浏览器的允许连接提示后重试', { cause: error });
-    }
-    const active = wire;
-    connection.wire = active;
-    connection.address = root;
-    active.onClose = () => {
-      if (connection.wire !== active) return;
-      connection.wire = undefined;
-      this.clearExternalTabs(active);
-      this.emit();
-    };
-    active.onEvent = (method, params) => {
-      if (method === 'Target.targetInfoChanged') {
-        const target = externalTab(params.targetInfo);
-        const targetId = obj(params.targetInfo).targetId;
-        for (const page of this.pages.values()) {
-          if (page.driver.kind !== 'external' || page.driver.wire !== active || page.driver.targetId !== targetId) continue;
-          if (!target) void this.closePage(page.id).catch(() => undefined);
-          else this.location(page, target.title, target.url);
-        }
-      } else if (method === 'Target.targetDestroyed' || method === 'Target.detachedFromTarget') {
-        for (const [id, { driver }] of this.pages) {
-          if (driver.kind === 'external' && driver.wire === active
-            && (driver.targetId === params.targetId || driver.cdpSession === params.sessionId)) {
-            this.pages.delete(id);
-            this.emit();
-          }
-        }
-      }
-    };
-  }
-
-  disconnectExternal(id: string): void {
-    const connection = this.connection(id);
-    const { pending, wire } = connection;
-    if (!pending && !wire) return;
-    connection.pending = undefined;
-    connection.wire = undefined;
-    pending?.controller.abort(new Error('已取消连接 ' + connection.name));
-    if (wire) {
-      this.clearExternalTabs(wire);
-      wire.close();
-    }
-    this.emit();
-  }
-  private clearExternalTabs(wire: Wire): void {
-    for (const [ticket, choice] of this.choices) if (choice.wire === wire) this.cancelChoice(ticket);
-    for (const [id, { driver }] of this.pages) if (driver.kind === 'external' && driver.wire === wire) this.pages.delete(id);
-  }
-
-  async externalTabs(id: string, owner: Owner, signal: AbortSignal) {
-    const connection = this.connection(id);
-    const wire = connection.wire;
-    if (!wire?.connected) throw new Error('请先在管理中心连接 ' + connection.name);
-    const abort = AbortSignal.any([signal, this.lifetime.signal, AbortSignal.timeout(12_000)]);
-    const { targetInfos } = await wire.send('Target.getTargets', {}, undefined, abort);
-    abort.throwIfAborted();
-    if (connection.wire !== wire) throw new Error('外部浏览器连接已断开');
-    const attached = new Set([...this.pages.values()].flatMap(({ driver }) =>
-      driver.kind === 'external' && driver.wire === wire ? [driver.targetId] : []));
-    const targets = array(targetInfos).map(externalTab).filter((tab): tab is ExternalTab => tab !== undefined && !attached.has(tab.id));
-    if (!targets.length) return { targets };
-    const ticket = randomUUID();
-    const timer = setTimeout(() => this.cancelChoice(ticket), 90_000);
-    timer.unref();
-    this.choices.set(ticket, { owner, browser: id, wire, timer, targets: new Set(targets.map(tab => tab.id)) });
-    return { ticket, targets };
-  }
-  cancelChoice(ticket: string, owner?: Owner): void {
-    const choice = this.choices.get(ticket);
-    if (!choice || (owner && !sameOwner(choice.owner, owner))) return;
-    clearTimeout(choice.timer);
-    this.choices.delete(ticket);
-  }
-  async attachExternal(ticket: string, targetId: string, owner: Owner, signal: AbortSignal) {
-    const choice = this.choices.get(ticket);
-    if (!choice || !sameOwner(choice.owner, owner) || !choice.targets.has(targetId)) throw new Error('请重新选择要关联的外部标签页');
-    const { wire, browser } = choice;
-    const connection = this.connection(browser);
-    try {
-      const abort = AbortSignal.any([signal, this.lifetime.signal, AbortSignal.timeout(12_000)]);
-      const { targetInfo } = await wire.send('Target.getTargetInfo', { targetId }, undefined, abort);
-      const tab = externalTab(targetInfo);
-      if (!tab) throw new Error('所选的外部标签页不可用');
-      const existing = () => [...this.pages.values()].find(({ driver }) =>
-        driver.kind === 'external' && driver.wire === wire && driver.targetId === targetId);
-      const attached = existing();
-      if (attached) { this.pageInScope(attached.id, owner); return this.publicPage(attached) }
-      abort.throwIfAborted();
-      if (connection.wire !== wire || !this.choices.has(ticket)) throw new Error('外部标签页选择已取消');
-      const { sessionId } = await wire.send('Target.attachToTarget', { targetId, flatten: true });
-      const cdpSession = string(sessionId, '浏览器连接编号');
-      const duplicate = existing();
-      if (abort.aborted || duplicate || connection.wire !== wire || !this.choices.has(ticket)) {
-        await wire.send('Target.detachFromTarget', { sessionId: cdpSession }).catch(() => undefined);
-        abort.throwIfAborted();
-        if (!duplicate) throw new Error('外部标签页选择已取消');
-        this.pageInScope(duplicate.id, owner);
-        return this.publicPage(duplicate);
-      }
-      return this.remember({ ...tab, ...owner, id: randomUUID(), driver: { kind: 'external', browser, wire, targetId, cdpSession } });
-    } finally { this.cancelChoice(ticket) }
-  }
-  private async launch(): Promise<string> {
-    if (this.closing) throw new Error('浏览器 Growth 正在退出');
-    if (this.root) return this.root;
-    return this.launchTask ??= this.start().finally(() => { this.launchTask = undefined });
-  }
-  private async start(): Promise<string> {
-    const program = await this.environment.resolveProgram('chrome', this.lifetime.signal);
-    this.lifetime.signal.throwIfAborted();
-    const profile = this.directory;
-    this.files.mkdirSync(profile, { recursive: true, mode: 0o700 });
-    const marker = join(profile, 'DevToolsActivePort');
-    this.files.rmSync(marker, { force: true });
-    const args = [
-      '--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1', '--user-data-dir=' + profile, '--no-first-run',
-    ];
-    if (process.env.MOKREW_BROWSER_HEADLESS === '1') args.push('--headless=new');
-    args.push('about:blank');
-    const child = this.window.startChrome(program.path, args);
-    if (child.pid) child.once('close', this.environment.track('chrome', program));
-    let failure: Error | undefined;
-    child.once('error', error => { failure = error });
-    this.child = child;
-    child.once('exit', () => {
-      if (this.child !== child) return;
-      this.root = undefined;
-      this.child = undefined;
-      this.pages = new Map([...this.pages].filter(([, page]) => page.driver.kind !== 'managed'));
-      this.emit();
-    });
-    for (let i = 0; i < 100; i += 1) {
-      if (this.closing) throw new Error('浏览器 Growth 正在退出');
-      if (failure) throw failure;
-      if (child.exitCode !== null) throw new Error('Chrome 启动失败');
-      if (this.files.existsSync(marker)) {
-        const port = this.files.readFileSync(marker, 'utf8').split(/\r?\n/)[0];
-        if (port && /^\d+$/.test(port)) return this.root = 'http://127.0.0.1:' + port;
-      }
-      await wait(65);
-    }
-    child.kill();
-    throw new Error('等待 Chrome 调试端点超时');
-  }
-  async recover(): Promise<void> {
-    const marker = join(this.directory, 'DevToolsActivePort');
-    if (!this.files.existsSync(marker)) return;
-    const [port, path] = this.files.readFileSync(marker, 'utf8').split(/\r?\n/u);
-    if (!port || !/^[1-9]\d{0,4}$/u.test(port) || Number(port) > 65535
-      || !path || !/^\/devtools\/browser\/[\da-f-]{36}$/u.test(path)) return;
-    const signal = AbortSignal.timeout(900);
-    let wire: Wire | undefined;
-    const abort = () => wire?.close();
-    try {
-      const response = await this.network.request('http://127.0.0.1:' + port + '/json/version', { signal, redirect: 'error' });
-      if (!response.ok) { await response.body?.cancel(); return }
-      const advertised = str(obj(await response.json()).webSocketDebuggerUrl);
-      if (advertised !== 'ws://127.0.0.1:' + port + path) return;
-      wire = await Wire.connect(this.window, advertised, signal);
-      signal.addEventListener('abort', abort, { once: true });
-      signal.throwIfAborted();
-      await wire.send('Browser.close');
-    } catch { /* A stale marker or a closed socket needs no browser action. */ }
-    finally { signal.removeEventListener('abort', abort); wire?.close() }
-  }
-  async open(url = 'about:blank', owner?: Owner, id: string = randomUUID()): Promise<ReturnType<Browser['publicPage']>> {
+  private embedded(context?: ToolAvailability) { return context?.entry === 'desktop' && this.window.hasEmbedded(); }
+  open(url: string, context: ToolContext, id: string = randomUUID()) {
+    if (!this.embedded(context)) throw new Error('当前客户端没有内置浏览器宿主');
     const destination = webAddress(url);
+    const owner = browserOwner(context);
     const existing = this.pages.get(id);
     if (existing) {
       this.pageInScope(id, owner);
@@ -405,55 +143,421 @@ export class Browser {
       },
       closed: () => { if (this.pages.delete(id)) this.emit() },
     });
-    if (page) return this.remember({ id, title: '', url: destination, driver: { kind: 'embedded', page }, ...owner });
+    if (!page) throw new Error('内置浏览器宿主不可用');
+    return this.publicPage(this.remember({ id, title: '', url: destination, driver: { kind: 'embedded', page }, ...owner }));
+  }
 
-    const root = await this.launch();
-    const first = (await this.targets(root, 'managed')).find(page => page.url === 'about:blank'
-      && ![...this.pages.values()].some(({ driver }) => 'socket' in driver && driver.socket === page.driver.socket));
-    if (first) {
-      const opened = this.rememberDebug({ ...first, ...owner }, id);
-      if (destination !== 'about:blank') await this.navigate(opened.id, destination);
-      return this.publicPage(this.get(opened.id));
+  private candidate(): boolean { return this.bridge.ready || Boolean(this.window.chromeEndpoint()) || this.window.chromeCandidate(); }
+  externalBrowsers() {
+    return [{ id: chromeId, name: 'Chrome', settingsUrl: 'chrome://inspect/#remote-debugging', minimumVersion: 144, address: this.address,
+      status: this.wire?.connected ? 'connected' as const : this.pending ? 'connecting' as const : 'disconnected' as const,
+      available: this.candidate(), extension: this.bridge.has(this.extension) }];
+  }
+  private settingsPath() { return join(this.directory, 'connection.json') }
+  private saveConnection(active: boolean) {
+    this.files.mkdirSync(this.directory, { recursive: true, mode: 0o700 });
+    this.files.atomicWrite(this.settingsPath(), Buffer.from(JSON.stringify({ address: this.address, active }) + '\n'));
+  }
+  async recover() {
+    if (!this.files.existsSync(this.settingsPath())) return;
+    try {
+      const saved = obj(JSON.parse(this.files.readFileSync(this.settingsPath(), 'utf8')));
+      if (typeof saved.address === 'string') this.address = debuggerRoot(saved.address);
+      if (saved.active === true && (this.window.chromeEndpoint() || this.address)) {
+        // Chrome can require the user to approve again. Recovery must not stall startup.
+        void this.connectExternal(chromeId, undefined, false, this.lifetime.signal).catch(() => {});
+      }
+    } catch { /* Browsers can be connected again from their current endpoint. */ }
+  }
+  installExtension() {
+    const assets = fileURLToPath(new URL('../assets/chrome-extension/', import.meta.url));
+    const cli = fileURLToPath(new URL('../../../../cli.js', import.meta.url));
+    return this.window.prepareChromeExtension(assets, this.dataDirectory, cli, extensionId);
+  }
+  joinExtension(id: string) {
+    if (id !== extensionId) throw new Error('不是 Mokrew 随包提供的 Chrome 扩展');
+    return this.bridge.join();
+  }
+  nextExtension(id: string, signal: AbortSignal) { return this.bridge.next(id, signal); }
+  replyExtension(id: string, message: unknown) { this.bridge.reply(id, message); }
+  leaveExtension(id: string) { this.bridge.leave(id); }
+
+  private clearWire(wire: Wire) {
+    if (this.wire !== wire) return;
+    clearTimeout(this.pairRetry);
+    this.pairRetry = undefined;
+    this.wire = undefined;
+    this.extension = undefined;
+    for (const [id, page] of this.pages) if (page.driver.kind === 'external' && page.driver.wire === wire) this.pages.delete(id);
+    this.grants.clear();
+    this.emit();
+  }
+  disconnectExternal(browser: string, preserve = false) {
+    if (browser !== chromeId) throw new Error('该外部浏览器尚未接入');
+    const pending = this.pending;
+    this.pending = undefined;
+    pending?.controller.abort(new Error('已取消连接 Chrome'));
+    const wire = this.wire;
+    if (wire) { this.clearWire(wire); wire.close(); }
+    if (!preserve) this.saveConnection(false);
+    this.emit();
+  }
+  async connectExternal(browser: string, address: string | undefined, reconnect: boolean, signal: AbortSignal): Promise<void> {
+    signal.throwIfAborted();
+    this.lifetime.signal.throwIfAborted();
+    if (browser !== chromeId) throw new Error('该外部浏览器尚未接入');
+    if (reconnect) this.disconnectExternal(browser, true);
+    if (this.wire?.connected) return;
+    if (this.pending) return abortable(this.pending.result, signal);
+    const root = address ? debuggerRoot(address) : this.address;
+    const controller = new AbortController();
+    const deadline = AbortSignal.any([controller.signal, this.lifetime.signal, signal, AbortSignal.timeout(65_000)]);
+    const result = this.authorizeExternal(root, deadline).finally(() => {
+      if (this.pending?.controller === controller) { this.pending = undefined; this.emit(); }
+    });
+    this.pending = { controller, result };
+    this.emit();
+    await result;
+  }
+  private async authorizeExternal(root: string | undefined, signal: AbortSignal) {
+    const detected = this.window.chromeEndpoint();
+    let origin = root;
+    let endpoint: string | undefined;
+    if (origin) {
+      try { endpoint = str((await metadata(this.network, origin, signal)).webSocketDebuggerUrl); }
+      catch (error) { if (!detected) throw error; origin = undefined; }
     }
-    const created = obj(await metadata(this.network, root, '/json/new?' + encodeURIComponent(destination), 'PUT'));
-    if (typeof created.webSocketDebuggerUrl !== 'string') throw new Error('Chrome 未创建页面');
-    return this.rememberDebug({
-      id: String(created.id), title: String(created.title ?? ''), url: String(created.url ?? destination),
-      driver: { kind: 'managed', socket: created.webSocketDebuggerUrl, root }, ...owner,
-    }, id);
+    endpoint ??= detected;
+    if (!endpoint) throw new Error('没有可连接的 Chrome 调试端点，请在 Chrome 的 chrome://inspect/#remote-debugging 开启远程调试');
+    let wire: Wire | undefined;
+    try {
+      wire = await Wire.connect(this.window, endpoint, signal);
+      await wire.send('Target.setDiscoverTargets', { discover: true }, undefined, signal);
+      signal.throwIfAborted();
+      this.address = origin;
+      this.saveConnection(true);
+    } catch (error) {
+      wire?.close();
+      if (signal.aborted && signal.reason?.name !== 'TimeoutError') throw signal.reason;
+      throw new Error('Chrome 调试连接未建立。请在 Chrome 中确认授权后重试', { cause: error });
+    }
+    const active = wire;
+    this.wire = active;
+    active.onClose = () => this.clearWire(active);
+    active.onEvent = (method, params) => {
+      for (const [id, page] of this.pages) {
+        if (page.driver.kind !== 'external' || page.driver.wire !== active) continue;
+        if (method === 'Target.targetInfoChanged' && obj(params.targetInfo).targetId === page.driver.targetId) {
+          const tab = externalTab(params.targetInfo);
+          if (tab) this.location(page, tab.title, tab.url);
+          else { this.pages.delete(id); this.emit(); }
+        }
+        if (method === 'Target.targetDestroyed' && params.targetId === page.driver.targetId ||
+          method === 'Target.detachedFromTarget' && params.sessionId === page.driver.cdpSession) {
+          this.pages.delete(id);
+          this.emit();
+        }
+      }
+    };
+    await this.pairExtension();
+    this.emit();
+  }
+  private pairExtension() {
+    const wire = this.wire;
+    if (!wire?.connected || !this.bridge.ready || this.bridge.has(this.extension)) return Promise.resolve();
+    if (this.pairing) return this.pairing;
+    clearTimeout(this.pairRetry);
+    this.pairRetry = undefined;
+    this.pairing = (async () => {
+      const signal = AbortSignal.any([this.lifetime.signal, AbortSignal.timeout(3500)]);
+      try {
+        const { targetInfos } = await wire.send('Target.getTargets', {}, undefined, signal);
+        const targets = new Set(array(targetInfos).flatMap(info => typeof obj(info).targetId === 'string' ? [String(obj(info).targetId)] : []));
+        const extension = await this.bridge.locate(targets, signal);
+        if (this.wire === wire && extension && this.bridge.has(extension)) { this.extension = extension; this.emit(); }
+      } catch { /* CDP still works while the extension is unavailable. */ }
+    })().finally(() => {
+      this.pairing = undefined;
+      if (this.wire?.connected && this.bridge.ready && !this.bridge.has(this.extension)) {
+        this.pairRetry = setTimeout(() => { void this.pairExtension(); }, 3000);
+        this.pairRetry.unref();
+      }
+    });
+    return this.pairing;
+  }
+  private connected(id: unknown): Wire {
+    if (id !== chromeId || !this.wire?.connected) throw new Error('外部 Chrome 连接不可用');
+    return this.wire;
+  }
+  private async inventory(wire: Wire, signal: AbortSignal) {
+    await this.pairExtension();
+    const extension = this.extension;
+    if (wire !== this.wire || !this.bridge.has(extension)) throw new Error('当前 Chrome 连接需要配套扩展');
+    return { extension, state: await this.bridge.call<ExtensionInventory>(extension, 'inventory', {}, signal) };
+  }
+  private async attach(grant: BrowserGrant, targetId: string, signal: AbortSignal): Promise<Target> {
+    const existing = [...this.pages.values()].find(page => page.driver.kind === 'external' &&
+      page.driver.targetId === targetId && page.driver.grant === grant.id);
+    if (existing) return existing;
+    const key = grant.id + ':' + targetId;
+    const pending = this.attachJobs.get(key);
+    if (pending) return abortable(pending, signal);
+    const active = (async () => {
+      const { targetInfo } = await grant.wire.send('Target.getTargetInfo', { targetId }, undefined, signal);
+      const tab = externalTab(targetInfo);
+      if (!tab) throw new Error('Chrome 页面已关闭或不可读取');
+      const reply = await grant.wire.send('Target.attachToTarget', { targetId, flatten: true }, undefined, signal);
+      const cdpSession = string(reply.sessionId, 'Chrome 标签页调试连接');
+      if (grant.wire !== this.wire || !this.grants.has(grant.id) || signal.aborted) {
+        void grant.wire.send('Target.detachFromTarget', { sessionId: cdpSession }).catch(() => {});
+        throw new Error('外部窗口授权已失效');
+      }
+      return this.remember({ ...tab, sessionId: grant.sessionId, homeWorkspaceId: grant.homeWorkspaceId, id: randomUUID(),
+        driver: { kind: 'external', wire: grant.wire, targetId, cdpSession, grant: grant.id } });
+    })().finally(() => this.attachJobs.delete(key));
+    this.attachJobs.set(key, active);
+    return active;
+  }
+
+  private grant(id: unknown, owner?: Owner): BrowserGrant {
+    const grant = typeof id === 'string' ? this.grants.get(id) : undefined;
+    if (!grant || grant.wire !== this.wire || !grant.wire.connected || owner && !sameOwner(grant, owner)) {
+      throw new Error('外部窗口或共享范围不属于当前会话');
+    }
+    if (grant.extension && !this.bridge.has(grant.extension)) throw new Error('外部浏览器共享已断开，请重新共享');
+    return grant;
+  }
+  private windowGrant(id: unknown, owner: Owner): BrowserGrant {
+    const grant = this.grant(id, owner);
+    if (grant.kind !== 'window') throw new Error('此操作需要窗口级授权');
+    return grant;
+  }
+  private async cdpWindow(wire: Wire, targetId: string, signal: AbortSignal): Promise<number> {
+    const result = await wire.send('Browser.getWindowForTarget', { targetId }, undefined, signal);
+    if (typeof result.windowId !== 'number') throw new Error('无法确定目标所在的 Chrome 窗口');
+    return result.windowId;
+  }
+  private async matchNativeWindow(grant: BrowserGrant, state: ExtensionInventory, signal: AbortSignal): Promise<number | undefined> {
+    if (grant.nativeWindow !== undefined) return grant.nativeWindow;
+    const existing = [...this.pages.values()].flatMap(page => page.driver.kind === 'external' && page.driver.grant === grant.id
+      ? [page.driver.targetId] : []);
+    const candidate = state.tabs.find(tab => existing.includes(tab.target));
+    if (candidate && await this.cdpWindow(grant.wire, candidate.target, signal).catch(() => undefined) === grant.cdpWindow) {
+      return grant.nativeWindow = candidate.windowId;
+    }
+    for (const window of state.windows) {
+      const tab = state.tabs.find(tab => tab.windowId === window.id);
+      if (tab && await this.cdpWindow(grant.wire, tab.target, signal).catch(() => undefined) === grant.cdpWindow) {
+        return grant.nativeWindow = window.id;
+      }
+    }
+  }
+  private async scopedTabs(grant: BrowserGrant, state: ExtensionInventory, signal: AbortSignal): Promise<ExtensionTab[]> {
+    if (grant.kind === 'tab') return state.tabs.filter(tab => tab.id === grant.selector);
+    if (grant.kind === 'group') return state.tabs.filter(tab => tab.groupId === grant.selector);
+    const window = await this.matchNativeWindow(grant, state, signal);
+    return state.tabs.filter(tab => tab.windowId === window);
+  }
+  private async checkExternalPage(page: Target, signal: AbortSignal) {
+    const driver = page.driver;
+    if (driver.kind !== 'external') return;
+    const grant = this.grant(driver.grant);
+    if (grant.extension) {
+      const state = await this.bridge.call<ExtensionInventory>(grant.extension, 'inventory', {}, signal);
+      if ((await this.scopedTabs(grant, state, signal)).some(tab => tab.target === driver.targetId)) return;
+      throw new Error('Chrome 标签页已移出所授权的范围');
+    }
+    if (await this.cdpWindow(grant.wire, driver.targetId, signal) !== grant.cdpWindow) {
+      throw new Error('Chrome 标签页已移出所授权的窗口');
+    }
+  }
+  private async externalList(owner: Owner, signal: AbortSignal) {
+    const wire = this.connected(chromeId);
+    const deadline = bounded(signal);
+    const live = this.bridge.has(this.extension) ? await this.inventory(wire, deadline) : undefined;
+    const windows = [];
+    for (const grant of this.grants.values()) {
+      if (grant.wire !== wire || !sameOwner(grant, owner) || grant.extension && !this.bridge.has(grant.extension)) continue;
+      const tabs = live ? await this.scopedTabs(grant, live.state, deadline) : undefined;
+      if (tabs) {
+        for (const tab of tabs) await this.attach(grant, tab.target, deadline).catch(() => {});
+      }
+      const targets = tabs && new Set(tabs.map(tab => tab.target));
+      const pages = [...this.pages.values()].filter(page => page.driver.kind === 'external' &&
+        page.driver.grant === grant.id && (!targets || targets.has(page.driver.targetId))).map(page => this.publicPage(page));
+      const groups = live?.state.groups.filter(group => tabs?.some(tab => tab.groupId === group.id)) ?? [];
+      windows.push({ id: grant.id, scope: grant.kind, tabs: pages, groups });
+    }
+    return { connections: [{ id: chromeId, name: 'Chrome', debugging: true, extension: Boolean(live), windows }] };
+  }
+  private async createWindow(wire: Wire, owner: Owner, url: string, signal: AbortSignal) {
+    const reply = await wire.send('Target.createTarget', { url: 'about:blank', newWindow: true }, undefined, signal);
+    const targetId = string(reply.targetId, 'Chrome 新建标签页');
+    const id = randomUUID();
+    try {
+      const cdpWindow = await this.cdpWindow(wire, targetId, signal);
+      if (wire !== this.wire) throw new Error('Chrome 连接已改变');
+      const grant: BrowserGrant = { ...owner, id, cdpWindow, kind: 'window', wire };
+      this.grants.set(id, grant);
+      const page = await this.attach(grant, targetId, signal);
+      if (url !== 'about:blank') await this.navigate(page.id, url, signal);
+      return { windowId: id, tab: this.publicPage(page) };
+    } catch (error) {
+      this.grants.delete(id);
+      for (const [pageId, page] of this.pages) if (page.driver.kind === 'external' && page.driver.grant === id) this.pages.delete(pageId);
+      await wire.send('Target.closeTarget', { targetId }).catch(() => {});
+      this.emit();
+      throw error;
+    }
+  }
+  private async windowTargets(grant: BrowserGrant, signal: AbortSignal) {
+    const { targetInfos } = await grant.wire.send('Target.getTargets', {}, undefined, signal);
+    const candidates = array(targetInfos).map(externalTab).filter((tab): tab is ExternalTab => tab !== undefined);
+    const targets = await Promise.all(candidates.map(async tab => {
+      const id = await this.cdpWindow(grant.wire, tab.id, signal).catch(() => undefined);
+      return id === grant.cdpWindow ? tab.id : undefined;
+    }));
+    return targets.filter((id): id is string => id !== undefined);
+  }
+  private async windowAction(wire: Wire, args: Obj, owner: Owner, signal: AbortSignal) {
+    const action = args.action;
+    if (action === 'create') return this.createWindow(wire, owner, webAddress(optionalString(args.url, '网址') ?? 'about:blank'), signal);
+    if (action !== 'focus' && action !== 'close') throw new Error('未知窗口操作');
+    const grant = this.windowGrant(args.windowId, owner);
+    if (this.bridge.has(this.extension)) {
+      const { extension, state } = await this.inventory(wire, signal);
+      const id = await this.matchNativeWindow(grant, state, signal);
+      if (!state.windows.some(window => window.id === id)) throw new Error('Chrome 窗口已关闭');
+      await this.bridge.call(extension, action === 'focus' ? 'window.focus' : 'window.close', { windowId: id }, signal);
+    } else {
+      if (grant.cdpWindow === undefined) throw new Error('该窗口的 Chrome 扩展连接已断开');
+      const targets = await this.windowTargets(grant, signal);
+      if (!targets.length) throw new Error('Chrome 窗口已关闭');
+      if (action === 'focus') await wire.send('Target.activateTarget', { targetId: targets[0] }, undefined, signal);
+      else for (const targetId of targets) await wire.send('Target.closeTarget', { targetId }, undefined, signal);
+    }
+    if (action === 'close') { this.grants.delete(grant.id); this.emit(); }
+    return { windowId: grant.id };
+  }
+  private async browserShare(wire: Wire, kind: BrowserGrant['kind'], context: ToolContext) {
+    const { extension } = await this.inventory(wire, bounded(context.signal));
+    const selected = await this.bridge.call<{ id: number; kind: string }>(extension, 'share',
+      { kind, title: context.session.name }, context.signal, 80_000);
+    if (selected.kind !== kind || !Number.isSafeInteger(selected.id)) throw new Error('Chrome 共享范围无效');
+    const { extension: active, state } = await this.inventory(wire, bounded(context.signal));
+    if (active !== extension) throw new Error('Chrome 扩展连接已改变');
+    const id = randomUUID();
+    const grant: BrowserGrant = { ...browserOwner(context), id, kind, wire, extension, selector: selected.id,
+      nativeWindow: kind === 'window' ? selected.id : undefined };
+    const tabs = await this.scopedTabs(grant, state, bounded(context.signal));
+    if (!tabs.length) throw new Error('所选的 Chrome 资源已不可用');
+    this.grants.set(id, grant);
+    this.emit();
+    return { windowId: id, scope: kind };
+  }
+  private async scopedTab(id: unknown, owner: Owner, state: ExtensionInventory, signal: AbortSignal) {
+    const page = this.get(this.pageInScope(string(id, '页面 ID'), owner));
+    const driver = page.driver;
+    if (driver.kind !== 'external') throw new Error('请选择外部 Chrome 标签页');
+    const grant = this.grant(driver.grant, owner);
+    const tab = (await this.scopedTabs(grant, state, signal)).find(item => item.target === driver.targetId);
+    if (!tab) throw new Error('Chrome 标签页已关闭或移出授权范围');
+    return { grant, tab, page };
+  }
+  private async tabAction(wire: Wire, args: Obj, owner: Owner, signal: AbortSignal) {
+    const { extension, state } = await this.inventory(wire, signal);
+    if (args.action === 'open') {
+      const grant = this.windowGrant(args.windowId, owner);
+      const windowId = await this.matchNativeWindow(grant, state, signal);
+      if (!state.windows.some(window => window.id === windowId)) throw new Error('Chrome 窗口已关闭');
+      const tab = await this.bridge.call<{ id: number }>(extension, 'tab.create',
+        { windowId, url: webAddress(optionalString(args.url, '网址') ?? 'about:blank') }, signal);
+      // Chrome can report the new tab before DevTools publishes the page target.
+      for (let attempt = 0; attempt < 4; attempt += 1) {
+        const next = await this.bridge.call<ExtensionInventory>(extension, 'inventory', {}, signal);
+        const target = next.tabs.find(item => item.id === tab.id && item.windowId === windowId);
+        if (target) return this.publicPage(await this.attach(grant, target.target, signal));
+        await abortable(new Promise(resolve => setTimeout(resolve, 150)), signal);
+      }
+      return { windowId: grant.id, tabId: tab.id };
+    }
+    const { tab, page, grant } = await this.scopedTab(args.id, owner, state, signal);
+    if (args.action === 'move') {
+      this.windowGrant(grant.id, owner);
+      const destination = this.windowGrant(args.windowId, owner);
+      const windowId = await this.matchNativeWindow(destination, state, signal);
+      if (!state.windows.some(window => window.id === windowId)) throw new Error('目标 Chrome 窗口已关闭');
+      const index = args.index ?? -1;
+      if (!Number.isSafeInteger(index) || Number(index) < -1) throw new Error('标签页位置无效');
+      await this.bridge.call(extension, 'tab.move', { tabId: tab.id, windowId, index }, signal);
+      if (page.driver.kind === 'external') page.driver.grant = destination.id;
+      this.emit();
+    } else if (args.action === 'focus' || args.action === 'close') {
+      await this.bridge.call(extension, 'tab.' + args.action, { tabId: tab.id }, signal);
+    } else throw new Error('未知标签页操作');
+    return { id: page.id };
+  }
+  private async groupAction(wire: Wire, args: Obj, owner: Owner, signal: AbortSignal) {
+    const { extension, state } = await this.inventory(wire, signal);
+    const grant = this.grant(args.windowId, owner);
+    const tabs = await this.scopedTabs(grant, state, signal);
+    const group = state.groups.find(item => item.id === args.groupId && tabs.some(tab => tab.groupId === item.id)
+      && state.tabs.every(tab => tab.groupId !== item.id || tabs.some(scoped => scoped.id === tab.id)));
+    if (args.action !== 'create' && !group) throw new Error('该标签组已关闭或未授权');
+    const properties = { title: args.title, color: args.color, collapsed: args.collapsed };
+    if (args.action === 'update') return this.bridge.call(extension, 'group.update', { groupId: group!.id, properties }, signal);
+    if (args.action === 'ungroup') return this.bridge.call(extension, 'group.ungroup', {
+      tabIds: tabs.filter(tab => tab.groupId === group!.id).map(tab => tab.id),
+    }, signal);
+    if (args.action === 'move') {
+      const index = args.index ?? -1;
+      if (!Number.isSafeInteger(index) || Number(index) < -1) throw new Error('分组位置无效');
+      return this.bridge.call(extension, 'group.move', { groupId: group!.id, index }, signal);
+    }
+    if (args.action !== 'create' && args.action !== 'add') throw new Error('未知标签组操作');
+    this.windowGrant(grant.id, owner);
+    if (!Array.isArray(args.tabs) || !args.tabs.length) throw new Error('请选择至少一个页面加入标签组');
+    const selected = [];
+    for (const id of new Set(args.tabs)) {
+      const { tab } = await this.scopedTab(id, owner, state, signal);
+      if (!tabs.some(authorized => authorized.id === tab.id)) throw new Error('请选择目标窗口内的标签页');
+      selected.push(tab.id);
+    }
+    const windowId = await this.matchNativeWindow(grant, state, signal);
+    if (group) return this.bridge.call(extension, 'group.add', { groupId: group.id, tabIds: selected }, signal);
+    return this.bridge.call(extension, 'group.create', { windowId, tabIds: selected, properties }, signal);
   }
 
   private async run<T>(id: string, action: (wire: PageCommands, page: Target) => Promise<T>, signal?: AbortSignal): Promise<T> {
     const page = this.get(id);
-    const abort = AbortSignal.any([this.lifetime.signal, AbortSignal.timeout(12_000), ...(signal ? [signal] : [])]);
-    abort.throwIfAborted();
+    const abort = bounded(signal ? AbortSignal.any([this.lifetime.signal, signal]) : this.lifetime.signal);
     const { driver } = page;
     if (driver.kind === 'embedded') return action({ send: (method, params) => {
       abort.throwIfAborted();
       return abortable(driver.page.command(method, params ?? {}), abort);
     } }, page);
-    if (driver.kind === 'external') return action({
-      send: (method, params) => driver.wire.send(method, params, driver.cdpSession, abort),
-    }, page);
-    const connection = await Wire.connect(this.window, driver.socket, abort);
-    try { return await action({ send: (method, params) => connection.send(method, params, undefined, abort) }, page) }
-    finally { connection.close() }
+    await this.checkExternalPage(page, abort);
+    return action({ send: (method, params) => driver.wire.send(method, params, driver.cdpSession, abort) }, page);
   }
+
   async focus(id: string, signal: AbortSignal): Promise<void> {
-    const { driver } = this.get(id);
-    if (driver.kind === 'external') await driver.wire.send('Target.activateTarget', { targetId: driver.targetId }, undefined, signal);
+    const page = this.get(id);
+    const { driver } = page;
+    if (driver.kind === 'external') {
+      await this.checkExternalPage(page, bounded(signal));
+      await driver.wire.send('Target.activateTarget', { targetId: driver.targetId }, undefined, signal);
+    }
     else await this.run(id, wire => wire.send('Page.bringToFront'), signal);
   }
   async reload(id: string, signal: AbortSignal): Promise<void> {
     await this.run(id, wire => wire.send('Page.reload'), signal);
   }
   async history(id: string, direction: number, signal: AbortSignal): Promise<void> {
-    await this.run(id, async (wire, page) => {
+    await this.run(id, async wire => {
       const { currentIndex, entries } = await wire.send('Page.getNavigationHistory');
       const entry = obj(array(entries)[Number(currentIndex) + direction]);
       if (typeof entry.id !== 'number') return;
       await wire.send('Page.navigateToHistoryEntry', { entryId: entry.id });
-      if (page.driver.kind === 'managed' && typeof entry.url === 'string') this.location(page, str(entry.title) ?? '', entry.url);
     }, signal);
   }
   async navigate(id: string, url: string, signal?: AbortSignal) {
@@ -559,150 +663,175 @@ export class Browser {
       return this.resources.create(name, Buffer.concat(chunks), this.toolKit.scope(context), mime);
     }, context.signal);
   }
-  async closePage(id: string, keepTab = false): Promise<void> {
+  closePage(id: string): void {
     const { driver } = this.get(id);
-    if (driver.kind === 'external') {
-      this.pages.delete(id);
-      this.emit();
-      try { await driver.wire.send('Target.detachFromTarget', { sessionId: driver.cdpSession }) }
-      catch (error) { if (driver.wire.connected) throw error }
-      return;
-    }
-    try {
-      if (driver.kind === 'embedded') driver.page.close();
-      else if (driver.kind !== 'debug' || !keepTab) await this.run(id, wire => wire.send('Page.close'));
-    } finally {
-      if (this.pages.delete(id)) this.emit();
-    }
+    if (driver.kind !== 'embedded') throw new Error('外部 Chrome 标签页由外部浏览器工具管理');
+    try { driver.page.close(); }
+    finally { if (this.pages.delete(id)) this.emit(); }
   }
   async close(): Promise<void> {
-    this.closing = true;
     this.lifetime.abort(new Error('浏览器 Growth 正在退出'));
-    const pending = [...this.external.values()].flatMap(connection => connection.pending ? [connection.pending.result] : []);
-    for (const id of this.external.keys()) this.disconnectExternal(id);
-    await this.launchTask?.catch(() => undefined);
-    await Promise.allSettled(pending);
-    const child = this.child;
-    this.child = undefined;
-    this.root = undefined;
+    const pending = this.pending?.result;
+    this.disconnectExternal(chromeId, true);
+    this.bridge.close();
     for (const { driver } of this.pages.values()) if (driver.kind === 'embedded') driver.page.close();
     this.pages.clear();
-    for (const ticket of this.choices.keys()) this.cancelChoice(ticket);
-    if (!child?.pid || child.exitCode !== null || child.signalCode !== null) return;
-    const exited = once(child, 'exit').catch(() => undefined);
-    child.kill();
-    const timer = setTimeout(() => child.kill('SIGKILL'), 1250);
-    timer.unref();
-    try { await exited } finally { clearTimeout(timer) }
+    await pending?.catch(() => {});
   }
 
   private install(): void {
     const text = { type: 'string' };
-    const number = { type: 'number' };
-    const checked = (args: Obj, context: ToolContext) => {
-      const page = this.get(string(args.id, '页面 ID'));
-      if (page.driver.kind === 'external' || page.sessionId || page.homeWorkspaceId) this.pageInScope(page.id, browserOwner(context));
-      return page;
-    };
-    const views = new Map<string, { id: string; turnId: string; page: string; url: string }>();
+    const number = { type: 'integer' };
+    const bool = { type: 'boolean' };
+    const connection = { connectionId: { ...text, enum: [chromeId] } };
+    const active = () => this.wire?.connected === true;
+    const extension = () => active() && this.bridge.has(this.extension);
+    const internal = (context?: ToolAvailability) => this.embedded(context);
+    const register = (value: Tool, enabled: NonNullable<Tool['enabled']>) => this.toolKit.register({ ...value, enabled });
+    const output = (value: unknown, page?: Target) => ({
+      ok: true, value, text: value === undefined ? '页面操作完成' : JSON.stringify(value),
+      views: page ? [{ type: 'webpage' as const, resource: page.id, name: page.title || page.url }] : undefined,
+    });
+    const views = new Map<string, { id: string; turn: string; page: string; url: string }>();
     const observe = (page: Target, context: ToolContext) => {
       const id = randomUUID();
       views.delete(context.session.id);
-      views.set(context.session.id, { id, turnId: context.turnId, page: page.id, url: page.url });
+      views.set(context.session.id, { id, turn: context.turnId, page: page.id, url: page.url });
       if (views.size > 128) views.delete(views.keys().next().value!);
       return id;
     };
-    this.toolKit.register(tool('browser_list', '列出当前会话可用的浏览器标签页和 ID，包括已关联的外部标签页。', {}, [], (_args, context) => ({
-      canRetry: true,
-      execute: () => {
-        const value = this.list(browserOwner(context));
-        return { ok: true, text: JSON.stringify(value), value };
-      },
-    }), true));
-    this.toolKit.register(tool('browser_open', '在运行端打开浏览器页面，返回共同使用的页面 ID。', { url: text }, [], (args, context) => {
+    const checked = (args: Obj, context: ToolContext, kind: Driver['kind']) => {
+      const page = this.get(this.pageInScope(string(args.id, '页面 ID'), browserOwner(context)));
+      if (page.driver.kind !== kind) throw new Error('页面与当前浏览器工具不匹配');
+      if (page.driver.kind === 'external' && page.driver.wire !== this.connected(args.connectionId)) {
+        throw new Error('页面与当前浏览器连接不匹配');
+      }
+      return page;
+    };
+
+    register(tool('internal_browser_list', '列出此会话的 Mokrew 内置标签页。', {}, [], (_args, context) => ({
+      canRetry: true, execute: () => output(this.list(browserOwner(context)).filter(page => page.backend === 'embedded')),
+    }), true), internal);
+    register(tool('internal_browser_open', '在 Mokrew 的原生浏览器 Dock 打开页面。', { url: text }, [], (args, context) => {
       const url = webAddress(optionalString(args.url, '网址') ?? 'about:blank');
-      const approval = requiresBrowserApproval(context);
+      const approval = Boolean(context.callId) && sessionPermissionMode(context.session) === 'approval';
       const id = approval ? 'tab-' + createHash('sha256').update(JSON.stringify([
         context.session.id, context.turnId, context.callIndex, context.callId, url,
       ])).digest('hex').slice(0, 32) : undefined;
-      return this.toolKit.plan(context, false, async () => {
-        const value = await this.open(url, browserOwner(context), id);
-        return { ok: true, text: JSON.stringify(value), value,
-          views: [{ type: 'webpage', resource: value.id, name: value.title || value.url }] };
+      return this.toolKit.plan(context, false, () => {
+        const page = this.open(url, context, id);
+        return output(page, this.get(page.id));
       }, id === undefined ? undefined : tabGrant(id, url));
-    }));
-    this.toolKit.register(tool('browser_read', '读取已连接页面的标题、网址和文字。', { id: text }, ['id'], (args, context) => {
-      const page = checked(args, context);
-      return { canRetry: true, execute: async () => {
-        const value = { ...await this.read(page.id, context.signal, true), viewId: observe(page, context) };
-        return { ok: true, text: JSON.stringify(value), value, summary: { viewId: value.viewId },
-          views: [{ type: 'webpage', resource: page.id, name: page.title || page.url }] };
-      } };
-    }, true));
-    this.toolKit.register(tool('browser_screenshot', '将同一浏览器页面截图保存为资源。', { id: text }, ['id'], (args, context) => {
-      const page = checked(args, context);
-      return { canRetry: true, execute: async () => {
-        const image = await this.screenshot(page.id, context.signal);
-        const asset = this.resources.create('浏览器.png', Buffer.from(image.base64, 'base64'), this.toolKit.scope(context));
-        const value = { viewId: observe(page, context), page: page.id };
-        return { ok: true, text: '截图资源 ' + asset.id, value, resources: [asset.id],
-          views: [{ type: 'webpage', resource: page.id, name: page.title || page.url }] };
-      } };
-    }, true));
-    const approval = (page: Target) => tabGrant(page.id, page.title || page.url);
-    const mutable = (name: string, description: string, fields: Obj, required: string[],
-      run: (id: string, args: Obj, context: ToolContext) => Promise<unknown>) => {
-      this.toolKit.register(tool(name, description, { id: text, ...fields }, ['id', ...required], (args, context) => {
-        const page = checked(args, context);
+    }), internal);
+    register(tool('internal_browser_close', '关闭当前会话的 Mokrew 内置标签页。', { id: text }, ['id'], (args, context) => {
+      const page = checked(args, context, 'embedded');
+      return this.toolKit.plan(context, false, () => { this.closePage(page.id); return output(undefined); }, tabGrant(page.id, page.url));
+    }), internal);
+
+    register(tool('external_browser_connect', '自动探测并连接外部 Chrome，等待用户在 Chrome 中确认。', {}, [], (_args, context) =>
+      this.toolKit.plan(context, true, async () => {
+        if (!this.candidate()) throw new Error('运行端没有可连接的外部浏览器');
+        await this.connectExternal(chromeId, undefined, false, context.signal);
+        return output({ connectionId: chromeId, status: 'connected' });
+      }), true), () => !active() && !this.pending && this.candidate());
+    register(tool('external_browser_list', '列出在线的外部浏览器连接及当前会话的窗口、标签页和分组。', {}, [], (_args, context) =>
+      this.toolKit.plan(context, true, async () => output(await this.externalList(browserOwner(context), context.signal))), true), active);
+    register(tool('external_browser_share', '在 Chrome 中请用户共享已有窗口、标签组或标签页。', {
+      ...connection, scope: { ...text, enum: ['window', 'group', 'tab'] },
+    }, ['connectionId', 'scope'], (args, context) => this.toolKit.plan(context, true, async () => {
+      const kind = args.scope;
+      if (kind !== 'window' && kind !== 'group' && kind !== 'tab') throw new Error('共享范围无效');
+      return output(await this.browserShare(this.connected(args.connectionId), kind, context));
+    }), true), extension);
+
+    const manage = (name: string, description: string, fields: Obj, required: string[], enabled: () => boolean,
+      execute: (wire: Wire, args: Obj, owner: Owner, signal: AbortSignal) => Promise<unknown>) => {
+      register(tool(name, description, { ...connection, ...fields }, ['connectionId', ...required], (args, context) => {
+        const wire = this.connected(args.connectionId);
         return this.toolKit.plan(context, false, async () => {
-          const value = await run(page.id, args, context);
-          return { ok: true, text: value === undefined ? '页面操作完成' : JSON.stringify(value), value,
-            views: [{ type: 'webpage', resource: page.id, name: page.title || page.url }] };
-        }, approval(page));
-      }));
+          if (!enabled() || wire !== this.connected(args.connectionId)) throw new Error('外部浏览器能力或连接已改变');
+          return output(await execute(wire, args, browserOwner(context), bounded(context.signal)));
+        });
+      }), enabled);
     };
-    mutable('browser_act', '在标签页执行一次导航、点击或文本输入。坐标点击使用当前轮次 browser_read 或 browser_screenshot 的 viewId。',
-      { action: { type: 'string', enum: ['navigate', 'click', 'type'] }, url: text, selector: text, x: number, y: number,
-        text, viewId: text }, ['action'], async (id, args, context) => {
-      if (args.action === 'click' && !args.selector) {
-        const view = views.get(context.session.id);
-        if (!view || view.id !== args.viewId || view.turnId !== context.turnId || view.page !== id || view.url !== this.get(id).url) {
-          throw new Error('请先观察当前页面，再用返回的 viewId 和坐标点击');
-        }
-      }
-      views.delete(context.session.id);
-      if (args.action === 'navigate') return this.navigate(id, string(args.url, '网址'), context.signal);
-      if (args.action === 'click') return this.click(id, args, context.signal);
-      if (args.action === 'type') return this.type(id, string(args.text, '文本'), context.signal);
-      throw new Error('未知浏览器动作');
-    });
-    mutable('browser_close', '关闭当前会话创建的本机托管标签页。', {}, [], async (id, _args, context) => {
-      const page = this.get(id);
-      if (page.driver.kind === 'external' || !page.sessionId || page.sessionId !== sessionOwner(context)) {
-        throw new Error('请选择本会话创建的托管标签页');
-      }
-      views.delete(context.session.id);
-      await this.closePage(id);
-    });
+    manage('external_browser_window', '新建、激活或关闭一个获授权的真实 Chrome 窗口。新建窗口归当前会话。', {
+      action: { ...text, enum: ['create', 'focus', 'close'] }, windowId: text, url: text,
+    }, ['action'], active, (wire, args, owner, signal) => this.windowAction(wire, args, owner, signal));
+    manage('external_browser_tab', '在授权的 Chrome 窗口打开、移动、激活或关闭标签页。', {
+      action: { ...text, enum: ['open', 'move', 'focus', 'close'] }, id: text, windowId: text, url: text, index: number,
+    }, ['action'], extension, (wire, args, owner, signal) => this.tabAction(wire, args, owner, signal));
+    manage('external_browser_group', '创建或调整真实 Chrome 标签组，支持添加标签页和解组。', {
+      action: { ...text, enum: ['create', 'update', 'add', 'move', 'ungroup'] }, windowId: text, groupId: number,
+      tabs: { type: 'array', items: text }, title: text, collapsed: bool, index: number,
+      color: { ...text, enum: ['grey', 'blue', 'red', 'yellow', 'green', 'pink', 'purple', 'cyan', 'orange'] },
+    }, ['action', 'windowId'], extension, (wire, args, owner, signal) => this.groupAction(wire, args, owner, signal));
+
+    for (const kind of ['internal', 'external'] as const) {
+      const prefix = kind + '_browser_';
+      const isExternal = kind === 'external';
+      const driver = isExternal ? 'external' : 'embedded';
+      const enabled = isExternal ? active : internal;
+      const fields = { id: text, ...(isExternal ? connection : {}) };
+      const required = isExternal ? ['connectionId', 'id'] : ['id'];
+      register(tool(prefix + 'read', '读取此浏览器标签页的标题、网址和正文。', fields, required, (args, context) => {
+        const page = checked(args, context, driver);
+        return this.toolKit.plan(context, true, async () => {
+          const value = { ...await this.read(page.id, context.signal, true), viewId: observe(page, context) };
+          return { ...output(value, page), summary: { viewId: value.viewId } };
+        });
+      }, true), enabled);
+      register(tool(prefix + 'screenshot', '截取此浏览器标签页的当前画面并保存为资源。', fields, required, (args, context) => {
+        const page = checked(args, context, driver);
+        return this.toolKit.plan(context, true, async () => {
+          const image = await this.screenshot(page.id, context.signal);
+          const asset = this.resources.create('浏览器.png', Buffer.from(image.base64, 'base64'), this.toolKit.scope(context));
+          return { ...output({ page: page.id, viewId: observe(page, context) }, page),
+            text: '截图资源 ' + asset.id, resources: [asset.id] };
+        });
+      }, true), enabled);
+      register(tool(prefix + 'act', '在此浏览器标签页导航、点击、输入、滚动或刷新。坐标点击使用当前轮读取或截图的 viewId。', {
+        ...fields, action: { ...text, enum: ['navigate', 'click', 'type', 'scroll', 'reload'] },
+        url: text, selector: text, x: { type: 'number' }, y: { type: 'number' }, delta: { type: 'number' }, text, viewId: text,
+      }, [...required, 'action'], (args, context) => {
+        const page = checked(args, context, driver);
+        return this.toolKit.plan(context, false, async () => {
+          if (args.action === 'click' && !args.selector) {
+            const view = views.get(context.session.id);
+            if (!view || view.id !== args.viewId || view.turn !== context.turnId || view.page !== page.id || view.url !== this.get(page.id).url) {
+              throw new Error('请先观察当前页面，再用返回的 viewId 和坐标点击');
+            }
+          }
+          views.delete(context.session.id);
+          const signal = context.signal;
+          if (args.action === 'navigate') return output(await this.navigate(page.id, string(args.url, '网址'), signal), page);
+          if (args.action === 'click') await this.click(page.id, args, signal);
+          else if (args.action === 'type') await this.type(page.id, string(args.text, '文本'), signal);
+          else if (args.action === 'scroll') await this.scroll(page.id, Number(args.delta) || 0, signal);
+          else if (args.action === 'reload') await this.reload(page.id, signal);
+          else throw new Error('未知浏览器操作');
+          return output(undefined, page);
+        }, tabGrant(page.id, page.title || page.url));
+      }), enabled);
+    }
   }
 }
 
-const scope = (owner: Browser, args: Record<string, unknown>, signal: AbortSignal) => args.session === undefined && args.homeWorkspace === undefined
+const scope = (owner: Browser, args: Obj, signal: AbortSignal) => args.session === undefined && args.homeWorkspace === undefined
   ? undefined : browserOwner(owner.context(args, signal));
-const pageId = (owner: Browser, args: Record<string, unknown>, signal: AbortSignal) =>
-  owner.pageInScope(string(args.id, '页面 ID'), scope(owner, args, signal));
+const pageId = (owner: Browser, args: Obj, signal: AbortSignal) =>
+  owner.exposedPage(string(args.id, '页面 ID'), owner.context(args, signal));
+
 export const browserOperations = {
   'browser.list': (owner, args, signal) => owner.list(scope(owner, args, signal)),
-  'browser.open': (owner, args, signal) => owner.open(optionalString(args.url, '网址'), scope(owner, args, signal)),
-  'browser.discover': (owner, args) => owner.discover(string(args.url, '调试地址')),
-  'browser.attach': (owner, args, signal) => owner.attach(string(args.url, '调试地址'), string(args.id, '标签页 ID'), scope(owner, args, signal)),
+  'browser.open': (owner, args, signal) => owner.open(optionalString(args.url, '网址') ?? 'about:blank', owner.context(args, signal)),
   'browser.external.connect': (owner, args, signal) => owner.connectExternal(string(args.browser, '浏览器'),
     optionalString(args.address, '调试地址'), args.reconnect === true, signal),
   'browser.external.disconnect': (owner, args) => owner.disconnectExternal(string(args.browser, '浏览器')),
-  'browser.external.tabs': (owner, args, signal) => owner.externalTabs(string(args.browser, '浏览器'), scope(owner, args, signal) ?? {}, signal),
-  'browser.external.attach': (owner, args, signal) => owner.attachExternal(string(args.ticket, '连接编号'), string(args.id, '标签页 ID'),
-    scope(owner, args, signal) ?? {}, signal),
-  'browser.external.cancel': (owner, args, signal) => owner.cancelChoice(string(args.ticket, '连接编号'), scope(owner, args, signal) ?? {}),
+  'browser.extension.install': owner => owner.installExtension(),
+  'browser.extension.join': (owner, args) => owner.joinExtension(string(args.extension, 'Chrome 扩展 ID')),
+  'browser.extension.next': (owner, args, signal) => owner.nextExtension(string(args.id, '扩展连接 ID'), signal),
+  'browser.extension.reply': (owner, args) => owner.replyExtension(string(args.id, '扩展连接 ID'), args.message),
+  'browser.extension.leave': (owner, args) => owner.leaveExtension(string(args.id, '扩展连接 ID')),
   'browser.focus': (owner, args, signal) => owner.focus(pageId(owner, args, signal), signal),
   'browser.reload': (owner, args, signal) => owner.reload(pageId(owner, args, signal), signal),
   'browser.history': (owner, args, signal) => owner.history(pageId(owner, args, signal), args.direction === 'back' ? -1 : 1, signal),
@@ -715,5 +844,5 @@ export const browserOperations = {
     owner.toolKit.path(owner.context(args, signal), args.path), signal),
   'browser.download': (owner, args, signal) => owner.download(pageId(owner, args, signal), string(args.url, '下载地址'), owner.context(args, signal)),
   'browser.scroll': (owner, args, signal) => owner.scroll(pageId(owner, args, signal), Number(args.delta) || 0, signal),
-  'browser.close': (owner, args, signal) => owner.closePage(pageId(owner, args, signal), args.keepTab === true),
+  'browser.close': (owner, args, signal) => owner.closePage(pageId(owner, args, signal)),
 } satisfies Operations<Browser>;

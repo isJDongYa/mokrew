@@ -204,7 +204,7 @@ export function createManagement(app: Workbench, dismiss: () => void) {
     select.append(...Object.entries(browserSearchEngines).map(([id, engine]) => new Option(engine.name, id)));
     const label = element('label', 'setting-row');
     label.append(element('span', '', app.tr('browserSearchEngine')), select);
-    pane.append(label);
+    pane.append(label, element('p', 'muted', app.tr('browserSearchEngineScope')));
     update = () => { if (!select.disabled) select.value = app.searchEngine };
     select.addEventListener('change', () => app.act(async () => {
       select.disabled = true;

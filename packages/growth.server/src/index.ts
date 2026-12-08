@@ -30,12 +30,15 @@ const webAssets = 'node_modules/@mokrew/growth.web/assets/';
 const vendor = createRequire(import.meta.url);
 const artBorderArchive = 'node_modules/@mokrew/growth.document.docx/assets/ooxml-art-borders/OfficeOpenXML-WordprocessingMLArtBorders.zip';
 let wordArtBorders: Record<string, Uint8Array> | undefined;
-function authorized(req: IncomingMessage, token: string): boolean {
-  const value = req.headers.authorization;
-  if (!value?.startsWith('Bearer ')) return false;
-  const sent = Buffer.from(value.slice(7));
+function matchesToken(value: string, token: string): boolean {
+  const sent = Buffer.from(value);
   const expected = Buffer.from(token);
   return sent.length === expected.length && timingSafeEqual(sent, expected);
+}
+
+function authorized(req: IncomingMessage, token: string): boolean {
+  const value = req.headers.authorization;
+  return Boolean(value?.startsWith('Bearer ') && matchesToken(value.slice(7), token));
 }
 
 function trustedOrigin(req: IncomingMessage): boolean {
@@ -131,7 +134,8 @@ function staticFile(path: string, response: ServerResponse, material: ServerPlat
   return true;
 }
 
-function handle(entries: ServerEntries, token: string, httpEnabled: boolean, material: ServerPlatform['material'], ready: () => boolean) {
+function handle(entries: ServerEntries, token: string, httpEnabled: boolean, material: ServerPlatform['material'], ready: () => boolean,
+  desktopHostToken?: string) {
   return async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     res.setHeader('x-content-type-options', 'nosniff');
     res.setHeader('referrer-policy', 'no-referrer');
@@ -157,11 +161,19 @@ function handle(entries: ServerEntries, token: string, httpEnabled: boolean, mat
     }
     if (!authorized(req, token) || !trustedOrigin(req)) { json(res, 401, { error: '连接身份或来源无效' }); return }
     try {
-      const source = entryName(req.headers['x-mokrew-entry'] ?? (httpEnabled ? 'web' : 'cli'));
-      if (!source) { json(res, 400, { error: '入口声明无效' }); return }
+      const fallback = httpEnabled ? 'web' : 'cli';
+      const entry = entryName(req.headers['x-mokrew-entry'] ?? fallback);
+      if (!entry) { json(res, 400, { error: '入口声明无效' }); return }
+      const desktop = req.headers['x-mokrew-desktop-host'];
+      const source = entry === 'desktop' && desktopHostToken && (typeof desktop !== 'string' || !matchesToken(desktop, desktopHostToken))
+        ? fallback : entry;
       if (req.method === 'POST' && path === '/api/action') {
         const document = record(await bodyOf(req));
         const action = string(document.action, '操作 ID');
+        if (httpEnabled && /^browser\.extension\.(join|next|reply|leave)$/u.test(action)) {
+          json(res, 403, { error: 'Chrome 扩展使用运行端本机连接' });
+          return;
+        }
         const result = await entries.client(source).dispatch(action, document.args ?? {}, cancellation.signal);
         json(res, 200, { result });
         return;
@@ -255,7 +267,7 @@ class RuntimeServer implements ServerEntry {
         socket = join(temp, 'runtime.sock');
       }
       const ready = () => this.listening !== undefined && !this.closing;
-      const local = await platform.listen(handle(this.entries, token, false, platform.material, ready), { path: socket });
+      const local = await platform.listen(handle(this.entries, token, false, platform.material, ready, options?.desktopHostToken), { path: socket });
       servers.push(local);
       if (process.platform !== 'win32') chmodSync(socket, 0o600);
 
@@ -267,7 +279,7 @@ class RuntimeServer implements ServerEntry {
         throw new Error('非本机监听需要 TLS 证书和私钥');
       }
       const tls = secure ? { cert: readFileSync(listener.cert!), key: readFileSync(listener.key!) } : undefined;
-      const server = await platform.listen(handle(this.entries, token, true, platform.material, ready),
+      const server = await platform.listen(handle(this.entries, token, true, platform.material, ready, listener.desktopHostToken),
         { host, port: listener.port ?? 4321 }, tls);
       servers.push(server);
 

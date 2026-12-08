@@ -125,6 +125,7 @@ export interface Input {
   prompt: string;
   model?: ModelSelection;
   source: Source;
+  entry?: import('./entries.js').EntryName;
   at: string;
 }
 export interface ResultView {

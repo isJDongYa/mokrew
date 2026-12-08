@@ -7,6 +7,7 @@ export interface ServerOptions {
   port?: number;
   cert?: string;
   key?: string;
+  desktopHostToken?: string;
 }
 
 export interface ServerAddress { pid: number; socket: string; url?: string }

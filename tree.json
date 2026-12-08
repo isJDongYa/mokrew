@@ -38,6 +38,7 @@
     "@mokrew/growth.files",
     "@mokrew/growth.terminals",
     "@mokrew/growth.browser",
+    "@mokrew/growth.web.tools",
     "@mokrew/growth.computer",
     "@mokrew/growth.mcp",
     "@mokrew/growth.settings",

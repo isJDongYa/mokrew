@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -49,6 +50,13 @@ async function checkTui() {
 }
 
 async function checkDesktop() {
+  const site = createServer((_request, response) => {
+    response.writeHead(200, { 'content-type': 'text/html' });
+    response.end('<title>Native browser fixture</title><p>Rendered by the packaged Electron browser.</p>');
+  });
+  site.listen(0, '127.0.0.1');
+  await once(site, 'listening');
+  const fixture = 'http://127.0.0.1:' + site.address().port;
   const profile = join(temp, 'profile');
   const child = spawn(executable, ['--headless', '--disable-gpu', '--remote-debugging-port=0', '--user-data-dir=' + profile],
     { env, stdio: ['ignore', 'ignore', 'pipe'] });
@@ -82,8 +90,18 @@ async function checkDesktop() {
         socket.send(JSON.stringify({ id, method, params }));
       });
     }
-    const evaluate = async expression => (await request('Runtime.evaluate', { expression, returnByValue: true })).result?.value;
+    const evaluate = async expression => (await request('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true })).result?.value;
     await waitFor(() => evaluate('Boolean(document.querySelector(".composer .configure-model"))'), '桌面工作台加载');
+    assert.deepEqual(await evaluate(`(async () => {
+      const { token, browserHostToken } = await window.mokrew.connection();
+      const headers = { authorization: 'Bearer ' + token, 'content-type': 'application/json', 'x-mokrew-entry': 'desktop' };
+      const visible = async extra => {
+        const response = await fetch('/api/action', { method: 'POST', headers: { ...headers, ...extra },
+          body: JSON.stringify({ action: 'tool.catalog', args: { clientEntry: 'desktop' } }) });
+        return (await response.json()).result.some(tool => tool.name === 'internal_browser_open');
+      };
+      return [await visible({}), await visible({ 'x-mokrew-desktop-host': browserHostToken })];
+    })()`), [false, true], '只有通过原生宿主身份校验的桌面入口有内置工具');
     const localFile = join(temp, 'local-reference.txt');
     writeFileSync(localFile, 'Local application file reference.');
     const { root } = await request('DOM.getDocument', {});
@@ -91,12 +109,21 @@ async function checkDesktop() {
     await request('DOM.setFileInputFiles', { nodeId, files: [localFile] });
     await waitFor(() => evaluate('Boolean(document.querySelector(\'.composer-attachment[data-reference-kind=file][data-hint="local-reference.txt"]\'))'),
       '桌面选择文件后保留本地路径引用');
+    await evaluate('document.querySelector("[data-rail-view=browser]").click()');
+    await waitFor(() => evaluate('Boolean(document.querySelector(".browser-address input"))'), '桌面打开原生浏览器 Dock');
+    await evaluate('(() => { const box = document.querySelector(".browser-address input"); box.value = '
+      + JSON.stringify(fixture) + '; box.form.requestSubmit(); })()');
+    await waitFor(() => evaluate('document.querySelector(".browser-tab-name")?.textContent.includes("Native browser fixture")'
+      + ' && !document.querySelector(".browser-native")?.hidden && !document.querySelector(".browser-preview")'), '原生页面由 Electron 加载');
+    assert.equal(await evaluate('Boolean(document.querySelector("[data-rail-view=external-browser-tabs]"))'), false);
     await evaluate('document.querySelector(".composer .configure-model").click()');
     await waitFor(() => evaluate('Boolean(document.querySelector("[data-preset-id=deepseek]"))'), '打包的提供商目录');
   } catch (error) {
     if (stderr) process.stderr.write(stderr);
     throw error;
   } finally {
+    site.closeAllConnections();
+    site.close();
     socket?.close();
     if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM');
     if (!await Promise.race([exited.then(() => true), delay(2500, false)])) {
@@ -108,6 +135,9 @@ async function checkDesktop() {
 
 try {
   const manifest = JSON.parse(readFileSync(join(program, 'package.json'), 'utf8'));
+  const chromeExtension = JSON.parse(readFileSync(join(program, 'node_modules/@mokrew/growth.browser/assets/chrome-extension/manifest.json'), 'utf8'));
+  assert.equal(chromeExtension.name, 'Mokrew');
+  assert.ok(chromeExtension.permissions.includes('nativeMessaging'));
   assert.equal(JSON.parse(call('version', '--json')), manifest.version);
   assert.match(call('provider', '--help'), /provider link/u);
   assert.equal(JSON.parse(call('status', '--json')).state, 'offline');

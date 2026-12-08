@@ -252,6 +252,10 @@ async function decide(context: Context, input: Input, decision: 'allow' | 'deny'
 export const commands = [
   command('status', '', '显示运行端和当前工作区、会话、草稿、授权、模型状态'),
   command('version', '', '显示 Mokrew 版本'),
+  command('browser setup', '', '准备随包提供的本地 Chrome 扩展', noArgs, async context => {
+    const result = await context.call<{ path: string }>('browser.extension.install');
+    return show(result, '在 Chrome 扩展程序页加载这个本地目录\n' + result.path);
+  }),
   command('workspace list', '', '列出工作区', noArgs, context =>
     list(context.numbered('workspaces', context.snapshot.workspaces), workspaceLabel, '没有工作区')),
   command('workspace add', '<目录>', '添加目录为工作区', one, async (context, input) => {

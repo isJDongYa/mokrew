@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width">
+  <title>Mokrew · Share browser resources</title>
+  <link rel="stylesheet" href="share.css">
+  <script type="module" src="share.js"></script>
+</head>
+<body>
+  <main>
+    <h1 id="heading">Mokrew</h1>
+    <p id="session"></p>
+    <form>
+      <label id="label" for="resource"></label>
+      <select id="resource" required></select>
+      <footer>
+        <button type="button" id="deny"></button>
+        <button type="submit" id="allow"></button>
+      </footer>
+    </form>
+    <p id="status" role="status"></p>
+  </main>
+</body>
+</html>

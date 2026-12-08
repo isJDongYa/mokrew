@@ -510,10 +510,8 @@ test('an abnormal exit retains identity and committed facts, recovers a stale lo
   assert.equal(existsSync(join(home, 'run', 'runtime.lock')), false);
 });
 
-test('local command and managed Chrome resources are released after the owning process crashes', async t => {
-  if (process.platform !== 'darwin') { t.skip('uses the macOS fixture Chrome installation'); return }
-  const chrome = process.env.MOKREW_CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
-  if (!existsSync(chrome)) { t.skip('Chrome fixture unavailable'); return }
+test('local command resources are released after the owning process crashes', async t => {
+  if (process.platform === 'win32') { t.skip('uses a POSIX Shell fixture'); return }
   const home = scratch(t);
   const data = join(home, 'state');
   const pidFile = join(home, 'fixture.pid');
@@ -526,13 +524,12 @@ test('local command and managed Chrome resources are released after the owning p
     const [area, state, command] = process.argv.slice(1);
     const tree = new RunningTree(state);
     const workspace = await tree.dispatch('workspace.add', { path: area });
-    await tree.dispatch('browser.open', { url: 'about:blank' });
     const args = { name: 'terminal_run', workspace: workspace.id, input: { command } };
     process.stdout.write('ready\\n');
     await tree.dispatch('tool.invoke', args);
   `;
   const owner = spawn(process.execPath, ['--input-type=module', '-e', source, home, data, command], {
-    env: { ...process.env, MOKREW_BROWSER_HEADLESS: '1', MOKREW_CHROME: chrome }, stdio: ['ignore', 'pipe', 'inherit'],
+    stdio: ['ignore', 'pipe', 'inherit'],
   });
   const exited = once(owner, 'exit');
   const waitFor = async condition => {
@@ -548,10 +545,6 @@ test('local command and managed Chrome resources are released after the owning p
       exited.then(() => { throw new Error('Fixture supervisor exited before startup') })]);
     await waitFor(() => existsSync(pidFile) && /^\d+$/u.test(readFileSync(pidFile, 'utf8')));
     const commandPid = Number(readFileSync(pidFile, 'utf8'));
-    const marker = join(data, 'profiles', 'chrome', 'DevToolsActivePort');
-    const [port] = readFileSync(marker, 'utf8').split('\n');
-    const url = 'http://127.0.0.1:' + port + '/json/version';
-    assert.equal((await fetch(url, { signal: AbortSignal.timeout(1000) })).status, 200);
     owner.kill('SIGKILL');
     await exited;
     await waitFor(() => {
@@ -559,10 +552,6 @@ test('local command and managed Chrome resources are released after the owning p
       catch (error) { if (error.code !== 'ESRCH') throw error; return true }
     });
     recovered = await Host.open(data);
-    await waitFor(async () => {
-      try { await fetch(url, { signal: AbortSignal.timeout(250) }); return false }
-      catch { return true }
-    });
     assert.deepEqual(await recovered.runtime.dispatch('browser.list'), []);
   } finally {
     if (owner.exitCode === null && owner.signalCode === null) { owner.kill('SIGKILL'); await exited }

@@ -241,7 +241,9 @@ async function main(argv: string[]): Promise<number> {
 
 const argv = process.argv.slice(2);
 try {
-  process.exitCode = await main(argv);
+  process.exitCode = argv[0] === '--chrome-native'
+    ? await (await import('./chrome-native.js')).chromeNative(argv.slice(1))
+    : await main(argv);
 } catch (error) {
   const message = errorText(error);
   const endOfOptions = argv.indexOf('--');

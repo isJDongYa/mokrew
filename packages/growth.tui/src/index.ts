@@ -9,7 +9,7 @@ const attachments = trait<Pick<FileEnvironment, 'readFileSync' | 'statSync'>>('s
 
 export function start(wiring: Wiring) {
   const entry = wiring.optional(client);
-  if (entry) return entry;
+  if (entry) return { ...entry, dispatch: (action: string, args?: unknown, signal?: AbortSignal) => entry.dispatch(action, args, signal, 'tui') };
   const framework = wiring.use(tuiFramework);
   const files = wiring.use(attachments);
   return {

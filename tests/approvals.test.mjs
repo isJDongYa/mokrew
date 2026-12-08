@@ -74,7 +74,7 @@ async function fixture(t, browserHost) {
   await runtime.dispatch('provider.set', { id: 'approval-fixture', protocol: 'openai-chat',
     url: 'http://127.0.0.1:' + server.address().port + '/v1', key: 'fake-key' });
   await runtime.dispatch('model.use', { modelId: 'approval-fixture' });
-  const entry = (action, data) => runtime.dispatch(action, data);
+  const entry = (action, data) => runtime.dispatch(action, data, undefined, browserHost ? 'desktop' : 'cli');
   const pending = async request => {
     const end = Date.now() + 14000;
     while (Date.now() < end) {
@@ -768,7 +768,7 @@ test('a browser tab shares approval for Agent actions and supports direct user f
   });
   const workspace = await f.workspace('approval-web-tab');
   const session = await f.session(workspace, 'approval', 'Browser tab boundaries');
-  const open = async () => await f.send(session, 'browser_open', { url: 'https://first.example.invalid/' });
+  const open = async () => await f.send(session, 'internal_browser_open', { url: 'https://first.example.invalid/' });
   const initial = await open();
   const card = await f.pending(initial);
   assert.equal(card.targets[0].capability, 'browser.tab');
@@ -781,8 +781,8 @@ test('a browser tab shares approval for Agent actions and supports direct user f
   const uploadPath = join(workspace.path, 'upload.txt');
   writeFileSync(uploadPath, 'fixture');
   const run = async (tool, args) => firstResult(await f.finish(await f.send(session, tool, { id, ...args })));
-  assert.ok((await run('browser_act', { action: 'navigate', url: 'https://second.example.invalid/another' })).ok);
-  const reading = await run('browser_read');
+  assert.ok((await run('internal_browser_act', { action: 'navigate', url: 'https://second.example.invalid/another' })).ok);
+  const reading = await run('internal_browser_read');
   assert.ok(reading.ok && reading.detailResource);
   const chunks = [];
   let cursor;
@@ -794,11 +794,11 @@ test('a browser tab shares approval for Agent actions and supports direct user f
     assert.ok(chunks.length < 20);
   } while (cursor);
   assert.equal(JSON.parse(chunks.join('')).value.text, pageText);
-  const staleView = await run('browser_act', { action: 'click', viewId: reading.summary.viewId, x: 10, y: 20 });
+  const staleView = await run('internal_browser_act', { action: 'click', viewId: reading.summary.viewId, x: 10, y: 20 });
   assert.equal(staleView.ok, false);
   assert.match(staleView.text, /先观察/u);
-  assert.ok((await run('browser_act', { action: 'click', selector: 'input' })).ok);
-  assert.ok((await run('browser_act', { action: 'type', text: 'fixture' })).ok);
+  assert.ok((await run('internal_browser_act', { action: 'click', selector: 'input' })).ok);
+  assert.ok((await run('internal_browser_act', { action: 'type', text: 'fixture' })).ok);
   assert.equal((await run('browser_upload', { selector: 'input', path: uploadPath })).ok, false);
   await f.entry('browser.upload', { session: session.id, id, selector: 'input', path: uploadPath });
   assert.ok(effects.some(item => item.method === 'DOM.setFileInputFiles' && item.id === id));
@@ -814,7 +814,7 @@ test('a browser tab shares approval for Agent actions and supports direct user f
   assert.equal(opened.length, 1);
 
   await f.entry('approval.revoke', { id: f.approvals()[0].id });
-  const req = await f.send(session, 'browser_act', { id, action: 'click', selector: 'input' });
+  const req = await f.send(session, 'internal_browser_act', { id, action: 'click', selector: 'input' });
   assert.equal((await f.pending(req)).targets[0].value, id);
   await f.entry('session.stop', { id: session.id });
 });

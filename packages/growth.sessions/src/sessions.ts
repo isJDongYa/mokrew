@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Catalog } from '@mokrew/contracts/catalog';
 import type { Operations } from '@mokrew/contracts/operations';
+import { entryName } from '@mokrew/contracts/entries';
 import type { Agent } from '@mokrew/growth.agent/agent';
 import { mimeOf } from '@mokrew/contracts/mime';
 import { reasoningFromContinuation } from '@mokrew/contracts/model-reasoning';
@@ -208,7 +209,7 @@ export class Sessions {
       id: 'workbench', name: '工作台', workspaceId: workspace?.id ?? home?.id ?? this.catalog.selected(),
       systemPrompt: '', queue: [], turns: [], createdAt: now(), updatedAt: now(),
     };
-    return { session: target, homeWorkspaceId: home?.id, turnId: randomUUID(), signal };
+    return { session: target, entry: entryName(args.clientEntry), homeWorkspaceId: home?.id, turnId: randomUUID(), signal };
   }
   modelForSession(id: string): ModelSelection | undefined { return this.get(id).model }
   setModelForSession(reference: string, selection: ModelSelection): ModelSelection {
@@ -274,7 +275,8 @@ export class Sessions {
       return { item, recorded: item.authorization };
     };
     if (decision === 'allow') {
-      const context: ToolContext = { session: source, turnId, callId, callIndex: toolsIn(turn).indexOf(call), authorization: request, signal };
+      const context: ToolContext = { session: source, entry: turn.input.entry, turnId, callId,
+        callIndex: toolsIn(turn).indexOf(call), authorization: request, signal };
       const planned = await this.agent.tool(call.name, call.input, context);
       const targets = approvalTargets(planned);
       if (!sameApprovalTargets(request.targets, targets) || Boolean(request.once) !== Boolean(planned.confirmOnce)) {
@@ -409,6 +411,7 @@ export class Sessions {
       const { references, contents } = resolveInputReferences(this, next, session, sender || undefined, data.references);
       if (!text.trim() && !references.length) throw new Error('需要消息正文或引用');
       const input: Input = { requestId, text, references, at: now(), source, model,
+        entry: source.kind === 'user' ? entryName(data.clientEntry) : originating?.input.entry,
         prompt: userPrompt(text, references, contents, source.kind === 'session' ? source.sessionId : undefined) };
       const nameFromFirstInput = mode === 'send' && session.name === unnamedSession
         && !session.turns.length && !session.queue.length && !next.receipts.some(item => item.sessionId === session.id);
@@ -667,7 +670,8 @@ export class Sessions {
       const call = currentStep.tools[index]!;
       if (call.state === 'done') continue;
       if (call.state !== 'pending') throw new Error('工具调用状态无效');
-      const context = { session: live, turnId: turn.id, callId: call.id, callIndex: toolsIn(snapshot).indexOf(call), authorization: call.authorization, signal };
+      const context = { session: live, entry: snapshot.input.entry, turnId: turn.id, callId: call.id,
+        callIndex: toolsIn(snapshot).indexOf(call), authorization: call.authorization, signal };
       let planned: PreparedTool | undefined;
       let planningError: string | undefined;
       let targets: ReturnType<typeof approvalTargets> | undefined;

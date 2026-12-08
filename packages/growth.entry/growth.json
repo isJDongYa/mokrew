@@ -186,13 +186,13 @@
         "operations": [
           "browser.list",
           "browser.open",
-          "browser.discover",
-          "browser.attach",
           "browser.external.connect",
           "browser.external.disconnect",
-          "browser.external.tabs",
-          "browser.external.attach",
-          "browser.external.cancel",
+          "browser.extension.install",
+          "browser.extension.join",
+          "browser.extension.next",
+          "browser.extension.reply",
+          "browser.extension.leave",
           "browser.focus",
           "browser.reload",
           "browser.history",
@@ -335,7 +335,9 @@
         "id": "mokrew.model",
         "version": 1,
         "interaction": "mixed",
-        "operations": ["snapshot"]
+        "operations": [
+          "snapshot"
+        ]
       }
     },
     {
@@ -480,7 +482,8 @@
   ],
   "environment": [],
   "dependencies": [
-    "mokrew.files"
+    "mokrew.files",
+    "mokrew.web.tools"
   ],
   "optionalDependencies": [],
   "actions": [

@@ -2305,8 +2305,6 @@ figure.pdf-geometry-preview figcaption { margin-block-start: 4px }
 .browser-address > .icon-button { flex: none; inline-size: 25px; min-block-size: 26px }
 .browser-address .browser-omnibox { flex: 1; min-inline-size: 0; border-radius: 5px; background: var(--canvas) }
 .browser-omnibox input { flex: 1; inline-size: 0; min-inline-size: 0; min-block-size: 25px }
-.browser-input input { flex: 1; min-inline-size: 0 }
-.browser-input { flex-wrap: nowrap }
 .browser-home { flex: 1; min-block-size: 0; overflow: auto; padding: clamp(20px, 18cqh, 116px) clamp(12px, 6cqw, 44px) 12px }
 .browser-home-search {
   display: flex;
@@ -2332,28 +2330,14 @@ figure.pdf-geometry-preview figcaption { margin-block-start: 4px }
 .external-browser-status[data-state="connecting"] { color: var(--warning) }
 .external-browser-status[data-state="connected"] { color: var(--success) }
 .external-browser-setup { display: grid; gap: 8px; min-inline-size: 0; max-inline-size: 560px }
-.external-browser-setup p, .external-browser-error, .external-tabs-message { margin: 0; overflow-wrap: anywhere }
+.external-browser-setup p, .external-browser-error { margin: 0; overflow-wrap: anywhere }
 .external-browser-settings input { flex: 1; min-inline-size: 0; font-family: var(--editor-font) }
 .external-browser-actions { flex-wrap: wrap }
 .external-browser-actions .primary-button { padding-inline: 12px }
 .external-browser-manual { color: var(--secondary); max-inline-size: 380px }
 .external-browser-manual form { display: grid; gap: 8px; margin-block-start: 8px }
 .external-browser-manual form button { justify-self: start }
-.external-tabs-panel { padding: 10px }
-.external-tabs-content { flex: none; display: grid; gap: 8px; min-inline-size: 0 }
-.external-tabs-caption { font-size: 12px; overflow-wrap: anywhere }
-.external-linked-tabs, .external-tab-providers { display: grid; gap: 3px; max-block-size: 200px; overflow: auto }
-.external-linked-tab { display: flex; align-items: center; gap: 4px }
-.external-linked-tab .flat-button { flex: 1; min-inline-size: 0; text-align: start; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
-.external-tab-providers button { text-align: start }
-.external-linked-tabs:empty, .external-tab-providers:empty, .external-tabs-message:empty, .external-browser-error:empty,
-.browser-connection-targets:empty { display: none }
-.external-tabs-message { font-size: 12px }
-.browser-connection-targets { display: grid; gap: 2px; max-block-size: 230px; overflow: auto }
-.browser-connection-targets .browser-connection-tab { display: grid; gap: 2px; min-inline-size: 0; text-align: start; overflow-wrap: anywhere }
-.browser-stage { flex: 1; min-block-size: 0; overflow: auto; display: flex; justify-content: center; padding: clamp(6px, 2cqw, 16px) }
-.browser-preview { display: block; align-self: flex-start; max-inline-size: 100%; block-size: auto; outline: 1px solid var(--line) }
-.browser-preview:focus-visible { outline: 2px solid var(--focus) }
+.external-browser-error:empty { display: none }
 @container dock (max-width: 275px) {
   .browser-address { gap: 0; padding-inline: 3px }
   .browser-address > .icon-button { inline-size: 22px }

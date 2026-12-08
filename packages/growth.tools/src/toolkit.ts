@@ -9,7 +9,8 @@ import { inlineToolResultBytes, now, record, sessionPermissionMode, string, tool
 import type { Store } from '@mokrew/storage';
 import { digest } from '@mokrew/trait';
 
-import type { PreparedTool, Tool, ToolContext } from '@mokrew/contracts/tool';
+import type { PreparedTool, Tool, ToolAvailability, ToolContext } from '@mokrew/contracts/tool';
+import type { EntryName } from '@mokrew/contracts/entries';
 import { inside, validateToolInput } from '@mokrew/contracts/tool';
 
 type Args = Record<string, unknown>;
@@ -87,23 +88,24 @@ export class ToolKit {
     if (this.tools.has(value.name)) throw new Error('重复的工具 ' + value.name);
     this.tools.set(value.name, value);
   }
-  available(mode: PermissionMode = 'full', session?: Pick<Session, 'parentId'>): ToolDescription[] {
-    return this.visibleTools(mode, session)
+  available(mode: PermissionMode = 'full', session?: Pick<Session, 'id' | 'parentId'>, entry?: EntryName): ToolDescription[] {
+    return this.visibleTools(mode, { session, entry })
       .map(({ name, description, parameters }) => ({ name, description, parameters }));
   }
-  private visibleTools(mode: PermissionMode, session?: Pick<Session, 'parentId'>): Tool[] {
+  private visibleTools(mode: PermissionMode, context: ToolAvailability): Tool[] {
     return [...this.tools.values()].filter(item => (mode !== 'read-only' || item.readOnly === true || item.readOnly === 'per-call') &&
-      !(session?.parentId && item.rootSessionOnly) && item.enabled?.() !== false);
+      !(context.session?.parentId && item.rootSessionOnly) && item.enabled?.(context) !== false);
   }
   catalogEntries(args: Args, signal: AbortSignal) {
-    const { session } = this.buildContext(args, signal);
+    const context = this.buildContext(args, signal);
+    const { session } = context;
     const mode = args.session ? sessionPermissionMode(session) : 'full';
-    return this.visibleTools(mode, session).map(({ name, description, parameters, readOnly }) =>
+    return this.visibleTools(mode, context).map(({ name, description, parameters, readOnly }) =>
       ({ name, description, parameters, readOnly: readOnly === true }));
   }
   async prepare(name: string, args: Args, context: ToolContext): Promise<PreparedTool & { readOnly: boolean }> {
     const value = this.tools.get(name);
-    if (!value || value.enabled?.() === false || (value.rootSessionOnly && context.session.parentId)) {
+    if (!value || value.enabled?.(context) === false || (value.rootSessionOnly && context.session.parentId)) {
       throw new Error('当前会话的工具不可用 ' + name);
     }
     // The session runner supplies a call ID. Direct tool invocations are explicit user actions.

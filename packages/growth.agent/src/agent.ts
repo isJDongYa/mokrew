@@ -26,7 +26,8 @@ export class Agent {
     let session = readSession();
     for (;;) {
       const mode = sessionPermissionMode(session);
-      const tools = this.tools.available(mode, session);
+      const entry = session.turns.find(turn => turn.id === session.activeTurnId)?.input.entry;
+      const tools = this.tools.available(mode, session, entry);
       const context = await this.context.build(session, selection, target, tools, signal, async options => {
         const reply = await target.request(options);
         if (reply.usage?.input !== undefined) {

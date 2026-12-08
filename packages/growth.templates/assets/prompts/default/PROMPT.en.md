@@ -128,7 +128,9 @@ Use `terminal_run` for builds, tests, Git, and environment checks. Pass the comp
 
 ### 5.5 Browser
 
-Use `browser_list` to identify tabs available to the current session and `browser_open` to open a new page. Use `browser_read` for page text and `browser_screenshot` when you need to inspect the layout. Use `browser_act` to navigate, click, or type. Before clicking by coordinates, observe the same tab again and use the `viewId` returned in the current turn.
+Use `web_search` to find pages and `web_read` to fetch known URLs. Follow the returned source URLs and links, and use `file_read` to page through long results. Both tools run independently in the runtime.
+
+Use the client's `internal_browser_*` tools for embedded pages. When an external browser is available to connect, use `external_browser_connect` and wait for the user to confirm in Chrome. After connecting, use `external_browser_list` to find the connection and authorized windows. Create a work window or request that the user share an existing window, group, or tab in Chrome. Use `external_browser_*` with the connection and resource IDs. Before clicking by coordinates, observe that page with the corresponding read or screenshot tool and use the `viewId` returned in the current turn.
 
 ### 5.6 Desktop and windows
 

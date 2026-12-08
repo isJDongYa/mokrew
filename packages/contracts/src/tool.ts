@@ -1,8 +1,10 @@
 import { isAbsolute, relative, sep } from 'node:path';
 import type { ApprovalTarget, Session, ToolAuthorization, ToolDescription, ToolResult } from './schema.js';
+import type { EntryName } from './entries.js';
 
 export interface ToolContext {
   session: Session;
+  entry?: EntryName;
   homeWorkspaceId?: string;
   turnId: string;
   callId?: string;
@@ -16,6 +18,11 @@ export interface PreparedTool {
   approvalTargets?: ApprovalTarget[];
   confirmOnce?: boolean;
   execute(): Promise<ToolResult> | ToolResult;
+}
+export interface ToolAvailability {
+  session?: Pick<Session, 'id' | 'parentId'>;
+  entry?: EntryName;
+  homeWorkspaceId?: string;
 }
 
 export class ToolExecutionError extends Error {
@@ -31,7 +38,7 @@ export interface Tool extends ToolDescription {
   prepare: Prepare;
   readOnly?: boolean | 'per-call';
   rootSessionOnly?: boolean;
-  enabled?: () => boolean;
+  enabled?: (context?: ToolAvailability) => boolean;
 }
 
 export function sessionOwner(context: ToolContext): string | undefined {

@@ -192,7 +192,7 @@ export function createBrowserView(app: Workbench, tab: Tab, host: HTMLElement): 
   const owner = toolOwnerKey(tab);
   const scope = toolOwnerArgs(tab);
   const api = <T>(action: string, args: Record<string, unknown> = {}, signal?: AbortSignal) => app.api<T>(action, { ...args, ...scope }, signal);
-  const sessionPages = () => (app.state?.browser ?? []).filter(page => !page.externalBrowser && toolOwnerKey(page) === owner);
+  const sessionPages = () => (app.state?.browser ?? []).filter(page => page.backend === 'embedded' && toolOwnerKey(page) === owner);
   host.classList.add('browser-view');
   const header = element('div', 'tabrow browser-header');
   const tabs = element('div', 'tabs browser-tabs');
@@ -216,28 +216,18 @@ export function createBrowserView(app: Workbench, tab: Tab, host: HTMLElement): 
   search.append(query, find);
   home.append(search);
   const native = element('div', 'browser-native');
-  const stage = element('div', 'browser-stage');
-  const image = element('img', 'preview-image browser-preview');
-  stage.append(image);
-  image.tabIndex = 0;
-  image.setAttribute('aria-label', app.tr('browser'));
   const selection = app.storage(':browser-page:' + owner);
   let selected = localStorage.getItem(selection) ?? undefined;
   let placed: { id: string; stamp: string } | undefined;
   let placementFrame = 0;
   let lastTabs = '';
   let displayed: string | undefined;
-  let reading = false;
   let opening = false;
   let closed = false;
-  let cssWidth = 0;
-  let cssHeight = 0;
 
   const activePage = () => sessionPages().find(page => page.id === selected);
-  const mode = (page = activePage()) => !page || page.url === 'about:blank' ? 'home'
-    : page.backend === 'embedded' && app.nativeBrowser ? 'native' : 'preview';
+  const mode = (page = activePage()) => !page || page.url === 'about:blank' ? 'home' : 'native';
   function remember(id?: string): void {
-    if (id !== selected) image.removeAttribute('src');
     selected = id;
     if (id) localStorage.setItem(selection, id); else localStorage.removeItem(selection);
   }
@@ -271,30 +261,9 @@ export function createBrowserView(app: Workbench, tab: Tab, host: HTMLElement): 
     if (app.nativeBrowser && !placementFrame && !closed) placementFrame = requestAnimationFrame(positionNative);
   }
 
-  const screenshot = async () => {
-    if (!root.isConnected || reading || !selected || closed || mode() !== 'preview') return;
-    const id = selected;
-    reading = true;
-    try {
-      const state = await api<{ width?: number; height?: number; url: string; title: string }>('browser.read', { id });
-      if (id !== selected || closed) return;
-      const reply = await api<{ base64: string }>('browser.screenshot', { id });
-      if (id !== selected || closed) return;
-      image.src = 'data:image/png;base64,' + reply.base64;
-      image.alt = state.title || state.url;
-      cssWidth = state.width ?? image.naturalWidth;
-      cssHeight = state.height ?? image.naturalHeight;
-      if (document.activeElement !== path) path.value = state.url === 'about:blank' ? '' : state.url;
-    } catch (error) {
-      if (id !== selected || closed) return;
-      image.removeAttribute('src');
-      image.alt = error instanceof Error ? error.message : String(error);
-    } finally { reading = false }
-  };
-  const refresh = () => { void screenshot() };
   const selectedAction = (action: string, args: Record<string, unknown> = {}) => {
     const id = selected;
-    if (id) app.act(async () => { await api(action, { id, ...args }); refresh() });
+    if (id) app.act(async () => { await api(action, { id, ...args }); await app.refresh(); update(); });
   };
   const navigate = (url: string) => {
     const id = selected;
@@ -363,7 +332,7 @@ export function createBrowserView(app: Workbench, tab: Tab, host: HTMLElement): 
         openPathPicker(app, { kind: 'file', title: app.tr('pickerFile'), accept: app.tr('upload'), workspace,
           extra: field(app.tr('selector'), selector),
           confirm: ([path]) => api('browser.upload', { id, workspace, path, selector: selector.value }),
-          accepted: refresh });
+          accepted: update });
       } },
     ]);
   }, 'wrench');
@@ -408,18 +377,6 @@ export function createBrowserView(app: Workbench, tab: Tab, host: HTMLElement): 
     current?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }
 
-  const line = element('form', 'panel-toolbar browser-input');
-  const text = input(app.tr('pageInput'));
-  const send = element('button', 'flat-button', app.tr('send')); send.type = 'submit';
-  line.append(text, send);
-  line.addEventListener('submit', event => {
-    event.preventDefault();
-    const id = selected;
-    if (id) app.act(async () => {
-      await api('browser.type', { id, text: text.value });
-      text.value = ''; refresh();
-    });
-  });
   form.addEventListener('submit', event => {
     event.preventDefault();
     navigate(addressUrl(path.value, app.searchEngine));
@@ -429,18 +386,7 @@ export function createBrowserView(app: Workbench, tab: Tab, host: HTMLElement): 
     const text = query.value.trim();
     if (text) navigate(browserSearchUrl(app.searchEngine, text));
   });
-  image.addEventListener('click', event => {
-    const box = image.getBoundingClientRect();
-    const x = (event.clientX - box.x) * (cssWidth || image.naturalWidth) / box.width;
-    const y = (event.clientY - box.y) * (cssHeight || image.naturalHeight) / box.height;
-    selectedAction('browser.click', { x, y });
-  });
-  image.addEventListener('wheel', event => {
-    if (!selected) return;
-    event.preventDefault();
-    selectedAction('browser.scroll', { delta: event.deltaY });
-  }, { passive: false });
-  root.append(form, line, home, native, stage); host.append(root);
+  root.append(form, home, native); host.append(root);
 
   const resize = app.nativeBrowser ? new ResizeObserver(schedulePosition) : undefined;
   const changes = app.nativeBrowser ? new MutationObserver(schedulePosition) : undefined;
@@ -479,7 +425,6 @@ export function createBrowserView(app: Workbench, tab: Tab, host: HTMLElement): 
     lastTabs = value;
     renderTabs(list);
     home.hidden = display !== 'home';
-    line.hidden = stage.hidden = display !== 'preview';
     native.hidden = display !== 'native';
     back.disabled = forward.disabled = reload.disabled = !page;
     tools.hidden = display === 'home';
@@ -487,9 +432,7 @@ export function createBrowserView(app: Workbench, tab: Tab, host: HTMLElement): 
       path.value = page?.url === 'about:blank' ? '' : page?.url ?? '';
     }
     displayed = selected;
-    refresh();
   }
-  const tick = window.setInterval(refresh, 1100);
   update();
   return {
     key: '', header, update,
@@ -501,7 +444,6 @@ export function createBrowserView(app: Workbench, tab: Tab, host: HTMLElement): 
     }),
     dispose: () => {
       closed = true;
-      clearInterval(tick);
       cancelAnimationFrame(placementFrame);
       hideNative();
       resize?.disconnect(); changes?.disconnect();

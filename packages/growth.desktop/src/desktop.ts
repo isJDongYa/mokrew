@@ -15,6 +15,7 @@ let owner: Host | undefined;
 let window: BrowserWindow | undefined;
 let closing = false;
 const browser = new DesktopBrowser();
+const desktopHostToken = randomUUID();
 
 function prepareDesktopData(): void {
   if (app.commandLine.hasSwitch('user-data-dir')) return;
@@ -41,10 +42,10 @@ async function windowConnection(): Promise<{ url: string; token: string; local: 
   }
   // Workbench drafts and preferences are scoped to the browser origin.
   try {
-    owner = await Host.open(directory, { browserHost: browser });
+    owner = await Host.open(directory, { browserHost: browser, desktopHostToken });
   } catch (error) {
     if (!(error instanceof Error && 'code' in error && error.code === 'EADDRINUSE')) throw error;
-    owner = await Host.open(directory, { port: 0, browserHost: browser });
+    owner = await Host.open(directory, { port: 0, browserHost: browser, desktopHostToken });
   }
   return { url: owner.address.url!, token: owner.token, local: true };
 }
@@ -89,7 +90,7 @@ async function launch(): Promise<void> {
   });
   ipcMain.handle('mokrew/connection', event => {
     authorize(event);
-    return { token: connection.token, local: connection.local, browserHost: Boolean(owner) };
+    return { token: connection.token, local: connection.local, browserHostToken: owner ? desktopHostToken : undefined };
   });
   ipcMain.handle('mokrew/word-spelling', (event, word: unknown, language: unknown) => {
     authorize(event);

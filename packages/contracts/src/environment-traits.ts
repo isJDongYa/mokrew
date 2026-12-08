@@ -9,7 +9,8 @@ export const processSand = trait<ProcessEnvironment>('sand.process', 'mixed', 's
 export const processProbe = trait<Pick<ProcessEnvironment, 'probeCommand'>>('sand.process.probe', 'call', 'probeCommand');
 export const programSand = trait<ProgramEnvironment>('sand.programs', 'mixed', 'programHost', 'programCandidates', 'inspectProgram', 'shellLaunch');
 export const net = trait<NetworkEnvironment>('sand.network', 'stream', 'request');
-export const windowSand = { ...trait<WindowEnvironment>('sand.window', 'mixed', 'startChrome', 'debugPage', 'chromeEndpoint', 'openEmbedded'), version: 3 };
+export const windowSand = { ...trait<WindowEnvironment>('sand.window', 'mixed',
+  'hasEmbedded', 'chromeCandidate', 'prepareChromeExtension', 'debugPage', 'chromeEndpoint', 'openEmbedded'), version: 4 };
 export const canvasSand = trait<CanvasEnvironment>('sand.canvas', 'call', 'context');
 export const credential = trait<CredentialEnvironment>('sand.credentials', 'call', 'get', 'put');
 export const managedCredential = trait<ManagedCredentialEnvironment>('sand.credentials', 'call', 'get', 'put', 'remove');

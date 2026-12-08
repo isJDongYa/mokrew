@@ -19,13 +19,13 @@
     "@mokrew/contracts": "0.5.0"
   },
   "devDependencies": {
-    "@mokrew/growth.environment": "0.5.0",
     "@mokrew/growth": "0.5.0",
     "@mokrew/growth.resources": "0.5.0",
     "@mokrew/growth.tools": "0.5.0"
   },
   "files": [
     "dist",
+    "assets",
     "src",
     "growth.json"
   ]

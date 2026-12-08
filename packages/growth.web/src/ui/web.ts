@@ -27,12 +27,11 @@ import type { EditorLocation, EditorState } from './editor.js';
 import { createManagement, defaultPreferences } from './management.js';
 import type { ManagementPage, Preferences, SettingsSection } from './management.js';
 import { openPathPicker } from './path-picker.js';
-import { openExternalTabs } from './browser-connection.js';
 import type { WordPrintSettings } from './office-print.js';
 
 declare global {
   interface Window { flushMokrewWorkbench?: () => Promise<void>; mokrew?: {
-    connection(): Promise<{ token: string; local: boolean; browserHost: boolean }>;
+    connection(): Promise<{ token: string; local: boolean; browserHostToken?: string }>;
     localFilePath?(file: File): string;
     wordPrintPdf(): Promise<Uint8Array>;
     wordPrinters(): Promise<{ name: string; displayName: string }[]>;
@@ -120,9 +119,14 @@ export class Workbench {
   private eventSignal?: AbortController;
   private offline = false;
   localRuntime = false;
-  nativeBrowser = false;
+  private browserHostToken?: string;
+  get nativeBrowser() { return this.browserHostToken !== undefined }
   private get entry() { return window.mokrew ? 'desktop' : 'web' }
-  private headers() { return { authorization: 'Bearer ' + this.token, 'x-mokrew-entry': this.entry } }
+  private headers() {
+    const headers: Record<string, string> = { authorization: 'Bearer ' + this.token, 'x-mokrew-entry': this.entry };
+    if (this.browserHostToken) headers['x-mokrew-desktop-host'] = this.browserHostToken;
+    return headers;
+  }
   state?: Snapshot;
   private layout: WindowLayout = graphicalLayout();
   private content: WindowContent = { editors: {} };
@@ -145,7 +149,6 @@ export class Workbench {
   private draggedFile?: string;
   private preview?: HTMLElement;
   private management?: ReturnType<typeof createManagement>;
-  private externalTabPanel?: ReturnType<typeof openExternalTabs>;
   private managementReturn?: HTMLElement;
   private compact = false;
 
@@ -389,7 +392,7 @@ export class Workbench {
     this.act(async () => {
       const desktop = await window.mokrew?.connection().catch(() => undefined);
       this.localRuntime = desktop?.local === true;
-      this.nativeBrowser = desktop?.browserHost === true;
+      this.browserHostToken = desktop?.browserHostToken;
       const token = desktop?.token || sessionStorage.getItem('mokrew-token');
       if (!token) { this.showLogin(); return }
       try { await this.signIn(token) } catch (error) { this.showLogin(error) }
@@ -505,7 +508,6 @@ export class Workbench {
     this.renderStatus();
     for (const window of this.windows.values()) window.panel.update?.();
     this.management?.update();
-    this.externalTabPanel?.update();
   }
   private updateMovedFiles(): boolean {
     const key = this.storage(':file-revision');
@@ -634,7 +636,7 @@ export class Workbench {
     const page = find();
     if (!page) throw new Error(this.tr('resourceUnavailable'));
     if (page.externalBrowser) await this.api('browser.focus', { ...toolOwnerArgs(owner), id });
-    else {
+    else if (this.nativeBrowser) {
       this.mutate({ type: 'show', window: 'browser' });
       this.windows.get('browser')?.panel.selectPage?.(id);
     }
@@ -968,18 +970,6 @@ export class Workbench {
     if (saved?.isConnected) saved.focus({ preventScroll: true });
     else gear?.focus({ preventScroll: true });
   }
-  showExternalTabs(browserId?: string): void {
-    if (this.externalTabPanel) { this.externalTabPanel.close(); return }
-    const owner = this.requireToolOwner();
-    if (this.management) this.closeManagement();
-    const anchor = activity.querySelector<HTMLButtonElement>('[data-rail-view="external-browser-tabs"]');
-    if (!anchor) throw new Error(this.tr('viewUnavailable'));
-    anchor.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-    anchor.focus({ preventScroll: true });
-    let closed = false;
-    const panel = openExternalTabs(this, anchor, owner, () => { closed = true; this.externalTabPanel = undefined }, browserId);
-    if (!closed) this.externalTabPanel = panel;
-  }
   private windowLabel(window: WindowKind): string {
     return this.tr(windowEntries.find(item => item.id === window)!.label);
   }
@@ -988,6 +978,7 @@ export class Workbench {
     const extensions = this.content.extension || this.state?.extensions.entries.some(entry => entry.views.length);
     return windowEntries.filter(entry => {
       if (entry.id === 'growth') return Boolean(extensions);
+      if (entry.id === 'browser' && !this.nativeBrowser) return false;
       if (entry.id === 'approvals') return this.state?.available.actions.includes('approval.revoke');
       return enabled.has(entry.feature);
     });
@@ -1008,7 +999,6 @@ export class Workbench {
     });
   }
   private renderActivity(): void {
-    this.externalTabPanel?.close();
     const previous = (document.activeElement as HTMLElement | null)?.dataset.railView;
     const shown = new Set(displayedDocks(this.layout, this.compact).map(dock => dock.window));
     const navigation = element('div', 'rail-main');
@@ -1026,13 +1016,6 @@ export class Workbench {
       });
       if (entry.id === 'files' || entry.id === 'editor') navigation.append(element('div', 'rail-separator'));
       navigation.append(control);
-    }
-    if (this.state?.available.actions.includes('browser.external.tabs')) {
-      const external = button(this.tr('externalTabs'), () => this.act(() => this.showExternalTabs()), 'external-link');
-      external.dataset.railView = 'external-browser-tabs';
-      external.setAttribute('aria-haspopup', 'dialog');
-      external.setAttribute('aria-expanded', 'false');
-      navigation.append(external);
     }
     const resetLayout = button(this.tr('restoreDefaultLayout'),
       () => this.mutate({ type: 'reset', sideWidth: defaultSideWidth() }), 'panels-top-left');
@@ -1425,7 +1408,9 @@ export class Workbench {
       this.windows.clear();
     }
     this.compact = innerWidth < compactWidth;
-    const docks = displayedDocks(this.layout, this.compact);
+    const browserDocks = this.nativeBrowser ? [] : this.layout.docks.filter(dock => dock.window === 'browser').map(dock => dock.id);
+    const layout = browserDocks.length ? changeWindowLayout(this.layout, { type: 'hide', docks: browserDocks }) : this.layout;
+    const docks = displayedDocks(layout, this.compact);
     this.renderActivity(); this.renderStatus();
     const nodes = document.createDocumentFragment();
     if (!docks.length) nodes.append(element('p', 'empty-dock-actions muted', this.tr('showWorkbenchWindow')));

@@ -1,0 +1,22 @@
+{
+  "id": "mokrew.web.tools",
+  "version": "0.5.0",
+  "entry": "./dist/index.js",
+  "provides": [],
+  "needs": [{
+    "trait": {
+      "id": "mokrew.tools", "version": 1, "interaction": "mixed",
+      "operations": ["available", "prepare", "compactResult", "scope", "setOutput", "register", "path", "plan", "output"]
+    }
+  }, {
+    "trait": {
+      "id": "mokrew.settings", "version": 1, "interaction": "call", "operations": ["apply", "protect", "snapshot"]
+    }
+  }],
+  "environment": [{
+    "trait": { "id": "sand.network", "version": 1, "interaction": "stream", "operations": ["request"] }
+  }],
+  "dependencies": [],
+  "optionalDependencies": [],
+  "tools": ["web_search", "web_read"]
+}

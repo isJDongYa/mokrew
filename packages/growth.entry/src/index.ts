@@ -1,7 +1,7 @@
 import { browser, documentState, environment, extensions, mcp, modelSnapshot, peers, resources, session, settings, templates, terminals, toolkit, workspace } from '@mokrew/contracts/domain';
 import { record } from '@mokrew/contracts/schema';
 import type { Operation } from '@mokrew/contracts/operations';
-import type { EventCursor } from '@mokrew/contracts/entries';
+import type { EntryName, EventCursor } from '@mokrew/contracts/entries';
 import type { Peers } from '@mokrew/growth.peers/peers';
 import type { Resources } from '@mokrew/growth.resources/resources';
 import type { Store } from '@mokrew/storage';
@@ -32,7 +32,7 @@ function project(state: Sources, version: string, data: Store, tree: Tree, actio
   };
 }
 export interface Entry {
-  dispatch(action: string, params?: unknown, signal?: AbortSignal): Promise<unknown>;
+  dispatch(action: string, params?: unknown, signal?: AbortSignal, source?: EntryName): Promise<unknown>;
   snapshot(): ReturnType<typeof project> & { cursor: EventCursor };
   cursor(): EventCursor;
   subscribe(listener: (cursor: EventCursor) => void): () => void;
@@ -58,6 +58,7 @@ export function start(wiring: Wiring, { tree, store, version }: GrowthContext): 
   const unsubscribe = [owner.session.subscribe(publish), owner.browser.subscribe(publish), owner.terminals.subscribe(publish),
     owner.environment.subscribe(publish)];
   const actions = new Map<string, Operation>();
+  const clientBound = new Set(['message.send', 'tool.catalog', 'tool.invoke']);
   const snapshot = () => ({ ...project(owner, version, store, tree, [...actions.keys()]), cursor: cursor() });
   for (const { trait: contract } of wiring.declaration.needs.filter(item => item.trait.id.endsWith('.operations'))) {
     const bound = wiring.use(contract as Trait<Record<string, Operation>>);
@@ -74,11 +75,12 @@ export function start(wiring: Wiring, { tree, store, version }: GrowthContext): 
     return { ...live, cursor: cursor() };
   });
   return {
-    async dispatch(action, params = {}, signal = new AbortController().signal) {
+    async dispatch(action, params = {}, signal = new AbortController().signal, source = 'cli') {
       signal.throwIfAborted();
       const invoke = actions.get(action);
       if (!invoke) throw new Error('未知操作 ' + action);
-      return invoke(record(params), signal);
+      const args = record(params);
+      return invoke(clientBound.has(action) || action.startsWith('browser.') ? { ...args, clientEntry: source } : args, signal);
     },
     snapshot,
     cursor,
