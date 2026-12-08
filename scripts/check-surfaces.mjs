@@ -34,6 +34,8 @@ const lastReasoning = '\nFinally I will confirm the visible answer.';
 const homeInput = 'Review the referenced project. Please write a plan.';
 const homeTitle = '项目审查计划';
 const queuedFixture = 'Hold the current test turn until stopped.';
+const riskFixture = 'Remove the isolated approval fixture directory.';
+const riskCommand = 'rm -r approval-fixture-directory';
 try {
   const runtime = host.runtime;
   const workspace = await runtime.dispatch('workspace.add', { name: 'Surface fixture', path: home });
@@ -1446,6 +1448,7 @@ try {
         ['document_open', { path: 'sample1.docx' }],
         ['session_read_turns', { session: nested.id }],
       ] : [];
+      if (userText === riskFixture) input.push(['terminal_run', { command: riskCommand }]);
       const delta = input.length ? {
         content: conversationReply,
         reasoning_content: 'Check the execution before composing the answer.',
@@ -2399,6 +2402,24 @@ try {
   await evaluate(`${customEditor}.getDomNode().closest('.editor-pane').querySelector('.editor-tools button:last-child').click()`);
   await until(() => readFileSync(customPrompt.path, 'utf8').includes('Edited in the workbench.'), 'custom prompt saves to its language file');
   console.log('System prompt library searches and folds directory rows, opens read-only bundled files, and saves custom language files');
+
+  const riskFolder = join(home, 'approval-fixture-directory');
+  mkdirSync(riskFolder);
+  const riskChat = await runtime.dispatch('session.new', { name: 'Terminal approval fixture', workspace: workspace.id, permissionMode: 'full' });
+  await openChat(riskChat.id);
+  const riskRequest = await runtime.dispatch('message.send', { session: riskChat.id, text: riskFixture });
+  const riskCard = 'document.querySelector("[data-approval-card]:not([hidden])")';
+  await until(() => evaluate(`Boolean(${riskCard})`), 'full mode displays the high-risk terminal approval');
+  assert.ok(existsSync(riskFolder));
+  assert.match(await evaluate(`${riskCard}.querySelector('.session-approval-title').textContent`), /请求单次授权|One-time approval required/u);
+  assert.match(await evaluate(`${riskCard}.querySelector('[data-approval-allow]').getAttribute('aria-label')`), /仅允许本次|Allow once/u);
+  assert.ok(await evaluate(`${riskCard}.querySelector('.session-approval-target').textContent.includes(${JSON.stringify(riskCommand)})
+    && Array.from(${riskCard}.querySelectorAll('.session-approval-select')).every(control => control.hidden)`));
+  await evaluate(`${riskCard}.querySelector('[data-approval-allow]').click()`);
+  const riskResult = await runtime.dispatch('message.wait', { requestId: riskRequest.requestId });
+  assert.equal(riskResult.receipt.state, 'complete');
+  assert.equal(existsSync(riskFolder), false);
+  console.log('Full mode displays a one-time terminal approval and executes the command after confirmation');
 
   const other = await fetch(root + '/json/new?about%3Ablank', { method: 'PUT' }).then(result => result.json());
   await runtime.dispatch('browser.close', { id: attached.id });

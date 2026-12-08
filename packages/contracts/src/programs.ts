@@ -34,7 +34,12 @@ export function programSupports(role: EnvironmentRole, program: ProgramProbe): b
 export interface EnvironmentCandidate extends ProgramLocation, ProgramProbe {
   registered?: boolean;
 }
-export interface ShellLaunch { path: string; args: string[]; env: Record<string, string | undefined> }
+export interface ShellLaunch {
+  path: string;
+  args: string[];
+  env: Record<string, string | undefined>;
+  windowsVerbatimArguments?: boolean;
+}
 export type ProgramDefaults = Partial<Record<ProgramKind, string>>;
 export interface EnvironmentPreferences {
   revision: number;

@@ -1,4 +1,4 @@
-import { approvalDecision, approvalOptions, pendingApproval } from '@mokrew/workbench/session-ui';
+import { approvalDecision, approvalLabels, approvalOptions, pendingApproval } from '@mokrew/workbench/session-ui';
 import type { ApprovalTarget, Session, ToolAuthorization, ToolCall, Turn } from '@mokrew/contracts/schema';
 import { approvalCapability, describeTool } from './conversation-tools.js';
 import { button, element, icon } from './dom.js';
@@ -88,8 +88,10 @@ export function createApprovalCard(app: Workbench) {
     if (!session || !next) { active = undefined; return false }
     if (active?.request.id === next.request.id) return true;
     active = next;
-    title.textContent = app.tr(next.request.once ? 'confirmSessionStop' : 'approvalRequired');
-    allow.textContent = app.tr(next.request.once ? 'confirmStopAction' : 'approvalAllow');
+    const confirmation = approvalLabels(next);
+    title.textContent = app.tr(confirmation.title);
+    allow.textContent = app.tr(confirmation.allow);
+    allow.setAttribute('aria-label', allow.textContent);
     targetControl.hidden = scopeControl.hidden = Boolean(next.request.once);
     const description = describeTool(app, session, next.call);
     operation.textContent = description.title;

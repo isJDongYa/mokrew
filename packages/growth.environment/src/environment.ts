@@ -100,7 +100,8 @@ export class Environment {
     const [shell, node] = await Promise.all([this.resolve(prefs, 'shell', workspaceId, signal),
       this.resolve(prefs, 'node', workspaceId, signal)]);
     if (!shell) throw new Error('未找到可用的 Shell，请在管理中心的环境页检查可用程序');
-    return { launch: this.programs.shellLaunch(shell, node, command), shell, node };
+    const forCommand = (source: string) => this.programs.shellLaunch(shell, node, source);
+    return { launch: this.programs.shellLaunch(shell, node, command), shell, node, forCommand };
   }
 
   track(role: EnvironmentRole, program: EnvironmentCandidate, workspaceId?: string): () => void {

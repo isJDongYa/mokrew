@@ -168,12 +168,13 @@ export class FileTools {
       const search = string(args.search, '查找文本');
       if (typeof args.replacement !== 'string') throw new Error('替换文本无效');
       const replacement = args.replacement;
-      return tools.plan(context, false, () => {
+      return tools.plan(context, false, async () => {
         const original = files.readFileSync(path);
         const content = readText(path, original).text;
         if (!content.includes(search)) throw new Error('文件中没有匹配文本');
         const updated = args.all === true ? content.split(search).join(replacement) : content.replace(search, () => replacement);
-        return tools.prepare('file_write', { path, mode: 'replace', content: updated, version: args.version ?? versionOf(original) }, context).execute();
+        const write = await tools.prepare('file_write', { path, mode: 'replace', content: updated, version: args.version ?? versionOf(original) }, context);
+        return write.execute();
       }, [{ kind: 'file', value: path }]);
     }));
     const searchFields = { path: text, query: text, include: text, exclude: text, caseSensitive: boolean };

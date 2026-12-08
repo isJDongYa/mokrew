@@ -350,7 +350,7 @@ test('directory system prompts retain their ID when moved and existing chats ren
     if (prompts.length === 1) {
       began.resolve();
       await release.promise;
-      return called('terminal_run', {});
+      return called('terminal_run', { command: 'pwd' });
     }
     return text('Completed');
   });

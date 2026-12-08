@@ -3,7 +3,7 @@ import type { Catalog } from '@mokrew/contracts/catalog';
 import type { FileEnvironment, ProcessEnvironment } from '@mokrew/contracts/environment';
 import type { Operations } from '@mokrew/contracts/operations';
 import type { ShellLaunch } from '@mokrew/contracts/programs';
-import { record, sessionPermissionMode, string } from '@mokrew/contracts/schema';
+import { errorText, record, sessionPermissionMode, string } from '@mokrew/contracts/schema';
 import type { ToolResult } from '@mokrew/contracts/schema';
 import { sessionOwner, tool, ToolExecutionError } from '@mokrew/contracts/tool';
 import type { ToolKit } from '@mokrew/growth.tools/toolkit';
@@ -11,8 +11,12 @@ import type { Environment } from '@mokrew/growth.environment/environment';
 import type { ToolContext } from '@mokrew/contracts/tool';
 import type { CapturedText } from '@mokrew/growth.resources/resources';
 import type { IPty } from 'node-pty';
-import { runtimeQueries, runtimeQuery } from './runtime-query.js';
+import { parseCmd } from './cmd-syntax.js';
+import { checkNativeShell } from './native-shell-policy.js';
+import type { NativeShellSyntax } from './native-shell-syntax.js';
+import { parsePowerShell } from './powershell-syntax.js';
 import { checkShell } from './shell-policy.js';
+import { inspectNativeRisk, inspectShellCommand, type Risk } from './shell-risk.js';
 
 type CommandExit = { code: number | null; signal: string | null };
 
@@ -21,9 +25,9 @@ function shellRun(processes: ProcessEnvironment, launch: ShellLaunch, cwd: strin
 Promise<CommandExit> {
   signal.throwIfAborted();
   return new Promise((resolveResult, reject) => {
-    const child = processes.startCommand(launch.path, launch.args, cwd, launch.env);
+    const child = processes.startCommand(launch.path, launch.args, cwd, launch.env, launch.windowsVerbatimArguments);
     if (child.pid && track) child.once('close', track());
-    const abort = () => { if (child.connected) child.disconnect() };
+    const abort = () => { if (child.connected) child.send('cancel', () => {}) };
     const end = () => signal.removeEventListener('abort', abort);
     let result: CommandExit | undefined;
     let failure: Error | undefined;
@@ -88,45 +92,74 @@ export class Terminals {
     readonly context: (args: Record<string, unknown>, signal: AbortSignal) => ToolContext,
     probe: ProcessEnvironment['probeCommand']) {
     tools.register(tool('terminal_run',
-      '执行本地 Shell 命令，包括 Git 查询、管道、条件链和多行命令。省略 command 时查询环境，默认返回工作区、运行环境、用户名和时间。queries 可组合查询，which 配合 programs 批量查程序路径。只读和授权模式可自动执行通过检查的命令。',
+      '执行完整的本地 Shell 命令，支持管道、条件链和多行输入。所有会话模式都检查整条命令并拦截明确禁止的操作。只读模式只执行已判定为只读的命令，授权模式对其余操作请求授权，完全模式对高风险或无法核实的命令请求单次授权。',
       {
-        command: { ...text, description: '完整的 Shell 命令。通过检查的只读命令使用可移植的 Shell 语法。' },
-        cwd: { ...text, description: '命令的工作目录，默认使用会话工作区。' },
+        command: { ...text, description: '使用运行端选定 Shell 的完整命令。Windows 支持 PowerShell 和 CMD，macOS 和 Linux 支持 POSIX 命令。' },
+        cwd: { ...text, description: '命令的工作目录。默认使用会话的本地工作区，虚拟工作区须提供实际目录的绝对路径。' },
         timeoutMs: { type: 'integer', minimum: 1, maximum: 4_294_967_295 },
-        queries: { type: 'array', items: { type: 'string', enum: runtimeQueries } },
-        programs: { type: 'array', items: text, description: 'which 要查询的程序名列表。' },
-      }, [], (args, context) => {
-      if (args.command === undefined) {
-        if (args.cwd !== undefined || args.timeoutMs !== undefined) throw new Error('cwd 和 timeoutMs 需要和 command 一起传入');
-        return tools.plan(context, true, runtimeQuery(files, this.workspace(context), args));
-      }
-      if (args.queries !== undefined || args.programs !== undefined) throw new Error('每次调用请选择执行命令或查询环境');
+      }, ['command'], async (args, context) => {
       const command = string(args.command, '终端命令');
+      const mode = context.callId === undefined ? 'full' : sessionPermissionMode(context.session);
+      if (command.length > 128_000 || command.includes('\0')) throw new Error('命令超出可检查的长度或包含空字符');
       const workspace = this.workspace(context);
       const cwd = args.cwd ?? workspace?.path;
+      if (cwd === undefined) throw new Error('当前会话没有默认工作目录，请提供实际目录的绝对 cwd');
       const target = tools.path(context, cwd);
       if (!this.files.statSync(target).isDirectory()) throw new Error('工作目录不可用');
       const timeout = args.timeoutMs;
       if (timeout !== undefined && (typeof timeout !== 'number' || !Number.isInteger(timeout) || timeout < 1 || timeout > 4_294_967_295)) {
         throw new Error('timeoutMs 必须是有效的正整数');
       }
-      const mode = context.callId === undefined ? 'full' : sessionPermissionMode(context.session);
-      const operation = mode === 'approval' ? createHash('sha256').update(JSON.stringify([target, command])).digest('hex') : undefined;
-      const pending = mode === 'approval' && context.authorization?.targets.some(item => item.kind === 'operation' && item.value === operation);
-      const checked = mode === 'full' || pending ? undefined : checkShell(files, probe, command, target, workspace?.path ?? target);
-      if (mode === 'read-only' && checked && 'reason' in checked) throw new Error('只读模式拦截命令。' + checked.reason);
+      const workspaceId = context.session.workspaceId;
+      const prepared = await this.environment.prepareShell(workspaceId, command, context.signal);
+      const kind = prepared.shell.shell;
+      if (kind === 'cmd' && target.startsWith('\\\\')) throw new Error('CMD 工作目录需要本地驱动器路径，UNC 目录请使用 PowerShell');
+      let risk: Risk | undefined;
+      let native: NativeShellSyntax | undefined;
+      let parsed: ReturnType<typeof inspectShellCommand>['parsed'];
+      if (context.callId !== undefined) {
+        if (kind === 'powershell') {
+          try { native = await parsePowerShell(processes, prepared.launch, command, context.signal) }
+          catch (error) {
+            context.signal.throwIfAborted();
+            const fallback = inspectShellCommand(command).risk;
+            risk = fallback?.action === 'block' ? fallback : { action: 'confirm', reason: errorText(error) };
+          }
+        } else if (kind === 'cmd') native = parseCmd(command);
+        else ({ parsed, risk } = inspectShellCommand(command));
+        if (native && (kind === 'powershell' || kind === 'cmd')) risk = inspectNativeRisk(kind, native);
+      }
+      if (risk?.action === 'block') throw new Error('危险命令已拦截。' + risk.reason);
+      if (mode === 'read-only' && risk) throw new Error('只读模式拦截命令。' + risk.reason);
+      const confirmOnce = risk?.action === 'confirm' || context.authorization?.once === true;
+      const operation = mode === 'approval' || confirmOnce
+        ? createHash('sha256').update(JSON.stringify([target, command, kind, prepared.shell.path])).digest('hex') : undefined;
+      let checked: { launch: ShellLaunch } | { reason: string } | undefined;
+      if (mode !== 'full' && !confirmOnce && !context.authorization) {
+        if (parsed) checked = checkShell(files, probe, parsed, target, workspace?.path ?? target, prepared.shell.path);
+        else if (native && (kind === 'cmd' || kind === 'powershell')) {
+          try { checked = { launch: checkNativeShell(files, probe, kind, native, command, target, prepared.forCommand) } }
+          catch (error) { checked = { reason: errorText(error) } }
+        }
+      }
       const launch = checked && 'launch' in checked ? checked.launch : undefined;
+      if (mode === 'read-only' && !launch) {
+        const shell = kind === 'powershell' ? 'PowerShell' : kind === 'cmd' ? 'CMD' : '';
+        const reason = checked && 'reason' in checked ? checked.reason : '命令未确认为只读';
+        throw new Error('只读模式拦截命令。' + (shell ? shell + ' · ' : '') + reason);
+      }
       const approval = operation && !launch ? [{
         kind: 'operation' as const, value: operation,
-        label: target + '\n' + command,
+        label: [risk?.reason, kind === 'cmd' || kind === 'powershell' ? prepared.shell.path : undefined, target, command]
+          .filter(value => value !== undefined).join('\n'),
       }] : undefined;
-      return tools.plan(context, Boolean(launch), async () => {
-        const workspaceId = context.session.workspaceId;
+      const plan = tools.plan(context, Boolean(launch), async () => {
         const signal = timeout === undefined ? context.signal : AbortSignal.any([context.signal, AbortSignal.timeout(timeout)]);
-        const prepared = launch ? undefined : await this.environment.prepareShell(workspaceId, command, signal);
+        const actual = launch ?? prepared.launch;
+        const track = actual.path === prepared.launch.path ? () => this.track(prepared, workspaceId) : undefined;
         const streams = { stdout: tools.capture(context, 'stdout.txt'), stderr: tools.capture(context, 'stderr.txt') };
         try {
-          const exit = await shellRun(this.processes, launch ?? prepared!.launch, target, signal, prepared && (() => this.track(prepared, workspaceId)), (channel, chunk) => {
+          const exit = await shellRun(this.processes, actual, target, signal, track, (channel, chunk) => {
             streams[channel].write(chunk);
             tools.output(context, channel, chunk);
           });
@@ -144,6 +177,7 @@ export class Terminals {
           }
         }
       }, approval);
+      return { ...plan, confirmOnce };
     }, 'per-call'));
   }
   private track(prepared: Awaited<ReturnType<Environment['prepareShell']>>, workspaceId?: string): () => void {

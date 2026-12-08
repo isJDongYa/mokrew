@@ -144,7 +144,7 @@ function createTerminalTranscript(app: Workbench, command: string, tool: ToolCal
 
 export function renderToolExecution(app: Workbench, session: Session, tool: ToolCall, previous?: ToolViewState): ToolExecution {
   const { input, result } = tool;
-  const terminal = tool.name === 'terminal_run' && input.command !== undefined;
+  const terminal = tool.name === 'terminal_run';
   const { status, statusText, title, target } = describeTool(app, session, tool);
   const card = element('div', terminal ? 'toolrow terminal-execution' : 'toolrow');
   card.dataset.call = tool.id;

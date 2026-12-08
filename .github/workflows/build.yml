@@ -53,6 +53,12 @@ jobs:
           node --test tests/contracts.test.mjs
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           node dist/cli.js tui --help
+      - name: Test native Windows terminal
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $env:MOKREW_TEST_POWERSHELL = (Get-Process -Id $PID).Path
+          node --test --test-name-pattern="native terminal|native CMD" tests/approvals.test.mjs
       - name: Prepare macOS distribution signing
         if: github.ref_type == 'tag' && runner.os == 'macOS'
         shell: bash

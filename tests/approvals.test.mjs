@@ -8,6 +8,8 @@ import { basename, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
 import { versionOf } from '../dist/tree/node_modules/@mokrew/contracts/dist/file-text.js';
+import { parseCmd } from '../dist/tree/node_modules/@mokrew/growth.terminals/dist/cmd-syntax.js';
+import { inspectNativeRisk, inspectShellCommand } from '../dist/tree/node_modules/@mokrew/growth.terminals/dist/shell-risk.js';
 import { RunningTree } from '../dist/tree/node_modules/@mokrew/tree/dist/startup.js';
 
 function text(content) {
@@ -83,7 +85,7 @@ async function fixture(t, browserHost) {
         assert.ok(call, 'waiting turn exposes a pending tool call');
         assert.ok(call.authorization?.targets?.length, 'pending call exposes its operation targets');
         return { sessionId: request.sessionId, turnId: turn.id, callId: call.id, approvalId: call.authorization.id,
-          targets: call.authorization.targets };
+          targets: call.authorization.targets, once: call.authorization.once };
       }
       assert.ok(!turn || turn.status === 'running', 'expected a waiting turn, got ' + JSON.stringify(turn));
       await delay(25);
@@ -265,7 +267,7 @@ test('pending and remembered approvals persist across restart, while mode change
     await assert.rejects(f.decide(previous, 'allow', 'file', 'workspace'));
   });
 
-test('read-only Agent uses one terminal tool for environment queries and checked commands', { timeout: 120_000 }, async t => {
+test('read-only Agent uses one checked terminal command entry', { timeout: 120_000 }, async t => {
   const f = await fixture(t);
   const workspace = await f.workspace('readonly-query');
   const session = await f.session(workspace, 'read-only', 'Read-only terminal');
@@ -276,12 +278,13 @@ test('read-only Agent uses one terminal tool for environment queries and checked
   const call = async (name, input = {}) => firstResult(await f.finish(await f.send(session, name, input)));
   const terminal = (input = {}) => call('terminal_run', input);
   const run = command => terminal({ command });
-  const environment = await terminal();
-  assert.deepEqual(Object.keys(environment.value), ['workspace', 'runtime', 'whoami', 'date']);
-  assert.equal(environment.value.workspace.defaultCwd, project);
-  assert.equal(environment.value.runtime.platform, process.platform);
-  assert.ok(environment.value.whoami);
-  assert.ok(Number.isFinite(Date.parse(environment.value.date)));
+  const catalog = await f.entry('tool.catalog', { session: session.id });
+  const { parameters } = catalog.find(tool => tool.name === 'terminal_run');
+  assert.deepEqual(parameters.required, ['command']);
+  assert.deepEqual(Object.keys(parameters.properties), ['command', 'cwd', 'timeoutMs']);
+  assert.match((await terminal()).text, /缺少工具参数 command/u);
+  assert.match((await run(' \n')).text, /需要终端命令/u);
+  assert.match((await terminal({ command: 'pwd', queries: ['workspace'] })).text, /未定义的工具参数 queries/u);
   assert.ok(f.advertised[0].includes('terminal_run'));
   for (const obsolete of ['runtime_info', 'git_read', 'terminal_query']) {
     assert.ok(!f.advertised[0].includes(obsolete));
@@ -296,15 +299,6 @@ test('read-only Agent uses one terminal tool for environment queries and checked
   assert.match(metadata.sha256, /^[a-f0-9]{64}$/u);
   assert.equal((await call('file_search', { path: '.', kind: 'name', query: '.txt' })).value.hits[0].path, textPath);
   assert.equal((await call('file_search', { path: '.', query: 'needle' })).value.hits[0].line, 2);
-  const mixed = await terminal({ queries: ['date', 'which', 'workspace'], programs: ['git', 'mokrew-fixture-does-not-exist'] });
-  assert.deepEqual(Object.keys(mixed.value), ['date', 'which', 'workspace']);
-  assert.equal(mixed.value.workspace.path, project);
-  assert.ok(Array.isArray(mixed.value.which.git));
-  assert.deepEqual(mixed.value.which['mokrew-fixture-does-not-exist'], []);
-  assert.equal((await terminal({ queries: ['workspace'], command: 'pwd' })).ok, false);
-  assert.equal((await terminal({ queries: ['which'], programs: ['./custom'] })).ok, false);
-  assert.equal((await terminal({ queries: ['which'] })).ok, false);
-
   const version = await run('git --version');
   if (version.ok) {
     const repo = (...args) => execFileSync('git', args, { cwd: project, stdio: ['ignore', 'pipe', 'ignore'] });
@@ -334,7 +328,27 @@ test('read-only Agent uses one terminal tool for environment queries and checked
     assert.match(diffWrite.text, /--output/u);
     assert.equal(existsSync(join(project, 'diff.txt')), false);
   }
-  if (process.platform !== 'win32' || version.ok) {
+  if (process.platform !== 'win32') {
+    const environment = await run('pwd && uname -s\nwhoami\ndate -u "+%Y-%m-%d"\ncommand -v sh');
+    assert.equal(environment.ok, true, environment.text);
+    const [cwd, platform, account, date, shell] = environment.value.stdout.trimEnd().split(/\r?\n/u);
+    assert.equal(basename(cwd), basename(project));
+    assert.match(platform, /^\S+$/u);
+    assert.ok(account);
+    assert.match(date, /^\d{4}-\d{2}-\d{2}$/u);
+    assert.match(shell, /[\\/]sh(?:\.exe)?$/iu);
+
+    const missing = await f.workspace('virtual-terminal');
+    const virtual = await f.session(missing, 'read-only', 'Virtual terminal');
+    rmSync(missing.path, { recursive: true });
+    const inVirtual = async input => firstResult(await f.finish(await f.send(virtual, 'terminal_run', input)));
+    const noDirectory = await inVirtual({ command: 'pwd' });
+    assert.equal(noDirectory.ok, false);
+    assert.match(noDirectory.text, /绝对 cwd/u);
+    const specified = await inVirtual({ command: 'pwd', cwd: project });
+    assert.equal(specified.ok, true, specified.text);
+    assert.equal(specified.value.stdout.trim(), cwd);
+
     writeFileSync(textPath, 'modified fixture\n');
     writeFileSync(join(project, 'src', 'numbers.txt'), '30\n2\n1\n');
     const command = [
@@ -362,7 +376,155 @@ test('read-only Agent uses one terminal tool for environment queries and checked
   assert.equal(f.approvals().length, 0);
 });
 
-test('the terminal routes checked pipelines, original authorized scripts and full Shell calls', { timeout: 120_000 }, async t => {
+test('terminal risk checks recognize commands inside compound input and inspect known wrappers', () => {
+  const blocked = [
+    'rm -fr fixture', 'rm --force --recursive fixture', 'rm -r -f fixture',
+    'sudo -u fixture rm -rf fixture', 'env LC_ALL=C rm -rf fixture', 'timeout 3 rm -rf fixture',
+    'busybox rm -f -r fixture',
+    'command rm -rf -v fixture', 'find fixture -exec rm -rf {} +',
+    "bash -c 'rm -rf fixture' -- \"$@\"",
+    'if true; then rm -r -f fixture; fi',
+    'Remove-Item -Recurse -Force fixture', 'Remove-Item -r -Fo fixture',
+    '& Remove-Item -Recurse -Force fixture', 'cmd /c rd /s /q fixture',
+    'mkfs.ext4 fixture-disk', 'diskutil eraseVolume fixture-disk', 'dd if=fixture of=/dev/disk-fixture',
+    'cat fixture > /dev/disk-fixture', 'tee /dev/disk-fixture',
+  ];
+  for (const shell of blocked) assert.equal(inspectShellCommand(shell).risk?.action, 'block', shell);
+  for (const shell of ['git -C fixture push --force-with-lease', 'git reset --hard', 'rm -r fixture',
+    'chmod -R u+w fixture', 'date --set=invalid-fixture-time']) {
+    assert.equal(inspectShellCommand(shell).risk?.action, 'confirm', shell);
+  }
+  for (const shell of ["printf '%s\\n' 'rm -rf fixture'", 'command -v rm', 'git clean -n -fd', 'pwd && date -u']) {
+    assert.equal(inspectShellCommand(shell).risk, undefined, shell);
+  }
+});
+
+test('native CMD checks Windows arguments, line boundaries and nested destructive commands', () => {
+  const input = 'dir /b "C:\\工作 文件\\记录.txt" | findstr /i "fixture"\r\ncd && ver';
+  const syntax = parseCmd(input);
+  assert.equal(syntax.checkedStructure, true);
+  assert.equal(syntax.singleCommand, false);
+  assert.deepEqual(syntax.calls.map(({ words, line }) => [words, line]), [
+    [['dir', '/b', 'C:\\工作 文件\\记录.txt'], 1], [['findstr', '/i', 'fixture'], 1], [['cd'], 2], [['ver'], 2],
+  ]);
+  const risk = command => inspectNativeRisk('cmd', parseCmd(command))?.action;
+  for (const command of ['if exist fixture rd /s /q fixture', 'if exist fixture (dir) else (rd /s /q fixture)',
+    'cmd /c "rd /s /q fixture"', 'cmd /crd /s /q fixture', 'rd/s/q fixture', 'del;/f;/s fixture',
+    'format fixture', 'type fixture > "\\\\.\\PhysicalDrive999"']) {
+    assert.equal(risk(command), 'block', command);
+  }
+  for (const command of ['del /f fixture', 'time 12:00', 'robocopy source target /MIR', 'echo %CD%']) {
+    assert.equal(risk(command), 'confirm', command);
+  }
+  for (const command of ['echo "rd /s /q fixture"', 'echo Example (rd /s /q fixture)', 'date /t && time /t', input]) {
+    assert.equal(risk(command), undefined, command);
+  }
+});
+
+const windows = process.platform === 'win32';
+const windowsSystem32 = windows ? join(process.env.SystemRoot ?? 'C:\\Windows', 'System32') : '';
+const nativeTerminalShells = [
+  ...(windows ? [
+    { name: 'CMD', kind: 'cmd', path: join(windowsSystem32, 'cmd.exe') },
+    { name: 'Windows PowerShell 5.1', kind: 'powershell', path: join(windowsSystem32, 'WindowsPowerShell', 'v1.0', 'powershell.exe') },
+  ] : []),
+  ...(process.env.MOKREW_TEST_POWERSHELL ? [{ name: 'PowerShell 7', kind: 'powershell', path: process.env.MOKREW_TEST_POWERSHELL }] : []),
+];
+
+test('native terminal runs Agent commands with the selected CMD or PowerShell', { timeout: 120_000, skip: !nativeTerminalShells.length }, async t => {
+  const f = await fixture(t);
+  const chooseShell = (workspace, path) => f.entry('environment.default', { kind: 'shell', workspace: workspace.id, path });
+  for (const [index, shell] of nativeTerminalShells.entries()) await t.test(shell.name, async () => {
+    const workspace = await f.workspace('工作区 ' + index);
+    await f.entry('environment.register', { kind: 'shell', path: shell.path });
+    await chooseShell(workspace, shell.path);
+    const read = await f.session(workspace, 'read-only', 'Native read-only terminal');
+    const approval = await f.session(workspace, 'approval', 'Native approval terminal');
+    const full = await f.session(workspace, 'full', 'Native full terminal');
+    const run = async (owner, command) => firstResult(await f.finish(await f.send(owner, 'terminal_run', { command })));
+    const note = '测试 记录.txt';
+    writeFileSync(join(workspace.path, note), 'native shell fixture\r\nsecond line\r\n');
+    execFileSync('git', ['init', '-q'], { cwd: workspace.path });
+    writeFileSync(join(workspace.path, 'report.txt'), 'ordinary file');
+    const gitOutput = shell.kind === 'cmd' ? 'findstr report.txt' : 'Select-String report.txt';
+    mkdirSync(join(workspace.path, 'discard'));
+    writeFileSync(join(workspace.path, 'discard', 'remove.txt'), 'temporary fixture');
+    const cmd = shell.kind === 'cmd';
+    const readCommands = cmd ? [
+      ['cd\r\ndir /b "' + note + '" && ver', /工作区 0\r?\n测试 记录\.txt[\s\S]+Windows/iu],
+      ['type "' + note + '" | findstr /c:"native shell fixture"', /^native shell fixture\r?\n$/u],
+      ['date /t && time /t && where cmd && whoami', /\\cmd\.exe\r?\n/iu],
+      ['cd "missing folder" || echo fallback', /^fallback\r?\n$/u],
+      ['dir /b && git status --short | ' + gitOutput, /\?\? report\.txt/u],
+    ] : [
+      ['(Get-Location).Path\nGet-Content -LiteralPath "' + note + '" -Encoding UTF8 | Select-Object -First 1', /工作区 \d\r?\nnative shell fixture\r?\n/u],
+      ['if (Test-Path -LiteralPath "' + note + '") { Get-Date -Format yyyy-MM-dd } else { Write-Output missing }', /^\d{4}-\d{2}-\d{2}\r?\n$/u],
+      ['Get-Command Get-ChildItem,Get-Date | Select-Object -ExpandProperty Name', /^Get-ChildItem\r?\nGet-Date\r?\n$/u],
+      ['Get-ChildItem -File | Where-Object Length -gt 0 | Sort-Object Name | Select-Object -ExpandProperty Name', /测试 记录\.txt/u],
+      ['git status --short | ' + gitOutput, /\?\? report\.txt/u],
+    ];
+    for (const [command, output] of readCommands) {
+      const result = await run(read, command);
+      assert.equal(result.ok, true, result.text);
+      assert.match(result.value.stdout, output, command);
+    }
+    if (shell.name === 'PowerShell 7') {
+      const chain = await run(read, 'Write-Output first && Write-Output second');
+      assert.equal(chain.ok, true, chain.text);
+      assert.match(chain.value.stdout, /^first\r?\nsecond\r?\n$/u);
+    }
+    const gitWrite = await run(read, 'git diff --output=forbidden.txt | ' + gitOutput);
+    assert.match(gitWrite.text, /只读模式拦截命令.*--output/u);
+    assert.equal(existsSync(join(workspace.path, 'forbidden.txt')), false);
+    if (!cmd) {
+      const parameters = await run(full, 'param([string]$Label = "原始参数")\nWrite-Output $Label');
+      assert.equal(parameters.ok, true, parameters.text);
+      assert.equal(parameters.value.stdout.trim(), '原始参数');
+      const unchecked = await run(read, '#Requires -Version 5.1\nGet-Location');
+      assert.match(unchecked.text, /只读模式拦截命令.*依赖加载/u);
+    }
+    const failed = await run(full, cmd ? 'exit /b 7' : 'exit 7');
+    assert.equal(failed.ok, false);
+    assert.equal(failed.value.code, 7);
+    const danger = cmd ? 'echo marker > forbidden.txt\r\nrd /s /q discard'
+      : 'Write-Output marker > forbidden.txt\nRemove-Item -LiteralPath discard -Recurse -Force';
+    for (const owner of [read, approval, full]) {
+      const result = await run(owner, danger);
+      assert.equal(result.ok, false);
+      assert.match(result.text, /危险命令已拦截。第 2 行.*强制递归删除/u);
+      assert.equal(existsSync(join(workspace.path, 'forbidden.txt')), false);
+      assert.equal(existsSync(join(workspace.path, 'discard', 'remove.txt')), true);
+    }
+    const risky = cmd ? 'del /f "discard\\remove.txt"' : 'Remove-Item -LiteralPath discard -Recurse';
+    assert.match((await run(read, risky)).text, /^只读模式拦截命令/u);
+    const request = await f.send(full, 'terminal_run', { command: risky });
+    const pending = await f.pending(request);
+    assert.equal(pending.once, true);
+    assert.equal(existsSync(join(workspace.path, 'discard', 'remove.txt')), true);
+    await f.decide(pending, 'allow');
+    assert.equal(firstResult(await f.finish(request)).ok, true);
+    assert.equal(existsSync(join(workspace.path, 'discard', 'remove.txt')), false);
+
+    const sleeping = await f.send(full, 'terminal_run', { command: 'node -e "setTimeout(() => {}, 45000)"', timeoutMs: 1800 });
+    assert.equal(firstResult(await f.finish(sleeping)).failure, 'timed-out');
+
+    const command = 'echo saved > switched.txt';
+    const switched = await f.send(approval, 'terminal_run', { command });
+    const previous = await f.pending(switched);
+    const other = nativeTerminalShells.find(candidate => candidate.kind !== shell.kind)?.path ?? '/bin/sh';
+    await chooseShell(workspace, other);
+    await assert.rejects(f.decide(previous, 'allow', 'operation', 'session'), /操作目标已变化/u);
+    assert.equal(existsSync(join(workspace.path, 'switched.txt')), false);
+    const current = await f.pending(switched);
+    assert.notEqual(current.approvalId, previous.approvalId);
+    assert.notEqual(current.targets[0].value, previous.targets[0].value);
+    await f.decide(current, 'allow', 'operation', 'session');
+    assert.equal(firstResult(await f.finish(switched)).ok, true);
+    assert.equal(existsSync(join(workspace.path, 'switched.txt')), true);
+  });
+});
+
+test('the terminal routes checked pipelines, original authorized scripts and common hazards in every mode', { timeout: 120_000 }, async t => {
   if (process.platform === 'win32') { t.skip('uses a POSIX script in the configured Shell'); return }
   const f = await fixture(t);
   const workspace = await f.workspace('terminal-approval');
@@ -386,10 +548,15 @@ test('the terminal routes checked pipelines, original authorized scripts and ful
     'cat result.txt',
     '',
   ].join('\n');
+  const output = join(workspace.path, 'result.txt');
+  const denied = await f.send(session, 'terminal_run', { command: script });
+  await f.decide(await f.pending(denied), 'deny', 'operation', 'session');
+  assert.equal(firstResult(await f.finish(denied)).ok, false);
+  assert.equal(existsSync(output), false);
+
   const sent = await f.send(session, 'terminal_run', { command: script });
   const pending = await f.pending(sent);
   assert.equal(pending.targets[0].label, workspace.path + '\n' + script);
-  const output = join(workspace.path, 'result.txt');
   assert.equal(existsSync(output), false);
   await f.decide(pending, 'allow', 'operation', 'session');
   assert.equal(firstResult(await f.finish(sent)).value.stdout, '<two words>\n<three>\n');
@@ -399,6 +566,38 @@ test('the terminal routes checked pipelines, original authorized scripts and ful
   const complete = await result(script.replaceAll('result.txt', 'full.txt'), full);
   assert.equal(complete.value.stdout, '<two words>\n<three>\n');
   assert.equal(readFileSync(join(workspace.path, 'full.txt'), 'utf8'), '<two words>\n<three>\n');
+
+  const discard = join(workspace.path, 'discard');
+  mkdirSync(discard);
+  const approvalsBefore = f.approvals();
+  const riskyCommand = 'rm -r discard';
+  const riskyRequest = await f.send(full, 'terminal_run', { command: riskyCommand });
+  const riskyApproval = await f.pending(riskyRequest);
+  assert.equal(riskyApproval.once, true);
+  assert.match(riskyApproval.targets[0].label, /递归或强制删除/u);
+  assert.ok(riskyApproval.targets[0].label.endsWith(workspace.path + '\n' + riskyCommand));
+  assert.equal(existsSync(discard), true);
+  await f.entry('session.permissionMode', { id: full.id, mode: 'approval' });
+  await f.entry('session.permissionMode', { id: full.id, mode: 'full' });
+  assert.deepEqual(await f.pending(riskyRequest), riskyApproval);
+  await f.decide(riskyApproval, 'allow');
+  assert.equal(firstResult(await f.finish(riskyRequest)).ok, true);
+  assert.equal(existsSync(discard), false);
+  assert.deepEqual(f.approvals(), approvalsBefore);
+
+  mkdirSync(discard);
+  const repeat = await f.send(full, 'terminal_run', { command: riskyCommand });
+  await f.decide(await f.pending(repeat), 'deny');
+  assert.equal(firstResult(await f.finish(repeat)).ok, false);
+  assert.equal(existsSync(discard), true);
+
+  const readOnly = await f.session(workspace, 'read-only', 'Read-only terminal');
+  const dangerous = 'printf started > forbidden-marker\nrm -rf discard';
+  for (const owner of [readOnly, session, full]) {
+    assert.match((await result(dangerous, owner)).text, /危险命令已拦截。第 2 行.*强制递归删除/u);
+    assert.equal(existsSync(join(workspace.path, 'forbidden-marker')), false);
+    assert.equal(existsSync(discard), true);
+  }
 });
 
 test('repository checks precede all pipeline execution and a pending grant stays bound to the original command',
@@ -460,6 +659,10 @@ test('dev test1 terminal command coverage by task', { timeout: 180_000, skip: !d
   const out = path('unexpected-output.txt');
   const denied = null;
   const cases = [
+    ['环境查询', 'pwd && uname -s\nwhoami\ndate -u "+%Y-%m-%d"', /^\/.+\n\S+\n[^\n]+\n\d{4}-\d{2}-\d{2}\n$/u],
+    ['环境查询', 'which git sh', /\/git\n[^\n]+\/sh\n$/u],
+    ['环境查询', 'command -v git && command -v sh', /\/git\n[^\n]+\/sh\n$/u],
+    ['环境查询', 'date --set=invalid-fixture-time', denied],
     ['Git', 'git status -sbuno | head -n 1', /^## /u],
     ['Git', 'git -C . diff --stat | wc -l', /^\s*\d+\s*$/u],
     ['Git', checkedGit + ' grep -n mokrew -- sample.txt', /sample\.txt:1:mokrew/u],

@@ -120,11 +120,11 @@ export function programCandidates(kind: ProgramKind): ProgramLocation[] {
   return locations;
 }
 
-async function probe(path: string, args: string[], signal: AbortSignal, extra?: Record<string, string>): Promise<string> {
+async function probe(path: string, args: string[], signal: AbortSignal, extra?: Record<string, string>, timeout = 2500): Promise<string> {
   const env = Object.fromEntries(['PATH', 'Path', 'SystemRoot', 'WINDIR', 'HOME', 'USERPROFILE', 'TEMP', 'TMP', 'TMPDIR']
     .map(key => [key, process.env[key]]));
   const { stdout, stderr } = await runFile(path, args, {
-    cwd: homedir(), env: { ...env, ...extra }, signal, windowsHide: true, timeout: 2500,
+    cwd: homedir(), env: { ...env, ...extra }, signal, windowsHide: true, timeout,
     killSignal: 'SIGKILL', maxBuffer: 32_768, encoding: 'utf8',
   });
   return stdout.trim() || stderr.trim();
@@ -143,9 +143,41 @@ async function nodeInfo(path: string, signal: AbortSignal): Promise<Omit<Program
   return version ? { version, isolated: false } : { problem: 'unrecognized' };
 }
 
+function cmdLines(source: string): string {
+  let quoted = false;
+  let output = '';
+  for (let index = 0; index < source.length; index += 1) {
+    const char = source[index]!;
+    const next = source[index + 1];
+    if (char === '^' && !quoted && next !== undefined) {
+      index += 1;
+      if (next === '\r' && source[index + 1] === '\n') index += 1;
+      if (next !== '\r' && next !== '\n') output += char + next;
+    } else if (char === '"') {
+      quoted = !quoted;
+      output += char;
+    } else if (!quoted && (char === '\r' || char === '\n')) {
+      if (char === '\r' && next === '\n') index += 1;
+      const following = source.slice(index + 1).trimStart();
+      const preceding = output.trimEnd();
+      if (preceding && following) output += /[&|(]$/u.test(preceding) || /^\)|^else\b/iu.test(following) ? ' ' : ' & ';
+    } else output += char;
+  }
+  return output;
+}
+
 function commandArgs(shell: ShellKind, command: string): string[] {
-  if (shell === 'cmd') return ['/d', '/s', '/c', command];
-  if (shell === 'powershell') return ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(command, 'utf16le').toString('base64')];
+  if (shell === 'cmd') {
+    const codePage = join(systemRoot, 'System32', 'chcp.com');
+    return ['/d', '/v:off', '/s', '/c', '""' + codePage + '" 65001 >nul 2>&1 & ' + cmdLines(command) + '"'];
+  }
+  if (shell === 'powershell') {
+    // Parse the requested script independently so its using statements and param block stay at the start.
+    const source = Buffer.from(command + '\nif (-not $?) { exit 1 }', 'utf8').toString('base64');
+    const script = "[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)\n$OutputEncoding = [Console]::OutputEncoding\n" +
+      ". ([ScriptBlock]::Create([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('" + source + "'))))";
+    return ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')];
+  }
   return ['-c', command];
 }
 
@@ -157,7 +189,7 @@ async function shellInfo(path: string, signal: AbortSignal): Promise<Omit<Progra
   }
   if (name === 'powershell' || name === 'pwsh') {
     const version = /^\d+(?:\.\d+){1,}(?:[-+][\w.-]+)?$/u.exec(await probe(path,
-      commandArgs('powershell', '$PSVersionTable.PSVersion.ToString()'), signal))?.[0];
+      commandArgs('powershell', '$PSVersionTable.PSVersion.ToString()'), signal, undefined, 6000))?.[0];
     return version ? { version, shell: 'powershell' } : { problem: 'unrecognized' };
   }
   if (!shellNames.includes(name)) return { problem: 'unrecognized' };
@@ -221,6 +253,13 @@ export async function inspectProgram(kind: ProgramKind, path: string, signal: Ab
 
 export function shellLaunch(shell: ProgramProbe, node: ProgramProbe | undefined, command?: string): ShellLaunch {
   if (!shell.shell) throw new Error('Shell 未通过检查');
+  const args = command === undefined ? [] : commandArgs(shell.shell, command);
+  if (windows && command !== undefined) {
+    const limit = shell.shell === 'cmd' ? 8191 : 32766;
+    if (shell.path.length + args.join(' ').length + 3 > limit) {
+      throw new Error('命令超过当前 Windows Shell 的长度上限，请拆分命令或通过文件执行脚本');
+    }
+  }
   const env = { ...process.env };
   delete env.MOKREW_RUNTIME_TOKEN;
   delete env.ELECTRON_RUN_AS_NODE;
@@ -233,7 +272,8 @@ export function shellLaunch(shell: ProgramProbe, node: ProgramProbe | undefined,
       ? item.toLowerCase() !== directory.toLowerCase() : item !== directory));
     env[key] = [directory, ...rest].join(delimiter);
   }
-  return { path: shell.path, args: command === undefined ? [] : commandArgs(shell.shell, command), env };
+  return { path: shell.path, args, env,
+    windowsVerbatimArguments: windows && shell.shell === 'cmd' && command !== undefined };
 }
 
 export function programHost() { return { name: hostname(), platform: process.platform, arch: process.arch } }

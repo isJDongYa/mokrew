@@ -25,7 +25,7 @@ export class ToolExecutionError extends Error {
   }
 }
 type Args = Record<string, unknown>;
-type Prepare = (args: Args, context: ToolContext) => PreparedTool;
+type Prepare = (args: Args, context: ToolContext) => PreparedTool | Promise<PreparedTool>;
 
 export interface Tool extends ToolDescription {
   prepare: Prepare;

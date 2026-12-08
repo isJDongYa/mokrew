@@ -244,7 +244,7 @@ export class Sessions {
     this.kick(updated.id);
     return updated;
   }
-  resolveApproval(args: Record<string, unknown>, signal: AbortSignal) {
+  async resolveApproval(args: Record<string, unknown>, signal: AbortSignal) {
     signal.throwIfAborted();
     const sessionId = string(args.sessionId, '会话 ID');
     const turnId = string(args.turnId, '轮次 ID');
@@ -265,20 +265,28 @@ export class Sessions {
     }
 
     const selection = decision === 'allow' && !request.once ? approvalSelection(args) : undefined;
+    const pendingCall = (session: Session, active: Turn) => {
+      const item = toolsIn(active).find(entry => entry.id === callId && entry.state === 'permission');
+      if (!item?.authorization || item.authorization.id !== request.id || item.authorization.decision || active.status !== 'waiting'
+        || this.stopping.has(sessionId) || session.archive || session.replacement || sessionPermissionMode(source) !== sessionPermissionMode(session)) {
+        throw new Error('授权请求已变化，请查看最新会话状态');
+      }
+      return { item, recorded: item.authorization };
+    };
     if (decision === 'allow') {
       const context: ToolContext = { session: source, turnId, callId, callIndex: toolsIn(turn).indexOf(call), authorization: request, signal };
-      const targets = approvalTargets(this.agent.tool(call.name, call.input, context));
-      if (!sameApprovalTargets(request.targets, targets)) {
-        this.change(sessionId, turnId, (_next, _session, active) => {
-          toolsIn(active).find(item => item.id === callId && item.state === 'permission')!.authorization = newAuthorization(targets, request.once);
+      const planned = await this.agent.tool(call.name, call.input, context);
+      const targets = approvalTargets(planned);
+      if (!sameApprovalTargets(request.targets, targets) || Boolean(request.once) !== Boolean(planned.confirmOnce)) {
+        this.change(sessionId, turnId, (_next, session, active) => {
+          pendingCall(session, active).item.authorization = newAuthorization(targets, planned.confirmOnce);
         });
         throw new Error('操作目标已变化，请确认新的授权请求');
       }
     }
     signal.throwIfAborted();
     const ready = this.change(sessionId, turnId, (next, session, active) => {
-      const item = toolsIn(active).find(entry => entry.id === callId && entry.state === 'permission')!;
-      const recorded = item.authorization!;
+      const { item, recorded } = pendingCall(session, active);
       recorded.decision = decision;
       recorded.decidedAt = now();
       if (!selection) {
@@ -660,31 +668,46 @@ export class Sessions {
       if (call.state === 'done') continue;
       if (call.state !== 'pending') throw new Error('工具调用状态无效');
       const context = { session: live, turnId: turn.id, callId: call.id, callIndex: toolsIn(snapshot).indexOf(call), authorization: call.authorization, signal };
-      let planned: PreparedTool;
+      let planned: PreparedTool | undefined;
+      let planningError: string | undefined;
       let targets: ReturnType<typeof approvalTargets> | undefined;
       try {
-        planned = this.agent.tool(call.name, call.input, context);
+        planned = await this.agent.tool(call.name, call.input, context);
         if (planned.confirmOnce || (sessionPermissionMode(live) === 'approval' && !planned.readOnly)) {
           targets = approvalTargets(planned);
         }
       } catch (error) {
-        this.recordResult(session.id, turn.id, index, { ok: false, failure: 'failed', text: errorText(error) });
+        planningError = errorText(error);
+      }
+      signal.throwIfAborted();
+      const latest = this.get(session.id);
+      const active = current(latest);
+      if (active?.id !== turn.id || active.status !== 'running') return false;
+      const latestCall = this.lastCall(active, index);
+      if (latestCall.id !== call.id || latestCall.state !== 'pending') return false;
+      if (sessionPermissionMode(latest) !== sessionPermissionMode(live) || latest.workspaceId !== live.workspaceId) {
+        index -= 1;
         continue;
       }
+      if (!planned || planningError !== undefined) {
+        this.recordResult(session.id, turn.id, index, { ok: false, failure: 'failed', text: planningError ?? '工具未返回执行计划' });
+        continue;
+      }
+      const execution = planned;
       const canExecute = this.change(session.id, turn.id, (next, owner, active) => {
         const item = this.lastCall(active, index);
         const recorded = item.authorization;
-        const allowed = !targets || (planned.confirmOnce
+        const allowed = !targets || (execution.confirmOnce
           ? recorded?.once === true && recorded.decision === 'allow' && sameApprovalTargets(recorded.targets, targets)
           : approved(next, owner, call.name, targets));
         if (!allowed && targets) {
           item.state = 'permission';
-          item.authorization = newAuthorization(targets, planned.confirmOnce);
+          item.authorization = newAuthorization(targets, execution.confirmOnce);
           active.status = 'waiting';
           return false;
         }
         item.state = 'running';
-        item.readOnly = planned.readOnly === true;
+        item.readOnly = execution.readOnly === true;
         return true;
       });
       if (!canExecute) return false;

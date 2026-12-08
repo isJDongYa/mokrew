@@ -7,7 +7,6 @@ import { errorText } from '@mokrew/contracts/schema';
 import { inside } from '@mokrew/contracts/tool';
 import { checkedGit, checkReadCommand } from './read-commands.js';
 import type { ShellArgument } from './read-commands.js';
-import { programPaths } from './runtime-query.js';
 
 type Parser = typeof import('sh-syntax/sync');
 type Statement = ReturnType<Parser['parse']>['stmts'][number];
@@ -19,6 +18,13 @@ const quote = (value: string): string => "'" + value.replaceAll("'", "'\\''") + 
 const windows = process.platform === 'win32';
 const shellPath = (path: string): string => windows ? path.replaceAll('\\', '/') : path;
 
+export function parseShell(source: string) {
+  const parser = require('sh-syntax/sync') as Parser;
+  return { parser, tree: parser.parse(source) };
+}
+
+export type ParsedShell = ReturnType<typeof parseShell>;
+
 function executable(files: FileEnvironment, candidates: string[]): string | undefined {
   return candidates.find(path => {
     try {
@@ -28,17 +34,35 @@ function executable(files: FileEnvironment, candidates: string[]): string | unde
   });
 }
 
-function locations(files: FileEnvironment) {
+function programPaths(files: FileEnvironment, program: string): string[] {
+  const folders = (process.env.PATH ?? '').split(delimiter).filter(isAbsolute);
+  const suffixes = windows && !/\.[a-z\d]+$/iu.test(program)
+    ? (process.env.PATHEXT ?? '.EXE;.COM;.CMD;.BAT').split(';').filter(Boolean) : [''];
+  return [...new Set(folders.flatMap(folder => suffixes.flatMap(suffix => {
+    try {
+      const path = files.realpathSync(join(folder, program + suffix));
+      const info = files.statSync(path);
+      return info.isFile() && (windows || Boolean(info.mode & 0o111)) ? [path] : [];
+    } catch { return [] }
+  })))];
+}
+
+function locations(files: FileEnvironment, selectedShell?: string) {
   const gitRoots = windows ? [...new Set([process.env.ProgramFiles, process.env['ProgramFiles(x86)']]
     .filter((path): path is string => Boolean(path && isAbsolute(path))))].map(path => join(path, 'Git')) : [];
+  const selectedBash = windows && selectedShell && /^bash\.exe$/iu.test(basename(selectedShell)) ? selectedShell : undefined;
+  if (selectedBash) {
+    const parent = dirname(dirname(selectedBash));
+    gitRoots.unshift(basename(parent).toLowerCase() === 'usr' ? dirname(parent) : parent);
+  }
   const windowsRoots = gitRoots.flatMap(root => [join(root, 'cmd'), join(root, 'usr', 'bin')]);
   const roots = windows ? windowsRoots : ['/usr/bin', '/bin', '/sbin', '/opt/homebrew/bin', '/usr/local/bin'];
-  const path = executable(files, windows ? gitRoots.map(root => join(root, 'bin', 'bash.exe')) : ['/bin/sh']);
+  const path = executable(files, windows ? selectedBash ? [selectedBash] : gitRoots.map(root => join(root, 'bin', 'bash.exe')) : ['/bin/sh']);
   if (!path) throw new Error('运行端未找到可执行已检查命令的 Shell');
   return { path, roots };
 }
 
-function readWord(word: Word): ShellArgument {
+export function readWord(word: Word): ShellArgument {
   let value = '';
   let script = '';
   let glob = false;
@@ -89,8 +113,8 @@ function readWord(word: Word): ShellArgument {
   return { value, script: script || "''", glob, mayBeOption };
 }
 
-const gitFlags = ['--no-pager', '--no-optional-locks'];
-const gitDefaults = ['-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=' + (windows ? 'NUL' : devNull),
+export const gitFlags = ['--no-pager', '--no-optional-locks'];
+export const gitDefaults = ['-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=' + (windows ? 'NUL' : devNull),
   '-c', 'log.showSignature=false', '-c', 'submodule.recurse=false', '-c', 'maintenance.auto=false'];
 const harmlessEnvironment = /^(?:LANG|LANGUAGE|LC_(?:ALL|COLLATE|CTYPE|MESSAGES|MONETARY|NUMERIC|TIME)|TZ)$/u;
 const xargsValueOptions = new Set(['-n', '-s', '-P', '--max-args', '--max-chars', '--max-procs']);
@@ -112,16 +136,13 @@ function envAssignment(name: string, value: ShellArgument): string {
   return name + '=' + quote(value.value);
 }
 
-export function checkShell(files: FileEnvironment, probe: ProcessEnvironment['probeCommand'], source: string, cwd: string,
-  workspace?: string): { launch: ShellLaunch } | { reason: string } {
+export function checkShell(files: FileEnvironment, probe: ProcessEnvironment['probeCommand'], parsed: ParsedShell, cwd: string,
+  workspace?: string, selectedShell?: string): { launch: ShellLaunch } | { reason: string } {
   let line = 1;
   try {
-    if (source.length > 128_000) throw new Error('命令长度超出语法检查范围');
-    if (source.includes('\0')) throw new Error('命令包含空字符');
-    const { parse, BinCmdOperator, RedirOperator } = require('sh-syntax/sync') as Parser;
-    const { stmts } = parse(source);
+    const { parser: { BinCmdOperator, RedirOperator }, tree: { stmts } } = parsed;
     if (!stmts.length) throw new Error('命令中没有可执行的语句');
-    const { path: shell, roots } = locations(files);
+    const { path: shell, roots } = locations(files, selectedShell);
     const env: NodeJS.ProcessEnv = {
       PATH: [...new Set([...(windows ? [dirname(shell)] : []), ...roots])].join(delimiter), HOME: homedir(),
       LANG: 'C', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: devNull, GIT_NO_LAZY_FETCH: '1',

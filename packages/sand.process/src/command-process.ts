@@ -1,11 +1,14 @@
 import { spawn } from 'node:child_process';
+import { join } from 'node:path';
 
-const [shell, ...args] = process.argv.slice(2);
+const [argumentMode, shell, ...args] = process.argv.slice(2);
 if (!shell || !process.connected) throw new Error('命令缺少启动者');
 const grouped = process.platform !== 'win32';
+const verbatim = argumentMode === 'verbatim';
 const env = { ...process.env };
 delete env.ELECTRON_RUN_AS_NODE;
-const child = spawn(shell, args, { detached: grouped, env, stdio: ['ignore', 'inherit', 'inherit'] });
+const child = spawn(shell, args, { detached: grouped, env, stdio: ['ignore', 'inherit', 'inherit'],
+  argv0: verbatim ? '"' + shell + '"' : undefined, windowsVerbatimArguments: verbatim, windowsHide: true });
 let finished = false;
 let escalation: NodeJS.Timeout | undefined;
 
@@ -19,6 +22,17 @@ function stop(signal: NodeJS.Signals): void {
 }
 function cancel(): void {
   if (finished || escalation) return;
+  if (!grouped && child.pid) {
+    const taskkill = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'taskkill.exe');
+    const tree = spawn(taskkill, ['/pid', String(child.pid), '/t', '/f'], { stdio: 'ignore', windowsHide: true });
+    escalation = setTimeout(() => stop('SIGKILL'), 2000);
+    tree.once('error', () => stop('SIGKILL'));
+    tree.once('close', code => {
+      clearTimeout(escalation);
+      if (code !== 0) stop('SIGKILL');
+    });
+    return;
+  }
   stop('SIGTERM');
   escalation = setTimeout(() => stop('SIGKILL'), 1500);
 }
@@ -28,6 +42,7 @@ function complete(outcome: object): void {
   if (!process.connected) return;
   process.send?.(outcome, () => { if (process.connected) process.disconnect() });
 }
+process.on('message', message => { if (message === 'cancel') cancel() });
 process.once('disconnect', cancel);
 process.once('SIGTERM', cancel);
 process.once('SIGINT', cancel);

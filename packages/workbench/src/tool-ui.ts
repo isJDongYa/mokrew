@@ -39,8 +39,7 @@ export function toolTitle(name: string, tr: Translate): string {
 
 export function describeTool(state: Snapshot | undefined, session: Session, tool: ToolCall, tr: Translate) {
   const { input, result } = tool;
-  const title = tool.name === 'terminal_run' && input.command === undefined ? tr('queryEnvironment')
-    : (tool.name === 'mcp_tool_call' ? str(input.name) : undefined) || toolTitle(tool.name, tr);
+  const title = (tool.name === 'mcp_tool_call' ? str(input.name) : undefined) || toolTitle(tool.name, tr);
   const path = str(input.path);
   const query = str(input.query ?? input.search);
   let target = str(input.path ?? input.url ?? input.query ?? input.command ?? input.resource ?? input.id) || '';

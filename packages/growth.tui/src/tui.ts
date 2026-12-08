@@ -16,7 +16,7 @@ import { atomicWrite } from '@mokrew/storage';
 import { clientFor, storagePaths } from '@mokrew/tree/transport';
 import type { Client } from '@mokrew/tree/transport';
 import { withTuiFramework } from '@mokrew/tree/startup';
-import { activeTurn, approvalDecision, approvalOptions, composerActionLabels, composerButtons, composerContext, composerModels, composerPermission,
+import { activeTurn, approvalDecision, approvalLabels, approvalOptions, composerActionLabels, composerButtons, composerContext, composerModels, composerPermission,
   composerPermissions, pendingApproval, prepareSubmission, resolveSessionHome } from '@mokrew/workbench/session-ui';
 import type { DraftInput, SendMode } from '@mokrew/workbench/session-ui';
 import { sessionDraftKey, sessionTreeRows, tabKey, validLayout } from '@mokrew/workbench/workbench';
@@ -410,7 +410,8 @@ class Tui {
     const capability = approvalCapability(pending.request.targets[0]);
     const details = targets.includes('operation') && Object.keys(pending.call.input).length > 0;
     const description = describeTool(this.data, pending.session, pending.call, this.tr);
-    const title = this.tr(pending.request.once ? 'confirmSessionStop' : 'approvalRequired') + ' · ' + description.title;
+    const actions = approvalLabels(pending);
+    const title = this.tr(actions.title) + ' · ' + description.title;
     const layer = this.layer(title, () => [
       ...(capability ? [{ id: 'coverage', label: this.tr(capability[1]), disabled: true, use() {} }] : []),
       ...(target === 'directory' ? pending.request.directoryTargets ?? pending.request.targets : pending.request.targets)
@@ -426,7 +427,7 @@ class Tui {
       ...(details ? [{ id: 'details', label: this.tr('approvalCommandDetails'), close: false, use: () =>
         this.textDialog(this.tr('approvalCommandDetails'), JSON.stringify(pending.call.input, null, 2).split('\n')) }] : []),
       { id: 'deny', label: this.tr('approvalReject'), use: () => resolve('deny') },
-      { id: 'allow', label: this.tr(pending.request.once ? 'confirmStopAction' : 'approvalAllow'), use: () => resolve('allow') },
+      { id: 'allow', label: this.tr(actions.allow), use: () => resolve('allow') },
     ]);
     layer.id = 'approval:' + pending.request.id;
     this.approvalShown = pending.request.id;

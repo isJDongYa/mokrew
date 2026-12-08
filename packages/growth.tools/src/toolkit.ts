@@ -48,7 +48,7 @@ export class ToolKit {
     const name = string(args.name, '工具名称');
     if (args.decision === 'deny') return { ok: false, text: '操作已取消' };
     const context = this.buildContext(args, signal);
-    const planned = this.prepare(name, record(args.input ?? {}), context);
+    const planned = await this.prepare(name, record(args.input ?? {}), context);
     return planned.execute();
   }
   scope(context: ToolContext): { workspaceId?: string; sessionId: string } {
@@ -101,7 +101,7 @@ export class ToolKit {
     return this.visibleTools(mode, session).map(({ name, description, parameters, readOnly }) =>
       ({ name, description, parameters, readOnly: readOnly === true }));
   }
-  prepare(name: string, args: Args, context: ToolContext): PreparedTool & { readOnly: boolean } {
+  async prepare(name: string, args: Args, context: ToolContext): Promise<PreparedTool & { readOnly: boolean }> {
     const value = this.tools.get(name);
     if (!value || value.enabled?.() === false || (value.rootSessionOnly && context.session.parentId)) {
       throw new Error('当前会话的工具不可用 ' + name);
@@ -111,7 +111,8 @@ export class ToolKit {
     const readOnlyError = () => new Error('当前会话处于只读模式，不能执行工具 ' + name);
     if (mode === 'read-only' && value.readOnly !== true && value.readOnly !== 'per-call') throw readOnlyError();
     if (context.callId !== undefined) validateToolInput(args, value.parameters);
-    const plan = value.prepare(args, context);
+    const plan = await value.prepare(args, context);
+    context.signal.throwIfAborted();
     const readOnly = value.readOnly === true || (value.readOnly === 'per-call' && plan.readOnly === true);
     if (mode === 'read-only' && !readOnly) throw readOnlyError();
     const prepared = { ...plan, readOnly, execute: async () => this.compactResult(await plan.execute(), context) };

@@ -102,6 +102,12 @@ export function approvalOptions(pending: NonNullable<ReturnType<typeof pendingAp
   return { targets, scopes, workspace };
 }
 
+export function approvalLabels(pending: NonNullable<ReturnType<typeof pendingApproval>>): { title: Label; allow: Label } {
+  if (pending.request.once && pending.call.name === 'session_stop') return { title: 'confirmSessionStop', allow: 'confirmStopAction' };
+  return pending.request.once ? { title: 'approvalOnceRequired', allow: 'approvalAllowOnce' }
+    : { title: 'approvalRequired', allow: 'approvalAllow' };
+}
+
 export function approvalDecision(pending: NonNullable<ReturnType<typeof pendingApproval>>, decision: 'allow' | 'deny',
   target: ApprovalTarget['kind'], scope: 'session' | 'workspace') {
   return { sessionId: pending.session.id, turnId: pending.turn.id, callId: pending.call.id, approvalId: pending.request.id, decision,
