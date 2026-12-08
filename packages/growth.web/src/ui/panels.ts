@@ -277,6 +277,7 @@ function createWorkspaceFilePanel(app: Workbench, tab: Tab, host: HTMLElement): 
   app.act(() => pending);
   return {
     key,
+    update: () => panel?.update?.(),
     reveal: () => panel?.reveal?.(),
     refreshFiles: async paths => { await pending; await panel?.refreshFiles?.(paths) },
     dispose: () => { disposed = true; panel?.dispose?.() },

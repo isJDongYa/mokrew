@@ -1,3 +1,5 @@
+import type { FitAddon } from '@xterm/addon-fit';
+import type { Terminal } from '@xterm/xterm';
 import { getTerminalThemePalette } from '@mokrew/workbench/theme/terminalTheme';
 import { browserSearchEngines, browserSearchUrl } from '@mokrew/contracts/browser-search';
 import type { BrowserSearchEngine } from '@mokrew/contracts/browser-search';
@@ -9,22 +11,12 @@ import { toolOwnerArgs, toolOwnerKey } from '@mokrew/workbench/workbench';
 import type { Tab } from '@mokrew/workbench/workbench';
 import type { Workbench } from './web.js';
 
-interface XTerminal {
-  cols: number;
-  rows: number;
-  open(root: HTMLElement): void;
-  reset(): void;
-  write(value: string): void;
-  onData(handler: (data: string) => void): { dispose(): void };
-  loadAddon(addon: { fit(): void }): void;
-  dispose(): void;
-}
 interface TerminalModel {
   id: string; cwd: string; active: boolean; offset: number; data: string;
 }
 type TerminalModules = [
-  { Terminal: new (options: Record<string, unknown>) => XTerminal },
-  { FitAddon: new () => { fit(): void } },
+  { Terminal: typeof Terminal },
+  { FitAddon: typeof FitAddon },
 ];
 let terminalScripts: Promise<TerminalModules> | undefined;
 
@@ -36,10 +28,9 @@ export function createTerminalView(app: Workbench, tab: Tab, host: HTMLElement):
   tabs.setAttribute('aria-label', app.tr('terminal'));
   const root = element('div', 'terminal-body');
   const empty = element('div', 'terminal-empty muted', app.tr('noTerminals'));
-  const theme = getTerminalThemePalette(app.theme);
-  host.style.backgroundColor = theme.background;
-  let term: XTerminal | undefined;
-  let fit: { fit(): void } | undefined;
+  let terminalTheme = app.theme;
+  let term: Terminal | undefined;
+  let fit: FitAddon | undefined;
   const selection = app.storage(':terminal-selection:' + toolOwnerKey(tab));
   let selected = localStorage.getItem(selection) ?? undefined;
   let items: NonNullable<Workbench['state']>['terminals'] = [];
@@ -110,6 +101,10 @@ export function createTerminalView(app: Workbench, tab: Tab, host: HTMLElement):
 
   const update = () => {
     if (disposed) return;
+    if (term && terminalTheme !== app.theme) {
+      terminalTheme = app.theme;
+      term.options.theme = getTerminalThemePalette(terminalTheme);
+    }
     items = (app.state?.terminals ?? []).filter(item =>
       item.sessionId === tab.sessionId && item.homeWorkspaceId === tab.homeWorkspaceId);
     if (!items.some(item => item.id === selected) && selected !== items.at(-1)?.id) select(items.at(-1)?.id);
@@ -149,8 +144,10 @@ export function createTerminalView(app: Workbench, tab: Tab, host: HTMLElement):
     terminalScripts ??= vendorModules<TerminalModules>(['/vendor/xterm.js', '/vendor/fit.js']);
     const [{ Terminal }, { FitAddon }] = await terminalScripts;
     if (disposed) return;
+    terminalTheme = app.theme;
     term = new Terminal({
-      cursorBlink: !matchMedia('(prefers-reduced-motion: reduce)').matches, fontSize: 13, lineHeight: 1.25, theme,
+      cursorBlink: !matchMedia('(prefers-reduced-motion: reduce)').matches, fontSize: 13, lineHeight: 1.25,
+      theme: getTerminalThemePalette(terminalTheme),
     });
     fit = new FitAddon();
     term.loadAddon(fit);

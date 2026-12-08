@@ -71,6 +71,75 @@ async function checkTui(promote = false, expectedMode = 'tui') {
   } finally { if (!exit) terminal.kill() }
 }
 
+async function checkWorkspaceThemes(evaluate, request) {
+  const file = 'theme-probe.js';
+  writeFileSync(join(env.MOKREW_DEFAULT_WORKSPACE_DIR, file), 'const themeProbe = 1;\n');
+  const row = 'document.querySelector(\'.file-row[aria-label="' + file + '"]\')';
+  await evaluate('document.querySelector("[data-rail-view=files]").click()');
+  await waitFor(() => evaluate('Boolean(' + row + ')'), '工作区显示主题测试文件');
+  await evaluate(row + '.click()');
+  await waitFor(() => evaluate('Boolean(document.querySelector(".editorHost .monaco-editor-background"))'), '打开 Monaco 编辑器');
+  await evaluate('document.querySelector("[data-rail-view=terminal]").click()');
+  await evaluate('document.querySelector(\'.terminal-header button[aria-label="新建终端"]\').click()');
+  await waitFor(() => evaluate('Boolean(document.querySelector(".terminal-tab[data-active=true]")'
+    + ' && document.querySelector(".terminal-pane .xterm-viewport"))'), '打开运行中的终端');
+  await evaluate('document.querySelector(".terminal-pane .xterm-helper-textarea").focus()');
+  await request('Input.insertText', { text: 'echo mokrew-theme-output' });
+  await request('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+  await request('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+  const terminalOutput = 'Array.from(document.querySelectorAll(".terminal-pane .xterm-rows > div"))'
+    + '.some(row => row.textContent.trim() === "mokrew-theme-output")';
+  await waitFor(() => evaluate(terminalOutput), '终端显示测试命令的输出');
+  await evaluate(`(() => {
+    const editor = monaco.editor.getEditors().find(item => item.getDomNode()?.closest('.editorHost'));
+    editor.setValue('const themeProbe = 2;');
+    editor.setPosition({ lineNumber: 1, column: 7 });
+    window.themeFixture = {
+      editor, terminal: document.querySelector('.terminal-pane .xterm'),
+      terminalId: document.querySelector('.terminal-tab[data-active=true]').dataset.terminalId,
+    };
+  })()`);
+  const readPaint = () => evaluate(`(() => {
+    const body = getComputedStyle(document.body);
+    const style = selector => getComputedStyle(document.querySelector(selector));
+    return {
+      theme: document.documentElement.dataset.theme,
+      background: body.backgroundColor,
+      foreground: body.color,
+      editor: style('.editorHost .monaco-editor-background').backgroundColor,
+      terminal: style('.terminal-pane').backgroundColor,
+      viewport: style('.terminal-pane .xterm-viewport').backgroundColor,
+      terminalText: style('.terminal-pane .xterm-rows').color,
+    };
+  })()`);
+  const matchingPaint = paint => paint.editor === paint.background && paint.terminal === paint.background
+    && paint.viewport === paint.background && paint.terminalText === paint.foreground;
+  const initial = await readPaint();
+  assert.ok(matchingPaint(initial), JSON.stringify(initial));
+  for (const [theme, label] of [['light', '浅色'], ['dark', '深色']]) {
+    await evaluate('document.querySelector("[data-rail-view=settings]").click()');
+    await evaluate('document.querySelector("[data-management-focus=module-settings]").click()');
+    await evaluate('document.querySelector("[data-management-focus=general]").click()');
+    await evaluate('document.querySelector(' + JSON.stringify('.theme-options button[aria-label="' + label + '"]') + ').click()');
+    await evaluate('document.querySelector("[data-management-focus=preferences-save]").click()');
+    await waitFor(async () => {
+      const paint = await readPaint();
+      assert.equal(paint.theme, theme);
+      assert.ok(matchingPaint(paint), JSON.stringify(paint));
+      return true;
+    }, '编辑器和终端切换到' + label + '配色');
+    await evaluate('document.querySelector(\'.management-header button[aria-label="关闭管理中心"]\').click()');
+    assert.equal((await readPaint()).background === initial.background, theme === 'dark');
+    assert.equal(await evaluate(`(() => {
+      const { editor, terminal, terminalId } = window.themeFixture;
+      return editor.getDomNode().isConnected && editor.getValue() === 'const themeProbe = 2;'
+        && editor.getPosition().column === 7 && terminal === document.querySelector('.terminal-pane .xterm')
+        && terminalId === document.querySelector('.terminal-tab[data-active=true]').dataset.terminalId;
+    })()`), true, '编辑器保留草稿和光标，终端保留原会话');
+    assert.equal(await evaluate(terminalOutput), true, '主题切换保留终端输出');
+  }
+}
+
 async function checkDesktop(expectedMode = 'persistent') {
   const site = createServer((_request, response) => {
     response.writeHead(200, { 'content-type': 'text/html' });
@@ -205,6 +274,7 @@ async function checkDesktop(expectedMode = 'persistent') {
     await evaluate('document.querySelector(' + JSON.stringify('.browser-tab[data-page-id="' + originalTab + '"] .title') + ').click()');
     await waitFor(() => evaluate('document.querySelector(".browser-address input")?.value === ' + JSON.stringify(fixture + '/')), '切回原标签页保留原网址');
     assert.equal(await evaluate('Boolean(document.querySelector("[data-rail-view=external-browser-tabs]"))'), false);
+    await checkWorkspaceThemes(evaluate, request);
     await evaluate('document.querySelector(".composer .configure-model").click()');
     await waitFor(() => evaluate('Boolean(document.querySelector("[data-preset-id=deepseek]"))'), '打包的提供商目录');
   } catch (error) {

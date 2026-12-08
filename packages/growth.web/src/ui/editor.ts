@@ -144,6 +144,7 @@ export function createEditorPanel(app: Workbench, tab: Tab, host: HTMLElement): 
   preview.tabIndex = 0;
   host.append(root, preview, bar);
   let editor: Monaco.IStandaloneCodeEditor | undefined;
+  let editorTheme = app.theme;
   let fallback: HTMLTextAreaElement | undefined;
   let buffer: EditorState | undefined;
   let rendered: RenderedMarkdown | undefined;
@@ -346,8 +347,9 @@ export function createEditorPanel(app: Workbench, tab: Tab, host: HTMLElement): 
       }
       const scrollSize = Number.parseFloat(getComputedStyle(root).getPropertyValue('--scrollbar-size'));
       const wrapping = wrapOptions(wrapped());
+      editorTheme = app.theme;
       editor = engine.editor.create(root, {
-        value: buffer.text, language, theme: editorThemeName(app.theme), automaticLayout: true,
+        value: buffer.text, language, theme: editorThemeName(editorTheme), automaticLayout: true,
         readOnly: Boolean(tab.readOnly),
         ...wrapping, minimap: { enabled: false }, fontFamily: editorFont, fontSize: 14, lineHeight: 21,
         scrollbar: { ...wrapping.scrollbar, verticalScrollbarSize: scrollSize, horizontalScrollbarSize: scrollSize, useShadows: false },
@@ -477,6 +479,11 @@ export function createEditorPanel(app: Workbench, tab: Tab, host: HTMLElement): 
   app.act(() => loading);
   return {
     key,
+    update: () => {
+      if (!editor || editorTheme === app.theme) return;
+      editorTheme = app.theme;
+      editor.updateOptions({ theme: editorThemeName(editorTheme) });
+    },
     dispose: () => {
       remember(); disposed = true; rendered?.dispose(); editor?.dispose();
       if (alignTimer !== undefined) window.clearTimeout(alignTimer);
