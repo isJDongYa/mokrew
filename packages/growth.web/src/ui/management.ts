@@ -1,7 +1,5 @@
-import { defaultAppearance as defaultPreferences } from '@mokrew/contracts/appearance';
-import type { Appearance as Preferences } from '@mokrew/contracts/appearance';
-export { defaultPreferences };
-export type { Preferences };
+import { defaultAppearance, defaultTypography, fontSizeLimits } from '@mokrew/contracts/appearance';
+import type { Appearance, FontSizeSetting, TypographyPreferences } from '@mokrew/contracts/appearance';
 import { errorText, providerModels } from '@mokrew/contracts/schema';
 import type { Model, ToolDescription } from '@mokrew/contracts/schema';
 import type { CustomModelConfig, ProviderCatalog, ProviderPreset } from '@mokrew/contracts/model-providers';
@@ -21,6 +19,7 @@ import type { Workbench } from './web.js';
 
 export type SettingsSection = 'general' | 'browser' | 'providers';
 export type ManagementPage = 'home' | 'settings' | 'provider' | 'mcp' | 'library' | 'tools' | 'environment' | 'external-browsers' | 'computer' | 'runtime';
+export type Preferences = Pick<Appearance, 'theme' | 'language'>;
 type State = NonNullable<Workbench['state']>;
 type Provider = State['providers'][number];
 const sections = [
@@ -241,20 +240,15 @@ export function createManagement(app: Workbench, dismiss: () => void) {
     }));
     theme.append(...themes.map(item => item.option));
     appearance.append(element('span', '', app.tr('theme')), theme);
-    const sizing = element('div', 'setting-row');
-    const size = element('div', 'settings-stepper');
-    size.setAttribute('role', 'group');
-    size.setAttribute('aria-label', app.tr('conversationFont'));
-    const less = button(app.tr('smallerText'), () => { preference.conversationSize -= 1; sync() }, 'minus');
-    const more = button(app.tr('largerText'), () => { preference.conversationSize += 1; sync() }, 'plus');
-    const pixels = element('output');
-    size.append(less, pixels, more);
-    sizing.append(element('span', '', app.tr('conversationFont')), size);
-    pane.append(locale, appearance, sizing);
+    pane.append(locale, appearance);
+    const syncTypography = typographySettings(pane);
     const footer = element('footer', 'management-footer');
     const feedback = element('span', 'spacer', savedMessage);
     feedback.setAttribute('role', 'status');
-    const reset = button(app.tr('restoreDefaults'), () => { preference = { ...defaultPreferences }; sync() }, undefined, 'flat-button');
+    const reset = button(app.tr('restoreDefaults'), () => {
+      preference = { language: defaultAppearance.language, theme: defaultAppearance.theme };
+      sync();
+    }, undefined, 'flat-button');
     const save = button(app.tr('save'), () => {
       save.disabled = true;
       app.act(async () => {
@@ -272,14 +266,68 @@ export function createManagement(app: Workbench, dismiss: () => void) {
       const current = app.preferences();
       for (const choice of themes) choice.option.setAttribute('aria-pressed', String(preference.theme === choice.choice));
       language.value = preference.language;
-      pixels.value = String(preference.conversationSize);
-      less.disabled = preference.conversationSize <= 12;
-      more.disabled = preference.conversationSize >= 20;
-      save.disabled = preference.language === current.language && preference.theme === current.theme
-        && preference.conversationSize === current.conversationSize;
+      save.disabled = preference.language === current.language && preference.theme === current.theme;
       if (!save.disabled) feedback.textContent = savedMessage = '';
     }
+    update = syncTypography;
     sync();
+  }
+  function typographySettings(pane: HTMLElement): () => void {
+    const change = (patch: Partial<TypographyPreferences>) => app.act(() => app.applyTypography(patch));
+    const heading = element('div', 'settings-font-heading');
+    const reset = button(app.tr('resetTypography'), () => change(defaultTypography), undefined, 'flat-button');
+    heading.append(element('h3', 'management-section-title', app.tr('typography')), reset);
+    pane.append(heading);
+    const sizes = [
+      ['uiSize', 'interfaceFontSize'], ['conversationSize', 'conversationFont'],
+      ['editorSize', 'editorFontSize'], ['terminalSize', 'terminalFontSize'],
+    ] as const satisfies readonly (readonly [FontSizeSetting, Label])[];
+    const steppers = sizes.map(([key, label]) => {
+      const caption = app.tr(label);
+      const row = element('div', 'setting-row');
+      const stepper = element('div', 'settings-stepper');
+      stepper.dataset.fontSize = key;
+      stepper.setAttribute('role', 'group');
+      stepper.setAttribute('aria-label', caption);
+      const [min, max] = fontSizeLimits[key];
+      const less = button(app.tr('smallerText', { name: caption }), () => change({ [key]: Math.max(min, app.fonts[key] - 1) }), 'minus');
+      const more = button(app.tr('largerText', { name: caption }), () => change({ [key]: Math.min(max, app.fonts[key] + 1) }), 'plus');
+      const pixels = element('output');
+      stepper.append(less, pixels, more);
+      row.append(element('span', '', caption), stepper);
+      pane.append(row);
+      return { key, min, max, less, more, pixels };
+    });
+    const select = element('select');
+    select.setAttribute('aria-label', app.tr('editorFontFamily'));
+    select.append(new Option('Fira Code Retina', 'fira'), new Option(app.tr('sarasaFixed'), 'sarasa'));
+    select.addEventListener('change', () => change({ editorFont: select.value === 'sarasa' ? 'sarasa' : 'fira' }));
+    const family = element('label', 'setting-row');
+    family.append(element('span', '', app.tr('editorFontFamily')), select);
+    const ligatures = element('input');
+    ligatures.type = 'checkbox';
+    ligatures.addEventListener('change', () => change({ editorLigatures: ligatures.checked }));
+    const ligatureRow = element('label', 'setting-row setting-checkbox');
+    ligatureRow.append(element('span', '', app.tr('editorLigatures')), ligatures);
+    const preview = element('figure', 'typography-preview');
+    preview.append(element('figcaption', '', app.tr('fontPreview')),
+      element('p', 'typography-preview-reading', '中英文混排 · English and Chinese'),
+      element('pre', 'typography-preview-editor', 'items.map(n => n + 1)'),
+      element('pre', 'typography-preview-terminal', '┌──────────┐\n│中文  OK  │\n└──────────┘'));
+    pane.append(family, ligatureRow, preview);
+    return () => {
+      const fonts = app.fonts;
+      for (const { key, min, max, less, more, pixels } of steppers) {
+        pixels.value = fonts[key] + ' px';
+        less.disabled = fonts[key] <= min;
+        more.disabled = fonts[key] >= max;
+      }
+      select.value = fonts.editorFont;
+      ligatures.checked = fonts.editorLigatures;
+      preview.dataset.ligatures = String(fonts.editorLigatures);
+      reset.disabled = (Object.keys(defaultTypography) as (keyof TypographyPreferences)[])
+        .every(key => fonts[key] === defaultTypography[key]);
+    };
   }
   function providerFeedback(node: HTMLElement, text = '', failed = false): void {
     node.textContent = text;

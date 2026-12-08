@@ -17,6 +17,7 @@ import { invoke, output, vendorModules } from './panels.js';
 import type { Panel } from './panels.js';
 import type { Workbench } from './web.js';
 import type { ConversationReference, TextPoint } from '@mokrew/contracts/references';
+import { fontFamily, loadFont } from './typography.js';
 
 export interface EditorState {
   original: string;
@@ -35,7 +36,6 @@ export interface EditorLocation { line: number; column: number; length?: number;
   version?: string; excerpt?: string }
 
 interface MonacoApi { editor: typeof Monaco; languages: typeof MonacoLanguages }
-const editorFont = '"Fira Code", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
 const readingExtensions = new Set(['txt', 'text', 'md', 'markdown', 'rst', 'log', 'latex', 'tex', 'asciidoc', 'adoc']);
 const codeNames = new Set(['dockerfile', 'makefile', 'jakefile']);
 let configuredMonaco: Promise<MonacoApi> | undefined;
@@ -47,7 +47,6 @@ function monaco(): Promise<MonacoApi> {
       base: theme === 'dark' ? 'vs-dark' : 'vs', inherit: true,
       rules: buildMonacoSyntaxRules(CORE_THEME_PALETTES[theme]), colors: getMonacoThemeColors(theme),
     });
-    void document.fonts.load('14px "Fira Code"').then(() => monaco.editor.remeasureFonts()).catch(() => {});
     return monaco;
   });
 }
@@ -145,6 +144,9 @@ export function createEditorPanel(app: Workbench, tab: Tab, host: HTMLElement): 
   host.append(root, preview, bar);
   let editor: Monaco.IStandaloneCodeEditor | undefined;
   let editorTheme = app.theme;
+  let editorEngine: MonacoApi | undefined;
+  let fontPreferences = app.fonts;
+  let currentFont: ReturnType<typeof displayFont> | undefined;
   let fallback: HTMLTextAreaElement | undefined;
   let buffer: EditorState | undefined;
   let rendered: RenderedMarkdown | undefined;
@@ -154,6 +156,48 @@ export function createEditorPanel(app: Workbench, tab: Tab, host: HTMLElement): 
   let alignment: Monaco.IEditorDecorationsCollection | undefined;
   let alignTimer: number | undefined;
   type Read = { version: string; encoding: TextEncoding; bom?: boolean };
+
+  function displayFont() {
+    const role = extension === 'txt' || extension === 'text' ? 'reading'
+      : ['csv', 'tsv', 'log'].includes(extension) ? 'terminal' : 'editor';
+    const { editorSize, editorLigatures } = app.fonts;
+    return { fontFamily: fontFamily(role), fontSize: editorSize, lineHeight: Math.round(editorSize * 1.5),
+      fontLigatures: role === 'editor' && editorLigatures };
+  }
+  function styleFallback(font: ReturnType<typeof displayFont>): void {
+    if (!fallback) return;
+    const oldHeight = Number.parseFloat(fallback.style.lineHeight);
+    const scroll = fallback.scrollTop;
+    fallback.style.fontFamily = font.fontFamily;
+    fallback.style.fontSize = font.fontSize + 'px';
+    fallback.style.lineHeight = font.lineHeight + 'px';
+    fallback.style.fontVariantLigatures = font.fontLigatures ? 'normal' : 'none';
+    if (oldHeight) fallback.scrollTop = scroll * font.lineHeight / oldHeight;
+  }
+  function measureFont(font: ReturnType<typeof displayFont>): void {
+    if (!editor || document.fonts.check(`${font.fontSize}px ${font.fontFamily}`, 'A汉')) return;
+    const instance = editor;
+    void loadFont(font.fontFamily, font.fontSize).then(() => {
+      if (disposed || editor !== instance || currentFont?.fontFamily !== font.fontFamily) return;
+      const state = instance.saveViewState();
+      editorEngine?.editor.remeasureFonts();
+      instance.restoreViewState(state);
+    });
+  }
+  function updateFont(): void {
+    if (fontPreferences === app.fonts) return;
+    fontPreferences = app.fonts;
+    if (!editor && !fallback) return;
+    const font = displayFont();
+    if (currentFont && font.fontFamily === currentFont.fontFamily && font.fontSize === currentFont.fontSize
+      && font.fontLigatures === currentFont.fontLigatures) return;
+    currentFont = font;
+    const state = editor?.saveViewState();
+    editor?.updateOptions(font);
+    if (state) editor?.restoreViewState(state);
+    styleFallback(font);
+    measureFont(font);
+  }
 
   function showTemplateVariables(anchor: HTMLElement): void {
     app.act(async () => {
@@ -315,7 +359,7 @@ export function createEditorPanel(app: Workbench, tab: Tab, host: HTMLElement): 
       fallback.focus();
       const end = location.endLine && location.endColumn ? textOffset(fallback.value, location.endLine, location.endColumn) : start + (length ?? 0);
       fallback.setSelectionRange(start, end, 'backward');
-      fallback.scrollTop = Math.max(0, row * 21 - fallback.clientHeight / 2);
+      fallback.scrollTop = Math.max(0, row * (currentFont?.lineHeight ?? displayFont().lineHeight) - fallback.clientHeight / 2);
     }
     remember();
   }
@@ -336,7 +380,7 @@ export function createEditorPanel(app: Workbench, tab: Tab, host: HTMLElement): 
     app.editors.set(key, buffer);
     encodingLabel(value);
     try {
-      const engine = await monaco();
+      const engine = editorEngine = await monaco();
       if (disposed) return;
       const registered = registeredLanguage(path, engine.languages.getLanguages());
       if (registered && !['svg', 'md', 'markdown', 'jsonc', 'toml'].includes(extension)) {
@@ -348,15 +392,18 @@ export function createEditorPanel(app: Workbench, tab: Tab, host: HTMLElement): 
       const scrollSize = Number.parseFloat(getComputedStyle(root).getPropertyValue('--scrollbar-size'));
       const wrapping = wrapOptions(wrapped());
       editorTheme = app.theme;
+      fontPreferences = app.fonts;
+      currentFont = displayFont();
       editor = engine.editor.create(root, {
         value: buffer.text, language, theme: editorThemeName(editorTheme), automaticLayout: true,
         readOnly: Boolean(tab.readOnly),
-        ...wrapping, minimap: { enabled: false }, fontFamily: editorFont, fontSize: 14, lineHeight: 21,
+        ...wrapping, ...currentFont, minimap: { enabled: false },
         scrollbar: { ...wrapping.scrollbar, verticalScrollbarSize: scrollSize, horizontalScrollbarSize: scrollSize, useShadows: false },
-        fontLigatures: true, lineNumbers: 'on', padding: { top: 8 }, renderWhitespace: 'selection',
+        lineNumbers: 'on', padding: { top: 8 }, renderWhitespace: 'selection',
         detectIndentation: false, tabSize: 2, insertSpaces: true, scrollBeyondLastLine: false,
       });
       if (buffer.view) editor.restoreViewState(buffer.view);
+      measureFont(currentFont);
       editor.onDidChangeModelContent(() => {
         remember();
         if (!buffer?.csvAligned) return;
@@ -378,6 +425,9 @@ export function createEditorPanel(app: Workbench, tab: Tab, host: HTMLElement): 
       fallback.setAttribute('aria-label', tab.name);
       fallback.value = buffer.text;
       fallback.wrap = wrapped() ? 'soft' : 'off';
+      fontPreferences = app.fonts;
+      currentFont = displayFont();
+      styleFallback(currentFont);
       if (buffer.selection) fallback.setSelectionRange(buffer.selection.start, buffer.selection.end);
       fallback.addEventListener('input', remember);
       fallback.addEventListener('selectionchange', position);
@@ -480,9 +530,11 @@ export function createEditorPanel(app: Workbench, tab: Tab, host: HTMLElement): 
   return {
     key,
     update: () => {
-      if (!editor || editorTheme === app.theme) return;
-      editorTheme = app.theme;
-      editor.updateOptions({ theme: editorThemeName(editorTheme) });
+      if (editor && editorTheme !== app.theme) {
+        editorTheme = app.theme;
+        editor.updateOptions({ theme: editorThemeName(editorTheme) });
+      }
+      updateFont();
     },
     dispose: () => {
       remember(); disposed = true; rendered?.dispose(); editor?.dispose();

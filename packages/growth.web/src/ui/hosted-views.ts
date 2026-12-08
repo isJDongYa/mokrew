@@ -10,6 +10,7 @@ import type { Panel } from './panels.js';
 import { toolOwnerArgs, toolOwnerKey } from '@mokrew/workbench/workbench';
 import type { Tab } from '@mokrew/workbench/workbench';
 import type { Workbench } from './web.js';
+import { fontFamily, loadFont } from './typography.js';
 
 interface TerminalModel {
   id: string; cwd: string; active: boolean; offset: number; data: string;
@@ -29,6 +30,7 @@ export function createTerminalView(app: Workbench, tab: Tab, host: HTMLElement):
   const root = element('div', 'terminal-body');
   const empty = element('div', 'terminal-empty muted', app.tr('noTerminals'));
   let terminalTheme = app.theme;
+  let fontSize = app.fonts.terminalSize;
   let term: Terminal | undefined;
   let fit: FitAddon | undefined;
   const selection = app.storage(':terminal-selection:' + toolOwnerKey(tab));
@@ -36,6 +38,7 @@ export function createTerminalView(app: Workbench, tab: Tab, host: HTMLElement):
   let items: NonNullable<Workbench['state']>['terminals'] = [];
   let rendered = '';
   let terminalSize = '';
+  let resizePending = Promise.resolve();
   let offset = 0;
   let reading = false;
   let readAgain = false;
@@ -77,7 +80,14 @@ export function createTerminalView(app: Workbench, tab: Tab, host: HTMLElement):
     const measured = id + ':' + cols + ':' + rows;
     if (terminalSize === measured || cols < 2 || rows < 2 || !items.some(item => item.id === id && item.active)) return;
     terminalSize = measured;
-    app.act(() => app.api('terminal.resize', { ...scope, id, cols, rows }));
+    resizePending = resizePending.then(async () => {
+      if (disposed || terminalSize !== measured) return;
+      await app.api('terminal.resize', { ...scope, id, cols, rows });
+    }).catch(error => {
+      if (disposed || terminalSize !== measured) return;
+      terminalSize = '';
+      app.alert(error);
+    });
   };
   async function updateText(): Promise<void> {
     const id = selected;
@@ -105,6 +115,11 @@ export function createTerminalView(app: Workbench, tab: Tab, host: HTMLElement):
       terminalTheme = app.theme;
       term.options.theme = getTerminalThemePalette(terminalTheme);
     }
+    const fontChanged = term && fontSize !== app.fonts.terminalSize;
+    if (term && fontChanged) {
+      fontSize = app.fonts.terminalSize;
+      term.options.fontSize = fontSize;
+    }
     items = (app.state?.terminals ?? []).filter(item =>
       item.sessionId === tab.sessionId && item.homeWorkspaceId === tab.homeWorkspaceId);
     if (!items.some(item => item.id === selected) && selected !== items.at(-1)?.id) select(items.at(-1)?.id);
@@ -114,7 +129,8 @@ export function createTerminalView(app: Workbench, tab: Tab, host: HTMLElement):
     restore.hidden = Boolean(current) || !saved;
     if (saved) restore.title = saved;
     const key = JSON.stringify([selected, items.map(({ id, cwd, active, exit }) => [id, cwd, active, exit?.code])]);
-    if (key !== rendered) {
+    const tabsChanged = key !== rendered;
+    if (tabsChanged) {
       rendered = key;
       const nodes = items.map((item, index) => {
         const label = app.tr('terminalTab', { number: index + 1 });
@@ -136,17 +152,21 @@ export function createTerminalView(app: Workbench, tab: Tab, host: HTMLElement):
       tabs.querySelector('.terminal-tab[data-active="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
       root.hidden = !selected;
       empty.hidden = Boolean(selected);
-      resize();
     }
+    if (tabsChanged || fontChanged) resize();
     void updateText();
   };
   app.act(async () => {
     terminalScripts ??= vendorModules<TerminalModules>(['/vendor/xterm.js', '/vendor/fit.js']);
-    const [{ Terminal }, { FitAddon }] = await terminalScripts;
+    const family = fontFamily('terminal');
+    const [[{ Terminal }, { FitAddon }]] = await Promise.all([
+      terminalScripts, loadFont(family, fontSize), loadFont(family, fontSize, 700),
+    ]);
     if (disposed) return;
     terminalTheme = app.theme;
+    fontSize = app.fonts.terminalSize;
     term = new Terminal({
-      cursorBlink: !matchMedia('(prefers-reduced-motion: reduce)').matches, fontSize: 13, lineHeight: 1.25,
+      cursorBlink: !matchMedia('(prefers-reduced-motion: reduce)').matches, fontFamily: family, fontSize, lineHeight: 1.25,
       theme: getTerminalThemePalette(terminalTheme),
     });
     fit = new FitAddon();

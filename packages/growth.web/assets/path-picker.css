@@ -19,7 +19,7 @@
   background: var(--canvas);
   color: var(--text);
   box-shadow: var(--shadow);
-  font-size: 12px;
+  font-size: var(--ui-font-secondary);
 }
 .path-picker[open] { display: grid }
 .path-picker::backdrop { background: var(--overlay) }
@@ -37,8 +37,8 @@
   align-items: center;
   gap: 7px;
 }
-.path-picker-title { flex: 1; margin: 0; font-size: 13px; font-weight: 600 }
-.path-picker-host { max-inline-size: 40%; color: var(--muted); font-size: 11px }
+.path-picker-title { flex: 1; margin: 0; font-size: var(--ui-font-size); font-weight: 600 }
+.path-picker-host { max-inline-size: 40%; color: var(--muted); font-size: var(--ui-font-small) }
 .path-picker-host .icon { inline-size: 14px; block-size: 14px }
 .path-picker-title > span:last-child, .path-picker-host > span:last-child,
 .path-picker-place > span:last-child, .path-picker-row > span:last-child, .path-picker-selection {
@@ -62,7 +62,7 @@
   border-radius: 4px;
   background: color-mix(in srgb, var(--text) 5%, var(--canvas));
   color: var(--secondary);
-  font: 11px ui-monospace, SFMono-Regular, Consolas, monospace;
+  font: var(--ui-font-small) var(--code-font);
 }
 .path-picker-body {
   display: grid;
@@ -77,7 +77,7 @@
   overflow: auto;
 }
 .path-picker-location-group + .path-picker-location-group { margin-block-start: 7px }
-.path-picker-location-group h3 { margin: 0; padding: 5px 8px 3px; color: var(--muted); font-size: 11px; font-weight: 600 }
+.path-picker-location-group h3 { margin: 0; padding: 5px 8px 3px; color: var(--muted); font-size: var(--ui-font-small); font-weight: 600 }
 .path-picker-row, .path-picker-place {
   display: flex;
   inline-size: 100%;
@@ -114,7 +114,7 @@
   border-block-start: 1px solid color-mix(in srgb, var(--line) 62%, transparent);
 }
 .path-picker-details { display: flex; flex: 1; min-inline-size: 0; align-items: center; gap: 8px; overflow: hidden }
-.path-picker-selection { flex: 1; color: var(--secondary); font-size: 11px }
+.path-picker-selection { flex: 1; color: var(--secondary); font-size: var(--ui-font-small) }
 .path-picker-details .field { display: flex; flex: 1 1 250px; align-items: center; gap: 7px; max-inline-size: 420px }
 .path-picker-details .field span { flex: none }
 .path-picker-details .field input {
@@ -202,7 +202,7 @@
   font-weight: 600; overflow-wrap: anywhere;
 }
 .template-row-purpose { overflow-wrap: anywhere; white-space: normal }
-.template-row-category, .template-row-tag { color: var(--muted); font-size: 11px; font-weight: normal }
+.template-row-category, .template-row-tag { color: var(--muted); font-size: var(--ui-font-small); font-weight: normal }
 .template-row-tags { display: flex; flex-wrap: wrap; gap: 3px 8px }
 .template-empty { padding: 0 8px }
 .template-footer { border-block-start: 1px solid var(--line) }

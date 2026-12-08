@@ -3,8 +3,8 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { readAppearance } from '@mokrew/contracts/appearance';
-import type { Appearance } from '@mokrew/contracts/appearance';
+import { defaultAppearance, readAppearance, readTypography } from '@mokrew/contracts/appearance';
+import type { Appearance, TypographyPreferences } from '@mokrew/contracts/appearance';
 import { newerThan } from '@mokrew/contracts/entries';
 import type { EventCursor } from '@mokrew/contracts/entries';
 import type { RuntimeConnection, SshPrompt } from '@mokrew/contracts/server';
@@ -41,7 +41,7 @@ type Preference = { page: Page; session?: string; workspace?: string; folds: str
 type Layer = { id: string; title: string; rows(): Choice[]; status?: string; preferred?: string };
 type Editing = { id: string; model: TuiTextEditor; change(value: string): void; multiline: boolean; composer?: boolean; command?: boolean };
 type RuntimeSwitch = { action: 'use'; id: string } | { action: 'disconnect' };
-type SshControls = { client: Client; state: RuntimeConnection };
+type SshControls = { client: Client; state: RuntimeConnection; fonts?: TypographyPreferences };
 
 const directions = new Set(['up', 'down', 'left', 'right']);
 const newDraft = (): DraftInput => ({ text: '', references: [] });
@@ -111,15 +111,19 @@ class Tui {
   workspaceId = (): string | undefined => this.currentSession()?.workspaceId ?? this.home().workspace;
   showText = (title: string, lines: string[]): void => this.textDialog(title, lines);
   addMcpReference = (reference: ConversationReference): void => this.addReference(reference);
-  appearance = (): Appearance => readAppearance(this.data.settings, {
-    language: this.preference.lang ?? 'zh-CN', theme: this.preference.theme ?? 'dark', conversationSize: 13,
-  });
+  appearance = (): Appearance => ({ ...readAppearance(this.data.settings, {
+    ...defaultAppearance, language: this.preference.lang ?? defaultAppearance.language, theme: this.preference.theme ?? defaultAppearance.theme,
+  }), ...this.ssh?.fonts });
   language(): string { return this.appearance().language }
   notify = (text: string): void => { this.status = text };
   call = <T>(action: string, args?: Record<string, unknown>, signal?: AbortSignal): Promise<T> =>
     this.client.call<T>(action, args, signal ?? this.lifetime.signal);
   updateAppearance = async (appearance: Partial<Appearance>): Promise<void> => {
-    await this.call('settings.set', { values: { appearance } });
+    if (this.ssh?.state.target) {
+      const { theme, language, ...fonts } = appearance;
+      if (Object.keys(fonts).length) await this.ssh.client.call('settings.set', { values: { appearance: fonts } });
+      if (theme !== undefined || language !== undefined) await this.call('settings.set', { values: { appearance: { theme, language } } });
+    } else await this.call('settings.set', { values: { appearance } });
     await this.refresh();
   };
 
@@ -994,6 +998,7 @@ class Tui {
       const previous = this.data.cursor;
       if (next.cursor.boot === previous.boot && next.cursor.sequence < previous.sequence) return;
       this.data = { ...next, sessions: next.sessions ?? this.data.sessions };
+      if (this.ssh?.state.target) this.ssh.fonts = readTypography(await this.ssh.client.call('settings.get', { key: 'appearance' }));
       if (next.revision !== revision) this.acceptDrafts(await this.call<WorkbenchRecord[]>('workbench.list'));
     }).finally(() => { this.snapshotRequest = undefined });
     this.snapshotRequest = request;
@@ -1106,8 +1111,9 @@ export async function runTui(): Promise<void> {
         const snap = await client.call<Snapshot>('runtime.snapshot');
         const file = join(root, encodeURIComponent(snap.tree) + '.json');
         const drafts = await client.call<WorkbenchRecord[]>('workbench.list');
+        const fonts = state?.target ? readTypography(await control.call('settings.get', { key: 'appearance' })) : undefined;
         const tui = new Tui(client, snap, file, drafts, framework.createSurface(),
-          path => framework.readAttachment(path), runtime.exitAffectsOthers, state && { client: control, state });
+          path => framework.readAttachment(path), runtime.exitAffectsOthers, state && { client: control, state, fonts });
         if (notice) { tui.notify(notice); notice = '' }
         const next = await tui.run();
         if (!next) break;

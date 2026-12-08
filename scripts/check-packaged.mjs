@@ -140,6 +140,99 @@ async function checkWorkspaceThemes(evaluate, request) {
   }
 }
 
+async function checkWorkspaceTypography(evaluate, request) {
+  const run = fn => evaluate('(' + fn.toString() + ')()');
+  const enter = async () => {
+    await request('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+    await request('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+  };
+  const focusTerminal = () => run(() => document.querySelector('.terminal-pane .xterm-helper-textarea').focus());
+  const mixedText = windows
+    ? 'node -e "console.log(\'A\\u4e2d\\u6587B\'+String.fromCharCode(124));console.log(\'ABCDEF\'+String.fromCharCode(124))"'
+    : "printf 'A中文B|\\nABCDEF|\\n'";
+  const printMixedText = async () => {
+    await focusTerminal();
+    await request('Input.insertText', { text: mixedText });
+    await enter();
+  };
+  await printMixedText();
+  const aligned = async () => {
+    const columns = await run(() => {
+      const rows = [...document.querySelectorAll('.terminal-pane .xterm-rows > div')];
+      return ['A中文B|', 'ABCDEF|'].map(text => {
+        const row = rows.find(row => row.textContent.trim() === text);
+        if (!row) return null;
+        const nodes = document.createTreeWalker(row, NodeFilter.SHOW_TEXT);
+        for (let node = nodes.nextNode(); node; node = nodes.nextNode()) {
+          const marker = node.data.indexOf('|');
+          if (marker < 0) continue;
+          const range = new Range();
+          range.setStart(node, marker);
+          range.setEnd(node, marker + 1);
+          return range.getBoundingClientRect().left - row.getBoundingClientRect().left;
+        }
+        return null;
+      });
+    });
+    assert.ok(columns.every(Number.isFinite), JSON.stringify(columns));
+    assert.ok(Math.abs(columns[0] - columns[1]) < 1, JSON.stringify(columns));
+    return columns;
+  };
+  const originalColumns = await waitFor(aligned, '默认字号下中英占用相同列宽');
+  await request('Input.insertText', { text: 'echo mokrew-typography-input' });
+  await run(() => {
+    const { editor, terminal, terminalId } = window.themeFixture;
+    editor.setValue(Array.from({ length: 90 }, (_, line) => '// Line ' + (line + 1)).join('\n'));
+    editor.pushUndoStop();
+    editor.executeEdits('typography-test', [{ range: new monaco.Range(48, 1, 48, 1), text: '// Unsaved ' }]);
+    editor.pushUndoStop();
+    editor.setSelection(new monaco.Range(48, 4, 48, 11));
+    editor.setScrollTop(editor.getTopForLineNumber(43), monaco.editor.ScrollType.Immediate);
+    window.typographyFixture = { editor, terminal, terminalId, model: editor.getModel(), value: editor.getValue(),
+      selection: editor.getSelection(), top: editor.getVisibleRanges()[0].startLineNumber };
+  });
+  await run(() => document.querySelector('[data-rail-view=settings]').click());
+  await run(() => document.querySelector('[data-management-focus=module-settings]').click());
+  await run(() => document.querySelector('[data-management-focus=general]').click());
+  const sizes = () => run(() => {
+    const style = selector => getComputedStyle(document.querySelector(selector));
+    return [style('body').fontSize, style('.typography-preview-reading').fontSize,
+      window.typographyFixture.editor.getRawOptions().fontSize + 'px', style('.terminal-pane .xterm-rows').fontSize];
+  });
+  const expected = ['13px', '13px', '14px', '13px'];
+  assert.deepEqual(await sizes(), expected);
+  const changes = [['uiSize', 2], ['conversationSize', 3], ['editorSize', 4], ['terminalSize', 5]];
+  for (const [index, [key, increase]] of changes.entries()) {
+    const selector = '.settings-stepper[data-font-size=' + key + '] button:last-child';
+    for (let count = 0; count < increase; count++) await evaluate('document.querySelector(' + JSON.stringify(selector) + ').click()');
+    expected[index] = (parseInt(expected[index], 10) + increase) + 'px';
+    await waitFor(async () => { assert.deepEqual(await sizes(), expected); return true }, key + ' 独立即时生效');
+  }
+  assert.equal(await run(() => {
+    const { editor, model, terminal, terminalId, selection, value, top } = window.typographyFixture;
+    return model === editor.getModel() && model.canUndo() && editor.getDomNode().isConnected && editor.getValue() === value
+      && selection.equalsSelection(editor.getSelection()) && Math.abs(editor.getVisibleRanges()[0].startLineNumber - top) <= 1
+      && terminal === document.querySelector('.terminal-pane .xterm')
+      && terminalId === document.querySelector('.terminal-tab[data-active=true]').dataset.terminalId;
+  }), true, '编辑器保留草稿、选区和滚动，终端保留原实例');
+  await run(() => document.querySelector('.management-header button[aria-label="关闭管理中心"]').click());
+  await run(() => {
+    const { editor } = window.typographyFixture;
+    editor.focus();
+    editor.trigger('typography-test', 'undo', null);
+  });
+  await waitFor(() => run(() => !window.typographyFixture.editor.getValue().includes('// Unsaved // Line 48')), '修改字号后仍可撤销编辑');
+  await run(() => window.typographyFixture.editor.trigger('typography-test', 'redo', null));
+  await waitFor(() => run(() => window.typographyFixture.editor.getValue().includes('// Unsaved // Line 48')), '修改字号后仍可重做编辑');
+  await focusTerminal();
+  await enter();
+  await waitFor(() => run(() => [...document.querySelectorAll('.terminal-pane .xterm-rows > div')]
+    .some(row => row.textContent.trim() === 'mokrew-typography-input')), '未提交的终端命令在调整字号后可以继续执行');
+  await printMixedText();
+  const resizedColumns = await waitFor(aligned, '字体变化后中英混排继续对齐');
+  assert.ok(resizedColumns[0] > originalColumns[0], '新字号扩大了终端的字符格');
+}
+
 async function checkDesktop(expectedMode = 'persistent') {
   const site = createServer((_request, response) => {
     response.writeHead(200, { 'content-type': 'text/html' });
@@ -275,6 +368,7 @@ async function checkDesktop(expectedMode = 'persistent') {
     await waitFor(() => evaluate('document.querySelector(".browser-address input")?.value === ' + JSON.stringify(fixture + '/')), '切回原标签页保留原网址');
     assert.equal(await evaluate('Boolean(document.querySelector("[data-rail-view=external-browser-tabs]"))'), false);
     await checkWorkspaceThemes(evaluate, request);
+    await checkWorkspaceTypography(evaluate, request);
     await evaluate('document.querySelector(".composer .configure-model").click()');
     await waitFor(() => evaluate('Boolean(document.querySelector("[data-preset-id=deepseek]"))'), '打包的提供商目录');
   } catch (error) {

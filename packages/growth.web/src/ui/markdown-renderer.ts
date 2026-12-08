@@ -4,6 +4,7 @@ import type { MarkdownFile } from './markdown-assets.js';
 import { highlightMarkdownCode, markdownHtml } from './markdown-engine.js';
 import { normalizeMarkdownMathContent } from './markdown-math.js';
 import type { Workbench } from './web.js';
+import { fontFamily, loadFont, readingSizeChanged } from './typography.js';
 
 type MarkdownPlugins = Window & {
   DOMPurify?: { sanitize(text: string, options?: object): string };
@@ -24,15 +25,32 @@ const outlineMarkers = new Set(['[toc]', '[[toc]]', '[目录]', '[[目录]]']);
 const mermaidUrl = '/preview-mermaid/mermaid.esm.min.mjs';
 type Mermaid = typeof import('mermaid').default;
 let mermaid: Promise<Mermaid> | undefined;
+let mermaidSize: number | undefined;
+let diagramQueue: Promise<unknown> = Promise.resolve();
 
 function loadMermaid(): Promise<Mermaid> {
-  mermaid ??= import(mermaidUrl).then(({ default: engine }: { default: Mermaid }) => {
+  mermaid ??= import(mermaidUrl).then(({ default: engine }: { default: Mermaid }) => engine).catch(error => {
+    mermaid = undefined;
+    throw error;
+  });
+  return mermaid;
+}
+
+function drawMermaid(source: string, size: number, stale: () => boolean) {
+  const drawing = diagramQueue.then(async () => {
+    if (stale()) return;
+    const engine = await loadMermaid();
+    if (stale()) return;
+    if (mermaidSize === size) return engine.render('echo-mermaid-' + crypto.randomUUID(), source);
+    const family = fontFamily('reading');
+    await loadFont(family, size);
+    if (stale()) return;
     engine.initialize({
       startOnLoad: false, securityLevel: 'strict', suppressErrorRendering: true,
       theme: 'base', htmlLabels: true,
       themeVariables: {
-        darkMode: true, background: '#171717', fontFamily: '"Sarasa UI SC", "PingFang SC", system-ui, sans-serif',
-        fontSize: '13px', primaryColor: '#1e1e1e', primaryBorderColor: '#3a3a3a', primaryTextColor: '#e0e0e0',
+        darkMode: true, background: '#171717', fontFamily: family,
+        fontSize: size + 'px', primaryColor: '#1e1e1e', primaryBorderColor: '#3a3a3a', primaryTextColor: '#e0e0e0',
         lineColor: '#555555', secondaryColor: '#252525', tertiaryColor: '#2a2a2a',
         mainBkg: '#1e1e1e', nodeBorder: '#3a3a3a', nodeTextColor: '#e0e0e0',
         clusterBkg: '#1a1a1a', clusterBorder: '#2e2e2e', clusterTitleTextColor: '#999999',
@@ -54,12 +72,11 @@ function loadMermaid(): Promise<Mermaid> {
         requirementBackground: '#1e1e1e', requirementBorderColor: '#3a3a3a', requirementTextColor: '#e0e0e0',
       },
     });
-    return engine;
-  }).catch(error => {
-    mermaid = undefined;
-    throw error;
+    mermaidSize = size;
+    return engine.render('echo-mermaid-' + crypto.randomUUID(), source);
   });
-  return mermaid;
+  diagramQueue = drawing.catch(() => {});
+  return drawing;
 }
 
 function headingLink(heading: PreviewHeading, css: string, text?: string): HTMLAnchorElement {
@@ -161,8 +178,9 @@ export function renderMarkdown(app: Workbench, text: string, options: MarkdownOp
   const article = element('article', 'markdown-content ' + (preview ? 'markdown-preview-content' : 'chat-markdown-body'));
   const body = element('div', 'markdown-renderer');
   article.append(body);
-  const urls: string[] = [];
+  const urls = new Set<string>();
   const copyTimers = new Set<number>();
+  let diagrams: AbortController | undefined;
   let disposed = false;
   let releaseAssets: (() => void) | undefined;
   const { DOMPurify, katex } = plugins;
@@ -233,26 +251,35 @@ export function renderMarkdown(app: Workbench, text: string, options: MarkdownOp
         frame.append(status);
         meta.after(frame);
         pre.hidden = true;
-        void loadMermaid().then(async engine => {
-          await document.fonts.ready;
-          if (disposed) return;
-          const { svg } = await engine.render('echo-mermaid-' + crypto.randomUUID(), source);
-          if (disposed) return;
-          const url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
-          urls.push(url);
-          const image = element('img', 'markdown-diagram');
-          image.alt = app.tr('markdownDiagram');
-          const graphic = new DOMParser().parseFromString(svg, 'image/svg+xml').documentElement;
-          const width = Number(graphic.getAttribute('viewBox')?.trim().split(/\s+/u)[2]);
-          if (Number.isFinite(width) && width > 0) image.style.inlineSize = width + 'px';
-          image.src = url;
-          status.replaceWith(image);
-        }).catch(() => {
-          if (disposed) return;
-          status.textContent = app.tr('markdownDiagramFailed');
-          frame.replaceWith(status);
-          pre.hidden = false;
-        });
+        let revision = 0;
+        let url: string | undefined;
+        const render = async () => {
+          const request = ++revision;
+          const stale = () => disposed || request !== revision;
+          try {
+            const result = await drawMermaid(source, app.fonts.conversationSize, stale);
+            if (!result || stale()) return;
+            if (url) { URL.revokeObjectURL(url); urls.delete(url) }
+            url = URL.createObjectURL(new Blob([result.svg], { type: 'image/svg+xml' }));
+            urls.add(url);
+            const image = element('img', 'markdown-diagram');
+            image.alt = app.tr('markdownDiagram');
+            const graphic = new DOMParser().parseFromString(result.svg, 'image/svg+xml').documentElement;
+            const width = Number(graphic.getAttribute('viewBox')?.trim().split(/\s+/u)[2]);
+            if (Number.isFinite(width) && width > 0) image.style.inlineSize = width + 'px';
+            image.src = url;
+            frame.replaceChildren(image);
+            pre.hidden = true;
+          } catch {
+            if (stale()) return;
+            status.textContent = app.tr('markdownDiagramFailed');
+            frame.replaceChildren(status);
+            pre.hidden = false;
+          }
+        };
+        diagrams ??= new AbortController();
+        document.addEventListener(readingSizeChanged, render, { signal: diagrams.signal });
+        void render();
       } else if (source) {
         const markup = highlightMarkdownCode(source, language);
         if (markup !== undefined) code.innerHTML = DOMPurify.sanitize(markup, { ALLOWED_TAGS: ['span'] });
@@ -263,6 +290,7 @@ export function renderMarkdown(app: Workbench, text: string, options: MarkdownOp
     element: article,
     dispose() {
       disposed = true;
+      diagrams?.abort();
       releaseAssets?.();
       for (const url of urls) URL.revokeObjectURL(url);
       for (const timer of copyTimers) window.clearTimeout(timer);

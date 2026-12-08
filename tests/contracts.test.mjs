@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import iconv from 'iconv-lite';
+import { appearancePatch, defaultAppearance, readAppearance } from '../dist/tree/node_modules/@mokrew/contracts/dist/appearance.js';
 import { fileKind } from '../dist/tree/node_modules/@mokrew/contracts/dist/file-format.js';
 import { decoded, encoded } from '../dist/tree/node_modules/@mokrew/contracts/dist/file-text.js';
 import { complete, requestBudget, requestFor } from '../dist/tree/node_modules/@mokrew/growth.models.providers/dist/model-wire.js';
@@ -13,6 +14,16 @@ import { changeWindowLayout, displayedDocks, dockNumbers, importWindowLayout, in
 const budgetEndpoint = { url: 'http://localhost/v1', protocol: 'openai-chat' };
 const contextTarget = model => ({ model, budget: output => requestBudget(budgetEndpoint, model, undefined, output) });
 const fixtureSystemPrompt = session => session.systemPrompt + '\n\n运行端说明';
+
+test('appearance keeps a saved conversation size and validates each typography preference independently', () => {
+  const prior = { language: 'en', theme: 'light', conversationSize: 17 };
+  assert.deepEqual(readAppearance({ runtime: { appearance: prior } }), { ...defaultAppearance, ...prior });
+  const patch = appearancePatch({ uiSize: 16, editorSize: 21, terminalSize: 18, editorFont: 'sarasa', editorLigatures: false });
+  assert.deepEqual(readAppearance({ runtime: { appearance: { ...prior, ...patch } } }), { ...defaultAppearance, ...prior, ...patch });
+  assert.deepEqual(appearancePatch({ terminalSize: 19 }), { terminalSize: 19 });
+  for (const bad of [{ uiSize: 99 }, { conversationSize: 11 }, { editorSize: 12.5 }, { terminalSize: '18' },
+    { editorFont: 'missing' }, { editorLigatures: 'false' }]) assert.throws(() => appearancePatch(bad));
+});
 
 test('prompt templates render named variables and nested conditionals with local syntax errors', async () => {
   const { compilePrompt, promptVariables } = await import('../dist/tree/node_modules/@mokrew/growth.templates/dist/prompt-template.js');

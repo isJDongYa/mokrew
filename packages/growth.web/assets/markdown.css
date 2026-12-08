@@ -1,46 +1,4 @@
-@font-face {
-  font-family: "Fira Code";
-  src: url("/editor-fonts/FiraCode-Retina.woff2") format("woff2");
-  font-weight: 400 500;
-  font-display: swap;
-}
-@font-face {
-  font-family: "Fira Code";
-  src: url("/editor-fonts/FiraCode-Bold.woff2") format("woff2");
-  font-weight: 600 900;
-  font-display: swap;
-}
-@font-face {
-  font-family: "Sarasa UI SC";
-  src: url("/editor-fonts/SarasaUiSC-Regular.woff2") format("woff2");
-  font-weight: 400;
-  font-display: swap;
-}
-@font-face {
-  font-family: "Sarasa UI SC";
-  src: url("/editor-fonts/SarasaUiSC-Bold.woff2") format("woff2");
-  font-weight: 700;
-  font-display: swap;
-}
-@font-face {
-  font-family: "Sarasa Fixed SC";
-  src: url("/editor-fonts/SarasaFixedSC-Regular.woff2") format("woff2");
-  font-weight: 400;
-  font-display: swap;
-}
-@font-face {
-  font-family: "Sarasa Fixed SC";
-  src: url("/editor-fonts/SarasaFixedSC-Bold.woff2") format("woff2");
-  font-weight: 700;
-  font-display: swap;
-}
-:root {
-  --editor-font: "Fira Code", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  --markdown-prose: "Sarasa UI SC", "Sarasa Gothic SC", "PingFang SC", "Microsoft YaHei", ui-sans-serif, system-ui, sans-serif;
-}
-
 .markdown-content {
-  --markdown-mono: "Fira Code", "Sarasa Fixed SC", "SF Mono", Menlo, Consolas, monospace;
   --markdown-line: light-dark(color-mix(in srgb, var(--text) 18%, var(--canvas)), #2a2a2a);
   --markdown-heading: light-dark(var(--text), #f2f4f6);
   --markdown-paper-tint: light-dark(rgb(255 255 255 / .25), rgb(255 255 255 / .02));
@@ -48,21 +6,17 @@
   --markdown-code-border: #242424;
   --markdown-code-ink: hsl(220 14% 71%);
   color: var(--text);
-  font-family: var(--markdown-prose);
+  font: var(--reading-font-size)/1.55 var(--reading-font);
   overflow-wrap: anywhere;
 }
 .markdown-preview-content {
   inline-size: min(900px, 100%);
   margin-inline: auto;
   padding: 28px 36px 48px;
-  font-size: 13px;
-  line-height: 1.58;
 }
 .chat-markdown-body {
   inline-size: 100%;
   min-inline-size: 0;
-  font-size: var(--conversation-font-size, 13px);
-  line-height: 1.52;
 }
 @container dock (max-width: 320px) {
   .markdown-preview-content { padding-inline: 16px }
@@ -125,7 +79,7 @@
   pointer-events: none;
 }
 .markdown-video-link:hover .markdown-video-play { color: #f3a43b }
-.markdown-content code { font-family: var(--markdown-mono); font-size: 12px }
+.markdown-content code { font-family: var(--code-font); font-size: var(--reading-code-size); font-variant-ligatures: none }
 .markdown-content :not(pre) > code {
   padding: .15em .4em;
   color: light-dark(var(--focus), #f7c06a);
@@ -157,7 +111,7 @@
   padding: 5px 8px;
   border-color: rgb(243 164 59 / .18);
   color: #f3a43b;
-  font: 700 11px/1.58 var(--markdown-mono);
+  font: 700 var(--ui-font-small)/1.58 var(--code-font);
   letter-spacing: .08em;
   text-transform: uppercase;
   overflow: hidden;
@@ -175,7 +129,7 @@
 .markdown-code-block pre {
   padding: 16px;
   color: var(--markdown-code-ink);
-  font: 12px/1.7 var(--markdown-mono);
+  font: var(--reading-code-size)/1.7 var(--code-font);
   text-shadow: 0 1px rgb(0 0 0 / .3);
   white-space: pre-wrap;
   tab-size: 2;
@@ -200,6 +154,7 @@
 .markdown-content .markdown-diagram { display: block; max-inline-size: 100%; block-size: auto }
 .markdown-diagram-status { color: rgb(215 218 223 / .78) }
 .markdown-mermaid pre {
+  font: var(--reading-code-size)/1.7 var(--terminal-font);
   margin: 0 0 .72em;
   padding: 14px 16px;
   border-block: 1px solid var(--markdown-code-border);
@@ -229,7 +184,7 @@
   border: 1px solid color-mix(in srgb, var(--focus) 24%, transparent);
   background: var(--markdown-paper-tint);
 }
-.markdown-outline-title { color: var(--focus); font: 700 11px/1.58 var(--markdown-mono); text-transform: uppercase; letter-spacing: .12em }
+.markdown-outline-title { color: var(--focus); font: 700 var(--ui-font-small)/1.58 var(--ui-font); text-transform: uppercase; letter-spacing: .12em }
 .markdown-outline-list { display: grid; gap: 4px; list-style: none }
 .markdown-outline-list > [data-level="2"] { padding-inline-start: 12px }
 .markdown-outline-list > [data-level="3"] { padding-inline-start: 24px }
@@ -238,7 +193,7 @@
 .markdown-outline a:hover { text-decoration: underline }
 .markdown-renderer > :first-child { margin-block-start: 0 }
 .markdown-renderer > :last-child { margin-block-end: 0 }
-.result-chart { display: grid; gap: 5px; margin: 6px 0 }
+.result-chart { display: grid; gap: 5px; margin: 6px 0; font: var(--reading-font-size)/1.55 var(--reading-font) }
 .chart-row { display: grid; grid-template-columns: minmax(40px, 22%) 1fr minmax(32px, auto); gap: 7px; align-items: center }
 .chart-track { position: relative; min-block-size: 9px; border-radius: 3px; background: var(--line) }
 .chart-bar { position: absolute; block-size: 100%; border-radius: 3px; background: var(--info) }

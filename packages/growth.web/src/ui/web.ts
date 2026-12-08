@@ -1,4 +1,5 @@
-import { readAppearance } from '@mokrew/contracts/appearance';
+import { defaultAppearance, readAppearance, readTypography } from '@mokrew/contracts/appearance';
+import type { TypographyPreferences } from '@mokrew/contracts/appearance';
 import { resolveSessionHome } from '@mokrew/workbench/session-ui';
 import { officePasswordRequiredCode, pdfCertificateRequiredCode, pdfExternalXrefRequiredCode, pdfPasswordRequiredCode } from '@mokrew/contracts/pdf-protection';
 import { isOfficeSaveConflictCode } from '@mokrew/contracts/document-version';
@@ -10,6 +11,7 @@ import { changeWindowLayout, displayedDocks, dockNumbers, editorTab, initialWind
   occupiedDocks, validWindowLayout, windowKind } from '@mokrew/workbench/window-layout';
 import type { OccupiedDock, WindowAction, WindowKind, WindowLayout } from '@mokrew/workbench/window-layout';
 import { eventReader, newerThan } from '@mokrew/contracts/entries';
+import type { EventCursor } from '@mokrew/contracts/entries';
 import { browserSearchEngine } from '@mokrew/contracts/browser-search';
 import { obj } from '@mokrew/contracts/json-values';
 import { errorText } from '@mokrew/contracts/schema';
@@ -25,8 +27,9 @@ import type { ComposerDraft, DraftInput } from './composer.js';
 import { createPanel, documentFormats, invoke, output } from './panels.js';
 import type { Panel } from './panels.js';
 import type { EditorLocation, EditorState } from './editor.js';
-import { createManagement, defaultPreferences } from './management.js';
+import { createManagement } from './management.js';
 import type { ManagementPage, Preferences, SettingsSection } from './management.js';
+import { installTypography, readingSizeChanged } from './typography.js';
 import { openPathPicker } from './path-picker.js';
 import type { WordPrintSettings } from './office-print.js';
 import type { RuntimeConnection } from '@mokrew/contracts/server';
@@ -139,9 +142,14 @@ export class Workbench {
   state?: Snapshot;
   private layout: WindowLayout = graphicalLayout();
   private content: WindowContent = { editors: {} };
-  language: Language = retained('mokrew-language', defaultPreferences.language);
-  theme: 'dark' | 'light' = retained('mokrew-theme', defaultPreferences.theme);
-  private conversationSize = Math.min(20, Math.max(12, Number(retained('mokrew-conversation-size', defaultPreferences.conversationSize)) || defaultPreferences.conversationSize));
+  language: Language = retained('mokrew-language', defaultAppearance.language);
+  theme: 'dark' | 'light' = retained('mokrew-theme', defaultAppearance.theme);
+  private readonly initialFonts = readTypography({ conversationSize: Number(retained('mokrew-conversation-size', defaultAppearance.conversationSize)) });
+  private savedFonts = this.initialFonts;
+  private typography = this.initialFonts;
+  private pendingFonts?: Promise<void>;
+  private fontRevision = 0;
+  get fonts(): Readonly<TypographyPreferences> { return this.typography }
   popups = new Popups(document.querySelector<HTMLElement>('#overlays')!);
   private readonly windows = new Map<WindowKind, MountedWindow>();
   editors = new Map<string, EditorState>();
@@ -310,7 +318,7 @@ export class Workbench {
     entry.update?.();
   }
   async flushWorkbench(): Promise<void> {
-    await Promise.allSettled([...this.writes.values(), ...[...this.pendingDrafts.keys()].map(id => this.flushDraft(id))]);
+    await Promise.allSettled([this.pendingFonts, ...this.writes.values(), ...[...this.pendingDrafts.keys()].map(id => this.flushDraft(id))]);
   }
   markTabDirty(tab: Tab, dirty: boolean): void {
     const key = tabKey(tab);
@@ -398,7 +406,7 @@ export class Workbench {
   connect(): void {
     document.documentElement.dataset.theme = this.theme;
     document.documentElement.lang = this.language;
-    document.documentElement.style.setProperty('--conversation-font-size', this.conversationSize + 'px');
+    installTypography(this.fonts);
     this.renderStatus();
     window.addEventListener('pagehide', () => {
       for (const id of this.pendingDrafts.keys()) this.savePendingDraft(id);
@@ -474,6 +482,7 @@ export class Workbench {
     this.target = connectionState?.target;
     this.localRuntime = this.desktopLocal && !this.target;
     try {
+      if (this.target) await this.readLocalTypography();
       this.state = await this.api('runtime.snapshot');
     } catch (error) {
       if (!this.target) { this.token = ''; throw error }
@@ -485,7 +494,8 @@ export class Workbench {
       this.openManagement('runtime');
       return;
     }
-    this.showPreferences(readAppearance(this.state.settings, this.preferences()));
+    this.showPreferences(readAppearance(this.state.settings, { ...this.fonts, ...this.preferences() }));
+    if (!this.target) this.acceptTypography(obj(obj(this.state.settings).runtime).appearance, this.fontRevision);
     if (this.token) sessionStorage.setItem('mokrew-token', this.token);
     else sessionStorage.removeItem('mokrew-token');
     for (const item of await this.api<WorkbenchRecord[]>('workbench.list')) {
@@ -533,11 +543,13 @@ export class Workbench {
     return this.updating ??= this.read().finally(() => { this.updating = undefined });
   }
   private async read(): Promise<void> {
+    const fontRevision = this.fontRevision;
     const snapshot = await this.api<Snapshot>('runtime.snapshot');
     const previous = this.activeSession();
     const home = this.sessionHome();
     this.state = snapshot;
-    const relabel = this.showPreferences(readAppearance(snapshot.settings, this.preferences()));
+    const relabel = this.showPreferences(readAppearance(snapshot.settings, { ...this.fonts, ...this.preferences() }));
+    if (!this.target) this.acceptTypography(obj(obj(snapshot.settings).runtime).appearance, fontRevision);
     const session = this.activeSession();
     const sessionMissing = Boolean(this.content.session && !session);
     const nextHome = this.sessionHome();
@@ -596,19 +608,26 @@ export class Workbench {
   private events(): void {
     this.eventSignal?.abort();
     const signal = this.eventSignal = new AbortController();
-    const follow = async () => {
+    const follow = async (localFonts = false) => {
       let update: number | undefined;
+      let localCursor: EventCursor | undefined;
+      const refresh = () => localFonts ? this.readLocalTypography(signal.signal) : this.refresh();
       while (!signal.signal.aborted) {
         try {
-          await this.refresh();
-          const result = await fetch('/api/events', { headers: this.headers(), signal: signal.signal });
+          await refresh();
+          const result = await fetch('/api/events', { headers: this.headers(localFonts), signal: signal.signal });
           if (!result.ok || !result.body) throw new Error(this.tr('eventConnectionFailed'));
           const reader = result.body.getReader();
           const consume = eventReader(cursor => {
-            if (!this.state || !newerThan(cursor, this.state.cursor) || update) return;
+            const previous = localFonts ? localCursor : this.state?.cursor;
+            if (previous && !newerThan(cursor, previous)) return;
+            if (localFonts) localCursor = cursor;
+            if (update) return;
             update = window.setTimeout(() => {
               update = undefined;
-              void this.refresh().catch(() => { this.offline = true; this.renderStatus() });
+              if (!signal.signal.aborted) void refresh().catch(() => {
+                if (!localFonts) { this.offline = true; this.renderStatus() }
+              });
             }, 42);
           });
           try {
@@ -620,12 +639,13 @@ export class Workbench {
           } finally { await reader.cancel().catch(() => undefined); reader.releaseLock() }
         } catch {
           if (signal.signal.aborted) return;
-          this.offline = true; this.renderStatus();
+          if (!localFonts) { this.offline = true; this.renderStatus() }
         }
         await new Promise(resolve => setTimeout(resolve, 1000));
       }
     };
     void follow();
+    if (this.target) void follow(true);
   }
 
   private mutate(action: WindowAction): void {
@@ -976,7 +996,7 @@ export class Workbench {
     this.popups.open(anchor, panel);
   }
   preferences(): Preferences {
-    return { theme: this.theme, language: this.language, conversationSize: this.conversationSize };
+    return { theme: this.theme, language: this.language };
   }
   async applyPreferences(preference: Preferences): Promise<void> {
     const previous = this.preferences();
@@ -986,15 +1006,54 @@ export class Workbench {
     await this.refresh();
   }
   private showPreferences(preference: Preferences): boolean {
-    const relabel = this.language !== preference.language || this.theme !== preference.theme;
-    if (!relabel && this.conversationSize === preference.conversationSize) return false;
+    if (this.language === preference.language && this.theme === preference.theme) return false;
     this.theme = preference.theme;
     this.language = preference.language;
-    this.conversationSize = preference.conversationSize;
     document.documentElement.dataset.theme = this.theme;
     document.documentElement.lang = this.language;
-    document.documentElement.style.setProperty('--conversation-font-size', this.conversationSize + 'px');
-    return relabel;
+    return true;
+  }
+  private async readLocalTypography(signal?: AbortSignal): Promise<void> {
+    const revision = ++this.fontRevision;
+    const value = await this.api('settings.get', { key: 'appearance' }, signal, false, true);
+    this.acceptTypography(value, revision);
+  }
+  private acceptTypography(value: unknown, revision: number): void {
+    if (this.pendingFonts || revision !== this.fontRevision) return;
+    this.savedFonts = readTypography(value, this.initialFonts);
+    this.showTypography(this.savedFonts);
+  }
+  async applyTypography(patch: Partial<TypographyPreferences>): Promise<void> {
+    this.fontRevision++;
+    const saving = (this.pendingFonts ?? Promise.resolve()).then(async () => {
+      const result = await this.api('settings.set', { values: { appearance: patch } }, undefined, false, true);
+      this.savedFonts = readTypography(obj(result).appearance, this.initialFonts);
+    });
+    const pending = this.pendingFonts = saving.catch(() => {});
+    this.showTypography({ ...this.fonts, ...patch });
+    try { await saving }
+    finally {
+      if (this.pendingFonts === pending) {
+        this.pendingFonts = undefined;
+        this.fontRevision++;
+        this.showTypography(this.savedFonts);
+      }
+    }
+  }
+  private showTypography(fonts: TypographyPreferences): void {
+    const previous = this.fonts;
+    if ((Object.keys(fonts) as (keyof TypographyPreferences)[]).every(key => fonts[key] === previous[key])) return;
+    this.typography = fonts;
+    installTypography(fonts);
+    if (fonts.editorSize !== previous.editorSize || fonts.editorFont !== previous.editorFont || fonts.editorLigatures !== previous.editorLigatures) {
+      this.windows.get('editor')?.panel.update?.();
+    }
+    if (fonts.terminalSize !== previous.terminalSize) this.windows.get('terminal')?.panel.update?.();
+    if (fonts.uiSize !== previous.uiSize) {
+      for (const strip of board.querySelectorAll<HTMLElement>('.tabs')) updateTabOverflow(strip, true);
+    }
+    if (fonts.conversationSize !== previous.conversationSize) document.dispatchEvent(new Event(readingSizeChanged));
+    this.management?.update();
   }
   openManagement(page: ManagementPage = 'home', section?: SettingsSection): void {
     if (!this.management) {

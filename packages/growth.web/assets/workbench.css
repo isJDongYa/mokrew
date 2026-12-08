@@ -1,5 +1,5 @@
 :root {
-  font: 13px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif;
+  font: var(--ui-font-size)/1.45 var(--ui-font);
   --canvas: var(--background);
   --navigation: var(--canvas);
   --chrome: var(--bar);
@@ -15,8 +15,8 @@
   --action-ink: #281b0f;
   --warning-fill: #3a3125;
   --warning-stroke: #775a35;
-  --tab-height: 34px;
-  --status-height: 24px;
+  --tab-height: max(34px, calc(var(--ui-font-size) + 14px));
+  --status-height: max(24px, calc(var(--ui-font-size) * 1.45 + 4px));
   --radius: 8px;
   --control-size: 32px;
   --scrollbar-size: 10px;
@@ -132,7 +132,7 @@ input, textarea, select {
 }
 a { color: var(--info) }
 p, pre { margin-block: 0 }
-pre, code { font-family: ui-monospace, SFMono-Regular, Consolas, monospace }
+pre, code { font-family: var(--code-font); font-variant-ligatures: none }
 svg, .icon { display: inline-block; inline-size: 16px; block-size: 16px; flex: none; vertical-align: middle }
 .icon { background: currentColor; mask: var(--icon) center / contain no-repeat }
 [data-kind="pdf"] { --file-ink: light-dark(#9a3c42, #f3a1a6) }
@@ -186,7 +186,7 @@ svg, .icon { display: inline-block; inline-size: 16px; block-size: 16px; flex: n
   padding: 0 12px;
   background: var(--chrome);
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--ui-font-small);
   font-variant-numeric: tabular-nums;
 }
 #activity {
@@ -265,7 +265,7 @@ svg, .icon { display: inline-block; inline-size: 16px; block-size: 16px; flex: n
   color: var(--secondary);
   white-space: nowrap;
 }
-.tab[data-file-tab="true"] { max-inline-size: min(188px, 100%); font: 11px/1.2 ui-monospace, SFMono-Regular, Consolas, monospace }
+.tab[data-file-tab="true"] { max-inline-size: min(188px, 100%); font-size: var(--ui-font-small); line-height: 1.2 }
 .tab[data-active="true"] {
   color: var(--text);
   background: var(--selected);
@@ -276,7 +276,7 @@ svg, .icon { display: inline-block; inline-size: 16px; block-size: 16px; flex: n
 .tab .title .icon { inline-size: 14px; block-size: 14px }
 .tab-copy { display: grid; min-inline-size: 0; gap: 1px }
 .tab-copy > span { overflow: hidden; text-overflow: ellipsis }
-.tab-context { color: var(--secondary); font: 11px/1.15 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif }
+.tab-context { color: var(--secondary); font-size: var(--ui-font-small); line-height: 1.15 }
 .tab .tab-close { inline-size: 23px; min-block-size: 25px; opacity: .68 }
 .tab .tab-dirty { display: block; flex: none; inline-size: 5px; block-size: 5px; margin-inline: 0 4px; border-radius: 50%; background: var(--focus) }
 @media (hover: hover) {
@@ -297,7 +297,7 @@ svg, .icon { display: inline-block; inline-size: 16px; block-size: 16px; flex: n
   overflow: hidden;
   padding-inline: 10px;
   margin: 0;
-  font-size: 13px;
+  font-size: var(--ui-font-size);
   font-weight: 600;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -336,9 +336,9 @@ svg, .icon { display: inline-block; inline-size: 16px; block-size: 16px; flex: n
 }
 .login input { min-block-size: 38px; background: var(--raised) }
 .login .primary-button { min-block-size: 34px; justify-self: end; padding-inline: 15px }
-.connection-error { color: var(--danger); font-size: 12px; overflow-wrap: anywhere }
-.field { display: grid; min-inline-size: 0; gap: 5px; color: var(--muted); font-size: 12px }
-.field :is(input, select, textarea) { inline-size: 100%; color: var(--text); font-size: 13px }
+.connection-error { color: var(--danger); font-size: var(--ui-font-secondary); overflow-wrap: anywhere }
+.field { display: grid; min-inline-size: 0; gap: 5px; color: var(--muted); font-size: var(--ui-font-secondary) }
+.field :is(input, select, textarea) { inline-size: 100%; color: var(--text); font-size: var(--ui-font-size) }
 
 #overlays { position: fixed; inset: 0; pointer-events: none; z-index: 10 }
 .backdrop { position: absolute; inset: 0; background: transparent; pointer-events: auto }
@@ -362,8 +362,8 @@ svg, .icon { display: inline-block; inline-size: 16px; block-size: 16px; flex: n
 .menu > button:is(:focus-visible, :hover):not(:disabled) { background: var(--accent-fill) }
 .menu .icon { color: var(--muted) }
 .menu .danger .icon { color: inherit }
-.menu .shortcut { margin-inline-start: auto; color: var(--muted); font-size: 11px; white-space: nowrap }
-.menu-label { color: var(--muted); padding: 5px 8px 6px; font-size: 12px; overflow-wrap: anywhere }
+.menu .shortcut { margin-inline-start: auto; color: var(--muted); font-size: var(--ui-font-small); white-space: nowrap }
+.menu-label { color: var(--muted); padding: 5px 8px 6px; font-size: var(--ui-font-secondary); overflow-wrap: anywhere }
 .menu-separator { margin: 3px 4px; border: 0; border-block-start: 1px solid var(--line) }
 .menu--session .menu-label { border-block-end: 1px solid var(--line); font-weight: 550 }
 .form-popover { inline-size: min(340px, calc(100vw - 12px)); padding: 13px }
@@ -384,7 +384,7 @@ svg, .icon { display: inline-block; inline-size: 16px; block-size: 16px; flex: n
   color: var(--text);
   background: var(--raised);
   box-shadow: var(--popup-shadow);
-  font-size: 12px;
+  font-size: var(--ui-font-secondary);
   pointer-events: none;
 }
 #notice {

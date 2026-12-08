@@ -112,7 +112,7 @@
   border-radius: 4px;
   background: transparent;
   color: var(--secondary);
-  font-size: 12px;
+  font-size: var(--ui-font-secondary);
 }
 .session-home-control:hover:not(:disabled) { background: var(--hover); color: var(--text) }
 .session-home-control .icon { inline-size: 13px; block-size: 13px; color: var(--muted) }
@@ -148,7 +148,7 @@
   scrollbar-gutter: stable both-edges;
 }
 .messages, .composer-frame { inline-size: 100%; max-inline-size: var(--thread-width); margin-inline: auto }
-.messages { display: flex; flex-direction: column; gap: 20px; font-family: var(--markdown-prose) }
+.messages { display: flex; flex-direction: column; gap: 20px }
 .turn { display: flex; flex-direction: column; min-inline-size: 0; gap: 8px }
 .turn-error { white-space: pre-wrap; overflow-wrap: anywhere }
 .assistant-author {
@@ -189,7 +189,7 @@
 }
 .assistant-thought-content {
   color: light-dark(var(--secondary), rgb(220 220 220 / .82));
-  font-size: 12px;
+  font-size: var(--ui-font-secondary);
   line-height: 1.7;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -221,7 +221,8 @@
   border-radius: 10px;
   background: #000;
   color: #fff;
-  font-size: var(--conversation-font-size, 13px);
+  font-family: var(--reading-font);
+  font-size: var(--reading-font-size);
   line-height: 1.7;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -252,7 +253,7 @@
   text-decoration: underline;
   text-underline-offset: 2px;
 }
-.user-message-status { color: var(--muted); font-size: 11px }
+.user-message-status { color: var(--muted); font-size: var(--ui-font-small) }
 .message-actions { display: inline-flex; align-items: center; gap: 2px }
 .turn-actions { align-self: flex-start; gap: 4px }
 .message-action {
@@ -265,7 +266,7 @@
 .tool-event-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px }
 .toolrow {
   min-inline-size: 0;
-  font-size: 12px;
+  font-size: var(--ui-font-secondary);
 }
 .tool-summary {
   display: grid;
@@ -308,7 +309,7 @@
   text-underline-offset: 2px;
 }
 .tool-file-link:hover:not(:disabled) { background: transparent; color: var(--focus) }
-.tool-state { grid-column: 3; display: flex; align-items: center; gap: 5px; white-space: nowrap; color: var(--muted); font-size: 11px }
+.tool-state { grid-column: 3; display: flex; align-items: center; gap: 5px; white-space: nowrap; color: var(--muted); font-size: var(--ui-font-small) }
 .tool-disclosure { grid-column: 4; --control-size: 18px; color: var(--muted) }
 .tool-disclosure .icon { inline-size: 12px; block-size: 12px }
 .toolrow:not(.terminal-execution) .tool-disclosure[aria-expanded="true"] .icon { transform: rotate(180deg) }
@@ -348,7 +349,7 @@
   font: 11px/1.5 var(--editor-font);
 }
 .tool-fields dd { margin: 0; color: var(--secondary); overflow-wrap: anywhere }
-.tool-output-note { font-size: 11px }
+.tool-output-note { font-size: var(--ui-font-small) }
 .tool-result {
   min-inline-size: 0;
   max-block-size: 128px;
@@ -357,7 +358,7 @@
 .tool-result-list { min-inline-size: 0; margin: 0; padding: 0; list-style: none }
 .tool-result-list .search-hit { padding: 5px 6px }
 .tool-catalog-item { padding: 4px 0; color: var(--secondary); overflow-wrap: anywhere }
-.tool-catalog-item small { display: block; color: var(--muted); font-size: 11px }
+.tool-catalog-item small { display: block; color: var(--muted); font-size: var(--ui-font-small) }
 .tool-item-link, .tool-item-static {
   display: flex;
   align-items: center;
@@ -375,13 +376,13 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.tool-load-state { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px; font-size: 11px }
+.tool-load-state { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px; font-size: var(--ui-font-small) }
 .tool-load-state:empty { display: none }
-.tool-body .chat-markdown-body { font-size: 12px }
 .tool-output, .tool-parameters, .tool-error {
   padding: 7px 9px;
   background: var(--field);
-  font: 11px/1.55 var(--editor-font);
+  font: var(--reading-code-size)/1.55 var(--terminal-font);
+  font-variant-ligatures: none;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -432,7 +433,8 @@
 }
 .terminal-execution-viewport[data-expanded] { max-block-size: 320px }
 .terminal-execution-viewport pre {
-  font: 12px/1.45 var(--editor-font);
+  font: var(--terminal-font-size)/1.25 var(--terminal-font);
+  font-variant-ligatures: none;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -479,9 +481,9 @@
   background: var(--warning-fill);
   box-shadow: 0 5px 18px rgb(0 0 0 / .22);
 }
-.session-approval-title { display: flex; align-items: center; gap: 6px; margin: 0; font-size: 12px; color: var(--text) }
+.session-approval-title { display: flex; align-items: center; gap: 6px; margin: 0; font-size: var(--ui-font-secondary); color: var(--text) }
 .session-approval-title .icon { inline-size: 14px; block-size: 14px; color: var(--focus) }
-.session-approval-content { min-block-size: 0; overflow: auto; overscroll-behavior: contain; font-size: 12px }
+.session-approval-content { min-block-size: 0; overflow: auto; overscroll-behavior: contain; font-size: var(--ui-font-secondary) }
 .session-approval-operation { margin: 0 0 4px; font-weight: 600 }
 .session-approval-coverage { margin: 4px 0 0 }
 .session-approval-target { font-family: var(--editor-font); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text }
@@ -489,13 +491,13 @@
 .session-approval-detail summary { cursor: pointer }
 .session-approval-detail pre { margin: 5px 0 0; white-space: pre-wrap; overflow-wrap: anywhere }
 .session-approval-controls, .session-approval-actions { display: flex; flex-wrap: wrap; align-items: end; gap: 6px }
-.session-approval-select { display: grid; gap: 2px; flex: 1 1 104px; min-inline-size: 0; color: var(--secondary); font-size: 11px }
+.session-approval-select { display: grid; gap: 2px; flex: 1 1 104px; min-inline-size: 0; color: var(--secondary); font-size: var(--ui-font-small) }
 .session-approval-select select { inline-size: 100%; min-block-size: 28px; color: var(--text); text-overflow: ellipsis }
 .session-approval-actions { margin-inline-start: auto }
-.session-approval :is(.session-approval-allow, .session-approval-deny) { min-block-size: 28px; font-size: 12px }
+.session-approval :is(.session-approval-allow, .session-approval-deny) { min-block-size: 28px; font-size: var(--ui-font-secondary) }
 .session-approval .session-approval-allow { border-color: var(--success); color: var(--success) }
 .session-approval .session-approval-deny { border-color: var(--danger); color: var(--danger) }
-.session-approval-feedback { margin: 0; color: var(--danger); font-size: 12px; overflow-wrap: anywhere }
+.session-approval-feedback { margin: 0; color: var(--danger); font-size: var(--ui-font-secondary); overflow-wrap: anywhere }
 .session[data-approval-pending] .composer-writing { opacity: .6 }
 .session[data-approval-pending] .messages { padding-block-end: 110px }
 .composer {
@@ -555,7 +557,8 @@
   resize: none;
   outline: 0;
   background: transparent;
-  font-size: 17px;
+  font-family: var(--reading-font);
+  font-size: calc(var(--reading-font-size) + 4px);
   line-height: 1.6;
 }
 .composer textarea::placeholder { color: var(--muted) }
@@ -580,7 +583,7 @@
 }
 .composer-primary { background: var(--chrome); color: var(--text) }
 .composer-primary:hover:not(:disabled) { background: var(--hover); color: var(--text) }
-.composer-long { padding: 3px 4px; min-block-size: 26px; flex: none; color: var(--secondary); font-size: 12px; white-space: nowrap }
+.composer-long { padding: 3px 4px; min-block-size: 26px; flex: none; color: var(--secondary); font-size: var(--ui-font-secondary); white-space: nowrap }
 .composer-alternatives { inline-size: 22px }
 .composer-alternatives .icon { inline-size: 12px; block-size: 12px }
 .composer-primary:is([data-action="stop"], [data-action="retry"]) {
@@ -629,7 +632,7 @@
   block-size: 26px;
   padding: 0 4px;
   border-radius: 4px;
-  font-size: 12px;
+  font-size: var(--ui-font-secondary);
   white-space: nowrap;
 }
 .composer-model:hover:not(:disabled) { background: var(--hover) }
@@ -640,7 +643,7 @@
 .composer-thinking { flex: 0 1 auto }
 .configure-model { color: var(--focus) }
 .configure-model .icon { color: inherit }
-.edit-indicator { display: flex; align-items: center; gap: 6px; margin-block-end: 6px; color: var(--muted); font-size: 12px }
+.edit-indicator { display: flex; align-items: center; gap: 6px; margin-block-end: 6px; color: var(--muted); font-size: var(--ui-font-secondary) }
 .edit-indicator .icon-button { inline-size: 24px; min-block-size: 24px }
 .edit-indicator .icon { inline-size: 13px; block-size: 13px }
 .attachments {
@@ -663,7 +666,7 @@
   padding: 2px 3px 2px 7px;
   border-radius: 8px;
   background: color-mix(in srgb, var(--file-ink) 12%, var(--raised));
-  font-size: 12px;
+  font-size: var(--ui-font-secondary);
 }
 .composer-reference-open {
   display: inline-flex; align-items: center; gap: 5px; min-width: 0; max-width: 100%;
@@ -681,7 +684,7 @@
   gap: 6px;
   margin-block-end: 6px;
   color: light-dark(#a63e3d, #f1a49a);
-  font-size: 12px;
+  font-size: var(--ui-font-secondary);
 }
 .composer-error .icon { inline-size: 14px; block-size: 14px; margin-block-start: 2px }
 .composer-error span:last-child { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere }
@@ -713,11 +716,11 @@
   border: 1px solid var(--line);
   border-radius: 6px;
   background: var(--field);
-  font-size: 12px;
+  font-size: var(--ui-font-secondary);
   overflow-wrap: anywhere;
 }
 .chip .icon, .chip .icon-button { inline-size: 15px; min-block-size: 17px }
-.queued { margin-block-end: 6px; color: var(--muted); font-size: 12px; overflow-wrap: anywhere }
+.queued { margin-block-end: 6px; color: var(--muted); font-size: var(--ui-font-secondary); overflow-wrap: anywhere }
 .queued summary {
   display: inline-flex;
   align-items: center;
@@ -744,7 +747,7 @@
 .session[data-longform] .composer-frame { display: flex; flex-direction: column; flex: 1; min-block-size: 0; inline-size: 100%; max-inline-size: none; padding: 13px 16px 16px }
 .session[data-longform] .composer { display: flex; flex-direction: column; flex: 1; min-block-size: 0; border: 0; border-radius: 0; box-shadow: none }
 .session[data-longform] .composer-writing { display: flex; flex-direction: column; flex: 1; min-block-size: 0; padding: 0 }
-.session[data-longform] textarea { flex: 1; min-block-size: 0; block-size: auto; padding: 12px; border-radius: 0; background: var(--chrome); font-size: 16px }
+.session[data-longform] textarea { flex: 1; min-block-size: 0; block-size: auto; padding: 12px; border-radius: 0; background: var(--chrome); font-size: calc(var(--reading-font-size) + 3px) }
 .session[data-longform] textarea:focus-visible { outline: 1px solid var(--line); outline-offset: -1px }
 .session[data-longform] .composer-actions { padding: 8px 0 0 }
 .session[data-longform] .composer-long { padding-inline: 9px; border-radius: 0; background: var(--chrome) }
@@ -762,7 +765,7 @@
 @container dock (max-height: 250px) {
   .composer-frame { padding-block-end: 6px }
   .composer-writing { padding-block-start: 8px }
-  .composer textarea { block-size: 37px; font-size: 15px }
+  .composer textarea { block-size: 37px; font-size: calc(var(--reading-font-size) + 2px) }
   .session[data-approval-pending] { position: relative }
   .session[data-approval-pending] .composer-frame { position: static }
   .session-approval { inset: 4px; max-block-size: none; overflow: auto; overscroll-behavior: contain }
@@ -780,7 +783,7 @@
 @media (pointer: coarse) {
   .session-home-control { --home-control-height: 44px }
   .composer { --composer-action-size: 44px }
-  .composer textarea { font-size: 16px }
+  .composer textarea { font-size: calc(var(--reading-font-size) + 3px) }
   .composer-model { block-size: 44px }
   .composer-alternatives { inline-size: 44px }
   .composer-attachment .icon-button { inline-size: 44px; min-block-size: 44px }

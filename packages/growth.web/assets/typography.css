@@ -1,0 +1,53 @@
+@font-face {
+  font-family: "Fira Code";
+  src: url("/editor-fonts/FiraCode-Retina.woff2") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Fira Code";
+  src: url("/editor-fonts/FiraCode-Bold.woff2") format("woff2");
+  font-weight: 700;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Sarasa UI SC";
+  src: url("/editor-fonts/SarasaUiSC-Regular.woff2") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Sarasa UI SC";
+  src: url("/editor-fonts/SarasaUiSC-Bold.woff2") format("woff2");
+  font-weight: 700;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Sarasa Fixed SC";
+  src: url("/editor-fonts/SarasaFixedSC-Regular.woff2") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Sarasa Fixed SC";
+  src: url("/editor-fonts/SarasaFixedSC-Bold.woff2") format("woff2");
+  font-weight: 700;
+  font-display: swap;
+}
+
+:root {
+  --ui-font: "Sarasa UI SC", -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  --reading-font: var(--ui-font);
+  --terminal-font: "Sarasa Fixed SC", "SF Mono", Menlo, Consolas, ui-monospace, monospace;
+  --code-font: "Fira Code", var(--terminal-font);
+  --editor-font: var(--code-font);
+  --ui-font-size: 13px;
+  --ui-font-secondary: calc(var(--ui-font-size) - 1px);
+  --ui-font-small: calc(var(--ui-font-size) - 2px);
+  --ui-font-tiny: calc(var(--ui-font-size) - 3px);
+  --reading-font-size: 13px;
+  --reading-code-size: calc(var(--reading-font-size) - 1px);
+  --editor-font-size: 14px;
+  --terminal-font-size: 13px;
+}
+:root[data-editor-font="sarasa"] { --editor-font: var(--terminal-font) }

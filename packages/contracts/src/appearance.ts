@@ -1,30 +1,85 @@
 import { obj } from './json-values.js';
 
-export interface Appearance {
-  theme: 'dark' | 'light';
-  language: string;
+export const fontSizeLimits = {
+  uiSize: [11, 20],
+  conversationSize: [12, 20],
+  editorSize: [10, 28],
+  terminalSize: [10, 26],
+} as const;
+export type FontSizeSetting = keyof typeof fontSizeLimits;
+const fontSizes = Object.keys(fontSizeLimits) as FontSizeSetting[];
+
+export interface TypographyPreferences {
+  uiSize: number;
   conversationSize: number;
+  editorSize: number;
+  terminalSize: number;
+  editorFont: 'fira' | 'sarasa';
+  editorLigatures: boolean;
 }
 
-export const defaultAppearance: Appearance = { theme: 'dark', language: 'zh-CN', conversationSize: 13 };
+export interface Appearance extends TypographyPreferences {
+  theme: 'dark' | 'light';
+  language: string;
+}
+
+export const defaultTypography: TypographyPreferences = {
+  uiSize: 13, conversationSize: 13, editorSize: 14, terminalSize: 13, editorFont: 'fira', editorLigatures: true,
+};
+export const defaultAppearance: Appearance = { theme: 'dark', language: 'zh-CN', ...defaultTypography };
+
+function validSize(key: FontSizeSetting, value: unknown): value is number {
+  const [min, max] = fontSizeLimits[key];
+  return typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max;
+}
+
+export function readTypography(value: unknown, fallback = defaultTypography): TypographyPreferences {
+  const values = obj(value);
+  const result = { ...fallback };
+  for (const key of fontSizes) {
+    const size = values[key];
+    if (validSize(key, size)) result[key] = size;
+  }
+  if (values.editorFont === 'fira' || values.editorFont === 'sarasa') result.editorFont = values.editorFont;
+  if (typeof values.editorLigatures === 'boolean') result.editorLigatures = values.editorLigatures;
+  return result;
+}
 
 export function readAppearance(settings: unknown, fallback = defaultAppearance): Appearance {
   const values = obj(obj(obj(settings).runtime).appearance);
   return {
+    ...readTypography(values, fallback),
     theme: values.theme === 'dark' || values.theme === 'light' ? values.theme : fallback.theme,
     language: typeof values.language === 'string' ? values.language : fallback.language,
-    conversationSize: typeof values.conversationSize === 'number' ? values.conversationSize : fallback.conversationSize,
   };
 }
 
 export function appearancePatch(value: unknown): Partial<Appearance> {
   const patch = obj(value);
   if (!value || Array.isArray(value) || typeof value !== 'object') throw new Error('界面设置无效');
-  const { theme, language, conversationSize } = patch;
-  if (theme !== undefined && theme !== 'dark' && theme !== 'light') throw new Error('主题无效');
-  if (language !== undefined && (typeof language !== 'string' || !/^[a-z]{2,8}(?:-[a-z0-9]{1,8})*$/i.test(language))) throw new Error('语言无效');
-  if (conversationSize !== undefined && (typeof conversationSize !== 'number' || !Number.isInteger(conversationSize)
-    || conversationSize < 12 || conversationSize > 20)) throw new Error('会话字号无效');
-  return { ...(theme === undefined ? {} : { theme }), ...(language === undefined ? {} : { language }),
-    ...(conversationSize === undefined ? {} : { conversationSize }) };
+  const { theme, language, editorFont, editorLigatures } = patch;
+  const result: Partial<Appearance> = {};
+  if (theme !== undefined) {
+    if (theme !== 'dark' && theme !== 'light') throw new Error('主题无效');
+    result.theme = theme;
+  }
+  if (language !== undefined) {
+    if (typeof language !== 'string' || !/^[a-z]{2,8}(?:-[a-z0-9]{1,8})*$/i.test(language)) throw new Error('语言无效');
+    result.language = language;
+  }
+  for (const key of fontSizes) {
+    const size = patch[key];
+    if (size === undefined) continue;
+    if (!validSize(key, size)) throw new Error('字号无效');
+    result[key] = size;
+  }
+  if (editorFont !== undefined) {
+    if (editorFont !== 'fira' && editorFont !== 'sarasa') throw new Error('编辑器字体无效');
+    result.editorFont = editorFont;
+  }
+  if (editorLigatures !== undefined) {
+    if (typeof editorLigatures !== 'boolean') throw new Error('编程连字设置无效');
+    result.editorLigatures = editorLigatures;
+  }
+  return result;
 }
