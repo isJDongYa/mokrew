@@ -493,7 +493,7 @@ export function createSessionView(app: Workbench, tab: Tab, host: HTMLElement): 
     const stream = id ? app.state?.streams[id] : undefined;
     const terminal = id ? app.state?.terminalStreams[id] : undefined;
     const openPages = app.state?.browser.filter(page => page.sessionId === id).map(page => page.id) ?? [];
-    const stamp = JSON.stringify([session?.workspaceId, session?.turns, session?.queue, stream, terminal, openPages]);
+    const stamp = JSON.stringify([app.language, session?.workspaceId, session?.turns, session?.queue, stream, terminal, openPages]);
     if (stamp === latest && !older) return;
     latest = stamp;
     const oldHeight = timeline.scrollHeight;
@@ -519,7 +519,7 @@ export function createSessionView(app: Workbench, tab: Tab, host: HTMLElement): 
       for (const turn of session.turns.slice(-available)) {
         inView.add(turn.id);
         const turnPages = turn.steps.flatMap(step => step.kind === 'assistant' ? step.tools.flatMap(openToolPages) : []);
-        const turnStamp = JSON.stringify([turn, session.workspaceId, turn === editable, stream?.turnId === turn.id ? stream : undefined,
+        const turnStamp = JSON.stringify([app.language, turn, session.workspaceId, turn === editable, stream?.turnId === turn.id ? stream : undefined,
           terminal?.turnId === turn.id ? terminal : undefined, turnPages]);
         const last = renderedTurns.get(turn.id);
         if (last?.stamp === turnStamp) { groups.push(last.group); continue }
@@ -535,14 +535,6 @@ export function createSessionView(app: Workbench, tab: Tab, host: HTMLElement): 
           rows.push(entry.row);
         };
         showUser(turn.input, turn === editable);
-        let speaker: 'tool' | 'reply' | undefined;
-        const assistant = (kind: 'tool' | 'reply') => {
-          if (speaker === kind) return;
-          speaker = kind;
-          const label = element('div', 'assistant-author', kind === 'tool' ? 'Tool' : 'Echo');
-          label.dataset.kind = kind;
-          rows.push(label);
-        };
         const reply = (index: number, text: string, live: boolean) => {
           const old = last?.replies.get(index);
           const rendered = old?.text === text ? old : { text, view: renderReply(app, text) };
@@ -559,17 +551,15 @@ export function createSessionView(app: Workbench, tab: Tab, host: HTMLElement): 
         for (const [index, step] of turn.steps.entries()) {
           if (step.kind === 'supplement') {
             showUser(step.input, false, app.tr('included'));
-            speaker = undefined;
             continue;
           }
-          if (step.text || step.tools.length || step.reasoning?.trim()) assistant(step.tools.length ? 'tool' : 'reply');
           if (step.reasoning?.trim()) showThought(index, step.reasoning, false);
           if (step.text) reply(index, step.text, false);
           const toolRows: HTMLElement[] = [];
           for (const tool of step.tools) {
             const key = index + ':' + tool.id;
             const old = last?.tools.get(key);
-            const stamp = JSON.stringify([tool, session.workspaceId, openToolPages(tool)]);
+            const stamp = JSON.stringify([app.language, tool, session.workspaceId, openToolPages(tool)]);
             const execution = old?.stamp === stamp ? old : { stamp, view: renderToolExecution(app, session, tool, old?.view.state()) };
             const live = tool.state === 'running' && terminal?.turnId === turn.id && terminal.callId === tool.id ? terminal.text : '';
             execution.view.setLiveOutput(live);
@@ -587,7 +577,6 @@ export function createSessionView(app: Workbench, tab: Tab, host: HTMLElement): 
         for (const cancelled of turn.cancelledSupplements) showUser(cancelled, false, app.tr('replaceInterrupted'));
         if (turn.id === stream?.turnId && turn.stage === 'model' && (turn.status === 'running' || turn.status === 'stopping')
           && (stream.text || stream.reasoning?.trim())) {
-          assistant('reply');
           if (stream.reasoning?.trim()) showThought(turn.steps.length, stream.reasoning, turn.status === 'running');
           if (stream.text) reply(turn.steps.length, stream.text, true);
         }

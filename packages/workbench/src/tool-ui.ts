@@ -5,21 +5,66 @@ import type { Label, Snapshot } from './workbench-ui.js';
 type Translate = (label: Label, params?: Record<string, string | number>) => string;
 
 const toolLabels: Record<string, Label> = {
-  file_list: 'listFiles', file_read: 'readFile', file_write: 'writeFile', file_search: 'search',
-  file_replace: 'replaceText', file_mkdir: 'createFolder', file_replace_all: 'replaceAll', file_delete: 'moveToTrash',
-  file_inspect: 'inspectFile', file_move: 'moveFile',
-  terminal_run: 'runCommand', browser_open: 'openPage', browser_read: 'readPage',
-  browser_act: 'browserAction', browser_screenshot: 'capturePage',
+  file_list: 'listFiles', file_read: 'readFile', file_write: 'writeFile', file_search: 'toolFileSearch',
+  file_replace: 'toolFileModify', file_mkdir: 'createFolder', file_replace_all: 'replaceAll', file_delete: 'moveToTrash',
+  file_inspect: 'inspectFile', file_move: 'moveFile', image_view: 'toolViewImage',
+  terminal_run: 'runCommand', internal_terminal_run: 'toolTerminalRunInternal', external_terminal_run: 'toolTerminalRunExternal',
+  internal_terminal_list: 'toolTerminalList', external_terminal_list: 'toolTerminalList',
+  internal_terminal_open: 'toolTerminalOpen', external_terminal_open: 'toolTerminalOpenExternal',
+  internal_terminal_read: 'toolTerminalReadScreen', external_terminal_read: 'toolTerminalReadScreen',
+  internal_terminal_control: 'toolTerminalControl', external_terminal_control: 'toolTerminalControl',
+  external_terminal_connect: 'toolTerminalConnect',
+  web_search: 'toolWebSearch', web_read: 'readPage',
+  internal_browser_list: 'toolTabs', external_browser_list: 'toolTabs', internal_browser_open: 'openPage',
+  internal_browser_close: 'toolClosePage', internal_browser_read: 'readPage', external_browser_read: 'readPage',
+  internal_browser_screenshot: 'capturePage', external_browser_screenshot: 'capturePage',
+  internal_browser_act: 'browserAction', external_browser_act: 'browserAction',
+  external_browser_connect: 'toolBrowserConnect', external_browser_share: 'toolBrowserShare',
+  external_browser_window: 'toolBrowserWindow', external_browser_tab: 'toolBrowserTab', external_browser_group: 'toolBrowserGroup',
   document_open: 'openDocument', document_read: 'readDocument', document_render: 'renderDocument',
-  document_edit: 'editDocument', document_save: 'saveDocument', document_create: 'createFile',
+  document_edit: 'editDocument', document_save: 'saveDocument', document_create: 'toolDocumentCreate',
   session_create: 'createPeerSession', session_send: 'sendToSession', session_tree: 'readSessionTree',
   session_read_turns: 'readSessionTurns', session_wait: 'waitForSession', session_stop: 'stopSession',
   subtask_create: 'delegateTask', subtask_list: 'listSubtasks', subtask_read_turns: 'readSubtaskTurns',
   subtask_send: 'sendToSubtask', subtask_wait: 'waitForSubtask', subtask_stop: 'stopSubtask',
-  skill_read: 'readSkill', mcp_tool_search: 'findMcpTools', mcp_resource_list: 'listMcpResources',
+  skill_list: 'toolSkillList', skill_read: 'readSkill', skill_create: 'toolSkillCreate', skill_edit: 'toolSkillEdit', skill_delete: 'toolSkillDelete',
+  prompt_list: 'toolPromptList', prompt_read: 'toolPromptRead', prompt_create: 'toolPromptCreate',
+  prompt_edit: 'toolPromptEdit', prompt_delete: 'toolPromptDelete',
+  mcp_server_list: 'toolMcpList', mcp_server_read: 'toolMcpRead', mcp_server_create: 'toolMcpCreate',
+  mcp_server_edit: 'toolMcpEdit', mcp_server_delete: 'toolMcpDelete', mcp_server_test: 'toolMcpTest',
+  mcp_tool_search: 'findMcpTools', mcp_resource_list: 'listMcpResources',
   mcp_resource_read: 'readMcpResource', mcp_prompts_list: 'listMcpPrompts', mcp_prompt_render: 'renderMcpPrompt',
+  computer_status: 'toolDesktopStatus', computer_windows: 'toolDesktopWindows', computer_inspect: 'toolDesktopInspect',
+  computer_screenshot: 'toolDesktopScreenshot',
   computer_focus: 'approvalFocusWindow', computer_act: 'approvalDesktopInput',
 };
+
+const browserActions: Record<string, Label> = { navigate: 'toolBrowserNavigate', click: 'toolBrowserClick',
+  type: 'toolBrowserType', scroll: 'toolBrowserScroll', reload: 'toolBrowserReload' };
+const terminalControls: Record<string, Label> = { focus: 'toolTerminalShow', interrupt: 'toolTerminalInterrupt',
+  close: 'toolTerminalClose', reattach: 'toolTerminalReattach' };
+const actionLabels: Record<string, Record<string, Label>> = {
+  internal_browser_act: browserActions, external_browser_act: browserActions,
+  internal_terminal_control: terminalControls, external_terminal_control: terminalControls,
+  external_browser_window: { create: 'toolBrowserWindowOpen', focus: 'toolBrowserWindowFocus', close: 'toolBrowserWindowClose' },
+  external_browser_tab: { open: 'toolBrowserTabOpen', move: 'toolBrowserTabMove', focus: 'toolBrowserTabFocus', close: 'toolBrowserTabClose' },
+  external_browser_group: { create: 'toolBrowserGroupCreate', add: 'toolBrowserGroupAdd', update: 'toolBrowserGroupUpdate',
+    move: 'toolBrowserGroupMove', ungroup: 'toolBrowserGroupRemove' },
+  computer_act: { click: 'toolDesktopClick', drag: 'toolDesktopDrag', scroll: 'toolDesktopScroll', press: 'toolDesktopKeys', type: 'toolDesktopType' },
+};
+
+export const isTerminalRun = (name: string) => /^(?:(?:in|ex)ternal_)?terminal_run$/u.test(name);
+
+function operationLabel(name: string, input: ToolCall['input']): Label | undefined {
+  if (name === 'file_write' && input.mode === 'create') return 'toolFileCreate';
+  if (name === 'file_write' && input.mode === 'replace') return 'toolFileModify';
+  if (name === 'internal_terminal_read' || name === 'external_terminal_read') {
+    if (input.runId) return 'toolTerminalReadJob';
+    if (input.view === 'history') return 'toolTerminalReadHistory';
+  }
+  const actions = Object.hasOwn(actionLabels, name) ? actionLabels[name] : undefined;
+  return actions && typeof input.action === 'string' && Object.hasOwn(actions, input.action) ? actions[input.action] : undefined;
+}
 export function approvalCapability(target?: ApprovalTarget): [Label, Label] | undefined {
   if (target?.capability === 'browser.tab') return ['approvalBrowserTab', 'approvalBrowserTabHelp'];
   if (target?.capability === 'computer.control') return ['approvalComputerWindow', 'approvalComputerWindowHelp'];
@@ -40,19 +85,20 @@ export function toolTitle(name: string, tr: Translate): string {
 export function describeTool(state: Snapshot | undefined, session: Session, tool: ToolCall, tr: Translate) {
   const { input, result } = tool;
   const mcp = /^mcp__(.+?)__(.+)$/u.exec(tool.name);
-  const title = mcp?.[2] || toolTitle(tool.name, tr);
+  const action = operationLabel(tool.name, input);
+  const title = action ? tr(action) : mcp ? tr('toolMcpCall', { name: mcp[2]!.replaceAll('_', ' ') }) : toolTitle(tool.name, tr);
   const path = str(input.path);
   const query = str(input.query ?? input.search);
   let target = str(input.path ?? input.url ?? input.query ?? input.command ?? input.resource ?? input.id) || '';
   const join = (...parts: (string | undefined)[]) => parts.filter(Boolean).join(' · ');
   if (tool.name === 'file_search' || tool.name === 'file_replace_all') target = join(query, path);
   else if (tool.name === 'file_move') target = [path, str(input.to)].filter(Boolean).join(' → ');
-  else if (tool.name.startsWith('browser_')) {
+  else if (/^(?:internal|external)_browser_/u.test(tool.name)) {
     const page = state?.browser.find(page => page.id === input.id && page.sessionId === session.id);
     const view = result?.views?.find(view => view.type === 'webpage');
     const value = obj(result?.value);
     const name = view?.name || str(value.title) || page?.title || str(value.url) || page?.url;
-    target = join(str(input.url) || name, str(input.selector ?? input.path)) || target;
+    target = join(str(input.url) || name || str(input.title ?? input.windowId), str(input.selector ?? input.scope)) || target;
   } else if (tool.name.startsWith('document_')) {
     const view = result?.views?.find(view => view.type === 'document');
     const page = integer(input.page);
@@ -66,15 +112,23 @@ export function describeTool(state: Snapshot | undefined, session: Session, tool
     target = join(str(input.server ?? input.id), str(input.uri ?? input.query ?? input.name)) || target;
   } else if (tool.name === 'file_read' && input.resource) {
     target = state?.resources.find(resource => resource.id === input.resource)?.name || target;
-  } else if (tool.name === 'skill_read') target = join(str(input.id), path);
+  } else if (/^(skill|prompt)_/u.test(tool.name)) target = join(str(obj(result?.value).name ?? input.name ?? input.id), path ?? str(input.language));
+  else if (tool.name.startsWith('computer_')) target = tool.authorization?.targets[0]?.label || str(input.windowId ?? input.display) || '';
+  else if (tool.name.includes('_terminal_') && !isTerminalRun(tool.name)) {
+    const value = obj(result?.value);
+    target = str(value.title ?? value.application ?? input.cwd ?? input.application ?? input.id) || '';
+  }
   if (tool.name === 'terminal_run' && !target) target = state?.workspaces.find(workspace => workspace.id === session.workspaceId)?.path ?? '';
 
   const status = tool.state === 'done' ? result?.ok ? 'completed' : 'failed' : tool.state;
   const value = { ...obj(result?.summary), ...obj(result?.value) };
-  const exit = tool.name === 'terminal_run' && typeof value.code === 'number' ? value.code : undefined;
-  const signal = tool.name === 'terminal_run' ? str(value.signal) : undefined;
+  const terminalJob = isTerminalRun(tool.name) || /_terminal_read$/u.test(tool.name) && input.runId !== undefined;
+  const exit = terminalJob && typeof value.code === 'number' ? value.code : undefined;
+  const signal = terminalJob ? str(value.signal) : undefined;
   const failure = result?.failure ?? tool.uncertainty;
-  const statusText = exit !== undefined ? tr('terminalExitStatus', { code: String(exit) }) : signal ?? tr(
+  const statusText = terminalJob && value.status === 'running' ? tr('toolTerminalJobActive')
+    : terminalJob && value.status === 'starting' ? tr('toolTerminalJobStarting')
+    : exit !== undefined && !failure ? tr('terminalExitStatus', { code: exit }) : (failure ? undefined : signal) ?? tr(
     failure === 'timed-out' ? 'toolTimedOut' : failure === 'cancelled' ? 'toolCancelled'
       : failure === 'interrupted' ? 'toolInterrupted' : status === 'permission' ? 'approvalWaiting' : status);
   return { title, target, status, statusText };

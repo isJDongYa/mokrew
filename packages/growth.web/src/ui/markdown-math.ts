@@ -1,4 +1,4 @@
-const MATH_FENCE_LANGUAGES = new Set(['katex', 'latex', 'math', 'tex']);
+export const mathFenceLanguages = new Set(['katex', 'latex', 'math', 'tex']);
 const BARE_BLOCK_MATH_ENVIRONMENTS = new Set([
   'aligned',
   'align',
@@ -71,6 +71,8 @@ function isMarkdownStructuralLine(line: string): boolean {
     || /^\|/.test(line);
 }
 
+const mathScript = /\b[A-Za-z][_^](?:\d|\{|[A-Za-z]\b)|\^\{/u;
+
 function looksLikeBareMathLine(line: string): boolean {
   const trimmed = line.trim();
 
@@ -87,7 +89,7 @@ function looksLikeBareMathLine(line: string): boolean {
 
   const hasStrongMathSignal = hasBareBlockMathEnvironment(trimmed)
     || /\\[A-Za-z]+/.test(trimmed)
-    || /[_^&]/.test(trimmed)
+    || mathScript.test(trimmed)
     || /[=]/.test(trimmed)
     || /[{}]/.test(trimmed);
 
@@ -96,7 +98,7 @@ function looksLikeBareMathLine(line: string): boolean {
   }
 
   const plainWordCount = (trimmed.match(/\b[A-Za-z]{2,}\b/g) ?? []).length;
-  if (!/\\[A-Za-z]+|[_^&]/.test(trimmed) && plainWordCount > 1) {
+  if (!/\\[A-Za-z]+/.test(trimmed) && !mathScript.test(trimmed) && plainWordCount > 1) {
     return false;
   }
 
@@ -115,7 +117,7 @@ function looksLikeBareInlineMath(text: string): boolean {
   }
 
   const hasStrongMathSignal = /\\[A-Za-z]+/.test(trimmed)
-    || /[_^]/.test(trimmed)
+    || mathScript.test(trimmed)
     || /^[A-Za-z]\s*=/.test(trimmed)
     || /^\w+\([^)]*\)\s*=/.test(trimmed)
     || /\s=\s/.test(trimmed);
@@ -125,7 +127,7 @@ function looksLikeBareInlineMath(text: string): boolean {
   }
 
   const plainWordCount = (trimmed.match(/\b[A-Za-z]{2,}\b/g) ?? []).length;
-  return /\\[A-Za-z]+|[_^]/.test(trimmed) || plainWordCount <= 2;
+  return /\\[A-Za-z]+/.test(trimmed) || mathScript.test(trimmed) || plainWordCount <= 2;
 }
 
 function normalizeMalformedInlineMathExpression(expression: string): string {
@@ -147,10 +149,16 @@ function normalizeMalformedInlineMathExpression(expression: string): string {
 }
 
 function replaceInlineMathDelimiters(line: string): string {
-  return transformLineOutsideCodeSpans(line, (segment) => segment.replace(/\\\((.+?)\\\)/g, (_match, expression: string) => `$${expression}$`));
+  return transformLineOutsideCodeSpans(line, (segment) => segment.replace(/(?<!\\)\\\((.+?)(?<!\\)\\\)/gu,
+    (_match, expression: string) => {
+      const width = [...expression.matchAll(/\$+/gu)].reduce((length, next) => Math.max(length, next[0].length + 1), 1);
+      const delimiter = '$'.repeat(width);
+      return delimiter + expression + delimiter;
+    }));
 }
 
 function escapeShellPromptLine(line: string): string {
+  if (line.slice(line.indexOf('$') + 1).includes('$')) return line;
   return line.replace(/^(\s*)\$\s+([A-Za-z][\w.-]*(?:\s+.*)?)$/u, (_match, leadingWhitespace: string, commandText: string) => {
     return `${leadingWhitespace}\\$ ${commandText}`;
   });
@@ -217,7 +225,7 @@ function isBareMathParagraph(lines: string[]): boolean {
 
 function normalizeTextMathDelimiters(content: string): string {
   const normalizedBlocks = content.replace(
-    /(^|\n)[ \t]*\\\[\s*\n?([\s\S]*?)\n?[ \t]*\\\][ \t]*(?=\n|$)/g,
+    /(^|\n) {0,3}\\\[\s*\n?([\s\S]*?)\n? {0,3}\\\][ \t]*(?=\n|$)/g,
     (_match, prefix: string, expression: string) => `${prefix}$$\n${expression.trim()}\n$$`,
   );
 
@@ -264,65 +272,25 @@ function normalizeTextMathDelimiters(content: string): string {
   return normalizedLines.join('\n');
 }
 
-export function normalizeMarkdownMathContent(content: string): string {
-  const lines = content.split(/\r?\n/);
-  const segments: string[] = [];
-  let textBuffer: string[] = [];
-  let activeFence: {
-    info: string;
-    length: number;
-    lines: string[];
-    marker: string;
-    opener: string;
-  } | null = null;
+export interface MarkdownSourceRange { start: number; end: number }
 
-  const flushTextBuffer = () => {
-    if (textBuffer.length === 0) {
-      return;
-    }
-
-    segments.push(normalizeTextMathDelimiters(textBuffer.join('\n')));
-    textBuffer = [];
-  };
-
-  for (const line of lines) {
-    if (activeFence) {
-      const closingPattern = new RegExp(`^\\s*${activeFence.marker}{${activeFence.length},}\\s*$`);
-      if (closingPattern.test(line)) {
-        if (MATH_FENCE_LANGUAGES.has(activeFence.info)) {
-          segments.push(`$$\n${activeFence.lines.join('\n')}\n$$`);
-        } else {
-          segments.push([activeFence.opener, ...activeFence.lines, line].join('\n'));
-        }
-        activeFence = null;
-      } else {
-        activeFence.lines.push(line);
-      }
-      continue;
-    }
-
-    const fenceMatch = line.match(/^\s*(`{3,}|~{3,})([^\n]*)$/);
-    const marker = fenceMatch?.[1];
-    if (marker) {
-      flushTextBuffer();
-      activeFence = {
-        info: fenceMatch?.[2]?.trim().split(/\s+/)[0]?.toLowerCase() ?? '',
-        length: marker.length,
-        lines: [],
-        marker: marker.charAt(0),
-        opener: line,
-      };
-      continue;
-    }
-
-    textBuffer.push(line);
+export function normalizeMarkdownMathContent(content: string, protectedRanges: MarkdownSourceRange[]): string {
+  // Keep the original Markdown syntax of code, HTML and already recognized math.
+  // A token for each protected line preserves the surrounding block and list structure.
+  let marker = '\uE000';
+  while (content.includes(marker)) marker += '\uE000';
+  let masked = '';
+  let cursor = 0;
+  const protectedText: string[] = [];
+  for (const range of protectedRanges) {
+    masked += content.slice(cursor, range.start);
+    masked += content.slice(range.start, range.end).replace(/[^\r\n]+/gu, text => {
+      const index = protectedText.push(text) - 1;
+      return marker + index + '\uE001';
+    });
+    cursor = range.end;
   }
-
-  flushTextBuffer();
-
-  if (activeFence) {
-    segments.push([activeFence.opener, ...activeFence.lines].join('\n'));
-  }
-
-  return segments.join('\n');
+  masked += content.slice(cursor);
+  return normalizeTextMathDelimiters(masked).replace(new RegExp(marker + '(\\d+)\uE001', 'gu'),
+    (_token, index: string) => protectedText[Number(index)]!);
 }

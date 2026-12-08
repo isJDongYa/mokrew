@@ -1,30 +1,12 @@
-import { describeTool as describe, toolSession, toolTitle as titleForTool } from '@mokrew/workbench/tool-ui';
+import { describeTool as describe, isTerminalRun, toolTitle as titleForTool } from '@mokrew/workbench/tool-ui';
 export { approvalCapability } from '@mokrew/workbench/tool-ui';
-import { array, integer, obj, str } from '@mokrew/contracts/json-values';
-import type { ResultView, Session, ToolCall, ToolResult } from '@mokrew/contracts/schema';
-import { structuredToolOutput, toolFields } from './conversation-tool-output.js';
-import { button, element, icon, resourceIcon, updateIconButton } from './dom.js';
-import { workspacePathLabel } from './file-search-hit.js';
-import { renderMarkdown, renderResultChart } from './markdown-renderer.js';
-import type { RenderedMarkdown } from './markdown-renderer.js';
+import { obj, str } from '@mokrew/contracts/json-values';
+import type { Session, ToolCall, ToolResult } from '@mokrew/contracts/schema';
+import { toolFields, toolOutput } from './conversation-tool-output.js';
+import { resourceTarget, resultTarget, toolOperation, toolTarget } from './conversation-tool-target.js';
+import { button, element, icon, updateIconButton } from './dom.js';
+import { renderMarkdown } from './markdown-renderer.js';
 import type { Workbench } from './web.js';
-
-export function resourceLinks(app: Workbench, ids: string[], session: Session): HTMLElement[] {
-  const root = app.state?.workspaces.find(workspace => workspace.id === session.workspaceId)?.path;
-  return [...new Set(ids)].map(id => {
-    const resource = app.state?.resources.find(resource => resource.id === id);
-    const path = resource?.sourcePath && workspacePathLabel(resource.sourcePath, root);
-    const label = path && path !== resource?.sourcePath ? path : resource?.name ?? id;
-    const result = button(label, () => app.act(() => app.openResource(id, session)), undefined, 'conversation-attachment');
-    result.title = resource?.sourcePath ?? label;
-    result.replaceChildren(resourceIcon(resource?.name ?? label, resource?.mime), element('span', '', label));
-    return result;
-  });
-}
-
-function targetSession(app: Workbench, tool: ToolCall): Session | undefined {
-  return toolSession(app.state, tool);
-}
 
 export function toolTitle(app: Workbench, name: string): string {
   return titleForTool(name, (label, values) => app.tr(label, values));
@@ -34,8 +16,7 @@ export function describeTool(app: Workbench, session: Session, tool: ToolCall) {
   return describe(app.state, session, tool, (label, values) => app.tr(label, values));
 }
 
-interface TranscriptState { expanded: boolean; scrollTop: number; pinned: boolean }
-interface ToolViewState { detailsOpen: boolean; parametersOpen?: boolean; transcript?: TranscriptState }
+interface ToolViewState { detailsOpen: boolean; scrollTop?: number }
 export interface ToolExecution {
   element: HTMLElement;
   setLiveOutput: (text: string) => void;
@@ -43,12 +24,11 @@ export interface ToolExecution {
   dispose: () => void;
 }
 
-function terminalOutput(text: string): string {
+function terminalText(text: string): string {
   return text.replace(/\x1b\[[0-?]*[ -/]*[@-~]/gu, '').replace(/\r\n?/gu, '\n');
 }
 
-function resultPager(app: Workbench, session: Session, resource: string, signal: AbortSignal,
-  onPage: (text: string, last: boolean) => void) {
+function resultPager(app: Workbench, session: Session, resource: string, signal: AbortSignal, onPage: (text: string, last: boolean) => void) {
   const controls = element('div', 'tool-load-state');
   const status = element('span', 'muted');
   status.setAttribute('role', 'status');
@@ -79,122 +59,25 @@ function resultPager(app: Workbench, session: Session, resource: string, signal:
   return { controls, open: () => { if (cursor === undefined) void load() } };
 }
 
-function createTerminalTranscript(app: Workbench, command: string, tool: ToolCall, onExpand: () => void, previous?: TranscriptState) {
-  const transcript = element('div', 'terminal-execution-transcript');
-  const viewport = element('div', 'terminal-execution-viewport');
-  viewport.tabIndex = 0;
-  viewport.setAttribute('aria-label', app.tr('terminalOutput'));
-  viewport.id = 'echo-terminal-output-' + crypto.randomUUID();
-  const content = element('pre');
-  const stdout = element('span', 'terminal-execution-stdout');
-  const stderr = element('span', 'terminal-execution-stderr');
-  if (command) content.append(element('span', 'terminal-execution-command', '$ ' + command));
-  content.append(stdout, stderr);
-  viewport.append(content);
-
-  let expanded = previous?.expanded ?? false;
-  let pinned = previous?.pinned ?? true;
-  let scrollTop = previous?.scrollTop ?? 0;
-  let liveOutput = '';
-  let finished = tool.result;
-  const toggle = button(app.tr('expand'), () => {
-    expanded = !expanded;
-    updateExpanded();
-    measure();
-    if (expanded) onExpand();
-  }, 'chevron-down', 'terminal-execution-expand');
-  toggle.setAttribute('aria-controls', viewport.id);
-  toggle.hidden = true;
-  transcript.append(viewport, toggle);
-
-  function updateExpanded(): void {
-    viewport.toggleAttribute('data-expanded', expanded);
-    toggle.setAttribute('aria-expanded', String(expanded));
-    updateIconButton(toggle, app.tr(expanded ? 'fold' : 'expand'), expanded ? 'chevron-up' : 'chevron-down');
-  }
-  function measure(): void {
-    if (!viewport.clientHeight) return;
-    toggle.hidden = viewport.scrollHeight <= 160;
-    viewport.scrollTop = pinned ? viewport.scrollHeight : scrollTop;
-  }
-  viewport.addEventListener('scroll', () => {
-    scrollTop = viewport.scrollTop;
-    pinned = viewport.scrollHeight - viewport.clientHeight - scrollTop < 12;
-  });
-  const resize = new ResizeObserver(measure);
-  resize.observe(viewport);
-  resize.observe(content);
-  updateExpanded();
-
-  function paint(): void {
-    const result = obj(finished?.value);
-    stdout.textContent = terminalOutput(str(result.stdout) ?? (finished?.ok === false ? '' : finished?.text ?? liveOutput));
-    stderr.textContent = terminalOutput(str(result.stderr) ?? (finished?.ok === false ? finished.text : ''));
-    measure();
-  }
-  paint();
-  return {
-    element: transcript,
-    setLiveOutput(text: string) { if (liveOutput !== text) { liveOutput = text; paint() } },
-    setResult(result: ToolResult) { finished = result; paint() },
-    state: (): TranscriptState => ({ expanded, pinned, scrollTop }),
-    dispose: () => resize.disconnect(),
-  };
-}
-
 export function renderToolExecution(app: Workbench, session: Session, tool: ToolCall, previous?: ToolViewState): ToolExecution {
   const { input, result } = tool;
-  const terminal = tool.name === 'terminal_run';
   const { status, statusText, title, target } = describeTool(app, session, tool);
-  const card = element('div', terminal ? 'toolrow terminal-execution' : 'toolrow');
+  const operation = toolOperation(tool);
+  const terminal = isTerminalRun(tool.name);
+  const card = element('section', terminal ? 'toolrow terminal-execution' : 'toolrow');
   card.dataset.call = tool.id;
   card.dataset.state = status;
+  card.dataset.operation = operation.color;
   const header = element('div', 'tool-summary');
-  const name = element('span', 'tool-name');
-  if (terminal) name.append(icon('square-terminal'));
-  name.append(element('span', '', title));
-  name.title = tool.name;
-  const root = app.state?.workspaces.find(workspace => workspace.id === session.workspaceId)?.path;
-  const availableView = (view: ResultView) => view.type !== 'webpage'
-    || app.state?.browser.some(page => page.id === view.resource && page.sessionId === session.id) === true;
-  const views = result?.views ?? [];
-  const inlineView = views.find(availableView);
-  const related = targetSession(app, tool);
-  const file = tool.name === 'file_read' && inlineView?.type === 'file' ? inlineView : undefined;
-  const from = file ? integer(input.from) : undefined;
-  const attachment = tool.name === 'file_read'
-    ? app.state?.resources.find(resource => resource.id === input.resource) : undefined;
-
-  const openView = (view: ResultView) => app.act(() => {
-    if (!availableView(view)) throw new Error(app.tr('toolUnavailablePage'));
-    if (view === file && from) return app.openPath(view.resource, session.workspaceId, { line: from, column: 1 }, { sessionId: session.id });
-    return app.openResult(view, session.workspaceId, session.id);
-  });
-  const linkView = (view: ResultView) => {
-    const link = button(view.name, () => openView(view), undefined, 'tool-file-link');
-    link.title = view.type === 'file' ? view.resource : view.name;
-    return link;
-  };
+  const summary = element('div', 'tool-summary-label');
+  const name = element('span', 'tool-name', title);
+  const operationIcon = icon(operation.icon);
+  operationIcon.classList.add('tool-operation-icon');
   const meta = element('span', 'tool-target');
-  if (terminal) {
-    meta.textContent = str(input.cwd) || root || '';
-    meta.title = meta.textContent;
-  } else if (inlineView) {
-    meta.title = inlineView.type === 'file' ? inlineView.resource : target;
-    if (inlineView.type === 'file') {
-      const path = workspacePathLabel(inlineView.resource, root);
-      if (path.endsWith(inlineView.name) && path !== inlineView.name) {
-        meta.append(element('span', 'tool-path-prefix', path.slice(0, -inlineView.name.length)));
-      }
-    }
-    meta.append(linkView(inlineView));
-    if (from) meta.append(element('span', '', ':' + from));
-  } else if (related && related.id !== session.id) {
-    meta.append(button(related.name, () => app.act(() => app.openSession(related.id)), undefined, 'tool-file-link'));
-  } else {
-    meta.title = target;
-    meta.textContent = target.split('\n')[0]!;
-  }
+  const display = { app, session, root: app.state?.workspaces.find(workspace => workspace.id === session.workspaceId)?.path };
+  meta.append(...toolTarget(display, tool, target));
+  summary.append(name, meta);
+
   const state = element('span', 'tool-state');
   const stateText = element('span', '', statusText);
   const authorization = tool.authorization;
@@ -205,152 +88,164 @@ export function renderToolExecution(app: Workbench, session: Session, tool: Tool
       authorization.scope === 'workspace' ? 'approvalScopeWorkspace' : 'approvalScopeSession');
     state.append(tag);
   }
-  stateText.hidden = !terminal && status === 'completed' || authorization?.decision === 'deny';
+  stateText.hidden = authorization?.decision === 'deny' || (!terminal && status === 'completed' && statusText === app.tr('completed'));
   state.hidden = stateText.hidden && !state.childElementCount;
   state.append(stateText);
 
   const body = element('div', 'tool-body');
-  body.id = 'echo-tool-details-' + crypto.randomUUID();
-  body.tabIndex = 0;
+  body.id = 'mokrew-tool-details-' + crypto.randomUUID();
+  const output = element('div', 'tool-result');
+  output.tabIndex = 0;
+  output.setAttribute('aria-label', app.tr(terminal ? 'terminalOutput' : 'toolOutput'));
   const controller = new AbortController();
-  const output = element('section', 'tool-detail-section');
-  const outputText = element('div', 'tool-result');
-  outputText.tabIndex = 0;
-  outputText.setAttribute('aria-label', app.tr('toolOutput'));
-  const raw = element('details', 'tool-raw');
-  const rawOutput = element('pre', 'tool-parameters');
-  const showError = !terminal && result?.ok === false && Boolean(result.text);
+  const { signal } = controller;
+  const disposeMarkdown: (() => void)[] = [];
+  const imageUrls = new Set<string>();
   let ready = false;
-  const pages: string[] = [];
-  let fullResult: ToolResult | undefined;
-  let transcript: ReturnType<typeof createTerminalTranscript> | undefined;
-  let markdown: RenderedMarkdown | undefined;
+  let fullResult = result;
+  let live = '';
+  let terminalStdout: HTMLElement | undefined;
+  let terminalStderr: HTMLElement | undefined;
+  let terminalMeta: HTMLElement | undefined;
+
+  const markdown = (text: string, path?: string) => {
+    const rendered = renderMarkdown(app, text, {
+      variant: 'chat', file: path ? { resource: path, workspaceId: session.workspaceId, sessionId: session.id } : undefined,
+    });
+    disposeMarkdown.push(rendered.dispose);
+    return rendered.element;
+  };
+
+  function paintTerminal(updateFields = false): void {
+    if (!terminalStdout || !terminalStderr || !terminalMeta) return;
+    const value = obj(fullResult?.value);
+    const atEnd = output.scrollHeight - output.clientHeight - output.scrollTop < 18;
+    const oneShotFailed = tool.name === 'terminal_run' && fullResult?.ok === false;
+    terminalStdout.textContent = terminalText(str(value.stdout)
+      ?? (oneShotFailed || fullResult?.detailResource ? '' : fullResult?.text ?? live));
+    terminalStderr.textContent = terminalText(str(value.stderr)
+      ?? (fullResult?.ok === false && !terminalStdout.textContent && !fullResult.detailResource ? fullResult.text : ''));
+    if (updateFields) {
+      const fields = toolFields([[app.tr('toolWorkingDirectory'), str(value.cwd ?? input.cwd) ?? display.root],
+        [app.tr('toolShell'), str(value.shell)], [app.tr('toolHost'), str(value.host)]]);
+      terminalMeta.replaceChildren(...(fields ? [fields] : []));
+      terminalMeta.hidden = !fields;
+    }
+    if (atEnd) output.scrollTop = output.scrollHeight;
+  }
 
   function paintOutput(): void {
-    const visible = fullResult ?? result;
-    markdown?.dispose();
-    markdown = undefined;
-    outputText.replaceChildren();
-    outputText.scrollTop = 0;
-    output.hidden = true;
-    if (terminal) return;
-    if (pages.length && !fullResult) {
-      outputText.append(element('pre', 'tool-output', pages.at(-1)));
-      output.hidden = false;
-      return;
+    if (terminal) { paintTerminal(true); return }
+    for (const dispose of disposeMarkdown.splice(0)) dispose();
+    const content = fullResult && toolOutput(display, tool, fullResult, markdown);
+    output.replaceChildren(...(content ? [content] : []));
+    if (!content && fullResult && !fullResult.detailResource && !fullResult.resources?.length && !fullResult.outputFiles?.length) {
+      output.append(element('p', 'tool-output-note', app.tr('toolNoOutput')));
     }
-    if (!visible?.ok) return;
-    const view = renderResultChart(visible.value) ?? structuredToolOutput(app, session, tool, visible);
-    if (view) outputText.append(view);
-    else {
-      const replies = ['subtask_wait', 'session_wait'].includes(tool.name)
-        ? array(obj(visible.value).replies).filter((text): text is string => typeof text === 'string').join('\n\n') : '';
-      const isMarkdown = /\.(?:md|markdown)$/iu.test(file?.resource ?? attachment?.name ?? '')
-        || attachment?.mime === 'text/markdown'
-        || tool.name === 'skill_read' && (!input.path || /\.(?:md|markdown)$/iu.test(str(input.path) ?? ''));
-      const text = replies || visible.text;
-      if (text.trim() && (replies || text !== inlineView?.resource)) {
-        if ((isMarkdown || replies) && (fullResult || !result?.detailResource)) {
-          const path = file?.resource ?? attachment?.sourcePath;
-          markdown = renderMarkdown(app, text, { variant: 'chat', file: path ? {
-            resource: path, workspaceId: session.workspaceId, sessionId: session.id,
-          } : undefined });
-          outputText.append(markdown.element);
-        } else outputText.append(element('pre', 'tool-output', text));
-      }
+    output.hidden = !output.childElementCount;
+  }
+
+  function appendResources(): void {
+    if (!result) return;
+    const resources = new Set((result.resources ?? []).filter(id => id !== result.detailResource
+      && !result.outputFiles?.some(file => file.resource === id)));
+    const attachments = element('div', 'tool-attachments');
+    for (const id of resources) {
+      const asset = app.state?.resources.find(resource => resource.id === id);
+      const link = resourceTarget(display, id, asset?.name ?? app.tr('toolOutput'));
+      if (asset?.mime.startsWith('image/')) {
+        const figure = element('figure', 'tool-image');
+        const image = element('img');
+        image.alt = asset.name;
+        const caption = element('figcaption');
+        caption.append(link);
+        figure.append(image, caption);
+        attachments.append(figure);
+        void app.resourceBlob(id, signal).then(blob => {
+          if (signal.aborted) return;
+          const url = URL.createObjectURL(blob);
+          imageUrls.add(url);
+          image.src = url;
+        }).catch(() => {
+          if (!signal.aborted) image.replaceWith(element('p', 'tool-output-note', app.tr('imageLoadFailed')));
+        });
+      } else attachments.append(link);
     }
-    output.hidden = !outputText.childElementCount;
+    for (const view of result.views?.slice(1) ?? []) attachments.append(resultTarget(display, view));
+    if (attachments.childElementCount) body.append(attachments);
   }
-  function paintRaw(): void {
-    if (!raw.open) return;
-    const answer = fullResult ?? result;
-    rawOutput.textContent = !fullResult && pages.length ? pages.at(-1)! : answer ? JSON.stringify(answer, null, 2) : '';
-  }
-  const detailsReader = result?.detailResource ? resultPager(app, session, result.detailResource, controller.signal, (text, last) => {
-    if (last) {
-      const restored = JSON.parse(pages.join('') + text) as ToolResult;
-      if (!restored || typeof restored.ok !== 'boolean' || typeof restored.text !== 'string') {
-        throw new Error(app.tr('toolResultUnavailable'));
-      }
-      fullResult = restored;
-      pages.length = 0;
-      transcript?.setResult(restored);
-      if (terminal) stateText.textContent = describeTool(app, session, { ...tool, result: restored }).statusText;
-      if (showError) error.textContent = restored.text;
-    } else pages.push(text);
-    paintOutput();
-    paintRaw();
-  }) : undefined;
+
   function fillBody(): void {
     if (ready) return;
     ready = true;
-    const known = toolFields([[app.tr('toolPath'), str(input.path)], [app.tr('url'), str(input.url)],
-      [app.tr('find'), str(input.query ?? input.search)], [app.tr('toolSelector'), str(input.selector)]]);
-    if (known) {
-      const section = element('section', 'tool-detail-section');
-      section.append(element('div', 'tool-section-title', app.tr('toolParameters')), known);
-      body.append(section);
+    if (terminal) {
+      terminalMeta = element('div');
+      body.append(terminalMeta);
+      const content = element('pre', 'tool-output terminal-execution-content');
+      const command = str(input.command);
+      if (command) content.append(element('span', 'terminal-execution-command', '$ ' + command));
+      terminalStdout = element('span', 'terminal-execution-stdout');
+      terminalStderr = element('span', 'terminal-execution-stderr');
+      content.append(terminalStdout, terminalStderr);
+      output.classList.add('terminal-execution-viewport');
+      output.append(content);
     }
-    output.append(element('div', 'tool-section-title', app.tr('toolOutput')), outputText);
-    if (!terminal && detailsReader) body.append(detailsReader.controls);
     body.append(output);
     paintOutput();
-    raw.open = previous?.parametersOpen ?? false;
-    const rawSummary = element('summary');
-    rawSummary.append(icon('file-json'), document.createTextNode(app.tr('toolRaw')), icon('chevron-down'));
-    raw.append(rawSummary, element('div', 'tool-section-title', app.tr('toolParameters')),
-      element('pre', 'tool-parameters', JSON.stringify(input, null, 2)));
-    if (result) {
-      raw.append(element('div', 'tool-section-title', app.tr('toolReturnedData')));
-      if (result.detailResource) raw.append(...resourceLinks(app, [result.detailResource], session));
-      raw.append(rawOutput);
+    if (result?.detailResource) {
+      const pages: string[] = [];
+      const reader = resultPager(app, session, result.detailResource, signal, (text, last) => {
+        if (!last) { pages.push(text); return }
+        const restored = JSON.parse(pages.join('') + text) as ToolResult;
+        if (!restored || typeof restored.ok !== 'boolean' || typeof restored.text !== 'string') {
+          throw new Error(app.tr('toolResultUnavailable'));
+        }
+        pages.length = 0;
+        fullResult = restored;
+        paintOutput();
+        stateText.textContent = describeTool(app, session, { ...tool, result: restored }).statusText;
+      });
+      body.append(reader.controls);
+      reader.open();
     }
-    raw.addEventListener('toggle', paintRaw);
-    paintRaw();
-    body.append(raw);
-    detailsReader?.open();
+    appendResources();
+    for (const file of result?.outputFiles ?? []) {
+      const section = element('section', 'tool-output-file');
+      const text = element('pre', 'tool-output', terminalText(file.preview));
+      const reader = resultPager(app, session, file.resource, signal, page => {
+        text.textContent = terminalText(page);
+        text.scrollTop = 0;
+      });
+      section.append(element('h4', 'tool-section-title', file.name), text, reader.controls);
+      body.append(section);
+    }
+    if (previous?.detailsOpen && previous.scrollTop) {
+      const scrollTop = previous.scrollTop;
+      queueMicrotask(() => { if (!signal.aborted) output.scrollTop = scrollTop });
+    }
   }
-  const disclosure = button(app.tr('toolDetails'), () => setDetails(body.hidden), terminal ? 'file-json' : 'chevron-down', 'tool-disclosure');
+
+  const disclosure = button(app.tr('toolDetails'), () => setDetails(body.hidden), 'chevron-down', 'tool-disclosure');
   disclosure.setAttribute('aria-controls', body.id);
   function setDetails(open: boolean): void {
     body.hidden = !open;
+    card.toggleAttribute('data-expanded', open);
     disclosure.setAttribute('aria-expanded', String(open));
+    updateIconButton(disclosure, app.tr(open ? 'fold' : 'toolDetails'), open ? 'chevron-up' : 'chevron-down');
     if (open) fillBody();
     else for (const media of body.querySelectorAll<HTMLMediaElement>('audio, video')) media.pause();
   }
-  header.append(name, meta, state, disclosure);
-  card.append(header);
-
-  if (terminal) {
-    transcript = createTerminalTranscript(app, str(input.command) ?? '', tool, () => detailsReader?.open(), previous?.transcript);
-    card.append(transcript.element);
-    if (detailsReader) card.append(detailsReader.controls);
-  }
-  const error = element('pre', 'tool-error', result?.text);
-  if (showError) card.append(error);
-  const links = element('div', 'actions tool-links');
-  links.append(...resourceLinks(app, result?.resources?.filter(id => id !== result.detailResource) ?? [], session));
-  for (const view of views) {
-    if (view !== inlineView && availableView(view)) links.append(linkView(view));
-  }
-  if (links.childElementCount) card.append(links);
-  for (const file of result?.outputFiles ?? []) {
-    const entry = element('details', 'tool-raw');
-    const text = element('pre', 'tool-result tool-output', file.preview);
-    const reader = resultPager(app, session, file.resource, controller.signal, page => {
-      text.textContent = page;
-      text.scrollTop = 0;
-    });
-    entry.append(element('summary', '', file.name), text, reader.controls);
-    entry.addEventListener('toggle', () => { if (entry.open) reader.open() });
-    card.append(entry);
-  }
-  card.append(body);
+  header.append(operationIcon, summary, state, disclosure);
+  card.append(header, body);
   setDetails(previous?.detailsOpen ?? false);
-  if (previous?.transcript?.expanded) detailsReader?.open();
   return {
-    element: card, setLiveOutput: text => transcript?.setLiveOutput(text),
-    state: () => ({ detailsOpen: !body.hidden, parametersOpen: raw.open, transcript: transcript?.state() }),
-    dispose: () => { controller.abort(); transcript?.dispose(); markdown?.dispose() },
+    element: card,
+    setLiveOutput(text) { if (text !== live) { live = text; paintTerminal() } },
+    state: () => ({ detailsOpen: !body.hidden, scrollTop: output.scrollTop }),
+    dispose() {
+      controller.abort();
+      disposeMarkdown.forEach(dispose => dispose());
+      for (const url of imageUrls) URL.revokeObjectURL(url);
+    },
   };
 }

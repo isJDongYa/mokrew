@@ -235,7 +235,7 @@ export class FileTools {
           if (!files.existsSync(from)) files.renameSync(to, from);
           throw error;
         }
-        return { ok: true, text: to, value: { from, to } };
+        return { ok: true, text: to, value: { from, to, kind } };
       }, [{ kind, value: from }, { kind, value: to }]);
     }));
     tools.register(tool('file_delete', '将文件或空目录移到系统垃圾桶。非空目录需设置 recursive 为 true，整目录一并移入。', {

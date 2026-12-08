@@ -71,6 +71,8 @@ try {
   mkdirSync(join(home, 'tool-fixtures'));
   writeFileSync(join(home, 'tool-fixtures', 'matches.txt'),
     Array.from({ length: 160 }, () => '0123 Preview hit ' + 'abcdefghijklmnopqrstuvwxyz '.repeat(6)).join('\n'));
+  const changedToolFile = join(home, 'tool-fixtures', 'zz-tool-changes.txt');
+  writeFileSync(changedToolFile, 'Change this line.\n');
   const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="120" height="48"><rect width="120" height="48" fill="tomato"/></svg>';
   writeFileSync(join(home, 'reading-preview.md'), [
     '# Editor preview', '', '[[目录]]', '', '[最后一节](#最后一节)', '',
@@ -81,6 +83,11 @@ try {
     '$$', 'E = mc^2', '$$', '',
     '```tex', 'x = \\frac{1}{2}', '```', '',
     'K = \\frac{1}{2}mv^2', '',
+    '$$y^2 + 1$$', '', '> ```math', '> z_1', '> ```', '',
+    '> \\[', '> q^2', '> \\]', '',
+    'Costs $5 and $10.', '', '    user_config = dev_value', '',
+    'Invalid formula \\(\\unknownFixtureMath{x}\\).', '',
+    'A footnote reference[^surface].', '', '[^surface]: Shared preview note.', '',
     '```ts', previewCode, '```', '',
     '```mermaid', 'flowchart LR', '  Draft --> Preview', '```', '',
     '```mermaid', 'this is not a Mermaid diagram', '```', '',
@@ -580,7 +587,18 @@ try {
     ['#editor-preview', '#usage', '#usage-2', '#' + encodeURIComponent('最后一节')]);
   assert.equal(await evaluate(`${article}.querySelector('.markdown-table').textContent.includes('Document')`), true);
   assert.equal(await evaluate(`${article}.querySelectorAll('input[type=checkbox]:disabled').length`), 2);
-  assert.equal(await evaluate(`${article}.querySelectorAll('.katex').length`), 5);
+  assert.equal(await evaluate(`${article}.querySelectorAll('.katex').length`), 8);
+  assert.ok(await evaluate(`(() => {
+    const paper = ${article};
+    const math = [...paper.querySelectorAll('.markdown-math-block')];
+    return math.length === 6 && paper.querySelectorAll('blockquote .katex-display').length === 2
+      && paper.textContent.includes('Costs $5 and $10.')
+      && [...paper.querySelectorAll('.markdown-code-block pre')].some(block => block.textContent.includes('user_config = dev_value'))
+      && paper.querySelector('.markdown-math-invalid').textContent.includes('unknownFixtureMath');
+  })()`));
+  await evaluate(`${article}.querySelector('[data-footnote-ref]').click()`);
+  assert.ok(await evaluate(`document.activeElement.textContent.includes('Shared preview note')`));
+  assert.equal(await evaluate(`${article}.querySelector('[data-footnotes] h2').textContent`), '脚注');
   assert.equal(await evaluate(`${article}.querySelector('p code').textContent`), '$price$');
   assert.deepEqual(await evaluate(`(() => {
     const block = ${article}.querySelector('.markdown-code-block:has(.language-ts)');
@@ -603,11 +621,11 @@ try {
   await until(() => evaluate(`(() => {
     const diagram = ${article}?.querySelector('.markdown-diagram');
     const fallback = ${article}?.querySelector('.markdown-diagram-status');
-    return diagram?.naturalWidth > 0 && fallback?.nextElementSibling.textContent.includes('not a Mermaid diagram');
+    return diagram?.naturalWidth > 0 && fallback?.closest('.markdown-mermaid').querySelector('pre:not([hidden])')?.textContent.includes('not a Mermaid diagram');
   })()`), 'bundled Mermaid renders a diagram and preserves unrenderable source');
   await shot('editor-reading-preview');
   await evaluate(`${article}.querySelector('.markdown-outline li:last-child a').click()`);
-  assert.equal(await evaluate('document.activeElement.id'), 'echo-preview-最后一节');
+  assert.ok(await evaluate('document.activeElement.id.endsWith("-最后一节")'));
   assert.ok(await evaluate(`${article}.parentElement.scrollTop > 0`));
   await evaluate(fileRow('editor-logo.svg') + '.click()');
   await until(() => evaluate('monaco.editor.getModels()[0]?.getValue().startsWith("<svg")'), 'SVG source loaded in the editor');
@@ -1398,6 +1416,7 @@ try {
         ['external_browser_read', { connectionId, id: sideEffectsPage }],
         ['document_open', { path: 'sample1.docx' }],
         ['session_read_turns', { session: nested.id }],
+        ['file_replace', { path: 'tool-fixtures/zz-tool-changes.txt', search: 'Change this line.', replacement: 'Changed by the fixture.' }],
       ] : [];
       if (userText === riskFixture) input.push(['terminal_run', { command: riskCommand }]);
       const delta = input.length ? {
@@ -1552,10 +1571,17 @@ try {
   assert.equal(await evaluate('document.querySelector(".turn-actions") === null'), true);
   assert.ok(await evaluate(`(() => {
     const list = document.querySelector('.tool-event-list');
-    const step = list.querySelector('.toolrow:not(.terminal-execution) .tool-summary');
-    return list.closest('.turn').querySelector('.assistant-author').textContent === 'Tool'
-      && getComputedStyle(list).rowGap === '6px' && step.getBoundingClientRect().height === 18;
-  })()`), 'executions share a compact list under the legacy-style Tool label');
+    const create = list.querySelector('[data-call="surface-call-1"]');
+    const read = list.querySelector('[data-call="surface-call-3"]');
+    const paper = getComputedStyle(read);
+    return !list.closest('.turn').querySelector('.assistant-author')
+      && create.querySelector('.tool-name').textContent === 'Create file'
+      && read.querySelector('.tool-name').textContent === 'Read file'
+      && getComputedStyle(create.querySelector('.tool-name')).color !== getComputedStyle(read.querySelector('.tool-name')).color
+      && paper.backgroundColor === 'rgba(0, 0, 0, 0)' && paper.borderRadius === '0px'
+      && paper.borderInlineStartWidth === '0px' && paper.borderBlockStartWidth === '1px'
+      && [...list.querySelectorAll('.tool-body')].every(body => body.hidden);
+  })()`), 'localized tool actions are folded rows on the conversation surface');
   const runningTurn = (await runtime.dispatch('session.show', { id: initial.sessionId })).turns.at(-1);
   const inputBudget = runningTurn.inputBudget;
   assert.ok(Number.isInteger(inputBudget) && inputBudget > 0 && inputBudget < modelContextWindow);
@@ -1728,24 +1754,24 @@ try {
   assert.ok(await evaluate(`!document.querySelector('.session').hasAttribute('data-longform') && document.querySelector('.composer textarea').value.startsWith('Draft line 0')`));
   await fillComposer('');
   console.log('Context budget, stateful composer and steering verified on Web in both themes and a narrow Dock');
+  await evaluate(`${commandCard}.querySelector('.tool-disclosure').click()`);
   await until(() => evaluate(`(() => {
     const card = ${commandCard};
     const output = card?.querySelector('.terminal-execution-stdout');
     return card?.dataset.state === 'running' && output?.textContent.includes('**raw terminal**')
-      && !card.querySelector('.terminal-execution-expand').hidden;
-  })()`), 'terminal output is visible and literal while the command runs');
-  await evaluate(`${commandCard}.querySelector('.terminal-execution-expand').click()`);
+      && !card.querySelector('.tool-body').hidden;
+  })()`), 'expanding a running command reveals its live plain-text output');
   writeFileSync(join(home, '.release-fixture-command'), 'done');
   await runtime.sessions.waitRequest(initial.requestId, AbortSignal.timeout(7000), false);
-  await until(() => evaluate(`Array.from(document.querySelectorAll('.turn:last-child .assistant-author'), item => item.textContent).join(',') === 'Tool,Echo'`),
-    'a final model answer has its own Echo label after the execution group');
+  await until(() => evaluate(`document.querySelector('.turn:last-child .response:last-of-type')?.textContent.includes('Fixture complete')
+    && !document.querySelector('.turn:last-child .assistant-author')`), 'the final model answer is shown without a speaker label');
   await until(() => evaluate(`(() => {
     const card = ${commandCard};
     const output = card?.querySelector('.terminal-execution-viewport');
     return card?.dataset.state === 'completed' && card.querySelector('.tool-state').textContent === 'Exit 0'
-      && output?.hasAttribute('data-expanded') && output.textContent.includes('line 18')
+      && card.hasAttribute('data-expanded') && output?.textContent.includes('line 18')
       && output.querySelector('.terminal-execution-stderr').textContent.trim() === 'diagnostic'
-      && output.querySelector('strong') === null && card.querySelector('.tool-body').hidden;
+      && output.querySelector('strong') === null && !card.querySelector('.tool-body').hidden;
   })()`), 'the terminal keeps expansion and displays stdout, stderr and exit status');
   const readTool = `document.querySelector('.toolrow[data-call="surface-call-3"]')`;
   await until(() => evaluate(`${readTool}?.querySelector('.tool-file-link')?.title.endsWith('/reading-preview.md')`), 'file read links to the resolved editor file');
@@ -1783,11 +1809,11 @@ try {
     const body = ${callRow(4)}.querySelector('.tool-body');
     const hit = body.querySelector('.search-hit');
     const output = body.querySelector('.tool-result');
-    const raw = body.querySelector('.tool-raw');
-    return !raw.open && output.scrollHeight > output.clientHeight
-      && body.scrollHeight === body.clientHeight
-      && raw.querySelector('summary').getBoundingClientRect().bottom <= body.getBoundingClientRect().bottom
-      && getComputedStyle(body).maxBlockSize === '280px' && hit.querySelector('mark').textContent === 'Preview hit';
+    const summary = ${callRow(4)}.querySelector('.tool-summary-label');
+    return !body.querySelector('.tool-raw') && output.scrollHeight > output.clientHeight
+      && body.scrollHeight === body.clientHeight && hit.querySelector('mark').textContent === 'Preview hit'
+      && getComputedStyle(body).backgroundColor === 'rgba(0, 0, 0, 0)'
+      && Math.abs(summary.getBoundingClientRect().left - output.getBoundingClientRect().left) < 1;
   })()`));
   await evaluate(`${callRow(4)}.querySelector('.tool-body').scrollIntoView({block:'center'})`);
   await shot('conversation-search-tool');
@@ -1809,9 +1835,7 @@ try {
   await call('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', clickCount: 1, ...end });
   await until(() => evaluate(`${resultViewport}.scrollTop > 100`), 'the thin scrollbar thumb drags inside the tool output');
   await evaluate(`${resultViewport}.scrollTop = 0`);
-  await evaluate(`${callRow(4)}.querySelector('.tool-raw summary').click()`);
-  await until(() => evaluate(`${callRow(4)}.querySelector('.tool-raw pre:last-child')?.textContent.includes('matches.txt')`),
-    'full raw tool data is available on demand');
+  assert.equal(await evaluate(`Boolean(${callRow(4)}.querySelector('a[href*="resource"], .tool-raw, .tool-parameters'))`), false);
   await evaluate(`${callRow(5)}.querySelector('.tool-disclosure').click()`);
   assert.match(await evaluate(`${callRow(5)}.querySelector('.tool-item-link')?.textContent`), /matches\.txt/);
   await evaluate(`${callRow(6)}.querySelector('.tool-disclosure').click()`);
@@ -1823,6 +1847,16 @@ try {
   await evaluate(`${callRow(4)}.querySelectorAll('.search-hit')[1].click()`);
   await until(() => evaluate('document.querySelector(".editor-position")?.textContent === "Ln 2, Col 6"'),
     'an expanded conversation search result opens its file at the actual match');
+  await openChat();
+  await evaluate(`${callRow(9)}.querySelector('.tool-disclosure').click()`);
+  assert.deepEqual(await evaluate(`(() => {
+    const row = ${callRow(9)};
+    return [row.dataset.operation, row.querySelector('.tool-name').textContent,
+      ...[...row.querySelectorAll('.tool-change .tool-output')].map(change => change.textContent)];
+  })()`), ['change', 'Modify file', 'Change this line.', 'Changed by the fixture.']);
+  await evaluate(`${callRow(9)}.querySelector('.tool-file-link').click()`);
+  await until(() => evaluate(`monaco.editor.getModels().some(model => model.getValue() === 'Changed by the fixture.\\n')`),
+    'a modified file link opens the changed file in the editor');
   await openChat();
   console.log('Conversation uses shared Markdown, whole-turn copy, live terminal output, and typed tool details with file navigation');
   const edited = await runtime.dispatch('message.send', { session: initial.sessionId, mode: 'replace', text: 'Replace the opening message' });

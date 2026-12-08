@@ -2,7 +2,6 @@ import { button, element, updateIconButton } from './dom.js';
 import { bindMarkdownAssets } from './markdown-assets.js';
 import type { MarkdownFile } from './markdown-assets.js';
 import { highlightMarkdownCode, markdownHtml } from './markdown-engine.js';
-import { normalizeMarkdownMathContent } from './markdown-math.js';
 import type { Workbench } from './web.js';
 import { fontFamily, loadFont, readingSizeChanged } from './typography.js';
 
@@ -85,13 +84,15 @@ function headingLink(heading: PreviewHeading, css: string, text?: string): HTMLA
   return link;
 }
 
-function renderOutline(body: HTMLElement, article: HTMLElement, app: Workbench, preview: boolean): void {
-  const headingPrefix = preview ? 'echo-preview-' : 'echo-chat-' + crypto.randomUUID() + '-';
+function renderOutline(body: HTMLElement, article: HTMLElement, app: Workbench): void {
+  const headingPrefix = 'mokrew-markdown-' + crypto.randomUUID() + '-';
   const footnotes = new Map<string, HTMLElement>();
-  if (!preview) for (const node of body.querySelectorAll<HTMLElement>('[data-footnotes] [id], [data-footnote-ref][id]')) {
+  for (const node of body.querySelectorAll<HTMLElement>('[data-footnotes] [id], [data-footnote-ref][id]')) {
+    if (node.id === 'footnote-label') node.textContent = app.tr('markdownFootnotes');
     footnotes.set(node.id, node);
     node.id = headingPrefix + 'note-' + node.id;
   }
+  for (const link of body.querySelectorAll('[data-footnote-backref]')) link.setAttribute('aria-label', app.tr('markdownFootnoteBack'));
   const headings = new Map<string, PreviewHeading>();
   for (const node of body.querySelectorAll<HTMLHeadingElement>('h1, h2, h3, h4, h5, h6')) {
     if (node.closest('[data-footnotes]')) continue;
@@ -187,10 +188,10 @@ export function renderMarkdown(app: Workbench, text: string, options: MarkdownOp
   if (!DOMPurify) body.textContent = text;
   else {
     const template = element('template');
-    template.innerHTML = DOMPurify.sanitize(markdownHtml(normalizeMarkdownMathContent(text)));
+    template.innerHTML = DOMPurify.sanitize(markdownHtml(text));
     releaseAssets = bindMarkdownAssets(app, template.content, options.file);
     body.append(template.content);
-    renderOutline(body, article, app, preview);
+    renderOutline(body, article, app);
     for (const table of body.querySelectorAll('table')) {
       const scroll = element('div', 'markdown-table');
       table.replaceWith(scroll);
@@ -199,11 +200,18 @@ export function renderMarkdown(app: Workbench, text: string, options: MarkdownOp
     if (katex) for (const code of body.querySelectorAll<HTMLElement>('code.math-inline, pre > code.math-display')) {
       const source = code.textContent?.trim() ?? '';
       const displayMode = code.classList.contains('math-display');
-      const rendered = displayMode ? element('div', 'markdown-math-surface') : element('span');
-      katex.render(source, rendered, { displayMode, throwOnError: false, strict: 'ignore', trust: false });
+      const rendered = displayMode ? element('div', 'markdown-math-surface') : element('span', 'markdown-math-inline');
+      const expression = source.replace(/^\\begin\{multline\*?\}([\s\S]*)\\end\{multline\*?\}$/u, '\\begin{gathered}$1\\end{gathered}');
+      try { katex.render(expression, rendered, { displayMode, output: 'htmlAndMathml', strict: 'ignore', trust: false }) }
+      catch {
+        rendered.classList.add('markdown-math-invalid');
+        rendered.title = app.tr('markdownMathError');
+        rendered.append(element('code', '', source));
+      }
       if (displayMode) {
         const math = element('div', 'markdown-math-block');
         math.append(rendered);
+        rendered.tabIndex = 0;
         math.addEventListener('dblclick', () => app.act(() => navigator.clipboard.writeText(source)));
         code.parentElement!.replaceWith(math);
       } else {

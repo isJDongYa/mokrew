@@ -81,25 +81,24 @@ export class ConversationBody {
     });
   }
 
-  private request(input: Input, width: number, tr: Translator): Row[] {
+  private request(input: Input, width: number): Row[] {
     return [
-      { text: tr('you'), tone: 'accent' },
       ...this.prose(input.text, width),
       ...input.references.flatMap(ref => this.surface.wrap('↳ ' + clean(referenceLabel(ref)), width)
         .map(text => ({ text, tone: 'muted' as const }))),
     ];
   }
 
-  private rows(turn: Turn, width: number, tr: Translator): Row[] {
-    const result = this.request(turn.input, width, tr);
-    for (const step of turn.steps) if (step.kind === 'supplement') result.push(...this.request(step.input, width, tr));
+  private rows(turn: Turn, width: number): Row[] {
+    const result = this.request(turn.input, width);
+    for (const step of turn.steps) if (step.kind === 'supplement') result.push({ text: '' }, ...this.request(step.input, width));
     const answer = reply(turn);
-    if (answer) result.push({ text: 'Echo', tone: 'accent' }, ...this.prose(answer, width));
+    if (answer) result.push({ text: '' }, ...this.prose(answer, width));
     result.push({ text: '' });
     return result;
   }
 
-  private history(session: Session, width: number, language: string, tr: Translator): ConversationHistory {
+  private history(session: Session, width: number, language: string): ConversationHistory {
     const cached = this.caches.get(session.id);
     if (cached?.turns === session.turns && cached.width === width && cached.language === language) return cached;
     // Runtime snapshots can contain new objects after a draft or settings write.
@@ -116,7 +115,7 @@ export class ConversationBody {
     for (; count < session.turns.length; count++) {
       const turn = session.turns[count]!;
       if (!settled(turn, session.activeTurnId)) break;
-      const rows = this.rows(turn, width, tr);
+      const rows = this.rows(turn, width);
       offsets.push({ id: turn.id, line: index.length });
       index.append(rows);
       for (const row of rows) if (row.wide) columns = Math.max(columns, this.surface.textWidth(row.text));
@@ -129,13 +128,13 @@ export class ConversationBody {
   }
 
   viewport(snapshot: Snapshot, session: Session, width: number, language: string, tr: Translator) {
-    const history = this.history(session, width, language, tr);
+    const history = this.history(session, width, language);
     const tail: Row[] = [];
     const offsets: ConversationHistory['offsets'] = [];
     let columns = history.columns;
     for (const turn of session.turns.slice(history.settled)) {
       offsets.push({ id: turn.id, line: history.index.length + tail.length });
-      const rows = this.rows(turn, width, tr);
+      const rows = this.rows(turn, width);
       if (turn.status === 'running' || turn.status === 'waiting' || turn.status === 'stopping') {
         rows.splice(Math.max(0, rows.length - 1), 0, progress(snapshot, session, turn, tr));
       }

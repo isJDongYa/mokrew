@@ -33,12 +33,12 @@
   --warning-stroke: #d6ac6f;
   --popup-shadow: 0 8px 24px rgb(35 49 68 / .14);
 }
-:where(:root, .terminal-execution, .markdown-mermaid pre) {
+:where(:root, .markdown-mermaid pre) {
   --scrollbar-thumb: color-mix(in srgb, var(--scrollbar-ink, var(--text)) 24%, transparent);
   --scrollbar-hover: color-mix(in srgb, var(--scrollbar-ink, var(--text)) 46%, transparent);
   --scrollbar-active: color-mix(in srgb, var(--scrollbar-ink, var(--text)) 64%, transparent);
 }
-:where(.terminal-execution:not([data-state="uncertain"]), .markdown-mermaid pre) {
+:where(.markdown-mermaid pre) {
   --scrollbar-ink: #d7dadf;
 }
 @media (pointer: coarse) {

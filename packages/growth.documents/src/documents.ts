@@ -1332,7 +1332,8 @@ export class Documents {
       const value = document(args, context);
       return { canRetry: true, execute: async () => {
         const image = await this.image(value.id, args, context);
-        return { ok: true, text: image.name, resources: [image.id] };
+        return { ok: true, text: image.name, resources: [image.id], summary: { name: value.name, format: value.format },
+          views: [{ type: 'document', resource: value.id, name: value.name }] };
       } };
     }, true));
     const editDocument = (args: Record<string, unknown>, context: ToolContext) => {
