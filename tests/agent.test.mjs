@@ -436,6 +436,7 @@ test('the session keeps its locale and renders workspace fields while the messag
   assert.match(received[0].system, /^## 1\. Role agreement\n\n/u);
   assert.match(received[0].system, /^## 2\. Session permissions and workspace$/mu);
   assert.match(received[0].system, /^## 5\. Tool use$/mu);
+  assert.match(received[0].system, /^## 6\. Example scenarios$/mu);
   assert.match(chat.systemPrompt, /Methods and tools/);
   assert.ok(!received[0].tools.includes('file_write'));
   await runtime.dispatch('session.permissionMode', { id: chat.id, mode: 'full' });
@@ -459,6 +460,7 @@ test('the session keeps its locale and renders workspace fields while the messag
   assert.match(received[3].system, /^## 1\. 岗位协议\n\n/u);
   assert.match(received[3].system, /^## 3\. 用户消息分段$/mu);
   assert.match(received[3].system, /^## 5\. 工具使用$/mu);
+  assert.match(received[3].system, /^## 6\. 场景示例$/mu);
   assert.doesNotMatch(received[3].system, /\{\{/u);
 
   const storedBeforeMerge = '这是已有会话保存的提示词正文。';
@@ -469,7 +471,7 @@ test('the session keeps its locale and renders workspace fields while the messag
   await runtime.dispatch('message.wait', { requestId: existingRequest.requestId });
   assert.equal(received[4].system, received[3].system);
 
-  const headings = [8, 5, 5, 3, 9].flatMap((count, index) => {
+  const headings = [8, 5, 5, 3, 9, 4].flatMap((count, index) => {
     const number = index + 1;
     return ['## ' + number + '.', ...Array.from({ length: count }, (_, subindex) => '### ' + number + '.' + (subindex + 1))];
   });
@@ -913,6 +915,7 @@ test('the runtime delegates a one-level subtask with a dedicated persisted promp
       const prompt = body.messages[0].content;
       assert.ok(prompt.startsWith('## 1. 岗位协议\n\n' + childPrompt + '\n\n## 2. 会话权限与工作区\n'));
       assert.match(prompt, /^## 5\. 工具使用$/mu);
+      assert.match(prompt, /^## 6\. 场景示例$/mu);
       assert.match(prompt, /CURRENT PERMISSION MODE/);
       assert.ok(prompt.includes(workspaceBlock(workspace)));
       assert.equal(body.tools.some(tool => /^(session|subtask)_/u.test(tool.function.name)), false);
