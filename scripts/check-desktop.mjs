@@ -9588,15 +9588,27 @@ try {
   await until(() => evaluate(`Boolean(document.querySelector('[data-session="${diagnosticChat.id}"] .tree-label'))`), 'desktop diagnostic fixture appears');
   await selectChat(diagnosticChat.id);
   await host.runtime.dispatch('message.send', { session: diagnosticChat.id, text: desktopDiagnosticInput });
-  const diagnosticText = `document.querySelector('.session-diagnostic:not([hidden]) .session-diagnostic-text')?.textContent ?? ''`;
-  await until(() => evaluate(`(${diagnosticText}).includes(${JSON.stringify(desktopDiagnosticMessage)})`), 'desktop shows the live diagnostic');
+  await until(() => evaluate(`Boolean(document.querySelector('.turn-actions .turn-diagnostic[data-level=error]'))`), 'desktop shows the inline diagnostic');
+  const failedTurnId = (await host.runtime.dispatch('session.show', { id: diagnosticChat.id })).turns.at(-1).id;
+  const retryButton = 'button[aria-label="继续生成"]';
+  const inlineRetry = `.turn[data-turn="${failedTurnId}"] .turn-actions ${retryButton}.message-action`;
+  const retry = `document.querySelector(${JSON.stringify(inlineRetry)})`;
+  const diagnosticText = `${retry}?.nextElementSibling?.querySelector('.turn-diagnostic-text')?.textContent ?? ''`;
+  assert.ok((await evaluate(diagnosticText)).includes(desktopDiagnosticMessage));
+  await delay(15_250);
+  assert.ok((await evaluate(diagnosticText)).includes(desktopDiagnosticMessage), 'the open turn retains the error after the live notice expires');
   await selectChat(firstChat.id);
   await selectChat(diagnosticChat.id);
   assert.equal(await evaluate(diagnosticText), '');
-  await evaluate(`document.querySelector('.session-recovery:not([hidden]) button').click()`);
+  await until(() => evaluate(`Boolean(${retry}?.querySelector('.icon'))`), 'desktop renders retry within the failed turn');
+  assert.equal(await evaluate(`document.querySelectorAll(${JSON.stringify(retryButton)}).length`), 1);
+  assert.equal(await evaluate(`${retry}.textContent`), '');
+  assert.equal(await evaluate(`${retry}.hasAttribute('data-hint')`), false);
+  await hit('retry the original desktop turn', inlineRetry);
   await until(() => evaluate(`document.querySelector('.messages .response')?.textContent === 'Desktop generation recovered.'`),
     'desktop resumes the failed step');
-  assert.equal((await host.runtime.dispatch('session.show', { id: diagnosticChat.id })).turns.length, 1);
+  assert.deepEqual((await host.runtime.dispatch('session.show', { id: diagnosticChat.id })).turns.map(turn => turn.id), [failedTurnId]);
+  assert.equal(await evaluate(`document.querySelector(${JSON.stringify(retryButton)})`), null);
   await selectChat(firstChat.id);
   console.log('Desktop verified temporary diagnostics and continuation in the original conversation turn');
 

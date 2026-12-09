@@ -1747,7 +1747,7 @@ export class Workbench {
     const composerScope = docks.some(dock => dock.window === 'session') ? this.content.session ?? this.homeDraftKey() : undefined;
     if (composerScope !== this.composerScope) {
       const old = this.composerScope ? this.drafts.get(this.composerScope) : undefined;
-      if (old?.feedback) { clearTimeout(old.feedback.timer); delete old.feedback }
+      if (old) delete old.feedback;
       this.composerScope = composerScope;
       if (!composerScope) this.sessionDiagnostics.open(undefined, this.state);
     }

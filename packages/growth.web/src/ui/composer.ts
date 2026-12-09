@@ -15,12 +15,12 @@ import type { Anchor, MenuAction } from './dom.js';
 import type { Workbench } from './web.js';
 import { openPathPicker } from './path-picker.js';
 import { composerReferenceMenu } from './composer-reference-menu.js';
-import { diagnosticLifetimeMs, diagnosticMessage } from '@mokrew/contracts/diagnostics';
+import { diagnosticMessage } from '@mokrew/contracts/diagnostics';
 
 export interface ComposerDraft {
   value: DraftInput;
   pending?: 'sending' | 'stopping';
-  feedback?: { text: string; timer: number };
+  feedback?: { text: string; level: 'error' | 'info' };
   savingPermission?: boolean;
   validatingReferences?: number;
   longform?: boolean;
@@ -59,10 +59,9 @@ export function createComposer(app: Workbench, id: string | undefined, accepted:
     }, 'x'));
   writing.append(editIndicator, directive, chips, editorText);
 
-  const feedback = element('div', 'composer-error');
+  const feedback = element('div', 'composer-feedback');
   const feedbackText = element('span');
-  feedback.setAttribute('role', 'alert');
-  feedback.append(icon('circle-alert'), feedbackText);
+  feedback.append(feedbackText);
   const bar = element('div', 'composer-actions');
   const options = element('div', 'composer-options');
   const commands = element('div', 'composer-commands');
@@ -107,7 +106,7 @@ export function createComposer(app: Workbench, id: string | undefined, accepted:
     } else app.act(sendDraft);
   }, 'arrow-up', 'primary-button composer-primary');
   commands.append(long, budget, alternatives, primary);
-  bar.append(options, commands);
+  bar.append(options, commands, feedback);
   const goalBar = element('div', 'composer-goal');
   const goalText = element('span', 'composer-goal-objective');
   const goalStatus = element('span', 'composer-goal-status');
@@ -130,15 +129,8 @@ export function createComposer(app: Workbench, id: string | undefined, accepted:
   const awaitingApproval = (session = currentSession()) => activeTurn(session)?.status === 'waiting';
   const selection = () => composerModels(app.state, currentSession()).selection;
   const hasDraft = () => Boolean(draft.value.text.trim() || !draft.value.directive && draft.value.references.length);
-  function clearError(): void {
-    clearTimeout(draft.feedback?.timer);
-    delete draft.feedback;
-  }
-  function showError(error: unknown): void {
-    clearError();
-    if (!app.isCurrentComposer(key)) return;
-    draft.feedback = { text: diagnosticMessage(error),
-      timer: window.setTimeout(() => { clearError(); draft.update?.() }, diagnosticLifetimeMs) };
+  function showFeedback(text: string, level: 'error' | 'info' = 'error'): void {
+    if (app.isCurrentComposer(key)) draft.feedback = { text, level };
   }
   const completion = composerReferenceMenu(app, editorText, () => id ? { session: id } : { workspace: attachmentWorkspace() },
     () => !awaitingApproval() && !draft.pending, async (reference, text) => {
@@ -190,7 +182,7 @@ export function createComposer(app: Workbench, id: string | undefined, accepted:
   }
 
   function revise(text: string, references: ConversationReference[], replace?: DraftInput['replace']): void {
-    clearError();
+    delete draft.feedback;
     app.putDraft(key, { ...withoutSubmission(draft.value), text, references, replace });
   }
 
@@ -219,11 +211,13 @@ export function createComposer(app: Workbench, id: string | undefined, accepted:
     alternatives.hidden = !alternativesVisible;
     const phase = pending ?? (retry ? 'error' : active?.status ?? (checkingGoal(session) ? 'running' : 'idle'));
     if (editor.dataset.phase !== phase) editor.dataset.phase = phase;
-    const errorText = draft.feedback?.text;
-    feedback.hidden = Boolean(pending) || waiting || !errorText;
-    const error = errorText ? [app.tr('sendFailed'), errorText].join(' · ') : '';
-    if (feedbackText.textContent !== error) feedbackText.textContent = error;
-    feedback.title = error;
+    const notice = draft.feedback;
+    feedback.hidden = Boolean(pending) || waiting || !notice;
+    feedback.dataset.level = notice?.level ?? '';
+    if (notice) {
+      feedbackText.setAttribute('role', notice.level === 'error' ? 'alert' : 'status');
+      if (feedbackText.textContent !== notice.text) feedbackText.textContent = notice.text;
+    }
   }
 
   function submission(mode: SendMode, turnId?: string): Submission {
@@ -237,11 +231,15 @@ export function createComposer(app: Workbench, id: string | undefined, accepted:
 
   async function send(request: Submission): Promise<void> {
     if (draft.pending || draft.validatingReferences || awaitingApproval() || activeTurn(currentSession())?.status === 'stopping' || !hasDraft()) return;
-    if (!draft.value.submission && !selection()) throw new Error(app.tr('chooseModel'));
+    if (!draft.value.submission && !selection()) {
+      showFeedback(app.tr('chooseModel'));
+      draft.update?.();
+      return;
+    }
     const value = submittingDraft(draft.value, request);
     const submittedFrom = app.state;
     draft.pending = 'sending';
-    clearError();
+    delete draft.feedback;
     try {
       // Persist the request ID with its draft so a lost response can be retried idempotently.
       app.putDraft(key, value);
@@ -255,13 +253,12 @@ export function createComposer(app: Workbench, id: string | undefined, accepted:
         }, signal), async signal => (await app.api<{ receipt: Receipt } | null>('message.receipt',
           { requestId: request.requestId, optional: true }, signal))?.receipt, { reconcile: Boolean(value.pendingRequestId) });
       } catch (error) {
-        if (draft.value !== value) throw error;
-        showError(error);
+        showFeedback(app.tr('sendFailed') + ' · ' + diagnosticMessage(error));
         return;
       }
       if (value.pendingRequestId && result.submissionId !== request.submissionId) {
         if (draft.value === value) app.putDraft(key, { ...value, submission: undefined, pendingRequestId: undefined });
-        app.alert(app.tr('previousDraftAccepted'));
+        showFeedback(app.tr('previousDraftAccepted'), 'info');
         await app.refresh();
         return;
       }
@@ -278,10 +275,13 @@ export function createComposer(app: Workbench, id: string | undefined, accepted:
   async function stopTurn(turnId?: string): Promise<void> {
     if (!id || draft.pending) return;
     draft.pending = 'stopping';
+    delete draft.feedback;
     draft.update?.();
     try {
       await app.api('session.stop', { id, turnId });
       await app.refresh();
+    } catch (error) {
+      showFeedback(diagnosticMessage(error));
     } finally { draft.pending = undefined; draft.update?.() }
   }
 
@@ -596,7 +596,7 @@ export function createComposer(app: Workbench, id: string | undefined, accepted:
     editorText.scrollTop = draft.caret.scroll;
   }
   return {
-    editor, goalBar, feedback, update,
+    editor, goalBar, update,
     focus: () => editorText.focus({ preventScroll: true }),
     edit(value: Input, turn: Turn) {
       if (awaitingApproval()) return;

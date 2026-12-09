@@ -2,6 +2,7 @@ import type { Input, Receipt, Session, ToolCall, Turn } from '@mokrew/contracts/
 import { referenceLabel } from '@mokrew/contracts/references';
 import { canAssociateWorkspace, checkingGoal, resumableTurn } from '@mokrew/contracts/schema';
 import { confirmSubmission, goalCheckLabel, withoutSubmission } from '@mokrew/workbench/session-ui';
+import type { TurnDiagnostic } from '@mokrew/workbench/session-ui';
 import { sessionTreeRows } from '@mokrew/workbench/workbench';
 import type { Tab } from '@mokrew/workbench/workbench';
 import { button, cursor, element, icon, updateIconButton } from './dom.js';
@@ -206,7 +207,7 @@ function createSessionHome(app: Workbench, host: HTMLElement): Panel {
   header.append(element('h2', 'window-title', app.tr('sessionHome')));
   const composer = createComposer(app, undefined, () => {}, active => wrapper.toggleAttribute('data-longform', active), home);
   const frame = element('div', 'composer-frame');
-  frame.append(composer.goalBar, composer.feedback, composer.editor);
+  frame.append(composer.goalBar, composer.editor);
   inner.append(heading, scope, frame);
   wrapper.append(inner);
   host.append(wrapper);
@@ -358,9 +359,11 @@ function renderReply(app: Workbench, text: string): RenderedMarkdown {
   return rendered;
 }
 
-function turnActions(app: Workbench, session: Session, turn: Turn): HTMLElement | undefined {
-  if (!['complete', 'failed', 'stopped'].includes(turn.status)
-    || !turn.steps.some(step => step.kind === 'assistant' && (step.text.trim() || step.tools.length))) return undefined;
+function turnActions(app: Workbench, session: Session, turn: Turn, diagnostics: readonly TurnDiagnostic[] = [],
+  resume?: HTMLButtonElement): HTMLElement | undefined {
+  const copyable = ['complete', 'failed', 'stopped'].includes(turn.status)
+    && turn.steps.some(step => step.kind === 'assistant' && (step.text.trim() || step.tools.length));
+  if (!copyable && !resume && !diagnostics.length) return undefined;
 
   function copy(markdown: boolean): void {
     const parts: string[] = [];
@@ -380,10 +383,25 @@ function turnActions(app: Workbench, session: Session, turn: Turn): HTMLElement 
   }
 
   const footer = element('div', 'message-actions turn-actions');
-  footer.append(
+  if (copyable) footer.append(
     button(app.tr('copyTurnText'), () => copy(false), 'copy', 'message-action'),
     button(app.tr('copyTurnMarkdown'), () => copy(true), 'file-text', 'message-action'),
   );
+  if (resume) footer.append(resume);
+  if (diagnostics.length) {
+    const notices = element('div', 'turn-diagnostics');
+    for (const diagnostic of diagnostics) {
+      const row = element('div', 'turn-diagnostic');
+      row.dataset.level = diagnostic.level;
+      const text = element('span', 'turn-diagnostic-text', diagnostic.message);
+      text.setAttribute('role', diagnostic.level === 'error' ? 'alert' : 'status');
+      row.append(text);
+      if (diagnostic.action === 'configure-model') row.append(button(app.tr('configureModel'),
+        () => app.openManagement('settings', 'providers'), 'settings', 'message-action'));
+      notices.append(row);
+    }
+    footer.append(notices);
+  }
   return footer;
 }
 
@@ -403,22 +421,14 @@ export function createSessionView(app: Workbench, tab: Tab, host: HTMLElement): 
   const messages = element('div', 'messages');
   timeline.append(messages);
   const frame = element('div', 'composer-frame');
-  const notice = element('div', 'session-diagnostic');
-  const noticeText = element('span', 'session-diagnostic-text');
-  noticeText.setAttribute('role', 'status');
-  let noticeSequence = 0;
   let resumeId: { turnId: string; requestId: string } | undefined;
   let resuming = false;
-  const configure = button(app.tr('configureModel'), () => app.openManagement('settings', 'providers'), 'settings', 'flat-button');
-  configure.textContent = app.tr('configureModel');
-  const dismiss = button(app.tr('close'), () => { app.sessionDiagnostics.dismiss(noticeSequence); update() }, 'x');
-  notice.append(noticeText, configure, dismiss);
-  const recovery = element('div', 'session-recovery');
   const resume = button(app.tr('resumeGeneration'), () => app.act(async () => {
     const turn = resumableTurn(app.session(id));
     if (!turn || resuming) return;
     if (resumeId?.turnId !== turn.id) resumeId = { turnId: turn.id, requestId: crypto.randomUUID() };
     const attempt = resumeId;
+    const report = app.sessionDiagnostics.retryFeedback(turn.id);
     resuming = true;
     update();
     try {
@@ -427,10 +437,11 @@ export function createSessionView(app: Workbench, tab: Tab, host: HTMLElement): 
           { requestId: attempt.requestId, optional: true }, signal))?.receipt);
       resumeId = undefined;
       await app.refresh();
+    } catch (error) {
+      report(error);
     } finally { resuming = false; update() }
-  }), 'rotate-ccw', 'flat-button');
-  resume.textContent = app.tr('resumeGeneration');
-  recovery.append(resume);
+  }), 'rotate-ccw', 'message-action');
+  delete resume.dataset.hint;
   const jump = button(app.tr('latest'), () => {
     timeline.scrollTop = timeline.scrollHeight; pinned = true; jump.hidden = true;
   }, 'arrow-down', 'follow');
@@ -443,7 +454,7 @@ export function createSessionView(app: Workbench, tab: Tab, host: HTMLElement): 
   });
   const approval = createApprovalCard(app);
   const mcpInput = createMcpInputCard(app);
-  frame.append(jump, queue, notice, recovery, composer.goalBar, composer.feedback, composer.editor, approval.element, mcpInput.element);
+  frame.append(jump, queue, composer.goalBar, composer.editor, approval.element, mcpInput.element);
   wrapper.append(timeline, frame);
   const resize = new ResizeObserver(() => {
     if (wrapper.hasAttribute('data-longform')) return;
@@ -515,13 +526,8 @@ export function createSessionView(app: Workbench, tab: Tab, host: HTMLElement): 
       return;
     }
     frame.hidden = false;
-    const diagnostic = app.isCurrentComposer(id) ? app.sessionDiagnostics.recent(id, app.state) : undefined;
-    notice.hidden = !diagnostic;
-    notice.dataset.level = diagnostic?.level ?? '';
-    noticeSequence = diagnostic?.sequence ?? 0;
-    if (noticeText.textContent !== (diagnostic?.message ?? '')) noticeText.textContent = diagnostic?.message ?? '';
-    configure.hidden = diagnostic?.action !== 'configure-model';
-    recovery.hidden = !resumableTurn(session);
+    const diagnostics = app.isCurrentComposer(id) ? app.sessionDiagnostics.forTurns(session, app.state) : undefined;
+    const retryableTurnId = resumableTurn(session)?.id;
     resume.disabled = resuming;
     const wasWaiting = wrapper.hasAttribute('data-approval-pending');
     const hadComposerFocus = composer.editor.contains(document.activeElement);
@@ -535,7 +541,8 @@ export function createSessionView(app: Workbench, tab: Tab, host: HTMLElement): 
     const stream = id ? app.state?.streams[id] : undefined;
     const terminal = id ? app.state?.terminalStreams[id] : undefined;
     const openPages = app.state?.browser.filter(page => page.sessionId === id).map(page => page.id) ?? [];
-    const stamp = JSON.stringify([app.language, session?.workspaceId, session?.turns, session?.queue, stream, terminal, openPages]);
+    const stamp = JSON.stringify([app.language, session?.workspaceId, session?.turns, session?.queue, stream, terminal, openPages,
+      retryableTurnId, diagnostics && [...diagnostics]]);
     if (stamp === latest && !older) return;
     latest = stamp;
     const oldHeight = timeline.scrollHeight;
@@ -561,8 +568,10 @@ export function createSessionView(app: Workbench, tab: Tab, host: HTMLElement): 
       for (const turn of session.turns.slice(-available)) {
         inView.add(turn.id);
         const turnPages = turn.steps.flatMap(step => step.kind === 'assistant' ? step.tools.flatMap(openToolPages) : []);
+        const retryable = turn.id === retryableTurnId;
+        const notices = diagnostics?.get(turn.id);
         const turnStamp = JSON.stringify([app.language, turn, session.workspaceId, turn === editable, stream?.turnId === turn.id ? stream : undefined,
-          terminal?.turnId === turn.id ? terminal : undefined, turnPages]);
+          terminal?.turnId === turn.id ? terminal : undefined, turnPages, retryable, notices]);
         const last = renderedTurns.get(turn.id);
         if (last?.stamp === turnStamp) { groups.push(last.group); continue }
         const group = last?.group ?? element('div', 'turn');
@@ -622,7 +631,7 @@ export function createSessionView(app: Workbench, tab: Tab, host: HTMLElement): 
           if (stream.reasoning?.trim()) showThought(turn.steps.length, stream.reasoning, turn.status === 'running');
           if (stream.text) reply(turn.steps.length, stream.text, true);
         }
-        const actions = turnActions(app, session, turn);
+        const actions = turnActions(app, session, turn, notices, retryable ? resume : undefined);
         if (actions) rows.push(actions);
         if (turn.goalCheck) {
           const check = turn.goalCheck;

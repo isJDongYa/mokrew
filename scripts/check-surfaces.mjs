@@ -26,6 +26,7 @@ let screen;
 let site;
 let continueComposerReply;
 let finishComposerReply;
+let finishAutomaticRetry;
 const retryText = 'Keep this draft when the reply is interrupted.';
 const liveReasoning = [
   'First I will check the conversation state.',
@@ -1488,6 +1489,9 @@ try {
   let modelDirectoryLookups = 0;
   const rejectedModelInput = 'Send with an outdated model ID';
   const rejectedEffortInput = 'Send with an outdated thinking effort';
+  const missingFileInput = 'Read the missing conversation fixture';
+  const automaticRetryInput = 'Send while the provider is temporarily unavailable';
+  let automaticRetryAttempts = 0;
   const rejectedModelMessage = 'Model deepseek-flash has been removed from this endpoint.';
   const rejectedEffortMessage = 'The reasoning_effort value max is unsupported for deepseek-flash.';
   site = createServer(async (req, res) => {
@@ -1513,6 +1517,15 @@ try {
         res.writeHead(200, { 'content-type': 'text/event-stream' });
         res.end('data: ' + JSON.stringify({ error: { message: rejectedEffortMessage } }) + '\n\n');
         return;
+      }
+      if (userText === automaticRetryInput) {
+        if (++automaticRetryAttempts === 1) {
+          res.writeHead(503, { 'content-type': 'application/json' });
+          res.end(JSON.stringify({ error: { message: 'Temporary model failure' } }));
+          return;
+        }
+        await new Promise(resolve => { finishAutomaticRetry = resolve });
+        if (res.destroyed) return;
       }
       if (messages[0].content.startsWith('根据第一条消息生成会话标题。')) {
         res.writeHead(200, { 'content-type': 'text/event-stream' });
@@ -1549,6 +1562,7 @@ try {
         ['session_read_turns', { session: nested.id }],
         ['file_replace', { path: 'tool-fixtures/zz-tool-changes.txt', search: 'Change this line.', replacement: 'Changed by the fixture.' }],
       ] : [];
+      if (userText === missingFileInput) input.push(['file_read', { path: 'missing-conversation-fixture.txt' }]);
       if (userText === riskFixture) input.push(['terminal_run', { command: riskCommand }]);
       const delta = input.length ? {
         content: conversationReply,
@@ -2077,12 +2091,13 @@ try {
   await until(() => evaluate(`document.querySelectorAll('.dock').length > 1
     && document.querySelector('.composer-primary')?.dataset.action === 'retry'`), 'the retry stays available when the Dock is recreated');
   assert.equal(await evaluate(`document.querySelector('.composer textarea').value`), retryText);
-  assert.ok(await evaluate(`document.querySelector('.composer-error').textContent.includes('Draft kept')`));
+  assert.ok(await evaluate(`document.querySelector('.composer-actions .composer-feedback:not([hidden])').textContent.includes('Draft kept')`));
   await shot('composer-retry');
   await evaluate(`document.querySelector('.composer-primary').click()`);
   await until(async () => Boolean(continueComposerReply)
     && await evaluate(`document.querySelector('.composer').dataset.phase === 'running'
-      && document.querySelector('.composer textarea').value === ''`), 'the accepted retry clears its draft');
+      && document.querySelector('.composer textarea').value === ''
+      && document.querySelector('.composer-feedback').hidden`), 'the accepted retry clears its draft and notice');
   const requests = await evaluate('window.composerRequests');
   assert.equal(typeof requests[0], 'string');
   assert.deepEqual(requests, [requests[0], requests[0]]);
@@ -2319,7 +2334,9 @@ try {
     await fillComposer(input);
     await evaluate('document.querySelector(".composer-primary").click()');
   };
-  const diagnostic = () => evaluate(`document.querySelector('.session-diagnostic:not([hidden]) .session-diagnostic-text')?.textContent ?? ''`);
+  const diagnostic = turnId => evaluate(`Array.from(document.querySelectorAll(${JSON.stringify(
+    (turnId ? '.turn[data-turn="' + turnId + '"] ' : '') + '.turn-actions .turn-diagnostic[data-level=error] .turn-diagnostic-text',
+  )})).at(-1)?.textContent ?? ''`);
   await sendFromComposer(rejectedModelInput);
   await until(async () => (await diagnostic()).includes(rejectedModelMessage),
     'the conversation shows the model rejection from the HTTP response');
@@ -2331,21 +2348,62 @@ try {
   await sendFromComposer(rejectedEffortInput);
   await until(async () => (await diagnostic()).includes(rejectedEffortMessage),
     'the conversation shows the thinking rejection from the streaming response');
-  assert.doesNotMatch(JSON.stringify(await runtime.dispatch('session.show', { id: errorChat.id })), /has been removed|is unsupported/u);
+  const failedChat = await runtime.dispatch('session.show', { id: errorChat.id });
+  assert.doesNotMatch(JSON.stringify(failedChat), /has been removed|is unsupported/u);
+  const failedTurnId = failedChat.turns.at(-1).id;
+  assert.match(await diagnostic(failedChat.turns[0].id), new RegExp(rejectedModelMessage, 'u'));
+  assert.match(await diagnostic(failedTurnId), new RegExp(rejectedEffortMessage, 'u'));
+  const retryButton = 'button[aria-label="Resume generation"]';
+  const inlineRetry = `.turn[data-turn="${failedTurnId}"] .turn-actions ${retryButton}.message-action`;
+  const retry = `document.querySelector(${JSON.stringify(inlineRetry)})`;
   await call('Page.reload', {});
   await until(() => evaluate('Boolean(document.querySelector("#activity [data-rail-view=sessions]"))'), 'the reloaded workbench is ready');
   await openChat(errorChat.id);
-  await until(() => evaluate(`Boolean(document.querySelector('.session-recovery:not([hidden]) button'))`), 'the failed step can be resumed after reload');
+  await until(() => evaluate(`Boolean(${retry}?.querySelector('.icon'))`), 'the failed turn keeps its inline retry after reload');
+  assert.equal(await evaluate(`document.querySelectorAll(${JSON.stringify(retryButton)}).length`), 1);
+  assert.equal(await evaluate(`${retry}.textContent`), '');
+  assert.equal(await evaluate(`${retry}.hasAttribute('data-hint')`), false);
   assert.equal(await diagnostic(), '');
+  await evaluate(`document.querySelector('.composer-thinking').click()`);
+  await evaluate(`document.querySelector(${JSON.stringify(menuAction('max'))}).click()`);
+  await until(() => evaluate(`document.querySelector('.composer-thinking').textContent === 'max'`), 'the rejected effort is selected again');
+  await evaluate(`${retry}.click()`);
+  await until(async () => (await diagnostic(failedTurnId)).includes(rejectedEffortMessage), 'a failed retry shows its error in the original turn');
+  assert.equal(await evaluate(`${retry}.nextElementSibling?.classList.contains('turn-diagnostics')`), true);
   await evaluate(`document.querySelector('.composer-thinking').click()`);
   await evaluate(`document.querySelector(${JSON.stringify(menuAction('default'))}).click()`);
   await until(() => evaluate(`document.querySelector('.composer-thinking').textContent === 'default'`), 'a valid reasoning level is selected');
-  await evaluate(`document.querySelector('.session-recovery button').click()`);
+  await evaluate(`${retry}.click()`);
   await until(async () => {
     const chat = await runtime.dispatch('session.show', { id: errorChat.id });
-    return chat.turns.length === 2 && chat.turns.at(-1).status === 'complete';
+    return chat.turns.length === 2 && chat.turns.at(-1).id === failedTurnId && chat.turns.at(-1).status === 'complete';
   }, 'resuming succeeds in the same turn');
+  await until(() => evaluate(`!document.querySelector(${JSON.stringify(retryButton)})`), 'retry is removed when the original turn completes');
+  assert.equal(await diagnostic(failedTurnId), '');
   assert.equal(modelDirectoryLookups, 0);
+  await sendFromComposer(missingFileInput);
+  await until(async () => {
+    const chat = await runtime.dispatch('session.show', { id: errorChat.id });
+    const last = chat.turns.at(-1);
+    return last.input.text === missingFileInput && last.status === 'complete';
+  }, 'the file tool failure is saved in the completed turn');
+  const fileTurn = (await runtime.dispatch('session.show', { id: errorChat.id })).turns.at(-1);
+  const fileTool = fileTurn.steps[0].tools[0];
+  assert.equal(fileTool.result.ok, false);
+  await openChat(first.id);
+  await openChat(errorChat.id);
+  const failedTool = `.turn[data-turn="${fileTurn.id}"] .toolrow[data-call="${fileTool.id}"][data-state="failed"]`;
+  await until(() => evaluate(`Boolean(document.querySelector(${JSON.stringify(failedTool)}))`), 'the saved tool error is still rendered after reopening');
+  await evaluate(`document.querySelector(${JSON.stringify(failedTool + ' .tool-disclosure')}).click()`);
+  assert.ok(await evaluate(`Boolean(document.querySelector(${JSON.stringify(failedTool + ' .tool-error')})?.textContent.trim())`));
+  assert.equal(await diagnostic(), '');
+  await sendFromComposer(automaticRetryInput);
+  const automaticRetryNotice = '.messages .turn:last-child .turn-actions .turn-diagnostic[data-level=info]';
+  await until(() => Boolean(finishAutomaticRetry) && evaluate(`Boolean(document.querySelector(${JSON.stringify(automaticRetryNotice)}))`),
+    'automatic retry shows its progress in the running turn');
+  finishAutomaticRetry();
+  await until(() => evaluate(`!document.querySelector(${JSON.stringify(automaticRetryNotice)})`), 'automatic retry clears its progress on recovery');
+  assert.equal(automaticRetryAttempts, 2);
   console.log('Local provider catalog, live model errors, a clean transcript on reopen, and same-turn recovery verified');
 
   const cliChat = await runtime.dispatch('session.new', { name: 'CLI diagnostics', workspace: workspace.id });
@@ -2503,6 +2561,7 @@ try {
 } finally {
   continueComposerReply?.();
   finishComposerReply?.();
+  finishAutomaticRetry?.();
   if (site) { site.close(); site.closeAllConnections() }
   screen?.dispose();
   tui?.kill();

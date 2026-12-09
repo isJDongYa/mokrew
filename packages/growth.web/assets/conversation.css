@@ -291,13 +291,20 @@
 .conversation-goal-detail ul { margin: 0; padding-inline-start: 1.5em }
 .goal-check-prose { white-space: pre-wrap; overflow-wrap: anywhere }
 .message-actions { display: inline-flex; align-items: center; gap: 2px }
-.turn-actions { align-self: flex-start; gap: 4px }
+.turn-actions { align-self: flex-start; align-items: flex-start; max-inline-size: 100%; gap: 4px }
+.turn-actions > .message-action { flex: none }
 .message-action {
   --control-size: 24px;
   color: var(--muted);
 }
 .message-action:hover:not(:disabled) { color: var(--text) }
 .message-action .icon { inline-size: 13px; block-size: 13px }
+.turn-diagnostics { display: grid; min-inline-size: 0; padding-inline-start: 4px; color: var(--muted) }
+.turn-diagnostics:first-child { padding-inline-start: 0 }
+.turn-diagnostic { display: flex; align-items: flex-start; gap: 4px; min-block-size: 24px }
+.turn-diagnostic-text { padding-block: 3px; min-inline-size: 0; max-block-size: 8em; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--ui-font-secondary) }
+.turn-diagnostic[data-level=warning] { color: var(--warning) }
+.turn-diagnostic[data-level=error], .composer-feedback[data-level=error] { color: var(--danger) }
 
 .tool-event-list { --tool-rule: color-mix(in srgb, var(--text) 8%, transparent); padding-block: 2px }
 .toolrow {
@@ -673,22 +680,17 @@
 .attachment-extension { flex: none; max-inline-size: 9ch; color: var(--file-ink) }
 .composer-attachment .icon-button { inline-size: 23px; min-block-size: 23px; border-radius: 5px; color: var(--muted) }
 .composer-attachment .icon-button .icon { inline-size: 11px; block-size: 11px }
-.composer-error {
-  display: flex;
-  align-items: flex-start;
-  gap: 6px;
-  margin-block-end: 6px;
-  color: light-dark(#a63e3d, #f1a49a);
+.composer-feedback {
+  grid-column: 1 / -1;
+  justify-self: end;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  max-block-size: 5em;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  color: var(--muted);
   font-size: var(--ui-font-secondary);
 }
-.composer-error .icon { inline-size: 14px; block-size: 14px; margin-block-start: 2px }
-.composer-error span:last-child { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere }
-.session-diagnostic, .session-recovery { display: flex; align-items: center; gap: 8px; padding: 4px 8px; font-size: 12px }
-.session-diagnostic[hidden], .session-recovery[hidden] { display: none }
-.session-diagnostic { color: var(--muted) }
-.session-diagnostic[data-level=warning] { color: var(--warning) }
-.session-diagnostic[data-level=error] { color: var(--danger) }
-.session-diagnostic-text { flex: 1; min-inline-size: 0; overflow-wrap: anywhere; max-block-size: 6em; overflow-y: auto }
 @media (prefers-reduced-motion: no-preference) {
   .composer[data-phase="running"] .composer-edge::before { animation: composer-sweep 3.4s ease-in-out infinite }
   .composer:is([data-phase="sending"], [data-phase="error"]) .composer-edge::after { animation: composer-flash 260ms var(--composer-ease) both }

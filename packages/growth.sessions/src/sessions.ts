@@ -888,6 +888,7 @@ export class Sessions {
         if (turn.status === 'stopping') this.finalizeStop(id, turn.id);
         else {
           this.change(id, turn.id, (next, live, active) => this.finish(next, live, active, 'failed'));
+          this.diagnostics.clear(this.diagnosticScope(session, turn), 'model-retrying');
           const code = error instanceof DiagnosticError ? error.code : 'round-failed';
           this.notify(session, turn, { level: 'error', code, message: diagnosticMessage(error),
             action: code === 'model-configuration' ? 'configure-model'
@@ -947,7 +948,7 @@ export class Sessions {
       onReasoning: reasoning => {
         if (!signal.aborted) { stream.reasoning = reasoning; this.emit() }
       },
-    }, () => this.notify(session, turn, { code: 'model-retrying', message: '模型请求中断，正在重试。', level: 'info' }));
+    }, () => this.notify(session, turn, { code: 'model-retrying', message: '模型请求中断，正在重试。', level: 'info', untilCleared: true }));
     signal.throwIfAborted();
     if (!reply.text && !reply.calls.length) throw new Error('模型未返回文本或工具调用');
     this.diagnostics.clear(this.diagnosticScope(session, turn), 'model-retrying');

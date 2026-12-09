@@ -1,7 +1,7 @@
-import { checkingGoal, providerModels, selectedModel, selectedProviderId, sessionPermissionMode } from '@mokrew/contracts/schema';
+import { checkingGoal, providerModels, selectedModel, selectedProviderId, sessionPermissionMode, turnRequestId } from '@mokrew/contracts/schema';
 import type { ApprovalTarget, GoalCheck, ModelSelection, PermissionMode, Receipt, Session, Turn, Workspace } from '@mokrew/contracts/schema';
-import { receiptLookupMs, sendConfirmationMs } from '@mokrew/contracts/diagnostics';
-import type { DiagnosticSnapshot, LiveDiagnostic } from '@mokrew/contracts/diagnostics';
+import { diagnosticIsLive, diagnosticMessage, receiptLookupMs, sendConfirmationMs } from '@mokrew/contracts/diagnostics';
+import type { DiagnosticNotice, DiagnosticSnapshot, LiveDiagnostic } from '@mokrew/contracts/diagnostics';
 import type { ConversationReference } from '@mokrew/contracts/references';
 import type { SessionHome } from './workbench.js';
 import type { Label, Snapshot } from './workbench-ui.js';
@@ -133,6 +133,7 @@ export async function confirmSubmission(send: (signal: AbortSignal) => Promise<R
 }
 
 export type DiagnosticSource = Pick<Snapshot, 'cursor' | 'diagnostics'>;
+export type TurnDiagnostic = Pick<DiagnosticNotice, 'level' | 'message' | 'action'>;
 
 export class SessionDiagnosticView {
   private sessionId?: string;
@@ -141,6 +142,8 @@ export class SessionDiagnosticView {
   private after = 0;
   private observed?: DiagnosticSnapshot;
   private observedLocally = 0;
+  private readonly turnFailures = new Map<string, LiveDiagnostic>();
+  private retryFailures = new Map<string, TurnDiagnostic>();
 
   open(sessionId?: string, snapshot?: DiagnosticSource, submittedFrom?: DiagnosticSource): void {
     const { tree, boot } = snapshot?.cursor ?? {};
@@ -150,19 +153,54 @@ export class SessionDiagnosticView {
     this.boot = boot;
     const sameRuntime = submittedFrom?.cursor?.tree === tree && submittedFrom?.cursor?.boot === boot;
     this.after = (sameRuntime ? submittedFrom?.diagnostics?.sequence : undefined) ?? snapshot?.diagnostics?.sequence ?? 0;
+    this.turnFailures.clear();
+    this.retryFailures = new Map();
   }
 
-  recent(sessionId?: string, snapshot?: DiagnosticSource): LiveDiagnostic | undefined {
+  private live(sessionId?: string, snapshot?: DiagnosticSource): LiveDiagnostic[] {
     this.open(sessionId, snapshot);
     const source = snapshot?.diagnostics;
-    if (!sessionId || !source) return;
+    if (!sessionId || !source) return [];
     if (source !== this.observed) {
       this.observed = source;
       this.observedLocally = Date.now();
     }
     const now = source.observedAt + Date.now() - this.observedLocally;
-    return source.notices.findLast(item => item.scope.sessionId === sessionId
-      && item.sequence > this.after && item.expiresAt > now);
+    return source.notices.filter(item => item.scope.sessionId === sessionId
+      && item.sequence > this.after && diagnosticIsLive(item, now));
+  }
+
+  recent(sessionId?: string, snapshot?: DiagnosticSource): LiveDiagnostic | undefined {
+    return this.live(sessionId, snapshot).at(-1);
+  }
+
+  forTurns(session?: Pick<Session, 'id' | 'turns'>, snapshot?: DiagnosticSource): Map<string, TurnDiagnostic[]> {
+    const live = Map.groupBy(this.live(session?.id, snapshot), notice => notice.scope.turnId);
+    const notices = new Map<string, TurnDiagnostic[]>();
+    for (const turn of session?.turns ?? []) {
+      const current = (live.get(turn.id) ?? []).filter(notice => !notice.scope.requestId || notice.scope.requestId === turnRequestId(turn));
+      const failure = current.findLast(notice => notice.level === 'error');
+      if (turn.status === 'failed' && failure && failure.sequence > (this.turnFailures.get(turn.id)?.sequence ?? 0)) {
+        this.turnFailures.set(turn.id, failure);
+        this.retryFailures.delete(turn.id);
+      }
+      if (turn.status === 'complete') {
+        this.turnFailures.delete(turn.id);
+        this.retryFailures.delete(turn.id);
+      }
+      const messages: TurnDiagnostic[] = current.filter(notice => notice.level !== 'error'
+        && (notice.code !== 'model-retrying' || turn.status === 'running'));
+      const error = this.retryFailures.get(turn.id) ?? this.turnFailures.get(turn.id);
+      if (error) messages.unshift(error);
+      if (messages.length) notices.set(turn.id, messages);
+    }
+    return notices;
+  }
+
+  retryFeedback(turnId: string): (error: unknown) => void {
+    const failures = this.retryFailures;
+    failures.delete(turnId);
+    return error => failures.set(turnId, { level: 'error', message: diagnosticMessage(error) });
   }
 
   dismiss(sequence: number): void { this.after = Math.max(this.after, sequence) }

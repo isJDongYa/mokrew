@@ -1,4 +1,4 @@
-import { diagnosticLifetimeMs, diagnosticMessage } from '@mokrew/contracts/diagnostics';
+import { diagnosticIsLive, diagnosticLifetimeMs, diagnosticMessage } from '@mokrew/contracts/diagnostics';
 import type { DiagnosticNotice, DiagnosticPublisher, DiagnosticReader, DiagnosticScope, LiveDiagnostic } from '@mokrew/contracts/diagnostics';
 
 const capacity = 96;
@@ -16,12 +16,13 @@ class Diagnostics implements DiagnosticPublisher, DiagnosticReader {
   publish(notice: DiagnosticNotice): void {
     const instant = Date.now();
     const message = diagnosticMessage(notice.message);
-    this.notices = this.notices.filter(item => item.expiresAt > instant);
+    this.notices = this.notices.filter(item => diagnosticIsLive(item, instant));
     const previous = this.notices.find(item => sameScope(item.scope, notice.scope) && item.code === notice.code);
-    if (previous && previous.message === message && previous.level === notice.level && previous.action === notice.action) return;
+    if (previous && previous.message === message && previous.level === notice.level && previous.action === notice.action
+      && previous.untilCleared === notice.untilCleared) return;
     if (previous) this.notices = this.notices.filter(item => item !== previous);
     this.notices = [...this.notices, { ...notice, message, scope: { ...notice.scope },
-      sequence: ++this.sequence, expiresAt: instant + diagnosticLifetimeMs }].slice(-capacity);
+      sequence: ++this.sequence, expiresAt: notice.untilCleared ? undefined : instant + diagnosticLifetimeMs }].slice(-capacity);
     this.changed();
   }
 
@@ -34,12 +35,12 @@ class Diagnostics implements DiagnosticPublisher, DiagnosticReader {
 
   snapshot() {
     const observedAt = Date.now();
-    return { observedAt, sequence: this.sequence, notices: this.notices.filter(item => item.expiresAt > observedAt) };
+    return { observedAt, sequence: this.sequence, notices: this.notices.filter(item => diagnosticIsLive(item, observedAt)) };
   }
 
   forRequest(id: string): LiveDiagnostic | undefined {
     const now = Date.now();
-    const current = this.notices.filter(item => item.scope.requestId === id && item.expiresAt > now);
+    const current = this.notices.filter(item => item.scope.requestId === id && diagnosticIsLive(item, now));
     return current.findLast(item => item.level === 'error') ?? current.at(-1);
   }
 
@@ -50,12 +51,13 @@ class Diagnostics implements DiagnosticPublisher, DiagnosticReader {
 
   private changed(): void {
     clearTimeout(this.timer);
-    const first = this.notices[0];
-    if (first) {
+    const expiry = this.notices.find(notice => notice.expiresAt !== undefined)?.expiresAt;
+    if (expiry !== undefined) {
       this.timer = setTimeout(() => {
-        this.notices = this.notices.filter(item => item.expiresAt > Date.now());
+        const now = Date.now();
+        this.notices = this.notices.filter(item => diagnosticIsLive(item, now));
         this.changed();
-      }, Math.max(1, first.expiresAt - Date.now()));
+      }, Math.max(1, expiry - Date.now()));
       this.timer.unref();
     }
     for (const listener of this.listeners) listener();

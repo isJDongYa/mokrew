@@ -61,6 +61,62 @@ test('a diagnostic view shows new live notices only on the same runtime and sess
   assert.equal(view.recent('chat', restarted), undefined);
 });
 
+test('conversation diagnostics retain failures by turn until recovery or reopening', () => {
+  const view = new SessionDiagnosticView();
+  const source = (sequence, notices = []) => ({
+    cursor: { tree: 'runtime', boot: 'boot-1', sequence },
+    diagnostics: { observedAt: Date.now(), sequence, notices },
+  });
+  const notice = (sequence, message, { level = 'error', code = 'round-failed', turnId = 'first', requestId = 'request' } = {}) => ({
+    level, code, message, scope: { sessionId: 'chat', turnId, requestId }, sequence, expiresAt: Date.now() + 15_000,
+  });
+  const first = { id: 'first', status: 'failed', input: { requestId: 'request' } };
+  const second = { id: 'second', status: 'running', input: { requestId: 'second-request' } };
+  const session = { id: 'chat', turns: [first, second] };
+  const firstError = notice(1, 'First failure');
+  const retrying = notice(2, 'Retry in progress', { level: 'info', code: 'model-retrying', turnId: 'second', requestId: 'second-request' });
+  view.open('chat', source(0));
+  const active = view.forTurns(session, source(2, [firstError, retrying]));
+  assert.equal(active.get('first')[0].message, 'First failure');
+  assert.equal(active.get('second')[0].message, 'Retry in progress');
+  const expired = view.forTurns(session, source(2));
+  assert.equal(expired.get('first')[0].message, 'First failure');
+  assert.equal(expired.has('second'), false);
+
+  const report = view.retryFeedback('first');
+  report(new Error('Retry request could not be sent'));
+  assert.equal(view.forTurns(session, source(2)).get('first')[0].message, 'Retry request could not be sent');
+  first.retryRequestId = 'retry';
+  const retryError = notice(3, 'Retry failed with a new cause', { requestId: 'retry' });
+  assert.equal(view.forTurns(session, source(3, [retryError])).get('first')[0].message, 'Retry failed with a new cause');
+  first.status = 'complete';
+  assert.equal(view.forTurns(session, source(3, [retryError])).has('first'), false);
+
+  first.status = 'failed';
+  const reopened = source(4, [notice(4, 'Failure before reopening', { requestId: 'retry' })]);
+  assert.equal(view.forTurns(session, reopened).get('first')[0].message, 'Failure before reopening');
+  view.open(undefined, reopened);
+  report(new Error('Late response from the previous view'));
+  assert.equal(view.forTurns(session, reopened).has('first'), false);
+});
+
+test('an operation notice stays live until its request clears it', async t => {
+  const { start, release } = await import('../dist/tree/node_modules/@mokrew/growth.diagnostics/dist/index.js');
+  let now = Date.now();
+  t.mock.method(Date, 'now', () => now);
+  const diagnostics = start();
+  try {
+    const scope = { sessionId: 'chat', turnId: 'turn', requestId: 'request' };
+    diagnostics.publish({ scope, code: 'model-retrying', level: 'info', message: 'Retrying', untilCleared: true });
+    diagnostics.publish({ scope, code: 'warning', level: 'warning', message: 'Temporary warning' });
+    now += 30_000;
+    assert.deepEqual(diagnostics.snapshot().notices.map(notice => notice.code), ['model-retrying']);
+    assert.equal(diagnostics.forRequest('request')?.code, 'model-retrying');
+    diagnostics.clear(scope, 'model-retrying');
+    assert.deepEqual(diagnostics.snapshot().notices, []);
+  } finally { release(diagnostics) }
+});
+
 test('model attempts bound first response, idle output and total time and follow user cancellation', async () => {
   const { requestModelAttempt } = await import('../dist/tree/node_modules/@mokrew/growth.agent/dist/model-attempt.js');
   const signal = new AbortController().signal;

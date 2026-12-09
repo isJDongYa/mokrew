@@ -18,11 +18,16 @@ export interface DiagnosticNotice {
   code: string;
   message: string;
   action?: DiagnosticAction;
+  untilCleared?: true;
 }
 
 export interface LiveDiagnostic extends DiagnosticNotice {
   sequence: number;
-  expiresAt: number;
+  expiresAt?: number;
+}
+
+export function diagnosticIsLive(notice: LiveDiagnostic, now: number): boolean {
+  return notice.expiresAt === undefined || notice.expiresAt > now;
 }
 
 export interface DiagnosticSnapshot {
