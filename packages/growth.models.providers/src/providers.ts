@@ -1,6 +1,7 @@
 import type { ProviderEndpoint, ProviderModels } from '@mokrew/contracts/model-providers';
 import type { Model, ModelSelection, ThinkingCapability } from '@mokrew/contracts/schema';
 import { obj, str } from '@mokrew/contracts/json-values';
+import { DiagnosticError } from '@mokrew/contracts/diagnostics';
 
 export function apiUrl(input: string): URL {
   let url: URL;
@@ -80,7 +81,16 @@ export async function requestFailure(response: Response, description: string, ke
   let payload: unknown = body;
   try { payload = JSON.parse(body) } catch { /* Preserve errors from servers that respond with plain text. */ }
   const reason = providerErrorMessage(payload, key);
-  return new Error(description + ' HTTP ' + response.status + (reason ? ' ' + reason : ''));
+  const status = response.status;
+  const quota = /insufficient[_ ]quota|quota[_ ]exceeded|billing|余额不足|额度耗尽/iu.test(
+    [obj(obj(payload).error).code, obj(obj(payload).error).type, reason].join(' '));
+  const configuration = quota || [400, 401, 403, 404, 422].includes(status);
+  const transient = status === 429 && !quota || [408, 500, 502, 503, 504, 529].includes(status);
+  const retry = response.headers.get('retry-after')?.trim();
+  const wait = retry ? /^\d+(?:\.\d+)?$/u.test(retry) ? Number(retry) * 1000 : Date.parse(retry) - Date.now() : undefined;
+  const retryAfter = wait !== undefined && Number.isFinite(wait) ? Math.max(0, wait) : undefined;
+  return new DiagnosticError(configuration ? 'model-configuration' : status === 429 ? 'model-rate-limit' : 'model-http',
+    description + ' HTTP ' + status + (reason ? ' ' + reason : ''), transient, retryAfter);
 }
 
 const enableThinking = { mode: 'enable_thinking', budget: 'thinking_budget' };

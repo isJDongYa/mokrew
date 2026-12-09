@@ -7,8 +7,9 @@ import { defaultAppearance, readAppearance } from '@mokrew/contracts/appearance'
 import { newerThan } from '@mokrew/contracts/entries';
 import type { EventCursor } from '@mokrew/contracts/entries';
 import type { RuntimeConnection, SshPrompt } from '@mokrew/contracts/server';
-import { canAssociateWorkspace, errorText } from '@mokrew/contracts/schema';
-import type { Session, ToolResult, WorkbenchRecord, Workspace } from '@mokrew/contracts/schema';
+import { canAssociateWorkspace, errorText, resumableTurn } from '@mokrew/contracts/schema';
+import type { Receipt, Session, ToolResult, WorkbenchRecord, Workspace } from '@mokrew/contracts/schema';
+import { diagnosticLifetimeMs, diagnosticMessage, sendConfirmationMs } from '@mokrew/contracts/diagnostics';
 import { mergeReferences, parseReferences, referenceLabel } from '@mokrew/contracts/references';
 import type { ConversationReference } from '@mokrew/contracts/references';
 import type { TuiDirection, TuiFrame, TuiInput, TuiNavigation, TuiRect, TuiSurface, TuiTextEditor } from '@mokrew/contracts/tui';
@@ -18,8 +19,8 @@ import type { Client } from '@mokrew/tree/transport';
 import { openInteractiveRuntime } from '@mokrew/tree/runtime-service';
 import { withTuiFramework } from '@mokrew/tree/startup';
 import { activeTurn, approvalDecision, approvalLabels, approvalOptions, composerActionLabels, composerButtons, composerContext, composerModels, composerPermission,
-  composerPermissions, pendingApproval, prepareSubmission, resolveSessionHome } from '@mokrew/workbench/session-ui';
-import type { DraftInput, SendMode } from '@mokrew/workbench/session-ui';
+  composerPermissions, confirmSubmission, pendingApproval, prepareSubmission, resolveSessionHome, SessionDiagnosticView, submittingDraft } from '@mokrew/workbench/session-ui';
+import type { DiagnosticSource, DraftInput, SendMode } from '@mokrew/workbench/session-ui';
 import { archivedSessionTreeRows, sessionDraftKey, sessionTreeRows, tabKey, validLayout } from '@mokrew/workbench/workbench';
 import type { Layout, SessionTreeRow } from '@mokrew/workbench/workbench';
 import { ComposerReferences } from '@mokrew/workbench/composer-references';
@@ -92,7 +93,22 @@ class Tui {
   private exit?: () => void;
   private pending?: 'sending' | 'stopping';
   private checkingReferences = 0;
-  private status = '';
+  private statusText = '';
+  private statusTimer?: ReturnType<typeof setTimeout>;
+  private readonly diagnostics = new SessionDiagnosticView();
+  private retryAttempt?: { session: string; turnId: string; requestId: string };
+  private get status() { return this.statusText }
+  private set status(message: string) {
+    clearTimeout(this.statusTimer);
+    this.statusText = diagnosticMessage(message);
+    if (this.statusText) {
+      this.statusTimer = setTimeout(() => {
+        this.statusText = '';
+        if (!this.stopped) this.surface.repaint();
+      }, diagnosticLifetimeMs);
+      this.statusTimer.unref();
+    }
+  }
   private approvalShown?: string;
   private mcpInputShown?: string;
   private nextLayer = 0;
@@ -177,6 +193,7 @@ class Tui {
     const available = new Set(records.filter(record => record.kind === 'composer').map(record => record.slot));
     for (const key of this.draftRevisions.keys()) {
       if (!available.has(key) && !this.dirtyDrafts.has(key) && !this.draftWrites.has(key)
+        && !this.drafts.get(key)?.submission
         && !(this.editing?.composer && key === this.draftKey())) {
         this.draftRevisions.delete(key);
         this.drafts.delete(key);
@@ -190,8 +207,12 @@ class Tui {
       this.draftRevisions.set(record.slot, record.revision);
     }
   }
-  private setDraft(value: DraftInput): void {
+  private setDraft(value: DraftInput, trackSubmission = true): void {
     const slot = this.draftKey();
+    const prior = this.drafts.get(slot);
+    if (trackSubmission && !value.submission && prior?.submission) {
+      value = { ...value, pendingRequestId: prior.submission.requestId };
+    }
     this.drafts.set(slot, value);
     this.dirtyDrafts.add(slot);
     const write = this.draftWrite();
@@ -210,7 +231,7 @@ class Tui {
   private writeDraft(write: DraftWrite, signal?: AbortSignal): Promise<WorkbenchRecord> {
     const previous = this.draftWrites.get(write.slot);
     const persist = async () => {
-      const saved = await this.call<WorkbenchRecord>('workbench.save', { kind: 'composer', ...write }, signal);
+      const saved = await this.call<WorkbenchRecord>('workbench.save', { kind: 'composer', ...write }, signal ?? AbortSignal.timeout(sendConfirmationMs));
       this.draftRevisions.set(write.slot, saved.revision);
       if (JSON.stringify(this.drafts.get(write.slot)) === JSON.stringify(write.value)) this.dirtyDrafts.delete(write.slot);
       return saved;
@@ -233,8 +254,9 @@ class Tui {
     const submission = !mode && draft.submission ? draft.submission
       : prepareSubmission(draft, requested, randomUUID, id ? undefined : this.home(), id ? undefined : this.language(),
         requested === 'steer' ? turn?.id : undefined);
-    const value = { ...draft, submission };
+    const value = submittingDraft(draft, submission);
     const write = this.draftWrite(value);
+    const submittedFrom = this.data;
     this.drafts.set(write.slot, value);
     clearTimeout(this.pendingDrafts.get(write.slot)?.timer);
     this.pendingDrafts.delete(write.slot);
@@ -242,10 +264,16 @@ class Tui {
     this.surface.repaint('input');
     try {
       const saved = await this.writeDraft(write);
-      const result = await this.call<{ sessionId: string }>('message.send', {
+      const result = await confirmSubmission(signal => this.call<Receipt>('message.send', {
         composer: { key: saved.key, revision: saved.revision }, ...submission, session: id,
         text: value.text, references: write.value.references, expectedTurnId: value.replace?.turnId, expectedInputId: value.replace?.requestId,
-      });
+      }, signal), async signal => (await this.call<{ receipt: Receipt } | null>('message.receipt',
+        { requestId: submission.requestId, optional: true }, signal))?.receipt, { reconcile: Boolean(value.pendingRequestId) });
+      if (value.pendingRequestId && result.submissionId !== submission.submissionId) {
+        this.setDraft({ ...value, submission: undefined, pendingRequestId: undefined }, false);
+        this.status = this.tr('previousDraftAccepted');
+        return;
+      }
       this.drafts.delete(write.slot);
       this.draftRevisions.delete(write.slot);
       this.dirtyDrafts.delete(write.slot);
@@ -253,8 +281,26 @@ class Tui {
       this.editing = undefined;
       const positions = this.preference.positions ??= {};
       positions[result.sessionId] = { v: 0, h: 0, follow: true };
-      if (!id) await this.openSession(result.sessionId);
+      if (!id) await this.openSession(result.sessionId, submittedFrom);
       if (inputFocused) this.openingField = 'composer';
+    } finally { this.pending = undefined }
+  }
+  private async retryGeneration(): Promise<void> {
+    const session = this.currentSession();
+    const turn = resumableTurn(session);
+    if (!session || !turn || this.pending) return;
+    if (this.retryAttempt?.session !== session.id || this.retryAttempt.turnId !== turn.id) {
+      this.retryAttempt = { session: session.id, turnId: turn.id, requestId: randomUUID() };
+    }
+    const attempt = this.retryAttempt;
+    this.pending = 'sending';
+    this.surface.repaint('input');
+    try {
+      await confirmSubmission(signal => this.call<Receipt>('message.retry', attempt, signal),
+        async signal => (await this.call<{ receipt: Receipt } | null>('message.receipt',
+          { requestId: attempt.requestId, optional: true }, signal))?.receipt);
+      this.retryAttempt = undefined;
+      await this.refresh();
     } finally { this.pending = undefined }
   }
   private async stop(): Promise<void> {
@@ -345,15 +391,17 @@ class Tui {
     this.completion.close();
     this.editing = undefined;
     this.preference.page = page;
+    this.diagnostics.open(page === 'conversation' ? this.currentSession()?.id : undefined, this.data);
     this.remember();
   }
-  private async openSession(id: string): Promise<void> {
+  private async openSession(id: string, submittedFrom?: DiagnosticSource): Promise<void> {
     await this.refresh();
     if (!this.data.sessions.some(item => item.id === id && !item.archive)) {
       await this.refresh();
       if (!this.data.sessions.some(item => item.id === id && !item.archive)) throw new Error(this.tr('sessionUnavailable'));
     }
     this.preference.session = id;
+    this.diagnostics.open(id, this.data, submittedFrom);
     this.openPage('conversation');
   }
   private newSession(workspace?: string): void {
@@ -529,7 +577,8 @@ class Tui {
     const previous = model?.value;
     this.checkingReferences++;
     try {
-      const validated = await this.call<ConversationReference[]>('reference.validate', { session, workspace, references: parseReferences(items) });
+      const validated = await this.call<ConversationReference[]>('reference.validate', { session, workspace, references: parseReferences(items) },
+        AbortSignal.timeout(sendConfirmationMs));
       if (this.data.tree !== tree || this.draftKey() !== slot || this.pending || pendingApproval(this.currentSession())) return;
       const draft = this.draft();
       const references = mergeReferences(draft.references, validated);
@@ -1057,6 +1106,8 @@ class Tui {
         use: () => { if (expanded) this.expandedInput.delete(key); else this.expandedInput.add(key); this.openingField = 'composer' } },
       { id: 'primary', label: this.tr(composerActionLabels[result.action]), disabled: result.disabled,
         use: () => result.action === 'stop' ? this.stop() : this.send() },
+      ...(resumableTurn(session) ? [{ id: 'resume', label: this.tr('resumeGeneration'), disabled: Boolean(this.pending),
+        use: () => this.retryGeneration() }] : []),
       ...(result.alternatives ? [{ id: 'alternatives', label: this.tr('moreActions') + ' ▾', use: () => this.alternatives() }] : []),
       ...(result.waiting ? [{ id: 'approval', label: this.tr('approvalRequired'), use: () => this.approval() }] : []),
     ];
@@ -1293,7 +1344,8 @@ class Tui {
     view.control(content.x, rows - 1, pageWidth, {
       id: 'page-menu', label: pageLabel, use: () => this.pageMenu(), tone: 'muted',
     });
-    const notice = this.status || (current?.turns.at(-1)?.status === 'failed' ? current.turns.at(-1)?.error : '') || '';
+    const diagnostic = this.diagnostics.recent(session?.id, this.data);
+    const notice = this.status || diagnostic?.message || '';
     const left = pageWidth + 2;
     const target = this.ssh?.state.target;
     const runtime = target ? this.tr(this.remoteOffline ? 'runtimeRemoteOffline' : 'runtimeRemote', { host: target.host })
@@ -1301,7 +1353,7 @@ class Tui {
     const navigation = this.editing?.composer ? this.tr('editingInput') + (content.width >= 90 && !current ? ' · ' + this.tr('tuiReferenceKeys') : '')
       : this.tr('navigationFocus');
     view.text(content.x + left, rows - 1, [notice, runtime, notice ? '' : navigation].filter(Boolean).join('  ·  '),
-      content.width - left, notice ? 'danger' : 'muted');
+      content.width - left, this.status || diagnostic?.level === 'error' ? 'danger' : diagnostic?.level === 'warning' ? 'accent' : 'muted');
     const layer = this.activeLayer();
     view.finish(layer ? undefined : this.openingField, !layer, layer ? undefined : this.pageFocus);
     this.openingField = undefined;
@@ -1475,11 +1527,11 @@ class Tui {
     const revision = this.data.revision;
     const request = this.call<Omit<Snapshot, 'sessions'> & { sessions?: Snapshot['sessions'] }>('runtime.snapshot', {
       sessionRevision: this.data.revision, sessionBoot: this.data.cursor.boot,
-    }).then(async next => {
+    }, AbortSignal.timeout(sendConfirmationMs)).then(async next => {
       const previous = this.data.cursor;
       if (next.cursor.boot === previous.boot && next.cursor.sequence < previous.sequence) return;
       this.data = { ...next, sessions: next.sessions ?? this.data.sessions };
-      if (next.revision !== revision) this.acceptDrafts(await this.call<WorkbenchRecord[]>('workbench.list'));
+      if (next.revision !== revision) this.acceptDrafts(await this.call<WorkbenchRecord[]>('workbench.list', {}, AbortSignal.timeout(sendConfirmationMs)));
     }).finally(() => { this.snapshotRequest = undefined });
     this.snapshotRequest = request;
     return request;
@@ -1536,6 +1588,7 @@ class Tui {
         try {
           await this.update();
           await this.client.subscribe(changed, events.signal);
+          if (!events.signal.aborted) throw new Error(this.tr('eventConnectionFailed'));
         } catch (error) {
           if (!events.signal.aborted) { this.remoteOffline = true; this.status = errorText(error); this.surface.repaint() }
         }
@@ -1589,9 +1642,9 @@ export async function runTui(): Promise<void> {
       for (;;) {
         const client = state?.target ? await connectLocal(dataDirectory(), 'tui', { scope, route: state.target.route }) : control;
         if (!client) throw new Error('本机运行端未启动');
-        const snap = await client.call<Snapshot>('runtime.snapshot');
+        const snap = await client.call<Snapshot>('runtime.snapshot', {}, AbortSignal.timeout(sendConfirmationMs));
         const file = join(root, encodeURIComponent(snap.tree) + '.json');
-        const drafts = await client.call<WorkbenchRecord[]>('workbench.list');
+        const drafts = await client.call<WorkbenchRecord[]>('workbench.list', {}, AbortSignal.timeout(sendConfirmationMs));
         const tui = new Tui(client, snap, file, drafts, framework.createSurface(), runtime.exitAffectsOthers,
           state && { client: control, state });
         if (notice) { tui.notify(notice); notice = '' }

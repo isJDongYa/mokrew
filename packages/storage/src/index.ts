@@ -1,8 +1,12 @@
-import { createCipheriv, createDecipheriv, randomBytes, randomUUID } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from 'node:crypto';
 import { closeSync, existsSync, fsyncSync, linkSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import type { State } from '@mokrew/contracts/schema';
+import type { State, ToolResult } from '@mokrew/contracts/schema';
+import { toolResultMime, toolResultPreviewBytes } from '@mokrew/contracts/schema';
+import { conversationEvidenceVersion } from '@mokrew/contracts/diagnostics';
+import { utf8Prefix } from '@mokrew/contracts/file-text';
 import { Persistence } from './persistence.js';
+import { collaborationReadTools, removeCopiedDiagnostics } from './conversation-content.js';
 import { dataDirectory, storagePaths } from './paths.js';
 export { dataDirectory, storagePaths } from './paths.js';
 
@@ -109,6 +113,7 @@ export class Store {
       this.vault = new Vault(this.paths.credentials);
       this.persistence = persistence = new Persistence(this.paths);
       this.state = persistence.load();
+      if (this.state.conversationEvidenceVersion !== conversationEvidenceVersion) this.migrateConversationEvidence();
     } catch (error) {
       persistence?.close();
       this.release();
@@ -117,6 +122,43 @@ export class Store {
   }
 
   read(): Readonly<State> { return this.state }
+
+  private migrateConversationEvidence(): void {
+    this.write(next => {
+      for (const session of next.sessions) for (const turn of session.turns) for (const step of turn.steps) {
+        if (step.kind !== 'assistant') continue;
+        for (const call of step.tools) {
+          if (!call.result?.ok || !collaborationReadTools.has(call.name)) continue;
+          const { detailResource } = call.result;
+          if (!detailResource) { call.result = removeCopiedDiagnostics(call.result); continue }
+          const asset = next.resources.find(item => item.id === detailResource && item.mime === toolResultMime);
+          let original: ToolResult | undefined;
+          try { if (asset) original = JSON.parse(readFileSync(this.resourceFile(asset.file), 'utf8')) as ToolResult }
+          catch (error) {
+            if (!(error instanceof SyntaxError) && (error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+          }
+          if (!asset || !original || typeof original.text !== 'string') {
+            const { detailResource: _unavailable, resources, ...result } = call.result;
+            call.result = { ...result, text: '工具结果的原文不可用。', resources: resources?.filter(id => id !== detailResource) };
+            continue;
+          }
+          const clean = removeCopiedDiagnostics(original);
+          if (clean === original) continue;
+          const bytes = Buffer.from(JSON.stringify(clean));
+          const hash = createHash('sha256').update(bytes).digest('hex');
+          const file = this.resourceFile(hash);
+          if (!existsSync(file)) {
+            mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+            atomicWrite(file, bytes);
+          }
+          asset.file = hash;
+          const preview = utf8Prefix(Buffer.from(clean.text).subarray(0, toolResultPreviewBytes));
+          call.result = { ...call.result, text: preview + '\n完整结果资源 ' + detailResource + '，可用 file_read 的 resource 参数分页读取。' };
+        }
+      }
+      next.conversationEvidenceVersion = conversationEvidenceVersion;
+    });
+  }
 
   write<T>(update: (next: State) => T): T {
     if (this.closed) throw new Error('运行端已关闭');

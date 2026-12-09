@@ -7,6 +7,8 @@ import { decoded, encoded } from '../dist/tree/node_modules/@mokrew/contracts/di
 import { complete, requestBudget, requestFor } from '../dist/tree/node_modules/@mokrew/growth.models.providers/dist/model-wire.js';
 import { catalogModels, modelRequestPath, providerCatalog } from '../dist/tree/node_modules/@mokrew/growth.models.providers/dist/catalog.js';
 import { validateSelection } from '../dist/tree/node_modules/@mokrew/growth.models.providers/dist/providers.js';
+import { DiagnosticError } from '../dist/tree/node_modules/@mokrew/contracts/dist/diagnostics.js';
+import { confirmSubmission, prepareSubmission, SessionDiagnosticView, submittingDraft } from '../dist/tree/node_modules/@mokrew/workbench/dist/session-ui.js';
 import { archivedSessionTreeRows, changeLayout, extent, initialLayout, menuRect, sessionTreeRows, showSession, syncSessionTabs, tabKey, validLayout, visibleDocks, withDefaultDocks } from '../dist/tree/node_modules/@mokrew/workbench/dist/workbench.js';
 import { changeWindowLayout, displayedDocks, dockNumbers, importWindowLayout, initialWindowLayout,
   occupiedDocks, upgradeWindowLayout, validWindowLayout } from '../dist/tree/node_modules/@mokrew/workbench/dist/window-layout.js';
@@ -14,6 +16,90 @@ import { changeWindowLayout, displayedDocks, dockNumbers, importWindowLayout, in
 const budgetEndpoint = { url: 'http://localhost/v1', protocol: 'openai-chat' };
 const contextTarget = model => ({ model, budget: output => requestBudget(budgetEndpoint, model, undefined, output) });
 const fixtureSystemPrompt = session => session.systemPrompt + '\n\n运行端说明';
+
+test('receipt confirmation preserves a revised draft and never resends on a successful lookup', async () => {
+  const receipt = { sessionId: 'chat', requestId: 'request', submissionId: 'accepted-revision', state: 'active' };
+  let sends = 0;
+  const confirmed = await confirmSubmission(async signal => {
+    assert.equal(signal.aborted, false);
+    sends++;
+    throw new TypeError('The response was lost');
+  }, async () => receipt);
+  assert.equal(confirmed, receipt);
+  assert.equal(sends, 1);
+  const prior = { text: 'Original draft', references: [], submission: { ...receipt, mode: 'send' } };
+  const next = prepareSubmission(prior, 'steer', () => 'new-revision', undefined, undefined, 'turn');
+  const revised = submittingDraft(prior, next);
+  assert.equal(next.requestId, receipt.requestId);
+  assert.equal(revised.pendingRequestId, receipt.requestId);
+  assert.notEqual(next.submissionId, receipt.submissionId);
+  await confirmSubmission(async () => { assert.fail('An accepted request must not be sent again') },
+    async () => receipt, { reconcile: true });
+});
+
+test('a diagnostic view shows new live notices only on the same runtime and session', () => {
+  const view = new SessionDiagnosticView();
+  const source = (boot, sequence) => {
+    const observedAt = Date.now() - 600_000;
+    return { cursor: { tree: 'runtime', boot, sequence }, diagnostics: { observedAt, sequence,
+      notices: [{ code: 'fixture', level: 'error', message: 'Live notice', scope: { sessionId: 'chat' },
+        sequence, expiresAt: observedAt + 15_000 }] } };
+  };
+  const initial = source('boot-1', 1);
+  const next = source('boot-1', 2);
+  view.open('chat', initial);
+  assert.equal(view.recent('chat', initial), undefined);
+  assert.equal(view.recent('chat', next).sequence, 2);
+  view.dismiss(2);
+  assert.equal(view.recent('chat', next), undefined);
+  view.open(undefined, next);
+  assert.equal(view.recent('chat', next), undefined);
+  view.open('chat', next, initial);
+  assert.equal(view.recent('chat', next).sequence, 2);
+  const restarted = source('boot-2', 1);
+  view.open('chat', restarted, initial);
+  assert.equal(view.recent('chat', restarted), undefined);
+});
+
+test('model attempts bound first response, idle output and total time and follow user cancellation', async () => {
+  const { requestModelAttempt } = await import('../dist/tree/node_modules/@mokrew/growth.agent/dist/model-attempt.js');
+  const signal = new AbortController().signal;
+  const options = { signal };
+  const policy = { firstResponse: 12, streamIdle: 12, total: 100, retryDelay: 0, maximumRetryWait: 15 };
+  const untilAbort = signal => new Promise((_resolve, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
+  let tries = 0;
+  await assert.rejects(requestModelAttempt(({ signal }) => { tries++; return untilAbort(signal) }, options, undefined, policy),
+    error => error.code === 'model-timeout' && error.message.includes('首次响应'));
+  assert.equal(tries, 2);
+  tries = 0;
+  await assert.rejects(requestModelAttempt(({ onModelProgress, signal }) => {
+    tries++;
+    onModelProgress(true);
+    return untilAbort(signal);
+  }, options, undefined, policy), /长时间没有进展/u);
+  assert.equal(tries, 1);
+  await assert.rejects(requestModelAttempt(({ onModelProgress, signal }) => {
+    onModelProgress(true);
+    return untilAbort(signal);
+  }, options, undefined, { ...policy, streamIdle: 100, total: 8 }), /单次模型请求已超时/u);
+  await assert.rejects(requestModelAttempt(async () => {
+    throw new DiagnosticError('model-rate-limit', 'Wait for the rate limit', true, 5_000);
+  }, options, () => assert.fail('Retry-After exceeds the automatic wait limit'), policy), /rate limit/u);
+  const cancel = new AbortController();
+  const cancelled = requestModelAttempt(({ signal }) => untilAbort(signal), { signal: cancel.signal }, undefined, policy);
+  cancel.abort(new Error('Canceled by user'));
+  await assert.rejects(cancelled, /Canceled by user/u);
+});
+
+test('an OpenAI-compatible stream can finish with its DONE marker', async () => {
+  const select = { providerId: 'fixture', modelId: 'chat' };
+  const model = { id: 'chat', label: 'Chat', thinking: {} };
+  const signal = new AbortController().signal;
+  const reply = await complete(budgetEndpoint, undefined, model, { select, system: '', messages: [], tools: [], signal },
+    async () => new Response('data: {"choices":[{"delta":{"content":"Reply"}}]}\n\ndata: [DONE]\n\n',
+      { headers: { 'content-type': 'text/event-stream' } }));
+  assert.equal(reply.text, 'Reply');
+});
 
 test('appearance keeps a saved conversation size and validates each typography preference independently', () => {
   const prior = { language: 'en', theme: 'light', conversationSize: 17 };
@@ -668,6 +754,7 @@ test('history plans past the 88% waterline and uses one raw or mixed request to 
   const model = { id: 'small', label: 'Small', contextWindow: 4433, outputLimit: 850, thinking: {} };
   const turn = (index, active = false, size = active ? 80 : 880) => ({
     id: 'turn-' + index, status: active ? 'running' : 'complete', stage: 'model', model: selected,
+    error: index === 0 ? 'legacy-notice-never-in-compression' : undefined,
     input: { source: { kind: 'user' }, text: 'marker-' + index, prompt: 'marker-' + index + ' ' + 'x'.repeat(size), references: [] },
     steps: [], children: [], supplements: [],
   });
@@ -678,6 +765,7 @@ test('history plans past the 88% waterline and uses one raw or mixed request to 
   const summarize = async request => {
     requests.push(request);
     assert.equal(request.system, compressionSystemPrompt);
+    assert.doesNotMatch(JSON.stringify(request.messages), /legacy-notice-never-in-compression/u);
     assert.deepEqual(request.tools, []);
     assert.ok(estimate(request.system, request.messages, []) + request.budget <= model.contextWindow);
     return { text: JSON.stringify({ points: ['Decisions and verified outcomes'], summary: 'Carry this result forward.' }), calls: [] };

@@ -1,4 +1,5 @@
 import { trait } from '@mokrew/trait';
+import type { DiagnosticPublisher, DiagnosticReader } from './diagnostics.js';
 import type { Workspaces, Templates, Skills } from './catalog.js';
 import type { Agent } from '@mokrew/growth.agent/agent';
 import type { Browser } from '@mokrew/growth.browser/browser';
@@ -30,6 +31,7 @@ export const resources = trait<Pick<Resources, 'create' | 'get' | 'bytes' | 'des
   'mokrew.resources', 'mixed', 'create', 'get', 'bytes', 'describe', 'movedIn', 'stream', 'snapshot', 'prepareRead');
 export const toolResources = trait<Pick<Resources, 'create' | 'capture'>>('mokrew.resources', 'mixed', 'create', 'capture');
 export const modelSnapshot = trait<Pick<Models, 'snapshot'>>('mokrew.model', 'mixed', 'snapshot');
+export const modelSelection = trait<Pick<Models, 'validateSelection'>>('mokrew.model', 'mixed', 'validateSelection');
 export const draftModels = trait<Pick<Models, 'setProvider' | 'validateSelection'>>(
   'mokrew.model', 'mixed', 'setProvider', 'validateSelection');
 export const modelRequests = trait<Pick<Models, 'prepareRequest' | 'request'>>('mokrew.model', 'mixed', 'prepareRequest', 'request');
@@ -42,6 +44,8 @@ export const terminalToolkit = trait<Pick<ToolKit, 'register' | 'path' | 'plan' 
 export const dynamicTools = trait<Pick<ToolKit, 'registerSource' | 'requestCatalogue'>>(
   'mokrew.tools.dynamic', 'call', 'registerSource', 'requestCatalogue');
 export const agent = trait<Pick<Agent, 'request' | 'title' | 'tool'>>('mokrew.agent', 'stream', 'request', 'title', 'tool');
+export const diagnosticPublisher = trait<DiagnosticPublisher>('mokrew.diagnostics.publish', 'call', 'publish', 'clear');
+export const diagnosticReader = trait<DiagnosticReader>('mokrew.diagnostics', 'mixed', 'snapshot', 'forRequest', 'subscribe');
 export const session = trait<Pick<Sessions, 'get' | 'submit' | 'snapshot' | 'subscribe' | 'recover' | 'tree'>>(
   'mokrew.sessions', 'mixed', 'get', 'submit', 'snapshot', 'subscribe', 'recover', 'tree');
 export const context = trait<Pick<Sessions, 'context'>>('mokrew.session.context', 'call', 'context');

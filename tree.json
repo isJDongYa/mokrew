@@ -29,6 +29,7 @@
     "@mokrew/growth.models.providers",
     "@mokrew/growth.models",
     "@mokrew/growth.agent",
+    "@mokrew/growth.diagnostics",
     "@mokrew/growth.sessions",
     "@mokrew/growth.document.docx",
     "@mokrew/growth.document.xlsx",

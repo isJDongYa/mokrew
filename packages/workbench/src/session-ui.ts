@@ -1,5 +1,7 @@
 import { providerModels, selectedModel, selectedProviderId, sessionPermissionMode } from '@mokrew/contracts/schema';
-import type { ApprovalTarget, ModelSelection, PermissionMode, Session, Turn, Workspace } from '@mokrew/contracts/schema';
+import type { ApprovalTarget, ModelSelection, PermissionMode, Receipt, Session, Turn, Workspace } from '@mokrew/contracts/schema';
+import { receiptLookupMs, sendConfirmationMs } from '@mokrew/contracts/diagnostics';
+import type { DiagnosticSnapshot, LiveDiagnostic } from '@mokrew/contracts/diagnostics';
 import type { ConversationReference } from '@mokrew/contracts/references';
 import type { SessionHome } from './workbench.js';
 import type { Label, Snapshot } from './workbench-ui.js';
@@ -7,6 +9,7 @@ import type { Label, Snapshot } from './workbench-ui.js';
 export type SendMode = 'send' | 'replace' | 'steer';
 export interface Submission {
   requestId: string;
+  submissionId?: string;
   mode: SendMode;
   workspace?: string;
   template?: string;
@@ -19,6 +22,7 @@ export interface DraftInput {
   references: ConversationReference[];
   replace?: { turnId: string; requestId: string };
   submission?: Submission;
+  pendingRequestId?: string;
   template?: string;
   permissionMode?: PermissionMode;
 }
@@ -75,8 +79,75 @@ export function prepareSubmission(value: DraftInput, mode: SendMode, createId: (
   home?: SessionHome, language?: string, turnId?: string): Submission {
   const saved = value.submission;
   if (saved?.mode === mode && saved.turnId === turnId) return saved;
-  return { requestId: createId(), mode, turnId, ...home, language, template: home ? value.template : undefined,
+  return { requestId: value.pendingRequestId ?? saved?.requestId ?? createId(), submissionId: createId(),
+    mode, turnId, ...home, language, template: home ? value.template : undefined,
     permissionMode: home ? composerPermission(value) : undefined };
+}
+
+export function withoutSubmission(value: DraftInput): DraftInput {
+  const { submission, ...draft } = value;
+  return submission ? { ...draft, pendingRequestId: submission.requestId } : draft;
+}
+
+export function submittingDraft(value: DraftInput, submission: Submission): DraftInput {
+  const draft = value.submission && value.submission !== submission ? withoutSubmission(value) : value;
+  return { ...draft, submission };
+}
+
+export async function confirmSubmission(send: (signal: AbortSignal) => Promise<Receipt>,
+  lookup: (signal: AbortSignal) => Promise<Receipt | undefined | null>, options: { reconcile?: boolean; signal?: AbortSignal } = {}): Promise<Receipt> {
+  const deadline = (duration: number) => {
+    const timeout = AbortSignal.timeout(duration);
+    return options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
+  };
+  const recover = () => lookup(deadline(receiptLookupMs)).catch(() => undefined);
+  if (options.reconcile) {
+    const accepted = await recover();
+    if (accepted) return accepted;
+  }
+  try { return await send(deadline(sendConfirmationMs)) }
+  catch (error) {
+    options.signal?.throwIfAborted();
+    const accepted = await recover();
+    if (accepted) return accepted;
+    throw error;
+  }
+}
+
+export type DiagnosticSource = Pick<Snapshot, 'cursor' | 'diagnostics'>;
+
+export class SessionDiagnosticView {
+  private sessionId?: string;
+  private tree?: string;
+  private boot?: string;
+  private after = 0;
+  private observed?: DiagnosticSnapshot;
+  private observedLocally = 0;
+
+  open(sessionId?: string, snapshot?: DiagnosticSource, submittedFrom?: DiagnosticSource): void {
+    const { tree, boot } = snapshot?.cursor ?? {};
+    if (sessionId === this.sessionId && tree === this.tree && boot === this.boot && !submittedFrom) return;
+    this.sessionId = sessionId;
+    this.tree = tree;
+    this.boot = boot;
+    const sameRuntime = submittedFrom?.cursor?.tree === tree && submittedFrom?.cursor?.boot === boot;
+    this.after = (sameRuntime ? submittedFrom?.diagnostics?.sequence : undefined) ?? snapshot?.diagnostics?.sequence ?? 0;
+  }
+
+  recent(sessionId?: string, snapshot?: DiagnosticSource): LiveDiagnostic | undefined {
+    this.open(sessionId, snapshot);
+    const source = snapshot?.diagnostics;
+    if (!sessionId || !source) return;
+    if (source !== this.observed) {
+      this.observed = source;
+      this.observedLocally = Date.now();
+    }
+    const now = source.observedAt + Date.now() - this.observedLocally;
+    return source.notices.findLast(item => item.scope.sessionId === sessionId
+      && item.sequence > this.after && item.expiresAt > now);
+  }
+
+  dismiss(sequence: number): void { this.after = Math.max(this.after, sequence) }
 }
 
 export function resolveSessionHome(workspaces: readonly Workspace[], defaultWorkspace?: string, home?: SessionHome): SessionHome {

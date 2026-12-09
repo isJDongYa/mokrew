@@ -204,6 +204,7 @@ export interface AssistantStep {
   reasoning?: string;
   tools: ToolCall[];
   continuation?: Record<string, unknown>;
+  continuationModel?: ModelSelection;
 }
 export interface SupplementStep { kind: 'supplement'; input: Input }
 export type Step = AssistantStep | SupplementStep;
@@ -221,9 +222,17 @@ export interface Turn {
   estimate?: number;
   inputBudget?: number;
   usage?: Usage;
-  error?: string;
+  retryRequestId?: string;
+  executionEntry?: import('./entries.js').EntryName;
   startedAt: string;
   endedAt?: string;
+}
+export function turnRequestId(turn: Turn): string { return turn.retryRequestId ?? turn.input.requestId }
+export function turnEntry(turn: Turn): Input['entry'] { return turn.executionEntry ?? turn.input.entry }
+export function resumableTurn(session?: Session): Turn | undefined {
+  if (!session || session.archive || session.activeTurnId || session.queue.length || session.replacement) return;
+  const turn = session.turns.at(-1);
+  return turn?.status === 'failed' && turn.stage === 'model' ? turn : undefined;
 }
 export type PermissionMode = 'read-only' | 'approval' | 'full';
 export type PromptLanguage = 'zh-CN' | 'en-US';
@@ -232,6 +241,7 @@ export interface HistorySummary {
   /** Inclusive message-block indexes in the first and last turn. Block 0 is the opening input. */
   blocks?: { first: number; last: number };
   sourceVersion: string;
+  evidenceVersion?: number;
   sourceSummaries?: string[];
   text: string;
 }
@@ -266,6 +276,7 @@ export function canAssociateWorkspace(session: Session): boolean {
 export interface Receipt {
   sessionId: string;
   requestId: string;
+  submissionId?: string;
   state: 'queued' | 'active' | 'supplement' | 'applied' | 'cancelled' | 'complete' | 'failed';
   turnId?: string;
 }
@@ -287,7 +298,8 @@ export interface Draft {
   references: ConversationReference[];
   copyFrom?: { turnId: string; requestId: string };
   secret?: string;
-  submission?: { version: number; requestId: string };
+  submission?: { version: number; requestId: string; submissionId?: string };
+  pendingRequestId?: string;
 }
 
 export interface WorkbenchRecord {
@@ -301,6 +313,7 @@ export interface WorkbenchRecord {
 }
 
 export interface State {
+  conversationEvidenceVersion?: number;
   workbench?: WorkbenchRecord[];
   approvals?: ApprovalRule[];
   environment?: import('./programs.js').EnvironmentPreferences;
@@ -393,6 +406,7 @@ export interface ContextOptions {
   budget?: number;
   onDelta?: (text: string) => void;
   onReasoning?: (fullText: string) => void;
+  onModelProgress?: (outputStarted?: boolean) => void;
   signal: AbortSignal;
 }
 

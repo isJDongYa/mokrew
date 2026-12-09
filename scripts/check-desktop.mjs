@@ -9452,10 +9452,13 @@ try {
   const desktopApprovalDraft = 'Keep this draft while reviewing the operation.';
   const keepPeerRunning = 'Hold the desktop peer turn.';
   const stopDesktopPeer = 'Stop the desktop peer turn.';
+  const desktopDiagnosticInput = 'Run the desktop diagnostic fixture.';
+  const desktopDiagnosticMessage = 'Desktop fixture provider rejected this request.';
   let desktopPeerTurn;
   let approvalToolCalls = 0;
   let continueThought;
   let finishReply;
+  let desktopDiagnosticRequests = 0;
   modelServer = createServer(async (request, response) => {
     if (request.url?.startsWith('/approval/v1/')) {
       try {
@@ -9497,7 +9500,19 @@ try {
       response.end(JSON.stringify({ data: [{ id: 'desktop-reasoning', supports_reasoning: true }] }));
       return;
     }
-    request.resume();
+    const chunks = [];
+    for await (const chunk of request) chunks.push(chunk);
+    if (Buffer.concat(chunks).toString().includes(desktopDiagnosticInput)) {
+      if (++desktopDiagnosticRequests === 1) {
+        response.writeHead(401, { 'content-type': 'application/json' });
+        response.end(JSON.stringify({ error: { message: desktopDiagnosticMessage } }));
+      } else {
+        response.writeHead(200, { 'content-type': 'text/event-stream' });
+        response.end([{ type: 'response.output_text.delta', delta: 'Desktop generation recovered.' }, { type: 'response.completed' }]
+          .map(frame => 'data: ' + JSON.stringify(frame) + '\n\n').join(''));
+      }
+      return;
+    }
     response.writeHead(200, { 'content-type': 'text/event-stream' });
     const write = value => response.write('data: ' + JSON.stringify(value) + '\n\n');
     write({ type: 'response.reasoning_summary_text.delta', output_index: 0, summary_index: 0, delta: firstThought });
@@ -9562,6 +9577,23 @@ try {
   await setPermission('只读', 'read-only');
   assert.equal((await host.runtime.dispatch('session.show', { id: firstChat.id })).permissionMode, 'read-only');
   console.log('Desktop verified workspace draft permission choices and switching a running chat without affecting another chat');
+
+  const diagnosticChat = await host.runtime.dispatch('session.new', { name: 'Desktop diagnostics', workspace: firstChat.workspaceId });
+  await host.runtime.dispatch('model.use', { session: diagnosticChat.id, modelId: 'desktop-reasoning' });
+  await until(() => evaluate(`Boolean(document.querySelector('[data-session="${diagnosticChat.id}"] .tree-label'))`), 'desktop diagnostic fixture appears');
+  await selectChat(diagnosticChat.id);
+  await host.runtime.dispatch('message.send', { session: diagnosticChat.id, text: desktopDiagnosticInput });
+  const diagnosticText = `document.querySelector('.session-diagnostic:not([hidden]) .session-diagnostic-text')?.textContent ?? ''`;
+  await until(() => evaluate(`(${diagnosticText}).includes(${JSON.stringify(desktopDiagnosticMessage)})`), 'desktop shows the live diagnostic');
+  await selectChat(firstChat.id);
+  await selectChat(diagnosticChat.id);
+  assert.equal(await evaluate(diagnosticText), '');
+  await evaluate(`document.querySelector('.session-recovery:not([hidden]) button').click()`);
+  await until(() => evaluate(`document.querySelector('.messages .response')?.textContent === 'Desktop generation recovered.'`),
+    'desktop resumes the failed step');
+  assert.equal((await host.runtime.dispatch('session.show', { id: diagnosticChat.id })).turns.length, 1);
+  await selectChat(firstChat.id);
+  console.log('Desktop verified temporary diagnostics and continuation in the original conversation turn');
 
   await host.runtime.dispatch('provider.set', { id: 'desktop-approval', protocol: 'openai-chat',
     url: 'http://127.0.0.1:' + modelServer.address().port + '/approval/v1' });

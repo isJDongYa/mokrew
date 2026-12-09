@@ -331,7 +331,6 @@ function collaborationOutput(display: ToolDisplay, tool: ToolCall, result: ToolR
     for (const item of [obj(turn.input), ...array(turn.steps).map(obj)]) {
       if (typeof item.text === 'string' && item.text.trim()) output.append(markdown(item.text));
     }
-    if (typeof turn.error === 'string') output.append(element('p', 'tool-error', turn.error));
     return output;
   }, integer(value.total));
   const replies = array(value.replies).filter((reply): reply is string => typeof reply === 'string' && Boolean(reply.trim()));

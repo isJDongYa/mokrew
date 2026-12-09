@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto';
+import { DiagnosticError, diagnosticMessage } from '@mokrew/contracts/diagnostics';
+import type { DiagnosticNotice, DiagnosticPublisher, DiagnosticReader } from '@mokrew/contracts/diagnostics';
 import type { Catalog } from '@mokrew/contracts/catalog';
 import type { Operations } from '@mokrew/contracts/operations';
 import { entryName } from '@mokrew/contracts/entries';
@@ -6,8 +8,10 @@ import type { Agent } from '@mokrew/growth.agent/agent';
 import { mimeOf } from '@mokrew/contracts/mime';
 import { reasoningFromContinuation } from '@mokrew/contracts/model-reasoning';
 import type { Resources } from '@mokrew/growth.resources/resources';
+import type { Models } from '@mokrew/growth.models/models';
 import type { AssistantStep, Input, ModelSelection, PermissionMode, Receipt, Session, Source, State, ToolCall, ToolResult, Turn } from '@mokrew/contracts/schema';
-import { canAssociateWorkspace, defaultPromptId, errorText, named, now, optionalString, record, selectedModel, sessionPermissionMode, string, workspaceByReference } from '@mokrew/contracts/schema';
+import { canAssociateWorkspace, defaultPromptId, errorText, named, now, optionalString, record, resumableTurn, selectedModel, sessionPermissionMode, string,
+  turnEntry, turnRequestId, workspaceByReference } from '@mokrew/contracts/schema';
 import { decoded, versionOf } from '@mokrew/contracts/file-text';
 import { referenceLabel, resourceReferenceIds, userPrompt } from '@mokrew/contracts/references';
 import type { FileEnvironment } from '@mokrew/contracts/environment';
@@ -163,7 +167,10 @@ export class Sessions {
     readonly toolkit: Pick<ToolKit, 'compactResult' | 'scope' | 'setOutput' | 'register' | 'path'>,
     readonly agent: Pick<Agent, 'request' | 'title' | 'tool'>,
     readonly files: Pick<FileEnvironment, 'statSync' | 'readFileSync'>,
-    readonly documentSelection: () => Pick<Documents, 'readReferenceSelection'> | undefined) {
+    readonly documentSelection: () => Pick<Documents, 'readReferenceSelection'> | undefined,
+    private readonly models: Pick<Models, 'validateSelection'>,
+    private readonly diagnostics: DiagnosticPublisher,
+    private readonly diagnosticReader: Pick<DiagnosticReader, 'forRequest'>) {
     toolkit.setOutput((context, _channel, chunk) => {
       const id = context.session.id;
       const prior = this.toolStreams.get(id);
@@ -175,6 +182,13 @@ export class Sessions {
     this.installLibraryTools();
   }
   private emit(): void { for (const listener of this.listeners) listener() }
+  private diagnosticScope(session: Session, turn: Turn) {
+    return { sessionId: session.id, turnId: turn.id, requestId: turnRequestId(turn) };
+  }
+  private notify(session: Session, turn: Turn, notice: Omit<DiagnosticNotice, 'scope'>): void {
+    this.diagnostics.publish({ ...notice, scope: this.diagnosticScope(session, turn) });
+  }
+  recentDiagnostic(requestId: string) { return this.diagnosticReader.forRequest(requestId) }
 
   subscribe(listener: () => void): () => void {
     this.listeners.add(listener);
@@ -279,7 +293,7 @@ export class Sessions {
       return { item, recorded: item.authorization };
     };
     if (decision === 'allow') {
-      const context: ToolContext = { session: source, entry: turn.input.entry, turnId, callId,
+      const context: ToolContext = { session: source, entry: turnEntry(turn), turnId, callId,
         callIndex: toolsIn(turn).indexOf(call), binding: call.binding, authorization: request, signal };
       let planned: PreparedTool;
       try { planned = await this.agent.tool(call.name, call.input, context) }
@@ -353,6 +367,7 @@ export class Sessions {
     const call = tools.find(tool => tool.state === 'running' || tool.state === 'permission')
       ?? tools.find(tool => tool.state === 'pending');
     return { receipt, status: turn?.status, stage: turn?.stage, toolName: call?.name,
+      diagnostic: this.recentDiagnostic(request),
       blocked: current(session)?.status === 'waiting' };
   }
   progress(request: string) {
@@ -413,6 +428,7 @@ export class Sessions {
     signal = new AbortController().signal): Promise<Receipt> {
     const data = record(args);
     const requestId = optionalString(data.requestId, '请求 ID') ?? randomUUID();
+    const submissionId = optionalString(data.submissionId, '草稿提交标识');
     const existing = receipt(this.store.read(), requestId);
     if (existing) return existing;
     if (data.text !== undefined && typeof data.text !== 'string') throw new Error('消息正文必须是文本');
@@ -454,7 +470,7 @@ export class Sessions {
       if (source.kind === 'session' && !delegation && session.parentId) throw new Error('平级协作的目标必须是普通会话');
       if (!text.trim() && !references.length) throw new Error('需要消息正文或引用');
       const input: Input = { requestId, text, references, referenceText: contents, at: now(), source, model,
-        entry: source.kind === 'user' ? entryName(data.clientEntry) : originating?.input.entry,
+        entry: source.kind === 'user' ? entryName(data.clientEntry) : originating && turnEntry(originating),
         prompt: userPrompt({ text, references, referenceText: contents, source }) };
       const nameFromFirstInput = mode === 'send' && session.name === unnamedSession
         && !session.turns.length && !session.queue.length && !next.receipts.some(item => item.sessionId === session.id);
@@ -462,7 +478,7 @@ export class Sessions {
       if (nameFromFirstInput) session.name = firstTitle(titleText);
       if (!reference) next.sessions.push(session);
       session.updatedAt = now();
-      const queued: Receipt = { sessionId: session.id, requestId, state: 'queued' };
+      const queued: Receipt = { sessionId: session.id, requestId, submissionId, state: 'queued' };
       const turn = current(session);
       if (turn?.status === 'waiting' && mode !== 'replace' && !(source.kind === 'session' && mode === 'send')) {
         throw new Error('请先处理当前会话的授权请求');
@@ -512,6 +528,46 @@ export class Sessions {
     }
     if (outcome.title) this.summarizeTitle(session.id, outcome.title);
     return outcome.receipt;
+  }
+
+  retry(args: Record<string, unknown>, signal: AbortSignal): Receipt {
+    const sessionId = this.get(reference(args)).id;
+    const turnId = string(args.turnId, '轮次 ID');
+    const requestId = string(args.requestId, '请求 ID');
+    signal.throwIfAborted();
+    const accepted = receipt(this.store.read(), requestId);
+    if (accepted) {
+      if (accepted.sessionId !== sessionId || accepted.turnId !== turnId) throw new Error('请求 ID 已用于其他操作');
+      return accepted;
+    }
+    const session = this.get(sessionId);
+    const previous = resumableTurn(session);
+    if (previous?.id !== turnId || this.stopping.has(sessionId)) throw new Error('轮次已变化，无法继续生成');
+    const selection = args.model === undefined ? undefined : this.models.validateSelection(args.model);
+    const outcome = this.store.write(next => {
+      const live = named(next.sessions, sessionId, '会话');
+      const turn = resumableTurn(live);
+      if (turn?.id !== turnId) throw new Error('轮次已变化，无法继续生成');
+      const model = selection ?? selectedModel(next, live.model);
+      if (!model) throw new DiagnosticError('model-configuration', '请先选择可用模型');
+      for (const step of turn.steps) {
+        if (step.kind === 'assistant' && step.continuation) step.continuationModel ??= turn.model;
+      }
+      turn.model = model;
+      if (selection) live.model = selection;
+      turn.status = 'running';
+      turn.retryRequestId = requestId;
+      turn.executionEntry = entryName(args.clientEntry) ?? turnEntry(turn);
+      delete turn.endedAt;
+      live.activeTurnId = turn.id;
+      live.updatedAt = now();
+      const resumed: Receipt = { sessionId, turnId, requestId, state: 'active' };
+      next.receipts.push(resumed);
+      return resumed;
+    });
+    this.diagnostics.clear(this.diagnosticScope(session, previous));
+    this.kick(sessionId);
+    return outcome;
   }
 
   private summarizeTitle(id: string, { selection, fallback, text }: { selection: ModelSelection; fallback: string; text: string }): void {
@@ -608,7 +664,7 @@ export class Sessions {
         }
         if (unknown) {
           for (const call of toolsIn(active)) if (call.state !== 'done') completeCall(call, interruptedTurn);
-          this.finish(next, live, active, 'failed', unknown.text);
+          this.finish(next, live, active, 'failed');
         } else active.status = waiting ? 'waiting' : 'running';
       });
     }
@@ -631,9 +687,15 @@ export class Sessions {
         if (this.closing) return;
         const session = this.store.read().sessions.find(entry => entry.id === id);
         const turn = session ? current(session) : undefined;
-        if (!turn) return;
+        if (!session || !turn) return;
         if (turn.status === 'stopping') this.finalizeStop(id, turn.id);
-        else this.change(id, turn.id, (next, live, active) => this.finish(next, live, active, 'failed', errorText(error)));
+        else {
+          this.change(id, turn.id, (next, live, active) => this.finish(next, live, active, 'failed'));
+          const code = error instanceof DiagnosticError ? error.code : 'round-failed';
+          this.notify(session, turn, { level: 'error', code, message: diagnosticMessage(error),
+            action: code === 'model-configuration' ? 'configure-model'
+              : turn.stage === 'model' ? 'retry-generation' : undefined });
+        }
       })
       .finally(() => {
         this.jobs.delete(id);
@@ -661,7 +723,7 @@ export class Sessions {
 
   private async requestModel(session: Session, turn: Turn, signal: AbortSignal): Promise<void> {
     const selection = turn.model;
-    if (!selection) throw new Error('请先选择可用模型');
+    if (!selection) throw new DiagnosticError('model-configuration', '请先选择可用模型');
     if (turn.supplements.length) {
       this.change(session.id, turn.id, (next, _live, active) => {
         for (const input of active.supplements.splice(0)) {
@@ -678,6 +740,7 @@ export class Sessions {
         active.inputBudget = context.inputBudget;
       });
       this.streams.set(session.id, stream);
+      for (const warning of context.warnings) this.notify(session, turn, warning);
     }, {
       onDelta: delta => {
         if (!signal.aborted) { stream.text += delta; this.emit() }
@@ -685,13 +748,15 @@ export class Sessions {
       onReasoning: reasoning => {
         if (!signal.aborted) { stream.reasoning = reasoning; this.emit() }
       },
-    });
+    }, () => this.notify(session, turn, { code: 'model-retrying', message: '模型请求中断，正在重试。', level: 'info' }));
     signal.throwIfAborted();
     if (!reply.text && !reply.calls.length) throw new Error('模型未返回文本或工具调用');
+    this.diagnostics.clear(this.diagnosticScope(session, turn), 'model-retrying');
     this.streams.delete(session.id);
     this.change(session.id, turn.id, (next, live, active) => {
       const step: AssistantStep = {
         kind: 'assistant', text: reply.text, reasoning: reply.reasoning, continuation: reply.continuation,
+        continuationModel: reply.continuation ? selection : undefined,
         tools: reply.calls.map(call => ({ ...call, state: 'pending' })),
       };
       active.steps.push(step);
@@ -713,7 +778,7 @@ export class Sessions {
       const call = currentStep.tools[index]!;
       if (call.state === 'done') continue;
       if (call.state !== 'pending') throw new Error('工具调用状态无效');
-      const context = { session: live, entry: snapshot.input.entry, turnId: turn.id, callId: call.id,
+      const context = { session: live, entry: turnEntry(snapshot), turnId: turn.id, callId: call.id,
         callIndex: toolsIn(snapshot).indexOf(call), binding: call.binding, authorization: call.authorization, signal };
       let planned: PreparedTool | undefined;
       let planningError: string | undefined;
@@ -772,11 +837,11 @@ export class Sessions {
         if ((signal.aborted || timedOut || interrupted) && (!planned.readOnly || !planned.canRetry)) {
           this.change(session.id, turn.id, (next, live, active) => {
             const outcome = timedOut ? 'timed-out' : signal.aborted ? 'cancelled' : 'interrupted';
-            const uncertain = unknownEffect(next, live, active, this.lastCall(active, index), outcome,
+            unknownEffect(next, live, active, this.lastCall(active, index), outcome,
               interrupted || partial || bounded.detailResource ? bounded : undefined);
             if (!signal.aborted) {
               for (const entry of toolsIn(active)) if (entry.state !== 'done') completeCall(entry, interruptedTurn);
-              this.finish(next, live, active, 'failed', uncertain.text);
+              this.finish(next, live, active, 'failed');
             }
           });
           if (!signal.aborted) return false;
@@ -803,23 +868,22 @@ export class Sessions {
     });
   }
 
-  private finish(next: State, session: Session, turn: Turn, state: 'complete' | 'failed' | 'stopped', error?: string): void {
+  private finish(next: State, session: Session, turn: Turn, state: 'complete' | 'failed' | 'stopped'): void {
     const output = this.streams.get(session.id);
-    if (state !== 'complete' && turn.stage === 'model' && output?.turnId === turn.id && output.reasoning?.trim()) {
+    if (state === 'stopped' && turn.stage === 'model' && output?.turnId === turn.id && output.reasoning?.trim()) {
       turn.steps.push({ kind: 'assistant', text: '', reasoning: output.reasoning, tools: [] });
     }
     turn.status = state;
-    turn.error = error;
     turn.endedAt = now();
     delete session.activeTurnId;
-    setReceipt(next, turn.input.requestId, state === 'stopped' ? 'cancelled' : state, turn.id);
+    setReceipt(next, turnRequestId(turn), state === 'stopped' ? 'cancelled' : state, turn.id);
     for (const input of turn.supplements.splice(0)) {
       setReceipt(next, input.requestId, 'cancelled', turn.id);
       turn.cancelledSupplements.push(input);
     }
   }
   private finalizeStop(id: string, turnId: string): void {
-    this.change(id, turnId, (next, session, turn) => {
+    const { scope, supplements } = this.change(id, turnId, (next, session, turn) => {
       for (const call of toolsIn(turn)) {
         if (call.state === 'uncertain' || (call.state === 'running' && !call.readOnly)) {
           unknownEffect(next, session, turn, call, call.uncertainty ?? 'cancelled');
@@ -828,7 +892,10 @@ export class Sessions {
         }
       }
       this.finish(next, session, turn, 'stopped');
+      return { scope: this.diagnosticScope(session, turn), supplements: turn.cancelledSupplements.length };
     });
+    this.diagnostics.clear(scope, 'model-retrying');
+    if (supplements) this.diagnostics.publish({ scope, code: 'supplement-cancelled', level: 'warning', message: '补充消息未送达模型。' });
   }
   stop(id: string, reason: PendingStop = '停用', turnId?: string): Promise<Session> {
     const session = this.get(id);
@@ -1067,8 +1134,12 @@ export const sessionOperations = {
   'session.archive.delete': (owner, args) => publicSession(owner.deleteArchived(reference(args))),
   'reference.validate': (owner, args, signal) => owner.validateReferences(args, signal),
   'message.send': (owner, args, signal) => owner.submit(args, undefined, false, undefined, signal),
+  'message.retry': (owner, args, signal) => owner.retry(args, signal),
   'message.progress': (owner, args) => owner.progress(string(args.id, '请求 ID')),
   'message.observe': (owner, args) => owner.observe(string(args.id, '请求 ID')),
   'message.receipt': (owner, args) => owner.receipt(string(args.requestId, '请求 ID'), args.optional === true),
-  'message.wait': async (owner, args, signal) => publicReceipt(await owner.waitRequest(string(args.requestId, '请求 ID'), signal)),
+  'message.wait': async (owner, args, signal) => {
+    const id = string(args.requestId, '请求 ID');
+    return { ...publicReceipt(await owner.waitRequest(id, signal)), diagnostic: owner.recentDiagnostic(id) };
+  },
 } satisfies Operations<Sessions>;

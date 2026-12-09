@@ -52,7 +52,7 @@ function sameInput(a: Input, b: Input): boolean {
 }
 
 function sameTranscript(a: Turn, b: Turn): boolean {
-  return a === b || a.id === b.id && a.status === b.status && a.error === b.error && sameInput(a.input, b.input)
+  return a === b || a.id === b.id && a.status === b.status && sameInput(a.input, b.input)
     && a.steps.length === b.steps.length && a.steps.every((step, index) => {
       const other = b.steps[index];
       return step === other || (step.kind === 'supplement' ? other?.kind === 'supplement' && sameInput(step.input, other.input)
@@ -151,15 +151,13 @@ export class ConversationBody {
       }
     }
     for (const input of turn.supplements) block(input.requestId, [{ text: tr('received'), tone: 'muted' }, ...this.request(input, width)], true);
-    for (const input of turn.cancelledSupplements) block(input.requestId,
-      [{ text: tr('replaceInterrupted'), tone: 'muted' }, ...this.request(input, width)], true);
+    for (const input of turn.cancelledSupplements) block(input.requestId, this.request(input, width), true);
     const stream = snapshot.streams[session.id];
     if (stream?.turnId === turn.id && turn.stage === 'model') {
       const index = String(turn.steps.length);
       thought(index, stream.reasoning);
       if (stream.text) block(turn.id + ':reply:' + index, this.prose(stream.text, width), true);
     }
-    if (turn.error && turn.status === 'failed') block(turn.id + ':error', this.prose(turn.error, width, 'danger'), true);
     if (['running', 'waiting', 'stopping'].includes(turn.status)
       && (turn.stage === 'model' && !(stream?.turnId === turn.id && stream.text) || turn.status === 'stopping')) {
       block(turn.id + ':progress', [progress(snapshot, session, turn, tr)], true);

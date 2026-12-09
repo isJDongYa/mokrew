@@ -1,6 +1,6 @@
 import { positive } from '@mokrew/contracts/file-text';
 import type { Session, Source, ToolResult, Turn } from '@mokrew/contracts/schema';
-import { optionalString, string } from '@mokrew/contracts/schema';
+import { optionalString, string, turnRequestId } from '@mokrew/contracts/schema';
 import type { PreparedTool, ToolContext } from '@mokrew/contracts/tool';
 import { tool } from '@mokrew/contracts/tool';
 import type { Sessions } from './sessions.js';
@@ -34,7 +34,7 @@ function transcript(target: Session, args: Args) {
   if (start < 0) throw new Error('找不到指定轮次');
   const selected = target.turns.slice(start, start + (exact ? 1 : limit));
   const turns = selected.map((turn, index) => ({
-    id: turn.id, number: start + index + 1, status: turn.status, error: turn.error,
+    id: turn.id, number: start + index + 1, status: turn.status,
     startedAt: turn.startedAt, endedAt: turn.endedAt, input: turn.input,
     steps: turn.steps.flatMap<{ role: string; text: string }>(step => step.kind === 'supplement' ? [{ role: 'input', ...step.input }]
       : step.text ? [{ role: 'assistant', text: step.text }] : []),
@@ -93,12 +93,13 @@ export function installSessionTools(owner: Sessions): void {
     if (receipt && receipt.session.id !== target.id) throw new Error('请求不属于指定会话');
     const turn = turnId ? target.turns.find(item => item.id === turnId) : target.turns.find(item => item.id === target.activeTurnId);
     if (turnId && !turn) throw new Error('找不到指定轮次');
-    const requestId = request ?? turn?.input.requestId ?? target.queue[0]?.requestId ?? target.turns.at(-1)?.input.requestId;
+    const latest = target.turns.at(-1);
+    const requestId = request ?? (turn ? turnRequestId(turn) : undefined) ?? target.queue[0]?.requestId ?? (latest ? turnRequestId(latest) : undefined);
     if (!requestId) return result({ sessionId: target.id, status: 'idle', replies: [] });
 
     const read = (state: ReturnType<Sessions['status']>) => ({
       sessionId: target.id, requestId, turnId: state.turn?.id, status: state.receipt.state,
-      turnStatus: state.turn?.status, error: state.turn?.error, replies: replies(state.turn),
+      turnStatus: state.turn?.status, replies: replies(state.turn),
     });
     const initial = receipt ?? owner.status(requestId);
     if (['complete', 'failed', 'cancelled', 'applied'].includes(initial.receipt.state)) return result(read(initial));

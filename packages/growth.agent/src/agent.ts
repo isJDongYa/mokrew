@@ -1,10 +1,12 @@
 import type { ContextBuilder } from './context.js';
 import type { Models } from '@mokrew/growth.models/models';
 import type { ContextOptions, ModelSelection, Session } from '@mokrew/contracts/schema';
-import { sessionPermissionMode } from '@mokrew/contracts/schema';
+import { sessionPermissionMode, turnEntry } from '@mokrew/contracts/schema';
+import { DiagnosticError, diagnosticMessage } from '@mokrew/contracts/diagnostics';
 import type { ToolKit } from '@mokrew/growth.tools/toolkit';
 import type { ToolContext } from '@mokrew/contracts/tool';
 import { calibrate, estimate, type InputEstimate } from './context-size.js';
+import { requestModelAttempt } from './model-attempt.js';
 
 export class Agent {
   private readonly inputEstimates = new Map<string, InputEstimate>();
@@ -19,19 +21,23 @@ export class Agent {
     readSession: () => Session, selection: ModelSelection, signal: AbortSignal,
     ready: (context: Awaited<ReturnType<ContextBuilder['build']>>) => void,
     output: Pick<ContextOptions, 'onDelta' | 'onReasoning' | 'budget'>,
+    onRetry?: () => void,
   ) {
-    const target = this.models.prepareRequest(selection);
+    let target: ReturnType<Models['prepareRequest']>;
+    try { target = this.models.prepareRequest(selection) }
+    catch (error) { throw new DiagnosticError('model-configuration', diagnosticMessage(error)) }
     const key = JSON.stringify([selection.providerId, selection.modelId]);
     const estimates = this.inputEstimates.get(key) ?? { conversation: 1, compression: 1 };
     this.inputEstimates.set(key, estimates);
     let session = readSession();
     for (;;) {
       const mode = sessionPermissionMode(session);
-      const entry = session.turns.find(turn => turn.id === session.activeTurnId)?.input.entry;
+      const turn = session.turns.find(turn => turn.id === session.activeTurnId);
+      const entry = turn && turnEntry(turn);
       const { inputBudget } = target.budget(output.budget === undefined ? undefined : { outputTokens: output.budget });
       const { tools, bindings } = await this.catalogue.requestCatalogue({ mode, session, entry, inputBudget }, signal);
       const context = await this.context.build(session, selection, target, tools, signal, async options => {
-        const reply = await target.request(options);
+        const reply = await requestModelAttempt(target.request, options);
         if (reply.usage?.input !== undefined) {
           estimates.compression = calibrate(estimates.compression, estimate(options.system, options.messages, options.tools), reply.usage.input);
         }
@@ -45,9 +51,9 @@ export class Agent {
         continue;
       }
       ready(context);
-      const reply = await target.request({
+      const reply = await requestModelAttempt(target.request, {
         select: selection, system: context.system, messages: context.messages, tools, signal, ...output, budget: context.outputBudget,
-      });
+      }, onRetry);
       if (reply.usage?.input !== undefined) {
         estimates.conversation = calibrate(estimates.conversation, estimate(context.system, context.messages, tools), reply.usage.input);
       }

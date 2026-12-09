@@ -20,6 +20,9 @@
   ],
   "needs": [
     {
+      "trait": { "id": "mokrew.diagnostics", "version": 1, "interaction": "mixed", "operations": ["snapshot", "forRequest", "subscribe"] }
+    },
+    {
       "trait": {
         "id": "mokrew.workspaces.operations",
         "version": 1,
@@ -128,6 +131,7 @@
           "session.archive.restore",
           "session.archive.delete",
           "message.send",
+          "message.retry",
           "reference.validate",
           "message.progress",
           "message.observe",

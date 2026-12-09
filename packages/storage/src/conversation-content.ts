@@ -1,6 +1,8 @@
 import type { ConversationReference } from '@mokrew/contracts/references';
 import { userPrompt } from '@mokrew/contracts/references';
 import type { AssistantStep, Input, Session, ToolCall, ToolResult, Turn, UncertainEffect } from '@mokrew/contracts/schema';
+import { obj } from '@mokrew/contracts/json-values';
+import { conversationEvidenceVersion } from '@mokrew/contracts/diagnostics';
 
 type ContentRef = { contentId: string };
 type StoredText = string | ContentRef;
@@ -22,6 +24,7 @@ type StoredEffect = Omit<UncertainEffect, 'input' | 'result'> & StoredPayload;
 type StoredStep = Omit<AssistantStep, 'tools'> & { tools: StoredCall[] } | { kind: 'supplement'; input: StoredInput };
 type StoredTurn = Omit<Turn, 'input' | 'steps' | 'supplements' | 'cancelledSupplements'> & {
   input: StoredInput; steps: StoredStep[]; supplements: StoredInput[]; cancelledSupplements: StoredInput[];
+  error?: string;
 };
 type SessionRecord = Omit<Session, 'turns'>;
 type StoredSession = Omit<SessionRecord, 'queue' | 'replacement'> & {
@@ -104,7 +107,8 @@ export function packTurn(turn: Turn, store: StoreText): StoredTurn {
 }
 
 export function unpackTurn(turn: StoredTurn, load: LoadText): Turn {
-  return { ...turn, input: unpackInput(turn.input, load), supplements: (turn.supplements ?? []).map(input => unpackInput(input, load)),
+  const { error: _legacyNotice, ...content } = turn;
+  return { ...content, input: unpackInput(turn.input, load), supplements: (turn.supplements ?? []).map(input => unpackInput(input, load)),
     cancelledSupplements: (turn.cancelledSupplements ?? []).map(input => unpackInput(input, load)),
     steps: turn.steps.map(step => step.kind === 'supplement' ? { ...step, input: unpackInput(step.input, load) }
       : { ...step, tools: step.tools.map(call => unpackCall(call, load)) }) };
@@ -118,6 +122,26 @@ export function packSession(session: SessionRecord, store: StoreText): StoredSes
 
 export function unpackSession(session: StoredSession, load: LoadText): SessionRecord {
   const { replacement, queue } = session;
-  return { ...session, queue: queue.map(input => unpackInput(input, load)),
+  return { ...session, summaries: session.summaries?.filter(item => item.evidenceVersion === conversationEvidenceVersion),
+    queue: queue.map(input => unpackInput(input, load)),
     replacement: replacement && { ...replacement, input: unpackInput(replacement.input, load) } };
+}
+
+export const collaborationReadTools = new Set(['session_read_turns', 'subtask_read_turns', 'session_wait', 'subtask_wait']);
+
+export function removeCopiedDiagnostics(result: ToolResult): ToolResult {
+  if (!result.ok) return result;
+  let body = obj(result.value);
+  if (result.value === undefined) {
+    try { body = obj(JSON.parse(result.text)) } catch { return result }
+  }
+  let changed = Object.hasOwn(body, 'error');
+  const { error: _notice, ...value } = body;
+  if (Array.isArray(value.turns)) value.turns = value.turns.map(turn => {
+    if (!Object.hasOwn(obj(turn), 'error')) return turn;
+    const { error: _notice, ...content } = obj(turn);
+    changed = true;
+    return content;
+  });
+  return changed ? { ...result, value, text: JSON.stringify(value) } : result;
 }

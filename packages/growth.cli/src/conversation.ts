@@ -1,5 +1,7 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import type { ApprovalTarget, Receipt, Session, ToolAuthorization, Turn } from '@mokrew/contracts/schema';
+import type { LiveDiagnostic } from '@mokrew/contracts/diagnostics';
+import { diagnosticMessage, sendConfirmationMs } from '@mokrew/contracts/diagnostics';
 import { sessionPermissionMode } from '@mokrew/contracts/schema';
 import type { Client } from '@mokrew/tree/transport';
 
@@ -22,6 +24,7 @@ interface Progress {
   stage?: Turn['stage'];
   toolName?: string;
   blocked?: boolean;
+  diagnostic?: LiveDiagnostic;
 }
 
 export function activeTurn(session?: Session) {
@@ -75,6 +78,7 @@ export function safeTerminal(text: string): string {
 }
 
 function progressLine(update: Progress) {
+  if (update.diagnostic?.code === 'model-retrying') return update.diagnostic.message;
   if (update.status === 'stopping') return '正在停止';
   if (update.receipt.state === 'queued') return '排队中';
   if (update.stage === 'tools') return update.toolName ? '正在执行 ' + update.toolName : '正在处理工具调用';
@@ -125,17 +129,19 @@ export async function waitForReply(client: Client, receipt: Receipt, json: boole
   const detach = new AbortController();
   const signal = AbortSignal.any([interrupted, detach.signal]);
   const display = liveDisplay(detach, json);
+  const deadline = () => AbortSignal.any([signal, AbortSignal.timeout(sendConfirmationMs)]);
   try {
     display.show(receipt.state === 'queued' ? '排队中' : '正在生成回复');
     const args = { id: receipt.requestId };
     for (;;) {
-      const progress = await client.call<Progress>('message.observe', args, signal);
+      const progress = await client.call<Progress>('message.observe', args, deadline());
       const { state } = progress.receipt;
       if (state === 'complete' || state === 'failed' || state === 'cancelled' || state === 'applied') {
-        const result = await client.call<RequestState>('message.receipt', { requestId: receipt.requestId }, signal);
+        const result = await client.call<RequestState>('message.receipt', { requestId: receipt.requestId }, deadline());
         const reply = replyText(result.turn);
-        const detail = { ...result.receipt, reply, error: result.turn?.error };
-        if (state === 'failed') return { data: detail, notice: result.turn?.error ?? '轮次失败', exit: 1 };
+        const diagnostic = progress.diagnostic;
+        const detail = { ...result.receipt, reply, diagnostic };
+        if (state === 'failed') return { data: detail, notice: diagnostic?.message ?? '轮次失败', exit: 1 };
         if (state === 'cancelled') return { data: detail, notice: '轮次已停止' };
         return { data: detail, text: reply };
       }
@@ -147,7 +153,8 @@ export async function waitForReply(client: Client, receipt: Receipt, json: boole
       await delay(300, undefined, { signal });
     }
   } catch (error) {
-    if (!signal.aborted) throw error;
+    if (!signal.aborted) return { data: { ...receipt, state: 'detached' },
+      notice: '已收到发送回执，但无法读取后续进度。可运行 mokrew session wait 继续等待。\n' + diagnosticMessage(error), exit: 1 };
     return { data: { ...receipt, state: 'detached' } };
   } finally { display.close() }
 }

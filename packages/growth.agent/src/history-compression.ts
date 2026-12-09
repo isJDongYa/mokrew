@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { conversationEvidenceVersion, DiagnosticError, diagnosticMessage } from '@mokrew/contracts/diagnostics';
 import type { ModelRequestBudget } from '@mokrew/contracts/model-providers';
 import type { ContextOptions, HistorySummary, ModelMessage, ModelReply, ModelSelection, Session, ToolDescription, Turn } from '@mokrew/contracts/schema';
 import { record, strings } from '@mokrew/contracts/schema';
@@ -42,7 +43,7 @@ function evidence(text: string, summary?: HistorySummary): Evidence {
 
 function rawEvidence({ turn, position }: HistoryBlock): Evidence {
   const step = turn.steps[position - 1];
-  if (!step) return evidence(JSON.stringify({ turnId: turn.id, status: turn.status, failure: turn.error,
+  if (!step) return evidence(JSON.stringify({ turnId: turn.id,
     input: turn.input.prompt, source: turn.input.source }));
   if (step.kind === 'supplement') return evidence(JSON.stringify({ turnId: turn.id, step: position,
     role: 'user', text: step.input.prompt, source: step.input.source }));
@@ -128,6 +129,7 @@ class History {
       else this.boundary.set(block.turn.id, { start: index, end: index + 1, turnIndex: this.boundary.size });
     }
     for (const summary of session.summaries ?? []) {
+      if (summary.evidenceVersion !== conversationEvidenceVersion) continue;
       const first = this.boundary.get(summary.turnIds[0]!);
       const last = this.boundary.get(summary.turnIds.at(-1)!);
       if (!first || !last || last.turnIndex < first.turnIndex) continue;
@@ -281,7 +283,7 @@ class Compression {
       if ('parts' in part) {
         const child = await this.run(part.span ?? span, part, attempted);
         if (part.span) {
-          const summary = { ...this.history.range(part.span), sourceVersion: this.history.version(part.span), ...child };
+          const summary = { ...this.history.range(part.span), sourceVersion: this.history.version(part.span), evidenceVersion: conversationEvidenceVersion, ...child };
           this.history.save(part.span, summary);
           sourceSummaries.push(summary.sourceVersion);
           lines.push(summaryEvidence(summary).text);
@@ -454,7 +456,7 @@ function planCompression(projection: Piece<ModelMessage[]>[], compression: Compr
   return best;
 }
 
-export async function projectHistory(options: Options): Promise<{ messages: ModelMessage[]; summaries: HistorySummary[] }> {
+export async function projectHistory(options: Options): Promise<{ messages: ModelMessage[]; summaries: HistorySummary[]; warning?: string }> {
   const { session, system, tools, signal, estimates, inputBudget } = options;
   const limit = Math.floor(inputBudget / estimates.conversation);
   const trigger = Math.floor(Math.floor(inputBudget * .88) / estimates.conversation);
@@ -471,7 +473,7 @@ export async function projectHistory(options: Options): Promise<{ messages: Mode
   if (size > trigger) {
     const required = options.blocks.filter(block => block.priority === 3).flatMap(block => block.messages);
     const floor = estimate(system, required, tools);
-    if (floor > limit) throw new Error(
+    if (floor > limit) throw new DiagnosticError('context-budget',
       `必要上下文估算 ${tokenEstimate(floor)} token，超出模型输入预算 ${inputBudget} token`);
     const target = Math.floor((Math.ceil(inputBudget * .25) - 1) / estimates.conversation);
     const goal = target - Math.min(96, Math.ceil(limit * .01));
@@ -484,11 +486,12 @@ export async function projectHistory(options: Options): Promise<{ messages: Mode
         signal.throwIfAborted();
         try {
           const result = await compression.run(job.span, job.call, attempted);
-          const summary: HistorySummary = { ...history.range(job.span), sourceVersion: history.version(job.span), ...result };
+          const summary: HistorySummary = { ...history.range(job.span), sourceVersion: history.version(job.span),
+            evidenceVersion: conversationEvidenceVersion, ...result };
           if (messageCost(summaryMessage(summary)) < job.removed) history.save(job.span, summary);
         } catch (error) {
           signal.throwIfAborted();
-          reason = error instanceof Error ? error.message : String(error);
+          reason = diagnosticMessage(error);
         }
       }
       projection = history.transcript();
@@ -501,6 +504,7 @@ export async function projectHistory(options: Options): Promise<{ messages: Mode
       plan = planCompression(projection, new Compression(history, options), size, goal, attempted);
     }
   }
-  if (size > limit) throw new Error(`上下文估算 ${tokenEstimate(size)} token，超出模型输入预算 ${inputBudget} token${reason ? '。摘要失败：' + reason : ''}`);
-  return { messages, summaries: history.summaries.map(piece => piece.value) };
+  if (size > limit) throw new DiagnosticError('context-budget',
+    `上下文估算 ${tokenEstimate(size)} token，超出模型输入预算 ${inputBudget} token${reason ? '。摘要失败：' + reason : ''}`);
+  return { messages, summaries: history.summaries.map(piece => piece.value), warning: reason && size > trigger ? reason : undefined };
 }

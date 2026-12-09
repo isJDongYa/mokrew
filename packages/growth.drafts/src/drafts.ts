@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { Draft, DraftKind, WorkbenchRecord } from '@mokrew/contracts/schema';
+import type { Draft, DraftKind, Receipt, WorkbenchRecord } from '@mokrew/contracts/schema';
 import { optionalString, record, string, strings } from '@mokrew/contracts/schema';
 import { mergeReferences, parseReferences, referenceKey } from '@mokrew/contracts/references';
 import type { Workspaces } from '@mokrew/contracts/catalog';
@@ -147,6 +147,7 @@ export class Drafts {
         draft.body = JSON.stringify({ ...previous, ...values }, null, 2);
       }
       draft.version = next.revision + 1;
+      if (kind === 'message' && draft.submission) draft.pendingRequestId = draft.submission.requestId;
       delete draft.submission;
       if (!existing) next.drafts.push(draft);
       return this.expose(draft);
@@ -157,28 +158,32 @@ export class Drafts {
     const data = record(args);
     const identity = this.identify(data);
     const { kind, target, slot } = identity;
-    const model = kind === 'message' && data.model !== undefined ? this.models.validateSelection(data.model) : undefined;
     const requestId = kind === 'message' ? optionalString(data.requestId, '请求 ID') : undefined;
     const draft = this.store.write(next => {
       const saved = next.drafts.find(item => sameTarget(item, identity));
       if (!saved) throw new Error('没有可提交的草稿');
       if (data.version !== undefined && data.version !== saved.version) throw new Error('草稿版本已变化');
-      if (requestId && next.receipts.some(receipt => receipt.requestId === requestId)) throw new Error('请求 ID 已有回执');
+      if (requestId && next.receipts.some(receipt => receipt.requestId === requestId)
+        && saved.pendingRequestId !== requestId && saved.submission?.requestId !== requestId) throw new Error('请求 ID 已有回执');
       if (requestId && saved.submission && saved.submission.requestId !== requestId) throw new Error('此草稿已有提交请求，请重试');
-      saved.submission ??= { version: saved.version, requestId: requestId ?? randomUUID() };
+      if (requestId && saved.pendingRequestId && saved.pendingRequestId !== requestId) throw new Error('请先确认上一条消息是否已送达');
+      saved.submission ??= { version: saved.version, requestId: requestId ?? saved.pendingRequestId ?? randomUUID() };
+      if (kind === 'message') saved.submission.submissionId ??= String(saved.version);
       return saved;
     });
     let result: unknown;
     if (kind === 'message') {
       const session = target !== 'new' && !target.startsWith('workspace:') ? target : undefined;
       const workspace = target.startsWith('workspace:') ? target.slice('workspace:'.length) : undefined;
-      result = await this.sessions.submit({ session, workspace,
+      const previous = this.store.read().receipts.find(item => item.requestId === draft.submission!.requestId);
+      result = previous ?? await this.sessions.submit({ session, workspace,
         text: draft.body, references: draft.references, language: data.language, permissionMode: data.permissionMode,
         requestId: draft.submission!.requestId,
+        submissionId: draft.submission!.submissionId,
         mode: data.replace === true ? 'replace' : 'send',
         commandDraft: { version: draft.version, slot },
         expectedTurnId: draft.copyFrom?.turnId, expectedInputId: draft.copyFrom?.requestId,
-      }, undefined, false, model, signal);
+      }, undefined, false, data.model === undefined ? undefined : this.models.validateSelection(data.model), signal);
     } else {
       const values = record(JSON.parse(draft.body));
       if (kind === 'provider') result = await this.models.setProvider({
@@ -187,6 +192,14 @@ export class Drafts {
       else result = this.settings.apply(values, target, draft.submission!.requestId);
     }
     this.store.write(next => {
+      if (kind === 'message' && draft.pendingRequestId && (result as Receipt).submissionId !== draft.submission?.submissionId) {
+        const pending = next.drafts.find(item => sameTarget(item, identity));
+        if (pending?.version === draft.version && pending.submission?.requestId === draft.submission?.requestId) {
+          delete pending.submission;
+          delete pending.pendingRequestId;
+        }
+        return;
+      }
       next.drafts = next.drafts.filter(item => !sameTarget(item, identity)
         || item.version !== draft.version || item.submission?.requestId !== draft.submission?.requestId);
     });

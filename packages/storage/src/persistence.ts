@@ -4,6 +4,7 @@ import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { obj } from '@mokrew/contracts/json-values';
 import type { State, WorkbenchRecord } from '@mokrew/contracts/schema';
+import { conversationEvidenceVersion } from '@mokrew/contracts/diagnostics';
 import { packEffect, packSession, packTurn, unpackEffect, unpackSession, unpackTurn } from './conversation-content.js';
 import type { storagePaths } from './paths.js';
 
@@ -47,7 +48,7 @@ function unpackWorkbench(row: WorkbenchRecord, load: (content: ContentRef) => st
 
 function initialState(): State {
   return {
-    version: 1, revision: 0, treeId: randomUUID(),
+    version: 1, revision: 0, treeId: randomUUID(), conversationEvidenceVersion,
     workspaces: [], sessions: [], providers: [], resources: [],
     receipts: [], drafts: [], effects: [], settings: {},
   };

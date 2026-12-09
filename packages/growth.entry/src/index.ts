@@ -1,4 +1,4 @@
-import { browser, documentState, environment, extensions, mcp, modelSnapshot, peers, resources, session, settings, templates, terminals, toolkit, workspace } from '@mokrew/contracts/domain';
+import { browser, diagnosticReader, documentState, environment, extensions, mcp, modelSnapshot, peers, resources, session, settings, templates, terminals, toolkit, workspace } from '@mokrew/contracts/domain';
 import { record } from '@mokrew/contracts/schema';
 import type { Operation } from '@mokrew/contracts/operations';
 import type { EntryName, EventCursor } from '@mokrew/contracts/entries';
@@ -15,6 +15,7 @@ function sources(wiring: Wiring) {
     model: wiring.use(modelSnapshot), toolkit: wiring.use(toolkit), session: wiring.use(session), settings: wiring.use(settings),
     mcp: wiring.use(mcp), browser: wiring.use(browser), terminals: wiring.use(terminals),
     peers: wiring.use(peers), extensions: wiring.use(extensions), documents: wiring.use(documentState), environment: wiring.use(environment),
+    diagnostics: wiring.use(diagnosticReader),
   };
 }
 type Sources = ReturnType<typeof sources>;
@@ -28,6 +29,7 @@ function project(state: Sources, version: string, data: Store, tree: Tree, actio
     mcpServers: state.mcp.list(), mcpInputs: state.mcp.inputs(),
     browser: state.browser.list(), externalBrowsers: state.browser.externalBrowsers(), ...state.terminals.snapshot(),
     peers: state.peers.display(), extensions: state.extensions.display(), environment: state.environment.snapshot(),
+    diagnostics: state.diagnostics.snapshot(),
     available: { actions, views: [...new Set(declarations.flatMap(growth => growth.views ?? []))],
       tools: state.toolkit.available().map(tool => tool.name), homeDraftSlots: true },
   };
@@ -57,9 +59,9 @@ export function start(wiring: Wiring, { tree, store, version }: GrowthContext): 
   };
   store.listeners.add(publish);
   const unsubscribe = [owner.session.subscribe(publish), owner.browser.subscribe(publish), owner.terminals.subscribe(publish),
-    owner.environment.subscribe(publish), owner.mcp.subscribe(publish)];
+    owner.environment.subscribe(publish), owner.mcp.subscribe(publish), owner.diagnostics.subscribe(publish)];
   const actions = new Map<string, Operation>();
-  const clientBound = new Set(['message.send', 'tool.catalog', 'tool.invoke']);
+  const clientBound = new Set(['message.send', 'message.retry', 'tool.catalog', 'tool.invoke']);
   const snapshot = () => ({ ...project(owner, version, store, tree, [...actions.keys()]), cursor: cursor() });
   for (const { trait: contract } of wiring.declaration.needs.filter(item => item.trait.id.endsWith('.operations'))) {
     const bound = wiring.use(contract as Trait<Record<string, Operation>>);

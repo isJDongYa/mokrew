@@ -54,6 +54,10 @@
       "types": "./src/domain.ts",
       "default": "./dist/domain.js"
     },
+    "./diagnostics": {
+      "types": "./src/diagnostics.ts",
+      "default": "./dist/diagnostics.js"
+    },
     "./entries": {
       "types": "./src/entries.ts",
       "default": "./dist/entries.js"

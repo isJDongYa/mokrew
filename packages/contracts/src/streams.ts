@@ -1,7 +1,7 @@
 import { obj } from './json-values.js';
 import type { Obj } from './json-values.js';
 
-export async function* jsonFrames(response: Response): AsyncGenerator<Obj> {
+export async function* jsonFrames(response: Response, onDone?: () => void): AsyncGenerator<Obj> {
   if (!response.headers.get('content-type')?.includes('text/event-stream')) {
     const value: unknown = await response.json();
     yield* (Array.isArray(value) ? value.map(obj) : [obj(value)]);
@@ -21,7 +21,8 @@ export async function* jsonFrames(response: Response): AsyncGenerator<Obj> {
       for (const part of parts) {
         const data = part.split(/\r?\n/).filter(line => line.startsWith('data:'))
           .map(line => line.slice(5).replace(/^ /, '')).join('\n');
-        if (!data || data === '[DONE]') continue;
+        if (!data) continue;
+        if (data === '[DONE]') { onDone?.(); return }
         yield obj(JSON.parse(data));
       }
       if (done) break;

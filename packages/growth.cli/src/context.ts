@@ -1,5 +1,6 @@
 import type { Draft, Session, Workspace } from '@mokrew/contracts/schema';
 import { providerModels, withDefaultThinking } from '@mokrew/contracts/schema';
+import { receiptLookupMs, sendConfirmationMs } from '@mokrew/contracts/diagnostics';
 import type { Client } from '@mokrew/tree/transport';
 import type { Snapshot } from '@mokrew/workbench/workbench-ui';
 import type { RequestState } from './conversation.js';
@@ -22,14 +23,19 @@ export class Context {
   }
 
   static async open(client: Client, profile: Profile, signal: AbortSignal, remote = false): Promise<Context> {
-    const load = async () => new Context(client, await client.call<Snapshot>('runtime.snapshot', {}, signal), profile, signal, remote);
+    const load = async () => new Context(client,
+      await client.call<Snapshot>('runtime.snapshot', {}, AbortSignal.any([signal, AbortSignal.timeout(sendConfirmationMs)])), profile, signal, remote);
     const context = await load();
     if (!context.page || !context.workspace) return context;
     const pending = context.state.submissions[context.page];
     if (!pending) return context;
-    const previous = await context.call<RequestState | null>('message.receipt', { requestId: pending.requestId, optional: true });
+    const lookup = AbortSignal.any([signal, AbortSignal.timeout(receiptLookupMs)]);
+    const previous = await client.call<RequestState | null>('message.receipt', { requestId: pending.requestId, optional: true }, lookup)
+      .catch(() => { signal.throwIfAborted(); return null });
     if (!previous) return context;
     const session = context.snapshot.sessions.find(item => item.id === previous.receipt.sessionId);
+    const draft = await context.draft();
+    if (draft.pendingRequestId === pending.requestId && previous.receipt.submissionId !== String(draft.version)) return context;
     profile.accept(context.snapshot.tree, context.workspace, context.page, previous.receipt, !context.session, session?.name);
     return load();
   }

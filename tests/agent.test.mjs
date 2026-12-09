@@ -10,6 +10,7 @@ import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { spawn as spawnTerminal } from 'node-pty';
+import { toolResultMime } from '../dist/tree/node_modules/@mokrew/contracts/dist/schema.js';
 import { RunningTree } from '../dist/tree/node_modules/@mokrew/tree/dist/startup.js';
 import { Host, storagePaths } from '../dist/tree/node_modules/@mokrew/tree/dist/transport.js';
 
@@ -78,6 +79,7 @@ async function fakeProvider(t, handler, title = () => text('')) {
       const body = JSON.parse(Buffer.concat(chunks).toString());
       const summarize = body.messages?.[0]?.content?.startsWith('根据第一条消息生成会话标题。');
       const reply = await (summarize ? title : handler)(body, request);
+      if (typeof reply === 'function') { reply(response); return }
       response.setHeader('content-type', 'text/event-stream');
       response.end(reply.map(frame => 'data: ' + JSON.stringify(frame) + '\n\n').join('') + 'data: [DONE]\n\n');
     } catch (error) {
@@ -110,6 +112,149 @@ async function choose(runtime, url) {
   await runtime.dispatch('provider.set', { id: 'local', protocol: 'openai-chat', url, key: 'fake-key', modelId: 'fixture' });
   await runtime.dispatch('model.use', { modelId: 'fixture' });
 }
+
+test('live generation failures stay out of history and a retry reuses the committed tool checkpoint', async t => {
+  const { runtime, folder } = runtimeFixture(t);
+  const workspace = await runtime.dispatch('workspace.add', { name: 'test1', path: folder });
+  const failure = 'The endpoint rejected this diagnostic fixture';
+  const requests = [];
+  const url = await fakeProvider(t, body => {
+    requests.push(body);
+    if (requests.length === 1) return called('file_write', { path: 'diagnostic-effect.txt', mode: 'create', content: 'one write' });
+    if (requests.length === 2) return response => {
+      response.writeHead(400, { 'content-type': 'application/json' });
+      response.end(JSON.stringify({ error: { message: failure + ' Bearer fake-key' } }));
+    };
+    return text('Resumed from the saved tool result.');
+  });
+  await choose(runtime, url);
+  const session = await runtime.dispatch('session.new', { name: 'Checkpoint', workspace: workspace.id, permissionMode: 'full' });
+  const sent = await runtime.dispatch('message.send', { session: session.id, text: 'Write the fixture and report back.', submissionId: 'original-draft' });
+  const failed = await runtime.dispatch('message.wait', { requestId: sent.requestId });
+  assert.equal(failed.receipt.state, 'failed');
+  assert.equal(failed.diagnostic.code, 'model-configuration');
+  assert.match(failed.diagnostic.message, new RegExp(failure));
+  assert.doesNotMatch(failed.diagnostic.message, /fake-key/u);
+  assert.equal(failed.turn.steps[0].tools[0].result.ok, true);
+  assert.equal(readFileSync(join(folder, 'diagnostic-effect.txt'), 'utf8'), 'one write');
+  assert.doesNotMatch(JSON.stringify(failed.turn), new RegExp(failure));
+  assert.doesNotMatch(JSON.stringify(runtime.store.read()), new RegExp(failure));
+  const snapshot = runtime.snapshot();
+  assert.equal(snapshot.diagnostics.notices.at(-1).scope.sessionId, session.id);
+  assert.doesNotMatch(JSON.stringify(snapshot.sessions), new RegExp(failure));
+  const peer = await runtime.dispatch('session.new', { name: 'Observer', workspace: workspace.id });
+  for (const name of ['session_read_turns', 'session_wait']) {
+    const report = await runtime.dispatch('tool.invoke', { name, session: peer.id, input: { session: session.id, turnId: failed.turn.id } });
+    assert.equal(report.ok, true);
+    assert.doesNotMatch(JSON.stringify(report), new RegExp(failure));
+  }
+  const args = { session: session.id, turnId: failed.turn.id, requestId: 'retry-checkpoint' };
+  const resumed = await runtime.dispatch('message.retry', args);
+  const repeated = await runtime.dispatch('message.retry', args);
+  assert.equal(repeated.turnId, resumed.turnId);
+  const complete = await runtime.dispatch('message.wait', { requestId: resumed.requestId });
+  assert.equal(complete.receipt.state, 'complete');
+  assert.equal(complete.turn.id, failed.turn.id);
+  assert.equal(complete.turn.steps.at(-1).text, 'Resumed from the saved tool result.');
+  assert.equal(requests.length, 3);
+  assert.deepEqual(requests[2].messages, requests[1].messages);
+  assert.doesNotMatch(JSON.stringify(requests[2]), new RegExp(failure));
+  const saved = await runtime.dispatch('session.show', { id: session.id });
+  assert.equal(saved.turns.length, 1);
+  assert.equal(saved.turns[0].steps.flatMap(step => step.tools ?? []).length, 1);
+  assert.equal((await runtime.dispatch('message.receipt', { requestId: sent.requestId })).receipt.state, 'failed');
+  assert.deepEqual(runtime.snapshot().diagnostics.notices, []);
+
+  const target = { kind: 'message', session: session.id };
+  const body = 'The draft edited after a lost confirmation.';
+  const edited = await runtime.dispatch('draft.edit', { ...target, body });
+  runtime.store.write(next => { next.drafts.find(item => item.target === session.id).pendingRequestId = sent.requestId });
+  const reconciled = await runtime.dispatch('draft.submit', {
+    ...target, version: edited.version, requestId: sent.requestId, model: { providerId: 'removed', modelId: 'removed' },
+  });
+  assert.equal(reconciled.submissionId, 'original-draft');
+  const kept = await runtime.dispatch('draft.show', target);
+  assert.equal(kept.body, body);
+  assert.equal(kept.pendingRequestId, undefined);
+  assert.equal((await runtime.dispatch('session.show', { id: session.id })).turns.length, 1);
+});
+
+test('a transient provider failure retries once before output and a partial reply requires explicit recovery', async t => {
+  const { runtime } = runtimeFixture(t);
+  const attempts = new Map();
+  const url = await fakeProvider(t, body => {
+    const input = userText(body.messages.at(-1).content);
+    const count = (attempts.get(input) ?? 0) + 1;
+    attempts.set(input, count);
+    if (input === 'partial stream') return response => {
+      response.writeHead(200, { 'content-type': 'text/event-stream' });
+      response.end('data: ' + JSON.stringify({ choices: [{ delta: { content: 'Unfinished fragment' } }] }) + '\n\n');
+    };
+    if (count === 1 || input === 'repeated outage') return response => {
+      response.writeHead(503, { 'content-type': 'application/json', 'retry-after': '0' });
+      response.end(JSON.stringify({ error: { message: 'Service warming up' } }));
+    };
+    return text('Ready after retry.');
+  });
+  await choose(runtime, url);
+  const session = await runtime.dispatch('session.new', { name: 'Transient requests' });
+  const send = async text => {
+    const receipt = await runtime.dispatch('message.send', { session: session.id, text });
+    return runtime.dispatch('message.wait', { requestId: receipt.requestId });
+  };
+  assert.equal((await send('no response yet')).turn.steps.at(-1).text, 'Ready after retry.');
+  assert.equal(attempts.get('no response yet'), 2);
+  const failed = await send('repeated outage');
+  assert.equal(failed.receipt.state, 'failed');
+  assert.match(failed.diagnostic.message, /Service warming up/u);
+  assert.equal(attempts.get('repeated outage'), 2);
+  const partial = await send('partial stream');
+  assert.equal(partial.receipt.state, 'failed');
+  assert.equal(partial.diagnostic.code, 'model-network');
+  assert.equal(attempts.get('partial stream'), 1);
+  assert.deepEqual(partial.turn.steps, []);
+});
+
+test('restarting removes legacy notices from turns, summary caches and stored collaboration output', async t => {
+  const { runtime, folder } = runtimeFixture(t);
+  const url = await fakeProvider(t, () => text('Original conversation evidence.'));
+  await choose(runtime, url);
+  const session = await runtime.dispatch('session.new', { name: 'Old conversation evidence' });
+  const sent = await runtime.dispatch('message.send', { session: session.id, text: 'Prepare an old history fixture' });
+  const completed = await runtime.dispatch('message.wait', { requestId: sent.requestId });
+  const value = { turns: [{ id: completed.turn.id, error: 'stale-runtime-notice', steps: [{ text: 'Read original evidence.' }] }] };
+  const full = { ok: true, value: { ...value, long: 'x'.repeat(80_000) } };
+  const asset = runtime.resources.create('old-collaboration.json', Buffer.from(JSON.stringify({ ...full, text: JSON.stringify(full.value) })),
+    { sessionId: session.id, workspaceId: session.workspaceId }, toolResultMime);
+  runtime.store.write(next => {
+    delete next.conversationEvidenceVersion;
+    const saved = next.sessions.find(item => item.id === session.id);
+    saved.summaries = [{ turnIds: [completed.turn.id], sourceVersion: 'old', text: 'stale-runtime-notice' }];
+    const turn = saved.turns[0];
+    turn.error = 'stale-runtime-notice';
+    turn.steps[0].tools = [
+      { id: 'old-inline', name: 'session_read_turns', input: {}, state: 'done', result: { ok: true, value, text: JSON.stringify(value) } },
+      { id: 'old-external', name: 'subtask_read_turns', input: {}, state: 'done',
+        result: { ok: true, text: JSON.stringify(value), detailResource: asset.id, resources: [asset.id] } },
+      { id: 'tool-failure', name: 'session_wait', input: {}, state: 'done', result: { ok: false, text: 'Genuine tool failure.' } },
+    ];
+  });
+  await runtime.close();
+  const reopened = new RunningTree(join(folder, 'data'));
+  try {
+    const saved = await reopened.dispatch('session.show', { id: session.id });
+    assert.doesNotMatch(JSON.stringify(saved), /stale-runtime-notice/u);
+    assert.deepEqual(saved.summaries, []);
+    const [inline, external, failure] = saved.turns[0].steps[0].tools;
+    assert.equal(inline.result.value.turns[0].steps[0].text, 'Read original evidence.');
+    assert.equal(external.result.detailResource, asset.id);
+    const resource = JSON.parse(reopened.resources.bytes(asset.id).toString());
+    assert.equal(resource.value.long.length, 80_000);
+    assert.doesNotMatch(JSON.stringify(resource), /stale-runtime-notice/u);
+    assert.equal(failure.result.text, 'Genuine tool failure.');
+    assert.deepEqual(reopened.snapshot().diagnostics.notices, []);
+  } finally { await reopened.close() }
+});
 
 test('provider settings use a local catalog, test drafts without saving, and allow explicitly keyless requests', async t => {
   const { runtime } = runtimeFixture(t);
@@ -406,7 +551,9 @@ test('directory system prompts retain their ID when moved and existing chats ren
   const deleted = await runtime.dispatch('message.send', { session: first.sessionId, text: 'Use the removed template' });
   const failed = await runtime.dispatch('message.wait', { requestId: deleted.requestId });
   assert.equal(failed.receipt.state, 'failed');
-  assert.match(failed.turn.error, /未找到模板/u);
+  assert.equal(failed.diagnostic.code, 'system-prompt');
+  assert.match(failed.diagnostic.message, /未找到模板/u);
+  assert.equal(Object.hasOwn(failed.turn, 'error'), false);
   assert.equal(prompts.length, 4);
 });
 

@@ -1,5 +1,7 @@
 import type { ContextOptions, HistorySummary, ImagePart, Input, ModelMessage, ModelReply, ModelSelection, PermissionMode, Session, ToolDescription, Turn } from '@mokrew/contracts/schema';
 import { sessionPermissionMode } from '@mokrew/contracts/schema';
+import { DiagnosticError, diagnosticMessage } from '@mokrew/contracts/diagnostics';
+import type { DiagnosticNotice } from '@mokrew/contracts/diagnostics';
 import { resourceReferenceIds } from '@mokrew/contracts/references';
 import { projectHistory, type HistoryBlock } from './history-compression.js';
 import { estimate, type InputEstimate } from './context-size.js';
@@ -31,7 +33,7 @@ export class ContextBuilder {
   }
 
   private history(session: Session, select: ModelSelection,
-    current: { turn?: Turn; input?: Input; mode: PermissionMode }, includeImages: boolean): HistoryBlock[] {
+    current: { turn?: Turn; input?: Input; mode: PermissionMode }, includeImages: boolean, imageUnavailable: () => void): HistoryBlock[] {
     const result: HistoryBlock[] = [];
     const userMessage = (input: Input) => this.inputMessage(session, input, includeImages,
       input === current.input ? current.mode : undefined);
@@ -55,19 +57,16 @@ export class ContextBuilder {
         if (!item.text && !item.tools.length && !item.continuation) continue;
         messages.push({
           role: 'assistant', text: item.text, calls: item.tools.map(({ id, name, input }) => ({ id, name, input })),
-          continuation: sameModel(turn.model, select) ? item.continuation : undefined,
+          continuation: sameModel(item.continuationModel ?? turn.model, select) ? item.continuation : undefined,
         });
         const previews = new Map<string, boolean>();
         for (const call of item.tools) {
           const scope = { sessionId: session.id, workspaceId: session.workspaceId };
           const original = call.result;
-          const imageUnavailable = !includeImages && turn === active
-            && original?.resources?.some(id => images.has(this.resources.get(id, scope).mime));
-          const resolved = imageUnavailable && original
-            ? { ...original, text: original.text + '\n当前模型不支持图像，请选择具有视觉能力的模型。' } : original;
+          if (!includeImages && turn === active && original?.resources?.some(id => images.has(this.resources.get(id, scope).mime))) imageUnavailable();
           messages.push({
             role: 'tool', callId: call.id, name: call.name,
-            result: resolved ?? { ok: false, text: call.state === 'uncertain' ? '操作结果不确定' : '调用在轮次结束前取消' },
+            result: original ?? { ok: false, failure: 'cancelled', text: call.state === 'uncertain' ? '操作结果不确定' : '调用在轮次结束前取消' },
           });
           if (includeImages && turn === active) {
             const desktop = desktopShots.has(call.name);
@@ -96,8 +95,11 @@ export class ContextBuilder {
   async build(session: Session, select: ModelSelection, target: Pick<ReturnType<Models['prepareRequest']>, 'model' | 'budget'>,
     tools: ToolDescription[], signal: AbortSignal, summarize: (options: ContextOptions) => Promise<ModelReply>,
     estimates: InputEstimate = { conversation: 1, compression: 1 }, output?: number):
-  Promise<{ system: string; messages: ModelMessage[]; estimate: number; inputBudget: number; outputBudget: number; summaries: HistorySummary[] }> {
-    const system = this.renderSystemPrompt(session);
+  Promise<{ system: string; messages: ModelMessage[]; estimate: number; inputBudget: number; outputBudget: number; summaries: HistorySummary[];
+    warnings: Omit<DiagnosticNotice, 'scope'>[] }> {
+    let system: string;
+    try { system = this.renderSystemPrompt(session) }
+    catch (error) { throw new DiagnosticError('system-prompt', diagnosticMessage(error)) }
     const active = session.turns.find(turn => turn.id === session.activeTurnId);
     const turn = active ?? session.turns.at(-1);
     const current = { turn, input: turn?.steps.findLast(step => step.kind === 'supplement')?.input ?? turn?.input,
@@ -108,14 +110,20 @@ export class ContextBuilder {
       const scope = { workspaceId: session.workspaceId, sessionId: session.id };
       const inputs = active ? [active.input, ...active.steps.flatMap(step => step.kind === 'supplement' ? [step.input] : [])] : [];
       if (inputs.some(input => resourceReferenceIds(input.references).some(id => images.has(this.resources.get(id, scope).mime)))) {
-        throw new Error('此模型不支持图像引用，请选择有视觉能力的模型');
+        throw new DiagnosticError('model-configuration', '此模型不支持图像引用，请选择有视觉能力的模型');
       }
     }
-    const blocks = this.history(session, select, current, model.vision !== false);
-    const { messages, summaries } = await projectHistory({ session, select, signal, system, tools, blocks,
+    let withheldImage = false;
+    const blocks = this.history(session, select, current, model.vision !== false, () => { withheldImage = true });
+    const { messages, summaries, warning } = await projectHistory({ session, select, signal, system, tools, blocks,
       inputBudget, compressionBudget: summaryTokens => target.budget({ summaryTokens }),
       outputLimit: Math.min(outputBudget, 1500), request: summarize, estimates });
+    const warnings: Omit<DiagnosticNotice, 'scope'>[] = [];
+    if (withheldImage) warnings.push({ code: 'tool-image-unavailable', level: 'warning', action: 'configure-model',
+      message: '工具已生成图像。当前模型不支持图像，可在工具详情查看。' });
+    if (warning) warnings.push({ code: 'history-compression', level: 'warning',
+      message: '本轮沿用可用历史，未能完成压缩 · ' + warning });
     return { system, messages, estimate: Math.ceil(estimate(system, messages, tools) * estimates.conversation),
-      inputBudget, outputBudget, summaries };
+      inputBudget, outputBudget, summaries, warnings };
   }
 }

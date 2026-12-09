@@ -1,0 +1,14 @@
+{
+  "id": "mokrew.diagnostics",
+  "version": "0.5.0",
+  "entry": "./dist/index.js",
+  "provides": [
+    { "id": "mokrew.diagnostics.publish", "version": 1, "interaction": "call", "operations": ["publish", "clear"] },
+    { "id": "mokrew.diagnostics", "version": 1, "interaction": "mixed", "operations": ["snapshot", "forRequest", "subscribe"] }
+  ],
+  "needs": [],
+  "environment": [],
+  "dependencies": [],
+  "optionalDependencies": [],
+  "actions": []
+}

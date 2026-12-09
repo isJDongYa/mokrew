@@ -1,7 +1,8 @@
 import { defaultAppearance, readAppearance, readEditorModes, readTypography } from '@mokrew/contracts/appearance';
 import type { EditorFormat, EditorMode, TypographyPreferences } from '@mokrew/contracts/appearance';
 import type { FileKind } from '@mokrew/contracts/file-format';
-import { resolveSessionHome } from '@mokrew/workbench/session-ui';
+import { resolveSessionHome, SessionDiagnosticView, withoutSubmission } from '@mokrew/workbench/session-ui';
+import type { DiagnosticSource } from '@mokrew/workbench/session-ui';
 import { officePasswordRequiredCode, pdfCertificateRequiredCode, pdfExternalXrefRequiredCode, pdfPasswordRequiredCode } from '@mokrew/contracts/pdf-protection';
 import { isOfficeSaveConflictCode } from '@mokrew/contracts/document-version';
 import { requestDocumentPassword, requestPdfCertificate } from './pdf-protection.js';
@@ -16,6 +17,7 @@ import type { EventCursor } from '@mokrew/contracts/entries';
 import { browserSearchEngine } from '@mokrew/contracts/browser-search';
 import { obj } from '@mokrew/contracts/json-values';
 import { errorText } from '@mokrew/contracts/schema';
+import { diagnosticMessage, sendConfirmationMs } from '@mokrew/contracts/diagnostics';
 import { availableViews, say, viewTab } from '@mokrew/workbench/workbench-ui';
 import type { Language, Label, Snapshot } from '@mokrew/workbench/workbench-ui';
 import type { Resource, ResultView, Session, ToolResult, WorkbenchRecord } from '@mokrew/contracts/schema';
@@ -146,6 +148,8 @@ export class Workbench {
     return headers;
   }
   state?: Snapshot;
+  readonly sessionDiagnostics = new SessionDiagnosticView();
+  private composerScope?: string;
   private layout: WindowLayout = graphicalLayout();
   private content: WindowContent = { editors: {} };
   language: Language = retained('mokrew-language', defaultAppearance.language);
@@ -221,7 +225,7 @@ export class Workbench {
     const write = (queued?.catch(() => null) ?? Promise.resolve(null))
       .then(previous => this.api<WorkbenchRecord | null>('workbench.save', { kind, slot, ...scope, value: JSON.parse(serialized),
         editorRevision: scope.file ? previous?.revision ?? 0 : undefined },
-        undefined, kind === 'composer'));
+        kind === 'composer' ? AbortSignal.timeout(sendConfirmationMs) : undefined, kind === 'composer'));
     this.writes.set(id, write);
     void write.catch(() => { if (this.writes.get(id) === write) this.storedValues.delete(id); });
     return write;
@@ -304,13 +308,15 @@ export class Workbench {
     }
     return entry;
   }
+  isCurrentComposer(key: string): boolean { return this.composerScope === key }
   async validateDraftReferences(key: string, items: ConversationReference[]): Promise<ConversationReference[]> {
     if (!items.length) return [];
     const draft = this.draft(key);
     draft.validatingReferences = (draft.validatingReferences ?? 0) + 1;
     draft.update?.();
     try {
-      return await this.api<ConversationReference[]>('reference.validate', { ...this.recordScope(key), references: parseReferences(items) });
+      return await this.api<ConversationReference[]>('reference.validate', { ...this.recordScope(key), references: parseReferences(items) },
+        AbortSignal.timeout(sendConfirmationMs));
     } finally {
       draft.validatingReferences -= 1;
       draft.update?.();
@@ -328,7 +334,7 @@ export class Workbench {
     if ((current?.id ?? this.homeDraftKey()) !== key || entry.pending
       || current?.turns.some(turn => turn.id === current.activeTurnId && turn.status === 'waiting')) return;
     const value = mergeReferences(entry.value.references, references);
-    this.putDraft(key, { ...entry.value, references: value, submission: undefined });
+    this.putDraft(key, { ...withoutSubmission(entry.value), references: value });
     if (!this.compact && !this.layout.maximized && !occupiedDocks(this.layout).some(dock => dock.window === 'session')) {
       this.mutate({ type: 'show', window: 'session' });
     }
@@ -346,7 +352,7 @@ export class Workbench {
   flushDraft(id: string, value = this.draft(id).value): Promise<WorkbenchRecord | null> {
     clearTimeout(this.pendingDrafts.get(id));
     this.pendingDrafts.delete(id);
-    const empty = !value.text && !value.references.length && !value.template && !value.permissionMode;
+    const empty = !value.text && !value.references.length && !value.template && !value.permissionMode && !value.pendingRequestId;
     return this.persist('composer', id, this.recordScope(id), empty ? null : { ...value, references: parseReferences(value.references) });
   }
   acceptDraft(id: string): void {
@@ -429,7 +435,7 @@ export class Workbench {
     return JSON.parse(result.text) as T;
   }
   alert(message: unknown): void {
-    notice.textContent = message instanceof Error ? message.message : String(message);
+    notice.textContent = diagnosticMessage(message);
     if (this.timer) clearTimeout(this.timer);
     this.timer = window.setTimeout(() => { notice.textContent = '' }, 5000);
   }
@@ -582,7 +588,7 @@ export class Workbench {
   }
   private async read(): Promise<void> {
     const fontRevision = this.fontRevision;
-    const snapshot = await this.api<Snapshot>('runtime.snapshot');
+    const snapshot = await this.api<Snapshot>('runtime.snapshot', {}, AbortSignal.timeout(sendConfirmationMs));
     const previous = this.activeSession();
     const home = this.sessionHome();
     this.state = snapshot;
@@ -695,6 +701,7 @@ export class Workbench {
               consume(value);
             }
           } finally { await reader.cancel().catch(() => undefined); reader.releaseLock() }
+          if (!signal.signal.aborted) throw new Error(this.tr('eventConnectionFailed'));
         } catch {
           if (signal.signal.aborted) return;
           if (!localFonts) { this.offline = true; this.renderStatus() }
@@ -822,7 +829,7 @@ export class Workbench {
     if (owner.sessionId || owner.homeWorkspaceId !== target.workspace) this.afterEditorEdits(show);
     else show();
   }
-  async openSentSession(id: string, draftKey: string): Promise<void> {
+  async openSentSession(id: string, draftKey: string, submittedFrom?: DiagnosticSource): Promise<void> {
     await this.refresh();
     if (!this.session(id)) await this.refresh();
     const session = this.session(id);
@@ -832,7 +839,11 @@ export class Workbench {
     if (workspaceRevealed || parentRevealed) this.saveFolds();
     const shouldOpen = () => !this.content.session && this.homeDraftKey() === draftKey
       && displayedDocks(this.layout, this.compact).some(dock => dock.window === 'session');
-    if (shouldOpen()) this.afterEditorEdits(() => { if (shouldOpen()) this.showSession(id); });
+    if (shouldOpen()) this.afterEditorEdits(() => {
+      if (!shouldOpen()) return;
+      this.sessionDiagnostics.open(id, this.state, submittedFrom);
+      this.showSession(id);
+    });
     else if (workspaceRevealed || parentRevealed) this.windows.get('sessions')?.panel.update?.();
   }
   private pickPdfExternalXref(file: string, workspace?: string): Promise<string | undefined> {
@@ -1694,6 +1705,13 @@ export class Workbench {
     }
     this.compact = innerWidth < compactWidth;
     const docks = displayedDocks(this.layout, this.compact);
+    const composerScope = docks.some(dock => dock.window === 'session') ? this.content.session ?? this.homeDraftKey() : undefined;
+    if (composerScope !== this.composerScope) {
+      const old = this.composerScope ? this.drafts.get(this.composerScope) : undefined;
+      if (old?.feedback) { clearTimeout(old.feedback.timer); delete old.feedback }
+      this.composerScope = composerScope;
+      if (!composerScope) this.sessionDiagnostics.open(undefined, this.state);
+    }
     this.renderActivity(); this.renderStatus();
     const nodes = document.createDocumentFragment();
     if (!docks.length) nodes.append(element('p', 'empty-dock-actions muted', this.tr('showWorkbenchWindow')));

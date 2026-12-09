@@ -24,6 +24,7 @@
         "session.archive.restore",
         "session.archive.delete",
         "message.send",
+        "message.retry",
         "reference.validate",
         "message.progress",
         "message.observe",
@@ -79,6 +80,15 @@
     }
   ],
   "needs": [
+    {
+      "trait": { "id": "mokrew.diagnostics.publish", "version": 1, "interaction": "call", "operations": ["publish", "clear"] }
+    },
+    {
+      "trait": { "id": "mokrew.diagnostics", "version": 1, "interaction": "mixed", "operations": ["snapshot", "forRequest", "subscribe"] }
+    },
+    {
+      "trait": { "id": "mokrew.model", "version": 1, "interaction": "mixed", "operations": ["validateSelection"] }
+    },
     {
       "trait": {
         "id": "mokrew.workspace",
@@ -255,6 +265,7 @@
     "session.archive.restore",
     "session.archive.delete",
     "message.send",
+    "message.retry",
     "reference.validate",
     "message.progress",
     "message.observe",

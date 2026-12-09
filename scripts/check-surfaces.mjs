@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { promisify } from 'node:util';
 import { spawn as pty } from 'node-pty';
 import { tuiScreen } from './tui-screen.mjs';
 import { Host } from '../dist/tree/node_modules/@mokrew/tree/dist/transport.js';
@@ -2025,11 +2026,17 @@ try {
     window.composerRequests = [];
     window.fetch = async (url, options) => {
       const message = url === '/api/action' && options?.body ? JSON.parse(options.body) : undefined;
+      if (message?.action === 'message.receipt' && window.dropReceipt
+        && message.args.requestId === window.composerRequests[0]) {
+        window.dropReceipt = false;
+        throw new TypeError('Fixture receipt lookup interrupted');
+      }
       if (message?.action !== 'message.send' || message.args.text !== ${JSON.stringify(retryText)}) return fetchAction(url, options);
       window.composerRequests.push(message.args.requestId);
       const response = await fetchAction(url, options);
       if (window.composerRequests.length === 1) {
         await new Promise(resolve => { window.dropComposerResponse = resolve });
+        window.dropReceipt = true;
         throw new TypeError('Fixture reply interrupted');
       }
       return response;
@@ -2288,9 +2295,9 @@ try {
     await fillComposer(input);
     await evaluate('document.querySelector(".composer-primary").click()');
   };
-  const errorsInConversation = () => evaluate(`Array.from(document.querySelectorAll('.turn-error[role="alert"]'), item => item.textContent)`);
+  const diagnostic = () => evaluate(`document.querySelector('.session-diagnostic:not([hidden]) .session-diagnostic-text')?.textContent ?? ''`);
   await sendFromComposer(rejectedModelInput);
-  await until(async () => (await errorsInConversation()).some(text => text.includes(rejectedModelMessage)),
+  await until(async () => (await diagnostic()).includes(rejectedModelMessage),
     'the conversation shows the model rejection from the HTTP response');
   await evaluate(`document.querySelector('.composer-thinking').click()`);
   assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('[role=menuitem]'), item => item.textContent)`),
@@ -2298,14 +2305,72 @@ try {
   await evaluate(`document.querySelector(${JSON.stringify(menuAction('max'))}).click()`);
   await until(() => evaluate(`document.querySelector('.composer-thinking').textContent === 'max'`), 'the catalog effort is selected');
   await sendFromComposer(rejectedEffortInput);
-  await until(async () => (await errorsInConversation()).includes(rejectedEffortMessage),
+  await until(async () => (await diagnostic()).includes(rejectedEffortMessage),
     'the conversation shows the thinking rejection from the streaming response');
+  assert.doesNotMatch(JSON.stringify(await runtime.dispatch('session.show', { id: errorChat.id })), /has been removed|is unsupported/u);
   await call('Page.reload', {});
   await until(() => evaluate('Boolean(document.querySelector("#activity [data-rail-view=sessions]"))'), 'the reloaded workbench is ready');
   await openChat(errorChat.id);
-  await until(async () => (await errorsInConversation()).length === 2, 'both exact errors are preserved on reload');
+  await until(() => evaluate(`Boolean(document.querySelector('.session-recovery:not([hidden]) button'))`), 'the failed step can be resumed after reload');
+  assert.equal(await diagnostic(), '');
+  await evaluate(`document.querySelector('.composer-thinking').click()`);
+  await evaluate(`document.querySelector(${JSON.stringify(menuAction('default'))}).click()`);
+  await until(() => evaluate(`document.querySelector('.composer-thinking').textContent === 'default'`), 'a valid reasoning level is selected');
+  await evaluate(`document.querySelector('.session-recovery button').click()`);
+  await until(async () => {
+    const chat = await runtime.dispatch('session.show', { id: errorChat.id });
+    return chat.turns.length === 2 && chat.turns.at(-1).status === 'complete';
+  }, 'resuming succeeds in the same turn');
   assert.equal(modelDirectoryLookups, 0);
-  console.log('Local provider catalog, model-specific effort, and persisted provider errors verified without remote directory requests');
+  console.log('Local provider catalog, live model errors, a clean transcript on reopen, and same-turn recovery verified');
+
+  const cliChat = await runtime.dispatch('session.new', { name: 'CLI diagnostics', workspace: workspace.id });
+  const cliEnv = { ...process.env, MOKREW_DATA_DIR: data, MOKREW_RUNTIME_URL: '', MOKREW_RUNTIME_TOKEN: '', MOKREW_CLI_CONTEXT: 'diagnostics' };
+  const execute = promisify(execFile);
+  const cli = async (exit, ...args) => {
+    const result = await execute(process.execPath, ['dist/tree/cli.js', ...args, '--json'], { env: cliEnv, timeout: 15_000 })
+      .catch(error => { assert.equal(error.code, exit, error.stderr); return error });
+    assert.equal(result.code ?? 0, exit);
+    return JSON.parse(result.stdout);
+  };
+  await cli(0, 'workspace', 'use', workspace.id);
+  await cli(0, 'session', 'use', cliChat.id);
+  await cli(0, 'message', rejectedModelInput);
+  const cliFailure = await cli(1, 'message', 'send');
+  assert.match(cliFailure.diagnostic.message, new RegExp(rejectedModelMessage));
+  assert.doesNotMatch(JSON.stringify(await cli(0, 'session', 'content')), /has been removed/u);
+  const alternate = outdated.models.find(item => item.id !== 'deepseek-flash');
+  assert.ok(alternate, 'the fixture provider offers a second model');
+  await cli(0, 'session', 'model', 'use', alternate.id);
+  assert.equal((await cli(0, 'session', 'retry')).turnId, cliFailure.turnId);
+  assert.equal((await runtime.dispatch('session.show', { id: cliChat.id })).turns[0].model.modelId, alternate.id);
+
+  const tuiChat = await runtime.dispatch('session.new', { name: 'TUI diagnostics', workspace: workspace.id });
+  const preferences = join(runtime.store.paths.tui, encodeURIComponent(runtime.snapshot().tree) + '.json');
+  mkdirSync(runtime.store.paths.tui, { recursive: true });
+  writeFileSync(preferences, JSON.stringify({ page: 'conversation', session: tuiChat.id, workspace: workspace.id, lang: 'zh-CN' }));
+  const launchTui = () => {
+    screen?.dispose();
+    tui = pty(process.execPath, ['dist/tree/cli.js', 'tui'], { cols: 130, rows: 25, name: 'xterm-256color', env: cliEnv });
+    screen = tuiScreen(tui, 130, 25);
+  };
+  const exitTui = async () => {
+    const completed = new Promise(resolve => tui.onExit(resolve));
+    tui.write(':quit\r');
+    const result = await Promise.race([completed, sleep(3000).then(() => { throw new Error('Diagnostic TUI did not exit') })]);
+    assert.equal(result.exitCode, 0);
+    tui = undefined;
+  };
+  launchTui();
+  await screen.wait(value => value.includes(tuiChat.name), 'TUI diagnostic chat is open');
+  await runtime.dispatch('message.send', { session: tuiChat.id, text: rejectedModelInput });
+  await screen.wait(value => value.includes(rejectedModelMessage), 'TUI shows the live provider diagnostic');
+  await exitTui();
+  launchTui();
+  await screen.wait(value => /Resume generation|继续生成/u.test(value), 'TUI can retry after reopening');
+  assert.doesNotMatch(screen.text(), /has been removed/u);
+  await exitTui();
+  console.log('CLI and TUI verified live diagnostics, clean transcripts and retry state');
 
   const customPrompt = await runtime.dispatch('template.save', {
     id: 'surface-prompt', name: 'Surface: prompt', language: 'en', body: 'Follow the surface prompt.',

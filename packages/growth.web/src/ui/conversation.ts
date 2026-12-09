@@ -1,6 +1,7 @@
-import type { Input, Session, ToolCall, Turn } from '@mokrew/contracts/schema';
+import type { Input, Receipt, Session, ToolCall, Turn } from '@mokrew/contracts/schema';
 import { referenceLabel } from '@mokrew/contracts/references';
-import { canAssociateWorkspace } from '@mokrew/contracts/schema';
+import { canAssociateWorkspace, resumableTurn } from '@mokrew/contracts/schema';
+import { confirmSubmission, withoutSubmission } from '@mokrew/workbench/session-ui';
 import { sessionTreeRows } from '@mokrew/workbench/workbench';
 import type { Tab } from '@mokrew/workbench/workbench';
 import { button, cursor, element, icon, updateIconButton } from './dom.js';
@@ -173,6 +174,7 @@ function templateButton(app: Workbench, options: () => {
 }
 
 function createSessionHome(app: Workbench, host: HTMLElement): Panel {
+  app.sessionDiagnostics.open(undefined, app.state);
   const home = app.sessionHome();
   const key = app.homeDraftKey(home);
   const wrapper = element('div', 'session session-home');
@@ -194,7 +196,7 @@ function createSessionHome(app: Workbench, host: HTMLElement): Panel {
     return {
       selected: draft.template,
       select: id => {
-        app.putDraft(key, { ...app.draft(key).value, template: id ?? undefined, submission: undefined });
+        app.putDraft(key, { ...withoutSubmission(app.draft(key).value), template: id ?? undefined });
         update();
       },
     };
@@ -400,6 +402,34 @@ export function createSessionView(app: Workbench, tab: Tab, host: HTMLElement): 
   const messages = element('div', 'messages');
   timeline.append(messages);
   const frame = element('div', 'composer-frame');
+  const notice = element('div', 'session-diagnostic');
+  const noticeText = element('span', 'session-diagnostic-text');
+  noticeText.setAttribute('role', 'status');
+  let noticeSequence = 0;
+  let resumeId: { turnId: string; requestId: string } | undefined;
+  let resuming = false;
+  const configure = button(app.tr('configureModel'), () => app.openManagement('settings', 'providers'), 'settings', 'flat-button');
+  configure.textContent = app.tr('configureModel');
+  const dismiss = button(app.tr('close'), () => { app.sessionDiagnostics.dismiss(noticeSequence); update() }, 'x');
+  notice.append(noticeText, configure, dismiss);
+  const recovery = element('div', 'session-recovery');
+  const resume = button(app.tr('resumeGeneration'), () => app.act(async () => {
+    const turn = resumableTurn(app.session(id));
+    if (!turn || resuming) return;
+    if (resumeId?.turnId !== turn.id) resumeId = { turnId: turn.id, requestId: crypto.randomUUID() };
+    const attempt = resumeId;
+    resuming = true;
+    update();
+    try {
+      await confirmSubmission(signal => app.api<Receipt>('message.retry', { session: id, ...attempt }, signal),
+        async signal => (await app.api<{ receipt: Receipt } | null>('message.receipt',
+          { requestId: attempt.requestId, optional: true }, signal))?.receipt);
+      resumeId = undefined;
+      await app.refresh();
+    } finally { resuming = false; update() }
+  }), 'rotate-ccw', 'flat-button');
+  resume.textContent = app.tr('resumeGeneration');
+  recovery.append(resume);
   const jump = button(app.tr('latest'), () => {
     timeline.scrollTop = timeline.scrollHeight; pinned = true; jump.hidden = true;
   }, 'arrow-down', 'follow');
@@ -412,7 +442,7 @@ export function createSessionView(app: Workbench, tab: Tab, host: HTMLElement): 
   });
   const approval = createApprovalCard(app);
   const mcpInput = createMcpInputCard(app);
-  frame.append(jump, queue, composer.feedback, composer.editor, approval.element, mcpInput.element);
+  frame.append(jump, queue, notice, recovery, composer.feedback, composer.editor, approval.element, mcpInput.element);
   wrapper.append(timeline, frame);
   const resize = new ResizeObserver(() => {
     if (wrapper.hasAttribute('data-longform')) return;
@@ -481,6 +511,14 @@ export function createSessionView(app: Workbench, tab: Tab, host: HTMLElement): 
       return;
     }
     frame.hidden = false;
+    const diagnostic = app.isCurrentComposer(id) ? app.sessionDiagnostics.recent(id, app.state) : undefined;
+    notice.hidden = !diagnostic;
+    notice.dataset.level = diagnostic?.level ?? '';
+    noticeSequence = diagnostic?.sequence ?? 0;
+    if (noticeText.textContent !== (diagnostic?.message ?? '')) noticeText.textContent = diagnostic?.message ?? '';
+    configure.hidden = diagnostic?.action !== 'configure-model';
+    recovery.hidden = !resumableTurn(session);
+    resume.disabled = resuming;
     const wasWaiting = wrapper.hasAttribute('data-approval-pending');
     const hadComposerFocus = composer.editor.contains(document.activeElement);
     const hadApprovalFocus = approval.element.contains(document.activeElement);
@@ -550,7 +588,7 @@ export function createSessionView(app: Workbench, tab: Tab, host: HTMLElement): 
         };
         for (const [index, step] of turn.steps.entries()) {
           if (step.kind === 'supplement') {
-            showUser(step.input, false, app.tr('included'));
+            showUser(step.input, false);
             continue;
           }
           if (step.reasoning?.trim()) showThought(index, step.reasoning, false);
@@ -574,16 +612,11 @@ export function createSessionView(app: Workbench, tab: Tab, host: HTMLElement): 
           }
         }
         for (const pending of turn.supplements) showUser(pending, false, app.tr('received'));
-        for (const cancelled of turn.cancelledSupplements) showUser(cancelled, false, app.tr('replaceInterrupted'));
+        for (const cancelled of turn.cancelledSupplements) showUser(cancelled, false);
         if (turn.id === stream?.turnId && turn.stage === 'model' && (turn.status === 'running' || turn.status === 'stopping')
           && (stream.text || stream.reasoning?.trim())) {
           if (stream.reasoning?.trim()) showThought(turn.steps.length, stream.reasoning, turn.status === 'running');
           if (stream.text) reply(turn.steps.length, stream.text, true);
-        }
-        if (turn.error) {
-          const error = element('div', 'turn-error danger', turn.error);
-          error.setAttribute('role', 'alert');
-          rows.push(error);
         }
         const actions = turnActions(app, session, turn);
         if (actions) rows.push(actions);

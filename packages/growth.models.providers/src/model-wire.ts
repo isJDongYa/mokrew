@@ -1,5 +1,6 @@
 import { jsonFrames } from '@mokrew/contracts/streams';
 import { randomUUID } from 'node:crypto';
+import { DiagnosticError, diagnosticMessage } from '@mokrew/contracts/diagnostics';
 import type { ModelOutputRequest, ModelRequestBudget, ProviderEndpoint } from '@mokrew/contracts/model-providers';
 import type { ContextOptions, Model, ModelCall, ModelMessage, ModelReply, Thinking, ToolResult, Usage } from '@mokrew/contracts/schema';
 import { joinReasoning, reasoningFromContinuation, reasoningParts } from '@mokrew/contracts/model-reasoning';
@@ -253,13 +254,29 @@ function orderedValues<T>(map: ReadonlyMap<number, T>): T[] {
   return [...map].sort(([left], [right]) => left - right).map(([, value]) => value);
 }
 
+async function* modelFrames(response: Response, signal: AbortSignal, onDone?: () => void): AsyncGenerator<Obj> {
+  try { yield* jsonFrames(response, onDone) }
+  catch (error) {
+    signal.throwIfAborted();
+    if (error instanceof TypeError) throw new DiagnosticError('model-network', '模型连接中断 · ' + diagnosticMessage(error), true);
+    throw error;
+  }
+}
+
 export async function complete(provider: ProviderEndpoint, key: string | undefined, model: Model, options: ContextOptions,
   request: (input: string | URL | Request, init?: RequestInit) => Promise<Response>): Promise<ModelReply> {
   const { url, body } = requestFor(provider, model, options);
-  const send = (body: string) => request(url, {
-    method: 'POST', headers: headersFor(provider, key, url), redirect: 'error',
-    body, signal: options.signal,
-  });
+  const send = async (body: string) => {
+    try {
+      return await request(url, {
+        method: 'POST', headers: headersFor(provider, key, url), redirect: 'error', body, signal: options.signal,
+      });
+    } catch (error) {
+      options.signal.throwIfAborted();
+      if (error instanceof TypeError) throw new DiagnosticError('model-network', '无法连接模型服务 · ' + diagnosticMessage(error), true);
+      throw error;
+    }
+  };
   const json = JSON.stringify(body);
   let response = await send(json);
   if (options.onReasoning && [400, 403, 422].includes(response.status)) {
@@ -285,12 +302,14 @@ export async function complete(provider: ProviderEndpoint, key: string | undefin
   const geminiCalls: ModelCall[] = [];
   const append = (delta: string) => {
     if (!delta) return;
+    options.onModelProgress?.(true);
     text += delta;
     options.onDelta?.(delta);
   };
   const updateReasoning = (value: string) => {
     if (value === reasoning) return;
     reasoning = value;
+    if (value) options.onModelProgress?.(true);
     options.onReasoning?.(reasoning);
   };
   const responseSections = (index: number, channel: ReasoningChannel) => {
@@ -314,11 +333,15 @@ export async function complete(provider: ProviderEndpoint, key: string | undefin
     joinReasoning(orderedValues(summary)) || joinReasoning(orderedValues(content)))));
   const publishAnthropicReasoning = () => updateReasoning(reasoningFromContinuation({ anthropicBlocks: orderedValues(parts) }) ?? '');
 
-  for await (const frame of jsonFrames(response)) {
+  const onDone = provider.protocol === 'openai-chat' ? () => { terminal = true } : undefined;
+  for await (const frame of modelFrames(response, options.signal, onDone)) {
     const type = str(frame.type);
     if (frame.error || type === 'error' || type === 'response.failed') {
-      throw new Error(providerErrorMessage(frame, key) || '模型服务返回错误');
+      const remote = obj(frame.error ?? obj(frame.response).error);
+      const transient = ['overloaded_error', 'server_error', 'rate_limit_error', 'rate_limit_exceeded'].includes(String(remote.code ?? remote.type));
+      throw new DiagnosticError('model-response', providerErrorMessage(frame, key) || '模型服务返回错误', transient);
     }
+    if (type !== 'ping' && Object.keys(frame).length) options.onModelProgress?.();
 
     switch (provider.protocol) {
       case 'openai-chat': {
@@ -331,6 +354,7 @@ export async function complete(provider: ProviderEndpoint, key: string | undefin
         if (thought) updateReasoning(choice.delta ? reasoning + thought : thought);
         append(stringOutput(message.content));
         array(message.tool_calls).forEach((entry, index) => {
+          options.onModelProgress?.(true);
           const item = obj(entry); const fn = obj(item.function);
           const slot = integer(item.index) ?? index;
           const call = partialCalls.get(slot) ?? { id: '', name: '', json: '' };
@@ -350,6 +374,7 @@ export async function complete(provider: ProviderEndpoint, key: string | undefin
         if (type === 'response.output_text.delta') append(str(frame.delta) ?? '');
         if (type === 'response.output_item.done' || type === 'response.output_item.added') {
           const item = obj(frame.item);
+          if (item.type === 'function_call') options.onModelProgress?.(true);
           parts.set(index, item);
           if (item.type === 'reasoning') {
             rememberReasoningItem(index, item);
@@ -367,6 +392,7 @@ export async function complete(provider: ProviderEndpoint, key: string | undefin
           publishResponseReasoning();
         }
         if (type === 'response.function_call_arguments.delta') {
+          options.onModelProgress?.(true);
           const item = parts.get(index) ?? {};
           item.arguments = (str(item.arguments) ?? '') + (str(frame.delta) ?? '');
           parts.set(index, item);
@@ -398,6 +424,7 @@ export async function complete(provider: ProviderEndpoint, key: string | undefin
         if (type === 'message_start') usage = mergeUsage(usage, usageOf(obj(frame.message).usage));
         if (type === 'content_block_start') {
           const block = obj(frame.content_block);
+          if (block.type === 'tool_use') options.onModelProgress?.(true);
           parts.set(index, block);
           if (block.type === 'text') append(str(block.text) ?? '');
           if (block.type === 'thinking') publishAnthropicReasoning();
@@ -410,6 +437,7 @@ export async function complete(provider: ProviderEndpoint, key: string | undefin
             block.text = (str(block.text) ?? '') + value;
             append(value);
           } else if (delta.type === 'input_json_delta') {
+            options.onModelProgress?.(true);
             block.partial = (str(block.partial) ?? '') + (str(delta.partial_json) ?? '');
           } else if (delta.type === 'thinking_delta') {
             block.type ??= 'thinking';
@@ -443,6 +471,7 @@ export async function complete(provider: ProviderEndpoint, key: string | undefin
           const call = obj(part.functionCall);
           geminiParts.push(part);
           if (typeof call.name === 'string') {
+            options.onModelProgress?.(true);
             geminiCalls.push({ id: str(call.id) ?? randomUUID(), name: call.name, input: inputOf(call.args) });
           } else if (part.thought === true) updateReasoning(reasoning + (str(part.text) ?? ''));
           else append(str(part.text) ?? '');
@@ -456,7 +485,7 @@ export async function complete(provider: ProviderEndpoint, key: string | undefin
       }
     }
   }
-  if (!terminal) throw new Error('模型连接在完成步骤前中断');
+  if (!terminal) throw new DiagnosticError('model-network', '模型连接在完成步骤前中断', true);
   const ordered = orderedValues(parts);
   const output = { text, reasoning: reasoning.trim() ? reasoning : undefined, usage };
   switch (provider.protocol) {
