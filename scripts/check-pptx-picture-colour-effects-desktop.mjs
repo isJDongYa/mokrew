@@ -54,7 +54,7 @@ export async function checkPptxPictureColourEffectsDesktop(context) {
 
   async function changeTheme(theme) {
     if (await evaluate('document.documentElement.dataset.theme') === theme) return;
-    await hit('open Management Center appearance settings', '#activity [data-rail-view="settings"]');
+    await hit('open Management Center appearance settings', '#activity [data-rail-view="account"]');
     const entry = '.management-home button[aria-label="设置"]';
     if (await evaluate(`Boolean(${ui(entry)})`)) await hit('open application settings', entry);
     const general = '.settings-tabs button[aria-label="常规"]';

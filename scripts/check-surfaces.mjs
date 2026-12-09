@@ -295,6 +295,16 @@ try {
   const management = action => evaluate(`document.querySelector(${JSON.stringify(action)}).click()`);
   const closeManagement = () => management('.management-header button:last-child');
   const backManagement = () => management('.management-header button:first-child');
+  const openLayouts = async () => {
+    await rail('account');
+    assert.equal(await evaluate('document.querySelector(".management-home").firstElementChild.querySelector(".account-identity strong")?.textContent'), '未登录');
+    await management('[data-management-focus=module-layout]');
+  };
+  const restoreLayout = async () => {
+    await openLayouts();
+    await management('.management-layout button[aria-label=恢复默认布局]');
+    await closeManagement();
+  };
   const pathPicker = 'document.querySelector(".path-picker[open]")';
   const pickerRow = name => `Array.from(${pathPicker}.querySelectorAll('.path-picker-row')).find(row => row.textContent === ${JSON.stringify(name)})`;
   const pickerAccept = pathPicker + '?.querySelector(".path-picker-accept")';
@@ -327,7 +337,7 @@ try {
   assert.equal(await evaluate('document.querySelector("[data-rail-view=sessions]").getAttribute("aria-pressed")'), 'true');
   await resize(1280, 900);
   await until(() => evaluate('innerWidth === 1280'), 'Web desktop width restored');
-  await rail('layout');
+  await restoreLayout();
   await until(() => evaluate('document.querySelectorAll(".dock").length === 2 && document.body.innerText.includes("Fixture Session")'), 'Web default Docks');
   assert.equal(await evaluate('document.querySelector(".session-workspace-select").value'), defaultId);
   const homeLayout = `(() => {
@@ -412,13 +422,14 @@ try {
   assert.equal(await evaluate('Math.round(document.querySelector("#activity .icon").getBoundingClientRect().width)'), 22);
   assert.deepEqual(await evaluate('Array.from(document.querySelectorAll(".navigator-head, .tabrow:not([hidden])"), row => row.getBoundingClientRect().height)'), [34, 34]);
   assert.equal(await evaluate('getComputedStyle(document.querySelector(".dock")).borderInlineEndWidth'), '0px');
-  assert.equal(await evaluate('document.querySelector("#activity [data-rail-view=layout]").getAttribute("aria-label")'), '恢复默认布局');
+  assert.deepEqual(await evaluate('[...document.querySelectorAll("#activity .rail-utility button")].map(button => button.dataset.railView)'), ['account']);
+  assert.ok(await evaluate('Boolean(document.querySelector("#activity .account-avatar .icon"))'), 'the signed-out Web client uses the default avatar');
   assert.equal(await evaluate('Boolean(document.querySelector("#activity [data-rail-view=browser], #activity [data-rail-view=external-browser-tabs]"))'), false);
   await evaluate('document.querySelector("#activity .rail-main button:last-of-type").focus()');
   await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Tab', windowsVirtualKeyCode: 9 });
   await call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Tab', windowsVirtualKeyCode: 9 });
-  assert.equal(await evaluate('document.activeElement.getAttribute("aria-label")'), '恢复默认布局');
-  await until(() => evaluate('document.querySelector("[role=tooltip]")?.textContent === "恢复默认布局"'), 'keyboard tooltip for the layout reset');
+  assert.equal(await evaluate('document.activeElement.getAttribute("aria-label")'), '管理中心');
+  await until(() => evaluate('document.querySelector("[role=tooltip]")?.textContent === "管理中心"'), 'keyboard tooltip for the management avatar');
   assert.ok(await evaluate('document.querySelector("[role=tooltip]").getBoundingClientRect().left >= document.activeElement.getBoundingClientRect().right'));
   await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', windowsVirtualKeyCode: 27 });
   await evaluate('document.querySelector(".composer button[aria-label=配置模型]").click()');
@@ -1386,13 +1397,26 @@ try {
   await rail('session');
   assert.deepEqual(await dockWidths(), initialWidths);
   await moveWindow('editor', centerDock);
-  await rail('layout');
+  await openLayouts();
+  await management('.management-layout button[aria-label=保存当前布局]');
+  await evaluate(`(() => {
+    const form = document.querySelector('.layout-name-form');
+    form.querySelector('input').value = 'Editor in the center';
+    form.requestSubmit();
+  })()`);
+  await management('.management-layout button[aria-label=恢复默认布局]');
+  await closeManagement();
   assert.equal(await dockId('sessions'), leftDock);
   assert.equal(await dockId('session'), centerDock);
   assert.equal(await dockId('editor'), undefined);
   assert.deepEqual(await evaluate('Array.from(document.querySelectorAll(".dock"), dock => dock.getBoundingClientRect().left)'), bounds);
   await call('Page.reload', {});
   await until(async () => await dockId('sessions') === leftDock && await dockId('session') === centerDock, 'the default layout stays restored after reload');
+  await openLayouts();
+  await management('.management-layout button[aria-label="应用布局 Editor in the center"]');
+  await closeManagement();
+  assert.equal(await dockId('editor-empty'), centerDock, 'the saved custom Dock placement survives reload');
+  await restoreLayout();
   await rail('editor');
   assert.equal(await dockId('editor-empty'), rightDock);
   await openChat();
@@ -1401,7 +1425,7 @@ try {
   await until(() => evaluate('window.monaco?.editor?.getModels().some(model => model.getValue().includes("// editor draft"))'), 'layout reset retains the open files and their drafts');
   await openFileTree();
 
-  await management('#activity [data-rail-view=settings]');
+  await management('#activity [data-rail-view=account]');
   await management('.management-home button[aria-label=设置]');
   await setting('常规');
   await until(() => evaluate('Boolean(document.querySelector("select[aria-label=语言]"))'), 'appearance settings');
@@ -1552,7 +1576,7 @@ try {
   await once(site, 'listening');
   const fixture = 'http://127.0.0.1:' + site.address().port;
   const externalModule = '.management-home button[aria-label="External browsers"]';
-  await management('#activity [data-rail-view=settings]');
+  await management('#activity [data-rail-view=account]');
   await management(externalModule);
   await until(() => evaluate('document.querySelector(".external-browser-settings input")?.value === "chrome://inspect/#remote-debugging"'),
     'management gives the browser setup address');
@@ -1618,7 +1642,7 @@ try {
   await resize(1280, 900);
   await call('Page.navigate', { url: host.address.url });
   await until(() => evaluate(`Boolean(${chatRow})`), 'the workspace tree receives the active conversation');
-  await management('#activity [data-rail-view=settings]');
+  await management('#activity [data-rail-view=account]');
   await management('.management-home button[aria-label=Settings]');
   await setting('Model providers');
   await until(() => evaluate('Boolean(document.querySelector("section[aria-label=Unconnected] [data-preset-id=deepseek]"))'),
@@ -1736,7 +1760,7 @@ try {
   await resize(440, 695);
   await until(() => evaluate('document.querySelectorAll(".dock").length === 1 && innerWidth === 440'), 'light narrow conversation');
   await shot('conversation-narrow-light');
-  await management('#activity [data-rail-view=settings]');
+  await management('#activity [data-rail-view=account]');
   await management('.management-home button[aria-label=Settings]');
   await setting('General');
   await evaluate('document.querySelector("button[aria-label=Dark]").click()');
@@ -2228,7 +2252,7 @@ try {
   assert.deepEqual(await draftContents(), { text: 'Default workspace draft', attachments: [] });
   console.log('Workspace homes keep separate text, image and file drafts across switching, failure and reload, and only send creates an Agent chat');
 
-  await management('#activity [data-rail-view=settings]');
+  await management('#activity [data-rail-view=account]');
   await management('.management-home button[aria-label=Settings]');
   await setting('Model providers');
   await management('.management-controls button[aria-label="Add custom provider"]');

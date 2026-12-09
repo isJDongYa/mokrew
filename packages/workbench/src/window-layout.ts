@@ -25,6 +25,11 @@ export interface WindowLayout {
   maximized?: DockNumber;
 }
 
+export interface WindowLayoutPreset {
+  name: string;
+  layout: WindowLayout;
+}
+
 export type WindowAction =
   | { type: 'show'; window: WindowKind; dock?: DockNumber }
   | { type: 'hide'; docks: DockNumber[] }
@@ -62,19 +67,41 @@ function validRect(rect: Rect): boolean {
     && rect.x + rect.width <= extent && rect.y + rect.height <= extent;
 }
 
-export function validWindowLayout(layout: WindowLayout): boolean {
-  if (!Array.isArray(layout.docks) || layout.docks.length !== dockNumbers.length || !layout.assignments) return false;
+export function validWindowLayout(value: unknown): value is WindowLayout {
+  if (!value || typeof value !== 'object') return false;
+  const layout = value as WindowLayout;
+  if (!Array.isArray(layout.docks) || layout.docks.length !== dockNumbers.length
+    || !layout.assignments || typeof layout.assignments !== 'object') return false;
   for (const window of Object.keys(defaultAssignments) as WindowKind[]) {
     if (!dockNumbers.includes(layout.assignments[window])) return false;
   }
-  if (layout.docks.some((dock, index) => dock.id !== dockNumbers[index] || dock.rect && !validRect(dock.rect)
-    || dock.window !== undefined && (!dock.rect || windowKind(dock.window) !== dock.window || layout.assignments[dock.window] !== dock.id))) return false;
+  if (layout.docks.some((dock, index) => !dock || dock.id !== dockNumbers[index]
+    || dock.rect !== undefined && (!dock.rect || !validRect(dock.rect))
+    || dock.window !== undefined && (!dock.rect || typeof dock.window !== 'string'
+      || windowKind(dock.window) !== dock.window || layout.assignments[dock.window] !== dock.id))) return false;
   const visible = occupiedDocks(layout);
   if (visible.length ? !visible.some(dock => dock.id === layout.focus) : layout.focus !== undefined) return false;
   if (layout.maximized !== undefined && !visible.some(dock => dock.id === layout.maximized)) return false;
   if (visible.length && visible.reduce((total, { rect }) => total + rect.width * rect.height, 0) !== extent * extent) return false;
   return visible.every(({ rect: a }, index) => visible.slice(index + 1).every(({ rect: b }) =>
     a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y));
+}
+
+export function captureWindowLayout(layout: WindowLayout): WindowLayout {
+  const captured = structuredClone(layout);
+  delete captured.maximized;
+  return captured;
+}
+
+export function readWindowLayoutPresets(value: unknown): WindowLayoutPreset[] {
+  if (!Array.isArray(value)) return [];
+  const presets = new Map<string, WindowLayoutPreset>();
+  for (const item of value as Partial<WindowLayoutPreset>[]) {
+    if (typeof item?.name !== 'string' || !validWindowLayout(item.layout)) continue;
+    const name = item.name.trim();
+    if (name && !presets.has(name)) presets.set(name, { name, layout: captureWindowLayout(item.layout) });
+  }
+  return [...presets.values()];
 }
 
 function hide(layout: WindowLayout, dock: WindowDock): void {

@@ -10,9 +10,9 @@ import { requestDocumentPassword, requestPdfCertificate } from './pdf-protection
 import { pptxModifyPasswordRequiredCode } from '@mokrew/contracts/presentation-protection';
 import { extent, sessionDraftKey, shrinkingDocks, tabKey, toolOwnerArgs, toolOwnerKey } from '@mokrew/workbench/workbench';
 import type { Direction, Rect, SessionHome, Tab, ToolOwner } from '@mokrew/workbench/workbench';
-import { changeWindowLayout, displayedDocks, dockNumbers, editorTab, initialWindowLayout,
-  occupiedDocks, validWindowLayout, windowKind } from '@mokrew/workbench/window-layout';
-import type { OccupiedDock, WindowAction, WindowKind, WindowLayout } from '@mokrew/workbench/window-layout';
+import { captureWindowLayout, changeWindowLayout, displayedDocks, dockNumbers, editorTab, initialWindowLayout,
+  occupiedDocks, readWindowLayoutPresets, validWindowLayout, windowKind } from '@mokrew/workbench/window-layout';
+import type { OccupiedDock, WindowAction, WindowKind, WindowLayout, WindowLayoutPreset } from '@mokrew/workbench/window-layout';
 import { eventReader, newerThan } from '@mokrew/contracts/entries';
 import type { EventCursor } from '@mokrew/contracts/entries';
 import { browserSearchEngine } from '@mokrew/contracts/browser-search';
@@ -156,7 +156,7 @@ export class Workbench {
   private content: WindowContent = { editors: {} };
   language: Language = retained('mokrew-language', defaultAppearance.language);
   theme: 'dark' | 'light' = retained('mokrew-theme', defaultAppearance.theme);
-  private readonly account = new AccountControl(this);
+  readonly account = new AccountControl(this);
   private readonly initialFonts = readTypography({ conversationSize: Number(retained('mokrew-conversation-size', defaultAppearance.conversationSize)) });
   private savedFonts = this.initialFonts;
   private typography = this.initialFonts;
@@ -198,7 +198,44 @@ export class Workbench {
   tr(label: Label, values?: Record<string, string | number>): string { return say(this.language, label, values) }
   get searchEngine() { return browserSearchEngine(obj(obj(this.state?.settings).runtime).browserSearchEngine) }
   storage(suffix = ''): string { return 'mokrew:' + this.state?.tree + suffix }
-  private saveLayout(): void { localStorage.setItem(this.storage(':window-layout'), JSON.stringify(this.layout)) }
+  private saveLayout(layout = this.layout): void { localStorage.setItem(this.storage(':window-layout'), JSON.stringify(layout)) }
+  defaultLayout(): WindowLayout { return graphicalLayout() }
+  layoutPresets(): WindowLayoutPreset[] {
+    return readWindowLayoutPresets(retained<unknown>(this.storage(':window-layout-presets'), []));
+  }
+  private writeLayoutPresets(presets: WindowLayoutPreset[]): void {
+    localStorage.setItem(this.storage(':window-layout-presets'), JSON.stringify(presets));
+  }
+  saveLayoutPreset(value: string, original?: string): void {
+    const name = value.trim();
+    if (!name) throw new Error(this.tr('layoutNameRequired'));
+    const presets = this.layoutPresets();
+    const previous = original === undefined ? undefined : presets.find(preset => preset.name === original);
+    if (original !== undefined && !previous) throw new Error(this.tr('layoutPresetMissing'));
+    if (presets.some(preset => preset !== previous && preset.name === name)) throw new Error(this.tr('layoutNameTaken'));
+    this.writeLayoutPresets(previous ? presets.map(preset => preset === previous ? { ...preset, name } : preset)
+      : [...presets, { name, layout: captureWindowLayout(this.layout) }]);
+  }
+  updateLayoutPreset(name: string): void {
+    const presets = this.layoutPresets();
+    if (!presets.some(preset => preset.name === name)) throw new Error(this.tr('layoutPresetMissing'));
+    const layout = captureWindowLayout(this.layout);
+    this.writeLayoutPresets(presets.map(preset => preset.name === name ? { name, layout } : preset));
+  }
+  deleteLayoutPreset(name: string): void {
+    this.writeLayoutPresets(this.layoutPresets().filter(preset => preset.name !== name));
+  }
+  applyLayoutPreset(name?: string): void {
+    if (name === undefined) { this.mutate({ type: 'reset', sideWidth: defaultSideWidth() }); return }
+    const preset = this.layoutPresets().find(item => item.name === name);
+    if (!preset) throw new Error(this.tr('layoutPresetMissing'));
+    this.replaceLayout(this.supportedLayout(preset.layout));
+  }
+  private supportedLayout(layout: WindowLayout): WindowLayout {
+    const windows = new Set(this.availableWindows().map(window => window.id));
+    const docks = occupiedDocks(layout).filter(dock => !windows.has(dock.window)).map(dock => dock.id);
+    return docks.length ? changeWindowLayout(layout, { type: 'hide', docks }) : layout;
+  }
   private saveContent(): void {
     const { editors, ...window } = this.content;
     localStorage.setItem(this.storage(':window-content'), JSON.stringify(window));
@@ -569,13 +606,8 @@ export class Workbench {
     this.events();
   }
   private restoreWorkspace(): void {
-    this.layout = graphicalLayout();
     this.content = { editors: {} };
-    const saved = retained<WindowLayout | undefined>(this.storage(':window-layout'), undefined);
-    if (saved && validWindowLayout(saved)) {
-      const browser = this.nativeBrowser ? undefined : saved.docks.find(dock => dock.window === 'browser');
-      this.layout = browser ? changeWindowLayout(saved, { type: 'hide', docks: [browser.id] }) : saved;
-    }
+    const saved = retained<unknown>(this.storage(':window-layout'), undefined);
     const content = retained<Partial<WindowContent> | undefined>(this.storage(':window-content'), undefined);
     if (content) {
       this.content.home = content.home && {
@@ -583,6 +615,7 @@ export class Workbench {
       };
       if (content.extension?.type === 'growth') this.content.extension = content.extension;
     }
+    this.layout = validWindowLayout(saved) ? this.supportedLayout(saved) : graphicalLayout();
     this.content.editors = Object.fromEntries(Object.entries(this.storedEditors).map(([key, editor]) => [
       key, restoreEditor(editor, key.startsWith('home:') ? { homeWorkspaceId: key.slice(5) } : { sessionId: key }),
     ]));
@@ -722,9 +755,12 @@ export class Workbench {
 
   private mutate(action: WindowAction): void {
     if ((action.type === 'show' || action.type === 'split') && action.window === 'browser' && !this.nativeBrowser) return;
+    this.replaceLayout(changeWindowLayout(this.layout, action));
+  }
+  private replaceLayout(layout: WindowLayout): void {
+    this.saveLayout(layout);
     this.popups.closeAll();
-    this.layout = changeWindowLayout(this.layout, action);
-    this.saveLayout();
+    this.layout = layout;
     this.render();
   }
   private updateFocus(dock: OccupiedDock): void {
@@ -1261,7 +1297,7 @@ export class Workbench {
       this.management = createManagement(this, () => this.closeManagement());
       slab.inert = true;
       document.body.append(this.management.root);
-      activity.querySelector('[data-rail-view="settings"]')?.setAttribute('aria-expanded', 'true');
+      this.account.setExpanded(true);
     }
     this.management.show(page, section);
   }
@@ -1270,14 +1306,13 @@ export class Workbench {
     this.management?.dispose();
     this.management = undefined;
     slab.inert = false;
-    const gear = activity.querySelector<HTMLElement>('[data-rail-view="settings"]');
-    gear?.setAttribute('aria-expanded', 'false');
+    this.account.setExpanded(false);
     const saved = this.managementReturn;
     this.managementReturn = undefined;
     if (saved?.isConnected) saved.focus({ preventScroll: true });
-    else gear?.focus({ preventScroll: true });
+    else this.account.railButton().focus({ preventScroll: true });
   }
-  private windowLabel(window: WindowKind): string {
+  windowLabel(window: WindowKind): string {
     return this.tr(windowEntries.find(item => item.id === window)!.label);
   }
   private availableWindows() {
@@ -1323,17 +1358,6 @@ export class Workbench {
       });
       if (entry.id === 'files' || entry.id === 'editor') navigation.append(element('div', 'rail-separator'));
       navigation.append(control);
-    }
-    const resetLayout = button(this.tr('restoreDefaultLayout'),
-      () => this.mutate({ type: 'reset', sideWidth: defaultSideWidth() }), 'panels-top-left');
-    resetLayout.dataset.railView = 'layout';
-    utility.append(resetLayout);
-    if (availableViews(this.state).some(view => view.id === 'settings')) {
-      const gear = button(this.tr('management'), () => this.openManagement(), 'settings');
-      gear.dataset.railView = 'settings';
-      gear.setAttribute('aria-haspopup', 'dialog');
-      gear.setAttribute('aria-expanded', String(Boolean(this.management)));
-      utility.append(element('div', 'rail-separator'), gear);
     }
     utility.append(this.account.railButton());
     activity.replaceChildren(navigation, utility);

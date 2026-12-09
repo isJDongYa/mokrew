@@ -9,6 +9,7 @@ import type { Label } from '@mokrew/workbench/workbench-ui';
 import { button, element, field, icon, input, textButton } from './dom.js';
 import type { Anchor } from './dom.js';
 import { createEnvironmentPanel } from './environment-panel.js';
+import { createLayoutSettings } from './layout-settings.js';
 import { createExternalBrowsersPanel } from './browser-connection.js';
 import { createExternalTerminalSettings } from './external-terminal-settings.js';
 import { createComputerPanel } from './computer-panel.js';
@@ -20,7 +21,7 @@ import type { Workbench } from './web.js';
 
 export type SettingsSection = 'general' | 'browser' | 'providers';
 export type ManagementPage = 'home' | 'settings' | 'provider' | 'mcp' | 'library' | 'tools' | 'environment' | 'external-browsers'
-  | 'external-terminals' | 'computer' | 'runtime';
+  | 'external-terminals' | 'computer' | 'runtime' | 'layout';
 export type Preferences = Pick<Appearance, 'theme' | 'language'>;
 type State = NonNullable<Workbench['state']>;
 type Provider = State['providers'][number];
@@ -68,7 +69,7 @@ export function createManagement(app: Workbench, dismiss: () => void) {
     if (event.target instanceof Element && event.target.closest('.provider-form')) return;
     if (event.key === 'Escape' && !event.defaultPrevented) { event.preventDefault(); dismiss(); return }
     if (event.key !== 'Tab') return;
-    const range = Array.from(root.querySelectorAll<HTMLElement>('button, input, select, [tabindex="0"]'))
+    const range = Array.from(root.querySelectorAll<HTMLElement>('button, a[href], input, select, textarea, [tabindex="0"]'))
       .filter(node => node.tabIndex >= 0 && !node.matches(':disabled') && node.getClientRects().length);
     const first = range[0];
     const last = range.at(-1);
@@ -96,6 +97,7 @@ export function createManagement(app: Workbench, dismiss: () => void) {
     const name = next === 'provider' ? provider?.name ?? app.tr('modelProviders') : app.tr({
       home: 'management', settings: 'settings', mcp: 'mcpServer', library: 'templateLibrary', tools: 'toolCatalog', environment: 'environment',
       'external-browsers': 'externalBrowsers', 'external-terminals': 'externalTerminals', computer: 'computerUse', runtime: 'runtimeConnection',
+      layout: 'dockLayouts',
     }[next] as Label);
     title.textContent = name;
     back.hidden = next === 'home';
@@ -107,6 +109,7 @@ export function createManagement(app: Workbench, dismiss: () => void) {
     root.setAttribute('aria-label', name);
     switch (next) {
       case 'home': home(); break;
+      case 'layout': createLayoutSettings(app, body); break;
       case 'runtime': children.push(createRuntimePanel(app, body)); break;
       case 'settings': settings(); break;
       case 'provider': providerDetail(); break;
@@ -142,7 +145,9 @@ export function createManagement(app: Workbench, dismiss: () => void) {
     if (root.isConnected) focus(restore);
   }
   function home(): void {
+    children.push(app.account.mount(body));
     const modules = [
+      { id: 'layout', title: 'dockLayouts', detail: 'managementLayouts', glyph: 'panels-top-left' },
       { id: 'settings', title: 'settings', detail: 'managementSettings', glyph: 'cog' },
       { id: 'runtime', title: 'runtimeConnection', detail: 'managementRuntime', glyph: 'server' },
       { id: 'environment', title: 'environment', detail: 'managementEnvironment', glyph: 'square-terminal' },

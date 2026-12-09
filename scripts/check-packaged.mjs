@@ -117,7 +117,7 @@ async function checkWorkspaceThemes(evaluate, request) {
   const initial = await readPaint();
   assert.ok(matchingPaint(initial), JSON.stringify(initial));
   for (const [theme, label] of [['light', '浅色'], ['dark', '深色']]) {
-    await evaluate('document.querySelector("[data-rail-view=settings]").click()');
+    await evaluate('document.querySelector("[data-rail-view=account]").click()');
     await evaluate('document.querySelector("[data-management-focus=module-settings]").click()');
     await evaluate('document.querySelector("[data-management-focus=general]").click()');
     await evaluate('document.querySelector(' + JSON.stringify('.theme-options button[aria-label="' + label + '"]') + ').click()');
@@ -191,7 +191,7 @@ async function checkWorkspaceTypography(evaluate, request) {
     window.typographyFixture = { editor, terminal, terminalId, model: editor.getModel(), value: editor.getValue(),
       selection: editor.getSelection(), top: editor.getVisibleRanges()[0].startLineNumber };
   });
-  await run(() => document.querySelector('[data-rail-view=settings]').click());
+  await run(() => document.querySelector('[data-rail-view=account]').click());
   await run(() => document.querySelector('[data-management-focus=module-settings]').click());
   await run(() => document.querySelector('[data-management-focus=general]').click());
   const sizes = () => run(() => {
@@ -280,7 +280,7 @@ async function checkDesktop(expectedMode = 'persistent') {
     assert.equal(runtime.mode, expectedMode);
     if (expectedMode === 'desktop') {
       await checkTui(false, 'desktop');
-      await evaluate('document.querySelector("[data-rail-view=settings]").click()');
+      await evaluate('document.querySelector("[data-rail-view=account]").click()');
       await evaluate('document.querySelector("[data-management-focus=module-runtime]").click()');
       assert.equal(await evaluate('document.querySelector(".management-runtime a").href'), new URL(runtime.url).href);
       const events = new AbortController();

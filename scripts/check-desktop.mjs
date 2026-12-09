@@ -1064,7 +1064,8 @@ try {
   } else {
   const centerDock = await evaluate('document.querySelector("[data-view=session]").dataset.dock');
   assert.equal(await evaluate('document.querySelector("#connection").hidden'), true);
-  assert.equal(await evaluate('document.querySelector("#activity [data-rail-view=layout]").getAttribute("aria-label")'), '恢复默认布局');
+  assert.deepEqual(await evaluate('[...document.querySelectorAll("#activity .rail-utility button")].map(button => button.dataset.railView)'), ['account']);
+  assert.ok(await evaluate('Boolean(document.querySelector("#activity .account-avatar .icon"))'), 'the signed-out desktop client uses the default avatar');
   await call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 24, y: 360 });
   assert.deepEqual(await evaluate('[...document.querySelectorAll(".dock-nav-menu")].map(menu => getComputedStyle(menu).opacity)'), ['1', '1']);
   assert.deepEqual(await evaluate(`['#activity', '.tabrow:not([hidden])', '#status'].map((selector, index) => {
@@ -1231,7 +1232,11 @@ try {
   await evaluate('document.querySelector(\'[role=menuitem][aria-label="Dock 8"]\').click()');
   assert.equal(await dockWindow(8), 'search');
   assert.equal(await dockWindow(1), 'sessions');
-  await rail('layout');
+  await rail('account');
+  assert.equal(await evaluate('document.querySelector(".management-home").firstElementChild.querySelector(".account-identity strong")?.textContent'), '未登录');
+  await hit('open the Dock layouts from the management home', '[data-management-focus=module-layout]');
+  await hit('restore the default Dock placement', '.management-layout button[aria-label=恢复默认布局]');
+  await hit('return to the workbench', '.management-header button:last-child');
   assert.equal(await dockWindow(1), 'sessions');
   assert.equal(await dockWindow(centerDock), 'session');
   assert.equal(await dockWindow(8), undefined);
@@ -1254,7 +1259,7 @@ try {
   })()`);
   await resize(1440, 900);
   await until(() => evaluate('innerWidth === 1440'), 'wide desktop workbench');
-  await evaluate('document.querySelector("#activity [data-rail-view=settings]").click()');
+  await evaluate('document.querySelector("#activity [data-rail-view=account]").click()');
   assert.equal(await evaluate('document.querySelector(".management").getAttribute("aria-modal")'), 'true');
   assert.equal(await evaluate('document.querySelector("[data-view=session]").dataset.dock'), centerDock);
   assert.deepEqual(await managementBounds(), [160, 16, 1120, 42], 'center management home and cap its width to match Workspace');
