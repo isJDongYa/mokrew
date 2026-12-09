@@ -19,6 +19,7 @@ qa/runtime-data/
 __pycache__/
 .pytest_cache/
 *.log
+/tmp/
 *.tmp
 
 # 本地配置与凭据
