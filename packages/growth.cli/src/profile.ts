@@ -89,6 +89,13 @@ export class Profile {
     });
   }
 
+  clearSession(tree: string, sessionId: string) {
+    this.update(tree, next => {
+      const focus = next.focus;
+      if (focus?.session?.id === sessionId) next.focus = { version: randomUUID(), workspace: focus.workspace };
+    });
+  }
+
   begin(tree: string, page: string, version: number, requestId: string | undefined, focus: Focus | undefined) {
     return this.update(tree, next => {
       if (next.focus?.version !== focus?.version) throw new Error('当前工作区或会话已切换，请重试');

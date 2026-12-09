@@ -1907,10 +1907,13 @@ test('CLI uses numbered workspace, session and model selections and limits appro
   const attachment = join(project, 'Fixture File.txt');
   writeFileSync(attachment, 'workspace attachment');
   const output = join(project, 'approved.txt');
+  const skillBody = 'Check fixture references before replying.';
+  let requiredSkill;
   const url = await fakeProvider(t, (body, request) => {
     if (request.headers.authorization === 'Bearer rejected-fixture-key') throw new Error('rejected-fixture-key was refused');
     assert.equal(body.model, 'cli-model');
     const input = userText(body.messages.at(-1).content);
+    if (input.includes('[SKILL MUST USE]')) requiredSkill = input;
     if (input === 'ask to write') {
       return called('file_write', { path: output, mode: 'create', content: 'approved' });
     }
@@ -1918,6 +1921,9 @@ test('CLI uses numbered workspace, session and model selections and limits appro
   });
   const host = await Host.open(join(folder, 'data'));
   t.after(async () => { try { await host.close() } finally { rmSync(folder, { recursive: true, force: true }) } });
+  const skillDir = join(host.runtime.store.paths.skills, 'fixture-review');
+  mkdirSync(skillDir, { recursive: true });
+  writeFileSync(join(skillDir, 'SKILL.md'), '---\nname: Fixture review\ndescription: Review the fixture\n---\n' + skillBody);
   const env = { ...process.env, MOKREW_DATA_DIR: join(folder, 'client'), MOKREW_RUNTIME_URL: host.address.url, MOKREW_RUNTIME_TOKEN: host.token };
   const { command, fromStdin } = makeCli({ ...env, MOKREW_CLI_CONTEXT: 'first-terminal' });
   const { command: second } = makeCli({ ...env, MOKREW_CLI_CONTEXT: 'second-terminal' });
@@ -1954,11 +1960,11 @@ test('CLI uses numbered workspace, session and model selections and limits appro
   await host.runtime.dispatch('provider.set', { id: 'other', url, protocol: 'openai-chat', modelId: 'other-model' });
   await host.runtime.dispatch('model.use', { modelId: 'other-model', provider: 'other' });
   await command('provider', 'use', '1');
-  assert.equal((await command('model', 'list'))[0].id, 'cli-model');
-  await command('model', 'use', '1');
-  const efforts = await command('thinking', 'list');
+  assert.equal((await command('session', 'model', 'list'))[0].id, 'cli-model');
+  await command('ss', 'model', 'use', '1');
+  const efforts = await command('session', 'thinking', 'list');
   assert.deepEqual(efforts.map(item => item.id), ['default', 'low', 'high']);
-  await command('thinking', 'use', '3');
+  await command('ss', 'thinking', 'use', '3');
 
   await command('msg', 'with a file');
   await second('provider', 'use', 'remote-fixture');
@@ -1969,11 +1975,19 @@ test('CLI uses numbered workspace, session and model selections and limits appro
   await command('reference', 'remove', '1');
   assert.deepEqual(await command('reference', 'list'), []);
   await command('ref', 'Fixture File.txt');
+  const skill = (await command('skill', 'list')).find(item => item.id === 'fixture-review');
+  assert.equal(skill.name, 'Fixture review');
+  assert.equal(skill.description, 'Review the fixture');
+  await assert.rejects(second('ref', 'skill', String(skill.number)), /请先运行 mokrew skill list/u);
+  const skillReference = { kind: 'skill', id: skill.id, name: skill.name };
+  assert.deepEqual(await command('ref', 'skill', String(skill.number)), skillReference);
+  assert.deepEqual(await command('ref', 'skill', skill.id), skillReference);
   const ready = await command('status');
   assert.equal(ready.session.state, 'home');
-  assert.equal(ready.draft.references, 1);
+  assert.equal(ready.draft.references, 2);
   const sent = await command('message', 'send');
   assert.equal(sent.reply, 'fixture answer');
+  assert.match(requiredSkill, /\[SKILL MUST USE\][\s\S]*Check fixture references before replying\./u);
   assert.equal((await second('status')).session.state, 'home');
   assert.equal((await second('message')).body, 'another terminal draft');
   const sibling = await second('message', 'send');
@@ -1982,6 +1996,7 @@ test('CLI uses numbered workspace, session and model selections and limits appro
   assert.equal((await command('status')).session.id, sent.sessionId);
   const round = (await command('ss', 'ct'))[0];
   assert.equal(round.references[0].path, realpathSync(attachment));
+  assert.equal(round.references[1].id, skill.id);
   assert.equal((await command('session', 'content', 'list'))[0].number, 1);
   assert.equal((await command('ss', 'ct', '1'))[0].input, 'with a file');
   const model = host.runtime.sessions.get(sent.sessionId).turns[0].model;
@@ -2013,6 +2028,54 @@ test('CLI uses numbered workspace, session and model selections and limits appro
   assert.equal((await command('status')).session.state, 'home');
   assert.deepEqual(await command('session', 'list'), []);
   await assert.rejects(command('ss', 'use', sent.sessionId), /未找到会话/);
+});
+
+test('CLI archives sessions and resolves archive actions using the last displayed numbers across workspaces', { timeout: 35_000 }, async t => {
+  const folder = mkdtempSync(join(tmpdir(), 'mokrew-cli-archive-'));
+  const project = join(folder, 'project');
+  mkdirSync(project);
+  const host = await Host.open(join(folder, 'data'));
+  t.after(async () => { try { await host.close() } finally { rmSync(folder, { recursive: true, force: true }) } });
+  const { runtime } = host;
+  const { command, start } = makeCli({ ...process.env, MOKREW_DATA_DIR: join(folder, 'client'),
+    MOKREW_RUNTIME_URL: host.address.url, MOKREW_RUNTIME_TOKEN: host.token, MOKREW_CLI_CONTEXT: 'archive-terminal' });
+  const workspace = await runtime.dispatch('workspace.add', { path: project, name: 'Archive Project' });
+  const defaultWorkspace = runtime.snapshot().workspaces.find(item => item.id === runtime.snapshot().defaultWorkspaceId);
+  const toRestore = await runtime.dispatch('session.new', { workspace: workspace.id, name: 'Restore fixture' });
+  const toDelete = await runtime.dispatch('session.new', { workspace: defaultWorkspace.id, name: 'Delete fixture' });
+  await command('ws', 'use', workspace.id);
+  await command('ss', 'use', toRestore.id);
+  assert.equal((await command('ss', 'shelve')).id, toRestore.id);
+  assert.equal((await command('status')).session.state, 'home');
+  assert.deepEqual(await command('session', 'list'), []);
+  await command('ws', 'use', defaultWorkspace.id);
+  const active = await command('ss', 'list');
+  assert.equal(active[0].id, toDelete.id);
+  assert.equal((await command('session', 'shelve', String(active[0].number))).id, toDelete.id);
+  await assert.rejects(command('archive', 'restore', '1'), /请先运行 mokrew archive list/u);
+
+  const archived = await command('archive', 'list');
+  assert.deepEqual(archived.map(item => [item.id, item.workspaceName]),
+    [[toDelete.id, defaultWorkspace.name], [toRestore.id, workspace.name]]);
+  const text = await start('archive', 'list').done;
+  const clock = new Intl.DateTimeFormat('zh-CN', {
+    year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  });
+  for (const entry of archived) {
+    assert.equal(entry.archivedAt, runtime.snapshot().sessions.find(item => item.id === entry.id).archive.at);
+    assert.ok(text.includes(entry.number + '. ' + entry.name + ' (' + entry.id + ') · '
+      + entry.workspaceName + ' · ' + clock.format(new Date(entry.archivedAt))));
+  }
+
+  const restoreNumber = String(archived.find(item => item.id === toRestore.id).number);
+  const deleteNumber = String(archived.find(item => item.id === toDelete.id).number);
+  assert.equal((await command('archive', 'restore', restoreNumber)).workspaceId, workspace.id);
+  await assert.rejects(command('archive', 'delete', restoreNumber), /未找到归档会话/u);
+  assert.equal((await command('archive', 'delete', deleteNumber)).id, toDelete.id);
+  assert.deepEqual(await command('archive', 'list'), []);
+  const sessions = runtime.snapshot().sessions;
+  assert.equal(sessions.find(item => item.id === toRestore.id).workspaceId, workspace.id);
+  assert.ok(!sessions.some(item => item.id === toDelete.id));
 });
 
 test('stopping a parent cancels its delegated request while peer requests and independent inputs continue', async t => {

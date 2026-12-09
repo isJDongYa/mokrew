@@ -51,14 +51,18 @@ mokrew workspace use 1
 mokrew session new
 mokrew provider list
 mokrew provider use 1
-mokrew model list
-mokrew model use 1
+mokrew session model list
+mokrew session model use 1
 mokrew message "请总结这份资料"
 mokrew reference ./brief.md
 mokrew message send
 ```
 
-提供商通过 `mokrew provider link <提供商> [API-Key]` 连接，验证成功后会保存。自定义连接可以指定 `--url`、`--protocol` 和 `--model`，也可以用 `--key-stdin` 从标准输入读取密钥。`mokrew thinking list` 显示当前模型的思考档位。
+提供商通过 `mokrew provider link <提供商> [API-Key]` 连接，验证成功后会保存。自定义连接可以指定 `--url`、`--protocol` 和 `--model`，也可以用 `--key-stdin` 从标准输入读取密钥。`mokrew session thinking list` 显示当前模型的思考档位，`mokrew session thinking use <档位或序号>` 选择档位。
+
+`mokrew session shelve` 归档当前会话，也可传入 `session list` 显示的序号或会话 ID。`mokrew archive list` 显示已归档的会话名、工作区和归档时间。`mokrew archive restore <序号或ID>` 还原会话，`mokrew archive delete <序号或ID>` 永久删除。
+
+`mokrew skill list` 列出技能及其序号。可用 `mk ref skill 2` 或 `mk ref skill <技能ID>` 把技能加入当前草稿，作为发送后的本轮必用技能。
 
 等待回复时按 Esc 或 Ctrl+C 可以回到终端，运行端会继续处理当前轮次。`mokrew session status` 查询运行状态，`mokrew session wait` 恢复等待，`mokrew session stop` 停止活动轮次。`mokrew session content` 查看最近一轮，`mokrew session content list` 列出轮次，随后可以用 `mokrew session content 1` 查看指定轮次。
 

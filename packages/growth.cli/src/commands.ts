@@ -58,6 +58,21 @@ function availableSessions(context: Context) {
   return context.snapshot.sessions.filter(session => session.workspaceId === workspace.id && !session.archive);
 }
 
+function archivedSessions(context: Context) {
+  const workspaces = new Map(context.snapshot.workspaces.map(workspace => [workspace.id, workspace.name]));
+  return context.snapshot.sessions.flatMap(({ id, name, archive }) => archive ? [{
+    id, name, archivedAt: archive.at, workspaceId: archive.workspaceId,
+    workspaceName: workspaces.get(archive.workspaceId ?? '') ?? archive.workspaceName,
+  }] : []).sort((left, right) => right.archivedAt.localeCompare(left.archivedAt));
+}
+
+async function changeArchive(context: Context, input: Input, action: 'restore' | 'delete') {
+  const session = chosen(context, archivedSessions(context), 'archives', input.positional[0]!, 'archive list', '归档会话', () => false);
+  const { id, name, workspaceId } = await context.call<Session>('session.archive.' + action, { id: session.id });
+  if (action === 'delete') context.profile.clearSession(context.snapshot.tree, id);
+  return show({ id, name, workspaceId }, (action === 'restore' ? '已还原会话  ' : '已永久删除归档会话  ') + identified({ id, name }));
+}
+
 function list<T extends { number: number }>(entries: readonly T[], label: (entry: T) => string, empty: string) {
   return show(entries, entries.map(entry => entry.number + '. ' + label(entry)).join('\n') || empty);
 }
@@ -79,6 +94,16 @@ function draftReferences(context: Context, references: readonly ConversationRefe
 
 function referenceDescription(reference: ConversationReference) {
   return reference.kind + '  ' + ('path' in reference && reference.path ? reference.path : referenceLabel(reference));
+}
+
+async function attachReference(context: Context, reference: ConversationReference) {
+  await context.call('draft.attach', { ...context.draftTarget(), references: [reference] });
+  return show(reference, '已添加引用  ' + referenceDescription(reference));
+}
+
+async function skillCatalog(context: Context) {
+  const skills = await context.call<{ id: string; name: string; description: string }[]>('skill.list');
+  return skills.map(({ id, name, description }) => ({ id, name, description }));
 }
 
 async function resolveReference(context: Context, input: string) {
@@ -154,7 +179,7 @@ async function send(context: Context, input: Input) {
   const draft = await context.draft();
   if (!draft.body.trim() && !draft.references.length) throw new Error('草稿为空，请先录入消息正文或添加引用');
   const { selection } = context.modelContext();
-  if (!selection) throw new Error('请先连接提供商并选择模型。可用 mokrew provider link 和 mokrew model list');
+  if (!selection) throw new Error('请先连接提供商并选择模型。可用 mokrew provider link 和 mokrew session model list');
   const workspace = context.needWorkspace();
   const page = requirePage(context);
   const tree = context.snapshot.tree;
@@ -216,7 +241,7 @@ function currentProvider(context: Context) {
 
 function currentModel(context: Context) {
   const current = currentProvider(context);
-  if (!current.model) throw new Error('请先用 mokrew model list 和 mokrew model use 选择模型');
+  if (!current.model) throw new Error('请先用 mokrew session model list 和 mokrew session model use 选择模型');
   return { ...current, model: current.model };
 }
 
@@ -369,6 +394,15 @@ export const commands = [
     context.focus(workspace, session);
     return show({ id: session.id, name: session.name, workspaceId: workspace.id }, '当前会话  ' + identified(session));
   }),
+  command('session shelve', '[名称|ID|序号]', '归档当前会话或当前工作区的指定会话', [0, 1], async (context, input) => {
+    const workspace = context.needWorkspace();
+    const [target] = input.positional;
+    const session = target === undefined ? context.needSession()
+      : chosen(context, availableSessions(context), 'sessions:' + workspace.id, target, 'session list', '会话');
+    const { id, name } = await context.call<Session>('session.archive.add', { id: session.id });
+    context.profile.clearSession(context.snapshot.tree, id);
+    return show({ id, name }, '已归档会话  ' + identified({ id, name }));
+  }),
   command('session content list', '', '列出当前会话的轮次', noArgs, context => {
     const key = 'turns:' + requirePage(context);
     const turns = context.needSession().turns.map(turn => ({ id: turn.id, state: turn.status, input: turnLabel(turn) }));
@@ -407,6 +441,54 @@ export const commands = [
     }
     return show({ permission: mode }, '权限模式  ' + mode);
   }),
+  command('session model list', '', '列出当前提供商的模型', noArgs, context => {
+    const { provider, models, model } = currentProvider(context);
+    return list(context.numbered(modelKey(provider.id), models), item =>
+      item.id + (item.label !== item.id ? ' · ' + item.label : '') + (item.id === model?.id ? ' · 当前' : ''), '当前提供商没有模型');
+  }),
+  command('session model use', '<模型ID|序号>', '为当前会话页选择模型', one, (context, input) => {
+    const page = requirePage(context);
+    const { models, provider, selection } = currentProvider(context);
+    const model = chosen(context, models.map(item => ({ ...item, name: item.label })), modelKey(provider.id),
+      input.positional[0]!, 'session model list', '模型');
+    context.profile.update(context.snapshot.tree, next => {
+      const prior = next.choices[page];
+      const thinking = prior?.providerId === provider.id && prior.modelId === model.id ? prior.thinking
+        : selection?.modelId === model.id ? selection.thinking : null;
+      next.choices[page] = { providerId: provider.id, modelId: model.id, thinking };
+    });
+    return show({ providerId: provider.id, modelId: model.id }, '当前模型  ' + model.id);
+  }),
+  command('session thinking list', '', '列出当前模型可用的思考档位', noArgs, context => {
+    const { provider, model, selection, choices } = effortChoices(context);
+    const selected = choices.find(item => item.thinking && sameThinking(item.thinking, selection?.thinking))?.id ?? 'default';
+    return list(context.numbered(thinkingKey(provider.id, model.id), choices), item =>
+      item.label + (item.id === 'default' && model.thinking.defaultLevel ? ' (' + model.thinking.defaultLevel + ')' : '')
+      + (item.id === selected ? ' · 当前' : ''), '当前模型使用默认思考档位');
+  }),
+  command('session thinking use', '<档位|序号>', '为当前会话页选择思考档位', one, (context, input) => {
+    const page = requirePage(context);
+    const { provider, model, choices } = effortChoices(context);
+    const { id } = context.selector(thinkingKey(provider.id, model.id), input.positional[0]!, 'session thinking list');
+    const effort = choices.find(item => item.id === id);
+    if (!effort) throw new Error('当前模型不支持思考档位 ' + id);
+    context.profile.update(context.snapshot.tree, next => {
+      next.choices[page] = { providerId: provider.id, modelId: model.id, thinking: effort.thinking ?? null };
+    });
+    return show({ thinking: effort.thinking ?? null }, '当前思考档位  ' + effort.label);
+  }),
+  command('archive list', '', '列出归档会话及其工作区和归档时间', noArgs, context => {
+    const clock = new Intl.DateTimeFormat('zh-CN', {
+      year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+    });
+    return list(context.numbered('archives', archivedSessions(context)), entry => {
+      const at = Date.parse(entry.archivedAt);
+      return identified(entry) + ' · ' + (entry.workspaceName ?? '未分配工作区')
+        + ' · ' + (Number.isFinite(at) ? clock.format(at) : entry.archivedAt);
+    }, '没有归档会话');
+  }),
+  command('archive restore', '<ID|序号>', '还原到原工作区', one, (context, input) => changeArchive(context, input, 'restore')),
+  command('archive delete', '<ID|序号>', '永久删除归档会话', one, (context, input) => changeArchive(context, input, 'delete')),
   command('message send', '', '发送当前草稿并等待回复', noArgs, send),
   command('message clear', '', '清空当前草稿正文和引用', noArgs, async context =>
     show(await context.call('draft.clear', context.draftTarget()), '已清空草稿')),
@@ -426,6 +508,10 @@ export const commands = [
   }, [option('from-stdin', '从标准输入读取正文')]),
   command('reference list', '', '列出当前草稿的引用', noArgs, async context =>
     list(draftReferences(context, (await context.draft()).references), item => referenceDescription(item.reference), '当前草稿没有引用')),
+  command('reference skill', '<技能ID|序号>', '把技能加入当前草稿，作为本轮必用技能', one, async (context, input) => {
+    const skill = chosen(context, await skillCatalog(context), 'skills', input.positional[0]!, 'skill list', '技能', () => false);
+    return attachReference(context, { kind: 'skill', id: skill.id, name: skill.name });
+  }),
   command('reference remove', '<路径|ID|序号>', '从当前草稿移除指定引用', one, async (context, input) => {
     const draft = await context.draft();
     const { id, exact } = context.selector('references:' + requirePage(context), input.positional[0]!, 'reference list');
@@ -439,11 +525,11 @@ export const commands = [
     await context.call('draft.detach', { ...context.draftTarget(), keys: [referenceKey(matches[0]!)], version: draft.version });
     return show({ removed: referenceKey(matches[0]!) }, '已移除引用');
   }),
-  command('reference', '<文件或目录>', '向当前草稿添加引用，相对路径以工作区为准', one, async (context, input) => {
-    const reference = await resolveReference(context, input.positional[0]!);
-    await context.call('draft.attach', { ...context.draftTarget(), references: [reference] });
-    return show(reference, '已添加引用  ' + referenceDescription(reference));
-  }),
+  command('reference', '<文件或目录>', '向当前草稿添加引用，相对路径以工作区为准', one, async (context, input) =>
+    attachReference(context, await resolveReference(context, input.positional[0]!))),
+  command('skill list', '', '列出可通过 ref skill 引用的技能', noArgs, async context =>
+    list(context.numbered('skills', await skillCatalog(context)), skill =>
+      identified(skill) + (skill.description ? ' · ' + firstLine(skill.description) : ''), '没有可用技能')),
   command('provider list', '', '列出已保存的提供商连接', noArgs, context =>
     list(context.numbered(providerKey, providerList(context)), item => identified(item) + ' · ' + item.protocol, '没有已连接的提供商')),
   command('provider use', '<名称|ID|序号>', '为当前会话页切换提供商', one, (context, input) => {
@@ -463,42 +549,6 @@ export const commands = [
     option('model', '用于验证连接的模型', '模型ID'),
     option('name', '显示名称', '名称'),
   ]),
-  command('model list', '', '列出当前提供商的模型', noArgs, context => {
-    const { provider, models, model } = currentProvider(context);
-    return list(context.numbered(modelKey(provider.id), models), item =>
-      item.id + (item.label !== item.id ? ' · ' + item.label : '') + (item.id === model?.id ? ' · 当前' : ''), '当前提供商没有模型');
-  }),
-  command('model use', '<模型ID|序号>', '为当前会话页选择模型', one, (context, input) => {
-    const page = requirePage(context);
-    const { models, provider, selection } = currentProvider(context);
-    const model = chosen(context, models.map(item => ({ ...item, name: item.label })), modelKey(provider.id),
-      input.positional[0]!, 'model list', '模型');
-    context.profile.update(context.snapshot.tree, next => {
-      const prior = next.choices[page];
-      const thinking = prior?.providerId === provider.id && prior.modelId === model.id ? prior.thinking
-        : selection?.modelId === model.id ? selection.thinking : null;
-      next.choices[page] = { providerId: provider.id, modelId: model.id, thinking };
-    });
-    return show({ providerId: provider.id, modelId: model.id }, '当前模型  ' + model.id);
-  }),
-  command('thinking list', '', '列出当前模型可用的思考设置', noArgs, context => {
-    const { provider, model, selection, choices } = effortChoices(context);
-    const selected = choices.find(item => item.thinking && sameThinking(item.thinking, selection?.thinking))?.id ?? 'default';
-    return list(context.numbered(thinkingKey(provider.id, model.id), choices), item =>
-      item.label + (item.id === 'default' && model.thinking.defaultLevel ? ' (' + model.thinking.defaultLevel + ')' : '')
-      + (item.id === selected ? ' · 当前' : ''), '当前模型使用默认思考设置');
-  }),
-  command('thinking use', '<档位|序号>', '为当前会话页选择思考设置', one, (context, input) => {
-    const page = requirePage(context);
-    const { provider, model, choices } = effortChoices(context);
-    const { id } = context.selector(thinkingKey(provider.id, model.id), input.positional[0]!, 'thinking list');
-    const effort = choices.find(item => item.id === id);
-    if (!effort) throw new Error('当前模型不支持思考设置 ' + id);
-    context.profile.update(context.snapshot.tree, next => {
-      next.choices[page] = { providerId: provider.id, modelId: model.id, thinking: effort.thinking ?? null };
-    });
-    return show({ thinking: effort.thinking ?? null }, '当前思考设置  ' + effort.label);
-  }),
   command('approval pending', '', '列出当前会话待处理的授权', noArgs, context => {
     context.needSession();
     const entries = context.numbered('pending:' + requirePage(context), pendingApprovals(context.session));
