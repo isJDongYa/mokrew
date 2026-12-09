@@ -299,6 +299,8 @@ async function mcpMaterial(context: Context, input: Input, name: string, args: R
 
 export const commands = [
   command('status', '', '显示运行端和当前工作区、会话、草稿、授权、模型状态'),
+  command('login', '', '在官网授权登录墨伴账号', noArgs, undefined, [option('no-browser', '打印网址和短码，手动打开网页')]),
+  command('logout', '', '退出本机运行端的墨伴账号'),
   command('terminal attach', '<ticket>', '将当前系统终端接入 Mokrew 终端会话，Ctrl+] 断开显示', one),
   command('terminal status', '', '查看外部终端的连接与待确认请求', noArgs, async c => {
     const state = await c.call('terminal.external.status');

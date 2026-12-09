@@ -20,6 +20,13 @@
   ],
   "needs": [
     {
+      "trait": { "id": "mokrew.account", "version": 1, "interaction": "mixed", "operations": ["snapshot", "subscribe", "recover"] }
+    },
+    {
+      "trait": { "id": "mokrew.account.operations", "version": 1, "interaction": "mixed",
+        "operations": ["account.status", "account.login", "account.cancel", "account.logout", "account.avatar", "account.refresh"] }
+    },
+    {
       "trait": { "id": "mokrew.diagnostics", "version": 1, "interaction": "mixed", "operations": ["snapshot", "forRequest", "subscribe"] }
     },
     {

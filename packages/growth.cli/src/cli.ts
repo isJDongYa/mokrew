@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { pathToFileURL } from 'node:url';
 import { createHash } from 'node:crypto';
+import type { AccountStatus } from '@mokrew/contracts/account';
 import { errorText } from '@mokrew/contracts/schema';
 import { installation } from '@mokrew/tree/installation';
 import { appVersion } from '@mokrew/tree/startup';
@@ -16,6 +17,7 @@ import type { Result } from './conversation.js';
 import { Profile } from './profile.js';
 import { connectSsh } from './remote.js';
 import { terminalContext } from './terminal-context.js';
+import { accountLabel, signIn, signOut } from './account.js';
 
 type Command = typeof commands[number];
 
@@ -54,6 +56,8 @@ function help(path: string[]) {
       '  stop        停止本机运行端',
       '  connect     通过本机运行端连接 SSH 主机',
       '  disconnect  断开远程连接并切回本机',
+      '  login       在官网授权登录墨伴账号',
+      '  logout      退出本机的墨伴账号',
       '  status      查看当前工作区、会话、草稿、授权和模型状态',
       '  workspace   管理和切换工作区',
       '  session     切换或归档会话、查看内容、设置权限、模型和思考档位',
@@ -134,7 +138,7 @@ const modeLabels: Record<RuntimeMode, string> = { desktop: '随桌面退出', tu
 const unavailable = () => new Error('本机运行端未启动，请先运行 mokrew start');
 
 async function status(client: Client, profile: Profile, signal: AbortSignal, target?: RuntimeConnection['target'],
-  local?: RuntimeIdentity): Promise<Result> {
+  local?: RuntimeIdentity, accountStatus?: AccountStatus): Promise<Result> {
   const remote = Boolean(target || process.env.MOKREW_RUNTIME_URL);
   const connection = remote ? 'remote' : 'local';
   const endpoint = target ? '远程 · ' + target.host : remote ? '远程' : '本机';
@@ -152,11 +156,13 @@ async function status(client: Client, profile: Profile, signal: AbortSignal, tar
       return thinking?.level ?? thinking?.mode ?? (thinking?.budget === undefined ? 'default' : String(thinking.budget));
     };
     const { session, workspace } = context;
+    const account = target ? accountStatus : context.snapshot.account;
     const url = target ? local?.url : remote ? process.env.MOKREW_RUNTIME_URL : identity.url;
     const runtime = { connection, online: true, pid: identity.pid, tree: identity.tree, boot: identity.boot,
       version: identity.version, mode: identity.mode, url, directory: identity.directory, ...(target && { host: target.host }) };
     const data = {
       ...identity, runtime, workspace: workspace ?? null,
+      account: account ? { state: account.state, profile: account.profile } : null,
       session: session ? { id: session.id, name: session.name, ...activity } : { id: null, ...activity },
       provider: current.provider ? { id: current.provider.id, name: current.provider.name } : null,
       selection: current.selection ?? null, approvals, draft: composer,
@@ -164,6 +170,7 @@ async function status(client: Client, profile: Profile, signal: AbortSignal, tar
     const lines = [
       '运行端  ' + endpoint + ' · 已连接 · PID ' + identity.pid + (identity.mode ? ' · ' + modeLabels[identity.mode] : ''),
       ...(local?.mode ? ['本机服务  ' + modeLabels[local.mode]] : []),
+      '墨伴账号  ' + accountLabel(account),
       ...(url ? ['访问地址  ' + url] : []),
       ...(identity.directory ? ['数据目录  ' + identity.directory] : []),
       '工作区  ' + (workspace ? workspace.name + ' (' + workspace.id + ')' + (workspace.path ? '  ' + workspace.path : '') : '未选择'),
@@ -247,6 +254,16 @@ async function main(argv: string[]): Promise<number> {
     const scope = createHash('sha256').update(terminalContext()).digest('hex');
     const legacyUrl = process.env.MOKREW_RUNTIME_URL;
     const directory = dataDirectory();
+    if (group === 'login' || group === 'logout') {
+      const local = await connectLocal(directory);
+      if (!local) throw unavailable();
+      try {
+        const outcome = group === 'login' ? await signIn(local, !input.flags.has('no-browser'), controller.signal)
+          : await signOut(local, controller.signal);
+        if (input.json && outcome.notice) process.stderr.write(safeTerminal(outcome.notice) + '\n');
+        return emit(outcome, input.json);
+      } finally { await local.close() }
+    }
     if (group === 'connect' || group === 'disconnect') {
       const control = await connectLocal(directory, 'cli', { scope });
       if (!control) throw unavailable();
@@ -263,10 +280,14 @@ async function main(argv: string[]): Promise<number> {
         if (errorText(error) === '运行端不支持 SSH 连接管理') return undefined;
         throw error;
       }))?.target;
+    const account = target && group === 'status'
+      ? await base.call<AccountStatus>('account.status', {}, controller.signal) : undefined;
     if (target && !target.online) {
       if (group !== 'status') throw new Error('远程 · ' + target.host + ' · 已断线，可重连或运行 mokrew disconnect');
-      return emit({ data: { runtime: { connection: 'remote', host: target.host, online: false } },
-        text: '运行端  远程 · ' + target.host + ' · 已断线' + (target.error ? '\n' + target.error : '') }, input.json);
+      return emit({ data: { runtime: { connection: 'remote', host: target.host, online: false },
+        account: account ? { state: account.state, profile: account.profile } : null },
+        text: '运行端  远程 · ' + target.host + ' · 已断线' + (target.error ? '\n' + target.error : '') +
+          '\n墨伴账号  ' + accountLabel(account) }, input.json);
     }
     const profile = new Profile(target ? 'ssh:' + target.host : legacyUrl ? new URL(legacyUrl).origin : undefined);
     const client = target ? await connectLocal(directory, 'cli', { scope, route: target.route }) : base;
@@ -274,7 +295,7 @@ async function main(argv: string[]): Promise<number> {
     if (group === 'status') {
       installation();
       const local = target ? await base.call<RuntimeIdentity>('runtime.status', {}, controller.signal) : undefined;
-      return emit(await status(client, profile, controller.signal, target, local), input.json);
+      return emit(await status(client, profile, controller.signal, target, local, account), input.json);
     }
     try {
       const context = await Context.open(client, profile, controller.signal, Boolean(target || legacyUrl));

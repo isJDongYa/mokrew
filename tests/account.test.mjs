@@ -1,0 +1,146 @@
+import assert from 'node:assert/strict';
+import { execFile, spawn } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import { once } from 'node:events';
+import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
+import { promisify } from 'node:util';
+import { Host } from '../dist/tree/node_modules/@mokrew/tree/dist/transport.js';
+
+const run = promisify(execFile);
+const id = 'MOKREW_ABCD-2345';
+const avatar = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAABklEQVR4nGNgAAAAAgABSK+kcQAAAABJRU5ErkJggg==', 'base64');
+const expires = { token_type: 'Bearer', expires_in: 900 };
+const token = () => randomBytes(32).toString('base64url');
+
+async function eventually(read, description) {
+  const signal = AbortSignal.timeout(35_000);
+  for (;;) {
+    const found = await read();
+    if (found) return found;
+    await delay(40, undefined, { signal }).catch(error => { throw new Error(description, { cause: error }) });
+  }
+}
+
+test('the local runtime shares one encrypted device credential across CLI and GUI clients', { timeout: 90_000 }, async t => {
+  const folder = mkdtempSync(join(tmpdir(), 'mokrew-account-'));
+  const root = join(folder, 'runtime');
+  process.env.MOKREW_DEFAULT_WORKSPACE_DIR = join(folder, 'workspace');
+  let host;
+  let cli;
+  let origin;
+  let available = true;
+  let approved = false;
+  let attempts = 0;
+  let revoked = 0;
+  let seen = { access_token: token(), refresh_token: token() };
+  let signedIn = false;
+  const device = token();
+  const server = createServer(async (request, response) => {
+    const chunks = [];
+    for await (const chunk of request) chunks.push(chunk);
+    const form = new URLSearchParams(Buffer.concat(chunks).toString());
+    const reply = (status, body) => { response.writeHead(status, { 'content-type': 'application/json' }); response.end(JSON.stringify(body)) };
+    if (!available) { reply(503, { error: 'temporarily_unavailable' }); return }
+    switch (request.url) {
+      case '/api/oauth/device/code':
+        attempts++;
+        reply(200, { device_code: device, user_code: 'ABCD-2345', verification_uri: origin + '/activate',
+          verification_uri_complete: origin + '/activate?user_code=ABCD-2345', expires_in: 60, interval: 1 });
+        return;
+      case '/api/oauth/token':
+        if (form.get('grant_type') === 'refresh_token') {
+          if (!signedIn || form.get('refresh_token') !== seen.refresh_token) { reply(400, { error: 'invalid_grant' }); return }
+          seen = { access_token: token(), refresh_token: token() };
+        } else {
+          if (!approved || form.get('device_code') !== device) { reply(400, { error: 'authorization_pending' }); return }
+          signedIn = true;
+        }
+        reply(200, { ...expires, ...seen });
+        return;
+      case '/api/account/me':
+        if (!signedIn || request.headers.authorization !== 'Bearer ' + seen.access_token) { reply(401, { error: 'invalid_token' }); return }
+        reply(200, { id, name: 'Shared account', hasAvatar: true });
+        return;
+      case '/api/account/avatar':
+        response.writeHead(200, { 'content-type': 'image/png' });
+        response.end(avatar);
+        return;
+      case '/api/oauth/revoke':
+        if (form.get('token') === seen.refresh_token) { signedIn = false; revoked++ }
+        reply(200, {});
+        return;
+      default:
+        reply(404, { error: 'unknown' });
+    }
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  origin = 'http://127.0.0.1:' + server.address().port;
+  process.env.MOKREW_ACCOUNT_ORIGIN = origin;
+  t.after(async () => {
+    cli?.kill();
+    await host?.close();
+    server.closeAllConnections();
+    await new Promise(resolve => server.close(resolve));
+    rmSync(folder, { force: true, recursive: true });
+  });
+  host = await Host.open(root, { port: 0 });
+  const env = { ...process.env, MOKREW_DATA_DIR: root, MOKREW_RUNTIME_URL: '', MOKREW_RUNTIME_TOKEN: '', MOKREW_CLI_CONTEXT: 'account-test' };
+  const command = (...args) => run(process.execPath, ['dist/tree/cli.js', ...args, '--json'], { env, timeout: 25_000 })
+    .then(({ stdout }) => JSON.parse(stdout));
+  cli = spawn(process.execPath, ['dist/tree/cli.js', 'login', '--no-browser', '--json'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+  let output = '', instructions = '';
+  let exitCode;
+  cli.stdout.on('data', chunk => { output += chunk });
+  cli.stderr.on('data', chunk => { instructions += chunk });
+  const exited = once(cli, 'exit');
+  void exited.then(([code]) => { exitCode = code });
+  await eventually(() => {
+    assert.equal(exitCode, undefined, instructions);
+    return instructions.includes('ABCD-2345');
+  }, 'CLI printed the authorization code');
+  assert.match(instructions, /\/activate/u);
+  assert.doesNotMatch(instructions, new RegExp(device));
+  const dispatch = (action, entry = 'web') => host.runtime.dispatch(action, {}, undefined, entry);
+  const shared = await dispatch('account.login', 'desktop');
+  assert.equal(shared.authorization.code, 'ABCD-2345');
+  assert.equal(attempts, 1);
+  approved = true;
+  assert.equal((await exited)[0], 0, instructions);
+  assert.equal(JSON.parse(output).profile.id, id);
+  const observed = await dispatch('account.status', 'tui');
+  assert.equal(observed.profile.id, id);
+  assert.equal(host.runtime.snapshot().account.profile.id, id);
+  assert.deepEqual(await dispatch('account.avatar'), { mime: 'image/png', data: avatar.toString('base64') });
+  assert.equal((await command('status')).account.profile.id, id);
+  const saved = host.runtime.store.read().account;
+  assert.equal(readdirSync(join(host.runtime.store.paths.credentials, 'entries')).length, 1);
+  assert.doesNotMatch(JSON.stringify(host.runtime.snapshot()), new RegExp(seen.refresh_token));
+  assert.doesNotMatch(JSON.stringify(saved), new RegExp(seen.refresh_token));
+  const action = async name => fetch(new URL('/api/action', host.address.url), {
+    method: 'POST', headers: { authorization: 'Bearer ' + host.token, 'x-mokrew-ssh-relay': '1', 'content-type': 'application/json' },
+    body: JSON.stringify({ action: name }),
+  });
+  assert.equal((await action('account.status')).status, 403);
+  assert.equal((await (await action('runtime.snapshot')).json()).result.account, undefined);
+
+  await host.close();
+  host = await Host.open(root, { port: 0 });
+  await eventually(async () => (await dispatch('account.status')).state === 'signed-in', 'the restarted runtime restored the account');
+  assert.equal(host.runtime.store.read().account.credential, saved.credential);
+  assert.equal(readdirSync(join(host.runtime.store.paths.credentials, 'entries')).length, 1);
+  available = false;
+  assert.equal((await dispatch('account.refresh')).state, 'offline');
+  assert.equal((await dispatch('account.status')).profile.id, id);
+  available = true;
+  assert.equal((await dispatch('account.refresh')).state, 'signed-in');
+  assert.equal((await command('logout')).state, 'signed-out');
+  assert.equal(revoked, 1);
+  assert.equal((await dispatch('account.status', 'desktop')).state, 'signed-out');
+  assert.deepEqual(readdirSync(join(host.runtime.store.paths.credentials, 'entries')), []);
+});

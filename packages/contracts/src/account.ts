@@ -1,0 +1,60 @@
+export const canonicalAccountOrigin = 'https://mokrew.com';
+export const previewAccountOrigin = 'https://mokrew-site.jidon-j-chen.workers.dev';
+
+export interface AccountProfile {
+  id: string;
+  name: string;
+  avatar?: string;
+}
+
+export interface AccountAvatar {
+  mime: 'image/png' | 'image/jpeg' | 'image/webp';
+  data: string;
+}
+
+export interface SavedAccount {
+  origin: string;
+  credential: string;
+  profile: AccountProfile;
+  avatar?: AccountAvatar;
+}
+
+export interface AccountAuthorization {
+  code: string;
+  url: string;
+  browserUrl: string;
+  expiresAt: number;
+}
+
+export type AccountIssue = 'unavailable' | 'denied' | 'expired' | 'cancelled' | 'credentials' | 'revocation';
+
+export interface AccountStatus {
+  state: 'signed-out' | 'authorizing' | 'signed-in' | 'offline';
+  website: string;
+  profile?: AccountProfile;
+  authorization?: AccountAuthorization;
+  issue?: AccountIssue;
+}
+
+export interface AccountEvents {
+  recover(): void;
+  snapshot(): AccountStatus;
+  subscribe(listener: () => void): () => void;
+}
+
+export function accountSiteOrigin(value: string): string {
+  const url = new URL(value);
+  const local = url.protocol === 'http:' && ['127.0.0.1', '[::1]', 'localhost'].includes(url.hostname);
+  if ((!local && url.protocol !== 'https:') || url.username || url.password || url.pathname !== '/' || url.search || url.hash) {
+    throw new Error('Mokrew 账号地址必须是 HTTPS 源地址');
+  }
+  return url.origin;
+}
+
+export function accountPage(value: string, origin: string, path: '/activate' | '/account'): URL {
+  const url = new URL(value);
+  if (url.origin !== accountSiteOrigin(origin) || url.username || url.password || url.pathname !== path || url.hash) {
+    throw new Error('Mokrew 账号页面地址无效');
+  }
+  return url;
+}

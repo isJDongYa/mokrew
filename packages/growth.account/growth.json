@@ -1,0 +1,18 @@
+{
+  "id": "mokrew.account",
+  "version": "0.5.0",
+  "entry": "./dist/index.js",
+  "provides": [
+    { "id": "mokrew.account", "version": 1, "interaction": "mixed", "operations": ["snapshot", "subscribe", "recover"] },
+    { "id": "mokrew.account.operations", "version": 1, "interaction": "mixed",
+      "operations": ["account.status", "account.login", "account.cancel", "account.logout", "account.avatar", "account.refresh"] }
+  ],
+  "needs": [],
+  "environment": [
+    { "trait": { "id": "sand.network", "version": 1, "interaction": "stream", "operations": ["request"] } },
+    { "trait": { "id": "sand.credentials", "version": 1, "interaction": "call", "operations": ["get", "put", "remove"] } }
+  ],
+  "dependencies": [],
+  "optionalDependencies": [],
+  "actions": ["account.status", "account.login", "account.cancel", "account.logout", "account.avatar", "account.refresh"]
+}

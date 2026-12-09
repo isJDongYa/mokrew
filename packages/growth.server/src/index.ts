@@ -254,7 +254,13 @@ function handle(entries: ServerEntries, token: string, httpEnabled: boolean, pla
           json(res, 403, { error: '外部终端显示使用运行端本机连接' });
           return;
         }
-        if (target !== undefined) {
+        const account = action.startsWith('account.');
+        const fromSsh = req.headers['x-mokrew-ssh-relay'] === '1';
+        if (account && fromSsh) {
+          json(res, 403, { error: '墨伴账号由本机运行端管理' });
+          return;
+        }
+        if (target !== undefined && !account) {
           const login = action === 'mcp.oauth.start';
           const args = login ? { ...record(document.args), callbackAddress: platform.runtimeInfo?.()?.url } : document.args;
           await forward('POST', JSON.stringify({ action, args }), login);
@@ -264,6 +270,11 @@ function handle(entries: ServerEntries, token: string, httpEnabled: boolean, pla
           ? { ...record(document.args ?? {}), callbackAddress: undefined } : document.args ?? {};
         const result = await entries.client(source).dispatch(action, args, cancellation.signal);
         const runtime = action === 'runtime.status' ? platform.runtimeInfo?.() : undefined;
+        if (fromSsh && action === 'runtime.snapshot') {
+          const { account: _localAccount, ...snapshot } = record(result);
+          json(res, 200, { result: snapshot });
+          return;
+        }
         json(res, 200, { result: runtime ? { ...record(result), ...runtime } : result });
         return;
       }

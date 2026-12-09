@@ -25,6 +25,7 @@ function shellLauncher(app, platform, development) {
     `bundle="$directory/${app}"`,
     ...(development ? [
       'export MOKREW_DATA_DIR="${MOKREW_DATA_DIR:-$HOME/.mokrew-dev}"',
+      'export MOKREW_ACCOUNT_ORIGIN="${MOKREW_ACCOUNT_ORIGIN:-https://mokrew-site.jidon-j-chen.workers.dev}"',
       'export MOKREW_DEFAULT_WORKSPACE_DIR="${MOKREW_DEFAULT_WORKSPACE_DIR:-$MOKREW_DATA_DIR/workspace}"',
       `case "$command" in ${developmentCommands.join('|')}) exec "$bundle/${cli}" "$@" ;; esac`,
     ] : []),
@@ -42,6 +43,7 @@ function windowsLauncher(app, development) {
     `set "bundle=%~dp0${app}"`,
     ...(development ? [
       String.raw`if not defined MOKREW_DATA_DIR set "MOKREW_DATA_DIR=%USERPROFILE%\.mokrew-dev"`,
+      'if not defined MOKREW_ACCOUNT_ORIGIN set "MOKREW_ACCOUNT_ORIGIN=https://mokrew-site.jidon-j-chen.workers.dev"',
       String.raw`if not defined MOKREW_DEFAULT_WORKSPACE_DIR set "MOKREW_DEFAULT_WORKSPACE_DIR=%MOKREW_DATA_DIR%\workspace"`,
       'if defined MOKREW_LAUNCH_CLI goto cli',
     ] : []),

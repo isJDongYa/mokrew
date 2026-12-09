@@ -313,6 +313,7 @@ export interface WorkbenchRecord {
 }
 
 export interface State {
+  account?: import('./account.js').SavedAccount;
   conversationEvidenceVersion?: number;
   workbench?: WorkbenchRecord[];
   approvals?: ApprovalRule[];

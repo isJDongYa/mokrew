@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { defaultAppearance, readAppearance } from '@mokrew/contracts/appearance';
+import type { AccountStatus } from '@mokrew/contracts/account';
 import { newerThan } from '@mokrew/contracts/entries';
 import type { EventCursor } from '@mokrew/contracts/entries';
 import type { RuntimeConnection, SshPrompt } from '@mokrew/contracts/server';
@@ -96,6 +97,7 @@ class Tui {
   private statusText = '';
   private statusTimer?: ReturnType<typeof setTimeout>;
   private readonly diagnostics = new SessionDiagnosticView();
+  private localAccount?: AccountStatus;
   private retryAttempt?: { session: string; turnId: string; requestId: string };
   private get status() { return this.statusText }
   private set status(message: string) {
@@ -1350,9 +1352,13 @@ class Tui {
     const target = this.ssh?.state.target;
     const runtime = target ? this.tr(this.remoteOffline ? 'runtimeRemoteOffline' : 'runtimeRemote', { host: target.host })
       : this.ssh ? this.tr('runtimeLocal') : '';
+    const account = target ? this.localAccount : this.data.account;
+    const accountLine = account ? this.tr('account') + ' ' + (account.profile
+      ? account.profile.name + (account.state === 'offline' ? ' · ' + this.tr('accountOffline') : '')
+      : this.tr(account.state === 'authorizing' ? 'accountWaiting' : 'accountSignedOut')) : '';
     const navigation = this.editing?.composer ? this.tr('editingInput') + (content.width >= 90 && !current ? ' · ' + this.tr('tuiReferenceKeys') : '')
       : this.tr('navigationFocus');
-    view.text(content.x + left, rows - 1, [notice, runtime, notice ? '' : navigation].filter(Boolean).join('  ·  '),
+    view.text(content.x + left, rows - 1, [notice, runtime, notice ? '' : navigation, accountLine].filter(Boolean).join('  ·  '),
       content.width - left, this.status || diagnostic?.level === 'error' ? 'danger' : diagnostic?.level === 'warning' ? 'accent' : 'muted');
     const layer = this.activeLayer();
     view.finish(layer ? undefined : this.openingField, !layer, layer ? undefined : this.pageFocus);
@@ -1545,6 +1551,21 @@ class Tui {
     finally { this.readPending = false; this.surface.repaint() }
   }
 
+  private async followLocalAccount(signal: AbortSignal): Promise<void> {
+    if (!this.ssh?.state.target) return;
+    const local = this.ssh.client;
+    // The routed event stream already represents this TUI for runtime ownership.
+    while (!signal.aborted) {
+      try {
+        const next = await local.call<AccountStatus>('account.status', {}, AbortSignal.any([signal, AbortSignal.timeout(5000)]));
+        const dirty = JSON.stringify(next) !== JSON.stringify(this.localAccount);
+        this.localAccount = next;
+        if (dirty && !signal.aborted) this.surface.repaint();
+      } catch { /* The local connection can recover independently of the SSH target. */ }
+      if (!signal.aborted) await delay(500, undefined, { ref: false, signal }).catch(() => {});
+    }
+  }
+
   async run(): Promise<RuntimeSwitch | undefined> {
     const events = new AbortController();
     const screen = new AbortController();
@@ -1608,6 +1629,7 @@ class Tui {
       });
     };
     const following = follow();
+    const localAccount = this.followLocalAccount(events.signal);
     try { await this.surface.run({ render: frame => this.paint(frame), input }, screen.signal) }
     finally {
       this.stopped = true;
@@ -1624,7 +1646,7 @@ class Tui {
       this.pendingDrafts.clear();
       const settled = Promise.allSettled(this.draftWrites.values());
       await Promise.race([settled, delay(1000, undefined, { ref: false, signal: timeout }).catch(() => undefined)]);
-      await following;
+      await Promise.all([following, localAccount]);
     }
     return nextRuntime;
   }

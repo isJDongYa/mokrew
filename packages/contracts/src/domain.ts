@@ -1,4 +1,5 @@
 import { trait } from '@mokrew/trait';
+import type { AccountEvents } from './account.js';
 import type { DiagnosticPublisher, DiagnosticReader } from './diagnostics.js';
 import type { Workspaces, Templates, Skills } from './catalog.js';
 import type { Agent } from '@mokrew/growth.agent/agent';
@@ -46,6 +47,7 @@ export const dynamicTools = trait<Pick<ToolKit, 'registerSource' | 'requestCatal
 export const agent = trait<Pick<Agent, 'request' | 'title' | 'tool'>>('mokrew.agent', 'stream', 'request', 'title', 'tool');
 export const diagnosticPublisher = trait<DiagnosticPublisher>('mokrew.diagnostics.publish', 'call', 'publish', 'clear');
 export const diagnosticReader = trait<DiagnosticReader>('mokrew.diagnostics', 'mixed', 'snapshot', 'forRequest', 'subscribe');
+export const accountEvents = trait<AccountEvents>('mokrew.account', 'mixed', 'snapshot', 'subscribe', 'recover');
 export const session = trait<Pick<Sessions, 'get' | 'submit' | 'snapshot' | 'subscribe' | 'recover' | 'tree'>>(
   'mokrew.sessions', 'mixed', 'get', 'submit', 'snapshot', 'subscribe', 'recover', 'tree');
 export const context = trait<Pick<Sessions, 'context'>>('mokrew.session.context', 'call', 'context');

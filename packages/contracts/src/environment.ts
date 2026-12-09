@@ -5,7 +5,7 @@ export type { BrowserHost, EmbeddedPage, WindowEnvironment } from '@mokrew/sand.
 export type { CanvasEnvironment } from '@mokrew/sand.canvas/canvas';
 export interface CredentialEnvironment {
   get(id: string): string;
-  put(value: string): string;
+  put(value: string, replace?: string): string;
 }
 
 export interface ManagedCredentialEnvironment extends CredentialEnvironment {

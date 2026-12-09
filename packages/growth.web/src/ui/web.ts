@@ -1,6 +1,7 @@
 import { defaultAppearance, readAppearance, readEditorModes, readTypography } from '@mokrew/contracts/appearance';
 import type { EditorFormat, EditorMode, TypographyPreferences } from '@mokrew/contracts/appearance';
 import type { FileKind } from '@mokrew/contracts/file-format';
+import type { AccountStatus } from '@mokrew/contracts/account';
 import { resolveSessionHome, SessionDiagnosticView, withoutSubmission } from '@mokrew/workbench/session-ui';
 import type { DiagnosticSource } from '@mokrew/workbench/session-ui';
 import { officePasswordRequiredCode, pdfCertificateRequiredCode, pdfExternalXrefRequiredCode, pdfPasswordRequiredCode } from '@mokrew/contracts/pdf-protection';
@@ -32,6 +33,7 @@ import type { Panel } from './panels.js';
 import type { EditorLocation, EditorState } from './editor.js';
 import { editorStateForStorage, restoreEditorState } from './editor.js';
 import { createManagement } from './management.js';
+import { AccountControl } from './account.js';
 import type { ManagementPage, Preferences, SettingsSection } from './management.js';
 import { installTypography, readingSizeChanged } from './typography.js';
 import { showTerminalWindow } from './terminal-window.js';
@@ -154,6 +156,7 @@ export class Workbench {
   private content: WindowContent = { editors: {} };
   language: Language = retained('mokrew-language', defaultAppearance.language);
   theme: 'dark' | 'light' = retained('mokrew-theme', defaultAppearance.theme);
+  private readonly account = new AccountControl(this);
   private readonly initialFonts = readTypography({ conversationSize: Number(retained('mokrew-conversation-size', defaultAppearance.conversationSize)) });
   private savedFonts = this.initialFonts;
   private typography = this.initialFonts;
@@ -522,16 +525,19 @@ export class Workbench {
     this.target = connectionState?.target;
     this.localRuntime = this.desktopLocal && !this.target;
     try {
-      if (this.target) await this.readLocalTypography();
+      if (this.target) await this.readLocalControls();
       this.state = await this.api('runtime.snapshot');
+      if (!this.target) this.account.apply(this.state.account);
     } catch (error) {
       if (!this.target) { this.token = ''; throw error }
       this.offline = true;
       connection.hidden = true;
       slab.hidden = false;
       board.replaceChildren(element('p', 'empty-dock-actions muted', errorText(error)));
+      this.renderActivity();
       this.renderStatus();
       this.openManagement('runtime');
+      this.events();
       return;
     }
     this.showPreferences(readAppearance(this.state.settings, { ...this.fonts, ...this.preferences() }));
@@ -592,6 +598,7 @@ export class Workbench {
     const previous = this.activeSession();
     const home = this.sessionHome();
     this.state = snapshot;
+    if (!this.target) this.account.apply(snapshot.account);
     const relabel = this.showPreferences(readAppearance(snapshot.settings, { ...this.fonts, ...this.preferences() }));
     if (!this.target) this.acceptTypography(obj(obj(snapshot.settings).runtime).appearance, fontRevision);
     const session = this.activeSession();
@@ -672,25 +679,25 @@ export class Workbench {
   private events(): void {
     this.eventSignal?.abort();
     const signal = this.eventSignal = new AbortController();
-    const follow = async (localFonts = false) => {
+    const follow = async (localControls = false) => {
       let update: number | undefined;
       let localCursor: EventCursor | undefined;
-      const refresh = () => localFonts ? this.readLocalTypography(signal.signal) : this.refresh();
+      const refresh = () => localControls ? this.readLocalControls(signal.signal) : this.refresh();
       while (!signal.signal.aborted) {
         try {
           await refresh();
-          const result = await fetch('/api/events', { headers: this.headers(localFonts), signal: signal.signal });
+          const result = await fetch('/api/events', { headers: this.headers(localControls), signal: signal.signal });
           if (!result.ok || !result.body) throw new Error(this.tr('eventConnectionFailed'));
           const reader = result.body.getReader();
           const consume = eventReader(cursor => {
-            const previous = localFonts ? localCursor : this.state?.cursor;
+            const previous = localControls ? localCursor : this.state?.cursor;
             if (previous && !newerThan(cursor, previous)) return;
-            if (localFonts) localCursor = cursor;
+            if (localControls) localCursor = cursor;
             if (update) return;
             update = window.setTimeout(() => {
               update = undefined;
               if (!signal.signal.aborted) void refresh().catch(() => {
-                if (!localFonts) { this.offline = true; this.renderStatus() }
+                if (!localControls) { this.offline = true; this.renderStatus() }
               });
             }, 42);
           });
@@ -704,7 +711,7 @@ export class Workbench {
           if (!signal.signal.aborted) throw new Error(this.tr('eventConnectionFailed'));
         } catch {
           if (signal.signal.aborted) return;
-          if (!localFonts) { this.offline = true; this.renderStatus() }
+          if (!localControls) { this.offline = true; this.renderStatus() }
         }
         await new Promise(resolve => setTimeout(resolve, 1000));
       }
@@ -1180,9 +1187,16 @@ export class Workbench {
     document.documentElement.lang = this.language;
     return true;
   }
-  private async readLocalTypography(signal?: AbortSignal): Promise<void> {
+  private async readLocalControls(signal?: AbortSignal): Promise<void> {
     const revision = ++this.fontRevision;
-    const value = await this.api('settings.get', { key: 'appearance' }, signal, false, true);
+    const timeout = AbortSignal.timeout(sendConfirmationMs);
+    const request = signal ? AbortSignal.any([signal, timeout]) : timeout;
+    const [value, account] = await Promise.all([
+      this.api('settings.get', { key: 'appearance' }, request, false, true),
+      this.api<AccountStatus>('account.status', {}, request, false, true).catch(() => undefined),
+    ]);
+    if (signal?.aborted) return;
+    if (account) this.account.apply(account);
     this.editorModes = readEditorModes(obj(value).editorModes);
     this.acceptTypography(value, revision);
   }
@@ -1321,6 +1335,7 @@ export class Workbench {
       gear.setAttribute('aria-expanded', String(Boolean(this.management)));
       utility.append(element('div', 'rail-separator'), gear);
     }
+    utility.append(this.account.railButton());
     activity.replaceChildren(navigation, utility);
     if (previous) activity.querySelector<HTMLElement>('[data-rail-view="' + CSS.escape(previous) + '"]')?.focus({ preventScroll: true });
   }

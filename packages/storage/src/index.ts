@@ -206,12 +206,12 @@ export class Vault {
     }
   }
 
-  put(secret: string): string {
-    const id = randomUUID();
+  put(secret: string, replace?: string): string {
+    const id = replace ?? randomUUID();
     const iv = randomBytes(12);
     const cipher = createCipheriv('aes-256-gcm', this.key, iv);
     const encrypted = Buffer.concat([cipher.update(secret, 'utf8'), cipher.final()]);
-    atomicWrite(join(this.folder, id), Buffer.concat([iv, cipher.getAuthTag(), encrypted]));
+    atomicWrite(this.credentialPath(id), Buffer.concat([iv, cipher.getAuthTag(), encrypted]));
     return id;
   }
 

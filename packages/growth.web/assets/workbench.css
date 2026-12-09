@@ -195,12 +195,48 @@ svg, .icon { display: inline-block; inline-size: 16px; block-size: 16px; flex: n
   flex-direction: column;
   justify-content: space-between;
   gap: 6px;
-  overflow: auto;
-  scrollbar-width: none;
+  overflow: hidden;
   background: var(--rail);
 }
 .rail-main, .rail-utility { display: grid; grid-auto-rows: min-content; align-items: start }
-.rail-utility { margin-block-start: auto }
+.rail-main { min-block-size: 0; overflow: auto; scrollbar-width: none }
+.rail-utility { flex: none; margin-block-start: auto }
+.account-avatar {
+  inline-size: 30px;
+  block-size: 30px;
+  display: inline-grid;
+  place-items: center;
+  overflow: hidden;
+  border-radius: 50%;
+  background: var(--hover);
+  color: var(--text);
+  font-weight: 600;
+  flex: none;
+}
+.account-avatar img { inline-size: 100%; block-size: 100%; object-fit: cover }
+.account-dialog {
+  inline-size: min(440px, calc(100% - 32px));
+  max-block-size: calc(100% - 32px);
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  color: var(--text);
+  background: var(--surface);
+}
+.account-dialog::backdrop { background: var(--overlay) }
+.account-dialog-header, .account-dialog-actions { display: flex; align-items: center; gap: 8px; padding: 14px 20px }
+.account-dialog-header { justify-content: space-between; border-block-end: 1px solid var(--line) }
+.account-dialog-header h2 { margin: 0; font-size: 16px; font-weight: 600 }
+.account-dialog-body { display: grid; gap: 12px; padding: 20px }
+.account-dialog-body p { margin: 0; line-height: 1.5 }
+.account-dialog-actions { flex-wrap: wrap; justify-content: end; border-block-start: 1px solid var(--line) }
+.account-dialog-actions .flat-button, .account-dialog-actions .primary-button { min-block-size: 32px; padding-inline: 10px }
+.account-link { display: inline-flex; align-items: center; text-decoration: none; color: var(--text) }
+.account-identity { display: flex; align-items: center; gap: 12px; min-inline-size: 0 }
+.account-identity .account-avatar { inline-size: 48px; block-size: 48px; font-size: 20px }
+.account-identity-copy { display: grid; gap: 4px; overflow-wrap: anywhere }
+.account-authorization-code { font-family: var(--font-mono, monospace); font-size: 22px; font-weight: 600; letter-spacing: .06em }
+.account-feedback { color: var(--muted) }
 .rail-separator { block-size: 1px; margin: 4px 8px; background: var(--line) }
 #activity button {
   inline-size: 100%;
