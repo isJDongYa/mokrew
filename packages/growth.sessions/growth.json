@@ -94,6 +94,7 @@
         "operations": [
           "templates",
           "template",
+          "variables",
           "saveTemplate",
           "removeTemplate"
         ]
@@ -191,6 +192,7 @@
     "skill_delete",
     "prompt_list",
     "prompt_read",
+    "prompt_variables",
     "prompt_create",
     "prompt_edit",
     "prompt_delete"

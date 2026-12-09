@@ -137,7 +137,7 @@ export function toolTarget(display: ToolDisplay, tool: ToolCall, defaultTarget: 
     const path = str(value.path);
     if (path && name !== 'skill_delete' && name !== 'prompt_delete') {
       return [fileTarget(display, path, { label: str(value.directoryName ?? value.name),
-        readOnly: value.builtin === true || value.source === 'builtin' })];
+        readOnly: value.builtin === true || value.source === 'builtin' || value.source === 'bundled' })];
     }
   }
   if (name.includes('_browser_') || name === 'web_read') {

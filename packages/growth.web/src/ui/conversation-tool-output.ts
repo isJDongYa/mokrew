@@ -253,6 +253,23 @@ function terminalOutput(display: ToolDisplay, tool: ToolCall, result: ToolResult
 function packageOutput(display: ToolDisplay, tool: ToolCall, result: ToolResult, markdown: Markdown): HTMLElement | undefined {
   const { app } = display;
   const value = obj(result.value);
+  if (tool.name === 'prompt_variables') return catalogue(display, array(result.value), entry =>
+    catalogueItem(str(entry.name), str(entry.type), str(entry.description)));
+  if (tool.name === 'prompt_list') return catalogue(display, array(result.value), entry => {
+    const readOnly = entry.source === 'bundled';
+    const record = catalogueItem(str(entry.directoryName ?? entry.name ?? entry.id),
+      app.tr(readOnly ? 'bundledPrompts' : 'customPrompts'), str(entry.purpose));
+    const versions = element('ul', 'tool-result-list');
+    for (const variant of array(entry.variants).map(obj)) {
+      const path = str(variant.path);
+      if (!path) continue;
+      const item = element('li');
+      item.append(fileTarget(display, path, { label: str(variant.language ?? variant.name), readOnly }));
+      versions.append(item);
+    }
+    if (versions.childElementCount) record.append(versions);
+    return record;
+  });
   if (tool.name.endsWith('_list')) {
     return catalogue(display, array(result.value), entry => {
       const path = str(entry.path);
@@ -264,7 +281,14 @@ function packageOutput(display: ToolDisplay, tool: ToolCall, result: ToolResult,
   }
   const path = str(value.path);
   if (tool.name.endsWith('_read') && result.text && !result.resources?.length) {
-    return tool.name === 'prompt_read' || !tool.input.path || /\.(?:md|markdown)$/iu.test(path ?? '')
+    if (tool.name === 'prompt_read') {
+      const output = element('div', 'tool-structured');
+      const fields = toolFields([[app.tr('language'), str(value.language)]]);
+      if (fields) output.append(fields);
+      output.append(markdown(result.text, path));
+      return output;
+    }
+    return !tool.input.path || /\.(?:md|markdown)$/iu.test(path ?? '')
       ? markdown(result.text, path) : textOutput(result.text);
   }
   return toolFields([[app.tr('name'), str(value.directoryName ?? value.name ?? tool.input.id)],

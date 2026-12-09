@@ -28,7 +28,7 @@ const toolLabels: Record<string, Label> = {
   subtask_create: 'delegateTask', subtask_list: 'listSubtasks', subtask_read_turns: 'readSubtaskTurns',
   subtask_send: 'sendToSubtask', subtask_wait: 'waitForSubtask', subtask_stop: 'stopSubtask',
   skill_list: 'toolSkillList', skill_read: 'readSkill', skill_create: 'toolSkillCreate', skill_edit: 'toolSkillEdit', skill_delete: 'toolSkillDelete',
-  prompt_list: 'toolPromptList', prompt_read: 'toolPromptRead', prompt_create: 'toolPromptCreate',
+  prompt_list: 'toolPromptList', prompt_read: 'toolPromptRead', prompt_variables: 'toolPromptVariables', prompt_create: 'toolPromptCreate',
   prompt_edit: 'toolPromptEdit', prompt_delete: 'toolPromptDelete',
   mcp_server_list: 'toolMcpList', mcp_server_read: 'toolMcpRead', mcp_server_create: 'toolMcpCreate',
   mcp_server_edit: 'toolMcpEdit', mcp_server_delete: 'toolMcpDelete', mcp_server_test: 'toolMcpTest',
@@ -112,7 +112,10 @@ export function describeTool(state: Snapshot | undefined, session: Session, tool
     target = join(str(input.server ?? input.id), str(input.uri ?? input.query ?? input.name)) || target;
   } else if (tool.name === 'file_read' && input.resource) {
     target = state?.resources.find(resource => resource.id === input.resource)?.name || target;
-  } else if (/^(skill|prompt)_/u.test(tool.name)) target = join(str(obj(result?.value).name ?? input.name ?? input.id), path ?? str(input.language));
+  } else if (/^(skill|prompt)_/u.test(tool.name)) {
+    const entry = obj(result?.value);
+    target = join(str(entry.directoryName ?? entry.name ?? input.name ?? input.id), path ?? str(entry.language ?? input.language));
+  }
   else if (tool.name.startsWith('computer_')) target = tool.authorization?.targets[0]?.label || str(input.windowId ?? input.display) || '';
   else if (tool.name.includes('_terminal_') && !isTerminalRun(tool.name)) {
     const value = obj(result?.value);

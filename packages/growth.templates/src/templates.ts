@@ -148,6 +148,8 @@ export class Templates {
 
   templates(): TemplateSummary[] { return this.catalog().map(entry => entry.template) }
 
+  variables(language?: string) { return promptVariables(language) }
+
   private entry(reference: string, catalog = this.catalog()): Entry {
     if (reference === defaultPromptId) {
       const bundled = catalog.find(item => item.source === 'bundled' && item.template.id === defaultPromptId);
@@ -159,10 +161,10 @@ export class Templates {
     return matches[0]!;
   }
 
-  template(reference: string, locale?: string): Template {
+  template(reference: string, locale?: string, exact = false): Template {
     const entry = this.entry(reference);
     const language = requestedLanguage(locale);
-    const variant = choose(entry.variants, language);
+    const variant = exact && language ? entry.variants.find(item => item.language === language) : choose(entry.variants, language);
     if (!variant) throw new Error('提示词没有可用的语言版本 ' + (language ?? '') + ' · ' + entry.template.name);
     return this.read(entry, variant);
   }
@@ -224,13 +226,14 @@ export class Templates {
   }
 
   private destination(parent: string, id: string, name: string, previous?: Entry): string {
-    if (previous && dirname(previous.directory) === parent) return previous.directory;
+    const originalName = previous?.template.name === name ? previous.template.directoryName : undefined;
+    if (previous && originalName && dirname(previous.directory) === parent) return previous.directory;
     const cleaned = name.normalize('NFC').replace(/[<>:"/\\|?*\u0000-\u001f]/gu, '-').replace(/^[. ]+|[. ]+$/gu, '');
     const short = Array.from(cleaned).slice(0, 40).join('');
-    const folder = !short || deviceName.test(short) ? 'template' : short;
+    const folder = originalName ?? (!short || deviceName.test(short) ? 'template' : short);
     let directory = join(parent, folder);
     const suffix = createHash('sha256').update(id).digest('hex').slice(0, 8);
-    for (let i = 1; this.files.existsSync(directory); i++) {
+    for (let i = 1; directory !== previous?.directory && this.files.existsSync(directory); i++) {
       directory = join(parent, folder + '-' + suffix + (i === 1 ? '' : '-' + i));
     }
     return directory;
@@ -246,6 +249,8 @@ export class Templates {
     if (intent === 'create' && previous) throw new Error('提示词 ID 已存在');
     if (intent === 'edit' && !previous) throw new Error('找不到提示词 ' + id);
     const prior = previous?.template;
+    const entryVersion = optionalString(data.entryVersion, '提示词条目版本');
+    if (entryVersion && entryVersion !== prior?.entryVersion) throw new Error('提示词条目已变化，请重新读取');
     const language = requestedLanguage(data.language) ?? choose(previous?.variants ?? [])?.language ?? 'en';
     const variant = previous?.variants.find(item => item.language === language);
     if (variant && data.createLanguageOnly === true) throw new Error('提示词语言版本已存在 ' + language);
@@ -255,6 +260,8 @@ export class Templates {
       throw new Error('请使用当前提示词版本重新编辑');
     }
     const body = string(data.body ?? saved?.body, '模板正文');
+    const writeBody = body !== saved?.body;
+    if (writeBody) compilePrompt(body);
     const template: Metadata = {
       id, name: string(data.name ?? prior?.name ?? id, '模板名称').trim(),
       purpose: typeof data.purpose === 'string' ? data.purpose.trim() : prior?.purpose ?? '',
@@ -265,13 +272,15 @@ export class Templates {
     const filename = variant?.name ?? ('PROMPT.' + language + '.md');
     if (previous) {
       const moved = previous.directory !== destination;
-      const original = variant && this.files.readFileSync(variant.path);
+      const original = writeBody && variant ? this.files.readFileSync(variant.path) : undefined;
       if (moved) this.files.renameSync(previous.directory, destination);
       const path = join(destination, filename);
       let wrote = false;
       try {
-        this.files.atomicWrite(path, body);
-        wrote = true;
+        if (writeBody) {
+          this.files.atomicWrite(path, body);
+          wrote = true;
+        }
         this.files.atomicWrite(join(destination, metaName), stringify(template));
       } catch (error) {
         if (wrote) {
@@ -292,7 +301,7 @@ export class Templates {
     }
     this.cache.delete(previous?.directory ?? destination);
     this.changed();
-    return this.template(id, language);
+    return this.template(id, language, true);
   }
 
   removeTemplate(reference: string, locale?: string, version?: string): TemplateSummary {
@@ -317,7 +326,7 @@ export class Templates {
 export const templateOperations = {
   'template.list': owner => owner.templates(),
   'template.show': (owner, args) => owner.template(string(args.id, '模板'), optionalString(args.language, '提示词语言')),
-  'template.variables': (_owner, args) => promptVariables(optionalString(args.language, '语言')),
+  'template.variables': (owner, args) => owner.variables(optionalString(args.language, '语言')),
   'template.save': (owner, args) => owner.saveTemplate(args),
   'template.remove': (owner, args) => owner.removeTemplate(string(args.id, '模板'),
     optionalString(args.language, '提示词语言'), optionalString(args.version, '提示词版本')),

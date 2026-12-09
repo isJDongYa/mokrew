@@ -19,8 +19,8 @@ export const workspace = trait<Pick<Workspaces, 'workspace' | 'selected' | 'snap
   'mokrew.workspace', 'call', 'workspace', 'selected', 'snapshot', 'refresh', 'restoreIn', 'matchesRestored', 'movePathsIn');
 export const templates = trait<Pick<Templates, 'templates' | 'template'>>('mokrew.templates', 'call', 'templates', 'template');
 export const promptRenderer = trait<Pick<Templates, 'renderPrompt'>>('mokrew.templates', 'call', 'renderPrompt');
-export const promptLibrary = trait<Pick<Templates, 'templates' | 'template' | 'saveTemplate' | 'removeTemplate'>>(
-  'mokrew.templates', 'call', 'templates', 'template', 'saveTemplate', 'removeTemplate');
+export const promptLibrary = trait<Pick<Templates, 'templates' | 'template' | 'variables' | 'saveTemplate' | 'removeTemplate'>>(
+  'mokrew.templates', 'call', 'templates', 'template', 'variables', 'saveTemplate', 'removeTemplate');
 export const promptEditor = trait<Pick<Templates, 'editorRoot'>>('mokrew.templates.editor', 'call', 'editorRoot');
 export const skills = trait<Pick<Skills, 'skills' | 'readSkill' | 'readSkillFile'>>('mokrew.skills', 'call', 'skills', 'readSkill', 'readSkillFile');
 export const skillLibrary = trait<Pick<Skills, 'skills' | 'readSkill' | 'readSkillFile' | 'createSkill' | 'editSkill' | 'deleteSkill'>>(

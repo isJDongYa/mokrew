@@ -306,6 +306,7 @@ export const words = {
   toolSkillList: ['查看技能', 'List skills'], toolSkillCreate: ['创建技能', 'Create skill'],
   toolSkillEdit: ['修改技能', 'Edit skill'], toolSkillDelete: ['删除技能', 'Delete skill'],
   toolPromptList: ['查看系统提示词', 'List system prompts'], toolPromptRead: ['读取系统提示词', 'Read system prompt'],
+  toolPromptVariables: ['查看提示词变量', 'List prompt variables'],
   toolPromptCreate: ['创建系统提示词', 'Create system prompt'], toolPromptEdit: ['修改系统提示词', 'Edit system prompt'],
   toolPromptDelete: ['删除系统提示词', 'Delete system prompt'], toolMcpList: ['查看 MCP 服务', 'List MCP services'],
   toolMcpRead: ['查看 MCP 服务配置', 'Read MCP service settings'], toolMcpCreate: ['创建 MCP 服务', 'Create MCP service'],

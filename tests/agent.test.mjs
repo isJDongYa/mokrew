@@ -548,7 +548,7 @@ test('a local Agent can manage skill and prompt packages while built-in prompts 
   const invoke = (name, input = {}) => runtime.dispatch('tool.invoke', { name, input, workspace: workspace.id });
   const catalog = new Set(runtime.tools.available().map(tool => tool.name));
   for (const name of ['skill_list', 'skill_read', 'skill_create', 'skill_edit', 'skill_delete',
-    'prompt_list', 'prompt_read', 'prompt_create', 'prompt_edit', 'prompt_delete',
+    'prompt_list', 'prompt_read', 'prompt_variables', 'prompt_create', 'prompt_edit', 'prompt_delete',
     'subtask_create', 'subtask_list', 'subtask_read_turns', 'subtask_send', 'subtask_wait', 'subtask_stop']) {
     assert.ok(catalog.has(name), name);
   }
@@ -580,21 +580,40 @@ test('a local Agent can manage skill and prompt packages while built-in prompts 
   assert.ok(!(await invoke('skill_list')).value.some(item => item.id === 'review-notes'));
 
   const id = 'creative-edit';
+  await assert.rejects(invoke('prompt_create', { id, language: 'zh-CN', body: '工作区 {{ workspace.unknown }}' }),
+    /第 1 行 未知模板变量/u);
+  assert.ok(!(await invoke('prompt_list')).value.some(item => item.id === id));
   await invoke('prompt_create', { id, language: 'zh-CN', body: '保持叙事一致。' });
   const chinese = await invoke('prompt_read', { id, language: 'zh-CN' });
   assert.match(chinese.value.path, /PROMPT\.zh-CN\.md$/u);
   writeFileSync(join(dirname(chinese.value.path), 'PROMPT.xx.md'), 'An unrecognized variant.');
   assert.equal((await invoke('prompt_read', { id, language: 'en-US' })).text, 'An unrecognized variant.');
+  await assert.rejects(invoke('prompt_read', { id, language: 'en-US', exact: true }), /没有可用的语言版本/u);
   await invoke('prompt_edit', { id, language: 'en-GB', body: 'Preserve the narrative voice.' });
   const english = await invoke('prompt_read', { id, language: 'en' });
   assert.equal(english.value.language, 'en-GB');
   assert.equal(english.value.variants.find(item => item.name === 'PROMPT.xx.md').language, undefined);
+  await assert.rejects(invoke('prompt_edit', { id, language: 'en-GB', version: english.value.version, body: '{{#if workspace.virtual}}' }),
+    /if 分支缺少/u);
+  assert.equal(readFileSync(english.value.path, 'utf8'), english.text);
   const updated = await invoke('prompt_edit', { id, language: 'en-GB', version: english.value.version, body: 'Preserve narrative continuity.' });
   assert.equal(readFileSync(updated.value.path, 'utf8'), 'Preserve narrative continuity.');
+  const renamed = await invoke('prompt_edit', { id, language: 'en-GB', name: 'Narrative review',
+    version: updated.value.version, entryVersion: updated.value.entryVersion });
+  assert.equal(renamed.value.directoryName, 'Narrative review');
+  assert.equal(renamed.value.version, updated.value.version);
+  assert.ok(!existsSync(updated.value.path));
+  assert.equal(readFileSync(renamed.value.path, 'utf8'), 'Preserve narrative continuity.');
+  assert.equal((await invoke('prompt_read', { id, language: 'zh-CN', exact: true })).text, chinese.text);
+  await assert.rejects(invoke('prompt_edit', { id, language: 'en-GB', version: renamed.value.version,
+    entryVersion: updated.value.entryVersion, purpose: 'Stale metadata' }), /条目已变化/u);
+  await assert.rejects(invoke('prompt_delete', { id, language: 'en-GB', version: english.value.version }), /提示词已变化/u);
   await invoke('prompt_delete', { id, language: 'en-GB', version: updated.value.version });
   assert.equal((await invoke('prompt_read', { id, language: 'en' })).text, 'An unrecognized variant.');
   const builtin = await invoke('prompt_read', { id: 'mokrew-default', language: 'zh-CN' });
   assert.match(builtin.text, /墨伴的任务执行者/u);
+  await assert.rejects(invoke('prompt_edit', { id: 'mokrew-default', language: 'zh-CN',
+    version: builtin.value.version, body: 'overwrite' }), /只读/u);
   await assert.rejects(invoke('prompt_delete', { id: 'mokrew-default' }), /只读/u);
   await assert.rejects(invoke('file_write', { path: builtin.value.path, mode: 'replace', content: 'overwrite' }), /只读/u);
   await invoke('prompt_delete', { id });
@@ -602,6 +621,59 @@ test('a local Agent can manage skill and prompt packages while built-in prompts 
   const withoutDesktop = names => [...names].filter(name => !name.startsWith('computer_') && !name.startsWith('internal_terminal_'));
   assert.ok(known.every(name => !name.startsWith('internal_terminal_')));
   assert.deepEqual(withoutDesktop(known), withoutDesktop(catalog));
+});
+
+test('Agent discovers prompt variables in read-only mode and writes a usable system prompt after approval', async t => {
+  const { runtime, folder } = runtimeFixture(t);
+  const project = join(folder, 'test1');
+  mkdirSync(project);
+  const workspace = await runtime.dispatch('workspace.add', { path: project });
+  const id = 'review-template';
+  const body = 'Review the workspace {{ workspace.name }}.{{#if workspace.path}} Use the local files.{{/if}}';
+  const reading = ['prompt_list', 'prompt_read', 'prompt_variables'];
+  const writing = ['prompt_create', 'prompt_edit', 'prompt_delete'];
+  let rendered;
+  const url = await fakeProvider(t, request => {
+    const last = request.messages.at(-1);
+    if (last.role === 'tool') return text('Done.');
+    const names = request.tools.map(item => item.function.name);
+    if (userText(last.content) === 'List variables') {
+      assert.ok(reading.every(name => names.includes(name)));
+      assert.ok(writing.every(name => !names.includes(name)));
+      return called('prompt_variables', { language: 'en' });
+    }
+    if (userText(last.content) === 'Save a template') {
+      assert.ok([...reading, ...writing].every(name => names.includes(name)));
+      return called('prompt_create', { id, language: 'en', body });
+    }
+    rendered = request.messages[0].content;
+    return text('Template applied.');
+  });
+  await choose(runtime, url);
+  const listed = await runtime.dispatch('message.send', { workspace: workspace.id, text: 'List variables' });
+  const { turn: readTurn } = await runtime.sessions.waitRequest(listed.requestId, wait());
+  const variables = readTurn.steps.flatMap(step => step.tools ?? []).find(call => call.name === 'prompt_variables').result;
+  assert.equal(variables.ok, true);
+  assert.deepEqual(variables.value, await runtime.dispatch('template.variables', { language: 'en' }));
+
+  const creation = await runtime.dispatch('message.send', {
+    workspace: workspace.id, permissionMode: 'approval', text: 'Save a template',
+  });
+  const pending = await eventually(() => {
+    const { turn } = runtime.sessions.status(creation.requestId);
+    return turn?.status === 'waiting' && turn;
+  });
+  const tool = pending.steps.at(-1).tools[0];
+  assert.equal(tool.name, 'prompt_create');
+  assert.ok(!(await runtime.dispatch('template.list')).some(item => item.id === id));
+  await runtime.dispatch('approval.resolve', { sessionId: creation.sessionId, turnId: pending.id, callId: tool.id,
+    approvalId: tool.authorization.id, decision: 'allow', target: 'operation', scope: 'session' });
+  const { turn: written } = await runtime.sessions.waitRequest(creation.requestId, wait());
+  const created = written.steps.flatMap(step => step.tools ?? []).find(call => call.name === 'prompt_create');
+  assert.equal(created.result.ok, true, created.result.text);
+  const applied = await runtime.dispatch('message.send', { workspace: workspace.id, template: id, text: 'Use the saved prompt' });
+  await runtime.sessions.waitRequest(applied.requestId, wait());
+  assert.equal(rendered, 'Review the workspace test1. Use the local files.');
 });
 
 test('standalone CLI saves input, detaches from a live reply and waits again', { timeout: 45_000 }, async t => {

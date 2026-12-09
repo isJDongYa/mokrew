@@ -154,7 +154,7 @@ export class Sessions {
   readonly toolStreams = new Map<string, { turnId: string; callId?: string; text: string }>();
   readonly listeners = new Set<() => void>();
 
-  constructor(readonly store: Store, readonly catalog: Pick<Catalog, 'template' | 'templates' | 'saveTemplate' | 'removeTemplate'
+  constructor(readonly store: Store, readonly catalog: Pick<Catalog, 'template' | 'templates' | 'variables' | 'saveTemplate' | 'removeTemplate'
     | 'skills' | 'readSkill' | 'readSkillFile' | 'createSkill' | 'editSkill' | 'deleteSkill'
     | 'workspace' | 'selected' | 'refresh' | 'restoreIn'>,
     readonly resources: Pick<Resources, 'get' | 'bytes' | 'create' | 'describe'>,
@@ -976,25 +976,44 @@ export class Sessions {
       const value = this.catalog.deleteSkill(args);
       return report(value, value.path);
     }, false);
-    const prompt = { id: textField, language: textField };
-    const promptFields = { ...prompt, name: textField, category: textField, purpose: textField, body: textField,
-      tags: { type: 'array', items: textField }, version: textField };
-    register('prompt_list', '列出本机内置及自定义系统提示词和语言版本。', {}, [], () => report(this.catalog.templates()));
-    register('prompt_read', '按条目 ID 和语言读取系统提示词正文，返回实际语言和版本。', prompt, ['id'], args => {
-      const { body, ...value } = this.catalog.template(string(args.id, '提示词'), optionalString(args.language, '语言'));
+    const prompt = {
+      id: { ...textField, description: '提示词条目 ID。可用 prompt_list 查找。' },
+      language: { ...textField, description: '语言标签，如 en 或 zh-CN。创建和修改会使用该语言。' },
+    };
+    const promptFields = { ...prompt,
+      name: { ...textField, description: '提示词目录名。' }, category: textField, purpose: textField,
+      body: { ...textField, description: '完整的 Markdown 模板正文。用 prompt_variables 查询可用变量。' },
+      tags: { type: 'array', items: textField },
+    };
+    register('prompt_list', '列出内置和自定义系统提示词、条目 ID 和语言文件。返回用于整条删除或更新条目信息的 entryVersion。', {}, [],
+      () => report(this.catalog.templates()));
+    register('prompt_read', '读取系统提示词模板正文，返回实际语言、文件路径和版本。', {
+      ...prompt, exact: { type: 'boolean', description: '指定 language 时仅匹配该语言版本。编辑前建议开启。' },
+    }, ['id'], args => {
+      const { body, ...value } = this.catalog.template(string(args.id, '提示词'), optionalString(args.language, '语言'), args.exact === true);
       return report(value, body);
     });
-    for (const intent of ['create', 'edit'] as const) {
-      const description = intent === 'create' ? '创建自定义系统提示词目录和一个语言版本。'
-        : '添加系统提示词的语言版本，或带版本编辑现有正文。';
-      register('prompt_' + intent, description, promptFields, ['id', 'language', 'body'], args => {
-        const { body: _body, ...value } = this.catalog.saveTemplate(args, intent);
-        return report(value, value.path);
-      }, false);
-    }
+    register('prompt_variables', '列出系统提示词模板可用的变量、类型、说明和示例。使用 {{ variable }} 插值，使用 {{#if variable}}、{{else}}、{{/if}} 写条件。',
+      { language: { ...textField, description: '变量说明的语言，例如 zh-CN 或 en。' } }, [],
+      args => report(this.catalog.variables(optionalString(args.language, '语言'))));
+    const savePrompt = (args: Record<string, unknown>, intent: 'create' | 'edit') => {
+      const { body: _body, ...value } = this.catalog.saveTemplate(args, intent);
+      return report(value, value.path);
+    };
+    register('prompt_create', '用新 ID 创建一个自定义系统提示词目录和首个语言版本。保存时校验模板语法。',
+      promptFields, ['id', 'language', 'body'], args => savePrompt(args, 'create'), false);
+    register('prompt_edit', '添加自定义提示词的语言版本，或编辑现有版本和条目信息。新增语言需要 body。修改现有版本需要 prompt_read 返回的 version，省略 body 可仅修改条目信息。', {
+      ...promptFields,
+      version: { ...textField, description: '现有语言文件的读取版本。' },
+      entryVersion: { ...textField, description: '条目的读取版本，可用于避免覆盖已经变化的条目信息。' },
+    }, ['id', 'language'], args => savePrompt(args, 'edit'), false);
     register('prompt_delete', '删除指定的自定义提示词语言版本。省略 language 时删除整个自定义条目。',
-      { ...prompt, version: textField }, ['id'], args => report(this.catalog.removeTemplate(string(args.id, '提示词'),
-        optionalString(args.language, '语言'), optionalString(args.version, '版本'))), false);
+      { ...prompt, version: { ...textField, description: '删除语言版本用 prompt_read 返回的 version。删除整个条目用 entryVersion。' } },
+      ['id'], args => {
+        const language = optionalString(args.language, '语言');
+        const value = this.catalog.removeTemplate(string(args.id, '提示词'), language, optionalString(args.version, '版本'));
+        return report({ ...value, language }, '已删除 ' + [value.directoryName, language].filter(Boolean).join(' · '));
+      }, false);
   }
 }
 
