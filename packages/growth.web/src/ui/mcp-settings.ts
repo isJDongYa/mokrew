@@ -251,7 +251,7 @@ export function createMcpSettings(app: Workbench, parent: HTMLElement, revealCon
             : { uri: uri.value }),
         }, workspace);
         if (attach) {
-          app.addConversationReferences((result.resources ?? []).map(id => ({ kind: 'resource', id, name: str(item.title ?? item.name) })));
+          await app.addConversationReferences((result.resources ?? []).map(id => ({ kind: 'resource', id, name: str(item.title ?? item.name) })));
           dialog.close();
           revealConversation();
         } else {

@@ -61,7 +61,7 @@ export async function checkDocxAstSelection({ openOffice, activeDocument, reopen
     'the assistant draft stores the actual Word AST range');
   assert.equal(reference.revision, before.revision);
   assert.equal(reference.version, before.version);
-  assert.equal(reference.excerpt, text);
+  assert.equal(reference.excerpt, undefined);
   assert.equal(reference.anchor.format, 'docx');
   assert.deepEqual(reference.anchor.start, { paragraphId: wordId, offset: 0 });
   assert.deepEqual(reference.anchor.end, { paragraphId: wordId, offset: text.length });

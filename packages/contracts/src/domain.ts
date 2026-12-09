@@ -48,7 +48,9 @@ export const context = trait<Pick<Sessions, 'context'>>('mokrew.session.context'
 export const sessionModel = trait<Pick<Sessions, 'modelForSession' | 'setModelForSession'>>(
   'mokrew.session.model', 'call', 'modelForSession', 'setModelForSession');
 export const sessionSharing = trait<Pick<Sessions, 'referenceShared'>>('mokrew.session.resources', 'call', 'referenceShared');
+export const referenceValidation = trait<Pick<Sessions, 'validateReferences'>>('mokrew.reference.validation', 'call', 'validateReferences');
 export const documentState = trait<Pick<Documents, 'movePathsIn' | 'recover'>>('mokrew.document.state', 'call', 'movePathsIn', 'recover');
+export const documentSelection = trait<Pick<Documents, 'readReferenceSelection'>>('mokrew.document.selection', 'call', 'readReferenceSelection');
 export const settings = trait<Pick<Settings, 'apply' | 'protect' | 'snapshot'>>('mokrew.settings', 'call', 'apply', 'protect', 'snapshot');
 export const environment = trait<Pick<Environment, 'snapshot' | 'subscribe'>>('mokrew.environment', 'mixed', 'snapshot', 'subscribe');
 export const managedPrograms = trait<Pick<Environment, 'resolveProgram' | 'track'>>('mokrew.environment', 'mixed', 'resolveProgram', 'track');

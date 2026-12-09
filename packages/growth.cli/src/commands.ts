@@ -508,7 +508,7 @@ export const commands = [
   }, [option('from-stdin', '从标准输入读取正文')]),
   command('reference list', '', '列出当前草稿的引用', noArgs, async context =>
     list(draftReferences(context, (await context.draft()).references), item => referenceDescription(item.reference), '当前草稿没有引用')),
-  command('reference skill', '<技能ID|序号>', '把技能加入当前草稿，作为本轮必用技能', one, async (context, input) => {
+  command('reference skill', '<技能ID|序号>', '在当前草稿中使用技能', one, async (context, input) => {
     const skill = chosen(context, await skillCatalog(context), 'skills', input.positional[0]!, 'skill list', '技能', () => false);
     return attachReference(context, { kind: 'skill', id: skill.id, name: skill.name });
   }),

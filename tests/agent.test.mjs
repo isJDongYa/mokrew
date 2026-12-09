@@ -528,11 +528,16 @@ test('a cited home document keeps its native working copy when the first message
     if (calls === 2) return called('document_read', { id: privateDoc.id }, 'unrelated-copy');
     return text('verified');
   }));
+  const selection = { kind: 'document', documentId: doc.id, revision: view.document.revision,
+    anchor: { format: 'docx', start: { paragraphId: paragraph.id, offset: 0 }, end: { paragraphId: paragraph.id, offset: paragraph.text.length } } };
+  const [validated] = await runtime.dispatch('reference.validate', { workspace: workspace.id, references: [selection] });
+  assert.equal(validated.excerpt, undefined);
+  await runtime.dispatch('document.mode', { ...scope, edit: false });
   const first = await runtime.dispatch('message.send', { workspace: workspace.id, text: 'Read this selection',
-    references: [{ kind: 'document', documentId: doc.id, revision: view.document.revision, excerpt: paragraph.text,
-      anchor: { format: 'docx', start: { paragraphId: paragraph.id, offset: 0 }, end: { paragraphId: paragraph.id, offset: paragraph.text.length } } }] });
+    references: [{ ...validated, excerpt: 'untrusted client excerpt' }] });
   const { turn } = await runtime.dispatch('message.wait', { requestId: first.requestId });
   assert.equal(calls, 3);
+  assert.equal(turn.input.references[0].excerpt, paragraph.text);
   const tools = turn.steps.flatMap(step => step.kind === 'assistant' ? step.tools : []);
   const cited = tools.find(step => step.id === 'cited-copy');
   const unrelated = tools.find(step => step.id === 'unrelated-copy');
@@ -1762,7 +1767,7 @@ test('runtime drafts protect credentials, retain references and reject stale rep
   assert.ok(!readFileSync(runtime.store.paths.app, 'utf8').includes('settings-fixture-key'));
   assert.deepEqual((await action('draft.submit', settings)).token, { hasCredential: true });
   const draft = { kind: 'message' };
-  const refs = [{ kind: 'file', path: realpathSync(path), name: undefined, workspaceId: undefined }];
+  const refs = [{ kind: 'file', path: realpathSync(path), name: 'notes.txt', workspaceId: runtime.snapshot().defaultWorkspaceId }];
   await action('draft.add', { ...draft, body: 'original' });
   await action('draft.attach', { ...draft, references: refs });
   assert.deepEqual((await action('draft.detach', { ...draft, paths: [refs[0].path] })).references, []);

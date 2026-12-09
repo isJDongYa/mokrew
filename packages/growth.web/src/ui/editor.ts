@@ -32,6 +32,33 @@ export interface EditorState {
   wrap?: boolean;
   csvAligned?: boolean;
 }
+
+type SavedEditor = Omit<EditorState, 'original' | 'text'> & {
+  original?: string;
+  text?: string;
+  draft?: { base: string; start: number; end: number; replacement: string };
+};
+
+export function restoreEditorState(value: unknown): EditorState {
+  const { draft, original, text, ...view } = value as SavedEditor;
+  if (draft) return { ...view, original: draft.base,
+    text: draft.base.slice(0, draft.start) + draft.replacement + draft.base.slice(draft.end) };
+  return { ...view, original: original ?? '', text: text ?? original ?? '' };
+}
+
+export function editorStateForStorage({ original, text, ...view }: EditorState): SavedEditor {
+  if (original === text) return view;
+  let start = 0;
+  const length = Math.min(original.length, text.length);
+  while (start < length && original[start] === text[start]) start += 1;
+  let end = original.length;
+  let changedEnd = text.length;
+  while (end > start && changedEnd > start && original[end - 1] === text[changedEnd - 1]) {
+    end -= 1;
+    changedEnd -= 1;
+  }
+  return { ...view, draft: { base: original, start, end, replacement: text.slice(start, changedEnd) } };
+}
 export interface EditorLocation { line: number; column: number; length?: number; endLine?: number; endColumn?: number;
   version?: string; excerpt?: string }
 
@@ -96,7 +123,8 @@ export function createEditorPanel(app: Workbench, tab: Tab, host: HTMLElement): 
   let [language, languageName] = languages[extension] ?? ['plaintext', app.tr('text')];
   let wrapByDefault = (suffix > 0 && readingExtensions.has(extension)) || (suffix < 0 && !codeNames.has(name));
   const isCsv = extension === 'csv';
-  const previewLabel = extension === 'svg' ? 'svgPreview' : language === 'markdown' ? 'markdownPreview' : undefined;
+  const previewFormat = extension === 'svg' ? 'svg' : language === 'markdown' ? 'markdown' : undefined;
+  const previewLabel = previewFormat === 'svg' ? 'svgPreview' : previewFormat === 'markdown' ? 'markdownPreview' : undefined;
   host.classList.add('editor-pane');
   const root = element('div', 'editorHost');
   const preview = element('div', 'editor-preview');
@@ -119,6 +147,7 @@ export function createEditorPanel(app: Workbench, tab: Tab, host: HTMLElement): 
   const show = button(app.tr(previewLabel ?? 'markdownPreview'), () => {
     if (!buffer) return;
     setPreview(!buffer.preview);
+    if (previewFormat && !tab.readOnly) app.rememberEditorMode(previewFormat, buffer.preview ? 'read' : 'edit');
     if (!buffer.preview) {
       if (editor) editor.focus();
       else fallback?.focus();
@@ -241,6 +270,7 @@ export function createEditorPanel(app: Workbench, tab: Tab, host: HTMLElement): 
     cursor.textContent = app.tr('editorPosition', { line: lines.length, column: (lines.at(-1)?.length ?? 0) + 1 });
   }
   function updateControls(): void {
+    show.disabled = !buffer;
     wrap.hidden = !wrapByDefault && buffer?.wrap === undefined;
     wrap.disabled = !buffer || Boolean(buffer.preview);
     wrap.setAttribute('aria-pressed', String(wrapped()));
@@ -312,10 +342,17 @@ export function createEditorPanel(app: Workbench, tab: Tab, host: HTMLElement): 
     show.setAttribute('aria-pressed', String(active));
     remember();
   }
-  function addTextReference(start: TextPoint, end: TextPoint, excerpt: string): void {
-    if (!buffer || !excerpt.trim()) return;
-    app.addConversationReferences([{ kind: 'text', path, workspaceId: tab.workspaceId,
-      version: buffer.version ?? 'editor', start, end, excerpt }]);
+  async function addTextReference(start: TextPoint, end: TextPoint): Promise<void> {
+    if (!buffer?.version) return;
+    const { text, original, version, encodingOverride } = buffer;
+    let draftVersion: string | undefined;
+    if (text !== original) {
+      const [saved, hash] = await Promise.all([app.saveEditor(key, buffer), crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))]);
+      if (!saved || disposed) return;
+      draftVersion = Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');
+    }
+    await app.addConversationReferences([{ kind: 'text', path, workspaceId: tab.workspaceId,
+      version, encoding: encodingOverride, draftVersion, start, end }]);
   }
   function textOffset(text: string, line: number, column: number): number {
     const rows = text.split('\n');
@@ -413,9 +450,9 @@ export function createEditorPanel(app: Workbench, tab: Tab, host: HTMLElement): 
       editor.onDidChangeCursorPosition(position);
       editor.addAction({ id: 'mokrew.reference-selection', label: app.tr('addToConversation'), contextMenuGroupId: 'navigation',
         precondition: 'editorHasSelection', run(instance) {
-          const range = instance.getSelection(), model = instance.getModel();
-          if (range && model && !range.isEmpty()) app.act(() => addTextReference(
-            { line: range.startLineNumber, column: range.startColumn }, { line: range.endLineNumber, column: range.endColumn }, model.getValueInRange(range)));
+          const range = instance.getSelection();
+          if (range && !range.isEmpty()) app.act(() => addTextReference(
+            { line: range.startLineNumber, column: range.startColumn }, { line: range.endLineNumber, column: range.endColumn }));
         } });
       updateAlignment();
     } catch {
@@ -441,11 +478,11 @@ export function createEditorPanel(app: Workbench, tab: Tab, host: HTMLElement): 
         };
         const start = fallback.selectionStart, end = fallback.selectionEnd;
         app.popups.menu({ x: event.clientX, y: event.clientY, width: 0, height: 0 }, [{ label: app.tr('addToConversation'), icon: 'link',
-          run: () => app.act(() => addTextReference(point(start), point(end), value.slice(start, end))) }]);
+          run: () => app.act(() => addTextReference(point(start), point(end))) }]);
       });
       root.append(fallback);
     }
-    if (!reveal() && previewLabel) setPreview(Boolean(buffer.preview));
+    if (!reveal() && previewFormat) setPreview(buffer.preview ?? (tab.readOnly || app.editorMode(previewFormat) === 'read'));
     else remember();
   }
   async function read(choice?: TextEncoding) {

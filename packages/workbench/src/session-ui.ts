@@ -59,7 +59,7 @@ export function composerContext(session?: Session, model?: ModelSelection) {
 }
 
 export function composerButtons(value: DraftInput, session: Session | undefined, hasModel: boolean,
-  pending?: 'sending' | 'stopping', uploading = false) {
+  pending?: 'sending' | 'stopping', checkingReferences = false) {
   const active = activeTurn(session);
   const waiting = active?.status === 'waiting';
   const busy = pending ?? (active?.status === 'stopping' ? 'stopping' : undefined);
@@ -67,7 +67,7 @@ export function composerButtons(value: DraftInput, session: Session | undefined,
   const canSend = Boolean(value.text.trim() || value.references.length) && hasModel && !(value.replace && session?.replacement);
   const action: keyof typeof composerActionLabels = busy ?? (waiting ? 'stop' : retry ? 'retry' : canSend ? value.replace ? 'replace' : active ? 'queue' : 'send'
     : active ? 'stop' : 'send');
-  return { action, active, waiting, retry, busy, canSend, disabled: Boolean(busy || uploading && action !== 'stop') || action === 'send' && !canSend,
+  return { action, active, waiting, retry, busy, canSend, disabled: Boolean(busy || checkingReferences && action !== 'stop') || action === 'send' && !canSend,
     alternatives: Boolean(active && !busy && ['queue', 'replace', 'retry'].includes(action)) };
 }
 

@@ -149,7 +149,9 @@ export class ToolKit {
     context.signal.throwIfAborted();
     const readOnly = value.readOnly === true || (value.readOnly === 'per-call' && plan.readOnly === true);
     if (mode === 'read-only' && !readOnly) throw readOnlyError();
-    const prepared = { ...plan, readOnly, execute: async () => this.compactResult(await plan.execute(), context) };
+    // A direct file preview renders bytes for the user without retaining a tool result.
+    const preview = context.callId === undefined && name === 'file_inspect' && args.preview === true;
+    const prepared = { ...plan, readOnly, execute: preview ? plan.execute : async () => this.compactResult(await plan.execute(), context) };
     if (prepared.confirmOnce && !context.callId) throw new Error('请使用会话的停止操作');
     if (mode === 'approval' && !readOnly && !prepared.approvalTargets?.length) {
       return { ...prepared, approvalTargets: [{ kind: 'operation', value: digest([this.workspace(context)?.path, name, args]) }] };

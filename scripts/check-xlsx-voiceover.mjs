@@ -76,7 +76,7 @@ try {
     await until(() => evaluate('Boolean(' + ui(selector) + ')'), description);
     await evaluate(ui(selector) + '.click()');
   };
-  const activeDocument = () => evaluate(`JSON.parse(${ui('[data-view=document] .tab[data-active=true]')}.dataset.tabKey)[1]`);
+  const activeDocument = () => evaluate(`${ui('[data-view=document] .tab[data-active=true]')}.dataset.documentId`);
   const file = name => '.file-row[aria-label=' + JSON.stringify(name) + ']';
   const dockMode = label => '[role=menuitem][aria-label=' + JSON.stringify(label) + ']';
   const toggleMax = async enable => {

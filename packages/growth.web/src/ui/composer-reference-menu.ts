@@ -26,7 +26,7 @@ function caretRect(textarea: HTMLTextAreaElement): DOMRect | undefined {
 }
 
 export function composerReferenceMenu(app: Workbench, textarea: HTMLTextAreaElement,
-  context: () => ReferenceContext, enabled: () => boolean, change: (item: ConversationReference, text: string) => void) {
+  context: () => ReferenceContext, enabled: () => boolean, change: (item: ConversationReference, text: string) => Promise<boolean>) {
   const panel = element('div', 'menu menu--session composer-reference-menu');
   const header = element('div', 'composer-reference-header');
   const title = element('span');
@@ -58,9 +58,11 @@ export function composerReferenceMenu(app: Workbench, textarea: HTMLTextAreaElem
     if (!enabled()) return;
     const result = references.take(item);
     if (!result) return;
-    change(result.reference, result.text);
-    textarea.focus({ preventScroll: true });
-    textarea.setSelectionRange(result.caret, result.caret);
+    app.act(async () => {
+      if (!await change(result.reference, result.text) || !textarea.isConnected) return;
+      textarea.focus({ preventScroll: true });
+      textarea.setSelectionRange(result.caret, result.caret);
+    });
   }
   function render(): void {
     const trigger = references.trigger;

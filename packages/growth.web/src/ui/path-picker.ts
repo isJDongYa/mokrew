@@ -1,6 +1,6 @@
 import type { PathEntry, PathListing, PathLocation } from '@mokrew/contracts/paths';
 import type { Label } from '@mokrew/workbench/workbench-ui';
-import { button, element, field, icon, input, resourceIcon, textButton } from './dom.js';
+import { button, element, field, icon, input, resourceIcon } from './dom.js';
 import type { Workbench } from './web.js';
 
 interface PickerOptions {
@@ -13,7 +13,7 @@ interface PickerOptions {
 }
 export type PathPickerOptions = PickerOptions & (
   { kind: 'directory' }
-  | { kind: 'file'; multiple?: boolean; extra?: HTMLElement; uploadFromDevice?: () => void }
+  | { kind: 'file'; multiple?: boolean; extra?: HTMLElement }
   | { kind: 'save'; name: string; path?: string }
 );
 
@@ -166,11 +166,6 @@ export function openPathPicker(app: Workbench, options: PathPickerOptions): bool
   } else details.append(selection);
   const extra = options.kind === 'file' ? options.extra : undefined;
   if (extra) details.append(extra);
-  const upload = options.kind === 'file' ? options.uploadFromDevice : undefined;
-  const device = upload && textButton(app.tr('pickerDeviceUpload'), () => { dismiss(); upload() }, 'upload', 'path-picker-device');
-  if (device) {
-    details.prepend(device);
-  }
   const cancel = button(app.tr('cancel'), dismiss, undefined, 'path-picker-action');
   const accept = button(options.accept, () => { void commit() }, undefined, 'path-picker-action path-picker-accept');
   const actions = element('div', 'path-picker-actions');
@@ -215,7 +210,6 @@ export function openPathPicker(app: Workbench, options: PathPickerOptions): bool
     accept.disabled = busy() || changed || !paths.length;
     close.disabled = cancel.disabled = saving;
     if (filename) filename.disabled = saving;
-    if (device) device.disabled = saving;
     if (extra) extra.inert = saving;
     list.setAttribute('aria-busy', String(busy()));
     for (const [place, path] of placeRows) {

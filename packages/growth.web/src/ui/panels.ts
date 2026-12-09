@@ -2,7 +2,7 @@ import type { Template, TemplateSummary, ToolResult } from '@mokrew/contracts/sc
 import type { FileKind } from '@mokrew/contracts/file-format';
 import { say } from '@mokrew/workbench/workbench-ui';
 import type { Tab } from '@mokrew/workbench/workbench';
-import { tabKey, toolOwnerKey } from '@mokrew/workbench/workbench';
+import { archivedSessionTreeRows, tabKey, toolOwnerKey } from '@mokrew/workbench/workbench';
 import { button, element, icon, input } from './dom.js';
 import type { Anchor } from './dom.js';
 import { createDocumentView } from './document-view.js';
@@ -61,34 +61,85 @@ export async function vendorModules<T extends unknown[]>(ids: string[]): Promise
 }
 
 function archivedPanel(app: Workbench, host: HTMLElement): Panel {
-  const body = element('div', 'panel library-panel'); host.append(body);
+  const body = element('div', 'panel library-panel archive-panel');
+  host.append(body);
   let stamp = '';
+
+  function confirm(id: string, name: string, action: 'restore' | 'delete'): void {
+    if (host.querySelector('.archive-confirmation')) return;
+    const restore = action === 'restore';
+    const title = app.tr(restore ? 'restoreArchivedSession' : 'deleteArchivedSession', { name });
+    const dialog = element('dialog', 'archive-confirmation');
+    dialog.setAttribute('aria-label', title);
+    const dismiss = () => { dialog.close(); dialog.remove() };
+    const actions = element('div', 'actions');
+    const cancel = button(app.tr('cancel'), dismiss, undefined, 'flat-button');
+    cancel.autofocus = true;
+    const accept = button(app.tr(action), () => {
+      if (!dialog.open) return;
+      dismiss();
+      app.act(async () => {
+        await app.api('session.archive.' + action, { id });
+        await app.refresh();
+        if (restore) app.openSession(id);
+      });
+    }, undefined, restore ? 'primary-button' : 'danger-button');
+    actions.append(cancel, accept);
+    dialog.append(element('h2', '', title), actions);
+    dialog.addEventListener('cancel', event => { event.preventDefault(); dismiss() });
+    host.append(dialog);
+    dialog.showModal();
+  }
+
   const update = () => {
-    const list = app.state?.sessions.filter(item => item.archive) ?? [];
-    const next = JSON.stringify(list);
+    const rows = app.state ? archivedSessionTreeRows(app.state.workspaces, app.state.sessions, new Set()) : [];
+    const next = JSON.stringify([app.language, rows.map(row => row.kind === 'workspace'
+      ? [row.key, row.workspace?.name] : [row.key, row.session.name, row.session.archive?.at])]);
     if (next === stamp) return;
     stamp = next;
     body.replaceChildren();
-    for (const session of list) {
-      const card = element('details', 'archive-entry');
-      const head = element('summary', '', session.name);
-      const toolbar = element('div', 'actions');
-      toolbar.append(button(app.tr('restore'), () => app.act(async () => {
-        await app.api('session.archive.restore', { id: session.id }); await app.refresh(); app.openSession(session.id);
-      }), 'archive-restore'), button(app.tr('delete'), event => {
-        app.popups.menu(event.currentTarget as HTMLElement, [
-          { label: app.tr('delete') + ' ' + session.name, danger: true,
-            run: () => app.act(() => app.api('session.archive.delete', { id: session.id })) },
-          { label: app.tr('cancel'), run: () => {} },
-        ]);
-      }, 'trash-2'));
-      const reading = element('div', 'archive-reading');
-      reading.append(...session.turns.map(turn => element('p', '', turn.input.text + '\n'
-        + turn.steps.flatMap(step => step.kind === 'assistant' ? [step.text] : [step.input.text]).join('\n'))));
-      card.append(head, toolbar, reading);
-      body.append(card);
+    if (!rows.length) {
+      body.append(element('p', 'setting-empty', app.tr('archiveEmpty')));
+      return;
     }
-    if (!list.length) body.textContent = app.tr('none');
+    const clock = new Intl.DateTimeFormat(app.language, {
+      year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+    });
+    let group: HTMLUListElement | undefined;
+    for (const row of rows) {
+      if (row.kind === 'workspace') {
+        const section = element('section', 'archive-group');
+        group = element('ul', 'archive-items');
+        group.setAttribute('role', 'list');
+        section.append(element('h3', 'archive-group-heading', row.workspace?.name ?? app.tr('unassignedWorkspace')), group);
+        body.append(section);
+        continue;
+      }
+      const { id, name, archive } = row.session;
+      const entry = element('li', 'archive-entry');
+      entry.dataset.archiveSession = id;
+      const details = element('div', 'archive-entry-details');
+      const label = element('span', 'archive-name', name);
+      label.id = 'archive-session-' + id;
+      details.append(label);
+      const at = archive?.at ?? '';
+      const archivedAt = Date.parse(at);
+      if (Number.isFinite(archivedAt)) {
+        const time = element('time', 'archive-time', clock.format(archivedAt));
+        time.dateTime = at;
+        details.append(time);
+      }
+      const actions = element('div', 'actions archive-actions');
+      const restore = button(app.tr('restore'), () => confirm(id, name, 'restore'), undefined, 'archive-restore');
+      const remove = button(app.tr('archiveDelete'), () => confirm(id, name, 'delete'), undefined, 'archive-delete danger');
+      for (const control of [restore, remove]) {
+        control.setAttribute('aria-describedby', label.id);
+        control.setAttribute('aria-haspopup', 'dialog');
+        actions.append(control);
+      }
+      entry.append(details, actions);
+      group?.append(entry);
+    }
   };
   return { key: '', update };
 }

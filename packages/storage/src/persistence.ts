@@ -1,8 +1,10 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import type { Session, State, Turn } from '@mokrew/contracts/schema';
+import { obj } from '@mokrew/contracts/json-values';
+import type { State, WorkbenchRecord } from '@mokrew/contracts/schema';
+import { packEffect, packSession, packTurn, unpackEffect, unpackSession, unpackTurn } from './conversation-content.js';
 import type { storagePaths } from './paths.js';
 
 type Row = { collection: string; id: string; position: number; owner: string; value: string };
@@ -15,6 +17,33 @@ const workspaceIdPattern = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/u;
 const localFields = ['sessions', 'receipts', 'effects', 'drafts', 'approvals', 'documents', 'workbench'] as const;
 type LocalField = typeof localFields[number];
 const rowKey = (row: Pick<Row, 'collection' | 'id'>) => row.collection + '\0' + row.id;
+
+type ContentRef = { contentId: string };
+function packWorkbench(row: WorkbenchRecord, keep: (text: string) => ContentRef): WorkbenchRecord {
+  if (row.kind !== 'editor') return row;
+  const { original, text, draft, ...view } = obj(row.value);
+  const edit = obj(draft);
+  if (typeof edit.base === 'string' && typeof edit.replacement === 'string') {
+    return { ...row, value: { ...view, storedEdit: { ...edit, base: keep(edit.base), replacement: keep(edit.replacement) } } };
+  }
+  if (typeof original === 'string' && typeof text === 'string') {
+    return { ...row, value: original === text ? view : { ...view, storedOriginal: keep(original), storedText: keep(text) } };
+  }
+  return row;
+}
+
+function unpackWorkbench(row: WorkbenchRecord, load: (content: ContentRef) => string): WorkbenchRecord {
+  if (row.kind !== 'editor') return row;
+  const { storedEdit, storedOriginal, storedText, ...view } = obj(row.value);
+  if (storedEdit) {
+    const edit = obj(storedEdit);
+    return { ...row, value: { ...view, draft: { ...edit, base: load(edit.base as ContentRef), replacement: load(edit.replacement as ContentRef) } } };
+  }
+  if (storedOriginal && storedText) {
+    return { ...row, value: { ...view, original: load(storedOriginal as ContentRef), text: load(storedText as ContentRef) } };
+  }
+  return row;
+}
 
 function initialState(): State {
   return {
@@ -101,6 +130,17 @@ function project(state: State): Databases {
     rows.set(rowKey(row), row);
   };
   for (const id of workspaceIds) databases.set(id, new Map());
+  const contents = new Map<string, string>();
+  const storeContent = (text: string) => {
+    let contentId = contents.get(text);
+    if (!contentId) {
+      // UTF-16 preserves strings containing unpaired surrogate code units on the wire.
+      contentId = createHash('sha256').update(text, 'utf16le').digest('hex');
+      contents.set(text, contentId);
+      add(global, 'file-content', contentId, text);
+    }
+    return { contentId };
+  };
 
   const { sessions: _sessions, receipts, effects, drafts, approvals, documents, workbench, resources, settings, ...app } = state;
   add(global, 'state', 'app', {
@@ -109,12 +149,13 @@ function project(state: State): Databases {
   });
   state.sessions.forEach(({ turns, ...session }, index) => {
     const database = sessionWorkspace(session.id);
-    add(database, 'sessions', session.id, session, index, session.parentId);
+    add(database, 'sessions', session.id, packSession(session, storeContent), index, session.parentId);
     if (database) add(global, 'session-route', session.id, database);
-    turns.forEach((turn, position) => add(database, 'turns', turn.id, turn, position, session.id));
+    turns.forEach((turn, position) => add(database, 'turns', turn.id, packTurn(turn, storeContent), position, session.id));
   });
   receipts.forEach((row, i) => add(sessionWorkspace(row.sessionId), 'receipts', row.requestId, row, i));
-  effects.forEach((row, i) => add(sessionWorkspace(row.sessionId), 'effects', row.sessionId + ':' + row.turnId + ':' + row.callId, row, i));
+  effects.forEach((row, i) => add(sessionWorkspace(row.sessionId), 'effects', row.sessionId + ':' + row.turnId + ':' + row.callId,
+    packEffect(row, storeContent), i));
   drafts.forEach((row, i) => {
     const workspace = row.kind === 'settings'
       ? (row.target === 'runtime' ? undefined : row.target)
@@ -128,7 +169,7 @@ function project(state: State): Databases {
   documents?.forEach((row, i) => add(row.sessionId ? sessionWorkspace(row.sessionId) : row.homeWorkspaceId ?? row.workspaceId ?? state.defaultWorkspace?.id,
     'documents', row.id, row, i));
   workbench?.forEach((row, i) => add(row.sessionId ? sessionWorkspace(row.sessionId) : row.workspaceId,
-    'workbench', row.key, row, i));
+    'workbench', row.key, packWorkbench(row, storeContent), i));
   resources.forEach((row, i) => add(global, 'resources', row.id, row, i));
   Object.entries(settings).forEach(([key, value], i) => add(key === 'runtime' ? global : key, 'settings', key, value, i));
   return databases;
@@ -143,19 +184,27 @@ function reconstruct(rows: Row[]): State {
     .sort((first, second) => first.position - second.position)
     .map(row => JSON.parse(row.value) as T);
   const turns = Map.groupBy(rows.filter(row => row.collection === 'turns'), row => row.owner);
-  const sessions = list<Omit<Session, 'turns'>>('sessions').map(session => ({
-    ...session,
+  const content = new Map(rows.filter(row => row.collection === 'file-content').map(row => [row.id, JSON.parse(row.value) as string]));
+  const loadContent = (value: string | { contentId: string }) => {
+    if (typeof value === 'string') return value;
+    const stored = content.get(value.contentId);
+    if (stored === undefined) throw new Error('缺少会话文件内容 ' + value.contentId);
+    return stored;
+  };
+  const sessions = list<Parameters<typeof unpackSession>[0]>('sessions').map(session => ({
+    ...unpackSession(session, loadContent),
     turns: (turns.get(session.id) ?? []).sort((first, second) => first.position - second.position)
-      .map(row => JSON.parse(row.value) as Turn),
+      .map(row => unpackTurn(JSON.parse(row.value), loadContent)),
   }));
   const state: State = { ...app, sessions, resources: list('resources'), receipts: list('receipts'),
-    effects: list('effects'), drafts: list('drafts'), settings: Object.fromEntries(rows.filter(row => row.collection === 'settings')
+    effects: list<Parameters<typeof unpackEffect>[0]>('effects').map(effect => unpackEffect(effect, loadContent)),
+    drafts: list('drafts'), settings: Object.fromEntries(rows.filter(row => row.collection === 'settings')
       .map(row => [row.id, JSON.parse(row.value)])),
   };
   for (const key of localFields) {
     if (key === 'approvals' && optional.approvals) state.approvals = list(key);
     if (key === 'documents' && optional.documents) state.documents = list(key);
-    if (key === 'workbench' && optional.workbench) state.workbench = list(key);
+    if (key === 'workbench' && optional.workbench) state.workbench = list<WorkbenchRecord>(key).map(row => unpackWorkbench(row, loadContent));
   }
   return state;
 }
@@ -207,18 +256,20 @@ export class Persistence {
 
   load(): State {
     const rows = this.app.prepare('SELECT collection, id, position, owner, value FROM records').all() as Row[];
+    if (rows.length) this.rows.set(global, new Map(rows.map(row => [rowKey(row), row])));
     const directory = this.paths.workspaces;
     if (existsSync(directory)) {
       for (const entry of readdirSync(directory, { withFileTypes: true })) {
         if (!entry.isDirectory() || !workspaceIdPattern.test(entry.name) || !existsSync(join(directory, entry.name, 'sessions.sqlite3'))) continue;
         const database = this.database(entry.name);
         database.exec('DELETE FROM pending_stage');
-        rows.push(...database.prepare('SELECT collection, id, position, owner, value FROM records').all() as Row[]);
+        const local = database.prepare('SELECT collection, id, position, owner, value FROM records').all() as Row[];
+        this.rows.set(entry.name, new Map(local.map(row => [rowKey(row), row])));
+        rows.push(...local);
       }
     }
     const state = reconstruct(rows);
-    if (rows.length) this.rows = project(state);
-    else this.save(state);
+    this.save(state);
     return state;
   }
 

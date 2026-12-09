@@ -123,6 +123,7 @@ export interface Input {
   text: string;
   references: ConversationReference[];
   prompt: string;
+  referenceText?: { resourceId: string; text: string }[];
   model?: ModelSelection;
   source: Source;
   entry?: import('./entries.js').EntryName;
@@ -132,6 +133,7 @@ export interface ResultView {
   type: 'file' | 'document' | 'webpage';
   resource: string;
   name: string;
+  path?: string;
 }
 export interface ToolOutputFile {
   name: string;
@@ -290,7 +292,7 @@ export interface Draft {
 
 export interface WorkbenchRecord {
   key: string;
-  workspaceId: string;
+  workspaceId?: string;
   sessionId?: string;
   kind: 'composer' | 'editor' | 'editors' | 'tools';
   slot: string;

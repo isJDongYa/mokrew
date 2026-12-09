@@ -9,7 +9,9 @@ import type { Resources } from '@mokrew/growth.resources/resources';
 import type { AssistantStep, Input, ModelSelection, PermissionMode, Receipt, Session, Source, State, ToolCall, ToolResult, Turn } from '@mokrew/contracts/schema';
 import { canAssociateWorkspace, defaultPromptId, errorText, named, now, optionalString, record, selectedModel, sessionPermissionMode, string, workspaceByReference } from '@mokrew/contracts/schema';
 import { decoded, versionOf } from '@mokrew/contracts/file-text';
-import { referenceLabel, resourceReferenceIds } from '@mokrew/contracts/references';
+import { referenceLabel, resourceReferenceIds, userPrompt } from '@mokrew/contracts/references';
+import type { FileEnvironment } from '@mokrew/contracts/environment';
+import type { Documents } from '@mokrew/growth.documents/documents';
 import type { Template } from '@mokrew/contracts/schema';
 import type { Store } from '@mokrew/storage';
 import type { ToolKit } from '@mokrew/growth.tools/toolkit';
@@ -18,7 +20,7 @@ import type { PreparedTool, ToolContext } from '@mokrew/contracts/tool';
 import { approvalSelection, approvalTargets, approved, newAuthorization, rememberApproval, sameApprovalTargets } from './approvals.js';
 import { installSessionTools } from './collaboration.js';
 import { promptLanguage } from './tasker-prompt.js';
-import { resolveInputReferences, userPrompt } from './reference-input.js';
+import { resolveInputReferences } from './reference-input.js';
 
 const textField = { type: 'string' };
 const unnamedSession = '新会话';
@@ -159,7 +161,9 @@ export class Sessions {
     | 'workspace' | 'selected' | 'refresh' | 'restoreIn'>,
     readonly resources: Pick<Resources, 'get' | 'bytes' | 'create' | 'describe'>,
     readonly toolkit: Pick<ToolKit, 'compactResult' | 'scope' | 'setOutput' | 'register' | 'path'>,
-    readonly agent: Pick<Agent, 'request' | 'title' | 'tool'>) {
+    readonly agent: Pick<Agent, 'request' | 'title' | 'tool'>,
+    readonly files: Pick<FileEnvironment, 'statSync' | 'readFileSync'>,
+    readonly documentSelection: () => Pick<Documents, 'readReferenceSelection'> | undefined) {
     toolkit.setOutput((context, _channel, chunk) => {
       const id = context.session.id;
       const prior = this.toolStreams.get(id);
@@ -396,7 +400,17 @@ export class Sessions {
     });
   }
 
-  submit(args: unknown, source: Source = { kind: 'user' }, delegation = false, model?: ModelSelection): Receipt {
+  async validateReferences(args: unknown, signal = new AbortController().signal) {
+    const data = record(args);
+    const next = this.store.read();
+    const workspace = optionalString(data.workspace, '工作区');
+    const context = this.context({ ...data, workspace: workspace ?? next.defaultWorkspace?.id }, signal);
+    const { references } = await resolveInputReferences(this, next, context.session, undefined, data.references, signal, false);
+    return references;
+  }
+
+  async submit(args: unknown, source: Source = { kind: 'user' }, delegation = false, model?: ModelSelection,
+    signal = new AbortController().signal): Promise<Receipt> {
     const data = record(args);
     const requestId = optionalString(data.requestId, '请求 ID') ?? randomUUID();
     const existing = receipt(this.store.read(), requestId);
@@ -407,23 +421,41 @@ export class Sessions {
     const mode = data.mode ?? 'send';
     if (!['send', 'steer', 'replace'].includes(String(mode))) throw new Error('未知发送方式');
     if (mode !== 'send' && !reference) throw new Error('需要指定已有会话');
-    const outcome = this.store.write(next => {
+    const selectTarget = (next: State) => {
       const sender = source.kind === 'session' && next.sessions.find(item => item.id === source.sessionId && !item.archive);
       const originating = sender ? current(sender) : undefined;
       if (source.kind === 'session' && (!sender || sender.parentId || !originating || originating.id !== source.turnId || originating.status !== 'running')) {
         throw new Error('只有正在执行的普通会话可以发起协作或子任务');
       }
-      const session = reference
-        ? named(next.sessions.filter(entry => !entry.archive), reference, '会话')
-        : newSession(sender ? { ...data, language: sender.promptLanguage } : data, next,
-          (ref, language) => this.catalog.template(ref, language), delegation && sender ? sender : undefined);
+      const session = reference ? named(next.sessions.filter(entry => !entry.archive), reference, '会话') : undefined;
+      return { session, sender: sender || undefined, originating };
+    };
+    const initial = this.store.read();
+    const selected = selectTarget(initial);
+    const created = selected.session ? undefined
+      : newSession(selected.sender ? { ...data, language: selected.sender.promptLanguage } : data, initial,
+        (ref, language) => this.catalog.template(ref, language), delegation ? selected.sender : undefined);
+    const target = selected.session ?? created!;
+    const { references, contents } = await resolveInputReferences(this, initial, target, selected.sender, data.references, signal, true);
+    signal.throwIfAborted();
+    const repeated = receipt(this.store.read(), requestId);
+    if (repeated) return repeated;
+    const outcome = this.store.write(next => {
+      const { session: live, sender, originating } = selectTarget(next);
+      const session = live ?? created!;
+      if (session.id !== target.id || session.workspaceId !== target.workspaceId || sender?.workspaceId !== selected.sender?.workspaceId) {
+        throw new Error('会话工作区已变化，请重新发送');
+      }
+      for (const item of references) if (item.kind === 'document') {
+        const document = next.documents?.find(entry => entry.id === item.documentId);
+        if (document?.revision !== item.revision) throw new Error('文档选区已变化，请重新选择：' + (item.name ?? item.documentId));
+      }
       if (delegation && (!sender || session.parentId !== sender.id || !originating)) throw new Error('目标必须是自己的直属子会话');
       if (source.kind === 'session' && !delegation && session.parentId) throw new Error('平级协作的目标必须是普通会话');
-      const { references, contents } = resolveInputReferences(this, next, session, sender || undefined, data.references);
       if (!text.trim() && !references.length) throw new Error('需要消息正文或引用');
-      const input: Input = { requestId, text, references, at: now(), source, model,
+      const input: Input = { requestId, text, references, referenceText: contents, at: now(), source, model,
         entry: source.kind === 'user' ? entryName(data.clientEntry) : originating?.input.entry,
-        prompt: userPrompt(text, references, contents, source.kind === 'session' ? source.sessionId : undefined) };
+        prompt: userPrompt({ text, references, referenceText: contents, source }) };
       const nameFromFirstInput = mode === 'send' && session.name === unnamedSession
         && !session.turns.length && !session.queue.length && !next.receipts.some(item => item.sessionId === session.id);
       const titleText = text.trim() || references.map(referenceLabel).join('\n');
@@ -1033,7 +1065,8 @@ export const sessionOperations = {
   'session.archive.show': (owner, args) => publicSession(owner.get(reference(args), true)),
   'session.archive.restore': (owner, args) => publicSession(owner.restore(reference(args))),
   'session.archive.delete': (owner, args) => publicSession(owner.deleteArchived(reference(args))),
-  'message.send': (owner, args) => owner.submit(args),
+  'reference.validate': (owner, args, signal) => owner.validateReferences(args, signal),
+  'message.send': (owner, args, signal) => owner.submit(args, undefined, false, undefined, signal),
   'message.progress': (owner, args) => owner.progress(string(args.id, '请求 ID')),
   'message.observe': (owner, args) => owner.observe(string(args.id, '请求 ID')),
   'message.receipt': (owner, args) => owner.receipt(string(args.requestId, '请求 ID'), args.optional === true),

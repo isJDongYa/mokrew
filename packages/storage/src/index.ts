@@ -98,7 +98,7 @@ export class Store {
 
   constructor(directory = dataDirectory()) {
     mkdirSync(directory, { recursive: true, mode: 0o700 });
-    this.directory = realpathSync(directory);
+    this.directory = realpathSync.native(directory);
     this.paths = storagePaths(this.directory);
     this.resources = this.paths.resources;
     mkdirSync(this.paths.run, { recursive: true, mode: 0o700 });
@@ -138,7 +138,7 @@ export class Store {
   }
 
   resourceFile(id: string): string {
-    if (!/^[a-f0-9-]{36}$/u.test(id)) throw new Error('资源 ID 无效');
+    if (!/^(?:[a-f0-9-]{36}|[a-f0-9]{64})$/u.test(id)) throw new Error('资源 ID 无效');
     return join(this.resources, id.slice(0, 2), id);
   }
 

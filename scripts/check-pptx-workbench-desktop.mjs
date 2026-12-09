@@ -179,9 +179,10 @@ export async function checkPptxWorkbenchDesktop({ activeDocument, call, click, e
   await hit('add the selected drawing to the workspace conversation draft', attach);
   const reference = await until(async () => (await referenceDraft()).find(item => item.kind === 'document' && item.documentId === id),
     'persist a native PPTX selection in the conversation draft');
-  assert.equal(reference.excerpt, caption(4));
+  assert.equal(reference.excerpt, undefined);
   passed('PPTX-U013');
-  assert.deepEqual(reference.anchor, { format: 'pptx', slideId: slides[3].id, shapes: ['2'] });
+  assert.deepEqual({ format: reference.anchor.format, slideId: reference.anchor.slideId, shapes: reference.anchor.shapes },
+    { format: 'pptx', slideId: slides[3].id, shapes: ['2'] });
   const owner = await status(id);
   assert.equal(reference.revision, owner.revision);
   let reply = await host.runtime.dispatch('tool.invoke', { workspace: owner.workspaceId, session: owner.sessionId, homeWorkspace: owner.homeWorkspaceId,
@@ -190,7 +191,7 @@ export async function checkPptxWorkbenchDesktop({ activeDocument, call, click, e
   assert.equal(reply.ok, true, reply.text);
   const { content } = JSON.parse(reply.text);
   assert.equal(content.pptx.shape.nodeId, `pptx:shape:${slides[3].id}:2`);
-  assert.equal(content.pptx.shape.text, reference.excerpt);
+  assert.equal(content.pptx.shape.text, caption(4));
   assert.equal(content.revision, owner.astRevision);
   passed('PPTX-U014');
 

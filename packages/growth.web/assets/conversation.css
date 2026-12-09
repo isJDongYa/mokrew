@@ -277,6 +277,10 @@
   align-items: center;
   gap: var(--tool-gap);
   min-block-size: var(--tool-row-height);
+  cursor: pointer;
+}
+@media (hover: hover) {
+  .tool-summary:hover { background: var(--hover) }
 }
 .tool-operation-icon {
   align-self: start;

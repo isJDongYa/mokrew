@@ -4,6 +4,14 @@
   "entry": "./dist/index.js",
   "provides": [
     {
+      "id": "mokrew.document.selection",
+      "version": 1,
+      "interaction": "call",
+      "operations": [
+        "readReferenceSelection"
+      ]
+    },
+    {
       "id": "mokrew.documents.operations",
       "version": 1,
       "interaction": "mixed",

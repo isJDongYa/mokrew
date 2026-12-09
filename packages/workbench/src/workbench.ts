@@ -23,6 +23,7 @@ export interface Tab extends ToolOwner {
   resource?: string;
   workspaceId?: string;
   path?: string;
+  localFile?: string;
   mime?: string;
   readOnly?: boolean;
   name: string;
@@ -62,6 +63,7 @@ const area = (rect: Rect) => rect.width * rect.height;
 const xs = (rect: Rect) => rect.x + rect.width;
 const ys = (rect: Rect) => rect.y + rect.height;
 export function tabKey(tab: Tab): string {
+  if (tab.localFile) return JSON.stringify(['local-file', tab.localFile]);
   const key = [tab.type, tab.resource ?? '', tab.workspaceId ?? ''];
   const owner = toolOwnerKey(tab);
   if (owner) key.push(owner);

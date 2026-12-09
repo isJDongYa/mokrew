@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFile, execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { createServer as createHttpServer } from 'node:http';
 import { tmpdir, userInfo } from 'node:os';
@@ -64,11 +64,11 @@ function child(executable, args, env) {
 
 function terminal(args, env) {
   const instance = pty(process.execPath, [cli, ...args], { env, name: 'xterm-256color', rows: 35, cols: 120 });
-  let result, output = '';
+  let output = '';
   instance.onData(chunk => { output = (output + chunk).slice(-10_000) });
-  const exited = new Promise(resolve => instance.onExit(value => { result = value; resolve(value) }));
+  const exited = new Promise(resolve => instance.onExit(resolve));
   const screen = tuiScreen(instance, 120, 35);
-  running.push(() => { screen.dispose(); if (!result) instance.kill() });
+  running.push(() => { screen.dispose(); instance.destroy() });
   return { instance, exited, output: () => output, screen };
 }
 
@@ -138,6 +138,18 @@ async function graphicalDisconnect(surface, localWorkspace) {
   await surface.evaluate('Array.from(document.querySelectorAll(".runtime-actions button")).find(item => item.textContent === "断开连接").click()');
   await until(() => surface.evaluate('document.querySelector("#status")?.textContent.includes("本机")'
     + ' && document.body.innerText.includes(' + JSON.stringify(localWorkspace) + ')'), '图形端切回本机工作区');
+}
+
+async function graphicalReference(surface, name) {
+  await surface.evaluate('document.querySelector(".management-header [aria-label=关闭管理中心]")?.click()');
+  await until(() => surface.evaluate('Boolean(document.querySelector(".composer-attach"))'), '远端会话输入框');
+  await surface.evaluate('document.querySelector(".composer-attach").click()');
+  await surface.evaluate(`document.querySelector('[role=menuitem][aria-label="引用文件"]').click()`);
+  const row = `[...document.querySelectorAll('.path-picker[open] .path-picker-row')].find(item => item.textContent.trim() === ${JSON.stringify(name)})`;
+  await until(() => surface.evaluate(`Boolean(${row})`), '文件选择器列出远端工作区的文件');
+  await surface.evaluate(`${row}.click(); document.querySelector('.path-picker-accept').click()`);
+  await until(() => surface.evaluate(`[...document.querySelectorAll('.composer-attachment')].some(item => item.dataset.hint === ${JSON.stringify(name)})`),
+    '远端文件通过校验并加入草稿');
 }
 
 async function checkOAuth(local, address, call) {
@@ -245,14 +257,30 @@ try {
   assert.equal(target.connection, 'remote');
   assert.equal(target.pid, (await call(remote, 'status')).runtime.pid);
   assert.ok((await call(local, 'workspace', 'list')).some(item => item.name === remoteWorkspace));
+  for (const surface of ['cli', 'tui', 'desktop', 'web']) {
+    writeFileSync(join(remote.MOKREW_DEFAULT_WORKSPACE_DIR, surface + '-remote-reference.md'), 'Remote fixture file.\n');
+  }
+  const remoteReference = await call(local, 'ref', 'cli-remote-reference.md');
+  assert.equal(remoteReference.path, realpathSync(join(remote.MOKREW_DEFAULT_WORKSPACE_DIR, 'cli-remote-reference.md')));
   await call(local, 'disconnect');
   assert.equal((await call(local, 'status')).runtime.connection, 'local');
-  console.log('CLI 验证了本机启动前拦截、SSH 指纹确认、远程命令与断开');
+  await assert.rejects(call(local, 'ref', 'cli-remote-reference.md'));
+  console.log('CLI 验证了 SSH 连接和断开后文件引用随运行端切换');
 
   const tui = terminal(['tui'], local);
   await until(() => tui.screen.text().includes('会话树'), 'TUI 本机会话树');
   tui.instance.write(':connect devbox\r');
   await until(() => tui.screen.text().includes('远程 · devbox') && tui.screen.text().includes(remoteWorkspace), 'TUI 切换远端');
+  tui.instance.write('\x1bOQ');
+  await until(() => tui.screen.text().includes('✓ 会话树') && tui.screen.text().includes('设置'), 'TUI 远端页面选择');
+  tui.instance.write('\x1b[B\r');
+  await until(() => tui.screen.lines()[0].includes('会话首页'), 'TUI 打开远端会话首页');
+  tui.instance.write('i@tui-remote-reference');
+  await until(() => tui.screen.text().includes('tui-remote-reference.md'), 'TUI 匹配远端文件');
+  tui.instance.write('\t');
+  await until(() => tui.screen.text().includes('↳ tui-remote-reference.md'), 'TUI 校验并加入远端文件引用');
+  tui.instance.write('\x1b');
+  await delay(100);
   tui.instance.write(':disconnect\r');
   await until(() => tui.screen.text().includes(localWorkspace) && !tui.screen.text().includes('远程 · devbox'), 'TUI 切回本机')
     .catch(error => { throw new Error(tui.screen.text(), { cause: error }) });
@@ -262,8 +290,10 @@ try {
 
   const desktop = await browser(electron, [program], 'desktop', local);
   await graphicalConnect(desktop, remoteWorkspace);
+  await graphicalReference(desktop, 'desktop-remote-reference.md');
   const web = await browser(chrome, [started.url], 'web', local);
   await graphicalConnect(web, remoteWorkspace);
+  await graphicalReference(web, 'web-remote-reference.md');
   assert.equal(await web.evaluate('location.origin'), new URL(started.url).origin);
   await graphicalDisconnect(desktop, localWorkspace);
   assert.match(await web.evaluate('document.querySelector("#status").textContent'), /远程 · devbox/u);

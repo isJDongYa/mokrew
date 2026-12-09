@@ -76,9 +76,10 @@ export function installSessionTools(owner: Sessions): void {
     ...row, status: row.active ? row.status ?? 'running' : row.queued ? 'queued' : row.status ?? 'idle',
   });
 
-  const send = (targetFor: Target, delegation: boolean): Action => (args, context) => {
+  const send = (targetFor: Target, delegation: boolean): Action => async (args, context) => {
     const target = targetFor(args.session, context);
-    const receipt = owner.submit({ session: target.id, text: args.text, references: args.references }, source(context), delegation);
+    const receipt = await owner.submit({ session: target.id, text: args.text, references: args.references }, source(context),
+      delegation, undefined, context.signal);
     return result({ ...receipt, name: target.name });
   };
 
@@ -150,7 +151,7 @@ export function installSessionTools(owner: Sessions): void {
   register('session_wait', '等待另一普通会话的指定请求、指定轮次或当前轮次。返回状态与回复，超时可继续等待。',
     waitFields, [], waitFor(peer), true);
   register('session_create', '在指定工作区创建独立普通会话，可提交首条协作消息。使用默认系统提示词，只有用户明确指定模板时才传模板名或 ID。',
-    { name: text, workspace: text, text, references, template: text }, [], (args, context) => {
+    { name: text, workspace: text, text, references, template: text }, [], async (args, context) => {
       const template = optionalString(args.template, '模板');
       const turn = context.session.turns.find(item => item.id === context.turnId);
       if (template && turn?.input.source.kind !== 'user' && !turn?.steps.some(step => step.kind === 'supplement' && step.input.source.kind === 'user')) {
@@ -158,7 +159,8 @@ export function installSessionTools(owner: Sessions): void {
       }
       const options = { name: args.name, workspace: args.workspace, template, language: context.session.promptLanguage };
       if (args.text !== undefined || args.references !== undefined) {
-        return result(owner.submit({ ...options, text: args.text, references: args.references }, source(context)));
+        return result(await owner.submit({ ...options, text: args.text, references: args.references }, source(context),
+          false, undefined, context.signal));
       }
       if (!turn || turn.id !== owner.get(context.session.id).activeTurnId) throw new Error('发起轮次已结束');
       const session = owner.create(options);
@@ -172,10 +174,10 @@ export function installSessionTools(owner: Sessions): void {
   register('subtask_read_turns', '按轮次查看自己直属子会话的任务与回复。', transcriptFields, ['session'],
     (args, context) => result(transcript(child(args.session, context), args)), true);
   register('subtask_create', '把一个具体任务交给自己的子会话。为该任务编写专用系统提示词，任务正文和引用另行传入。',
-    { name: text, systemPrompt: text, text, references }, ['systemPrompt', 'text'], (args, context) => result(owner.submit({
+    { name: text, systemPrompt: text, text, references }, ['systemPrompt', 'text'], async (args, context) => result(await owner.submit({
       name: args.name, systemPrompt: string(args.systemPrompt, '子任务系统提示词'), text: string(args.text, '子任务正文'),
       references: args.references,
-    }, source(context), true)));
+    }, source(context), true, undefined, context.signal)));
   register('subtask_send', '给自己的直属子会话补充同一任务需要的资料，返回请求 ID。',
     { session: text, text, references }, ['session'], send(child, true));
   register('subtask_wait', '等待自己的直属子会话完成，返回状态与回复。超时可继续等待。', waitFields, [], waitFor(child), true);

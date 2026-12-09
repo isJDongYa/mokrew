@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -368,7 +368,7 @@ try {
   await typeReference('before @src/prsr after', 'before @src/prsr'.length);
   await until(() => hasPath(referenceFile), 'Web file matching skips intermediate folders');
   await choosePath(referenceFile);
-  assert.equal(await evaluate('document.querySelector(".composer textarea").value'), 'before after');
+  await until(() => evaluate('document.querySelector(".composer textarea").value === "before after"'), 'validation finishes before the file token is removed');
   await typeReference('@@src/astm');
   await until(() => hasPath(referenceFolder), 'Web directory matching skips intermediate folders');
   await choosePath(referenceFolder);
@@ -377,6 +377,7 @@ try {
   await evaluate('document.querySelector(".composer-reference-scope").click()');
   await until(() => hasPath(guidePath), 'Web global search includes a path outside the current workspace');
   await choosePath(guidePath);
+  const referencesBeforeDrop = runtime.store.read().resources.length;
   await evaluate(`(() => {
     const transfer = new DataTransfer();
     transfer.items.add(new File(['Reference body'], 'web-reference.txt', { type: 'text/plain' }));
@@ -386,9 +387,10 @@ try {
     item.kind === 'composer' && item.workspaceId === defaultId && !item.sessionId)?.value.references ?? [];
   await until(async () => {
     const values = await currentReferences();
-    return values.some(item => item.kind === 'skill' && item.id === 'web-reference') && values.some(item => item.kind === 'resource')
+    return values.length === 4 && values.some(item => item.kind === 'skill' && item.id === 'web-reference' && item.content === undefined)
       && [referenceFile, referenceFolder, guidePath].every(path => values.some(item => item.path === path));
-  }, 'the Web draft retains typed skills, local and global paths, and a dropped file reference');
+  }, 'the Web draft retains skill IDs and local and global file paths');
+  assert.equal(runtime.store.read().resources.length, referencesBeforeDrop);
   await evaluate(`document.querySelectorAll('.composer-attachment > button:last-child').forEach(control => control.click())`);
   await until(async () => (await currentReferences()).length === 0, 'the Web draft clears each reference kind');
   console.log('Web verified caret-aware slash skills, fuzzy workspace and global paths, and managed file references in the home draft');
@@ -835,7 +837,7 @@ try {
       && Boolean(${docView('.editor-toolbar .editor-status .document-format')})
       && Boolean(${docView('.editor-toolbar .editor-tools .document-mode')})
       && !${docView('.editor-toolbar')}.querySelector('input,select')`), `reading toolbar and file footer are distinct in ${name}`);
-    const activeId = await evaluate('JSON.parse(document.querySelector("[data-view=document] .tab[data-active=true]").dataset.tabKey)[1]');
+    const activeId = await evaluate('document.querySelector("[data-view=document] .tab[data-active=true]").dataset.documentId');
     const readOnly = await runtime.dispatch('document.status', { id: activeId });
     await assert.rejects(runtime.dispatch('document.command', { id: activeId, direction: 'undo' }), /只读模式/u);
     const paper = spreadsheet ? '.sheet-paper' : portable ? '.pdf-stage' : '[data-document-page]';
@@ -1251,7 +1253,8 @@ try {
       await until(() => evaluate('Boolean(' + match + ')'), 'the same document is available in the child chat');
       await evaluate(match + '.click()');
       await until(() => evaluate('Boolean(document.querySelector(".office-page"))'), 'child chat document loaded');
-      assert.equal(await evaluate('document.querySelector(".document-body").textContent.includes("WorkBench document change")'), false);
+      assert.equal(await evaluate('document.querySelector("[data-view=document] .tab[data-active=true]").dataset.documentId'), activeId);
+      assert.ok(await evaluate('document.querySelector(".document-body").textContent.includes("WorkBench document change")'));
       await openChat();
       await until(() => evaluate('document.querySelector(".document-body")?.textContent.includes("WorkBench document change")'),
         'the parent document draft returns when switching back');
@@ -1260,13 +1263,14 @@ try {
       await until(() => evaluate('Boolean(' + match + ')'), 'document is available from the workspace home');
       await evaluate(match + '.click()');
       await until(() => evaluate('Boolean(document.querySelector(".office-page"))'), 'home document loaded');
-      assert.equal(await evaluate('document.querySelector(".document-body").textContent.includes("WorkBench document change")'), false);
-      const homeDocument = await evaluate('JSON.parse(document.querySelector("[data-view=document] .tab[data-active=true]").dataset.tabKey)[1]');
-      assert.equal((await runtime.dispatch('document.status', { id: homeDocument, homeWorkspace: workspace.id })).homeWorkspaceId, workspace.id);
-      await assert.rejects(runtime.dispatch('document.status', { id: homeDocument, session: first.id }), /不属于当前会话/u);
+      assert.ok(await evaluate('document.querySelector(".document-body").textContent.includes("WorkBench document change")'));
+      const homeDocument = await evaluate('document.querySelector("[data-view=document] .tab[data-active=true]").dataset.documentId');
+      assert.equal(homeDocument, activeId);
+      assert.equal((await runtime.dispatch('document.status', { id: homeDocument, homeWorkspace: workspace.id })).dirty, true);
+      await assert.rejects(runtime.dispatch('tool.invoke', { name: 'document_read', session: first.id, input: { id: homeDocument } }), /Agent/u);
       await openChat();
       await until(() => evaluate('document.querySelector(".document-body")?.textContent.includes("WorkBench document change")'),
-        'the real chat still owns its document draft');
+        'the same document draft stays open when returning to the chat');
 
       const copies = join(home, 'Saved copies');
       const original = readFileSync(join(home, name));
@@ -1337,14 +1341,14 @@ try {
   await openFileTree();
   await until(() => evaluate('Boolean(' + code + ')'), 'the same code file is available in the child chat');
   await evaluate(code + '.click()');
-  await until(() => evaluate(`Boolean(${visibleCode}?.getValue().includes('lastLine'))`), 'child chat editor loads the disk version');
-  assert.equal(await evaluate(`${visibleCode}.getValue().includes('// editor draft')`), false);
+  await until(() => evaluate(`Boolean(${visibleCode}?.getValue().includes('lastLine'))`), 'child chat opens the same source file');
+  assert.ok(await evaluate(`${visibleCode}.getValue().includes('// editor draft')`));
   await evaluate(`(() => { const model = ${visibleCode}; model.setValue(model.getValue() + '\\n// child draft') })()`);
   await openChat();
-  await until(() => evaluate(`Boolean(${visibleCode}?.getValue().includes('// editor draft'))`), 'parent editor draft returns after switching');
-  assert.equal(await evaluate(`${visibleCode}.getValue().includes('// child draft')`), false);
+  await until(() => evaluate(`Boolean(${visibleCode}?.getValue().includes('// editor draft'))`), 'shared editor draft returns after switching');
+  assert.ok(await evaluate(`${visibleCode}.getValue().includes('// child draft')`));
   await openChat(nested.id);
-  await until(() => evaluate(`Boolean(${visibleCode}?.getValue().includes('// child draft'))`), 'child editor draft also returns');
+  await until(() => evaluate(`Boolean(${visibleCode}?.getValue().includes('// child draft'))`), 'the shared draft also returns in the child chat');
   await openChat();
   await until(() => evaluate(`Boolean(${visibleCode}?.getValue().includes('// editor draft'))`), 'parent restores the selected editor tab');
   await openFileTree();
@@ -1806,19 +1810,35 @@ try {
       && await evaluate(`document.querySelector('.composer-primary').dataset.action === 'stop'`);
   }, 'steering through the fixed composer action');
   await evaluate('document.querySelector(".composer-attach").click()');
+  assert.deepEqual(await evaluate(`[...document.querySelectorAll('[role=menuitem]')].map(item => item.textContent.trim())`),
+    ['Reference files', 'Reference a folder', 'Use skill']);
   await evaluate(`[...document.querySelectorAll('[role=menuitem]')].find(item => /reference.*files|files.*reference/i.test(item.textContent)).click()`);
-  await until(() => evaluate(`${pathPicker}?.querySelector('.path-picker-device')?.textContent === 'Upload from this device'`),
-    'the shared attachment picker supports uploads from the Web client');
+  await until(() => evaluate(`Boolean(${pathPicker}?.querySelector('.path-picker-row'))`), 'the picker lists files on the runtime');
+  assert.equal(await evaluate(`Boolean(${pathPicker}.querySelector('.path-picker-device') || document.querySelector('.composer input[type=file]'))`), false);
   assert.equal(await evaluate(`${pathPicker}.querySelector('.path-picker-locations').getClientRects().length`), 0,
-    'the narrow Web picker hides shortcuts and retains the upload action');
+    'the narrow Web picker hides shortcuts');
   assert.deepEqual(await evaluate(`[...${pathPicker}.querySelector('.path-picker-header').children]
     .filter(item => item.getClientRects().length).map(item => item.tagName)`), ['H2', 'BUTTON']);
   await shot('attachment-picker-narrow');
-  await evaluate(`${pathPicker}.querySelector('button[aria-label="Cancel"]').click()`);
-  const { root: browserDocument } = await call('DOM.getDocument');
-  const { nodeId: filePicker } = await call('DOM.querySelector', { nodeId: browserDocument.nodeId, selector: '.composer input[type=file]' });
-  await call('DOM.setFileInputFiles', { nodeId: filePicker, files: specimens.map(([name]) => join(home, name)) });
-  await until(() => evaluate(`document.querySelectorAll('.composer-attachment').length === 4`), 'document attachment labels');
+  writeFileSync(join(home, 'fixture.png'), Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64'));
+  writeFileSync(join(home, 'composer-notes.txt'), 'Local text fixture.');
+  const paths = specimens.map(([name]) => name).concat('fixture.png', 'composer-notes.txt');
+  await evaluate(`(() => {
+    const form = ${pathPicker}.querySelector('.path-picker-toolbar');
+    form.querySelector('input').value = ${JSON.stringify(home)};
+    form.requestSubmit();
+  })()`);
+  await until(() => evaluate(`Boolean(${pickerRow('composer-notes.txt')})`), 'the Web picker navigates on the runtime');
+  for (const name of paths) {
+    await evaluate(`${pickerRow(name)}.dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true }))`);
+  }
+  await evaluate(`${pickerAccept}.click()`);
+  await until(() => evaluate(`document.querySelectorAll('.composer-attachment').length === 6`), 'six runtime file references');
+  const fileDraft = () => runtime.dispatch('workbench.list').then(rows => rows.find(row => row.kind === 'composer' && row.sessionId === initial.sessionId));
+  await until(async () => (await fileDraft())?.value.references.length === paths.length, 'runtime paths saved as composer references');
+  assert.deepEqual((await fileDraft()).value.references.map(item => [item.kind, item.path]),
+    paths.map(name => ['file', realpathSync(join(home, name))]));
+  const resourceCount = runtime.store.read().resources.length;
   await evaluate(`(() => {
     const transfer = new DataTransfer();
     transfer.items.add(new File(['fixture'], 'fixture.png', { type: 'image/png' }));
@@ -1827,7 +1847,8 @@ try {
     composer.dispatchEvent(new DragEvent('dragover', { dataTransfer: transfer, cancelable: true }));
     composer.dispatchEvent(new DragEvent('drop', { dataTransfer: transfer, cancelable: true }));
   })()`);
-  await until(() => evaluate(`document.querySelectorAll('.composer-attachment').length === 6`), 'dropped attachment labels');
+  assert.equal(await evaluate(`document.querySelectorAll('.composer-attachment').length`), 6, 'Web drops keep the current references');
+  assert.equal(runtime.store.read().resources.length, resourceCount, 'a local device drop does not create runtime resources');
   assert.ok(await evaluate(`(() => {
     const tray = document.querySelector('.attachments');
     const editor = document.querySelector('.composer textarea');
@@ -1856,7 +1877,7 @@ try {
   assert.ok(await evaluate(`!document.querySelector('.session').hasAttribute('data-longform') && document.querySelector('.composer textarea').value.startsWith('Draft line 0')`));
   await fillComposer('');
   console.log('Context budget, stateful composer and steering verified on Web in both themes and a narrow Dock');
-  await evaluate(`${commandCard}.querySelector('.tool-disclosure').click()`);
+  await evaluate(`${commandCard}.querySelector('.tool-name').click()`);
   await until(() => evaluate(`(() => {
     const card = ${commandCard};
     const output = card?.querySelector('.terminal-execution-stdout');
@@ -1883,6 +1904,10 @@ try {
   })()`), 'the filename remains visible when its directory is abbreviated');
   await evaluate(`${readTool}.querySelector('.tool-disclosure').click()`);
   assert.ok(await evaluate(`${readTool}.querySelector('.tool-body .chat-markdown-body .markdown-table table').textContent.includes('Document')`));
+  await evaluate(`${readTool}.querySelector('.tool-operation-icon').click()`);
+  assert.equal(await evaluate(`${readTool}.querySelector('.tool-body').hidden`), true);
+  await evaluate(`${readTool}.querySelector('.tool-summary').click()`);
+  assert.equal(await evaluate(`${readTool}.querySelector('.tool-disclosure').getAttribute('aria-expanded')`), 'true');
   await shot('conversation-execution');
   const footer = 'document.querySelector(".turn:last-child .turn-actions")';
   await until(() => evaluate(`${footer}?.querySelectorAll('button').length === 2`), 'one copy row follows the whole answer');
@@ -2125,14 +2150,17 @@ try {
   await evaluate(`document.querySelector('[data-template-id="home-fixture"]').click()`);
   await fillComposer(homeInput);
   const homeAttachments = ['home-image.png', 'home-notes.txt'];
-  await evaluate(`(() => {
-    const files = new DataTransfer();
-    const png = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aL5sAAAAASUVORK5CYII='), byte => byte.charCodeAt(0));
-    files.items.add(new File([png], ${JSON.stringify(homeAttachments[0])}, { type: 'image/png' }));
-    files.items.add(new File(['Notes for the home draft'], ${JSON.stringify(homeAttachments[1])}, { type: 'text/plain' }));
-    document.querySelector('.composer').dispatchEvent(new DragEvent('drop', { dataTransfer: files, cancelable: true }));
-  })()`);
-  await until(async () => (await draftContents()).attachments.join() === homeAttachments.join(), 'home drafts include the imported image and file');
+  const homePaths = homeAttachments.map(name => join(otherWorkspace.path, name));
+  copyFileSync(join(home, 'fixture.png'), homePaths[0]);
+  writeFileSync(homePaths[1], 'Notes for the home draft');
+  await evaluate('document.querySelector(".composer-attach").click()');
+  await evaluate(`document.querySelector('[role=menuitem][aria-label="Reference files"]').click()`);
+  await until(() => evaluate(`Boolean(${pickerRow(homeAttachments[1])})`), 'home picker lists files from the selected workspace');
+  for (const name of homeAttachments) {
+    await evaluate(`${pickerRow(name)}.dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true }))`);
+  }
+  await evaluate(`${pickerAccept}.click()`);
+  await until(async () => (await draftContents()).attachments.join() === homeAttachments.join(), 'home drafts include the image and text paths');
   const homeDraft = { text: homeInput, attachments: homeAttachments };
   assert.equal((await runtime.dispatch('session.list')).length, beforeSend.size);
   await shot('chat-home-workspace');
@@ -2143,12 +2171,15 @@ try {
       if (message?.action !== 'message.send' || message.args.text !== ${JSON.stringify(homeInput)}) return fetchAction(url, options);
       window.fetch = fetchAction;
       window.failedHomeRequest = message.args.requestId;
+      window.homeReferencePayload = message.args.references;
       return Promise.reject(new TypeError('Fixture request interrupted'));
     };
     document.querySelector('.session-home .composer-primary').click();
   })()`);
   await until(() => evaluate('document.querySelector(".session-home .composer-primary").dataset.action === "retry"'), 'failed homepage send keeps its retry');
   const failedHomeRequest = await evaluate('window.failedHomeRequest');
+  assert.deepEqual(await evaluate('window.homeReferencePayload'), homeAttachments.map((name, index) =>
+    ({ kind: 'file', workspaceId: otherWorkspace.id, name, path: realpathSync(homePaths[index]) })));
   assert.equal((await runtime.dispatch('session.list')).length, beforeSend.size);
   await openHome(defaultGroup);
   assert.deepEqual(await draftContents(), { text: '', attachments: [] });
@@ -2170,7 +2201,9 @@ try {
   const sent = await runtime.dispatch('session.show', { id: createdHome.id });
   assert.equal(sent.turns[0].input.requestId, failedHomeRequest);
   assert.equal(sent.turns[0].input.text, homeInput);
-  assert.deepEqual(sent.resources.map(asset => asset.name), homeAttachments);
+  assert.deepEqual(sent.turns[0].input.references.map(ref => ref.path), homePaths.map(path => realpathSync(path)));
+  assert.doesNotMatch(sent.turns[0].input.prompt, /Notes for the home draft/);
+  assert.deepEqual(sent.resources, []);
   assert.deepEqual(await evaluate(`(() => {
     const row = document.querySelector('.user-row');
     const attachments = row.querySelector('.user-attachments');

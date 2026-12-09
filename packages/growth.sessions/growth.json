@@ -24,6 +24,7 @@
         "session.archive.restore",
         "session.archive.delete",
         "message.send",
+        "reference.validate",
         "message.progress",
         "message.observe",
         "message.receipt",
@@ -41,6 +42,14 @@
         "subscribe",
         "recover",
         "tree"
+      ]
+    },
+    {
+      "id": "mokrew.reference.validation",
+      "version": 1,
+      "interaction": "call",
+      "operations": [
+        "validateReferences"
       ]
     },
     {
@@ -152,6 +161,17 @@
     },
     {
       "trait": {
+        "id": "mokrew.document.selection",
+        "version": 1,
+        "interaction": "call",
+        "operations": [
+          "readReferenceSelection"
+        ]
+      },
+      "optional": true
+    },
+    {
+      "trait": {
         "id": "mokrew.agent",
         "version": 1,
         "interaction": "stream",
@@ -163,7 +183,28 @@
       }
     }
   ],
-  "environment": [],
+  "environment": [
+    {
+      "trait": {
+        "id": "sand.file",
+        "version": 1,
+        "interaction": "call",
+        "operations": [
+          "createReadStream",
+          "existsSync",
+          "mkdirSync",
+          "readFileSync",
+          "readdirSync",
+          "realpathSync",
+          "renameSync",
+          "rmSync",
+          "statSync",
+          "unlinkSync",
+          "atomicWrite"
+        ]
+      }
+    }
+  ],
   "dependencies": [],
   "optionalDependencies": [],
   "views": [
@@ -214,6 +255,7 @@
     "session.archive.restore",
     "session.archive.delete",
     "message.send",
+    "reference.validate",
     "message.progress",
     "message.observe",
     "message.receipt",

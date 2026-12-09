@@ -26,6 +26,16 @@
   "needs": [
     {
       "trait": {
+        "id": "mokrew.reference.validation",
+        "version": 1,
+        "interaction": "call",
+        "operations": [
+          "validateReferences"
+        ]
+      }
+    },
+    {
+      "trait": {
         "id": "mokrew.workspace",
         "version": 1,
         "interaction": "call",

@@ -61,7 +61,11 @@ export class Settings {
     const result = this.store.write(next => {
       const prior = record(next.settings[scopeId] ?? {});
       const partial = { ...prior, ...masked };
-      if (appearanceValues) partial.appearance = { ...appearancePatch(prior.appearance ?? {}), ...appearanceValues };
+      if (appearanceValues) {
+        const previous = appearancePatch(prior.appearance ?? {});
+        partial.appearance = { ...previous, ...appearanceValues,
+          ...(appearanceValues.editorModes ? { editorModes: { ...previous.editorModes, ...appearanceValues.editorModes } } : {}) };
+      }
       next.settings[scopeId] = partial;
       const normalized = this.mcp.writeConfigurations(next, configurations);
       const value = publicSettings(scopeId === 'runtime' ? { ...partial, mcp: normalized } : partial);

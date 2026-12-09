@@ -1005,7 +1005,7 @@ try {
   };
   const passed = (...ids) => console.log('Checklist UI ' + ids.join(' '));
   const waitForForm = () => until(() => evaluate('!' + ui('.form-popover')), 'the edit form closes after the fresh revision loads');
-  const activeDocument = () => evaluate(`JSON.parse(${ui('[data-view=document] .tab[data-active=true]')}.dataset.tabKey)[1]`);
+  const activeDocument = () => evaluate(`${ui('[data-view=document] .tab[data-active=true]')}.dataset.documentId`);
   const saveDocument = async () => {
     const id = await activeDocument();
     const pending = ui('[data-view=document] .tab[data-active=true] .tab-dirty:not([hidden])');
@@ -1325,7 +1325,7 @@ try {
   assert.deepEqual(await managementBounds(), [16, 16, 992, 42], 'management fits the window with desktop gutters');
   await evaluate('document.querySelector(".theme-options button[aria-label=浅色]").click()');
   await evaluate('document.querySelector(".management-footer .primary-button").click()');
-  assert.equal(await evaluate('document.documentElement.dataset.theme'), 'light');
+  await until(() => evaluate('document.documentElement.dataset.theme === "light"'), 'Desktop applies the saved light theme');
   await resize(440, 695);
   await until(() => evaluate('innerWidth === 440 && document.querySelectorAll(".dock").length === 1'), 'compact Desktop layout in light mode');
   assert.deepEqual(await managementBounds(), [12, 12, 416, 40]);
@@ -1333,7 +1333,7 @@ try {
   await shot('narrow-light');
   await evaluate('document.querySelector(".theme-options button[aria-label=深色]").click()');
   await evaluate('document.querySelector(".management-footer .primary-button").click()');
-  assert.equal(await evaluate('document.documentElement.dataset.theme'), 'dark');
+  await until(() => evaluate('document.documentElement.dataset.theme === "dark"'), 'Desktop applies the saved dark theme');
   await evaluate('document.querySelector(".management-header button[aria-label=关闭管理中心]").click()');
   await evaluate('document.querySelector("#activity button[aria-label=会话树]").click()');
   assert.ok(await evaluate('document.querySelector(".workspace-row").getBoundingClientRect().right <= 440'));
@@ -1404,7 +1404,8 @@ try {
     tags: ['Git', '评审'], body: 'Preserve the author voice.' });
   const countBeforeTemplate = (await host.runtime.dispatch('session.list')).length;
   await evaluate('document.querySelector(".session-template-button").click()');
-  await until(() => evaluate('document.querySelectorAll(".template-picker[open] .template-row").length === 3'), 'the homepage template picker loads all templates');
+  await until(() => evaluate(`['review-prompt', 'api-prompt', 'editing-prompt'].every(id =>
+    document.querySelector('.template-picker[open] [data-template-id="' + id + '"]'))`), 'the homepage template picker loads the three test templates');
   await evaluate(`[...document.querySelectorAll('.template-categories button')].find(item => item.textContent === '开发').click();
     [...document.querySelectorAll('.template-tag-filter')].find(item => item.textContent === 'Git').click();
     [...document.querySelectorAll('.template-tag-filter')].find(item => item.textContent === '评审').click();`);
@@ -1521,7 +1522,8 @@ try {
   await assert.rejects(host.runtime.dispatch('terminal.read', { id: projectTerminal.id, homeWorkspace: defaultId }), /不属于当前会话/u);
   await assert.rejects(host.runtime.dispatch('terminal.read', { id: projectTerminal.id, session: secondChat.id }), /不属于当前会话/u);
   await openNotes();
-  assert.equal(await editorValue(), 'Fixture for notes.md', 'opening the same file in the default home has its own buffer');
+  assert.equal(await editorValue(), '# Unsaved project home file', 'opening the same file in the default home reuses the unsaved buffer');
+  assert.equal(readFileSync(join(project, 'notes.md'), 'utf8'), 'Fixture for notes.md');
   await host.runtime.dispatch('terminal.write', { id: projectTerminal.id, homeWorkspace: workspace.id,
     input: "printf '%s%s\\n' 'desktop-home' '-ok'\r" });
   await until(async () => (await host.runtime.dispatch('terminal.read', { id: projectTerminal.id, homeWorkspace: workspace.id }))
@@ -1536,7 +1538,7 @@ try {
   assert.equal(await evaluate('document.querySelectorAll("[data-window=editor] [data-file-tab]").length'), 0);
   await homeFor(defaultId);
   assert.deepEqual(await terminalTabs(), [defaultTerminal.id]);
-  await until(async () => await editorValue() === 'Fixture for notes.md', 'the default home restores its own file');
+  await until(async () => await editorValue() === '# Unsaved project home file', 'the default home restores the shared file draft');
   assert.equal((await host.runtime.dispatch('session.list')).length, chatCount);
 
   await rail('terminal');
@@ -1594,17 +1596,16 @@ try {
   const referenceDraft = async () => (await host.runtime.dispatch('workbench.list'))
     .find(item => item.kind === 'composer' && item.workspaceId === workspace.id && !item.sessionId)?.value.references ?? [];
   const referenceMenuItem = '[role="menuitem"][aria-label="添加到会话"]';
-  const textSelection = await evaluate(`(() => {
+  await evaluate(`(() => {
     const editor = monaco.editor.getEditors().find(item => item.getModel()?.getValue().includes('24. Video'));
     editor.setSelection(new monaco.Range(1, 1, 1, 7));
-    const selected = editor.getModel().getValueInRange(editor.getSelection());
     editor.getAction('mokrew.reference-selection').run();
-    return selected;
   })()`);
   const savedText = await until(async () => (await referenceDraft()).find(ref => ref.kind === 'text'), 'the source editor contributes a text reference');
   assert.deepEqual(savedText.start, { line: 1, column: 1 });
   assert.deepEqual(savedText.end, { line: 1, column: 7 });
-  assert.equal(savedText.excerpt, textSelection);
+  assert.equal(savedText.excerpt, undefined);
+  assert.equal(savedText.path, markdownFixture);
   for (const [format, name, surface, tab] of documents) {
     const row = ui('.file-row[aria-label="' + name + '"]');
     await until(() => evaluate('Boolean(' + row + ')'), 'desktop document fixture ' + name);
@@ -1622,7 +1623,7 @@ try {
     await until(() => evaluate(`Boolean(${ui('.document-ribbon:not([hidden]) [role=tab][aria-label="' + tab + '"]')})`),
       'wide desktop editing ribbon for ' + name);
     if (format === 'pdf') {
-      const id = await evaluate(`JSON.parse(${ui('[data-view=document] .tab[data-active=true]')}.dataset.tabKey)[1]`);
+      const id = await evaluate(`${ui('[data-view=document] .tab[data-active=true]')}.dataset.documentId`);
       const read = async () => (await host.runtime.dispatch('document.preview', { id, page: 1, homeWorkspace: workspace.id })).content;
       assert.ok((await read()).renderResources.glyphPaths.length > 0, 'standard fonts paint native PDF glyph outlines');
       await evaluate(ui('[role=tab][aria-label="填写并签名"]') + '.click()');
@@ -1667,6 +1668,7 @@ try {
     const captured = await until(async () => (await referenceDraft()).find(ref => ref.kind === 'document' && ref.anchor.format === format),
       'workspace draft contains the native selection for ' + format);
     assert.ok(captured.documentId && Number.isInteger(captured.revision));
+    assert.equal(captured.excerpt, undefined);
     if (format === 'docx') assert.ok(captured.anchor.start?.paragraphId || captured.anchor.nodes?.length);
     if (format === 'xlsx') assert.ok(captured.anchor.sheet && captured.anchor.ranges.length);
     if (format === 'pptx') assert.ok(captured.anchor.slideId && captured.anchor.shapes.length);
@@ -1720,9 +1722,12 @@ try {
   })()`);
   await until(async () => (await referenceDraft()).some(ref => ref.kind === 'directory' && ref.path.endsWith('/files')), 'dragging the directory creates a live reference');
   assert.equal((await referenceDraft()).filter(ref => ref.kind === 'document').length, 4);
+  const docReference = (await referenceDraft()).find(ref => ref.kind === 'document' && ref.anchor.format === 'docx');
+  const [revalidated] = await host.runtime.dispatch('reference.validate', { workspace: workspace.id, references: [docReference] });
+  assert.equal(revalidated.selectionVersion, docReference.selectionVersion, 'switching reader mode preserves the selection version');
   await evaluate(`${ui('.composer-attachment[data-reference-kind="document"] .composer-reference-open')}.click()`);
-  await until(() => evaluate(`Boolean(${ui('.skill-reference-picker[open] .reference-excerpt')})`), 'an earlier revision opens its captured reference');
-  await evaluate(`${ui('.skill-reference-picker[open] .path-picker-icon')}.click()`);
+  await until(() => evaluate(`${ui('[data-view=document] .tab[data-active=true]')}?.dataset.documentId === ${JSON.stringify(docReference.documentId)}`),
+    'the unchanged document reference reopens its editor');
   await evaluate(`[...document.querySelectorAll('.composer-attachment[data-reference-kind] > button:last-child')].forEach(button => button.click())`);
   await until(async () => (await referenceDraft()).length === 0, 'each reference can be removed from the draft');
   console.log('Desktop verified native references for DOCX, XLSX, PPTX and PDF, slash skills, and folder drag-and-drop');
@@ -9560,6 +9565,7 @@ try {
 
   await host.runtime.dispatch('provider.set', { id: 'desktop-approval', protocol: 'openai-chat',
     url: 'http://127.0.0.1:' + modelServer.address().port + '/approval/v1' });
+  await host.runtime.dispatch('provider.use', { id: 'desktop-approval' });
   await host.runtime.dispatch('model.use', { session: firstChat.id, modelId: 'desktop-approval' });
   await setPermission('授权', 'approval');
   assert.equal((await host.runtime.dispatch('session.show', { id: firstChat.id })).permissionMode, 'approval');
@@ -9570,7 +9576,14 @@ try {
   const approvalScope = approvalCard + ' select[name=scope]';
   async function verifyDesktopApproval(text, path, target, scope) {
     const request = await host.runtime.dispatch('message.send', { session: firstChat.id, text });
-    await until(() => evaluate(`Boolean(${ui(approvalCard)}) && ${ui(approvalComposer)}.disabled`), 'approval card blocks the composer');
+    await until(() => evaluate(`Boolean(${ui(approvalCard)}) && ${ui(approvalComposer)}.disabled`), 'approval card blocks the composer')
+      .catch(async error => {
+        const { receipt, turn } = await host.runtime.dispatch('message.receipt', { requestId: request.requestId });
+        throw new Error('Desktop approval fixture did not reach the permission prompt: ' + JSON.stringify({
+          receipt: receipt.state, status: turn?.status, error: turn?.error,
+          tools: turn?.steps.flatMap(step => (step.tools ?? []).map(call => ({ name: call.name, state: call.state, result: call.result?.text }))),
+        }), { cause: error });
+      });
     assert.equal(existsSync(path), false);
     assert.equal(await evaluate(`${ui(approvalComposer)}.value`), desktopApprovalDraft);
     assert.ok(await evaluate(`${ui(approvalCard)}.textContent.includes(${JSON.stringify(basename(path))})`), 'the card presents the requested file');

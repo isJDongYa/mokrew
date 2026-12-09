@@ -9,7 +9,7 @@ import type { EventCursor } from '@mokrew/contracts/entries';
 import type { RuntimeConnection, SshPrompt } from '@mokrew/contracts/server';
 import { canAssociateWorkspace, errorText } from '@mokrew/contracts/schema';
 import type { Session, ToolResult, WorkbenchRecord, Workspace } from '@mokrew/contracts/schema';
-import { referenceKey, referenceLabel } from '@mokrew/contracts/references';
+import { mergeReferences, parseReferences, referenceLabel } from '@mokrew/contracts/references';
 import type { ConversationReference } from '@mokrew/contracts/references';
 import type { TuiDirection, TuiFrame, TuiInput, TuiNavigation, TuiRect, TuiSurface, TuiTextEditor } from '@mokrew/contracts/tui';
 import { atomicWrite } from '@mokrew/storage';
@@ -91,6 +91,7 @@ class Tui {
   private stopped = false;
   private exit?: () => void;
   private pending?: 'sending' | 'stopping';
+  private checkingReferences = 0;
   private status = '';
   private approvalShown?: string;
   private mcpInputShown?: string;
@@ -127,7 +128,7 @@ class Tui {
   snapshot = (): Snapshot => this.data;
   workspaceId = (): string | undefined => this.currentSession()?.workspaceId ?? this.home().workspace;
   showText = (title: string, lines: string[]): void => this.textDialog(title, lines);
-  addMcpReference = (reference: ConversationReference): void => this.addReference(reference);
+  addMcpReferences = (references: ConversationReference[]): Promise<void> => this.addReferences(references);
   private appearance() {
     return readAppearance(this.data.settings, { ...defaultAppearance,
       language: this.preference.lang ?? defaultAppearance.language, theme: this.preference.theme ?? defaultAppearance.theme });
@@ -203,7 +204,8 @@ class Tui {
   }
   private draftWrite(value = this.draft()): DraftWrite {
     const session = this.currentSession()?.id;
-    return { slot: this.draftKey(), session, workspace: session ? undefined : this.home().workspace, value: structuredClone(value) };
+    return { slot: this.draftKey(), session, workspace: session ? undefined : this.home().workspace,
+      value: { ...structuredClone(value), references: parseReferences(value.references) } };
   }
   private writeDraft(write: DraftWrite, signal?: AbortSignal): Promise<WorkbenchRecord> {
     const previous = this.draftWrites.get(write.slot);
@@ -225,7 +227,7 @@ class Tui {
     const draft = this.draft();
     const ui = composerButtons(draft, this.currentSession(), Boolean(composerModels(this.data, this.currentSession()).selection), this.pending);
     if (ui.waiting) { this.approval(); return }
-    if (ui.busy || (!ui.canSend && !ui.retry)) return;
+    if (this.checkingReferences || ui.busy || (!ui.canSend && !ui.retry)) return;
     const inputFocused = Boolean(this.editing?.composer || this.nav('conversation').activeId === 'primary');
     const requested = mode ?? (draft.replace ? 'replace' : 'send');
     const submission = !mode && draft.submission ? draft.submission
@@ -242,7 +244,7 @@ class Tui {
       const saved = await this.writeDraft(write);
       const result = await this.call<{ sessionId: string }>('message.send', {
         composer: { key: saved.key, revision: saved.revision }, ...submission, session: id,
-        text: value.text, references: value.references, expectedTurnId: value.replace?.turnId, expectedInputId: value.replace?.requestId,
+        text: value.text, references: write.value.references, expectedTurnId: value.replace?.turnId, expectedInputId: value.replace?.requestId,
       });
       this.drafts.delete(write.slot);
       this.draftRevisions.delete(write.slot);
@@ -519,21 +521,30 @@ class Tui {
     this.approvalShown = pending.request.id;
   }
 
-  private addReference(reference: ConversationReference): void {
-    const draft = this.draft();
-    if (draft.references.some(item => referenceKey(item) === referenceKey(reference))) return;
-    this.setDraft({ ...draft, references: [...draft.references, reference], submission: undefined });
-  }
-  private chooseReference(item?: ReferenceCandidate): void {
+  private async addReferences(items: ConversationReference[], selection?: { text: string; caret: number }): Promise<void> {
+    if (!items.length || this.pending || pendingApproval(this.currentSession())) return;
+    const { slot, session, workspace } = this.draftWrite();
+    const tree = this.data.tree;
     const model = this.editing?.composer ? this.editing.model : undefined;
-    if (!model || this.pending || pendingApproval(this.currentSession())) return;
+    const previous = model?.value;
+    this.checkingReferences++;
+    try {
+      const validated = await this.call<ConversationReference[]>('reference.validate', { session, workspace, references: parseReferences(items) });
+      if (this.data.tree !== tree || this.draftKey() !== slot || this.pending || pendingApproval(this.currentSession())) return;
+      const draft = this.draft();
+      const references = mergeReferences(draft.references, validated);
+      if (selection && model && this.editing?.model === model && model.value === previous) {
+        model.value = selection.text;
+        model.setCursor(selection.caret);
+        this.setDraft({ ...draft, text: selection.text, references, submission: undefined });
+      } else this.setDraft({ ...draft, references, submission: undefined });
+    } finally { this.checkingReferences-- }
+  }
+  private async chooseReference(item?: ReferenceCandidate): Promise<void> {
+    if (!this.editing?.composer || this.pending || pendingApproval(this.currentSession())) return;
     const picked = this.completion.take(item);
     if (!picked) return;
-    model.value = picked.text;
-    model.setCursor(picked.caret);
-    const draft = this.draft();
-    const references = new Map([...draft.references, picked.reference].map(reference => [referenceKey(reference), reference]));
-    this.setDraft({ ...draft, text: picked.text, references: [...references.values()], submission: undefined });
+    await this.addReferences([picked.reference], picked);
   }
   private updateReferences(): void {
     const model = this.editing?.composer ? this.editing.model : undefined;
@@ -769,7 +780,7 @@ class Tui {
         else this.permissionMenu();
         return;
       }
-      if (this.editing?.composer && this.referenceInput(event)) return;
+      if (this.editing?.composer && await this.referenceInput(event)) return;
     }
     const editing = this.editing && (!layer && this.editing.composer || layer && this.editing.id.startsWith(layer.id + ':'))
       ? this.editing : undefined;
@@ -906,7 +917,7 @@ class Tui {
     if (filter.edit(input, false) && filter.value !== previous) selection.id = filter.value.trim() ? undefined : dropdown.current;
   }
 
-  private referenceInput(event: Extract<TuiInput, { kind: 'key' }>): boolean {
+  private async referenceInput(event: Extract<TuiInput, { kind: 'key' }>): Promise<boolean> {
     if (!this.completion.trigger || event.shift || event.alt || event.meta) return false;
     if (event.ctrl) {
       if (event.name !== 'g' || !this.completion.canSwitchScope) return false;
@@ -916,7 +927,7 @@ class Tui {
     const direction = event.name.endsWith('down') ? 1 : -1;
     if (event.name === 'up' || event.name === 'down') this.completion.move(direction);
     else if (event.name === 'pagedown' || event.name === 'pageup') this.completion.move(direction * (this.referenceView?.defaultRegion?.area.height ?? 1));
-    else if (event.name === 'enter' && event.sequence !== '\n' || event.name === 'tab' && this.completion.items.length) this.chooseReference();
+    else if (event.name === 'enter' && event.sequence !== '\n' || event.name === 'tab' && this.completion.items.length) await this.chooseReference();
     else return false;
     return true;
   }
@@ -1030,7 +1041,7 @@ class Tui {
     const thinking = model && thinkingChoices(model.thinking);
     const current = thinking?.find(item => item.thinking && (item.thinking.level
       ? item.thinking.level === selection?.thinking?.level : item.thinking.mode === selection?.thinking?.mode)) ?? thinking?.[0];
-    const result = composerButtons(draft, session, Boolean(selection), this.pending);
+    const result = composerButtons(draft, session, Boolean(selection), this.pending, Boolean(this.checkingReferences));
     const { ratio } = composerContext(session, selection);
     const context = ratio === undefined ? '' : ' · ' + (ratio && ratio < .01 ? '<1%' : Math.round(ratio * 100) + '%');
     const key = this.draftKey();

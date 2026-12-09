@@ -82,7 +82,8 @@ export class FileTools {
       const preview = args.preview === true;
       return tools.plan(context, true, async () => {
         const stat = files.statSync(path);
-        const metadata = { path, name: basename(path), size: stat.size, modifiedAt: stat.mtime.toISOString() };
+        const metadata = { path, name: basename(path), size: stat.size, modifiedAt: stat.mtime.toISOString(),
+          readOnly: (stat.mode & 0o222) === 0 || undefined };
         if (stat.isDirectory()) return { ok: true, text: metadata.name, value: { ...metadata, kind: 'directory' } };
         if (!stat.isFile()) throw new Error('请选择普通文件或目录');
         const chunks: Buffer[] = [];

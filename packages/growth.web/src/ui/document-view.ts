@@ -1137,7 +1137,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   });
 
   const mode = button(app.tr('edit'), () => app.act(async () => {
-    if (!document || switchingMode) return;
+    if (!document || switchingMode || tab.readOnly) return;
     switchingMode = true;
     mode.setAttribute('aria-busy', 'true');
     try {
@@ -1180,6 +1180,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       }
       if (!updated || disposed) return;
       document = updated;
+      app.rememberEditorMode(updated.format, updated.mode);
       if (previousPdfTarget) {
         if (!edit) pdfEditSelection = { revision: document.revision, target: previousPdfTarget };
         if (pdfRestoreLocation) pdf = pdfRestoreLocation.page;
@@ -3239,7 +3240,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       kind: 'file', title: local(['选择对照 DOCX', 'Choose DOCX to compare']), workspace: scope.workspace, accept: app.tr('confirm'),
       confirm: async ([path]) => {
         if (!/\.docx$/iu.test(path)) throw new Error(local(['请选择 DOCX 文档', 'Choose a DOCX document']));
-        reference = await app.api<View>('document.open', { ...scope, path });
+        reference = await app.api<View>('document.open', { ...scope, path, editor: Boolean(tab.localFile) });
         if (reference.id === id) throw new Error(local(['请选择另一份 DOCX 文档', 'Choose another DOCX document']));
       },
       accepted: () => {
@@ -3267,7 +3268,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         commitInput();
         await pendingMutation;
         const source = document;
-        const target = await app.api<View>('document.open',{ ...scope,path });
+        const target = await app.api<View>('document.open',{ ...scope,path, editor: Boolean(tab.localFile) });
         if (target.id===source.id) throw new Error(local(['请选择另一个工作簿','Choose another workbook']));
         const address = { ...scope,id:target.id };
         const editable = target.mode==='edit' ? target : await app.api<View>('document.mode',{ ...address,edit:true });
@@ -3311,7 +3312,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       kind: 'file', title: local(['选择对照 PDF', 'Choose PDF to compare']), workspace: scope.workspace, accept: app.tr('confirm'),
       confirm: async ([path]) => {
         if (!/\.pdf$/iu.test(path)) throw new Error(local(['请选择 PDF 文档', 'Choose a PDF document']));
-        reference = await app.api<View>('document.open', { ...scope, path });
+        reference = await app.api<View>('document.open', { ...scope, path, editor: Boolean(tab.localFile) });
         if (reference.format !== 'pdf') throw new Error(local(['请选择 PDF 文档', 'Choose a PDF document']));
       },
       accepted: () => {
@@ -4299,7 +4300,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         const selected: PdfPrintSource[] = [];
         for (const path of paths) {
           if (!/\.pdf$/iu.test(path)) throw new Error(local(['请选择 PDF 文档', 'Choose PDF documents']));
-          const entry = await app.api<View>('document.open', { ...scope, path }, signal);
+          const entry = await app.api<View>('document.open', { ...scope, path, editor: Boolean(tab.localFile) }, signal);
           if (entry.format !== 'pdf') throw new Error(local(['请选择 PDF 文档', 'Choose PDF documents']));
           const source = { ...scope, id: entry.id };
           const getPage = (page: number, requestSignal: AbortSignal, printComments?: boolean) =>
@@ -5783,7 +5784,6 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   function documentReferenceAt(target: Element): Extract<ConversationReference, { kind: 'document' }> | undefined {
     if (!document || document.mode !== 'edit') return;
     let anchor: OfficeAnchor;
-    let excerpt = '';
     if (document.format === 'docx') {
       const selection = window.getSelection();
       const point = (node: Node | null, offset: number) => {
@@ -5800,19 +5800,12 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       const node = selected && (selected.dataset.wordPicture || selected.dataset.wordGraphic || selected.dataset.wordCell || selected.dataset.paragraph);
       if (start && end) {
         anchor = { format: 'docx', start, end };
-        excerpt = plainWordSelection(documentRoot, selection) || selection?.toString() || '';
       } else if (cells && table === wordTarget.table?.id) {
         anchor = { format: 'docx', tableId: table, nodes: [cells.startCellId, cells.endCellId] };
-        const tableNode = target.closest<HTMLTableElement>('table[data-word-table]');
-        const all = [...(tableNode?.querySelectorAll<HTMLElement>('[data-word-cell]') ?? [])];
-        const first = all.findIndex(cell => cell.dataset.wordCell === cells.startCellId);
-        const last = all.findIndex(cell => cell.dataset.wordCell === cells.endCellId);
-        if (first >= 0 && last >= 0) excerpt = all.slice(Math.min(first, last), Math.max(first, last) + 1)
-          .map(cell => cell.innerText).join('\n');
       } else if (node) {
         anchor = { format: 'docx', nodes: [node], tableId: table };
-        excerpt = selected?.innerText ?? '';
       } else return;
+      if (wordReview.mode !== 'markup') anchor.reviewMode = wordReview.mode;
     } else if (document.format === 'xlsx') {
       if (!sheetTarget) return;
       const formula = target instanceof HTMLInputElement && target.matches('.worksheet-formula > input:last-child');
@@ -5828,7 +5821,6 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
             && column >= range.start.column && column <= range.end.column;
         });
         anchor = { format: 'xlsx', sheet: sheetTarget.sheet, ranges: withinSelection ? [...ranges] : [cell.dataset.cell] };
-        excerpt = cell.querySelector('.worksheet-cell-content')?.textContent ?? '';
       } else return;
     } else if (document.format === 'pptx') {
       const surface = target.closest<HTMLElement>('.slide-surface[data-document-page]');
@@ -5845,10 +5837,6 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       const cell = target.closest<HTMLElement>('[data-slide-cell]')?.dataset.slideCell ?? selected?.cell;
       anchor = { format: 'pptx', slideId, shapes: ids, cell,
         ...(range ? { range: { shapeId: range.shapeId, start: range.start, end: range.end } } : {}) };
-      const selectedSlide = list(obj(snapshot.presentation).slides).find(item => item.id === slideId);
-      const shapes = slideTargets(list(selectedSlide?.elements)).map(shape => shape.shape).filter(shape => ids.includes(text(shape.id)));
-      excerpt = range ? text(shapes.find(shape => shape.id === range.shapeId)?.text).slice(range.start, range.end)
-        : shapes.map(shape => text(shape.text) || text(shape.name)).filter(Boolean).join('\n');
     } else {
       const selected = pdfNativeTextSelection();
       const address = (value: Fields | undefined) => {
@@ -5856,7 +5844,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         if (Object.keys(explicit).length) return explicit;
         const selection = obj(value?.astSelection);
         if (typeof selection.nodeId === 'string') return selection;
-        const keys = ['id', 'key', 'objectRef', 'resourceId', 'streamObjectNumber', 'streamGenerationNumber', 'operatorIndex', 'paintOrder', 'formName',
+        const keys = ['id', 'key', 'objectRef', 'ref', 'name', 'resourceId', 'streamObjectNumber', 'streamGenerationNumber', 'operatorIndex', 'paintOrder', 'formName',
           'nodeId', 'documentId', 'revision', 'occurrenceId'];
         return Object.fromEntries(keys.flatMap(key => value?.[key] === undefined ? [] : [[key, value[key]]]));
       };
@@ -5880,28 +5868,12 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       const box = pdfTarget.objects?.[0]?.bounds;
       anchor = { format: 'pdf', page: pdfTarget.page, targets, text: selected?.range, rect: pdfTarget.box ?? (box ?
         { x: box[0], y: box[1], width: box[2] - box[0], height: box[3] - box[1] } : undefined) };
-      excerpt = selected?.selected || (pdfTarget.selectedText ? window.getSelection()?.toString() ?? '' : '');
     }
-    return { kind: 'document', documentId: id, revision: document.revision, version: document.version,
-      path: document.path, resourceId: document.resourceId, workspaceId: document.workspaceId, name: document.name,
-      anchor, excerpt: excerpt.trim() ? excerpt.slice(0, 100_000) : undefined };
+    return { kind: 'document', documentId: id, revision: document.revision, version: document.version, anchor };
   }
 
-  async function addDocumentReference(value: Extract<ConversationReference, { kind: 'document' }>): Promise<void> {
-    if (value.anchor.format === 'xlsx') {
-      const { sheet, ranges } = value.anchor;
-      const count = ranges.reduce((sum, name) => {
-        const range = sheetRange(name);
-        return sum + (range ? (range.end.row - range.start.row + 1) * (range.end.column - range.start.column + 1) : 0);
-      }, 0);
-      if (count <= 4000) {
-        const copy = await get({ view: 'selection-copy', sheet, ranges, includeHidden: true });
-        if (copy.document.revision !== value.revision) throw new Error(app.tr('referenceChanged'));
-        const contents = text(copy.content.text);
-        if (contents.trim()) value = { ...value, excerpt: contents.slice(0, 100_000) };
-      }
-    }
-    app.addConversationReferences([value]);
+  function addDocumentReference(value: Extract<ConversationReference, { kind: 'document' }>): Promise<void> {
+    return app.addConversationReferences([value]);
   }
 
   function revealDocumentReference(): void {

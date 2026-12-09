@@ -19,7 +19,7 @@ import { readXlsxFormulaGroup } from '../spreadsheet/formulaGroupEditor.js';
 import { searchXlsxWorkbook } from '../ast/searchView.js';
 import { planXlsxWorksheetSplit } from '../ast/selectionSplit.js';
 import { previewXlsxSmartFill } from '../ast/smartFill.js';
-import { copyXlsxSelection, planXlsxSelectionEdit, summarizeXlsxSelection } from '../ast/selectionView.js';
+import { copyXlsxSelection, planXlsxSelectionEdit, selectionRanges, summarizeXlsxSelection } from '../ast/selectionView.js';
 import { xlsxFilterChoices, xlsxFilterRgb, xlsxFilterVisibility } from '../ast/worksheetFilters.js';
 import { offlineFormulaSources } from '../spreadsheet/offlineFormulaSources.js';
 import { calculateXlsxModel, formulaText } from '../spreadsheet/formulaCalculation.js';
@@ -405,6 +405,13 @@ export function readWorkbookView(ast: WorkbookAst, request: DocumentFields, metr
   if (request.view === 'selection-fill') return planXlsxFill(view.byIndex,view.axes,ast.workbook.properties.dateSystem ?? '1900',request);
   if (request.view === 'selection-edit') return planXlsxSelectionEdit(view.byIndex,request);
   if (request.view === 'selection-copy') return copyXlsxSelection(view.byIndex, view.axes, request);
+  if (request.view === 'selection-reference') {
+    const count = selectionRanges(request.ranges).reduce((total, { start, end }) =>
+      total + (end.row - start.row + 1) * (end.column - start.column + 1), 0);
+    if (request.materialize !== true || count > 4000) return {};
+    const ranges = request.ranges as string[];
+    return { text: ranges.map(range => copyXlsxSelection(view.byIndex, view.axes, { ranges: [range], includeHidden: true }).text).join('\n\n') };
+  }
   if (request.view === 'print') {
     const selection = typeof request.range === 'string' ? request.range : undefined;
     if (selection && !sheetRange(selection)) throw new RangeError('Invalid XLSX print selection');

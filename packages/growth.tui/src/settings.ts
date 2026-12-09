@@ -30,7 +30,7 @@ export interface SettingsHost {
   snapshot(): Snapshot;
   workspaceId(): string | undefined;
   showText(title: string, lines: string[]): void;
-  addMcpReference(reference: ConversationReference): void;
+  addMcpReferences(references: ConversationReference[]): Promise<void>;
   language(): string;
   setLanguage(language: string): Promise<void>;
   call<T>(action: string, args?: Record<string, unknown>): Promise<T>;

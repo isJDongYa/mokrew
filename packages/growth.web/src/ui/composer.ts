@@ -1,9 +1,9 @@
 import { activeTurn, composerButtons, composerContext, composerModels, composerPermission, composerPermissions as permissions, prepareSubmission } from '@mokrew/workbench/session-ui';
 import type { DraftInput, SendMode, Submission } from '@mokrew/workbench/session-ui';
 export type { DraftInput } from '@mokrew/workbench/session-ui';
-import type { Input, PermissionMode, Receipt, Resource, Session, Thinking, ThinkingCapability, Turn } from '@mokrew/contracts/schema';
+import type { Input, PermissionMode, Receipt, Session, Thinking, ThinkingCapability, Turn } from '@mokrew/contracts/schema';
 import type { ConversationReference } from '@mokrew/contracts/references';
-import { parseReferences, referenceKey, referenceLabel } from '@mokrew/contracts/references';
+import { mergeReferences, parseReferences, referenceKey, referenceLabel } from '@mokrew/contracts/references';
 import { openSkillReferencePicker, referenceTransfer } from './reference-picker.js';
 import { thinkingChoices } from '@mokrew/workbench/workbench-ui';
 import type { Label } from '@mokrew/workbench/workbench-ui';
@@ -18,7 +18,7 @@ export interface ComposerDraft {
   value: DraftInput;
   pending?: 'sending' | 'stopping';
   savingPermission?: boolean;
-  uploading?: number;
+  validatingReferences?: number;
   error?: string;
   longform?: boolean;
   caret?: { start: number; end: number; scroll: number };
@@ -56,8 +56,6 @@ export function createComposer(app: Workbench, id: string | undefined, accepted:
   const bar = element('div', 'composer-actions');
   const options = element('div', 'composer-options');
   const commands = element('div', 'composer-commands');
-  const add = element('input');
-  add.type = 'file'; add.multiple = true; add.hidden = true;
   const attach = button(app.tr('attach'), chooseReferences, 'paperclip', 'composer-attach');
   attach.setAttribute('aria-haspopup', 'dialog');
   const permissionLabel = element('span', 'composer-model-name');
@@ -81,7 +79,7 @@ export function createComposer(app: Workbench, id: string | undefined, accepted:
     app.openManagement('settings', 'providers');
   }, undefined, 'composer-model configure-model');
   configure.replaceChildren(icon('plug'), element('span', 'composer-model-name', app.tr('configureModel')));
-  options.append(add, attach, permission, models, thinking, configure);
+  options.append(attach, permission, models, thinking, configure);
 
   const long = button(app.tr('longForm'), () => setLongForm(!draft.longform), undefined, 'composer-long');
   const budget = button(app.tr('context'), () => showContext(), undefined, 'icon-button context-button');
@@ -103,7 +101,6 @@ export function createComposer(app: Workbench, id: string | undefined, accepted:
   bar.append(options, commands);
   editor.append(edge, writing, bar);
 
-  const uploaded = new Map<string, Resource>();
   const labels = new Map<string, { name: string; mime?: string; node: HTMLElement }>();
   const tokenCount = new Intl.NumberFormat(app.language);
   const percent = new Intl.NumberFormat(app.language, { style: 'percent', maximumFractionDigits: 0 });
@@ -176,7 +173,7 @@ export function createComposer(app: Workbench, id: string | undefined, accepted:
 
   function syncAction(session = currentSession()): void {
     const { action, active, waiting, retry, busy: pending, disabled, alternatives: alternativesVisible }
-      = composerButtons(draft.value, session, Boolean(selection()), draft.pending, Boolean(draft.uploading));
+      = composerButtons(draft.value, session, Boolean(selection()), draft.pending, Boolean(draft.validatingReferences));
     if (primary.dataset.action !== action) {
       const [label, glyph] = actions[action];
       updateIconButton(primary, app.tr(label), glyph);
@@ -202,7 +199,7 @@ export function createComposer(app: Workbench, id: string | undefined, accepted:
   }
 
   async function send(request: Submission): Promise<void> {
-    if (draft.pending || draft.uploading || awaitingApproval() || activeTurn(currentSession())?.status === 'stopping' || !hasDraft()) return;
+    if (draft.pending || draft.validatingReferences || awaitingApproval() || activeTurn(currentSession())?.status === 'stopping' || !hasDraft()) return;
     if (!draft.value.submission && !selection()) throw new Error(app.tr('chooseModel'));
     const value = { ...draft.value, submission: request };
     draft.pending = 'sending';
@@ -215,7 +212,7 @@ export function createComposer(app: Workbench, id: string | undefined, accepted:
         const saved = await app.flushDraft(key, value);
         result = await app.api<Receipt>('message.send', {
           composer: saved ? { key: saved.key, revision: saved.revision } : undefined,
-          ...request, session: id, text: value.text, references: value.references,
+          ...request, session: id, text: value.text, references: parseReferences(value.references),
           expectedTurnId: value.replace?.turnId, expectedInputId: value.replace?.requestId,
         });
       } catch (error) {
@@ -321,7 +318,7 @@ export function createComposer(app: Workbench, id: string | undefined, accepted:
     }
     let next = chips.firstElementChild;
     for (const [key, item] of retained) {
-      const asset = item.kind === 'resource' ? app.state?.resources.find(entry => entry.id === item.id) ?? uploaded.get(item.id) : undefined;
+      const asset = item.kind === 'resource' ? app.state?.resources.find(entry => entry.id === item.id) : undefined;
       const name = asset?.name ?? referenceLabel(item);
       let label = labels.get(key);
       if (!label || name !== label.name || asset?.mime !== label.mime) {
@@ -339,51 +336,43 @@ export function createComposer(app: Workbench, id: string | undefined, accepted:
   }
 
   function attachmentWorkspace(): string | undefined { return id ? currentSession()?.workspaceId : home?.workspace }
-  function appendReferences(items: ConversationReference[], text = draft.value.text): void {
-    if (!items.length || awaitingApproval() || draft.pending) return;
-    const unique = new Map([...draft.value.references, ...items].map(item => [referenceKey(item), item]));
-    revise(text, [...unique.values()], draft.value.replace);
+  async function appendReferences(items: ConversationReference[], replacement?: string): Promise<boolean> {
+    if (!items.length || awaitingApproval() || draft.pending) return false;
+    const previous = draft.value.text;
+    const references = await app.validateDraftReferences(key, items);
+    if (!editor.isConnected || awaitingApproval() || draft.pending) return false;
+    const unchanged = draft.value.text === previous;
+    revise(unchanged && replacement !== undefined ? replacement : draft.value.text,
+      mergeReferences(draft.value.references, references), draft.value.replace);
+    return unchanged;
   }
-  async function addFiles(files: File[]): Promise<void> {
-    if (!files.length || awaitingApproval() || draft.pending) return;
-    draft.uploading = (draft.uploading ?? 0) + 1;
-    draft.update?.();
-    try {
-      for (const file of files) {
-        const path = app.localRuntime ? window.mokrew?.localFilePath?.(file) : undefined;
-        if (path) {
-          appendReferences([{ kind: 'file', path, name: file.name, workspaceId: attachmentWorkspace() }]);
-          continue;
-        }
-        const asset = await app.upload(file, attachmentWorkspace());
-        uploaded.set(asset.id, asset);
-        appendReferences([{ kind: 'resource', id: asset.id, name: asset.name }]);
-      }
-    } finally {
-      draft.uploading -= 1;
-      draft.update?.();
-      await app.refresh().catch(error => app.alert(error));
-    }
+  async function dropLocalPaths(transfer: DataTransfer): Promise<void> {
+    if (awaitingApproval() || draft.pending) return;
+    const items = [...transfer.items].filter(item => item.kind === 'file');
+    const references = [...transfer.files].map((file, index): ConversationReference => {
+      const path = app.localRuntime ? window.mokrew?.localFilePath?.(file) : undefined;
+      if (!path) throw new Error(app.tr('referenceSelectOnRuntime'));
+      return { kind: items[index]?.webkitGetAsEntry()?.isDirectory ? 'directory' : 'file', path, workspaceId: attachmentWorkspace() };
+    });
+    await appendReferences(references);
   }
   function choosePaths(kind: 'file' | 'directory'): void {
     if (awaitingApproval() || draft.pending) return;
     const workspace = attachmentWorkspace();
     openPathPicker(app, { kind, title: app.tr(kind === 'file' ? 'pickerAttachments' : 'referenceDirectory'),
       accept: app.tr('pickerAddAttachments'), multiple: kind === 'file', workspace,
-      uploadFromDevice: kind !== 'file' || app.localRuntime ? undefined : () => add.click(),
-      confirm: async paths => appendReferences(paths.map(path => ({ kind, path, workspaceId: workspace }))),
+      confirm: async paths => { await appendReferences(paths.map(path => ({ kind, path, workspaceId: workspace }))) },
     });
   }
   function chooseSkills(): void {
     if (awaitingApproval() || draft.pending) return;
-    openSkillReferencePicker(app, editorText, item => appendReferences([item]));
+    openSkillReferencePicker(app, editorText, async item => { await appendReferences([item]) });
   }
   function chooseReferences(): void {
     if (awaitingApproval() || draft.pending) return;
     app.popups.menu(attach, [
       { label: app.tr('referenceFiles'), icon: 'file', run: () => choosePaths('file') },
       { label: app.tr('referenceDirectory'), icon: 'folder', run: () => choosePaths('directory') },
-      { label: app.tr('pickerDeviceUpload'), icon: 'upload', run: () => add.click() },
       { label: app.tr('chooseSkillReference'), icon: 'book-open', run: () => chooseSkills() },
     ]);
   }
@@ -481,7 +470,7 @@ export function createComposer(app: Workbench, id: string | undefined, accepted:
     if (waiting || draft.pending) completion.close();
     if (waiting && draft.longform) setLongForm(false, false);
     if (editor.hasAttribute('data-longform') !== Boolean(draft.longform)) setLongForm(Boolean(draft.longform), false);
-    writing.inert = editorText.disabled = attach.disabled = add.disabled = long.disabled = waiting;
+    writing.inert = editorText.disabled = attach.disabled = long.disabled = waiting;
     drawReferences();
     updateModels();
     syncPermission(session);
@@ -504,10 +493,9 @@ export function createComposer(app: Workbench, id: string | undefined, accepted:
     if (!(event instanceof InputEvent && event.isComposing)) completion.update();
   });
   editorText.addEventListener('paste', event => {
-    const files = Array.from(event.clipboardData?.files ?? []);
-    if (files.length && !event.clipboardData?.getData('text/plain')) {
+    if (event.clipboardData?.files.length && !event.clipboardData.getData('text/plain')) {
       event.preventDefault();
-      app.act(() => addFiles(files));
+      void dropLocalPaths(event.clipboardData).catch(error => app.alert(error));
     }
   });
   editor.addEventListener('keydown', event => {
@@ -527,11 +515,6 @@ export function createComposer(app: Workbench, id: string | undefined, accepted:
     event.preventDefault();
     app.act(sendDraft);
   });
-  add.addEventListener('change', () => {
-    const files = Array.from(add.files ?? []);
-    add.value = '';
-    app.act(() => addFiles(files));
-  });
   editor.addEventListener('dragover', event => {
     if (!event.dataTransfer?.types.some(type => type === 'Files' || type === referenceTransfer)) return;
     event.preventDefault();
@@ -548,7 +531,7 @@ export function createComposer(app: Workbench, id: string | undefined, accepted:
     delete editor.dataset.dragging;
     const internal = event.dataTransfer.getData(referenceTransfer);
     if (internal) app.act(() => appendReferences(parseReferences(JSON.parse(internal))));
-    else app.act(() => addFiles(Array.from(event.dataTransfer!.files)));
+    else void dropLocalPaths(event.dataTransfer).catch(error => app.alert(error));
   });
   draft.update = update;
   update();
@@ -562,7 +545,7 @@ export function createComposer(app: Workbench, id: string | undefined, accepted:
     focus: () => editorText.focus({ preventScroll: true }),
     edit(value: Input, turn: Turn) {
       if (awaitingApproval()) return;
-      revise(value.text, [...value.references], { turnId: turn.id, requestId: value.requestId });
+      revise(value.text, parseReferences(value.references), { turnId: turn.id, requestId: value.requestId });
       editorText.focus();
     },
     dispose() {

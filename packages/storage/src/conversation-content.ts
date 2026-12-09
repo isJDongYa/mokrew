@@ -1,0 +1,123 @@
+import type { ConversationReference } from '@mokrew/contracts/references';
+import { userPrompt } from '@mokrew/contracts/references';
+import type { AssistantStep, Input, Session, ToolCall, ToolResult, Turn, UncertainEffect } from '@mokrew/contracts/schema';
+
+type ContentRef = { contentId: string };
+type StoredText = string | ContentRef;
+type StoreText = (text: string) => ContentRef;
+type LoadText = (text: StoredText) => string;
+type SkillRef = Extract<ConversationReference, { kind: 'skill' }>;
+type TextRef = Extract<ConversationReference, { kind: 'text' }>;
+type OfficeRef = Extract<ConversationReference, { kind: 'document' }>;
+type OtherRef = Exclude<ConversationReference, SkillRef | TextRef | OfficeRef>;
+type StoredReference = OtherRef | (Omit<SkillRef, 'content'> & { content?: StoredText })
+  | (Omit<TextRef, 'excerpt'> & { excerpt: StoredText }) | (Omit<OfficeRef, 'excerpt'> & { excerpt?: StoredText });
+type StoredInput = Omit<Input, 'prompt' | 'references' | 'referenceText'> & {
+  prompt?: string; references: StoredReference[]; referenceText?: { resourceId: string; text: StoredText }[];
+};
+type StoredResult = Omit<ToolResult, 'text'> & { text: StoredText; jsonValue?: true };
+type StoredPayload = { input: ToolCall['input']; result?: StoredResult; writtenContent?: ContentRef };
+type StoredCall = Omit<ToolCall, 'input' | 'result'> & StoredPayload;
+type StoredEffect = Omit<UncertainEffect, 'input' | 'result'> & StoredPayload;
+type StoredStep = Omit<AssistantStep, 'tools'> & { tools: StoredCall[] } | { kind: 'supplement'; input: StoredInput };
+type StoredTurn = Omit<Turn, 'input' | 'steps' | 'supplements' | 'cancelledSupplements'> & {
+  input: StoredInput; steps: StoredStep[]; supplements: StoredInput[]; cancelledSupplements: StoredInput[];
+};
+type SessionRecord = Omit<Session, 'turns'>;
+type StoredSession = Omit<SessionRecord, 'queue' | 'replacement'> & {
+  queue: StoredInput[]; replacement?: { targetTurnId: string; input: StoredInput };
+};
+
+function packInput(input: Input, store: StoreText): StoredInput {
+  const { prompt, referenceText, references, ...attributes } = input;
+  return {
+    ...attributes,
+    prompt: referenceText || prompt === userPrompt(input) ? undefined : prompt,
+    referenceText: referenceText?.map(item => ({ ...item, text: store(item.text) })),
+    references: references.map(reference => {
+      if (reference.kind === 'skill' && reference.content !== undefined) return { ...reference, content: store(reference.content) };
+      if (reference.kind === 'text' || reference.kind === 'document' && reference.excerpt !== undefined) {
+        return { ...reference, excerpt: store(reference.excerpt!) };
+      }
+      return reference;
+    }),
+  };
+}
+
+function unpackInput(input: StoredInput, load: LoadText): Input {
+  const { prompt, references, referenceText, ...attributes } = input;
+  const parts = {
+    ...attributes, referenceText: referenceText?.map(item => ({ ...item, text: load(item.text) })),
+    references: references.map((reference): ConversationReference => {
+      if (reference.kind === 'skill') return { ...reference, content: reference.content === undefined ? undefined : load(reference.content) };
+      if (reference.kind === 'text') return { ...reference, excerpt: load(reference.excerpt) };
+      if (reference.kind === 'document') return { ...reference, excerpt: reference.excerpt === undefined ? undefined : load(reference.excerpt) };
+      return reference;
+    }),
+  };
+  return { ...parts, prompt: prompt ?? userPrompt(parts) };
+}
+
+function packPayload(name: string, { input, result }: Pick<ToolCall, 'input' | 'result'>, store: StoreText): StoredPayload {
+  let writtenContent: ContentRef | undefined;
+  let savedInput = input;
+  if (name === 'file_write' && typeof input.content === 'string') {
+    const { content, ...argumentsWithoutContent } = input;
+    writtenContent = store(content);
+    savedInput = argumentsWithoutContent;
+  }
+  let savedResult: StoredResult | undefined = result;
+  if (result && (result.page || /^(file|document|skill|prompt)_/u.test(name))) {
+    const jsonValue = result.value !== undefined && JSON.stringify(result.value) === result.text;
+    savedResult = { ...result, text: store(result.text), value: jsonValue ? undefined : result.value, jsonValue: jsonValue || undefined };
+  }
+  return { input: savedInput, result: savedResult, writtenContent };
+}
+
+function unpackPayload({ writtenContent, input, result }: StoredPayload, load: LoadText): Pick<ToolCall, 'input' | 'result'> {
+  let restored: ToolResult | undefined;
+  if (result) {
+    const { jsonValue, text: storedText, ...output } = result;
+    const text = load(storedText);
+    restored = { ...output, text, value: jsonValue ? JSON.parse(text) : output.value };
+  }
+  return { input: writtenContent ? { ...input, content: load(writtenContent) } : input, result: restored };
+}
+
+function unpackCall({ input, result, writtenContent, ...call }: StoredCall, load: LoadText): ToolCall {
+  return { ...call, ...unpackPayload({ input, result, writtenContent }, load) };
+}
+
+export function packEffect(effect: UncertainEffect, store: StoreText): StoredEffect {
+  return { ...effect, ...packPayload(effect.tool, effect, store) };
+}
+
+export function unpackEffect({ input, result, writtenContent, ...effect }: StoredEffect, load: LoadText): UncertainEffect {
+  return { ...effect, ...unpackPayload({ input, result, writtenContent }, load) };
+}
+
+export function packTurn(turn: Turn, store: StoreText): StoredTurn {
+  return { ...turn, input: packInput(turn.input, store), supplements: (turn.supplements ?? []).map(input => packInput(input, store)),
+    cancelledSupplements: (turn.cancelledSupplements ?? []).map(input => packInput(input, store)),
+    steps: turn.steps.map(step => step.kind === 'supplement' ? { ...step, input: packInput(step.input, store) }
+      : { ...step, tools: step.tools.map(call => ({ ...call, ...packPayload(call.name, call, store) })) }) };
+}
+
+export function unpackTurn(turn: StoredTurn, load: LoadText): Turn {
+  return { ...turn, input: unpackInput(turn.input, load), supplements: (turn.supplements ?? []).map(input => unpackInput(input, load)),
+    cancelledSupplements: (turn.cancelledSupplements ?? []).map(input => unpackInput(input, load)),
+    steps: turn.steps.map(step => step.kind === 'supplement' ? { ...step, input: unpackInput(step.input, load) }
+      : { ...step, tools: step.tools.map(call => unpackCall(call, load)) }) };
+}
+
+export function packSession(session: SessionRecord, store: StoreText): StoredSession {
+  const { replacement, queue } = session;
+  return { ...session, queue: queue.map(input => packInput(input, store)),
+    replacement: replacement && { ...replacement, input: packInput(replacement.input, store) } };
+}
+
+export function unpackSession(session: StoredSession, load: LoadText): SessionRecord {
+  const { replacement, queue } = session;
+  return { ...session, queue: queue.map(input => unpackInput(input, load)),
+    replacement: replacement && { ...replacement, input: unpackInput(replacement.input, load) } };
+}

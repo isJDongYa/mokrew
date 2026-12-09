@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Draft, DraftKind, WorkbenchRecord } from '@mokrew/contracts/schema';
 import { optionalString, record, string, strings } from '@mokrew/contracts/schema';
-import { parseReferences, referenceKey } from '@mokrew/contracts/references';
+import { mergeReferences, parseReferences, referenceKey } from '@mokrew/contracts/references';
 import type { Workspaces } from '@mokrew/contracts/catalog';
 import type { CredentialEnvironment } from '@mokrew/contracts/environment';
 import type { Models } from '@mokrew/growth.models/models';
@@ -19,7 +19,8 @@ const emptyDraft = (target: DraftTarget): Draft =>
 export class Drafts {
   constructor(readonly store: Store, readonly workspaces: Pick<Workspaces, 'workspace'>,
     readonly sessions: Pick<Sessions, 'get' | 'submit'>, readonly models: Pick<Models, 'setProvider' | 'validateSelection'>,
-    readonly settings: Pick<Settings, 'apply' | 'protect'>, private readonly credentials: CredentialEnvironment) {}
+    readonly settings: Pick<Settings, 'apply' | 'protect'>, private readonly credentials: CredentialEnvironment,
+    private readonly validator: Pick<Sessions, 'validateReferences'>) {}
 
   private identify(args: Record<string, unknown>): DraftTarget {
     const kind = string(args.kind, '草稿类型') as DraftKind;
@@ -48,12 +49,18 @@ export class Drafts {
     const slot = string(data.slot, '工作台记录 ID');
     const reference = optionalString(data.session, '会话');
     const session = reference ? this.sessions.get(reference) : undefined;
-    const workspaceId = session ? session.workspaceId : this.workspaces.workspace(string(data.workspace, '工作区')).id;
-    if (!workspaceId) throw new Error('会话缺少工作区');
-    const key = JSON.stringify([workspaceId, session?.id ?? '', kind, slot]);
+    const localFile = kind === 'editor' && data.file === true;
+    const workspaceId = localFile ? undefined : session ? session.workspaceId : this.workspaces.workspace(string(data.workspace, '工作区')).id;
+    if (!localFile && !workspaceId) throw new Error('会话缺少工作区');
+    const sessionId = localFile ? undefined : session?.id;
+    const key = JSON.stringify([workspaceId ?? '', sessionId ?? '', kind, slot]);
     return this.store.write(next => {
       const entries = next.workbench ??= [];
       const index = entries.findIndex(item => item.key === key);
+      if (localFile && data.editorRevision !== undefined && data.editorRevision !== (entries[index]?.revision ?? 0)) {
+        if (!data.value || !Object.hasOwn(record(data.value), 'draft')) return null;
+        throw new Error('文件草稿已经在另一个窗口修改，请先保存当前修改或重新打开文件');
+      }
       if (data.value === null) {
         if (index !== -1) entries.splice(index, 1);
         return null;
@@ -61,9 +68,9 @@ export class Drafts {
       const value = record(data.value, '工作台记录');
       if (kind === 'composer') {
         if (typeof value.text !== 'string') throw new Error('草稿正文必须是文本');
-        parseReferences(value.references);
+        value.references = parseReferences(value.references);
       }
-      const entry: WorkbenchRecord = { key, workspaceId, sessionId: session?.id, kind, slot, value, revision: next.revision + 1 };
+      const entry: WorkbenchRecord = { key, workspaceId, sessionId, kind, slot, value, revision: next.revision + 1 };
       if (index === -1) entries.push(entry);
       else entries[index] = entry;
       return entry;
@@ -87,6 +94,14 @@ export class Drafts {
       return { removed: true };
     });
   }
+  async attach(args: unknown, signal: AbortSignal): Promise<ReturnType<Drafts['expose']>> {
+    const data = record(args);
+    const target = this.identify(data);
+    if (target.kind !== 'message') throw new Error('仅消息草稿支持引用');
+    const references = await this.validator.validateReferences(data, signal);
+    signal.throwIfAborted();
+    return this.revise({ ...data, references }, 'attach');
+  }
   revise(args: unknown, operation: 'edit' | 'add' | 'set' | 'attach' | 'detach' | 'copy'): ReturnType<Drafts['expose']> {
     const data = record(args);
     const target = this.identify(data);
@@ -100,14 +115,11 @@ export class Drafts {
         const source = this.sessions.get(target.target).turns.findLast(turn => turn.input.source.kind === 'user');
         if (!source) throw new Error('找不到可复制的开轮用户消息');
         draft.body = source.input.text;
-        draft.references = [...source.input.references];
+        draft.references = parseReferences(source.input.references);
         draft.copyFrom = { turnId: source.id, requestId: source.input.requestId };
       } else if (operation === 'attach') {
         const refs = parseReferences(data.references);
-        for (const ref of refs) if (ref.kind === 'resource' && !next.resources.some(item => item.id === ref.id)) {
-          throw new Error('引用资源不存在 ' + ref.id);
-        }
-        draft.references = [...new Map([...draft.references, ...refs].map(ref => [referenceKey(ref), ref])).values()];
+        draft.references = mergeReferences(draft.references, refs);
       } else if (operation === 'detach') {
         const ids = strings(data.ids, '引用 ID');
         const paths = strings(data.paths, '路径');
@@ -141,7 +153,7 @@ export class Drafts {
     });
   }
 
-  async submit(args: unknown): Promise<unknown> {
+  async submit(args: unknown, signal: AbortSignal): Promise<unknown> {
     const data = record(args);
     const identity = this.identify(data);
     const { kind, target, slot } = identity;
@@ -160,13 +172,13 @@ export class Drafts {
     if (kind === 'message') {
       const session = target !== 'new' && !target.startsWith('workspace:') ? target : undefined;
       const workspace = target.startsWith('workspace:') ? target.slice('workspace:'.length) : undefined;
-      result = this.sessions.submit({ session, workspace,
+      result = await this.sessions.submit({ session, workspace,
         text: draft.body, references: draft.references, language: data.language, permissionMode: data.permissionMode,
         requestId: draft.submission!.requestId,
         mode: data.replace === true ? 'replace' : 'send',
         commandDraft: { version: draft.version, slot },
         expectedTurnId: draft.copyFrom?.turnId, expectedInputId: draft.copyFrom?.requestId,
-      }, undefined, false, model);
+      }, undefined, false, model, signal);
     } else {
       const values = record(JSON.parse(draft.body));
       if (kind === 'provider') result = await this.models.setProvider({
@@ -191,8 +203,8 @@ export const draftOperations = {
   'draft.edit': (owner, args) => owner.revise(args, 'edit'),
   'draft.add': (owner, args) => owner.revise(args, 'add'),
   'draft.set': (owner, args) => owner.revise(args, 'set'),
-  'draft.attach': (owner, args) => owner.revise(args, 'attach'),
+  'draft.attach': (owner, args, signal) => owner.attach(args, signal),
   'draft.detach': (owner, args) => owner.revise(args, 'detach'),
   'draft.copy': (owner, args) => owner.revise(args, 'copy'),
-  'draft.submit': (owner, args) => owner.submit(args),
+  'draft.submit': (owner, args, signal) => owner.submit(args, signal),
 } satisfies Operations<Drafts>;

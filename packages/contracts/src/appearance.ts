@@ -21,6 +21,22 @@ export interface TypographyPreferences {
 export interface Appearance extends TypographyPreferences {
   theme: 'dark' | 'light';
   language: string;
+  editorModes?: EditorModes;
+}
+
+const editorFormats = ['markdown', 'svg', 'docx', 'xlsx', 'pptx', 'pdf'] as const;
+export type EditorFormat = typeof editorFormats[number];
+export type EditorMode = 'read' | 'edit';
+type EditorModes = Partial<Record<EditorFormat, EditorMode>>;
+
+export function readEditorModes(value: unknown): EditorModes {
+  const values = obj(value);
+  const result: EditorModes = {};
+  for (const format of editorFormats) {
+    const mode = values[format];
+    if (mode === 'read' || mode === 'edit') result[format] = mode;
+  }
+  return result;
 }
 
 export const defaultTypography: TypographyPreferences = {
@@ -81,5 +97,6 @@ export function appearancePatch(value: unknown): Partial<Appearance> {
     if (typeof editorLigatures !== 'boolean') throw new Error('编程连字设置无效');
     result.editorLigatures = editorLigatures;
   }
+  if (patch.editorModes !== undefined) result.editorModes = readEditorModes(patch.editorModes);
   return result;
 }

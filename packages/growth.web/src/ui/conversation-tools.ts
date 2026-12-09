@@ -235,6 +235,12 @@ export function renderToolExecution(app: Workbench, session: Session, tool: Tool
     if (open) fillBody();
     else for (const media of body.querySelectorAll<HTMLMediaElement>('audio, video')) media.pause();
   }
+  header.addEventListener('click', event => {
+    if (event.defaultPrevented || event.target instanceof Element && event.target.closest('a, button')) return;
+    const selection = window.getSelection();
+    if (selection && !selection.isCollapsed && selection.containsNode(header, true)) return;
+    setDetails(body.hidden);
+  });
   header.append(operationIcon, summary, state, disclosure);
   card.append(header, body);
   setDetails(previous?.detailsOpen ?? false);

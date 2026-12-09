@@ -12,7 +12,7 @@
       "default": "./dist/index.js"
     }
   },
-  "devDependencies": {
+  "dependencies": {
     "@mokrew/contracts": "0.5.0"
   },
   "files": [

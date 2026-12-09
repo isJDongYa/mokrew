@@ -57,6 +57,7 @@ export function create(drawing?: CanvasEnvironment) {
     },
     projection(value, request, signal) {
       if (request.view === 'xlsx-agent-ast') return readXlsxAgentView(value.native?.ast?.(), request.selector);
+      if (request.view === 'selection-reference') return value.native?.readWorkbookView?.(request);
       if (request.view === 'rtd-feed') return value.native?.readWorkbookView?.(request);
       if (request.view === 'sheet-copy-package') return value.native?.readWorkbookView?.(request);
       if (request.view === 'workbook-schema-validation') {

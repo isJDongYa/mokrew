@@ -1,7 +1,7 @@
 import type { FileEnvironment } from '@mokrew/contracts/environment';
 import type { Workspaces } from '@mokrew/contracts/catalog';
 import type { Operations } from '@mokrew/contracts/operations';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { basename, dirname, isAbsolute } from 'node:path';
 import { readTextPage, TextFileReader, utf8Prefix } from '@mokrew/contracts/file-text';
 import type { Store } from '@mokrew/storage';
@@ -54,24 +54,27 @@ export class Resources {
 
   create(name: string, bytes: Uint8Array, scope: ResourceScope = {}, mime = mimeOf(name), sourcePath?: string): Resource {
     const id = randomUUID();
-    const asset: Resource = { id, name: basename(name), mime, file: id, sourcePath, ...scope };
-    const file = this.store.resourceFile(id);
-    this.files.mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
-    this.files.atomicWrite(file, bytes);
+    const key = createHash('sha256').update(bytes).digest('hex');
+    const asset: Resource = { id, name: basename(name), mime, file: key, sourcePath, ...scope };
+    const file = this.store.resourceFile(key);
+    if (!this.files.existsSync(file)) {
+      this.files.mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+      this.files.atomicWrite(file, bytes);
+    }
     return this.register(asset);
   }
   private register(asset: Resource): Resource {
     try {
       return this.store.write(next => { next.resources.push(asset); return asset });
     } catch (error) {
-      this.files.unlinkSync(this.store.resourceFile(asset.file));
+      if (!this.store.read().resources.some(item => item.file === asset.file)) this.files.unlinkSync(this.store.resourceFile(asset.file));
       throw error;
     }
   }
   capture(name: string, scope: ResourceScope): TextCapture {
     const id = randomUUID();
-    const file = this.store.resourceFile(id);
-    const partial = file + '.part';
+    const partial = this.store.resourceFile(id) + '.part';
+    const hash = createHash('sha256');
     const chunks: Buffer[] = [];
     const preview: Buffer[] = [];
     let previewBytes = 0;
@@ -80,11 +83,12 @@ export class Resources {
     const discard = () => { if (this.files.existsSync(partial)) this.files.unlinkSync(partial) };
     return {
       write: chunk => {
+        hash.update(chunk);
         const total = bytes + chunk.length;
         if (!spilled && total < inlineToolResultBytes) chunks.push(chunk);
         else {
           if (!spilled) {
-            this.files.mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+            this.files.mkdirSync(dirname(partial), { recursive: true, mode: 0o700 });
             for (const saved of chunks) this.files.appendFileSync(partial, saved, { mode: 0o600 });
             chunks.length = 0;
             spilled = true;
@@ -98,8 +102,14 @@ export class Resources {
       finish: () => {
         if (!spilled) return { text: Buffer.concat(chunks).toString('utf8'), bytes };
         this.files.appendFileSync(partial, '', { flush: true });
-        this.files.renameSync(partial, file);
-        const resource = this.register({ id, file: id, name: basename(name), mime: capturedTextMime, ...scope });
+        const key = hash.digest('hex');
+        const file = this.store.resourceFile(key);
+        if (this.files.existsSync(file)) discard();
+        else {
+          this.files.mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+          this.files.renameSync(partial, file);
+        }
+        const resource = this.register({ id, file: key, name: basename(name), mime: capturedTextMime, ...scope });
         return { text: utf8Prefix(Buffer.concat(preview)), bytes, resource };
       },
       discard,

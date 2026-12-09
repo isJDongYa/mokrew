@@ -124,7 +124,6 @@
   border-radius: 4px;
   background: color-mix(in srgb, var(--text) 5%, var(--canvas));
 }
-.path-picker .path-picker-device { flex: none; min-block-size: 30px; padding-inline: 6px; color: var(--secondary) }
 .path-picker-actions { display: flex; flex: none; align-items: center; gap: 5px }
 .path-picker-action { min-block-size: 30px; min-inline-size: 66px; padding: 4px 10px; font-weight: 550 }
 .path-picker-accept:not(:disabled) { color: var(--action-ink); background: var(--action) }
@@ -163,7 +162,7 @@
   .path-picker-action { min-inline-size: 58px; padding-inline: 8px }
 }
 @container path-picker (max-width: 382px) {
-  .path-picker-footer:has(.field, .path-picker-device) { display: grid; gap: 4px }
+  .path-picker-footer:has(.field) { display: grid; gap: 4px }
   .path-picker-actions { justify-self: end }
 }
 

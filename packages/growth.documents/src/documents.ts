@@ -6,6 +6,7 @@ import { pdfCertificateRequiredCode, pdfExternalXrefFileLimit, pdfExternalXrefNa
 import type { CreateDocxEngine, CreatePdfEngine, CreatePptxEngine, CreateXlsxEngine, DocumentEngine, Format, OpenDocument, PdfAccessPermission, PdfProtectionEngine, PdfProtectionSettings, PdfSigningEngine, PdfSigningRequest, PrintPdfEngine, ScanPdfEngine, ScanPdfOptions } from '@mokrew/contracts/document-engine';
 import { versionOf } from '@mokrew/contracts/file-text';
 import { documentFormat } from '@mokrew/contracts/file-format';
+import type { ConversationReference } from '@mokrew/contracts/references';
 import { officeSourceVersionViews, pdfSaveConflictCode, pptxSaveConflictCode, wordSaveConflictCode, xlsxSaveConflictCode } from '@mokrew/contracts/document-version';
 import type { WordSourceVersions } from '@mokrew/contracts/document-version';
 import type { Trait } from '@mokrew/trait';
@@ -24,6 +25,7 @@ import { readWordVersion, WordFileBackups } from './word-versions.js';
 import { convertPdfToPptx } from './pdfPptxConversion.js';
 import { convertPdfToDocx } from './pdfDocxConversion.js';
 import { convertPdfToXlsx } from './pdfXlsxConversion.js';
+import { readOfficeSelection } from './reference-selection.js';
 
 type Fields = Record<string, unknown>;
 type PdfXrefCompanion = { id: string; name: string; path: string; hash: string };
@@ -165,6 +167,9 @@ export interface DocumentEntry {
   id: string;
   schema?: 1;
   path?: string;
+  shared?: true;
+  liveSource?: true;
+  recoveryBase?: string;
   sessionId?: string;
   homeWorkspaceId?: string;
   workspaceId?: string;
@@ -190,6 +195,8 @@ export class Documents {
   private readonly folder: string;
   private readonly wordBackups: WordFileBackups;
   private readonly engines = new Map<string, { format: Format; provider: DocumentEngine; path?: string; ready: Promise<void> }>();
+  private readonly originals = new Map<string, Buffer>();
+  private readonly sourceStamps = new Map<string, string>();
 
   constructor(readonly store: Store, readonly resources: Pick<Resources, 'bytes' | 'create' | 'describe' | 'get'>,
     readonly tools: Pick<ToolKit, 'path' | 'plan' | 'register' | 'scope'>,
@@ -210,25 +217,71 @@ export class Documents {
     this.installTools();
   }
 
-  private bytes(entry: DocumentEntry): Buffer { return this.files.readFileSync(join(this.folder, entry.id)) }
+  private bytes(entry: DocumentEntry): Buffer {
+    const loaded = this.originals.get(entry.id);
+    if (loaded) return loaded;
+    if (!entry.liveSource) return this.files.readFileSync(join(this.folder, entry.id));
+    if (entry.recoveryBase) return this.files.readFileSync(join(this.folder, entry.recoveryBase));
+    if (entry.path) return this.files.readFileSync(entry.path);
+    if (entry.resourceId) return this.resources.bytes(entry.resourceId);
+    throw new Error('文档来源已不可用');
+  }
+  private keepBase(bytes: Buffer): string {
+    const key = 'base-' + versionOf(bytes);
+    const file = join(this.folder, key);
+    if (!this.files.existsSync(file)) this.files.atomicWriteNew(file, bytes, 0o600);
+    return key;
+  }
+  private releaseBase(key: string | undefined): void {
+    if (!key || this.store.read().documents?.some(item => item.recoveryBase === key)) return;
+    const file = join(this.folder, key);
+    if (this.files.existsSync(file)) this.files.unlinkSync(file);
+  }
   recover(): void {
     this.certificates.recover();
     const entries = this.store.read().documents ?? [];
     for (const entry of entries) this.checkState(entry);
-    if (entries.some(entry => entry.schema === undefined)) {
-      this.store.write(state => { for (const entry of state.documents ?? []) entry.schema = 1 });
-    }
     for (const entry of entries) if (entry.pending) this.get(entry.id);
+    const current = this.store.read().documents ?? [];
+    const oldFiles = current.filter(entry => !entry.liveSource);
+    const retained = new Map(oldFiles.filter(entry => entry.cursor !== entry.cleanCursor)
+      .map(entry => [entry.id, this.keepBase(this.bytes(entry))]));
+    const clean = current.filter(entry => entry.cursor === entry.cleanCursor && this.historyLength(entry) > 0);
+    if (oldFiles.length || clean.length || current.some(entry => entry.schema === undefined)) {
+      const reset = new Set(clean.map(entry => entry.id));
+      this.store.write(state => {
+        for (const entry of state.documents ?? []) {
+          entry.schema = 1;
+          entry.liveSource = true;
+          entry.recoveryBase ??= retained.get(entry.id);
+          if (reset.has(entry.id)) {
+            entry.history = [];
+            delete entry.protectedHistory;
+            delete entry.recoveryBase;
+            entry.cursor = entry.cleanCursor = 0;
+            entry.revision += 1;
+          }
+        }
+      });
+      for (const entry of clean) if (entry.protectedHistory) this.credentials.remove(entry.protectedHistory.credential);
+    }
+    for (const entry of oldFiles) {
+      const file = join(this.folder, entry.id);
+      if (this.files.existsSync(file)) this.files.unlinkSync(file);
+    }
     this.wordBackups.clean();
     const companionIds = new Set(entries.flatMap(entry => entry.pdfXrefCompanions?.map(item => item.id) ?? []));
+    const recoveryBases = new Set((this.store.read().documents ?? []).map(entry => entry.recoveryBase));
     for (const file of this.files.readdirSync(this.folder)) {
       if (xrefStorageId.test(file) && !companionIds.has(file)) this.files.unlinkSync(join(this.folder, file));
+      if (/^base-[a-f0-9]{64}$/u.test(file) && !recoveryBases.has(file)) this.files.unlinkSync(join(this.folder, file));
     }
   }
   private checkState(entry: DocumentEntry): void {
     const sealed = entry.protectedHistory;
     const length = this.historyLength(entry);
     if ((entry.schema !== undefined && entry.schema !== 1) || !Array.isArray(entry.history)
+      || entry.recoveryBase && !/^base-[a-f0-9]{64}$/u.test(entry.recoveryBase)
       || sealed && (entry.format !== 'pdf' || entry.history.length || !Number.isSafeInteger(sealed.length) || sealed.length < 1)
       || entry.pdfXrefCompanions && (entry.format !== 'pdf' || !Array.isArray(entry.pdfXrefCompanions)
         || entry.pdfXrefCompanions.length > xrefCompanionLimit || entry.pdfXrefCompanions.some(item =>
@@ -314,6 +367,10 @@ export class Documents {
     const sessionId = sessionOwner(context);
     const { homeWorkspaceId } = context;
     const entry = this.get(id);
+    if (entry.shared && entry.path && context.callId === undefined) {
+      this.tools.path(context, entry.path, { mode: 'read' });
+      return id;
+    }
     if ((entry.sessionId === sessionId && entry.homeWorkspaceId === homeWorkspaceId) || this.referenced(id, context)) return id;
     if (homeWorkspaceId || entry.homeWorkspaceId || entry.sessionId || !sessionId) throw new Error('文档不属于当前会话');
     this.store.write(next => { next.documents!.find(item => item.id === id)!.sessionId = sessionId });
@@ -325,13 +382,14 @@ export class Documents {
     const saved = written ? written.state === 'available' && written.file.version === pending.hash
       : this.files.existsSync(pending.path) && versionOf(this.files.readFileSync(pending.path)) === pending.hash;
     if (pending.wordBackup) this.wordBackups.settle(pending.path, pending.wordBackup, saved);
-    return this.store.write(next => {
+    const result = this.store.write(next => {
       const document = next.documents!.find(item => item.id === entry.id)!;
       if (saved) {
         document.version = pending.hash;
         if (document.path !== pending.path) document.name = basename(pending.path);
         document.path = pending.path;
         document.cleanCursor = pending.cursor;
+        delete document.recoveryBase;
         delete document.peerDiskVersion;
         if (document.format === 'xlsx') for (const peer of next.documents ?? []) {
           if (peer.id !== document.id && peer.format === 'xlsx' && peer.path === pending.path) peer.peerDiskVersion = pending.hash;
@@ -340,6 +398,8 @@ export class Documents {
       delete document.pending;
       return document;
     });
+    if (saved) this.releaseBase(entry.recoveryBase);
+    return result;
   }
 
   private provider(format: Format): DocumentEngine {
@@ -347,12 +407,41 @@ export class Documents {
     if (!provider) throw new Error('支持 DOCX、XLSX、PPTX、PDF 文档');
     return provider;
   }
+
+  private async refreshSource(entry: DocumentEntry): Promise<DocumentEntry> {
+    if (!entry.path || entry.pending || entry.cursor !== entry.cleanCursor) return entry;
+    if (!this.files.existsSync(entry.path) && this.originals.has(entry.id)) return entry;
+    const stat = this.files.statSync(entry.path);
+    const stamp = JSON.stringify([entry.path, stat.dev, stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs]);
+    if (this.sourceStamps.get(entry.id) === stamp) return entry;
+    const bytes = this.files.readFileSync(entry.path);
+    const version = versionOf(bytes);
+    if (version !== entry.version) {
+      await this.closeLive(entry.id);
+      this.engines.delete(entry.id);
+      this.originals.delete(entry.id);
+      this.update(entry.id, entry.revision, item => {
+        item.version = version;
+        item.history = [];
+        item.cursor = item.cleanCursor = 0;
+        delete item.protectedHistory;
+        delete item.recoveryBase;
+      });
+      if (entry.protectedHistory) this.credentials.remove(entry.protectedHistory.credential);
+      this.releaseBase(entry.recoveryBase);
+      entry = this.get(entry.id);
+    }
+    if (!this.originals.has(entry.id)) this.originals.set(entry.id, bytes);
+    this.sourceStamps.set(entry.id, stamp);
+    return entry;
+  }
   private async engine(entry: DocumentEntry, password?: string, recipient?: OpenDocument['pdfRecipient']): Promise<DocumentEngine> {
     const provider = this.provider(entry.format);
     let active = this.engines.get(entry.id);
     if (active?.provider !== provider || entry.format === 'xlsx' && active.path !== entry.path) {
       if (active?.provider === provider) provider.close(entry.id);
       const source = this.input(entry);
+      this.originals.set(entry.id, Buffer.from(source.bytes.buffer, source.bytes.byteOffset, source.bytes.byteLength));
       if (password !== undefined) source.password = password;
       if (recipient) source.pdfRecipient = recipient;
       const ready = provider.open(source).then(() => {
@@ -384,7 +473,8 @@ export class Documents {
 
   private view(entry: DocumentEntry) {
     const { history: _history, protectedHistory: _protectedHistory, password: _password, pending: _pending,
-      modifyPasswordCredential: _modifyPasswordCredential, pdfXrefCompanions: _pdfXrefCompanions, peerDiskVersion, ...display } = entry;
+      modifyPasswordCredential: _modifyPasswordCredential, pdfXrefCompanions: _pdfXrefCompanions,
+      recoveryBase: _recoveryBase, liveSource: _liveSource, peerDiskVersion, ...display } = entry;
     const peerChanges = entry.format === 'xlsx' && entry.path ? {
       drafts: (this.store.read().documents ?? []).filter(peer => peer.id !== entry.id && peer.path === entry.path
         && peer.format === 'xlsx' && peer.cursor !== peer.cleanCursor).length,
@@ -394,17 +484,19 @@ export class Documents {
       ...(peerChanges ? { peerChanges } : {}) };
   }
 
-  async open(args: unknown, context: ToolContext): Promise<ReturnType<Documents['view']>> {
+  async open(args: unknown, context: ToolContext, editor = false): Promise<ReturnType<Documents['view']>> {
     const data = record(args);
     const resourceId = optionalString(data.resource, '资源 ID');
     const path = data.path === undefined ? undefined : this.tools.path(context, data.path, { mode: 'read' });
     const asset = resourceId ? this.resources.get(resourceId, this.tools.scope(context)) : undefined;
     const name = path ? basename(path) : asset?.name ?? '';
     if (!path && !asset) throw new Error('需要文档路径或资源');
-    const sessionId = sessionOwner(context);
-    const { homeWorkspaceId } = context;
+    const shared = editor && path && !asset ? true : undefined;
+    const sessionId = shared ? undefined : sessionOwner(context);
+    const homeWorkspaceId = shared ? undefined : context.homeWorkspaceId;
     const sameDocument = (item: DocumentEntry) => item.path === path && item.resourceId === resourceId
-      && item.workspaceId === context.session.workspaceId && item.sessionId === sessionId && item.homeWorkspaceId === homeWorkspaceId;
+      && item.shared === shared && (shared || item.workspaceId === context.session.workspaceId
+        && item.sessionId === sessionId && item.homeWorkspaceId === homeWorkspaceId);
     const existing = this.store.read().documents?.find(sameDocument);
     const password = data.password === undefined ? undefined : documentPassword(data.password);
     const recipient = data.recipientIdentityPath === undefined ? undefined : {
@@ -412,8 +504,18 @@ export class Documents {
       bundle:this.pdfCertificateFile(data.recipientIdentityPath, context, /\.p(?:12|fx)$/iu, 8 * 1024 * 1024),
     };
     try {
+      if (shared && !existing && data.draft !== undefined) {
+        const prior = this.get(this.documentInScope(string(data.draft, '文档草稿 ID'), context));
+        if (prior.path !== path || prior.resourceId || prior.cursor === prior.cleanCursor) throw new Error('文档草稿已变更');
+        return this.update(prior.id, prior.revision, item => {
+          item.shared = true;
+          delete item.sessionId;
+          delete item.homeWorkspaceId;
+          delete item.workspaceId;
+        });
+      }
       if (existing) {
-        const current = this.get(existing.id);
+        const current = await this.refreshSource(this.get(existing.id));
         if (current.format === 'pdf') await this.engine(current, password, recipient);
         return this.view(this.get(existing.id));
       }
@@ -428,7 +530,8 @@ export class Documents {
         history: [], cleanCursor: 0, cursor: 0 } satisfies OpenDocument;
       const companions = await this.openWithPdfXrefCompanions(provider, input, format, data.pdfExternalXrefPaths, context);
       const entry: DocumentEntry = {
-        id, schema: 1, name, path, resourceId, sessionId, homeWorkspaceId, workspaceId: context.session.workspaceId, format,
+        id, schema: 1, liveSource: true, shared, name, path, resourceId, sessionId, homeWorkspaceId,
+        workspaceId: shared ? undefined : context.session.workspaceId, format,
         version: versionOf(bytes), history: [], cursor: 0, cleanCursor: 0, revision: 0, mode: 'read',
         ...(companions.length ? { pdfXrefCompanions: companions.map(item => item.info) } : {}),
       };
@@ -436,13 +539,11 @@ export class Documents {
         context.signal.throwIfAborted();
         const concurrent = this.store.read().documents?.find(sameDocument);
         if (concurrent) { provider.close(id); return this.view(this.get(concurrent.id)) }
-        this.files.atomicWrite(join(this.folder, id), bytes);
         for (const { info, bytes } of companions) this.files.atomicWriteNew(join(this.folder, info.id), bytes, 0o600);
         if (password) entry.password = this.credentials.put(password);
         this.store.write(next => { (next.documents ??= []).push(entry) });
       } catch (error) {
         provider.close(id);
-        if (this.files.existsSync(join(this.folder, id))) this.files.unlinkSync(join(this.folder, id));
         for (const { info } of companions) {
           const snapshot = join(this.folder, info.id);
           if (this.files.existsSync(snapshot)) this.files.unlinkSync(snapshot);
@@ -451,6 +552,7 @@ export class Documents {
         throw error;
       }
       this.engines.set(id, { ready: Promise.resolve(), provider, format, path });
+      this.originals.set(id, bytes);
       return this.view(entry);
     } finally { recipient?.bundle.fill(0) }
   }
@@ -495,11 +597,43 @@ export class Documents {
   }
 
   async status(id: string, signal?: AbortSignal) {
-    const entry = this.get(id);
+    const stored = this.get(id);
+    const entry = stored.shared ? await this.refreshSource(stored) : stored;
     if (entry.format === 'pptx' && this.engines.has(id)) {
       return (await this.previewPptx(entry, { view: 'presentation-revision' }, signal)).document;
     }
     return this.view(entry);
+  }
+  private selectionVersion(entry: DocumentEntry): string {
+    if (entry.cursor === entry.cleanCursor) return entry.version;
+    return versionOf(Buffer.from(JSON.stringify([entry.version, this.history(entry).slice(0, entry.cursor)])));
+  }
+  async readReferenceSelection(item: Extract<ConversationReference, { kind: 'document' }>, context: ToolContext,
+    materialize: boolean, fromAgent: boolean): Promise<Extract<ConversationReference, { kind: 'document' }>> {
+    const stored = this.get(item.documentId);
+    const sessionId = sessionOwner(context);
+    if (stored.shared && stored.path) {
+      this.tools.path(context, stored.path, { mode: 'read', workspaceOnly: fromAgent });
+    } else if (stored.sessionId ? stored.sessionId !== sessionId && !this.referenced(stored.id, context)
+      : stored.workspaceId !== context.session.workspaceId) {
+      throw new Error('文档引用不在当前会话的访问范围');
+    }
+    if (stored.path && stored.cursor === stored.cleanCursor && !this.files.existsSync(stored.path)) {
+      throw new Error('文档源文件不存在：' + stored.path);
+    }
+    const entry = stored.path ? await this.refreshSource(stored) : stored;
+    const changed = () => new Error('文档选区已失效，请重新选择：' + entry.name);
+    const selectionVersion = this.selectionVersion(entry);
+    if (entry.format !== item.anchor.format || (item.version && item.version !== entry.version)
+      || (item.selectionVersion ? item.selectionVersion !== selectionVersion || item.revision > entry.revision : item.revision !== entry.revision)) throw changed();
+    const provider = await this.engine(entry);
+    const excerpt = await readOfficeSelection(request => provider.project(entry.id, request, context.signal), item.anchor, materialize);
+    const latest = this.get(entry.id);
+    if (latest.revision !== entry.revision && this.selectionVersion(latest) !== selectionVersion) throw changed();
+    return { ...item, name: latest.name, revision: latest.revision, version: latest.version, selectionVersion, ...(materialize ? {
+      path: latest.path, workspaceId: latest.workspaceId, resourceId: latest.resourceId, excerpt,
+      savedSelection: latest.path && latest.cursor === latest.cleanCursor ? true : undefined,
+    } : {}) };
   }
   movePathsIn(state: State, project: (path?: string) => string | undefined): void {
     for (const document of state.documents ?? []) {
@@ -866,8 +1000,10 @@ export class Documents {
       cursor += 1;
     }
     let next = sealed;
+    let recoveryBase = entry.recoveryBase;
     let updated: ReturnType<Documents['view']>;
     try {
+      recoveryBase = cursor !== clean ? recoveryBase ?? this.keepBase(this.bytes(entry)) : undefined;
       if (protectHistory && history.length && (!sealed || verb !== 'undo' && verb !== 'redo')) {
         next = {credential:this.credentials.put(JSON.stringify({id,commands:history})),length:history.length};
       }
@@ -875,15 +1011,18 @@ export class Documents {
         item.cursor = cursor;
         item.cleanCursor = clean;
         item.history = next ? [] : history;
+        item.recoveryBase = recoveryBase;
         if (next) item.protectedHistory = next;
       });
     } catch (error) {
       native.close(id);
       this.engines.delete(id);
+      if (recoveryBase !== entry.recoveryBase) this.releaseBase(recoveryBase);
       if (next && next !== sealed) this.credentials.remove(next.credential);
       throw error;
     }
     if (sealed && next !== sealed) this.credentials.remove(sealed.credential);
+    if (recoveryBase !== entry.recoveryBase) this.releaseBase(entry.recoveryBase);
     return updated;
   }
 
@@ -1238,16 +1377,21 @@ export class Documents {
       context ? this.tools.scope(context) : { workspaceId: entry.workspaceId, sessionId: entry.sessionId });
     return this.resources.describe(asset.id);
   }
-  async discard(id: string): Promise<{ closed: boolean }> {
+  async discard(id: string, revision?: unknown): Promise<{ closed: boolean }> {
     const entry = this.get(id);
+    if (revision !== undefined && revision !== entry.revision) throw new Error('文档已被另一个操作修改');
     await this.closeLive(id);
     this.engines.delete(id);
+    this.originals.delete(id);
+    this.sourceStamps.delete(id);
     const modifyPasswordCredential = this.store.write(next => {
-      const credential = next.documents?.find(item => item.id === id)?.modifyPasswordCredential;
+      const current = next.documents?.find(item => item.id === id);
+      if (!current || current.revision !== entry.revision) throw new Error('文档已被另一个操作修改');
+      const credential = current.modifyPasswordCredential;
       next.documents = (next.documents ?? []).filter(item => item.id !== id);
       return credential;
     });
-    this.files.unlinkSync(join(this.folder, entry.id));
+    this.releaseBase(entry.recoveryBase);
     for (const companion of entry.pdfXrefCompanions ?? []) this.files.unlinkSync(join(this.folder, companion.id));
     if (entry.password) this.credentials.remove(entry.password);
     if (modifyPasswordCredential) this.credentials.remove(modifyPasswordCredential);
@@ -1257,6 +1401,8 @@ export class Documents {
   async close(): Promise<void> {
     for (const id of this.engines.keys()) await this.closeLive(id);
     this.engines.clear();
+    this.originals.clear();
+    this.sourceStamps.clear();
   }
   private async closeLive(id: string): Promise<void> {
     const record = this.engines.get(id);
@@ -1269,6 +1415,7 @@ export class Documents {
     const text = { type: 'string' };
     const document = (args: Record<string, unknown>, context: ToolContext): DocumentEntry => {
       const value = this.get(string(args.id, '文档会话 ID'));
+      if (value.shared) throw new Error('请在当前 Agent 会话中打开此文件');
       if ((value.homeWorkspaceId !== context.homeWorkspaceId
         || (value.sessionId ? value.sessionId !== sessionOwner(context) : !value.homeWorkspaceId && value.workspaceId !== context.session.workspaceId)) &&
         !this.referenced(value.id, context)) {
@@ -1301,7 +1448,7 @@ export class Documents {
     }, [], (args, context) => {
       return this.tools.plan(context, true, async () => {
         const value = await this.open(context.callId === undefined ? args : { path: args.path, resource: args.resource }, context);
-        return { ok: true, text: JSON.stringify(value), value, views: [{ type: 'document', resource: value.id, name: value.name }] };
+        return { ok: true, text: JSON.stringify(value), value, views: [{ type: 'document', resource: value.id, name: value.name, path: value.path }] };
       });
     }, true));
     this.tools.register(tool('document_read', '读取当前文档的结构和 revision。用 word、pdf、pptx 或 xlsx 指定对应文档的 AST 范围。', {
@@ -1388,7 +1535,7 @@ const documentId = (owner: Documents, args: Fields, signal: AbortSignal) => owne
   args.session === undefined && args.homeWorkspace === undefined ? undefined : owner.context(args, signal));
 
 export const documentOperations = {
-  'document.open': (owner, args, signal) => owner.open(args, owner.context(args, signal)),
+  'document.open': (owner, args, signal) => owner.open(args, owner.context(args, signal), args.editor === true),
   'document.status': (owner, args, signal) => owner.status(documentId(owner, args, signal), signal),
   'document.preview': (owner, args, signal) => owner.preview(documentId(owner, args, signal), args, signal),
   'document.scanSources': (owner, args, signal) => owner.scanSources(args.paths, owner.context(args, signal)),
@@ -1422,5 +1569,5 @@ export const documentOperations = {
     return owner.save(id, args.path === undefined ? undefined : string(args.path, '保存路径'), context);
   },
   'document.download': (owner, args, signal) => owner.download(documentId(owner, args, signal)),
-  'document.discard': (owner, args, signal) => owner.discard(documentId(owner, args, signal)),
+  'document.discard': (owner, args, signal) => owner.discard(documentId(owner, args, signal), args.revision),
 } satisfies Operations<Documents>;

@@ -167,7 +167,7 @@ export class McpPage {
             server, asReference: attach, ...(prompt ? { name: item.name, arguments: values } : { uri: values.uri }),
           });
           if (attach) {
-            for (const id of result.resources ?? []) this.host.addMcpReference({ kind: 'resource', id, name: title });
+            await this.host.addMcpReferences((result.resources ?? []).map(id => ({ kind: 'resource', id })));
             this.host.notify(this.copy('资料已加入会话草稿', 'Added to the conversation draft'));
           } else this.host.showText(title, [...result.text.split('\n'), ...(result.resources ?? [])]);
         };

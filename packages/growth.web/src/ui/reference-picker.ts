@@ -4,7 +4,7 @@ import type { Workbench } from './web.js';
 
 export const referenceTransfer = 'application/x-mokrew-reference';
 
-export function openSkillReferencePicker(app: Workbench, anchor: HTMLElement, select: (value: ConversationReference) => void): void {
+export function openSkillReferencePicker(app: Workbench, anchor: HTMLElement, select: (value: ConversationReference) => Promise<void>): void {
   if (document.querySelector('.skill-reference-picker[open]')) return;
   app.popups.closeAll();
   const dialog = element('dialog', 'path-picker skill-reference-picker');
@@ -16,6 +16,9 @@ export function openSkillReferencePicker(app: Workbench, anchor: HTMLElement, se
   const search = input(app.tr('searchSkillReferences'), '', 'search');
   search.setAttribute('aria-label', app.tr('searchSkillReferences'));
   toolbar.append(icon('search'), search);
+  const error = element('p', 'path-picker-error');
+  error.setAttribute('role', 'alert');
+  error.hidden = true;
   const list = element('div', 'path-picker-list skill-reference-list');
   let skills: { id: string; name: string; description: string }[] = [];
   const loading = new AbortController();
@@ -24,7 +27,17 @@ export function openSkillReferencePicker(app: Workbench, anchor: HTMLElement, se
     const query = normalize(search.value.trim());
     const matches = skills.filter(item => normalize([item.id, item.name, item.description].join('\n')).includes(query));
     list.replaceChildren(...matches.map(item => {
-      const row = button(item.name, () => { select({ kind: 'skill', id: item.id, name: item.name }); dialog.close() }, undefined, 'path-picker-entry');
+      const row = button(item.name, () => app.act(async () => {
+        if (list.inert) return;
+        list.inert = true;
+        error.hidden = true;
+        try { await select({ kind: 'skill', id: item.id }); dialog.close() }
+        catch (failure) {
+          error.textContent = failure instanceof Error ? failure.message : String(failure);
+          error.hidden = false;
+        }
+        finally { list.inert = false }
+      }), undefined, 'path-picker-entry');
       row.dataset.skillReference = item.id;
       row.replaceChildren(icon('book-open'), element('span', '', item.name), element('span', 'muted', item.description));
       return row;
@@ -45,7 +58,7 @@ export function openSkillReferencePicker(app: Workbench, anchor: HTMLElement, se
     if (index < 0) search.focus();
     else buttons[Math.min(index, buttons.length - 1)]?.focus();
   });
-  dialog.append(heading, toolbar, list);
+  dialog.append(heading, toolbar, error, list);
   dialog.addEventListener('close', () => { loading.abort(); dialog.remove(); if (anchor.isConnected) anchor.focus({ preventScroll: true }) });
   document.body.append(dialog);
   render();

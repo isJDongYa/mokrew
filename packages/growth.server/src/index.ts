@@ -308,6 +308,8 @@ function handle(entries: ServerEntries, token: string, httpEnabled: boolean, pla
         json(res, 503, { error: errorText(error) });
       else if (error instanceof Error && 'code' in error && isOfficeSaveConflictCode(error.code))
         json(res, 409, { error: errorText(error), code: error.code });
+      else if (error instanceof Error && 'code' in error && (error.code === 'ENOENT' || error.code === 'ENOTDIR'))
+        json(res, 404, { error: errorText(error), code: error.code });
       else if (error instanceof Error && 'code' in error && error.code === pdfExternalXrefRequiredCode
         && 'fileName' in error && typeof error.fileName === 'string' && pdfExternalXrefName.test(error.fileName))
         json(res, 400, { error: errorText(error), code: error.code, fileName: error.fileName });
