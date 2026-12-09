@@ -98,7 +98,7 @@ export class ContextBuilder {
   Promise<{ system: string; messages: ModelMessage[]; estimate: number; inputBudget: number; outputBudget: number; summaries: HistorySummary[];
     warnings: Omit<DiagnosticNotice, 'scope'>[] }> {
     let system: string;
-    try { system = this.renderSystemPrompt(session) }
+    try { system = session.goalChecker ? session.systemPrompt : this.renderSystemPrompt(session) }
     catch (error) { throw new DiagnosticError('system-prompt', diagnosticMessage(error)) }
     const active = session.turns.find(turn => turn.id === session.activeTurnId);
     const turn = active ?? session.turns.at(-1);
@@ -106,6 +106,13 @@ export class ContextBuilder {
       mode: sessionPermissionMode(session) };
     const { model } = target;
     const { inputBudget, outputBudget } = target.budget(output === undefined ? undefined : { outputTokens: output });
+    if (session.goalChecker && active) {
+      const messages = this.history({ ...session, turns: [active] }, select, { ...current, input: undefined }, false, () => {})
+        .flatMap(block => block.messages);
+      const size = estimate(system, messages, tools);
+      if (size > inputBudget) throw new DiagnosticError('model-configuration', '目标检查的单轮内容超出模型输入预算');
+      return { system, messages, estimate: Math.ceil(size * estimates.conversation), inputBudget, outputBudget, summaries: [], warnings: [] };
+    }
     if (model.vision === false) {
       const scope = { workspaceId: session.workspaceId, sessionId: session.id };
       const inputs = active ? [active.input, ...active.steps.flatMap(step => step.kind === 'supplement' ? [step.input] : [])] : [];

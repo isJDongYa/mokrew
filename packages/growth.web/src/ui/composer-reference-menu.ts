@@ -1,6 +1,5 @@
 import { ComposerReferences } from '@mokrew/workbench/composer-references';
 import type { ReferenceCandidate, ReferenceContext } from '@mokrew/workbench/composer-references';
-import type { ConversationReference } from '@mokrew/contracts/references';
 import { button, element, icon, resourceIcon } from './dom.js';
 import type { Workbench } from './web.js';
 
@@ -26,7 +25,7 @@ function caretRect(textarea: HTMLTextAreaElement): DOMRect | undefined {
 }
 
 export function composerReferenceMenu(app: Workbench, textarea: HTMLTextAreaElement,
-  context: () => ReferenceContext, enabled: () => boolean, change: (item: ConversationReference, text: string) => Promise<boolean>) {
+  context: () => ReferenceContext, enabled: () => boolean, change: (item: ReferenceCandidate['value'], text: string) => Promise<boolean>) {
   const panel = element('div', 'menu menu--session composer-reference-menu');
   const header = element('div', 'composer-reference-header');
   const title = element('span');
@@ -67,9 +66,10 @@ export function composerReferenceMenu(app: Workbench, textarea: HTMLTextAreaElem
   function render(): void {
     const trigger = references.trigger;
     if (!trigger || !enabled()) { hide(); return }
-    title.textContent = app.tr(trigger.kind === 'skill' ? 'chooseSkillReference' : trigger.kind === 'file' ? 'referenceFiles' : 'referenceDirectory');
+    title.textContent = app.tr(trigger.kind === 'directive' ? 'directive'
+      : trigger.kind === 'skill' ? 'chooseSkillReference' : trigger.kind === 'file' ? 'referenceFiles' : 'referenceDirectory');
     rows.setAttribute('aria-label', title.textContent);
-    scope.hidden = trigger.kind === 'skill';
+    scope.hidden = trigger.kind === 'skill' || trigger.kind === 'directive';
     const scopeLabel = app.tr(references.shownScope === 'global' ? 'referenceGlobalScope' : 'referenceWorkspaceScope');
     scope.disabled = !references.canSwitchScope;
     scope.textContent = scopeLabel + (scope.disabled ? '' : ' ⇄');
@@ -81,9 +81,11 @@ export function composerReferenceMenu(app: Workbench, textarea: HTMLTextAreaElem
         row.id = `${rows.id}-${index}`;
         row.tabIndex = -1;
         row.setAttribute('role', 'option');
-        if (item.value.kind === 'skill') row.dataset.skillReference = item.id;
+        if (item.value.kind === 'directive') row.dataset.directive = item.id;
+        else if (item.value.kind === 'skill') row.dataset.skillReference = item.id;
         else row.dataset.referencePath = item.id;
-        row.replaceChildren(trigger.kind === 'skill' ? icon('book-open') : trigger.kind === 'directory' ? icon('folder') : resourceIcon(item.name),
+        row.replaceChildren(trigger.kind === 'directive' ? icon('target')
+          : trigger.kind === 'skill' ? icon('book-open') : trigger.kind === 'directory' ? icon('folder') : resourceIcon(item.name),
           element('span', 'composer-reference-name', item.name), element('span', 'composer-reference-detail', item.detail));
         return row;
       }));

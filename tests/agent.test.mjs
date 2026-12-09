@@ -113,6 +113,114 @@ async function choose(runtime, url) {
   await runtime.dispatch('model.use', { modelId: 'fixture' });
 }
 
+async function untilGoalState(runtime, id, ready) {
+  const signal = wait();
+  for (;;) {
+    const session = await runtime.dispatch('session.show', { id });
+    if (ready(session)) return session;
+    await delay(25, undefined, { signal });
+  }
+}
+
+test('a goal verifies each main turn in a hidden read-only session and continues through the normal user role', async t => {
+  const { runtime, folder } = runtimeFixture(t);
+  const workspace = await runtime.dispatch('workspace.add', { name: 'test1', path: folder });
+  const checkStarted = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  t.after(() => release.resolve());
+  const mainInputs = [];
+  let checkCount = 0;
+  const url = await fakeProvider(t, async body => {
+    const user = body.messages.filter(message => message.role === 'user');
+    const tools = body.messages.filter(message => message.role === 'tool');
+    if (body.messages[0].content.startsWith('你负责核验主会话')) {
+      assert.equal(user.length, 1, 'the checker has a single opening message on each turn');
+      assert.ok(user[0].content.includes('Write goal-proof.txt with READY'));
+      const catalogue = body.tools.map(tool => tool.function.name);
+      assert.ok(catalogue.includes('goal_check_result'));
+      assert.ok(!catalogue.includes('file_write') && !catalogue.includes('session_send'));
+      if (!tools.length) {
+        checkCount++;
+        if (checkCount === 1) { checkStarted.resolve(); await release.promise }
+        return called('goal_read_parent_turns', {});
+      }
+      if (tools.length === 1) {
+        if (checkCount === 1) {
+          assert.match(tools[0].content, /Initial progress/u);
+          return called('goal_check_result', { outcome: 'continue', evidence: [], gaps: ['Create goal-proof.txt and verify READY.'] }, 'gap');
+        }
+        return called('file_read', { path: 'goal-proof.txt' }, 'read-proof');
+      }
+      assert.match(tools.at(-1).content, /READY/u);
+      return called('goal_check_result', { outcome: 'complete', evidence: ['goal-proof.txt contains READY.'], gaps: [] }, 'done');
+    }
+    if (tools.length) return text('Proof file saved.');
+    const input = userText(user.at(-1).content);
+    mainInputs.push(input);
+    return mainInputs.length === 1 ? text('Initial progress.')
+      : called('file_write', { path: 'goal-proof.txt', mode: 'create', content: 'READY' }, 'write-proof');
+  });
+  await choose(runtime, url);
+  const session = await runtime.dispatch('session.new', { name: 'Goal fixture', workspace: workspace.id, permissionMode: 'full' });
+  await runtime.dispatch('message.send', { session: session.id, directive: 'goal', text: 'Write goal-proof.txt with READY' });
+  await Promise.race([checkStarted.promise, delay(8000).then(() => { throw new Error('The checker did not start') })]);
+  const verifying = await runtime.dispatch('session.show', { id: session.id });
+  assert.equal(verifying.activeTurnId, undefined);
+  assert.equal(verifying.goal.checkingTurnId, verifying.turns[0].id);
+  assert.equal(verifying.turns[0].goalCheck.status, 'running');
+  const tree = await runtime.dispatch('session.tree');
+  assert.deepEqual(tree.map(item => [item.id, item.status]), [[session.id, 'running']]);
+  assert.deepEqual(runtime.snapshot().sessions.map(item => item.id), [session.id]);
+  await assert.rejects(runtime.dispatch('session.show', { id: verifying.goal.checkSessionId }));
+  release.resolve();
+  const complete = await untilGoalState(runtime, session.id, state => state.goal?.status === 'complete');
+  assert.equal(complete.turns.length, 2);
+  assert.deepEqual(complete.turns.map(turn => turn.goalCheck.result.outcome), ['continue', 'complete']);
+  assert.equal(complete.turns[1].input.source.kind, 'goal');
+  assert.match(mainInputs[1], /Write goal-proof\.txt with READY[\s\S]*Create goal-proof\.txt and verify READY/u);
+  assert.equal(readFileSync(join(folder, 'goal-proof.txt'), 'utf8'), 'READY');
+  assert.equal(runtime.store.read().sessions.find(item => item.goalChecker).turns.length, 2);
+});
+
+test('a user message preempts an active goal check and stopping pauses checks before resume', async t => {
+  const { runtime, folder } = runtimeFixture(t);
+  const workspace = await runtime.dispatch('workspace.add', { name: 'test1', path: folder });
+  const reached = [Promise.withResolvers(), Promise.withResolvers()];
+  const release = [Promise.withResolvers(), Promise.withResolvers()];
+  t.after(() => release.forEach(item => item.resolve()));
+  let checkCount = 0;
+  const url = await fakeProvider(t, async body => {
+    if (!body.messages[0].content.startsWith('你负责核验主会话')) return text('Current result');
+    const index = checkCount++;
+    if (index < 2) {
+      reached[index].resolve();
+      await release[index].promise;
+      return called('goal_check_result', { outcome: 'continue', evidence: [], gaps: ['Stale gap.'] });
+    }
+    return called('goal_check_result', { outcome: 'complete', evidence: ['The revised result is ready.'], gaps: [] });
+  });
+  await choose(runtime, url);
+  const { id } = await runtime.dispatch('session.new', { name: 'Goal priority fixture', workspace: workspace.id });
+  await runtime.dispatch('goal.set', { session: id, text: 'Verify the current result' });
+  await untilGoalState(runtime, id, session => Boolean(session.goal?.checkingTurnId));
+  await reached[0].promise;
+  await runtime.dispatch('message.send', { session: id, text: 'Use my revised result first.' });
+  release[0].resolve();
+  await untilGoalState(runtime, id, session => session.turns[1]?.goalCheck?.status === 'running');
+  await reached[1].promise;
+  await runtime.dispatch('session.stop', { id });
+  release[1].resolve();
+  const paused = await untilGoalState(runtime, id, state => state.goal?.status === 'paused' && !state.goal.checkingTurnId);
+  assert.deepEqual(paused.turns.map(turn => [turn.input.source.kind, turn.goalCheck.status]), [['user', 'stopped'], ['user', 'stopped']]);
+  assert.equal(paused.turns[1].input.text, 'Use my revised result first.');
+  await runtime.dispatch('goal.resume', { id });
+  const done = await untilGoalState(runtime, id, state => state.goal?.status === 'complete');
+  assert.equal(done.turns.length, 2);
+  assert.equal(done.turns[1].goalCheck.result.outcome, 'complete');
+  await runtime.dispatch('goal.clear', { id });
+  assert.equal(await runtime.dispatch('goal.show', { id }), null);
+});
+
 test('live generation failures stay out of history and a retry reuses the committed tool checkpoint', async t => {
   const { runtime, folder } = runtimeFixture(t);
   const workspace = await runtime.dispatch('workspace.add', { name: 'test1', path: folder });

@@ -21,7 +21,7 @@ export interface PreparedTool {
   execute(): Promise<ToolResult> | ToolResult;
 }
 export interface ToolAvailability {
-  session?: Pick<Session, 'id' | 'parentId' | 'workspaceId' | 'activeTurnId'>;
+  session?: Pick<Session, 'id' | 'parentId' | 'workspaceId' | 'activeTurnId' | 'goalChecker'>;
   entry?: EntryName;
   homeWorkspaceId?: string;
   mode?: PermissionMode;

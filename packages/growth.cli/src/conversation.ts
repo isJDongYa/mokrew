@@ -2,7 +2,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import type { ApprovalTarget, Receipt, Session, ToolAuthorization, Turn } from '@mokrew/contracts/schema';
 import type { LiveDiagnostic } from '@mokrew/contracts/diagnostics';
 import { diagnosticMessage, sendConfirmationMs } from '@mokrew/contracts/diagnostics';
-import { sessionPermissionMode } from '@mokrew/contracts/schema';
+import { checkingGoal, sessionPermissionMode } from '@mokrew/contracts/schema';
 import type { Client } from '@mokrew/tree/transport';
 
 export interface Result {
@@ -35,8 +35,9 @@ export function sessionStatus(session?: Session) {
   const active = activeTurn(session);
   const latest = active ?? session?.turns.at(-1);
   return {
-    state: !session ? 'home' : active?.status ?? (session.queue.length || session.replacement ? 'queued' : latest?.status ?? 'idle'),
-    running: Boolean(active || session?.queue.length || session?.replacement),
+    state: !session ? 'home' : checkingGoal(session) ? 'checking-goal'
+      : active?.status ?? (session.queue.length || session.replacement ? 'queued' : latest?.status ?? 'idle'),
+    running: Boolean(active || session?.queue.length || session?.replacement || checkingGoal(session)),
     turn: session && latest ? session.turns.indexOf(latest) + 1 : null,
     turnId: latest?.id ?? null,
     queued: (session?.queue.length ?? 0) + Number(Boolean(session?.replacement)),
@@ -69,6 +70,7 @@ export function replyText(turn?: Turn): string {
 }
 
 export const progressLabels: Record<string, string> = {
+  'checking-goal': '正在检查目标',
   home: '会话首页', idle: '空闲', queued: '排队中', running: '运行中', waiting: '等待授权',
   stopping: '正在停止', stopped: '已停止', failed: '失败', complete: '已完成', cancelled: '已取消',
 };

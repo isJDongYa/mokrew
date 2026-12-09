@@ -9,7 +9,7 @@ import { mimeOf } from '@mokrew/contracts/mime';
 import { reasoningFromContinuation } from '@mokrew/contracts/model-reasoning';
 import type { Resources } from '@mokrew/growth.resources/resources';
 import type { Models } from '@mokrew/growth.models/models';
-import type { AssistantStep, Input, ModelSelection, PermissionMode, Receipt, Session, Source, State, ToolCall, ToolResult, Turn } from '@mokrew/contracts/schema';
+import type { AssistantStep, GoalCheckResult, Input, ModelSelection, PermissionMode, Receipt, Session, Source, State, ToolCall, ToolResult, Turn } from '@mokrew/contracts/schema';
 import { canAssociateWorkspace, defaultPromptId, errorText, named, now, optionalString, record, resumableTurn, selectedModel, sessionPermissionMode, string,
   turnEntry, turnRequestId, workspaceByReference } from '@mokrew/contracts/schema';
 import { decoded, versionOf } from '@mokrew/contracts/file-text';
@@ -25,6 +25,7 @@ import { approvalSelection, approvalTargets, approved, newAuthorization, remembe
 import { installSessionTools } from './collaboration.js';
 import { promptLanguage } from './tasker-prompt.js';
 import { resolveInputReferences } from './reference-input.js';
+import { goalCheckMessage, goalContinuation, goalInput, goalPrompt, installGoalTools } from './goals.js';
 
 const textField = { type: 'string' };
 const unnamedSession = '新会话';
@@ -59,11 +60,19 @@ function modelTitle(text: string): string {
 function current(session: Session): Turn | undefined {
   return session.turns.find(turn => turn.id === session.activeTurnId);
 }
+function currentCheck(session: Session) {
+  return session.turns.find(turn => turn.id === session.goal?.checkingTurnId)?.goalCheck;
+}
 function lastUser(session: Session): Turn | undefined {
   return session.turns.findLast(turn => turn.input.source.kind === 'user');
 }
 function toolsIn(turn: Turn): ToolCall[] {
   return turn.steps.flatMap(step => step.kind === 'assistant' ? step.tools : []);
+}
+function outputResources(call: ToolCall): string[] {
+  const result = call.result;
+  return [...(result?.resources ?? []), ...(result?.outputFiles?.map(file => file.resource) ?? []),
+    ...(result?.detailResource ? [result.detailResource] : [])];
 }
 function completeCall(call: ToolCall, result: ToolResult): void {
   call.state = 'done';
@@ -152,6 +161,7 @@ const reference = (args: Record<string, unknown>) => string(args.session ?? args
 export class Sessions {
   private readonly jobs = new Map<string, Job>();
   private readonly titleJobs = new Map<string, Job>();
+  private readonly submittingUsers = new Map<string, number>();
   private readonly held = new Set<string>();
   private readonly stopping = new Map<string, Promise<Session>>();
   private recovering = false;
@@ -179,6 +189,7 @@ export class Sessions {
       this.emit();
     });
     installSessionTools(this);
+    installGoalTools(this);
     this.installLibraryTools();
   }
   private emit(): void { for (const listener of this.listeners) listener() }
@@ -195,26 +206,46 @@ export class Sessions {
     return () => this.listeners.delete(listener);
   }
   snapshot(includeSessions = true) {
+    const { sessions, effects, approvals } = this.store.read();
     return {
-      sessions: includeSessions ? this.store.read().sessions.map(publicSession) : [], effects: this.store.read().effects,
-      approvals: this.store.read().approvals ?? [],
-      streams: Object.fromEntries(this.streams), terminalStreams: Object.fromEntries(this.toolStreams),
+      sessions: includeSessions ? sessions.filter(session => !session.goalChecker).map(session => this.view(session, sessions)) : [], effects,
+      approvals: approvals ?? [],
+      streams: Object.fromEntries([...this.streams].filter(([id]) => !sessions.find(session => session.id === id)?.goalChecker)),
+      terminalStreams: Object.fromEntries([...this.toolStreams].filter(([id]) => !sessions.find(session => session.id === id)?.goalChecker)),
     };
   }
+  private view(session: Session, sessions = this.store.read().sessions): Session {
+    const view = publicSession(session);
+    if (!view.turns.some(turn => turn.goalCheck)) return view;
+    const checks = new Map<string, Turn>();
+    for (const child of sessions) {
+      if (child.goalChecker && child.parentId === session.id) for (const turn of child.turns) checks.set(turn.id, turn);
+    }
+    for (const turn of view.turns) {
+      const check = turn.goalCheck;
+      if (!check) continue;
+      const detail = checks.get(check.turnId);
+      if (detail) turn.goalCheck = { ...check, steps: publicTurn(detail).steps };
+    }
+    return view;
+  }
   list(archived = false): Session[] {
-    return this.store.read().sessions.filter(item => Boolean(item.archive) === archived).map(publicSession);
+    const { sessions } = this.store.read();
+    return sessions.filter(item => !item.goalChecker && Boolean(item.archive) === archived).map(item => this.view(item, sessions));
   }
   tree() {
-    return this.store.read().sessions.filter(item => !item.archive).map(item => ({
+    return this.store.read().sessions.filter(item => !item.archive && !item.goalChecker).map(item => ({
       id: item.id, parentId: item.parentId, name: item.name, workspaceId: item.workspaceId,
-      active: item.activeTurnId, queued: item.queue.length, status: item.turns.at(-1)?.status,
+      active: item.activeTurnId ?? item.goal?.checkingTurnId, queued: item.queue.length,
+      status: item.goal?.checkingTurnId ? 'running' as const : item.turns.at(-1)?.status,
     }));
   }
-  show(id: string) {
-    const value = publicSession(this.get(id));
+  show(id: string, archived = false) {
+    const value = this.view(this.get(id, archived));
     const references = new Set(value.turns.flatMap(turn => [
       ...resourceReferenceIds(turn.input.references),
       ...turn.steps.flatMap(step => step.kind === 'supplement' ? resourceReferenceIds(step.input.references) : step.tools.flatMap(call => call.result?.resources ?? [])),
+      ...(turn.goalCheck?.steps ?? []).flatMap(step => step.kind === 'assistant' ? step.tools.flatMap(outputResources) : []),
     ]));
     return { ...value, resources: [...references].map(reference => this.resources.describe(reference)) };
   }
@@ -382,7 +413,12 @@ export class Sessions {
   }
 
   get(reference: string, archived = false): Session {
-    return named(this.store.read().sessions.filter(session => Boolean(session.archive) === archived), reference, '会话');
+    return named(this.store.read().sessions.filter(session => !session.goalChecker && Boolean(session.archive) === archived), reference, '会话');
+  }
+  private live(id: string): Session {
+    const session = this.store.read().sessions.find(item => item.id === id && !item.archive);
+    if (!session) throw new Error('会话不存在');
+    return session;
   }
   create(args: unknown): Session {
     return this.store.write(next => {
@@ -436,6 +472,10 @@ export class Sessions {
     const reference = optionalString(data.session, '会话');
     const mode = data.mode ?? 'send';
     if (!['send', 'steer', 'replace'].includes(String(mode))) throw new Error('未知发送方式');
+    const directive = data.directive;
+    if (directive !== undefined && (directive !== 'goal' || source.kind !== 'user' || mode !== 'send' || !text.trim())) {
+      throw new Error('设置目标需要用新消息发送非空的目标正文');
+    }
     if (mode !== 'send' && !reference) throw new Error('需要指定已有会话');
     const selectTarget = (next: State) => {
       const sender = source.kind === 'session' && next.sessions.find(item => item.id === source.sessionId && !item.archive);
@@ -443,7 +483,7 @@ export class Sessions {
       if (source.kind === 'session' && (!sender || sender.parentId || !originating || originating.id !== source.turnId || originating.status !== 'running')) {
         throw new Error('只有正在执行的普通会话可以发起协作或子任务');
       }
-      const session = reference ? named(next.sessions.filter(entry => !entry.archive), reference, '会话') : undefined;
+      const session = reference ? named(next.sessions.filter(entry => !entry.archive && !entry.goalChecker), reference, '会话') : undefined;
       return { session, sender: sender || undefined, originating };
     };
     const initial = this.store.read();
@@ -452,82 +492,105 @@ export class Sessions {
       : newSession(selected.sender ? { ...data, language: selected.sender.promptLanguage } : data, initial,
         (ref, language) => this.catalog.template(ref, language), delegation ? selected.sender : undefined);
     const target = selected.session ?? created!;
-    const { references, contents } = await resolveInputReferences(this, initial, target, selected.sender, data.references, signal, true);
-    signal.throwIfAborted();
-    const repeated = receipt(this.store.read(), requestId);
-    if (repeated) return repeated;
-    const outcome = this.store.write(next => {
-      const { session: live, sender, originating } = selectTarget(next);
-      const session = live ?? created!;
-      if (session.id !== target.id || session.workspaceId !== target.workspaceId || sender?.workspaceId !== selected.sender?.workspaceId) {
-        throw new Error('会话工作区已变化，请重新发送');
-      }
-      for (const item of references) if (item.kind === 'document') {
-        const document = next.documents?.find(entry => entry.id === item.documentId);
-        if (document?.revision !== item.revision) throw new Error('文档选区已变化，请重新选择：' + (item.name ?? item.documentId));
-      }
-      if (delegation && (!sender || session.parentId !== sender.id || !originating)) throw new Error('目标必须是自己的直属子会话');
-      if (source.kind === 'session' && !delegation && session.parentId) throw new Error('平级协作的目标必须是普通会话');
-      if (!text.trim() && !references.length) throw new Error('需要消息正文或引用');
-      const input: Input = { requestId, text, references, referenceText: contents, at: now(), source, model,
-        entry: source.kind === 'user' ? entryName(data.clientEntry) : originating && turnEntry(originating),
-        prompt: userPrompt({ text, references, referenceText: contents, source }) };
-      const nameFromFirstInput = mode === 'send' && session.name === unnamedSession
-        && !session.turns.length && !session.queue.length && !next.receipts.some(item => item.sessionId === session.id);
-      const titleText = text.trim() || references.map(referenceLabel).join('\n');
-      if (nameFromFirstInput) session.name = firstTitle(titleText);
-      if (!reference) next.sessions.push(session);
-      session.updatedAt = now();
-      const queued: Receipt = { sessionId: session.id, requestId, submissionId, state: 'queued' };
-      const turn = current(session);
-      if (turn?.status === 'waiting' && mode !== 'replace' && !(source.kind === 'session' && mode === 'send')) {
-        throw new Error('请先处理当前会话的授权请求');
-      }
-      if (mode === 'steer') {
-        if (!turn || data.turnId !== turn.id || turn.status !== 'running' || session.replacement) {
-          throw new Error('目标轮次已变化或正在停止');
+    const pendingUser = source.kind === 'user' && selected.session?.id;
+    if (pendingUser) this.submittingUsers.set(pendingUser, (this.submittingUsers.get(pendingUser) ?? 0) + 1);
+    try {
+      const { references, contents } = await resolveInputReferences(this, initial, target, selected.sender, data.references, signal, true);
+      signal.throwIfAborted();
+      const repeated = receipt(this.store.read(), requestId);
+      if (repeated) return repeated;
+      const outcome = this.store.write(next => {
+        const { session: live, sender, originating } = selectTarget(next);
+        const session = live ?? created!;
+        if (session.id !== target.id || session.workspaceId !== target.workspaceId || sender?.workspaceId !== selected.sender?.workspaceId) {
+          throw new Error('会话工作区已变化，请重新发送');
         }
-        turn.supplements.push(input);
-        queued.state = 'supplement';
-        queued.turnId = turn.id;
-      } else if (mode === 'replace') {
-        const target = lastUser(session);
-        if (!target) throw new Error('没有可替换的开轮用户消息');
-        if (session.replacement) throw new Error('此会话已有待提交的替换');
-        if (data.expectedTurnId !== undefined && (data.expectedTurnId !== target.id || data.expectedInputId !== target.input.requestId)) {
-          throw new Error('复制来源已经变化，草稿仍可编辑');
+        for (const item of references) if (item.kind === 'document') {
+          const document = next.documents?.find(entry => entry.id === item.documentId);
+          if (document?.revision !== item.revision) throw new Error('文档选区已变化，请重新选择：' + (item.name ?? item.documentId));
         }
-        session.replacement = { targetTurnId: target.id, input };
+        if (delegation && (!sender || session.parentId !== sender.id || !originating)) throw new Error('目标必须是自己的直属子会话');
+        if (source.kind === 'session' && !delegation && session.parentId) throw new Error('平级协作的目标必须是普通会话');
+        if (directive && session.parentId) throw new Error('目标只能在主会话中设置');
+        if (!text.trim() && !references.length) throw new Error('需要消息正文或引用');
+        const input: Input = { requestId, text, references, referenceText: contents, at: now(), source, model,
+          directive,
+          entry: source.kind === 'user' ? entryName(data.clientEntry) : originating && turnEntry(originating),
+          prompt: userPrompt({ text, references, referenceText: contents, source }) };
+        const nameFromFirstInput = mode === 'send' && session.name === unnamedSession
+          && !session.turns.length && !session.queue.length && !next.receipts.some(item => item.sessionId === session.id);
+        const titleText = text.trim() || references.map(referenceLabel).join('\n');
+        if (nameFromFirstInput) session.name = firstTitle(titleText);
+        if (!reference) next.sessions.push(session);
+        session.updatedAt = now();
+        const queued: Receipt = { sessionId: session.id, requestId, submissionId, state: 'queued' };
+        const turn = current(session);
+        if (turn?.status === 'waiting' && mode !== 'replace' && !(source.kind === 'session' && mode === 'send')) {
+          throw new Error('请先处理当前会话的授权请求');
+        }
+        if (mode === 'steer') {
+          if (!turn || data.turnId !== turn.id || turn.status !== 'running' || session.replacement) {
+            throw new Error('目标轮次已变化或正在停止');
+          }
+          turn.supplements.push(input);
+          queued.state = 'supplement';
+          queued.turnId = turn.id;
+        } else if (mode === 'replace') {
+          const target = lastUser(session);
+          if (!target) throw new Error('没有可替换的开轮用户消息');
+          if (session.replacement) throw new Error('此会话已有待提交的替换');
+          if (data.expectedTurnId !== undefined && (data.expectedTurnId !== target.id || data.expectedInputId !== target.input.requestId)) {
+            throw new Error('复制来源已经变化，草稿仍可编辑');
+          }
+          session.replacement = { targetTurnId: target.id, input };
+        } else {
+          if (source.kind === 'user') {
+            session.queue = session.queue.filter(item => {
+              if (item.source.kind !== 'goal') return true;
+              setReceipt(next, item.requestId, 'cancelled');
+              return false;
+            });
+          }
+          session.queue.push(input);
+        }
+        if (model) session.model = model;
+        next.receipts.push(queued);
+        if (data.composer !== undefined) {
+          const submitted = record(data.composer);
+          next.workbench = next.workbench?.filter(draft => draft.kind !== 'composer'
+            || draft.key !== submitted.key || draft.revision !== submitted.revision
+            || draft.sessionId !== (reference ? session.id : undefined) || draft.workspaceId !== session.workspaceId);
+        }
+        if (data.commandDraft !== undefined) {
+          const submitted = record(data.commandDraft);
+          const target = reference ? session.id : optionalString(data.workspace, '工作区') ? 'workspace:' + session.workspaceId : 'new';
+          next.drafts = next.drafts.filter(draft => draft.kind !== 'message' || draft.target !== target || draft.slot !== submitted.slot
+            || draft.version !== submitted.version || draft.submission?.requestId !== requestId);
+        }
+        if (delegation) originating!.children.push({ sessionId: session.id, requestId });
+        const selection = model ?? selectedModel(next, session.model);
+        const interrupted = source.kind === 'user' ? currentCheck(session) : undefined;
+        if (interrupted && session.goal) delete session.goal.checkingTurnId;
+        return { receipt: queued, interrupted, title: nameFromFirstInput && selection
+          ? { selection, fallback: session.name, text: Array.from(titleText).slice(0, 2000).join('') } : undefined };
+      });
+      const session = this.get(outcome.receipt.sessionId);
+      if (outcome.interrupted) void this.stop(outcome.interrupted.sessionId, '停用', outcome.interrupted.turnId);
+      if (mode === 'replace' && session.activeTurnId === session.replacement?.targetTurnId) {
+        void this.stop(session.id, '替换');
       } else {
-        session.queue.push(input);
+        this.kick(session.id);
       }
-      if (model) session.model = model;
-      next.receipts.push(queued);
-      if (data.composer !== undefined) {
-        const submitted = record(data.composer);
-        next.workbench = next.workbench?.filter(draft => draft.kind !== 'composer'
-          || draft.key !== submitted.key || draft.revision !== submitted.revision
-          || draft.sessionId !== (reference ? session.id : undefined) || draft.workspaceId !== session.workspaceId);
+      if (outcome.title) this.summarizeTitle(session.id, outcome.title);
+      return outcome.receipt;
+    } finally {
+      if (pendingUser) {
+        const count = this.submittingUsers.get(pendingUser) ?? 1;
+        if (count > 1) this.submittingUsers.set(pendingUser, count - 1);
+        else this.submittingUsers.delete(pendingUser);
+        this.kick(pendingUser);
       }
-      if (data.commandDraft !== undefined) {
-        const submitted = record(data.commandDraft);
-        const target = reference ? session.id : optionalString(data.workspace, '工作区') ? 'workspace:' + session.workspaceId : 'new';
-        next.drafts = next.drafts.filter(draft => draft.kind !== 'message' || draft.target !== target || draft.slot !== submitted.slot
-          || draft.version !== submitted.version || draft.submission?.requestId !== requestId);
-      }
-      if (delegation) originating!.children.push({ sessionId: session.id, requestId });
-      const selection = model ?? selectedModel(next, session.model);
-      return { receipt: queued, title: nameFromFirstInput && selection
-        ? { selection, fallback: session.name, text: Array.from(titleText).slice(0, 2000).join('') } : undefined };
-    });
-    const session = this.get(outcome.receipt.sessionId);
-    if (mode === 'replace' && session.activeTurnId === session.replacement?.targetTurnId) {
-      void this.stop(session.id, '替换');
-    } else {
-      this.kick(session.id);
     }
-    if (outcome.title) this.summarizeTitle(session.id, outcome.title);
-    return outcome.receipt;
   }
 
   retry(args: Record<string, unknown>, signal: AbortSignal): Receipt {
@@ -599,7 +662,7 @@ export class Sessions {
   }
 
   private startTurn(sessionId: string): Turn | undefined {
-    const snapshot = this.get(sessionId);
+    const snapshot = this.live(sessionId);
     if (snapshot.activeTurnId || (!snapshot.replacement && !snapshot.queue.length)) return current(snapshot);
     return this.store.write(next => {
       const session = named(next.sessions, sessionId, '会话');
@@ -612,10 +675,16 @@ export class Sessions {
         session.turns.splice(index, 1);
         delete session.replacement;
       } else input = session.queue.shift()!;
+      if (input.directive === 'goal') session.goal = { id: randomUUID(), objective: input.text.trim(), status: 'active' };
+      if (input.source.kind === 'user' && session.goal?.status === 'blocked') {
+        session.goal.status = 'active';
+        delete session.goal.reason;
+      }
       if (session.workspaceId === undefined && session.parentId) {
         session.workspaceId = next.sessions.find(entry => entry.id === session.parentId)?.workspaceId;
       }
       const turn = freshTurn(session, input, next);
+      if (session.goal?.status === 'active') turn.goalId = session.goal.id;
       session.activeTurnId = turn.id;
       session.turns.push(turn);
       setReceipt(next, input.requestId, 'active', turn.id);
@@ -671,12 +740,140 @@ export class Sessions {
     await Promise.all(stopping);
   }
 
+  private goalCandidate(session: Session, sessions = this.store.read().sessions): Turn | undefined {
+    const { goal } = session;
+    const turn = session.turns.at(-1);
+    if (!goal || goal.status !== 'active' || goal.checkingTurnId || session.activeTurnId || session.queue.length || session.replacement ||
+      this.submittingUsers.has(session.id) ||
+      turn?.status !== 'complete' || turn.goalId !== goal.id || turn.goalCheck) return;
+    const checker = sessions.find(item => item.id === goal.checkSessionId);
+    if (checker?.activeTurnId || checker && this.jobs.has(checker.id)) return;
+    return turn;
+  }
+
+  private startGoalCheck(id: string): void {
+    const checkerId = this.store.write(next => {
+      const parent = named(next.sessions, id, '会话');
+      const turn = this.goalCandidate(parent, next.sessions);
+      const goal = parent.goal;
+      if (!turn || !goal || parent.archive) return;
+      let checker = next.sessions.find(item => item.id === goal.checkSessionId);
+      if (!checker) {
+        const instant = now();
+        checker = { id: randomUUID(), parentId: parent.id, goalChecker: goal.id, workspaceId: parent.workspaceId,
+          name: parent.promptLanguage === 'en-US' ? 'Goal check' : '目标检查', createdAt: instant, updatedAt: instant,
+          systemPrompt: goalPrompt(parent), promptLanguage: parent.promptLanguage, permissionMode: 'read-only', queue: [], turns: [] };
+        next.sessions.push(checker);
+        goal.checkSessionId = checker.id;
+      }
+      const input = goalInput(randomUUID(), goalCheckMessage(parent, turn, goal.objective),
+        { kind: 'goal-check', sessionId: parent.id, turnId: turn.id }, turnEntry(turn));
+      input.model = turn.model;
+      const check = freshTurn(checker, input, next);
+      checker.activeTurnId = check.id;
+      checker.turns.push(check);
+      checker.updatedAt = now();
+      turn.goalCheck = { sessionId: checker.id, turnId: check.id, status: 'running' };
+      goal.checkingTurnId = turn.id;
+      return checker.id;
+    });
+    if (checkerId) this.kick(checkerId);
+  }
+
+  private queueGoal(next: State, session: Session, gaps: string[], turn?: Turn): void {
+    const input = goalInput(randomUUID(), goalContinuation(session, session.goal!.objective, gaps), { kind: 'goal', turnId: turn?.id },
+      turn && turnEntry(turn));
+    session.queue.push(input);
+    next.receipts.push({ sessionId: session.id, requestId: input.requestId, state: 'queued' });
+  }
+
+  private finishGoalCheck(next: State, checker: Session, checkTurn: Turn, state: 'complete' | 'failed' | 'stopped'): void {
+    const parent = next.sessions.find(item => item.id === checker.parentId);
+    const turn = parent?.turns.find(item => item.id === checkTurn.input.source.turnId);
+    const check = turn?.goalCheck;
+    if (!parent || !turn || !check || check.turnId !== checkTurn.id) return;
+    const goal = parent.goal;
+    const isCurrent = goal && goal.id === checker.goalChecker && goal.checkingTurnId === turn.id;
+    if (isCurrent) delete goal.checkingTurnId;
+    if (!isCurrent || goal.status !== 'active' || parent.archive || parent.activeTurnId ||
+      parent.queue.length || parent.replacement || parent.turns.at(-1)?.id !== turn.id) {
+      check.status = 'stopped';
+      return;
+    }
+    parent.updatedAt = now();
+    check.status = state;
+    const call = toolsIn(checkTurn).find(item => item.name === 'goal_check_result' && item.result?.ok);
+    const result = call?.result?.value as GoalCheckResult | undefined;
+    if (state === 'stopped') {
+      goal.status = 'paused';
+    } else if (!result || state === 'failed') {
+      check.status = 'failed';
+      goal.status = 'blocked';
+      goal.reason = parent.promptLanguage === 'en-US' ? 'The check ended without a result.' : '目标检查未能提交结论。';
+    } else {
+      check.result = result;
+      if (result.outcome === 'complete') goal.status = 'complete';
+      else if (result.outcome === 'blocked') {
+        goal.status = 'blocked';
+        goal.reason = result.gaps.join('\n');
+      } else this.queueGoal(next, parent, result.gaps, turn);
+    }
+  }
+
+  async controlGoal(reference: string, action: 'pause' | 'resume' | 'clear'): Promise<Session> {
+    const sessionId = this.get(reference).id;
+    const stopped = this.store.write(next => {
+      const session = named(next.sessions, sessionId, '会话');
+      const { goal } = session;
+      if (!goal) return;
+      if (action === 'resume') {
+        if (goal.status !== 'paused' && goal.status !== 'blocked') return;
+        goal.status = 'active';
+        delete goal.reason;
+        const last = session.turns.at(-1);
+        if (!session.activeTurnId && !session.queue.length && !session.replacement) {
+          if (last?.goalId === goal.id && last.status === 'complete') delete last.goalCheck;
+          else this.queueGoal(next, session, [], last);
+        }
+        return;
+      }
+      if (action === 'pause' && goal.status !== 'active') return;
+      const check = currentCheck(session);
+      delete goal.checkingTurnId;
+      if (action === 'clear') delete session.goal;
+      else goal.status = 'paused';
+      session.queue = session.queue.filter(input => {
+        if (input.source.kind !== 'goal') return true;
+        setReceipt(next, input.requestId, 'cancelled');
+        return false;
+      });
+      const turn = current(session);
+      return { check, turnId: turn?.goalId === goal.id ? turn.id : undefined };
+    });
+    if (stopped?.check) await this.stop(stopped.check.sessionId, '停用', stopped.check.turnId);
+    if (stopped?.turnId) await this.stop(sessionId, '停用', stopped.turnId);
+    this.kick(sessionId);
+    return this.view(this.get(sessionId));
+  }
+  setGoal(args: Record<string, unknown>, signal: AbortSignal): Promise<Receipt> {
+    const model = args.model === undefined ? undefined : this.models.validateSelection(args.model);
+    return this.submit({ ...args, directive: 'goal', mode: 'send' }, undefined, false, model, signal);
+  }
+
+  async stopSession(reference: string, turnId?: string): Promise<Session> {
+    const session = this.get(reference);
+    if (turnId && turnId !== session.activeTurnId && turnId !== session.goal?.checkingTurnId) return session;
+    if (session.goal?.status === 'active') await this.controlGoal(session.id, 'pause');
+    return session.activeTurnId ? this.stop(session.id, '停用', session.activeTurnId) : this.get(session.id);
+  }
+
   private runnable(id: string): boolean {
     if (this.closing || this.recovering || this.held.has(id) || this.stopping.has(id)) return false;
     const session = this.store.read().sessions.find(entry => entry.id === id);
     if (!session || session.archive) return false;
     const turn = current(session);
-    return turn ? turn.status === 'running' : Boolean(session.queue.length || session.replacement);
+    if (!turn && session.queue[0]?.source.kind === 'goal' && this.submittingUsers.has(id)) return false;
+    return turn ? turn.status === 'running' : Boolean(session.queue.length || session.replacement || this.goalCandidate(session));
   }
   kick(id: string): void {
     if (this.jobs.has(id) || !this.runnable(id)) return;
@@ -703,17 +900,19 @@ export class Sessions {
         this.toolStreams.delete(id);
         this.emit();
         this.kick(id);
+        const checker = this.store.read().sessions.find(item => item.id === id && item.goalChecker);
+        if (checker?.parentId) this.kick(checker.parentId);
       });
     this.jobs.set(id, { controller, done });
   }
 
   private async run(id: string, signal: AbortSignal): Promise<void> {
     const started = this.startTurn(id);
-    if (!started) return;
+    if (!started) { this.startGoalCheck(id); return }
     const turnId = started.id;
     for (;;) {
       signal.throwIfAborted();
-      const session = this.get(id);
+      const session = this.live(id);
       const turn = current(session);
       if (!turn || turn.id !== turnId || turn.status !== 'running') return;
       if (turn.stage === 'model') await this.requestModel(session, turn, signal);
@@ -733,7 +932,7 @@ export class Sessions {
       });
     }
     const stream: ModelOutput = { turnId: turn.id, text: '' };
-    const reply = await this.agent.request(() => this.get(session.id), selection, signal, context => {
+    const reply = await this.agent.request(() => this.live(session.id), selection, signal, context => {
       this.change(session.id, turn.id, (_next, live, active) => {
         live.summaries = context.summaries;
         active.estimate = context.estimate;
@@ -771,7 +970,7 @@ export class Sessions {
     if (!step || step.kind !== 'assistant') throw new Error('工具阶段缺少已提交的调用');
     for (let index = 0; index < step.tools.length; index += 1) {
       signal.throwIfAborted();
-      const live = this.get(session.id);
+      const live = this.live(session.id);
       const snapshot = current(live);
       const currentStep = snapshot?.steps.findLast(item => item.kind === 'assistant');
       if (!snapshot || snapshot.id !== turn.id || snapshot.status !== 'running' || currentStep?.kind !== 'assistant') return false;
@@ -792,7 +991,7 @@ export class Sessions {
         planningError = errorText(error);
       }
       signal.throwIfAborted();
-      const latest = this.get(session.id);
+      const latest = this.live(session.id);
       const active = current(latest);
       if (active?.id !== turn.id || active.status !== 'running') return false;
       const latestCall = this.lastCall(active, index);
@@ -850,6 +1049,15 @@ export class Sessions {
         result = bounded;
       }
       if (this.closing) return false;
+      if (live.goalChecker && call.name === 'goal_check_result' && result.ok) {
+        signal.throwIfAborted();
+        this.change(session.id, turn.id, (next, checker, active) => {
+          completeCall(this.lastCall(active, index), result);
+          for (const pending of toolsIn(active)) if (pending.state !== 'done') completeCall(pending, interruptedTurn);
+          this.finish(next, checker, active, 'complete');
+        });
+        return false;
+      }
       this.recordResult(session.id, turn.id, index, result);
     }
     signal.throwIfAborted();
@@ -881,6 +1089,11 @@ export class Sessions {
       setReceipt(next, input.requestId, 'cancelled', turn.id);
       turn.cancelledSupplements.push(input);
     }
+    if (session.goalChecker) this.finishGoalCheck(next, session, turn, state);
+    else if (session.goal?.id === turn.goalId && session.goal?.status === 'active' && state === 'failed' && !session.queue.length) {
+      session.goal.status = 'blocked';
+      session.goal.reason = session.promptLanguage === 'en-US' ? 'The main turn failed.' : '主会话轮次执行失败。';
+    }
   }
   private finalizeStop(id: string, turnId: string): void {
     const { scope, supplements } = this.change(id, turnId, (next, session, turn) => {
@@ -898,7 +1111,7 @@ export class Sessions {
     if (supplements) this.diagnostics.publish({ scope, code: 'supplement-cancelled', level: 'warning', message: '补充消息未送达模型。' });
   }
   stop(id: string, reason: PendingStop = '停用', turnId?: string): Promise<Session> {
-    const session = this.get(id);
+    const session = this.live(id);
     const existing = this.stopping.get(session.id);
     if (existing) return existing;
     const stopped = Promise.resolve().then(() => this.stopActive(session.id, reason, turnId)).finally(() => {
@@ -910,7 +1123,7 @@ export class Sessions {
   }
 
   private async stopActive(id: string, reason: PendingStop, turnId?: string): Promise<Session> {
-    const session = this.get(id);
+    const session = this.live(id);
     const turn = current(session);
     if (!turn || (turnId && turn.id !== turnId)) return session;
     const calls = this.change(session.id, turn.id, (next, _live, active) => {
@@ -925,8 +1138,8 @@ export class Sessions {
     job?.controller.abort(new Error('轮次已' + reason));
     await Promise.all(calls.map(child => this.cancelRequest(id, child.sessionId, child.requestId)));
     if (job) await job.done;
-    if (current(this.get(session.id))?.id === turn.id) this.finalizeStop(session.id, turn.id);
-    return this.get(session.id);
+    if (current(this.live(session.id))?.id === turn.id) this.finalizeStop(session.id, turn.id);
+    return this.live(session.id);
   }
   private async cancelRequest(parent: string, id: string, requestId: string): Promise<void> {
     const session = this.store.read().sessions.find(entry => entry.id === id && entry.parentId === parent && !entry.archive);
@@ -946,7 +1159,7 @@ export class Sessions {
     this.titleJobs.get(session.id)?.controller.abort();
     this.held.add(session.id);
     try {
-      await this.stop(session.id);
+      await this.stopSession(session.id);
       return this.store.write(next => {
         const item = named(next.sessions, session.id, '会话');
         const workspace = next.workspaces.find(entry => entry.id === item.workspaceId);
@@ -975,7 +1188,7 @@ export class Sessions {
   deleteArchived(reference: string): Session {
     const session = this.get(reference, true);
     return this.store.write(next => {
-      next.sessions = next.sessions.filter(entry => entry.id !== session.id);
+      next.sessions = next.sessions.filter(entry => entry.id !== session.id && !(entry.goalChecker && entry.parentId === session.id));
       next.receipts = next.receipts.filter(entry => entry.sessionId !== session.id);
       if (next.approvals) next.approvals = next.approvals.filter(rule => rule.scope !== 'session' || rule.sessionId !== session.id);
       return session;
@@ -1017,12 +1230,28 @@ export class Sessions {
     }
   }
   referenceShared(id: string, sessionId?: string): boolean {
-    const session = this.store.read().sessions.find(item => item.id === sessionId);
+    const { sessions } = this.store.read();
+    const session = sessions.find(item => item.id === sessionId);
+    if (!session) return false;
     const shares = (input: Input) => resourceReferenceIds(input.references).includes(id);
-    return Boolean(session?.queue.some(shares)
-      || session?.turns.some(turn => shares(turn.input)
+    const inputShared = (turn: Turn) => shares(turn.input)
         || turn.supplements.some(shares)
-        || turn.steps.some(step => step.kind === 'supplement' && shares(step.input))));
+      || turn.steps.some(step => step.kind === 'supplement' && shares(step.input));
+    const outputShared = (turn: Turn) => toolsIn(turn).some(call => outputResources(call).includes(id));
+    if (session.goalChecker) {
+      const check = current(session);
+      const parent = sessions.find(item => item.id === session.parentId);
+      const bound = parent?.turns.findIndex(turn => turn.id === check?.input.source.turnId) ?? -1;
+      if (parent && bound >= 0 && parent.turns.slice(0, bound + 1).some(turn => inputShared(turn) || outputShared(turn))) return true;
+    }
+    return session.queue.some(shares) || session.turns.some(turn => {
+      if (inputShared(turn)) return true;
+      const check = turn.goalCheck;
+      if (!check) return false;
+      const child = sessions.find(item => item.id === check.sessionId && item.goalChecker && item.parentId === session.id);
+      const details = child?.turns.find(item => item.id === check.turnId);
+      return details ? outputShared(details) : false;
+    });
   }
   quiesce(): void {
     if (this.closing) return;
@@ -1126,10 +1355,15 @@ export const sessionOperations = {
   'session.permissionMode': async (owner, args) => publicSession(await owner.setPermissionMode(reference(args), args.mode)),
   'approval.resolve': (owner, args, signal) => owner.resolveApproval(args, signal),
   'approval.revoke': (owner, args) => owner.revokeApproval(string(args.id, '授权条目 ID'), optionalString(args.sessionId, '会话 ID')),
-  'session.stop': async (owner, args) => publicSession(await owner.stop(reference(args), '停用', optionalString(args.turnId, '轮次 ID'))),
+  'session.stop': async (owner, args) => publicSession(await owner.stopSession(reference(args), optionalString(args.turnId, '轮次 ID'))),
+  'goal.set': (owner, args, signal) => owner.setGoal(args, signal),
+  'goal.show': (owner, args) => owner.get(reference(args)).goal ?? null,
+  'goal.pause': (owner, args) => owner.controlGoal(reference(args), 'pause'),
+  'goal.resume': (owner, args) => owner.controlGoal(reference(args), 'resume'),
+  'goal.clear': (owner, args) => owner.controlGoal(reference(args), 'clear'),
   'session.archive.add': async (owner, args) => publicSession(await owner.archive(reference(args))),
   'session.archive.list': owner => owner.list(true),
-  'session.archive.show': (owner, args) => publicSession(owner.get(reference(args), true)),
+  'session.archive.show': (owner, args) => owner.show(reference(args), true),
   'session.archive.restore': (owner, args) => publicSession(owner.restore(reference(args))),
   'session.archive.delete': (owner, args) => publicSession(owner.deleteArchived(reference(args))),
   'reference.validate': (owner, args, signal) => owner.validateReferences(args, signal),

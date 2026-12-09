@@ -14,6 +14,7 @@ import type { EntryName } from '@mokrew/contracts/entries';
 import { inside, StaleToolError, validateToolInput } from '@mokrew/contracts/tool';
 
 type Args = Record<string, unknown>;
+const goalTools = new Set(['goal_read_parent_turns', 'goal_check_result', 'file_list', 'file_inspect', 'file_read', 'file_search', 'image_view', 'terminal_run']);
 type EditorAccess = { mode: 'read' | 'write'; source?: string; workspaceOnly?: boolean; recursive?: boolean; followTargetSymlink?: boolean };
 
 export const toolOperations = {
@@ -98,7 +99,7 @@ export class ToolKit {
     return () => this.sources.delete(source);
   }
   async requestCatalogue(context: ToolAvailability, signal: AbortSignal) {
-    await Promise.all([...this.sources].map(source => source.warm(context, signal)));
+    if (!context.session?.goalChecker) await Promise.all([...this.sources].map(source => source.warm(context, signal)));
     signal.throwIfAborted();
     const visible = this.visibleTools(context);
     return {
@@ -112,11 +113,13 @@ export class ToolKit {
   }
   private visibleTools(context: ToolAvailability): Tool[] {
     const combined = new Map(this.tools);
-    for (const source of this.sources) {
-      for (const tool of source.entries(context)) if (!combined.has(tool.name)) combined.set(tool.name, tool);
+    if (!context.session?.goalChecker) {
+      for (const source of this.sources) {
+        for (const tool of source.entries(context)) if (!combined.has(tool.name)) combined.set(tool.name, tool);
+      }
     }
     return [...combined.values()].filter(item => (context.mode !== 'read-only' || item.readOnly === true || item.readOnly === 'per-call') &&
-      !(context.session?.parentId && item.rootSessionOnly) && item.enabled?.(context) !== false);
+      (!context.session?.goalChecker || goalTools.has(item.name)) && !(context.session?.parentId && item.rootSessionOnly) && item.enabled?.(context) !== false);
   }
   catalogEntries(args: Args, signal: AbortSignal) {
     const context = this.buildContext(args, signal);
@@ -128,8 +131,9 @@ export class ToolKit {
   async prepare(name: string, args: Args, context: ToolContext): Promise<PreparedTool & { readOnly: boolean }> {
     const mode = context.callId === undefined ? 'full' : sessionPermissionMode(context.session);
     const availability = { ...context, mode };
+    if (context.session.goalChecker && !goalTools.has(name)) throw new Error('目标检查工具不可用 ' + name);
     let value = this.tools.get(name);
-    if (!value) {
+    if (!value && !context.session.goalChecker) {
       for (const source of this.sources) {
         value = source.resolve(name, availability);
         if (value) break;

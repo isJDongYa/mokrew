@@ -246,6 +246,50 @@
   text-underline-offset: 2px;
 }
 .user-message-status { color: var(--muted); font-size: var(--ui-font-small) }
+
+.composer-goal {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-inline-size: 0;
+  padding: 4px 10px 7px;
+  margin-block-end: 4px;
+  border-block-end: 1px solid var(--line);
+  color: var(--muted);
+  font-size: var(--ui-font-small);
+}
+.composer-goal-objective { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.composer-goal-status, .conversation-goal-status { color: var(--muted); white-space: nowrap }
+.composer-goal .icon, .composer-directive .icon, .conversation-goal-check .icon { inline-size: 14px; block-size: 14px; flex: none }
+.composer-goal button, .composer-directive button { flex: none; color: inherit }
+.composer-directive {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  align-self: flex-start;
+  margin: 4px 0;
+  padding: 1px 6px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  color: var(--muted);
+  font-size: var(--ui-font-small);
+}
+.composer-goal[hidden], .composer-goal button[hidden], .composer-directive[hidden] { display: none }
+.conversation-goal-check { color: var(--muted); font-size: var(--ui-font-small); border-block-start: 1px solid var(--line) }
+.conversation-goal-check > summary {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding-block: 6px;
+  cursor: pointer;
+  list-style: none;
+}
+.conversation-goal-check > summary::-webkit-details-marker { display: none }
+.conversation-goal-check > summary .icon:last-child { margin-inline-start: auto }
+.conversation-goal-check[open] > summary .icon:last-child { transform: rotate(180deg) }
+.conversation-goal-detail { display: grid; gap: 6px; padding: 0 0 6px 21px }
+.conversation-goal-detail ul { margin: 0; padding-inline-start: 1.5em }
+.goal-check-prose { white-space: pre-wrap; overflow-wrap: anywhere }
 .message-actions { display: inline-flex; align-items: center; gap: 2px }
 .turn-actions { align-self: flex-start; gap: 4px }
 .message-action {

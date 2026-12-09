@@ -8,7 +8,7 @@ import type { AccountStatus } from '@mokrew/contracts/account';
 import { newerThan } from '@mokrew/contracts/entries';
 import type { EventCursor } from '@mokrew/contracts/entries';
 import type { RuntimeConnection, SshPrompt } from '@mokrew/contracts/server';
-import { canAssociateWorkspace, errorText, resumableTurn } from '@mokrew/contracts/schema';
+import { canAssociateWorkspace, checkingGoal, errorText, resumableTurn } from '@mokrew/contracts/schema';
 import type { Receipt, Session, ToolResult, WorkbenchRecord, Workspace } from '@mokrew/contracts/schema';
 import { diagnosticLifetimeMs, diagnosticMessage, sendConfirmationMs } from '@mokrew/contracts/diagnostics';
 import { mergeReferences, parseReferences, referenceLabel } from '@mokrew/contracts/references';
@@ -20,7 +20,7 @@ import type { Client } from '@mokrew/tree/transport';
 import { openInteractiveRuntime } from '@mokrew/tree/runtime-service';
 import { withTuiFramework } from '@mokrew/tree/startup';
 import { activeTurn, approvalDecision, approvalLabels, approvalOptions, composerActionLabels, composerButtons, composerContext, composerModels, composerPermission,
-  composerPermissions, confirmSubmission, pendingApproval, prepareSubmission, resolveSessionHome, SessionDiagnosticView, submittingDraft } from '@mokrew/workbench/session-ui';
+  composerPermissions, confirmSubmission, goalStateLabel, pendingApproval, prepareSubmission, resolveSessionHome, SessionDiagnosticView, submittingDraft } from '@mokrew/workbench/session-ui';
 import type { DiagnosticSource, DraftInput, SendMode } from '@mokrew/workbench/session-ui';
 import { archivedSessionTreeRows, sessionDraftKey, sessionTreeRows, tabKey, validLayout } from '@mokrew/workbench/workbench';
 import type { Layout, SessionTreeRow } from '@mokrew/workbench/workbench';
@@ -307,7 +307,7 @@ class Tui {
   }
   private async stop(): Promise<void> {
     const session = this.currentSession();
-    if (!session?.activeTurnId) return;
+    if (!session || !session.activeTurnId && !checkingGoal(session)) return;
     this.pending = 'stopping';
     this.surface.repaint('input');
     try { await this.call('session.stop', { id: session.id, turnId: session.activeTurnId }) }
@@ -464,7 +464,7 @@ class Tui {
         this.call('session.rename', { id: session.id, name }), session.name) },
       ...(canAssociateWorkspace(session) ? [{ id: 'associate', label: this.tr('associateWorkspace'), use: () => this.chooseWorkspace(
         workspace => this.call('session.associate', { id: session.id, workspace: workspace.id }), session.workspaceId) }] : []),
-      { id: 'stop', label: this.tr('stop'), disabled: !session.activeTurnId, use: () => this.call('session.stop', { id: session.id }) },
+      { id: 'stop', label: this.tr('stop'), disabled: !session.activeTurnId && !checkingGoal(session), use: () => this.call('session.stop', { id: session.id }) },
     );
     actions.push({ id: 'archive', label: this.tr('archive'), use: () => this.changeArchive('add', session.id) });
     this.menu(session.name, actions, undefined, 'tree:' + row.key);
@@ -595,7 +595,26 @@ class Tui {
     if (!this.editing?.composer || this.pending || pendingApproval(this.currentSession())) return;
     const picked = this.completion.take(item);
     if (!picked) return;
+    if (picked.reference.kind === 'directive') {
+      this.editing.model.value = picked.text;
+      this.editing.model.setCursor(picked.caret);
+      this.setDraft({ ...this.draft(), text: picked.text, directive: picked.reference.directive, replace: undefined, submission: undefined });
+      return;
+    }
     await this.addReferences([picked.reference], picked);
+  }
+  private removeDirective(): void {
+    this.setDraft({ ...this.draft(), directive: undefined, submission: undefined });
+  }
+  private goalMenu(session: Session): void {
+    const goal = session.goal;
+    if (!goal) return;
+    const change = (action: 'pause' | 'resume' | 'clear') => this.call('goal.' + action, { session: session.id });
+    this.menu(this.tr(goalStateLabel(session)), [
+      ...(goal.status === 'active' ? [{ id: 'goal-pause', label: this.tr('goalPause'), use: () => change('pause') }] : []),
+      ...(goal.status === 'paused' || goal.status === 'blocked' ? [{ id: 'goal-resume', label: this.tr('goalResume'), use: () => change('resume') }] : []),
+      { id: 'goal-clear', label: this.tr('goalClear'), use: () => change('clear') },
+    ], undefined, 'goal-controls');
   }
   private updateReferences(): void {
     const model = this.editing?.composer ? this.editing.model : undefined;
@@ -1132,7 +1151,11 @@ class Tui {
     const expanded = this.expandedInput.has(this.draftKey()) && !waiting;
     const scopeRows = session ? 0 : area.height >= 6 ? 2 : 1;
     const references = draft.references.length > 0 && area.height >= 7;
-    const registeredSpace = (session ? 1 : scopeRows) + 1 + Number(references);
+    const directive = draft.directive === 'goal' && area.height >= 5;
+    const goal = session?.goal;
+    const goalVisible = Boolean(goal && area.height >= 5);
+    const chips = references || directive;
+    const registeredSpace = (session ? 1 : scopeRows) + 1 + Number(chips) + Number(goalVisible);
     const preferred = expanded ? Math.floor(area.height * .68) : area.height >= 15 ? 6 : 4;
     const editorHeight = Math.max(1, Math.min(area.height - registeredSpace, preferred));
     if (!session && area.width > 82) area = { ...area, x: area.x + Math.floor((area.width - 82) / 2), width: 82 };
@@ -1140,7 +1163,7 @@ class Tui {
     const bottom = area.y + area.height - 1 - (session || expanded ? 0 : Math.floor(free / 2));
     const editorY = bottom - editorHeight;
     const bodyY = area.y;
-    const bodyHeight = editorY - bodyY - Number(references);
+    const bodyHeight = editorY - bodyY - Number(chips) - Number(goalVisible);
     if (session && bodyHeight > 0) this.timeline(view, { ...area, y: bodyY, height: bodyHeight }, session);
     else if (!session && editorY > area.y) {
       const work = this.data.workspaces.find(item => item.id === this.home().workspace);
@@ -1153,7 +1176,7 @@ class Tui {
       ];
       const scope = this.rowCount(view, area.width, choices) > 1 ? [{ id: 'home-scope', label: this.tr('tuiHomeOptions') + ' ▾',
         use: () => this.menu(this.tr('tuiHomeOptions'), choices, undefined, 'home-scope') }] : choices;
-      const y = editorY - Number(references) - 1;
+      const y = editorY - Number(chips) - 1;
       if (y > area.y) {
         const title = this.language().toLowerCase().startsWith('zh') ? '墨伴  Mokrew' : 'Mokrew';
         const x = area.x + Math.max(0, Math.floor((area.width - this.surface.textWidth(title)) / 2));
@@ -1161,9 +1184,20 @@ class Tui {
       }
       view.buttons({ ...area, y: Math.max(area.y, y) }, scope);
     }
-    if (references) {
+    if (goalVisible && session && goal) {
+      const label = this.tr(goalStateLabel(session)) + ' · ' + goal.objective.replace(/\s+/gu, ' ');
+      view.control(area.x, editorY - Number(chips) - 1, area.width, {
+        id: 'goal-controls', label, use: () => this.goalMenu(session), tone: 'accent',
+      }, '◎ ' + label + ' ▾');
+    }
+    const directiveLabel = '^goal · ' + this.tr('goal');
+    const directiveWidth = directive ? Math.min(area.width, this.surface.textWidth(directiveLabel) + 4) : 0;
+    if (directive) view.control(area.x, editorY - 1, directiveWidth, {
+      id: 'goal-marker', label: directiveLabel, use: () => this.removeDirective(), tone: 'muted',
+    }, directiveLabel + ' ×');
+    if (references && area.width - directiveWidth > 1) {
       const text = draft.references.map(reference => referenceLabel(reference)).join('  ·  ');
-      view.control(area.x, editorY - 1, area.width, { id: 'reference-summary', label: text, use: () => this.removeReferences(),
+      view.control(area.x + directiveWidth, editorY - 1, area.width - directiveWidth, { id: 'reference-summary', label: text, use: () => this.removeReferences(),
         tone: 'muted' }, '↳ ' + text);
     }
     if (this.openingField === 'composer' && !this.editing && !waiting) this.startEditing();
@@ -1172,10 +1206,10 @@ class Tui {
     }, this.composerEditor(), this.pageState('input:' + this.draftKey()), {
       editing: Boolean(this.editing?.composer), placeholder: this.tr('messagePlaceholder'),
     });
-    this.composerBar(view, { ...area, y: bottom, height: 1 }, session, references);
+    this.composerBar(view, { ...area, y: bottom, height: 1 }, session, references && area.width - directiveWidth > 1, directive, goalVisible);
   }
 
-  private composerBar(view: View, area: TuiRect, session: Session | undefined, referencesVisible: boolean): void {
+  private composerBar(view: View, area: TuiRect, session: Session | undefined, referencesVisible: boolean, directiveVisible: boolean, goalVisible: boolean): void {
     const buttons = this.composerChoices(session);
     const primary = buttons.find(choice => choice.id === 'primary')!;
     const rightWidth = Math.min(Math.max(2, Math.floor(area.width * .5)), this.surface.textWidth(primary.label) + 2);
@@ -1184,6 +1218,8 @@ class Tui {
     if (!referencesVisible && this.draft().references.length) other.push({
       id: 'reference-summary', label: this.tr('tuiRemoveReferences'), use: () => this.removeReferences(),
     });
+    if (!directiveVisible && this.draft().directive) other.push({ id: 'goal-marker', label: '^goal', use: () => this.removeDirective() });
+    if (!goalVisible && session?.goal) other.push({ id: 'goal-controls', label: this.tr(goalStateLabel(session)), use: () => this.goalMenu(session) });
     const visible: Choice[] = [];
     const more: Choice = { id: 'composer-more', label: leftWidth >= 8 ? this.tr('more') + ' ▾' : '⋯',
       use: () => this.menu(this.tr('more'), other.filter(choice => !visible.includes(choice)), undefined, 'composer-more') };
@@ -1490,9 +1526,10 @@ class Tui {
     const { columns, rows } = frame;
     const status = this.completion.pending ? this.tr('referenceSearching') : this.completion.error ? this.tr('referenceSearchFailed')
       : this.completion.limited ? this.tr('referenceLimited') : !this.completion.items.length ? this.tr('noMatch') : '';
-    const scope = trigger.kind === 'skill' ? '' : this.tr(this.completion.shownScope === 'global' ? 'referenceGlobalScope' : 'referenceWorkspaceScope')
+    const scope = trigger.kind === 'skill' || trigger.kind === 'directive' ? '' : this.tr(this.completion.shownScope === 'global' ? 'referenceGlobalScope' : 'referenceWorkspaceScope')
       + (this.completion.canSwitchScope && columns >= 38 ? ' ⇄ Ctrl+G' : '');
-    const title = this.tr(trigger.kind === 'skill' ? 'chooseSkillReference' : trigger.kind === 'file' ? 'referenceFiles' : 'referenceDirectory');
+    const title = this.tr(trigger.kind === 'directive' ? 'directive'
+      : trigger.kind === 'skill' ? 'chooseSkillReference' : trigger.kind === 'file' ? 'referenceFiles' : 'referenceDirectory');
     const chrome = scope && status ? 5 : 4;
     const area = this.anchored(frame, anchor, Math.min(columns - 2, 66), Math.min(12, Math.max(5, this.completion.items.length + chrome)));
     const view = new View(frame, this.surface, this.nav('reference-menu'), styles);

@@ -2,6 +2,7 @@ import { describeTool, isTerminalRun } from '@mokrew/workbench/tool-ui';
 import { obj, str } from '@mokrew/contracts/json-values';
 import type { Input, Session, ToolCall, Turn } from '@mokrew/contracts/schema';
 import { referenceLabel } from '@mokrew/contracts/references';
+import { goalCheckLabel } from '@mokrew/workbench/session-ui';
 import type { TuiLineViewport, TuiMarkdownRow, TuiSurface } from '@mokrew/contracts/tui';
 import type { Label, Snapshot } from '@mokrew/workbench/workbench-ui';
 import type { Tone } from './view.js';
@@ -47,7 +48,7 @@ function settled(turn: Turn, activeId?: string): boolean {
 }
 
 function sameInput(a: Input, b: Input): boolean {
-  return a === b || a.text === b.text && a.references.length === b.references.length
+  return a === b || a.text === b.text && a.source.kind === b.source.kind && a.directive === b.directive && a.references.length === b.references.length
     && a.references.every((item, index) => referenceLabel(item) === referenceLabel(b.references[index]!));
 }
 
@@ -59,7 +60,8 @@ function sameTranscript(a: Turn, b: Turn): boolean {
         : other?.kind === 'assistant' && step.text === other.text && step.reasoning === other.reasoning
           && JSON.stringify(step.tools) === JSON.stringify(other.tools));
     }) && JSON.stringify(a.supplements) === JSON.stringify(b.supplements)
-    && JSON.stringify(a.cancelledSupplements) === JSON.stringify(b.cancelledSupplements);
+    && JSON.stringify(a.cancelledSupplements) === JSON.stringify(b.cancelledSupplements)
+    && JSON.stringify(a.goalCheck) === JSON.stringify(b.goalCheck);
 }
 
 interface ConversationHistory {
@@ -133,7 +135,8 @@ export class ConversationBody {
       block(id, [{ text: (show ? '▾ ' : '▸ ') + tr('modelReasoning'), tone: 'muted', disclosure: id }], true);
       if (show) block(id + ':body', this.prose(text, width, 'muted'));
     };
-    block(turn.input.requestId, this.request(turn.input, width));
+    const source = turn.input.source.kind === 'goal' ? 'goalContinuation' : turn.input.directive === 'goal' ? 'goal' : undefined;
+    block(turn.input.requestId, [...(source ? [{ text: tr(source), tone: 'muted' as const }] : []), ...this.request(turn.input, width)]);
     for (const [index, step] of turn.steps.entries()) {
       if (step.kind === 'supplement') { block(step.input.requestId, this.request(step.input, width), true); continue }
       const key = String(index);
@@ -161,6 +164,27 @@ export class ConversationBody {
     if (['running', 'waiting', 'stopping'].includes(turn.status)
       && (turn.stage === 'model' && !(stream?.turnId === turn.id && stream.text) || turn.status === 'stopping')) {
       block(turn.id + ':progress', [progress(snapshot, session, turn, tr)], true);
+    }
+    const check = turn.goalCheck;
+    if (check) {
+      const id = turn.id + ':goal-check';
+      const shown = this.shown.has(id);
+      block(id, [{ text: (shown ? '▾ ' : '▸ ') + tr('goalCheck') + ' · ' + tr(goalCheckLabel(check)), tone: 'muted', disclosure: id }], true);
+      if (shown) {
+        for (const [label, items] of [['goalEvidence', check.result?.evidence], ['goalGaps', check.result?.gaps]] as const) {
+          if (items?.length) block(id + ':' + label, this.prose(tr(label) + '\n' + items.map(item => '- ' + item).join('\n'), width));
+        }
+        for (const step of check.steps ?? []) {
+          if (step.kind !== 'assistant') continue;
+          if (step.text) block(id + ':reply', this.prose(step.text, width));
+          for (const call of step.tools) {
+            const toolId = id + ':tool:' + call.id;
+            const open = this.shown.has(toolId);
+            block(toolId, [{ text: (open ? '▾ ' : '▸ ') + toolLine(snapshot, session, call, tr), tone: 'muted', disclosure: toolId }]);
+            if (open) block(toolId + ':body', this.details(snapshot, session, turn, call, width, tr));
+          }
+        }
+      }
     }
     rows.push({ text: '' });
     return rows;

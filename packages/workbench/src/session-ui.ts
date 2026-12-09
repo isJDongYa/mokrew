@@ -1,5 +1,5 @@
-import { providerModels, selectedModel, selectedProviderId, sessionPermissionMode } from '@mokrew/contracts/schema';
-import type { ApprovalTarget, ModelSelection, PermissionMode, Receipt, Session, Turn, Workspace } from '@mokrew/contracts/schema';
+import { checkingGoal, providerModels, selectedModel, selectedProviderId, sessionPermissionMode } from '@mokrew/contracts/schema';
+import type { ApprovalTarget, GoalCheck, ModelSelection, PermissionMode, Receipt, Session, Turn, Workspace } from '@mokrew/contracts/schema';
 import { receiptLookupMs, sendConfirmationMs } from '@mokrew/contracts/diagnostics';
 import type { DiagnosticSnapshot, LiveDiagnostic } from '@mokrew/contracts/diagnostics';
 import type { ConversationReference } from '@mokrew/contracts/references';
@@ -15,11 +15,13 @@ export interface Submission {
   template?: string;
   language?: string;
   turnId?: string;
+  directive?: 'goal';
   permissionMode?: PermissionMode;
 }
 export interface DraftInput {
   text: string;
   references: ConversationReference[];
+  directive?: 'goal';
   replace?: { turnId: string; requestId: string };
   submission?: Submission;
   pendingRequestId?: string;
@@ -38,6 +40,21 @@ export const composerActionLabels = {
 
 export function activeTurn(session?: Session): Turn | undefined {
   return session?.turns.find(turn => turn.id === session.activeTurnId);
+}
+export function goalStateLabel(session: Session): Label {
+  switch (session.goal?.status) {
+    case 'complete': return 'goalComplete';
+    case 'paused': return 'goalPaused';
+    case 'blocked': return 'goalBlocked';
+    default: return checkingGoal(session) ? 'goalChecking' : 'goalRunning';
+  }
+}
+export function goalCheckLabel(check: GoalCheck): Label {
+  if (check.status === 'running') return 'goalChecking';
+  if (check.status === 'failed') return 'goalCheckFailed';
+  if (check.status === 'stopped') return 'goalCheckStopped';
+  if (check.result?.outcome === 'complete') return 'goalComplete';
+  return check.result?.outcome === 'blocked' ? 'goalBlocked' : 'goalGap';
 }
 
 export function composerPermission(value: DraftInput, session?: Session): PermissionMode {
@@ -68,19 +85,20 @@ export function composerButtons(value: DraftInput, session: Session | undefined,
   const waiting = active?.status === 'waiting';
   const busy = pending ?? (active?.status === 'stopping' ? 'stopping' : undefined);
   const retry = Boolean(value.submission);
-  const canSend = Boolean(value.text.trim() || value.references.length) && hasModel && !(value.replace && session?.replacement);
+  const canSend = Boolean(value.text.trim() || !value.directive && value.references.length) && hasModel && !(value.replace && session?.replacement);
   const action: keyof typeof composerActionLabels = busy ?? (waiting ? 'stop' : retry ? 'retry' : canSend ? value.replace ? 'replace' : active ? 'queue' : 'send'
-    : active ? 'stop' : 'send');
+    : active || checkingGoal(session) ? 'stop' : 'send');
   return { action, active, waiting, retry, busy, canSend, disabled: Boolean(busy || checkingReferences && action !== 'stop') || action === 'send' && !canSend,
-    alternatives: Boolean(active && !busy && ['queue', 'replace', 'retry'].includes(action)) };
+    alternatives: Boolean(active && !value.directive && !busy && ['queue', 'replace', 'retry'].includes(action)) };
 }
 
 export function prepareSubmission(value: DraftInput, mode: SendMode, createId: () => string,
   home?: SessionHome, language?: string, turnId?: string): Submission {
   const saved = value.submission;
+  if (value.directive) { mode = 'send'; turnId = undefined }
   if (saved?.mode === mode && saved.turnId === turnId) return saved;
   return { requestId: value.pendingRequestId ?? saved?.requestId ?? createId(), submissionId: createId(),
-    mode, turnId, ...home, language, template: home ? value.template : undefined,
+    mode, turnId, directive: value.directive, ...home, language, template: home ? value.template : undefined,
     permissionMode: home ? composerPermission(value) : undefined };
 }
 

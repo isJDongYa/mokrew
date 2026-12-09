@@ -3,7 +3,7 @@ import type { PathSuggestions } from '@mokrew/contracts/paths';
 import type { ConversationReference } from '@mokrew/contracts/references';
 
 export interface ReferenceTrigger {
-  kind: 'skill' | 'file' | 'directory';
+  kind: 'skill' | 'file' | 'directory' | 'directive';
   query: string;
   start: number;
   end: number;
@@ -11,6 +11,14 @@ export interface ReferenceTrigger {
 
 export function referenceTrigger(text: string, caret: number, end = caret): ReferenceTrigger | undefined {
   if (caret !== end || caret < 0 || caret > text.length) return undefined;
+  const directive = /(?:^|[\s([{])\^([a-z]*)$/iu.exec(text.slice(0, caret));
+  if (directive) {
+    const query = directive[1] ?? '';
+    const suffix = /^[a-z]*/iu.exec(text.slice(caret))?.[0] ?? '';
+    if ('goal'.startsWith((query + suffix).toLowerCase())) {
+      return { kind: 'directive', query, start: caret - query.length - 1, end: caret + suffix.length };
+    }
+  }
   const match = /(?:^|[\s([{])(@@|@|\/)(?!@)("[^"\n]*"?|'[^'\n]*'?|[^\s"']*)$/u.exec(text.slice(0, caret));
   if (!match) return undefined;
   const [, prefix, query] = match;
@@ -35,7 +43,7 @@ export interface ReferenceCandidate {
   id: string;
   name: string;
   detail?: string;
-  value: ConversationReference;
+  value: ConversationReference | { kind: 'directive'; directive: 'goal' };
 }
 
 export interface ReferenceContext { workspace?: string; session?: string }
@@ -80,7 +88,7 @@ export class ComposerReferences {
   get trigger(): ReferenceTrigger | undefined { return this.source?.trigger }
   get canSwitchScope(): boolean {
     const value = this.trigger;
-    return !!value && value.kind !== 'skill' && !/^(?:[\\/]|~(?:[\\/]|$)|[a-z]:[\\/])/iu.test(value.query);
+    return !!value && (value.kind === 'file' || value.kind === 'directory') && !/^(?:[\\/]|~(?:[\\/]|$)|[a-z]:[\\/])/iu.test(value.query);
   }
 
   update(text: string, caret: number, end: number, context: ReferenceContext): void {
@@ -111,13 +119,13 @@ export class ComposerReferences {
     this.changed();
   }
 
-  take(item = this.items[this.selection]): { text: string; caret: number; reference: ConversationReference } | undefined {
+  take(item = this.items[this.selection]): { text: string; caret: number; reference: ReferenceCandidate['value'] } | undefined {
     if (!this.source || !item || !this.items.includes(item)) return undefined;
     const { text, trigger } = this.source;
     const before = text.slice(0, trigger.start);
     let after = text.slice(trigger.end);
     if (/[ \t]$/u.test(before) && /^[ \t]/u.test(after)) after = after.slice(1);
-    this.close(true);
+    this.close(item.value.kind !== 'directive');
     return { text: before + after, caret: before.length, reference: item.value };
   }
 
@@ -138,6 +146,13 @@ export class ComposerReferences {
     const { trigger, context } = this.source;
     clearTimeout(this.timer);
     this.request?.abort();
+    if (trigger.kind === 'directive') {
+      this.items = [{ id: 'goal', name: '^goal', value: { kind: 'directive', directive: 'goal' } }];
+      this.selection = 0;
+      this.pending = this.limited = this.error = false;
+      this.changed();
+      return;
+    }
     const request = new AbortController();
     this.request = request;
     this.shownScope = this.scope;
@@ -155,7 +170,7 @@ export class ComposerReferences {
         const skills = await this.call<SkillItem[]>('skill.list', {}, signal);
         if (signal.aborted) return;
         this.items = skillsFor(skills, trigger.query);
-      } else {
+      } else if (trigger.kind !== 'directive') {
         const result = await this.call<PathSuggestions>('workspace.complete', { ...context, kind: trigger.kind,
           query: trigger.query, scope: this.scope }, signal);
         if (signal.aborted) return;

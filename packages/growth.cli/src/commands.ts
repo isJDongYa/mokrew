@@ -5,8 +5,8 @@ import type { ProviderCatalog } from '@mokrew/contracts/model-providers';
 import type { PathListing } from '@mokrew/contracts/paths';
 import { referenceKey, referenceLabel } from '@mokrew/contracts/references';
 import type { ConversationReference } from '@mokrew/contracts/references';
-import { named, record, resumableTurn, turnRequestId } from '@mokrew/contracts/schema';
-import type { Draft, PermissionMode, Provider, Receipt, Session, Thinking, ToolResult, Turn, Workspace } from '@mokrew/contracts/schema';
+import { checkingGoal, named, record, resumableTurn, turnRequestId } from '@mokrew/contracts/schema';
+import type { Draft, PermissionMode, Provider, Receipt, Session, SessionGoal, Thinking, ToolResult, Turn, Workspace } from '@mokrew/contracts/schema';
 import { thinkingChoices, type Snapshot } from '@mokrew/workbench/workbench-ui';
 import { confirmSubmission } from '@mokrew/workbench/session-ui';
 import { Context } from './context.js';
@@ -158,15 +158,22 @@ async function sessionContent(context: Context, input: Input) {
     id: turn.id, number: turns.indexOf(turn) + 1, state: turn.status, input: turn.input.text, references: turn.input.references,
     supplements: turn.steps.flatMap(step => step.kind === 'supplement'
       ? [{ input: step.input.text, references: step.input.references }] : []),
-    reply: replyText(turn),
+    reply: replyText(turn), goalCheck: turn.goalCheck, source: turn.input.source.kind,
   }));
   return show(content, content.map(entry => {
-    const details = ['第 ' + entry.number + ' 轮 · ' + stateLabel(entry.state), '请求', entry.input];
+    const details = ['第 ' + entry.number + ' 轮 · ' + stateLabel(entry.state), entry.source === 'goal' ? '目标续跑' : '请求', entry.input];
     if (entry.references.length) details.push(...entry.references.map(ref => '引用  ' + referenceDescription(ref)));
     for (const supplement of entry.supplements) {
       details.push('补充请求', supplement.input, ...supplement.references.map(ref => '引用  ' + referenceDescription(ref)));
     }
     if (entry.reply) details.push('回复', entry.reply);
+    if (entry.goalCheck) {
+      const { status, result } = entry.goalCheck;
+      details.push('目标检查 · ' + (result?.outcome === 'complete' ? '已达成' : result?.outcome === 'continue' ? '还有差距'
+        : result?.outcome === 'blocked' ? '待处理' : stateLabel(status)));
+      if (result?.evidence.length) details.push(...result.evidence.map(item => '证据  ' + item));
+      if (result?.gaps.length) details.push(...result.gaps.map(item => '差距  ' + item));
+    }
     return details.join('\n');
   }).join('\n\n'));
 }
@@ -297,10 +304,29 @@ async function mcpMaterial(context: Context, input: Input, name: string, args: R
   return show(report, [report.text, ...(report.resources ?? []).map(id => '资源 ' + id)].filter(Boolean).join('\n'));
 }
 
+function showGoal(goal: SessionGoal | null | undefined): Result {
+  if (!goal) return show(null, '当前会话没有目标');
+  const status = goal.checkingTurnId ? '正在检查目标'
+    : { active: '执行中', paused: '已暂停', blocked: '待处理', complete: '已完成' }[goal.status];
+  return show(goal, ['目标 · ' + status, goal.objective, goal.reason].filter(Boolean).join('\n'));
+}
+
 export const commands = [
   command('status', '', '显示运行端和当前工作区、会话、草稿、授权、模型状态'),
   command('login', '', '在官网授权登录墨伴账号', noArgs, undefined, [option('no-browser', '打印网址和短码，手动打开网页')]),
   command('logout', '', '退出本机运行端的墨伴账号'),
+  command('goal set', '<目标>', '在当前会话设定目标并开始执行', [1, many], async (context, input) => {
+    const session = context.needSession();
+    const objective = input.positional.join(' ');
+    const accepted = await context.call<Receipt>('goal.set', { session: session.id, text: objective,
+      model: context.modelContext().selection, requestId: randomUUID() });
+    return show(accepted, '已提交目标  ' + objective);
+  }),
+  command('goal show', '', '查看当前会话的目标及状态', noArgs, async context =>
+    showGoal(await context.call<SessionGoal | null>('goal.show', { session: context.needSession().id }))),
+  ...([['pause', '暂停目标'], ['resume', '继续目标'], ['clear', '清除目标']] as const).map(([action, label]) =>
+    command('goal ' + action, '', label, noArgs, async context =>
+      showGoal((await context.call<Session>('goal.' + action, { session: context.needSession().id })).goal))),
   command('terminal attach', '<ticket>', '将当前系统终端接入 Mokrew 终端会话，Ctrl+] 断开显示', one),
   command('terminal status', '', '查看外部终端的连接与待确认请求', noArgs, async c => {
     const state = await c.call('terminal.external.status');
@@ -441,7 +467,7 @@ export const commands = [
   }),
   command('session stop', '', '停止当前会话的活动轮次', noArgs, async context => {
     const session = context.needSession();
-    if (!session.activeTurnId) return show(sessionStatus(session), '当前会话没有活动轮次');
+    if (!session.activeTurnId && !checkingGoal(session)) return show(sessionStatus(session), '当前会话没有活动轮次');
     const updated = await context.call<Session>('session.stop', { session: session.id, turnId: session.activeTurnId });
     const status = sessionStatus(updated);
     return show(status, stateLabel(status.state));

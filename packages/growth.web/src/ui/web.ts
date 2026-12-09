@@ -355,7 +355,7 @@ export class Workbench {
   flushDraft(id: string, value = this.draft(id).value): Promise<WorkbenchRecord | null> {
     clearTimeout(this.pendingDrafts.get(id));
     this.pendingDrafts.delete(id);
-    const empty = !value.text && !value.references.length && !value.template && !value.permissionMode && !value.pendingRequestId;
+    const empty = !value.text && !value.references.length && !value.directive && !value.template && !value.permissionMode && !value.pendingRequestId;
     return this.persist('composer', id, this.recordScope(id), empty ? null : { ...value, references: parseReferences(value.references) });
   }
   acceptDraft(id: string): void {

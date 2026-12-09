@@ -114,7 +114,7 @@ export interface SessionTemplate { id: string; name: string; language?: string; 
 export const defaultPromptId = 'mokrew-default';
 export interface PromptTemplateVariable { name: string; type: string; description: string; example: string }
 export interface Source {
-  kind: 'user' | 'session';
+  kind: 'user' | 'session' | 'goal' | 'goal-check';
   sessionId?: string;
   turnId?: string;
 }
@@ -127,6 +127,7 @@ export interface Input {
   model?: ModelSelection;
   source: Source;
   entry?: import('./entries.js').EntryName;
+  directive?: 'goal';
   at: string;
 }
 export interface ResultView {
@@ -209,6 +210,26 @@ export interface AssistantStep {
 export interface SupplementStep { kind: 'supplement'; input: Input }
 export type Step = AssistantStep | SupplementStep;
 export interface Usage { input?: number; output?: number; total?: number }
+export interface GoalCheckResult {
+  outcome: 'complete' | 'continue' | 'blocked';
+  evidence: string[];
+  gaps: string[];
+}
+export interface GoalCheck {
+  sessionId: string;
+  turnId: string;
+  status: 'running' | 'complete' | 'stopped' | 'failed';
+  result?: GoalCheckResult;
+  steps?: Step[];
+}
+export interface SessionGoal {
+  id: string;
+  objective: string;
+  status: 'active' | 'paused' | 'blocked' | 'complete';
+  checkSessionId?: string;
+  checkingTurnId?: string;
+  reason?: string;
+}
 export interface Turn {
   id: string;
   input: Input;
@@ -223,6 +244,8 @@ export interface Turn {
   inputBudget?: number;
   usage?: Usage;
   retryRequestId?: string;
+  goalId?: string;
+  goalCheck?: GoalCheck;
   executionEntry?: import('./entries.js').EntryName;
   startedAt: string;
   endedAt?: string;
@@ -252,6 +275,8 @@ export interface Session {
   createdAt: string;
   updatedAt: string;
   parentId?: string;
+  goal?: SessionGoal;
+  goalChecker?: string;
   workspaceId?: string;
   archive?: { at: string; workspaceId?: string; workspaceName?: string };
   systemPrompt: string;
@@ -265,10 +290,12 @@ export interface Session {
   replacement?: { targetTurnId: string; input: Input };
   summaries?: HistorySummary[];
 }
-export function sessionPermissionMode(session: Pick<Session, 'permissionMode'>): PermissionMode {
+export function sessionPermissionMode(session: Pick<Session, 'permissionMode' | 'goalChecker'>): PermissionMode {
+  if (session.goalChecker) return 'read-only';
   const mode = session.permissionMode;
   return mode === 'full' || mode === 'approval' ? mode : 'read-only';
 }
+export function checkingGoal(session?: Pick<Session, 'goal'>): boolean { return Boolean(session?.goal?.checkingTurnId) }
 export function canAssociateWorkspace(session: Session): boolean {
   return !session.archive && !session.parentId && !session.activeTurnId && !session.queue.length
     && (!session.workspaceId || !session.turns.length);

@@ -61,6 +61,7 @@ function help(path: string[]) {
       '  status      查看当前工作区、会话、草稿、授权和模型状态',
       '  workspace   管理和切换工作区',
       '  session     切换或归档会话、查看内容、设置权限、模型和思考档位',
+      '  goal        设置、查看、暂停、继续或清除当前会话的目标',
       '  archive     列出、还原或删除归档会话',
       '  message     编辑及发送草稿',
       '  reference   管理草稿中的文件、目录和技能引用（ref）',
