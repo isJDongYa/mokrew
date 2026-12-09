@@ -504,7 +504,5 @@ export async function projectHistory(options: Options): Promise<{ messages: Mode
       plan = planCompression(projection, new Compression(history, options), size, goal, attempted);
     }
   }
-  if (size > limit) throw new DiagnosticError('context-budget',
-    `上下文估算 ${tokenEstimate(size)} token，超出模型输入预算 ${inputBudget} token${reason ? '。摘要失败：' + reason : ''}`);
   return { messages, summaries: history.summaries.map(piece => piece.value), warning: reason && size > trigger ? reason : undefined };
 }

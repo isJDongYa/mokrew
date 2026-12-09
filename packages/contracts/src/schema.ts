@@ -24,6 +24,8 @@ export interface ThinkingCapability {
   modes?: ('on' | 'off' | 'auto')[];
   budget?: { min?: number; max?: number };
   outputTokensByLevel?: Readonly<Record<string, number>>;
+  limitsByLevel?: Readonly<Record<string, { inputLimit?: number; outputLimit?: number }>>;
+  budgetOutsideOutput?: boolean;
   fields?: { level?: string; mode?: string; budget?: string };
 }
 export interface Thinking {
@@ -37,6 +39,8 @@ export interface Model {
   contextWindow?: number;
   inputLimit?: number;
   outputLimit?: number;
+  defaultOutputTokens?: number;
+  chatOutputLimitField?: 'max_completion_tokens' | 'max_tokens';
   vision?: boolean;
   thinking: ThinkingCapability;
 }

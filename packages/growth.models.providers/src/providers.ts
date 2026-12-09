@@ -1,4 +1,4 @@
-import type { ProviderEndpoint, ProviderModels } from '@mokrew/contracts/model-providers';
+import { ModelLimitError, type ProviderEndpoint, type ProviderModels } from '@mokrew/contracts/model-providers';
 import type { Model, ModelSelection, ThinkingCapability } from '@mokrew/contracts/schema';
 import { obj, str } from '@mokrew/contracts/json-values';
 import { DiagnosticError } from '@mokrew/contracts/diagnostics';
@@ -76,12 +76,22 @@ export function providerErrorMessage(payload: unknown, key?: string): string {
   return (key ? message.replaceAll(key, '[已隐藏]') : message).slice(0, 4096);
 }
 
+export function isContextLimitError(payload: unknown, message: string): boolean {
+  const body = obj(payload);
+  const error = obj(body.error ?? obj(body.response).error);
+  return [error.code, error.type].some(code => ['context_length_exceeded', 'max_context_length_exceeded', 'prompt_too_long'].includes(String(code)))
+    || /prompt (?:is )?too long|maximum context length is \d|input token count \([\d,]+\) exceeds/iu.test(message);
+}
+
 export async function requestFailure(response: Response, description: string, key?: string): Promise<Error> {
   const body = await response.text().catch(() => '');
   let payload: unknown = body;
   try { payload = JSON.parse(body) } catch { /* Preserve errors from servers that respond with plain text. */ }
   const reason = providerErrorMessage(payload, key);
   const status = response.status;
+  if ([400, 413, 422].includes(status) && isContextLimitError(payload, reason)) {
+    return new ModelLimitError('context', description + ' · ' + (reason || '模型服务报告上下文超限'));
+  }
   const quota = /insufficient[_ ]quota|quota[_ ]exceeded|billing|余额不足|额度耗尽/iu.test(
     [obj(obj(payload).error).code, obj(obj(payload).error).type, reason].join(' '));
   const configuration = quota || [400, 401, 403, 404, 422].includes(status);

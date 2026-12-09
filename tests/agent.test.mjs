@@ -323,6 +323,39 @@ test('a transient provider failure retries once before output and a partial repl
   assert.deepEqual(partial.turn.steps, []);
 });
 
+test('a truncated DeepSeek step grows its budget and keeps the committed tool result in the same turn', async t => {
+  const { runtime, folder } = runtimeFixture(t);
+  const workspace = await runtime.dispatch('workspace.add', { name: 'test1', path: folder });
+  const requests = [];
+  const url = await fakeProvider(t, body => {
+    requests.push(body);
+    if (requests.length === 1) return called('file_write', { path: 'budget.txt', mode: 'create', content: 'one write' });
+    if (requests.length === 2) return [
+      { choices: [{ delta: { content: 'Partial', tool_calls: [{ index: 0, id: 'partial', function: {
+        name: 'file_write', arguments: '{"path":"must-not-exist.txt"',
+      } }] }, finish_reason: 'length' }] },
+      { choices: [], usage: { prompt_tokens: 26_000, completion_tokens: 65_536 } },
+    ];
+    return text('Completed after budget recovery.');
+  });
+  await runtime.dispatch('provider.set', { id: 'ds', presetId: 'deepseek', url });
+  await runtime.dispatch('model.use', { provider: 'ds', modelId: 'deepseek-flash' });
+  const session = await runtime.dispatch('session.new', { name: 'Output budget', workspace: workspace.id, permissionMode: 'full' });
+  const sent = await runtime.dispatch('message.send', { session: session.id, text: 'Write the fixture and report the result.' });
+  const finished = await runtime.dispatch('message.wait', { requestId: sent.requestId });
+  assert.equal(finished.receipt.state, 'complete', finished.diagnostic?.message);
+  assert.equal(finished.turn.id, finished.receipt.turnId);
+  assert.equal((await runtime.dispatch('session.show', { id: session.id })).turns.length, 1);
+  assert.equal(finished.turn.steps[0].tools.length, 1);
+  assert.equal(finished.turn.steps[0].tools[0].result.ok, true);
+  assert.equal(finished.turn.steps[1].text, 'Completed after budget recovery.');
+  assert.deepEqual(requests.map(body => body.max_completion_tokens), [65_536, 65_536, 131_072]);
+  assert.deepEqual(requests[2].messages, requests[1].messages);
+  assert.equal(readFileSync(join(folder, 'budget.txt'), 'utf8'), 'one write');
+  assert.equal(existsSync(join(folder, 'must-not-exist.txt')), false);
+  assert.deepEqual(runtime.snapshot().diagnostics.notices, []);
+});
+
 test('restarting removes legacy notices from turns, summary caches and stored collaboration output', async t => {
   const { runtime, folder } = runtimeFixture(t);
   const url = await fakeProvider(t, () => text('Original conversation evidence.'));
@@ -485,13 +518,13 @@ test('custom providers persist multiple model definitions and use each model’s
   };
   await chooseModel('team/review', { level: 'Deep-Review' });
   assert.deepEqual(await send('Explicit custom level'), { id: 'team/review', level: 'Deep-Review' });
-  assert.equal(requests.at(-1).max_completion_tokens, 8192);
-  assert.equal((await lastTurn()).inputBudget, 116_208);
+  assert.equal(requests.at(-1).max_completion_tokens, 32_000);
+  assert.equal((await lastTurn()).inputBudget, 92_400);
   await chooseModel('team/review', { level: 'Deep-Review', budget: 12_000 });
   await send('Fixed thinking budget');
   assert.equal(requests.at(-1).thinking_budget, 12_000);
-  assert.equal(requests.at(-1).max_completion_tokens, 13_024);
-  assert.equal((await lastTurn()).inputBudget, 111_376);
+  assert.equal(requests.at(-1).max_completion_tokens, 32_000);
+  assert.equal((await lastTurn()).inputBudget, 92_400);
   assert.deepEqual((await chooseModel('team/speed')).thinking, { level: 'fast-lane' });
   assert.deepEqual(await send('First level of the new model'), { id: 'team/speed', level: 'fast-lane' });
   assert.equal(requests.at(-1).max_completion_tokens, 2000);
@@ -2537,8 +2570,11 @@ test('Agent reads an externalized read-only tool result through file_read on dem
   const source = '完整结果🙂 '.repeat(1000);
   writeFileSync(join(folder, 'wide.txt'), source);
   const pages = [];
+  const budgets = [];
   let resource;
   const url = await fakeProvider(t, body => {
+    if (!body.tools) return text('The test summarizer did not return structured output.');
+    budgets.push(body.max_completion_tokens);
     const last = body.messages.at(-1);
     assert.ok(body.tools.some(tool => tool.function.name === 'file_read'));
     assert.ok(!body.tools.some(tool => tool.function.name === 'resource_read'));
@@ -2560,10 +2596,11 @@ test('Agent reads an externalized read-only tool result through file_read on dem
   });
   await choose(runtime, url);
   const request = await runtime.dispatch('message.send', { text: 'Read the result as needed.', workspace: workspace.id });
-  const { turn, receipt } = await runtime.sessions.waitRequest(request.requestId, wait(), true);
-  assert.equal(receipt.state, 'complete', turn.error);
+  const { turn, receipt, diagnostic } = await runtime.dispatch('message.wait', { requestId: request.requestId }, wait());
+  assert.equal(receipt.state, 'complete', diagnostic?.message ?? 'Externalized result read did not complete');
   assert.equal(turn.steps.at(-1).text, 'Read the complete result.');
   assert.ok(pages.length > 1);
+  assert.ok(budgets.at(-1) < budgets[0]);
 });
 
 test('large command stdout and stderr are retained before a failing result is returned', async t => {

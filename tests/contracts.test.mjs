@@ -8,6 +8,7 @@ import { complete, requestBudget, requestFor } from '../dist/tree/node_modules/@
 import { catalogModels, modelRequestPath, providerCatalog } from '../dist/tree/node_modules/@mokrew/growth.models.providers/dist/catalog.js';
 import { validateSelection } from '../dist/tree/node_modules/@mokrew/growth.models.providers/dist/providers.js';
 import { DiagnosticError } from '../dist/tree/node_modules/@mokrew/contracts/dist/diagnostics.js';
+import { ModelLimitError } from '../dist/tree/node_modules/@mokrew/contracts/dist/model-providers.js';
 import { confirmSubmission, prepareSubmission, SessionDiagnosticView, submittingDraft } from '../dist/tree/node_modules/@mokrew/workbench/dist/session-ui.js';
 import { archivedSessionTreeRows, changeLayout, extent, initialLayout, menuRect, sessionTreeRows, showSession, syncSessionTabs, tabKey, validLayout, visibleDocks, withDefaultDocks } from '../dist/tree/node_modules/@mokrew/workbench/dist/workbench.js';
 import { changeWindowLayout, displayedDocks, dockNumbers, importWindowLayout, initialWindowLayout,
@@ -186,16 +187,20 @@ test('prompt templates render named variables and nested conditionals with local
 test('model request budgets apply the actual output cap and independent input limit', () => {
   const model = { id: 'fixture', label: 'Fixture', contextWindow: 128_000, inputLimit: 120_000, outputLimit: 32_000,
     thinking: { outputTokensByLevel: { high: 16_384 } } };
-  assert.deepEqual(requestBudget(budgetEndpoint, model), { inputBudget: 116_208, outputBudget: 8192 });
+  assert.deepEqual(requestBudget(budgetEndpoint, model), { inputBudget: 92_400, outputBudget: 32_000 });
   assert.deepEqual(requestBudget(budgetEndpoint, model, { level: 'high' }), { inputBudget: 108_016, outputBudget: 16_384 });
   assert.deepEqual(requestBudget(budgetEndpoint, model, undefined, { outputTokens: 40_000 }),
     { inputBudget: 92_400, outputBudget: 32_000 });
   assert.deepEqual(requestBudget(budgetEndpoint, { ...model, contextWindow: undefined, inputLimit: 64_000 }, { level: 'high' }),
-    { inputBudget: 62_080, outputBudget: 16_000 });
+    { inputBudget: 62_080, outputBudget: 16_384 });
   assert.deepEqual(requestBudget(budgetEndpoint, { ...model, contextWindow: 8192, inputLimit: undefined }),
     { inputBudget: 5898, outputBudget: 2048 });
   assert.deepEqual(requestBudget(budgetEndpoint, { id: 'unknown', label: 'Unknown', thinking: {} }),
-    { inputBudget: 27_688, outputBudget: 4096 });
+    { inputBudget: 23_592, outputBudget: 8192 });
+  assert.deepEqual(requestBudget(budgetEndpoint, model, { level: 'high' }, { inputTokens: 115_000 }),
+    { inputBudget: 115_000, outputBudget: 9400 });
+  assert.throws(() => requestBudget(budgetEndpoint, model, undefined, { inputTokens: 117_000 }),
+    { code: 'context-budget' });
 
   const anthropic = { url: 'https://api.anthropic.com/v1', protocol: 'anthropic-messages' };
   const thinking = { budget: 12_000 };
@@ -204,8 +209,79 @@ test('model request budgets apply the actual output cap and independent input li
   const { body } = requestFor(anthropic, model, { select: { thinking }, system: '', messages: [], tools: [], budget: summary.outputBudget });
   assert.equal(body.max_tokens, 12_512);
   assert.deepEqual(body.thinking, { type: 'enabled', budget_tokens: 12_000 });
-  assert.deepEqual(requestBudget(anthropic, model, { ...thinking, mode: 'auto' }), { inputBudget: 116_208, outputBudget: 8192 });
+  assert.deepEqual(requestBudget(anthropic, model, { ...thinking, mode: 'auto' }), { inputBudget: 92_400, outputBudget: 32_000 });
   assert.throws(() => requestBudget(anthropic, model, thinking, { outputTokens: 12_000 }), /无法容纳思考额度/);
+});
+
+test('DeepSeek reserves the documented generation allowance for the selected thinking setting', () => {
+  const endpoint = providerCatalog.presets.find(preset => preset.id === 'deepseek');
+  const flash = endpoint.models.find(model => model.id === 'deepseek-flash');
+  assert.equal(flash.contextWindow, 1_048_576);
+  assert.equal(flash.outputLimit, 393_216);
+  for (const [thinking, outputBudget] of [[undefined, 65_536], [{ level: 'low' }, 65_536], [{ level: 'high' }, 65_536],
+    [{ level: 'max' }, 131_072], [{ level: 'none' }, 8192], [{ mode: 'off' }, 8192]]) {
+    const planned = requestBudget(endpoint, flash, thinking, { inputTokens: 26_000 });
+    assert.deepEqual(planned, { inputBudget: flash.contextWindow - 16_000 - outputBudget, outputBudget });
+    const { body } = requestFor(endpoint, flash, { ...base, select: { ...selection, thinking }, budget: planned.outputBudget });
+    assert.equal(body.max_tokens, outputBudget);
+    assert.equal(body.stream_options.include_usage, true);
+  }
+  assert.equal(requestBudget(endpoint, flash, undefined, { outputTokens: 400_000 }).outputBudget, 393_216);
+  assert.equal(requestBudget(endpoint, flash, undefined, { summaryTokens: 512 }).outputBudget, 65_536);
+  assert.equal(requestBudget(endpoint, flash, { level: 'none' }, { summaryTokens: 512 }).outputBudget, 512);
+});
+
+test('built-in model budgets use provider-specific limits and the supported request field', () => {
+  const cases = [
+    ['kimi', 'kimi-k3', 901_504, 131_072, body => body.max_completion_tokens],
+    ['qwen', 'qwen3.8-max', 852_928, 131_072, body => body.max_completion_tokens],
+    ['glm', 'glm-5.3-flash', 918_464, 65_536, body => body.max_tokens],
+    ['minimax', 'MiniMax-M4', 952_000, 32_000, body => body.max_tokens],
+    ['openai', 'gpt-5.4-mini', 263_840, 32_000, body => body.max_output_tokens],
+    ['anthropic', 'claude-sonnet-5-5', 952_000, 32_000, body => body.max_tokens],
+    ['gemini', 'gemini-3.5-flash-lite', 1_032_576, 65_536, body => body.generationConfig.maxOutputTokens],
+    ['spark', 'generalv3.5', 7946, 4096, body => body.max_tokens],
+    ['groq', 'openai/gpt-oss-120b', 95_139, 32_000, body => body.max_completion_tokens],
+  ];
+  for (const [id, modelId, inputBudget, outputBudget, outputField] of cases) {
+    const endpoint = providerCatalog.presets.find(preset => preset.id === id);
+    const model = endpoint.models.find(model => model.id === modelId);
+    assert.deepEqual(requestBudget(endpoint, model), { inputBudget, outputBudget }, id);
+    assert.equal(outputField(requestFor(endpoint, model, { ...base, budget: outputBudget }).body), outputBudget, id);
+  }
+  for (const [id, modelId, expected] of [
+    ['groq', 'openai/gpt-oss-120b', 65_536], ['cerebras', 'gpt-oss-120b', 40_960],
+  ]) {
+    const endpoint = providerCatalog.presets.find(preset => preset.id === id);
+    const model = endpoint.models.find(model => model.id === modelId);
+    assert.equal(requestBudget(endpoint, model, undefined, { outputTokens: 100_000 }).outputBudget, expected);
+  }
+});
+
+test('Qwen applies the selected mode ceiling and SiliconFlow reserves thinking separately from the answer', () => {
+  for (const id of ['qwen', 'qwen-token-plan']) {
+    const endpoint = providerCatalog.presets.find(preset => preset.id === id);
+    const model = endpoint.models.find(model => model.id === 'qwen4-max');
+    const thinking = { mode: 'off' };
+    const disabled = requestBudget(endpoint, model, thinking, { outputTokens: 400_000 });
+    assert.equal(requestBudget(endpoint, model).outputBudget, 262_144);
+    assert.deepEqual(disabled, { inputBudget: 852_928, outputBudget: 131_072 });
+    assert.equal(requestBudget(endpoint, { ...model, outputLimit: 16_000 }, thinking).outputBudget, 16_000);
+    const { body } = requestFor(endpoint, model, { ...base, select: { ...selection, thinking }, budget: disabled.outputBudget });
+    assert.equal(body.enable_thinking, false);
+    assert.equal(body.max_completion_tokens, 131_072);
+    assert.equal(body.max_tokens, undefined);
+  }
+  const endpoint = providerCatalog.presets.find(preset => preset.id === 'siliconflow');
+  const model = endpoint.models[0];
+  assert.deepEqual(requestBudget(endpoint, model), { inputBudget: 69_744, outputBudget: 24_558 });
+  assert.deepEqual(requestBudget(endpoint, model, { mode: 'off' }), { inputBudget: 95_070, outputBudget: 32_000 });
+  const thinking = { mode: 'on', budget: 4000 };
+  const { inputBudget, outputBudget } = requestBudget(endpoint, model, thinking, { inputTokens: 120_000 });
+  assert.deepEqual({ inputBudget, outputBudget }, { inputBudget: 120_000, outputBudget: 3070 });
+  const { body } = requestFor(endpoint, model, { ...base, select: { ...selection, thinking }, budget: outputBudget });
+  assert.equal(body.max_tokens, 3070);
+  assert.equal(body.thinking_budget, 4000);
 });
 
 test('workspace files recognize image and PDF signatures and keep legacy text data when saving', () => {
@@ -376,6 +452,34 @@ function events(...frames) {
   return new Response(frames.map(event => 'data: ' + JSON.stringify(event) + '\n\n').join(''),
     { headers: { 'content-type': 'text/event-stream' } });
 }
+
+test('generation limits preserve final usage before discarding partial model steps across protocols', async () => {
+  const cases = [
+    ['openai-chat', 'length', [
+      { choices: [{ finish_reason: 'length' }] },
+      { choices: [], usage: { prompt_tokens: 2030, completion_tokens: 1000 } },
+    ]],
+    ['openai-responses', 'length', [
+      { type: 'response.incomplete', response: { incomplete_details: { reason: 'max_output_tokens' },
+        usage: { input_tokens: 2030, output_tokens: 1000 } } },
+    ]],
+    ['anthropic-messages', 'output', [
+      { type: 'message_start', message: { usage: { input_tokens: 30, cache_read_input_tokens: 2000 } } },
+      { type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: 'partial', name: 'file_write', input: {} } },
+      { type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: '{"path":' } },
+      { type: 'content_block_stop', index: 0 },
+      { type: 'message_delta', delta: { stop_reason: 'max_tokens' }, usage: { output_tokens: 1000 } },
+    ]],
+    ['gemini-generate', 'output', [
+      { candidates: [{ finishReason: 'MAX_TOKENS' }],
+        usageMetadata: { promptTokenCount: 2030, candidatesTokenCount: 200, thoughtsTokenCount: 800 } },
+    ]],
+  ];
+  for (const [protocol, limit, frames] of cases) {
+    await assert.rejects(complete(provider(protocol), undefined, model, base, async () => events(...frames)),
+      error => error instanceof ModelLimitError && error.limit === limit && error.usage.input === 2030 && error.usage.output === 1000);
+  }
+});
 
 const protocols = [
   {
@@ -865,7 +969,11 @@ test('history plans past the 88% waterline and uses one raw or mixed request to 
   assert.equal(rawAgain.length, 1);
   assert.match(rawAgain[0], /\[RAW HISTORY\][\s\S]*marker-0/);
   assert.deepEqual(rebuilt.summaries.at(-1).sourceSummaries, []);
-  const tooLarge = turn(0, true, 12000);
+  const large = turn(0, true, 12000);
+  const narrow = await builder.build({ ...session, turns: [large], activeTurnId: 'turn-0' }, selected, target, [], signal, summarize);
+  assert.ok(narrow.outputBudget < model.outputLimit);
+  assert.equal(narrow.estimate + narrow.outputBudget + Math.ceil(model.contextWindow * .03), model.contextWindow);
+  const tooLarge = turn(0, true, 15000);
   await assert.rejects(builder.build({ ...session, turns: [tooLarge], activeTurnId: 'turn-0' }, selected, target, [], signal, summarize), /超出模型输入预算/);
   await assert.rejects(builder.build(sessionOf(15), selected, target, [], signal, async () => ({ text: 'invalid output', calls: [] })), /摘要失败/);
   assert.equal(session.turns[0].input.text, 'marker-0');
@@ -986,6 +1094,37 @@ test('provider input usage calibrates the conversation and compression budgets i
   await agent.request(() => session, selected, signal, ready, {});
   assert.deepEqual(factors, [{ conversation: 1, compression: 1 }, { conversation: 2, compression: 3 }]);
   assert.equal(values[1], values[0] * 2);
+});
+
+test('a provider context overflow replans the input once with the existing history compressor', async () => {
+  const { Agent } = await import('../dist/tree/node_modules/@mokrew/growth.agent/dist/agent.js');
+  const { ContextBuilder } = await import('../dist/tree/node_modules/@mokrew/growth.agent/dist/context.js');
+  const { compressionSystemPrompt } = await import('../dist/tree/node_modules/@mokrew/growth.agent/dist/history-compression.js');
+  const smallWindow = { ...model, contextWindow: 7000, outputLimit: 1200 };
+  const turns = Array.from({ length: 9 }, (_, index) => ({ id: 'turn-' + index, status: index === 8 ? 'running' : 'complete',
+    steps: [], input: { prompt: 'Evidence ' + 'x'.repeat(index === 8 ? 100 : 1000), source: { kind: 'user' }, references: [] } }));
+  const session = { systemPrompt: 'Task', activeTurnId: 'turn-8', turns };
+  const requests = [];
+  let summaries = 0;
+  const agent = new Agent(new ContextBuilder({}, fixtureSystemPrompt), { prepareRequest: () => ({
+    ...contextTarget(smallWindow),
+    request: async options => complete(budgetEndpoint, undefined, smallWindow, options, async (_url, request) => {
+      const body = JSON.parse(request.body);
+      if (body.messages[0].content === compressionSystemPrompt) {
+        summaries++;
+        return events({ choices: [{ finish_reason: 'stop', message: { content: '{"points":["Evidence verified"],"summary":"Keep the result."}' } }] });
+      }
+      requests.push(body);
+      if (requests.length === 1) return Response.json({ error: { code: 'context_length_exceeded', message: 'Request exceeds context' } }, { status: 400 });
+      return events({ choices: [{ finish_reason: 'stop', message: { content: 'Completed with a smaller input.' } }] });
+    }),
+  }) }, {}, { requestCatalogue: async () => ({ tools: [], bindings: new Map() }) });
+  const result = await agent.request(() => session, selection, base.signal, () => {}, {});
+  assert.equal(result.text, 'Completed with a smaller input.');
+  assert.equal(requests.length, 2);
+  assert.equal(requests[1].max_completion_tokens, requests[0].max_completion_tokens);
+  assert.ok(JSON.stringify(requests[1].messages).length < JSON.stringify(requests[0].messages).length);
+  assert.ok(summaries > 0);
 });
 
 test('a failed Growth start releases its newly created dependencies in reverse order', async () => {

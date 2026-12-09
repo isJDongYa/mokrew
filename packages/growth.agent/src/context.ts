@@ -105,13 +105,20 @@ export class ContextBuilder {
     const current = { turn, input: turn?.steps.findLast(step => step.kind === 'supplement')?.input ?? turn?.input,
       mode: sessionPermissionMode(session) };
     const { model } = target;
-    const { inputBudget, outputBudget } = target.budget(output === undefined ? undefined : { outputTokens: output });
+    const sizeOf = (messages: ModelMessage[]) => Math.ceil(estimate(system, messages, tools) * estimates.conversation);
+    const requestBudget = (messages: ModelMessage[], outputTokens: number | undefined, compressionFailure?: string) => {
+      const inputTokens = sizeOf(messages);
+      try {
+        return { estimate: inputTokens, ...target.budget({ inputTokens, outputTokens }) };
+      } catch (error) {
+        if (!compressionFailure || !(error instanceof DiagnosticError) || error.code !== 'context-budget') throw error;
+        throw new DiagnosticError(error.code, error.message + '。摘要失败，' + compressionFailure);
+      }
+    };
     if (session.goalChecker && active) {
       const messages = this.history({ ...session, turns: [active] }, select, { ...current, input: undefined }, false, () => {})
         .flatMap(block => block.messages);
-      const size = estimate(system, messages, tools);
-      if (size > inputBudget) throw new DiagnosticError('model-configuration', '目标检查的单轮内容超出模型输入预算');
-      return { system, messages, estimate: Math.ceil(size * estimates.conversation), inputBudget, outputBudget, summaries: [], warnings: [] };
+      return { system, messages, ...requestBudget(messages, output), summaries: [], warnings: [] };
     }
     if (model.vision === false) {
       const scope = { workspaceId: session.workspaceId, sessionId: session.id };
@@ -122,6 +129,8 @@ export class ContextBuilder {
     }
     let withheldImage = false;
     const blocks = this.history(session, select, current, model.vision !== false, () => { withheldImage = true });
+    const required = blocks.filter(block => block.priority === 3).flatMap(block => block.messages);
+    const { inputBudget, outputBudget } = requestBudget(required, output);
     const { messages, summaries, warning } = await projectHistory({ session, select, signal, system, tools, blocks,
       inputBudget, compressionBudget: summaryTokens => target.budget({ summaryTokens }),
       outputLimit: Math.min(outputBudget, 1500), request: summarize, estimates });
@@ -130,7 +139,6 @@ export class ContextBuilder {
       message: '工具已生成图像。当前模型不支持图像，可在工具详情查看。' });
     if (warning) warnings.push({ code: 'history-compression', level: 'warning',
       message: '本轮沿用可用历史，未能完成压缩 · ' + warning });
-    return { system, messages, estimate: Math.ceil(estimate(system, messages, tools) * estimates.conversation),
-      inputBudget, outputBudget, summaries, warnings };
+    return { system, messages, ...requestBudget(messages, outputBudget, warning), summaries, warnings };
   }
 }

@@ -3,6 +3,7 @@ import type { Models } from '@mokrew/growth.models/models';
 import type { ContextOptions, ModelSelection, Session } from '@mokrew/contracts/schema';
 import { sessionPermissionMode, turnEntry } from '@mokrew/contracts/schema';
 import { DiagnosticError, diagnosticMessage } from '@mokrew/contracts/diagnostics';
+import { ModelLimitError } from '@mokrew/contracts/model-providers';
 import type { ToolKit } from '@mokrew/growth.tools/toolkit';
 import type { ToolContext } from '@mokrew/contracts/tool';
 import { calibrate, estimate, type InputEstimate } from './context-size.js';
@@ -30,11 +31,13 @@ export class Agent {
     const estimates = this.inputEstimates.get(key) ?? { conversation: 1, compression: 1 };
     this.inputEstimates.set(key, estimates);
     let session = readSession();
+    let outputTokens = output.budget;
+    let recovery: { error: ModelLimitError; context: boolean; input: number; output: number; factor: number } | undefined;
     for (;;) {
       const mode = sessionPermissionMode(session);
       const turn = session.turns.find(turn => turn.id === session.activeTurnId);
       const entry = turn && turnEntry(turn);
-      const { inputBudget } = target.budget(output.budget === undefined ? undefined : { outputTokens: output.budget });
+      const { inputBudget } = target.budget({ outputTokens });
       const { tools, bindings } = await this.catalogue.requestCatalogue({ mode, session, entry, inputBudget }, signal);
       const context = await this.context.build(session, selection, target, tools, signal, async options => {
         const reply = await requestModelAttempt(target.request, options);
@@ -42,7 +45,7 @@ export class Agent {
           estimates.compression = calibrate(estimates.compression, estimate(options.system, options.messages, options.tools), reply.usage.input);
         }
         return reply;
-      }, { ...estimates }, output.budget);
+      }, { ...estimates, conversation: Math.max(estimates.conversation, recovery?.factor ?? 1) }, outputTokens);
       signal.throwIfAborted();
       const latest = readSession();
       // History compression can wait on another model request while the user changes the mode.
@@ -50,14 +53,37 @@ export class Agent {
         session = { ...latest, summaries: context.summaries };
         continue;
       }
+      const size = estimate(context.system, context.messages, tools);
+      if (recovery && (recovery.context ? size >= recovery.input && context.outputBudget >= recovery.output
+        : context.outputBudget <= recovery.output)) throw recovery.error;
       ready(context);
-      const reply = await requestModelAttempt(target.request, {
-        select: selection, system: context.system, messages: context.messages, tools, signal, ...output, budget: context.outputBudget,
-      }, onRetry);
-      if (reply.usage?.input !== undefined) {
-        estimates.conversation = calibrate(estimates.conversation, estimate(context.system, context.messages, tools), reply.usage.input);
+      try {
+        const reply = await requestModelAttempt(target.request, {
+          select: selection, system: context.system, messages: context.messages, tools, signal, ...output, budget: context.outputBudget,
+        }, onRetry);
+        estimates.conversation = calibrate(estimates.conversation, size, reply.usage?.input);
+        return { ...reply, calls: reply.calls.map(call => ({ ...call, binding: bindings.get(call.name) })) };
+      } catch (error) {
+        if (!(error instanceof ModelLimitError) || recovery) throw error;
+        const reported = error.usage;
+        const input = reported?.input ?? (reported?.total !== undefined && reported.output !== undefined
+          ? reported.total - reported.output : undefined);
+        estimates.conversation = calibrate(estimates.conversation, size, input);
+        const estimatedInput = Math.max(context.estimate, input ?? 0);
+        const windowExhausted = error.limit === 'context' || (error.limit === 'length'
+          && estimatedInput >= context.inputBudget && (reported?.output ?? 0) < context.outputBudget);
+        if (!windowExhausted) {
+          const expanded = target.budget({ inputTokens: estimatedInput,
+            outputTokens: Math.min(Number.MAX_SAFE_INTEGER, context.outputBudget * 2) }).outputBudget;
+          if (expanded <= context.outputBudget) throw error;
+          outputTokens = expanded;
+        }
+        // A confirmed context overflow requires projection even when the provider does not return usage.
+        recovery = { error, context: windowExhausted, input: size, output: context.outputBudget,
+          factor: windowExhausted ? (context.inputBudget + 1) / size : 1 };
+        onRetry?.();
+        session = { ...readSession(), summaries: context.summaries };
       }
-      return { ...reply, calls: reply.calls.map(call => ({ ...call, binding: bindings.get(call.name) })) };
     }
   }
   async title(text: string, selection: ModelSelection,

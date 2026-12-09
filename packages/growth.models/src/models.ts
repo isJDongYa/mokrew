@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { ManagedCredentialEnvironment } from '@mokrew/contracts/environment';
 import { integer, obj } from '@mokrew/contracts/json-values';
-import type { CustomModelConfig, ModelOutputRequest, ModelProviders } from '@mokrew/contracts/model-providers';
+import type { CustomModelConfig, ModelBudgetRequest, ModelProviders } from '@mokrew/contracts/model-providers';
 import type { ContextOptions, Model, ModelSelection, Provider, Thinking } from '@mokrew/contracts/schema';
 import { named, optionalString, providerModels, record, selectedModel, selectedProviderId, string, withDefaultThinking } from '@mokrew/contracts/schema';
 import type { Store } from '@mokrew/storage';
@@ -104,6 +104,7 @@ export class Models {
           inputLimit: inputLimit ?? saved?.inputLimit ?? model.inputLimit,
           outputLimit: outputLimit ?? saved?.outputLimit ?? model.outputLimit,
           thinking: { fields: model.thinking.fields, levels, defaultLevel: levels[0], outputTokensByLevel: model.thinking.outputTokensByLevel,
+            limitsByLevel: model.thinking.limitsByLevel, budgetOutsideOutput: model.thinking.budgetOutsideOutput, budget: model.thinking.budget,
             reasoning: levels.length > 0 || model.thinking.reasoning, adjustable: levels.length > 0 },
         };
       });
@@ -303,7 +304,7 @@ export class Models {
     const model = this.adapters.resolveModel(this.withCatalog(provider), selection);
     return {
       model,
-      budget: (output?: ModelOutputRequest) => this.adapters.requestBudget(provider, model, selection.thinking, output),
+      budget: (request?: ModelBudgetRequest) => this.adapters.requestBudget(provider, model, selection.thinking, request),
       request: (options: ContextOptions) => this.adapters.request(provider, key === undefined ? this.keyFor(provider) : key || undefined,
         model, { ...options, select: selection }),
     };

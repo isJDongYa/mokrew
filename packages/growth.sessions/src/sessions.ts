@@ -934,12 +934,14 @@ export class Sessions {
     }
     const stream: ModelOutput = { turnId: turn.id, text: '' };
     const reply = await this.agent.request(() => this.live(session.id), selection, signal, context => {
+      stream.text = '';
+      stream.reasoning = undefined;
+      this.streams.set(session.id, stream);
       this.change(session.id, turn.id, (_next, live, active) => {
         live.summaries = context.summaries;
         active.estimate = context.estimate;
         active.inputBudget = context.inputBudget;
       });
-      this.streams.set(session.id, stream);
       for (const warning of context.warnings) this.notify(session, turn, warning);
     }, {
       onDelta: delta => {

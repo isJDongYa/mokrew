@@ -1,11 +1,11 @@
 import { jsonFrames } from '@mokrew/contracts/streams';
 import { randomUUID } from 'node:crypto';
 import { DiagnosticError, diagnosticMessage } from '@mokrew/contracts/diagnostics';
-import type { ModelOutputRequest, ModelRequestBudget, ProviderEndpoint } from '@mokrew/contracts/model-providers';
+import { ModelLimitError, type ModelBudgetRequest, type ModelRequestBudget, type ProviderEndpoint } from '@mokrew/contracts/model-providers';
 import type { ContextOptions, Model, ModelCall, ModelMessage, ModelReply, Thinking, ToolResult, Usage } from '@mokrew/contracts/schema';
 import { joinReasoning, reasoningFromContinuation, reasoningParts } from '@mokrew/contracts/model-reasoning';
 import { modelRequestPath } from './catalog.js';
-import { apiUrl, endpoint, headersFor, providerErrorMessage, requestFailure, serviceOf } from './providers.js';
+import { apiUrl, endpoint, headersFor, isContextLimitError, providerErrorMessage, requestFailure, serviceOf } from './providers.js';
 import { array, integer, obj, str } from '@mokrew/contracts/json-values';
 import type { Obj } from '@mokrew/contracts/json-values';
 
@@ -67,26 +67,42 @@ function applyThinking(body: Obj, provider: ProviderEndpoint, model: Model, thin
 }
 
 export function requestBudget(provider: ProviderEndpoint, model: Model, thinking?: Thinking,
-  request?: ModelOutputRequest): ModelRequestBudget {
-  const inputLimit = model.inputLimit ?? Infinity;
-  const window = model.contextWindow ?? (model.inputLimit === undefined ? 32_768 : Infinity);
-  const capacity = Math.min(inputLimit, window);
+  request?: ModelBudgetRequest): ModelRequestBudget {
+  const level = thinking?.mode === 'off' ? 'none' : thinking?.level ?? model.thinking.defaultLevel;
+  const limits = model.thinking.limitsByLevel?.[level ?? 'default'] ?? model.thinking.limitsByLevel?.default;
+  const inputLimit = Math.min(limits?.inputLimit ?? Infinity, model.inputLimit ?? Infinity);
+  const contextWindow = model.contextWindow ?? (inputLimit === Infinity ? 32_768 : Infinity);
+  const capacity = Math.min(inputLimit, contextWindow);
   const safety = Math.min(16_000, Math.ceil(capacity * .03));
 
-  const fixedThinking = applyThinking({}, provider, model, thinking);
+  // Some compatible APIs cap the visible answer and thinking independently.
+  const thinkingOutsideOutput = provider.protocol === 'openai-chat' && model.thinking.budgetOutsideOutput;
+  const thinkingReserve = thinkingOutsideOutput && level !== 'none' ? thinking?.budget ?? model.thinking.budget?.max ?? 0 : 0;
+  const window = contextWindow - thinkingReserve;
+  const fixedThinking = thinkingOutsideOutput ? 0 : applyThinking({}, provider, model, thinking);
   const minimum = provider.protocol === 'openai-responses' && serviceOf(apiUrl(provider.url)) === 'openai' ? 16 : 1;
-  const recommended = thinking?.level && thinking.mode !== 'off'
-    ? integer(model.thinking.outputTokensByLevel?.[thinking.level]) : undefined;
-  const automatic = Math.min(recommended ?? (model.outputLimit === undefined ? 4096 : 8192), Math.floor(capacity / 4));
-  const target = request ? ('summaryTokens' in request ? request.summaryTokens + fixedThinking : request.outputTokens)
-    : Math.max(automatic, fixedThinking > 0 ? fixedThinking + 1024 : minimum);
+  const documented = model.thinking.outputTokensByLevel?.[level ?? 'default'] ?? model.defaultOutputTokens;
+  // OpenCode and Claude Code use 32,000 for unknown models. Leave room for input in small shared windows.
+  const automatic = documented ?? Math.min(32_000, Math.floor(window / 4));
+  const target = request?.summaryTokens === undefined
+    ? request?.outputTokens ?? Math.max(automatic, fixedThinking > 0 ? fixedThinking + 1024 : minimum)
+    : Math.max(request.summaryTokens + fixedThinking,
+      fixedThinking === 0 && level !== 'none' && model.thinking.reasoning ? documented ?? 0 : 0);
   if (!Number.isSafeInteger(target) || target < 1) throw new Error('模型请求输出预算需要是正整数');
 
-  const outputBudget = Math.min(Math.max(minimum, target), model.outputLimit ?? Infinity, window - safety - 1);
-  const inputBudget = Math.min(inputLimit, window - outputBudget) - safety;
-  if (outputBudget < minimum || inputBudget < 1) throw new Error('模型上下文预算无效');
-  if (outputBudget <= fixedThinking) throw new Error(`模型输出预算 ${outputBudget} token 无法容纳思考额度 ${fixedThinking} token 和正文`);
-  return { inputBudget, outputBudget };
+  const maxOutput = Math.min(limits?.outputLimit ?? Infinity, model.outputLimit ?? Infinity, window - safety - 1);
+  if (maxOutput < minimum) throw new DiagnosticError('model-configuration', '模型上下文预算无效');
+  const reserved = Math.min(Math.max(minimum, target), maxOutput);
+  if (reserved <= fixedThinking) {
+    throw new DiagnosticError('model-configuration', `模型输出预算无法容纳思考额度 ${fixedThinking} token 和正文`);
+  }
+  const inputTokens = request?.inputTokens ?? 1;
+  const maxInput = Math.min(inputLimit, window - Math.max(minimum, fixedThinking + 1)) - safety;
+  if (inputTokens > maxInput) {
+    throw new DiagnosticError('context-budget', `上下文估算 ${inputTokens} token，超出模型输入预算 ${maxInput} token`);
+  }
+  const outputBudget = Math.min(reserved, window - safety - inputTokens);
+  return { inputBudget: Math.min(inputLimit, window - outputBudget) - safety, outputBudget };
 }
 
 function toolText(result: ToolResult): string {
@@ -199,7 +215,7 @@ export function requestFor(provider: ProviderEndpoint, model: Model, options: Co
         tools: tools.length ? tools.map(tool => ({ type: 'function', ...tool })) : undefined };
       break;
     case 'anthropic-messages':
-      body = { model: model.id, stream: true, max_tokens: max ?? 4096, system,
+      body = { model: model.id, stream: true, max_tokens: max ?? requestBudget(provider, model, options.select.thinking).outputBudget, system,
         messages: anthropicMessages(messages), tools: tools.length ? tools.map(tool => ({
           name: tool.name, description: tool.description, input_schema: tool.parameters,
         })) : undefined };
@@ -215,8 +231,11 @@ export function requestFor(provider: ProviderEndpoint, model: Model, options: Co
   applyThinking(body, provider, model, options.select.thinking);
   const url = endpoint(provider, modelRequestPath(provider.protocol, model.id));
   const service = serviceOf(url);
-  if (provider.protocol === 'openai-chat' && max !== undefined) {
-    body[['openai', 'azure', 'compatible'].includes(service) ? 'max_completion_tokens' : 'max_tokens'] = max;
+  if (provider.protocol === 'openai-chat') {
+    const field = model.chatOutputLimitField
+      ?? (['openai', 'azure', 'compatible', 'kimi', 'groq', 'cerebras'].includes(service) ? 'max_completion_tokens' : 'max_tokens');
+    if (max !== undefined) body[field] = max;
+    if (service === 'openai' || service === 'deepseek') body.stream_options = { include_usage: true };
   }
   const thinking = options.select.thinking;
   if (options.onReasoning && thinking?.mode !== 'off' && thinking?.level !== 'none' && thinking?.budget !== 0) {
@@ -235,9 +254,14 @@ export function requestFor(provider: ProviderEndpoint, model: Model, options: Co
 function usageOf(value: unknown): Usage | undefined {
   const raw = obj(value);
   const input = integer(raw.prompt_tokens ?? raw.input_tokens ?? raw.promptTokenCount);
-  const output = integer(raw.completion_tokens ?? raw.output_tokens ?? raw.candidatesTokenCount);
+  const cache = (integer(raw.cache_read_input_tokens) ?? 0) + (integer(raw.cache_creation_input_tokens) ?? 0);
+  const output = integer(raw.completion_tokens ?? raw.output_tokens);
+  const candidates = integer(raw.candidatesTokenCount);
+  const thoughts = integer(raw.thoughtsTokenCount);
   const total = integer(raw.total_tokens ?? raw.totalTokenCount);
-  return input !== undefined || output !== undefined || total !== undefined ? { input, output, total } : undefined;
+  const generated = output ?? (candidates !== undefined || thoughts !== undefined ? (candidates ?? 0) + (thoughts ?? 0) : undefined);
+  return input !== undefined || generated !== undefined || total !== undefined
+    ? { input: input === undefined ? undefined : input + cache, output: generated, total } : undefined;
 }
 function mergeUsage(base: Usage | undefined, delta: Usage | undefined): Usage | undefined {
   return delta ? { input: delta.input ?? base?.input, output: delta.output ?? base?.output, total: delta.total ?? base?.total } : base;
@@ -294,6 +318,7 @@ export async function complete(provider: ProviderEndpoint, key: string | undefin
   let chatReasoning = '';
   let usage: Usage | undefined;
   let terminal = false;
+  let chatTruncated = false;
   const parts = new Map<number, Obj>();
   const partialCalls = new Map<number, { id: string; name: string; json: string }>();
   type ReasoningChannel = 'summary' | 'content';
@@ -332,6 +357,12 @@ export async function complete(provider: ProviderEndpoint, key: string | undefin
   const publishResponseReasoning = () => updateReasoning(joinReasoning(orderedValues(responseReasoning).map(({ summary, content }) =>
     joinReasoning(orderedValues(summary)) || joinReasoning(orderedValues(content)))));
   const publishAnthropicReasoning = () => updateReasoning(reasoningFromContinuation({ anthropicBlocks: orderedValues(parts) }) ?? '');
+  const limitError = (limit: ModelLimitError['limit']) => {
+    const message = limit === 'context' ? '模型服务报告上下文超限'
+      : limit === 'output' ? '模型达到单次输出上限' : '模型因长度限制提前结束';
+    const details = options.budget === undefined ? '' : `（本次生成上限 ${options.budget} token）`;
+    return new ModelLimitError(limit, message + details, usage);
+  };
 
   const onDone = provider.protocol === 'openai-chat' ? () => { terminal = true } : undefined;
   for await (const frame of modelFrames(response, options.signal, onDone)) {
@@ -339,7 +370,9 @@ export async function complete(provider: ProviderEndpoint, key: string | undefin
     if (frame.error || type === 'error' || type === 'response.failed') {
       const remote = obj(frame.error ?? obj(frame.response).error);
       const transient = ['overloaded_error', 'server_error', 'rate_limit_error', 'rate_limit_exceeded'].includes(String(remote.code ?? remote.type));
-      throw new DiagnosticError('model-response', providerErrorMessage(frame, key) || '模型服务返回错误', transient);
+      const message = providerErrorMessage(frame, key) || '模型服务返回错误';
+      if (isContextLimitError(frame, message)) throw new ModelLimitError('context', message, usage);
+      throw new DiagnosticError('model-response', message, transient);
     }
     if (type !== 'ping' && Object.keys(frame).length) options.onModelProgress?.();
 
@@ -363,9 +396,8 @@ export async function complete(provider: ProviderEndpoint, key: string | undefin
           call.json += str(fn.arguments) ?? '';
           partialCalls.set(slot, call);
         });
-        if (choice.finish_reason === 'length' || choice.finish_reason === 'content_filter') {
-          throw new Error('模型在完成该步骤前结束 ' + choice.finish_reason);
-        }
+        if (choice.finish_reason === 'content_filter') throw new Error('模型在完成该步骤前结束 content_filter');
+        chatTruncated ||= choice.finish_reason === 'length';
         terminal ||= Boolean(choice.finish_reason ?? choice.message);
         break;
       }
@@ -397,9 +429,14 @@ export async function complete(provider: ProviderEndpoint, key: string | undefin
           item.arguments = (str(item.arguments) ?? '') + (str(frame.delta) ?? '');
           parts.set(index, item);
         }
-        if (type === 'response.incomplete') throw new Error('模型响应未完成');
-        if (type === 'response.completed' || Array.isArray(frame.output)) {
-          const finished = type === 'response.completed' ? obj(frame.response) : frame;
+        if (type === 'response.incomplete' || type === 'response.completed' || Array.isArray(frame.output)) {
+          const finished = frame.response ? obj(frame.response) : frame;
+          usage = mergeUsage(usage, usageOf(finished.usage));
+          if (type === 'response.incomplete' || finished.status === 'incomplete') {
+            const reason = str(obj(finished.incomplete_details).reason);
+            if (reason === 'max_output_tokens') throw limitError('length');
+            throw new Error('模型响应未完成' + (reason ? ' · ' + reason : ''));
+          }
           if (Array.isArray(finished.output)) {
             parts.clear();
             array(finished.output).forEach((entry, index) => {
@@ -414,7 +451,6 @@ export async function complete(provider: ProviderEndpoint, key: string | undefin
               if (item.type === 'message') append(stringOutput(item.content));
             }
           }
-          usage = mergeUsage(usage, usageOf(finished.usage));
           terminal = true;
         }
         break;
@@ -446,26 +482,27 @@ export async function complete(provider: ProviderEndpoint, key: string | undefin
           parts.set(index, block);
           if (delta.type === 'thinking_delta') publishAnthropicReasoning();
         }
-        if (type === 'content_block_stop') {
-          const block = parts.get(index);
-          if (block && 'partial' in block) { block.input = inputOf(block.partial); delete block.partial }
-        }
         if (type === 'message_delta') {
-          if (obj(frame.delta).stop_reason === 'max_tokens') throw new Error('模型达到了输出上限');
           usage = mergeUsage(usage, usageOf(frame.usage));
+          if (obj(frame.delta).stop_reason === 'max_tokens') throw limitError('output');
+          if (obj(frame.delta).stop_reason === 'model_context_window_exceeded') throw limitError('context');
         }
         if (type === 'message_stop') terminal = true;
         if (Array.isArray(frame.content)) {
+          usage = mergeUsage(usage, usageOf(frame.usage));
+          if (frame.stop_reason === 'max_tokens') throw limitError('output');
+          if (frame.stop_reason === 'model_context_window_exceeded') throw limitError('context');
           array(frame.content).forEach((entry, i) => parts.set(i, obj(entry)));
           publishAnthropicReasoning();
           if (!text) for (const block of parts.values()) if (block.type === 'text') append(str(block.text) ?? '');
-          usage = mergeUsage(usage, usageOf(frame.usage));
           terminal = true;
         }
         break;
       }
       case 'gemini-generate': {
         const candidate = obj(array(frame.candidates)[0]);
+        usage = mergeUsage(usage, usageOf(frame.usageMetadata));
+        if (candidate.finishReason === 'MAX_TOKENS') throw limitError('output');
         for (const entry of array(obj(candidate.content).parts)) {
           const part = obj(entry);
           const call = obj(part.functionCall);
@@ -476,7 +513,6 @@ export async function complete(provider: ProviderEndpoint, key: string | undefin
           } else if (part.thought === true) updateReasoning(reasoning + (str(part.text) ?? ''));
           else append(str(part.text) ?? '');
         }
-        usage = mergeUsage(usage, usageOf(frame.usageMetadata));
         const reason = str(candidate.finishReason);
         if (reason && !['STOP', 'FINISH_REASON_UNSPECIFIED'].includes(reason)) throw new Error('模型响应提前结束 ' + reason);
         if (reason === 'STOP') terminal = true;
@@ -485,6 +521,7 @@ export async function complete(provider: ProviderEndpoint, key: string | undefin
       }
     }
   }
+  if (chatTruncated) throw limitError('length');
   if (!terminal) throw new DiagnosticError('model-network', '模型连接在完成步骤前中断', true);
   const ordered = orderedValues(parts);
   const output = { text, reasoning: reasoning.trim() ? reasoning : undefined, usage };
@@ -497,10 +534,12 @@ export async function complete(provider: ProviderEndpoint, key: string | undefin
       return { ...output, calls: ordered.filter(item => item.type === 'function_call').map(item => ({
         id: str(item.call_id) ?? randomUUID(), name: str(item.name) ?? '', input: inputOf(item.arguments),
       })), continuation: { responsesItems: ordered } };
-    case 'anthropic-messages':
-      return { ...output, calls: ordered.filter(item => item.type === 'tool_use').map(item => ({
+    case 'anthropic-messages': {
+      const blocks = ordered.map<Obj>(({ partial, ...block }) => partial === undefined ? block : { ...block, input: inputOf(partial) });
+      return { ...output, calls: blocks.filter(item => item.type === 'tool_use').map(item => ({
         id: str(item.id) ?? randomUUID(), name: str(item.name) ?? '', input: inputOf(item.input),
-      })), continuation: { anthropicBlocks: ordered } };
+      })), continuation: { anthropicBlocks: blocks } };
+    }
     case 'gemini-generate':
       return { ...output, calls: geminiCalls, continuation: { geminiParts } };
   }
