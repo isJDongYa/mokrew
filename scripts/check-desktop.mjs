@@ -1695,13 +1695,23 @@ try {
   writeFileSync(join(referenceSkill, 'SKILL.md'), '---\nname: Reference fixture skill\ndescription: Check the cited evidence.\n---\nVerify native selections.\n');
   await evaluate(`(() => {
     const editor = document.querySelector('.composer textarea');
-    editor.value = '/技能'; editor.setSelectionRange(3, 3);
+    editor.focus();
+    editor.value = '/reffix'; editor.setSelectionRange(7, 7);
     editor.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText' }));
   })()`);
   await until(() => evaluate(`Boolean(${ui('[data-skill-reference="reference-fixture"]')})`), 'the slash command finds a global skill');
   await evaluate(`${ui('[data-skill-reference="reference-fixture"]')}.click()`);
   await until(async () => (await referenceDraft()).some(ref => ref.kind === 'skill' && ref.id === 'reference-fixture'), 'the selected skill persists in the draft');
   assert.equal(await evaluate('document.querySelector(".composer textarea").value'), '');
+  await evaluate(`(() => {
+    const editor = document.querySelector('.composer textarea');
+    editor.value = '@code/allft'; editor.setSelectionRange(editor.value.length, editor.value.length);
+    editor.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText' }));
+  })()`);
+  const typedPath = '[data-reference-path$="all_features.md"]';
+  await until(() => evaluate(`Boolean(${ui(typedPath)})`), 'desktop completes a workspace path at the caret');
+  await evaluate(`${ui(typedPath)}.click()`);
+  await until(async () => (await referenceDraft()).some(ref => ref.kind === 'file' && ref.path === markdownFixture), 'desktop persists the typed file reference');
   await evaluate(`(() => {
     const row = [...document.querySelectorAll('.file-row')].find(row => row.textContent.trim() === 'files');
     const dataTransfer = new DataTransfer();

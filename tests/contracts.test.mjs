@@ -7,7 +7,7 @@ import { decoded, encoded } from '../dist/tree/node_modules/@mokrew/contracts/di
 import { complete, requestBudget, requestFor } from '../dist/tree/node_modules/@mokrew/growth.models.providers/dist/model-wire.js';
 import { catalogModels, modelRequestPath, providerCatalog } from '../dist/tree/node_modules/@mokrew/growth.models.providers/dist/catalog.js';
 import { validateSelection } from '../dist/tree/node_modules/@mokrew/growth.models.providers/dist/providers.js';
-import { changeLayout, extent, initialLayout, menuRect, sessionTreeRows, showSession, syncSessionTabs, tabKey, validLayout, visibleDocks, withDefaultDocks } from '../dist/tree/node_modules/@mokrew/workbench/dist/workbench.js';
+import { archivedSessionTreeRows, changeLayout, extent, initialLayout, menuRect, sessionTreeRows, showSession, syncSessionTabs, tabKey, validLayout, visibleDocks, withDefaultDocks } from '../dist/tree/node_modules/@mokrew/workbench/dist/workbench.js';
 import { changeWindowLayout, displayedDocks, dockNumbers, importWindowLayout, initialWindowLayout,
   occupiedDocks, upgradeWindowLayout, validWindowLayout } from '../dist/tree/node_modules/@mokrew/workbench/dist/window-layout.js';
 
@@ -636,6 +636,27 @@ test('the session tree groups active sessions by their current workspace and fol
   assert.deepEqual(rows(['root', 'workspace:virtual']), [
     ['workspace:real', 0], ['root', 1], ['workspace:virtual', 0], ['workspace:', 0], ['unassigned-child', 1],
   ]);
+});
+
+test('the archive tree keeps saved workspace groups and nests only archived children within a group', () => {
+  const workspaces = [{ id: 'real', name: 'Renamed' }, { id: 'unused', name: 'Unused' }];
+  const sessions = [
+    { id: 'active', workspaceId: 'real' },
+    { id: 'root', archive: { workspaceId: 'real', workspaceName: 'Old name' } },
+    { id: 'child', parentId: 'root', archive: { workspaceId: 'real', workspaceName: 'Old name' } },
+    { id: 'detached', parentId: 'active', archive: { workspaceId: 'real' } },
+    { id: 'orphan', parentId: 'root', archive: { workspaceId: 'removed', workspaceName: 'Removed workspace' } },
+    { id: 'unassigned', archive: {} },
+  ];
+  const rows = folds => archivedSessionTreeRows(workspaces, sessions, new Set(folds)).map(row => [row.key, row.depth, row.workspace?.name]);
+  assert.deepEqual(rows([]), [
+    ['workspace:real', 0, 'Renamed'], ['root', 1, undefined], ['child', 2, undefined], ['detached', 1, undefined],
+    ['workspace:removed', 0, 'Removed workspace'], ['orphan', 1, undefined],
+    ['workspace:', 0, undefined], ['unassigned', 1, undefined],
+  ]);
+  assert.deepEqual(rows(['root', 'workspace:removed']).map(([key]) => key),
+    ['workspace:real', 'root', 'detached', 'workspace:removed', 'workspace:', 'unassigned']);
+  assert.deepEqual(archivedSessionTreeRows(workspaces, [], new Set()), []);
 });
 
 test('history plans past the 88% waterline and uses one raw or mixed request to reach 25%', async () => {

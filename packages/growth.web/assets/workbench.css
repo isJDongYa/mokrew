@@ -366,6 +366,15 @@ svg, .icon { display: inline-block; inline-size: 16px; block-size: 16px; flex: n
 .menu-label { color: var(--muted); padding: 5px 8px 6px; font-size: var(--ui-font-secondary); overflow-wrap: anywhere }
 .menu-separator { margin: 3px 4px; border: 0; border-block-start: 1px solid var(--line) }
 .menu--session .menu-label { border-block-end: 1px solid var(--line); font-weight: 550 }
+.composer-reference-menu { inline-size: min(420px, calc(100vw - 12px)); overflow: hidden }
+.composer-reference-header { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 3px 7px; color: var(--muted); font-size: var(--ui-font-secondary) }
+.composer-reference-scope { flex: none; font-size: var(--ui-font-small) }
+.composer-reference-rows { min-block-size: 0; max-block-size: min(220px, 38vh); overflow: auto; overscroll-behavior: contain }
+.composer-reference-rows > button { display: flex; align-items: center; gap: 8px; inline-size: 100%; min-block-size: 30px; text-align: start }
+.composer-reference-rows > button:is(:hover, [aria-selected="true"]) { background: var(--accent-fill) }
+.composer-reference-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.composer-reference-detail { flex: 1; min-inline-size: 0; overflow: hidden; color: var(--muted); text-overflow: ellipsis; white-space: nowrap; font-size: var(--ui-font-small) }
+.composer-reference-status.menu-label { border: 0 }
 .form-popover { inline-size: min(340px, calc(100vw - 12px)); padding: 13px }
 .form-popover fieldset:has(.office-flatten-option) { max-block-size: 260px; overflow: auto; min-inline-size: 0; border: 0; padding: 0 }
 .office-flatten-option { display: flex; align-items: flex-start; gap: 8px; padding-block: 5px; cursor: pointer }

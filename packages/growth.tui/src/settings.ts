@@ -1,6 +1,4 @@
 import { browserSearchEngine, browserSearchEngines } from '@mokrew/contracts/browser-search';
-import { defaultAppearance } from '@mokrew/contracts/appearance';
-import type { Appearance } from '@mokrew/contracts/appearance';
 import { obj } from '@mokrew/contracts/json-values';
 import { providerModels, selectedProviderId } from '@mokrew/contracts/schema';
 import type { ProviderCatalog, ProviderPreset } from '@mokrew/contracts/model-providers';
@@ -24,19 +22,19 @@ export interface Form {
   submit?: Label;
   save(values: Record<string, string>): unknown | Promise<unknown>;
   test?(values: Record<string, string>): Promise<string>;
-  reset?: Record<string, string>;
 }
 type Provider = Snapshot['providers'][number];
+export type MenuSearch = 'field' | 'typing';
 export interface SettingsHost {
   tr(key: Label, values?: Record<string, string | number>): string;
   snapshot(): Snapshot;
   workspaceId(): string | undefined;
   showText(title: string, lines: string[]): void;
   addMcpReference(reference: ConversationReference): void;
-  appearance(): Appearance;
-  updateAppearance(value: Partial<Appearance>): Promise<void>;
+  language(): string;
+  setLanguage(language: string): Promise<void>;
   call<T>(action: string, args?: Record<string, unknown>): Promise<T>;
-  menu(title: string, choices: Choice[]): void;
+  menu(title: string, choices: Choice[], preferred?: string, anchor?: string, search?: MenuSearch): void;
   form(form: Form): void;
   notify(text: string): void;
 }
@@ -65,34 +63,21 @@ export class SettingsPage {
   }
 
   private general(): Choice[] {
-    const { theme, language, conversationSize } = this.host.appearance();
-    const tr = (label: Label) => this.host.tr(label);
-    const values = [tr('language') + ' · ' + (languages().find(item => item.code === language)?.name ?? language),
-      tr('theme') + ' · ' + tr(theme), tr('conversationFont') + ' (Desktop / Web) · ' + conversationSize];
-    return values.map((label, index) => ({ id: 'appearance:' + index, label, use: () => this.host.form({
-      title: tr('appearance'),
-      fields: [
-        { id: 'language', label: tr('language'), value: language, options: languages().map(item => ({ value: item.code, label: item.name })) },
-        { id: 'theme', label: tr('theme'), value: theme, options: (['dark', 'light'] as const).map(value => ({ value, label: tr(value) })) },
-        { id: 'size', label: tr('conversationFont') + ' (Desktop / Web)', value: String(conversationSize),
-          options: Array.from({ length: 9 }, (_, i) => ({ value: String(i + 12), label: (i + 12) + ' px' })) },
-      ],
-      reset: { language: defaultAppearance.language, theme: defaultAppearance.theme, size: String(defaultAppearance.conversationSize) },
-      save: async values => {
-        const patch: Partial<Appearance> = {};
-        if (values.language && values.language !== language) patch.language = values.language;
-        if (values.theme && values.theme !== theme) patch.theme = values.theme as Appearance['theme'];
-        if (Number(values.size) !== conversationSize) patch.conversationSize = Number(values.size);
-        if (Object.keys(patch).length) await this.host.updateAppearance(patch);
-      },
-    }) }));
+    const language = this.host.language();
+    const options = languages();
+    const title = this.host.tr('language');
+    const current = options.find(item => item.code === language)?.name ?? language;
+    const id = 'settings:language';
+    return [{ id, label: title + ' · ' + current + ' ▾', use: () => this.host.menu(title,
+      options.map(({ code, name }) => ({ id: code, label: name, use: () => this.host.setLanguage(code) })), language, id) }];
   }
 
   private browser(): Choice[] {
     const engine = browserSearchEngine(obj(obj(this.host.snapshot().settings).runtime).browserSearchEngine);
-    return [{ id: 'browser:search', label: this.host.tr('browserSearchEngine') + ' · ' + browserSearchEngines[engine].name,
+    return [{ id: 'browser:search', label: this.host.tr('browserSearchEngine') + ' · ' + browserSearchEngines[engine].name + ' ▾',
       use: () => this.host.menu(this.host.tr('browserSearchEngine'), Object.entries(browserSearchEngines)
-        .map(([value, option]) => ({ id: value, label: option.name, use: () => this.host.call('settings.set', { values: { browserSearchEngine: value } }) }))) }];
+        .map(([value, option]) => ({ id: value, label: option.name, use: () => this.host.call('settings.set', { values: { browserSearchEngine: value } }) })),
+        engine, 'browser:search') }];
   }
 
   private providers(): Choice[] {
@@ -105,7 +90,7 @@ export class SettingsPage {
         const catalog = await this.providerCatalog();
         const used = new Set(this.host.snapshot().providers.map(item => item.presetId));
         this.host.menu(this.host.tr('unconnectedProviders'), catalog.presets.filter(preset => !used.has(preset.id))
-          .map(preset => ({ id: preset.id, label: preset.name, use: () => this.connect(preset, catalog) })));
+          .map(preset => ({ id: preset.id, label: preset.name, use: () => this.connect(preset, catalog) })), undefined, 'provider:builtin', 'field');
       } },
       { id: 'provider:add', label: this.host.tr('addCustomProvider'), use: async () => this.connect(undefined, await this.providerCatalog()) },
       ...snap.providers.map(item => ({ id: 'provider:' + item.id,

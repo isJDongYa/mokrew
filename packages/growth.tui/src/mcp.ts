@@ -10,7 +10,7 @@ type Interaction = Snapshot['mcpInputs'][number];
 
 export class McpPage {
   constructor(private readonly host: SettingsHost) {}
-  private copy(zh: string, en: string) { return this.host.appearance().language === 'zh-CN' ? zh : en }
+  private copy(zh: string, en: string) { return this.host.language() === 'zh-CN' ? zh : en }
 
   rows(): Choice[] {
     return [

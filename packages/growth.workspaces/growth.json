@@ -10,6 +10,7 @@
       "operations": [
         "workspace.list",
         "workspace.browse",
+        "workspace.complete",
         "workspace.show",
         "workspace.add",
         "workspace.select",
@@ -62,6 +63,7 @@
   "actions": [
     "workspace.list",
     "workspace.browse",
+    "workspace.complete",
     "workspace.show",
     "workspace.add",
     "workspace.select",

@@ -47,3 +47,16 @@ test('textarea widget renders placeholder, value, and cursor style', () => {
   assert.equal(valueBuffer.toPlainTextLines()[0], 'Hi        ');
   assert.equal(valueBuffer.cellAt(1, 0).style.inverse, true);
 });
+
+test('wrapped editor maps pointer columns to graphemes and replaces a selection', () => {
+  const model = new TextareaModel({ value: '甲🙂乙\nnext' });
+  const rows = model.rows(4);
+  assert.deepEqual(rows, [{ text: '甲🙂', start: 0 }, { text: '乙', start: 3 }, { text: 'next', start: 5 }]);
+  model.setCursor(model.offsetAt(rows[0], 1));
+  model.edit({ kind: 'key', name: 'right', shift: true, sequence: '' }, true, 4);
+  assert.equal(model.value.slice(model.selection.start, model.selection.end), '🙂');
+  model.edit({ kind: 'paste', text: '中', sequence: '' }, true, 4);
+  assert.equal(model.value, '甲中乙\nnext');
+  model.edit({ kind: 'key', name: 'j', ctrl: true, sequence: '' }, true, 4);
+  assert.equal(model.value, '甲中\n乙\nnext');
+});

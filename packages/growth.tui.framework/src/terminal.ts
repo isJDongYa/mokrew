@@ -23,7 +23,7 @@ export interface TerminalRuntimeOptions {
   screenMode?: 'alternate' | 'main';
   enhancedKeyboard?: boolean;
   bracketedPaste?: boolean;
-  captureMouse?: boolean;
+  captureMouse?: boolean | 'drag';
   clearScrollback?: boolean;
   defaultStyle?: Style;
   colorDepth?: number;
@@ -74,7 +74,7 @@ export class TerminalRuntime {
       this.write('\x1b[>4;2m');
     }
     if (this.options.captureMouse) {
-      this.write('\x1b[?1000h');
+      this.write(this.options.captureMouse === 'drag' ? '\x1b[?1002h' : '\x1b[?1000h');
       this.write('\x1b[?1006h');
       this.write('\x1b[?1007h');
     }
@@ -95,7 +95,7 @@ export class TerminalRuntime {
     if (this.options.captureMouse) {
       this.write('\x1b[?1007l');
       this.write('\x1b[?1006l');
-      this.write('\x1b[?1000l');
+      this.write(this.options.captureMouse === 'drag' ? '\x1b[?1002l' : '\x1b[?1000l');
     }
     if (this.options.bracketedPaste) this.write('\x1b[?2004l');
     this.write('\x1b[0m');

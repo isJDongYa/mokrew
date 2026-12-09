@@ -12,6 +12,7 @@ import { button, cursor, element, icon, resourceIcon, updateIconButton } from '.
 import type { Anchor, MenuAction } from './dom.js';
 import type { Workbench } from './web.js';
 import { openPathPicker } from './path-picker.js';
+import { composerReferenceMenu } from './composer-reference-menu.js';
 
 export interface ComposerDraft {
   value: DraftInput;
@@ -110,6 +111,8 @@ export function createComposer(app: Workbench, id: string | undefined, accepted:
   const awaitingApproval = (session = currentSession()) => activeTurn(session)?.status === 'waiting';
   const selection = () => composerModels(app.state, currentSession()).selection;
   const hasDraft = () => Boolean(draft.value.text.trim() || draft.value.references.length);
+  const completion = composerReferenceMenu(app, editorText, () => id ? { session: id } : { workspace: attachmentWorkspace() },
+    () => !awaitingApproval() && !draft.pending, (reference, text) => appendReferences([reference], text));
   function selectedPermission(session = currentSession()): PermissionMode {
     return composerPermission(draft.value, session);
   }
@@ -371,21 +374,9 @@ export function createComposer(app: Workbench, id: string | undefined, accepted:
       confirm: async paths => appendReferences(paths.map(path => ({ kind, path, workspaceId: workspace }))),
     });
   }
-  function chooseSkills(trigger?: { start: number; end: number; original: string }): void {
+  function chooseSkills(): void {
     if (awaitingApproval() || draft.pending) return;
-    openSkillReferencePicker(app, editorText, item => {
-      const text = trigger && draft.value.text === trigger.original
-        ? trigger.original.slice(0, trigger.start) + trigger.original.slice(trigger.end) : draft.value.text;
-      appendReferences([item], text);
-      if (trigger) requestAnimationFrame(() => editorText.setSelectionRange(trigger.start, trigger.start));
-    });
-  }
-  function skillTrigger() {
-    const end = editorText.selectionStart;
-    const original = editorText.value;
-    if (end !== editorText.selectionEnd || end < original.length && !/\s/u.test(original[end]!)) return;
-    const match = original.slice(0, end).match(/(^|\s)(\/(?:技能|skill))$/iu);
-    if (match) return { start: end - match[2]!.length, end, original };
+    openSkillReferencePicker(app, editorText, item => appendReferences([item]));
   }
   function chooseReferences(): void {
     if (awaitingApproval() || draft.pending) return;
@@ -487,6 +478,7 @@ export function createComposer(app: Workbench, id: string | undefined, accepted:
       editorText.value = draft.value.text;
     }
     const waiting = awaitingApproval(session);
+    if (waiting || draft.pending) completion.close();
     if (waiting && draft.longform) setLongForm(false, false);
     if (editor.hasAttribute('data-longform') !== Boolean(draft.longform)) setLongForm(Boolean(draft.longform), false);
     writing.inert = editorText.disabled = attach.disabled = add.disabled = long.disabled = waiting;
@@ -509,14 +501,7 @@ export function createComposer(app: Workbench, id: string | undefined, accepted:
   });
   editorText.addEventListener('input', event => {
     if (!awaitingApproval() && editorText.value !== draft.value.text) revise(editorText.value, draft.value.references, draft.value.replace);
-    if (!(event instanceof InputEvent && event.isComposing) && !/delete/iu.test(event instanceof InputEvent ? event.inputType : '')) {
-      const trigger = skillTrigger();
-      if (trigger) chooseSkills(trigger);
-    }
-  });
-  editorText.addEventListener('compositionend', () => {
-    const trigger = skillTrigger();
-    if (trigger) chooseSkills(trigger);
+    if (!(event instanceof InputEvent && event.isComposing)) completion.update();
   });
   editorText.addEventListener('paste', event => {
     const files = Array.from(event.clipboardData?.files ?? []);
@@ -534,14 +519,13 @@ export function createComposer(app: Workbench, id: string | undefined, accepted:
     event.preventDefault(); event.stopPropagation(); showEditMenu(cursor(event));
   });
   editorText.addEventListener('keydown', event => {
+    if (completion.key(event)) return;
     if (event.key === 'ContextMenu' || event.shiftKey && event.key === 'F10') {
       event.preventDefault(); showEditMenu(editorText);
     }
     if (event.key !== 'Enter' || event.isComposing || event.keyCode === 229 || event.shiftKey) return;
     event.preventDefault();
-    const trigger = skillTrigger();
-    if (trigger) chooseSkills(trigger);
-    else app.act(sendDraft);
+    app.act(sendDraft);
   });
   add.addEventListener('change', () => {
     const files = Array.from(add.files ?? []);
@@ -582,6 +566,7 @@ export function createComposer(app: Workbench, id: string | undefined, accepted:
       editorText.focus();
     },
     dispose() {
+      completion.close();
       draft.caret = { start: editorText.selectionStart, end: editorText.selectionEnd, scroll: editorText.scrollTop };
       if (draft.update === update) delete draft.update;
       app.savePendingDraft(key);

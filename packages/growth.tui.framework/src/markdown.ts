@@ -1,5 +1,5 @@
 import { DEFAULT_STYLE, type Style } from './style.js';
-import { line, span, styledText, wrapLine, type Line, type Span, type StyledText } from './text.js';
+import { line, span, wrapLine, type Line, type Span } from './text.js';
 import { measureTextWidth } from './width.js';
 
 export interface MarkdownRenderOptions {
@@ -7,20 +7,24 @@ export interface MarkdownRenderOptions {
   baseStyle?: Style;
   codeStyle?: Style;
   accentStyle?: Style;
+  keepWide?: boolean;
+  blockLabel?(language: string): string;
 }
 
-export function renderMarkdown(source: string, options: MarkdownRenderOptions = {}): StyledText {
+type MarkdownLine = Line & { wide?: boolean };
+
+export function renderMarkdown(source: string, options: MarkdownRenderOptions = {}): { lines: MarkdownLine[] } {
   const width = Math.max(0, Math.floor(options.width ?? 0));
   const lines = parseMarkdownLines(source, options);
-  if (width <= 0) return styledText(lines);
-  return styledText(lines.flatMap((entry) => wrapLine(entry, width)));
+  if (width <= 0) return { lines };
+  return { lines: lines.flatMap(entry => options.keepWide && entry.wide ? [entry] : wrapLine(entry, width)) };
 }
 
-function parseMarkdownLines(source: string, options: MarkdownRenderOptions) {
+function parseMarkdownLines(source: string, options: MarkdownRenderOptions): MarkdownLine[] {
   const baseStyle = options.baseStyle ?? DEFAULT_STYLE;
   const codeStyle = options.codeStyle ?? { fg: 'cyan' };
   const accentStyle = options.accentStyle ?? { bold: true };
-  const output = [];
+  const output: MarkdownLine[] = [];
   const rawLines = source.replace(/\r\n/g, '\n').split('\n');
 
   for (let index = 0; index < rawLines.length; index += 1) {
@@ -42,8 +46,8 @@ function parseMarkdownLines(source: string, options: MarkdownRenderOptions) {
         blockLines.push(candidate);
         index += 1;
       }
-      output.push(line(language === 'mermaid' ? 'Mermaid diagram' : `Code: ${language}`, accentStyle));
-      output.push(...blockLines.map((entry) => line(entry, codeStyle)));
+      output.push(line(options.blockLabel?.(language) ?? (language === 'mermaid' ? 'Mermaid diagram' : `Code: ${language}`), accentStyle));
+      output.push(...blockLines.map(entry => ({ ...line(entry, codeStyle), wide: true })));
       continue;
     }
 
@@ -58,14 +62,14 @@ function parseMarkdownLines(source: string, options: MarkdownRenderOptions) {
         blockLines.push(candidate);
         index += 1;
       }
-      output.push(line('Formula', accentStyle));
-      output.push(...blockLines.map((entry) => line(entry, codeStyle)));
+      output.push(line(options.blockLabel?.('TeX') ?? 'Formula', accentStyle));
+      output.push(...blockLines.map(entry => ({ ...line(entry, codeStyle), wide: true })));
       continue;
     }
 
     const table = parseTableAt(rawLines, index, baseStyle, codeStyle, accentStyle);
     if (table) {
-      output.push(...table.lines);
+      output.push(...table.lines.map(entry => ({ ...entry, wide: true })));
       index = table.endIndex;
       continue;
     }

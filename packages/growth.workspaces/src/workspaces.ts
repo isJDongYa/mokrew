@@ -7,6 +7,7 @@ import type { Store } from '@mokrew/storage';
 import type { Operations } from '@mokrew/contracts/operations';
 import { provisionDefaultWorkspace } from './default-directory.js';
 import { browsePaths } from './paths.js';
+import { completePaths } from './path-completion.js';
 
 function disappeared(files: FileEnvironment, path: string): boolean {
   try {
@@ -134,6 +135,9 @@ export class Workspaces {
     return workspaceByReference(this.store.read(), reference);
   }
   browse(args: Record<string, unknown>) { return browsePaths(this.files, this.store.directory, this.store.read().workspaces, args) }
+  complete(args: Record<string, unknown>, signal: AbortSignal) {
+    return completePaths(this.files, this.store.directory, this.store.read(), args, signal);
+  }
   addWorkspace(args: unknown): Workspace {
     const data = record(args);
     const path = this.files.realpathSync(resolve(string(data.path, '目录路径')));
@@ -173,6 +177,7 @@ export class Workspaces {
 export const workspaceOperations = {
   'workspace.list': owner => owner.workspaces(),
   'workspace.browse': (owner, args) => owner.browse(args),
+  'workspace.complete': (owner, args, signal) => owner.complete(args, signal),
   'workspace.show': (owner, args) => owner.workspace(string(args.id, '工作区')),
   'workspace.add': (owner, args) => owner.addWorkspace(args),
   'workspace.select': (owner, args) => owner.select(string(args.id, '工作区')),

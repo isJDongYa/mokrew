@@ -3,16 +3,15 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { defaultAppearance, readAppearance, readTypography } from '@mokrew/contracts/appearance';
-import type { Appearance, TypographyPreferences } from '@mokrew/contracts/appearance';
+import { defaultAppearance, readAppearance } from '@mokrew/contracts/appearance';
 import { newerThan } from '@mokrew/contracts/entries';
 import type { EventCursor } from '@mokrew/contracts/entries';
 import type { RuntimeConnection, SshPrompt } from '@mokrew/contracts/server';
 import { canAssociateWorkspace, errorText } from '@mokrew/contracts/schema';
-import type { Resource, Session, ToolResult, WorkbenchRecord, Workspace } from '@mokrew/contracts/schema';
-import { referenceLabel } from '@mokrew/contracts/references';
+import type { Session, ToolResult, WorkbenchRecord, Workspace } from '@mokrew/contracts/schema';
+import { referenceKey, referenceLabel } from '@mokrew/contracts/references';
 import type { ConversationReference } from '@mokrew/contracts/references';
-import type { TuiDirection, TuiFrame, TuiFrontend, TuiInput, TuiNavigation, TuiRect, TuiStyle, TuiSurface, TuiTextEditor } from '@mokrew/contracts/tui';
+import type { TuiDirection, TuiFrame, TuiInput, TuiNavigation, TuiRect, TuiSurface, TuiTextEditor } from '@mokrew/contracts/tui';
 import { atomicWrite } from '@mokrew/storage';
 import { connectLocal, dataDirectory, storagePaths } from '@mokrew/tree/transport';
 import type { Client } from '@mokrew/tree/transport';
@@ -21,35 +20,50 @@ import { withTuiFramework } from '@mokrew/tree/startup';
 import { activeTurn, approvalDecision, approvalLabels, approvalOptions, composerActionLabels, composerButtons, composerContext, composerModels, composerPermission,
   composerPermissions, pendingApproval, prepareSubmission, resolveSessionHome } from '@mokrew/workbench/session-ui';
 import type { DraftInput, SendMode } from '@mokrew/workbench/session-ui';
-import { sessionDraftKey, sessionTreeRows, tabKey, validLayout } from '@mokrew/workbench/workbench';
+import { archivedSessionTreeRows, sessionDraftKey, sessionTreeRows, tabKey, validLayout } from '@mokrew/workbench/workbench';
 import type { Layout, SessionTreeRow } from '@mokrew/workbench/workbench';
+import { ComposerReferences } from '@mokrew/workbench/composer-references';
+import type { ReferenceCandidate } from '@mokrew/workbench/composer-references';
+import { fuzzyName } from '@mokrew/contracts/paths';
 import { approvalCapability, describeTool } from '@mokrew/workbench/tool-ui';
 import { say, thinkingChoices } from '@mokrew/workbench/workbench-ui';
 import type { Label, Snapshot } from '@mokrew/workbench/workbench-ui';
 import { palettes } from '@mokrew/workbench/theme/theme';
 import { ConversationBody, clean } from './conversation.js';
+import type { OutputSource } from './conversation.js';
 import { SettingsPage } from './settings.js';
-import type { Form } from './settings.js';
+import type { Form, MenuSearch } from './settings.js';
+import { PanelSelection, pageKey, withInsertion } from './panel-selection.js';
 import { View } from './view.js';
-import type { Choice, PageRegion, Pages, Tone } from './view.js';
+import type { Choice, PageRegion, Pages, ViewStyles } from './view.js';
 
-type Page = 'tree' | 'conversation' | 'settings';
+type TreePage = 'tree' | 'archive';
+type Page = TreePage | 'conversation' | 'settings';
+const pageLabels: readonly (readonly [Page, Label])[] = [
+  ['tree', 'sessionTree'], ['conversation', 'session'], ['settings', 'settings'], ['archive', 'archive'],
+];
 type DraftWrite = { slot: string; workspace?: string; session?: string; value: DraftInput };
-type Position = Pages & { anchor?: { id: string; inset: number }; width?: number; length?: number };
-type Preference = { page: Page; session?: string; workspace?: string; folds: string[];
+type Position = Pages & { anchor?: { id: string; inset: number } };
+type Preference = { page: Page; session?: string; workspace?: string; folds: string[]; archiveFolds: string[];
   positions?: Record<string, Position>; lang?: string; theme?: 'light' | 'dark' };
-type Layer = { id: string; title: string; rows(): Choice[]; status?: string; preferred?: string };
-type Editing = { id: string; model: TuiTextEditor; change(value: string): void; multiline: boolean; composer?: boolean; command?: boolean };
+type Layer = { id: string; title: string; rows(): Choice[]; status?: string; preferred?: string; anchor?: string;
+  command?: CommandPalette; dropdown?: Dropdown };
+type CommandPalette = { editor: TuiTextEditor; selection: PanelSelection; error?: string };
+type CommandCandidate = { value: string; label: string; detail?: string };
+type Dropdown = { choices: readonly Choice[]; selection: PanelSelection; current?: string;
+  filter?: { editor: TuiTextEditor; mode: MenuSearch } };
+type Editing = { id: string; model: TuiTextEditor; change(value: string): void; multiline: boolean; composer?: boolean; secret?: boolean };
 type RuntimeSwitch = { action: 'use'; id: string } | { action: 'disconnect' };
-type SshControls = { client: Client; state: RuntimeConnection; fonts?: TypographyPreferences };
+type SshControls = { client: Client; state: RuntimeConnection };
+type TreeCache = { sessions: Snapshot['sessions']; workspaces: Snapshot['workspaces']; folds: string[]; rows: SessionTreeRow[] };
 
 const directions = new Set(['up', 'down', 'left', 'right']);
 const newDraft = (): DraftInput => ({ text: '', references: [] });
 
 class Tui {
-  private preference: Preference = { page: 'tree', folds: [] };
+  private preference: Preference = { page: 'tree', folds: [], archiveFolds: [] };
   private readonly drafts = new Map<string, DraftInput>();
-  private readonly cursors = new Map<string, number>();
+  private readonly draftEditors = new Map<string, TuiTextEditor>();
   private readonly expandedInput = new Set<string>();
   private readonly draftRevisions = new Map<string, number>();
   private readonly dirtyDrafts = new Set<string>();
@@ -60,15 +74,16 @@ class Tui {
   private readonly layers: Layer[] = [];
   private readonly body: ConversationBody;
   private readonly settings: SettingsPage;
+  private readonly completion: ComposerReferences;
   private readonly lifetime = new AbortController();
   private switchRuntime?: (next: RuntimeSwitch) => void;
   private remoteOffline = false;
-  private treeCache?: { sessions: Snapshot['sessions']; workspaces: Snapshot['workspaces']; folds: string[]; rows: SessionTreeRow[] };
+  private readonly treeCache = new Map<TreePage, TreeCache>();
   private view?: View;
+  private referenceView?: View;
   private editing?: Editing;
   private openingField?: string;
   private pageFocus?: string;
-  private composerColumns = 1;
   private preferenceTimer?: ReturnType<typeof setTimeout>;
   private serial = Promise.resolve();
   private readPending = false;
@@ -82,15 +97,17 @@ class Tui {
   private nextLayer = 0;
 
   constructor(readonly client: Client, private data: Snapshot, readonly path: string, drafts: WorkbenchRecord[],
-    private readonly surface: TuiSurface, private readonly readAttachment: TuiFrontend['readAttachment'],
+    private readonly surface: TuiSurface,
     private readonly exitAffectsOthers: () => Promise<boolean>, private readonly ssh?: SshControls) {
     this.body = new ConversationBody(surface);
     this.settings = new SettingsPage(this);
+    this.completion = new ComposerReferences(this.call, () => surface.repaint('input'));
     this.acceptDrafts(drafts);
     try {
       if (!existsSync(path)) return;
       const old: Partial<Preference> & { layout?: Layout; home?: { workspace?: string } } = JSON.parse(readFileSync(path, 'utf8'));
-      if (old.page === 'tree' || old.page === 'conversation' || old.page === 'settings') this.preference = { ...this.preference, ...old, page: old.page };
+      const page = old.page;
+      if (page && pageLabels.some(([id]) => id === page)) this.preference = { ...this.preference, ...old, page };
       else if (old.layout && validLayout(old.layout)) {
         const dock = old.layout.visible.find(item => item.id === old.layout!.focus);
         const tab = dock?.tabs.find(item => tabKey(item) === dock.active);
@@ -111,21 +128,19 @@ class Tui {
   workspaceId = (): string | undefined => this.currentSession()?.workspaceId ?? this.home().workspace;
   showText = (title: string, lines: string[]): void => this.textDialog(title, lines);
   addMcpReference = (reference: ConversationReference): void => this.addReference(reference);
-  appearance = (): Appearance => ({ ...readAppearance(this.data.settings, {
-    ...defaultAppearance, language: this.preference.lang ?? defaultAppearance.language, theme: this.preference.theme ?? defaultAppearance.theme,
-  }), ...this.ssh?.fonts });
+  private appearance() {
+    return readAppearance(this.data.settings, { ...defaultAppearance,
+      language: this.preference.lang ?? defaultAppearance.language, theme: this.preference.theme ?? defaultAppearance.theme });
+  }
   language(): string { return this.appearance().language }
   notify = (text: string): void => { this.status = text };
   call = <T>(action: string, args?: Record<string, unknown>, signal?: AbortSignal): Promise<T> =>
     this.client.call<T>(action, args, signal ?? this.lifetime.signal);
-  updateAppearance = async (appearance: Partial<Appearance>): Promise<void> => {
-    if (this.ssh?.state.target) {
-      const { theme, language, ...fonts } = appearance;
-      if (Object.keys(fonts).length) await this.ssh.client.call('settings.set', { values: { appearance: fonts } });
-      if (theme !== undefined || language !== undefined) await this.call('settings.set', { values: { appearance: { theme, language } } });
-    } else await this.call('settings.set', { values: { appearance } });
+  async setLanguage(language: string): Promise<void> {
+    if (language === this.language()) return;
+    await this.call('settings.set', { values: { appearance: { language } } });
     await this.refresh();
-  };
+  }
 
   private remember(): void {
     clearTimeout(this.preferenceTimer);
@@ -135,8 +150,8 @@ class Tui {
     clearTimeout(this.preferenceTimer);
     this.preferenceTimer = undefined;
     try {
-      const { page, session, workspace, folds, positions, lang, theme } = this.preference;
-      atomicWrite(this.path, JSON.stringify({ page, session, workspace, folds, positions, lang, theme }));
+      const { page, session, workspace, folds, archiveFolds, positions, lang, theme } = this.preference;
+      atomicWrite(this.path, JSON.stringify({ page, session, workspace, folds, archiveFolds, positions, lang, theme }));
     } catch (error) { this.status = errorText(error); this.surface.repaint() }
   }
   private pageState(id: string, follow = false): Pages {
@@ -211,6 +226,7 @@ class Tui {
     const ui = composerButtons(draft, this.currentSession(), Boolean(composerModels(this.data, this.currentSession()).selection), this.pending);
     if (ui.waiting) { this.approval(); return }
     if (ui.busy || (!ui.canSend && !ui.retry)) return;
+    const inputFocused = Boolean(this.editing?.composer || this.nav('conversation').activeId === 'primary');
     const requested = mode ?? (draft.replace ? 'replace' : 'send');
     const submission = !mode && draft.submission ? draft.submission
       : prepareSubmission(draft, requested, randomUUID, id ? undefined : this.home(), id ? undefined : this.language(),
@@ -231,11 +247,12 @@ class Tui {
       this.drafts.delete(write.slot);
       this.draftRevisions.delete(write.slot);
       this.dirtyDrafts.delete(write.slot);
-      this.cursors.delete(write.slot);
+      this.draftEditors.delete(write.slot);
       this.editing = undefined;
       const positions = this.preference.positions ??= {};
       positions[result.sessionId] = { v: 0, h: 0, follow: true };
       if (!id) await this.openSession(result.sessionId);
+      if (inputFocused) this.openingField = 'composer';
     } finally { this.pending = undefined }
   }
   private async stop(): Promise<void> {
@@ -252,6 +269,7 @@ class Tui {
     if (!layer) return;
     this.navigation.delete(layer.id);
     this.pages.delete(layer.id);
+    for (const id of this.pages.keys()) if (id.startsWith(layer.id + ':')) this.pages.delete(id);
     if (this.editing?.id.startsWith(layer.id + ':')) this.editing = undefined;
   }
   private closeLayers(): void { while (this.layers.length) this.closeLayer() }
@@ -260,10 +278,28 @@ class Tui {
     this.layers.push(layer);
     return layer;
   }
-  menu = (title: string, choices: Choice[], preferred?: string): void => {
-    const layer = this.layer(title, () => choices.length ? choices : [{ id: 'empty', label: this.tr('none'), disabled: true, use() {} }]);
-    layer.preferred = preferred;
+  menu = (title: string, choices: Choice[], preferred?: string, anchor?: string, search?: MenuSearch): void => {
+    if (anchor || search) {
+      const dropdown: Dropdown = { choices, selection: new PanelSelection(preferred), current: preferred,
+        filter: search ? { editor: this.surface.editor(''), mode: search } : undefined };
+      const layer = this.layer(title, () => this.dropdownChoices(dropdown));
+      layer.dropdown = dropdown;
+      layer.anchor = anchor;
+    } else {
+      const layer = this.layer(title, () => choices.length ? choices : [{ id: 'empty', label: this.tr('none'), disabled: true, use() {} }]);
+      layer.preferred = preferred;
+    }
   };
+  private dropdownChoices(dropdown: Dropdown, value = dropdown.filter?.editor.value): Choice[] {
+    const query = value?.trim();
+    if (!query) return [...dropdown.choices];
+    return dropdown.choices.flatMap(choice => {
+      const label = fuzzyName(choice.label, query);
+      const detail = choice.detail && fuzzyName(choice.detail, query);
+      return label !== undefined ? [{ choice, score: label }]
+        : typeof detail === 'number' ? [{ choice, score: detail + 4 }] : [];
+    }).sort((first, second) => first.score - second.score).map(entry => entry.choice);
+  }
   private textDialog(title: string, lines: string[]): void {
     this.layer(title, () => lines.map((label, i) => ({ id: 'text:' + i, label, disabled: true, use() {} })));
   }
@@ -273,17 +309,15 @@ class Tui {
       ...form.fields.map(field => {
         const id = layer.id + ':' + field.id;
         const value = values[field.id] ?? '';
-        const shown = this.editing?.id === id && !field.secret
-          ? value.slice(0, this.editing.model.cursor) + '▏' + value.slice(this.editing.model.cursor)
-          : field.secret ? '•'.repeat(Math.min(12, value.length)) : field.options?.find(option => option.value === value)?.label ?? value;
-        return { id, label: field.label + ' · ' + shown.replaceAll('\n', ' ↵ '), close: false, use: () => {
+        const shown = field.secret ? '•'.repeat(Math.min(12, value.length)) : field.options?.find(option => option.value === value)?.label ?? value;
+        const label = this.editing?.id === id ? field.label : field.label + ' · ' + shown.replaceAll('\n', ' ↵ ') + (field.options ? ' ▾' : '');
+        return { id, label, close: false, use: () => {
           if (field.options) this.menu(field.label, field.options.map(option => ({ id: option.value, label: option.label,
-            use: () => { values[field.id] = option.value } })));
-          else this.editing = { id, model: this.surface.editor(value), multiline: Boolean(field.multiline),
+            use: () => { values[field.id] = option.value } })), value, id);
+          else this.editing = { id, model: this.surface.editor(value), multiline: Boolean(field.multiline), secret: field.secret,
             change: next => { values[field.id] = next } };
         } };
       }),
-      ...(form.reset ? [{ id: 'reset', label: this.tr('restoreDefaults'), close: false, use: () => Object.assign(values, form.reset) }] : []),
       ...(form.test ? [{ id: 'test', label: this.tr('testConnection'), close: false, use: async () => {
         layer.status = this.tr('running');
         this.surface.repaint('input');
@@ -296,18 +330,17 @@ class Tui {
     this.form({ title, fields: [{ id: 'value', label: title, value }], save: next => apply(next.value ?? '') });
   }
   private pageMenu(): void {
-    this.editing = undefined;
+    this.completion.close(true);
     if (this.activeLayer()?.title === this.tr('pageMenu')) { this.closeLayer(); return }
     this.closeLayers();
-    this.menu(this.tr('pageMenu'), ([
-      ['tree', 'sessionTree'], ['conversation', 'session'], ['settings', 'settings'],
-    ] as const).map(([page, label]) => ({
-      id: 'page:' + page, label: (page === this.preference.page ? '✓ ' : '') + this.tr(label),
+    this.menu(this.tr('pageMenu'), pageLabels.map(([page, label]) => ({
+      id: 'page:' + page, label: this.tr(label),
       use: () => this.openPage(page),
-    })), 'page:' + this.preference.page);
+    })), 'page:' + this.preference.page, 'page-menu');
   }
   private openPage(page: Page): void {
     this.closeLayers();
+    this.completion.close();
     this.editing = undefined;
     this.preference.page = page;
     this.remember();
@@ -326,39 +359,44 @@ class Tui {
     delete this.preference.session;
     this.preference.workspace = resolveSessionHome(this.data.workspaces, this.data.defaultWorkspaceId, { workspace: selected }).workspace;
     this.openPage('conversation');
-    this.openingField = 'workspace';
+    this.openingField = 'composer';
   }
-  private chooseWorkspace(apply: (workspace: Workspace) => unknown | Promise<unknown>, excluded?: string): void {
+  private chooseWorkspace(apply: (workspace: Workspace) => unknown | Promise<unknown>, excluded?: string, anchor?: string): void {
     this.menu(this.tr('chooseWorkspace'), this.data.workspaces.filter(item => item.id !== excluded).map(workspace => ({
-      id: workspace.id, label: (this.home().workspace === workspace.id ? '✓ ' : '') + workspace.name
-        + (workspace.path ? ' · ' + workspace.path : ''), use: () => apply(workspace),
-    })), this.home().workspace);
+      id: workspace.id, label: workspace.name, detail: workspace.path, use: () => apply(workspace),
+    })), this.home().workspace, anchor, 'field');
   }
   private workspacePicker(): void {
-    this.chooseWorkspace(workspace => { this.preference.workspace = workspace.id; this.remember() });
+    this.chooseWorkspace(workspace => { this.preference.workspace = workspace.id; this.remember() }, undefined, 'workspace');
   }
   private chooseTemplate(): void {
     const apply = (template?: string) => this.setDraft({ ...this.draft(), template, submission: undefined });
+    const selected = this.draft().template ?? 'default';
     this.menu(this.tr('template'), [
       { id: 'default', label: this.tr('defaultSystemPrompt'), use: () => apply() },
-      ...this.data.templates.map(template => ({ id: template.id, label: template.category + ' · ' + template.name, use: () => apply(template.id) })),
-    ]);
+      ...this.data.templates.map(template => ({ id: template.id, label: template.name, detail: template.category,
+        use: () => apply(template.id) })),
+    ], selected, 'template', 'field');
   }
-  private tree(): SessionTreeRow[] {
+  private tree(page: TreePage = 'tree'): SessionTreeRow[] {
     const { sessions, workspaces, defaultWorkspaceId } = this.data;
-    const folds = this.preference.folds;
-    const cached = this.treeCache;
+    const folds = this.treeFolds(page);
+    const cached = this.treeCache.get(page);
     if (cached?.sessions === sessions && cached.workspaces === workspaces && cached.folds === folds) return cached.rows;
-    const rows = sessionTreeRows(workspaces, sessions, new Set(folds), defaultWorkspaceId);
-    this.treeCache = { sessions, workspaces, folds, rows };
+    const rows = page === 'archive' ? archivedSessionTreeRows(workspaces, sessions, new Set(folds))
+      : sessionTreeRows(workspaces, sessions, new Set(folds), defaultWorkspaceId);
+    this.treeCache.set(page, { sessions, workspaces, folds, rows });
     return rows;
   }
-  private fold(row: SessionTreeRow): void {
-    const folds = this.preference.folds;
-    this.preference.folds = folds.includes(row.key) ? folds.filter(key => key !== row.key) : [...folds, row.key];
+  private treeFolds(page: TreePage): string[] { return page === 'archive' ? this.preference.archiveFolds : this.preference.folds }
+  private fold(page: TreePage, row: SessionTreeRow): void {
+    const folds = this.treeFolds(page);
+    const next = folds.includes(row.key) ? folds.filter(key => key !== row.key) : [...folds, row.key];
+    if (page === 'archive') this.preference.archiveFolds = next;
+    else this.preference.folds = next;
     this.remember();
   }
-  private treeActions(row: SessionTreeRow): void {
+  private treeActions(row: SessionTreeRow, context = false): void {
     if (row.kind === 'workspace') {
       const workspace = row.workspace;
       this.menu(workspace?.name ?? this.tr('unassignedWorkspace'), [
@@ -368,45 +406,77 @@ class Tui {
       return;
     }
     const session = row.session;
-    this.menu(session.name, [
-      { id: 'open', label: this.tr('open'), use: () => this.openSession(session.id) },
+    const actions: Choice[] = [{ id: 'open', label: this.tr('enterSession'), use: () => this.openSession(session.id) }];
+    if (context) actions.push(
       { id: 'rename', label: this.tr('rename'), use: () => this.ask(this.tr('name'), name =>
         this.call('session.rename', { id: session.id, name }), session.name) },
       ...(canAssociateWorkspace(session) ? [{ id: 'associate', label: this.tr('associateWorkspace'), use: () => this.chooseWorkspace(
         workspace => this.call('session.associate', { id: session.id, workspace: workspace.id }), session.workspaceId) }] : []),
       { id: 'stop', label: this.tr('stop'), disabled: !session.activeTurnId, use: () => this.call('session.stop', { id: session.id }) },
-      { id: 'archive', label: this.tr('archive'), use: () => this.call('session.archive.add', { id: session.id }) },
-    ]);
+    );
+    actions.push({ id: 'archive', label: this.tr('archive'), use: () => this.changeArchive('add', session.id) });
+    this.menu(session.name, actions, undefined, 'tree:' + row.key);
+  }
+
+  private archiveActions(session: Session): void {
+    this.menu(session.name, [
+      { id: 'restore', label: this.tr('restore'), use: () => this.changeArchive('restore', session.id) },
+      { id: 'delete', label: this.tr('delete'), tone: 'danger', use: () => {
+        this.closeLayer();
+        this.menu(this.tr('deleteArchivedSession', { name: session.name }), [
+          { id: 'cancel', label: this.tr('cancel'), use() {} },
+          { id: 'confirm', label: this.tr('delete'), tone: 'danger', use: () => this.changeArchive('delete', session.id) },
+        ], 'cancel');
+      } },
+    ], undefined, 'archive:' + session.id);
+  }
+
+  private async changeArchive(action: 'add' | 'restore' | 'delete', id: string): Promise<void> {
+    await this.call('session.archive.' + action, { id });
+    if (action !== 'restore' && this.preference.session === id) {
+      delete this.preference.session;
+      this.remember();
+    }
+    if (action === 'delete' && this.preference.positions?.[id]) {
+      delete this.preference.positions[id];
+      this.remember();
+    }
+    await this.refresh();
   }
 
   private modelMenu(): void {
     const session = this.currentSession();
-    const { choices, provider } = composerModels(this.data, session);
+    const { choices, provider, selection } = composerModels(this.data, session);
     if (!provider || !choices.length) { this.configureProvider(); return }
     this.menu(this.tr('chooseModel'), choices.map(model => ({
-      id: model.id, label: model.label, use: () => this.call('model.use', { provider: provider.id, modelId: model.id,
+      id: model.id, label: model.label, detail: model.label === model.id ? undefined : model.id,
+      use: () => this.call('model.use', { provider: provider.id, modelId: model.id,
         session: session?.id, currentProvider: true }),
-    })));
+    })), selection?.modelId, 'model', 'typing');
   }
   private thinkingMenu(): void {
     const session = this.currentSession();
     const { choices, selection } = composerModels(this.data, session);
     const model = choices.find(choice => choice.id === selection?.modelId);
     if (!selection || !model) return;
-    this.menu(this.tr('thinkingOptions'), thinkingChoices(model.thinking).map((option, index) => ({
-      id: 'thinking:' + index, label: option.label, use: () => this.call('model.use', { provider: selection.providerId, modelId: selection.modelId,
+    const options = thinkingChoices(model.thinking);
+    const selected = Math.max(0, options.findIndex(option => option.thinking?.mode === selection.thinking?.mode
+      && option.thinking?.level === selection.thinking?.level));
+    this.menu(this.tr('thinkingOptions'), options.map((option, index) => ({
+      id: 'thinking:' + index, label: option.label,
+      use: () => this.call('model.use', { provider: selection.providerId, modelId: selection.modelId,
         session: session?.id, currentProvider: true, thinking: option.thinking }),
-    })));
+    })), 'thinking:' + selected, 'thinking');
   }
   private permissionMenu(): void {
     const session = this.currentSession();
     const current = composerPermission(this.draft(), session);
     this.menu(this.tr('permissionMode'), composerPermissions.map(([mode, label]) => ({
-      id: mode, label: (current === mode ? '✓ ' : '') + this.tr(label), use: () => {
+      id: mode, label: this.tr(label), use: () => {
         if (session) return this.call('session.permissionMode', { id: session.id, mode });
         this.setDraft({ ...this.draft(), permissionMode: mode, submission: undefined });
       },
-    })));
+    })), current, 'permission');
   }
   private configureProvider(): void { this.settings.section = 'providers'; this.openPage('settings') }
 
@@ -433,12 +503,12 @@ class Tui {
       ...(target === 'directory' ? pending.request.directoryTargets ?? pending.request.targets : pending.request.targets)
         .map((entry, i) => ({ id: 'target:' + i, label: entry.label ?? entry.value, disabled: true, use() {} })),
       ...(!pending.request.once ? [
-        { id: 'targetKind', label: this.tr(labels[target]), close: false, use: () => this.menu(this.tr('approvalTarget'),
-          targets.map(kind => ({ id: kind, label: this.tr(labels[kind]), use: () => { target = kind } }))) },
-        { id: 'scope', label: this.tr(scopeLabels[scope]) + (scope === 'workspace' && workspace ? ' · ' + workspace.name : ''),
+        { id: 'targetKind', label: this.tr(labels[target]) + ' ▾', close: false, use: () => this.menu(this.tr('approvalTarget'),
+          targets.map(kind => ({ id: kind, label: this.tr(labels[kind]), use: () => { target = kind } })), target, 'targetKind') },
+        { id: 'scope', label: this.tr(scopeLabels[scope]) + (scope === 'workspace' && workspace ? ' · ' + workspace.name : '') + ' ▾',
           close: false, use: () => this.menu(this.tr('approvalScope'), scopes.map(value => ({
             id: value, label: this.tr(scopeLabels[value]), use: () => { scope = value },
-          }))) },
+          })), scope, 'scope') },
       ] : []),
       ...(details ? [{ id: 'details', label: this.tr('approvalCommandDetails'), close: false, use: () =>
         this.textDialog(this.tr('approvalCommandDetails'), JSON.stringify(pending.call.input, null, 2).split('\n')) }] : []),
@@ -450,32 +520,32 @@ class Tui {
   }
 
   private addReference(reference: ConversationReference): void {
-    this.setDraft({ ...this.draft(), references: [...this.draft().references, reference], submission: undefined });
+    const draft = this.draft();
+    if (draft.references.some(item => referenceKey(item) === referenceKey(reference))) return;
+    this.setDraft({ ...draft, references: [...draft.references, reference], submission: undefined });
   }
-  private references(): void {
-    const session = this.currentSession();
-    const workspace = session?.workspaceId ?? this.home().workspace;
-    this.menu(this.tr('attach'), [
-      { id: 'file', label: this.tr('files'), use: () => this.ask(this.tr('path'), async path => {
-        const found = await this.call<ToolResult>('tool.invoke', { name: 'file_inspect', session: session?.id, workspace, input: { path } });
-        if (!found.ok) throw new Error(found.text);
-        const value = found.value as { path: string; name: string; kind: string };
-        this.addReference({ kind: value.kind === 'directory' ? 'directory' : 'file', path: value.path, name: value.name });
-      }) },
-      { id: 'upload', label: this.tr('pickerDeviceUpload'), use: () => this.ask(this.tr('path'), async path => {
-        const resource = await this.call<Resource>('resource.upload', { ...this.readAttachment(path), workspace });
-        this.addReference({ kind: 'resource', id: resource.id, name: resource.name });
-      }) },
-      { id: 'skill', label: this.tr('chooseSkillReference'), use: async () => {
-        const skills = await this.call<{ id: string; name: string }[]>('skill.list');
-        this.menu(this.tr('chooseSkillReference'), skills.map(skill => ({ id: skill.id, label: skill.name, use: async () => {
-          const value = await this.call<{ id: string; name: string; body: string }>('skill.show', { id: skill.id });
-          this.addReference({ kind: 'skill', id: value.id, name: value.name, content: value.body });
-        } })));
-      } },
-      ...this.draft().references.map((ref, index) => ({ id: 'reference:' + index, label: this.tr('close') + ' · ' + referenceLabel(ref),
-        use: () => this.setDraft({ ...this.draft(), references: this.draft().references.filter((_item, i) => i !== index), submission: undefined }) })),
-    ]);
+  private chooseReference(item?: ReferenceCandidate): void {
+    const model = this.editing?.composer ? this.editing.model : undefined;
+    if (!model || this.pending || pendingApproval(this.currentSession())) return;
+    const picked = this.completion.take(item);
+    if (!picked) return;
+    model.value = picked.text;
+    model.setCursor(picked.caret);
+    const draft = this.draft();
+    const references = new Map([...draft.references, picked.reference].map(reference => [referenceKey(reference), reference]));
+    this.setDraft({ ...draft, text: picked.text, references: [...references.values()], submission: undefined });
+  }
+  private updateReferences(): void {
+    const model = this.editing?.composer ? this.editing.model : undefined;
+    if (!model || this.pending || pendingApproval(this.currentSession())) { this.completion.close(); return }
+    const id = this.currentSession()?.id;
+    this.completion.update(model.value, model.selection.start, model.selection.end, id ? { session: id } : { workspace: this.home().workspace });
+  }
+  private removeReferences(): void {
+    this.menu(this.tr('tuiRemoveReferences'), this.draft().references.map((ref, index) => ({
+      id: 'reference:' + index, label: this.tr('removeAttachment', { name: referenceLabel(ref) }),
+      use: () => this.setDraft({ ...this.draft(), references: this.draft().references.filter((_item, i) => i !== index), submission: undefined }),
+    })), undefined, 'reference-summary');
   }
   private inputDetails(): void {
     const session = this.currentSession();
@@ -495,16 +565,16 @@ class Tui {
     this.textDialog(this.tr('inputDetails'), items);
   }
   private alternatives(): void {
-    this.menu(this.tr('session'), [
+    this.menu(this.tr('moreActions'), [
       { id: 'queue', label: this.tr('queueMessage'), use: () => this.send('send') },
       { id: 'steer', label: this.tr('steer'), use: () => this.send('steer') },
       { id: 'stop', label: this.tr('stop'), use: () => this.stop() },
-    ]);
+    ], undefined, 'alternatives');
   }
 
   private horizontal(region: PageRegion): void {
     this.menu('H ' + (region.pages.h + 1) + '/' + region.horizontal, [
-      { id: 'previous', label: '−', disabled: region.pages.h <= 0, use: () => this.turnPage(region, -1, true) },
+      { id: 'previous', label: '-', disabled: region.pages.h <= 0, use: () => this.turnPage(region, -1, true) },
       { id: 'next', label: '+', disabled: region.pages.h >= region.horizontal - 1, use: () => this.turnPage(region, 1, true) },
       { id: 'jump', label: this.tr('choosePage'), use: () => this.ask('H 1–' + region.horizontal, value => {
         const page = Number(value);
@@ -514,13 +584,18 @@ class Tui {
       }, String(region.pages.h + 1)) },
     ]);
   }
-  private turnPage(region: PageRegion, delta: number, horizontal = false): void {
+  private turnPage(region: PageRegion, delta: number, horizontal = false, moveFocus = true): void {
     const key = horizontal ? 'h' : 'v';
     const count = horizontal ? region.horizontal : region.vertical;
     const next = Math.max(0, Math.min(count - 1, region.pages[key] + delta));
-    if (!horizontal && next !== region.pages[key] && !this.editing) this.pageFocus = region.id;
+    if (next === region.pages[key]) return;
+    if (!horizontal && moveFocus && !this.editing) this.pageFocus = region.id;
     region.pages[key] = next;
-    if (!horizontal && region.id.startsWith('timeline:')) region.pages.follow = region.pages.v === count - 1;
+    if (!horizontal && region.id.startsWith('timeline:')) {
+      region.pages.follow = next === count - 1;
+      delete (region.pages as Position).anchor;
+    }
+    if (region.field && !horizontal) region.pages.follow = false;
     this.remember();
   }
   private activeLayer(): Layer | undefined { return this.layers.at(-1) }
@@ -534,68 +609,80 @@ class Tui {
   }
   private startEditing(): void {
     if (pendingApproval(this.currentSession())) { this.approval(); return }
-    const key = this.draftKey();
-    const draft = this.draft();
-    this.editing = { id: 'composer', model: this.surface.editor(draft.text, this.cursors.get(key)), multiline: true, composer: true,
+    this.editing = { id: 'composer', model: this.composerEditor(), multiline: true, composer: true,
       change: text => this.setDraft({ ...this.draft(), text, submission: undefined }) };
     this.nav('conversation').focus('composer');
   }
-
-  private commandChoices(value: string): { value: string; label: string }[] {
-    const text = value.trimStart();
-    if (text.startsWith('connect ') && this.ssh) {
-      const prefix = text.slice(8).trim();
-      return this.ssh.state.hosts.filter(host => host.startsWith(prefix)).map(host => ({ value: 'connect ' + host, label: host }));
+  private composerEditor(): TuiTextEditor {
+    const key = this.draftKey();
+    const text = this.draft().text;
+    let model = this.draftEditors.get(key);
+    if (!model) { model = this.surface.editor(text); this.draftEditors.set(key, model) }
+    if (model.value !== text) {
+      model.value = text;
+      model.setCursor(model.cursor);
     }
-    const commands = [{ value: 'quit', label: 'quit · ' + this.tr('quitTui') }];
-    if (this.ssh) commands.unshift({ value: 'connect ', label: 'connect · ' + this.tr('sshConnect') });
-    if (this.ssh?.state.target) commands.splice(1, 0, { value: 'disconnect', label: 'disconnect · ' + this.tr('sshDisconnect') });
-    return commands.filter(command => command.value.startsWith(text));
+    return model;
+  }
+
+  private commandChoices(value: string): CommandCandidate[] {
+    const text = value.trimStart();
+    const hostInput = /^connect\s+(.*)$/iu.exec(text);
+    if (hostInput && this.ssh) {
+      const prefix = hostInput[1]!.trim().toLowerCase();
+      return this.ssh.state.hosts.filter(host => host.toLowerCase().startsWith(prefix))
+        .map(host => ({ value: 'connect ' + host, label: host }));
+    }
+    const commands: CommandCandidate[] = [{ value: 'quit', label: 'quit', detail: this.tr('quitTui') }];
+    if (this.ssh) commands.unshift({ value: 'connect ', label: 'connect', detail: this.tr('sshConnect') });
+    if (this.ssh?.state.target) commands.splice(1, 0, { value: 'disconnect', label: 'disconnect', detail: this.tr('sshDisconnect') });
+    return commands.filter(command => command.value.startsWith(text.toLowerCase()));
   }
 
   private commandPanel(): void {
-    const layer = this.layer(this.tr('tuiCommands'), () => {
-      const editor = this.editing!.model;
-      return [
-        { id: layer.id + ':input', label: ':' + editor.value.slice(0, editor.cursor) + '▏' + editor.value.slice(editor.cursor),
-          disabled: true, use() {} },
-        ...this.commandChoices(editor.value).map((choice, index) => ({
-          id: layer.id + ':command:' + index, label: choice.label, close: false,
-          use: () => { if (this.editing?.command) this.editing.model = this.surface.editor(choice.value) },
-        })),
-      ];
-    });
-    layer.preferred = layer.id + ':command:0';
-    layer.status = this.tr('tuiCommandKeys');
-    this.editing = { id: layer.id + ':input', model: this.surface.editor(''), multiline: false, command: true, change() {} };
+    this.completion.close(true);
+    const command: CommandPalette = { editor: this.surface.editor(''), selection: new PanelSelection() };
+    const layer = this.layer(this.tr('tuiCommands'), () => this.commandChoices(command.editor.value).map(choice => ({
+      id: choice.value, label: choice.label, detail: choice.detail, close: false, use: () => this.completeCommand(command, choice.value),
+    })));
+    layer.command = command;
     if (this.ssh) void this.ssh.client.call<RuntimeConnection>('runtime.ssh.status').then(state => {
       this.ssh!.state = state;
       if (!this.stopped) this.surface.repaint();
     }).catch(() => {});
   }
 
-  private command(value: string, choice?: { value: string }): void {
-    const command = value.trim();
-    if (command === 'quit') { this.closeLayer(); this.exit?.(); return }
-    if (command === 'disconnect' && this.ssh?.state.target) {
+  private completeCommand(command: CommandPalette, value: string): void {
+    command.editor.value = value;
+    command.editor.setCursor(value.length);
+    command.selection.id = undefined;
+    command.error = undefined;
+  }
+
+  private command(palette: CommandPalette, candidate?: string): void {
+    const value = palette.editor.value;
+    const input = value.trim();
+    if (!input) return;
+    const name = input.toLowerCase();
+    if (name === 'quit') { this.closeLayer(); this.exit?.(); return }
+    if (name === 'disconnect' && this.ssh?.state.target) {
       this.closeLayer();
       this.switchRuntime?.({ action: 'disconnect' });
       return;
     }
-    if (command === 'connect' && this.ssh) {
-      if (value.endsWith(' ') && choice?.value.startsWith('connect ') && choice.value.length > 8) {
+    if (name === 'connect' && this.ssh) {
+      if (/\s$/u.test(value) && candidate?.startsWith('connect ') && candidate.length > 8) {
         this.closeLayer();
-        this.connectHost(choice.value.slice(8));
-      } else if (this.editing) this.editing.model = this.surface.editor('connect ');
+        this.connectHost(candidate.slice(8));
+      } else this.completeCommand(palette, 'connect ');
       return;
     }
-    if (command.startsWith('connect ') && this.ssh) {
+    if (/^connect\s+/u.test(name) && this.ssh) {
       this.closeLayer();
-      this.connectHost(command.slice(8).trim());
+      this.connectHost(input.slice(8).trim());
       return;
     }
-    const layer = this.activeLayer();
-    if (layer) layer.status = this.tr('tuiUnknownCommand');
+    palette.error = this.tr('tuiUnknownCommand');
   }
 
   private sshPrompt(client: Client, attempt: string, prompt: SshPrompt): void {
@@ -657,107 +744,234 @@ class Tui {
     const view = this.view;
     if (!view) return;
     const layer = this.activeLayer();
-    if (event.kind === 'key' && (event.name === 'f2' || !this.editing && (event.text === '`' || event.text === '~'))) {
+    if (event.kind === 'key' && (event.name === 'f2' || !layer && !this.editing && (event.text === '`' || event.text === '~'))) {
       this.pageMenu();
       return;
     }
-    if (event.kind === 'mouse') {
-      if (event.button & 32) return;
-      const region = view.regionAt(event.x, event.y);
-      if (event.button & 64) {
-        if (region) this.turnPage(region, event.button & 1 ? 1 : -1, Boolean(event.button & 4));
-        return;
-      }
-      const hit = view.hit(event.x, event.y);
-      if (!hit) return;
-      if (!this.editing?.command) this.editing = undefined;
-      view.focus(hit.id);
-      if ((event.button & 3) === 2 && !layer) {
-        const row = this.tree().find(item => 'tree:' + item.key === hit.id);
-        if (this.preference.page === 'tree' && row) { this.treeActions(row); return }
-      }
-      await this.activate(hit);
-      return;
-    }
+    if (event.kind === 'mouse') { await this.pointer(view, event); return }
 
     if (event.kind === 'key' && event.name === 'escape') {
-      if (this.editing?.command) this.closeLayer();
-      else if (this.editing) this.editing = undefined;
+      if (layer && this.editing?.id.startsWith(layer.id + ':')) this.editing = undefined;
       else if (layer) this.closeLayer();
+      else if (this.completion.trigger) this.completion.close(true);
+      else if (this.editing?.composer && this.expandedInput.delete(this.draftKey())) this.openingField = 'composer';
+      else if (this.editing) this.editing = undefined;
       else if (this.preference.page !== 'tree') this.openPage('tree');
       return;
     }
-    if (this.editing) {
-      const editing = this.editing;
-      if (editing.command && event.kind === 'key') {
-        const choices = this.commandChoices(editing.model.value);
-        const index = Math.max(0, choices.findIndex((_, item) => view.focusId === layer?.id + ':command:' + item));
-        if (event.name === 'tab') {
-          const choice = choices[index];
-          if (choice) editing.model = this.surface.editor(choice.value);
-          return;
-        }
-        if (event.name === 'enter') {
-          this.command(editing.model.value, choices[index]);
-          return;
-        }
-        if (event.name === 'up' || event.name === 'down') {
-          if (layer && choices.length) {
-            const offset = event.name === 'up' ? choices.length - 1 : 1;
-            view.focus(layer.id + ':command:' + (index + offset) % choices.length);
-          }
-          return;
-        }
+    if (layer?.command) { this.commandInput(layer, event, view); return }
+    if (layer?.dropdown) { await this.dropdownInput(layer, event, view); return }
+    if (!layer && event.kind === 'key' && this.preference.page === 'conversation') {
+      if (event.name === 'f4' || event.name === 'f5') {
+        this.completion.close(true);
+        if (event.name === 'f4') this.modelMenu();
+        else if (pendingApproval(this.currentSession())) this.approval();
+        else this.permissionMenu();
+        return;
       }
+      if (this.editing?.composer && this.referenceInput(event)) return;
+    }
+    const editing = this.editing && (!layer && this.editing.composer || layer && this.editing.id.startsWith(layer.id + ':'))
+      ? this.editing : undefined;
+    const paging = event.kind === 'key' ? pageKey(event) : undefined;
+    if (paging) {
+      const focused = view.regionForFocus();
+      const reading = !layer && view.defaultRegion?.id.startsWith('timeline:') ? view.defaultRegion : undefined;
+      const emptyDraft = editing?.composer && !editing.model.value && !this.draft().references.length;
+      if (reading && (!editing || paging.horizontal || (paging.symbol
+        ? emptyDraft && reading.vertical > 1 : (focused?.vertical ?? 1) <= 1))) {
+        this.turnPage(reading, paging.step, paging.horizontal);
+        return;
+      }
+      if (!paging.symbol || !editing || paging.horizontal) {
+        const region = focused ?? view.defaultRegion;
+        if (region) this.turnPage(region, paging.step, paging.horizontal);
+        return;
+      }
+    }
+    if (!layer && event.kind === 'key' && event.name === 'f6') {
+      this.cycleRegion(view, event.shift ? -1 : 1);
+      return;
+    }
+    if (event.kind === 'key' && event.name === 'tab') {
+      this.editing = layer && this.editing?.composer ? this.editing : undefined;
+      this.completion.close(true);
+      const nav = this.nav(this.scope());
+      const next = event.shift ? nav.focusPrevious() : nav.focusNext();
+      if (!layer && next === 'composer') this.startEditing();
+      return;
+    }
+    if (editing) {
       if (event.kind === 'key' && event.name === 'enter' && !event.alt && !event.shift && !event.meta && event.sequence !== '\n') {
         if (editing.composer) await this.send();
         else this.editing = undefined;
         return;
       }
       const before = editing.model.value;
-      if (editing.model.edit(event, editing.multiline, editing.composer ? this.composerColumns : undefined)) {
-        if (editing.composer) this.cursors.set(this.draftKey(), editing.model.cursor);
-        if (editing.model.value !== before) {
-          if (editing.command && layer) layer.status = this.tr('tuiCommandKeys');
-          editing.change(clean(editing.model.value));
-        }
+      const value = event.kind === 'paste' ? { ...event, text: clean(event.text.replace(/\r\n|\r/gu, '\n')).replaceAll('\t', '    ') } : event;
+      if (editing.model.edit(value, editing.multiline, view.fieldAt(editing.id)?.width)) {
+        if (editing.model.value !== before) editing.change(editing.model.value);
+        this.pageState(editing.composer ? 'input:' + this.draftKey() : editing.id).follow = true;
+        if (editing.composer) this.updateReferences();
       }
       return;
     }
     if (event.kind !== 'key') return;
-    if (event.text === ':' && !event.ctrl && !event.alt && !event.meta) { this.commandPanel(); return }
+    if (!layer && event.text === ':' && !event.ctrl && !event.alt && !event.meta) { this.commandPanel(); return }
     const nav = this.nav(this.scope());
     if (event.name === 'f10' && !layer) {
       const row = this.tree().find(item => 'tree:' + item.key === nav.activeId);
-      if (row && this.preference.page === 'tree') this.treeActions(row);
+      if (row && this.preference.page === 'tree') this.treeActions(row, true);
       else if (this.preference.page === 'conversation') this.alternatives();
-      return;
-    }
-    if (!layer && event.name === 'f4' && this.preference.page === 'conversation') { this.modelMenu(); return }
-    if (!layer && event.name === 'f5' && this.preference.page === 'conversation') {
-      if (pendingApproval(this.currentSession())) this.approval();
-      else this.permissionMenu();
       return;
     }
     if (!layer && event.text === 'n') { this.newSession(); return }
     if (!layer && event.text === 'i' && this.preference.page === 'conversation') { this.startEditing(); return }
-    const forward = event.text === '+' || event.name === 'add' || event.shift && event.name === '=';
-    const backward = event.text === '-' || event.text === '_' || event.name === 'subtract';
-    if (forward || backward) {
-      const region = view.regionForFocus() ?? view.defaultRegion;
-      if (region) this.turnPage(region, forward ? 1 : -1, Boolean(event.shift || event.text === '_'));
-      return;
-    }
-    if (directions.has(event.name)) { nav.direction(event.name as TuiDirection); return }
-    if (event.name === 'tab') {
-      if (event.shift) nav.focusPrevious(); else nav.focusNext();
+    if (directions.has(event.name)) {
+      const previous = nav.activeId;
+      if (nav.direction(event.name as TuiDirection) === previous && (event.name === 'up' || event.name === 'down')) {
+        const region = view.regionForFocus();
+        if (region) this.turnPage(region, event.name === 'down' ? 1 : -1);
+      }
       return;
     }
     if (event.name === 'enter') await this.activate(view.focused);
   }
 
+  private cycleRegion(view: View, delta: number): void {
+    const regions = view.regions.filter(region => view.firstInRegion(region.id)).map(region => region.id);
+    if (view.region('composer')) regions.push('actions');
+    regions.push('page-menu');
+    const current = view.regionForFocus()?.id ?? (view.focusId === 'page-menu' ? 'page-menu' : 'actions');
+    const next = regions[(Math.max(-1, regions.indexOf(current)) + delta + regions.length) % regions.length];
+    this.editing = undefined;
+    this.completion.close(true);
+    if (next === 'composer') this.startEditing();
+    else if (next === 'page-menu') this.openingField = next;
+    else if (next === 'actions') this.openingField = view.anchor('model') ? 'model' : 'composer-more';
+    else this.pageFocus = next;
+  }
+
+  private commandInput(layer: Layer, event: Exclude<TuiInput, { kind: 'mouse' }>, view: View): void {
+    const palette = layer.command!;
+    const { editor, selection } = palette;
+    const choices = layer.rows();
+    const region = view.region(layer.id);
+    if (event.kind === 'key') {
+      if (event.name === 'up' || event.name === 'down') {
+        selection.move(choices, event.name === 'down' ? 1 : -1);
+        return;
+      }
+      const selected = selection.selected(choices);
+      if (event.name === 'tab') { if (selected) this.completeCommand(palette, selected.id); return }
+      if (event.name === 'enter') { this.command(palette, selected?.id); return }
+      const page = pageKey(event);
+      if (page) {
+        const hostArgument = /^\s*connect\s/iu.test(editor.value);
+        const editsHost = page.symbol && !event.alt && event.text && hostArgument
+          && ((region?.vertical ?? 1) <= 1 || this.commandChoices(withInsertion(editor, event.text)).length);
+        if (!editsHost) { selection.turn(this.surface, choices, region?.area.height ?? 1, page.step); return }
+      }
+    }
+    const input = event.kind === 'paste' ? { ...event, text: clean(event.text) } : event;
+    const previous = editor.value;
+    if (editor.edit(input, false) && editor.value !== previous) {
+      selection.id = undefined;
+      palette.error = undefined;
+    }
+  }
+
+  private async dropdownInput(layer: Layer, event: Exclude<TuiInput, { kind: 'mouse' }>, view: View): Promise<void> {
+    const dropdown = layer.dropdown!;
+    const { selection } = dropdown;
+    const filter = dropdown.filter?.editor;
+    const choices = layer.rows();
+    const region = view.region(layer.id);
+    if (event.kind === 'key') {
+      if (event.name === 'up' || event.name === 'down' || event.name === 'tab') {
+        selection.move(choices, event.name === 'up' || event.name === 'tab' && event.shift ? -1 : 1, true);
+        return;
+      }
+      if (event.name === 'enter') { await this.activate(selection.selected(choices)); return }
+      const page = pageKey(event);
+      if (page) {
+        const editsFilter = page.symbol && !event.alt && event.text && filter?.value
+          && ((region?.vertical ?? 1) <= 1 || this.dropdownChoices(dropdown, withInsertion(filter, event.text)).length);
+        if (!editsFilter) { selection.turn(this.surface, choices, region?.area.height ?? 1, page.step); return }
+      }
+    }
+    if (!filter) return;
+    const input = event.kind === 'paste' ? { ...event, text: clean(event.text) } : event;
+    const previous = filter.value;
+    if (filter.edit(input, false) && filter.value !== previous) selection.id = filter.value.trim() ? undefined : dropdown.current;
+  }
+
+  private referenceInput(event: Extract<TuiInput, { kind: 'key' }>): boolean {
+    if (!this.completion.trigger || event.shift || event.alt || event.meta) return false;
+    if (event.ctrl) {
+      if (event.name !== 'g' || !this.completion.canSwitchScope) return false;
+      this.completion.toggleScope();
+      return true;
+    }
+    const direction = event.name.endsWith('down') ? 1 : -1;
+    if (event.name === 'up' || event.name === 'down') this.completion.move(direction);
+    else if (event.name === 'pagedown' || event.name === 'pageup') this.completion.move(direction * (this.referenceView?.defaultRegion?.area.height ?? 1));
+    else if (event.name === 'enter' && event.sequence !== '\n' || event.name === 'tab' && this.completion.items.length) this.chooseReference();
+    else return false;
+    return true;
+  }
+
+  private async pointer(view: View, event: Extract<TuiInput, { kind: 'mouse' }>): Promise<void> {
+    const { x, y, button } = event;
+    const layer = this.activeLayer();
+    const reference = !layer && this.referenceView?.contains(x, y) ? this.referenceView : undefined;
+    const surface = reference ?? view;
+    const region = surface.regionAt(x, y);
+    const pager = !(button & (3 | 32 | 64)) ? surface.pageAt(x, y) : undefined;
+    if (button & 64 || pager) {
+      const step = pager?.step ?? (button & 1 ? 1 : -1);
+      const selection = layer?.command?.selection ?? layer?.dropdown?.selection;
+      if (reference && region) this.completion.move(step * region.area.height);
+      else if (layer && selection && view.contains(x, y)) selection.turn(this.surface, layer.rows(), view.region(layer.id)?.area.height ?? 1, step);
+      else if (pager) this.turnPage(pager.region, step, false, false);
+      else if (region) this.turnPage(region, step, Boolean(button & 4 || button & 2), false);
+      return;
+    }
+    if (reference) { if (!(button & 32)) await reference.hit(x, y)?.use(); return }
+    if (layer && !view.contains(x, y)) { if (!(button & 32)) this.closeLayer(); return }
+    const hit = view.hit(x, y);
+    if (!hit) {
+      if (button === 0 && !layer && region?.id.startsWith('timeline:')) {
+        this.editing = undefined;
+        this.completion.close(true);
+        this.pageFocus = region.id;
+      }
+      return;
+    }
+    const field = view.fieldAt(hit.id);
+    if (field) {
+      if (hit.id === 'composer' && !this.editing?.composer) this.startEditing();
+      const model = layer?.command?.editor ?? layer?.dropdown?.filter?.editor ?? this.editing?.model;
+      if (model && (button & 3) === 0) {
+        model.setCursor(field.offset(x, y), Boolean(button & (32 | 4)));
+        if (!layer) this.updateReferences();
+        view.focus(hit.id);
+      }
+      return;
+    }
+    if (button & 32) return;
+    if (!layer) { this.editing = undefined; this.completion.close(true) }
+    if (layer && this.editing?.id.startsWith(layer.id + ':')) this.editing = undefined;
+    view.focus(hit.id);
+    if ((button & 3) === 2 && !layer && this.preference.page === 'tree') {
+      const row = this.tree().find(item => 'tree:' + item.key === hit.id);
+      if (row) { this.treeActions(row, true); return }
+    }
+    await this.activate(hit);
+  }
+
   private treeView(view: View, area: TuiRect): void {
-    const bodyY = view.buttons({ ...area, y: area.y + 1 }, [
+    const actions: Choice[] = [
       { id: 'tree:new', label: this.tr('newSession'), use: () => this.newSession() },
       { id: 'tree:workspace', label: this.tr('chooseWorkspace'), use: () => this.chooseWorkspace(async workspace => {
         await this.call('workspace.select', { id: workspace.id });
@@ -768,27 +982,45 @@ class Tui {
           if (region) region.pages.v = Math.floor(index / Math.max(1, region.area.height));
           this.openingField = 'tree:workspace:' + workspace.id;
         }
-      }) },
+      }, undefined, 'tree:workspace') },
       { id: 'tree:add', label: this.tr('addWorkspace'), use: () => this.ask(this.tr('path'), async path => {
         const workspace = await this.call<Workspace>('workspace.add', { path });
         this.newSession(workspace.id);
       }) },
-      { id: 'tree:archive', label: this.tr('archive'), use: () => this.menu(this.tr('archive'), this.data.sessions.filter(item => item.archive)
-        .map(item => ({ id: item.id, label: item.name + ' · ' + this.tr('restore'), use: () => this.call('session.archive.restore', { id: item.id }) }))) },
-    ]);
-    const rows = this.tree().map((row): Choice => {
+      { id: 'tree:archive', label: this.tr('archive'), use: () => this.openPage('archive') },
+    ];
+    const toolbar = this.rowCount(view, area.width, actions) > 1 ? [actions[0]!,
+      { id: 'tree:more', label: this.tr('more') + ' ▾', use: () => this.menu(this.tr('more'), actions.slice(1), undefined, 'tree:more') }]
+      : actions;
+    const bodyY = view.buttons(area, toolbar);
+    const y = bodyY + Number(area.height > 2);
+    this.renderTree(view, { ...area, y, height: Math.max(1, area.y + area.height - y) }, 'tree');
+  }
+
+  private renderTree(view: View, area: TuiRect, page: TreePage): void {
+    const folds = this.treeFolds(page);
+    const archiveClock = page === 'archive' ? new Intl.DateTimeFormat(this.language(), {
+      year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+    }) : undefined;
+    const rows = this.tree(page).map((row): Choice => {
+      const id = page + ':' + row.key;
       if (row.kind === 'workspace') return {
-        id: 'tree:' + row.key, label: (this.preference.folds.includes(row.key) ? '▸ ' : '▾ ') + (row.workspace?.name ?? this.tr('unassignedWorkspace')),
-        use: () => this.fold(row),
+        id, label: (folds.includes(row.key) ? '▸ ' : '▾ ') + (row.workspace?.name ?? this.tr('unassignedWorkspace')),
+        use: () => this.fold(page, row),
       };
+      const indent = '  '.repeat(row.depth);
+      if (archiveClock) {
+        const at = Date.parse(row.session.archive?.at ?? '');
+        const time = Number.isFinite(at) ? ' · ' + archiveClock.format(at) : '';
+        return { id, label: indent + row.session.name + time, use: () => this.archiveActions(row.session) };
+      }
       const turn = activeTurn(row.session);
       const selected = this.preference.session === row.session.id ? '• ' : '  ';
       const status = turn ? ' · ' + this.tr(turn.status === 'waiting' ? 'approvalWaiting' : turn.status === 'stopping' ? 'stopping' : 'running') : '';
-      return { id: 'tree:' + row.key, label: '  '.repeat(row.depth) + selected + row.session.name + status, use: () => this.openSession(row.session.id) };
+      return { id, label: indent + selected + row.session.name + status, use: () => this.treeActions(row) };
     });
-    const y = bodyY + 1;
-    view.list('tree', { ...area, y, height: Math.max(1, area.y + area.height - y) }, rows, this.pageState('tree'),
-      this.tr('sessionTree'), region => this.horizontal(region), 0);
+    if (page === 'archive' && !rows.length) view.text(area.x, area.y, this.tr('archiveEmpty'), area.width, 'muted');
+    view.list(page, area, rows, this.pageState(page), '', region => this.horizontal(region));
   }
 
   private composerChoices(session: Session | undefined): Choice[] {
@@ -805,17 +1037,16 @@ class Tui {
     const expanded = this.expandedInput.has(key);
     const permission = composerPermissions.find(([mode]) => mode === composerPermission(draft, session))!;
     return [
-      { id: 'attach', label: this.tr('attach') + (draft.references.length ? ' (' + draft.references.length + ')' : ''), use: () => this.references(), disabled: result.waiting },
-      { id: 'model', label: model?.label ?? this.tr('chooseModel'), use: () => this.modelMenu() },
-      ...(current ? [{ id: 'thinking', label: this.tr('thinkingOptions') + ' · ' + current.label,
+      { id: 'model', label: (model?.label ?? this.tr('chooseModel')) + ' ▾', use: () => this.modelMenu() },
+      ...(current ? [{ id: 'thinking', label: current.label + ((thinking?.length ?? 0) > 1 ? ' ▾' : ''),
         use: () => this.thinkingMenu(), disabled: (thinking?.length ?? 0) < 2 }] : []),
-      { id: 'permission', label: this.tr(permission[1]), use: () => this.permissionMenu() },
+      { id: 'permission', label: this.tr(permission[1]) + ' ▾', use: () => this.permissionMenu() },
       { id: 'details', label: this.tr('inputDetails') + context, use: () => this.inputDetails() },
       { id: 'longform', label: this.tr(expanded ? 'collapse' : 'longForm'), disabled: result.waiting,
         use: () => { if (expanded) this.expandedInput.delete(key); else this.expandedInput.add(key); this.openingField = 'composer' } },
       { id: 'primary', label: this.tr(composerActionLabels[result.action]), disabled: result.disabled,
         use: () => result.action === 'stop' ? this.stop() : this.send() },
-      ...(result.alternatives ? [{ id: 'alternatives', label: this.tr('moreActions'), use: () => this.alternatives() }] : []),
+      ...(result.alternatives ? [{ id: 'alternatives', label: this.tr('moreActions') + ' ▾', use: () => this.alternatives() }] : []),
       ...(result.waiting ? [{ id: 'approval', label: this.tr('approvalRequired'), use: () => this.approval() }] : []),
     ];
   }
@@ -823,7 +1054,7 @@ class Tui {
     let rows = 1;
     let columns = 0;
     for (const choice of choices) {
-      const size = Math.min(width, view.surface.textWidth('[' + choice.label + ']'));
+      const size = Math.min(width, view.surface.textWidth(' ' + choice.label + ' '));
       if (columns && columns + size > width) { columns = 0; rows++ }
       columns += size + 1;
     }
@@ -832,86 +1063,176 @@ class Tui {
 
   private conversation(view: View, area: TuiRect): void {
     const session = this.currentSession();
-    this.composerColumns = Math.max(1, area.width - 2);
-    const buttons = this.composerChoices(session);
-    const toolHeight = this.rowCount(view, area.width, buttons);
-    const expanded = this.expandedInput.has(this.draftKey()) && !pendingApproval(session);
-    const editorHeight = expanded ? Math.max(1, Math.floor(area.height * .57)) : Math.min(4, Math.max(1, Math.floor(area.height / 4)));
-    const editorY = Math.max(area.y + 1, area.y + area.height - toolHeight - editorHeight);
-    const textEnd = editorY - 1;
-    const body = { ...area, y: area.y + 1, height: Math.max(1, textEnd - area.y - 1) };
-    if (session) this.timeline(view, body, session);
-    else {
+    const waiting = Boolean(pendingApproval(session));
+    const draft = this.draft();
+    const expanded = this.expandedInput.has(this.draftKey()) && !waiting;
+    const scopeRows = session ? 0 : area.height >= 6 ? 2 : 1;
+    const references = draft.references.length > 0 && area.height >= 7;
+    const registeredSpace = (session ? 1 : scopeRows) + 1 + Number(references);
+    const preferred = expanded ? Math.floor(area.height * .68) : area.height >= 15 ? 6 : 4;
+    const editorHeight = Math.max(1, Math.min(area.height - registeredSpace, preferred));
+    if (!session && area.width > 82) area = { ...area, x: area.x + Math.floor((area.width - 82) / 2), width: 82 };
+    const free = Math.max(0, area.height - editorHeight - registeredSpace);
+    const bottom = area.y + area.height - 1 - (session || expanded ? 0 : Math.floor(free / 2));
+    const editorY = bottom - editorHeight;
+    const bodyY = area.y;
+    const bodyHeight = editorY - bodyY - Number(references);
+    if (session && bodyHeight > 0) this.timeline(view, { ...area, y: bodyY, height: bodyHeight }, session);
+    else if (!session && editorY > area.y) {
       const work = this.data.workspaces.find(item => item.id === this.home().workspace);
       const template = this.data.templates.find(item => item.id === this.draft().template);
-      const y = body.y + Math.max(0, Math.floor(body.height / 2) - 2);
-      view.text(area.x, y, this.tr('sessionHome'), area.width, 'accent');
-      view.buttons({ ...area, y: y + 1 }, [
-        { id: 'workspace', label: this.tr('workspace') + ' · ' + (work?.name ?? this.tr('chooseWorkspace')),
+      const choices: Choice[] = [
+        { id: 'workspace', label: (work?.name ?? this.tr('chooseWorkspace')) + ' ▾',
           use: () => this.workspacePicker(), disabled: Boolean(this.draft().submission) },
-        { id: 'template', label: this.tr('template') + ' · ' + (template?.name ?? this.tr('defaultSystemPrompt')),
+        { id: 'template', label: (template?.name ?? this.tr('defaultSystemPrompt')) + ' ▾',
           use: () => this.chooseTemplate(), disabled: Boolean(this.draft().submission) },
-      ]);
+      ];
+      const scope = this.rowCount(view, area.width, choices) > 1 ? [{ id: 'home-scope', label: this.tr('tuiHomeOptions') + ' ▾',
+        use: () => this.menu(this.tr('tuiHomeOptions'), choices, undefined, 'home-scope') }] : choices;
+      const y = editorY - Number(references) - 1;
+      if (y > area.y) {
+        const title = this.language().toLowerCase().startsWith('zh') ? '墨伴  Mokrew' : 'Mokrew';
+        const x = area.x + Math.max(0, Math.floor((area.width - this.surface.textWidth(title)) / 2));
+        view.text(x, y - 1, title, area.width - (x - area.x), 'accent');
+      }
+      view.buttons({ ...area, y: Math.max(area.y, y) }, scope);
     }
-    const draft = this.draft();
-    const editor = this.editing?.composer ? this.editing.model : undefined;
-    const text = clean(draft.text);
-    const caret = editor ? clean(editor.value.slice(0, editor.cursor)) : '';
-    const visible = editor ? caret + '▏' + clean(editor.value.slice(editor.cursor)) : text;
-    const lines = this.surface.wrap(visible || this.tr('messageInput'), Math.max(1, area.width - 2));
-    const id = 'input:' + this.draftKey();
-    const pages = this.pageState(id);
-    if (editor) pages.v = Math.floor((this.surface.wrap(caret, Math.max(1, area.width - 2)).length - 1) / editorHeight);
-    const inputBox = { x: area.x, y: editorY, width: area.width, height: editorHeight };
-    const range = view.page(id, inputBox, lines.length, 0, pages, this.tr('messageInput'), region => this.horizontal(region));
-    const slice = lines.slice(range.start, range.end);
-    for (const [i, line] of slice.entries()) view.text(area.x, editorY + i, (i === 0 ? '› ' : '  ') + line, area.width,
-      editor ? 'accent' : 'normal');
-    view.control(area.x, editorY, area.width, {
-      id: 'composer', label: this.tr('messageInput'), use: () => this.startEditing(), disabled: Boolean(pendingApproval(session)),
-    }, '› ' + (slice[0] ?? ''));
-    view.buttons({ ...area, y: editorY + editorHeight }, buttons);
-    if (this.openingField === 'composer' && !this.editing) this.startEditing();
+    if (references) {
+      const text = draft.references.map(reference => referenceLabel(reference)).join('  ·  ');
+      view.control(area.x, editorY - 1, area.width, { id: 'reference-summary', label: text, use: () => this.removeReferences(),
+        tone: 'muted' }, '↳ ' + text);
+    }
+    if (this.openingField === 'composer' && !this.editing && !waiting) this.startEditing();
+    view.field({ ...area, y: editorY, height: editorHeight }, {
+      id: 'composer', label: this.tr('messageInput'), use: () => this.startEditing(), disabled: waiting,
+    }, this.composerEditor(), this.pageState('input:' + this.draftKey()), {
+      editing: Boolean(this.editing?.composer), placeholder: this.tr('messagePlaceholder'),
+    });
+    this.composerBar(view, { ...area, y: bottom, height: 1 }, session, references);
+  }
+
+  private composerBar(view: View, area: TuiRect, session: Session | undefined, referencesVisible: boolean): void {
+    const buttons = this.composerChoices(session);
+    const primary = buttons.find(choice => choice.id === 'primary')!;
+    const rightWidth = Math.min(Math.max(2, Math.floor(area.width * .5)), this.surface.textWidth(primary.label) + 2);
+    const leftWidth = area.width - rightWidth - 1;
+    const other = buttons.filter(choice => choice !== primary);
+    if (!referencesVisible && this.draft().references.length) other.push({
+      id: 'reference-summary', label: this.tr('tuiRemoveReferences'), use: () => this.removeReferences(),
+    });
+    const visible: Choice[] = [];
+    const more: Choice = { id: 'composer-more', label: leftWidth >= 8 ? this.tr('more') + ' ▾' : '⋯',
+      use: () => this.menu(this.tr('more'), other.filter(choice => !visible.includes(choice)), undefined, 'composer-more') };
+    if (leftWidth > 0) {
+      if (this.rowCount(view, leftWidth, other) === 1) visible.push(...other);
+      else {
+        for (const choice of other.filter(item => item.id === 'model' || item.id === 'permission' || item.id === 'approval')) {
+          if (this.rowCount(view, leftWidth, [...visible, choice, more]) === 1) visible.push(choice);
+        }
+        visible.push(more);
+      }
+      view.buttons({ ...area, width: leftWidth }, visible);
+    }
+    const label = this.surface.textWidth(primary.label) <= rightWidth - 2 ? primary.label : primary.label === this.tr('stop') ? '■' : '↑';
+    view.control(area.x + area.width - rightWidth, area.y, rightWidth, { ...primary, tone: 'accent' }, ' ' + label + ' ', 'right');
   }
 
   private timeline(view: View, area: TuiRect, session: Session): void {
     const viewport = this.body.viewport(this.data, session, area.width, this.language(), this.tr);
     const positions = this.preference.positions ??= {};
     const pages = positions[session.id] ??= { v: 0, h: 0, follow: true };
-    if (!pages.follow && pages.anchor && (pages.width !== area.width || pages.size !== area.height || pages.length !== viewport.length)) {
-      const line = viewport.offset(pages.anchor.id);
-      if (line !== undefined) pages.v = Math.floor((line + pages.anchor.inset) / area.height);
+    if (!pages.follow && pages.anchor) {
+      const line = viewport.offset(pages.anchor.id, pages.anchor.inset);
+      if (line !== undefined) pages.v = Math.floor(line / area.height);
     }
-    const range = view.page('timeline:' + session.id, area, viewport.length, viewport.columns, pages, session.name, region => this.horizontal(region), 0);
-    const nearest = viewport.locate(range.start);
-    if (nearest) pages.anchor = { id: nearest.id, inset: Math.max(0, range.start - nearest.line) };
-    pages.width = area.width;
-    pages.size = area.height;
-    pages.length = viewport.length;
+    const regionId = 'timeline:' + session.id;
+    const range = view.page(regionId, area, viewport.length, viewport.columns, pages, '', region => this.horizontal(region), 0);
+    if (!pages.follow && !pages.anchor) pages.anchor = viewport.locate(range.start);
+    let titleWidth = range.headerWidth;
+    if (!pages.follow && range.end < viewport.length && titleWidth > 0) {
+      const label = this.tr('jumpLatest');
+      const text = this.surface.textWidth(label) + 3 <= titleWidth ? label : '↧';
+      const width = this.surface.textWidth(text);
+      view.control(area.x + titleWidth - width, 0, width, { id: regionId + ':latest', label, tone: 'accent', use: () => {
+        pages.follow = true;
+        delete pages.anchor;
+        this.remember();
+      } }, text);
+      titleWidth -= width + 1;
+    }
+    view.text(area.x, 0, session.name, titleWidth, 'accent');
+    view.focusablePager(regionId, (region, step) => this.turnPage(region, step));
     const visible = viewport.slice(range.start, range.end);
-    const text = !pages.follow && pages.v < Math.ceil(viewport.length / area.height) - 1 ? this.tr('jumpLatest') : this.tr('conversationBody');
-    view.control(area.x, area.y - 1, Math.min(area.width, this.surface.textWidth(text)),
-      { id: 'conversation-body', label: text, use: () => { pages.follow = true; this.remember() } });
     for (const [i, row] of visible.entries()) {
+      const y = area.y + i;
       const content = row.wide ? this.surface.columns(row.text, range.left, area.width) : row.text;
-      view.text(area.x, area.y + i, content, area.width, row.tone);
+      if (row.disclosure || row.output) {
+        const id = row.disclosure ?? row.output!.resource;
+        view.control(area.x, y, area.width, { id, label: content, tone: row.tone,
+          use: () => row.output ? this.openOutput(session, row.output) : this.body.toggle(session.id, id) });
+      } else if (row.markdown) view.markdown({ ...area, y, height: 1 }, row.markdown, row.wide ? range.left : 0, row.tone);
+      else view.text(area.x, y, content, area.width, row.tone);
     }
   }
 
+  private async openOutput(session: Session, source: OutputSource): Promise<void> {
+    const load = async (cursor?: string) => {
+      const result = await this.call<ToolResult>('tool.invoke', { name: 'file_read', session: session.id,
+        input: { resource: source.resource, cursor, maxBytes: 16_384 } });
+      if (!result.ok) throw new Error(result.text);
+      if (!result.page || result.page.nextCursor && result.page.nextCursor === cursor) throw new Error(this.tr('toolResultUnavailable'));
+      return result;
+    };
+    if (source.result) {
+      const chunks: string[] = [];
+      let next: string | undefined;
+      do {
+        const part = await load(next);
+        chunks.push(part.text);
+        next = part.page!.nextCursor ?? undefined;
+      } while (next);
+      const restored = JSON.parse(chunks.join('')) as ToolResult;
+      this.textDialog(source.title, clean(restored.text.replace(/\r\n?/gu, '\n')).split('\n'));
+      return;
+    }
+    const cursors: (string | undefined)[] = [undefined];
+    let index = 0;
+    let page = await load();
+    const layer = this.layer(source.title, () => [
+      ...(index ? [{ id: 'previous', label: '- ' + this.tr('previousPage'), close: false, use: () => change(index - 1) }] : []),
+      ...(page.page?.nextCursor ? [{ id: 'next', label: '+ ' + this.tr('nextPage'), close: false, use: () => change(index + 1) }] : []),
+      ...clean(page.text.replace(/\r\n?/gu, '\n')).split('\n').map((label, line) => ({ id: 'output:' + line, label, disabled: true, use() {} })),
+    ]);
+    const change = async (next: number) => {
+      const nextCursor = next > index ? page.page!.nextCursor! : cursors[next];
+      page = await load(nextCursor);
+      cursors[next] = nextCursor;
+      index = next;
+      this.pageState(layer.id).v = 0;
+      layer.preferred = page.page?.nextCursor ? 'next' : 'previous';
+    };
+  }
+
   private settingsView(view: View, area: TuiRect): void {
-    const y = view.buttons({ ...area, y: area.y + 1 }, this.settings.sections()) + 1;
+    const sections = this.settings.sections();
+    const selected = sections.find(choice => choice.id === 'settings:' + this.settings.section)!;
+    const choices = this.rowCount(view, area.width, sections) > 1 ? [{ id: 'settings:sections', label: selected.label + ' ▾',
+      use: () => this.menu(this.tr('settings'), sections, selected.id, 'settings:sections') }]
+      : sections.map(choice => ({ ...choice, tone: choice === selected ? 'accent' as const : 'normal' as const }));
+    const y = view.buttons(area, choices) + Number(area.height > 2);
     const scope = 'settings:' + this.settings.section + ':' + (this.settings.providerId ?? '');
     view.list(scope, { ...area, y, height: Math.max(1, area.y + area.height - y) }, this.settings.rows(), this.pageState(scope),
-      this.tr(this.settings.section === 'providers' ? 'modelProviders' : this.settings.section === 'mcp' ? 'mcpServer' : this.settings.section), region => this.horizontal(region), 0);
+      '', region => this.horizontal(region));
   }
 
   private paint(frame: TuiFrame): void {
     const { columns, rows } = frame;
     const theme = palettes[this.appearance().theme];
-    const styles: Record<Tone | 'focus', TuiStyle> = {
+    const styles: ViewStyles = {
       normal: { fg: theme.text, bg: theme.background }, muted: { fg: theme.muted, bg: theme.background },
       accent: { fg: theme.accent, bg: theme.background }, danger: { fg: theme.danger, bg: theme.background },
       focus: { fg: theme.background, bg: theme.accent },
+      input: { fg: theme.text, bg: theme.subtle },
     };
     frame.fill(styles.normal);
     if (columns < 12 || rows < 5) {
@@ -940,53 +1261,202 @@ class Tui {
       this.settings.mcp.input(mcpInput);
     }
 
-    const limit = Math.min(columns, 118);
-    const border = { x: Math.floor((columns - limit) / 2), y: 0, width: limit, height: rows };
-    const content = { x: border.x + 2, y: 1, width: limit - 4, height: rows - 3 };
+    const limit = Math.min(columns, 108);
+    const margin = limit >= 30 ? 2 : 1;
+    const session = this.preference.page === 'conversation' ? current : undefined;
+    const headerHeight = rows >= (session ? 6 : 8) ? 2 : 1;
+    const content = { x: Math.floor((columns - limit) / 2) + margin, y: headerHeight, width: limit - margin * 2,
+      height: rows - headerHeight - 1 };
     if (this.preference.page === 'conversation' && !current && this.preference.session) this.preference.session = undefined;
-    const title = this.preference.page === 'tree' ? this.tr('sessionTree')
-      : this.preference.page === 'settings' ? this.tr('settings') : current?.name ?? this.tr('sessionHome');
+    const page = this.preference.page;
+    const title = page === 'conversation' ? this.tr('sessionHome') : this.tr(pageLabels.find(([id]) => id === page)![1]);
     const view = new View(frame, this.surface, this.nav(this.preference.page), styles);
-    view.box(border, title);
-    if (this.preference.page === 'tree') this.treeView(view, content);
-    else if (this.preference.page === 'settings') this.settingsView(view, content);
+    if (!session) view.text(content.x, 0, title, content.width, 'accent');
+    if (headerHeight === 2) view.text(content.x, 1, '─'.repeat(content.width), content.width, 'muted');
+    if (page === 'tree') this.treeView(view, content);
+    else if (page === 'archive') this.renderTree(view, content, 'archive');
+    else if (page === 'settings') this.settingsView(view, content);
     else this.conversation(view, content);
     const pageLabel = 'F2 ' + this.tr('pageMenu');
-    view.control(content.x, rows - 2, Math.min(content.width, this.surface.textWidth(pageLabel)), {
-      id: 'page-menu', label: pageLabel, use: () => this.pageMenu(),
+    const pageWidth = Math.min(content.width, this.surface.textWidth(pageLabel));
+    view.control(content.x, rows - 1, pageWidth, {
+      id: 'page-menu', label: pageLabel, use: () => this.pageMenu(), tone: 'muted',
     });
     const notice = this.status || (current?.turns.at(-1)?.status === 'failed' ? current.turns.at(-1)?.error : '') || '';
-    const left = this.surface.textWidth(pageLabel) + 2;
+    const left = pageWidth + 2;
     const target = this.ssh?.state.target;
     const runtime = target ? this.tr(this.remoteOffline ? 'runtimeRemoteOffline' : 'runtimeRemote', { host: target.host })
       : this.ssh ? this.tr('runtimeLocal') : '';
-    const navigation = this.editing ? this.tr('editingInput') : this.tr('navigationFocus');
-    view.text(content.x + left, rows - 2, [runtime, notice || navigation].filter(Boolean).join('  ·  '),
+    const navigation = this.editing?.composer ? this.tr('editingInput') + (content.width >= 90 && !current ? ' · ' + this.tr('tuiReferenceKeys') : '')
+      : this.tr('navigationFocus');
+    view.text(content.x + left, rows - 1, [notice, runtime, notice ? '' : navigation].filter(Boolean).join('  ·  '),
       content.width - left, notice ? 'danger' : 'muted');
     const layer = this.activeLayer();
-    view.finish(layer ? undefined : this.openingField, !layer, this.pageFocus);
+    view.finish(layer ? undefined : this.openingField, !layer, layer ? undefined : this.pageFocus);
     this.openingField = undefined;
-    if (!layer) { this.pageFocus = undefined; this.view = view; return }
+    this.referenceView = undefined;
+    const overlayStyles: ViewStyles = {
+      normal: { ...styles.normal, bg: theme.subtle }, muted: { ...styles.muted, bg: theme.subtle },
+      accent: { ...styles.accent, bg: theme.subtle }, danger: { ...styles.danger, bg: theme.subtle },
+      focus: styles.focus, input: { fg: theme.text, bg: theme.surface },
+    };
+    if (!layer) {
+      this.pageFocus = undefined;
+      this.view = view;
+      if (this.editing?.composer && this.completion.trigger) this.paintReferences(frame, overlayStyles, view);
+      return;
+    }
 
+    let parent = view;
+    for (const current of this.layers) parent = this.paintLayer(frame, overlayStyles, parent, view, current, current === layer);
+    this.view = parent;
+    this.pageFocus = undefined;
+  }
+
+  private paintLayer(frame: TuiFrame, styles: ViewStyles, parent: View, page: View,
+    layer: Layer, active: boolean): View {
     const modal = new View(frame, this.surface, this.nav(layer.id), styles);
     const items = layer.rows();
-    const width = Math.min(limit - 2, Math.max(24, Math.floor(limit * .78)));
-    const height = Math.min(rows - 2, Math.max(5, items.length + (layer.status ? 4 : 3)));
-    const area = { x: Math.floor((columns - width) / 2), y: Math.floor((rows - height) / 2), width, height };
+    const editing = this.editing?.id.startsWith(layer.id + ':') ? this.editing : undefined;
+    const anchor = layer.anchor ? parent.anchor(layer.anchor) ?? page.anchor(layer.anchor) ?? page.anchor('composer-more') ?? page.anchor('home-scope') : undefined;
+    if (layer.command) { this.paintCommandPalette(modal, layer, items, active); return modal }
+    if (layer.dropdown) { this.paintDropdown(modal, layer, items, anchor, active); return modal }
+    const { columns, rows } = frame;
+    const longest = items.reduce((width, item) => Math.max(width, this.surface.textWidth(item.label) + 6), 0);
+    const width = Math.min(columns - 2, Math.min(78, Math.max(34, longest)));
+    const status = layer.status;
+    const chrome = status ? 4 : 3;
+    const height = Math.min(rows >= 7 ? rows - 2 : rows, editing?.multiline ? 11 : Math.max(5, items.length + chrome));
+    const area = this.centered(frame, width, height);
+    modal.bounds = area;
     modal.clear(area);
-    modal.box(area, layer.title);
-    const list = { x: area.x + 2, y: area.y + 2, width: area.width - 4, height: Math.max(1, area.height - (layer.status ? 4 : 3)) };
-    const pages = this.pageState(layer.id);
-    if (layer.preferred) {
-      const selected = items.findIndex(item => item.id === layer.preferred);
-      if (selected >= 0) pages.v = Math.floor(selected / list.height);
+    modal.box(area, layer.title, 'muted');
+    if (editing) {
+      const choice = items.find(item => item.id === editing.id)!;
+      const editor = { x: area.x + 1, y: area.y + 1, width: area.width - 2, height: area.height - 3 };
+      modal.field(editor, choice, editing.model, this.pageState(editing.id), { editing: true, secret: editing.secret,
+        label: choice.label, prefix: editing.multiline ? '' : '› ' });
+      modal.text(editor.x + 1, area.y + area.height - 2, this.tr('tuiFieldKeys'), editor.width - 2, 'muted');
+      modal.finish(editing.id, active);
+      return modal;
     }
-    modal.list(layer.id, list, items, pages, '', region => this.horizontal(region), area.y);
-    if (layer.status) modal.text(list.x, area.y + area.height - 2, layer.status, list.width, 'accent');
-    modal.finish(layer.preferred, true, this.pageFocus);
-    this.pageFocus = undefined;
+    const list = { x: area.x + 2, y: area.y + 2, width: area.width - 4, height: Math.max(1, area.height - chrome) };
+    const pages = this.pageState(layer.id);
+    const selected = items.findIndex(item => item.id === layer.preferred);
+    if (selected >= 0) pages.v = Math.floor(selected / list.height);
+    modal.list(layer.id, list, items, pages, '', region => this.horizontal(region));
+    if (status) modal.text(list.x, area.y + area.height - 2, status, list.width, 'muted');
+    modal.finish(layer.preferred, active, active ? this.pageFocus : undefined);
     layer.preferred = undefined;
-    this.view = modal;
+    return modal;
+  }
+
+  private paintCommandPalette(view: View, layer: Layer, items: Choice[], active: boolean): void {
+    const { columns, rows } = view.frame;
+    const palette = layer.command!;
+    const width = Math.min(columns - 2, 84, Math.max(34, Math.floor(columns * .76)));
+    const height = Math.min(rows >= 9 ? rows - 2 : rows, 12);
+    const area = this.centered(view.frame, width, height);
+    view.bounds = area;
+    view.clear(area);
+    const showHeading = height >= 7;
+    const showFooter = height >= 6;
+    const inset = width >= 34 ? 2 : 1;
+    const left = area.x + inset;
+    const inner = width - inset * 2;
+    const itemY = area.y + (showHeading ? 3 : 2);
+    const list = { x: left, y: itemY, width: inner, height: Math.min(6, Math.max(1,
+      height - (itemY - area.y) - 1 - Number(showFooter))) };
+    view.box(area, '', 'muted');
+    const field = layer.id + ':input';
+    view.field({ x: left, y: area.y + 1, width: inner, height: 1 }, { id: field, label: layer.title, use() {} },
+      palette.editor, this.pageState(field), { editing: true, placeholder: this.tr('tuiCommandPlaceholder'), prefix: ':', bar: true });
+    const hosts = /^\s*connect\s/iu.test(palette.editor.value);
+    const label = hosts ? this.tr('tuiCommandHosts') : this.tr('tuiCommandCandidates');
+    if (showHeading) view.text(left, area.y + 2, '─'.repeat(inner), inner, 'muted');
+    view.panelRows(layer.id, list, items, palette.selection.index(items), {
+      headerY: showHeading ? area.y + 2 : area.y, title: showHeading ? ' ' + label + ' ' : '', active,
+    });
+    if (!items.length) view.text(left + 1, itemY, palette.error && !showFooter ? palette.error
+      : this.tr(hosts ? 'tuiCommandHostInput' : 'tuiCommandNoMatch'), inner - 1, palette.error && !showFooter ? 'danger' : 'muted');
+    if (showFooter) {
+      const footer = width >= 58 ? this.tr('tuiCommandKeys') : '↑↓  Tab  Enter  Esc';
+      view.text(left, area.y + height - 2, palette.error ?? footer, inner, palette.error ? 'danger' : 'muted');
+    } else if (palette.error && items.length) view.text(left, area.y + height - 1, palette.error, inner, 'danger');
+    view.finish(field, active);
+  }
+
+  private paintDropdown(view: View, layer: Layer, choices: Choice[], anchor: TuiRect | undefined, active: boolean): void {
+    const dropdown = layer.dropdown!;
+    const { columns, rows } = view.frame;
+    const longest = dropdown.choices.reduce((width, choice) => Math.max(width,
+      this.surface.textWidth(choice.label) + Math.min(35, this.surface.textWidth(choice.detail ?? '')) + (choice.detail ? 2 : 0)), 0);
+    const width = Math.min(columns - 2, 72, Math.max(18, anchor?.width ?? 0, longest + 6));
+    const filter = dropdown.filter?.mode === 'field' ? dropdown.filter.editor : undefined;
+    const chrome = filter ? 3 : 2;
+    const desired = Math.max(1, Math.min(8, dropdown.choices.length)) + chrome;
+    const height = Math.min(desired, rows >= 7 ? rows - 2 : rows);
+    const area = anchor ? this.anchored(view.frame, anchor, width, height, chrome + 1) : this.centered(view.frame, width, height);
+    view.bounds = area;
+    view.clear(area);
+    const list = { x: area.x + 1, y: area.y + chrome - 1, width: area.width - 2, height: Math.max(1, area.height - chrome) };
+    view.box(area, layer.title, 'muted', choices.length > list.height ? 10 : 0);
+    view.panelRows(layer.id, list, choices, dropdown.selection.index(choices), { current: dropdown.current, headerY: area.y, active });
+    let focus = dropdown.selection.selected(choices)?.id;
+    if (filter) {
+      focus = layer.id + ':filter';
+      view.field({ x: list.x, y: area.y + 1, width: list.width, height: 1 }, { id: focus, label: this.tr('search'), use() {} },
+        filter, this.pageState(focus), { editing: true, placeholder: this.tr('search'), prefix: '⌕ ', bar: true });
+    }
+    const query = dropdown.filter?.mode === 'typing' ? dropdown.filter.editor.value.trim() : '';
+    if (query) view.text(list.x + 1, area.y + area.height - 1, ' ' + query + ' ', list.width - 2, 'muted');
+    if (!choices.length) view.text(list.x + 1, list.y, this.tr('noMatch'), list.width - 1, 'muted');
+    view.finish(focus, active);
+  }
+
+  private paintReferences(frame: TuiFrame, styles: ViewStyles, page: View): void {
+    const trigger = this.completion.trigger!;
+    const anchor = page.fieldAt('composer')?.caret;
+    if (!anchor) return;
+    const { columns, rows } = frame;
+    const status = this.completion.pending ? this.tr('referenceSearching') : this.completion.error ? this.tr('referenceSearchFailed')
+      : this.completion.limited ? this.tr('referenceLimited') : !this.completion.items.length ? this.tr('noMatch') : '';
+    const scope = trigger.kind === 'skill' ? '' : this.tr(this.completion.shownScope === 'global' ? 'referenceGlobalScope' : 'referenceWorkspaceScope')
+      + (this.completion.canSwitchScope && columns >= 38 ? ' ⇄ Ctrl+G' : '');
+    const title = this.tr(trigger.kind === 'skill' ? 'chooseSkillReference' : trigger.kind === 'file' ? 'referenceFiles' : 'referenceDirectory');
+    const chrome = scope && status ? 5 : 4;
+    const area = this.anchored(frame, anchor, Math.min(columns - 2, 66), Math.min(12, Math.max(5, this.completion.items.length + chrome)));
+    const view = new View(frame, this.surface, this.nav('reference-menu'), styles);
+    view.bounds = area;
+    view.clear(area);
+    view.box(area, title);
+    const inner = { x: area.x + 2, y: area.y + 2, width: area.width - 4, height: Math.max(1, area.height - chrome) };
+    const choices = this.completion.items.map((item, index): Choice => ({ id: 'candidate:' + index,
+      label: item.name, detail: item.detail === item.name ? undefined : item.detail,
+      use: () => this.chooseReference(item),
+    }));
+    view.panelRows('reference-menu', inner, choices, this.completion.selection, { showKeys: false });
+    if (scope) {
+      const width = Math.min(inner.width, this.surface.textWidth(scope));
+      view.control(inner.x, area.y + area.height - 2, width, {
+        id: 'reference-scope', label: scope, disabled: !this.completion.canSwitchScope, use: () => this.completion.toggleScope(),
+      });
+    }
+    if (status) view.text(inner.x, area.y + area.height - (scope ? 3 : 2), status, inner.width, 'muted');
+    view.finish('candidate:' + this.completion.selection);
+    if (view.contains(anchor.x, anchor.y)) frame.hideCursor?.();
+    this.referenceView = view;
+  }
+
+  private centered(frame: TuiFrame, width: number, height: number): TuiRect {
+    return { x: Math.floor((frame.columns - width) / 2), y: Math.floor((frame.rows - height) / 2), width, height };
+  }
+
+  private anchored(frame: TuiFrame, anchor: TuiRect, width: number, height: number, minimum = 5): TuiRect {
+    const top = frame.rows >= 7 ? 1 : 0;
+    const viewport = { x: 1, y: top, width: frame.columns - 2, height: frame.rows - top * 2 };
+    const area = this.surface.overlay(viewport, anchor, width, height, Math.min(minimum, height));
+    return area.y >= anchor.y + anchor.height || area.y + area.height <= anchor.y ? area : viewport;
   }
 
   private refresh(): Promise<void> {
@@ -998,7 +1468,6 @@ class Tui {
       const previous = this.data.cursor;
       if (next.cursor.boot === previous.boot && next.cursor.sequence < previous.sequence) return;
       this.data = { ...next, sessions: next.sessions ?? this.data.sessions };
-      if (this.ssh?.state.target) this.ssh.fonts = readTypography(await this.ssh.client.call('settings.get', { key: 'appearance' }));
       if (next.revision !== revision) this.acceptDrafts(await this.call<WorkbenchRecord[]>('workbench.list'));
     }).finally(() => { this.snapshotRequest = undefined });
     this.snapshotRequest = request;
@@ -1078,6 +1547,7 @@ class Tui {
     try { await this.surface.run({ render: frame => this.paint(frame), input }, screen.signal) }
     finally {
       this.stopped = true;
+      this.completion.close();
       events.abort();
       clearTimeout(pending);
       if (this.preferenceTimer) this.save();
@@ -1111,9 +1581,8 @@ export async function runTui(): Promise<void> {
         const snap = await client.call<Snapshot>('runtime.snapshot');
         const file = join(root, encodeURIComponent(snap.tree) + '.json');
         const drafts = await client.call<WorkbenchRecord[]>('workbench.list');
-        const fonts = state?.target ? readTypography(await control.call('settings.get', { key: 'appearance' })) : undefined;
-        const tui = new Tui(client, snap, file, drafts, framework.createSurface(),
-          path => framework.readAttachment(path), runtime.exitAffectsOthers, state && { client: control, state, fonts });
+        const tui = new Tui(client, snap, file, drafts, framework.createSurface(), runtime.exitAffectsOthers,
+          state && { client: control, state });
         if (notice) { tui.notify(notice); notice = '' }
         const next = await tui.run();
         if (!next) break;

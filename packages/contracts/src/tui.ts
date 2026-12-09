@@ -16,7 +16,14 @@ export interface Tty {
   close(): void;
 }
 
-export interface TuiStyle {
+export interface TuiTextStyle {
+  bold?: boolean;
+  italic?: boolean;
+  dim?: boolean;
+  underline?: boolean;
+}
+
+export interface TuiStyle extends TuiTextStyle {
   fg?: string;
   bg?: string;
 }
@@ -26,6 +33,8 @@ export interface TuiFrame {
   rows: number;
   fill(style: TuiStyle): void;
   put(x: number, y: number, text: string, width: number, style?: TuiStyle): void;
+  cursor?(x: number, y: number): void;
+  hideCursor?(): void;
 }
 
 export type TuiInput =
@@ -67,7 +76,17 @@ export interface TuiPage {
 export interface TuiTextEditor {
   value: string;
   cursor: number;
+  readonly selection: { start: number; end: number };
+  setCursor(cursor: number, extend?: boolean): void;
+  rows(columns: number): { text: string; start: number }[];
+  offsetAt(row: { text: string; start: number }, column: number): number;
   edit(input: TuiInput, multiline: boolean, columns?: number): boolean;
+}
+
+export interface TuiMarkdownRow {
+  text: string;
+  wide?: boolean;
+  spans: { text: string; style: TuiTextStyle; code?: boolean }[];
 }
 
 export interface TuiSurface {
@@ -78,6 +97,8 @@ export interface TuiSurface {
   page(length: number, size: number, index: number): TuiPage;
   navigation(): TuiNavigation;
   editor(value: string, cursor?: number): TuiTextEditor;
+  overlay(viewport: TuiRect, anchor: TuiRect, width: number, height: number, minHeight: number): TuiRect;
+  markdown(value: string, width: number): TuiMarkdownRow[];
   lineViewport<T>(): TuiLineViewport<T>;
   streamingText(width: number): TuiStreamingText;
   size(): { columns: number; rows: number };

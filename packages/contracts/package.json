@@ -98,7 +98,8 @@
       "default": "./dist/operations.js"
     },
     "./paths": {
-      "types": "./src/paths.ts"
+      "types": "./src/paths.ts",
+      "default": "./dist/paths.js"
     },
     "./programs": {
       "types": "./src/programs.ts",

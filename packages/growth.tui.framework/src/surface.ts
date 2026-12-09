@@ -1,7 +1,9 @@
 import { StringDecoder } from 'node:string_decoder';
-import type { Tty, TuiFrame, TuiInput, TuiSurface } from '@mokrew/contracts/tui';
+import type { Tty, TuiFrame, TuiInput, TuiMarkdownRow, TuiSurface } from '@mokrew/contracts/tui';
 import { Buffer } from './buffer.js';
 import { FocusManager } from './focus.js';
+import { resolveAnchoredOverlayRect } from './components.js';
+import { renderMarkdown } from './markdown.js';
 import { TextareaModel } from './textarea.js';
 import { FrameScheduler } from './event-loop.js';
 import { KeyParser } from './key.js';
@@ -24,6 +26,15 @@ export class Surface implements TuiSurface {
   page = pageWindow;
   navigation() { return new FocusManager() }
   editor(value: string, cursor?: number) { return new TextareaModel({ value, cursor }) }
+  overlay(...[viewport, anchor, width, preferredHeight, minHeight]: Parameters<TuiSurface['overlay']>) {
+    return resolveAnchoredOverlayRect(viewport, anchor, { width, preferredHeight, minHeight, placement: 'auto' }).rect;
+  }
+  markdown(value: string, width: number): TuiMarkdownRow[] {
+    return renderMarkdown(value, { width, keepWide: true, blockLabel: language => language }).lines
+      .map(({ plainText, spans, wide }) => ({ text: plainText, wide, spans: spans.map(({ text, style }) => ({
+        text, style: { bold: style.bold, italic: style.italic, dim: style.dim, underline: style.underline }, code: style.fg === 'cyan',
+      })) }));
+  }
   lineViewport<T>() { return new LineViewport<T>() }
   streamingText(width: number) { return new StreamingText(width) }
 
@@ -52,7 +63,7 @@ export class Surface implements TuiSurface {
     const terminal = new TerminalRuntime({
       stdout: { write: text => tty.write(text), getColorDepth: () => tty.colorDepth() },
       stdin: { setRawMode: enabled => tty.raw(enabled) },
-      screenMode: 'alternate', captureMouse: true, enhancedKeyboard: tty.enhancedKeyboard?.() ?? false, bracketedPaste: true,
+      screenMode: 'alternate', captureMouse: 'drag', enhancedKeyboard: tty.enhancedKeyboard?.() ?? false, bracketedPaste: true,
     });
     let previousSize = this.size();
     let blocked = false;
@@ -67,15 +78,18 @@ export class Surface implements TuiSurface {
           previousSize = { columns, rows };
         }
         let buffer: Buffer | undefined;
+        let cursor = { x: 0, y: 0, visible: false };
         const frame: TuiFrame = {
           columns, rows,
           fill: style => { buffer = Buffer.empty(columns, rows, style) },
           put(x, y, text, width, style) {
             (buffer ??= Buffer.empty(columns, rows)).writeText(x, y, text, style, width);
           },
+          cursor: (x, y) => { cursor = { x, y, visible: true } },
+          hideCursor: () => { cursor = { x: 0, y: 0, visible: false } },
         };
         handlers.render(frame);
-        blocked = !terminal.draw(buffer ?? Buffer.empty(columns, rows), { takeBuffer: true });
+        blocked = !terminal.draw(buffer ?? Buffer.empty(columns, rows), { takeBuffer: true, cursor });
       },
     });
     const decoder = new StringDecoder();

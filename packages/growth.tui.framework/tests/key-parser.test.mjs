@@ -49,6 +49,10 @@ test('key parser preserves terminal-emitted modifier combinations', () => {
     text: '2',
     ctrl: true,
   });
+  assert.deepEqual(parser.feed('\x1b[6;2~\x1b[5;2~').events, [
+    { kind: 'key', name: 'pagedown', shift: true },
+    { kind: 'key', name: 'pageup', shift: true },
+  ]);
 });
 
 test('key parser preserves terminal-emitted function keys', () => {
@@ -75,6 +79,13 @@ test('key parser preserves terminal-emitted function keys', () => {
     name: 'f1',
     ctrl: true,
   });
+});
+
+test('key parser treats legacy and enhanced keypad paging keys alike', () => {
+  const parser = new KeyParser();
+  const legacy = parser.feed('\x1bOm\x1bOk\x1b[5~\x1b[6~').events;
+  assert.deepEqual(parser.feed('\x1b[57412u\x1b[57413u\x1b[57421u\x1b[57422u').events, legacy);
+  assert.deepEqual(parser.feed('\x1b[57413;1:2u').events[0], { kind: 'key', name: '+', text: '+', phase: 'repeat' });
 });
 
 test('key parser preserves terminal-emitted modifier-only keys', () => {

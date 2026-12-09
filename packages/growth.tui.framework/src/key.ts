@@ -130,6 +130,13 @@ const shiftedPrintableMap: Record<string, string> = {
   '/': '?',
 };
 
+const keypadPagingKeys: Record<number, string> = {
+  57412: '-',
+  57413: '+',
+  57421: 'pageup',
+  57422: 'pagedown',
+};
+
 export class KeyParser {
   private pending = '';
 
@@ -295,7 +302,7 @@ function parseModifiedCsi(payload: string): KeyEvent | null {
     return keyFromCodepoint(params[2]!, modifierParam.modifierCode, modifierParam.phase);
   }
 
-  const modifiedName = modifiedCsiFinalMap[final];
+  const modifiedName = final === '~' ? csiMap[`${params[0]}~`] : modifiedCsiFinalMap[final];
   if (modifiedName && params.length >= 2 && Number.isFinite(params[1])) {
     const modifierParam = parseKittyModifierParam(rawParams[1]);
     return key(modifiedName, {
@@ -321,6 +328,9 @@ function keyFromCodepoint(codePoint: number, modifierCode: number, phase?: KeyPh
       ...(phase ? { phase } : {}),
     });
   }
+
+  const keypad = keypadPagingKeys[codePoint];
+  if (keypad) return key(keypad, { ...modifiersFromCode(modifierCode), text: keypad.length === 1 ? keypad : undefined, phase });
 
   let name = keyNameFromCodepoint(codePoint);
   if (!name) return null;

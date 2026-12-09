@@ -67,8 +67,9 @@ function terminal(args, env) {
   let result, output = '';
   instance.onData(chunk => { output = (output + chunk).slice(-10_000) });
   const exited = new Promise(resolve => instance.onExit(value => { result = value; resolve(value) }));
-  running.push(() => { if (!result) instance.kill() });
-  return { instance, exited, output: () => output, screen: tuiScreen(instance, 120, 35) };
+  const screen = tuiScreen(instance, 120, 35);
+  running.push(() => { screen.dispose(); if (!result) instance.kill() });
+  return { instance, exited, output: () => output, screen };
 }
 
 async function browser(executable, flags, name, env) {

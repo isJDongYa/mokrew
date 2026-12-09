@@ -481,18 +481,36 @@ export type SessionTreeRow =
 
 export function sessionTreeRows(workspaces: readonly Workspace[], sessions: readonly Session[], folds: ReadonlySet<string>,
   defaultWorkspaceId?: string): SessionTreeRow[] {
+  return groupedSessionRows(workspaces, sessions.filter(session => !session.archive), folds,
+    session => session.workspaceId, !defaultWorkspaceId);
+}
+
+export function archivedSessionTreeRows(workspaces: readonly Workspace[], sessions: readonly Session[], folds: ReadonlySet<string>): SessionTreeRow[] {
+  const archived = sessions.filter(session => session.archive);
+  const used = new Set(archived.map(session => session.archive?.workspaceId));
+  const groups = new Map(workspaces.filter(workspace => used.has(workspace.id)).map(workspace => [workspace.id, workspace]));
+  for (const { archive } of archived) {
+    const id = archive?.workspaceId;
+    if (id && !groups.has(id)) groups.set(id, { id, name: archive.workspaceName || id });
+  }
+  return groupedSessionRows([...groups.values()], archived, folds, session => session.archive?.workspaceId);
+}
+
+function groupedSessionRows(workspaces: readonly Workspace[], sessions: readonly Session[], folds: ReadonlySet<string>,
+  workspaceFor: (session: Session) => string | undefined, showEmptyUnassigned = false): SessionTreeRow[] {
   const groups = new Map<string | undefined, Session[]>(workspaces.map(workspace => [workspace.id, []]));
   const unassigned: Session[] = [];
-  const active = new Map(sessions.filter(session => !session.archive).map(session => [session.id, session]));
+  const visible = new Map(sessions.map(session => [session.id, session]));
   const children = new Map<string, Session[]>();
-  for (const session of active.values()) {
-    const parent = session.parentId ? active.get(session.parentId) : undefined;
-    if (parent && parent.workspaceId === session.workspaceId) {
+  for (const session of visible.values()) {
+    const workspace = workspaceFor(session);
+    const parent = session.parentId ? visible.get(session.parentId) : undefined;
+    if (parent && workspaceFor(parent) === workspace) {
       const branch = children.get(parent.id) ?? [];
       branch.push(session);
       children.set(parent.id, branch);
     } else {
-      (groups.get(session.workspaceId) ?? unassigned).push(session);
+      (groups.get(workspace) ?? unassigned).push(session);
     }
   }
 
@@ -502,7 +520,7 @@ export function sessionTreeRows(workspaces: readonly Workspace[], sessions: read
     rows.push({ kind: 'session', key: session.id, depth, session, expandable: Boolean(branch) });
     if (branch && !folds.has(session.id)) for (const child of branch) append(child, depth + 1);
   };
-  for (const workspace of defaultWorkspaceId && !unassigned.length ? workspaces : [...workspaces, undefined]) {
+  for (const workspace of showEmptyUnassigned || unassigned.length ? [...workspaces, undefined] : workspaces) {
     const key = 'workspace:' + (workspace?.id ?? '');
     rows.push({ kind: 'workspace', key, depth: 0, workspace, expandable: true });
     if (!folds.has(key)) for (const session of groups.get(workspace?.id) ?? unassigned) append(session, 1);

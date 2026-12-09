@@ -19,6 +19,9 @@ export class TextareaModel {
   value: string;
   cursor: number;
   placeholder: string;
+  private anchor?: number;
+  private wantedColumn?: number;
+  private wrapped?: { value: string; columns: number; rows: { text: string; start: number }[] };
 
   constructor(options: TextareaModelOptions = {}) {
     this.value = options.value ?? '';
@@ -27,8 +30,9 @@ export class TextareaModel {
   }
 
   insert(text: string): void {
-    this.value = `${this.value.slice(0, this.cursor)}${text}${this.value.slice(this.cursor)}`;
-    this.cursor += text.length;
+    const { start, end } = this.selection;
+    this.value = this.value.slice(0, start) + text + this.value.slice(end);
+    this.setCursor(start + text.length);
   }
 
   newline(): void {
@@ -36,30 +40,73 @@ export class TextareaModel {
   }
 
   backspace(): void {
-    if (this.cursor <= 0) return;
-    this.value = `${this.value.slice(0, this.cursor - 1)}${this.value.slice(this.cursor)}`;
-    this.cursor -= 1;
+    if (this.selection.start === this.selection.end) {
+      const glyph = segmentGraphemes(this.value.slice(0, this.cursor)).at(-1);
+      if (glyph) this.setCursor(this.cursor - glyph.length, true);
+    }
+    this.insert('');
   }
 
   deleteForward(): void {
-    if (this.cursor >= this.value.length) return;
-    this.value = `${this.value.slice(0, this.cursor)}${this.value.slice(this.cursor + 1)}`;
+    if (this.selection.start === this.selection.end) {
+      const glyph = segmentGraphemes(this.value.slice(this.cursor))[0];
+      if (glyph) this.setCursor(this.cursor + glyph.length, true);
+    }
+    this.insert('');
   }
 
   moveLeft(): void {
-    this.cursor = clamp(this.cursor - 1, 0, this.value.length);
+    this.edit({ kind: 'key', name: 'left', sequence: '' }, true);
   }
 
   moveRight(): void {
-    this.cursor = clamp(this.cursor + 1, 0, this.value.length);
+    this.edit({ kind: 'key', name: 'right', sequence: '' }, true);
   }
 
   moveToStart(): void {
-    this.cursor = 0;
+    this.setCursor(0);
   }
 
   moveToEnd(): void {
-    this.cursor = this.value.length;
+    this.setCursor(this.value.length);
+  }
+
+  get selection(): { start: number; end: number } {
+    const anchor = this.anchor ?? this.cursor;
+    return { start: Math.min(anchor, this.cursor), end: Math.max(anchor, this.cursor) };
+  }
+
+  setCursor(cursor: number, extend = false): void {
+    this.anchor = extend ? this.anchor ?? this.cursor : undefined;
+    this.cursor = clamp(cursor, 0, this.value.length);
+    this.wantedColumn = undefined;
+  }
+
+  rows(columns: number): { text: string; start: number }[] {
+    if (this.wrapped?.value === this.value && this.wrapped.columns === columns) return this.wrapped.rows;
+    const result: { text: string; start: number }[] = [];
+    let start = 0;
+    for (const line of this.value.split('\n')) {
+      for (const text of wrapText(line, columns)) {
+        result.push({ text, start });
+        start += text.length;
+      }
+      start++;
+    }
+    this.wrapped = { value: this.value, columns, rows: result };
+    return result;
+  }
+
+  offsetAt(row: { text: string; start: number }, column: number): number {
+    let offset = row.start;
+    let x = 0;
+    for (const glyph of segmentGraphemes(row.text)) {
+      const width = measureGraphemeWidth(glyph);
+      if (column < x + Math.max(1, width / 2)) break;
+      x += width;
+      offset += glyph.length;
+    }
+    return offset;
   }
 
   edit(input: TuiInput, multiline: boolean, columns?: number): boolean {
@@ -68,46 +115,45 @@ export class TextareaModel {
       this.insert(multiline ? input.text.replace(/\r\n|\r/g, '\n') : input.text.replace(/[\r\n]+/g, ' '));
       return true;
     }
+    if (input.ctrl && input.name === 'j' && multiline) { this.newline(); return true }
     const before = this.value.slice(0, this.cursor);
     const after = this.value.slice(this.cursor);
-    const previous = () => segmentGraphemes(before).at(-1)?.length ?? 0;
-    const next = () => segmentGraphemes(after)[0]?.length ?? 0;
+    const extend = Boolean(input.shift);
+    const { start, end } = this.selection;
+    if ((input.ctrl || input.meta) && input.name === 'a') {
+      this.setCursor(0);
+      this.setCursor(this.value.length, true);
+      return true;
+    }
     switch (input.name) {
-      case 'home': this.cursor = before.lastIndexOf('\n') + 1; return true;
-      case 'end': this.cursor += after.indexOf('\n') < 0 ? after.length : after.indexOf('\n'); return true;
-      case 'left': this.cursor -= previous(); return true;
-      case 'right': this.cursor += next(); return true;
+      case 'home': this.setCursor(input.ctrl ? 0 : before.lastIndexOf('\n') + 1, extend); return true;
+      case 'end': this.setCursor(input.ctrl ? this.value.length : this.cursor + (after.indexOf('\n') < 0 ? after.length : after.indexOf('\n')), extend); return true;
+      case 'left':
+        this.setCursor(!extend && start !== end ? start : this.cursor - (segmentGraphemes(before).at(-1)?.length ?? 0), extend);
+        return true;
+      case 'right':
+        this.setCursor(!extend && start !== end ? end : this.cursor + (segmentGraphemes(after)[0]?.length ?? 0), extend);
+        return true;
       case 'up':
       case 'down': {
-        const rows: { text: string; start: number }[] = [];
-        let start = 0;
-        for (const line of this.value.split('\n')) {
-          for (const text of columns ? wrapText(line, columns) : [line]) {
-            rows.push({ text, start });
-            start += text.length;
-          }
-          start++;
-        }
+        const rows = this.rows(columns ?? Number.MAX_SAFE_INTEGER);
         const row = Math.max(0, rows.findLastIndex(line => line.start <= this.cursor));
-        const target = rows[row + (input.name === 'up' ? -1 : 1)];
+        const targetIndex = row + (input.name === 'up' ? -1 : 1);
+        const target = rows[targetIndex];
         if (target) {
-          const wanted = measureTextWidth(this.value.slice(rows[row]!.start, this.cursor));
-          let width = 0;
-          this.cursor = target.start;
-          for (const glyph of segmentGraphemes(target.text)) {
-            width += measureGraphemeWidth(glyph);
-            if (width > wanted) break;
-            this.cursor += glyph.length;
+          const wanted = this.wantedColumn ?? measureTextWidth(this.value.slice(rows[row]!.start, this.cursor));
+          let offset = this.offsetAt(target, wanted);
+          // A wrapped boundary belongs to the next visual row.
+          if (rows[targetIndex + 1]?.start === offset) {
+            offset -= segmentGraphemes(target.text).at(-1)?.length ?? 0;
           }
+          this.setCursor(offset, extend);
+          this.wantedColumn = wanted;
         }
         return true;
       }
-      case 'backspace': {
-        this.cursor -= previous();
-        this.value = before.slice(0, this.cursor) + after;
-        return true;
-      }
-      case 'delete': this.value = before + after.slice(next()); return true;
+      case 'backspace': this.backspace(); return true;
+      case 'delete': this.deleteForward(); return true;
       case 'enter': if (multiline) { this.newline(); return true } return false;
       default:
         if (!input.text || input.ctrl || input.alt || input.meta) return false;
