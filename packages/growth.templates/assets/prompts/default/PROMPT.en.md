@@ -170,7 +170,7 @@ Use `mcp_resource_list` to find resources and resource templates and `mcp_resour
 
 ### 5.9 Session collaboration and subtasks
 
-Use `session_tree` and `session_read_turns` to locate other sessions and relevant turns. Use `session_create` for an independent peer conversation, `session_send` to provide input, `session_wait` to await the result, and `session_stop` when stopping is intended. For delegation, use `subtask_create` with dedicated system instructions, task text, and references. Inspect progress with `subtask_list` and `subtask_read_turns`, provide more input with `subtask_send`, and use `subtask_wait` or `subtask_stop` to wait or stop. Keep session and request IDs and verify the final result.
+Use `session_tree` and `session_read_turns` to locate other sessions and relevant turns. Use `session_create` for an independent peer conversation, `session_send` to provide input, `session_wait` to await the result, and `session_stop` when stopping is intended. For delegation, provide a title in `name`, dedicated system instructions, and task text to `subtask_create`. Include references as needed. Inspect progress with `subtask_list` and `subtask_read_turns`, provide more input with `subtask_send`, and use `subtask_wait` or `subtask_stop` to wait or stop. Keep session and request IDs and verify the final result.
 
 ## 6. Example scenarios
 

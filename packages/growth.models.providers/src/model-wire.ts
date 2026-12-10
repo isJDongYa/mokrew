@@ -88,10 +88,19 @@ export function requestBudget(provider: ProviderEndpoint, model: Model, thinking
   // A cap can make the provider's default output consume the entire window.
   const documented = contextWindow < modelWindow && preferred !== undefined && preferred >= window - safety ? fallback : preferred;
   const automatic = documented ?? fallback;
-  const target = request?.summaryTokens === undefined
-    ? request?.outputTokens ?? Math.max(automatic, fixedThinking > 0 ? fixedThinking + 1024 : minimum)
-    : Math.max(request.summaryTokens + fixedThinking,
-      fixedThinking === 0 && level !== 'none' && model.thinking.reasoning ? documented ?? 0 : 0);
+  let target = request?.outputTokens ?? Math.max(automatic, fixedThinking > 0 ? fixedThinking + 1024 : minimum);
+  if (request?.summaryTokens !== undefined) {
+    const visibleAndFixed = request.summaryTokens + fixedThinking;
+    const adaptive = fixedThinking === 0 && level !== 'none';
+    if (request.adaptiveThinkingTokens === undefined) {
+      target = Math.max(visibleAndFixed, adaptive && model.thinking.reasoning ? documented ?? 0 : 0);
+    } else {
+      const usesReasoning = model.thinking.reasoning ?? Boolean(thinking?.level || thinking?.mode);
+      const thinkingEnabled = level !== 'none' || thinking?.mode === 'on' || thinking?.mode === 'auto';
+      const sharesOutput = fixedThinking === 0 && thinkingEnabled && usesReasoning && !thinkingOutsideOutput && thinking?.budget !== 0;
+      target = visibleAndFixed + (sharesOutput ? request.adaptiveThinkingTokens : 0);
+    }
+  }
   if (!Number.isSafeInteger(target) || target < 1) throw new Error('模型请求输出预算需要是正整数');
 
   const maxOutput = Math.min(limits?.outputLimit ?? Infinity, model.outputLimit ?? Infinity, window - safety - 1);

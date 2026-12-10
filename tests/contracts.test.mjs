@@ -231,6 +231,22 @@ test('DeepSeek reserves the documented generation allowance for the selected thi
   assert.equal(requestBudget(endpoint, flash, { level: 'none' }, { summaryTokens: 512 }).outputBudget, 512);
 });
 
+test('title budgets allow for adaptive or fixed reasoning and keep the visible allowance small', () => {
+  const endpoint = providerCatalog.presets.find(preset => preset.id === 'deepseek');
+  const flash = endpoint.models.find(model => model.id === 'deepseek-flash');
+  const title = { summaryTokens: 64, adaptiveThinkingTokens: 1024 };
+  assert.equal(requestBudget(endpoint, flash, undefined, title).outputBudget, 1088);
+  assert.equal(requestBudget(endpoint, flash, { level: 'max' }, title).outputBudget, 1088);
+  assert.equal(requestBudget(endpoint, flash, { level: 'none' }, title).outputBudget, 64);
+  assert.equal(requestBudget(endpoint, flash, { mode: 'off' }, title).outputBudget, 64);
+  const defaultOff = { ...flash, thinking: { ...flash.thinking, defaultLevel: 'none' } };
+  assert.equal(requestBudget(endpoint, defaultOff, { mode: 'on' }, title).outputBudget, 1088);
+  const separate = { ...flash, thinking: { ...flash.thinking, budgetOutsideOutput: true, budget: { max: 4096 } } };
+  assert.equal(requestBudget(endpoint, separate, undefined, title).outputBudget, 64);
+  const anthropic = { url: 'https://api.anthropic.com/v1', protocol: 'anthropic-messages' };
+  assert.equal(requestBudget(anthropic, flash, { budget: 12_000 }, title).outputBudget, 12_064);
+});
+
 test('a reduced shared context window applies to conversation, compression and output recovery', () => {
   const endpoint = providerCatalog.presets.find(preset => preset.id === 'deepseek');
   const flash = endpoint.models.find(model => model.id === 'deepseek-flash');

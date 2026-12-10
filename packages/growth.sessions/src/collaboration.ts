@@ -174,8 +174,8 @@ export function installSessionTools(owner: Sessions): void {
     (_args, context) => result(owner.tree().filter(row => row.parentId === context.session.id).map(overview)), true);
   register('subtask_read_turns', '按轮次查看自己直属子会话的任务与回复。', transcriptFields, ['session'],
     (args, context) => result(transcript(child(args.session, context), args)), true);
-  register('subtask_create', '把一个具体任务交给自己的子会话。为该任务编写专用系统提示词，任务正文和引用另行传入。',
-    { name: text, systemPrompt: text, text, references }, ['systemPrompt', 'text'], async (args, context) => result(await owner.submit({
+  register('subtask_create', '把一个具体任务交给自己的子会话。为该任务提供简明标题、专用系统提示词和任务正文，需要时传入引用。',
+    { name: text, systemPrompt: text, text, references }, ['name', 'systemPrompt', 'text'], async (args, context) => result(await owner.submit({
       name: args.name, systemPrompt: string(args.systemPrompt, '子任务系统提示词'), text: string(args.text, '子任务正文'),
       references: args.references,
     }, source(context), true, undefined, context.signal)));

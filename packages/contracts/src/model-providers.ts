@@ -10,8 +10,10 @@ export interface CustomModelConfig extends Pick<Model, 'contextWindow' | 'inputL
   levels: string[];
 }
 
-export type ModelBudgetRequest = ({ outputTokens?: number; summaryTokens?: never } | { summaryTokens: number; outputTokens?: never })
-  & { inputTokens?: number; windowLimit?: number };
+export type ModelBudgetRequest = (
+  | { outputTokens?: number; summaryTokens?: never; adaptiveThinkingTokens?: never }
+  | { summaryTokens: number; outputTokens?: never; adaptiveThinkingTokens?: number }
+) & { inputTokens?: number; windowLimit?: number };
 
 export interface ModelRequestBudget {
   inputBudget: number;

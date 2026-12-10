@@ -170,7 +170,7 @@ timeZone: {{#if runtime.timeZone}}{{ runtime.timeZone }}{{else}}null{{/if}}
 
 ### 5.9 会话协作与子任务
 
-用 `session_tree` 和 `session_read_turns` 定位其他会话和相关轮次。需要独立的平级会话时用 `session_create`，发送补充材料用 `session_send`，等待用 `session_wait`，有明确停止意图时用 `session_stop`。委派用 `subtask_create` 提供专用系统提示词、任务正文和引用，再用 `subtask_list`、`subtask_read_turns` 检查进度，用 `subtask_send` 补充信息，用 `subtask_wait` 或 `subtask_stop` 等待或停止。保留返回的会话 ID 和请求 ID，并核对最终结果。
+用 `session_tree` 和 `session_read_turns` 定位其他会话和相关轮次。需要独立的平级会话时用 `session_create`，发送补充材料用 `session_send`，等待用 `session_wait`，有明确停止意图时用 `session_stop`。委派时用 `subtask_create` 提供任务标题 `name`、专用系统提示词和任务正文，有需要时传入引用。再用 `subtask_list`、`subtask_read_turns` 检查进度，用 `subtask_send` 补充信息，用 `subtask_wait` 或 `subtask_stop` 等待或停止。保留返回的会话 ID 和请求 ID，并核对最终结果。
 
 ## 6. 场景示例
 

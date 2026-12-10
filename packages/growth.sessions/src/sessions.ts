@@ -30,6 +30,7 @@ import { goalCheckMessage, goalContinuation, goalInput, goalPrompt, installGoalT
 const textField = { type: 'string' };
 const unnamedSession = '新会话';
 const titleLimits = { maximum: 32, hanWeight: 2 };
+const titleTimeoutMs = 45_000;
 const titleCharacters = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 const hanCharacter = /\p{Script=Han}/u;
 
@@ -139,9 +140,10 @@ function newSession(args: Record<string, unknown>, next: State, templateFor: (re
   const explicitPrompt = parent ? string(args.systemPrompt, '子任务系统提示词') : optionalString(args.systemPrompt, '系统提示词');
   const locale = parent?.promptLanguage ?? promptLanguage(args.language);
   const template = explicitPrompt === undefined ? templateFor(templateKey ?? defaultPromptId, locale) : undefined;
+  const name = parent ? string(args.name, '子会话标题') : optionalString(args.name, '会话名') ?? unnamedSession;
   const created = now();
   return {
-    id: randomUUID(), name: optionalString(args.name, '会话名') ?? unnamedSession,
+    id: randomUUID(), name,
     createdAt: created, updatedAt: created, parentId: parent?.id, workspaceId,
     systemPrompt: explicitPrompt ?? template!.body, promptLanguage: locale,
     template: template ? { id: template.id, name: template.name, language: template.language, version: template.version } : undefined,
@@ -522,12 +524,13 @@ export class Sessions {
         if (source.kind === 'session' && !delegation && session.parentId) throw new Error('平级协作的目标必须是普通会话');
         if (directive && session.parentId) throw new Error('目标只能在主会话中设置');
         if (!text.trim() && !references.length) throw new Error('需要消息正文或引用');
-        const input: Input = { requestId, text, references, referenceText: contents, at: now(), source, model,
+        const nameFromFirstInput = mode === 'send' && !session.parentId && session.name === unnamedSession
+          && !session.turns.length && !session.queue.length && !next.receipts.some(item => item.sessionId === session.id);
+        const titleSelection = nameFromFirstInput ? model ?? selectedModel(next, session.model) : undefined;
+        const input: Input = { requestId, text, references, referenceText: contents, at: now(), source, model: model ?? titleSelection,
           directive,
           entry: source.kind === 'user' ? entryName(data.clientEntry) : originating && turnEntry(originating),
           prompt: userPrompt({ text, references, referenceText: contents, source }) };
-        const nameFromFirstInput = mode === 'send' && session.name === unnamedSession
-          && !session.turns.length && !session.queue.length && !next.receipts.some(item => item.sessionId === session.id);
         const titleText = text.trim() || references.map(referenceLabel).join('\n');
         if (nameFromFirstInput) session.name = firstTitle(titleText);
         if (!reference) next.sessions.push(session);
@@ -577,10 +580,9 @@ export class Sessions {
             || draft.version !== submitted.version || draft.submission?.requestId !== requestId);
         }
         if (delegation) originating!.children.push({ sessionId: session.id, requestId });
-        const selection = model ?? selectedModel(next, session.model);
         const interrupted = source.kind === 'user' ? detachGoalCheck(session) : undefined;
-        return { receipt: queued, interrupted, title: nameFromFirstInput && selection
-          ? { selection, fallback: session.name, text: Array.from(titleText).slice(0, 2000).join('') } : undefined };
+        return { receipt: queued, interrupted, title: titleSelection
+          ? { selection: titleSelection, requestId, fallback: session.name, text: Array.from(titleText).slice(0, 2000).join('') } : undefined };
       });
       const session = this.get(outcome.receipt.sessionId);
       if (outcome.interrupted) void this.stop(outcome.interrupted.sessionId, '停用', outcome.interrupted.turnId);
@@ -648,20 +650,35 @@ export class Sessions {
     return outcome;
   }
 
-  private summarizeTitle(id: string, { selection, fallback, text }: { selection: ModelSelection; fallback: string; text: string }): void {
+  private summarizeTitle(id: string, { selection, requestId, fallback, text }: {
+    selection: ModelSelection; requestId: string; fallback: string; text: string;
+  }): void {
     if (this.closing || this.titleJobs.has(id)) return;
     const controller = new AbortController();
-    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(12000)]);
+    const timeout = AbortSignal.timeout(titleTimeoutMs);
+    const signal = AbortSignal.any([controller.signal, timeout]);
+    const currentTitle = () => this.store.read().sessions.find(item => item.id === id && !item.archive && item.name === fallback);
     const done = Promise.resolve().then(() => {
       signal.throwIfAborted();
       return this.agent.title(text, selection, titleLimits, signal);
     }).then(reply => {
+      signal.throwIfAborted();
+      const session = currentTitle();
+      if (!session) return;
       const name = modelTitle(reply);
-      const session = this.store.read().sessions.find(item => item.id === id);
-      if (signal.aborted || !name || name === fallback || !session || session.archive || session.name !== fallback) return;
+      if (!name) throw new DiagnosticError('title-empty', session.promptLanguage === 'en-US'
+        ? 'The model returned no usable title.' : '模型未返回可用标题。');
+      if (name === fallback) return;
       this.store.write(next => { next.sessions.find(item => item.id === id)!.name = name });
-    }).catch(() => {
-      // Title generation is independent of the reply and the initial name is already saved.
+    }).catch(error => {
+      if (this.closing || controller.signal.aborted) return;
+      const session = currentTitle();
+      if (!session) return;
+      const turnId = session.turns.find(turn => turn.input.requestId === requestId)?.id;
+      const english = session.promptLanguage === 'en-US';
+      const prefix = english ? 'Automatic title generation failed.' : '自动生成标题失败。';
+      const reason = timeout.aborted ? (english ? 'The title request timed out.' : '标题请求超时。') : diagnosticMessage(error);
+      this.diagnostics.publish({ scope: { sessionId: id, turnId }, level: 'warning', code: 'session-title-failed', message: prefix + ' ' + reason });
     }).finally(() => { this.titleJobs.delete(id) });
     this.titleJobs.set(id, { controller, done });
   }

@@ -781,6 +781,68 @@ test('automatic titles count Chinese and English characters within the same limi
   assert.equal(titleRequests, 4);
 });
 
+test('title requests reuse the first turn selection and retry with room for reasoning', async t => {
+  const { runtime } = runtimeFixture(t);
+  const requests = [];
+  const titles = [];
+  const url = await fakeProvider(t, body => {
+    requests.push(body);
+    return text('Main reply');
+  }, body => {
+    titles.push(body);
+    if (titles.length === 1) return [{ choices: [{ delta: { reasoning_content: 'Planning the title' }, finish_reason: 'length' }] }];
+    return text('部署结果核对');
+  });
+  await runtime.dispatch('provider.set', { id: 'ds', presetId: 'deepseek', url });
+  await runtime.dispatch('model.use', { provider: 'ds', modelId: 'deepseek-v4-pro', thinking: { level: 'low' } });
+  const { id } = await runtime.dispatch('session.new', {});
+  await runtime.dispatch('model.use', { session: id, modelId: 'deepseek-flash', thinking: { level: 'high' } });
+  const input = '请核对这次部署的全部结果和报告。';
+  const accepted = await runtime.dispatch('message.send', { session: id, text: input });
+  const completed = await runtime.dispatch('message.wait', { requestId: accepted.requestId });
+  await runtime.sessions.idle();
+  assert.equal(completed.receipt.state, 'complete');
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].model, 'deepseek-flash');
+  assert.equal(requests[0].reasoning_effort, 'high');
+  assert.deepEqual(titles.map(body => body.max_completion_tokens), [1088, 4160]);
+  for (const body of titles) {
+    assert.equal(body.model, requests[0].model);
+    assert.equal(body.reasoning_effort, requests[0].reasoning_effort);
+    assert.equal(body.tools, undefined);
+    assert.deepEqual(body.messages.map(message => message.role), ['system', 'user']);
+    assert.ok(body.messages[0].content.startsWith('根据第一条消息生成会话标题。'));
+    assert.equal(body.messages[1].content, input);
+  }
+  assert.equal((await runtime.dispatch('session.show', { id })).name, '部署结果核对');
+  assert.deepEqual(runtime.snapshot().diagnostics.notices, []);
+});
+
+test('a title timeout keeps the temporary title and reports a warning without failing the turn', async t => {
+  const { runtime } = runtimeFixture(t);
+  const realTimeout = AbortSignal.timeout;
+  t.mock.method(AbortSignal, 'timeout', milliseconds => realTimeout(milliseconds === 45_000 ? 350 : milliseconds));
+  const titleRequested = Promise.withResolvers();
+  const url = await fakeProvider(t, () => text('Main reply'), () => () => titleRequested.resolve());
+  await choose(runtime, url);
+  const input = 'Review the deployment. Add a longer report later.';
+  const accepted = await runtime.dispatch('message.send', { text: input });
+  await titleRequested.promise;
+  const finished = await runtime.dispatch('message.wait', { requestId: accepted.requestId });
+  await runtime.sessions.idle();
+  assert.equal(finished.receipt.state, 'complete');
+  assert.equal(finished.diagnostic, undefined);
+  const session = await runtime.dispatch('session.show', { id: accepted.sessionId });
+  assert.equal(session.name, 'Review the deployment');
+  const { notices } = runtime.snapshot().diagnostics;
+  assert.equal(notices.length, 1);
+  assert.deepEqual(notices[0].scope, { sessionId: session.id, turnId: finished.turn.id });
+  assert.equal(notices[0].code, 'session-title-failed');
+  assert.equal(notices[0].level, 'warning');
+  assert.match(notices[0].message, /标题请求超时/u);
+  assert.ok(notices[0].expiresAt > Date.now());
+});
+
 test('directory system prompts retain their ID when moved and existing chats render the latest document', { timeout: 25000 }, async t => {
   const { runtime, folder } = runtimeFixture(t);
   const began = Promise.withResolvers();
@@ -1487,6 +1549,11 @@ test('the runtime delegates a one-level subtask with a dedicated persisted promp
         assert.match(value.text, /工具不可用/);
         return text('child answered');
       }
+      if (last.tool_call_id === 'missing-child-name') {
+        assert.equal(value.ok, false);
+        assert.match(value.text, /name|子会话标题/u);
+        return called('subtask_create', { name: 'Child', text: 'child payload', systemPrompt: childPrompt }, 'create-child');
+      }
       assert.equal(value.ok, true);
       if (last.tool_call_id === 'create-child') {
         const child = JSON.parse(value.text);
@@ -1509,7 +1576,8 @@ test('the runtime delegates a one-level subtask with a dedicated persisted promp
     const spec = body.tools.find(tool => tool.function.name === 'subtask_create').function.parameters;
     assert.equal(spec.properties.template, undefined);
     assert.ok(spec.required.includes('systemPrompt'));
-    return called('subtask_create', { name: 'Child', text: 'child payload', systemPrompt: childPrompt }, 'create-child');
+    assert.ok(spec.required.includes('name'));
+    return called('subtask_create', { text: 'child payload', systemPrompt: childPrompt }, 'missing-child-name');
   });
   const { runtime, folder } = runtimeFixture(t);
   workspace = await runtime.dispatch('workspace.add', { path: folder, name: 'Scope' });
@@ -1521,6 +1589,7 @@ test('the runtime delegates a one-level subtask with a dedicated persisted promp
   const sessions = await runtime.dispatch('session.list');
   const child = sessions.find(item => item.parentId === sent.sessionId);
   assert.ok(child);
+  assert.equal(child.name, 'Child');
   assert.equal(child.workspaceId, workspace.id);
   const reopened = await runtime.dispatch('session.show', { session: child.id });
   assert.equal(reopened.systemPrompt, childPrompt);
@@ -1542,6 +1611,8 @@ test('peer collaboration sends across workspaces, reads by turn and creates inde
   const asset = await runtime.dispatch('resource.upload', { name: 'evidence.txt', workspace: parent.workspaceId,
     base64: Buffer.from('explicitly shared evidence').toString('base64') });
   await runtime.dispatch('template.save', { id: 'brief', name: 'Brief', body: 'Selected peer prompt.' });
+  const peerInput = 'Review the independent peer brief.';
+  const titleInputs = [];
   let sent;
   const url = await fakeProvider(t, body => {
     const last = body.messages.at(-1);
@@ -1551,6 +1622,7 @@ test('peer collaboration sends across workspaces, reads by turn and creates inde
         assert.equal(body.tools.some(tool => tool.function.name === 'session_send'), false);
         return text('peer deliverable');
       }
+      if (last.content.includes(peerInput)) return text('Independent report');
       assert.equal(body.tools.some(tool => /^template_/u.test(tool.function.name)), false);
       return called('session_tree', {}, 'tree');
     }
@@ -1581,19 +1653,27 @@ test('peer collaboration sends across workspaces, reads by turn and creates inde
       case 'create-default':
         return called('session_create', { name: 'Rejected custom', systemPrompt: 'Hidden prompt' }, 'custom-rejected');
       case 'create-selected':
+        return called('session_create', { workspace: workspace.id, text: peerInput }, 'create-automatic');
+      case 'create-automatic':
         return text('coordination done');
       default:
         throw new Error('Unexpected tool result ' + last.tool_call_id);
     }
+  }, body => {
+    titleInputs.push(body.messages.at(-1).content);
+    return text('Peer brief review');
   });
   await choose(runtime, url);
   const start = await runtime.dispatch('message.send', { session: parent.id, text: 'Coordinate and choose the Brief template for Selected.' });
   const completed = await runtime.sessions.waitRequest(start.requestId, wait());
   assert.equal(completed.turn.steps.at(-1).text, 'coordination done', completed.turn.error);
   assert.deepEqual(completed.turn.children, []);
+  await runtime.sessions.idle();
   const roots = runtime.store.read().sessions;
-  assert.equal(roots.length, 4);
+  assert.equal(roots.length, 5);
   assert.ok(roots.every(session => !session.parentId));
+  assert.deepEqual(titleInputs, [peerInput]);
+  assert.equal(roots.find(session => session.name === 'Peer brief review')?.workspaceId, workspace.id);
   const plain = roots.find(session => session.name === 'Independent');
   assert.equal(plain.workspaceId, workspace.id);
   assert.match(plain.systemPrompt, /^## 1\. 岗位协议\n/u);
