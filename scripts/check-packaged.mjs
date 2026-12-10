@@ -9,6 +9,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { spawn as spawnTerminal } from 'node-pty';
 import { tuiScreen } from './tui-screen.mjs';
 import { verifyPlatformContents } from './package-runtime.mjs';
+import { documentExtensions } from '@mokrew/contracts/file-format';
 
 const bundle = resolve(process.argv[2]);
 const mac = process.platform === 'darwin';
@@ -31,6 +32,27 @@ delete env.ELECTRON_RUN_AS_NODE;
 const cliEnv = { ...env, ELECTRON_RUN_AS_NODE: '1' };
 const cli = join(program, 'cli.js');
 const call = (...args) => execFileSync(executable, [cli, ...args], { env: cliEnv, encoding: 'utf8', timeout: 30_000, windowsHide: true });
+
+function checkFileAssociations() {
+  if (mac) {
+    const info = join(bundle, 'Contents/Info.plist');
+    const types = JSON.parse(execFileSync('/usr/bin/plutil', ['-extract', 'CFBundleDocumentTypes', 'json', '-o', '-', info]));
+    assert.ok(types.every(type => type.LSHandlerRank === 'Alternate'));
+    const declared = types.flatMap(type => type.LSItemContentTypes);
+    for (const type of ['org.openxmlformats.wordprocessingml.document', 'org.openxmlformats.spreadsheetml.sheet',
+      'org.openxmlformats.presentationml.presentation', 'com.adobe.pdf', 'public.plain-text']) assert.ok(declared.includes(type), type);
+  } else if (windows && process.env.LOCALAPPDATA && bundle === join(process.env.LOCALAPPDATA, 'Programs/Mokrew/app')) {
+    for (const extension of Object.values(documentExtensions).flat()) {
+      const key = 'HKCU\\Software\\Classes\\' + extension + '\\OpenWithProgids';
+      assert.match(execFileSync('reg.exe', ['query', key, '/v', 'Mokrew.Document'], { encoding: 'utf8' }), /Mokrew\.Document/u);
+    }
+  } else if (bundle === '/opt/mokrew') {
+    const entry = readFileSync('/usr/share/applications/mokrew.desktop', 'utf8');
+    assert.match(entry, /^Exec=\/opt\/mokrew\/mokrew -- %F$/mu);
+    assert.match(entry, /^MimeType=.*application\/pdf;/mu);
+    assert.match(entry, /^MimeType=.*text\/plain;/mu);
+  }
+}
 
 async function waitFor(check, description) {
   const deadline = Date.now() + 25_000;
@@ -233,6 +255,13 @@ async function checkWorkspaceTypography(evaluate, request) {
   assert.ok(resizedColumns[0] > originalColumns[0], '新字号扩大了终端的字符格');
 }
 
+async function dragFile(evaluate, request, selector, file) {
+  const point = await evaluate('(() => { const rect = document.querySelector(' + JSON.stringify(selector)
+    + ').getBoundingClientRect(); return { x: Math.round(rect.x + rect.width / 2), y: Math.round(rect.y + rect.height / 2) }; })()');
+  const drag = { ...point, data: { items: [], files: [file], dragOperationsMask: 1 } };
+  for (const type of ['dragEnter', 'dragOver', 'drop']) await request('Input.dispatchDragEvent', { type, ...drag });
+}
+
 async function checkDesktop(expectedMode = 'persistent') {
   const site = createServer((_request, response) => {
     response.writeHead(200, { 'content-type': 'text/html' });
@@ -242,7 +271,15 @@ async function checkDesktop(expectedMode = 'persistent') {
   await once(site, 'listening');
   const fixture = 'http://127.0.0.1:' + site.address().port;
   const profile = join(temp, 'profile-' + expectedMode);
-  const child = spawn(executable, ['--headless', '--disable-gpu', '--remote-debugging-port=0', '--user-data-dir=' + profile],
+  const coldFile = join(temp, '冷启动 file.txt');
+  const secondFile = join(temp, '第二份 file.txt');
+  const draftText = 'Unsaved draft preserved by the desktop file opener.';
+  const external = expectedMode === 'desktop' ? ['--', coldFile, secondFile] : [];
+  if (external.length) {
+    writeFileSync(coldFile, 'Original outside the workspace.');
+    writeFileSync(secondFile, 'Second file outside the workspace.');
+  }
+  const child = spawn(executable, ['--headless', '--disable-gpu', '--remote-debugging-port=0', '--user-data-dir=' + profile, ...external],
     { env, stdio: ['ignore', 'ignore', 'pipe'] });
   const exited = once(child, 'exit');
   let stderr = '';
@@ -267,7 +304,7 @@ async function checkDesktop(expectedMode = 'persistent') {
           if (reply.id !== id) return;
           clearTimeout(timeout);
           socket.removeEventListener('message', respond);
-          if (reply.error) reject(new Error(reply.error.message));
+          if (reply.error) reject(new Error(method + ': ' + reply.error.message));
           else resolve(reply.result);
         }
         socket.addEventListener('message', respond);
@@ -279,6 +316,32 @@ async function checkDesktop(expectedMode = 'persistent') {
     const runtime = JSON.parse(call('status', '--json')).runtime;
     assert.equal(runtime.mode, expectedMode);
     if (expectedMode === 'desktop') {
+      const tabs = () => evaluate(`[...document.querySelectorAll('[data-file-tab=true]')].map(tab => ({
+        name: tab.querySelector('.tab-name')?.textContent, active: tab.dataset.active === 'true',
+      }))`);
+      await waitFor(async () => {
+        const files = await tabs();
+        return files.some(tab => tab.name === '冷启动 file.txt') && files.some(tab => tab.name === '第二份 file.txt' && tab.active);
+      }, '冷启动依次打开两个外部文件');
+      const reopen = file => execFileSync(executable, ['--headless', '--user-data-dir=' + profile, '--', file],
+        { env, stdio: 'ignore', timeout: 10_000, windowsHide: true });
+      reopen(coldFile);
+      await waitFor(() => evaluate('globalThis.monaco?.editor.getEditors().some(editor => editor.getValue() === "Original outside the workspace.")'),
+        '把文件交给已运行的桌面');
+      const edit = 'monaco.editor.getEditors().find(item => item.getDomNode()?.closest(".editorHost"))';
+      await evaluate(edit + '.setValue(' + JSON.stringify(draftText) + ')');
+      reopen(secondFile);
+      await waitFor(async () => (await tabs()).some(tab => tab.name === '第二份 file.txt' && tab.active), '再次打开第二个文件');
+      reopen(coldFile);
+      await waitFor(() => evaluate(edit + '?.getValue() === ' + JSON.stringify(draftText)), '重复打开保留未保存的草稿');
+      assert.equal((await tabs()).filter(tab => tab.name === '冷启动 file.txt').length, 1);
+      assert.equal(readFileSync(coldFile, 'utf8'), 'Original outside the workspace.');
+      const dragged = join(temp, '拖入 file.txt');
+      writeFileSync(dragged, 'Backed by an on-disk file.');
+      await dragFile(evaluate, request, '.editorHost', dragged);
+      await waitFor(async () => (await tabs()).some(tab => tab.name === '拖入 file.txt' && tab.active), '拖入工作台后打开本地原件');
+      assert.equal(await evaluate('document.querySelectorAll(".composer-attachment").length'), 0);
+      console.log('已验证桌面冷启动多文件、运行中转交、草稿复用和外部文件拖放。');
       await checkTui(false, 'desktop');
       await evaluate('document.querySelector("[data-rail-view=account]").click()');
       await evaluate('document.querySelector("[data-management-focus=module-runtime]").click()');
@@ -308,11 +371,9 @@ async function checkDesktop(expectedMode = 'persistent') {
     })()`), [false, true], '只有通过原生宿主身份校验的桌面入口有内置工具');
     const localFile = join(temp, 'local-reference.txt');
     writeFileSync(localFile, 'Local application file reference.');
-    const { root } = await request('DOM.getDocument', {});
-    const { nodeId } = await request('DOM.querySelector', { nodeId: root.nodeId, selector: '.composer input[type=file]' });
-    await request('DOM.setFileInputFiles', { nodeId, files: [localFile] });
+    await dragFile(evaluate, request, '.composer textarea', localFile);
     await waitFor(() => evaluate('Boolean(document.querySelector(\'.composer-attachment[data-reference-kind=file][data-hint="local-reference.txt"]\'))'),
-      '桌面选择文件后保留本地路径引用');
+      '拖入会话输入框时仍保留本地路径引用');
     await evaluate('document.querySelector("[data-rail-view=browser]").click()');
     await waitFor(() => evaluate('Boolean(document.querySelector(".browser-address input"))'), '桌面打开原生浏览器 Dock');
     const activeTab = '.browser-tab[data-active=true]';
@@ -387,6 +448,7 @@ async function checkDesktop(expectedMode = 'persistent') {
 }
 
 try {
+  checkFileAssociations();
   const manifest = JSON.parse(readFileSync(join(program, 'package.json'), 'utf8'));
   const chromeExtension = JSON.parse(readFileSync(join(program, 'node_modules/@mokrew/growth.browser/assets/chrome-extension/manifest.json'), 'utf8'));
   assert.equal(chromeExtension.name, 'Mokrew');

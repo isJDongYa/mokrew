@@ -47,6 +47,12 @@ declare global {
   interface Window { flushMokrewWorkbench?: () => Promise<void>; mokrew?: {
     connection(): Promise<{ token: string; local: boolean; browserHostToken?: string; scope?: string }>;
     localFilePath?(file: File): string;
+    openLocalFiles?(paths: string[]): Promise<void>;
+    prepareFileWindow?(local: boolean): Promise<void>;
+    fileWindowReady?(local: boolean): Promise<void>;
+    onLocalFiles?(handler: () => void): void;
+    nextLocalFile?(): Promise<string | undefined>;
+    completeLocalFile?(path: string): Promise<void>;
     wordPrintPdf(): Promise<Uint8Array>;
     wordPrinters(): Promise<{ name: string; displayName: string }[]>;
     wordPrint(settings: WordPrintSettings, format?: 'pdf'): Promise<boolean>;
@@ -144,6 +150,7 @@ export class Workbench {
   private clientScope?: string;
   private target?: RuntimeConnection['target'];
   private desktopLocal = false;
+  private openingFiles = Promise.resolve();
   localRuntime = false;
   private browserHostToken?: string;
   get nativeBrowser() { return Boolean(!this.target && this.browserHostToken && window.mokrew?.presentBrowser) }
@@ -446,6 +453,7 @@ export class Workbench {
     entry.update?.();
   }
   async flushWorkbench(): Promise<void> {
+    await this.windows.get('editor')?.panel.flushEdits?.();
     await Promise.allSettled([this.pendingFonts, this.pendingEditorModes, ...this.writes.values(),
       ...[...this.pendingDrafts.keys()].map(id => this.flushDraft(id))]);
   }
@@ -526,11 +534,42 @@ export class Workbench {
     void Promise.resolve().then(run).catch(error => this.alert(error));
   }
 
+  private connectLocalFileOpening(): void {
+    const desktop = window.mokrew;
+    if (!desktop?.openLocalFiles || !desktop.nextLocalFile || !desktop.completeLocalFile) return;
+    const { openLocalFiles, nextLocalFile, completeLocalFile } = desktop;
+    desktop.onLocalFiles?.(() => {
+      this.openingFiles = this.openingFiles.then(async () => {
+        if (!this.localRuntime) return;
+        for (let path = await nextLocalFile(); path; path = await nextLocalFile()) {
+          try { await this.openPath(path) }
+          catch (error) { this.alert(error) }
+          await completeLocalFile(path);
+        }
+      }).catch(error => this.alert(error));
+    });
+    const fileDrop = (event: DragEvent) => this.desktopLocal && !event.defaultPrevented
+      && event.dataTransfer?.types.includes('Files');
+    slab.addEventListener('dragover', event => {
+      if (!fileDrop(event)) return;
+      event.preventDefault();
+      event.dataTransfer!.dropEffect = 'copy';
+    });
+    slab.addEventListener('drop', event => {
+      if (!fileDrop(event)) return;
+      event.preventDefault();
+      const paths = [...event.dataTransfer!.files].map(file => desktop.localFilePath?.(file))
+        .filter((path): path is string => Boolean(path));
+      if (paths.length) this.act(() => openLocalFiles(paths));
+    });
+  }
+
   connect(): void {
     document.documentElement.dataset.theme = this.theme;
     document.documentElement.lang = this.language;
     installTypography(this.fonts);
     this.renderStatus();
+    this.connectLocalFileOpening();
     window.addEventListener('pagehide', () => {
       for (const id of this.pendingDrafts.keys()) this.savePendingDraft(id);
     });
@@ -604,6 +643,7 @@ export class Workbench {
     const connectionState = this.clientScope ? await this.ssh().catch(() => undefined) : undefined;
     this.target = connectionState?.target;
     this.localRuntime = this.desktopLocal && !this.target;
+    await window.mokrew?.prepareFileWindow?.(this.localRuntime);
     try {
       if (this.target) await this.readLocalControls();
       this.state = await this.api('runtime.snapshot');
@@ -618,6 +658,7 @@ export class Workbench {
       this.renderStatus();
       this.openManagement('runtime');
       this.events();
+      await window.mokrew?.fileWindowReady?.(false);
       return;
     }
     this.showPreferences(readAppearance(this.state.settings, { ...this.fonts, ...this.preferences() }));
@@ -647,6 +688,7 @@ export class Workbench {
     this.render();
     this.showExternalTerminalRequest();
     this.events();
+    await window.mokrew?.fileWindowReady?.(this.localRuntime);
   }
   private restoreWorkspace(): void {
     this.content = { editors: {} };

@@ -2,7 +2,7 @@ import { wordPrintOptions } from './word-print.js';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { mkdirSync } from 'node:fs';
-import { join } from 'node:path';
+import { isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { app, BrowserWindow, dialog, ipcMain, Menu, MenuItem, screen, shell } from 'electron';
 import type { IpcMainInvokeEvent } from 'electron';
@@ -15,9 +15,38 @@ import { macCheckSpelling, macWordSuggestions } from './word-spelling.js';
 
 let runtime: InteractiveRuntime | undefined;
 let window: BrowserWindow | undefined;
+let localFileWindow: BrowserWindow | undefined;
 let closing = false;
 let finished = false;
 const browser = new DesktopBrowser();
+const pendingFiles = new Set<string>();
+let notifyFiles: (() => void) | undefined;
+
+function enqueueFiles(values: unknown): boolean {
+  if (!Array.isArray(values) || closing) return false;
+  const paths = values.filter((value): value is string =>
+    typeof value === 'string' && isAbsolute(value) && !value.includes('\0'));
+  for (const path of paths) pendingFiles.add(resolve(path));
+  if (paths.length) notifyFiles?.();
+  return paths.length > 0;
+}
+
+function fileArguments(args: string[], directory: string): string[] {
+  const separator = args.indexOf('--');
+  return separator === -1 ? args.filter(isAbsolute) : args.slice(separator + 1)
+    .filter(path => path.length > 0 && !path.includes('\0')).map(path => resolve(directory, path));
+}
+
+const headless = app.commandLine.hasSwitch('headless');
+function reveal(window: BrowserWindow): void {
+  if (headless || window.isDestroyed()) return;
+  if (window.isMinimized()) window.restore();
+  window.show();
+  window.focus();
+}
+
+const flushWindow = (window: BrowserWindow | undefined) => window && !window.isDestroyed()
+  ? window.webContents.executeJavaScript('window.flushMokrewWorkbench?.()') : undefined;
 
 function prepareDesktopData(): void {
   if (app.commandLine.hasSwitch('user-data-dir')) return;
@@ -33,7 +62,7 @@ async function launch(): Promise<void> {
   const url = connection.url;
   if (!url) throw new Error('此运行端尚未开放 Web 入口');
   const origin = new URL(url).origin;
-  window = new BrowserWindow({
+  const createWorkbenchWindow = () => new BrowserWindow({
     title: 'mokrew', width: 1240, height: 830, minWidth: 440, minHeight: 340,
     show: false,
     backgroundColor: '#2f2f2f',
@@ -42,47 +71,86 @@ async function launch(): Promise<void> {
       preload: fileURLToPath(new URL('../assets/desktop-preload.cjs', import.meta.url)),
     },
   });
+  const primary = window = createWorkbenchWindow();
   if (app.isPackaged && process.platform === 'darwin') {
     const menu = Menu.getApplicationMenu() ?? Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }, { role: 'windowMenu' }]);
     menu.append(new MenuItem({ label: '工具', submenu: [{ label: '安装命令行入口', click: () => { void installCli() } }] }));
     Menu.setApplicationMenu(menu);
   }
-  const authorize = (event: IpcMainInvokeEvent): void => {
-    if (event.sender !== window?.webContents || !event.senderFrame || event.senderFrame.parent
-      || new URL(event.senderFrame.url).origin !== origin) {
+  const trustedFrame = (event: IpcMainInvokeEvent) => event.senderFrame && !event.senderFrame.parent
+    && new URL(event.senderFrame.url).origin === origin;
+  const authorize = (event: IpcMainInvokeEvent): BrowserWindow => {
+    const owner = [window, localFileWindow].find(candidate => candidate && !candidate.isDestroyed() && candidate.webContents === event.sender);
+    if (!owner || !trustedFrame(event)) {
       throw new Error('窗口身份无效');
     }
+    return owner;
   };
-  let presentationWindow: { frameName: string; displayId: number; expires: number } | undefined;
-  const terminalWindows = new Map<string, BrowserWindow>();
+  let presentationWindow: { owner: BrowserWindow; frameName: string; displayId: number; expires: number } | undefined;
+  const terminalWindows = new Map<string, { child: BrowserWindow; owner: BrowserWindow }>();
+  const fileReady = new Map<BrowserWindow, boolean>();
+  let closingFiles: Promise<void> | undefined;
+  const fileReceiver = () => fileReady.get(primary) ? primary : localFileWindow;
+  const closeLocalFiles = async () => {
+    if (closingFiles) return closingFiles;
+    const child = localFileWindow;
+    if (!child || child.isDestroyed()) return;
+    closingFiles = (async () => {
+      await flushWindow(child);
+      if (!child.isDestroyed()) child.destroy();
+    })().finally(() => { closingFiles = undefined; });
+    return closingFiles;
+  };
   ipcMain.handle('mokrew/presentation-displays', event => {
-    authorize(event);
-    const active = screen.getDisplayMatching(window!.getBounds()).id;
+    const owner = authorize(event);
+    const active = screen.getDisplayMatching(owner.getBounds()).id;
     return screen.getAllDisplays().map(({ id, label, bounds }) => ({ id, label, width: bounds.width, height: bounds.height, current: id === active }));
   });
   ipcMain.handle('mokrew/presentation-window', (event, displayId: unknown) => {
-    authorize(event);
+    const owner = authorize(event);
     if (typeof displayId !== 'number' || !screen.getAllDisplays().some(display => display.id === displayId)) {
       throw new Error('所选放映屏幕已断开');
     }
     const frameName = 'mokrew-presentation-' + randomUUID();
-    presentationWindow = { displayId, frameName, expires: Date.now() + 5000 };
+    presentationWindow = { owner, displayId, frameName, expires: Date.now() + 5000 };
     return frameName;
   });
   ipcMain.handle('mokrew/connection', event => {
-    const terminal = [...terminalWindows.values()].some(item => item.webContents === event.sender);
-    if (!terminal || !event.senderFrame || event.senderFrame.parent || new URL(event.senderFrame.url).origin !== origin) authorize(event);
-    return { token: connection.token, local: connection.local, browserHostToken: connection.desktopHostToken,
-      scope: connection.local ? scope : undefined };
+    const terminal = [...terminalWindows.values()].find(item => item.child.webContents === event.sender);
+    const owner = terminal && trustedFrame(event) ? terminal.owner : authorize(event);
+    return { token: connection.token, local: connection.local,
+      browserHostToken: owner === primary ? connection.desktopHostToken : undefined,
+      scope: owner === primary && connection.local ? scope : undefined };
+  });
+  ipcMain.handle('mokrew/file-window-prepare', async (event, local: unknown) => {
+    const owner = authorize(event);
+    fileReady.delete(owner);
+    if (owner === primary && local === true) await closeLocalFiles();
+  });
+  ipcMain.handle('mokrew/file-window-ready', (event, local: unknown) => {
+    if (typeof local !== 'boolean') throw new Error('文件编辑窗口状态无效');
+    fileReady.set(authorize(event), local);
+    notifyFiles?.();
+  });
+  ipcMain.handle('mokrew/open-local-files', (event, paths: unknown) => {
+    authorize(event);
+    if (connection.local) enqueueFiles(paths);
+  });
+  ipcMain.handle('mokrew/next-local-file', event => {
+    const owner = authorize(event);
+    return connection.local && owner === fileReceiver() && fileReady.get(owner) ? pendingFiles.values().next().value : undefined;
+  });
+  ipcMain.handle('mokrew/complete-local-file', (event, path: unknown) => {
+    const owner = authorize(event);
+    if (fileReady.get(owner) && typeof path === 'string') pendingFiles.delete(path);
   });
   ipcMain.handle('mokrew/terminal-window', async (event, id: unknown) => {
-    authorize(event);
+    const owner = authorize(event);
     if (typeof id !== 'string' || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u.test(id)) throw new Error('终端 ID 无效');
-    const existing = terminalWindows.get(id);
+    const key = owner.id + ':' + id;
+    const existing = terminalWindows.get(key)?.child;
     if (existing && !existing.isDestroyed()) {
-      if (existing.isMinimized()) existing.restore();
-      if (!app.commandLine.hasSwitch('headless')) existing.show();
-      existing.focus();
+      reveal(existing);
       return;
     }
     const child = new BrowserWindow({ title: 'Mokrew Terminal', width: 820, height: 510, minWidth: 360, minHeight: 220,
@@ -90,8 +158,8 @@ async function launch(): Promise<void> {
         nodeIntegration: false, contextIsolation: true, sandbox: true,
         preload: fileURLToPath(new URL('../assets/desktop-preload.cjs', import.meta.url)),
       } });
-    terminalWindows.set(id, child);
-    child.on('closed', () => terminalWindows.delete(id));
+    terminalWindows.set(key, { child, owner });
+    child.on('closed', () => terminalWindows.delete(key));
     child.webContents.on('will-navigate', (navigation, destination) => {
       if (new URL(destination).origin !== origin) navigation.preventDefault();
     });
@@ -111,7 +179,7 @@ async function launch(): Promise<void> {
     return macCheckSpelling(words,language);
   });
   let printing = false;
-  const preparedPrintOutput = (scope: 'word' | 'pdf' | 'all') => window?.webContents.executeJavaScript(`
+  const preparedPrintOutput = (owner: BrowserWindow, scope: 'word' | 'pdf' | 'all') => owner.webContents.executeJavaScript(`
     (() => Boolean((${scope !== 'pdf'} && document.querySelector('.word-print-preview[open]')
       && document.body.querySelector(':scope > .word-print-export > .print-page > .word-print-paper'))
       || (${scope === 'all'} && document.querySelector('.spreadsheet-print-preview[open]')
@@ -126,12 +194,12 @@ async function launch(): Promise<void> {
     return (await event.sender.getPrintersAsync()).map(({ name, displayName }) => ({ name, displayName }));
   });
   ipcMain.handle('mokrew/word-print', async (event, value: unknown, format: unknown) => {
-    authorize(event);
+    const owner = authorize(event);
     const scope = format === 'pdf' ? 'pdf' : 'word';
     if (printing) throw new Error('A print operation is already in progress.');
     printing = true;
     try {
-      if (!await preparedPrintOutput(scope)) throw new Error('The document print preview is unavailable.');
+      if (!await preparedPrintOutput(owner, scope)) throw new Error('The document print preview is unavailable.');
       const opts = wordPrintOptions(value, await event.sender.getPrintersAsync());
       return await new Promise<boolean>((resolve, reject) => event.sender.print(opts, (success, reason) => {
         if (success || reason === 'Print job canceled') resolve(success);
@@ -140,18 +208,17 @@ async function launch(): Promise<void> {
     } finally { printing = false }
   });
   ipcMain.handle('mokrew/word-print-pdf', async event => {
-    authorize(event);
+    const owner = authorize(event);
     if (printing) throw new Error('A PDF export is already in progress.');
     printing = true;
     try {
-      if (!await preparedPrintOutput('all')) throw new Error('The document print preview is unavailable.');
+      if (!await preparedPrintOutput(owner, 'all')) throw new Error('The document print preview is unavailable.');
       return await event.sender.printToPDF({ printBackground: true, preferCSSPageSize: true });
     } finally { printing = false }
   });
-  if (connection.desktopHostToken) browser.bind(window);
+  if (connection.desktopHostToken) browser.bind(primary);
   ipcMain.handle('mokrew/browser-present', (event, id: unknown, area?: unknown) => {
-    authorize(event);
-    if (!connection.desktopHostToken || typeof id !== 'string') return;
+    if (authorize(event) !== primary || !connection.desktopHostToken || typeof id !== 'string') return;
     if (area === undefined) { browser.hide(id); return }
     if (!area || typeof area !== 'object') return;
     const { x, y, width, height } = area as Record<string, unknown>;
@@ -159,61 +226,106 @@ async function launch(): Promise<void> {
       || ![x, y, width, height].every(Number.isFinite) || width <= 0 || height <= 0) return;
     browser.present(id, { x, y, width, height });
   });
-  window.webContents.on('will-navigate', (event, url) => {
-    if (new URL(url).origin !== origin) event.preventDefault();
-  });
   const openExternalLink = (url: string) => {
     try {
       if (['https:', 'http:', 'mailto:'].includes(new URL(url).protocol)) void shell.openExternal(url);
     } catch { /* A malformed link cannot open a native application. */ }
   };
-  window.webContents.on('did-create-window', child => {
-    child.webContents.on('will-navigate', (event, url) => { if (url !== 'about:blank') event.preventDefault() });
-    child.webContents.setWindowOpenHandler(({ url }) => {
+  const configureWorkbench = (owner: BrowserWindow): void => {
+    const contents = owner.webContents;
+    contents.on('did-start-navigation', (_event, _url, inPage, mainFrame) => {
+      if (mainFrame && !inPage) fileReady.delete(owner);
+    });
+    contents.on('will-navigate', (event, destination) => {
+      if (new URL(destination).origin !== origin) event.preventDefault();
+    });
+    contents.on('did-create-window', (child, details) => {
+      child.webContents.on('will-navigate', (event, url) => { if (url !== 'about:blank') event.preventDefault() });
+      child.webContents.setWindowOpenHandler(({ url }) => {
+        openExternalLink(url);
+        return { action: 'deny' };
+      });
+      if (process.platform === 'darwin' && !headless && details.url === 'about:blank'
+        && details.frameName.startsWith('mokrew-presentation-')) child.setSimpleFullScreen(true);
+    });
+    contents.setWindowOpenHandler(({ url, frameName }) => {
+      if (url === 'about:blank' && presentationWindow?.owner === owner && presentationWindow.frameName === frameName) {
+        const reservation = presentationWindow;
+        presentationWindow = undefined;
+        const display = screen.getAllDisplays().find(item => item.id === reservation.displayId);
+        if (display && Date.now() <= reservation.expires) return { action: 'allow', overrideBrowserWindowOptions: {
+          ...display.bounds, frame: false, backgroundColor: '#2f2f2f', show: !headless,
+          ...(process.platform === 'darwin' && !headless ? { simpleFullscreen: true } : {}),
+          webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true },
+        } };
+      }
       openExternalLink(url);
       return { action: 'deny' };
     });
-  });
-  window.webContents.setWindowOpenHandler(({ url, frameName }) => {
-    if (url === 'about:blank' && presentationWindow?.frameName === frameName) {
-      const reservation = presentationWindow;
-      presentationWindow = undefined;
-      const display = screen.getAllDisplays().find(item => item.id === reservation.displayId);
-      if (display && Date.now() <= reservation.expires) return { action: 'allow', overrideBrowserWindowOptions: {
-        ...display.bounds, frame: false, backgroundColor: '#000000', show: !app.commandLine.hasSwitch('headless'),
-        ...(process.platform === 'darwin' && !app.commandLine.hasSwitch('headless') ? { simpleFullscreen: true } : {}),
-        webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true },
-      } };
-    }
-    openExternalLink(url);
-    return { action: 'deny' };
-  });
-  if (process.platform === 'darwin' && !app.commandLine.hasSwitch('headless')) {
-    window.webContents.on('did-create-window', (audience, details) => {
-      if (details.url === 'about:blank' && details.frameName.startsWith('mokrew-presentation-')) audience.setSimpleFullScreen(true);
+    if (!headless) owner.once('ready-to-show', () => owner.show());
+    owner.on('closed', () => {
+      fileReady.delete(owner);
+      if (presentationWindow?.owner === owner) presentationWindow = undefined;
+      for (const terminal of terminalWindows.values()) {
+        if (terminal.owner === owner && !terminal.child.isDestroyed()) terminal.child.destroy();
+      }
     });
-  }
-  if (!app.commandLine.hasSwitch('headless')) window.once('ready-to-show', () => window?.show());
-  window.on('close', event => {
+  };
+  const fileWindowError = (error: unknown) => {
+    if (headless) process.stderr.write(errorText(error) + '\n');
+    else dialog.showErrorBox('Mokrew', errorText(error));
+  };
+  notifyFiles = () => {
+    if (!pendingFiles.size || closing) return;
+    if (!connection.local) {
+      pendingFiles.clear();
+      fileWindowError('本机运行端不可用，无法打开本机文件。');
+      return;
+    }
+    if (fileReady.get(primary) === false && !localFileWindow) {
+      const child = localFileWindow = createWorkbenchWindow();
+      configureWorkbench(child);
+      child.on('close', event => {
+        if (finished) return;
+        event.preventDefault();
+        void closeLocalFiles().catch(fileWindowError);
+      });
+      child.once('closed', () => {
+        if (localFileWindow === child) localFileWindow = undefined;
+      });
+      void child.loadURL(url).catch(error => {
+        if (!child.isDestroyed()) { child.destroy(); fileWindowError(error) }
+      });
+    }
+    const recipient = fileReceiver();
+    if (recipient && fileReady.get(recipient) && !recipient.isDestroyed()) {
+      reveal(recipient);
+      recipient.webContents.send('mokrew/local-files-pending');
+    }
+  };
+  configureWorkbench(primary);
+  primary.on('close', event => {
     if (finished) return;
     event.preventDefault();
     void shutdown();
   });
-  window.on('session-end', () => { void shutdown(true) });
-  window.on('closed', () => {
-    for (const child of terminalWindows.values()) if (!child.isDestroyed()) child.destroy();
-    window = undefined;
-  });
-  await window.loadURL(url);
+  primary.on('session-end', () => { void shutdown(true) });
+  primary.on('closed', () => { window = undefined });
+  await primary.loadURL(url);
+  notifyFiles();
 }
 
+app.on('open-file', (event, path) => {
+  event.preventDefault();
+  enqueueFiles([path]);
+});
 prepareDesktopData();
-if (app.requestSingleInstanceLock()) {
-  app.on('second-instance', () => {
-    if (!window || closing) return;
-    if (window.isMinimized()) window.restore();
-    window.show();
-    window.focus();
+const launchFiles = fileArguments(process.argv.slice(process.defaultApp ? 2 : 1), process.cwd());
+if (app.requestSingleInstanceLock({ files: launchFiles })) {
+  enqueueFiles(launchFiles);
+  app.on('second-instance', (_event, _args, _directory, data: unknown) => {
+    const paths = data && typeof data === 'object' && 'files' in data ? data.files : undefined;
+    if (!enqueueFiles(paths) && window && !closing) reveal(window);
   });
   void app.whenReady().then(launch).catch(error => {
     if (app.commandLine.hasSwitch('headless')) process.stderr.write(errorText(error) + '\n');
@@ -228,14 +340,14 @@ if (app.requestSingleInstanceLock()) {
 async function shutdown(system = false): Promise<void> {
   if (closing || finished) return;
   closing = true;
-  if (!system && !app.commandLine.hasSwitch('headless') && window && !window.isDestroyed() && await runtime?.exitAffectsOthers()) {
+  if (!system && !headless && window && !window.isDestroyed() && await runtime?.exitAffectsOthers()) {
     const answer = await dialog.showMessageBox(window, { type: 'question', buttons: ['取消', '停止运行端并退出'],
       defaultId: 0, cancelId: 0, message: '退出桌面将停止它启动的运行端',
       detail: '正在运行的任务会中断，其他连接到此运行端的客户端会断开。' });
     if (answer.response !== 1) { closing = false; return }
   }
   try {
-    const flush = window?.webContents.executeJavaScript('window.flushMokrewWorkbench?.()').catch(() => undefined);
+    const flush = Promise.allSettled([flushWindow(window), flushWindow(localFileWindow)]);
     await Promise.race([flush, delay(1500)]);
     await runtime?.close();
   } catch (error) {

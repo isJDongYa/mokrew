@@ -2,6 +2,12 @@ const { contextBridge, ipcRenderer, webFrame, webUtils } = require('electron');
 contextBridge.exposeInMainWorld('mokrew', {
   connection: () => ipcRenderer.invoke('mokrew/connection'),
   localFilePath: file => webUtils.getPathForFile(file),
+  openLocalFiles: paths => ipcRenderer.invoke('mokrew/open-local-files', paths),
+  prepareFileWindow: local => ipcRenderer.invoke('mokrew/file-window-prepare', local),
+  fileWindowReady: local => ipcRenderer.invoke('mokrew/file-window-ready', local),
+  onLocalFiles: handler => { ipcRenderer.on('mokrew/local-files-pending', () => handler()) },
+  nextLocalFile: () => ipcRenderer.invoke('mokrew/next-local-file'),
+  completeLocalFile: path => ipcRenderer.invoke('mokrew/complete-local-file', path),
   wordSuggestions: async (word, language) => {
     if (typeof word !== 'string' || word.length > 128 || !/^\p{L}[\p{L}\p{M}\p{N}'’\-]*$/u.test(word)) return [];
     return process.platform === 'darwin'

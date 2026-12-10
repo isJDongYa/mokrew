@@ -87,6 +87,10 @@ async function browser(executable, flags, name, env) {
     return pages.find(page => page.type === 'page' && page.webSocketDebuggerUrl
       && (name !== 'desktop' || /^http:\/\/127\.0\.0\.1:/u.test(page.url)));
   }, name + ' 页面');
+  return { ...await observePage(tab), profile, port, id: tab.id };
+}
+
+async function observePage(tab) {
   const socket = new WebSocket(tab.webSocketDebuggerUrl);
   running.push(() => socket.close());
   await once(socket, 'open', { signal: AbortSignal.timeout(8000) });
@@ -291,11 +295,30 @@ try {
   const desktop = await browser(electron, [program], 'desktop', local);
   await graphicalConnect(desktop, remoteWorkspace);
   await graphicalReference(desktop, 'desktop-remote-reference.md');
+  const externalFile = join(scratch, '本机 外部文件.txt');
+  writeFileSync(externalFile, 'Local desktop document.');
+  await run(electron, ['--headless', '--user-data-dir=' + desktop.profile, program, '--', externalFile],
+    { env: local, timeout: 12_000 });
+  const localPage = await until(async () => {
+    const pages = await fetch('http://127.0.0.1:' + desktop.port + '/json/list').then(response => response.json());
+    return pages.find(page => page.type === 'page' && page.id !== desktop.id && page.url === new URL(started.url).href);
+  }, 'SSH 桌面接收系统文件时打开本机窗口');
+  const localEditor = await observePage(localPage);
+  const editor = 'globalThis.monaco?.editor.getEditors().find(item => item.getDomNode()?.closest(".editorHost"))';
+  await until(() => localEditor.evaluate('document.querySelector("#status")?.textContent.includes("本机") && '
+    + editor + '?.getValue() === "Local desktop document."'), '从本机运行端打开外部文件');
+  assert.match(await desktop.evaluate('document.querySelector("#status").textContent'), /远程 · devbox/u);
+  await localEditor.evaluate(editor + '.setValue("Local unsaved file draft.")');
   const web = await browser(chrome, [started.url], 'web', local);
   await graphicalConnect(web, remoteWorkspace);
   await graphicalReference(web, 'web-remote-reference.md');
   assert.equal(await web.evaluate('location.origin'), new URL(started.url).origin);
   await graphicalDisconnect(desktop, localWorkspace);
+  await until(async () => {
+    const pages = await fetch('http://127.0.0.1:' + desktop.port + '/json/list').then(response => response.json());
+    return pages.every(page => page.id !== localPage.id);
+  }, '切回本机时交接本机文件窗口');
+  await until(() => desktop.evaluate(editor + '?.getValue() === "Local unsaved file draft."'), '交接后的文件草稿仍可继续编辑');
   assert.match(await web.evaluate('document.querySelector("#status").textContent'), /远程 · devbox/u);
   await graphicalDisconnect(web, localWorkspace);
   console.log('桌面与 Web 验证了管理中心切换、原地址和各自断开');

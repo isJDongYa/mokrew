@@ -10,6 +10,7 @@ import { cliNames, commandFile } from './cli-registration.mjs';
 import { registerDevelopmentCommands, stageLocalLaunchers } from './local-launchers.mjs';
 import { nativeTarget } from './native-target.mjs';
 import { createInstaller } from './release-installers.mjs';
+import { macDocumentTypes } from './file-associations.mjs';
 import { qpdfVersion, stageQpdf } from './stage-qpdf.mjs';
 import { copyTerminalRuntime, runtimeDependency, verifyPlatformContents } from './package-runtime.mjs';
 
@@ -66,6 +67,9 @@ async function finishMacApp(app, program) {
   macInfo(info, 'CFBundleIdentifier', 'app.mokrew.desktop');
   macInfo(info, 'CFBundleShortVersionString', version);
   macInfo(info, 'CFBundleVersion', version);
+  const plist = JSON.parse(run('/usr/bin/plutil', ['-convert', 'json', '-o', '-', info]));
+  const associationOption = Object.hasOwn(plist, 'CFBundleDocumentTypes') ? '-replace' : '-insert';
+  run('/usr/bin/plutil', [associationOption, 'CFBundleDocumentTypes', '-json', JSON.stringify(macDocumentTypes), info]);
   if (identity) {
     const { sign } = await import('@electron/osx-sign');
     await sign({ app, identity, keychain, preAutoEntitlements: false });

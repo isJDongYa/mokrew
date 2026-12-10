@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { chmodSync, mkdirSync, renameSync, symlinkSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
+import { linuxOpenWithMimes, windowsOpenWithExtensions } from './file-associations.mjs';
 
 function run(program, args) {
   execFileSync(program, args, { stdio: 'inherit' });
@@ -45,12 +46,15 @@ export function createInstaller({ app, stage, target, version, identity, notaryP
   }
   const applications = join(payload, 'usr/share/applications');
   mkdirSync(applications, { recursive: true });
-  writeFileSync(join(applications, 'mokrew.desktop'), '[Desktop Entry]\nType=Application\nName=Mokrew\nExec=/opt/mokrew/mokrew\nTerminal=false\nCategories=Office;Development;\n');
+  writeFileSync(join(applications, 'mokrew.desktop'), [
+    '[Desktop Entry]', 'Type=Application', 'Name=Mokrew', 'Exec=/opt/mokrew/mokrew -- %F',
+    'Terminal=false', 'Categories=Office;Development;', 'MimeType=' + linuxOpenWithMimes, '',
+  ].join('\n'));
   mkdirSync(join(payload, 'DEBIAN'));
   writeFileSync(join(payload, 'DEBIAN/control'), [
     'Package: mokrew', `Version: ${version}`, 'Architecture: amd64', 'Maintainer: Mokrew',
     'Depends: libgtk-3-0t64 | libgtk-3-0, libglib2.0-bin, libnss3, libasound2t64 | libasound2, libgbm1, libxss1, libx11-xcb1, libxshmfence1, libxtst6, libnotify4, xdg-utils, libgnutls30t64 | libgnutls30, zlib1g, fonts-liberation | fonts-liberation2, python3',
-    'Recommends: fonts-noto-cjk, python3-gi, gir1.2-atspi-2.0, xdg-desktop-portal, gstreamer1.0-tools, gstreamer1.0-pipewire, gstreamer1.0-plugins-good',
+    'Recommends: desktop-file-utils, fonts-noto-cjk, python3-gi, gir1.2-atspi-2.0, xdg-desktop-portal, gstreamer1.0-tools, gstreamer1.0-pipewire, gstreamer1.0-plugins-good',
     'Description: Mokrew desktop and command-line workbench', '',
   ].join('\n'));
   run('dpkg-deb', ['--root-owner-group', '--build', payload, file]);
@@ -58,6 +62,16 @@ export function createInstaller({ app, stage, target, version, identity, notaryP
 }
 
 function windowsInstaller(app, output, version) {
+  const appClass = 'Software\\Classes\\Applications\\mokrew.exe';
+  const fileClass = 'Software\\Classes\\Mokrew.Document';
+  const openCommand = '"$INSTDIR\\app\\mokrew.exe" -- "%1"';
+  const openWithKey = ext => 'Software\\Classes\\' + ext + '\\OpenWithProgids';
+  const registerTypes = windowsOpenWithExtensions.flatMap(ext => [
+    `  WriteRegStr HKCU "${appClass}\\SupportedTypes" "${ext}" ""`,
+    `  WriteRegStr HKCU "${openWithKey(ext)}" "Mokrew.Document" ""`,
+  ]).join('\n');
+  const unregisterTypes = windowsOpenWithExtensions.map(ext =>
+    `  DeleteRegValue HKCU "${openWithKey(ext)}" "Mokrew.Document"`).join('\n');
   return String.raw`Unicode True
 Name "Mokrew"
 OutFile "${output}"
@@ -87,6 +101,12 @@ Section "Mokrew"
   SetErrorLevel 1
   Abort "Unable to register the mokrew and mk commands."
   cli_registered:
+  WriteRegStr HKCU "${appClass}" "FriendlyAppName" "Mokrew"
+  WriteRegStr HKCU "${appClass}\shell\open\command" "" '${openCommand}'
+  WriteRegStr HKCU "${fileClass}" "" "Mokrew document"
+  WriteRegStr HKCU "${fileClass}\shell\open\command" "" '${openCommand}'
+${registerTypes}
+  System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
 SectionEnd
 
 Section "Uninstall"
@@ -95,6 +115,10 @@ Section "Uninstall"
   ExecWait '"$INSTDIR\app\mokrew.exe" "$INSTDIR\app\resources\app\cli-registration.mjs" uninstall "$INSTDIR\app\bin"'
   System::Call 'Kernel32::SetEnvironmentVariableW(t "ELECTRON_RUN_AS_NODE", p 0) i .r1'
   Delete "$SMPROGRAMS\Mokrew.lnk"
+${unregisterTypes}
+  DeleteRegKey HKCU "${appClass}"
+  DeleteRegKey HKCU "${fileClass}"
+  System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
   DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Mokrew"
   RMDir /r "$INSTDIR\app"
   Delete "$INSTDIR\Uninstall.exe"

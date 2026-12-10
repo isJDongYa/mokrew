@@ -8,10 +8,14 @@ export type FileKind =
   | { kind: 'text' }
   | { kind: 'unsupported' };
 
-const documents = new Set<Format>(['docx', 'xlsx', 'pptx', 'pdf']);
-const wordPackageExtensions = new Set(['.docx', '.docm', '.dotx', '.dotm']);
-const spreadsheetPackageExtensions = new Set(['.xlsx', '.xlsm', '.xltx', '.xltm']);
-const presentationPackageExtensions = new Set(['.pptx', '.pptm', '.potx', '.potm', '.ppsx', '.ppsm']);
+export const documentExtensions: Readonly<Record<Format, readonly string[]>> = {
+  docx: ['.doc', '.docx', '.docm', '.dotx', '.dotm'],
+  xlsx: ['.xlsx', '.xlsm', '.xltx', '.xltm'],
+  pptx: ['.ppt', '.pptx', '.pptm', '.potx', '.potm', '.ppsx', '.ppsm'],
+  pdf: ['.pdf'],
+};
+const documents = new Map(Object.entries(documentExtensions).flatMap(([format, extensions]) =>
+  extensions.map(extension => [extension, format as Format] as const)));
 const images: Readonly<Record<string, string>> = {
   '.apng': 'image/apng', '.avif': 'image/avif', '.bmp': 'image/bmp', '.gif': 'image/gif', '.ico': 'image/x-icon',
   '.jfif': 'image/jpeg', '.jpeg': 'image/jpeg', '.jpg': 'image/jpeg', '.pjp': 'image/jpeg', '.pjpeg': 'image/jpeg',
@@ -27,11 +31,8 @@ const starts = (sample: Buffer, signature: string) => sample.subarray(0, signatu
 
 export function documentFormat(name: string, sample?: Uint8Array): Format | undefined {
   const extension = extname(name).toLowerCase();
-  if (wordPackageExtensions.has(extension) || extension === '.doc') return 'docx';
-  if (spreadsheetPackageExtensions.has(extension)) return 'xlsx';
-  if (presentationPackageExtensions.has(extension) || extension === '.ppt') return 'pptx';
-  const format = extension.slice(1) as Format;
-  if (documents.has(format)) return format;
+  const format = documents.get(extension);
+  if (format) return format;
   if (sample && starts(Buffer.from(sample.subarray(0, 5)), '255044462d')) return 'pdf';
 }
 
