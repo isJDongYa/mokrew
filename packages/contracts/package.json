@@ -22,6 +22,10 @@
     "./catalog": {
       "types": "./src/catalog.ts"
     },
+    "./context-window": {
+      "types": "./src/context-window.ts",
+      "default": "./dist/context-window.js"
+    },
     "./document-engine": {
       "types": "./src/document-engine.ts",
       "default": "./dist/document-engine.js"

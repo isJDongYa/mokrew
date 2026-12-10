@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { contextWindowLimits, readContextWindowLimit } from '@mokrew/contracts/context-window';
 import type { ManagedCredentialEnvironment } from '@mokrew/contracts/environment';
 import { integer, obj } from '@mokrew/contracts/json-values';
 import type { CustomModelConfig, ModelBudgetRequest, ModelProviders } from '@mokrew/contracts/model-providers';
@@ -302,9 +303,10 @@ export class Models {
   }
   private prepare(provider: Provider, selection: ModelSelection, key?: string) {
     const model = this.adapters.resolveModel(this.withCatalog(provider), selection);
+    const windowLimit = contextWindowLimits[readContextWindowLimit(this.store.read().settings)];
     return {
       model,
-      budget: (request?: ModelBudgetRequest) => this.adapters.requestBudget(provider, model, selection.thinking, request),
+      budget: (request?: ModelBudgetRequest) => this.adapters.requestBudget(provider, model, selection.thinking, { ...request, windowLimit }),
       request: (options: ContextOptions) => this.adapters.request(provider, key === undefined ? this.keyFor(provider) : key || undefined,
         model, { ...options, select: selection }),
     };

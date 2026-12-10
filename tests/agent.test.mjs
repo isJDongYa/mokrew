@@ -606,6 +606,40 @@ test('provider settings use a local catalog, test drafts without saving, and all
   assert.deepEqual(switched.models, openai.models);
 });
 
+test('the saved context setting caps a large model and follows a smaller model in the same session', async t => {
+  const { runtime, folder } = runtimeFixture(t);
+  const url = await fakeProvider(t, () => text('Budget verified'));
+  await runtime.dispatch('provider.set', { id: 'budget-fixture', protocol: 'openai-chat', url, customModels: [
+    { id: 'large-window', contextWindow: 1_048_576, outputLimit: 32_000 },
+    { id: 'small-window', contextWindow: 128_000, outputLimit: 32_000 },
+  ] });
+  await runtime.dispatch('model.use', { provider: 'budget-fixture', modelId: 'large-window' });
+  const { id } = await runtime.dispatch('session.new', { name: 'Context window setting' });
+  const get = (tree = runtime) => tree.dispatch('settings.get', { key: 'contextWindowLimit' });
+  const set = value => runtime.dispatch('settings.set', { values: { contextWindowLimit: value } });
+  async function checkBudget(inputBudget, modelId) {
+    const message = await runtime.dispatch('message.send', { session: id, text: 'Check the current input budget.' });
+    const { turn } = await runtime.dispatch('message.wait', { requestId: message.requestId });
+    assert.equal(turn.status, 'complete');
+    assert.equal(turn.model.modelId, modelId);
+    assert.equal(turn.inputBudget, inputBudget);
+  }
+  assert.equal(await get(), '256K');
+  await assert.rejects(set('128K'), /上下文窗口上限无效/u);
+  await checkBudget(216_320, 'large-window');
+  for (const [choice, budget] of [['512K', 464_640], ['768K', 720_000], ['model-default', 1_000_576], ['1M', 952_000]]) {
+    await set(choice);
+    assert.equal(await get(), choice);
+    await checkBudget(budget, 'large-window');
+  }
+  await runtime.dispatch('model.use', { session: id, modelId: 'small-window' });
+  await checkBudget(92_160, 'small-window');
+  await runtime.close();
+  const reopened = new RunningTree(join(folder, 'data'));
+  try { assert.equal(await get(reopened), '1M') }
+  finally { await reopened.close() }
+});
+
 test('custom providers persist multiple model definitions and use each model’s configured thinking levels', async t => {
   const { runtime, folder } = runtimeFixture(t);
   const requests = [];

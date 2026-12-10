@@ -1,4 +1,5 @@
 import { browserSearchEngine, browserSearchEngines } from '@mokrew/contracts/browser-search';
+import { contextWindowLimits, readContextWindowLimit } from '@mokrew/contracts/context-window';
 import { obj } from '@mokrew/contracts/json-values';
 import { providerModels, selectedProviderId } from '@mokrew/contracts/schema';
 import type { ProviderCatalog, ProviderPreset } from '@mokrew/contracts/model-providers';
@@ -85,7 +86,14 @@ export class SettingsPage {
     const active = selectedProviderId(snap);
     const current = snap.providers.find(item => item.id === this.providerId);
     if (current) return this.providerDetail(current, current.id === active);
+    const windowLimit = readContextWindowLimit(snap.settings);
+    const windowLabel = (id: string) => id === 'model-default' ? this.host.tr('modelDefaultWindow') : id;
+    const windowTitle = this.host.tr('contextWindowLimit');
+    const windowId = 'provider:context-window';
     return [
+      { id: windowId, label: windowTitle + ' · ' + windowLabel(windowLimit) + ' ▾', use: () => this.host.menu(windowTitle,
+        Object.keys(contextWindowLimits).map(id => ({ id, label: windowLabel(id),
+          use: () => this.host.call('settings.set', { values: { contextWindowLimit: id } }) })), windowLimit, windowId) },
       { id: 'provider:builtin', label: this.host.tr('unconnectedProviders'), use: async () => {
         const catalog = await this.providerCatalog();
         const used = new Set(this.host.snapshot().providers.map(item => item.presetId));

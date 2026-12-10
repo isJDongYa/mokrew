@@ -430,6 +430,7 @@ export const words = {
   layoutSaved: ['已保存「{name}」。', 'Saved “{name}”.'],
   layoutRemoved: ['已移除「{name}」。', 'Removed “{name}”.'],
   back: ['返回', 'Back'], general: ['常规', 'General'], modelProviders: ['模型提供商', 'Model providers'],
+  contextWindowLimit: ['上下文窗口上限', 'Context window limit'], modelDefaultWindow: ['模型默认', 'Model default'],
   backToManagement: ['返回管理中心', 'Back to management center'], backToProviders: ['返回模型提供商', 'Back to model providers'],
   templateLibrary: ['系统提示词模板', 'System prompt templates'], conversationFont: ['阅读字号', 'Reading size'],
   typography: ['字体与字号', 'Fonts and sizes'], interfaceFontSize: ['界面字号', 'Interface size'],

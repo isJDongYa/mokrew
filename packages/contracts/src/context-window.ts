@@ -1,0 +1,19 @@
+import { obj } from './json-values.js';
+
+export const contextWindowLimits = {
+  '256K': 256_000,
+  '512K': 512_000,
+  '768K': 768_000,
+  '1M': 1_000_000,
+  'model-default': undefined,
+} as const;
+
+export type ContextWindowLimit = keyof typeof contextWindowLimits;
+
+export function contextWindowLimit(value: unknown): ContextWindowLimit {
+  return typeof value === 'string' && Object.hasOwn(contextWindowLimits, value) ? value as ContextWindowLimit : '256K';
+}
+
+export function readContextWindowLimit(settings: unknown): ContextWindowLimit {
+  return contextWindowLimit(obj(obj(settings).runtime).contextWindowLimit);
+}

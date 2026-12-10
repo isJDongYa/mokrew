@@ -231,6 +231,23 @@ test('DeepSeek reserves the documented generation allowance for the selected thi
   assert.equal(requestBudget(endpoint, flash, { level: 'none' }, { summaryTokens: 512 }).outputBudget, 512);
 });
 
+test('a reduced shared context window applies to conversation, compression and output recovery', () => {
+  const endpoint = providerCatalog.presets.find(preset => preset.id === 'deepseek');
+  const flash = endpoint.models.find(model => model.id === 'deepseek-flash');
+  const windowLimit = 256_000;
+  const defaultBudget = { inputBudget: 182_784, outputBudget: 65_536 };
+  assert.deepEqual(requestBudget(endpoint, flash, undefined, { windowLimit }), defaultBudget);
+  assert.deepEqual(requestBudget(endpoint, flash, undefined, { windowLimit, summaryTokens: 512 }), defaultBudget);
+  assert.deepEqual(requestBudget(endpoint, flash, undefined, { windowLimit, inputTokens: 100_000, outputTokens: 200_000 }),
+    { inputBudget: 100_000, outputBudget: 148_320 });
+  assert.throws(() => requestBudget(endpoint, flash, undefined, { windowLimit, inputTokens: 250_000 }), { code: 'context-budget' });
+
+  const qwen = providerCatalog.presets.find(preset => preset.id === 'qwen');
+  const max = qwen.models.find(model => model.id === 'qwen4-max');
+  assert.deepEqual(requestBudget(qwen, max, undefined, { windowLimit }), { inputBudget: 216_320, outputBudget: 32_000 });
+  assert.equal(requestBudget(qwen, max).outputBudget, 262_144);
+});
+
 test('built-in model budgets use provider-specific limits and the supported request field', () => {
   const cases = [
     ['kimi', 'kimi-k3', 901_504, 131_072, body => body.max_completion_tokens],

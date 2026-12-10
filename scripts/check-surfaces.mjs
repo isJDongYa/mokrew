@@ -9,6 +9,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { spawn as pty } from 'node-pty';
 import { tuiScreen } from './tui-screen.mjs';
+import { measureTextWidth } from '../dist/tree/node_modules/@mokrew/growth.tui.framework/dist/width.js';
 import { Host } from '../dist/tree/node_modules/@mokrew/tree/dist/transport.js';
 import { changeWindowLayout, initialWindowLayout } from '../dist/tree/node_modules/@mokrew/workbench/dist/window-layout.js';
 
@@ -157,6 +158,28 @@ try {
     .every(name => frame().includes(name)), 'TUI grouped session tree');
   assert.ok(top().includes('会话树'));
   assert.ok(!top().includes(workspace.name));
+  const clickTuiText = label => {
+    const lines = screen.lines();
+    const row = lines.findIndex(line => line.includes(label));
+    assert.ok(row >= 0, label);
+    const column = measureTextWidth(lines[row].slice(0, lines[row].indexOf(label))) + 1;
+    tui.write(`\x1b[<0;${column};${row + 1}M`);
+  };
+  tui.write('\x1bOQ');
+  await screen.wait(text => text.includes('✓ 会话树') && text.includes('设置'), 'TUI can open settings');
+  tui.write('\x1b[B\x1b[B\r');
+  await screen.wait(text => top().includes('设置') && text.includes('模型提供商'), 'TUI shows model settings');
+  clickTuiText('模型提供商');
+  await screen.wait(text => text.includes('上下文窗口上限 · 256K'), 'TUI shows the default context window');
+  clickTuiText('上下文窗口上限');
+  await screen.wait(text => text.includes('✓ 256K') && text.includes('模型默认'), 'TUI context choices are available');
+  tui.write('\x1b[B\r');
+  await screen.wait(text => text.includes('上下文窗口上限 · 512K'), 'TUI saves the selected context window');
+  assert.equal(await runtime.dispatch('settings.get', { key: 'contextWindowLimit' }), '512K');
+  await runtime.dispatch('settings.set', { values: { contextWindowLimit: '256K' } });
+  await screen.wait(text => text.includes('上下文窗口上限 · 256K'), 'TUI receives the runtime setting update');
+  tui.write('\x1b');
+  await screen.wait(() => top().includes('会话树'), 'TUI returns to the tree after editing settings');
   screen.resize(82, 15);
   await screen.wait(text => /- 1\/\d+ \+/u.test(text) && text.includes('+/- 翻页'), 'TUI shows plus/minus pagination');
   assert.ok(!frame().includes('PgUp') && !frame().includes('PgDn'));
@@ -1710,6 +1733,23 @@ try {
   await management('#activity [data-rail-view=account]');
   await management('.management-home button[aria-label=Settings]');
   await setting('Model providers');
+  const contextChoice = 'document.querySelector(\'select[aria-label="Context window limit"]\')';
+  assert.deepEqual(await evaluate(`[...${contextChoice}.options].map(option => option.textContent)`),
+    ['256K', '512K', '768K', '1M', 'Model default']);
+  assert.equal(await evaluate(`${contextChoice}.value`), '256K');
+  const selectContext = value => evaluate(`(() => {
+    const select = ${contextChoice};
+    select.value = ${JSON.stringify(value)};
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+  })()`);
+  await selectContext('1M');
+  await until(async () => await runtime.dispatch('settings.get', { key: 'contextWindowLimit' }) === '1M'
+    && await evaluate(`!${contextChoice}.disabled`), 'Web saves the context window in the runtime');
+  await runtime.dispatch('settings.set', { values: { contextWindowLimit: 'model-default' } });
+  await until(() => evaluate(`${contextChoice}.value === 'model-default'`), 'Web receives the model-default setting');
+  await selectContext('256K');
+  await until(async () => await runtime.dispatch('settings.get', { key: 'contextWindowLimit' }) === '256K'
+    && await evaluate(`!${contextChoice}.disabled`), 'Web restores the default context cap');
   await until(() => evaluate('Boolean(document.querySelector("section[aria-label=Unconnected] [data-preset-id=deepseek]"))'),
     'provider catalog group has loaded');
   const azurePreset = 'section[aria-label=Unconnected] [data-preset-id=azure]';

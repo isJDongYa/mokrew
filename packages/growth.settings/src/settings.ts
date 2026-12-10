@@ -1,6 +1,7 @@
 import { appearancePatch } from '@mokrew/contracts/appearance';
 import type { CredentialEnvironment } from '@mokrew/contracts/environment';
 import { browserSearchEngine } from '@mokrew/contracts/browser-search';
+import { contextWindowLimit } from '@mokrew/contracts/context-window';
 import type { Workspaces } from '@mokrew/contracts/catalog';
 import type { Mcp } from '@mokrew/growth.mcp/mcp';
 import type { Store } from '@mokrew/storage';
@@ -28,7 +29,8 @@ export class Settings {
     const current = this.store.read().settings[id];
     const values = current && typeof current === 'object' && !Array.isArray(current) ? record(current) : {};
     const effective = id === 'runtime'
-      ? { ...values, browserSearchEngine: browserSearchEngine(values.browserSearchEngine), mcp: this.mcp.list() }
+      ? { ...values, contextWindowLimit: contextWindowLimit(values.contextWindowLimit),
+        browserSearchEngine: browserSearchEngine(values.browserSearchEngine), mcp: this.mcp.list() }
       : values;
     return publicSettings(key === undefined ? effective : effective[key]) ?? null;
   }
@@ -55,6 +57,10 @@ export class Settings {
     if ('browserSearchEngine' in remaining) {
       if (scopeId !== 'runtime') throw new Error('默认搜索引擎在运行端范围配置');
       if (browserSearchEngine(remaining.browserSearchEngine) !== remaining.browserSearchEngine) throw new Error('默认搜索引擎无效');
+    }
+    if ('contextWindowLimit' in remaining) {
+      if (scopeId !== 'runtime') throw new Error('上下文窗口上限在运行端范围配置');
+      if (contextWindowLimit(remaining.contextWindowLimit) !== remaining.contextWindowLimit) throw new Error('上下文窗口上限无效');
     }
     const configurations = mcp === undefined ? undefined : this.mcp.configurations(mcp);
     const masked = this.protect(remaining);

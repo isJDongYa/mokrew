@@ -71,7 +71,8 @@ export function requestBudget(provider: ProviderEndpoint, model: Model, thinking
   const level = thinking?.mode === 'off' ? 'none' : thinking?.level ?? model.thinking.defaultLevel;
   const limits = model.thinking.limitsByLevel?.[level ?? 'default'] ?? model.thinking.limitsByLevel?.default;
   const inputLimit = Math.min(limits?.inputLimit ?? Infinity, model.inputLimit ?? Infinity);
-  const contextWindow = model.contextWindow ?? (inputLimit === Infinity ? 32_768 : Infinity);
+  const modelWindow = model.contextWindow ?? (inputLimit === Infinity ? 32_768 : Infinity);
+  const contextWindow = Math.min(modelWindow, request?.windowLimit ?? Infinity);
   const capacity = Math.min(inputLimit, contextWindow);
   const safety = Math.min(16_000, Math.ceil(capacity * .03));
 
@@ -81,9 +82,12 @@ export function requestBudget(provider: ProviderEndpoint, model: Model, thinking
   const window = contextWindow - thinkingReserve;
   const fixedThinking = thinkingOutsideOutput ? 0 : applyThinking({}, provider, model, thinking);
   const minimum = provider.protocol === 'openai-responses' && serviceOf(apiUrl(provider.url)) === 'openai' ? 16 : 1;
-  const documented = model.thinking.outputTokensByLevel?.[level ?? 'default'] ?? model.defaultOutputTokens;
   // OpenCode and Claude Code use 32,000 for unknown models. Leave room for input in small shared windows.
-  const automatic = documented ?? Math.min(32_000, Math.floor(window / 4));
+  const fallback = Math.min(32_000, Math.floor(window / 4));
+  const preferred = model.thinking.outputTokensByLevel?.[level ?? 'default'] ?? model.defaultOutputTokens;
+  // A cap can make the provider's default output consume the entire window.
+  const documented = contextWindow < modelWindow && preferred !== undefined && preferred >= window - safety ? fallback : preferred;
+  const automatic = documented ?? fallback;
   const target = request?.summaryTokens === undefined
     ? request?.outputTokens ?? Math.max(automatic, fixedThinking > 0 ? fixedThinking + 1024 : minimum)
     : Math.max(request.summaryTokens + fixedThinking,

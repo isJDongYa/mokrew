@@ -1,5 +1,6 @@
 import { defaultAppearance, defaultTypography, fontSizeLimits } from '@mokrew/contracts/appearance';
 import type { Appearance, FontSizeSetting, TypographyPreferences } from '@mokrew/contracts/appearance';
+import { contextWindowLimits, readContextWindowLimit } from '@mokrew/contracts/context-window';
 import { errorText, providerModels } from '@mokrew/contracts/schema';
 import type { Model, ToolDescription } from '@mokrew/contracts/schema';
 import type { CustomModelConfig, ProviderCatalog, ProviderPreset } from '@mokrew/contracts/model-providers';
@@ -220,23 +221,30 @@ export function createManagement(app: Workbench, dismiss: () => void) {
       case 'providers': providers(pane); break;
     }
   }
-  function browserSettings(pane: HTMLElement): void {
+  function runtimeChoice(label: Label, key: 'browserSearchEngine' | 'contextWindowLimit', options: HTMLOptionElement[], current: () => string) {
     const select = element('select');
-    select.append(...Object.entries(browserSearchEngines).map(([id, engine]) => new Option(engine.name, id)));
-    const label = element('label', 'setting-row');
-    label.append(element('span', '', app.tr('browserSearchEngine')), select);
-    pane.append(label, element('p', 'muted', app.tr('browserSearchEngineScope')));
-    update = () => { if (!select.disabled) select.value = app.searchEngine };
+    select.setAttribute('aria-label', app.tr(label));
+    select.append(...options);
+    const row = element('label', 'setting-row');
+    row.append(element('span', '', app.tr(label)), select);
+    const syncChoice = () => { if (!select.disabled) select.value = current() };
     select.addEventListener('change', () => app.act(async () => {
       select.disabled = true;
       try {
-        await app.api('settings.set', { values: { browserSearchEngine: select.value } });
+        await app.api('settings.set', { values: { [key]: select.value } });
         await app.refresh();
       } finally {
         select.disabled = false;
-        select.value = app.searchEngine;
+        syncChoice();
       }
     }));
+    return { row, syncChoice };
+  }
+  function browserSettings(pane: HTMLElement): void {
+    const choice = runtimeChoice('browserSearchEngine', 'browserSearchEngine',
+      Object.entries(browserSearchEngines).map(([id, engine]) => new Option(engine.name, id)), () => app.searchEngine);
+    pane.append(choice.row, element('p', 'muted', app.tr('browserSearchEngineScope')));
+    update = choice.syncChoice;
   }
   function general(pane: HTMLElement): void {
     pane.append(element('h3', 'management-section-title', app.tr('appearance')));
@@ -527,6 +535,9 @@ export function createManagement(app: Workbench, dismiss: () => void) {
     return select;
   }
   function providers(pane: HTMLElement): void {
+    const windowChoice = runtimeChoice('contextWindowLimit', 'contextWindowLimit',
+      Object.keys(contextWindowLimits).map(id => new Option(id === 'model-default' ? app.tr('modelDefaultWindow') : id, id)),
+      () => readContextWindowLimit(app.state?.settings));
     const search = input(app.tr('filterProviders'), providerFilter, 'search');
     search.autocomplete = 'off';
     const controls = element('div', 'management-controls');
@@ -540,7 +551,7 @@ export function createManagement(app: Workbench, dismiss: () => void) {
     unconnected.setAttribute('aria-label', app.tr('unconnectedProviders'));
     connected.append(element('h3', 'management-section-title', app.tr('connectedProviders')), configuredRows);
     unconnected.append(element('h3', 'management-section-title', app.tr('unconnectedProviders')), presetRows);
-    pane.append(controls, connected, unconnected);
+    pane.append(windowChoice.row, controls, connected, unconnected);
     let stamp = '';
     function draw() {
       const items = app.state?.providers ?? [];
@@ -579,7 +590,7 @@ export function createManagement(app: Workbench, dismiss: () => void) {
       if (focusId) focus(focusId);
     }
     search.addEventListener('input', () => { providerFilter = search.value; draw() });
-    update = draw;
+    update = () => { windowChoice.syncChoice(); draw() };
     if (!providerCatalog) app.act(async () => { await loadProviderCatalog(); if (pane.isConnected) draw() });
   }
   function providerDetail(): void {

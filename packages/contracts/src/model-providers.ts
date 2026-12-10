@@ -11,7 +11,7 @@ export interface CustomModelConfig extends Pick<Model, 'contextWindow' | 'inputL
 }
 
 export type ModelBudgetRequest = ({ outputTokens?: number; summaryTokens?: never } | { summaryTokens: number; outputTokens?: never })
-  & { inputTokens?: number };
+  & { inputTokens?: number; windowLimit?: number };
 
 export interface ModelRequestBudget {
   inputBudget: number;
