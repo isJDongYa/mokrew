@@ -55,7 +55,6 @@
   .tree-more { opacity: 1 }
 }
 .session {
-  --thread-width: 1000px;
   --thread-gutter: 16px;
   --composer-gutter: 32px;
   display: flex;
@@ -147,7 +146,7 @@
   overscroll-behavior: contain;
   scrollbar-gutter: stable both-edges;
 }
-.messages, .composer-frame { inline-size: 100%; max-inline-size: var(--thread-width); margin-inline: auto }
+.messages, .composer-frame { inline-size: 100%; max-inline-size: var(--reading-width); margin-inline: auto }
 .messages { display: flex; flex-direction: column; gap: 20px }
 .turn { display: flex; flex-direction: column; min-inline-size: 0; gap: 8px }
 .messages .response { color: light-dark(var(--text), #fff) }

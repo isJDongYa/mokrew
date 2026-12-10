@@ -58,11 +58,18 @@ try {
   const guide = '# Surface guide\r\nStart Needle and NEEDLE.\r\n';
   writeFileSync(guidePath, guide);
   const previewCode = 'const message = "$price$";';
+  const inlineExtensions = [
+    'Press <kbd>Enter</kbd> on the <mark style="font-weight: 600" onclick="return false">selected item</mark>. Literal `<kbd>Enter</kbd>`.', '',
+    '<details open><summary>HTML details</summary>',
+    '<p>Block HTML content.</p>', '</details>', '',
+    'H~2~O and x^2^, ~~removed~~. Escaped x\\^2^ and literal `H~2~O x^2^`.', '',
+  ];
   const liveReply = ['**Visible while streaming**', '', '```ts', previewCode, '```'].join('\n');
   const conversationReply = [
     '### Review complete', '', '[TOC]', '', '> The workspace changes are ready to record.', '',
     '| Area | Result |', '| --- | --- |', '| Documents | Checked |', '',
     '- [x] Checked the workbench', '', 'Inline $a^2$ and literal `$price$`.', '',
+    ...inlineExtensions,
     '```ts', previewCode, '```', '', '```mermaid', 'flowchart LR', '  Draft --> Review', '```', '',
     '#### Next step', '', 'Verify the saved changes.',
   ].join('\n');
@@ -80,9 +87,10 @@ try {
   writeFileSync(join(home, 'reading-preview.md'), [
     '# Editor preview', '', '[[目录]]', '', '[最后一节](#最后一节)', '',
     '## Usage', '', '> A compact editor preview.', '',
-    '| Input | Result |', '| --- | --- |', '| Document | Preview |', '',
+    '| Input | Count |', '| --- | ---: |', '| Document | 26 |', '',
     '- [x] Read the notes', '- [ ] Apply the edits', '',
     'Inline $a^2$ and \\(b^2\\), with literal `$price$`.', '',
+    ...inlineExtensions,
     '$$', 'E = mc^2', '$$', '',
     '```tex', 'x = \\frac{1}{2}', '```', '',
     'K = \\frac{1}{2}mv^2', '',
@@ -92,8 +100,10 @@ try {
     'Invalid formula \\(\\unknownFixtureMath{x}\\).', '',
     'A footnote reference[^surface].', '', '[^surface]: Shared preview note.', '',
     '```ts', previewCode, '```', '',
+    '```text', 'longCodeLine'.repeat(32), '```', '',
     '```mermaid', 'flowchart LR', '  Draft --> Preview', '```', '',
     '```mermaid', 'this is not a Mermaid diagram', '```', '',
+    '<h4 id="html-destination">HTML destination</h4>', '', '[Jump to HTML](#html-destination)', '',
     '## Usage', '', '## 最后一节', '', 'End of the document.', '',
   ].join('\n'));
   writeFileSync(join(home, 'editor-logo.svg'), svg);
@@ -711,6 +721,28 @@ try {
   assert.equal(runtime.snapshot().selectedWorkspaceId, workspace.id);
   await until(() => evaluate('monaco.editor.getModels()[0].getValue().includes("Start  and .")'), 'open clean editor refreshed after replacement');
   const editorAction = label => evaluate(`document.querySelector(${JSON.stringify('.editor-toolbar [aria-label="' + label + '"]')}).click()`);
+  const maximizeEditor = async active => {
+    await evaluate('document.querySelector("[data-window=editor] .dock-nav-menu").click()');
+    await evaluate('document.querySelector(' + JSON.stringify('[role=menuitem][aria-label="' + (active ? '最大化' : '取消最大化') + '"]') + ').click()');
+    await until(() => evaluate(`document.querySelectorAll('.dock').length === ${active ? 1 : 3}
+      && ${active ? '' : '!'}(document.querySelector('[data-window=editor]').getBoundingClientRect().width > 1100)`),
+    active ? 'the editor uses the full window' : 'the workspace restores the three Docks');
+  };
+  const rendersInlineExtensions = paper => evaluate(`(() => {
+    const root = ${paper};
+    const mark = root.querySelector('p mark');
+    const details = root.querySelector('details');
+    const scripts = root.querySelector('p:has(sub)');
+    return root.querySelector('p kbd')?.textContent === 'Enter'
+      && [...root.querySelectorAll('p code')].some(code => code.textContent === '<kbd>Enter</kbd>')
+      && mark && getComputedStyle(mark).fontWeight === '600' && !mark.hasAttribute('onclick')
+      && details?.open && details.querySelector('summary')?.textContent === 'HTML details'
+      && details.querySelector('p')?.textContent === 'Block HTML content.'
+      && scripts?.querySelector('sub')?.textContent === '2' && scripts.querySelector('sup')?.textContent === '2'
+      && scripts.querySelector('sub').nextSibling?.textContent.startsWith('O')
+      && scripts.querySelector('del')?.textContent === 'removed'
+      && scripts.querySelector('code')?.textContent === 'H~2~O x^2^' && scripts.textContent.includes('Escaped x^2^');
+  })()`);
   const isWrapped = () => evaluate('document.querySelector(".editor-toolbar [aria-label=自动换行]").getAttribute("aria-pressed")');
   assert.equal(await isWrapped(), 'true');
   await editorAction('自动换行');
@@ -750,13 +782,27 @@ try {
   assert.deepEqual(await evaluate(`(() => {
     const paper = ${article};
     const heading = paper.querySelector('h1');
+    const section = paper.querySelector('h2');
     return [getComputedStyle(paper).fontFamily.split(',')[0], getComputedStyle(paper).paddingInlineStart,
-      getComputedStyle(heading).fontSize, getComputedStyle(paper.firstElementChild).rowGap,
+      Math.round(parseFloat(getComputedStyle(heading).fontSize)), getComputedStyle(paper.firstElementChild).display,
+      parseFloat(getComputedStyle(section).marginBlockStart) > parseFloat(getComputedStyle(section.nextElementSibling).marginBlockStart),
       [...document.fonts].filter(face => face.family.includes('Sarasa UI SC') && face.status === 'loaded').length];
-  })()`), ['"Sarasa UI SC"', '36px', '26px', '10px', 2]);
+  })()`), ['"Sarasa UI SC"', '36px', 22, 'flow-root', true, 2]);
   assert.deepEqual(await evaluate(`[...${article}.querySelectorAll('.markdown-outline a')].map(link => link.getAttribute('href'))`),
-    ['#editor-preview', '#usage', '#usage-2', '#' + encodeURIComponent('最后一节')]);
-  assert.equal(await evaluate(`${article}.querySelector('.markdown-table').textContent.includes('Document')`), true);
+    ['#editor-preview', '#usage', '#html-destination', '#usage-2', '#' + encodeURIComponent('最后一节')]);
+  assert.ok(await rendersInlineExtensions(article), 'the editor renders HTML, superscripts, and subscripts');
+  assert.deepEqual(await evaluate(`(() => {
+    const table = ${article}.querySelector('.markdown-table table');
+    const cell = getComputedStyle(table.querySelector('tbody td:last-child'));
+    const header = getComputedStyle(table.tHead);
+    return [table.textContent.includes('Document'), cell.borderInlineStartWidth, cell.borderBlockEndWidth,
+      cell.textAlign, header.backgroundColor !== 'rgba(0, 0, 0, 0)'];
+  })()`), [true, '1px', '1px', 'right', true]);
+  assert.ok(await evaluate(`(() => {
+    const paper = ${article};
+    const pre = paper.querySelector('.markdown-code-block:has(.language-text) pre');
+    return pre.scrollWidth > pre.clientWidth && paper.parentElement.scrollWidth <= paper.parentElement.clientWidth;
+  })()`), 'long Markdown source scrolls within its code block');
   assert.equal(await evaluate(`${article}.querySelectorAll('input[type=checkbox]:disabled').length`), 2);
   assert.equal(await evaluate(`${article}.querySelectorAll('.katex').length`), 8);
   assert.ok(await evaluate(`(() => {
@@ -776,11 +822,11 @@ try {
     const keyword = block.querySelector('.token.keyword');
     const literal = block.querySelector('.token.string');
     const meta = block.querySelector('.markdown-code-meta').getBoundingClientRect();
-    const top = block.getBoundingClientRect().top;
+    const pre = block.querySelector('pre').getBoundingClientRect();
     const copy = block.querySelector('.markdown-code-copy');
     return [keyword.textContent, getComputedStyle(keyword).color, getComputedStyle(literal).color,
       copy.textContent, copy.getAttribute('aria-label'), getComputedStyle(copy.querySelector('.icon')).maskImage.includes('/copy.svg'),
-      meta.top < top && meta.bottom > top];
+      meta.top >= block.getBoundingClientRect().top && meta.bottom <= pre.top];
   })()`), ['const', 'rgb(198, 120, 221)', 'rgb(152, 195, 121)', '', '复制', true, true]);
   const codeCopy = `${article}.querySelector('.markdown-code-block:has(.language-ts) .markdown-code-copy')`;
   await evaluate(codeCopy + '.click()');
@@ -795,6 +841,17 @@ try {
     return diagram?.naturalWidth > 0 && fallback?.closest('.markdown-mermaid').querySelector('pre:not([hidden])')?.textContent.includes('not a Mermaid diagram');
   })()`), 'bundled Mermaid renders a diagram and preserves unrenderable source');
   await shot('editor-reading-preview');
+  await maximizeEditor(true);
+  assert.ok(await evaluate(`(() => {
+    const paper = ${article};
+    const rect = paper.getBoundingClientRect();
+    const viewport = paper.parentElement;
+    return rect.width === 1072 && paper.firstElementChild.getBoundingClientRect().width === 1000
+      && Math.abs(rect.left - viewport.getBoundingClientRect().left - (viewport.clientWidth - rect.width) / 2) < 1;
+  })()`), 'wide Markdown preview centers a 1000-pixel content area inside the page padding');
+  await maximizeEditor(false);
+  await evaluate(`${article}.querySelector('p a[href="#html-destination"]').click()`);
+  assert.ok(await evaluate('document.activeElement.id.endsWith("-html-destination")'));
   await evaluate(`${article}.querySelector('.markdown-outline li:last-child a').click()`);
   assert.ok(await evaluate('document.activeElement.id.endsWith("-最后一节")'));
   assert.ok(await evaluate(`${article}.parentElement.scrollTop > 0`));
@@ -831,13 +888,6 @@ try {
   assert.equal(await dockId('search'), undefined);
   console.log('Graphical workspace search, direct replacement, editor jump, Markdown preview and dirty close verified');
   let rightDock;
-  const maximizeEditor = async active => {
-    await evaluate('document.querySelector("[data-window=editor] .dock-nav-menu").click()');
-    await evaluate('document.querySelector(' + JSON.stringify('[role=menuitem][aria-label="' + (active ? '最大化' : '取消最大化') + '"]') + ').click()');
-    await until(() => evaluate(`document.querySelectorAll('.dock').length === ${active ? 1 : 3}
-      && ${active ? '' : '!'}(document.querySelector('[data-window=editor]').getBoundingClientRect().width > 1100)`),
-    active ? 'the editor uses the full window' : 'the workspace restores the three Docks');
-  };
   for (const [name, selector, editLabel] of specimens) {
     const spreadsheet = name.endsWith('.xlsx');
     const portable = name.endsWith('.pdf');
@@ -1843,20 +1893,26 @@ try {
     const messages = document.querySelector('.messages').getBoundingClientRect();
     const composer = document.querySelector('.composer').getBoundingClientRect();
     const reply = document.querySelector('.messages .response');
+    const reading = reply.getBoundingClientRect();
     return messages.width <= 1000 && Math.abs((messages.left + messages.right) - (composer.left + composer.right)) < 2
+      && Math.abs(reading.left - messages.left) < 1 && Math.abs(reading.right - messages.right) < 1
       && getComputedStyle(reply).fontSize === '13px'
       && Boolean(reply.querySelector('table'));
-  })()`), 'Markdown and composer align to the same reading column');
+  })()`), 'Markdown spans the conversation column');
   const reply = `document.querySelector('.messages .chat-markdown-body.response')`;
-  await until(() => evaluate(`${reply}?.querySelector('.markdown-diagram')?.naturalWidth > 0`), 'chat renders Mermaid through the bundled preview renderer');
+  assert.ok(await rendersInlineExtensions(reply), 'the Agent reply renders HTML, superscripts, and subscripts');
+  await until(() => evaluate(`(() => {
+    const diagram = ${reply}?.querySelector('.markdown-diagram');
+    return diagram?.naturalWidth > 0 && getComputedStyle(diagram.closest('.markdown-mermaid')).backgroundColor === 'rgb(239, 237, 232)';
+  })()`), 'chat renders Mermaid in the light theme');
   assert.deepEqual(await evaluate(`(() => {
     const paper = ${reply};
     const keyword = paper.querySelector('.language-ts .token.keyword');
-    return [getComputedStyle(paper).fontFamily.split(',')[0], getComputedStyle(paper.firstElementChild).rowGap,
+    return [getComputedStyle(paper).fontFamily.split(',')[0], getComputedStyle(paper.firstElementChild).display,
       getComputedStyle(keyword).color, paper.querySelector('p code').textContent,
       paper.querySelectorAll('.katex').length, paper.querySelectorAll('.markdown-table table').length,
       paper.querySelectorAll('input[type=checkbox]:checked:disabled').length, paper.querySelectorAll('blockquote').length];
-  })()`), ['"Sarasa UI SC"', '10px', 'rgb(198, 120, 221)', '$price$', 1, 1, 1, 1]);
+  })()`), ['"Sarasa UI SC"', 'flow-root', 'rgb(116, 65, 140)', '$price$', 1, 1, 1, 1]);
   await mockClipboard();
   await evaluate(`${reply}.querySelector('.markdown-code-block .markdown-code-copy').click()`);
   assert.equal(await evaluate('navigator.clipboard.readText()'), previewCode);
@@ -1864,6 +1920,12 @@ try {
   assert.ok(await evaluate(`${reply}.contains(document.activeElement) && document.activeElement.id.endsWith('-next-step')`));
   await resize(440, 695);
   await until(() => evaluate('document.querySelectorAll(".dock").length === 1 && innerWidth === 440'), 'light narrow conversation');
+  assert.ok(await evaluate(`(() => {
+    const paper = ${reply};
+    const messages = paper.closest('.messages');
+    return Math.abs(paper.getBoundingClientRect().width - messages.getBoundingClientRect().width) < 1
+      && paper.scrollWidth <= paper.clientWidth;
+  })()`), 'Markdown also fits the narrow conversation column');
   await shot('conversation-narrow-light');
   await management('#activity [data-rail-view=account]');
   await management('.management-home button[aria-label=Settings]');
@@ -2033,7 +2095,14 @@ try {
     return file.clientWidth >= file.scrollWidth;
   })()`), 'the filename remains visible when its directory is abbreviated');
   await evaluate(`${readTool}.querySelector('.tool-disclosure').click()`);
-  assert.ok(await evaluate(`${readTool}.querySelector('.tool-body .chat-markdown-body .markdown-table table').textContent.includes('Document')`));
+  assert.deepEqual(await evaluate(`(() => {
+    const paper = ${readTool}.querySelector('.tool-body .chat-markdown-body');
+    return [getComputedStyle(paper.querySelector('.markdown-renderer')).display,
+      paper.querySelector('.markdown-table table').textContent.includes('Document'),
+      getComputedStyle(paper.querySelector('.markdown-table td')).borderInlineStartWidth];
+  })()`), ['flow-root', true, '1px']);
+  assert.ok(await rendersInlineExtensions(`${readTool}.querySelector('.tool-body .chat-markdown-body')`),
+    'tool details render HTML, superscripts, and subscripts');
   await evaluate(`${readTool}.querySelector('.tool-operation-icon').click()`);
   assert.equal(await evaluate(`${readTool}.querySelector('.tool-body').hidden`), true);
   await evaluate(`${readTool}.querySelector('.tool-summary').click()`);

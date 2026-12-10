@@ -23,9 +23,39 @@ const plugins = window as MarkdownPlugins;
 const outlineMarkers = new Set(['[toc]', '[[toc]]', '[目录]', '[[目录]]']);
 const mermaidUrl = '/preview-mermaid/mermaid.esm.min.mjs';
 type Mermaid = typeof import('mermaid').default;
+type DiagramTheme = 'light' | 'dark';
 let mermaid: Promise<Mermaid> | undefined;
-let mermaidSize: number | undefined;
+let diagramStyle: { size: number; theme: DiagramTheme } | undefined;
 let diagramQueue: Promise<unknown> = Promise.resolve();
+const diagramColors = {
+  light: {
+    darkMode: false, background: '#efede8', textColor: '#362e24', primaryColor: '#e2ded6',
+    primaryBorderColor: '#7a7367', primaryTextColor: '#362e24', lineColor: '#6b635a',
+    secondaryColor: '#e9e4da', tertiaryColor: '#f7f4ed',
+  },
+  dark: {
+    darkMode: true, background: '#171717', primaryColor: '#1e1e1e', primaryBorderColor: '#3a3a3a', primaryTextColor: '#e0e0e0',
+    lineColor: '#555555', secondaryColor: '#252525', tertiaryColor: '#2a2a2a',
+    mainBkg: '#1e1e1e', nodeBorder: '#3a3a3a', nodeTextColor: '#e0e0e0',
+    clusterBkg: '#1a1a1a', clusterBorder: '#2e2e2e', clusterTitleTextColor: '#999999',
+    edgeLabelBackground: '#1e1e1e', edgeLabelColor: '#bbbbbb', titleColor: '#e0e0e0',
+    actorBorder: '#3a3a3a', actorBkg: '#1e1e1e', actorTextColor: '#e0e0e0',
+    signalColor: '#555555', signalTextColor: '#bbbbbb', labelBoxBkgColor: '#1e1e1e',
+    labelBoxBorderColor: '#3a3a3a', labelTextColor: '#bbbbbb', loopTextColor: '#999999',
+    activationBorderColor: '#3a3a3a', activationBkgColor: '#252525', sequenceNumberColor: '#666666',
+    classText: '#e0e0e0', stateLabelColor: '#bbbbbb', stateBkg: '#1e1e1e', stateBorder: '#3a3a3a',
+    stateLabelBackground: '#1e1e1e', compositeBackground: '#1a1a1a', compositeBorder: '#2e2e2e',
+    dividerColor: '#2e2e2e', edgeColor: '#555555', transitionColor: '#555555',
+    sectionBkgColor: '#252525', sectionBkgColor2: '#1e1e1e', taskBorderColor: '#3a3a3a',
+    taskBkgColor: '#2a2a2a', taskTextColor: '#e0e0e0', taskTextOutsideColor: '#999999',
+    taskTextClickableColor: '#e0e0e0', activeTaskBorderColor: '#555555', activeTaskBkgColor: '#2e2e2e',
+    gridColor: '#222222', doneTaskBorderColor: '#3a3a3a', doneTaskBkgColor: '#222222',
+    critBorderColor: '#e8832f', critBkgColor: '#2a1f15', todayLineColor: '#e8832f',
+    fillType0: '#3a3a3a', fillType1: '#444444', fillType2: '#4e4e4e', fillType3: '#585858',
+    fillType4: '#626262', fillType5: '#6c6c6c', fillType6: '#767676', fillType7: '#808080',
+    requirementBackground: '#1e1e1e', requirementBorderColor: '#3a3a3a', requirementTextColor: '#e0e0e0',
+  },
+};
 
 function loadMermaid(): Promise<Mermaid> {
   mermaid ??= import(mermaidUrl).then(({ default: engine }: { default: Mermaid }) => engine).catch(error => {
@@ -35,43 +65,22 @@ function loadMermaid(): Promise<Mermaid> {
   return mermaid;
 }
 
-function drawMermaid(source: string, size: number, stale: () => boolean) {
+function drawMermaid(source: string, size: number, theme: DiagramTheme, stale: () => boolean) {
   const drawing = diagramQueue.then(async () => {
     if (stale()) return;
     const engine = await loadMermaid();
     if (stale()) return;
-    if (mermaidSize === size) return engine.render('echo-mermaid-' + crypto.randomUUID(), source);
-    const family = fontFamily('reading');
-    await loadFont(family, size);
-    if (stale()) return;
-    engine.initialize({
-      startOnLoad: false, securityLevel: 'strict', suppressErrorRendering: true,
-      theme: 'base', htmlLabels: true,
-      themeVariables: {
-        darkMode: true, background: '#171717', fontFamily: family,
-        fontSize: size + 'px', primaryColor: '#1e1e1e', primaryBorderColor: '#3a3a3a', primaryTextColor: '#e0e0e0',
-        lineColor: '#555555', secondaryColor: '#252525', tertiaryColor: '#2a2a2a',
-        mainBkg: '#1e1e1e', nodeBorder: '#3a3a3a', nodeTextColor: '#e0e0e0',
-        clusterBkg: '#1a1a1a', clusterBorder: '#2e2e2e', clusterTitleTextColor: '#999999',
-        edgeLabelBackground: '#1e1e1e', edgeLabelColor: '#bbbbbb', titleColor: '#e0e0e0',
-        actorBorder: '#3a3a3a', actorBkg: '#1e1e1e', actorTextColor: '#e0e0e0',
-        signalColor: '#555555', signalTextColor: '#bbbbbb', labelBoxBkgColor: '#1e1e1e',
-        labelBoxBorderColor: '#3a3a3a', labelTextColor: '#bbbbbb', loopTextColor: '#999999',
-        activationBorderColor: '#3a3a3a', activationBkgColor: '#252525', sequenceNumberColor: '#666666',
-        classText: '#e0e0e0', stateLabelColor: '#bbbbbb', stateBkg: '#1e1e1e', stateBorder: '#3a3a3a',
-        stateLabelBackground: '#1e1e1e', compositeBackground: '#1a1a1a', compositeBorder: '#2e2e2e',
-        dividerColor: '#2e2e2e', edgeColor: '#555555', transitionColor: '#555555',
-        sectionBkgColor: '#252525', sectionBkgColor2: '#1e1e1e', taskBorderColor: '#3a3a3a',
-        taskBkgColor: '#2a2a2a', taskTextColor: '#e0e0e0', taskTextOutsideColor: '#999999',
-        taskTextClickableColor: '#e0e0e0', activeTaskBorderColor: '#555555', activeTaskBkgColor: '#2e2e2e',
-        gridColor: '#222222', doneTaskBorderColor: '#3a3a3a', doneTaskBkgColor: '#222222',
-        critBorderColor: '#e8832f', critBkgColor: '#2a1f15', todayLineColor: '#e8832f',
-        fillType0: '#3a3a3a', fillType1: '#444444', fillType2: '#4e4e4e', fillType3: '#585858',
-        fillType4: '#626262', fillType5: '#6c6c6c', fillType6: '#767676', fillType7: '#808080',
-        requirementBackground: '#1e1e1e', requirementBorderColor: '#3a3a3a', requirementTextColor: '#e0e0e0',
-      },
-    });
-    mermaidSize = size;
+    if (diagramStyle?.size !== size || diagramStyle.theme !== theme) {
+      const family = fontFamily('reading');
+      await loadFont(family, size);
+      if (stale()) return;
+      engine.initialize({
+        startOnLoad: false, securityLevel: 'strict', suppressErrorRendering: true,
+        theme: 'base', htmlLabels: true,
+        themeVariables: { ...diagramColors[theme], fontFamily: family, fontSize: size + 'px' },
+      });
+      diagramStyle = { size, theme };
+    }
     return engine.render('echo-mermaid-' + crypto.randomUUID(), source);
   });
   diagramQueue = drawing.catch(() => {});
@@ -98,7 +107,7 @@ function renderOutline(body: HTMLElement, article: HTMLElement, app: Workbench):
     if (node.closest('[data-footnotes]')) continue;
     const title = node.textContent?.trim() || '';
     if (!title) continue;
-    const base = title.toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu, '')
+    const base = node.id || title.toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu, '')
       .replace(/[\s-]+/gu, '-').replace(/^-|-$/gu, '') || 'section';
     let slug = base;
     for (let count = 2; headings.has(slug); count++) slug = base + '-' + count;
@@ -181,14 +190,17 @@ export function renderMarkdown(app: Workbench, text: string, options: MarkdownOp
   article.append(body);
   const urls = new Set<string>();
   const copyTimers = new Set<number>();
-  let diagrams: AbortController | undefined;
+  const diagramRenders: (() => Promise<void>)[] = [];
+  let diagramListeners: AbortController | undefined;
+  let diagramThemeObserver: MutationObserver | undefined;
   let disposed = false;
   let releaseAssets: (() => void) | undefined;
   const { DOMPurify, katex } = plugins;
   if (!DOMPurify) body.textContent = text;
   else {
     const template = element('template');
-    template.innerHTML = DOMPurify.sanitize(markdownHtml(text));
+    // A stylesheet inserted here could style the rest of the workbench.
+    template.innerHTML = DOMPurify.sanitize(markdownHtml(text), { FORBID_TAGS: ['style'] });
     releaseAssets = bindMarkdownAssets(app, template.content, options.file);
     body.append(template.content);
     renderOutline(body, article, app);
@@ -264,8 +276,9 @@ export function renderMarkdown(app: Workbench, text: string, options: MarkdownOp
         const render = async () => {
           const request = ++revision;
           const stale = () => disposed || request !== revision;
+          const theme = document.documentElement.dataset.theme === 'light' ? 'light' : 'dark';
           try {
-            const result = await drawMermaid(source, app.fonts.conversationSize, stale);
+            const result = await drawMermaid(source, app.fonts.conversationSize, theme, stale);
             if (!result || stale()) return;
             if (url) { URL.revokeObjectURL(url); urls.delete(url) }
             url = URL.createObjectURL(new Blob([result.svg], { type: 'image/svg+xml' }));
@@ -285,8 +298,14 @@ export function renderMarkdown(app: Workbench, text: string, options: MarkdownOp
             pre.hidden = false;
           }
         };
-        diagrams ??= new AbortController();
-        document.addEventListener(readingSizeChanged, render, { signal: diagrams.signal });
+        if (!diagramThemeObserver) {
+          const updateDiagrams = () => { for (const redraw of diagramRenders) void redraw() };
+          diagramThemeObserver = new MutationObserver(updateDiagrams);
+          diagramThemeObserver.observe(document.documentElement, { attributeFilter: ['data-theme'] });
+          diagramListeners = new AbortController();
+          document.addEventListener(readingSizeChanged, updateDiagrams, { signal: diagramListeners.signal });
+        }
+        diagramRenders.push(render);
         void render();
       } else if (source) {
         const markup = highlightMarkdownCode(source, language);
@@ -298,7 +317,8 @@ export function renderMarkdown(app: Workbench, text: string, options: MarkdownOp
     element: article,
     dispose() {
       disposed = true;
-      diagrams?.abort();
+      diagramListeners?.abort();
+      diagramThemeObserver?.disconnect();
       releaseAssets?.();
       for (const url of urls) URL.revokeObjectURL(url);
       for (const timer of copyTimers) window.clearTimeout(timer);

@@ -1,17 +1,102 @@
 import { toHtml } from 'hast-util-to-html';
+import type { Extension as FromMarkdownExtension } from 'mdast-util-from-markdown';
+import { decodeString } from 'micromark-util-decode-string';
+import type { Code, Extension, Tokenizer } from 'micromark-util-types';
 import { refractor } from 'refractor/all';
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
 import remarkParse from 'remark-parse';
 import remarkRehype from 'remark-rehype';
 import { unified } from 'unified';
-import type { Root, RootContent } from 'mdast';
+import type { Plugin } from 'unified';
+import type { Literal, Root, RootContent } from 'mdast';
 import { mathFenceLanguages, normalizeMarkdownMathContent } from './markdown-math.js';
 import type { MarkdownSourceRange } from './markdown-math.js';
+
+interface MarkdownScript extends Literal {
+  type: 'markdownScript';
+}
+
+declare module 'mdast' {
+  interface PhrasingContentMap {
+    markdownScript: MarkdownScript;
+  }
+  interface RootContentMap {
+    markdownScript: MarkdownScript;
+  }
+}
+
+declare module 'micromark-util-types' {
+  interface TokenTypeMap {
+    markdownScript: 'markdownScript';
+  }
+}
+
+const caret = '^'.charCodeAt(0);
+const tilde = '~'.charCodeAt(0);
+const backslash = '\\'.charCodeAt(0);
+const space = ' '.charCodeAt(0);
+const inlineDelimiters = new Set([..."`$<[]"].map(character => character.charCodeAt(0)));
+
+const tokenizeScript: Tokenizer = function (effects, ok, nok) {
+  const previous = this.previous;
+  let marker: Code;
+
+  return function start(code) {
+    if (code === previous) return nok(code);
+    marker = code;
+    effects.enter('markdownScript');
+    effects.consume(code);
+    return first;
+  };
+
+  function first(code: Code) {
+    return code === marker ? nok(code) : content(code);
+  }
+
+  function content(code: Code) {
+    if (code === null || code <= space || inlineDelimiters.has(code)) return nok(code);
+    effects.consume(code);
+    if (code === marker) return end;
+    return code === backslash ? escape : content;
+  }
+
+  function escape(code: Code) {
+    if (code !== marker && code !== backslash && code !== space) return content(code);
+    effects.consume(code);
+    return content;
+  }
+
+  function end(code: Code) {
+    if (code === marker) return nok(code);
+    effects.exit('markdownScript');
+    return ok(code);
+  }
+};
+
+const scriptConstruct = { tokenize: tokenizeScript };
+const scriptSyntax: Extension = { text: { [caret]: scriptConstruct, [tilde]: scriptConstruct } };
+const scriptAst: FromMarkdownExtension = {
+  enter: {
+    markdownScript(token) {
+      const source = this.sliceSerialize(token);
+      const value = decodeString(source.slice(1, -1).replace(/\\ /gu, ' '));
+      this.enter({ type: 'markdownScript', value, data: { hName: source[0] === '^' ? 'sup' : 'sub' } }, token);
+    },
+  },
+  exit: { markdownScript(token) { this.exit(token) } },
+};
+
+const remarkScript: Plugin = function () {
+  const data = this.data();
+  (data.micromarkExtensions ??= []).push(scriptSyntax);
+  (data.fromMarkdownExtensions ??= []).push(scriptAst);
+};
 
 const markdown = unified()
   .use(remarkParse)
   .use(remarkGfm)
+  .use(remarkScript)
   .use(remarkMath)
   .use(remarkRehype, { allowDangerousHtml: true })
   .freeze();
@@ -21,7 +106,7 @@ function protectedRanges(tree: Root): MarkdownSourceRange[] {
   function collect(node: Root | RootContent): void {
     const start = node.position?.start.offset;
     const end = node.position?.end.offset;
-    if (start !== undefined && end !== undefined && ['code', 'inlineCode', 'html', 'math', 'inlineMath'].includes(node.type)) {
+    if (start !== undefined && end !== undefined && ['code', 'inlineCode', 'html', 'math', 'inlineMath', 'markdownScript'].includes(node.type)) {
       ranges.push({ start, end });
     } else if ('children' in node) node.children.forEach(collect);
   }
@@ -75,7 +160,8 @@ function parseMarkdown(source: string): Root {
 }
 
 export function markdownHtml(source: string): string {
-  return toHtml(markdown.runSync(parseMarkdown(source)));
+  // renderMarkdown sanitizes the serialized markup before it reaches the workbench DOM.
+  return toHtml(markdown.runSync(parseMarkdown(source)), { allowDangerousHtml: true });
 }
 
 interface TextNode {

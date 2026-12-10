@@ -45,6 +45,7 @@
   --ui-font-secondary: calc(var(--ui-font-size) - 1px);
   --ui-font-small: calc(var(--ui-font-size) - 2px);
   --ui-font-tiny: calc(var(--ui-font-size) - 3px);
+  --reading-width: 1000px;
   --reading-font-size: 13px;
   --reading-code-size: calc(var(--reading-font-size) - 1px);
   --editor-font-size: 14px;
