@@ -132,7 +132,7 @@ timeZone: {{#if runtime.timeZone}}{{ runtime.timeZone }}{{else}}null{{/if}}
 
 ### 5.3 Office 文档与 PDF
 
-用 `document_create` 按目标路径创建空白文档，或用 `document_open` 打开现有 DOCX、XLSX、PPTX、PDF 文件及资源，取得文档 ID。用 `document_read` 按格式选择段落、表格、幻灯片或 PDF 页与对象，获取结构和 `revision`。用当前版本调用 `document_edit`，随后核查受影响的内容。查看 PDF 页面或 Office 文档内图片时用 `document_render`。用 `document_save` 保存到确认的本地路径，并核对返回路径。
+用 `document_create` 按目标路径创建空白文档，或用 `document_open` 打开 DOCX、XLSX、PPTX、PDF 文件及资源，取得文档 ID。用 `document_read` 按格式选择段落、表格、幻灯片或 PDF 页与对象，获取结构和 `revision`。用当前版本调用 `document_edit`。工作簿需要随输入重算时，通过 `sheet.setCell` 写入 `formula`。查看 PDF 页面或 Office 文档内图片时用 `document_render`。用 `document_save` 保存到确认的本地路径，随后用 `document_read` 的 `path` 读取落盘文件，核对受影响的内容和公式。
 
 ### 5.4 终端与运行环境
 

@@ -4,6 +4,7 @@ import { once } from 'node:events';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
+import { zipSync, strToU8 } from 'fflate';
 import { basename, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
@@ -617,6 +618,16 @@ test('the terminal routes checked pipelines, original authorized scripts and com
   assert.equal(f.approvals().length, 0);
   writeFileSync(join(workspace.path, 'numbers.txt'), '8\n5\n');
   assert.equal((await result('sort -n numbers.txt')).value.stdout, '5\n8\n');
+  const read = await f.session(workspace, 'read-only', 'Read-only terminal');
+  assert.match((await result('locale && locale -a | head -n 1', read)).value.stdout, /LANG=/u);
+  if (existsSync('/usr/bin/unzip') || existsSync('/bin/unzip')) {
+    writeFileSync(join(workspace.path, 'archive fixture.zip'), zipSync({ 'contents.txt': strToU8('saved') }));
+    assert.equal((await result('unzip -l "archive fixture.zip" | grep contents.txt', read)).ok, true);
+    assert.equal((await result('unzip -l "archive fixture.zip"', session)).ok, true);
+    assert.equal((await result('unzip -o "archive fixture.zip"', read)).ok, false);
+    assert.equal(existsSync(join(workspace.path, 'contents.txt')), false);
+  }
+  assert.equal(f.approvals().length, 0);
   const writable = await f.send(session, 'terminal_run', { command: 'sort -n --output=output.txt numbers.txt' });
   const sortPermission = await f.pending(writable);
   assert.equal(existsSync(join(workspace.path, 'output.txt')), false);

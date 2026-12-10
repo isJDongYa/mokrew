@@ -125,12 +125,21 @@ export function createApprovalsPanel(app: Workbench, tab: Tab, host: HTMLElement
       app.state?.browser.map(tab => tab.id)]);
     if (next === stamp) return;
     stamp = next;
+    const scroll = list.scrollTop;
+    const active = document.activeElement instanceof HTMLElement && list.contains(document.activeElement) ? document.activeElement : undefined;
+    const ruleId = active?.closest<HTMLElement>('[data-approval-rule]')?.dataset.approvalRule;
+    const nodeId = active?.dataset.approvalNode ?? active?.closest<HTMLElement>('[data-approval-session]')?.dataset.approvalSession;
     const rows = (rules: ApprovalRule[], depth: number) => rules.map(rule => entry(rule, workspace.path, depth));
     list.replaceChildren(
       branch('workspace', app.tr('workspace'), 'folder', 0, rows(shared, 1)),
       branch('sessions', app.tr('approvalsSessions'), 'messages-square', 0,
         own.map(session => branch('session:' + session.id, session.name, 'message-square', 1, rows(session.rules, 2), session.id))),
     );
+    list.scrollTop = scroll;
+    const restored = ruleId && list.querySelector<HTMLElement>('[data-approval-rule="' + CSS.escape(ruleId) + '"] [data-approval-revoke]');
+    const branchControl = nodeId && [...list.querySelectorAll<HTMLElement>('[data-approval-node]')]
+      .find(node => node.dataset.approvalNode === nodeId || node.dataset.approvalNode === 'session:' + nodeId);
+    (restored || branchControl || undefined)?.focus({ preventScroll: true });
   }
 
   return { key: tabKey(tab), update };

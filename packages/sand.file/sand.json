@@ -23,7 +23,8 @@
         "unlinkSync",
         "atomicWrite",
         "atomicWriteNew",
-        "trashItem"
+        "trashItem",
+        "watch"
       ]
     }
   ],

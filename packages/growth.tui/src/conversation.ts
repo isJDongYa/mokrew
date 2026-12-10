@@ -171,7 +171,10 @@ export class ConversationBody {
       const shown = this.shown.has(id);
       block(id, [{ text: (shown ? '▾ ' : '▸ ') + tr('goalCheck') + ' · ' + tr(goalCheckLabel(check)), tone: 'muted', disclosure: id }], true);
       if (shown) {
-        for (const [label, items] of [['goalEvidence', check.result?.evidence], ['goalGaps', check.result?.gaps]] as const) {
+        if (check.usage?.total !== undefined) block(id + ':usage', [{ text: tr('goalUsage') + ' · ' + check.usage.total, tone: 'muted' }]);
+        const missing = check.usageAttempts?.filter(attempt => attempt.usage?.total === undefined).length;
+        if (missing) block(id + ':unreported', [{ text: tr('providerUnreported') + ' · ' + missing, tone: 'muted' }]);
+        for (const [label, items] of [['goalEvidence', check.result?.evidence], ['goalGaps', check.result?.gaps], ['goalNotes', check.result?.notes]] as const) {
           if (items?.length) block(id + ':' + label, this.prose(tr(label) + '\n' + items.map(item => '- ' + item).join('\n'), width));
         }
         for (const step of check.steps ?? []) {

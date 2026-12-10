@@ -133,7 +133,14 @@ export function createEditorPanel(app: Workbench, tab: Tab, host: HTMLElement): 
   const languageLabel = element('span', '', languageName);
   const encoding = button(app.tr('reopenEncoding'), () => chooseEncoding(), undefined, 'editor-encoding');
   const cursor = element('span', 'editor-position');
-  status.append(languageLabel, encoding, cursor);
+  const sourceStatus = element('span', 'editor-source-status');
+  sourceStatus.setAttribute('role', 'status');
+  sourceStatus.hidden = true;
+  status.append(languageLabel, encoding, cursor, sourceStatus);
+  const showSourceStatus = (message = '') => {
+    sourceStatus.hidden = !message;
+    sourceStatus.textContent = sourceStatus.title = message;
+  };
   status.title = path;
   const tools = element('div', 'editor-tools');
   const wrap = button(app.tr('wordWrap'), () => {
@@ -492,6 +499,7 @@ export function createEditorPanel(app: Workbench, tab: Tab, host: HTMLElement): 
   function applyRead(result: ToolResult, choice?: TextEncoding): void {
     if (!buffer) return;
     const value = output<Read>(result);
+    showSourceStatus();
     encodingLabel(value);
     buffer.original = buffer.text = result.text;
     buffer.version = value.version;
@@ -538,6 +546,7 @@ export function createEditorPanel(app: Workbench, tab: Tab, host: HTMLElement): 
       const result = await invoke(app, 'file_write', { path, mode: 'replace', content, version: value.version, encoding: value.encoding }, tab.workspaceId);
       value.version = output<{ version: string }>(result).version;
       value.original = content;
+      showSourceStatus();
       remember();
     });
   }
@@ -581,11 +590,31 @@ export function createEditorPanel(app: Workbench, tab: Tab, host: HTMLElement): 
     refreshFiles: async paths => {
       if (!paths.has(path)) return;
       await loading;
-      if (disposed || !buffer || buffer.original !== buffer.text) return;
-      const version = buffer.version;
-      const result = await read(buffer.encodingOverride);
-      if (disposed || buffer.version !== version || buffer.original !== buffer.text) return;
-      applyRead(result, buffer.encodingOverride);
+      if (disposed) return;
+      const previous = buffer;
+      const version = previous?.version;
+      try {
+        if (previous && previous.original !== previous.text) {
+          const report = await invoke(app, 'file_inspect', { path, sha256: true }, tab.workspaceId);
+          if (!disposed && buffer?.version === version) {
+            showSourceStatus(output<{ sha256?: string }>(report).sha256 === version ? '' : app.tr('fileChangedOnDisk'));
+          }
+          return;
+        }
+        const result = await read(previous?.encodingOverride);
+        if (disposed || buffer !== previous || buffer?.version !== version) return;
+        if (!previous) {
+          root.replaceChildren();
+          await open(result);
+        } else if (output<Read>(result).version === version) showSourceStatus();
+        else if (previous.original !== previous.text) showSourceStatus(app.tr('fileChangedOnDisk'));
+        else applyRead(result, previous.encodingOverride);
+      } catch (error) {
+        if (disposed || buffer?.version !== version) return;
+        if (error instanceof Error && 'code' in error && (error.code === 'ENOENT' || error.code === 'ENOTDIR')) {
+          showSourceStatus(app.tr('fileMissingOnDisk'));
+        } else showSourceStatus(error instanceof Error ? error.message : String(error));
+      }
     },
   };
 }

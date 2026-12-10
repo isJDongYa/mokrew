@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { spawn as pty } from 'node-pty';
@@ -598,6 +598,32 @@ try {
   await evaluate(`${emptyRow}.click()`);
   await until(() => evaluate(`!${emptyRow}.querySelector('.file-disclosure').hasAttribute('data-expandable')`), 'an empty folder has no disclosure arrow');
   await shot('file-tree-icons');
+  const watchedName = 'live filesystem.txt';
+  const watchedPath = join(notes, watchedName);
+  const watchedRow = fileRow(watchedName);
+  await evaluate(`${guideRow}.focus()`);
+  writeFileSync(watchedPath, 'original disk text');
+  await until(() => evaluate(`Boolean(${watchedRow})`), 'external creation refreshes the expanded file tree');
+  assert.equal(await evaluate(`document.activeElement === ${guideRow}`), true);
+  assert.equal(await evaluate(`${notesRow}.getAttribute('aria-expanded')`), 'true');
+  await evaluate(`${watchedRow}.click()`);
+  const openTextEditor = 'monaco.editor.getEditors().find(item => item.getDomNode()?.isConnected)';
+  const editorText = () => evaluate(`${openTextEditor}?.getValue()`);
+  await until(async () => (await editorText()) === 'original disk text', 'the observed text file opens');
+  const movedSource = watchedPath + '.tmp';
+  writeFileSync(movedSource, 'atomic replacement');
+  renameSync(movedSource, watchedPath);
+  await until(async () => (await editorText()) === 'atomic replacement', 'a clean editor reloads an atomic replacement');
+  await evaluate(`${openTextEditor}.setValue('unsaved local draft')`);
+  writeFileSync(watchedPath, 'external conflict');
+  await until(() => evaluate('document.querySelector(".editor-source-status")?.textContent.includes("草稿已保留")'),
+    'external text changes flag a conflict in the dirty editor');
+  assert.equal(await editorText(), 'unsaved local draft');
+  await evaluate(`${openTextEditor}.setValue('atomic replacement')`);
+  await evaluate('document.querySelector("[data-view=editor] .tab[data-active=true] .tab-close").click()');
+  rmSync(watchedPath);
+  await until(() => evaluate(`!${watchedRow}`), 'external deletion refreshes the same directory');
+  console.log('Web verified filesystem-driven file rows, atomic editor refresh and dirty draft preservation');
   await choose(fileScope, workspace.id);
   await evaluate('document.querySelector("#activity [data-rail-view=search]").click()');
   await choose(searchScope, otherWorkspace.id);
@@ -619,6 +645,11 @@ try {
   await searchInput([['[aria-label^=排除路径]', 'notes/private/']]);
   await until(() => evaluate('document.querySelector(".navigator-feedback")?.textContent.includes("2 处匹配，1 个文件")'), 'case insensitive, filtered workspace search');
   assert.deepEqual(await searchPaths(), ['notes/guide.md']);
+  const additionalMatch = join(notes, 'live-match.md');
+  writeFileSync(additionalMatch, 'needle from an external editor');
+  await until(async () => (await searchPaths()).includes('notes/live-match.md'), 'an active search sees external additions');
+  rmSync(additionalMatch);
+  await until(async () => !(await searchPaths()).includes('notes/live-match.md'), 'an active search sees external removals');
   await evaluate('document.querySelector(".search-hit").click()');
   await until(() => evaluate('document.querySelector(".editor-position")?.textContent === "行 2，列 7"'), 'search result reveals the exact line and column');
   await shot('search-jump');
@@ -1248,6 +1279,21 @@ try {
       }
     }
     await resize(1280, 900);
+    if (name.endsWith('.xlsx')) {
+      await openFileTree();
+      const copy = 'sample1-watched-copy.xlsx';
+      await evaluate(`${docView('.office-file-menu[aria-label=文件]')}.click()`);
+      await evaluate('Array.from(document.querySelectorAll(".menu button")).find(item => item.textContent.trim() === "另存为").click()');
+      await until(() => evaluate(`Boolean(${pathPicker})`), 'Excel opens the shared Save As picker');
+      await evaluate(`(() => {
+        const filename = ${pathPicker}.querySelector('[aria-label="文件名"]');
+        filename.value = ${JSON.stringify(copy)};
+        filename.dispatchEvent(new Event('input'));
+      })()`);
+      await evaluate(`${pickerAccept}.click()`);
+      await until(async () => existsSync(join(home, copy)) && await evaluate(`Boolean(${fileRow(copy)})`),
+        'Excel Save As appears in the open tree without switching workspace');
+    }
     if (name.endsWith('.docx')) {
       await until(() => evaluate('innerWidth === 1280 && Boolean(document.querySelector(".office-page"))'), 'Word returned to full width');
       await openRibbon('插入');
@@ -1306,6 +1352,11 @@ try {
       await until(async () => existsSync(join(copies, 'saved.docx')) && await evaluate(`!${pathPicker} && ${dirty}.hidden`),
         'Save As writes a separate file through the shared chooser');
       assert.deepEqual(readFileSync(join(home, name)), original);
+      await openFileTree();
+      const copiesRow = fileRow('Saved copies');
+      await until(() => evaluate(`Boolean(${copiesRow})`), 'the real Save As destination is visible in the current workspace');
+      await evaluate(`if (${copiesRow}.getAttribute('aria-expanded') === 'false') ${copiesRow}.click()`);
+      await until(() => evaluate(`Boolean(${fileRow('saved.docx')})`), 'the Save As copy is visible without changing workspace');
     }
     console.log('Web verified native document editing and responsive ribbon for ' + name);
   }
@@ -2378,8 +2429,9 @@ try {
     const chat = await runtime.dispatch('session.show', { id: errorChat.id });
     return chat.turns.length === 2 && chat.turns.at(-1).id === failedTurnId && chat.turns.at(-1).status === 'complete';
   }, 'resuming succeeds in the same turn');
-  await until(() => evaluate(`!document.querySelector(${JSON.stringify(retryButton)})`), 'retry is removed when the original turn completes');
-  assert.equal(await diagnostic(failedTurnId), '');
+  await until(async () => !(await diagnostic(failedTurnId))
+    && await evaluate(`!document.querySelector(${JSON.stringify(retryButton)})`),
+  'the completed turn clears both the inline retry and its diagnostic');
   assert.equal(modelDirectoryLookups, 0);
   await sendFromComposer(missingFileInput);
   await until(async () => {
@@ -2454,6 +2506,20 @@ try {
   await exitTui();
   console.log('CLI and TUI verified live diagnostics, clean transcripts and retry state');
 
+  if (!(await dockId('skills'))) await rail('skills');
+  const skillDisclosure = '[...document.querySelectorAll(".skill-entry")].find(item => item.querySelector(".skill-entry-name")?.textContent === "Web reference fixture")?.querySelector(".skill-entry-disclosure")';
+  await until(() => evaluate(`Boolean(${skillDisclosure})`), 'the skills library opens');
+  await evaluate(`if (${skillDisclosure}.getAttribute('aria-expanded') === 'false') ${skillDisclosure}.click()`);
+  const skillFile = join(browserSkill, 'outside-edit.md');
+  writeFileSync(skillFile, 'Added outside Mokrew');
+  await until(() => evaluate('Boolean(document.querySelector("[data-skill-file=\\\"outside-edit.md\\\"]"))'),
+    'external skill package changes refresh an expanded branch');
+  assert.equal(await evaluate(`${skillDisclosure}.getAttribute('aria-expanded')`), 'true');
+  rmSync(skillFile);
+  await until(() => evaluate('!document.querySelector("[data-skill-file=\\\"outside-edit.md\\\"]")'),
+    'the skill library reflects an external deletion');
+  await rail('skills');
+
   const customPrompt = await runtime.dispatch('template.save', {
     id: 'surface-prompt', name: 'Surface: prompt', language: 'en', body: 'Follow the surface prompt.',
   });
@@ -2487,6 +2553,12 @@ try {
   const matchingFiles = () => evaluate(`Array.from(${customDirectory}.querySelectorAll('.prompt-language-row'), row => row.title)`);
   await togglePromptDirectory();
   assert.ok(await isPromptDirectoryFolded());
+  const promptLanguageFile = join(dirname(customPrompt.path), 'PROMPT.fr.md');
+  writeFileSync(promptLanguageFile, 'Un exemple écrit en dehors de Mokrew.');
+  await until(async () => (await matchingFiles()).includes('PROMPT.fr.md'), 'external language files update the prompt library');
+  assert.ok(await isPromptDirectoryFolded());
+  rmSync(promptLanguageFile);
+  await until(async () => !(await matchingFiles()).includes('PROMPT.fr.md'), 'external deletion updates prompt variants');
   await searchPrompts('PROMPT.ZH-CN.MD');
   assert.equal(await isPromptDirectoryFolded(), false);
   assert.deepEqual(await matchingFiles(), ['PROMPT.zh-CN.md']);

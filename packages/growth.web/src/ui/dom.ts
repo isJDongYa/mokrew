@@ -293,3 +293,13 @@ export class Popups {
 export function cursor(event: MouseEvent): Rect {
   return { x: event.clientX, y: event.clientY, width: 0, height: 0 };
 }
+
+export function syncChildren(parent: HTMLElement, children: HTMLElement[]): void {
+  const visible = new Set(children);
+  for (const child of [...parent.children]) if (!visible.has(child as HTMLElement)) child.remove();
+  let next = parent.firstElementChild;
+  for (const child of children) {
+    if (child === next) next = next.nextElementSibling;
+    else parent.insertBefore(child, next);
+  }
+}

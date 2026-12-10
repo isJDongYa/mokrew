@@ -85,6 +85,10 @@
       "types": "./src/file-format.ts",
       "default": "./dist/file-format.js"
     },
+    "./file-observation": {
+      "types": "./src/file-observation.ts",
+      "default": "./dist/file-observation.js"
+    },
     "./json-values": {
       "types": "./src/json-values.ts",
       "default": "./dist/json-values.js"

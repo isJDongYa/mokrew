@@ -296,14 +296,27 @@ function emptySessionTool(app: Workbench, host: HTMLElement): Panel {
 function createWorkspaceFilePanel(app: Workbench, tab: Tab, host: HTMLElement): Panel {
   const key = tabKey(tab);
   const draft = app.editorBuffer(key);
-  if (draft && draft.original !== draft.text) return createEditorPanel(app, tab, host);
+  const path = tab.resource!;
+  app.observeFiles(host, [{ kind: 'file', path }]);
   let panel: Panel | undefined;
   let disposed = false;
   let pending = Promise.resolve();
   const open = async () => {
-    const result = await invoke(app, 'file_inspect', { path: tab.resource, preview: true }, tab.workspaceId);
+    let result: ToolResult;
+    try { result = await invoke(app, 'file_inspect', { path, preview: true }, tab.workspaceId) }
+    catch (error) {
+      if (disposed) return;
+      panel?.dispose?.();
+      panel = undefined;
+      const missing = error instanceof Error && 'code' in error && (error.code === 'ENOENT' || error.code === 'ENOTDIR');
+      host.replaceChildren(element('div', 'editor-empty muted', missing ? app.tr('fileMissingOnDisk')
+        : error instanceof Error ? error.message : String(error)));
+      return;
+    }
     if (disposed) return;
     const file = output<FileKind & { base64?: string }>(result);
+    panel?.dispose?.();
+    panel = undefined;
     host.replaceChildren();
     switch (file.kind) {
       case 'document':
@@ -324,14 +337,22 @@ function createWorkspaceFilePanel(app: Workbench, tab: Tab, host: HTMLElement): 
         break;
     }
   };
-  pending = Promise.resolve().then(open);
-  app.act(() => pending);
+  if (draft && draft.original !== draft.text) panel = createEditorPanel(app, tab, host);
+  else { pending = Promise.resolve().then(open); app.act(() => pending) }
   return {
     key,
     update: () => panel?.update?.(),
     reveal: () => panel?.reveal?.(),
-    refreshFiles: async paths => { await pending; await panel?.refreshFiles?.(paths) },
-    dispose: () => { disposed = true; panel?.dispose?.() },
+    refreshFiles: async paths => {
+      if (!paths.has(path)) return;
+      pending = pending.catch(() => undefined).then(async () => {
+        if (disposed) return;
+        if (panel?.refreshFiles) await panel.refreshFiles(paths);
+        else await open();
+      });
+      await pending;
+    },
+    dispose: () => { disposed = true; app.observeFiles(host, []); panel?.dispose?.() },
   };
 }
 
@@ -340,12 +361,19 @@ export function createPanel(app: Workbench, tab: Tab, host: HTMLElement): Panel 
     case 'growth': {
       if (!tab.resource) {
         const list = element('div', 'panel library-panel');
-        for (const entry of app.state?.extensions.entries ?? []) for (const view of entry.views) {
-          list.append(button(view.label, () => app.open({ type: 'growth', resource: entry.id + '/' + view.id, name: view.label }),
-            undefined, 'library-link'));
-        }
+        let stamp = '';
+        const update = () => {
+          const views = (app.state?.extensions.entries ?? []).flatMap(entry => entry.views.map(view =>
+            ({ id: entry.id + '/' + view.id, label: view.label })));
+          const next = JSON.stringify(views);
+          if (stamp === next) return;
+          stamp = next;
+          list.replaceChildren(...views.map(view => button(view.label,
+            () => app.open({ type: 'growth', resource: view.id, name: view.label }), undefined, 'library-link')));
+        };
         host.append(list);
-        return { key: '' };
+        update();
+        return { key: '', update };
       }
       const [growth, action] = tab.resource?.split('/') ?? [];
       const body = element('pre', 'panel');

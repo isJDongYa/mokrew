@@ -1,4 +1,4 @@
-import { accountEvents, browser, diagnosticReader, documentState, environment, extensions, mcp, modelSnapshot, peers, resources, session, settings, templates, terminals, toolkit, workspace } from '@mokrew/contracts/domain';
+import { accountEvents, browser, diagnosticReader, documentState, environment, extensions, fileChanges, mcp, modelSnapshot, peers, resources, session, settings, templates, terminals, toolkit, workspace } from '@mokrew/contracts/domain';
 import { record } from '@mokrew/contracts/schema';
 import type { Operation } from '@mokrew/contracts/operations';
 import type { EntryName, EventCursor } from '@mokrew/contracts/entries';
@@ -15,11 +15,11 @@ function sources(wiring: Wiring) {
     model: wiring.use(modelSnapshot), toolkit: wiring.use(toolkit), session: wiring.use(session), settings: wiring.use(settings),
     mcp: wiring.use(mcp), browser: wiring.use(browser), terminals: wiring.use(terminals),
     peers: wiring.use(peers), extensions: wiring.use(extensions), documents: wiring.use(documentState), environment: wiring.use(environment),
-    diagnostics: wiring.use(diagnosticReader), account: wiring.use(accountEvents),
+    diagnostics: wiring.use(diagnosticReader), account: wiring.use(accountEvents), files: wiring.use(fileChanges),
   };
 }
 type Sources = ReturnType<typeof sources>;
-function project(state: Sources, version: string, data: Store, tree: Tree, actions: string[], includeSessions = true) {
+function project(state: Sources, version: string, data: Store, tree: Tree, actions: string[], includeSessions = true, fileObserver?: unknown) {
   const ready = new Set(tree.instances().map(instance => instance.id));
   const declarations = tree.declarations().filter(growth => ready.has(growth.id));
   return {
@@ -30,6 +30,7 @@ function project(state: Sources, version: string, data: Store, tree: Tree, actio
     browser: state.browser.list(), externalBrowsers: state.browser.externalBrowsers(), ...state.terminals.snapshot(),
     peers: state.peers.display(), extensions: state.extensions.display(), environment: state.environment.snapshot(),
     diagnostics: state.diagnostics.snapshot(), account: state.account.snapshot(),
+    fileRevisions: state.files.snapshot(fileObserver),
     available: { actions, views: [...new Set(declarations.flatMap(growth => growth.views ?? []))],
       tools: state.toolkit.available().map(tool => tool.name), homeDraftSlots: true },
   };
@@ -59,10 +60,11 @@ export function start(wiring: Wiring, { tree, store, version }: GrowthContext): 
   };
   store.listeners.add(publish);
   const unsubscribe = [owner.session.subscribe(publish), owner.browser.subscribe(publish), owner.terminals.subscribe(publish),
-    owner.environment.subscribe(publish), owner.mcp.subscribe(publish), owner.diagnostics.subscribe(publish), owner.account.subscribe(publish)];
+    owner.environment.subscribe(publish), owner.mcp.subscribe(publish), owner.diagnostics.subscribe(publish),
+    owner.account.subscribe(publish), owner.files.subscribe(publish)];
   const actions = new Map<string, Operation>();
   const clientBound = new Set(['message.send', 'message.retry', 'goal.set', 'tool.catalog', 'tool.invoke']);
-  const snapshot = () => ({ ...project(owner, version, store, tree, [...actions.keys()]), cursor: cursor() });
+  const snapshot = (fileObserver?: unknown) => ({ ...project(owner, version, store, tree, [...actions.keys()], true, fileObserver), cursor: cursor() });
   for (const { trait: contract } of wiring.declaration.needs.filter(item => item.trait.id.endsWith('.operations'))) {
     const bound = wiring.use(contract as Trait<Record<string, Operation>>);
     for (const action of contract.operations) {
@@ -72,9 +74,10 @@ export function start(wiring: Wiring, { tree, store, version }: GrowthContext): 
   }
   actions.set('runtime.status', () => ({ version, ...tree.seed.identity(), pid: process.pid, state: 'ready' }));
   actions.set('runtime.growths', () => tree.declarations());
+  actions.set('runtime.observeFiles', args => owner.files.observe(args.client, args.paths));
   actions.set('runtime.snapshot', args => {
-    if (args.sessionRevision !== store.read().revision || args.sessionBoot !== tree.seed.incarnation) return snapshot();
-    const { sessions: _sessions, ...live } = project(owner, version, store, tree, [...actions.keys()], false);
+    if (args.sessionRevision !== store.read().revision || args.sessionBoot !== tree.seed.incarnation) return snapshot(args.fileObserver);
+    const { sessions: _sessions, ...live } = project(owner, version, store, tree, [...actions.keys()], false, args.fileObserver);
     return { ...live, cursor: cursor() };
   });
   return {

@@ -1,5 +1,5 @@
 import { integer, obj, str } from '@mokrew/contracts/json-values';
-import type { ApprovalTarget, Session, ToolCall } from '@mokrew/contracts/schema';
+import type { ApprovalTarget, ResultView, Session, ToolCall } from '@mokrew/contracts/schema';
 import type { Label, Snapshot } from './workbench-ui.js';
 
 type Translate = (label: Label, params?: Record<string, string | number>) => string;
@@ -82,6 +82,25 @@ export function toolTitle(name: string, tr: Translate): string {
   return Object.hasOwn(toolLabels, name) ? tr(toolLabels[name]!) : name;
 }
 
+export function documentToolView(session: Session, tool: ToolCall): ResultView | undefined {
+  const own = tool.result?.views?.find(view => view.type === 'document' || view.type === 'file');
+  if (own) return own;
+  const id = str(tool.input.id);
+  if (!id) return undefined;
+  let previous: ResultView | undefined;
+  for (const turn of session.turns) {
+    for (const step of turn.steps) {
+      if (step.kind !== 'assistant') continue;
+      for (const call of step.tools) {
+        if (call === tool) return previous;
+        const matching = call.result?.views?.find(item => item.type === 'document' && item.resource === id);
+        if (matching) previous = matching;
+      }
+    }
+  }
+  return previous;
+}
+
 export function describeTool(state: Snapshot | undefined, session: Session, tool: ToolCall, tr: Translate) {
   const { input, result } = tool;
   const mcp = /^mcp__(.+?)__(.+)$/u.exec(tool.name);
@@ -100,9 +119,9 @@ export function describeTool(state: Snapshot | undefined, session: Session, tool
     const name = view?.name || str(value.title) || page?.title || str(value.url) || page?.url;
     target = join(str(input.url) || name || str(input.title ?? input.windowId), str(input.selector ?? input.scope)) || target;
   } else if (tool.name.startsWith('document_')) {
-    const view = result?.views?.find(view => view.type === 'document');
+    const view = documentToolView(session, tool);
     const page = integer(input.page);
-    target = join(view?.name || path || str(input.id), page ? tr('page') + ' ' + page : undefined) || target;
+    target = join(view?.name || path, page ? tr('page') + ' ' + page : undefined);
   } else if (/^(session|subtask)_/u.test(tool.name)) {
     const related = toolSession(state, tool);
     target = related?.name || str(obj(result?.value).name ?? input.name ?? input.session ?? input.request) || target;

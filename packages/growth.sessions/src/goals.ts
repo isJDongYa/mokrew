@@ -23,7 +23,8 @@ export function goalCheckMessage(session: Session, turn: Turn, objective: string
 export function goalContinuation(session: Session, objective: string, gaps: string[]): string {
   const english = session.promptLanguage === 'en-US';
   return [english ? 'Continue working toward the goal' : '继续完成目标', objective,
-    gaps.length ? [english ? 'Remaining gaps' : '尚需补齐', ...gaps.map(gap => '- ' + gap)].join('\n') : '']
+    gaps.length ? [english ? 'Remaining gaps' : '尚需补齐', ...gaps.map(gap => '- ' + gap)].join('\n') : '',
+    english ? 'Keep the scope and commitments the user last approved.' : '沿用用户最后确认的范围和承诺。']
     .filter(Boolean).join('\n\n');
 }
 
@@ -32,7 +33,7 @@ export function goalInput(id: string, text: string, source: Input['source'], ent
 }
 
 function verdict(args: Record<string, unknown>): GoalCheckResult {
-  const { outcome, evidence, gaps } = args;
+  const { outcome, evidence, gaps, notes } = args;
   if (outcome !== 'complete' && outcome !== 'continue' && outcome !== 'blocked') throw new Error('目标检查结论无效');
   const items = (value: unknown, label: string): string[] => {
     if (!Array.isArray(value) || value.length > 8 || value.some(item => typeof item !== 'string' || !item.trim() || item.length > 400)) {
@@ -40,10 +41,12 @@ function verdict(args: Record<string, unknown>): GoalCheckResult {
     }
     return value.map(item => item.trim());
   };
-  const result: GoalCheckResult = { outcome, evidence: items(evidence, '证据'), gaps: items(gaps, '差距') };
-  if (outcome === 'complete' ? !result.evidence.length || result.gaps.length > 0 : !result.gaps.length) {
-    throw new Error('达成需要证据，续跑和等待需要写明具体差距');
-  }
+  const result: GoalCheckResult = { outcome, evidence: items(evidence ?? [], '证据'), gaps: items(gaps ?? [], '差距'),
+    ...(notes === undefined ? {} : { notes: items(notes, '备注') }) };
+  if (outcome === 'complete' && !result.evidence.length) throw new Error('已完成需要至少一条可复查的证据');
+  if (outcome === 'complete' && result.gaps.length) throw new Error('已完成的差距须为空。可将不影响结果的观察写入备注');
+  if (outcome === 'continue' && !result.gaps.length) throw new Error('续跑需要具体说明主会话可以补做的事项');
+  if (outcome === 'blocked' && !result.gaps.length) throw new Error('等待需要说明所需的用户决定或外部条件');
   if (Buffer.byteLength(JSON.stringify(result)) > inlineToolResultBytes - 256) throw new Error('目标检查结论过长');
   return result;
 }
@@ -64,15 +67,18 @@ export function installGoalTools(owner: Sessions): void {
     if (last < 0 || index < 0 || index > last) throw new Error('该轮次不在本次核验的范围内');
     const turn = parent.turns[index]!;
     const summary = { turnId: turn.id, previousTurnId: parent.turns[index - 1]?.id, status: turn.status,
-      input: { text: turn.input.text, references: turn.input.references },
+      input: { text: turn.input.text, references: turn.input.references, source: turn.input.source.kind },
       steps: turn.steps.map(step => step.kind === 'supplement'
-        ? { text: step.input.text, references: step.input.references }
+        ? { text: step.input.text, references: step.input.references, source: step.input.source.kind }
         : { text: step.text, tools: step.tools.map(call => ({ name: call.name, input: call.input, result: call.result })) }) };
     return { ok: true, text: JSON.stringify(summary, null, 2) };
   } }), true), enabled });
-  owner.toolkit.register({ ...tool('goal_check_result', '提交最终检查结论。continue 会根据目标和差距安排主会话下一轮。', {
-    outcome: { type: 'string', enum: ['complete', 'continue', 'blocked'] }, evidence: items, gaps: items,
-  }, ['outcome', 'evidence', 'gaps'], args => {
+  owner.toolkit.register({ ...tool('goal_check_result', '提交最终检查结论。complete 需要证据，continue 需要可补做的差距，blocked 需要等待条件。', {
+    outcome: { type: 'string', enum: ['complete', 'continue', 'blocked'] },
+    evidence: { ...items, description: '能复查的证据，例如文件路径、节点、单元格或日志。' },
+    gaps: { ...items, description: '必须解决的差距或等待条件。complete 时省略。' },
+    notes: { ...items, description: '不会影响最终判定的观察。此字段不触发续跑。' },
+  }, ['outcome'], args => {
     const value = verdict(args);
     return { canRetry: true, execute: () => ({ ok: true, text: value.outcome, value }) };
   }, true), enabled });

@@ -132,7 +132,7 @@ Use `file_write` to create text or replace it using the version read from disk. 
 
 ### 5.3 Office documents and PDFs
 
-Use `document_create` to create a blank document at a target path or `document_open` to open a DOCX, XLSX, PPTX, or PDF file or resource and obtain its document ID. Select paragraphs, tables, slides, or PDF pages and objects with `document_read` to get their structure and `revision`. Pass that version to `document_edit` and inspect the affected content afterward. Use `document_render` to view PDF pages or images embedded in Office documents. Save to the confirmed local path with `document_save` and verify the returned path.
+Use `document_create` to create a blank document at a target path or `document_open` to obtain a document ID for a DOCX, XLSX, PPTX, or PDF file or resource. Select paragraphs, tables, slides, or PDF pages and objects with `document_read` to get their structure and `revision`. Pass that version to `document_edit`. When a workbook must recalculate as inputs change, supply a `formula` to `sheet.setCell`. Use `document_render` to view PDF pages or images embedded in Office documents. Use `document_save` to save to the confirmed local path, then pass the `path` to `document_read` to verify the saved content and formulas.
 
 ### 5.4 Terminal and runtime environment
 

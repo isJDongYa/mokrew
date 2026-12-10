@@ -193,6 +193,18 @@ function awk(args: ShellArgument[]): void {
 }
 
 export function checkReadCommand(name: string, args: ShellArgument[]) {
+  if (name === 'locale') {
+    const { operands } = options(args, { flags: '-a -m -c -k --all-locales --charmaps --category-name --keyword-name' });
+    if (operands.some(arg => arg.glob || !/^[A-Za-z][A-Za-z0-9_]*$/u.test(arg.value))) throw new Error('locale 需要明确的语言环境名称或关键字');
+    return;
+  }
+  if (name === 'unzip') {
+    const [mode, archive] = args;
+    if (args.length !== 2 || mode?.value !== '-l' || !archive || archive.glob || archive.mayBeOption || archive.value.startsWith('-')) {
+      throw new Error('unzip 只允许使用 -l 查看指定压缩包');
+    }
+    return;
+  }
   if (name === 'pwd') { options(args, { flags: '-L -P' }); return }
   if (name === 'date') {
     const { operands } = options(args, { flags: '-u --utc -R --rfc-email', values: '-r --reference' });

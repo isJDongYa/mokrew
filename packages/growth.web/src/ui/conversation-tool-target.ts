@@ -1,4 +1,4 @@
-import { isTerminalRun, toolSession } from '@mokrew/workbench/tool-ui';
+import { documentToolView, isTerminalRun, toolSession } from '@mokrew/workbench/tool-ui';
 import { array, integer, obj, str } from '@mokrew/contracts/json-values';
 import type { ResultView, Session, ToolCall } from '@mokrew/contracts/schema';
 import { button, element } from './dom.js';
@@ -132,6 +132,8 @@ export function toolTarget(display: ToolDisplay, tool: ToolCall, defaultTarget: 
     const document = obj(value.document);
     const path = str(document.path ?? value.path ?? input.path);
     if (path) return [fileTarget(display, path)];
+    const known = documentToolView(session, tool);
+    if (known) return [resultTarget(display, known)];
   }
   if (/^(skill|prompt)_/u.test(name)) {
     const path = str(value.path);

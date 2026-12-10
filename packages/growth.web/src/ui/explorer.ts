@@ -2,7 +2,7 @@ import type { FileReplaceReport, FileSearchReport, Workspace } from '@mokrew/con
 import type { Label } from '@mokrew/workbench/workbench-ui';
 import { tabKey } from '@mokrew/workbench/workbench';
 import type { Tab } from '@mokrew/workbench/workbench';
-import { button, cursor, element, icon, input, updateIconButton } from './dom.js';
+import { button, cursor, element, icon, input, syncChildren, updateIconButton } from './dom.js';
 import type { Anchor } from './dom.js';
 import { loadFileIcons } from './explorer-icons.js';
 import { highlightSearch, searchHitRow, workspacePathLabel } from './file-search-hit.js';
@@ -70,13 +70,16 @@ export function createFilePanel(app: Workbench, tab: Tab, host: HTMLElement): Pa
   let expanded = new Set<string>();
   let scrollKey: string | undefined;
   let outlineKey = '';
+  const branches = new Map<string, { target: HTMLElement; indent: number; revision?: number }>();
+  const nodes = new WeakMap<HTMLElement, { entry: FileEntry; showChildren: () => Promise<void> }>();
   list.addEventListener('scroll', () => { if (scrollKey) localStorage.setItem(scrollKey, String(list.scrollTop)) }, { passive: true });
 
-  const refreshIfCurrent = async (workspace: Workspace) => { if (current?.id === workspace.id) await load() };
-  const perform = async (workspace: Workspace, name: string, params: Record<string, unknown>) => {
-    await invoke(app, name, params, workspace.id);
-    await refreshIfCurrent(workspace);
-  };
+  const perform = (workspace: Workspace, name: string, params: Record<string, unknown>) => invoke(app, name, params, workspace.id);
+  function observations(): void {
+    for (const [path, branch] of branches) if (!list.contains(branch.target)) branches.delete(path);
+    app.observeFiles(host, [...branches].flatMap(([path, branch]) =>
+      branch.target.closest('.file-tree[hidden]') ? [] : [{ kind: 'directory', path }]));
+  }
   const create = (anchor: Anchor, workspace: Workspace, folder: boolean, at?: string, format?: 'docx' | 'xlsx' | 'pptx' | 'pdf') =>
     app.form(anchor, [{ id: 'path', label: app.tr('path'), value: at ? at + '/' : undefined }], async values => {
       const owner = app.toolOwner;
@@ -86,7 +89,6 @@ export function createFilePanel(app: Workbench, tab: Tab, host: HTMLElement): Pa
       const native = !folder && /\.(docx|xlsx|pptx|pdf)$/iu.exec(path)?.[1]?.toLowerCase();
       const report = await invoke(app, folder ? 'file_mkdir' : native ? 'document_create' : 'file_write',
         folder || native ? { path } : { path, content: '', mode: 'create' }, workspace.id);
-      await refreshIfCurrent(workspace);
       if (!folder) await app.openPath(output<{ path: string }>(report).path, workspace.id, undefined, owner);
     });
   function treeActions(anchor: Anchor, workspace: Workspace, at?: string) {
@@ -127,14 +129,41 @@ export function createFilePanel(app: Workbench, tab: Tab, host: HTMLElement): Pa
   }
 
   async function rows(workspace: Workspace, path: string, target: HTMLElement, indent: number, request: number): Promise<void> {
-    const [value, fileIcon] = await Promise.all([directoryEntries(workspace, path, request), loadFileIcons()]);
-    if (request !== generation) return;
+    if (request !== generation || !list.contains(target)) return;
+    const branch = { target, indent, revision: app.fileRevision('directory', path) };
+    branches.set(path, branch);
+    observations();
+    const live = () => request === generation && branches.get(path) === branch;
+    const value = await directoryEntries(workspace, path, request).catch(error => {
+      if (live()) {
+        target.replaceChildren(element('p', 'navigator-feedback', error instanceof Error ? error.message : String(error)));
+        observations();
+      }
+      return undefined;
+    });
+    if (!value || !live()) return;
+    const fileIcon = await loadFileIcons();
+    if (!live()) return;
     value.sort((a, b) => Number(b.kind === 'directory') - Number(a.kind === 'directory')
       || a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
     const activePath = activeFilePath();
-    target.replaceChildren();
-    const opened: Promise<void>[] = [];
+    const focused = document.activeElement instanceof HTMLElement && target.contains(document.activeElement) ? document.activeElement : undefined;
+    const position = list.scrollTop;
+    const known = new Map<string, HTMLElement>();
+    for (const child of target.children as HTMLCollectionOf<HTMLElement>) {
+      const node = nodes.get(child);
+      if (node) known.set(node.entry.path, child);
+    }
+    const next: HTMLElement[] = [];
+    const opened: (() => Promise<void>)[] = [];
     for (const entry of value) {
+      const existing = known.get(entry.path);
+      const prior = existing && nodes.get(existing);
+      if (existing && prior && prior.entry.kind === entry.kind && prior.entry.name === entry.name) {
+        next.push(existing);
+        if (entry.kind === 'directory') opened.push(prior.showChildren);
+        continue;
+      }
       const segment = element('div', 'file-node');
       const directory = entry.kind === 'directory';
       const children = element('div', 'file-tree');
@@ -151,6 +180,7 @@ export function createFilePanel(app: Workbench, tab: Tab, host: HTMLElement): Pa
         else expanded.add(entry.path);
         localStorage.setItem(outlineKey, JSON.stringify([...expanded]));
         await showChildren();
+        observations();
       }), undefined, 'file-row');
       row.dataset.path = entry.path;
       const reference = { kind: directory ? 'directory' as const : 'file' as const, path: entry.path, workspaceId: workspace.id, name: entry.name };
@@ -198,10 +228,18 @@ export function createFilePanel(app: Workbench, tab: Tab, host: HTMLElement): Pa
         if (event.key === 'ContextMenu' || event.shiftKey && event.key === 'F10') { event.preventDefault(); menu(row) }
       });
       children.hidden = true;
-      segment.append(row, children); target.append(segment);
-      if (directory) opened.push(showChildren());
+      segment.append(row, children);
+      nodes.set(segment, { entry, showChildren });
+      next.push(segment);
+      if (directory) opened.push(showChildren);
     }
-    await Promise.all(opened);
+    if (!next.length && indent === 0) next.push(element('p', 'navigator-feedback', app.tr('emptyFolder')));
+    syncChildren(target, next);
+    observations();
+    selectOpenFile();
+    if (focused?.isConnected && document.activeElement !== focused && document.activeElement === document.body) focused.focus({ preventScroll: true });
+    list.scrollTop = position;
+    await Promise.all(opened.map(open => open()));
   }
 
   function activeFilePath(): string | undefined {
@@ -220,8 +258,10 @@ export function createFilePanel(app: Workbench, tab: Tab, host: HTMLElement): Pa
     const value = current = picker.update();
     const request = ++generation;
     scrollKey = undefined;
+    branches.clear();
     list.replaceChildren();
     if (!value?.path) {
+      observations();
       list.append(element('p', 'navigator-feedback', app.tr(value ? 'workspaceUnavailable' : 'chooseWorkspace')));
       return;
     }
@@ -240,7 +280,6 @@ export function createFilePanel(app: Workbench, tab: Tab, host: HTMLElement): Pa
     list.append(tree);
     await rows(value, value.path, tree, 0, request);
     if (request === generation) {
-      if (!tree.childElementCount) list.replaceChildren(element('p', 'navigator-feedback', app.tr('emptyFolder')));
       scrollKey = outlineKey + ':scroll';
       list.scrollTop = position;
       [...list.querySelectorAll<HTMLElement>('.file-row')].find(row => row.dataset.path === reference?.path)?.scrollIntoView({ block: 'nearest' });
@@ -250,11 +289,16 @@ export function createFilePanel(app: Workbench, tab: Tab, host: HTMLElement): Pa
     const reference = app.takeDirectoryReference();
     if (reference) { app.act(() => load(reference)); return }
     const value = picker.update();
-    if (value?.id !== current?.id || value?.path !== current?.path) app.act(load);
-    else selectOpenFile();
+    if (value?.id !== current?.id || value?.path !== current?.path) { app.act(load); return }
+    selectOpenFile();
+    if (!value?.path || !host.isConnected) return;
+    const changed = [...branches].filter(([path, branch]) => !branch.target.closest('.file-tree[hidden]')
+      && app.fileRevision('directory', path) !== undefined && app.fileRevision('directory', path) !== branch.revision);
+    const request = generation;
+    for (const [path, branch] of changed) app.act(() => rows(value, path, branch.target, branch.indent, request));
   };
   app.act(load);
-  return { key: '', update, dispose: () => { generation += 1 } };
+  return { key: '', update, dispose: () => { generation += 1; app.observeFiles(host, []) } };
 }
 
 interface SearchInput { query: string; replacement: string; include: string; exclude: string; expanded: boolean }
@@ -306,6 +350,7 @@ export function createSearchPanel(app: Workbench, tab: Tab, host: HTMLElement): 
   let disposed = false;
   let replacing = false;
   let notice = '';
+  let observedRevision: number | undefined;
 
   function remember(): void {
     localStorage.setItem(key, JSON.stringify({ query: query.value, replacement: replacement.value,
@@ -348,11 +393,14 @@ export function createSearchPanel(app: Workbench, tab: Tab, host: HTMLElement): 
   const args = (workspace: Workspace) => ({
     path: workspace.path, query: query.value.trim(), include: include.value.trim(), exclude: exclude.value.trim(),
   });
-  function schedule(ms: number, message = ''): void {
+  function schedule(ms: number, message = '', keepResults = false): void {
     if (searchTimer !== undefined) clearTimeout(searchTimer);
     const index = ++generation;
     const workspace = current = picker.update();
-    visible = undefined;
+    const watching = workspace?.path && query.value.trim() ? workspace.path : undefined;
+    app.observeFiles(host, watching ? [{ kind: 'tree', path: watching }] : []);
+    observedRevision = watching ? app.fileRevision('tree', watching) : undefined;
+    if (!keepResults) visible = undefined;
     notice = message;
     showResults();
     feedback.textContent = message;
@@ -391,7 +439,6 @@ export function createSearchPanel(app: Workbench, tab: Tab, host: HTMLElement): 
       updateReplaceAction();
       try {
         const report = output<FileReplaceReport>(await invoke(app, 'file_replace_all', params, workspace.id));
-        app.refreshFiles(report.paths);
         const message = app.tr('replaceSummary', { count: report.count, files: report.paths.length });
         if (!disposed && current?.id === workspace.id) schedule(0, message);
         else app.alert(message);
@@ -410,10 +457,14 @@ export function createSearchPanel(app: Workbench, tab: Tab, host: HTMLElement): 
   schedule(0);
   return { key: '', update: () => {
     const selected = picker.update();
-    if (selected?.id !== current?.id || selected?.path !== current?.path) schedule(0);
+    if (selected?.id !== current?.id || selected?.path !== current?.path) { schedule(0); return }
+    if (!host.isConnected || !selected?.path || replacing || !query.value.trim()) return;
+    const revision = app.fileRevision('tree', selected.path);
+    if (revision !== undefined && revision !== observedRevision) schedule(180, notice, true);
   }, dispose: () => {
     disposed = true;
     generation += 1;
+    app.observeFiles(host, []);
     if (searchTimer !== undefined) clearTimeout(searchTimer);
   } };
 }

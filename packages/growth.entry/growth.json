@@ -20,6 +20,14 @@
   ],
   "needs": [
     {
+      "trait": {
+        "id": "mokrew.files.changes",
+        "version": 1,
+        "interaction": "mixed",
+        "operations": ["observe", "snapshot", "subscribe"]
+      }
+    },
+    {
       "trait": { "id": "mokrew.account", "version": 1, "interaction": "mixed", "operations": ["snapshot", "subscribe", "recover"] }
     },
     {
@@ -526,6 +534,7 @@
   "actions": [
     "runtime.status",
     "runtime.growths",
-    "runtime.snapshot"
+    "runtime.snapshot",
+    "runtime.observeFiles"
   ]
 }

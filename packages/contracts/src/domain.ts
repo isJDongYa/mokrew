@@ -14,6 +14,7 @@ import type { Sessions } from '@mokrew/growth.sessions/sessions';
 import type { Settings } from '@mokrew/growth.settings/settings';
 import type { Terminals } from '@mokrew/growth.terminals/terminals';
 import type { ToolKit } from '@mokrew/growth.tools/toolkit';
+import type { FileObservationSource } from './file-observation.js';
 import type { Extensions } from '@mokrew/growth.extensions/extensions';
 import type { Entry, ClientEntry } from '@mokrew/growth.entry';
 
@@ -28,6 +29,8 @@ export const skills = trait<Pick<Skills, 'skills' | 'readSkill' | 'readSkillFile
 export const skillLibrary = trait<Pick<Skills, 'skills' | 'readSkill' | 'readSkillFile' | 'createSkill' | 'editSkill' | 'deleteSkill'>>(
   'mokrew.skills', 'call', 'skills', 'readSkill', 'readSkillFile', 'createSkill', 'editSkill', 'deleteSkill');
 export const skillEditor = trait<Pick<Skills, 'editorRoot'>>('mokrew.skills.editor', 'call', 'editorRoot');
+export const fileChanges = trait<FileObservationSource>(
+  'mokrew.files.changes', 'mixed', 'observe', 'snapshot', 'subscribe');
 export const resources = trait<Pick<Resources, 'create' | 'get' | 'bytes' | 'describe' | 'movedIn' | 'stream' | 'snapshot' | 'prepareRead'>>(
   'mokrew.resources', 'mixed', 'create', 'get', 'bytes', 'describe', 'movedIn', 'stream', 'snapshot', 'prepareRead');
 export const toolResources = trait<Pick<Resources, 'create' | 'capture'>>('mokrew.resources', 'mixed', 'create', 'capture');

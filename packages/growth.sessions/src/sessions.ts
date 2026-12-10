@@ -9,7 +9,7 @@ import { mimeOf } from '@mokrew/contracts/mime';
 import { reasoningFromContinuation } from '@mokrew/contracts/model-reasoning';
 import type { Resources } from '@mokrew/growth.resources/resources';
 import type { Models } from '@mokrew/growth.models/models';
-import type { AssistantStep, GoalCheckResult, Input, ModelSelection, PermissionMode, Receipt, Session, Source, State, ToolCall, ToolResult, Turn } from '@mokrew/contracts/schema';
+import type { AssistantStep, GoalCheckResult, Input, ModelSelection, ModelUsageAttempt, PermissionMode, Receipt, Session, Source, State, ToolCall, ToolResult, Turn } from '@mokrew/contracts/schema';
 import { canAssociateWorkspace, defaultPromptId, errorText, named, now, optionalString, record, resumableTurn, selectedModel, sessionPermissionMode, string,
   turnEntry, turnRequestId, workspaceByReference } from '@mokrew/contracts/schema';
 import { decoded, versionOf } from '@mokrew/contracts/file-text';
@@ -62,6 +62,15 @@ function current(session: Session): Turn | undefined {
 }
 function currentCheck(session: Session) {
   return session.turns.find(turn => turn.id === session.goal?.checkingTurnId)?.goalCheck;
+}
+function detachGoalCheck(session: Session) {
+  const check = currentCheck(session);
+  if (session.goal) delete session.goal.checkingTurnId;
+  if (check?.status === 'running') check.status = 'stopped';
+  return check;
+}
+function mainTurnFailure(session: Session): string {
+  return session.promptLanguage === 'en-US' ? 'The main turn failed.' : '主会话轮次执行失败。';
 }
 function lastUser(session: Session): Turn | undefined {
   return session.turns.findLast(turn => turn.input.source.kind === 'user');
@@ -225,7 +234,7 @@ export class Sessions {
       const check = turn.goalCheck;
       if (!check) continue;
       const detail = checks.get(check.turnId);
-      if (detail) turn.goalCheck = { ...check, steps: publicTurn(detail).steps };
+      if (detail) turn.goalCheck = { ...check, steps: publicTurn(detail).steps, usage: detail.usage, usageAttempts: detail.usageAttempts };
     }
     return view;
   }
@@ -569,8 +578,7 @@ export class Sessions {
         }
         if (delegation) originating!.children.push({ sessionId: session.id, requestId });
         const selection = model ?? selectedModel(next, session.model);
-        const interrupted = source.kind === 'user' ? currentCheck(session) : undefined;
-        if (interrupted && session.goal) delete session.goal.checkingTurnId;
+        const interrupted = source.kind === 'user' ? detachGoalCheck(session) : undefined;
         return { receipt: queued, interrupted, title: nameFromFirstInput && selection
           ? { selection, fallback: session.name, text: Array.from(titleText).slice(0, 2000).join('') } : undefined };
       });
@@ -587,7 +595,10 @@ export class Sessions {
       if (pendingUser) {
         const count = this.submittingUsers.get(pendingUser) ?? 1;
         if (count > 1) this.submittingUsers.set(pendingUser, count - 1);
-        else this.submittingUsers.delete(pendingUser);
+        else {
+          this.submittingUsers.delete(pendingUser);
+          this.finishDeferredGoalCheck(pendingUser);
+        }
         this.kick(pendingUser);
       }
     }
@@ -621,6 +632,10 @@ export class Sessions {
       turn.status = 'running';
       turn.retryRequestId = requestId;
       turn.executionEntry = entryName(args.clientEntry) ?? turnEntry(turn);
+      if (live.goal?.status === 'blocked' && live.goal.id === turn.goalId
+        && live.goal.blockedTurnId === undefined && live.goal.reason === mainTurnFailure(live)) {
+        live.goal.blockedTurnId = turn.id;
+      }
       delete turn.endedAt;
       live.activeTurnId = turn.id;
       live.updatedAt = now();
@@ -678,6 +693,7 @@ export class Sessions {
       if (input.directive === 'goal') session.goal = { id: randomUUID(), objective: input.text.trim(), status: 'active' };
       if (input.source.kind === 'user' && session.goal?.status === 'blocked') {
         session.goal.status = 'active';
+        delete session.goal.blockedTurnId;
         delete session.goal.reason;
       }
       if (session.workspaceId === undefined && session.parentId) {
@@ -794,6 +810,7 @@ export class Sessions {
     if (!parent || !turn || !check || check.turnId !== checkTurn.id) return;
     const goal = parent.goal;
     const isCurrent = goal && goal.id === checker.goalChecker && goal.checkingTurnId === turn.id;
+    if (isCurrent && this.submittingUsers.has(parent.id)) return;
     if (isCurrent) delete goal.checkingTurnId;
     if (!isCurrent || goal.status !== 'active' || parent.archive || parent.activeTurnId ||
       parent.queue.length || parent.replacement || parent.turns.at(-1)?.id !== turn.id) {
@@ -820,6 +837,23 @@ export class Sessions {
     }
   }
 
+  private finishDeferredGoalCheck(id: string): void {
+    const sessions = this.store.read().sessions;
+    const parent = sessions.find(item => item.id === id);
+    const check = parent && currentCheck(parent);
+    if (check?.status !== 'running') return;
+    const checker = sessions.find(item => item.id === check.sessionId);
+    const turn = checker?.turns.find(item => item.id === check.turnId);
+    if (!checker || !turn || !['complete', 'failed', 'stopped'].includes(turn.status)) return;
+    this.store.write(next => {
+      const live = named(next.sessions, checker.id, '目标检查');
+      const finished = live.turns.find(item => item.id === turn.id);
+      if (finished?.status === 'complete' || finished?.status === 'failed' || finished?.status === 'stopped') {
+        this.finishGoalCheck(next, live, finished, finished.status);
+      }
+    });
+  }
+
   async controlGoal(reference: string, action: 'pause' | 'resume' | 'clear'): Promise<Session> {
     const sessionId = this.get(reference).id;
     const stopped = this.store.write(next => {
@@ -829,6 +863,7 @@ export class Sessions {
       if (action === 'resume') {
         if (goal.status !== 'paused' && goal.status !== 'blocked') return;
         goal.status = 'active';
+        delete goal.blockedTurnId;
         delete goal.reason;
         const last = session.turns.at(-1);
         if (!session.activeTurnId && !session.queue.length && !session.replacement) {
@@ -837,9 +872,9 @@ export class Sessions {
         }
         return;
       }
-      if (action === 'pause' && goal.status !== 'active') return;
-      const check = currentCheck(session);
-      delete goal.checkingTurnId;
+      const turn = current(session);
+      if (action === 'pause' && goal.status !== 'active' && (!turn || goal.blockedTurnId !== turn.id)) return;
+      const check = detachGoalCheck(session);
       if (action === 'clear') delete session.goal;
       else goal.status = 'paused';
       session.queue = session.queue.filter(input => {
@@ -847,7 +882,6 @@ export class Sessions {
         setReceipt(next, input.requestId, 'cancelled');
         return false;
       });
-      const turn = current(session);
       return { check, turnId: turn?.goalId === goal.id ? turn.id : undefined };
     });
     if (stopped?.check) await this.stop(stopped.check.sessionId, '停用', stopped.check.turnId);
@@ -863,7 +897,9 @@ export class Sessions {
   async stopSession(reference: string, turnId?: string): Promise<Session> {
     const session = this.get(reference);
     if (turnId && turnId !== session.activeTurnId && turnId !== session.goal?.checkingTurnId) return session;
-    if (session.goal?.status === 'active') await this.controlGoal(session.id, 'pause');
+    if (session.goal?.status === 'active' || (session.goal?.blockedTurnId && session.goal.blockedTurnId === session.activeTurnId)) {
+      await this.controlGoal(session.id, 'pause');
+    }
     return session.activeTurnId ? this.stop(session.id, '停用', session.activeTurnId) : this.get(session.id);
   }
 
@@ -950,7 +986,8 @@ export class Sessions {
       onReasoning: reasoning => {
         if (!signal.aborted) { stream.reasoning = reasoning; this.emit() }
       },
-    }, () => this.notify(session, turn, { code: 'model-retrying', message: '模型请求中断，正在重试。', level: 'info', untilCleared: true }));
+    }, () => this.notify(session, turn, { code: 'model-retrying', message: '模型请求中断，正在重试。', level: 'info', untilCleared: true }),
+    attempt => this.recordUsage(session.id, turn.id, attempt));
     signal.throwIfAborted();
     if (!reply.text && !reply.calls.length) throw new Error('模型未返回文本或工具调用');
     this.diagnostics.clear(this.diagnosticScope(session, turn), 'model-retrying');
@@ -962,9 +999,26 @@ export class Sessions {
         tools: reply.calls.map(call => ({ ...call, state: 'pending' })),
       };
       active.steps.push(step);
-      if (reply.usage) active.usage = reply.usage;
       if (step.tools.length) active.stage = 'tools';
       else if (!active.supplements.length) this.finish(next, live, active, 'complete');
+    });
+  }
+
+  private recordUsage(sessionId: string, turnId: string, attempt: ModelUsageAttempt): void {
+    const find = (state: State) => state.sessions.find(session => session.id === sessionId)?.turns.find(turn => turn.id === turnId);
+    const existing = find(this.store.read());
+    if (!existing || existing.usageAttempts?.some(item => item.id === attempt.id)) return;
+    this.store.write(next => {
+      const turn = find(next)!;
+      const reported = attempt.usage;
+      const total = reported?.total ?? (reported?.input !== undefined && reported.output !== undefined ? reported.input + reported.output : undefined);
+      const usage = reported && { ...reported, total };
+      (turn.usageAttempts ??= []).push({ ...attempt, usage });
+      if (!usage) return;
+      const cumulative = turn.usage ??= {};
+      for (const field of ['input', 'output', 'total'] as const) {
+        if (usage[field] !== undefined) cumulative[field] = (cumulative[field] ?? 0) + usage[field];
+      }
     });
   }
 
@@ -1093,9 +1147,17 @@ export class Sessions {
       turn.cancelledSupplements.push(input);
     }
     if (session.goalChecker) this.finishGoalCheck(next, session, turn, state);
-    else if (session.goal?.id === turn.goalId && session.goal?.status === 'active' && state === 'failed' && !session.queue.length) {
-      session.goal.status = 'blocked';
-      session.goal.reason = session.promptLanguage === 'en-US' ? 'The main turn failed.' : '主会话轮次执行失败。';
+    else if (session.goal && session.goal.id === turn.goalId) {
+      const goal = session.goal;
+      if (goal.status === 'active' && state === 'failed' && !session.queue.length) {
+        goal.status = 'blocked';
+        goal.blockedTurnId = turn.id;
+        goal.reason = mainTurnFailure(session);
+      } else if (goal.status === 'blocked' && goal.blockedTurnId === turn.id && state === 'complete') {
+        goal.status = 'active';
+        delete goal.blockedTurnId;
+        delete goal.reason;
+      }
     }
   }
   private finalizeStop(id: string, turnId: string): void {

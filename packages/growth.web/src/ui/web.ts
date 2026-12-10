@@ -1,6 +1,8 @@
 import { defaultAppearance, readAppearance, readEditorModes, readTypography } from '@mokrew/contracts/appearance';
 import type { EditorFormat, EditorMode, TypographyPreferences } from '@mokrew/contracts/appearance';
 import type { FileKind } from '@mokrew/contracts/file-format';
+import { fileObservationKey } from '@mokrew/contracts/file-observation';
+import type { FileObservation, FileRevisions } from '@mokrew/contracts/file-observation';
 import type { AccountStatus } from '@mokrew/contracts/account';
 import { resolveSessionHome, SessionDiagnosticView, withoutSubmission } from '@mokrew/workbench/session-ui';
 import type { DiagnosticSource } from '@mokrew/workbench/session-ui';
@@ -131,7 +133,13 @@ export class Workbench {
   private token = '';
   private timer?: number;
   private updating?: Promise<void>;
+  private refreshAgain = false;
   private eventSignal?: AbortController;
+  private readonly fileObserver = crypto.randomUUID();
+  private readonly fileObservers = new Map<HTMLElement, FileObservation[]>();
+  private observationTimer?: number;
+  private observationRegistration = '';
+  private observing = Promise.resolve();
   private offline = false;
   private clientScope?: string;
   private target?: RuntimeConnection['target'];
@@ -339,6 +347,41 @@ export class Workbench {
     const changed = new Set(paths);
     const panel = this.windows.get('editor')?.panel;
     if (panel?.refreshFiles) this.act(() => panel.refreshFiles!(changed));
+  }
+  observeFiles(host: HTMLElement, paths: FileObservation[]): void {
+    if (paths.length) this.fileObservers.set(host, paths);
+    else this.fileObservers.delete(host);
+    this.scheduleFileObservation();
+  }
+  fileRevision(kind: FileObservation['kind'], path: string): number | undefined {
+    return this.state?.fileRevisions?.paths[fileObservationKey({ kind, path })];
+  }
+  private scheduleFileObservation(): void {
+    if (this.observationTimer !== undefined) return;
+    this.observationTimer = window.setTimeout(() => {
+      this.observationTimer = undefined;
+      this.syncFileObservation();
+    }, 0);
+  }
+  private syncFileObservation(renew = false): void {
+    const signal = this.eventSignal?.signal;
+    if (!signal || signal.aborted || !this.state?.available.actions.includes('runtime.observeFiles')) return;
+    this.observing = this.observing.catch(() => undefined).then(async () => {
+      if (signal.aborted) return;
+      const paths = new Map<string, FileObservation>();
+      for (const [host, scopes] of this.fileObservers) {
+        if (host.isConnected) for (const scope of scopes) paths.set(fileObservationKey(scope), scope);
+      }
+      const ordered = [...paths].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).slice(0, 512);
+      const registration = JSON.stringify([this.state?.cursor.boot, ordered.map(([key]) => key)]);
+      if (registration === this.observationRegistration && (!renew || !ordered.length)) return;
+      if (!ordered.length && !this.observationRegistration) return;
+      const revisions = await this.api<FileRevisions>('runtime.observeFiles',
+        { client: this.fileObserver, paths: ordered.map(([, scope]) => scope) }, AbortSignal.any([signal, AbortSignal.timeout(sendConfirmationMs)]));
+      this.observationRegistration = registration;
+      if (Object.entries(revisions.paths).some(([key, version]) => this.state?.fileRevisions?.paths[key] !== version)) await this.refresh();
+    });
+    void this.observing.catch(() => { this.observationRegistration = '' });
   }
   draft(id: string): ComposerDraft {
     let entry = this.drafts.get(id);
@@ -623,14 +666,30 @@ export class Workbench {
     this.saveContent();
   }
   refresh(): Promise<void> {
-    return this.updating ??= this.read().finally(() => { this.updating = undefined });
+    if (this.updating) {
+      this.refreshAgain = true;
+      return this.updating;
+    }
+    this.updating = (async () => {
+      do {
+        this.refreshAgain = false;
+        await this.read();
+      } while (this.refreshAgain);
+    })().finally(() => { this.updating = undefined });
+    return this.updating;
   }
   private async read(): Promise<void> {
     const fontRevision = this.fontRevision;
-    const snapshot = await this.api<Snapshot>('runtime.snapshot', {}, AbortSignal.timeout(sendConfirmationMs));
+    const signal = this.eventSignal?.signal;
+    const timeout = AbortSignal.timeout(sendConfirmationMs);
+    const snapshot = await this.api<Snapshot>('runtime.snapshot', { fileObserver: this.fileObserver },
+      signal ? AbortSignal.any([signal, timeout]) : timeout);
+    if (signal?.aborted) return;
+    const prior = this.state;
     const previous = this.activeSession();
     const home = this.sessionHome();
     this.state = snapshot;
+    if (prior?.cursor.boot !== snapshot.cursor.boot) this.scheduleFileObservation();
     if (!this.target) this.account.apply(snapshot.account);
     const relabel = this.showPreferences(readAppearance(snapshot.settings, { ...this.fonts, ...this.preferences() }));
     if (!this.target) this.acceptTypography(obj(obj(snapshot.settings).runtime).appearance, fontRevision);
@@ -645,6 +704,11 @@ export class Workbench {
       this.saveContent();
     }
     const filesChanged = this.updateMovedFiles();
+    if (this.windows.get('editor')?.body.isConnected) {
+      this.refreshFiles(Object.entries(snapshot.fileRevisions?.paths ?? {}).flatMap(([key, version]) =>
+        key.startsWith('file:') && (prior?.cursor.boot !== snapshot.cursor.boot || prior.fileRevisions?.paths[key] !== version)
+          ? [key.slice(5)] : []));
+    }
     this.offline = false;
     this.showExternalTerminalRequest();
     const requestedTerminals = snapshot.terminals.filter(item => (item.show ?? 0) > this.terminalShow
@@ -712,6 +776,22 @@ export class Workbench {
   private events(): void {
     this.eventSignal?.abort();
     const signal = this.eventSignal = new AbortController();
+    const reconcile = () => {
+      if (document.visibilityState === 'hidden') return;
+      this.syncFileObservation(true);
+      void this.refresh().catch(() => undefined);
+    };
+    window.addEventListener('focus', reconcile, { signal: signal.signal });
+    window.addEventListener('pageshow', reconcile, { signal: signal.signal });
+    document.addEventListener('visibilitychange', reconcile, { signal: signal.signal });
+    window.addEventListener('pagehide', event => {
+      if (!event.persisted && this.observationRegistration) {
+        void this.api('runtime.observeFiles', { client: this.fileObserver, paths: [] }, undefined, true).catch(() => undefined);
+      }
+    }, { signal: signal.signal });
+    const renew = window.setInterval(() => this.syncFileObservation(true), 30_000);
+    signal.signal.addEventListener('abort', () => window.clearInterval(renew), { once: true });
+    this.scheduleFileObservation();
     const follow = async (localControls = false) => {
       let update: number | undefined;
       let localCursor: EventCursor | undefined;
@@ -1788,6 +1868,7 @@ export class Workbench {
       nodes.append(node);
     }
     board.replaceChildren(nodes);
+    this.scheduleFileObservation();
     for (const strip of board.querySelectorAll<HTMLElement>('.tabs')) updateTabOverflow(strip, true);
     for (const dock of docks) this.windows.get(dock.window)?.panel.update?.();
     if (focused?.isConnected && !this.management) focused.focus({ preventScroll: true });

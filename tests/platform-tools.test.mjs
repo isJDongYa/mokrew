@@ -77,10 +77,13 @@ test('file paths and four native document tool flows work in a Unicode workspace
     const { value: saved } = await invoke('document_open', { path: output });
     if (format === 'pdf') {
       assert.ok((await invoke('document_render', { id: saved.id, page: 2 })).resources.length);
+      assert.ok((await invoke('document_render', { path: output, page: 2 })).resources.length);
     } else {
       const selector = format === 'xlsx' ? { xlsx: { scope: 'cell', sheetId: sheet, cell: 'A1' } } : {};
       const result = await invoke('document_read', { id: saved.id, ...selector });
       assert.match(JSON.stringify(result.value), /Portable (paragraph|cell|slide)/u);
+      const onDisk = await invoke('document_read', { path: output, ...selector });
+      assert.match(JSON.stringify(onDisk.value), /Portable (paragraph|cell|slide)/u);
     }
   }
 });

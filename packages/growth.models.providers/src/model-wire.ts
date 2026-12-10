@@ -290,10 +290,22 @@ async function* modelFrames(response: Response, signal: AbortSignal, onDone?: ()
 export async function complete(provider: ProviderEndpoint, key: string | undefined, model: Model, options: ContextOptions,
   request: (input: string | URL | Request, init?: RequestInit) => Promise<Response>): Promise<ModelReply> {
   const { url, body } = requestFor(provider, model, options);
+  let attemptId: string | undefined;
+  let usage: Usage | undefined;
+  const report = () => {
+    if (!attemptId) return;
+    const id = attemptId;
+    attemptId = undefined;
+    options.onUsage?.({ id, usage });
+    usage = undefined;
+  };
   const send = async (body: string) => {
+    options.signal.throwIfAborted();
+    const headers = headersFor(provider, key, url);
+    if (options.onUsage) attemptId = randomUUID();
     try {
       return await request(url, {
-        method: 'POST', headers: headersFor(provider, key, url), redirect: 'error', body, signal: options.signal,
+        method: 'POST', headers, redirect: 'error', body, signal: options.signal,
       });
     } catch (error) {
       options.signal.throwIfAborted();
@@ -301,22 +313,35 @@ export async function complete(provider: ProviderEndpoint, key: string | undefin
       throw error;
     }
   };
-  const json = JSON.stringify(body);
-  let response = await send(json);
-  if (options.onReasoning && [400, 403, 422].includes(response.status)) {
-    const fallback = JSON.stringify(requestFor(provider, model, { ...options, onReasoning: undefined }).body);
-    if (fallback !== json) {
-      const error = await requestFailure(response, '模型请求失败', key);
-      if (!/reasoning[._ ]summar(?:y|ies)|thinking[.\w: ]*display|include[_. ]?thoughts/iu.test(error.message)) throw error;
-      response = await send(fallback);
+  try {
+    const json = JSON.stringify(body);
+    let response = await send(json);
+    if (options.onReasoning && [400, 403, 422].includes(response.status)) {
+      const fallback = JSON.stringify(requestFor(provider, model, { ...options, onReasoning: undefined }).body);
+      if (fallback !== json) {
+        const error = await requestFailure(response, '模型请求失败', key);
+        if (!/reasoning[._ ]summar(?:y|ies)|thinking[.\w: ]*display|include[_. ]?thoughts/iu.test(error.message)) throw error;
+        report();
+        response = await send(fallback);
+      }
     }
+    if (!response.ok) throw await requestFailure(response, '模型请求失败', key);
+    return await completeResponse(provider, response, key, options, reported => { usage = reported });
+  } finally {
+    report();
   }
-  if (!response.ok) throw await requestFailure(response, '模型请求失败', key);
+}
 
+async function completeResponse(provider: ProviderEndpoint, response: Response, key: string | undefined, options: ContextOptions,
+  recordUsage: (value: Usage | undefined) => void): Promise<ModelReply> {
   let text = '';
   let reasoning = '';
   let chatReasoning = '';
   let usage: Usage | undefined;
+  const use = (value: unknown) => {
+    usage = mergeUsage(usage, usageOf(value));
+    recordUsage(usage);
+  };
   let terminal = false;
   let chatTruncated = false;
   const parts = new Map<number, Obj>();
@@ -378,7 +403,7 @@ export async function complete(provider: ProviderEndpoint, key: string | undefin
 
     switch (provider.protocol) {
       case 'openai-chat': {
-        usage = mergeUsage(usage, usageOf(frame.usage));
+        use(frame.usage);
         const choice = obj(array(frame.choices)[0]);
         const message = obj(choice.delta ?? choice.message);
         const native = str(message.reasoning_content);
@@ -431,7 +456,7 @@ export async function complete(provider: ProviderEndpoint, key: string | undefin
         }
         if (type === 'response.incomplete' || type === 'response.completed' || Array.isArray(frame.output)) {
           const finished = frame.response ? obj(frame.response) : frame;
-          usage = mergeUsage(usage, usageOf(finished.usage));
+          use(finished.usage);
           if (type === 'response.incomplete' || finished.status === 'incomplete') {
             const reason = str(obj(finished.incomplete_details).reason);
             if (reason === 'max_output_tokens') throw limitError('length');
@@ -457,7 +482,7 @@ export async function complete(provider: ProviderEndpoint, key: string | undefin
       }
       case 'anthropic-messages': {
         const index = integer(frame.index) ?? 0;
-        if (type === 'message_start') usage = mergeUsage(usage, usageOf(obj(frame.message).usage));
+        if (type === 'message_start') use(obj(frame.message).usage);
         if (type === 'content_block_start') {
           const block = obj(frame.content_block);
           if (block.type === 'tool_use') options.onModelProgress?.(true);
@@ -483,13 +508,13 @@ export async function complete(provider: ProviderEndpoint, key: string | undefin
           if (delta.type === 'thinking_delta') publishAnthropicReasoning();
         }
         if (type === 'message_delta') {
-          usage = mergeUsage(usage, usageOf(frame.usage));
+          use(frame.usage);
           if (obj(frame.delta).stop_reason === 'max_tokens') throw limitError('output');
           if (obj(frame.delta).stop_reason === 'model_context_window_exceeded') throw limitError('context');
         }
         if (type === 'message_stop') terminal = true;
         if (Array.isArray(frame.content)) {
-          usage = mergeUsage(usage, usageOf(frame.usage));
+          use(frame.usage);
           if (frame.stop_reason === 'max_tokens') throw limitError('output');
           if (frame.stop_reason === 'model_context_window_exceeded') throw limitError('context');
           array(frame.content).forEach((entry, i) => parts.set(i, obj(entry)));
@@ -501,7 +526,7 @@ export async function complete(provider: ProviderEndpoint, key: string | undefin
       }
       case 'gemini-generate': {
         const candidate = obj(array(frame.candidates)[0]);
-        usage = mergeUsage(usage, usageOf(frame.usageMetadata));
+        use(frame.usageMetadata);
         if (candidate.finishReason === 'MAX_TOKENS') throw limitError('output');
         for (const entry of array(obj(candidate.content).parts)) {
           const part = obj(entry);

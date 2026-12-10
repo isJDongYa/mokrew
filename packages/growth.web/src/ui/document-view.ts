@@ -217,6 +217,7 @@ import { slideNotesDocument } from './slide-notes-document.js';
 import { mountSlideNotesPane } from './slide-notes-pane.js';
 
 type View = Omit<DocumentEntry, 'history' | 'password' | 'modifyPasswordCredential' | 'pending' | 'peerDiskVersion'> & { dirty: boolean; canUndo: boolean; canRedo: boolean;
+  sourceState?: 'missing' | 'changed';
   astRevision?: number;
   peerChanges?: { drafts: number; saved: boolean } };
 type Fields = Record<string, unknown>;
@@ -401,6 +402,14 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   host.classList.add('document-pane');
   const bar = element('div', 'actions panel-toolbar editor-toolbar document-toolbar');
   const status = element('div', 'editor-status');
+  const sourceStatus = element('span', 'editor-source-status');
+  sourceStatus.hidden = true;
+  sourceStatus.setAttribute('role', 'status');
+  let observedPath = tab.path;
+  let sourcePending = false;
+  let sourceDeferred = false;
+  let checking = false;
+  app.observeFiles(host, observedPath ? [{ kind: 'file', path: observedPath }] : []);
   const actions = element('div', 'editor-tools');
   const format = element('span', 'document-format');
   const wordPageStatus = element('span', 'word-page-status');
@@ -684,7 +693,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   let lastFoundText = '';
   bar.hidden = true;
   status.append(format, wordPageStatus, wordCountStatus, wordDirtyStatus, sheetDirtyStatus, slideDirtyStatus,
-    pdfPageStatus, pdfZoomStatus, pdfSelectionStatus, pdfDirtyStatus, sheetPeerStatus, pdfSearchSource, pdfReadingQuality);
+    pdfPageStatus, pdfZoomStatus, pdfSelectionStatus, pdfDirtyStatus, sheetPeerStatus, pdfSearchSource, pdfReadingQuality, sourceStatus);
   bar.append(status, sheetStatusTools, slideStatusTools, actions);
   host.append(reading, ribbon, ruler, workspace, bar);
   find.addEventListener('keydown', event => {
@@ -4586,6 +4595,10 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   }
   function controls(): void {
     if (!document) return;
+    if (observedPath !== document.path) {
+      observedPath = document.path;
+      app.observeFiles(host, observedPath ? [{ kind: 'file', path: observedPath }] : []);
+    }
     bar.hidden = false;
     format.textContent = document.format.toUpperCase();
     const editable = document.mode === 'edit';
@@ -8188,7 +8201,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     } finally {
       if (generation === sequence) {
         busy = false;
-        if (watchSlideAfterLoad && !disposed) {
+        if ((watchSlideAfterLoad || sourcePending) && !disposed) {
           watchSlideAfterLoad = false;
           app.act(watch);
         }
@@ -8196,16 +8209,35 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     }
   }
   const watch = async () => {
-    if (disposed || !document) return;
-    if (document.format === 'pdf' && pdfReader?.hasTextEdit()) return;
+    if (disposed || !document || checking) return;
+    const editingInput = () => {
+      const active = window.document.activeElement;
+      return Boolean(pdfReader?.hasTextEdit() || active instanceof HTMLElement && host.contains(active)
+        && (active.matches('.document-inline-input, .office-properties :is(input, textarea, select)')
+          || documentRoot.contains(active) && (active.isContentEditable || active.matches('input,textarea,select'))));
+    };
+    if (editingInput() && !sourcePending) return;
     if (busy) {
       if (document.format === 'pptx') watchSlideAfterLoad = true;
       return;
     }
+    const checkSource = sourcePending;
+    sourcePending = false;
+    checking = true;
     try {
-      const state = await app.api<View>('document.status', scope);
+      await pendingMutation;
       if (disposed) return;
-      if (document.format === 'pdf' && pdfReader?.hasTextEdit()) return;
+      const keepDraft = editingInput();
+      const state = await app.api<View>('document.status', { ...scope, checkSource, keepDraft });
+      if (disposed) return;
+      if (checkSource) {
+        sourceDeferred = keepDraft && state.sourceState === 'changed';
+        const message = state.sourceState === 'missing' ? app.tr('fileMissingOnDisk')
+          : state.sourceState === 'changed' ? app.tr('fileChangedOnDisk') : '';
+        sourceStatus.hidden = !message;
+        sourceStatus.title = sourceStatus.textContent = message;
+      }
+      if (keepDraft || editingInput()) return;
       if (busy) {
         if (document.format === 'pptx') watchSlideAfterLoad = true;
         return;
@@ -8226,8 +8258,18 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       if (disposed) return;
       if (document.format !== 'pptx') throw error;
       retrySlidePreview();
+    } finally {
+      checking = false;
+      if (sourcePending && !busy && !disposed) app.act(watch);
     }
   };
+  host.addEventListener('focusout', () => {
+    if (sourceDeferred) {
+      sourcePending = true;
+      sourceDeferred = false;
+      queueMicrotask(() => app.act(watch));
+    }
+  });
   app.act(load);
   const flushPdfEdits = async () => {
     await pdfReader?.commitTextEdit();
@@ -8235,6 +8277,11 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   };
   return {
     key: '', update: () => app.act(watch),
+    refreshFiles: async paths => {
+      if (!observedPath || !paths.has(observedPath)) return;
+      sourcePending = true;
+      await watch();
+    },
     get flushEdits() { return document?.format === 'pdf' ? flushPdfEdits : undefined },
     dispose: () => {
       slideViewport?.remember();
@@ -8253,6 +8300,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         void pending.then(() => { if (documents.get(id) === pending) documents.delete(id) });
       }
       disposed = true;
+      app.observeFiles(host, []);
       cancelSlidePreviewRetry();
       loadController?.abort();
       wordPair.stop();

@@ -12,7 +12,8 @@ export function skillPanel(app: Workbench, host: HTMLElement, beforeOpen?: () =>
   host.append(body);
   const lifecycle = new AbortController();
   let load: AbortController | undefined;
-  let loaded = false;
+  let loaded = '';
+  const expanded = new Set<string>();
   const refresh = button(app.tr('reload'), () => { void update(true) }, 'refresh-cw', 'window-action');
 
   function open(skill: Skill, path: string): void {
@@ -23,14 +24,14 @@ export function skillPanel(app: Workbench, host: HTMLElement, beforeOpen?: () =>
 
   function branch(skill: Skill, directory: string | undefined, trigger: HTMLButtonElement, children: HTMLElement,
     populate: (entries: SkillEntry[]) => void, signal: AbortSignal): void {
+    const key = JSON.stringify([skill.id, directory]);
     children.id = 'echo-skill-files-' + crypto.randomUUID();
-    children.hidden = true;
-    trigger.setAttribute('aria-expanded', 'false');
     trigger.setAttribute('aria-controls', children.id);
+    trigger.dataset.skillBranch = key;
     let pending = false;
     let scanned = false;
-    trigger.addEventListener('click', () => {
-      const show = children.hidden;
+    function showBranch() {
+      const show = expanded.has(key);
       children.hidden = !show;
       trigger.setAttribute('aria-expanded', String(show));
       if (!show || scanned || pending) return;
@@ -46,7 +47,12 @@ export function skillPanel(app: Workbench, host: HTMLElement, beforeOpen?: () =>
         if (!signal.aborted) children.replaceChildren(element('div', 'skill-files-message danger',
           error instanceof Error ? error.message : String(error)));
       }).finally(() => { pending = false });
+    }
+    trigger.addEventListener('click', () => {
+      if (!expanded.delete(key)) expanded.add(key);
+      showBranch();
     });
+    showBranch();
   }
 
   function fileEntry(skill: Skill, entry: SkillEntry, depth: number, signal: AbortSignal): HTMLElement {
@@ -90,23 +96,37 @@ export function skillPanel(app: Workbench, host: HTMLElement, beforeOpen?: () =>
   }
 
   async function update(force = false): Promise<void> {
-    if ((loaded && !force) || !app.state) return;
-    loaded = true;
+    if (!app.state || lifecycle.signal.aborted) return;
+    const revision = JSON.stringify([app.state.cursor.boot, app.state.fileRevisions?.skills, app.language]);
+    if (loaded === revision && !force) return;
+    loaded = revision;
     load?.abort();
     const request = load = new AbortController();
     const signal = AbortSignal.any([lifecycle.signal, request.signal]);
     refresh.disabled = true;
     message.classList.remove('danger');
-    message.hidden = false;
-    message.textContent = app.tr('loadingSkills');
+    if (!rows.childElementCount) {
+      message.hidden = false;
+      message.textContent = app.tr('loadingSkills');
+    }
     try {
       const catalog = await app.api<Skill[]>('skill.list', { scope: 'global' }, signal);
       if (signal.aborted) return;
+      const active = document.activeElement instanceof HTMLElement && rows.contains(document.activeElement)
+        ? document.activeElement : undefined;
+      const scroll = rows.scrollTop;
       rows.replaceChildren(...catalog.map(skill => skillEntry(skill, signal)));
+      rows.scrollTop = scroll;
+      if (active) {
+        const restored = [...rows.querySelectorAll<HTMLButtonElement>('button')].find(button =>
+          active.dataset.skillBranch ? button.dataset.skillBranch === active.dataset.skillBranch : button.title && button.title === active.title);
+        restored?.focus({ preventScroll: true });
+      }
       message.textContent = catalog.length ? '' : app.tr('noGlobalSkills');
       message.hidden = Boolean(catalog.length);
     } catch (error) {
       if (signal.aborted) return;
+      message.hidden = false;
       message.classList.add('danger');
       message.textContent = error instanceof Error ? error.message : String(error);
     } finally {

@@ -323,6 +323,8 @@ export function createComposer(app: Workbench, id: string | undefined, accepted:
     const rows: [Label, number | undefined][] = [['inputEstimate', turn?.estimate], ['inputBudget', turn?.inputBudget]];
     if (turn?.usage?.input !== undefined) rows.push(['providerInput', turn.usage.input]);
     if (turn?.usage?.total !== undefined) rows.push(['providerTotal', turn.usage.total]);
+    const unreported = turn?.usageAttempts?.filter(attempt => attempt.usage?.total === undefined).length;
+    if (unreported) rows.push(['providerUnreported', unreported]);
     const stats = element('dl');
     for (const [label, value] of rows) {
       stats.append(element('dt', '', app.tr(label)), element('dd', '', value === undefined ? '—' : tokenCount.format(value)));

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { execFile, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -96,6 +96,7 @@ async function fakeProvider(t, handler, title = () => text('')) {
 function text(value) {
   return [{ choices: [{ delta: { content: value } }] }, { choices: [{ delta: {}, finish_reason: 'stop' }] }];
 }
+const usageFrame = (input, output) => ({ choices: [], usage: { prompt_tokens: input, completion_tokens: output } });
 const permissionBlock = mode => `\n\n[CURRENT PERMISSION MODE]\n${mode}\n[/CURRENT PERMISSION MODE]`;
 const userText = content => content.replace(/\n\n\[CURRENT PERMISSION MODE\]\n(?:read-only|approval|full)\n\[\/CURRENT PERMISSION MODE\]$/u, '');
 const workspaceBlock = ({ id, name, path }) => [
@@ -221,6 +222,126 @@ test('a user message preempts an active goal check and stopping pauses checks be
   assert.equal(await runtime.dispatch('goal.show', { id }), null);
 });
 
+test('retrying a failed Goal turn resumes verification of the saved workbook and preserves the editor draft', async t => {
+  const { runtime, folder } = runtimeFixture(t);
+  const project = join(folder, 'test1');
+  mkdirSync(project);
+  const workspace = await runtime.dispatch('workspace.add', { name: 'test1', path: project });
+  const path = join(workspace.path, 'Goal proof.xlsx');
+  const invoke = async (name, input) => {
+    const result = await runtime.dispatch('tool.invoke', { name, input, workspace: workspace.id });
+    assert.equal(result.ok, true, result.text);
+    return result.value;
+  };
+  await invoke('document_create', { path });
+  const opened = await runtime.dispatch('document.open', { path, workspace: workspace.id, editor: true });
+  const editor = await runtime.dispatch('document.mode', { id: opened.id, edit: true });
+  const document = await runtime.dispatch('document.preview', { id: editor.id, view: 'xlsx-agent-ast', selector: { scope: 'overview' } });
+  const sheetId = document.content.xlsx.items[0].id;
+  const command = (revision, formula) => runtime.dispatch('document.command', {
+    id: editor.id, revision, command: { kind: 'sheet.setCell', sheet: sheetId, cell: 'A1', value: 139, formula: { kind: 'normal', text: formula } },
+  });
+  await command(editor.revision, '100+39');
+  const saved = await runtime.dispatch('document.save', { id: editor.id });
+  const savedBytes = readFileSync(path);
+  await command(saved.revision, '999');
+  let main = 0;
+  let checks = 0;
+  const url = await fakeProvider(t, body => {
+    if (!body.messages[0].content.startsWith('你负责核验主会话')) {
+      if (++main === 1) return response => {
+        response.writeHead(400, { 'content-type': 'application/json' });
+        response.end(JSON.stringify({ error: { message: 'Fixture request failed once' } }));
+      };
+      return [...text('Workbook saved.'), usageFrame(25, 5)];
+    }
+    const available = body.tools.map(item => item.function.name);
+    assert.ok(available.includes('document_read'));
+    assert.ok(!available.some(name => ['document_open', 'document_save', 'document_edit'].includes(name)));
+    if (body.messages.at(-1).role !== 'tool') {
+      checks += 1;
+      return [...called('document_read', { path: 'Goal proof.xlsx', xlsx: { scope: 'cell', sheetId, cell: 'A1' } }, 'verify-saved'),
+        usageFrame(15, 5)];
+    }
+    const result = JSON.parse(body.messages.at(-1).content);
+    assert.equal(result.ok, true, result.text);
+    assert.match(result.text, /"text":"100\+39"/u);
+    assert.doesNotMatch(result.text, /"text":"999"/u);
+    return [...called('goal_check_result', { outcome: 'complete', evidence: ['A1 contains the saved formula.'],
+      notes: ['The editor has a separate unsaved draft.'] }, 'finish-goal'), usageFrame(24, 6)];
+  });
+  await choose(runtime, url);
+  const { id } = await runtime.dispatch('session.new', { name: 'Verify saved workbook', workspace: workspace.id });
+  const input = await runtime.dispatch('message.send', { session: id, directive: 'goal', text: 'Verify the saved workbook formula.' });
+  const failed = await runtime.dispatch('message.wait', { requestId: input.requestId });
+  assert.equal(failed.turn.status, 'failed');
+  const blocked = await runtime.dispatch('session.show', { id });
+  assert.equal(blocked.goal.blockedTurnId, failed.turn.id);
+  const retry = await runtime.dispatch('message.retry', { session: id, turnId: failed.turn.id, requestId: randomUUID() });
+  assert.equal((await runtime.dispatch('message.wait', { requestId: retry.requestId })).turn.id, failed.turn.id);
+  const complete = await untilGoalState(runtime, id, item => item.goal?.status === 'complete');
+  assert.equal(complete.turns.length, 1);
+  assert.equal(complete.goal.blockedTurnId, undefined);
+  assert.equal(checks, 1);
+  const turn = complete.turns[0];
+  assert.deepEqual(turn.usage, { input: 25, output: 5, total: 30 });
+  assert.deepEqual(turn.usageAttempts.map(item => item.usage?.total), [undefined, 30]);
+  assert.deepEqual(turn.goalCheck.usage, { input: 39, output: 11, total: 50 });
+  assert.deepEqual(turn.goalCheck.usageAttempts.map(item => item.kind), ['goal-check', 'goal-check']);
+  assert.deepEqual(turn.goalCheck.result.notes, ['The editor has a separate unsaved draft.']);
+  assert.deepEqual(turn.goalCheck.result.gaps, []);
+  assert.deepEqual(readFileSync(path), savedBytes);
+  assert.equal(runtime.store.read().documents.length, 1);
+  assert.equal((await runtime.dispatch('document.status', { id: editor.id })).dirty, true);
+});
+
+test('external file, skill and prompt changes reach clients without a store write', async t => {
+  const { runtime, folder } = runtimeFixture(t);
+  await runtime.prepare();
+  const project = join(folder, 'test1');
+  const nested = join(project, 'docs');
+  mkdirSync(nested, { recursive: true });
+  const path = join(nested, '稿件.md');
+  writeFileSync(path, 'first');
+  const skill = join(runtime.store.paths.skills, 'outside-skill');
+  const prompt = join(runtime.store.paths.templates, 'Writing', 'Outside prompt');
+  mkdirSync(skill);
+  mkdirSync(prompt, { recursive: true });
+  writeFileSync(join(prompt, 'prompt.yaml'), 'id: outside-prompt\nname: Outside prompt\n');
+  const client = randomUUID();
+  const paths = [{ kind: 'directory', path: nested }, { kind: 'tree', path: project }, { kind: 'file', path },
+    { kind: 'directory', path: runtime.directory }];
+  const watch = paths.slice(0, -1).map(entry => entry.kind + ':' + entry.path);
+  const lease = await runtime.dispatch('runtime.observeFiles', { client, paths }, undefined, 'web');
+  assert.deepEqual(Object.keys(lease.paths).sort(), watch.sort());
+  assert.deepEqual((await runtime.dispatch('runtime.snapshot', { fileObserver: randomUUID() })).fileRevisions.paths, {});
+  const before = runtime.snapshot();
+  const cursors = [];
+  const stop = runtime.subscribe('web', cursor => cursors.push(cursor));
+  t.after(stop);
+  const replacement = join(nested, 'replacement.tmp');
+  writeFileSync(replacement, 'second');
+  renameSync(replacement, path);
+  writeFileSync(join(skill, 'SKILL.md'), '---\nname: Outside skill\ndescription: Added by another program.\n---\nInstructions.');
+  writeFileSync(join(prompt, 'PROMPT.en.md'), 'Updated externally.');
+  const deadline = wait();
+  for (;;) {
+    const snapshot = await runtime.dispatch('runtime.snapshot', { fileObserver: client }, deadline, 'web');
+    const change = snapshot.fileRevisions;
+    if (change.skills > before.fileRevisions.skills && change.templates > before.fileRevisions.templates
+      && watch.every(key => change.paths[key] > lease.paths[key])) {
+      assert.equal(snapshot.revision, before.revision);
+      assert.ok(cursors.some(cursor => cursor.sequence > before.cursor.sequence));
+      assert.equal(snapshot.templates.find(item => item.id === 'outside-prompt').variants[0].language, 'en');
+      break;
+    }
+    await delay(25, undefined, { signal: deadline });
+  }
+  assert.ok((await runtime.dispatch('skill.list', { scope: 'global' })).some(item => item.name === 'Outside skill'));
+  await runtime.dispatch('runtime.observeFiles', { client, paths: [] }, undefined, 'web');
+  assert.deepEqual((await runtime.dispatch('runtime.snapshot', { fileObserver: client })).fileRevisions.paths, {});
+});
+
 test('live generation failures stay out of history and a retry reuses the committed tool checkpoint', async t => {
   const { runtime, folder } = runtimeFixture(t);
   const workspace = await runtime.dispatch('workspace.add', { name: 'test1', path: folder });
@@ -329,14 +450,14 @@ test('a truncated DeepSeek step grows its budget and keeps the committed tool re
   const requests = [];
   const url = await fakeProvider(t, body => {
     requests.push(body);
-    if (requests.length === 1) return called('file_write', { path: 'budget.txt', mode: 'create', content: 'one write' });
+    if (requests.length === 1) return [...called('file_write', { path: 'budget.txt', mode: 'create', content: 'one write' }), usageFrame(40, 10)];
     if (requests.length === 2) return [
       { choices: [{ delta: { content: 'Partial', tool_calls: [{ index: 0, id: 'partial', function: {
         name: 'file_write', arguments: '{"path":"must-not-exist.txt"',
       } }] }, finish_reason: 'length' }] },
       { choices: [], usage: { prompt_tokens: 26_000, completion_tokens: 65_536 } },
     ];
-    return text('Completed after budget recovery.');
+    return [...text('Completed after budget recovery.'), usageFrame(60, 10), usageFrame(60, 10)];
   });
   await runtime.dispatch('provider.set', { id: 'ds', presetId: 'deepseek', url });
   await runtime.dispatch('model.use', { provider: 'ds', modelId: 'deepseek-flash' });
@@ -349,6 +470,8 @@ test('a truncated DeepSeek step grows its budget and keeps the committed tool re
   assert.equal(finished.turn.steps[0].tools.length, 1);
   assert.equal(finished.turn.steps[0].tools[0].result.ok, true);
   assert.equal(finished.turn.steps[1].text, 'Completed after budget recovery.');
+  assert.deepEqual(finished.turn.usage, { input: 26_100, output: 65_556, total: 91_656 });
+  assert.deepEqual(finished.turn.usageAttempts.map(item => item.usage.total), [50, 91_536, 70]);
   assert.deepEqual(requests.map(body => body.max_completion_tokens), [65_536, 65_536, 131_072]);
   assert.deepEqual(requests[2].messages, requests[1].messages);
   assert.equal(readFileSync(join(folder, 'budget.txt'), 'utf8'), 'one write');

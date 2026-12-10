@@ -214,10 +214,16 @@ export interface AssistantStep {
 export interface SupplementStep { kind: 'supplement'; input: Input }
 export type Step = AssistantStep | SupplementStep;
 export interface Usage { input?: number; output?: number; total?: number }
+export interface ModelUsageAttempt {
+  id: string;
+  kind: 'conversation' | 'compression' | 'goal-check';
+  usage?: Usage;
+}
 export interface GoalCheckResult {
   outcome: 'complete' | 'continue' | 'blocked';
   evidence: string[];
   gaps: string[];
+  notes?: string[];
 }
 export interface GoalCheck {
   sessionId: string;
@@ -225,6 +231,8 @@ export interface GoalCheck {
   status: 'running' | 'complete' | 'stopped' | 'failed';
   result?: GoalCheckResult;
   steps?: Step[];
+  usage?: Usage;
+  usageAttempts?: ModelUsageAttempt[];
 }
 export interface SessionGoal {
   id: string;
@@ -232,6 +240,7 @@ export interface SessionGoal {
   status: 'active' | 'paused' | 'blocked' | 'complete';
   checkSessionId?: string;
   checkingTurnId?: string;
+  blockedTurnId?: string;
   reason?: string;
 }
 export interface Turn {
@@ -247,6 +256,7 @@ export interface Turn {
   estimate?: number;
   inputBudget?: number;
   usage?: Usage;
+  usageAttempts?: ModelUsageAttempt[];
   retryRequestId?: string;
   goalId?: string;
   goalCheck?: GoalCheck;
@@ -439,6 +449,7 @@ export interface ContextOptions {
   onDelta?: (text: string) => void;
   onReasoning?: (fullText: string) => void;
   onModelProgress?: (outputStarted?: boolean) => void;
+  onUsage?: (attempt: Omit<ModelUsageAttempt, 'kind'>) => void;
   signal: AbortSignal;
 }
 

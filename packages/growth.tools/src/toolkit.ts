@@ -14,7 +14,8 @@ import type { EntryName } from '@mokrew/contracts/entries';
 import { inside, StaleToolError, validateToolInput } from '@mokrew/contracts/tool';
 
 type Args = Record<string, unknown>;
-const goalTools = new Set(['goal_read_parent_turns', 'goal_check_result', 'file_list', 'file_inspect', 'file_read', 'file_search', 'image_view', 'terminal_run']);
+const goalTools = new Set(['goal_read_parent_turns', 'goal_check_result', 'file_list', 'file_inspect', 'file_read', 'file_search',
+  'image_view', 'document_read', 'document_render', 'terminal_run']);
 type EditorAccess = { mode: 'read' | 'write'; source?: string; workspaceOnly?: boolean; recursive?: boolean; followTargetSymlink?: boolean };
 
 export const toolOperations = {

@@ -159,6 +159,7 @@ async function sessionContent(context: Context, input: Input) {
     supplements: turn.steps.flatMap(step => step.kind === 'supplement'
       ? [{ input: step.input.text, references: step.input.references }] : []),
     reply: replyText(turn), goalCheck: turn.goalCheck, source: turn.input.source.kind,
+    usage: turn.usage, usageAttempts: turn.usageAttempts,
   }));
   return show(content, content.map(entry => {
     const details = ['第 ' + entry.number + ' 轮 · ' + stateLabel(entry.state), entry.source === 'goal' ? '目标续跑' : '请求', entry.input];
@@ -167,12 +168,17 @@ async function sessionContent(context: Context, input: Input) {
       details.push('补充请求', supplement.input, ...supplement.references.map(ref => '引用  ' + referenceDescription(ref)));
     }
     if (entry.reply) details.push('回复', entry.reply);
+    if (entry.usage?.total !== undefined) details.push('已知本轮用量  ' + entry.usage.total);
+    const missing = entry.usageAttempts?.filter(attempt => attempt.usage?.total === undefined).length;
+    if (missing) details.push('用量未完整报告的请求  ' + missing);
     if (entry.goalCheck) {
       const { status, result } = entry.goalCheck;
       details.push('目标检查 · ' + (result?.outcome === 'complete' ? '已达成' : result?.outcome === 'continue' ? '还有差距'
         : result?.outcome === 'blocked' ? '待处理' : stateLabel(status)));
       if (result?.evidence.length) details.push(...result.evidence.map(item => '证据  ' + item));
       if (result?.gaps.length) details.push(...result.gaps.map(item => '差距  ' + item));
+      if (result?.notes?.length) details.push(...result.notes.map(item => '备注  ' + item));
+      if (entry.goalCheck.usage?.total !== undefined) details.push('目标检查用量  ' + entry.goalCheck.usage.total);
     }
     return details.join('\n');
   }).join('\n\n'));

@@ -1,6 +1,6 @@
 import type { ContextBuilder } from './context.js';
 import type { Models } from '@mokrew/growth.models/models';
-import type { ContextOptions, ModelSelection, Session } from '@mokrew/contracts/schema';
+import type { ContextOptions, ModelSelection, ModelUsageAttempt, Session } from '@mokrew/contracts/schema';
 import { sessionPermissionMode, turnEntry } from '@mokrew/contracts/schema';
 import { DiagnosticError, diagnosticMessage } from '@mokrew/contracts/diagnostics';
 import { ModelLimitError } from '@mokrew/contracts/model-providers';
@@ -23,6 +23,7 @@ export class Agent {
     ready: (context: Awaited<ReturnType<ContextBuilder['build']>>) => void,
     output: Pick<ContextOptions, 'onDelta' | 'onReasoning' | 'budget'>,
     onRetry?: () => void,
+    onUsage?: (attempt: ModelUsageAttempt) => void,
   ) {
     let target: ReturnType<Models['prepareRequest']>;
     try { target = this.models.prepareRequest(selection) }
@@ -40,7 +41,9 @@ export class Agent {
       const { inputBudget } = target.budget({ outputTokens });
       const { tools, bindings } = await this.catalogue.requestCatalogue({ mode, session, entry, inputBudget }, signal);
       const context = await this.context.build(session, selection, target, tools, signal, async options => {
-        const reply = await requestModelAttempt(target.request, options);
+        const reply = await requestModelAttempt(target.request, {
+          ...options, onUsage: onUsage && (attempt => onUsage({ ...attempt, kind: 'compression' })),
+        });
         if (reply.usage?.input !== undefined) {
           estimates.compression = calibrate(estimates.compression, estimate(options.system, options.messages, options.tools), reply.usage.input);
         }
@@ -60,6 +63,7 @@ export class Agent {
       try {
         const reply = await requestModelAttempt(target.request, {
           select: selection, system: context.system, messages: context.messages, tools, signal, ...output, budget: context.outputBudget,
+          onUsage: onUsage && (attempt => onUsage({ ...attempt, kind: session.goalChecker ? 'goal-check' : 'conversation' })),
         }, onRetry);
         estimates.conversation = calibrate(estimates.conversation, size, reply.usage?.input);
         return { ...reply, calls: reply.calls.map(call => ({ ...call, binding: bindings.get(call.name) })) };

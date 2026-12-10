@@ -5,7 +5,7 @@ import { confirmSubmission, goalCheckLabel, withoutSubmission } from '@mokrew/wo
 import type { TurnDiagnostic } from '@mokrew/workbench/session-ui';
 import { sessionTreeRows } from '@mokrew/workbench/workbench';
 import type { Tab } from '@mokrew/workbench/workbench';
-import { button, cursor, element, icon, updateIconButton } from './dom.js';
+import { button, cursor, element, icon, syncChildren, updateIconButton } from './dom.js';
 import type { Anchor, MenuAction } from './dom.js';
 import type { Panel } from './panels.js';
 import type { Workbench } from './web.js';
@@ -249,16 +249,6 @@ interface ThoughtView {
   element: HTMLElement;
   update: (text: string, live: boolean) => void;
   dispose: () => void;
-}
-
-function syncChildren(parent: HTMLElement, children: HTMLElement[]): void {
-  const visible = new Set(children);
-  for (const child of [...parent.children]) if (!visible.has(child as HTMLElement)) child.remove();
-  let next = parent.firstElementChild;
-  for (const child of children) {
-    if (child === next) next = next.nextElementSibling;
-    else parent.insertBefore(child, next);
-  }
 }
 
 function disposeTurn(turn: TurnView, current?: TurnView): void {
@@ -640,7 +630,12 @@ export function createSessionView(app: Workbench, tab: Tab, host: HTMLElement): 
           summary.append(icon('target'), element('span', '', app.tr('goalCheck')),
             element('span', 'conversation-goal-status', app.tr(goalCheckLabel(check))), icon('chevron-down'));
           const detail = element('div', 'conversation-goal-detail');
-          for (const [label, items] of [['goalEvidence', check.result?.evidence], ['goalGaps', check.result?.gaps]] as const) {
+          if (check.usage?.total !== undefined) {
+            detail.append(element('span', 'muted', app.tr('goalUsage') + ' · ' + check.usage.total.toLocaleString(app.language)));
+          }
+          const missing = check.usageAttempts?.filter(attempt => attempt.usage?.total === undefined).length;
+          if (missing) detail.append(element('span', 'muted', app.tr('providerUnreported') + ' · ' + missing));
+          for (const [label, items] of [['goalEvidence', check.result?.evidence], ['goalGaps', check.result?.gaps], ['goalNotes', check.result?.notes]] as const) {
             if (!items?.length) continue;
             const list = element('ul');
             list.append(...items.map(text => element('li', '', text)));

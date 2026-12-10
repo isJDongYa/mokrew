@@ -17,13 +17,14 @@ const psNames: Record<string, string> = {
   'get-content': 'Get-Content', gc: 'Get-Content', cat: 'Get-Content', type: 'Get-Content',
   'get-item': 'Get-Item', gi: 'Get-Item', 'test-path': 'Test-Path', 'resolve-path': 'Resolve-Path',
   'get-date': 'Get-Date', 'get-command': 'Get-Command', gcm: 'Get-Command',
+  'get-culture': 'Get-Culture', 'get-uiculture': 'Get-UICulture',
   'select-object': 'Select-Object', select: 'Select-Object', 'select-string': 'Select-String', sls: 'Select-String',
   'sort-object': 'Sort-Object', sort: 'Sort-Object', 'where-object': 'Where-Object', where: 'Where-Object',
   'get-process': 'Get-Process', gps: 'Get-Process',
   'measure-object': 'Measure-Object', measure: 'Measure-Object', 'write-output': 'Write-Output',
   echo: 'Write-Output', 'out-string': 'Out-String', 'get-filehash': 'Get-FileHash',
 };
-const psUtility = new Set(['Get-Date', 'Select-Object', 'Select-String', 'Sort-Object',
+const psUtility = new Set(['Get-Date', 'Get-Culture', 'Get-UICulture', 'Select-Object', 'Select-String', 'Sort-Object',
   'Measure-Object', 'Write-Output', 'Out-String', 'Get-FileHash']);
 const cmdBuiltins = new Set(['cd', 'chdir', 'dir', 'type', 'ver', 'echo', 'echo.', 'cls']);
 const shellUtilities = new Set(['where', 'where.exe', 'whoami', 'whoami.exe', 'hostname', 'hostname.exe', 'findstr', 'findstr.exe']);

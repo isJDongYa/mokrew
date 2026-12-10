@@ -642,6 +642,8 @@ class Tui {
       ...(turn?.estimate !== undefined ? [this.tr('inputEstimate') + ' · ' + turn.estimate] : []),
       ...(turn?.inputBudget !== undefined ? [this.tr('inputBudget') + ' · ' + turn.inputBudget] : []),
       ...(turn?.usage?.total !== undefined ? [this.tr('actualUsage', { count: turn.usage.total })] : []),
+      ...(turn?.usageAttempts?.some(attempt => attempt.usage?.total === undefined)
+        ? [this.tr('providerUnreported') + ' · ' + turn.usageAttempts.filter(attempt => attempt.usage?.total === undefined).length] : []),
     ];
     this.textDialog(this.tr('inputDetails'), items);
   }
