@@ -163,9 +163,9 @@
 .markdown-diagram-frame { display: grid; min-block-size: 94px; place-items: center; padding: 24px }
 .markdown-content .markdown-diagram { display: block; max-inline-size: 100%; block-size: auto }
 .markdown-diagram-status { color: var(--markdown-code-label) }
-.markdown-math-surface { max-inline-size: 100%; overflow-x: auto }
+.markdown-math-surface { max-inline-size: 100%; overflow: auto hidden }
 .markdown-content .katex { font-size: 1em }
-.markdown-content .katex-display { inline-size: max-content; min-inline-size: 100%; margin: 0; padding-block: .15em .35em }
+.markdown-content .katex-display { inline-size: max-content; min-inline-size: 100%; margin: 0; padding-block: .25em .5em }
 .markdown-math-invalid { white-space: pre-wrap; overflow-wrap: anywhere }
 .markdown-content .markdown-math-invalid > code { color: var(--danger) }
 .markdown-table { overflow-x: auto }

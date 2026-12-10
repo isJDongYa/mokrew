@@ -36,11 +36,14 @@ const caret = '^'.charCodeAt(0);
 const tilde = '~'.charCodeAt(0);
 const backslash = '\\'.charCodeAt(0);
 const space = ' '.charCodeAt(0);
+const openingBrace = '{'.charCodeAt(0);
+const closingBrace = '}'.charCodeAt(0);
 const inlineDelimiters = new Set([..."`$<[]"].map(character => character.charCodeAt(0)));
 
 const tokenizeScript: Tokenizer = function (effects, ok, nok) {
   const previous = this.previous;
   let marker: Code;
+  let braceDepth: number | undefined;
 
   return function start(code) {
     if (code === previous) return nok(code);
@@ -51,18 +54,31 @@ const tokenizeScript: Tokenizer = function (effects, ok, nok) {
   };
 
   function first(code: Code) {
-    return code === marker ? nok(code) : content(code);
+    if (code === marker) return nok(code);
+    // A caret within a TeX exponent cannot terminate a Markdown superscript.
+    if (marker === caret && code === openingBrace) braceDepth = 0;
+    return content(code);
   }
 
   function content(code: Code) {
     if (code === null || code <= space || inlineDelimiters.has(code)) return nok(code);
     effects.consume(code);
-    if (code === marker) return end;
+    if (braceDepth !== undefined) {
+      if (code === openingBrace) braceDepth += 1;
+      if (code === closingBrace && --braceDepth === 0) return closeBracedScript;
+    } else if (code === marker) return end;
     return code === backslash ? escape : content;
   }
 
+  function closeBracedScript(code: Code) {
+    if (code !== marker) return nok(code);
+    effects.consume(code);
+    return end;
+  }
+
   function escape(code: Code) {
-    if (code !== marker && code !== backslash && code !== space) return content(code);
+    const escapedBrace = braceDepth !== undefined && (code === openingBrace || code === closingBrace);
+    if (code !== marker && code !== backslash && code !== space && !escapedBrace) return content(code);
     effects.consume(code);
     return content;
   }

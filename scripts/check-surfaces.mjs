@@ -84,6 +84,11 @@ try {
   const changedToolFile = join(home, 'tool-fixtures', 'zz-tool-changes.txt');
   writeFileSync(changedToolFile, 'Change this line.\n');
   const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="120" height="48"><rect width="120" height="48" fill="tomato"/></svg>';
+  const shortFormula = '\\frac{\\partial f}{\\partial x} = 2\\sqrt{a}x';
+  const wideFormula = Array.from({ length: 48 }, (_, index) => 'a_{' + index + '}').join(' + ');
+  const matrix = ['\\begin{matrix}', 'a & b \\\\', 'c & d', '\\end{matrix}'].join('\n');
+  const bracketedArray = ['\\left(', '\\begin{array}{cc}', '1 & 0 \\\\', '0 & 1', '\\end{array}', '\\right)'].join('\n');
+  const nestedExponent = 'e^{x^{2}+y^{2}}';
   writeFileSync(join(home, 'reading-preview.md'), [
     '# Editor preview', '', '[[目录]]', '', '[最后一节](#最后一节)', '',
     '## Usage', '', '> A compact editor preview.', '',
@@ -96,6 +101,13 @@ try {
     'K = \\frac{1}{2}mv^2', '',
     '$$y^2 + 1$$', '', '> ```math', '> z_1', '> ```', '',
     '> \\[', '> q^2', '> \\]', '',
+    shortFormula, '', '$$', wideFormula, '$$', '',
+    matrix, '', bracketedArray, '',
+    '多层上标：' + nestedExponent, '',
+    '绝对值：$\\left\\frac{dx}{dy} \\right', '$', '',
+    '范数：$\\left\\\\vec{v} \\right\\', '$', '',
+    'A braced superscript x^{ab}^.', '',
+    '\\begin{matrix}', 'This is an unfinished example.', '',
     'Costs $5 and $10.', '', '    user_config = dev_value', '',
     'Invalid formula \\(\\unknownFixtureMath{x}\\).', '',
     'A footnote reference[^surface].', '', '[^surface]: Shared preview note.', '',
@@ -804,15 +816,40 @@ try {
     return pre.scrollWidth > pre.clientWidth && paper.parentElement.scrollWidth <= paper.parentElement.clientWidth;
   })()`), 'long Markdown source scrolls within its code block');
   assert.equal(await evaluate(`${article}.querySelectorAll('input[type=checkbox]:disabled').length`), 2);
-  assert.equal(await evaluate(`${article}.querySelectorAll('.katex').length`), 8);
+  assert.equal(await evaluate(`${article}.querySelectorAll('.katex').length`), 15);
   assert.ok(await evaluate(`(() => {
     const paper = ${article};
     const math = [...paper.querySelectorAll('.markdown-math-block')];
-    return math.length === 6 && paper.querySelectorAll('blockquote .katex-display').length === 2
+    return math.length === 10 && paper.querySelectorAll('blockquote .katex-display').length === 2
       && paper.textContent.includes('Costs $5 and $10.')
       && [...paper.querySelectorAll('.markdown-code-block pre')].some(block => block.textContent.includes('user_config = dev_value'))
       && paper.querySelector('.markdown-math-invalid').textContent.includes('unknownFixtureMath');
   })()`));
+  const repairedExpressions = [nestedExponent, '\\left|\\frac{dx}{dy} \\right|', '\\left\\|\\vec{v} \\right\\|'];
+  assert.deepEqual(await evaluate(`(() => {
+    const paper = ${article};
+    const sources = [...paper.querySelectorAll('.markdown-math-inline annotation')].map(node => node.textContent);
+    return sources.filter(source => ${JSON.stringify(repairedExpressions)}.includes(source));
+  })()`), repairedExpressions, 'nested exponents and incomplete delimiters render inline');
+  assert.ok(await evaluate(`(() => {
+    const paper = ${article};
+    const surfaces = [...paper.querySelectorAll('.markdown-math-surface')];
+    const formula = source => surfaces.find(surface => surface.querySelector('annotation')?.textContent === source);
+    const matrices = ${JSON.stringify([matrix, bracketedArray])}.map(source => formula(source));
+    return matrices.every(surface => surface?.querySelectorAll('mtable mtr').length === 2)
+      && [...paper.querySelectorAll('p sup')].some(sup => sup.textContent === '{ab}')
+      && [...paper.querySelectorAll('p')].some(p => p.textContent.includes('This is an unfinished example.'));
+  })()`), 'complete matrix environments render while braced scripts and ordinary prose retain their syntax');
+  assert.ok(await evaluate(`(() => {
+    const surfaces = [...${article}.querySelectorAll('.markdown-math-surface')];
+    const formula = source => surfaces.find(surface => surface.querySelector('annotation')?.textContent === source);
+    const short = formula(${JSON.stringify(shortFormula)});
+    const wide = formula(${JSON.stringify(wideFormula)});
+    if (!short || !wide || short.scrollWidth !== short.clientWidth || short.scrollHeight !== short.clientHeight
+      || wide.scrollWidth <= wide.clientWidth) return false;
+    wide.scrollLeft = wide.scrollWidth;
+    return wide.scrollLeft > 0;
+  })()`), 'formulas that fit have no scrollbar and wide formulas can scroll horizontally');
   await evaluate(`${article}.querySelector('[data-footnote-ref]').click()`);
   assert.ok(await evaluate(`document.activeElement.textContent.includes('Shared preview note')`));
   assert.equal(await evaluate(`${article}.querySelector('[data-footnotes] h2').textContent`), '脚注');

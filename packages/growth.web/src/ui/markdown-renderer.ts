@@ -2,6 +2,7 @@ import { button, element, updateIconButton } from './dom.js';
 import { bindMarkdownAssets } from './markdown-assets.js';
 import type { MarkdownFile } from './markdown-assets.js';
 import { highlightMarkdownCode, markdownHtml } from './markdown-engine.js';
+import { mathExpressionForRender } from './markdown-math.js';
 import type { Workbench } from './web.js';
 import { fontFamily, loadFont, readingSizeChanged } from './typography.js';
 
@@ -213,7 +214,7 @@ export function renderMarkdown(app: Workbench, text: string, options: MarkdownOp
       const source = code.textContent?.trim() ?? '';
       const displayMode = code.classList.contains('math-display');
       const rendered = displayMode ? element('div', 'markdown-math-surface') : element('span', 'markdown-math-inline');
-      const expression = source.replace(/^\\begin\{multline\*?\}([\s\S]*)\\end\{multline\*?\}$/u, '\\begin{gathered}$1\\end{gathered}');
+      const expression = mathExpressionForRender(source);
       try { katex.render(expression, rendered, { displayMode, output: 'htmlAndMathml', strict: 'ignore', trust: false }) }
       catch {
         rendered.classList.add('markdown-math-invalid');

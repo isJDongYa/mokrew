@@ -52,17 +52,6 @@ function transformLineOutsideCodeSpans(line: string, transform: (segment: string
   return result;
 }
 
-function hasBareBlockMathEnvironment(text: string): boolean {
-  const beginMatches = text.matchAll(/\\begin\{([^}]+)\}/g);
-  for (const match of beginMatches) {
-    if (BARE_BLOCK_MATH_ENVIRONMENTS.has(match[1] ?? '')) {
-      return true;
-    }
-  }
-
-  return false;
-}
-
 function isMarkdownStructuralLine(line: string): boolean {
   return /^#{1,6}\s/.test(line)
     || /^>\s?/.test(line)
@@ -73,9 +62,7 @@ function isMarkdownStructuralLine(line: string): boolean {
 
 const mathScript = /\b[A-Za-z][_^](?:\d|\{|[A-Za-z]\b)|\^\{/u;
 
-function looksLikeBareMathLine(line: string): boolean {
-  const trimmed = line.trim();
-
+function looksLikeBareMathLine(trimmed: string, insideEnvironment: boolean): boolean {
   if (!trimmed
     || trimmed.includes('`')
     || trimmed.includes('$')
@@ -87,22 +74,15 @@ function looksLikeBareMathLine(line: string): boolean {
     return false;
   }
 
-  const hasStrongMathSignal = hasBareBlockMathEnvironment(trimmed)
-    || /\\[A-Za-z]+/.test(trimmed)
-    || mathScript.test(trimmed)
-    || /[=]/.test(trimmed)
-    || /[{}]/.test(trimmed);
-
-  if (!hasStrongMathSignal) {
+  const hasCommand = /\\[A-Za-z]+/.test(trimmed);
+  const hasScript = mathScript.test(trimmed);
+  const hasCells = insideEnvironment && /&|\\\\/u.test(trimmed);
+  if (!insideEnvironment && !hasCommand && !hasScript && !/[={}]/u.test(trimmed)) {
     return false;
   }
 
   const plainWordCount = (trimmed.match(/\b[A-Za-z]{2,}\b/g) ?? []).length;
-  if (!/\\[A-Za-z]+/.test(trimmed) && !mathScript.test(trimmed) && plainWordCount > 1) {
-    return false;
-  }
-
-  return true;
+  return hasCommand || hasScript || hasCells || plainWordCount <= 1;
 }
 
 function looksLikeBareInlineMath(text: string): boolean {
@@ -130,22 +110,12 @@ function looksLikeBareInlineMath(text: string): boolean {
   return /\\[A-Za-z]+/.test(trimmed) || mathScript.test(trimmed) || plainWordCount <= 2;
 }
 
-function normalizeMalformedInlineMathExpression(expression: string): string {
-  let normalized = expression.trim();
-
-  if (/^\\left\\(?:frac|dfrac|tfrac|sqrt)/.test(normalized) && /\\right\s*$/.test(normalized)) {
-    normalized = normalized
-      .replace(/^\\left/, '\\left|')
-      .replace(/\\right\s*$/, '\\right|');
-  }
-
-  if (/^\\left\\\\[A-Za-z]+/.test(normalized) && /\\right\\\s*$/.test(normalized)) {
-    normalized = normalized
-      .replace(/^\\left/, '\\left\\|')
-      .replace(/\\right\\\s*$/, '\\right\\|');
-  }
-
-  return normalized;
+export function mathExpressionForRender(source: string): string {
+  // Recover missing bars in pasted math, including expressions already parsed by remark.
+  return source
+    .replace(/^\\left(\\(?:frac|dfrac|tfrac|sqrt)\b[\s\S]*?)\s*\\right$/u, '\\left|$1 \\right|')
+    .replace(/^\\left\\(\\[A-Za-z]+[\s\S]*?)\s*\\right\\$/u, '\\left\\|$1 \\right\\|')
+    .replace(/^\\begin\{multline\*?\}([\s\S]*)\\end\{multline\*?\}$/u, '\\begin{gathered}$1\\end{gathered}');
 }
 
 function replaceInlineMathDelimiters(line: string): string {
@@ -216,11 +186,16 @@ function normalizeBareMathEnvironmentParagraph(lines: string[]): string[] {
 
 function isBareMathParagraph(lines: string[]): boolean {
   const trimmedLines = lines.map((line) => line.trim()).filter(Boolean);
-  if (trimmedLines.length === 0 || trimmedLines.some((line) => line === '$$' || line.startsWith('$$') || line.endsWith('$$'))) {
-    return false;
-  }
-
-  return trimmedLines.every((line) => looksLikeBareMathLine(line));
+  const environments: string[] = [];
+  return trimmedLines.length > 0 && trimmedLines.every(line => {
+    if (!looksLikeBareMathLine(line, environments.length > 0)) return false;
+    for (const [, boundary, name = ''] of line.matchAll(/(?<!\\)\\(begin|end)\{([^{}]+)\}/gu)) {
+      if (!BARE_BLOCK_MATH_ENVIRONMENTS.has(name)) continue;
+      if (boundary === 'begin') environments.push(name);
+      else if (environments.pop() !== name) return false;
+    }
+    return true;
+  }) && environments.length === 0;
 }
 
 function normalizeTextMathDelimiters(content: string): string {
@@ -231,7 +206,7 @@ function normalizeTextMathDelimiters(content: string): string {
 
   const normalizedInlineBlocks = normalizedBlocks.replace(
     /(?<!\$)\$((?=[^$\n]*\\)[^$\n][\s\S]*?)\n\$(?!\$)/g,
-    (_match, expression: string) => `$${normalizeMalformedInlineMathExpression(expression)}$`,
+    (_match, expression: string) => `$${expression.trim()}$`,
   );
 
   const lines = normalizedInlineBlocks.split('\n');
