@@ -9,7 +9,6 @@
   --line: color-mix(in srgb, var(--text) 17%, var(--chrome));
   --secondary: color-mix(in srgb, var(--text) 78%, var(--canvas));
   --muted: color-mix(in srgb, var(--text) 67%, var(--canvas));
-  --focus: var(--accent);
   --accent-fill: color-mix(in srgb, var(--focus) 16%, var(--chrome));
   --action: #f2b269;
   --action-ink: #281b0f;
@@ -21,25 +20,19 @@
   --control-size: 32px;
   --scrollbar-size: 10px;
   --scrollbar-inset: 3px;
+  --scrollbar-thumb: color-mix(in srgb, var(--text) 24%, transparent);
+  --scrollbar-hover: color-mix(in srgb, var(--text) 46%, transparent);
+  --scrollbar-active: color-mix(in srgb, var(--text) 64%, transparent);
   --ui-ease: cubic-bezier(.2, .75, .22, 1);
   --popup-shadow: 0 8px 24px rgb(0 0 0 / .28);
 }
 :root[data-theme="light"] {
   --muted: color-mix(in srgb, var(--text) 67%, var(--canvas));
-  --focus: #a45608;
   --action: #9e4d13;
   --action-ink: #fff;
   --warning-fill: #fff5e4;
   --warning-stroke: #d6ac6f;
   --popup-shadow: 0 8px 24px rgb(35 49 68 / .14);
-}
-:where(:root, .markdown-mermaid pre) {
-  --scrollbar-thumb: color-mix(in srgb, var(--scrollbar-ink, var(--text)) 24%, transparent);
-  --scrollbar-hover: color-mix(in srgb, var(--scrollbar-ink, var(--text)) 46%, transparent);
-  --scrollbar-active: color-mix(in srgb, var(--scrollbar-ink, var(--text)) 64%, transparent);
-}
-:where(.markdown-mermaid pre) {
-  --scrollbar-ink: #d7dadf;
 }
 @media (pointer: coarse) {
   :root { --scrollbar-size: 14px; --scrollbar-inset: 4px }

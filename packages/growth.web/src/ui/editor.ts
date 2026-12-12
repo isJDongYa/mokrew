@@ -10,6 +10,7 @@ import { say } from '@mokrew/workbench/workbench-ui';
 import { tabKey } from '@mokrew/workbench/workbench';
 import type { Tab } from '@mokrew/workbench/workbench';
 import { button, element, updateIconButton } from './dom.js';
+import { languageForExtension } from './code-languages.js';
 import { csvDecorations } from './csv-alignment.js';
 import { renderMarkdown } from './markdown-renderer.js';
 import type { RenderedMarkdown } from './markdown-renderer.js';
@@ -78,15 +79,6 @@ function monaco(): Promise<MonacoApi> {
   });
 }
 
-const languages: Record<string, [string, string]> = {
-  ts: ['typescript', 'TypeScript'], tsx: ['typescript', 'TypeScript JSX'], js: ['javascript', 'JavaScript'],
-  jsx: ['javascript', 'JavaScript JSX'], mjs: ['javascript', 'JavaScript'], cjs: ['javascript', 'JavaScript'],
-  py: ['python', 'Python'], rs: ['rust', 'Rust'], json: ['json', 'JSON'], jsonc: ['json', 'JSON with Comments'],
-  md: ['markdown', 'Markdown'], markdown: ['markdown', 'Markdown'], html: ['html', 'HTML'], css: ['css', 'CSS'],
-  scss: ['scss', 'SCSS'], sh: ['shell', 'Shell'], bash: ['shell', 'Shell'], yaml: ['yaml', 'YAML'], yml: ['yaml', 'YAML'],
-  toml: ['ini', 'TOML'], ini: ['ini', 'INI'], go: ['go', 'Go'], java: ['java', 'Java'], xml: ['xml', 'XML'], svg: ['xml', 'SVG'],
-  sql: ['sql', 'SQL'], swift: ['swift', 'Swift'], c: ['c', 'C'], cpp: ['cpp', 'C++'],
-};
 function registeredLanguage(path: string, installed: MonacoLanguages.ILanguageExtensionPoint[]) {
   const lower = path.replaceAll('\\', '/').toLowerCase();
   const name = lower.split('/').at(-1)!;
@@ -120,7 +112,7 @@ export function createEditorPanel(app: Workbench, tab: Tab, host: HTMLElement): 
   const name = tab.name.toLowerCase();
   const suffix = name.lastIndexOf('.');
   const extension = suffix >= 0 ? name.slice(suffix + 1) : '';
-  let [language, languageName] = languages[extension] ?? ['plaintext', app.tr('text')];
+  let [language, languageName] = languageForExtension(extension) ?? ['plaintext', app.tr('text')];
   let wrapByDefault = (suffix > 0 && readingExtensions.has(extension)) || (suffix < 0 && !codeNames.has(name));
   const isCsv = extension === 'csv';
   const previewFormat = extension === 'svg' ? 'svg' : language === 'markdown' ? 'markdown' : undefined;

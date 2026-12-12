@@ -70,7 +70,7 @@ try {
     '| Area | Result |', '| --- | --- |', '| Documents | Checked |', '',
     '- [x] Checked the workbench', '', 'Inline $a^2$ and literal `$price$`.', '',
     ...inlineExtensions,
-    '```ts', previewCode, '```', '', '```mermaid', 'flowchart LR', '  Draft --> Review', '```', '',
+    '```ts', previewCode, '```', '', '```mermaid', 'flowchart LR', '  draft_text[Draft] --> review_text[Review]', '```', '',
     '#### Next step', '', 'Verify the saved changes.',
   ].join('\n');
   const toolCommand = [
@@ -90,7 +90,7 @@ try {
   const bracketedArray = ['\\left(', '\\begin{array}{cc}', '1 & 0 \\\\', '0 & 1', '\\end{array}', '\\right)'].join('\n');
   const nestedExponent = 'e^{x^{2}+y^{2}}';
   writeFileSync(join(home, 'reading-preview.md'), [
-    '# Editor preview', '', '[[目录]]', '', '[最后一节](#最后一节)', '',
+    '# Editor preview', '', '*Reading notes*', '', '[[目录]]', '', '[最后一节](#最后一节)', '',
     '## Usage', '', '> A compact editor preview.', '',
     '| Input | Count |', '| --- | ---: |', '| Document | 26 |', '',
     '- [x] Read the notes', '- [ ] Apply the edits', '',
@@ -370,6 +370,18 @@ try {
   const browserLayout = JSON.stringify(changeWindowLayout(initialWindowLayout(), { type: 'show', window: 'browser' }));
   const layoutKey = 'mokrew:' + runtime.snapshot().tree + ':window-layout';
   await call('Page.enable');
+  // The workbench permits SVG blobs as images only. Inspect them at creation time.
+  await call('Page.addScriptToEvaluateOnNewDocument', { source: `(() => {
+    const create = URL.createObjectURL;
+    const revoke = URL.revokeObjectURL;
+    const diagrams = window.testDiagrams = new Map();
+    URL.createObjectURL = blob => {
+      const url = create(blob);
+      if (blob.type === 'image/svg+xml') diagrams.set(url, blob);
+      return url;
+    };
+    URL.revokeObjectURL = url => { diagrams.delete(url); revoke(url) };
+  })()` });
   const { identifier } = await call('Page.addScriptToEvaluateOnNewDocument', {
     source: 'localStorage.setItem(' + JSON.stringify(layoutKey) + ', ' + JSON.stringify(browserLayout) + ')',
   });
@@ -755,6 +767,41 @@ try {
       && scripts.querySelector('del')?.textContent === 'removed'
       && scripts.querySelector('code')?.textContent === 'H~2~O x^2^' && scripts.textContent.includes('Escaped x^2^');
   })()`);
+  const checkMarkdownContrast = async article => {
+    const pairs = await evaluate(`(() => {
+      const root = ${article};
+      const selectors = ['.markdown-heading-content', 'blockquote p', 'th', 'td', 'p code', 'mark', 'summary', '.markdown-renderer > p',
+        '.task-list-item', '.markdown-code-label', '.markdown-code-copy', '.language-ts .token.keyword', '.language-ts .token.string'];
+      if (root.matches('.markdown-preview-content')) selectors.push('.markdown-math-invalid > code');
+      return selectors.map(selector => {
+        const node = root.querySelector(selector);
+        let surface = node;
+        while (getComputedStyle(surface).backgroundColor === 'rgba(0, 0, 0, 0)') surface = surface.parentElement;
+        return [selector, getComputedStyle(node).webkitTextFillColor, getComputedStyle(surface).backgroundColor];
+      });
+    })()`);
+    const luminance = rgb => {
+      const [r, g, b] = rgb.match(/\d+/gu).map(value => Number(value) / 255)
+        .map(channel => channel <= .04045 ? channel / 12.92 : ((channel + .055) / 1.055) ** 2.4);
+      return .2126 * r + .7152 * g + .0722 * b;
+    };
+    for (const [selector, ink, background] of pairs) {
+      const a = luminance(ink);
+      const b = luminance(background);
+      assert.ok((Math.max(a, b) + .05) / (Math.min(a, b) + .05) >= 4.5, selector + ' contrast: ' + ink + ' on ' + background);
+    }
+  };
+  const themedFlowchart = article => evaluate(`(async () => {
+    const image = ${article}?.querySelector('.markdown-diagram');
+    if (!image?.naturalWidth) return false;
+    const svg = new DOMParser().parseFromString(await window.testDiagrams.get(image.src).text(), 'image/svg+xml');
+    const [start, end] = svg.querySelectorAll('.nodeLabel');
+    const palette = getComputedStyle(image);
+    const output = document.createElement('span');
+    output.style.color = palette.getPropertyValue('--markdown-emphasis');
+    return svg.querySelector('style').textContent.includes('color:' + palette.getPropertyValue('--text').trim())
+      && start.style.color === '' && end.style.color === output.style.color;
+  })()`);
   const isWrapped = () => evaluate('document.querySelector(".editor-toolbar [aria-label=自动换行]").getAttribute("aria-pressed")');
   assert.equal(await isWrapped(), 'true');
   await editorAction('自动换行');
@@ -799,17 +846,21 @@ try {
       Math.round(parseFloat(getComputedStyle(heading).fontSize)), getComputedStyle(paper.firstElementChild).display,
       parseFloat(getComputedStyle(section).marginBlockStart) > parseFloat(getComputedStyle(section.nextElementSibling).marginBlockStart),
       [...document.fonts].filter(face => face.family.includes('Sarasa UI SC') && face.status === 'loaded').length];
-  })()`), ['"Sarasa UI SC"', '36px', 22, 'flow-root', true, 2]);
+  })()`), ['"Sarasa UI SC"', '36px', 23, 'flow-root', true, 2]);
+  await checkMarkdownContrast(article);
+  assert.equal(await evaluate(`getComputedStyle(${article}.querySelector('.markdown-subtitle em')).fontStyle`), 'normal');
   assert.deepEqual(await evaluate(`[...${article}.querySelectorAll('.markdown-outline a')].map(link => link.getAttribute('href'))`),
     ['#editor-preview', '#usage', '#html-destination', '#usage-2', '#' + encodeURIComponent('最后一节')]);
   assert.ok(await rendersInlineExtensions(article), 'the editor renders HTML, superscripts, and subscripts');
   assert.deepEqual(await evaluate(`(() => {
     const table = ${article}.querySelector('.markdown-table table');
     const cell = getComputedStyle(table.querySelector('tbody td:last-child'));
-    const header = getComputedStyle(table.tHead);
-    return [table.textContent.includes('Document'), cell.borderInlineStartWidth, cell.borderBlockEndWidth,
-      cell.textAlign, header.backgroundColor !== 'rgba(0, 0, 0, 0)'];
-  })()`), [true, '1px', '1px', 'right', true]);
+    const header = getComputedStyle(table.querySelector('th'));
+    const frame = getComputedStyle(table.parentElement);
+    return [table.textContent.includes('Document'), frame.borderInlineStartWidth, frame.borderRadius,
+      cell.borderInlineStartWidth, cell.borderBlockEndWidth, header.borderBlockEndWidth,
+      cell.textAlign, cell.whiteSpace, header.backgroundColor !== 'rgba(0, 0, 0, 0)'];
+  })()`), [true, '1px', '7px', '0px', '0px', '1px', 'right', 'nowrap', true]);
   assert.ok(await evaluate(`(() => {
     const paper = ${article};
     const pre = paper.querySelector('.markdown-code-block:has(.language-text) pre');
@@ -861,15 +912,17 @@ try {
     const meta = block.querySelector('.markdown-code-meta').getBoundingClientRect();
     const pre = block.querySelector('pre').getBoundingClientRect();
     const copy = block.querySelector('.markdown-code-copy');
-    return [keyword.textContent, getComputedStyle(keyword).color, getComputedStyle(literal).color,
+    return [block.querySelector('.markdown-code-label').textContent, keyword.textContent, getComputedStyle(keyword).color, getComputedStyle(literal).color,
       copy.textContent, copy.getAttribute('aria-label'), getComputedStyle(copy.querySelector('.icon')).maskImage.includes('/copy.svg'),
       meta.top >= block.getBoundingClientRect().top && meta.bottom <= pre.top];
-  })()`), ['const', 'rgb(198, 120, 221)', 'rgb(152, 195, 121)', '', '复制', true, true]);
+  })()`), ['TypeScript', 'const', 'rgb(242, 165, 62)', 'rgb(141, 179, 127)', '复制', '复制', true, true]);
   const codeCopy = `${article}.querySelector('.markdown-code-block:has(.language-ts) .markdown-code-copy')`;
   await evaluate(codeCopy + '.click()');
   assert.equal(await evaluate('navigator.clipboard.readText()'), previewCode);
+  assert.equal(await evaluate(codeCopy + '.textContent'), '已复制');
   assert.equal(await evaluate(`getComputedStyle(${codeCopy}.querySelector('.icon')).maskImage.includes('/check.svg')`), true);
   await until(() => evaluate(`${codeCopy}.getAttribute('aria-label') === '复制'`), 'code copy icon returns after feedback');
+  assert.equal(await evaluate(codeCopy + '.textContent'), '复制');
   await evaluate(`${article}.querySelector('.markdown-math-block').dispatchEvent(new MouseEvent('dblclick'))`);
   assert.equal(await evaluate('navigator.clipboard.readText()'), 'E = mc^2');
   await until(() => evaluate(`(() => {
@@ -877,6 +930,7 @@ try {
     const fallback = ${article}?.querySelector('.markdown-diagram-status');
     return diagram?.naturalWidth > 0 && fallback?.closest('.markdown-mermaid').querySelector('pre:not([hidden])')?.textContent.includes('not a Mermaid diagram');
   })()`), 'bundled Mermaid renders a diagram and preserves unrenderable source');
+  assert.ok(await themedFlowchart(article), 'the editor diagram uses the theme text and highlights its output');
   await shot('editor-reading-preview');
   await maximizeEditor(true);
   assert.ok(await evaluate(`(() => {
@@ -1940,8 +1994,9 @@ try {
   assert.ok(await rendersInlineExtensions(reply), 'the Agent reply renders HTML, superscripts, and subscripts');
   await until(() => evaluate(`(() => {
     const diagram = ${reply}?.querySelector('.markdown-diagram');
-    return diagram?.naturalWidth > 0 && getComputedStyle(diagram.closest('.markdown-mermaid')).backgroundColor === 'rgb(239, 237, 232)';
+    return diagram?.naturalWidth > 0 && getComputedStyle(diagram.closest('.markdown-mermaid')).backgroundColor === 'rgb(236, 238, 242)';
   })()`), 'chat renders Mermaid in the light theme');
+  assert.ok(await themedFlowchart(reply), 'the light diagram uses dark labels');
   assert.deepEqual(await evaluate(`(() => {
     const paper = ${reply};
     const keyword = paper.querySelector('.language-ts .token.keyword');
@@ -1949,7 +2004,8 @@ try {
       getComputedStyle(keyword).color, paper.querySelector('p code').textContent,
       paper.querySelectorAll('.katex').length, paper.querySelectorAll('.markdown-table table').length,
       paper.querySelectorAll('input[type=checkbox]:checked:disabled').length, paper.querySelectorAll('blockquote').length];
-  })()`), ['"Sarasa UI SC"', 'flow-root', 'rgb(116, 65, 140)', '$price$', 1, 1, 1, 1]);
+  })()`), ['"Sarasa UI SC"', 'flow-root', 'rgb(113, 67, 21)', '$price$', 1, 1, 1, 1]);
+  await checkMarkdownContrast(reply);
   await mockClipboard();
   await evaluate(`${reply}.querySelector('.markdown-code-block .markdown-code-copy').click()`);
   assert.equal(await evaluate('navigator.clipboard.readText()'), previewCode);
@@ -1975,6 +2031,8 @@ try {
   await until(() => evaluate(`innerWidth === 1280 && Boolean(${chatRow})`), 'session tree restored after widening');
   await evaluate(`${chatRow}.querySelector('.tree-label').click()`);
   await until(() => evaluate(`document.documentElement.dataset.theme === 'dark' && ${commandCard}?.dataset.state === 'running'`), 'dark conversation and live execution');
+  await until(() => themedFlowchart(reply), 'the diagram labels and output follow the switch to dark mode');
+  await checkMarkdownContrast(reply);
   const darkScrollbar = await scrollbarPaint('.timeline');
   assert.deepEqual(darkScrollbar.size, lightScrollbar.size);
   assert.notEqual(darkScrollbar.color, lightScrollbar.color);
@@ -2136,7 +2194,7 @@ try {
     const paper = ${readTool}.querySelector('.tool-body .chat-markdown-body');
     return [getComputedStyle(paper.querySelector('.markdown-renderer')).display,
       paper.querySelector('.markdown-table table').textContent.includes('Document'),
-      getComputedStyle(paper.querySelector('.markdown-table td')).borderInlineStartWidth];
+      getComputedStyle(paper.querySelector('.markdown-table')).borderInlineStartWidth];
   })()`), ['flow-root', true, '1px']);
   assert.ok(await rendersInlineExtensions(`${readTool}.querySelector('.tool-body .chat-markdown-body')`),
     'tool details render HTML, superscripts, and subscripts');
