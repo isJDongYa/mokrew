@@ -234,6 +234,7 @@ export interface GoalCheckResult {
 export interface GoalCheck {
   sessionId: string;
   turnId: string;
+  goalRevision?: number;
   status: 'running' | 'complete' | 'stopped' | 'failed';
   result?: GoalCheckResult;
   steps?: Step[];
@@ -243,6 +244,8 @@ export interface GoalCheck {
 export interface SessionGoal {
   id: string;
   objective: string;
+  revision?: number;
+  pendingRequestId?: string;
   status: 'active' | 'paused' | 'blocked' | 'complete' | 'partial';
   skipped?: SkippedGoalItem[];
   checkSessionId?: string;
@@ -266,6 +269,7 @@ export interface Turn {
   usageAttempts?: ModelUsageAttempt[];
   retryRequestId?: string;
   goalId?: string;
+  goalRevisionAtStart?: number;
   goalCheck?: GoalCheck;
   executionEntry?: import('./entries.js').EntryName;
   startedAt: string;

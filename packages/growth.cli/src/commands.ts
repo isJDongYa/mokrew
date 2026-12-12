@@ -314,6 +314,7 @@ async function mcpMaterial(context: Context, input: Input, name: string, args: R
 function showGoal(goal: SessionGoal | null | undefined): Result {
   if (!goal) return show(null, '当前会话没有目标');
   const status = goal.checkingTurnId ? '正在检查目标'
+    : goal.pendingRequestId && goal.status === 'active' ? '等待执行'
     : { active: '执行中', paused: '已暂停', blocked: '已阻塞', complete: '已完成', partial: '部分完成' }[goal.status];
   const skipped = goal.skipped?.map(entry => '已跳过  ' + entry.item + ' · ' + entry.reason);
   return show(goal, ['目标 · ' + status, goal.objective, ...(skipped?.length ? skipped : [goal.reason])].filter(Boolean).join('\n'));
@@ -329,6 +330,13 @@ export const commands = [
     const accepted = await context.call<Receipt>('goal.set', { session: session.id, text: objective,
       model: context.modelContext().selection, requestId: randomUUID() });
     return show(accepted, '已提交目标  ' + objective);
+  }),
+  command('goal edit', '<目标>', '编辑当前会话的已有目标', [1, many], async (context, input) => {
+    const session = context.needSession().id;
+    const goal = await context.call<SessionGoal | null>('goal.show', { session });
+    if (!goal) throw new Error('当前会话没有目标');
+    return showGoal((await context.call<Session>('goal.edit', { session, goalId: goal.id,
+      revision: goal.revision ?? 0, text: input.positional.join(' ') })).goal);
   }),
   command('goal show', '', '查看当前会话的目标及状态', noArgs, async context =>
     showGoal(await context.call<SessionGoal | null>('goal.show', { session: context.needSession().id }))),

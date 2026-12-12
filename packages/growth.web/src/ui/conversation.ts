@@ -487,7 +487,7 @@ export function createSessionView(app: Workbench, tab: Tab, host: HTMLElement): 
     if (value.text.trim()) actions.push({
       label: app.tr('copy'), icon: 'copy', run: () => app.act(() => navigator.clipboard.writeText(value.text)),
     });
-    if (edit) actions.push({ label: app.tr('edit'), icon: 'pencil-line', run: editMessage });
+    if (edit) actions.push({ label: app.tr(value.directive === 'goal' ? 'goalEdit' : 'edit'), icon: 'pencil-line', run: editMessage });
     if (!actions.length) return row;
     const access = element('div', 'message-actions user-actions');
     access.append(...actions.map(item => button(item.label, item.run, item.icon, 'message-action')));
@@ -530,20 +530,21 @@ export function createSessionView(app: Workbench, tab: Tab, host: HTMLElement): 
     const stream = id ? app.state?.streams[id] : undefined;
     const terminal = id ? app.state?.terminalStreams[id] : undefined;
     const openPages = app.state?.browser.filter(page => page.sessionId === id).map(page => page.id) ?? [];
-    const stamp = JSON.stringify([app.language, session?.workspaceId, session?.turns, session?.queue, stream, terminal, openPages,
+    const stamp = JSON.stringify([app.language, session?.workspaceId, session?.turns, session?.queue, session?.goal?.id, session?.goal?.status, stream, terminal, openPages,
       retryableTurnId, diagnostics && [...diagnostics]]);
     if (stamp === latest && !older) return;
     latest = stamp;
     const oldHeight = timeline.scrollHeight;
     const oldScroll = timeline.scrollTop;
-    queue.hidden = !session?.queue.length;
-    const queueStamp = JSON.stringify(session?.queue ?? []);
+    const queued = session?.queue.filter(input => input.requestId !== session.goal?.pendingRequestId) ?? [];
+    queue.hidden = !queued.length;
+    const queueStamp = JSON.stringify(queued);
     if (queueStamp !== appliedQueue) {
       appliedQueue = queueStamp;
       const head = element('summary');
-      head.append(icon('list-ordered'), element('span', '', app.tr('queued') + ' ' + (session?.queue.length ?? 0)), icon('chevron-down'));
+      head.append(icon('list-ordered'), element('span', '', app.tr('queued') + ' ' + queued.length), icon('chevron-down'));
       const items = element('ol');
-      items.append(...(session?.queue ?? []).map(input => element('li', '', input.source.kind === 'goal' ? app.tr('goalContinuation') : input.text.trim().slice(0, 160)
+      items.append(...queued.map(input => element('li', '', input.source.kind === 'goal' ? app.tr('goalContinuation') : input.text.trim().slice(0, 160)
         || input.references.map(referenceLabel).join(', '))));
       queue.replaceChildren(head, items);
     }
@@ -551,6 +552,8 @@ export function createSessionView(app: Workbench, tab: Tab, host: HTMLElement): 
     const inView = new Set<string>();
     if (session) {
       const editable = waiting ? undefined : session.turns.findLast(turn => turn.input.source.kind === 'user');
+      const completed = session.goal && (session.goal.status === 'complete' || session.goal.status === 'partial')
+        ? session.turns.findLast(turn => turn.goalId === session.goal?.id && turn.goalCheck?.result?.outcome === session.goal?.status) : undefined;
       const pages = new Set(openPages);
       const openToolPages = (tool: ToolCall) => tool.result?.views?.filter(view => view.type === 'webpage' && pages.has(view.resource))
         .map(view => view.resource) ?? [];
@@ -559,7 +562,8 @@ export function createSessionView(app: Workbench, tab: Tab, host: HTMLElement): 
         const turnPages = turn.steps.flatMap(step => step.kind === 'assistant' ? step.tools.flatMap(openToolPages) : []);
         const retryable = turn.id === retryableTurnId;
         const notices = diagnostics?.get(turn.id);
-        const turnStamp = JSON.stringify([app.language, turn, session.workspaceId, turn === editable, stream?.turnId === turn.id ? stream : undefined,
+        const edit = turn.input.directive === 'goal' ? Boolean(turn.goalId && turn.goalId === session.goal?.id) : turn === editable;
+        const turnStamp = JSON.stringify([app.language, turn, session.workspaceId, edit, turn === completed, stream?.turnId === turn.id ? stream : undefined,
           terminal?.turnId === turn.id ? terminal : undefined, turnPages, retryable, notices]);
         const last = renderedTurns.get(turn.id);
         if (last?.stamp === turnStamp) { groups.push(last.group); continue }
@@ -581,7 +585,7 @@ export function createSessionView(app: Workbench, tab: Tab, host: HTMLElement): 
             origin.append(element('span', '', app.tr('goalRunning') + '…'));
           }
           rows.push(origin);
-        } else showUser(turn.input, turn === editable);
+        } else showUser(turn.input, edit);
         const reply = (index: number, text: string, live: boolean) => {
           const old = last?.replies.get(index);
           const rendered = old?.text === text ? old : { text, view: renderReply(app, text) };
@@ -630,7 +634,7 @@ export function createSessionView(app: Workbench, tab: Tab, host: HTMLElement): 
         const actions = turnActions(app, session, turn, notices, retryable ? resume : undefined);
         if (actions) rows.push(actions);
         if (turn.goalCheck) {
-          current.goalCheck = goalFooter(app, session, turn.goalCheck, last?.goalCheck);
+          current.goalCheck = goalFooter(app, session, turn.goalCheck, last?.goalCheck, turn === completed ? composer.viewGoal : undefined);
           rows.push(current.goalCheck);
         }
         syncChildren(group, rows);

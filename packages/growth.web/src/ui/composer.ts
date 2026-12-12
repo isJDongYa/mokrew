@@ -110,7 +110,7 @@ export function createComposer(app: Workbench, id: string | undefined, accepted:
   }, 'arrow-up', 'primary-button composer-primary');
   commands.append(long, budget, alternatives, primary);
   bar.append(options, commands, feedback);
-  const goalBar = createGoalBar(app, id);
+  const goalBar = createGoalBar(app, id, () => editorText.focus({ preventScroll: true }));
   editor.append(edge, goalBar.element, writing, bar);
 
   const labels = new Map<string, { name: string; mime?: string; node: HTMLElement }>();
@@ -126,6 +126,11 @@ export function createComposer(app: Workbench, id: string | undefined, accepted:
   const completion = composerReferenceMenu(app, editorText, () => id ? { session: id } : { workspace: attachmentWorkspace() },
     () => !awaitingApproval() && !draft.pending, async (reference, text) => {
       if (reference.kind !== 'directive') return appendReferences([reference], text);
+      if (currentSession()?.goal) {
+        app.putDraft(key, { ...withoutSubmission(draft.value), directive: undefined, text });
+        goalBar.reveal();
+        return false;
+      }
       app.putDraft(key, { ...withoutSubmission(draft.value), directive: reference.directive, text, replace: undefined });
       return true;
     });
@@ -174,7 +179,7 @@ export function createComposer(app: Workbench, id: string | undefined, accepted:
 
   function revise(text: string, references: ConversationReference[], replace?: DraftInput['replace']): void {
     delete draft.feedback;
-    app.putDraft(key, { ...withoutSubmission(draft.value), text, references, replace });
+    app.putDraft(key, { ...withoutSubmission(draft.value), text, references, replace, directive: replace ? undefined : draft.value.directive });
   }
 
   function setLongForm(active: boolean, focus = true): void {
@@ -190,15 +195,20 @@ export function createComposer(app: Workbench, id: string | undefined, accepted:
     editorText.scrollTop = scroll;
   }
 
+  let visitingGoal = false;
+  goalBar.element.addEventListener('focusin', () => { visitingGoal = true; syncAction() });
+  editorText.addEventListener('focus', () => { visitingGoal = false; syncAction() });
   function syncAction(session = currentSession()): void {
-    const { action, active, waiting, retry, busy: pending, disabled, alternatives: alternativesVisible }
+    const { action: normal, active, waiting, retry, busy: pending, disabled, alternatives: alternativesVisible }
       = composerButtons(draft.value, session, Boolean(selection()), draft.pending, Boolean(draft.validatingReferences));
+    const preventStop = visitingGoal && !goalBar.element.hidden && !waiting && normal === 'stop';
+    const action = preventStop ? 'send' : normal;
     if (primary.dataset.action !== action) {
       const [label, glyph] = actions[action];
       updateIconButton(primary, app.tr(label), glyph);
       primary.dataset.action = action;
     }
-    primary.disabled = disabled;
+    primary.disabled = disabled || preventStop;
     alternatives.hidden = !alternativesVisible;
     const phase = pending ?? (retry ? 'error' : active?.status ?? (checkingGoal(session) ? 'running' : 'idle'));
     if (editor.dataset.phase !== phase) editor.dataset.phase = phase;
@@ -245,6 +255,7 @@ export function createComposer(app: Workbench, id: string | undefined, accepted:
           { requestId: request.requestId, optional: true }, signal))?.receipt, { reconcile: Boolean(value.pendingRequestId) });
       } catch (error) {
         showFeedback(app.tr('sendFailed') + ' · ' + diagnosticMessage(error));
+        if (request.directive && id) await app.refresh();
         return;
       }
       if (value.pendingRequestId && result.submissionId !== request.submissionId) {
@@ -501,6 +512,16 @@ export function createComposer(app: Workbench, id: string | undefined, accepted:
   }
 
   function update(session = currentSession()): void {
+    if (session?.goal && draft.value.directive && !draft.pending) {
+      const requestId = draft.value.submission?.requestId;
+      const acceptedHere = requestId && (requestId === session.goal.pendingRequestId ||
+        session.turns.some(turn => turn.input.requestId === requestId));
+      if (!acceptedHere) {
+        showFeedback(app.tr('goalConflict'), 'info');
+        app.putDraft(key, { ...withoutSubmission(draft.value), directive: undefined });
+        return;
+      }
+    }
     if (editorText.value !== draft.value.text) {
       editorText.value = draft.value.text;
     }
@@ -509,7 +530,7 @@ export function createComposer(app: Workbench, id: string | undefined, accepted:
     if (waiting && draft.longform) setLongForm(false, false);
     if (editor.hasAttribute('data-longform') !== Boolean(draft.longform)) setLongForm(Boolean(draft.longform), false);
     writing.inert = editorText.disabled = attach.disabled = long.disabled = waiting;
-    const goalDraft = draft.value.directive === 'goal';
+    const goalDraft = !session?.goal && draft.value.directive === 'goal';
     directive.hidden = !goalDraft;
     directive.disabled = Boolean(draft.pending);
     const placeholder = app.tr(goalDraft ? 'goalPlaceholder' : 'messagePlaceholder');
@@ -518,6 +539,7 @@ export function createComposer(app: Workbench, id: string | undefined, accepted:
       editorText.setAttribute('aria-label', app.tr(goalDraft ? 'goal' : 'messageInput'));
     }
     goalBar.update(session);
+    if (goalBar.element.hidden) visitingGoal = false;
     drawReferences();
     updateModels();
     syncPermission(session);
@@ -590,7 +612,12 @@ export function createComposer(app: Workbench, id: string | undefined, accepted:
   return {
     editor, update,
     focus: () => editorText.focus({ preventScroll: true }),
+    viewGoal: () => goalBar.reveal(),
     edit(value: Input, turn: Turn) {
+      if (value.directive === 'goal') {
+        if (turn.goalId && currentSession()?.goal?.id === turn.goalId) goalBar.reveal(true);
+        return;
+      }
       if (awaitingApproval()) return;
       revise(value.text, parseReferences(value.references), { turnId: turn.id, requestId: value.requestId });
       editorText.focus();

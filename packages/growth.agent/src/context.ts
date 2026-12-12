@@ -35,9 +35,18 @@ export class ContextBuilder {
   private history(session: Session, select: ModelSelection,
     current: { turn?: Turn; input?: Input; mode: PermissionMode }, includeImages: boolean, imageUnavailable: () => void): HistoryBlock[] {
     const result: HistoryBlock[] = [];
-    const userMessage = (input: Input) => this.inputMessage(session, input, includeImages,
-      input === current.input ? current.mode : undefined);
     const active = session.turns.find(turn => turn.id === session.activeTurnId);
+    const userMessage = (input: Input) => {
+      if (input !== current.input) return this.inputMessage(session, input, includeImages);
+      const { goal } = session;
+      if (goal?.revision && active?.goalId === goal.id && goal.status === 'active' &&
+        (active.goalRevisionAtStart !== goal.revision || (!input.directive && input.source.kind !== 'goal'))) {
+        const label = session.promptLanguage === 'en-US' ? 'Updated session goal. This supersedes the previous goal.'
+          : '会话目标已更新，请以此目标为准。';
+        input = { ...input, prompt: input.prompt + '\n\n' + label + '\n' + goal.objective };
+      }
+      return this.inputMessage(session, input, includeImages, current.mode);
+    };
     const latestDesktopFrame = active?.steps.flatMap(step => step.kind === 'assistant' ? step.tools : [])
       .findLast(call => desktopShots.has(call.name) && call.result?.resources?.length);
     for (const [index, turn] of session.turns.entries()) {

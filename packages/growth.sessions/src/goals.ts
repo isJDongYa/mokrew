@@ -23,7 +23,9 @@ function skippedContext(session: Session): string {
 
 export function goalCheckMessage(session: Session, turn: Turn, goal: string): string {
   const english = session.promptLanguage === 'en-US';
-  const objective = [goal, skippedContext(session)].filter(Boolean).join('\n\n');
+  const revision = session.goal?.revision ? (english ? 'The goal was edited. Verify only the current objective below.'
+    : '目标已编辑。以以下最新目标为准，历史要求仅供参考。') : '';
+  const objective = [revision, goal, skippedContext(session)].filter(Boolean).join('\n\n');
   const workspace = session.workspaceId ? '' : english ? '\nThis session has no workspace directory.' : '\n此会话没有工作区目录。';
   return english
     ? `Verify the following objective for parent turn ${turn.id}. Use goal_read_parent_turns to inspect it.\n\n${objective}${workspace}`
@@ -98,7 +100,8 @@ function verdict(args: Record<string, unknown>, checker: Session, parent: Sessio
   } else if (result.evidence.length) {
     result.outcome = skipped.length ? 'partial' : 'complete';
   } else if (skipped.length) {
-    const delivered = parent.turns.findLast(turn => turn.goalId === parent.goal?.id && turn.goalCheck?.result?.evidence.length);
+    const delivered = parent.turns.findLast(turn => turn.goalId === parent.goal?.id &&
+      (turn.goalCheck?.goalRevision ?? 0) === (parent.goal?.revision ?? 0) && turn.goalCheck?.result?.evidence.length);
     result.evidence = delivered?.goalCheck?.result?.evidence ?? [];
     result.outcome = result.evidence.length ? 'partial' : 'blocked';
   } else {

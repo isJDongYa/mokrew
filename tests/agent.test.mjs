@@ -208,6 +208,247 @@ async function runGoalChecks(t, objective, verdicts) {
 
 const missingOriginal = { item: '核对原始记录', reason: '档案已销毁且没有备份', evidence: '销毁凭证与档案编号一致，备份目录为空' };
 
+test('one goal is reserved atomically at acceptance, including while queued and paused', async t => {
+  const { runtime } = runtimeFixture(t);
+  const release = Promise.withResolvers();
+  t.after(() => release.resolve());
+  const inputs = [];
+  await choose(runtime, await fakeProvider(t, async body => {
+    if (body.tools.some(tool => tool.function.name === 'goal_check_result')) {
+      return called('goal_check_result', { outcome: 'complete', evidence: ['Verified'] });
+    }
+    inputs.push(userText(body.messages.at(-1).content));
+    if (inputs.length === 1) await release.promise;
+    return text('OK');
+  }));
+  const { id } = await runtime.dispatch('session.new', { name: 'Atomic goal' });
+  await runtime.dispatch('message.send', { session: id, text: 'Ordinary task' });
+  await untilGoalState(runtime, id, session => Boolean(session.activeTurnId));
+  await runtime.dispatch('message.send', { session: id, text: 'Ahead of goal' });
+  const results = await Promise.allSettled([
+    runtime.dispatch('goal.set', { session: id, text: 'First' }),
+    runtime.dispatch('message.send', { session: id, text: 'Second', directive: 'goal' }),
+  ]);
+  assert.equal(results.filter(result => result.status === 'fulfilled').length, 1);
+  assert.match(results.find(result => result.status === 'rejected').reason.message, /已有目标/u);
+  const { requestId } = results.find(result => result.status === 'fulfilled').value;
+  const goal = await runtime.dispatch('goal.show', { id });
+  assert.equal(goal.pendingRequestId, requestId);
+  const retry = await runtime.dispatch('goal.set', { session: id, requestId, text: goal.objective });
+  assert.equal(retry.state, 'queued');
+  await runtime.dispatch('goal.pause', { id });
+  await assert.rejects(runtime.dispatch('goal.set', { session: id, text: 'Third' }), /已有目标/u);
+  const edited = await runtime.dispatch('goal.edit', { id, goalId: goal.id, revision: 0, text: 'Revised' });
+  assert.equal(edited.goal.status, 'paused');
+  assert.equal(edited.goal.id, goal.id);
+  assert.equal(edited.queue.at(-1).text, 'Revised');
+  await runtime.dispatch('message.send', { session: id, text: 'During pause' });
+  release.resolve();
+  const paused = await untilGoalState(runtime, id, session => session.turns.length === 3 && !session.activeTurnId);
+  assert.equal(paused.goal.status, 'paused');
+  assert.ok(paused.turns.every(turn => !turn.goalId));
+  assert.deepEqual(paused.queue.map(input => input.requestId), [requestId]);
+  await runtime.dispatch('goal.resume', { id });
+  const done = await untilGoalState(runtime, id, session => session.goal?.status === 'complete');
+  assert.equal(done.goal.pendingRequestId, undefined);
+  assert.equal(done.turns.at(-1).goalId, goal.id);
+  assert.deepEqual(inputs, ['Ordinary task', 'Ahead of goal', 'During pause', 'Revised']);
+  await assert.rejects(runtime.dispatch('goal.set', { session: id, text: 'Fourth' }), /已有目标/u);
+  await assert.rejects(runtime.dispatch('message.send', { session: id, mode: 'replace', text: 'Replace' }), /目标消息/u);
+  await runtime.dispatch('message.send', { session: id, text: 'Ordinary follow-up' });
+  const ordinary = await untilGoalState(runtime, id, session => session.turns.length === 5 && !session.activeTurnId);
+  assert.equal(ordinary.turns.at(-1).goalId, undefined);
+  await runtime.dispatch('goal.clear', { id, goalId: goal.id });
+  await runtime.dispatch('goal.set', { session: id, text: 'Next' });
+  const next = await untilGoalState(runtime, id, session => session.goal?.status === 'complete');
+  assert.notEqual(next.goal.id, goal.id);
+  assert.equal(next.turns[3].goalCheck.result.outcome, 'complete');
+});
+
+test('clearing a queued goal cancels its receipt and leaves unrelated turns intact', async t => {
+  const { runtime } = runtimeFixture(t);
+  const release = Promise.withResolvers();
+  t.after(() => release.resolve());
+  await choose(runtime, await fakeProvider(t, async () => { await release.promise; return text('Done') }));
+  const { id } = await runtime.dispatch('session.new', { name: 'Clear queued goal' });
+  await runtime.dispatch('message.send', { session: id, text: 'Running' });
+  await untilGoalState(runtime, id, session => Boolean(session.activeTurnId));
+  const { requestId } = await runtime.dispatch('goal.set', { session: id, text: 'Never run' });
+  await runtime.dispatch('message.send', { session: id, text: 'Queued' });
+  const cleared = await runtime.dispatch('goal.clear', { id });
+  assert.equal(cleared.goal, undefined);
+  assert.deepEqual(cleared.queue.map(input => input.text), ['Queued']);
+  assert.equal((await runtime.dispatch('message.receipt', { requestId })).receipt.state, 'cancelled');
+  release.resolve();
+  const done = await untilGoalState(runtime, id, session => !session.activeTurnId && !session.queue.length);
+  assert.deepEqual(done.turns.map(turn => [turn.input.text, turn.status]), [['Running', 'complete'], ['Queued', 'complete']]);
+  assert.equal(done.goal, undefined);
+});
+
+test('resuming a goal from another window while pause is stopping the turn restarts work once', async t => {
+  const { runtime } = runtimeFixture(t);
+  const release = Promise.withResolvers();
+  t.after(() => release.resolve());
+  let requests = 0;
+  await choose(runtime, await fakeProvider(t, async body => {
+    if (body.tools.some(tool => tool.function.name === 'goal_check_result')) {
+      return called('goal_check_result', { outcome: 'complete', evidence: ['Done'] });
+    }
+    if (++requests === 1) await release.promise;
+    return text('Done');
+  }));
+  const { id } = await runtime.dispatch('session.new', { name: 'Pause and resume' });
+  await runtime.dispatch('goal.set', { session: id, text: 'Finish work' });
+  const { goal } = await untilGoalState(runtime, id, session => session.activeTurnId && requests === 1);
+  await Promise.all([
+    runtime.dispatch('goal.pause', { id, goalId: goal.id }),
+    runtime.dispatch('goal.resume', { id, goalId: goal.id }),
+  ]);
+  release.resolve();
+  const done = await untilGoalState(runtime, id, session => session.goal?.status === 'complete');
+  assert.equal(done.goal.id, goal.id);
+  assert.equal(requests, 2);
+  assert.deepEqual(done.turns.map(turn => turn.status), ['stopped', 'complete']);
+});
+
+test('goal recovery keeps a paused reservation and only starts the first legacy goal', async t => {
+  const { runtime, folder } = runtimeFixture(t);
+  const opened = [];
+  await choose(runtime, await fakeProvider(t, body => {
+    if (body.tools.some(tool => tool.function.name === 'goal_check_result')) {
+      return called('goal_check_result', { outcome: 'complete', evidence: ['Verified'] });
+    }
+    opened.push(userText(body.messages.at(-1).content));
+    return text('Done');
+  }));
+  const legacy = await runtime.dispatch('session.new', { name: 'Legacy goals' });
+  const paused = await runtime.dispatch('session.new', { name: 'Reserved goal' });
+  const duplicate = randomUUID();
+  runtime.store.write(next => {
+    function enqueue(id, text, requestId = randomUUID()) {
+      const session = next.sessions.find(item => item.id === id);
+      session.queue.push({ requestId, text, prompt: text, at: new Date().toISOString(),
+        directive: 'goal', references: [], source: { kind: 'user' } });
+      next.receipts.push({ sessionId: id, requestId, state: 'queued' });
+      return requestId;
+    }
+    enqueue(legacy.id, 'First');
+    enqueue(legacy.id, 'Duplicate', duplicate);
+    const pendingRequestId = enqueue(paused.id, 'Paused');
+    next.sessions.find(item => item.id === paused.id).goal = {
+      id: 'paused', status: 'paused', objective: 'Paused', revision: 2, pendingRequestId,
+    };
+  });
+  await runtime.close();
+  const reopened = new RunningTree(join(folder, 'data'));
+  try {
+    const done = await untilGoalState(reopened, legacy.id, session => session.goal?.status === 'complete');
+    assert.equal(done.goal.objective, 'First');
+    assert.equal(done.turns.length, 1);
+    assert.equal((await reopened.dispatch('message.receipt', { requestId: duplicate })).receipt.state, 'cancelled');
+    const waiting = await reopened.dispatch('goal.show', { id: paused.id });
+    assert.equal(waiting.status, 'paused');
+    assert.equal(waiting.revision, 2);
+    await assert.rejects(reopened.dispatch('goal.set', { session: paused.id, text: 'Unexpected' }), /已有目标/u);
+    await reopened.dispatch('goal.resume', { id: paused.id });
+    await untilGoalState(reopened, paused.id, session => session.goal?.status === 'complete');
+    assert.deepEqual(opened, ['First', 'Paused']);
+  } finally { await reopened.close() }
+});
+
+test('editing a running goal supplies the latest objective on the next model call without rewriting history', async t => {
+  const { runtime, folder } = runtimeFixture(t);
+  const workspace = await runtime.dispatch('workspace.add', { name: 'test1', path: folder });
+  writeFileSync(join(folder, 'fixture.txt'), 'Data');
+  const release = Promise.withResolvers();
+  t.after(() => release.resolve());
+  const inputs = [];
+  const checks = [];
+  await choose(runtime, await fakeProvider(t, async body => {
+    const user = body.messages.findLast(message => message.role === 'user');
+    if (body.tools.some(tool => tool.function.name === 'goal_check_result')) {
+      checks.push(user.content);
+      return called('goal_check_result', { outcome: 'complete', evidence: ['Verified'] });
+    }
+    inputs.push(userText(user.content));
+    if (inputs.length === 1) {
+      await release.promise;
+      return called('file_read', { path: 'fixture.txt' });
+    }
+    return text('Done');
+  }));
+  const { id } = await runtime.dispatch('session.new', { name: 'Running goal', workspace: workspace.id });
+  await runtime.dispatch('goal.set', { session: id, text: '保留甲和乙' });
+  const { goal } = await untilGoalState(runtime, id, session => session.activeTurnId && inputs.length === 1);
+  await runtime.dispatch('goal.edit', { id, goalId: goal.id, revision: 0, text: '保留甲' });
+  release.resolve();
+  const done = await untilGoalState(runtime, id, session => session.goal?.status === 'complete');
+  assert.equal(done.turns.length, 1);
+  assert.equal(done.turns[0].input.text, '保留甲和乙');
+  assert.equal(done.turns[0].goalRevisionAtStart, 0);
+  assert.equal(done.turns[0].goalCheck.goalRevision, 1);
+  assert.equal(inputs[0], '保留甲和乙');
+  assert.match(inputs[1], /目标已更新[\s\S]*保留甲$/u);
+  assert.match(checks[0], /保留甲/u);
+  assert.doesNotMatch(checks[0], /和乙/u);
+});
+
+test('editing a goal during verification invalidates the stale verdict and protects against concurrent edits', async t => {
+  const { runtime } = runtimeFixture(t);
+  const release = Promise.withResolvers();
+  t.after(() => release.resolve());
+  const checks = [];
+  await choose(runtime, await fakeProvider(t, async body => {
+    if (!body.tools.some(tool => tool.function.name === 'goal_check_result')) return text('OK');
+    checks.push(body.messages.at(-1).content);
+    if (checks.length === 1) {
+      await release.promise;
+      return called('goal_check_result', { outcome: 'continue', gaps: ['Stale work'] });
+    }
+    return called('goal_check_result', { outcome: 'complete', evidence: ['Updated evidence'] });
+  }));
+  const { id } = await runtime.dispatch('session.new', { name: 'Edit goal' });
+  await runtime.dispatch('goal.set', { session: id, text: 'Old requirement' });
+  const { goal } = await untilGoalState(runtime, id, session => session.goal?.checkingTurnId && checks.length === 1);
+  const edit = { id, goalId: goal.id, revision: 0, text: 'Updated requirement' };
+  await runtime.dispatch('goal.edit', edit);
+  release.resolve();
+  await assert.rejects(runtime.dispatch('goal.edit', { ...edit, text: 'Conflicting edit' }), /目标已变化/u);
+  const done = await untilGoalState(runtime, id, session => session.goal?.status === 'complete');
+  assert.equal(done.goal.id, goal.id);
+  assert.equal(done.goal.revision, 1);
+  assert.equal(done.goal.objective, edit.text);
+  assert.equal(done.turns.length, 1);
+  assert.equal(done.turns[0].input.text, 'Old requirement');
+  assert.equal(done.turns[0].goalCheck.goalRevision, 1);
+  assert.deepEqual(done.turns[0].goalCheck.result.evidence, ['Updated evidence']);
+  assert.equal(checks.length, 2);
+  assert.match(checks[1], /Updated requirement/u);
+  assert.doesNotMatch(checks[1], /Old requirement/u);
+});
+
+test('editing a finished goal resets skipped work and isolates evidence from earlier revisions', async t => {
+  const { runtime, id, state, checks, inputs } = await runGoalChecks(t, '整理报告并核对原始记录', [
+    { outcome: 'partial', evidence: ['报告已保存'], skipped: [missingOriginal] },
+    { outcome: 'blocked', skipped: [missingOriginal] },
+    { outcome: 'complete', evidence: ['备份已恢复'] },
+  ]);
+  assert.equal(state.goal.status, 'partial');
+  await assert.rejects(runtime.dispatch('message.send', { session: id, directive: 'goal', text: '新目标' }), /已有目标/u);
+  await runtime.dispatch('goal.edit', { id, goalId: state.goal.id, revision: 0, text: '只核对原始记录' });
+  const blocked = await untilGoalState(runtime, id, session => session.goal?.status === 'blocked');
+  assert.equal(blocked.goal.id, state.goal.id);
+  assert.equal(blocked.turns[0].goalCheck.result.outcome, 'partial');
+  assert.deepEqual(blocked.turns[1].goalCheck.result.evidence, []);
+  assert.doesNotMatch(checks[1], /已跳过/u);
+  assert.match(inputs[1], /只核对原始记录/u);
+  await runtime.dispatch('message.send', { session: id, text: '已找到备份' });
+  const done = await untilGoalState(runtime, id, session => session.goal?.status === 'complete');
+  assert.equal(done.goal.skipped, undefined);
+  assert.equal(done.turns[2].goalId, state.goal.id);
+  assert.match(inputs[2], /只核对原始记录/u);
+});
+
 test('a preference question cannot block a goal or demand user confirmation', async t => {
   const { state, inputs } = await runGoalChecks(t, '整理报告', [
     { outcome: 'blocked', gaps: ['是否需要用户确认配色？'] },

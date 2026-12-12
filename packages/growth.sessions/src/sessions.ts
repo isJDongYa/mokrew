@@ -80,6 +80,21 @@ function activateGoal(session: Session): void {
   delete session.goal.blockedTurnId;
   delete session.goal.reason;
 }
+function reserveGoal(input: Input): NonNullable<Session['goal']> {
+  return { id: randomUUID(), objective: input.text.trim(), revision: 0, status: 'active', pendingRequestId: input.requestId };
+}
+function nextInputIndex(session: Session): number {
+  // Pausing a queued goal must not hold up ordinary messages behind it.
+  const pending = session.goal?.status === 'paused' ? session.goal.pendingRequestId : undefined;
+  return session.queue.findIndex(input => input.requestId !== pending);
+}
+function cancelGoalInputs(next: State, session: Session, pending?: string): void {
+  session.queue = session.queue.filter(input => {
+    if (input.source.kind !== 'goal' && input.requestId !== pending) return true;
+    setReceipt(next, input.requestId, 'cancelled');
+    return false;
+  });
+}
 function lastUser(session: Session): Turn | undefined {
   return session.turns.findLast(turn => turn.input.source.kind === 'user');
 }
@@ -502,6 +517,7 @@ export class Sessions {
         throw new Error('只有正在执行的普通会话可以发起协作或子任务');
       }
       const session = reference ? named(next.sessions.filter(entry => !entry.archive && !entry.goalChecker), reference, '会话') : undefined;
+      if (directive && session?.goal) throw new Error('当前会话已有目标，请编辑或先清除已有目标');
       return { session, sender: sender || undefined, originating };
     };
     const initial = this.store.read();
@@ -557,19 +573,15 @@ export class Sessions {
         } else if (mode === 'replace') {
           const target = lastUser(session);
           if (!target) throw new Error('没有可替换的开轮用户消息');
+          if (target.input.directive === 'goal') throw new Error('目标消息不可替换，请在目标栏中编辑当前目标');
           if (session.replacement) throw new Error('此会话已有待提交的替换');
           if (data.expectedTurnId !== undefined && (data.expectedTurnId !== target.id || data.expectedInputId !== target.input.requestId)) {
             throw new Error('复制来源已经变化，草稿仍可编辑');
           }
           session.replacement = { targetTurnId: target.id, input };
         } else {
-          if (source.kind === 'user') {
-            session.queue = session.queue.filter(item => {
-              if (item.source.kind !== 'goal') return true;
-              setReceipt(next, item.requestId, 'cancelled');
-              return false;
-            });
-          }
+          if (source.kind === 'user') cancelGoalInputs(next, session);
+          if (directive === 'goal') session.goal = reserveGoal(input);
           session.queue.push(input);
         }
         if (model) session.model = model;
@@ -700,7 +712,7 @@ export class Sessions {
 
   private startTurn(sessionId: string): Turn | undefined {
     const snapshot = this.live(sessionId);
-    if (snapshot.activeTurnId || (!snapshot.replacement && !snapshot.queue.length)) return current(snapshot);
+    if (snapshot.activeTurnId || (!snapshot.replacement && nextInputIndex(snapshot) < 0)) return current(snapshot);
     return this.store.write(next => {
       const session = named(next.sessions, sessionId, '会话');
       let input: Input;
@@ -711,15 +723,17 @@ export class Sessions {
         input = replacing.input;
         session.turns.splice(index, 1);
         delete session.replacement;
-      } else input = session.queue.shift()!;
-      if (input.directive === 'goal') session.goal = { id: randomUUID(), objective: input.text.trim(), status: 'active' };
-      if (input.source.kind === 'user' && session.goal && (session.goal.status === 'blocked' ||
-        session.goal.status === 'paused' && session.goal.reason)) activateGoal(session);
+      } else input = session.queue.splice(nextInputIndex(session), 1)[0]!;
+      if (session.goal?.pendingRequestId === input.requestId) delete session.goal.pendingRequestId;
+      if (input.source.kind === 'user' && session.goal?.status === 'blocked') activateGoal(session);
       if (session.workspaceId === undefined && session.parentId) {
         session.workspaceId = next.sessions.find(entry => entry.id === session.parentId)?.workspaceId;
       }
       const turn = freshTurn(session, input, next);
-      if (session.goal?.status === 'active') turn.goalId = session.goal.id;
+      if (session.goal?.status === 'active' && !session.goal.pendingRequestId) {
+        turn.goalId = session.goal.id;
+        turn.goalRevisionAtStart = session.goal.revision ?? 0;
+      }
       session.activeTurnId = turn.id;
       session.turns.push(turn);
       setReceipt(next, input.requestId, 'active', turn.id);
@@ -735,6 +749,21 @@ export class Sessions {
   }
   private async recoverActiveTurns(): Promise<void> {
     this.catalog.refresh();
+    // Older snapshots only created the goal when its first turn started.
+    if (this.store.read().sessions.some(session => session.queue.some(input =>
+      input.directive === 'goal' && input.requestId !== session.goal?.pendingRequestId))) {
+      this.store.write(next => {
+        for (const session of next.sessions) {
+          session.queue = session.queue.filter(input => {
+            if (input.directive !== 'goal') return true;
+            session.goal ??= reserveGoal(input);
+            if (input.requestId === session.goal.pendingRequestId) return true;
+            setReceipt(next, input.requestId, 'cancelled');
+            return false;
+          });
+        }
+      });
+    }
     const stopping: Promise<Session>[] = [];
     for (const session of this.store.read().sessions) {
       const turn = current(session);
@@ -778,7 +807,7 @@ export class Sessions {
   private goalCandidate(session: Session, sessions = this.store.read().sessions): Turn | undefined {
     const { goal } = session;
     const turn = session.turns.at(-1);
-    if (!goal || goal.status !== 'active' || goal.checkingTurnId || session.activeTurnId || session.queue.length || session.replacement ||
+    if (!goal || goal.status !== 'active' || goal.pendingRequestId || goal.checkingTurnId || session.activeTurnId || session.queue.length || session.replacement ||
       this.submittingUsers.has(session.id) ||
       turn?.status !== 'complete' || turn.goalId !== goal.id || turn.goalCheck) return;
     const checker = sessions.find(item => item.id === goal.checkSessionId);
@@ -810,7 +839,7 @@ export class Sessions {
       checker.activeTurnId = check.id;
       checker.turns.push(check);
       checker.updatedAt = now();
-      turn.goalCheck = { sessionId: checker.id, turnId: check.id, status: 'running' };
+      turn.goalCheck = { sessionId: checker.id, turnId: check.id, goalRevision: goal.revision ?? 0, status: 'running' };
       goal.checkingTurnId = turn.id;
       return checker.id;
     });
@@ -830,7 +859,8 @@ export class Sessions {
     const check = turn?.goalCheck;
     if (!parent || !turn || !check || check.turnId !== checkTurn.id) return;
     const goal = parent.goal;
-    const isCurrent = goal && goal.id === checker.goalChecker && goal.checkingTurnId === turn.id;
+    const isCurrent = goal && goal.id === checker.goalChecker && goal.checkingTurnId === turn.id
+      && (check.goalRevision ?? 0) === (goal.revision ?? 0);
     if (isCurrent && this.submittingUsers.has(parent.id)) return;
     if (isCurrent) delete goal.checkingTurnId;
     if (!isCurrent || goal.status !== 'active' || parent.archive || parent.activeTurnId ||
@@ -878,10 +908,58 @@ export class Sessions {
     });
   }
 
+  async editGoal(reference: string, args: Record<string, unknown>): Promise<Session> {
+    const id = this.get(reference).id;
+    const objective = string(args.text, '目标正文').trim();
+    const goalId = string(args.goalId, '目标 ID');
+    const check = this.store.write(next => {
+      const session = named(next.sessions, id, '会话');
+      const { goal } = session;
+      if (!goal || goal.id !== goalId || (goal.revision ?? 0) !== args.revision) {
+        throw new Error('目标已变化，请重新查看后编辑');
+      }
+      if (goal.objective === objective) return;
+      goal.objective = objective;
+      goal.revision = (goal.revision ?? 0) + 1;
+      session.updatedAt = now();
+      if (goal.pendingRequestId) {
+        const pending = session.queue.find(input => input.requestId === goal.pendingRequestId);
+        if (!pending) throw new Error('待执行的目标消息不存在');
+        pending.text = objective;
+        pending.prompt = userPrompt(pending);
+        return;
+      }
+      const checking = detachGoalCheck(session);
+      cancelGoalInputs(next, session);
+      delete goal.skipped;
+      delete goal.reason;
+      delete goal.blockedTurnId;
+      if (goal.status === 'paused') return;
+      activateGoal(session);
+      const last = session.turns.at(-1);
+      if (checking && last?.goalCheck === checking) {
+        // Recheck the same turn. The detached checker can no longer publish a verdict.
+        delete last.goalCheck;
+      } else if (current(session)?.goalId !== goal.id && !session.queue.length && !session.replacement) {
+        this.queueGoal(next, session, [], last);
+      }
+      return checking;
+    });
+    if (check) await this.stop(check.sessionId, '停用', check.turnId);
+    this.kick(id);
+    return this.view(this.get(id));
+  }
+
   async controlGoal(reference: string, action: 'pause' | 'resume' | 'clear', expectedId?: string, signal?: AbortSignal): Promise<Session> {
     const source = this.get(reference);
     const sessionId = source.id;
     if (expectedId && expectedId !== source.goal?.id) return this.view(source);
+    const stopping = this.stopping.get(sessionId);
+    if (action === 'resume' && stopping && source.goal) {
+      // Another client can resume while pause is still stopping the main turn.
+      await stopping;
+      return this.controlGoal(sessionId, action, source.goal.id, signal);
+    }
     if (action === 'resume' && source.goal?.blockedTurnId && source.goal.blockedTurnId === resumableTurn(source)?.id) {
       this.retry({ session: sessionId, turnId: source.goal.blockedTurnId, requestId: randomUUID() }, signal ?? new AbortController().signal);
       return this.view(this.get(sessionId));
@@ -895,13 +973,13 @@ export class Sessions {
         const blocked = goal.status === 'blocked';
         activateGoal(session);
         const last = session.turns.at(-1);
-        if (!session.activeTurnId && !session.queue.length && !session.replacement) {
+        if (!session.queue.length && !session.replacement) {
           if (blocked && last?.goalId === goal.id && last.goalCheck?.result?.outcome === 'blocked') {
             this.queueGoal(next, session, [session.promptLanguage === 'en-US'
               ? 'Re-evaluate the previously blocked requirements and continue all available work.'
               : '重新核实此前无法完成的事项，继续推进能做的工作。'], last);
           } else if (last?.goalId === goal.id && last.status === 'complete') delete last.goalCheck;
-          else this.queueGoal(next, session, [], last);
+          else if (current(session)?.goalId !== goal.id) this.queueGoal(next, session, [], last);
         }
         return;
       }
@@ -910,11 +988,7 @@ export class Sessions {
       const check = detachGoalCheck(session);
       if (action === 'clear') delete session.goal;
       else goal.status = 'paused';
-      session.queue = session.queue.filter(input => {
-        if (input.source.kind !== 'goal') return true;
-        setReceipt(next, input.requestId, 'cancelled');
-        return false;
-      });
+      cancelGoalInputs(next, session, action === 'clear' ? goal.pendingRequestId : undefined);
       return { check, turnId: turn?.goalId === goal.id ? turn.id : undefined };
     });
     if (stopped?.check) await this.stop(stopped.check.sessionId, '停用', stopped.check.turnId);
@@ -930,7 +1004,8 @@ export class Sessions {
   async stopSession(reference: string, turnId?: string): Promise<Session> {
     const session = this.get(reference);
     if (turnId && turnId !== session.activeTurnId && turnId !== session.goal?.checkingTurnId) return session;
-    if (session.goal?.status === 'active' || (session.goal?.blockedTurnId && session.goal.blockedTurnId === session.activeTurnId)) {
+    if ((session.goal?.status === 'active' && !session.goal.pendingRequestId) ||
+      (session.goal?.blockedTurnId && session.goal.blockedTurnId === session.activeTurnId)) {
       await this.controlGoal(session.id, 'pause');
     }
     return session.activeTurnId ? this.stop(session.id, '停用', session.activeTurnId) : this.get(session.id);
@@ -941,8 +1016,10 @@ export class Sessions {
     const session = this.store.read().sessions.find(entry => entry.id === id);
     if (!session || session.archive) return false;
     const turn = current(session);
-    if (!turn && session.queue[0]?.source.kind === 'goal' && this.submittingUsers.has(id)) return false;
-    return turn ? turn.status === 'running' : Boolean(session.queue.length || session.replacement || this.goalCandidate(session));
+    if (turn) return turn.status === 'running';
+    const input = session.queue[nextInputIndex(session)];
+    if (input?.source.kind === 'goal' && this.submittingUsers.has(id)) return false;
+    return Boolean(input || session.replacement || this.goalCandidate(session));
   }
   kick(id: string): void {
     if (this.jobs.has(id) || !this.runnable(id)) return;
@@ -1451,6 +1528,7 @@ export const sessionOperations = {
   'approval.revoke': (owner, args) => owner.revokeApproval(string(args.id, '授权条目 ID'), optionalString(args.sessionId, '会话 ID')),
   'session.stop': async (owner, args) => publicSession(await owner.stopSession(reference(args), optionalString(args.turnId, '轮次 ID'))),
   'goal.set': (owner, args, signal) => owner.setGoal(args, signal),
+  'goal.edit': (owner, args) => owner.editGoal(reference(args), args),
   'goal.show': (owner, args) => owner.get(reference(args)).goal ?? null,
   'goal.pause': (owner, args) => owner.controlGoal(reference(args), 'pause', optionalString(args.goalId, '目标 ID')),
   'goal.resume': (owner, args, signal) => owner.controlGoal(reference(args), 'resume', optionalString(args.goalId, '目标 ID'), signal),

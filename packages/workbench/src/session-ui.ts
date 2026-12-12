@@ -42,6 +42,7 @@ export function activeTurn(session?: Session): Turn | undefined {
   return session?.turns.find(turn => turn.id === session.activeTurnId);
 }
 export function goalStateLabel(session: Session): Label {
+  if (session.goal?.pendingRequestId && session.goal.status === 'active') return 'goalQueued';
   if (session.goal?.blockedTurnId) return 'goalRunFailed';
   if (session.goal?.reason && session.turns.at(-1)?.goalCheck?.status === 'failed') return 'goalCheckFailed';
   switch (session.goal?.status) {
@@ -91,7 +92,7 @@ export function composerButtons(value: DraftInput, session: Session | undefined,
   const retry = Boolean(value.submission);
   const canSend = Boolean(value.text.trim() || !value.directive && value.references.length) && hasModel && !(value.replace && session?.replacement);
   const action: keyof typeof composerActionLabels = busy ?? (waiting ? 'stop' : retry ? 'retry' : canSend ? value.replace ? 'replace' : active ? 'queue' : 'send'
-    : active || checkingGoal(session) ? 'stop' : 'send');
+    : !value.directive && (active || checkingGoal(session)) ? 'stop' : 'send');
   return { action, active, waiting, retry, busy, canSend, disabled: Boolean(busy || checkingReferences && action !== 'stop') || action === 'send' && !canSend,
     alternatives: Boolean(active && !value.directive && !busy && ['queue', 'replace', 'retry'].includes(action)) };
 }

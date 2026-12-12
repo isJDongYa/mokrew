@@ -146,6 +146,7 @@
           "session.archive.restore",
           "session.archive.delete",
           "goal.set",
+          "goal.edit",
           "goal.show",
           "goal.pause",
           "goal.resume",

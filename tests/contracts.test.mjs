@@ -9,7 +9,7 @@ import { catalogModels, modelRequestPath, providerCatalog } from '../dist/tree/n
 import { validateSelection } from '../dist/tree/node_modules/@mokrew/growth.models.providers/dist/providers.js';
 import { DiagnosticError } from '../dist/tree/node_modules/@mokrew/contracts/dist/diagnostics.js';
 import { ModelLimitError } from '../dist/tree/node_modules/@mokrew/contracts/dist/model-providers.js';
-import { confirmSubmission, prepareSubmission, SessionDiagnosticView, submittingDraft } from '../dist/tree/node_modules/@mokrew/workbench/dist/session-ui.js';
+import { composerButtons, confirmSubmission, goalStateLabel, prepareSubmission, SessionDiagnosticView, submittingDraft } from '../dist/tree/node_modules/@mokrew/workbench/dist/session-ui.js';
 import { archivedSessionTreeRows, changeLayout, extent, initialLayout, menuRect, sessionTreeRows, showSession, syncSessionTabs, tabKey, validLayout, visibleDocks, withDefaultDocks } from '../dist/tree/node_modules/@mokrew/workbench/dist/workbench.js';
 import { changeWindowLayout, displayedDocks, dockNumbers, importWindowLayout, initialWindowLayout,
   occupiedDocks, upgradeWindowLayout, validWindowLayout } from '../dist/tree/node_modules/@mokrew/workbench/dist/window-layout.js';
@@ -17,6 +17,21 @@ import { changeWindowLayout, displayedDocks, dockNumbers, importWindowLayout, in
 const budgetEndpoint = { url: 'http://localhost/v1', protocol: 'openai-chat' };
 const contextTarget = model => ({ model, budget: output => requestBudget(budgetEndpoint, model, undefined, output) });
 const fixtureSystemPrompt = session => session.systemPrompt + '\n\n运行端说明';
+
+test('an empty goal input cannot stop a running turn and a pending goal has its own status', () => {
+  const session = { activeTurnId: 'busy', turns: [{ id: 'busy', status: 'running' }] };
+  const draft = { directive: 'goal', text: '', references: [{ kind: 'file', path: 'file.md' }] };
+  const empty = composerButtons(draft, session, true);
+  assert.equal(empty.action, 'send');
+  assert.equal(empty.disabled, true);
+  const ready = composerButtons({ ...draft, text: 'Finish' }, session, true);
+  assert.equal(ready.action, 'queue');
+  assert.equal(ready.alternatives, false);
+  session.goal = { status: 'active', pendingRequestId: 'pending' };
+  assert.equal(goalStateLabel(session), 'goalQueued');
+  session.goal.status = 'paused';
+  assert.equal(goalStateLabel(session), 'goalPaused');
+});
 
 test('receipt confirmation preserves a revised draft and never resends on a successful lookup', async () => {
   const receipt = { sessionId: 'chat', requestId: 'request', submissionId: 'accepted-revision', state: 'active' };
